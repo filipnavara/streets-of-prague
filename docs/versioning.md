@@ -111,7 +111,8 @@ A version is uploaded once and never changed. The script refuses a name that is 
 on R2; `--resume` finishes an upload of the same files that was interrupted, and fails
 if a file already there differs. The files are served with a one-year `immutable` cache
 header, so a file that changed under the same name would reach some players and not
-others: a corrected map always gets a new name.
+others: a corrected map always gets a new name. A production version recorded in
+`deploy/data-history` cannot be uploaded again after pruning, including with `--resume`.
 
 ## Releasing
 

@@ -239,6 +239,10 @@ async function main() {
     if (script !== expectedScript || (mode === 'preview' ? scriptArgs.join(' ') !== '--dry-run' : scriptArgs.includes('--dry-run'))) throw new Error(`Unexpected deployment command for ${mode}.`);
     if (mode === 'upload') {
       if (!mapName.test(scriptArgs[0])) throw new Error('Invalid production map version name.');
+      const history = readFileSync(join(root, 'deploy/data-history'), 'utf8').split('\n');
+      if (history.includes(scriptArgs[0]) && !folders().includes(scriptArgs[0])) {
+        throw new Error(`Map ${scriptArgs[0]} was already uploaded and pruned. Choose a new version name; cached files must never be replaced under an old name.`);
+      }
       // Preserve staged/partial uploads until deployment or a newer explicit upload.
       state.pending = scriptArgs[0];
       save(state);

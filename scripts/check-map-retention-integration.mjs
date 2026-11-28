@@ -8,6 +8,8 @@ import { retained } from './lib/map-retention.mjs';
 const work = mkdtempSync(join(tmpdir(), 'streets-retention-test-'));
 mkdirSync(join(work, 'scripts/lib'), { recursive: true });
 mkdirSync(join(work, 'bin'));
+mkdirSync(join(work, 'deploy'));
+writeFileSync(join(work,'deploy/data-history'),'2026-11-15\n2026-11-19\n2026-11-27b\n');
 for (const name of ['map-retention.mjs', 'lib/map-retention.mjs']) copyFileSync(resolve('scripts', name), join(work, 'scripts', name));
 const mock = `#!/usr/bin/env node
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
@@ -92,7 +94,7 @@ function scenario(name, options, expectedStatus) {
  delete env.R2_CLEANUP_WORKERS;
  if(options.workers) env.R2_CLEANUP_WORKERS=String(options.workers);
  if(options.transport) {env.R2_CF_TRANSPORT=options.transport;env.CLOUDFLARE_API_TOKEN='fixture-token';}
- const args=['cleanup','plan'].includes(options.mode)?[options.mode]:['deploy','beta','scripts/deploy-cloudflare-beta.sh'];
+ const args=options.mode==='upload'?['upload','scripts/upload-data.sh',options.uploadMap,'--resume']:['cleanup','plan'].includes(options.mode)?[options.mode]:['deploy','beta','scripts/deploy-cloudflare-beta.sh'];
  const r=spawnSync(process.execPath,[join(work,'scripts/map-retention.mjs'),...args],{env,encoding:'utf8'});
  assert.equal(r.status,expectedStatus,`${name}: ${r.stdout}\n${r.stderr}`);
  return JSON.parse(readFileSync(fixture));
@@ -134,7 +136,9 @@ s=scenario('lagging-job-status',{mode:'cleanup',behavior:'job-stale'},0);
 assert.deepEqual(s.folders.sort(),retained(s.state));
 s=scenario('parallel-jobs',{mode:'cleanup',transport:'curl',workers:4,folders:[...retained(initial),'2026-10-02','2026-10-03','2026-10-26','2026-11-02','beta-27205fdd273b']},0);
 assert.deepEqual(s.folders.sort(),retained(s.state));assert.equal(s.lock,null);assert.equal(s.state.jobs,undefined);
+s=scenario('pruned-upload-name',{mode:'upload',uploadMap:'2026-11-27b'},1);
+assert.deepEqual(s.state,initial);assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='bash'));
 s=scenario('curl-transport',{transport:'curl',newMap:'beta-f2f6699f4fb0'},0);
 assert.deepEqual(s.folders.sort(),retained(s.state));assert.equal(s.lock,null);
 assert.ok(!JSON.stringify(s.calls).includes('fixture-token'),'bearer token must not appear in child arguments');
-console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery, empty-folder verification, parallel jobs and curl fallback passed.');
+console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery, empty-folder verification, parallel jobs, pruned version-name refusal and curl fallback passed.');
