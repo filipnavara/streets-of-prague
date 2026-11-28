@@ -12,7 +12,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // tapering grey steel pole with a curved arm reaching over the road and a flat "cobra"
 // head; parks and squares have a round opal globe on a slim post.
 
-const IRON = '#1f342b', IRON_LIGHT = '#2b4438', GLASS = '#a9bbb2', STEEL = '#6d7274', STEEL_DARK = '#4a4e50';
+const IRON = '#1f342b', IRON_LIGHT = '#2b4438', GLASS = '#a9bbb2', STEEL = '#9a9f9e', STEEL_DARK = '#6a6e6e'; // galvanised masts, a darker sleeve at the foot
 const HEAD_GREY = '#8a8e8f', LENS = '#d9d6c8', OPAL = '#e8e4d6';
 
 type Part = THREE.BufferGeometry;

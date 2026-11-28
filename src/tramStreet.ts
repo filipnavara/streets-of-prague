@@ -1,6 +1,7 @@
 // Street fittings follow the very same apertures and nose profile as the Blender shell.
 // X runs forward, Y up, and positive Z is the boarding side.
 import * as THREE from 'three';
+import { worn, VEHICLE_WEAR } from './wear.ts';
 import { VEHICLE_VIEW_GLSL, VEHICLE_VIEW_UNIFORMS } from './car.ts';
 import { mirrored } from './mirror.ts';
 import { seatedPeople } from './passengerCabin.ts';
@@ -17,6 +18,7 @@ streetEnamel.onBeforeCompile = (sh) => {
     .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * (vStreetGlow * uLampOn + max(0., vStreetGlow - 1.5) * .12);');
 };
 streetEnamel.customProgramCacheKey = () => 'street-tram';
+worn(streetEnamel, { ...VEHICLE_WEAR, foot: 0.6, grime: 0.55 });
 export const streetGlass = new THREE.MeshPhongMaterial({
   color: '#43545b', transparent: true, opacity: 0.27,
   depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, shininess: 110, specular: '#b5c6c9'

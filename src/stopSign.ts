@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { worn, POLE_WEAR } from './wear.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { posts, type Post } from './posts.ts';
 import { looseFurniture } from './looseFurniture.ts';
@@ -56,7 +57,9 @@ function overheadName(name: string) {
   return m;
 }
 const mapPost = new THREE.BoxGeometry(0.14, 2.6, 0.14).translate(0, 1.3, 0);
-const mapPole = new THREE.MeshLambertMaterial({ color: '#3a3d40' });
+// (Red, as the street model's two-post frame is: makeFrame.)
+const mapPole = worn(new THREE.MeshLambertMaterial({ color: '#b92721' }), POLE_WEAR);
+mapPole.customProgramCacheKey = () => 'stop-pole';
 const mapTop = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 const face = new THREE.PlaneGeometry(1, 1);
 

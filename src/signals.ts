@@ -1,4 +1,5 @@
 import { signalOptics } from './signalOptics.ts';
+import { worn, POLE_WEAR, GALVANISED } from './wear.ts';
 import { dataUrl } from './data.ts';
 import * as THREE from 'three';
 import { mirrored, mirroredGlow } from './mirror.ts';
@@ -147,8 +148,8 @@ export class Signals {
       new THREE.BoxGeometry(0.3, 0.03, 0.34).translate(0, 2.25, 0.3),
     ])!;
     const lamp = new THREE.SphereGeometry(0.105, 10, 6).scale(1, 1, 0.8).translate(0, 0, 0.23);
-    this.poles = new THREE.InstancedMesh(pole, lit(new THREE.MeshLambertMaterial({ color: '#3b3d3f' }), 'signal-pole'), MAX_HEADS);
-    this.boxes = new THREE.InstancedMesh(box, lit(new THREE.MeshLambertMaterial({ color: '#23251f' }), 'signal-head'), MAX_HEADS);
+    this.poles = new THREE.InstancedMesh(pole, worn(lit(new THREE.MeshLambertMaterial({ color: GALVANISED }), 'signal-pole'), POLE_WEAR), MAX_HEADS);
+    this.boxes = new THREE.InstancedMesh(box, worn(lit(new THREE.MeshLambertMaterial({ color: '#23251f' }), 'signal-head'), { world: true, streaks: 0.3, dust: 0.4, mottle: 0.1 }), MAX_HEADS);
     this.lamps = new THREE.InstancedMesh(lamp, new THREE.MeshBasicMaterial(), MAX_HEADS * 3);
     this.lamps.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_HEADS * 3 * 3), 3);
     // A crossing's light: a smaller head lower down, two square lamps (the red man over the

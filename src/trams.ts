@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { worn, VEHICLE_WEAR } from './wear.ts';
 import { mirrored } from './mirror.ts';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -187,6 +188,8 @@ material.onBeforeCompile = (sh) => {
   if (uLampOn > .005 && dot(vColor.rgb, vec3(.3, .59, .11)) < .03 && vColor.b > vColor.r) totalEmissiveRadiance += vec3(1., .88, .7) * .5 * uLampOn;`);
 };
 material.customProgramCacheKey = () => 'trams';
+// Brake dust and road grime along the skirts, dust on the roof (wear.ts).
+worn(material, VEHICLE_WEAR);
 
 // The line number on the roof, white on the line's colour.
 const signGeometry = new THREE.PlaneGeometry(3.2, 1.6).rotateX(-Math.PI / 2);

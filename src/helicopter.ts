@@ -1,4 +1,5 @@
 import { cockpitView } from './helicopterCabin.ts';
+import { worn } from './wear.ts';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clamp } from './network.ts';
@@ -63,9 +64,17 @@ const TRAIL = [0.13, 0.26];
 // the right way at 30, 60 or 120 frames a second.
 const ROTOR = 14, FAN = 40;
 const materials = new Map<string, THREE.MeshLambertMaterial>();
-const shared = (color: string) => {
-  let m = materials.get(color);
-  if (!m) materials.set(color, (m = new THREE.MeshLambertMaterial({ color })));
+// (The glass stays clean; the rest has streaks of exhaust and rain: wear.ts.)
+const shared = (color: string, glass = false) => {
+  const key = (glass ? 'glass ' : '') + color;
+  let m = materials.get(key);
+  if (!m) {
+    materials.set(key, (m = new THREE.MeshLambertMaterial({ color })));
+    if (!glass) {
+      worn(m, { streaks: 0.25, dust: 0.2, mottle: 0.08 });
+      m.customProgramCacheKey = () => 'helicopter';
+    }
+  }
   return m;
 };
 
@@ -74,7 +83,7 @@ function model(paint = POLICE) {
   const colour = (part: string) => part === 'Paint' ? paint.body : part === 'Band' ? paint.band : part === 'Stripe' ? paint.stripe : PART[part] || '#777777';
   const g = new THREE.Group();
   const windows: THREE.Mesh[] = [];
-  const meshes = (parts: Part[], parent: THREE.Object3D, mat = (p: Part) => shared(colour(p.part))) => {
+  const meshes = (parts: Part[], parent: THREE.Object3D, mat = (p: Part) => shared(colour(p.part), p.part === 'Glass')) => {
     for (const p of parts) {
       const m = new THREE.Mesh(p.geometry, mat(p));
       if (p.part === 'Glass') windows.push(m);

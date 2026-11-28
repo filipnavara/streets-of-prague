@@ -1,4 +1,5 @@
 import type { CarSpec } from './car.ts';
+import { worn } from './wear.ts';
 import { dataUrl } from './data.ts';
 import * as THREE from 'three';
 import { bannerMeshes, bannerAt } from './lampBanners.ts';
@@ -682,7 +683,9 @@ export class Lamps {
     // Poles with a head, and the heads' glow at night.
     const poleMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     poleMaterial.onBeforeCompile = (sh) => lampLit(sh);
-    poleMaterial.customProgramCacheKey = () => 'lamp-pole';
+    // (Its own key: banners, terraces and umbrellas share lamp-pole's program, unworn.)
+    poleMaterial.customProgramCacheKey = () => 'lamp-pole-worn';
+    worn(poleMaterial, { world: true, foot: 0.6, grime: 0.7, streaks: 0.3, dust: 0.2, mottle: 0.1 });
     this.models = MODELS.map((m, index) => {
       const mesh = mirrored(new THREE.InstancedMesh(m.make(), poleMaterial, MAX_POLES));
       if (index === modelOf(ON_PARAPET,0)) mesh.layers.enable(RIVER_MODEL_LAYER);

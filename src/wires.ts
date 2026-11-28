@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { worn, POLE_WEAR, GALVANISED } from './wear.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Point2 } from './map/geo.ts';
 import type { Post } from './posts.ts';
@@ -30,12 +31,20 @@ const POLE_R = 0.18, TOUGH = 9, GIVE = 0.5; // a pole: its radius at the foot, h
 const POLE_MASS = 400; // kg, a steel traction pole
 let thrown = 0; // the bodies of the poles knocked over, numbered
 
+const WIRE_POLE = worn(new THREE.MeshLambertMaterial({ color: GALVANISED }), { ...POLE_WEAR, heightAttr: true });
+WIRE_POLE.customProgramCacheKey = () => 'wire-pole';
 // A pole standing on its foot at the origin, for one that is falling.
 let fallen: THREE.BufferGeometry | null = null;
-const poleGeometry = () => fallen ||= mergeGeometries([
+// (`wearH`: the height above its foot, for the grime once it's merged in place: wear.ts.)
+const footHeight = (g: THREE.BufferGeometry, at?: number) => {
+  const p = g.attributes.position, h = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) h[i] = at ?? p.getY(i);
+  return g.setAttribute('wearH', new THREE.BufferAttribute(h, 1));
+};
+const poleGeometry = () => fallen ||= footHeight(mergeGeometries([
   new THREE.CylinderGeometry(0.12, POLE_R, POLE_H, 8).translate(0, POLE_H / 2, 0).toNonIndexed(),
   new THREE.SphereGeometry(0.18, 8, 4).translate(0, POLE_H, 0).toNonIndexed(),
-]);
+]));
 
 type HeightAt = (x: number, y: number) => number;
 interface Seg { ax: number; ay: number; bx: number; by: number }
@@ -103,7 +112,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
     standing.push({ post, x, y, z, from, to: vertices, span: [0, 0] });
   };
   const rosette = (x: number, y: number, z: number) => {
-    add(new THREE.BoxGeometry(0.3, 0.3, 0.3).translate(x, z, -y).toNonIndexed());
+    add(footHeight(new THREE.BoxGeometry(0.3, 0.3, 0.3).translate(x, z, -y).toNonIndexed(), 9));
   };
 
   for (const pts of rails) {
@@ -189,7 +198,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
     out.push(wireMesh);
   }
   if (poles.length) {
-    poleMesh = new THREE.Mesh(mergeGeometries(poles), new THREE.MeshLambertMaterial({ color: '#4a524d' }));
+    poleMesh = new THREE.Mesh(mergeGeometries(poles), WIRE_POLE);
     poleMesh.castShadow = true;
     out.push(poleMesh);
   }

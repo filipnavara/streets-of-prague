@@ -1,4 +1,5 @@
 import { MetroStreetMarker } from './metroMarker.ts';
+import { worn, POLE_WEAR, GALVANISED } from './wear.ts';
 import { padLabels } from './gamepad.ts';
 import * as THREE from 'three';
 import type { Point2 } from './map/geo.ts';
@@ -83,7 +84,8 @@ function signMaterial(colour: string) {
 }
 const signGeometry = new THREE.PlaneGeometry(2.2, 2.2).rotateX(-Math.PI / 2);
 const postGeometry = new THREE.BoxGeometry(0.16, 2.8, 0.16).translate(0, 1.4, 0);
-const postMaterial = new THREE.MeshLambertMaterial({ color: '#3a3d40' });
+const postMaterial = worn(new THREE.MeshLambertMaterial({ color: GALVANISED }), POLE_WEAR);
+postMaterial.customProgramCacheKey = () => 'metro-post';
 
 export class Metro {
   el: HTMLElement;

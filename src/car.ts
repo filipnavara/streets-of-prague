@@ -1,4 +1,5 @@
 import { GLYPHS, letteringGeometry } from './vehicleLettering.ts';
+import { worn, type Wear } from './wear.ts';
 import { StreetHandling, ROLL_CENTRE } from './streetHandling.ts';
 import { PhysicalHandling, WHEEL_BEND, type Axles, type Rim } from './physicalHandling.ts';
 import { KEEP, STREET_QUALITY } from './streetQuality.ts';
@@ -1690,6 +1691,11 @@ vLit += 4. * mod(floor(paint.w / ${AREA_STEP}.), ${DENT_STEP / AREA_STEP}.);`)
     .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n  reflectedLight.directDiffuse += carCoat(coatC, normal, normalize(vViewPosition), lampLightOn(vLampW, normal), area, cameraPosition + (vec4(-vViewPosition, 0.) * viewMatrix).xyz);');
 };
 material.customProgramCacheKey = () => 'cars';
+// Road dirt on the sills and round the wheels, a little dust on top (wear.ts). Every car
+// made from this one's shader has it, glass left clean.
+const CAR_WEAR: Wear = { foot: 0.55, grime: 0.8, streaks: 0.15, dust: 0.2, mottle: 0.04, glass: true,
+  reuse: { position: 'vCrack.xyz', normal: 'vCrackN' } };
+worn(material, CAR_WEAR);
 // Worn enamel and rubber pick up little of the surrounding street when dry.
 // The blue-grey cab glazing keeps the normal vehicle reflections.
 export const DUSTCART_COAT = { dry: 0.055, wet: 0.23 };
@@ -1815,6 +1821,7 @@ const coachPaint = new THREE.MeshPhysicalMaterial({
   side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
 });
 coachPaint.customProgramCacheKey = () => 'cars-coachwork';
+coachPaint.userData.wear = material.userData.wear; // (its GLSL has it from streetWheelMaterial's)
 coachPaint.onBeforeCompile = (sh, renderer) => {
   streetWheelMaterial.onBeforeCompile(sh, renderer);
   sh.uniforms.uInstruments = { value: sedanInstruments() };

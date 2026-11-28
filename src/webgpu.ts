@@ -23,6 +23,7 @@ import {
   type N, follow, uDirt, uWet, uSnow, uStreetSnow, uRain, uCut, uDig, timeOf, followColor, followVec, addPort, hash12, vnoise, fbm, fbm2, detail, blocks, stones, ports, skyAmbient,
 } from './webgpu/common.ts';
 import { lampLight, uLampOn } from './webgpu/lamps.ts';
+import { wearNode } from './webgpu/wear.ts';
 import { MIRROR, MIRROR_BRIGHT, MIRROR_K, MIRROR_MAP, MIRROR_MATRIX } from './mirror.ts';
 import './webgpu/buildings.ts';
 import './webgpu/trees.ts';
@@ -732,6 +733,8 @@ export function configureRenderer(renderer: WebGPURenderer) {
     if (node && node !== legacy && legacy.customProgramCacheKey) {
       const key = legacy.customProgramCacheKey();
       for (const p of ports) if (p.match.test(key)) p.port(node, legacy);
+      // Wear on flat paint (wear.ts), over whatever colour the ports gave it.
+      if (legacy.userData?.wear) wearNode(node, legacy.userData.wear);
       // The shadow pass reads the scene's own (legacy) material, not this one: a port's
       // shadow position (the people's animation, the trees' crowns) goes on it too, and
       // its version moves on so that shadow nodes worked out without it are made again.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { worn } from './wear.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Figures, Anim, SCALE } from './figures.ts';
 import { locomote, knocked } from './people.ts';
@@ -89,7 +90,7 @@ export class Refuse {
     this.fig.look(1, { shirt: '#ed641d', trousers: '#dc681f', skin: '#daa988', hair: '#665751', sleeves: true });
     this.fig.commit(0);
     o.scene.add(this.fig.mesh);
-    this.binMesh = new THREE.InstancedMesh(binGeometry(), cutAway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), 'furniture'), BINS);
+    this.binMesh = new THREE.InstancedMesh(binGeometry(), worn(cutAway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), 'furniture-bins'), { foot: 0.35, grime: 0.5, streaks: 0.2, dust: 0.3, mottle: 0.1 }), BINS);
     this.binMesh.castShadow = this.binMesh.receiveShadow = true;
     this.binMesh.frustumCulled = false;
     this.binMesh.count = 0;

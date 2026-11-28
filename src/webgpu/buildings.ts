@@ -1005,4 +1005,4 @@ addPort(/^landmark-roof$/, (node) => {
   lampLit(node, positionWorld, false, true);
 });
 
-addPort(/^lamp-pole$/, (node) => { lampLit(node); });
+addPort(/^lamp-pole(-worn)?$/, (node) => { lampLit(node); });

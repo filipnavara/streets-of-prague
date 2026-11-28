@@ -1,4 +1,5 @@
 import { petrinCar } from './petrinCar.ts';
+import { worn, VEHICLE_WEAR } from './wear.ts';
 import { streetEnamel, streetGlass } from './tramStreet.ts';
 import { StreetVehicleMesh, pane, strut, tint } from './vehicleFittings.ts';
 import * as THREE from 'three';
@@ -178,7 +179,9 @@ material.onBeforeCompile = (sh) => {
   if (uLampOn > .005 && dot(vColor.rgb, vec3(.3, .59, .11)) < .03 && vColor.b > vColor.r) totalEmissiveRadiance += vec3(1., .88, .7) * .5 * uLampOn;`);
 };
 material.customProgramCacheKey = () => 'funicular';
-const frameMaterial = new THREE.MeshLambertMaterial({ color: '#34373a' });
+worn(material, VEHICLE_WEAR);
+const frameMaterial = worn(new THREE.MeshLambertMaterial({ color: '#34373a' }), { streaks: 0.3, mottle: 0.15 });
+frameMaterial.customProgramCacheKey = () => 'funicular-frame';
 
 export interface FunicularCar {
   line: Line;

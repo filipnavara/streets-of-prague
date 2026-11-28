@@ -1,4 +1,5 @@
 import { STREET_DETAIL } from './streetHedges.ts';
+import { WEAR } from './wear.ts';
 import { CLOSE_RELIEF } from './streetSurface.ts';
 import { wantStrips } from './reflections.ts';
 import { PROBE_ON } from './probe.ts';
@@ -388,7 +389,7 @@ export class Graphics {
     // (Custom's 8192 only where the graphics chip takes a texture that large.)
     const gpu = this.renderer as GPURenderer & { backend?: { device?: { limits?: { maxTextureDimension2D?: number } } }; capabilities?: { maxTextureSize?: number } };
     const shadowSize = Math.min(own.shadowSize, gpu.backend?.device?.limits?.maxTextureDimension2D ?? gpu.capabilities?.maxTextureSize ?? 4096);
-    DIRT.value = LEAVES.value = look ? 1 : 0;
+    DIRT.value = LEAVES.value = WEAR.value = look ? 1 : 0;
     WATER.value = look && this.water ? 1 : 0;
     this.sky.curve = look;
     LAMP_SHADOWS.value = cars;
