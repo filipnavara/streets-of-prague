@@ -18,12 +18,24 @@ eaves and ridge reveal tapered wings and changes of roof pitch. Check entrances,
 porches and towers against their OSM outlines and passages. Use photographs from
 several sides to resolve openings and count the bays on each elevation.
 
-Model features that change the skyline, cast a distinct shadow or let the player
-see through the building. The theatre's chariots and open arches need depth.
-Carved panels and column fluting read well from a shared texture atlas. Rectify
-photographs of unobstructed bays, match their stone tones and pad the atlas
-regions so neighbouring colours stay apart in mipmaps. Record each source, its
-licence and how it was adapted in [the asset credits](../../../../assets/SOURCES.md).
+Use whole-building photographs as references for proportions and placement.
+Give doors and windows recessed openings, project cornices from the wall, and
+build the gaps between balcony rails or belfry louvres into the mesh. Apply
+this to side walls, courtyard elevations, roofs and towers as well as the main
+entrance.
+
+A material texture can cover a large surface. Tile stone grain, copper patina
+or clay tiles at their real-world scale so they stay sharp from the pavement.
+Photographed, procedural and generated materials are all suitable, including
+seamless textures made with Codex ImageGen. A tightly cropped image also works
+for lettering on a clock dial or fine carving on a modeled shield. When packing
+these into an atlas, pad the regions to prevent colour bleed. Record photo
+sources and licences, or how a material was generated, in
+[the asset credits](../../../../assets/SOURCES.md).
+
+Check the façade obliquely at pedestrian eye height. As you walk past a window,
+the near jamb should hide part of the glass. If the jamb, glass and shadow move
+together like a picture on the wall, cut the opening and set the glass back.
 
 ## Build and placement
 
