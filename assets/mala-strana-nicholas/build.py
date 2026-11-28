@@ -13,7 +13,9 @@ from PIL import Image, ImageDraw
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "assets/old-town-square"))
-from craft import Atlas, Building, at, drum, edges, lathe, rod, shell, survey
+from craft import Atlas, Building, at, edges, lathe, rod, survey
+from bays import Bay
+from nave import courses, courtyard, roof, south
 from west_front import light_carved_stone, masonry_texture, west_front
 
 FRAME = (-4460, 3150, 17, 0)
@@ -42,6 +44,40 @@ def weathered_copper():
         draw.line((x + 1, 0, x + 1, size), fill=(128, 164, 149))
     patina = np.asarray(im) + rng.normal(0, 2.3, (size, size, 1))
     return Image.fromarray(np.uint8(np.clip(patina, 0, 255)))
+
+
+def tiled_roof(sample):
+    # A single world-scale field covers the complete nave. Stagger the fine
+    # overlapping clay courses, with a little variation across a run of tiles.
+    rng = np.random.default_rng(1709)
+    w, h = 1536, 640
+    colour = np.median(np.array(sample).reshape(-1, 3), axis=0)
+    out = Image.new("RGB", (w, h))
+    brush = ImageDraw.Draw(out)
+    for row, y in enumerate(range(-10, h, 7)):
+        for x in range(-6 + (row % 2) * 2, w, 5):
+            c = colour + rng.normal(0, 6) + np.array([9, 3, -2])
+            brush.rectangle((x, y, x + 4, y + 8), fill=tuple(c.astype(int)))
+            brush.line((x + 4, y, x + 4, y + 5), fill=tuple((c - [7, 5, 4]).astype(int)))
+            brush.line((x + 1, y + 6, x + 3, y + 6), fill=tuple((c - [15, 12, 10]).astype(int)))
+    return out
+
+
+def enamel_dial(photo):
+    # Keep the photographed hour marks. Inpaint the two original gold hands
+    # from the enamel at the same radius before fitting the raised metal hands.
+    rgb = np.array(photo).copy()
+    yy, xx = np.indices(rgb.shape[:2])
+    x, y = xx - 85, yy - 84
+    angle = np.arctan2(y, x)
+    radius = np.hypot(x, y)
+    mask = (radius < 53) | (
+        (radius < 66) & (((angle > -2.32) & (angle < -1.98)) | ((angle > -1.36) & (angle < -0.95)))
+    )
+    # Fill from clear enamel between IX and the hub. Keep the narrow gold
+    # numeral strokes at the outer edge of the two hand tips.
+    rgb[mask] = rgb[65 + (yy[mask] % 21), 34 + (xx[mask] % 18)]
+    return Image.fromarray(rgb)
 
 
 def metal_roof(m, centre, profile, sides=48, square=False):
@@ -158,11 +194,23 @@ def dome(m):
         mid = DOME + 10.87 * n
         ring.extend([mid - 2.85 * side, mid + 2.85 * side])
     ring = np.array(ring)
-    drum(m, ring, 30.9, 47.95, "plaster")
+    # Build the sixteen drum faces down into the crossing. The eight broad
+    # bays have full-depth arched jambs; the narrower piers carry the cornice.
     for i, (a, b) in enumerate(edges(ring)):
         if i % 2 == 0:
-            n = directions[i // 2]
-            m.wall(a + 0.04 * n, b + 0.04 * n, 31.3, 45.20, "drum-bay")
+            bay = Bay(m, a, b)
+            bay.opening(26.0, 47.95, 32.0, 41.72, 1.78, 1.60, depth=0.88)
+            for u in (-2.47, 2.47):
+                bay.pilaster(u, 31.45, 45.3, 0.56)
+            bay.band(-2.80, 2.80, 46.02, 47.15, 0.12, "plaster")
+        else:
+            m.wall(a, b, 26.0, 47.95, "plaster")
+            centre = (a + b) / 2
+            z = 33.15
+            m.box(
+                centre[0] - 0.44, centre[1] - 0.44, centre[0] + 0.44, centre[1] + 0.44, z, z + 0.37, "sandstone"
+            )
+            saint(m, at(centre, z + 0.37))
         for z, r, h in [(32.1, 0.33, 0.7), (33, 0.24, 11.4), (44.4, 0.42, 0.45)]:
             lathe(m, *a, [(z, r), (z + h, r)], "carving", 8)
     for z, r in [(44.95, 0.22), (45.35, 0.39), (47.5, 0.36)]:
@@ -194,6 +242,25 @@ def dome(m):
             "plaster",
             12,
         )
+    # Arched heads bridge the lantern piers; the low iron gallery stands
+    # outside them on the copper shoulder.
+    lantern = DOME + 2.44 * circle(8, math.pi / 8)
+    for a, b in edges(lantern):
+        bay = Bay(m, a, b)
+        for f, g in zip(np.linspace(-1, 1, 9), np.linspace(-1, 1, 9)[1:]):
+            x, y = f * bay.width / 2, g * bay.width / 2
+            z = 61.1 + 0.62 * math.sqrt(max(0, 1 - f * f))
+            h = 61.1 + 0.62 * math.sqrt(max(0, 1 - g * g))
+            quad = [bay.p(x, z), bay.p(y, h), bay.p(y, 62.12), bay.p(x, 62.12)]
+            m.face(quad, "carving")
+            m.face(quad[::-1], "plaster")
+            rod(m, quad[0], quad[1], 0.075, "carving", 6)
+    rail = DOME + 3.14 * circle(16)
+    for a, b in edges(rail):
+        rod(m, at(a, 58.62), at(b, 58.62), 0.046, "iron")
+        for f in (0, 0.5):
+            u = a + (b - a) * f
+            rod(m, at(u, 57.67), at(u, 58.62), 0.035, "iron", 5)
     lathe(m, *DOME, [(61.97, 2.90), (62.30, 3.16), (62.52, 2.95)], "carving", 32)
     metal_roof(
         m,
@@ -213,10 +280,131 @@ def dome(m):
     sunburst(m, DOME, 66.6, 5.6)
 
 
+def municipal_arms(bay):
+    # Trace the shell, mantling and shield on the photograph of the actual
+    # civic arms. Each part has its own relief, with stone sides at the edge.
+    bay.band(-1.34, 1.34, 3.62, 3.88, 0.39)
+
+    def relief(loop, centre, depth):
+        cu, cv = centre
+
+        def p(u, v, d):
+            return bay.p((u - 229) * 0.0050, 4.50 + (525 - v) * 0.0050, d)
+
+        for a, b in zip(loop, loop[1:] + loop[:1]):
+            # The rim recedes into the underlying stone; the heraldic face
+            # bulges gently out to its highest part at centre.
+            bay.m.face([p(*a, 0.08), p(*b, 0.08), p(*b, depth), p(*a, depth)], "carving")
+            bay.m.face(
+                [p(*a, depth), p(*b, depth), p(cu, cv, depth + 0.09)],
+                "civic-arms",
+                [(a[0] / 459, a[1] / 571), (b[0] / 459, b[1] / 571), (cu / 459, cv / 571)],
+            )
+
+    # Counterclockwise when viewed from the square (image Y points down).
+    relief(
+        [
+            (227, 521),
+            (301, 510),
+            (320, 454),
+            (391, 432),
+            (421, 377),
+            (442, 317),
+            (428, 224),
+            (390, 182),
+            (325, 150),
+            (304, 102),
+            (304, 64),
+            (272, 31),
+            (222, 17),
+            (178, 26),
+            (149, 59),
+            (144, 111),
+            (113, 135),
+            (68, 159),
+            (31, 200),
+            (17, 275),
+            (25, 324),
+            (61, 366),
+            (52, 401),
+            (103, 448),
+            (146, 457),
+            (164, 501),
+        ],
+        (224, 283),
+        0.26,
+    )
+    relief(
+        [
+            (219, 408),
+            (263, 402),
+            (289, 377),
+            (299, 291),
+            (283, 263),
+            (245, 248),
+            (212, 248),
+            (170, 258),
+            (152, 281),
+            (157, 352),
+            (177, 390),
+        ],
+        (223, 324),
+        0.42,
+    )
+    relief(
+        [
+            (223, 151),
+            (269, 135),
+            (294, 101),
+            (296, 66),
+            (267, 35),
+            (214, 23),
+            (173, 41),
+            (151, 73),
+            (158, 115),
+            (186, 140),
+        ],
+        (225, 92),
+        0.40,
+    )
+
+
+def hanging_bell(m):
+    x, y = TOWER
+    # A flared bronze mouth with an inner lip, hung on a timber yoke behind
+    # the sloping louvres. The clapper can be glimpsed between the boards.
+    profile = [
+        (31.18, 1.29),
+        (31.35, 1.31),
+        (31.55, 1.13),
+        (32.05, 0.85),
+        (32.92, 0.67),
+        (33.16, 0.47),
+        (33.26, 0.24),
+    ]
+    lathe(m, x, y, profile, "bronze", 24)
+    mouth = TOWER + circle(24) * 1.29
+    for a, b in edges(mouth):
+        m.face(
+            [
+                at(b, 31.18),
+                at(a, 31.18),
+                at(TOWER + (a - TOWER) * 0.82, 31.48),
+                at(TOWER + (b - TOWER) * 0.82, 31.48),
+            ],
+            "bronze",
+        )
+    rod(m, [x, y, 30.89], [x, y, 32.7], 0.087, "iron", 8)
+    lathe(m, x, y, [(30.83, 0.10), (31.00, 0.22), (31.23, 0.15)], "iron", 10)
+    m.box(x - 2.85, y - 0.19, x + 2.85, y + 0.19, 33.26, 33.68, "oak")
+    for dx in (-2.56, 2.56):
+        m.box(x + dx - 0.14, y - 0.21, x + dx + 0.14, y + 0.21, 28.65, 33.60, "oak")
+
+
 def tower(m):
     # Square tower above the louvres, stone gallery, clock stage and copper helm.
     # The corners are chamfered on the two stone stages and on the clock housing.
-    def stage(width, bevel, base, top, texture):
+    def stage(width, bevel, base, top, storey):
         half = width / 2
         ring = TOWER + np.array(
             [
@@ -230,21 +418,49 @@ def tower(m):
                 (-half, -half + bevel),
             ]
         )
-        drum(m, ring, base, top, "plaster")
         for i, (a, b) in enumerate(edges(ring)):
-            if i % 2 == 0 and texture:
-                out = (a + b) / 2 - TOWER
-                out *= 0.035 / np.linalg.norm(out)
-                m.wall(a + out, b + out, base, top, texture)
+            bay = Bay(m, a, b)
+            if i % 2 or storey == "clock":
+                m.wall(a, b, base, top, "plaster")
+                continue
+            if storey == "entrance":
+                # OSM places the public entrance at (24.7,-19.0), on the south.
+                if i == 0:
+                    bay = Bay(m, a, b - [1.18, 0])
+                    m.wall(b - [1.18, 0], b, base, top, "plaster")
+                    bay.opening(base, top, 0.17, 3.04, 0.91, 0.40, depth=0.67, fill="door")
+                    municipal_arms(bay)
+                else:
+                    bay.opening(base, top, 3.45, 6.75, 0.90, 0.69, depth=0.60, fill="vent")
+            elif storey == "shaft":
+                bay.opening(base, top, base + 2.22, top - 4.46, 1.28, 1.07, depth=0.76)
+            elif storey == "belfry":
+                bay.opening(base, top, base + 1.48, top - 3.03, 1.41, 1.25, depth=0.76, fill="bell")
+            else:
+                bay.opening(base, top, base + 1.56, top - 2.46, 1.24, 1.10, depth=0.61, fill="watch")
+            for sign in (-1, 1):
+                bay.pilaster(sign * (bay.width / 2 - 0.47), max(base + 0.14, 0.30), top - 0.36, 0.81)
+        m.face([at(p, top) for p in ring], "sandstone")
+        m.face([at(p, base) for p in ring[::-1]], "plaster")
         return ring
 
     # The survey's shaft below the first bell stage is pinched between the
     # attached choir and the lane. Keep its broad corners and narrower faces.
-    base = stage(12.7, 2.65, -0.20, 12.4, "lower-window")
-    stage(12.7, 2.65, 12.4, 28.44, "lower-window")
-    for z in (1.2, 12.4, 27.8):
+    base = stage(12.7, 2.65, -0.20, 12.4, "entrance")
+    stage(12.7, 2.65, 12.4, 28.44, "shaft")
+    # Turn the plinth back into the jambs of the public door. A full
+    # horizontal course here would run straight across the recessed leaves.
+    for i, (a, b) in enumerate(edges(base)):
+        bay = Bay(m, a, b)
+        w = bay.width / 2
+        spans = [(-w, -1.81), (0.63, w)] if i == 0 else [(-w, w)]
+        for l, r in spans:
+            bay.band(l, r, -0.28, 1.24, 0.14, "sandstone")
+            bay.band(l, r, 1.24, 1.55, 0.31, "carving")
+    for z in (12.4, 27.8):
         m.course(base, (z, 0), (z + 0.36, 0.34), "carving")
-    lo = stage(10.7, 1.32, 28.35, 40.1, "bells")
+    hanging_bell(m)
+    lo = stage(10.7, 1.32, 28.35, 40.1, "belfry")
     m.course(lo, (39.8, 0), (40.26, 0.65), "carving")
     m.course(lo, (40.26, 0.65), (40.62, 0.52), "sandstone")
     for a, b in edges(lo):
@@ -253,9 +469,9 @@ def tower(m):
             p = a + f * (b - a)
             rod(m, at(p, 40.55), at(p, 42.15), 0.052, "iron", 5)
         lathe(m, *a, [(40.45, 0.31), (42.1, 0.27), (42.29, 0.36)], "carving", 8)
-    hi = stage(7.8, 0.63, 40.35, 50.70, "watch-room")
+    hi = stage(7.8, 0.63, 40.35, 50.70, "watch")
     m.course(hi, (50.27, 0), (50.72, 0.36), "carving")
-    clock = stage(7.88, 0.68, 50.65, 55.8, None)
+    clock = stage(7.88, 0.68, 50.65, 55.8, "clock")
     for a, b in list(edges(clock))[::2]:
         mid = (a + b) / 2
         axis = (b - a) / np.linalg.norm(b - a)
@@ -271,6 +487,17 @@ def tower(m):
             for i, j in zip(range(48), np.roll(np.arange(48), -1)):
                 m.face([outer[i], outer[j], inner[j], inner[i]], "carving")
         m.face(rings[-1], "dial", [(0.5 + 0.5 * u, 0.5 - 0.5 * v) for u, v in curves])
+        # The static dial keeps its Roman numerals. Hands and boss stand off
+        # the enamel and cast separate shadows across the four clock faces.
+        origin = at(mid + normal * 0.405, 53.30)
+        for dx, dz in [(-0.78, 1.27), (0.47, 0.94)]:
+            hand = [
+                origin + at(axis * u, h)
+                for u, h in [(0, -0.22), (dx * 0.75 - 0.09, dz * 0.75), (dx, dz), (dx * 0.75 + 0.09, dz * 0.75)]
+            ]
+            m.face(hand, "gold")
+            m.face(hand[::-1], "gold")
+        rod(m, origin - [*normal * 0.12, 0], origin + [*normal * 0.08, 0], 0.14, "gold", 12)
     metal_roof(
         m,
         TOWER,
@@ -330,29 +557,14 @@ def choir(m):
         count = 2 if d > 12 else 1
         for i in range(count):
             p, q = a + (b - a) * i / count, a + (b - a) * (i + 1) / count
-            m.wall(p, q, 0.16, 2, "sandstone")
-            m.wall(p, q, 2, 29.74, "plaster")
-            outward = np.array([q[1] - p[1], p[0] - q[0]]) / np.linalg.norm(q - p)
-            left, right = 0.75 * p + 0.25 * q + 0.04 * outward, 0.25 * p + 0.75 * q + 0.04 * outward
-            for sill, lintel in [(4.3, 11.8), (18.3, 26.3)]:
-                m.face(
-                    [at(left, sill), at(right, sill), at(right, lintel), at(left, lintel)],
-                    "lower-window",
-                    [(0.19, 0.94), (0.82, 0.94), (0.82, 0.34), (0.19, 0.34)],
-                )
-                m.wall(left + 0.12 * outward, right + 0.12 * outward, sill - 0.21, sill, "carving")
-            pilaster = p + (q - p) * 0.06
-            lathe(
-                m,
-                *pilaster,
-                [(2, 0.33), (2.5, 0.39), (2.8, 0.28), (28.4, 0.28), (28.8, 0.43), (29.4, 0.43)],
-                "carving",
-                8,
-            )
-        for z in (2, 15, 29.7):
-            out = np.array([(b - a)[1], (a - b)[0]]) / d * 0.32
-            m.wall(a + out, b + out, z - 0.35, z, "carving")
-            m.face([at(a + out, z), at(b + out, z), at(b, z), at(a, z)], "sandstone")
+            bay = Bay(m, p, q)
+            bay.opening(-0.25, 5.0, 0.55, 2.85, 0.60, 0.42, depth=0.42, fill="vent", hood=False)
+            bay.opening(5.0, 16.1, 7.4, 12.4, 1.09, 1.05, depth=0.70)
+            bay.opening(16.1, 29.74, 19.9, 25.8, 1.10, 1.02, depth=0.76)
+            for z, h in [(4.98, 15.9), (16.2, 29.4)]:
+                for sign in (-1, 1):
+                    bay.pilaster(sign * (bay.width / 2 - 0.57), z, h, 0.78)
+            courses(bay, [5.0, 16.1, 29.7])
     # Corniced pediment over the projecting central bay; the parapet and its
     # stone figures screen the short roofs where they meet the drum.
     gable = [(30.78, -4.65, 29.7), (30.78, 6.1, 29.7), (30.78, 0.72, 32.10)]
@@ -378,42 +590,58 @@ def choir(m):
         saint(m, (x, y, z))
 
 
-def nave(m, tris):
-    # The survey ends the nave ridge in a triangular west wall. The real
-    # roof is hipped behind the freestanding scrolls of the west front.
-    xy = tris[:, :, :2]
-    old_west_wall = xy[:, :, 0].max(1) < -38.3
-    tris = tris[~old_west_wall].copy()
-    tip = (tris[:, :, 0] < -38.3) & (tris[:, :, 2] > 41)
-    tris[:, :, 0][tip] = -28.2
-    # East walls now have modelled bays and cornices. Retain the roofs and
-    # the narrow returns, including the original connection with the college.
-    # On the short roof east of the drum, the aerial texture projects pieces
-    # of the tower and sky onto the clay. Map clean courses over its slopes.
-    p = tris[:, :, :3]
-    normals = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-    choir_roof = (
-        (p[:, :, 0].mean(1) > 14)
-        & (p[:, :, 2].min(1) > 26)
-        & (normals[:, 2] > 0.14 * np.linalg.norm(normals, axis=1))
+def stair_lantern(m):
+    # A separate onion-capped lantern stands on the north-east cross roof.
+    # Sections of the photomesh put its shaft at (19.4,15.8) and tip at 46.9.
+    c = np.array([19.4, 15.8])
+    lathe(m, *c, [(32, 1.6), (34.3, 1.74), (34.72, 1.97), (35.05, 1.55)], "copper", 16)
+    for r in circle(8, math.pi / 8):
+        lathe(m, *(c + r * 1.26), [(34.97, 0.21), (35.20, 0.23), (37.64, 0.17), (37.91, 0.27)], "seam", 8)
+    metal_roof(
+        m,
+        c,
+        [
+            (37.8, 1.60),
+            (38.18, 1.87),
+            (38.45, 1.52),
+            (39.25, 1.12),
+            (39.88, 0.83),
+            (40.15, 1.06),
+            (40.42, 0.95),
+        ],
+        24,
     )
-    shell(m, tris[~choir_roof], 100)
-    for tri in p[choir_roof]:
-        m.face(tri, "clay", np.column_stack(((tri[:, 1] + 20) / 41, (tri[:, 0] - 5) / 29)))
-    m.face(
-        [(-38.39, 17.45, 27.68), (-38.62, -13.72, 27.60), (-28.2, 1.6, 41.4)],
-        "clay",
-        [(0, 1), (1, 1), (0.5, 0)],
+    for r in circle(8):
+        rod(m, at(c + 0.65 * r, 40.35), at(c + 0.65 * r, 41.92), 0.118, "copper", 6)
+    metal_roof(
+        m, c, [(41.85, 1.08), (42.10, 1.22), (42.57, 1.05), (43.22, 0.70), (43.80, 0.21), (44.4, 0.14)], 24
     )
+    lathe(m, *c, [(44.31, 0.14), (44.62, 0.34), (44.98, 0.20), (46.87, 0.045)], "gold", 10)
 
 
 def build():
-    tris, photo = survey("mikulas-ms", FRAME)
-    panels = {p.stem: Image.open(p).convert("RGB") for p in sorted(HERE.glob("*.webp"))}
+    tris, _ = survey("mikulas-ms", FRAME)
+    # Only the sampled details are packed; the source clay panel sets the tile colour.
+    names = (
+        "base-stone",
+        "choir-window",
+        "civic-arms",
+        "dial",
+        "dormer",
+        "drum-bay",
+        "nave-capital",
+        "nave-hood",
+        "watch-room",
+        "west-front",
+    )
+    panels = {name: Image.open(HERE / f"{name}.webp").convert("RGB") for name in names}
     panels.update(
         {
-            "survey": photo,
+            "louvre": Image.new("RGB", (8, 8), (54, 52, 48)),
+            "bronze": Image.new("RGB", (8, 8), (112, 89, 56)),
             "metal": weathered_copper(),
+            "roof-tiles": tiled_roof(Image.open(HERE / "clay.webp")),
+            "dial": enamel_dial(panels["dial"]),
             "west-stucco": masonry_texture(panels["west-front"]),
             "west-front": light_carved_stone(panels["west-front"]),
             "oak": Image.new("RGB", (8, 8), (94, 70, 53)),
@@ -424,8 +652,10 @@ def build():
     xy = tris[:, :, :2]
     on_drum = np.linalg.norm(xy - DOME, axis=2).max(1) < 12.4
     on_tower = np.linalg.norm(xy - TOWER, axis=2).max(1) < 9.7
-    nave(mesh, tris[~(on_drum | on_tower)])
-    shell(mesh, tris[on_drum], 32)
+    roof(mesh, tris[~(on_drum | on_tower) | (tris[:, :, 2].max(1) < 37)])
+    south(mesh)
+    courtyard(mesh)
+    stair_lantern(mesh)
     choir(mesh)
     west_front(mesh, saint)
     dome(mesh)
@@ -433,7 +663,8 @@ def build():
     mesh.save(
         ROOT / "public/mala-strana-nicholas.glb",
         "St Nicholas on Malostranské náměstí",
-        "CC BY-SA 4.0. Survey: IPR Praha (CC BY 4.0). Adapted photographs: Ludek, Radler59 and "
+        "CC BY-SA 4.0. Survey: IPR Praha (CC BY 4.0). Civic arms: Joker Island (public domain). "
+        "Adapted photographs: Ludek, Radler59, Matěj Orlický and "
         "Petr Šmerkl, Wikipedia. See assets/SOURCES.md, St Nicholas in Malá Strana.",
     )
 
