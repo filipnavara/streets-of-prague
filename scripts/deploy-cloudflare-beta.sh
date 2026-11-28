@@ -12,6 +12,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ -z ${1:-} || ${1:-} == --dry-run ]] || { echo 'Usage: scripts/deploy-cloudflare-beta.sh [--dry-run]' >&2; exit 1; }
+if [[ -z ${MAP_RETENTION_LOCKED:-} ]]; then
+  if [[ ${1:-} == --dry-run ]]; then
+    # A beta dry run uploads map files, so serialize it too, without pruning.
+    exec node scripts/map-retention.mjs preview scripts/deploy-cloudflare-beta.sh "$@"
+  fi
+  exec node scripts/map-retention.mjs deploy beta scripts/deploy-cloudflare-beta.sh "$@"
+fi
 git diff --quiet HEAD || { echo 'Commit your changes first.' >&2; exit 1; }
 echo "Deploying $(git describe --tags --always) to the beta on Cloudflare."
 # The beta is the test version, with notes on what differs from the regular game.

@@ -9,6 +9,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ ${1:---untagged} == --untagged || ${1:-} == --dry-run ]] || { echo 'Usage: scripts/deploy-cloudflare.sh [--untagged | --dry-run]' >&2; exit 1; }
+if [[ -z ${MAP_RETENTION_LOCKED:-} && ${1:-} != --dry-run ]]; then
+  exec node scripts/map-retention.mjs deploy prod scripts/deploy-cloudflare.sh "$@"
+fi
 if ! git diff --quiet HEAD; then
   echo 'Commit source changes before deploying.' >&2
   exit 1

@@ -1,5 +1,5 @@
 // Do deploy/data-version, deploy/data-oldest and deploy/data-history agree, and can the
-// committed code read the oldest map it claims to work with? Stops a release or deploy
+// committed code read the map being deployed? Stops a release or deploy
 // before it tells players, or the mobile app, a map range that doesn't hold.
 // Usage: node scripts/check-data-versions.mjs [--offline]   check (offline: skip R2)
 //        node scripts/check-data-versions.mjs --accepted    print data-oldest..data-version
@@ -38,11 +38,11 @@ if (mode === '--accepted') {
   process.exit(0);
 }
 if (mode !== '--offline') {
-  // The oldest map the code claims to play with must really be in the format it reads.
+  // Historical compatibility is recorded even after pruning; validate the map being deployed.
   try {
-    execFileSync('node', [join(root, 'scripts/check-data-format.mjs'), `https://data.streetsofprague.com/${oldest}/`], { stdio: 'inherit' });
+    execFileSync('node', [join(root, 'scripts/check-data-format.mjs'), `https://data.streetsofprague.com/${version}/`], { stdio: 'inherit' });
   } catch {
-    console.error(`The oldest map this code claims to work with (deploy/data-oldest: ${oldest}) is not in the format the code reads. Raise deploy/data-oldest to the first map that is.`);
+    console.error(`The map being deployed (deploy/data-version: ${version}) is missing or is not in the format the code reads.`);
     process.exit(1);
   }
 }

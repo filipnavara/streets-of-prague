@@ -1,7 +1,7 @@
 # Versions of the game and the map
 
 read_when: cutting a release; uploading or rebuilding map data; changing the files the
-pipeline writes or how the game reads them; changing a deploy script; rolling back.
+pipeline writes or how the game reads them; changing a deploy script; rolling back; cleaning R2 maps.
 
 Which script to run in which situation, step by step: `.agents/skills/deploy/SKILL.md`.
 
@@ -44,9 +44,10 @@ number rises, and also when code starts relying on a map file or field that olde
 lack and has no fallback for.
 
 `node scripts/check-data-versions.mjs` fails unless both names are in the history,
-`data-oldest` is not later than `data-version`, and the map at `data-oldest` on R2 is in
+`data-oldest` is not later than `data-version`, and the map at `data-version` on R2 is in
 the format the code reads (`--offline` skips that last check). With `--accepted` it
-prints the versions from `data-oldest` to `data-version`, one per line. Both
+prints the compatible versions from `data-oldest` to `data-version`, one per line.
+This records compatibility, not which historical maps are still stored. Both
 `scripts/release.sh` and `scripts/deploy-cloudflare.sh` run it.
 
 ## What index.json records
@@ -177,13 +178,18 @@ built before that was recorded.
 
 - **A bad release on Cloudflare.** Check out the previous tag and run
   `scripts/deploy-cloudflare.sh`. The tag brings its own `deploy/data-version`, and that
-  map is still on R2.
+  map must be one of the retained maps listed by `node scripts/map-retention.mjs plan`.
+  Older tags may need their map rebuilt and uploaded under a new name. Old tags
+  whose deployment script predates retention should be rolled back through the
+  Cloudflare dashboard instead; then reconcile retention state before deploying again.
 - **A bad map on Cloudflare.** Revert the commit that changed `deploy/data-version` and
   release that as a patch. Nothing is uploaded or deleted.
-- **The beta.** Every `beta-<id>` map stays on R2, so a Worker version rolled back in
+- **The beta.** The current and previous distinct beta maps stay on R2. A Worker
+  version using either map, rolled back in
   Cloudflare's dashboard (Workers, `streets-of-prague-beta`, Deployments) comes back with
   the map it was built for. Or check out the earlier commit with its map in
-  `public/data` and run `scripts/deploy-cloudflare-beta.sh` again.
+  `public/data` and run `scripts/deploy-cloudflare-beta.sh` again. After a dashboard
+  rollback, reconcile retention state before deploying again.
 - **mbxp.** Check out the earlier commit and run
   `DATA_ID=<id> scripts/deploy-mbxp.sh`, with the id from that release's `data-id` file,
   to deploy it with the map it had. Without `DATA_ID` it takes the local map.
@@ -216,10 +222,54 @@ here even for a file that is cached.
 
 ## Keeping old maps
 
-Every tag depends on its map version staying on R2 unchanged, so versions are not
-deleted or overwritten. Each one is about 0.7 GB.
+R2 keeps the current and previous distinct map for production and for beta: at most
+four deployed maps, fewer when the sites share one. Code-only deployments do not
+rotate the previous map. A rollback swaps the current and previous maps. Older
+releases and browser tabs that still need a deleted map may no longer load it.
 
-R2 enforces this: the bucket has a lock rule, `keep-every-map-version`, that refuses to
-overwrite or delete any object, indefinitely. New versions upload as usual. To remove a
-version after all (a failed upload, or to free space), the rule has to be taken off
-first; `cf r2 buckets locks get streets-of-prague-data` shows it.
+`scripts/map-retention.mjs` wraps both Cloudflare deployment scripts. After a
+successful deployment it checks the live site's game and map against the build,
+records the new current/previous maps in R2 at `_retention/state.json`, and deletes
+older map folders. It reads both live sites before deleting and refuses cleanup if
+either disagrees with that record. Failed deployments and dry runs do not prune.
+Per-folder R2 locks protect the retained maps from deletion and overwriting;
+other map versions still use new names and immutable uploads.
+
+Uploads, beta dry runs, deployments and cleanup share an R2 mutex at
+`_retention/deploy.lock`, acquired with an atomic conditional S3 write. This prevents
+one deployment deleting another's upload. `scripts/upload-data.sh` records one staged
+production map, which also survives unrelated beta deployments until it is deployed
+or superseded by a newer explicit upload. A failed upload can leave that staged
+entry; resume it before deploying. The normal steady state is at most four maps.
+The helper needs `cf`, `rclone` with the existing `streets:` remote, and AWS CLI v2
+with conditional PutObject support. It reads S3 credentials from that remote without
+printing them or changing AWS configuration.
+
+Inspect or retry cleanup without redeploying the game:
+
+    node scripts/map-retention.mjs plan
+    node scripts/map-retention.mjs cleanup
+
+The first command only reads. The second uses the saved current/previous maps,
+verifies their indexes directly through S3, sets and checks their lock rules, then
+removes obsolete folders. It stops on missing maps, unknown folders, unexpected
+lock rules or live-site mismatches. An interrupted cleanup can be run again.
+
+The one-time migration from indefinite retention is:
+
+    node scripts/map-retention.mjs init <previous-prod-map> <previous-beta-map>
+    node scripts/map-retention.mjs init <previous-prod-map> <previous-beta-map> --apply
+
+Choose the previous distinct maps from historical deployments' `version.json`, not
+folder names or upload times. The first command previews the exact folders; `--apply`
+replaces the old blanket lock with per-map locks, saves the state and cleans up.
+Do not initialize an existing retention record again.
+
+If a process dies with the mutex held, first confirm no upload, deployment or cleanup
+is running on any machine. Inspect the owner with
+`rclone cat streets:streets-of-prague-data/_retention/deploy.lock`; only then remove
+that exact key with `rclone deletefile` and rerun the interrupted command. The lock
+has no automatic timeout because map uploads can take a long time. If a deployment
+went live before its state was saved, or someone rolled back through the dashboard,
+read both live `version.json` files and reconcile the saved current/previous maps
+before retrying; do not bypass the mismatch check.

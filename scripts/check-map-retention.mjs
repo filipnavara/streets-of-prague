@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { advance, lockRules, plan, retained, validateState } from './lib/map-retention.mjs';
+
+const state = { schema: 1, prod: { current: '2026-11-19', previous: '2026-11-15' }, beta: { current: 'beta-99a85aec8b20', previous: 'beta-efe4733a1e2e' } };
+const maps = retained(state);
+assert.equal(maps.length, 4);
+assert.deepEqual(plan(state, [...maps, '_retention', '2026-10-02', 'beta-27205fdd273b']).remove, ['2026-10-02', 'beta-27205fdd273b']);
+assert.deepEqual(advance(state, 'beta', state.beta.current), state, 'code-only deploy must not evict the previous distinct map');
+const next = advance(state, 'beta', 'beta-f2f6699f4fb0');
+assert.deepEqual(next.beta, { current: 'beta-f2f6699f4fb0', previous: state.beta.current });
+assert.deepEqual(next.prod, state.prod, 'beta deployment must preserve both production maps');
+assert.deepEqual(advance(state, 'prod', state.prod.previous).prod, { current: state.prod.previous, previous: state.prod.current }, 'rollback swaps the two maps');
+assert.equal(retained({ ...state, beta: { current: state.prod.current, previous: state.prod.previous } }).length, 2, 'shared maps count once');
+assert.throws(() => plan(state, maps.slice(1)), /missing/);
+assert.throws(() => plan(state, [...maps, 'backups']), /Unexpected/);
+assert.throws(() => validateState({ ...state, prod: { current: '../unsafe', previous: state.prod.previous } }), /Invalid/);
+assert.throws(() => validateState({ ...state, prod: { current: state.prod.current, previous: state.prod.current } }), /Invalid/);
+assert.throws(() => validateState({ ...state, schema: 2 }), /unsupported/);
+assert.throws(() => advance(state, 'preview', '2026-11-20'), /Invalid/);
+const staged = { ...state, pending: '2026-11-27b' };
+assert.equal(retained(staged).length, 5, 'a staged production upload survives unrelated beta cleanup');
+assert.equal(advance(staged, 'prod', '2026-11-27b').pending, undefined);
+assert.equal(advance(staged, 'beta', '2026-11-27b').pending, staged.pending, 'beta use must not unstage a planned production map');
+assert.deepEqual(lockRules(state).map((r) => r.prefix).sort(), maps.map((m) => `${m}/`).sort(), 'locks cover exact map folders including their trailing slash');
+assert.ok(lockRules(state).every((r) => r.enabled && r.condition.type === 'Indefinite'));
+console.log('Map retention: selection, shared maps, staged uploads, rollback, unchanged maps, lock prefixes and fail-closed validation passed.');

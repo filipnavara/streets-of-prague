@@ -54,7 +54,7 @@ It builds the current commit and deploys it as the assets-only Worker
 (`beta-<id>`). When the local map is file for file the one in `deploy/data-version`
 (after `upload-data.sh`), it uses that one by name instead. An unchanged map isn't sent again; a changed one is a whole new upload
 (about 1.4 GB, some minutes), and an interrupted one is finished by running it again.
-`--dry-run` uploads and builds but deploys nothing.
+`--dry-run` uploads and builds but deploys nothing and never prunes maps.
 
 **Notes for the beta.** The beta calls itself the test version: its start screen links to
 the regular game and lists what's different, from `deploy/beta-notes.json`. Before each
@@ -109,8 +109,11 @@ local map with every deploy, so it needs none of this.
    field older maps lack), set `deploy/data-oldest` to the new version in the same
    commit. `node scripts/check-data-versions.mjs` checks the three files agree.
 
-Never reuse or try to fix up a version name. The bucket has a lock rule and refuses to
-overwrite or delete anything; a corrected map gets a new name.
+Never reuse or try to fix up a version name. Retained maps have per-folder locks;
+a corrected map gets a new name. Successful deploys automatically keep the current
+and previous distinct map for each site and remove older maps. The helper serializes
+uploads and deployments, and preserves one staged production upload. See
+`docs/versioning.md`, "Keeping old maps", for inspection, cleanup and recovery.
 
 If the change altered the files' layout so that older code can't read the new map (or
 the new code the old map), raise `FORMAT` in `pipeline/layers.py` and `DATA_FORMAT` in
@@ -142,11 +145,15 @@ checked.
 
 - **Production, bad code:** check out the previous tag and run
   `scripts/deploy-cloudflare.sh`. The tag carries its own `deploy/data-version` and that
-  map is still on R2. Checking out a tag changes the branch state, so ask the user
+  map must still be retained (`node scripts/map-retention.mjs plan`). Tags whose
+  scripts predate retention should use the Cloudflare dashboard rollback instead,
+  followed by reconciling retention state. Checking out a tag changes the branch state, so ask the user
   first, and go back to main afterwards.
 - **Production, bad map:** revert the commit that changed `deploy/data-version`, push,
   and release that as a patch. Nothing is uploaded or deleted.
-- **Beta:** each release's map id is on the server in
+- **Cloudflare beta:** roll back to a Worker version using either retained beta map;
+  reconcile `_retention/state.json` with the live sites before the next deployment.
+- **Old mbxp beta:** each release's map id is on the server in
   `/home/jonas/deployments/streets-of-prague/releases/<commit>/data-id`, and the live
   one in `current-data`. From the earlier commit, run
   `DATA_ID=<id> scripts/deploy-mbxp.sh` to deploy it with the map it had.

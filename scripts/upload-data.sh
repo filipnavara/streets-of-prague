@@ -9,6 +9,9 @@ if [[ ! $VERSION =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ || ${2:---resume} != --resume ]
   echo 'Usage: scripts/upload-data.sh <version> [--resume]' >&2
   exit 1
 fi
+if [[ -z ${MAP_RETENTION_LOCKED:-} ]]; then
+  exec node scripts/map-retention.mjs upload scripts/upload-data.sh "$@"
+fi
 REMOTE=${R2_REMOTE:-streets:streets-of-prague-data}
 TARGET=$REMOTE/$VERSION
 node scripts/check-data-format.mjs public/data
