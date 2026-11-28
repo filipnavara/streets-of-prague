@@ -53,9 +53,57 @@ the early 2020s. The kinds have names (`KIND` in `src/map/furniture.ts`). Switch
 single surface atlas, loaded on first use in the street view.
 
 The worker stamps the solid footprints into the existing collision grid before
-parking. There is no new per-frame placement, physics pass or post-index scan.
-Furniture is static and cannot be knocked over. `&nofurniture` disables generation
-and collision for baseline comparisons; hiding meshes only measures rendering cost.
+parking. `&nofurniture` disables generation and collision for baseline comparisons;
+hiding meshes only measures rendering cost.
+
+Bins, the 1100 l containers, benches, poster cases, glass bells, bike stands, parking
+machines and street cabinets can be knocked loose (`KNOCKABLE`, plan 040). For those the worker also notes which grid cells only they
+made solid (`looseCells`, cell → what it was and which pieces). On the main thread
+`src/looseFurniture.ts` keeps each standing one as a rotated box. A car closing on one
+faster than its kind's `tough` frees its cells and throws it, and from then on it's a
+rigid box: it tumbles on its eight corners against the ground, bounces off walls, and
+sleeps once it's still. It's drawn by rewriting its own instance matrix in the tile's
+mesh, so both cameras show it, and it's back in place when its tile loads again. Each
+kind has its mass, how hard it's fixed down, its crash sound by material, whether it
+rolls on castors and what it spills (`MAKES`); the spill is thrown by `Debris.spill`.
+Once loose, a moving piece is tested against the cars near it (`LooseWorld.cars`; a
+traffic car counts as immovable) and once a frame against the other pieces. main.ts
+puts every loose piece in the obstacle hash as kind `piece` (`looseFurniture.each`):
+traffic passes it like a parked car, walkers and officers step round it, and trams
+ignore it and shove it aside (`sweep`). Traffic cars shove what they touch (`brush`).
+Someone on foot shoves loose pieces and knocks over the kinds with a `kick` speed
+(`kick`). The rest of the furniture is static. `scenarios/furniture-knock.ts` and
+`scenarios/furniture-aftermath.ts` check it.
+
+Sign posts go over like the lamp posts (`src/signFalls.ts`). The worker writes a traffic
+sign's or direction plate's post into the grid under its own owner number in `looseCells`
+(`POST_OWNER` and its index in the tile's `signPosts`), and gives each part of the merged
+sign mesh its range of vertices (`mergedArrays`: `ranges`, `postParts`). Each post is a
+`Post` in `src/posts.ts` with a `reach` of 0.5 m, where the grid stops a car. Knocked
+over, it frees its cells (`looseFurniture.release`) and its part of the mesh becomes a
+loose body (`looseFurniture.launch`: a box round its vertices, thrown by the blow), whose
+pose moves those vertices in the mesh each frame it moves. A gantry's posts stay fixed. A
+stop's sign (`src/stopSign.ts`) is a post while it's shown, and knocked over, a body
+that moves the whole sign (its matrix). A lamp post (`src/lamps.ts`) is a body the
+height of its pole, and the lamp is drawn where it has moved it (`Post.moved`). A café's
+chalkboard is drawn in its wall's close-up mesh (`map/streetFacade.ts`, `boards`: its
+foot and its runs of vertices), and is a light post only while that mesh is shown.
+`scenarios/sign-knock.ts` checks all three.
+
+Young and small trees snap the same way (`src/treeFalls.ts`). The worker's `stampTrunks`
+picks them (`SNAPS`, `YOUNG`, `SMALL_CONIFER`), notes their trunk cells in `looseCells` as
+`TREE_OWNER` and the tree's index, and lists them in `breakableTrees` with the ground,
+how hard they are to snap and the reach of their cells. Snapped, a tree's cells are
+freed and its instance matrix in the tile's trees is turned about its foot as it falls;
+`TreePool.refresh` copies the tile's trees into their pages again (from above, or sorted
+again into street trees and far crowns close up). Shrubs are flattened rather than felled
+(the last number in `breakableTrees`). `scenarios/tree-snap.ts` checks it.
+
+A stop shelter's glass (`src/shelterGlass.ts`) is the shelter's outline in the grid. The
+main thread finds each tile's shelters as the roofs job does (`shelterOf`), and a car
+closing on one faster than 3 m/s frees the outline's cells, except round the posts and
+the light box, and throws its crumbs (`Debris.spill('glass')`).
+`scenarios/shelter-glass.ts` checks it.
 
 ## Mapped street furniture
 

@@ -19,6 +19,8 @@
 | [037: Cars that mirror the street](037-cars-that-mirror-the-street.md) | Car paint and glass reflect a scene: a reflection shader for every tier, a band of surroundings from Codex-made street panoramas by kind of area, and a reflection probe of the real street on Ultra | DONE (27 October 2026) |
 | [038: Bus timetables](038-bus-timetables.md) | Scheduled departures by platform, then a scheduled spawning pilot on line 227 | DEPARTURE BOARD BUILT LOCALLY |
 | [039: Street detail in first person](039-street-detail-in-first-person.md) | Small objects at eye level from comparing first-person frames with street panoramas: kerbside furniture, wall attachments, paving, street life; phone boxes removed; tiers for each | PROPOSED |
+| [040: Knockable furniture, own physics](040-knockable-furniture-own-physics.md) | Bins, containers, benches, poster cases, glass bells, bike stands, parking machines and cabinets come loose when hit and tumble as rigid boxes in a small simulation of our own; sounds by material, bins and bells spill; pieces hit cars and each other, traffic and people go round them, kicked on foot | BUILT, merged (also signs, chalkboards, small trees, shrubs, bollards, post boxes, planters, shelter glass; lamps and signs fall as loose bodies; swinging lids open) |
+| [041: Knockable furniture with Rapier](041-knockable-furniture-rapier.md) | The same with the Rapier physics engine: a patch of static world built round moving pieces, cars as kinematic proxies, pieces that stack and hit each other | NOT NEEDED FOR NOW (040 was built instead) |
 
 ### Overnight status, 3 October 2026
 

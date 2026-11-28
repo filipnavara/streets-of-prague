@@ -944,6 +944,48 @@ The metro ride uses its overhead cutaway camera.
   still rolling faster than a walk is left at once, without the door, and vehicles
   built from boxes (buses, lorries, the fire engine, the ambulance, the dustcart) have no door to
   swing: you step up to the cab and in.
+- **Street furniture.** Bins, recycling containers, glass bells, benches, poster cases
+  and concrete planters come loose when a car hits them hard enough: a bin, a container
+  or a glass bell at about 8 km/h, a planter at 11 (it's heavy: it costs the car a lot of
+  speed and slides), a poster case at 15, a bench at 18. Bike stands, parking machines,
+  street cabinets, bollards and post boxes are bolted down and need about 22–25 km/h. They're thrown on ahead of
+  the car, tumble and come to rest however they land, and a car that runs into one
+  again shoves it along. A container standing on its castors rolls. The car loses little
+  speed to a bin and much more to a parking machine. A bin hit hard spills its rubbish,
+  a container that goes over spills some, and a glass bell spills broken bottles. Each
+  sounds like what it's made of: steel, timber or glass. Slower, they stop the car like
+  anything else. One thrown at a parked car dents it and bounces off, and one thrown at
+  another knocks it on. Traffic waits for a piece lying in the road or goes round it,
+  and only after a wait edges past at a crawl, nudging it aside. People walk round it,
+  and a tram shoves it off the track. On foot you can run a bin over, walk a container
+  away on its castors and kick a loose piece along; a heavy one hardly moves. They
+  stand again once their tile has been out of range and comes back
+  (`src/looseFurniture.ts`, `docs/furniture.md`).
+- **Signs.** Like the lamp posts, the traffic signs' posts and the direction plates and
+  boards go over when a car hits them hard enough (about 13 km/h for a sign, 16 for a
+  board); slower, they stop it. Knocked over, a sign (like a lamp post, a stop's sign
+  and a chalkboard) comes loose: it's thrown, tumbles and comes to rest however it
+  lands, as the loose furniture does, and can be shoved on; its grid cells are freed so
+  the car carries on. A tram or bus stop's sign goes
+  over at about 15 km/h. A café's or bakery's chalkboard (drawn close up only) goes over
+  at a walking pace, or when you run into it on foot. Gantries over the road stay up.
+  The signs stand again when their tile is made again, a stop's sign once it's out of
+  view, a chalkboard once its wall is drawn again (`src/signFalls.ts`,
+  `src/stopSign.ts`).
+- **Trees.** A young street tree (a crown under about 2.2 m across its radius, a thin
+  stem) snaps at its foot when a car hits it at about 20 km/h, and a small one (up to
+  3.2 m) at about 32 km/h; small conifers at about 22. It falls the way the car was going,
+  trunk and crown, and lies across the street until its tile is made again. The car
+  loses a quarter to a half of its speed. A car ploughs through a shrub from about 9 km/h,
+  pressing it flat. Bigger and old trees stand whatever hits them (`src/treeFalls.ts`).
+- **Stop shelters.** A car into a shelter at more than about 11 km/h shatters its glass
+  (not drawn, but there): heard breaking, its crumbs thrown, and the car goes on in
+  under the roof; the posts and the light box stay solid. Slower, the glass stops it
+  (`src/shelterGlass.ts`).
+- **Lamp posts** go over when a car hits one at about 18 km/h, and come loose: the pole
+  is thrown on, tumbles and lies where it lands, its light out (`src/lamps.ts`,
+  `looseFurniture.launch`). The tram wires' poles still fall as before, scripted, with
+  their span wire.
 - **Lamps.** A hard knock (from about 16 km/h) smashes the headlamp or tail lamp it lands
   on, which then stays dark and lights nothing at night; the headlamps behind a police
   ram frame never break. The tail lamps light up when a car brakes, by day as well
@@ -2591,6 +2633,20 @@ record the measurements, merge decisions and pending landmark asset activation.
   tile, and with `--crossings` the graph's edges and the gates that a wall or a fence
   closes. Rebuild the `ground` layer to get them, then `ipr_buildings.py` and
   `ipr_terrain.py`, which depend on it.
+- **Street railings and chains** (`src/map/railingPlaces.ts`, `src/map/railings.ts`): the
+  survey's railings (`kind: "railing"`; on maps built before it, a surveyed fence 1 m
+  high) are modelled, not painted on a card: steel tube posts at most 2 m apart, a top
+  rail and a second one a little under half way up. In the historic core (Staré Město,
+  Malá Strana, Hradčany) they are anthracite; elsewhere about two in three are Prague's
+  old red and white (white posts, a white band centred on each and red between), the rest anthracite, the same along a 40 m stretch. Where the
+  survey breaks a group of railings at every bollard (most of it in spans of 1 to 2.8 m,
+  and any group within 4 m of such a one that is short too), it is a chain hung between
+  cast-iron bollards 0.76 m tall, as round the Hus memorial. On most zebras over a trunk
+  to tertiary road a railing stands 0.45 m behind each kerb on both sides, from 2.1 m off
+  the zebra's middle for up to 7 m, as far as the pavement goes. The colours, and that
+  those railings stand there, are made up. Fences in the core are iron bars. Done in the
+  tile worker from the tile's data, so older maps get them without a rebuild. A car
+  knocks a section over like a fence.
 - **Crash barriers** are a third kind of the same sections (`kind: "guard_rail"` in a
   tile's `fences`): a steel beam 0.75 m high on a post every 2 m. They come from OSM's
   `barrier=guard_rail` where it is mapped (not those on a bridge or with a `layer` above

@@ -20,6 +20,15 @@ export const KIND = {
 export type FurnitureKind = (typeof KIND)[keyof typeof KIND];
 // Kinds that lie flat in the ground and stop nobody.
 export const FLAT_FURNITURE = new Set<number>([KIND.stolperstein, KIND.treeGrate]);
+// Kinds a car can knock loose (src/looseFurniture.ts): the tile worker notes which grid
+// cells only these made solid, so they can be freed when they come loose.
+export const KNOCKABLE = new Set<number>([KIND.bench, KIND.bin, KIND.paper, KIND.plastic, KIND.cartons, KIND.metal, KIND.posterCase,
+  KIND.glass, KIND.clearGlass, KIND.bikeStand, KIND.parkingMachine, KIND.cabinet, KIND.bollard, KIND.postBox, KIND.planter]);
+// A sign post's owner number in the worker's looseCells: this plus its index in the tile's
+// signPosts (furniture's are its spot indices, far below).
+export const POST_OWNER = 1 << 20;
+// And a tree's a car can snap (src/treeFalls.ts): this plus its index in the tile's trees.
+export const TREE_OWNER = 1 << 21;
 // pipeline/build_street_furniture.py's kinds, by name.
 export const MAPPED: Record<string, FurnitureKind> = {
   bin: KIND.bin, 'bike stand': KIND.bikeStand, 'parking machine': KIND.parkingMachine, bollard: KIND.bollard, 'post box': KIND.postBox,

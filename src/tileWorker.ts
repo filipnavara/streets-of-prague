@@ -17,9 +17,10 @@ import { planDetails, partArrays } from './map/roofDetails.ts';
 import type { DetailArrays, RoofSite } from './map/roofDetails.ts';
 import { iprRoofSites } from './map/iprRoofs.ts';
 import { fenceArrays } from './map/fences.ts';
+import { streetRailings } from './map/railingPlaces.ts';
 import { shedArrays, shedCorners } from './map/sheds.ts';
 import { treeInstances } from './map/vegetation.ts';
-import { furnitureInstances, furnitureMatrices, FURNITURE_SIZE, FLAT_FURNITURE, KIND, mappedSpots, treeGrates } from './map/furniture.ts';
+import { furnitureInstances, furnitureMatrices, FURNITURE_SIZE, FLAT_FURNITURE, KNOCKABLE, POST_OWNER, TREE_OWNER, KIND, mappedSpots, treeGrates } from './map/furniture.ts';
 import { onPolygons } from './map/geo.ts';
 import { signPosts, signGeometry } from './map/signs.ts';
 import { directionGeometry } from './map/directions.ts';
@@ -354,12 +355,32 @@ function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: S
 }
 
 // Keep the owner of cells that would be free without one particular trunk.
-function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count }: LandResult['trees']) {
-  const owners = new Map<number, TreeTrunk>();
+// The trees a car can snap (src/treeFalls.ts): broadleaf ones with a crown no wider than
+// this (radius, m), the young ones (under YOUNG) more easily, and small conifers; and the
+// shrubs, which a car ploughs through, flattening them. The big and old trees stand
+// whatever hits them.
+const SNAPS = 3.2, YOUNG = 2.2, SMALL_CONIFER = 2;
+// m/s into it that snaps it, the share of the car's speed it takes, and how it goes down
+// (0 falls over, 1 is flattened).
+const SNAP = { young: [5.5, 0.25, 0], small: [9, 0.45, 0], conifer: [6, 0.3, 0], shrub: [2.5, 0.15, 1] } as const;
+
+// The trunks into the grid. Those of trees a car can snap are noted in looseCells as
+// TREE_OWNER and their index, and listed in `breakable`: [index, ground, tough, give, reach,
+// how it goes down] each.
+function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shrubs, conifers }: LandResult['trees'], looseCells: Map<number, number[]>,
+  ground: (x: number, y: number) => number, breakable: number[]) {
+  const owners = new Map<number, TreeTrunk>(), broadleaf = count - big - shrubs - conifers;
   for (let i = 0; i < count; i++) {
     const e = matrices.subarray(i * 16, i * 16 + 16);
     const x = e[12], y = -e[14];
-    const rad = 0.35 + Math.hypot(e[0], e[1], e[2]) * 0.06;
+    const crown = Math.hypot(e[0], e[1], e[2]);
+    const rad = 0.35 + crown * 0.06;
+    const snap = crown < 0.5 ? null : i < broadleaf && crown <= SNAPS ? (crown < YOUNG ? SNAP.young : SNAP.small)
+      : i >= count - conifers ? (crown <= SMALL_CONIFER ? SNAP.conifer : null)
+      : i >= broadleaf + big ? SNAP.shrub : null;
+    const owner = snap ? TREE_OWNER + i : -1;
+    // (Its reach: as far out as its cells go, a cell's half diagonal past its radius.)
+    if (snap) breakable.push(i, ground(x, y), snap[0], snap[1], rad + 0.4, snap[2]);
     const [u, v] = geo.px(x, y, RES);
     const col = Math.floor(u), row = Math.floor(v);
     // Include the corners of the raster cells in the clearance test.
@@ -371,8 +392,13 @@ function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count }: LandRe
         const cu = col + k, cv = row + j;
         if (cu < 0 || cv < 0 || cu >= grid.w || cv >= grid.h) continue;
         const cell = cv * grid.w + cu;
-        if (grid.cells[cell] === 0) owners.set(cell, trunk);
+        const was = grid.cells[cell], shared = looseCells.get(cell);
+        if (was === 0) owners.set(cell, trunk);
         else owners.delete(cell); // Another trunk, wall, or fixture also blocks it.
+        // (A tree that snaps frees its cells, unless something fixed holds them too.)
+        if (owner >= 0 && was === 0) looseCells.set(cell, [0, owner]);
+        else if (owner >= 0 && shared) shared.push(owner);
+        else looseCells.delete(cell);
         grid.cells[cell] = 255;
       }
     }
@@ -401,7 +427,8 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
   const walls = joinWalls(wallArrays(data, hAt), parapetArrays(edges));
-  const fences = fenceArrays(data, hAt);
+  // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
+  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt);
   const sheds = shedArrays(data.sheds, hAt);
   const grid = tileGrid(geo, data, seeds, edges);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
@@ -423,35 +450,52 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
   // The traffic signs (map/signs.ts): off the carriageway, a few to a post, or on the wall.
   // And the direction plates and boards (map/directions.ts).
   let signs: LandResult['signs'] = null, directions: LandResult['directions'] = null;
-  const posts: { x: number; y: number }[] = [];
+  // (Each post: the ground it stands on, which mesh (0 the signs, 1 the direction plates)
+  // and which part of it it holds up, -1 a gantry's, that can't be knocked over.)
+  const posts: { x: number; y: number; z: number; mesh: number; part: number }[] = [];
   if (ground && (data.signs?.points.length || data.directions?.length)) {
     const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     const inside = onPolygons(data.buildings.map(b => b.rings));
     if (data.signs?.points.length) {
       const standing = signPosts(data.signs.points, data.signs.names, onRoad, inside, hAt);
       signs = signGeometry(standing, data.signs.names, data.signs.cols);
-      for (const p of standing) if (!p.wall) posts.push(p);
+      standing.forEach((p, i) => { if (!p.wall) posts.push({ x: p.x, y: p.y, z: p.z, mesh: 0, part: i }); });
     }
     if (data.directions?.length) {
       directions = directionGeometry(data.directions, onRoad, inside, hAt);
-      for (let i = 0; directions && i < directions.posts.length; i += 4) if (!directions.posts[i + 2]) posts.push({ x: directions.posts[i], y: directions.posts[i + 1] });
+      for (let i = 0; directions && i < directions.posts.length; i += 4) {
+        if (directions.posts[i + 2]) continue;
+        const x = directions.posts[i], y = directions.posts[i + 1];
+        posts.push({ x, y, z: hAt(x, y), mesh: 1, part: directions.postParts[i / 4] });
+      }
     }
   }
   // The same solid-cell convention as tree trunks, stamped before parking.
   // (A sign post as a 12 cm square.)
-  const solid = [...furniture.spots.filter(p => !FLAT_FURNITURE.has(p.kind)).map(p => ({ x: p.x, y: p.y, angle: p.angle, size: FURNITURE_SIZE[p.kind] })),
-    ...posts.map(p => ({ x: p.x, y: p.y, angle: 0, size: [0.06, 0.06] as const }))];
+  // (`spot`: the index in furniture.spots of a piece a car can knock loose, POST_OWNER and
+  // its index in `posts` for a sign post one can knock over, else -1.)
+  const solid = [...furniture.spots.flatMap((p, spot) => FLAT_FURNITURE.has(p.kind) ? [] : [{ x: p.x, y: p.y, angle: p.angle, size: FURNITURE_SIZE[p.kind], spot: KNOCKABLE.has(p.kind) ? spot : -1 }]),
+    ...posts.map((p, k) => ({ x: p.x, y: p.y, angle: 0, size: [0.06, 0.06] as const, spot: p.part >= 0 ? POST_OWNER + k : -1 }))];
+  const signPostList = new Float32Array(posts.flatMap(p => [p.x, p.y, p.z, p.mesh, p.part]));
+  // The cells only knockable pieces made solid: cell → [what the cell was, the spots…].
+  const looseCells = new Map<number, number[]>(), fixed = new Set<number>();
   for (const p of solid) {
     const [hx, hy] = p.size, c = Math.cos(p.angle), s = Math.sin(p.angle);
     const [u, v] = geo.px(p.x, p.y, RES), rad = Math.hypot(hx, hy) + 0.35, R = Math.ceil(rad * RES);
     for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
       const col = Math.floor(u) + i, row = Math.floor(v) + j;
       const x = (col + 0.5) / RES - geo.ox - p.x, y = geo.H - (row + 0.5) / RES - geo.oy - p.y;
-      if (Math.abs(c * x + s * y) <= hx + 0.15 && Math.abs(-s * x + c * y) <= hy + 0.15 && col >= 0 && row >= 0 && col < grid.w && row < grid.h) grid.cells[row * grid.w + col] = 255;
+      if (Math.abs(c * x + s * y) <= hx + 0.15 && Math.abs(-s * x + c * y) <= hy + 0.15 && col >= 0 && row >= 0 && col < grid.w && row < grid.h) {
+        const cell = row * grid.w + col, was = grid.cells[cell], owners = looseCells.get(cell);
+        if (p.spot < 0 || (was === 255 && !owners) || fixed.has(cell)) { looseCells.delete(cell); fixed.add(cell); } // a wall or a post blocks it too
+        else if (owners) { if (!owners.includes(p.spot)) owners.push(p.spot); } else looseCells.set(cell, [was, p.spot]);
+        grid.cells[cell] = 255;
+      }
     }
   }
-  const trunkCells = stampTrunks(grid, geo, trees);
-  return { trees, walls, fences, sheds, furniture, signs, directions, cells: grid.cells, trunkCells, masks: structures.map((l) => levelMask(box, l.polys, l.level)) };
+  const breakable: number[] = [];
+  const trunkCells = stampTrunks(grid, geo, trees, looseCells, hAt, breakable);
+  return { trees, walls, fences, sheds, furniture, signs, directions, signPosts: signPostList, breakableTrees: new Float32Array(breakable), cells: grid.cells, trunkCells, looseCells, masks: structures.map((l) => levelMask(box, l.polys, l.level)) };
 }
 
 function isRequest(value: unknown): value is WorkerRequest {

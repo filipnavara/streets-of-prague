@@ -150,6 +150,16 @@ export interface LandResult {
   sheds: ShedBuffers;
   cells: Uint8Array;
   trunkCells: Map<number, TreeTrunk>;
+  // Cells only knockable pieces of furniture made solid: cell → [the cell's value without
+  // them, their spot indices…] (src/looseFurniture.ts frees one once they've all come loose).
+  looseCells: Map<number, number[]>;
+  // The sign posts a car can knock over (src/signFalls.ts): x, y, the ground, the mesh (0 the
+  // signs, 1 the direction plates) and the part of it the post holds up (-1: a gantry's,
+  // fixed). The k-th's cells are in looseCells as POST_OWNER + k.
+  signPosts: Float32Array;
+  // The trees a car can snap and the shrubs it flattens (src/treeFalls.ts): [index in
+  // trees, ground, tough, give, reach, 0 falls over / 1 flattened] each. Their trunks' cells are in looseCells as TREE_OWNER + index.
+  breakableTrees: Float32Array;
   masks: LevelMask[];
 }
 
@@ -173,7 +183,7 @@ export interface WorkerJobs {
   // The tile's raised kerbs (kerbDrop.ts): its carriageway, and its bridges and tunnels.
   kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][] };
   land: {
-    data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
+    data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; crossings: Point2[][]; roadEdges: GroundRoadEdge[]; bbox: Bounds; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
     seeds: Float64Array; ground: HeightGrid | null; bridges: HeightGrid[];
     // The bridges and tunnels to rasterise, each a level to get about on (ground.ts).
     box: Bounds; structures: TileStructure[];

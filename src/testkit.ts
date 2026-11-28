@@ -3,6 +3,8 @@ import { lookAround, type Eyes } from './streetView.ts';
 import { Car, COURIER_BOXES } from './car.ts';
 import { courierLook } from './figures.ts';
 import { posts } from './posts.ts';
+import { looseFurniture } from './looseFurniture.ts';
+import { FURNITURE_SIZE } from './map/furniture.ts';
 import { fences } from './fences.ts';
 import type { Post } from './posts.ts';
 import type { Point2 } from './map/geo.ts';
@@ -36,6 +38,10 @@ import type { Hit } from './pistol.ts';
 import { gunOn, setGun } from './pistol.ts';
 import { upgrade } from './save.ts';
 import { onCrash } from './impacts.ts';
+import { signFalls } from './signFalls.ts';
+import { treeFalls } from './treeFalls.ts';
+import { shelterGlass } from './shelterGlass.ts';
+import type { StopSign } from './stopSign.ts';
 
 // Test API for scenarios (scenarios/*.ts), the developer panel and scripts/scene.mjs,
 // as window.__test. Positions are latitude/longitude in and out, headings are compass
@@ -124,7 +130,7 @@ interface Game {
   viewRadius: () => number;
   offscreen: (x: number, y: number) => boolean;
   canvas: HTMLElement; fov: number;
-  stopWaiting: StopWaiting; tours: Tours; busStops: BusStops; busDoorKey: () => void;
+  stopWaiting: StopWaiting; tours: Tours; busStops: BusStops; tramStops: { signs: { x: number; y: number; shown: boolean; mesh: StopSign | null }[] }; busDoorKey: () => void;
   wallet: Wallet; police: Police; health: Health; clock: Clock; fires: Fires; brigade: Brigade; ambulances: Ambulances; refuse: Refuse; traffic: Traffic; crowd: { people: { state: string; x: number; y: number; pace: number }[] }; hurtNearest: (grave?: boolean) => Pedestrian | null; switchBeacon: (c: Car) => void;
   weather: { set: (k: Kind | 'auto') => void; kind: () => string };
   season: { set: (when: string | number) => void; date: () => string };
@@ -162,6 +168,39 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
   // post stays down for the rest of the game, and a later scenario at the same place found
   // none left with a clear run up to it.
   const aimed: Post[] = [];
+  // Whether there's a clear run of `back` m up to `p` and `beyond` m past it for the car
+  // you're in (not through walls, fences, posts, other cars or trams; with `through`, it
+  // may go through furniture it would knock loose); `own(dx, dy)` says what's the target
+  // itself. If so the car is put at the start of the run, facing it.
+  const aimRun = (p: { x: number; y: number; z: number }, back: number, beyond: number, through: boolean, own: (dx: number, dy: number) => boolean) => {
+    const c = g.car();
+    if (!c) throw new Error('Not in a car');
+    const W = c.spec.W / 2 + 0.6, cells = g.grid.view?.(c) ?? g.grid; // (with the doorsteps the car meets)
+    const others = g.carsNear(p.x, p.y, back + beyond + 6).filter((o) => o !== c);
+    const trams = g.tramsNear(p.x, p.y, back + beyond + 30);
+    // (And the furniture lying loose there, knocked over by an earlier run: hitting it
+    // would turn the car off its line.)
+    const lying = looseFurniture.pieces().filter((b) => Math.hypot(b.x - p.x, b.y - p.y) < back + beyond + 6);
+    for (let a = 0; a < 16; a++) {
+      const h = (a * Math.PI) / 8, cos = Math.cos(h), sin = Math.sin(h);
+      let ok = true;
+      for (let s = -beyond; s <= back + c.spec.L / 2 && ok; s += 0.25) {
+        for (let off = -W; off <= W + 0.01; off += 0.25) {
+          const x = p.x - cos * s - sin * off, y = p.y - sin * s + cos * off;
+          if (own(x - p.x, y - p.y)) continue;
+          ok &&= (cells.at(x, y) === 0 || (through && looseFurniture.standsAt(x, y))) && Math.abs(g.ground(x, y) - p.z) < 0.6 && !fences.blocks(x, y, 0.4, -10) && !posts.near(x, y, 0.4).length;
+        }
+        const x = p.x - cos * s, y = p.y - sin * s;
+        ok &&= others.every((o) => o.gap(x, y) > W + 0.3);
+        ok &&= trams.every((body) => body.circles.every(([tx, ty]) => Math.hypot(x - tx, y - ty) >= W + 1.25 + 4));
+        ok &&= lying.every((b) => Math.hypot(x - b.x, y - b.y) > W + 0.8);
+      }
+      if (!ok) continue;
+      Object.assign(c, { x: p.x - cos * back, y: p.y - sin * back, h, vx: 0, vy: 0, w: 0 });
+      return true;
+    }
+    return false;
+  };
   const kit = {
     PLACES,
     // The live game's clock: paused, or running at this speed (0.25 = slow motion).
@@ -947,7 +986,8 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // aimAt, which this leaves the car set for, `beyond` too): a lamp between parked cars has none.
     post(r = 60, runUp = 0, beyond = 0): Post | null {
       const m = g.me();
-      const near = posts.near(m.x, m.y, r).filter((p) => !p.down).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      // (Lamp posts and the tram wires' poles: not the signs, trees and the rest, which are posts too.)
+      const near = posts.near(m.x, m.y, r).filter((p) => !p.down && p.shades !== false).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
       if (!runUp) return near[0] ?? null;
       for (const p of near) { try { return kit.aimAt(p, runUp, beyond); } catch { /* the next one */ } }
       return null;
@@ -983,6 +1023,74 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       }
       throw new Error('No clear run up to that post');
     },
+
+    // The nearest standing piece of furniture a car can knock loose (looseFurniture.ts) of
+    // `kind` (map/furniture.ts's KIND) within r m with a clear run of `back` m up to it and
+    // `beyond` m past it, the car put at the start of the run facing it. Null: none.
+    // `through`: the run may go through other furniture the car would knock loose too.
+    piece(kind: number, r = 300, back = 16, beyond = 10, through = false) {
+      const m = g.me();
+      const list = looseFurniture.standingNear(m.x, m.y, r).filter((s) => s.kind === kind)
+        .sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      for (const p of list) {
+        const [hx, hy] = FURNITURE_SIZE[p.kind], c = Math.cos(p.angle), s = Math.sin(p.angle);
+        // (Not the piece itself.)
+        if (aimRun(p, back, beyond, through, (dx, dy) => Math.abs(dx * c + dy * s) < hx + 0.5 && Math.abs(-dx * s + dy * c) < hy + 0.5)) return p;
+      }
+      return null;
+    },
+    // The same for the nearest sign post a car can knock over (signFalls.ts).
+    signPost(r = 300, back = 16, beyond = 10) {
+      const m = g.me();
+      const list = signFalls.standingNear(m.x, m.y, r).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      for (const p of list) if (aimRun(p, back, beyond, false, (dx, dy) => Math.hypot(dx, dy) < 0.9)) return p;
+      return null;
+    },
+    // The nearest tram or bus stop sign in view with a clear run up to it, the car aimed at it.
+    stopSign(r = 150, back = 14, beyond = 8) {
+      const m = g.me();
+      const list = [...g.busStops.shown, ...g.tramStops.signs.filter((s) => s.shown)].filter((s) => Math.hypot(s.x - m.x, s.y - m.y) < r)
+        .sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      for (const s of list) {
+        const p = { x: s.x, y: s.y, z: g.ground(s.x, s.y) };
+        if (aimRun(p, back, beyond, false, (dx, dy) => Math.hypot(dx, dy) < 0.9)) return { ...p, sign: s.mesh! };
+      }
+      return null;
+    },
+    // The cafés' chalkboards drawn within r m of (x, y) (close up only): where, and whether down.
+    boardsNear(x: number, y: number, r: number) { return signFalls.boardsNear(x, y, r).map((p) => ({ x: p.x, y: p.y, down: !!p.down })); },
+    // The nearest tree a car can snap (treeFalls.ts) no harder to snap than `tough` m/s, with a
+    // clear run up to it, the car aimed at it. And whether one is down.
+    // (`least`: no easier than that: a young tree, not a shrub.)
+    snappable(r = 300, back = 16, beyond = 10, tough = Infinity, least = 0) {
+      const m = g.me();
+      const list = treeFalls.standingNear(m.x, m.y, r).filter((p) => p.tough <= tough && p.tough >= least).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      for (const p of list) if (aimRun(p, back, beyond, false, (dx, dy) => Math.hypot(dx, dy) < p.reach + 0.45)) return p;
+      return null;
+    },
+    treeDown(x: number, y: number) { return treeFalls.downAt(x, y); },
+    // The nearest stop shelter with a clear run up to its glass, the car aimed at its middle;
+    // and whether a shelter's glass is broken.
+    shelter(r = 300, back = 14, beyond = 6) {
+      const m = g.me();
+      const list = shelterGlass.near(m.x, m.y, r).filter((s) => !s.broken).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      for (const s of list) {
+        const own = (dx: number, dy: number) => Math.abs(dx * s.c + dy * s.s) < s.length / 2 + 0.9 && Math.abs(-dx * s.s + dy * s.c) < s.depth / 2 + 0.9;
+        if (aimRun({ x: s.x, y: s.y, z: g.ground(s.x, s.y) }, back, beyond, false, own)) return s;
+      }
+      return null;
+    },
+    shelterBroken(x: number, y: number) { return !!shelterGlass.near(x, y, 0.1)[0]?.broken; },
+    // The sign posts still standing within r m of (x, y) that a car could knock over.
+    signPostsNear(x: number, y: number, r: number) { return signFalls.standingNear(x, y, r); },
+    // The furniture knocked loose so far: where each piece is and which way up (1 upright).
+    pieces() { return looseFurniture.pieces(); },
+    // The standing piece nearest (x, y) within r m (of a kind) set loose where it stands:
+    // its index in pieces(), or -1. And a loose one put upright at (x, y), thrown (vx, vy).
+    freePiece(x: number, y: number, r = 3, kind?: number) { return looseFurniture.free(x, y, r, kind); },
+    placePiece(i: number, x: number, y: number, vx = 0, vy = 0) { looseFurniture.place(i, x, y, vx, vy); },
+    // The furniture still standing within r m of (x, y) that a car could knock loose.
+    standingNear(x: number, y: number, r: number) { return looseFurniture.standingNear(x, y, r); },
 
     // The nearest top edge of a step in the ground (a quay wall, a retaining wall) within
     // r m that drops `drop` m or more, with a clear, level run of `back` m up to it:

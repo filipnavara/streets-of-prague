@@ -88,6 +88,10 @@ import { groundSamples, groundDepthView, tunnelEarthView, retainTilePrograms } f
 import { CUTAWAY, DIG, WEATHER_DETAIL, TREE_SWAY } from './shading.ts';
 import { streetHedges } from './streetHedges.ts';
 import { fences } from './fences.ts';
+import { looseFurniture } from './looseFurniture.ts';
+import { treeFalls } from './treeFalls.ts';
+import { shelterGlass } from './shelterGlass.ts';
+import { posts } from './posts.ts';
 import { streetGrass, type GrassGround } from './streetGrass.ts';
 import type { LitterGround } from './streetLitter.ts';
 import { setupDev, watchTransitWhileWaiting } from './dev.ts';
@@ -168,7 +172,8 @@ import { Hitches } from './hitches.ts';
 import { benchPause } from './benchpause.ts';
 import type { Testkit } from './testkit.ts';
 
-interface Obstacle { x: number; y: number; z?: number; r: number; vx: number; vy: number; kind: string; car?: Car }
+// (`key`: what it is part of, when it's not a car: a piece of furniture lying loose.)
+interface Obstacle { x: number; y: number; z?: number; r: number; vx: number; vy: number; kind: string; car?: Car; key?: object }
 type InputKey = 'up' | 'down' | 'left' | 'right' | 'run' | 'brake' | 'jump';
 interface Controls { move: number; turn: number; run: boolean; brake: boolean; jump: boolean; aim: { h: number; mag: number } | null }
 
@@ -472,6 +477,13 @@ async function main() {
   // Leaving out what the buildings hide in the street views (docs/occlusion-culling.md);
   // ?cull=0 draws everything.
   const culler = params.get('cull') !== '0' ? new Culler(scene, world) : null;
+  // The furniture a car knocks loose falls on the ground of the level it was hit on, and
+  // bounces off the walls in the collision grid (looseFurniture.ts).
+  looseFurniture.world = {
+    ground: (x, y, level) => world.surfaceAt(x, y, level),
+    grid: (x, y) => world.tileAt(x, y)?.grid,
+    cars: (x, y, r, out) => carsNear(x, y, r, out),
+  };
   // Where the street view's blades of grass stand (streetGrass.ts): on what sounds like
   // grass underfoot, in the open, and not inside a hedge.
   const grassGround: GrassGround = {
@@ -1126,7 +1138,7 @@ async function main() {
     // Officers on foot go round cars and trams (see obstacles below).
     bodyAt: (x, y, r, skip) => {
       for (const o of obstacles(x, y, r + 3)) {
-        if (o.kind !== 'tram' && (!o.car || o.car === skip)) continue;
+        if (o.kind !== 'tram' && o.kind !== 'piece' && (!o.car || o.car === skip)) continue;
         if (Math.hypot(o.x - x, o.y - y) < o.r + r) return true;
       }
       return false;
@@ -2243,6 +2255,14 @@ async function main() {
     const a = e.a instanceof Car ? e.a : null;
     fires.debris.hit(e, ground(e.x, e.y, a) + (a ? Math.min(0.9, a.spec.H * 0.38) : 0.6), (x, y) => ground(x, y, a));
   });
+  // A knocked bin's rubbish and a glass bell's bottles, near the camera (looseFurniture.ts).
+  looseFurniture.onSpill = (e) => {
+    if (Math.hypot(e.x - camPos.x, e.y + camPos.z) < Debris.NEAR) fires.debris.spill(e.what, e.x, e.y, e.z, e.vx, e.vy, e.n, (x, y) => ground(x, y, null));
+  };
+  // A stop shelter's glass, shattered: its crumbs (shelterGlass.ts).
+  shelterGlass.onShatter = (e) => {
+    if (Math.hypot(e.x - camPos.x, e.y + camPos.z) < Debris.NEAR) fires.debris.spill('glass', e.x, e.y, ground(e.x, e.y, null), e.vx, e.vy, e.n, (x, y) => ground(x, y, null));
+  };
   const brigade: Brigade = new Brigade({
     scene, police, grid, fires, kit, height: ground, rng: seeded, edgesNear, offscreen, viewRadius,
     bodyAt: (x, y, r, skip) => police.bodyAt(x, y, r, skip),
@@ -2406,9 +2426,17 @@ async function main() {
   const obstacle = (x: number, y: number, z: number | undefined, r: number, vx: number, vy: number, kind: string, car?: Car) => {
     const o = pool[pooled++];
     if (!o) { const n: Obstacle = { x, y, z, r, vx, vy, kind, car }; pool.push(n); return n; }
-    o.x = x; o.y = y; o.z = z; o.r = r; o.vx = vx; o.vy = vy; o.kind = kind; o.car = car;
+    o.x = x; o.y = y; o.z = z; o.r = r; o.vx = vx; o.vy = vy; o.kind = kind; o.car = car; o.key = undefined;
     return o;
   };
+  // A piece of furniture lying loose: in the way of the traffic and the people on foot.
+  const pieceObstacle = (x: number, y: number, z: number, r: number, vx: number, vy: number, key: object) => {
+    const o = obstacle(x, y, z, r, vx, vy, 'piece');
+    o.key = key;
+    hash.add(o);
+    carHash.add(o);
+  };
+  const kickBack: [number, number] = [0, 0];
   const person = (p: { x: number; y: number; gz?: number; vx: number; vy: number }) => hash.add(obstacle(p.x, p.y, p.gz, 0.4, p.vx, p.vy, 'person'));
   // (The car's circles as `circles()` places them, without making the list.)
   const pushCar = (h: SpatialHash<Obstacle>, c: Car) => {
@@ -2519,6 +2547,18 @@ async function main() {
       if (vr?.active && walker.down <= 0) walker.h = vr.headH;
       const x = walker.x, y = walker.y;
       walker.update(dt, eyes ? { ...ctl, strafe: true } : ctl);
+      // Into a bin at a run, a container walking, a piece lying loose: kicked along, and a
+      // heavy one holds you back.
+      if (walker.down <= 0 && !walker.flight && walker.z < 0.5) {
+        const [bx, by] = looseFurniture.kick(walker, walker.level ?? 0, kickBack);
+        // A café's chalkboard run into goes over (signFalls.ts: the lightest of the posts).
+        const pace = Math.hypot(walker.vx, walker.vy);
+        if (pace > 2.5) for (const p of posts.near(walker.x, walker.y, 0.35)) {
+          if (p.tough < 1.5 && (p.x - walker.x) * walker.vx + (p.y - walker.y) * walker.vy > 0) posts.knock(p, Math.atan2(walker.vy, walker.vx), pace);
+        }
+        if (bx && !walker.blocked(walker.x + bx, walker.y)) walker.x += bx;
+        if (by && !walker.blocked(walker.x, walker.y + by)) walker.y += by;
+      }
       if (footView) {
         const contact = gait.advance(dt, Math.hypot(walker.x - x, walker.y - y), walker.jumping || !!walker.flight);
         if (contact && sound.on) {
@@ -2620,11 +2660,17 @@ async function main() {
     for (const t of tramBodies) for (const [x, y] of t.circles) hash.add(obstacle(x, y, undefined, 1.25, t.vx, t.vy, 'tram'));
     const funiBodies = funicular.bodies(px(), py(), LIFE_RADIUS + 100);
     for (const f of funiBodies) for (const [x, y] of f.circles) hash.add(obstacle(x, y, f.gz, f.line.spec.w / 2, f.vx, f.vy, 'tram'));
+    looseFurniture.each(pieceObstacle);
 
     traffic.emergency = [...police.chasing, ...brigade.engines.filter((e) => e.phase === 'go' && !e.wrecked), ...ambulances.rigs.filter((r) => r.phase === 'go' && !r.wrecked)].map((e) => e.car);
     // Yours too, with the siren on.
     if (ownBeacon(inCar) === 'siren') traffic.emergency.push(inCar!);
     traffic.update(dt, obstacles, clock.t);
+    // (What lies loose where a car does drive is shoved aside, a tram's too.)
+    if (looseFurniture.any) {
+      for (const a of traffic.agents) looseFurniture.brush(a.car);
+      for (const t of tramBodies) for (const [x, y] of t.circles) looseFurniture.sweep(t, x, y, undefined, 1.25, t.vx, t.vy, Infinity, kickBack);
+    }
     // In view or not, each car keeps track of whether it's on a bridge or under it.
     for (const a of traffic.agents) world.track(a.car);
 
@@ -2952,6 +2998,10 @@ async function main() {
       walker.sync();
     } else onCar = null;
 
+    // Furniture knocked loose, tumbling and coming to rest.
+    looseFurniture.update(dt);
+    // Young trees snapped by a car, coming down (treeFalls.ts).
+    treeFalls.update();
     // Cars smoking, burning and blowing up (the ones that could have been hurt this step).
     fires.update(dt, active, { x: camPos.x, y: -camPos.z, r: viewRadius() + 40 });
 
@@ -4043,7 +4093,7 @@ async function main() {
   });
 
   window.__drive = {
-    culler, hitches, tilePrograms, birds, birdsView, lifeSize, scene, camera, traffic, crowd, stopWaiting, tours, loose, restingByCar, restingIndex, get resting() { return resting; }, boats, drive, walk, grid, walker, stats, world, renderer, police, brigade, refuse, health, fires, trams, ride, taxi, clock, board, busStops, busRide, metro, funicular, ferries, graphics, sound, weather, lamps, sky, skids, bikeShare, carPool, spawnWork, bags,
+    culler, hitches, tilePrograms, birds, birdsView, lifeSize, scene, camera, traffic, crowd, stopWaiting, tours, loose, looseFurniture, restingByCar, restingIndex, get resting() { return resting; }, boats, drive, walk, grid, walker, stats, world, renderer, police, brigade, refuse, health, fires, trams, ride, taxi, clock, board, busStops, busRide, metro, funicular, ferries, graphics, sound, weather, lamps, sky, skids, bikeShare, carPool, spawnWork, bags,
     get car() { return inCar; },
     // (The least time between drawings of the sun's shadow map, ms: 0 for every frame.)
     get shadowMs() { return shadowMsTest ?? (graphics.sunEveryFrame ? 0 : SHADOW_MS); }, set shadowMs(ms: number | null) { shadowMsTest = ms; },
@@ -4073,7 +4123,7 @@ async function main() {
     steps: (x, y, r) => world.stepEdgesNear(x, y, r), ground: (x, y) => world.terrainAt(x, y), levelAt: (x, y, l) => world.levelAt(x, y, l),
     streets: drive, countryside: () => !!world.country?.box, place: () => $('district').textContent || null, taxi,
     builtMap: (x, y) => !pastMap(x, y) && world.available.has(world.keyAt(x, y)),
-    grid, boats, ferries, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, tours, busStops, busDoorKey,
+    grid, boats, ferries, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, tours, busStops, tramStops, busDoorKey,
     missions, satnav, standing: repute, cannon: (on) => { cannonHeld = on; }, tram: { ride, list: () => trams.list, clearRun: (vehicle) => {
       const mid = vehicle.parts[1];
       if (!world.tileAt(mid.x, mid.y)?.drawn) return false;
