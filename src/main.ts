@@ -3873,8 +3873,14 @@ async function main() {
     show('banner', clamp(bannerT, 0, 1), 'opacity');
     if (underway) districts.hide();
     else districts.update(dt, px(), py(), bannerT > 0);
-    show('speed', String(inCar ? Math.round(Math.abs(inCar.forwardSpeed) * 3.6) : inHeli ? Math.round(inHeli.speed * 3.6)
-      : ride.on ? Math.round((ride.v?.speed ?? 0) * 3.6) : funicular.me ? Math.round(Math.hypot(funicular.me.vx, funicular.me.vy) * 3.6) : taxi.riding ? Math.round((taxi.agent?.speed ?? 0) * 3.6) : busRide.on ? Math.round((busRide.a?.speed ?? 0) * 3.6) : '–'));
+    // The speedometer shows only in or on something with a speed to read: not on foot.
+    const speed = inCar ? Math.round(Math.abs(inCar.forwardSpeed) * 3.6) : inHeli ? Math.round(inHeli.speed * 3.6)
+      : ride.on ? Math.round((ride.v?.speed ?? 0) * 3.6) : funicular.me ? Math.round(Math.hypot(funicular.me.vx, funicular.me.vy) * 3.6) : taxi.riding ? Math.round((taxi.agent?.speed ?? 0) * 3.6) : busRide.on ? Math.round((busRide.a?.speed ?? 0) * 3.6) : null;
+    show('speed', String(speed ?? '–'));
+    if (shown.speedo !== +(speed !== null)) {
+      shown.speedo = +(speed !== null);
+      $('speedo').hidden = speed === null;
+    }
     if (sound.radio) {
       const near = !inCar && !inHeli && !ride.on && [...carsNear(walker.x, walker.y, 25)].some((c) => !c.two && !c.burnt && c.gap(walker.x, walker.y) < 20);
       const lc = sound.radio.lingering as Car | null;
@@ -4031,7 +4037,8 @@ async function main() {
     const stealLabel = busRide.on ? 'Take over the bus' : 'Take over the tram', stealBtn = $('t-steal');
     if (stealBtn.dataset.t !== stealLabel) { stealBtn.dataset.t = stealLabel; stealBtn.textContent = t(stealLabel); }
     touch.update({ car: inCar || inHeli, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? 'Metro' : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
-    show('tally', `${tn(stats.wrecked, '{n} car wrecked|{n} cars wrecked')}${stats.busted ? ` · ${t('busted {n}×', { n: stats.busted })}` : ''}${stats.wasted ? ` · ${t('wasted {n}×', { n: stats.wasted })}` : ''}`);
+    // (Nothing to count yet: no line.)
+    show('tally', [stats.wrecked ? tn(stats.wrecked, '{n} car wrecked|{n} cars wrecked') : '', stats.busted ? t('busted {n}×', { n: stats.busted }) : '', stats.wasted ? t('wasted {n}×', { n: stats.wasted }) : ''].filter(Boolean).join(' · '));
     // Wanted stars: they blink while the police have lost sight of you.
     const stars = police.stars, wanted = $('wanted');
     const face = `${getLang()}|${stars}|${stars && !police.seen}`;

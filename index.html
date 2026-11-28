@@ -40,7 +40,8 @@
       #hud { top: 16px; left: 16px; min-width: 190px; }
       #street { font: 22px/1 'Bebas Neue', sans-serif; letter-spacing: 0.04em; }
       #speedo { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; }
-      #speed { font: 44px/1 'Bebas Neue', sans-serif; color: var(--ink); min-width: 2.2ch; }
+      #speedo[hidden] { display: none; }
+      #speed { font: 44px/1 'Bebas Neue', sans-serif; color: var(--ink); }
       body.street-foot #speedo, body.street-foot #tally, body.street-foot #hint:empty { display: none; }
       body.street-foot #hud { min-width: 0; }
       #help-pad .look-label, #help-pad.look .zoom-label { display: none; }
@@ -56,6 +57,7 @@
       #hint { margin-top: 4px; min-height: 18px; }
       #hint b { display: inline-block; background: var(--ink); color: #140d0c; padding: 0 6px; margin-right: 4px; }
       #tally { opacity: 0.6; font-size: 12px; margin-top: 4px; }
+      #tally:empty { display: none; }
       /* Riding a tram: the line, where it's heading and the stops ahead. */
       #ride { margin-top: 8px; max-width: 250px; }
       #ride[hidden] { display: none; }
@@ -163,11 +165,19 @@
       #nav .nav-onto { margin: 3px 0 0 34px; line-height: 1.25; }
       #nav .nav-to, #nav .nav-left { margin: 3px 0 0 34px; font-size: 12px; opacity: 0.75; }
       #money .valid { font-size: 14px; opacity: 0.7; margin-left: 10px; }
-      #health { height: 5px; margin-top: 8px; background: var(--key); border-radius: 3px; overflow: hidden; }
+      /* Health and the fire engine's water: a bar each, with a heart or a drop before it in the bar's colour to say which. */
+      #health, #tank { position: relative; margin-left: 17px; }
+      #health::before, #tank::before { content: ''; position: absolute; left: -17px; top: -3px; width: 11px; height: 11px; background: #7fc97a; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+      #health { --icon: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M6 11 1.2 6.3a2.9 2.9 0 0 1 4.1-4.1L6 2.9l.7-.7a2.9 2.9 0 0 1 4.1 4.1z%27/%3E%3C/svg%3E"); }
+      #health:has(.low)::before { background: var(--accent); }
+      #tank { --icon: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 12 12%27%3E%3Cpath d=%27M6 .8C4 3.6 2.4 5.6 2.4 7.6a3.6 3.6 0 0 0 7.2 0C9.6 5.6 8 3.6 6 .8z%27/%3E%3C/svg%3E"); }
+      #tank::before { background: #6fb4e8; }
+      #health span, #tank span { border-radius: 3px; }
+      #health { height: 5px; margin-top: 8px; background: var(--key); border-radius: 3px; }
       #health:empty { display: none; }
       #health span { display: block; height: 100%; background: #7fc97a; transition: width 0.2s; }
       #health span.low { background: var(--accent); }
-      #tank { height: 5px; margin-top: 6px; background: var(--key); border-radius: 3px; overflow: hidden; }
+      #tank { height: 5px; margin-top: 9px; background: var(--key); border-radius: 3px; }
       #tank:empty { display: none; }
       #tank span { display: block; height: 100%; background: #6fb4e8; transition: width 0.2s; }
       #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(200, 20, 16, 0.55) 100%); }
