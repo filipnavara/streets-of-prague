@@ -1,0 +1,47 @@
+// Real coordination module, controlled clocks and deferred scene work; no browser/GPU.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+import { SCHEMA, report } from '../worker/stats.js';
+const source = ts.transpileModule(await readFile(new URL('../src/startup.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText;
+const { StartPreparation, StartupTiming } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => {resolve=a;reject=b;}); return {promise,resolve,reject}; };
+const a=[1,1], b=[2,2], c=[3,3], d=[4,4];
+const calls=[], waits=[];
+const prep = new StartPreparation(a, point => {calls.push(point); const wait=deferred();waits.push(wait);return wait.promise;});
+await prep.select([1,1]); assert.equal(calls.length,0,'same location reuses preparation');
+const pending=prep.select(b); prep.select(c); prep.select(d);
+assert.deepEqual(calls,[b],'only one scene mutation runs at once');
+waits[0].resolve(); await new Promise(setImmediate);
+assert.deepEqual(calls,[b,d],'superseded queued location is skipped');
+waits[1].resolve(); await pending;
+await prep.select([4,4]); assert.equal(calls.length,2,'Start reuses finished preparation');
+const failed=prep.select(c); waits[2].reject(new Error('offline'));
+await assert.rejects(failed,/offline/);
+const retry=prep.select(c); waits[3].resolve(); await retry;
+const back=prep.select(a); waits[4].resolve(); await back;
+assert.deepEqual(calls,[b,d,c,c,a],'failure retries and returning to original location both converge');
+const superseded=prep.select(b); prep.select(d);
+waits[5].reject(new Error('obsolete request failed')); await new Promise(setImmediate);
+assert.deepEqual(calls.at(-1),d,'a newer selection survives an obsolete failure');
+waits[6].resolve(); await superseded;
+let clock=100; const events=[];
+const timing=new StartupTiming(f=>events.push(f),()=>clock);
+clock=200; timing.stage='view'; timing.menuReady();
+clock=500; timing.clicked(); timing.clicked();
+clock=650; timing.playable(); timing.playable(); timing.left(); timing.failed();
+assert.deepEqual(events.map(e=>e.milestone),['begun','menu-ready','start-clicked','playable']);
+assert.equal(events.at(-1).afterClickMs,150,'post-click work excludes menu dwell');
+assert.equal(events.at(-1).elapsedMs,650);
+const left=[]; const incomplete=new StartupTiming(f=>left.push(f),()=>clock);
+incomplete.stage='streets'; incomplete.left();
+assert.equal(left.at(-1).stage,'streets'); assert.equal(left.at(-1).milestone,'left-before-play');
+incomplete.failed(); incomplete.left(); assert.equal(left.at(-1).milestone,'failed');
+let row;
+const response=await report(new Request('https://play.streetsofprague.com/api/report',{method:'POST',body:JSON.stringify({e:'startup',v:'test',s:'fixture',f:events.at(-1)})}),{TELEMETRY:{writeDataPoint:r=>row=r}});
+assert.equal(response.status,204);
+assert.equal(row.blobs[6],'playable');
+assert.equal(row.doubles[SCHEMA.startup.doubles.indexOf('afterClickMs')],150);
+console.log('Startup: serialized latest selection, duplicate reuse, failure recovery, return visits, timing milestones and Worker schema passed.');

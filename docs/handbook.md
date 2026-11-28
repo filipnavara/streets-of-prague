@@ -26,6 +26,12 @@ reload the page to see it. Dependency discovery starts from the game's `index.ht
 
 ### Testing
 
+Startup coordination checks run with `npm run test:startup`, locally and in CI.
+`window.__startupLog` records menu readiness, location preparation, the Start click
+and the first rendered playable frame, independently of the estimated loading bar.
+See `docs/telemetry.md` for the anonymous startup report fields.
+
+
 `scenarios/*.ts` are scripted situations with checks, e.g. "a car at 50 km/h knocks a
 lamp post over". They drive the real game through the test API in `src/testkit.ts`
 (`window.__test`, `t` in a scenario): go to a place (named test places, or
@@ -176,8 +182,11 @@ of the stages so far; the start report sends the stages' times so the typical on
 set from what players see ([telemetry](telemetry.md)). Scripts read each moment's estimate
 from `window.__loadLog`. The Graphics row is the same setting as in Settings and applies
 at once, while the map loads; its Auto button says the level Auto starts at. With a saved
-game, the map loads round where it was left, so Continue opens at once; a new game then
-loads a random street after Start. The start screen picks Clear; the real
+game, the map first loads round where it was left. Choosing New game or picking a
+location starts preparing that area while the menu stays open. Scene preparation runs
+one location at a time and skips superseded queued choices. Start reuses the prepared
+tiles, waiting for any remaining preparation before placing the player. The facade
+atlas downloads alongside the core models, and is installed before shader warm-up. The start screen picks Clear; the real
 weather in Prague, from Open-Meteo (`src/liveweather.ts`), is offered right after it as
 "Live: …", only for today's game date (another season goes back to Clear). The weather
 only starts changing by itself once the game is under way. A game begun with it follows the real

@@ -9,14 +9,14 @@ let source = ts.transpileModule(await readFile(new URL('../src/renderer.ts', imp
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
 // Substitute dependency loading only; startup, timeout and cleanup control flow stays intact.
-source = source.replace(/^import .*;\n/gm, '').replace('export async function createGameRenderer', 'async function createGameRenderer');
+source = source.replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
 for (const [specifier, loader] of [['three/webgpu', 'loadLibrary'], ['./webgpu.ts', 'loadPorts']]) {
   const token = `import('${specifier}')`;
   assert.ok(source.includes(token), `startup still loads ${specifier}`);
   source = source.replace(token, `${loader}()`);
 }
 const load = new Function('THREE', 'telemetry', 'navigator', 'document', 'performance', 'requestAnimationFrame',
-  'setTimeout', 'clearTimeout', 'loadLibrary', 'loadPorts', 'console', `${source}\nreturn createGameRenderer;`);
+  'setTimeout', 'clearTimeout', 'initialView', 'sessionStorage', 'isSoftware', 'reportTrouble', 'whyWebGL', 'gpuMemoryReport', 'trackGpuMemory', 'loadLibrary', 'loadPorts', 'console', `${source}\nreturn createGameRenderer;`);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -38,6 +38,8 @@ function fixture(options = {}) {
   }
   class WebGPURenderer {
     constructor() { count.gpu++; }
+    onError() {}
+    onDeviceLost() {}
     init() { return options.init?.promise ?? Promise.resolve(); }
     dispose() { count.disposed++; return options.dispose?.() ?? Promise.resolve(); }
   }
@@ -53,6 +55,7 @@ function fixture(options = {}) {
     document,
     { now: () => now }, fn => { frames.set(++frameId, fn); return frameId; },
     (fn, ms) => { timers.set(++next, { fn, ms }); return next; }, id => timers.delete(id),
+    () => 'overhead', { getItem: () => null }, () => false, () => {}, () => {}, () => '', () => {},
     () => { count.modules++; return options.module?.promise ?? Promise.resolve(library); },
     () => { count.ports++; return options.ports?.promise ?? Promise.resolve(ports); },
     { info() {}, warn() {} });

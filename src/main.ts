@@ -1,5 +1,6 @@
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
+import { StartPreparation, StartupTiming } from './startup.ts';
 import { DriverExit } from './driverExit.ts';
 import { ROOFTOP } from './roofSurface.ts';
 import { headingUpOn } from './headingup.ts';
@@ -237,6 +238,10 @@ const PARKED_TWO = 10; // bikes and motorbikes parked around you
 const SHOVE = 1.2; // m/s a tram pushes a car aside, off its track
 const LIFE_RADIUS = 330; // traffic and people are kept within this distance of the player
 
+const startup = new StartupTiming((fields) => telemetry.startup(fields));
+(window as { __startupLog?: unknown }).__startupLog = startup.log;
+window.addEventListener('pagehide', () => startup.left());
+
 async function main() {
   dressLoading($('loading'));
   translatePage();
@@ -272,10 +277,11 @@ async function main() {
   let startView: PlayerView = initialView(params);
   // (A View picked on the start screen, once the game below can act on it; the same for
   // the graphics, kept until there's a Graphics to set.)
+  let locationPicked = () => {};
   let viewPicked = (_view: PlayerView) => {};
   let graphicsPicked: Choice | null = null;
   let pickGraphics = (choice: Choice) => { graphicsPicked = choice; };
-  const start = params.has('go') ? null : startScreen($('loading'), { onView: (v) => viewPicked(v), graphics: { choice: savedChoice(params), pick: (c) => pickGraphics(c) }, now: Clock.nowLabel(), linkedStart, season: season.day, dateLinked, timeLinked: clock.linkedTime, weather: weather.kind, weatherFixed: weather.fixed,
+  const start = params.has('go') ? null : startScreen($('loading'), { onView: (v) => viewPicked(v), onLocation: () => locationPicked(), onStart: () => startup.clicked(), graphics: { choice: savedChoice(params), pick: (c) => pickGraphics(c) }, now: Clock.nowLabel(), linkedStart, season: season.day, dateLinked, timeLinked: clock.linkedTime, weather: weather.kind, weatherFixed: weather.fixed,
     view: startView,
     vr: { mode: initialView(params) === 'vr', supported: vrSupported(), pick: () => { savePlayerView('vr'); location.reload(); } },
     sound: savedSound !== 'off', saved: saved && (() => describe(saved)), savedLook: saved ? { clock: saved.clock, weather: saved.weather.fixed ? saved.weather.kind : automaticWeather(saved.weather.kind), season: saved.season } : undefined, lost: !saved && !params.has('go') && unreadable('auto', AREA) });
@@ -291,12 +297,15 @@ async function main() {
   // the run under way, if any: the map before the start screen's button, and after it,
   // moving to the start spot and bringing in the people.
   let loading: LoadProgress | null = start ? new LoadProgress(['map', 'graphics', 'models', 'streets', 'setup', 'view'], (share, left) => start.progress(share, left)) : null;
-  const loadStage = (stage: LoadStage) => loading?.begin(stage);
+  const loadStage = (stage: LoadStage) => { startup.stage = stage; loading?.begin(stage); };
   // (How long each stage took, for the start report.)
   const loadTimes: Partial<Record<LoadStage, number>> = {};
   const loadEnd = () => { loading?.finish(); Object.assign(loadTimes, loading?.times); loading = null; };
   loadStage('map');
   status('Loading the map…');
+  // Download early; installation still completes before compiling the scene.
+  const facadeLoad = loadFacadeAtlas();
+  void facadeLoad.catch(() => {}); // handled at the required await below
   const kitLoad = loadKit();
   const carsLoad = loadCars();
   const tramsLoad = loadTrams();
@@ -549,7 +558,9 @@ async function main() {
   // (With a saved game, the map loads round where it was left, so Continue, the start
   // screen's first choice, opens at once; a new game then goes to a random street.)
   const savedStart: [number, number] | null = start && saved && !namedStart ? [saved.lon, saved.lat] : null;
-  const initialStart = start && linkedStart ? linkedStart : namedStart ?? linkedStart ?? savedStart ?? randomStart;
+  const selection = start?.location();
+  const initialStart = start ? selection?.resume ? namedStart ?? savedStart ?? randomStart : selection?.at ?? namedStart ?? randomStart
+    : namedStart ?? linkedStart ?? randomStart;
   const [slon, slat] = initialStart;
   // The pipeline's local metres: a transverse Mercator centred on the area.
   // (Past the map's edge too, where the countryside is made: once its file is open.)
@@ -3078,7 +3089,7 @@ async function main() {
     // its textures once, so tiles compiled here would keep the black stand-in.
     loadStage('view');
     status('Preparing the view…');
-    await loadFacadeAtlas();
+    await facadeLoad;
     // Keep tree variants prepared while warming the car meshes and scene.
     const releaseTreeReserve = world.trees.prepare([30, 20, 24, 12]);
     try {
@@ -3100,6 +3111,24 @@ async function main() {
   mapLoaded();
   streetWarmAt = performance.now() + 3000;
   loadEnd();
+  // Only prepare after initial scene setup: loadNow changes shared tile visibility.
+  // Selections made during that setup are retained and prepared before enabling Start.
+  const preparation = new StartPreparation(initialStart, async ([lon, lat]) => {
+    startup.stage = 'move';
+    startup.checkpoint('location-preparing');
+    const [x, y] = dev.toLocal(lon, lat);
+    await world.loadNow(x, y, 380, 85 + world.drawBeyond, (done, total) => loading?.count(done, total));
+    startup.checkpoint('location-ready');
+    startup.stage = 'menu';
+  });
+  const selectedPoint = () => {
+    if (!start) return initialStart;
+    const pick = start?.location();
+    return pick?.resume ? savedStart ?? initialStart : pick?.at ?? (linkedStart || savedStart ? randomStart : initialStart);
+  };
+  locationPicked = () => { void preparation.select(selectedPoint()).catch((e) => console.warn('Start location preparation', e)); };
+  await preparation.select(selectedPoint());
+  startup.menuReady();
   let resumed = false;
   // Whether the game begins where a link put it (?start, ?spot): not when the start screen
   // picked another place or the saved game.
@@ -3111,7 +3140,11 @@ async function main() {
     // After the button: moving to the start spot (when it isn't where the map loaded) and
     // the people in a street view, with their own progress on the button.
     const street = !vr && (choice.view === 'first' || choice.view === 'third');
+    let afterStage: LoadStage | null = null;
     const afterPlay = (stage: LoadStage) => {
+      startup.stage = stage;
+      if (stage === afterStage) return;
+      afterStage = stage;
       loading ??= new LoadProgress(stage === 'move' && street ? ['move', 'people'] : [stage], (share, left) => start.progress(share, left));
       loading.begin(stage);
     };
@@ -3120,6 +3153,9 @@ async function main() {
     else if (vr) { vrView = false; vr.offer(false); savePlayerView('overhead'); }
     // The start screen's View, kept for next time as the settings' Camera view is.
     else { startView = choice.view; savePlayerView(choice.view); }
+    locationPicked = () => {};
+    if (preparation.busy) afterPlay('move');
+    await preparation.select(choice.resume ? savedStart ?? initialStart : choice.at ?? (linkedStart || savedStart ? randomStart : initialStart));
     if (choice.resume && saved) {
       startSources = { ...startSources, weatherSource: 'save', hourSource: 'save' };
       if (saved.season) startSources.monthSource = 'save';
@@ -4085,6 +4121,7 @@ async function main() {
         scene.matrixWorldAutoUpdate = true;
       } else if (!drawPost(scene, camera)) renderer.render(scene, camera);
     });
+    startup.playable();
     const timed = hitches.end();
     graphics.rendered(began, (ms) => hitches.gpu(timed, ms));
     // A picture of the frame just drawn, asked for by the feedback form: the canvas can only
@@ -4221,6 +4258,7 @@ function parseMetroLines(value: unknown): { lines: MetroLine[] } {
 }
 
 main().catch((e) => {
+  startup.failed();
   console.error(e);
   if (reloading) return;
   telemetry.error('startup', e);

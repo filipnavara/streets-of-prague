@@ -2366,3 +2366,19 @@ Ultra, 59 shaders rebuilt with them (48 reads each) and `CLOSE_ON` 1, no console
 back to High, 151 new shaders, none with them. On the Pixel 5 at Medium (36.6 °C, night
 rain) the game starts again: median frame 67 ms, its JavaScript the limit (the crowd's
 update about 22 ms), as on `e723da7f` before the change.
+
+## 28 November 2026 — startup timing and menu location preparation
+
+The facade atlas now starts downloading with the core models; shader warm-up still
+waits for its installation. Menu location changes prepare tiles before Start, one
+scene load at a time, coalescing superseded queued locations. Startup reports now
+distinguish menu readiness, the actual Start click, location preparation and the
+first rendered game frame (see `telemetry.md`).
+
+A fresh DevTools load verified both facade requests began at 369 ms, alongside
+the figures and cars. The integrated browser verified New game, switching between a linked and random
+location, and picking a location on the map. The map choice finished preparation
+before Start; its first playable frame followed the click by 958 ms in that local
+run. An earlier New game run recorded 715 ms. These are development-server smoke
+checks, not paired speedup measurements or mobile performance results. The repaired
+renderer/tile checks and new coordination checks run in CI as `npm run test:startup`.

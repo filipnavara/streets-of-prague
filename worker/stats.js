@@ -12,6 +12,10 @@
 
 export const COMMON = ['event', 'version', 'session', 'country', 'host', 'map'];
 export const SCHEMA = {
+  startup: {
+    blobs: ['milestone', 'stage'],
+    doubles: ['elapsedMs', 'menuReadyMs', 'startClickMs', 'afterClickMs', 'requests', 'knownResources', 'cachedResources', 'transferredBytes', 'opaqueResources'],
+  },
   start: {
     blobs: ['renderer', 'gpu', 'graphics', 'tier', 'lang', 'input', 'game', 'browser', 'os', 'referrer', 'weather', 'weatherSource', 'monthSource', 'hourSource'],
     doubles: ['loadMs', 'width', 'height', 'dpr', 'memory', 'cores', 'month', 'hour',
