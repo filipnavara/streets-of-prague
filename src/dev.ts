@@ -489,7 +489,9 @@ export function setupDev({ area, index, teleport, position, helicopter, setFire,
   };
   window.addEventListener('keydown', (ev) => {
     if (ev.code === 'Backquote') { toggle(); ev.preventDefault(); }
-    if (ev.code === 'Escape' && !overlay.hidden) overlay.hidden = true;
+    // Escape closes the map only: the game's own Escape (main.ts, listening after this)
+    // would open the settings as well.
+    if (ev.code === 'Escape' && !overlay.hidden) { overlay.hidden = true; ev.preventDefault(); ev.stopImmediatePropagation(); }
   });
   if (new URLSearchParams(location.search).has('dev')) toggle(true);
 
