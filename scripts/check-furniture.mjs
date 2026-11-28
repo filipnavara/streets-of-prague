@@ -79,11 +79,19 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
 
 // A street tree in paving gets a grate round its foot; one on a lawn or out in the open doesn't.
 {
-  const { treeGrates } = await import('../src/map/furniture.ts');
+  const { treeGrates, furnitureMatrices } = await import('../src/map/furniture.ts');
   const lawn = [[[[20, -5], [40, -5], [40, 5], [20, 5], [20, -5]]]];
   const road = (x, y) => y < -3;
   const g = treeGrates([[0, 0], [30, 0], [0, 40], [-200, 0]], { lawn }, road, [-100, -100, 100, 100], () => 0);
   assert.deepEqual(g.map(s => [s.x, s.y, s.kind]), [[0, 0, KIND.treeGrate]], 'only the tree in the paving by the road: ' + JSON.stringify(g));
+  // On a slope with a kerb's step beside it, the grate lies in the pavement's plane.
+  const [tilted] = treeGrates([[0, 0]], {}, road, [-100, -100, 100, 100], (x, y) => 0.05 * x - 0.02 * y - (y > 0.5 ? 0.12 : 0));
+  assert.deepEqual(tilted.slope.map(v => Math.round(v * 1000) / 1000), [0.05, -0.02]);
+  const m = furnitureMatrices([tilted])[KIND.treeGrate];
+  for (const [u, w] of [[0.6, 0], [0, 0.6], [-0.6, -0.6]]) {
+    const x = m[0] * u + m[8] * w + m[12], up = m[1] * u + m[9] * w + m[13], north = -(m[2] * u + m[10] * w + m[14]);
+    assert.ok(Math.abs(up - (0.05 * x - 0.02 * north - 0.04)) < 1e-6, 'grate off the ground plane');
+  }
   assert(Math.sin(g[0].angle) < 0, 'turned towards the road it found');
   console.log('Tree grates: paving by a road, not lawns, not far from roads, not outside the tile');
 }

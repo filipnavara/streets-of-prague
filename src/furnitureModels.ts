@@ -237,14 +237,17 @@ function posterCase() {
 }
 
 // The cast-iron grate round a street tree: a square frame, two rings of bars round the
-// trunk's hole, level with the paving (the furniture stands 4 cm down).
+// trunk's hole, over the dark of the tree pit, 1 cm proud of the paving (the furniture
+// stands 4 cm down). All of it is above the paving: the ground hides nothing until 30 cm
+// down (surface.ts), so the sides of anything sunk into it show, and it seems to float.
 function treeGrate() {
-  const iron = '#2b2d2b', parts: THREE.BufferGeometry[] = [], y = .035;
-  for (const s of [-1, 1]) parts.push(box(1.2, .03, .06, 0, y, s * .57, iron), box(.06, .03, 1.2, s * .57, y, 0, iron));
-  for (const r of [.3, .45]) for (const s of [-1, 1]) parts.push(box(r * 2, .03, .03, 0, y, s * r, iron), box(.03, .03, r * 2, s * r, y, 0, iron));
+  const iron = '#2b2d2b', y = .047;
+  const parts: THREE.BufferGeometry[] = [box(1.18, .002, 1.18, 0, .043, 0, '#17140f')];
+  for (const s of [-1, 1]) parts.push(box(1.2, .006, .06, 0, y, s * .57, iron), box(.06, .006, 1.2, s * .57, y, 0, iron));
+  for (const r of [.3, .45]) for (const s of [-1, 1]) parts.push(box(r * 2, .006, .03, 0, y, s * r, iron), box(.03, .006, r * 2, s * r, y, 0, iron));
   for (let i = 0; i < 16; i++) {
     const a = i * Math.PI / 8, c = Math.cos(a), sn = Math.sin(a), lo = .22 / Math.max(Math.abs(c), Math.abs(sn)), hi = .56 / Math.max(Math.abs(c), Math.abs(sn));
-    parts.push(rod([c * lo, y, sn * lo], [c * hi, y, sn * hi], .012, 4, iron));
+    parts.push(rod([c * lo, .046, sn * lo], [c * hi, .046, sn * hi], .004, 4, iron));
   }
   return join(parts);
 }

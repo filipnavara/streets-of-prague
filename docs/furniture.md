@@ -128,7 +128,7 @@ instancing, collision and overhead blocks; the models are in `src/furnitureModel
 Without the file a map has only the inferred furniture.
 
 A surveyed tree standing in paving (no mapped green under it, and a road within 7 m or a
-paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`).
+paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`), tilted to the pavement's slope.
 
 The traffic signs, including the one-way streets', are `docs/traffic-signs.md`.
 
