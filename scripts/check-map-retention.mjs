@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { advance, deletionKeys, lockRules, plan, retained, validateState } from './lib/map-retention.mjs';
+import { advance, lockRules, obsoletePrefix, plan, retained, validateJob, validateState } from './lib/map-retention.mjs';
 
 const state = { schema: 1, prod: { current: '2026-11-19', previous: '2026-11-15' }, beta: { current: 'beta-99a85aec8b20', previous: 'beta-efe4733a1e2e' } };
 const maps = retained(state);
@@ -23,8 +23,12 @@ assert.equal(advance(staged, 'prod', '2026-11-27b').pending, undefined);
 assert.equal(advance(staged, 'beta', '2026-11-27b').pending, staged.pending, 'beta use must not unstage a planned production map');
 assert.deepEqual(lockRules(state).map((r) => r.prefix).sort(), maps.map((m) => `${m}/`).sort(), 'locks cover exact map folders including their trailing slash');
 assert.ok(lockRules(state).every((r) => r.enabled && r.condition.type === 'Indefinite'));
-assert.deepEqual(deletionKeys('2026-10-02', [{Key:'2026-10-02/praha_now/index.json'}], maps), [{Key:'2026-10-02/praha_now/index.json'}]);
-assert.throws(() => deletionKeys(state.prod.current, [{Key:`${state.prod.current}/tile`}], maps), /Invalid/);
-assert.throws(() => deletionKeys('2026-10-02', [{Key:`${state.prod.current}/tile`}], maps), /escaped/);
-assert.throws(() => deletionKeys('2026-10-02', Array(1001).fill({Key:'2026-10-02/tile'}), maps), /Invalid/);
-console.log('Map retention: selection, shared maps, staged uploads, rollback, unchanged maps, lock prefixes and fail-closed validation passed.');
+assert.equal(obsoletePrefix('2026-10-02', maps), '2026-10-02/');
+assert.throws(() => obsoletePrefix(state.prod.current, maps), /Invalid/);
+assert.throws(() => obsoletePrefix('', maps), /Invalid/);
+assert.throws(() => obsoletePrefix('../', maps), /Invalid/);
+const job = {id:'job-1',jobType:'prefixDelete',status:'COMPLETED',prefixDelete:{prefix:'2026-10-02/'}};
+assert.equal(validateJob(job, '2026-10-02/'), job);
+assert.throws(() => validateJob({...job,prefixDelete:{prefix:''}}, '2026-10-02/'), /exact/);
+assert.throws(() => validateJob({...job,prefixDelete:{prefix:'2026-10-02/',isBucketClear:true}}, '2026-10-02/'), /exact/);
+console.log('Map retention: selection, shared maps, staged uploads, rollback, unchanged maps, lock prefixes, exact deletion jobs and fail-closed validation passed.');

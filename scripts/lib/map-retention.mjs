@@ -9,6 +9,9 @@ export function validateState(state) {
     }
   }
   if (state.pending && !mapName.test(state.pending)) throw new Error('Invalid staged production map.');
+  for (const [map, id] of Object.entries(state.jobs ?? {})) {
+    if (!mapName.test(map) || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,127}$/.test(id)) throw new Error('Invalid saved deletion job.');
+  }
   return state;
 }
 export function advance(state, channel, map) {
@@ -34,9 +37,13 @@ export function plan(state, folders) {
 export function lockRules(state) {
   return retained(state).map((map) => ({ id: `retain-${map}`, enabled: true, prefix: `${map}/`, condition: { type: 'Indefinite' } }));
 }
-export function deletionKeys(map, objects, keep) {
-  if (!mapName.test(map) || keep.includes(map) || objects.length > 1000) throw new Error('Invalid map deletion batch.');
-  const keys = objects.map(({ Key }) => Key);
-  if (keys.some((key) => typeof key !== 'string' || !key.startsWith(`${map}/`))) throw new Error('S3 listing escaped the obsolete map folder; refusing deletion.');
-  return keys.map((Key) => ({ Key }));
+export function obsoletePrefix(map, keep) {
+  if (!mapName.test(map) || keep.includes(map)) throw new Error('Invalid obsolete map folder.');
+  return `${map}/`;
+}
+export function validateJob(job, prefix) {
+  if (!job?.id || job.jobType !== 'prefixDelete' || job.prefixDelete?.prefix !== prefix || job.prefixDelete.isBucketClear || !['ENQUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(job.status)) {
+    throw new Error('Deletion job does not match the exact obsolete map folder.');
+  }
+  return job;
 }

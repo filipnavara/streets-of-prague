@@ -16,9 +16,33 @@ const file=process.env.RETENTION_FIXTURE, s=JSON.parse(readFileSync(file)), cmd=
 s.calls.push([cmd,...a]);
 const save=()=>writeFileSync(file,JSON.stringify(s));
 const out=(v)=>console.log(JSON.stringify(v));
-if(cmd==='curl') out(s.live[a.at(-1).includes('beta.')?'beta':'prod']);
+if(cmd==='curl') {
+ const url=a.find(v=>v.startsWith('https://api.cloudflare.com'));
+ if(!url) out(s.live[a.at(-1).includes('beta.')?'beta':'prod']);
+ else {
+  const method=arg('--request');let result;
+  if(url.endsWith('/lock')) {
+   if(method==='PUT') s.rules=JSON.parse(readFileSync(arg('--data-binary').slice(1))).rules;
+   result={rules:s.rules};
+  } else if(method==='POST') {
+   const prefix=JSON.parse(readFileSync(arg('--data-binary').slice(1))).prefix;
+   s.job={id:'fixture-job',jobType:'prefixDelete',status:'COMPLETED',prefixDelete:{prefix,deletedObjects:1}};
+   s.folders=s.folders.filter(f=>f+'/'!==prefix);result=s.job;
+  } else result=s.job;
+  out({success:true,result});
+ }
+}
 else if(cmd==='cf') {
- if(a[3]==='get') out({rules:s.rules});
+ if(a[2]==='jobs') {
+  if(a.includes('--dry-run')) out({preview:true});
+  else if(a[3]==='get') out(s.job);
+  else {
+   const prefix=arg('--prefix');
+   s.job={id:'fixture-job',jobType:'prefixDelete',status:s.behavior==='job-failure'?'FAILED':'COMPLETED',prefixDelete:{prefix:s.behavior==='bad-prefix'?'':prefix,deletedObjects:1}};
+   if(s.job.status==='COMPLETED') s.folders=s.folders.filter(f=>f+'/'!==prefix);
+   out(s.job);
+  }
+ } else if(a[3]==='get') out({rules:s.rules});
  else if(a.includes('--dry-run')) out({preview:true});
  else if(s.behavior==='lock-abort'||!a.includes('--force')) console.log('Aborted.');
  else {s.rules=JSON.parse(readFileSync(arg('--rules').slice(1)));out({rules:s.rules});}
@@ -38,14 +62,8 @@ else if(cmd==='cf') {
  } else if(a[1]==='get-object') {
   const v=key.endsWith('deploy.lock')?s.lock:s.behavior==='bad-index'?{}:{format:2,tiles:['tile']};
   writeFileSync(a[a.indexOf('--endpoint-url')-1],JSON.stringify(v));out({ETag:'test'});
- } else if(a[1]==='list-objects-v2') {
-  const map=arg('--prefix').slice(0,-1);
-  out({Contents:s.folders.includes(map)?[{Key:(s.behavior==='bad-list'?s.state.prod.current:map)+'/tile'}]:[]});
- } else if(a[1]==='delete-objects') {
-  const d=JSON.parse(readFileSync(arg('--delete').slice(7)));
-  if(s.behavior==='batch-error') out({Errors:[{Code:'AccessDenied'}]});
-  else {s.folders=s.folders.filter(f=>!d.Objects.some(o=>o.Key.startsWith(f+'/')));out({});}
- } else if(a[1]==='delete-object') {s.lock=null;out({});}
+ } else if(a[1]==='list-multipart-uploads') out({Uploads:[]});
+ else if(a[1]==='delete-object') {s.lock=null;out({});}
  else throw Error('Unexpected AWS call');
 } else if(cmd==='bash') {
  if(s.behavior==='failure') {save();process.exit(17);}
@@ -66,6 +84,8 @@ function scenario(name, options, expectedStatus) {
  writeFileSync(fixture, JSON.stringify(s));
  const env={...process.env, PATH:join(work,'bin')+':'+process.env.PATH,RETENTION_FIXTURE:fixture};
  delete env.R2_REMOTE;
+ delete env.R2_CF_TRANSPORT;
+ if(options.transport) {env.R2_CF_TRANSPORT=options.transport;env.CLOUDFLARE_API_TOKEN='fixture-token';}
  const args=['cleanup','plan'].includes(options.mode)?[options.mode]:['deploy','beta','scripts/deploy-cloudflare-beta.sh'];
  const r=spawnSync(process.execPath,[join(work,'scripts/map-retention.mjs'),...args],{env,encoding:'utf8'});
  assert.equal(r.status,expectedStatus,`${name}: ${r.stdout}\n${r.stderr}`);
@@ -76,26 +96,35 @@ assert.deepEqual(s.state.beta,{current:'beta-f2f6699f4fb0',previous:initial.beta
 assert.deepEqual(s.folders.sort(),retained(s.state));
 assert.equal(s.rules.length,4);assert.equal(s.lock,null);
 const update=s.calls.findIndex(c=>c[0]==='cf'&&c[4]==='update'&&!c.includes('--dry-run'));
-const purge=s.calls.findIndex(c=>c[0]==='aws'&&c[2]==='delete-objects');
+const purge=s.calls.findIndex(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run'));
 assert.ok(update>=0&&purge>update,'locks must protect retained maps before deletion');
 s=scenario('code-only',{},0);
 assert.deepEqual(s.state,initial);assert.equal(s.lock,null);
 for(const behavior of ['failure','bad-live']) {
  s=scenario(behavior,{behavior,newMap:'beta-f2f6699f4fb0'},1);
  assert.deepEqual(s.state,initial);assert.equal(s.lock,null);
- assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
+ assert.ok(!s.calls.some(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run')));
 }
 s=scenario('busy',{lock:{token:'other-machine'},mode:'cleanup'},1);
 assert.equal(s.lock.token,'other-machine');
-assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
+assert.ok(!s.calls.some(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run')));
 s=scenario('live-mismatch',{mode:'cleanup',live:{prod:{game:'unknown',map:'2026-11-12'},beta:{game:'old',map:initial.beta.current}}},1);
-assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
-for(const behavior of ['lock-abort','bad-index','bad-list']) {
+assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run')));
+for(const behavior of ['lock-abort','bad-index']) {
  s=scenario(behavior,{behavior,mode:'cleanup'},1);
- assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
+ assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run')));
 }
 s=scenario('read-only-plan',{mode:'plan'},0);
-assert.ok(!s.calls.some(c=>c[0]==='aws'||c[0]==='cf'||(c[0]==='aws'&&c[2]==='delete-objects')));
-s=scenario('batch-error',{behavior:'batch-error',mode:'cleanup'},1);
-assert.equal(s.lock,null);assert.deepEqual(s.state,initial);assert.equal(s.folders.length,6);
-console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign batch key, batch error and read-only plan passed.');
+assert.ok(!s.calls.some(c=>c[0]==='aws'||c[0]==='cf'||(c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run'))));
+for(const behavior of ['bad-prefix','job-failure']) {
+ s=scenario(behavior,{behavior,mode:'cleanup'},1);
+ assert.equal(s.lock,null);
+ assert.deepEqual(s.state.prod,initial.prod);
+ assert.deepEqual(s.state.beta,initial.beta);
+}
+s=scenario('resume-job',{mode:'cleanup',state:{...initial,jobs:{'2026-10-02':'saved-job'}},job:{id:'saved-job',jobType:'prefixDelete',status:'COMPLETED',prefixDelete:{prefix:'2026-10-02/',deletedObjects:1}},folders:[...retained(initial),'beta-27205fdd273b']},0);
+assert.equal(s.state.jobs,undefined);assert.equal(s.lock,null);
+s=scenario('curl-transport',{transport:'curl',newMap:'beta-f2f6699f4fb0'},0);
+assert.deepEqual(s.folders.sort(),retained(s.state));assert.equal(s.lock,null);
+assert.ok(!JSON.stringify(s.calls).includes('fixture-token'),'bearer token must not appear in child arguments');
+console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery and curl fallback passed.');

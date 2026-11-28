@@ -2,11 +2,11 @@
 // Usage and recovery: docs/versioning.md, "Keeping old maps".
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir, hostname } from 'node:os';
+import { tmpdir, hostname, homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { advance, deletionKeys, lockRules, mapName, plan, retained, validateState } from './lib/map-retention.mjs';
+import { advance, lockRules, mapName, obsoletePrefix, plan, retained, validateJob, validateState } from './lib/map-retention.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const bucket = 'streets-of-prague-data';
@@ -41,11 +41,42 @@ function aws(args) {
   }
   return run('aws', ['s3api', ...args, '--endpoint-url', `https://${account}.r2.cloudflarestorage.com`, '--bucket', bucket]);
 }
+function cfOnce(args) {
+  if (env.R2_CF_TRANSPORT !== 'curl') return run('cf', args);
+  // Fallback for machines where cf's Node HTTP client cannot connect reliably.
+  // These resource commands were discovered/previewed through cf; curl sends
+  // the same API requests. Keep the bearer token in stdin, never argv or files.
+  const action = args[3], resource = args[2];
+  let path = `/accounts/${account}/r2/buckets/${bucket}`, method = 'GET', body;
+  const value = (flag) => args[args.indexOf(flag) + 1];
+  if (resource === 'locks') {
+    path += '/lock';
+    if (action === 'update') { method = 'PUT'; body = { rules: JSON.parse(readFileSync(value('--rules').slice(1), 'utf8')) }; }
+  } else if (resource === 'jobs') {
+    path += '/jobs';
+    if (action === 'get') path += `/${encodeURIComponent(args[4])}`;
+    else if (action === 'create') { method = 'POST'; body = { jobType: 'prefixDelete', prefix: value('--prefix') }; }
+    else throw new Error('Unsupported Cloudflare job action.');
+  } else throw new Error('Unsupported Cloudflare resource.');
+  if (args.includes('--dry-run')) return JSON.stringify({ method, path, body });
+  let token = env.CLOUDFLARE_API_TOKEN;
+  if (!token) {
+    const config = JSON.parse(readFileSync(join(homedir(), 'Library/Preferences/cloudflare/config/default.json'), 'utf8'));
+    if (Date.parse(config.expiration_time) <= Date.now()) throw new Error('Cloudflare login expired; refresh it with cf before cleanup.');
+    token = config.oauth_token;
+  }
+  if (!token || /[\r\n]/.test(token)) throw new Error('No valid Cloudflare token for curl transport.');
+  const request = ['-fsS', '--connect-timeout', '10', '--max-time', '45', '--config', '-', '--request', method, `https://api.cloudflare.com/client/v4${path}`];
+  if (body) request.push('--header', 'Content-Type: application/json', '--data-binary', `@${file(body)}`);
+  const response = JSON.parse(run('curl', request, { input: `header = ${JSON.stringify(`Authorization: Bearer ${token}`)}\n` }));
+  if (!response.success) throw new Error(`Cloudflare API failed: ${JSON.stringify(response.errors)}`);
+  return JSON.stringify(response.result);
+}
 function cfRun(args) {
   // cf occasionally fails to fetch before receiving an API response. Lock-rule
   // reads and full replacements are idempotent, so retry the same request.
   for (let attempt = 0; ; attempt++) {
-    try { return run('cf', args); } catch (error) { if (attempt >= 2) throw error; }
+    try { return cfOnce(args); } catch (error) { if (attempt >= 2) throw error; }
   }
 }
 const cf = (args) => JSON.parse(cfRun(args));
@@ -108,24 +139,41 @@ async function cleanup(state) {
   console.log(JSON.stringify(selection, null, 2));
   // Protect all kept maps before unlocking any obsolete ones.
   setRules(state);
-  for (const map of selection.remove) {
+  // A completed job may already have removed its folder before an interrupted
+  // caller saved completion. Still poll and retire its saved ID on resume.
+  for (const map of new Set([...Object.keys(state.jobs ?? {}), ...selection.remove])) {
     await checkLive(state);
     console.log(`Deleting obsolete map ${map}`);
-    let count = 0, previousFirst;
-    for (;;) {
-      // Re-list the first page after each deletion: no continuation token can
-      // become stale while its preceding page is being removed.
-      const page = JSON.parse(aws(['list-objects-v2', '--prefix', `${map}/`, '--max-keys', '1000', '--no-paginate']));
-      const objects = page.Contents ?? [];
-      if (!objects.length) break;
-      const keys = deletionKeys(map, objects, selection.keep);
-      if (keys[0].Key === previousFirst) throw new Error(`No deletion progress for ${map}; refusing to loop.`);
-      previousFirst = keys[0].Key;
-      const result = JSON.parse(aws(['delete-objects', '--delete', `file://${file({ Objects: keys, Quiet: true })}`]) || '{}');
-      if (result.Errors?.length) throw new Error(`R2 batch deletion failed: ${JSON.stringify(result.Errors)}`);
-      count += keys.length;
-      console.log(`${map}: deleted ${count} objects`);
+    const prefix = obsoletePrefix(map, selection.keep);
+    let job;
+    if (state.jobs?.[map]) {
+      job = cf(['r2', 'buckets', 'jobs', 'get', state.jobs[map], '--bucket-name', bucket]);
+    } else {
+      const uploads = JSON.parse(aws(['list-multipart-uploads', '--prefix', prefix]));
+      for (const upload of uploads.Uploads ?? []) {
+        if (!upload.Key.startsWith(prefix)) throw new Error('Multipart upload escaped the obsolete map folder.');
+        aws(['abort-multipart-upload', '--key', upload.Key, '--upload-id', upload.UploadId]);
+      }
+      const request = ['r2', 'buckets', 'jobs', 'create', bucket, '--job-type', 'prefixDelete', '--prefix', prefix, '--force'];
+      cfRun([...request, '--dry-run']);
+      // Job creation is not idempotent: do not retry an ambiguous response.
+      job = JSON.parse(cfOnce(request));
+      validateJob(job, prefix);
+      state.jobs ??= {};
+      state.jobs[map] = job.id;
+      save(state);
     }
+    for (;;) {
+      validateJob(job, prefix);
+      console.log(`${map}: ${job.status}, ${job.prefixDelete.deletedObjects ?? 0} objects deleted (job ${job.id})`);
+      if (job.status === 'COMPLETED') break;
+      if (job.status === 'FAILED' || job.status === 'CANCELLED') throw new Error(`R2 deletion job ${job.id} ${job.status}; no further maps deleted.`);
+      await sleep(5000);
+      job = cf(['r2', 'buckets', 'jobs', 'get', job.id, '--bucket-name', bucket]);
+    }
+    delete state.jobs[map];
+    if (!Object.keys(state.jobs).length) delete state.jobs;
+    save(state);
   }
   const remaining = plan(state, folders());
   if (remaining.remove.length) throw new Error('Obsolete map folders remain; rerun cleanup.');

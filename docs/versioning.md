@@ -230,9 +230,10 @@ releases and browser tabs that still need a deleted map may no longer load it.
 `scripts/map-retention.mjs` wraps both Cloudflare deployment scripts. After a
 successful deployment it checks the live site's game and map against the build,
 records the new current/previous maps in R2 at `_retention/state.json`, and deletes
-older map folders in S3 batches of up to 1,000 objects. Each batch is checked to
-contain only keys from the selected obsolete folder, and any per-object deletion
-error stops cleanup. It reads both live sites before deleting and refuses cleanup if
+older map folders with Cloudflare server-side prefix-delete jobs. Each job must
+name the exact obsolete folder, including its trailing slash; bucket-wide deletion
+is refused. The helper saves job IDs in the state record and waits for completion
+before continuing. Failed or cancelled jobs stop cleanup. It reads both live sites before deleting and refuses cleanup if
 either disagrees with that record. Failed deployments and dry runs do not prune.
 Per-folder R2 locks protect the retained maps from deletion and overwriting;
 other map versions still use new names and immutable uploads.
@@ -247,6 +248,13 @@ The helper needs `cf`, `rclone` with the existing `streets:` remote, and AWS CLI
 with conditional PutObject support. It reads S3 credentials from that remote without
 printing them or changing AWS configuration.
 
+If cf's Node HTTP client cannot connect but curl can, run cleanup with
+`R2_CF_TRANSPORT=curl`. This sends the same lock and job requests through curl,
+using `CLOUDFLARE_API_TOKEN` or the existing default cf login on macOS. The bearer
+token is passed through stdin and is never written to a file or command argument.
+An expired default login must be refreshed with cf first. Normal deployments use
+the cf CLI unless this fallback is selected in their environment.
+
 Inspect or retry cleanup without redeploying the game:
 
     node scripts/map-retention.mjs plan
@@ -255,7 +263,10 @@ Inspect or retry cleanup without redeploying the game:
 The first command only reads. The second uses the saved current/previous maps,
 verifies their indexes directly through S3, sets and checks their lock rules, then
 removes obsolete folders. It stops on missing maps, unknown folders, unexpected
-lock rules or live-site mismatches. An interrupted cleanup can be run again.
+lock rules or live-site mismatches. An interrupted cleanup can be run again; saved job IDs are polled rather than
+resubmitted. If a job-creation response was lost before its ID was saved, inspect
+`cf r2 buckets jobs list --bucket-name streets-of-prague-data --job-type prefixDelete`
+and reconcile that job before retrying. Job creation is never automatically retried.
 
 The one-time migration from indefinite retention is:
 
