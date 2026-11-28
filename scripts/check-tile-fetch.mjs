@@ -28,7 +28,7 @@ try {
     area: 'fixture', index: { terrain: { n: 2, step: 250 }, gzip: false },
     pending: new Map(), jsons: new Map(), jsonRange: null, photos: new Map(), cover: null, ortho: false,
     available: new Set(['0_0']), bare: new Set(), structures: new Set(), iprTiles: new Map([['0_0', false]]),
-    osmBuildings: false, retry: new Map(), loaded: new Map(), builds: new Map(), buildTimes: [],
+    jobs: [], urgent: 0, osmBuildings: false, retry: new Map(), loaded: new Map(), builds: new Map(), buildTimes: [],
   });
   let requests = [];
   const network = (handler, data = tile) => {

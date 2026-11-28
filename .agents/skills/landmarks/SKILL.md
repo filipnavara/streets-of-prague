@@ -11,8 +11,9 @@ shape, the survey bake below preserves photographed surface detail.
 
 For a custom replacement, or when the survey loses a distinctive roofline or
 fills in an open arcade, follow the [custom model workflow](references/custom-models.md).
-It uses the National Theatre to show how one model works at top-down driving zoom
-and close up in first and third person.
+For custom landmarks, model the architecture on every visible elevation. Reserve
+textures for materials and individual surface details. Avoid wrapping a photograph
+or generated image across a whole façade to supply its architecture.
 
 `pipeline/landmarks.py` cuts IPR's photorealistic mesh (aerial photographs,
 summer 2023, ~5 cm/px, CC BY, a public I3S layer) around the building's OSM footprint,

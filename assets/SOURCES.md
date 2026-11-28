@@ -83,6 +83,33 @@ The attic windows come from Karelj’s photograph of the theatre from the bridge
 [riverside elevation](https://commons.wikimedia.org/wiki/File:National_Theatre,_Prague.jpg) and
 [Karelj’s 2008 photograph](https://commons.wikimedia.org/wiki/File:N%C3%A1rodn%C3%AD_divadlo_prg.jpg).
 
+## St Nicholas in Malá Strana
+
+IPR Praha’s survey supplies the nave roof planes, the positions of the nave and
+courtyard bays, and the profiles of the dome, municipal bell tower and smaller
+north-east roof lantern in `mala-strana-nicholas/`. [IPR Praha, 3D mesh, CC BY](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh).
+
+The west façade follows Ludek's photograph, rectified across the three bays with
+the northern bay mirrored over an obstructing street lamp. Local crops supply
+the glazing, carved panels and inscriptions. A softened version supplies stucco
+weathering between the modeled openings. The drum glazing, watch-room windows,
+copper dormers and enamel dials use details from the tower photograph by Petr
+Šmerkl, Wikipedia. The clock hands are modeled separately. Both photographs are
+available under CC BY-SA 3.0. Radler59’s view across the square (CC BY-SA 4.0)
+supplies the choir pediment and the clay roof colour. The adapted panels and
+finished model are licensed under CC BY-SA 4.0.
+[West façade](https://commons.wikimedia.org/wiki/File:Chram_sv_Mikulase.jpg),
+[tower photograph](https://commons.wikimedia.org/wiki/File:Church_of_St_Nicholas_of_Mala_Strana_in_Prague_2011.jpg),
+[view from the square](https://commons.wikimedia.org/wiki/File:Prague_Mala_Strana_St._Nicholas-02.jpg),
+[original licence](https://creativecommons.org/licenses/by-sa/3.0/) and
+[adaptation licence](https://creativecommons.org/licenses/by-sa/4.0/).
+
+The capitals, carved window hoods and stone plinth use rectified details from
+Matěj Orlický’s south elevation (CC BY-SA 3.0). The stone arms above the tower
+door use Joker Island’s public-domain close-up, cropped and fitted to the
+modeled shell, mantling and shield. [South elevation](https://commons.wikimedia.org/wiki/File:South_facade_of_Saint_Nicholas_in_Mal%C3%A1_Strana.jpg)
+and [municipal arms](https://commons.wikimedia.org/wiki/File:Prague_Lesser_Quarter_-_coat_of_arms_(belfry).jpg).
+
 ## Charles Bridge
 
 The street-level John of Nepomuk is an original reconstruction. Its bronze

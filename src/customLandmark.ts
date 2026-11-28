@@ -18,6 +18,8 @@ const models = new Map([
     origin: [14.42256235754, 50.08769188768], axis: [14.42297981213, 50.08683391475] }],
   ['mikulas', { file: 'old-town-mikulas.glb', elevation: 192,
     origin: [14.41990722522, 50.08791563107], axis: [14.42127965138, 50.08808462488] }],
+  ['mikulas-ms', { file: 'mala-strana-nicholas.glb', elevation: 197,
+    origin: [14.40327891847233, 50.08795284763178], axis: [14.40467625129220, 50.08795358928965] }],
   ['sloup', { file: 'old-town-sloup.glb', elevation: 192,
     origin: [14.42130505449, 50.08737675359], axis: [14.42260032244, 50.08771402386] }],
 ]);

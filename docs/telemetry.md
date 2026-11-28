@@ -150,3 +150,30 @@ automatic one, so that the switch in the settings governs it, and put the site t
 (the token is public: it ends up in the page). The next deploy then loads
 Cloudflare's cookie-free beacon, behind the same switch in the settings. Its numbers
 are in the Cloudflare dashboard, not in the page above.
+
+## Startup timing
+
+read_when: changing startup, the start screen, or loading reports.
+
+The `startup` event is sent independently of the existing `start` report, including
+when the player never reaches play. `milestone` is `begun`, `menu-ready`,
+`location-preparing`, `location-ready`, `start-clicked`, `playable`, `failed`, or
+`left-before-play`; `stage` records the current loading stage. Leaving is observed
+on pagehide, not inferred from switching tabs; it can include a page kept in the
+browser's back/forward cache, and is not proof of permanent abandonment.
+
+`elapsedMs`, `menuReadyMs` and `startClickMs` are milliseconds since navigation.
+`afterClickMs` measures work after the actual button press, including the beta note
+if shown, without counting time spent choosing settings. `playable` follows the
+first game render, rather than shader warm-up behind the menu; it measures CPU render
+submission, not GPU completion or display presentation. Existing `loadMs` and stage
+fields on `start` retain their meanings.
+
+Resource fields summarize retained browser Resource Timing entries: `requests`,
+`knownResources`, `cachedResources`, `transferredBytes`, and `opaqueResources`.
+Entries with no readable body size are unknown, not cache hits. Cross-origin map
+responses need Timing-Allow-Origin for readable sizes; these totals cannot serve as
+a complete production download budget. No URLs or coordinates are sent. Startup
+reports use the same telemetry opt-out and build setting as the other reports;
+`?go` and ordinary local development send nothing. `window.__startupLog` is a
+local diagnostic log available even when reporting is disabled.

@@ -54,6 +54,18 @@ function send(event: string, fields: Fields, rows?: Fields[]) {
   } catch {}
 }
 
+// Resource sizes are exposed only where Timing-Allow-Origin permits it. Zero
+// bytes for opaque entries must not be interpreted as cache hits.
+export function startup(fields: Record<string, string | number>) {
+  if (!on) return;
+  const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+  const known = resources.filter((r) => r.decodedBodySize > 0);
+  send('startup', { ...fields, requests: resources.length, knownResources: known.length,
+    cachedResources: known.filter((r) => r.transferSize === 0).length,
+    transferredBytes: known.reduce((n, r) => n + r.transferSize, 0),
+    opaqueResources: resources.length - known.length });
+}
+
 let beaconed = false;
 function beacon() {
   if (!on || !BEACON || beaconed) return;

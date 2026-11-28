@@ -93,6 +93,8 @@ interface StartOptions {
   vr?: { mode: boolean; supported: Promise<boolean>; pick: () => void };
   // Told each time View changes, so a street view can start loading what it needs.
   onView?: (view: StartView) => void;
+  onLocation?: () => void;
+  onStart?: () => void;
   // The graphics setting (graphics.ts), the same as in the settings, and who to tell when
   // it changes (at once: the game applies it while it loads).
   graphics?: { choice: Choice; pick: (choice: Choice) => void };
@@ -171,12 +173,14 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
       void pickStart(root, spot).then((s) => {
         if (s) { spot = s; place = 'map'; }
         showPlace();
+        opts.onLocation?.();
         placeRow.buttons[places.findIndex((p) => p.id === place)].focus();
       });
     } else {
       place = id;
       spot = null;
       showPlace();
+      opts.onLocation?.();
     }
     return false;
   });
@@ -303,7 +307,7 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
   };
   relabel.push(sync);
   go.type = fresh.type = 'button';
-  fresh.addEventListener('click', () => { resuming = false; sync(); show(); go.focus(); });
+  fresh.addEventListener('click', () => { resuming = false; sync(); show(); opts.onLocation?.(); go.focus(); });
   go.disabled = true;
   // Sound and language as quiet toggles, then news by email and the code on GitHub, all on
   // one line, so the menu stays short enough to clear a phone browser's bottom bar.
@@ -349,6 +353,7 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
   return {
     // The view picked so far.
     view: () => view,
+    location: () => ({ resume: resuming, at: resuming ? null : place === 'link' ? opts.linkedStart : spot ? [spot.lon, spot.lat] as [number, number] : null }),
     // The level Auto starts at, for its button.
     autoTier(tier: Tier) {
       autoNow = tier;
@@ -394,6 +399,7 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
         const begin = (inVR: boolean) => {
           if (begun) return;
           begun = true;
+          opts.onStart?.();
           go.disabled = true;
           if (vrMode) vrButton.disabled = true;
           const t = TIMES.find((x) => x.id === time);
