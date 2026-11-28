@@ -83,6 +83,25 @@ The attic windows come from Karelj’s photograph of the theatre from the bridge
 [riverside elevation](https://commons.wikimedia.org/wiki/File:National_Theatre,_Prague.jpg) and
 [Karelj’s 2008 photograph](https://commons.wikimedia.org/wiki/File:N%C3%A1rodn%C3%AD_divadlo_prg.jpg).
 
+## St Nicholas in Malá Strana
+
+The model in `mala-strana-nicholas/` retains the nave and adjoining masonry from
+IPR Praha's survey. Its roof sections set the positions and profiles of the dome
+and bell tower. [IPR Praha, 3D mesh, CC BY](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh).
+
+The west façade uses Ludek's photograph, rectified across the three bays with
+the northern bay mirrored over an obstructing street lamp. The drum windows,
+bell chambers, dormers and dials use cropped and rectified details from the
+tower photograph by Petr Šmerkl, Wikipedia. Both originals are available under
+CC BY-SA 3.0. The lower tower, choir bays and tiled hip use details from
+Radler59's view across the square (CC BY-SA 4.0). The adapted panels and
+finished model are licensed under CC BY-SA 4.0.
+[West façade](https://commons.wikimedia.org/wiki/File:Chram_sv_Mikulase.jpg),
+[tower photograph](https://commons.wikimedia.org/wiki/File:Church_of_St_Nicholas_of_Mala_Strana_in_Prague_2011.jpg),
+[view from the square](https://commons.wikimedia.org/wiki/File:Prague_Mala_Strana_St._Nicholas-02.jpg),
+[original licence](https://creativecommons.org/licenses/by-sa/3.0/) and
+[adaptation licence](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ## Charles Bridge
 
 The street-level John of Nepomuk is an original reconstruction. Its bronze
