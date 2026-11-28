@@ -38,6 +38,13 @@ else if(cmd==='cf') {
  } else if(a[1]==='get-object') {
   const v=key.endsWith('deploy.lock')?s.lock:s.behavior==='bad-index'?{}:{format:2,tiles:['tile']};
   writeFileSync(a[a.indexOf('--endpoint-url')-1],JSON.stringify(v));out({ETag:'test'});
+ } else if(a[1]==='list-objects-v2') {
+  const map=arg('--prefix').slice(0,-1);
+  out({Contents:s.folders.includes(map)?[{Key:(s.behavior==='bad-list'?s.state.prod.current:map)+'/tile'}]:[]});
+ } else if(a[1]==='delete-objects') {
+  const d=JSON.parse(readFileSync(arg('--delete').slice(7)));
+  if(s.behavior==='batch-error') out({Errors:[{Code:'AccessDenied'}]});
+  else {s.folders=s.folders.filter(f=>!d.Objects.some(o=>o.Key.startsWith(f+'/')));out({});}
  } else if(a[1]==='delete-object') {s.lock=null;out({});}
  else throw Error('Unexpected AWS call');
 } else if(cmd==='bash') {
@@ -69,24 +76,26 @@ assert.deepEqual(s.state.beta,{current:'beta-f2f6699f4fb0',previous:initial.beta
 assert.deepEqual(s.folders.sort(),retained(s.state));
 assert.equal(s.rules.length,4);assert.equal(s.lock,null);
 const update=s.calls.findIndex(c=>c[0]==='cf'&&c[4]==='update'&&!c.includes('--dry-run'));
-const purge=s.calls.findIndex(c=>c[0]==='rclone'&&c[1]==='purge');
+const purge=s.calls.findIndex(c=>c[0]==='aws'&&c[2]==='delete-objects');
 assert.ok(update>=0&&purge>update,'locks must protect retained maps before deletion');
 s=scenario('code-only',{},0);
 assert.deepEqual(s.state,initial);assert.equal(s.lock,null);
 for(const behavior of ['failure','bad-live']) {
  s=scenario(behavior,{behavior,newMap:'beta-f2f6699f4fb0'},1);
  assert.deepEqual(s.state,initial);assert.equal(s.lock,null);
- assert.ok(!s.calls.some(c=>c[0]==='rclone'&&c[1]==='purge'));
+ assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
 }
 s=scenario('busy',{lock:{token:'other-machine'},mode:'cleanup'},1);
 assert.equal(s.lock.token,'other-machine');
-assert.ok(!s.calls.some(c=>c[0]==='rclone'&&c[1]==='purge'));
+assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
 s=scenario('live-mismatch',{mode:'cleanup',live:{prod:{game:'unknown',map:'2026-11-12'},beta:{game:'old',map:initial.beta.current}}},1);
-assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='rclone'&&c[1]==='purge'));
-for(const behavior of ['lock-abort','bad-index']) {
+assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
+for(const behavior of ['lock-abort','bad-index','bad-list']) {
  s=scenario(behavior,{behavior,mode:'cleanup'},1);
- assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='rclone'&&c[1]==='purge'));
+ assert.equal(s.lock,null);assert.ok(!s.calls.some(c=>c[0]==='aws'&&c[2]==='delete-objects'));
 }
 s=scenario('read-only-plan',{mode:'plan'},0);
-assert.ok(!s.calls.some(c=>c[0]==='aws'||c[0]==='cf'||(c[0]==='rclone'&&c[1]==='purge')));
-console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index and read-only plan passed.');
+assert.ok(!s.calls.some(c=>c[0]==='aws'||c[0]==='cf'||(c[0]==='aws'&&c[2]==='delete-objects')));
+s=scenario('batch-error',{behavior:'batch-error',mode:'cleanup'},1);
+assert.equal(s.lock,null);assert.deepEqual(s.state,initial);assert.equal(s.folders.length,6);
+console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign batch key, batch error and read-only plan passed.');

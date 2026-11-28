@@ -34,3 +34,9 @@ export function plan(state, folders) {
 export function lockRules(state) {
   return retained(state).map((map) => ({ id: `retain-${map}`, enabled: true, prefix: `${map}/`, condition: { type: 'Indefinite' } }));
 }
+export function deletionKeys(map, objects, keep) {
+  if (!mapName.test(map) || keep.includes(map) || objects.length > 1000) throw new Error('Invalid map deletion batch.');
+  const keys = objects.map(({ Key }) => Key);
+  if (keys.some((key) => typeof key !== 'string' || !key.startsWith(`${map}/`))) throw new Error('S3 listing escaped the obsolete map folder; refusing deletion.');
+  return keys.map((Key) => ({ Key }));
+}

@@ -230,7 +230,9 @@ releases and browser tabs that still need a deleted map may no longer load it.
 `scripts/map-retention.mjs` wraps both Cloudflare deployment scripts. After a
 successful deployment it checks the live site's game and map against the build,
 records the new current/previous maps in R2 at `_retention/state.json`, and deletes
-older map folders. It reads both live sites before deleting and refuses cleanup if
+older map folders in S3 batches of up to 1,000 objects. Each batch is checked to
+contain only keys from the selected obsolete folder, and any per-object deletion
+error stops cleanup. It reads both live sites before deleting and refuses cleanup if
 either disagrees with that record. Failed deployments and dry runs do not prune.
 Per-folder R2 locks protect the retained maps from deletion and overwriting;
 other map versions still use new names and immutable uploads.

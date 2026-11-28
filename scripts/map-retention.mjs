@@ -6,7 +6,7 @@ import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { advance, lockRules, mapName, plan, retained, validateState } from './lib/map-retention.mjs';
+import { advance, deletionKeys, lockRules, mapName, plan, retained, validateState } from './lib/map-retention.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const bucket = 'streets-of-prague-data';
@@ -111,7 +111,21 @@ async function cleanup(state) {
   for (const map of selection.remove) {
     await checkLive(state);
     console.log(`Deleting obsolete map ${map}`);
-    run('rclone', ['purge', `${remote}/${map}`, '--checkers', '32', '--stats', '20s', '--stats-one-line', '--log-level', 'INFO'], { stdio: 'inherit' });
+    let count = 0, previousFirst;
+    for (;;) {
+      // Re-list the first page after each deletion: no continuation token can
+      // become stale while its preceding page is being removed.
+      const page = JSON.parse(aws(['list-objects-v2', '--prefix', `${map}/`, '--max-keys', '1000', '--no-paginate']));
+      const objects = page.Contents ?? [];
+      if (!objects.length) break;
+      const keys = deletionKeys(map, objects, selection.keep);
+      if (keys[0].Key === previousFirst) throw new Error(`No deletion progress for ${map}; refusing to loop.`);
+      previousFirst = keys[0].Key;
+      const result = JSON.parse(aws(['delete-objects', '--delete', `file://${file({ Objects: keys, Quiet: true })}`]) || '{}');
+      if (result.Errors?.length) throw new Error(`R2 batch deletion failed: ${JSON.stringify(result.Errors)}`);
+      count += keys.length;
+      console.log(`${map}: deleted ${count} objects`);
+    }
   }
   const remaining = plan(state, folders());
   if (remaining.remove.length) throw new Error('Obsolete map folders remain; rerun cleanup.');
