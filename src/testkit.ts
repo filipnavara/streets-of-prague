@@ -5,7 +5,8 @@ import { courierLook } from './figures.ts';
 import { posts } from './posts.ts';
 import { looseFurniture } from './looseFurniture.ts';
 import { FURNITURE_SIZE } from './map/furniture.ts';
-import { fences } from './fences.ts';
+import { fences, type FenceSection } from './fences.ts';
+import { signalPoles } from './signals.ts';
 import type { Post } from './posts.ts';
 import type { Point2 } from './map/geo.ts';
 import type { LookOptions, LookSubject } from './lookSheet.ts';
@@ -984,14 +985,29 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // The nearest standing post (lamp, pole) within r m, and how to reach it.
     // `runUp`: the nearest one your car has a clear run of that many metres up to (see
     // aimAt, which this leaves the car set for, `beyond` too): a lamp between parked cars has none.
-    // `which`: only the posts it's true of.
-    post(r = 60, runUp = 0, beyond = 0, which: (p: Post) => boolean = () => true): Post | null {
+    // `which`: only the posts it's true of (any post then, not only lamps and poles;
+    // 'signal' for the traffic lights' poles).
+    post(r = 60, runUp = 0, beyond = 0, which?: ((p: Post) => boolean) | 'signal'): Post | null {
       const m = g.me();
+      const only = which === 'signal' ? (p: Post) => signalPoles.has(p) : which;
       // (Lamp posts and the tram wires' poles: not the signs, trees and the rest, which are posts too.)
-      const near = posts.near(m.x, m.y, r).filter((p) => !p.down && p.shades !== false && which(p)).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      const near = posts.near(m.x, m.y, r).filter((p) => !p.down && (only ? only(p) : p.shades !== false)).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
       if (!runUp) return near[0] ?? null;
       for (const p of near) { try { return kit.aimAt(p, runUp, beyond); } catch { /* the next one */ } }
       return null;
+    },
+
+    // The nearest standing fence section (`kind`: 'railing', 'fence', 'hedge', 'rail',
+    // 'chain'; any when not given) within r m, and knocking one down as a car going
+    // `heading` (compass degrees) would.
+    fence(r = 60, kind?: FenceSection['kind']): FenceSection | null {
+      const m = g.me();
+      const mid = (s: FenceSection) => Math.hypot((s.x1 + s.x2) / 2 - m.x, (s.y1 + s.y2) / 2 - m.y);
+      return fences.standing(m.x, m.y, r).filter((s) => !kind || s.kind === kind).sort((a, b) => mid(a) - mid(b))[0] ?? null;
+    },
+    knockFence(s: FenceSection, heading = 0) {
+      const h = (90 - heading) * Math.PI / 180;
+      fences.lay(s, { vx: Math.cos(h), vy: Math.sin(h) });
     },
 
     // Put your car `back` m from a post on a clear run up to it, facing it. Tries the

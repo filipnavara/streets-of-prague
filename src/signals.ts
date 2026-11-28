@@ -7,6 +7,8 @@ import { lampLit, LAMP_ON } from './lamps.ts';
 import { Polyline, offsetLine } from './network.ts';
 import type { DriveEdge, Route } from './network.ts';
 import { send } from './gpu.ts';
+import { posts, type Post } from './posts.ts';
+import { looseFurniture } from './looseFurniture.ts';
 
 // Traffic lights at junctions (pipeline/build_signals.py, data/<area>_now/signals.json).
 // Each junction runs a cycle of two phases, the streets along its main street and
@@ -15,6 +17,8 @@ import { send } from './gpu.ts';
 // amber when it still can; each light stands on a pole at the kerb by the stop line.
 // The crossings at a junction have the pedestrians' lights, red and green only, at
 // their ends facing across: green while the street they cross has red.
+// A pole is a post a car can knock over (posts.ts): it goes over as a loose body
+// (looseFurniture.launch) with whatever lights it carries, and they go dark.
 
 // The WebGPU trial's own versions of the glow and the flare (webgpu/glows.ts), set before the signals are made.
 let glowBy: (() => THREE.Material) | null = null;
@@ -34,7 +38,7 @@ const LOOK = 70, EASY = 3.5, HARD = 7;
 const MAX_HEADS = 800;
 const COLOURS = [new THREE.Color('#22ff88'), new THREE.Color('#ffae00'), new THREE.Color('#ff2414')];
 const OFF = [new THREE.Color('#0c1a12'), new THREE.Color('#1c150a'), new THREE.Color('#1e0c0a')];
-const WALK = 4, STOP = 5; // a crossing's light, as kept in Signals.shown
+const WALK = 4, STOP = 5, DARK = 6; // a crossing's light, a knocked over one, as kept in Signals.shown
 
 // Mark items [from, to) of `attr` to be sent, in one span with any range still waiting
 // for the renderer (it clears them once sent), so that no write is lost when two
@@ -51,7 +55,13 @@ function mark(attr: THREE.BufferAttribute, from: number, to: number) {
 interface Junction { g0: number; g1: number; offset: number }
 const GAP_M = 4; // the widest gap in the carriageway (tram tracks) a light is carried across to the kerb
 export interface Signal { stop: number; j: Junction; phase: number; poles: [number, number][] } // poles: where its lights stand, surveyed
-interface Head { e: DriveEdge; sig: Signal; x: number; y: number; ang: number; walk?: boolean } // walk: a crossing's
+interface Head { e: DriveEdge; sig: Signal; x: number; y: number; ang: number; walk?: boolean; pole: Pole } // walk: a crossing's
+// A pole, with every light that stands there on it (`heads`: how many).
+interface Pole { post: Post; key: string; heads: number }
+const POLE = { r: 0.1, tough: 4, give: 0.12, mass: 80, tall: 3.1 }; // (tough: m/s, mass: kg, tall: m)
+const SAME_POLE = 0.4; // m: lights nearer than this to each other share a pole
+// (For the test kit: which posts are the lights' poles.)
+export const signalPoles = new WeakSet<Post>();
 interface SignalsJSON { junctions: [number, number, number][]; edges: Record<string, number[]>; walk?: Record<string, number[]> }
 
 // What a light shows at time t (s).
@@ -88,6 +98,8 @@ export class Signals {
   private byId = new Map<string, Signal>();
   private walkById = new Map<string, { sig: Signal; x: number; y: number; ang: number }[]>(); // the crossings' lights by the street they cross
   private heads: Head[] = [];
+  private poleAt = new Map<string, Pole>();
+  private poleCount = 0;
   private known = new Set<DriveEdge>();
   private pending: DriveEdge[][] = [];
   private loaded = false;
@@ -230,13 +242,13 @@ export class Signals {
       if ((!sig && !walk) || e.tunnel || this.known.has(e)) continue;
       this.known.add(e);
       // (ang: the way the traffic it faces goes, as for the cars' lights.)
-      for (const w of walk ?? []) this.heads.push({ e, sig: w.sig, x: w.x, y: w.y, ang: w.ang, walk: true });
+      for (const w of walk ?? []) this.heads.push({ e, sig: w.sig, x: w.x, y: w.y, ang: w.ang, walk: true, pole: this.pole(w.x, w.y, !!e.bridge) });
       if (!sig) continue;
       // At the kerb, right of the street's centre line.
       const line = new Polyline(offsetLine(e.pts, e.width / 2 + 0.6));
       const p = line.at(line.length - sig.stop);
       // On its surveyed pole where the map has one (pipeline/build_signals.py).
-      if (sig.poles.length) { for (const [x, y] of sig.poles) this.heads.push({ e, sig, x, y, ang: p.ang }); continue; }
+      if (sig.poles.length) { for (const [x, y] of sig.poles) this.heads.push({ e, sig, x, y, ang: p.ang, pole: this.pole(x, y, !!e.bridge) }); continue; }
       // Where the junction flares the carriageway is wider than the street: out to its kerb.
       const nx = Math.sin(p.ang), ny = -Math.cos(p.ang);
       // (The tram tracks beside it aren't carriageway: gaps up to GAP_M are crossed.)
@@ -246,9 +258,32 @@ export class Signals {
         for (let s = 0; s < 16 && s - last <= GAP_M; s += 0.5) if (this.onRoad(p.x + nx * s, p.y + ny * s)) last = s;
         if (last >= 0) out = last + 1;
       }
-      this.heads.push({ e, sig, x: p.x + nx * out, y: p.y + ny * out, ang: p.ang });
+      const hx = p.x + nx * out, hy = p.y + ny * out;
+      this.heads.push({ e, sig, x: hx, y: hy, ang: p.ang, pole: this.pole(hx, hy, !!e.bridge) });
     }
     this.nearAt.x = Infinity;
+  }
+
+  // The pole at (x, y), shared with any light already standing there; a new one is a post.
+  private pole(x: number, y: number, bridge: boolean): Pole {
+    const key = `${Math.round(x / SAME_POLE)},${Math.round(y / SAME_POLE)}`, had = this.poleAt.get(key);
+    if (had) { had.heads++; return had; }
+    const body = 'signal:' + this.poleCount++;
+    const post: Post = { x, y, z: NaN, r: POLE.r, tough: POLE.tough, give: POLE.give, down: null, shades: false, loose: body,
+      knocked: (q, speed) => {
+        const ground = this.height(x, y, bridge);
+        looseFurniture.launch({
+          tile: body, from: [x, y], middle: new THREE.Vector3(x, ground + POLE.tall / 2, -y), half: new THREE.Vector3(0.25, POLE.tall / 2, 0.25),
+          mass: POLE.mass, sound: 'post', ground, ang: q.down!.ang, speed, keep: 0.5,
+          put: (moved) => { (q.moved ??= new THREE.Matrix4()).copy(moved); this.nearAt.x = Infinity; },
+        });
+        this.nearAt.x = Infinity;
+      } };
+    signalPoles.add(post);
+    posts.add(post);
+    const pole = { post, key, heads: 1 };
+    this.poleAt.set(key, pole);
+    return pole;
   }
 
   // Streets that have left the graph (their tiles are far behind): their lights go too.
@@ -256,7 +291,15 @@ export class Signals {
     let any = false;
     for (const e of edges) any = this.known.delete(e) || any;
     if (!any) return;
-    this.heads = this.heads.filter((h) => this.known.has(h.e));
+    this.heads = this.heads.filter((h) => {
+      if (this.known.has(h.e)) return true;
+      if (--h.pole.heads <= 0 && this.poleAt.get(h.pole.key) === h.pole) {
+        this.poleAt.delete(h.pole.key);
+        posts.remove(h.pole.post);
+        looseFurniture.dropBodies(h.pole.post.loose!);
+      }
+      return false;
+    });
     this.nearAt.x = Infinity;
   }
 
@@ -313,23 +356,23 @@ export class Signals {
       // Facing the traffic coming towards it (or the people across the crossing).
       d.position.set(h.x, this.height(h.x, h.y, !!h.e.bridge), -h.y);
       d.rotation.set(0, Math.atan2(-Math.cos(h.ang), Math.sin(h.ang)), 0);
-      d.updateMatrix();
-      this.poles.setMatrixAt(i, d.matrix);
+      // Knocked over: where its pole's body has taken it.
+      const moved = h.pole.post.down ? h.pole.post.moved : undefined;
+      const at = () => { d.updateMatrix(); if (moved) d.matrix.premultiply(moved); return d.matrix; };
+      this.poles.setMatrixAt(i, at());
       if (h.walk) {
         const w = i - this.cars;
         this.walkBoxes.setMatrixAt(w, d.matrix);
         for (let k = 0; k < 2; k++) {
           d.position.y += k ? -0.28 : 2.44;
-          d.updateMatrix();
-          this.walkLamps.setMatrixAt(w * 2 + k, d.matrix);
+          this.walkLamps.setMatrixAt(w * 2 + k, at());
         }
         return;
       }
       this.boxes.setMatrixAt(i, d.matrix);
       for (let k = 0; k < 3; k++) {
         d.position.y += k ? -0.3 : 2.85;
-        d.updateMatrix();
-        this.lamps.setMatrixAt(i * 3 + k, d.matrix);
+        this.lamps.setMatrixAt(i * 3 + k, at());
       }
     });
     this.poles.count = this.near.length;
@@ -348,6 +391,23 @@ export class Signals {
     // The slots drawn again: from lo to hi, the cars' lights' up to carsTo, the crossings' (counted among them) walks to walksTo.
     let lo = MAX_HEADS, hi = 0, carsTo = 0, walks = MAX_HEADS, walksTo = 0;
     this.near.forEach((h, i) => {
+      if (h.pole.post.down) {
+        // Knocked over: dark, no glow or flare.
+        if (shown[i] === DARK) return;
+        shown[i] = DARK;
+        lo = Math.min(lo, i); hi = i + 1;
+        this.glows.setMatrixAt(i, NONE);
+        if (h.walk) {
+          const w = i - this.cars;
+          walks = Math.min(walks, w); walksTo = Math.max(walksTo, w + 1);
+          for (let k = 0; k < 2; k++) this.walkLamps.setColorAt(w * 2 + k, OFF[k ? 0 : 2]);
+          return;
+        }
+        carsTo = Math.max(carsTo, i + 1);
+        for (let k = 0; k < 3; k++) this.lamps.setColorAt(i * 3 + k, OFF[2 - k]);
+        this.flares.setMatrixAt(i, NONE);
+        return;
+      }
       if (h.walk) {
         // Green while the street has its red, the red man otherwise (no amber).
         const w = i - this.cars, go = light(h.sig, t) === GREEN;

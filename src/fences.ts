@@ -33,22 +33,46 @@ const HEDGE = { r: 0.4, tough: 5, give: 0.2 };
 const RAIL = { r: 0.15, tough: 14, give: 0.5 };
 const FEET = 0.6; // m: how far below your feet's height a jump clears a fence
 
-// Lay a section down: a fence falls over the way the car was going, a hedge is squashed.
+// Lay a section down: a fence or railing falls over whole the way the car was going,
+// turned about its foot, and a hedge is squashed.
+const LIE = 0.04; // m: how far off the ground a fallen section lies (a railing's tubes are 3 cm)
 function lay(s: FenceSection, side: number) {
-  const pos = s.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const geo = s.mesh.geometry;
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const nor = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
   const n = VERTS[s.kind];
   const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy) || 1;
-  // (Three's x, z = -y.) Pushed out sideways by up to the fence's height.
+  // (Three's x, z = -y.) Along the section, and out to the side it falls to.
+  const ax = dx / len, az = -dy / len;
   const nx = dy / len * side, nz = dx / len * side;
-  let lo = Infinity;
-  for (let i = 0; i < n; i++) lo = Math.min(lo, pos.getY(s.first + i));
+  const along = (v: number) => Math.max(0, Math.min(1, ((pos.getX(v) - s.x1) * ax + (pos.getZ(v) + s.y1) * az) / len));
+  // The ground under each end: the lowest vertex in each half (the posts' feet, the panels' bottom edge).
+  let lo0 = Infinity, lo1 = Infinity;
   for (let i = 0; i < n; i++) {
-    const v = s.first + i, up = pos.getY(v) - lo;
-    if (s.hedge) { pos.setY(v, lo + up * 0.15); continue; }
-    if (up < s.h * 0.5) continue;
-    pos.setXYZ(v, pos.getX(v) + nx * s.h * 0.9, lo + 0.12, pos.getZ(v) + nz * s.h * 0.9);
+    const v = s.first + i, y = pos.getY(v);
+    if (along(v) < 0.5) lo0 = Math.min(lo0, y); else lo1 = Math.min(lo1, y);
+  }
+  if (lo0 === Infinity) lo0 = lo1;
+  if (lo1 === Infinity) lo1 = lo0;
+  for (let i = 0; i < n; i++) {
+    const v = s.first + i, t = along(v), ground = lo0 + (lo1 - lo0) * t;
+    const up = pos.getY(v) - ground;
+    if (s.hedge) { pos.setY(v, ground + up * 0.15); continue; }
+    // Turned a right angle about the line of its foot: what was up goes out to the side,
+    // and what stood out to that side goes down.
+    const bx = s.x1 + (s.x2 - s.x1) * t, bz = -(s.y1 + (s.y2 - s.y1) * t);
+    const ox = pos.getX(v) - bx, oz = pos.getZ(v) - bz, out = ox * nx + oz * nz;
+    pos.setXYZ(v, pos.getX(v) + nx * (up - out), ground + LIE - out, pos.getZ(v) + nz * (up - out));
+    // A panel's two faces lean to the sky (map/fences.ts); lying, both face it.
+    if (nor && (s.kind === 'fence' || s.kind === 'rail')) nor.setXYZ(v, 0, 1, 0);
+    else if (nor) {
+      const mx = nor.getX(v), my = nor.getY(v), mz = nor.getZ(v), mo = mx * nx + mz * nz;
+      nor.setXYZ(v, mx + nx * (my - mo), -mo, mz + nz * (my - mo));
+    }
   }
   pos.needsUpdate = true;
+  if (nor && !s.hedge) nor.needsUpdate = true;
+  geo.computeBoundingSphere();
 }
 
 class Fences {
@@ -101,6 +125,9 @@ class Fences {
     }
     return out;
   }
+
+  // A copy of `near`, for the test kit.
+  standing(x: number, y: number, r: number) { return [...this.near(x, y, r)]; }
 
   // Whether someone at (x, y) with feet `up` m off the ground is in a fence or hedge that
   // stops them: within r of a standing section, and not high enough to clear it.
@@ -192,7 +219,8 @@ class Fences {
 
   // Told of each section as it goes down (the street hedge's leaves: streetHedges.ts).
   onLay: ((f: FenceSection) => void) | null = null;
-  private lay(f: FenceSection, car: Car) {
+  // (Public for the test kit: t.knockFence.)
+  lay(f: FenceSection, car: Pick<Car, 'vx' | 'vy'>) {
     f.broken = true;
     this.down.add(f.id);
     this.onLay?.(f);

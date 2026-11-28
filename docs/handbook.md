@@ -1020,6 +1020,9 @@ The metro ride uses its overhead cutaway camera.
   is thrown on, tumbles and lies where it lands, its light out (`src/lamps.ts`,
   `looseFurniture.launch`). A tram wire's steel pole goes the same way at about 32 km/h,
   bringing its span wire down (`src/wires.ts`; `scenarios/wire-pole-knock.ts`).
+- **Traffic lights.** A light's pole goes over at about 14 km/h and comes loose like a
+  lamp post, with every light on it, which go dark (`src/signals.ts`;
+  `scenarios/signal-knock.ts`). The junction's cycle runs on regardless.
 - **Lamps.** A hard knock (from about 16 km/h) smashes the headlamp or tail lamp it lands
   on, which then stays dark and lights nothing at night; the headlamps behind a police
   ram frame never break. The tail lamps light up when a car brakes, by day as well

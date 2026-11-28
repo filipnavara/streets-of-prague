@@ -221,6 +221,10 @@ in compass degrees (0 north, 90 east), speeds in km/h.
 - `t.push(kmh, heading?)`: sets your car going. `t.post(r)`: the nearest standing
   lamp or pole; `t.post(r, 18)`: the nearest your car has a clear 18 m run up to, with the car put there. `t.aimAt(post, back)`: puts your car `back` m before it, facing it,
   on a run clear of walls and other cars. `t.runway(heading)`: metres to the first wall.
+  `t.post(r, runUp, beyond, 'signal')`: the same for a traffic light's pole (or pass a
+  predicate for any post). `t.fence(r, kind)`: the nearest standing fence section
+  (`'railing'`, `'fence'`, `'hedge'`, `'rail'`, `'chain'`), `t.knockFence(s, heading)`
+  lays it down as a car going that way would.
 - `t.wallRun(back = 12)`: puts your car on a clear approach to a broad wall and returns
   its heading and wall plane, or null. It checks the full car, nearby vehicles, tram
   circles, posts and fences. `wall-crash` coasts from 60 km/h, records actual wall
