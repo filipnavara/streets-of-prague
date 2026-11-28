@@ -2265,7 +2265,7 @@ export class TileWorld {
       if (Array.isArray(m.material)) m.material.forEach(disposeTileMaterial);
       else disposeTileMaterial(m.material);
     }
-    for (const p of t.poles) posts.remove(p);
+    for (const p of t.poles) { posts.remove(p); if (p.loose) looseFurniture.dropBodies(p.loose); }
     looseFurniture.removeTile(k);
     signFalls.removeTile(k);
     treeFalls.removeTile(k);

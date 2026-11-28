@@ -984,8 +984,8 @@ The metro ride uses its overhead cutaway camera.
   (`src/shelterGlass.ts`).
 - **Lamp posts** go over when a car hits one at about 18 km/h, and come loose: the pole
   is thrown on, tumbles and lies where it lands, its light out (`src/lamps.ts`,
-  `looseFurniture.launch`). The tram wires' poles still fall as before, scripted, with
-  their span wire.
+  `looseFurniture.launch`). A tram wire's steel pole goes the same way at about 32 km/h,
+  bringing its span wire down (`src/wires.ts`; `scenarios/wire-pole-knock.ts`).
 - **Lamps.** A hard knock (from about 16 km/h) smashes the headlamp or tail lamp it lands
   on, which then stays dark and lights nothing at night; the headlamps behind a police
   ram frame never break. The tail lamps light up when a car brakes, by day as well
@@ -2557,8 +2557,8 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Posts** (`src/posts.ts`): the wires' poles and the lamp posts are solid, and nobody
   parks round one. Drive into one slowly and you bounce off; hit a lamp post at more
   than 18 km/h or a wire pole at more than 32 km/h and it goes over the way you were
-  going, and you carry on slowed. A fallen lamp goes dark, and a fallen wire pole
-  brings its span wire down with it.
+  going, and you carry on slowed. Either is thrown on as a loose body and lies where it
+  lands. A fallen lamp goes dark, and a fallen wire pole brings its span wire down with it.
 - **Fences and hedges** (`src/fences.ts`, `src/map/fences.ts`): OSM's `barrier=fence` and
   `barrier=hedge` lines are cut into sections of up to 3 m, drawn as pickets between two
   rails and as a leafy box (a tagged `height` is used, else 1.2 m and 1.5 m). From
