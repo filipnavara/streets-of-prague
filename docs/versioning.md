@@ -233,7 +233,8 @@ records the new current/previous maps in R2 at `_retention/state.json`, and dele
 older map folders with Cloudflare server-side prefix-delete jobs. Each job must
 name the exact obsolete folder, including its trailing slash; bucket-wide deletion
 is refused. The helper saves job IDs in the state record and waits for completion
-before continuing. Failed or cancelled jobs stop cleanup. It reads both live sites before deleting and refuses cleanup if
+or verifies directly through S3 that the folder is empty, since job status can lag
+behind deletion. Failed or cancelled jobs stop cleanup. It reads both live sites before deleting and refuses cleanup if
 either disagrees with that record. Failed deployments and dry runs do not prune.
 Per-folder R2 locks protect the retained maps from deletion and overwriting;
 other map versions still use new names and immutable uploads.

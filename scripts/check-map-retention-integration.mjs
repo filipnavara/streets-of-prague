@@ -20,6 +20,7 @@ if(cmd==='curl') {
  const url=a.find(v=>v.startsWith('https://api.cloudflare.com'));
  if(!url) out(s.live[a.at(-1).includes('beta.')?'beta':'prod']);
  else {
+  if(!readFileSync(0,'utf8').includes('Authorization: Bearer fixture-token')) throw Error('Missing bearer header on stdin');
   const method=arg('--request');let result;
   if(url.endsWith('/lock')) {
    if(method==='PUT') s.rules=JSON.parse(readFileSync(arg('--data-binary').slice(1))).rules;
@@ -38,8 +39,8 @@ else if(cmd==='cf') {
   else if(a[3]==='get') out(s.job);
   else {
    const prefix=arg('--prefix');
-   s.job={id:'fixture-job',jobType:'prefixDelete',status:s.behavior==='job-failure'?'FAILED':'COMPLETED',prefixDelete:{prefix:s.behavior==='bad-prefix'?'':prefix,deletedObjects:1}};
-   if(s.job.status==='COMPLETED') s.folders=s.folders.filter(f=>f+'/'!==prefix);
+   s.job={id:'fixture-job',jobType:'prefixDelete',status:s.behavior==='job-failure'?'FAILED':s.behavior==='job-stale'?'RUNNING':'COMPLETED',prefixDelete:{prefix:s.behavior==='bad-prefix'?'':prefix,deletedObjects:1}};
+   if(['COMPLETED','RUNNING'].includes(s.job.status)) s.folders=s.folders.filter(f=>f+'/'!==prefix);
    out(s.job);
   }
  } else if(a[3]==='get') out({rules:s.rules});
@@ -62,7 +63,8 @@ else if(cmd==='cf') {
  } else if(a[1]==='get-object') {
   const v=key.endsWith('deploy.lock')?s.lock:s.behavior==='bad-index'?{}:{format:2,tiles:['tile']};
   writeFileSync(a[a.indexOf('--endpoint-url')-1],JSON.stringify(v));out({ETag:'test'});
- } else if(a[1]==='list-multipart-uploads') out({Uploads:[]});
+ } else if(a[1]==='list-objects-v2') {const prefix=arg('--prefix');out({Contents:s.folders.includes(prefix.slice(0,-1))?[{Key:prefix+'tile'}]:[]});}
+ else if(a[1]==='list-multipart-uploads') out({Uploads:[]});
  else if(a[1]==='delete-object') {s.lock=null;out({});}
  else throw Error('Unexpected AWS call');
 } else if(cmd==='bash') {
@@ -124,7 +126,9 @@ for(const behavior of ['bad-prefix','job-failure']) {
 }
 s=scenario('resume-job',{mode:'cleanup',state:{...initial,jobs:{'2026-10-02':'saved-job'}},job:{id:'saved-job',jobType:'prefixDelete',status:'COMPLETED',prefixDelete:{prefix:'2026-10-02/',deletedObjects:1}},folders:[...retained(initial),'beta-27205fdd273b']},0);
 assert.equal(s.state.jobs,undefined);assert.equal(s.lock,null);
+s=scenario('lagging-job-status',{mode:'cleanup',behavior:'job-stale'},0);
+assert.deepEqual(s.folders.sort(),retained(s.state));
 s=scenario('curl-transport',{transport:'curl',newMap:'beta-f2f6699f4fb0'},0);
 assert.deepEqual(s.folders.sort(),retained(s.state));assert.equal(s.lock,null);
 assert.ok(!JSON.stringify(s.calls).includes('fixture-token'),'bearer token must not appear in child arguments');
-console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery and curl fallback passed.');
+console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery, empty-folder verification and curl fallback passed.');

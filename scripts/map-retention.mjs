@@ -68,7 +68,7 @@ function cfOnce(args) {
   if (!token || /[\r\n]/.test(token)) throw new Error('No valid Cloudflare token for curl transport.');
   const request = ['-fsS', '--connect-timeout', '10', '--max-time', '45', '--config', '-', '--request', method, `https://api.cloudflare.com/client/v4${path}`];
   if (body) request.push('--header', 'Content-Type: application/json', '--data-binary', `@${file(body)}`);
-  const response = JSON.parse(run('curl', request, { input: `header = ${JSON.stringify(`Authorization: Bearer ${token}`)}\n` }));
+  const response = JSON.parse(run('curl', request, { input: `header = ${JSON.stringify(`Authorization: Bearer ${token}`)}\n`, stdio: ['pipe', 'pipe', 'inherit'] }));
   if (!response.success) throw new Error(`Cloudflare API failed: ${JSON.stringify(response.errors)}`);
   return JSON.stringify(response.result);
 }
@@ -168,6 +168,13 @@ async function cleanup(state) {
       console.log(`${map}: ${job.status}, ${job.prefixDelete.deletedObjects ?? 0} objects deleted (job ${job.id})`);
       if (job.status === 'COMPLETED') break;
       if (job.status === 'FAILED' || job.status === 'CANCELLED') throw new Error(`R2 deletion job ${job.id} ${job.status}; no further maps deleted.`);
+      // The job status can lag after every key is gone. An uncached, strongly
+      // consistent S3 listing is also conclusive evidence of deletion.
+      const objects = JSON.parse(aws(['list-objects-v2', '--prefix', prefix, '--max-keys', '1', '--no-paginate']));
+      if (!(objects.Contents ?? []).length) {
+        console.log(`${map}: verified empty through S3 (job status still ${job.status})`);
+        break;
+      }
       await sleep(5000);
       job = cf(['r2', 'buckets', 'jobs', 'get', job.id, '--bucket-name', bucket]);
     }
