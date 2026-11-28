@@ -723,6 +723,20 @@ export class Missions {
       + `<div class="job-keys">${this.sure > 0 ? key(t('again to give the job up')) : key(t('give up'))}</div>`;
   }
 
+  // An offer as a card of its own, at the bottom of the screen where you're looking (with
+  // a keyboard or a gamepad; on a touch screen it stays in the HUD, clear of the buttons):
+  // who it's from and the seconds left, the job, the pay, and the two answers, over a bar
+  // that runs down with the time ('' when nothing is on offer).
+  offerCard() {
+    if (this.state !== 'offer') return '';
+    const { def, plan, left } = this.offered!;
+    return `<div class="job-from"><span>${esc(t(def.from.name))} · ${t('job offer')}</span><span>${Math.ceil(left)} s</span></div>`
+      + `<div class="job-text">${esc(say([plan.offer ?? def.offer, plan.vars]))}</div>`
+      + `<div class="job-meta">${t('Pay: about {pay}', { pay: kc(plan.pay + (plan.bonus ?? 0) / 2) })}</div>`
+      + `<div class="job-keys"><span class="job-yes">${padLabels(`<b>J</b> ${t('take the job')}`)}</span><span class="job-no">${padLabels(`<b>K</b> ${t('another one')}`)}</span></div>`
+      + `<div class="job-time"><i style="animation-duration:${OFFER}s;animation-delay:${(Math.ceil(left) - OFFER).toFixed(0)}s"></i></div>`;
+  }
+
   // For the test API: what's going on, as data.
   probe() {
     const run = this.run, at = this.target();

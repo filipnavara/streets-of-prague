@@ -2011,7 +2011,7 @@ async function main() {
   missions.allowed = (d) => !d.faction || d.minRep === undefined || repute.of(d.faction) >= d.minRep;
   missions.onDone = (d) => { if (d.faction && d.rep) repute.add(d.faction, d.rep); telemetry.did('finished a job'); };
   missions.onFail = () => telemetry.did('failed or gave up a job');
-  $('job').addEventListener('click', (e) => { missions.key((e.target as Element).closest('.job-no') ? 'KeyK' : 'KeyJ'); });
+  for (const id of ['job', 'offer']) $(id).addEventListener('click', (e) => { missions.key((e.target as Element).closest('.job-no') ? 'KeyK' : 'KeyJ'); });
   const marker = new Marker(scene, camera, $('mark'), (x, y) => ground(x, y));
   // Directions: to a spot picked on the map, or else to the job's (src/satnav.ts).
   const satnav = new Satnav(scene, drive, (x, y, r) => edgesNear(x, y, r), (x, y, level) => world.surfaceAt(x, y, level),
@@ -4015,7 +4015,11 @@ async function main() {
     busRide.render();
     const handoff = missions.handoffLabel();
     if (handoff && !touch.active) hint = `<b>E</b> ${t(handoff)}`;
-    show('hint', padLabels(hint), 'html');
+    // One thing to do on foot ("E get in") is asked at the bottom of the screen, near where
+    // you're looking; anything longer, and everything in a vehicle, stays in the panel.
+    const ask = !touch.active && !inCar && !inHeli && /^<b>[^<]+<\/b> [^·]+$/.test(hint) ? hint : '';
+    show('act', padLabels(ask), 'html');
+    show('hint', padLabels(ask ? '' : hint), 'html');
     $('help').dataset.mode = inHeli ? 'heli' : inCar ? 'car' : ride.driving ? 'drive' : ride.on ? 'tram' : funicular.me ? 'funicular' : ferries.me ? 'ferry' : 'foot';
     const emergency = !!inCar && !inCar.burnt && ['police', 'fire', 'ambulance'].includes(inCar.type);
     drawHelp({ street: streetFoot && !walker.flight, mode: $('help').dataset.mode as HelpMode, gun: gunOn(), fire: inCar?.type === 'fire', two: !!inCar?.two, beacon: emergency });
@@ -4062,7 +4066,10 @@ async function main() {
     show('tank', inCar?.type === 'fire' && water_ < 100 ? `<span role="img" aria-label="${t('Water: {n}%', { n: water_ })}" style="width:${water_}%"></span>` : '', 'html');
 
     // Work: the offer or the objective in its card, and the marker where the job wants you.
-    const jobCard = metro.active ? '' : missions.card(touch.active);
+    // (An offer is a card of its own at the bottom of the screen, except on a touch screen.)
+    const offer = metro.active || touch.active ? '' : missions.offerCard();
+    show('offer', offer, 'html');
+    const jobCard = metro.active || offer ? '' : missions.card(touch.active);
     show('job', jobCard, 'html');
     if (shown.jobOn !== (jobCard ? 1 : 0)) { shown.jobOn = jobCard ? 1 : 0; $('job').hidden = !jobCard; }
     const wanted_ = metro.active ? null : missions.target();

@@ -872,7 +872,12 @@ The metro ride uses its overhead cutaway camera.
   paid as you ride (below).
 - **Jobs** (`src/missions.ts`, `src/jobs.ts`): work that pays. Press J to ask for a
   job (on touch, tap the job card), J again to take the one on offer, K to turn it down and get
-  another straight away (on touch, tap "another one" on the card), and J twice to give one up. With no job on, the card under the speed says "J look for work" ("Tap
+  another straight away (on touch, tap "another one" on the card), and J twice to give one up. With a keyboard or a
+  gamepad an offer comes up as a card of its own at the bottom of the screen (`offerCard`): who it's from, the job,
+  the pay, the two answers as buttons that can also be clicked, and a bar running down with the 20 seconds it
+  stays. The one thing to do where you stand on foot ("E get in", "E pick up the bag", "E take the metro
+  from …") is asked just under it (`#act`), near where you're looking, while the corner panel keeps how things
+  stand; a line with several keys, and every line in a vehicle, stays in the panel. With no job on, the card under the speed says "J look for work" ("Tap
   here: look for work" on touch). On a gamepad, d-pad right is J. On foot, on a bike
   or in an ordinary car, J goes through what's on: a
   courier run (fetch a parcel and bring it across town in time), a sightseeing tour (a

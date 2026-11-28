@@ -17,7 +17,8 @@ export default {
     };
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const key = (code: string, up = false) => window.dispatchEvent(new KeyboardEvent(up ? 'keyup' : 'keydown', { code }));
-    const hint = () => document.getElementById('hint')!.innerText;
+    // (The panel's line and the prompt at the bottom of the screen: a single action is asked there.)
+    const hint = () => `${document.getElementById('hint')!.innerText} ${document.getElementById('act')!.innerText}`;
 
     // Římská on náměstí Míru, where the 135 stops.
     await t.go('vodickova');
