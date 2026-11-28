@@ -141,7 +141,10 @@ async function cleanup(state) {
   setRules(state);
   // A completed job may already have removed its folder before an interrupted
   // caller saved completion. Still poll and retire its saved ID on resume.
-  for (const map of new Set([...Object.keys(state.jobs ?? {}), ...selection.remove])) {
+  const pending = [...new Set([...Object.keys(state.jobs ?? {}), ...selection.remove])];
+  const workers = Number(env.R2_CLEANUP_WORKERS ?? 1);
+  if (!Number.isInteger(workers) || workers < 1 || workers > 4) throw new Error('R2_CLEANUP_WORKERS must be 1 to 4.');
+  async function deleteMap(map) {
     await checkLive(state);
     console.log(`Deleting obsolete map ${map}`);
     const prefix = obsoletePrefix(map, selection.keep);
@@ -182,6 +185,16 @@ async function cleanup(state) {
     if (!Object.keys(state.jobs).length) delete state.jobs;
     save(state);
   }
+  let failure;
+  async function worker() {
+    while (!failure && pending.length) {
+      const map = pending.shift();
+      try { await deleteMap(map); } catch (error) { failure ??= error; }
+    }
+  }
+  // Do not release the global mutex while another worker still has a job in flight.
+  await Promise.all(Array.from({ length: workers }, worker));
+  if (failure) throw failure;
   const remaining = plan(state, folders());
   if (remaining.remove.length) throw new Error('Obsolete map folders remain; rerun cleanup.');
   await checkLive(state);

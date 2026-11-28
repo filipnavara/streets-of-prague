@@ -28,18 +28,20 @@ if(cmd==='curl') {
   } else if(method==='POST') {
    const prefix=JSON.parse(readFileSync(arg('--data-binary').slice(1))).prefix;
    s.job={id:'fixture-job',jobType:'prefixDelete',status:'COMPLETED',prefixDelete:{prefix,deletedObjects:1}};
+   s.job.id='fixture-'+prefix.replaceAll('/','-');s.jobsById??={};s.jobsById[s.job.id]=s.job;
    s.folders=s.folders.filter(f=>f+'/'!==prefix);result=s.job;
-  } else result=s.job;
+  } else result=s.jobsById?.[url.split('/').at(-1)]??s.job;
   out({success:true,result});
  }
 }
 else if(cmd==='cf') {
  if(a[2]==='jobs') {
   if(a.includes('--dry-run')) out({preview:true});
-  else if(a[3]==='get') out(s.job);
+  else if(a[3]==='get') out(s.jobsById?.[a[4]]??s.job);
   else {
    const prefix=arg('--prefix');
    s.job={id:'fixture-job',jobType:'prefixDelete',status:s.behavior==='job-failure'?'FAILED':s.behavior==='job-stale'?'RUNNING':'COMPLETED',prefixDelete:{prefix:s.behavior==='bad-prefix'?'':prefix,deletedObjects:1}};
+   s.job.id='fixture-'+prefix.replaceAll('/','-');s.jobsById??={};s.jobsById[s.job.id]=s.job;
    if(['COMPLETED','RUNNING'].includes(s.job.status)) s.folders=s.folders.filter(f=>f+'/'!==prefix);
    out(s.job);
   }
@@ -87,6 +89,8 @@ function scenario(name, options, expectedStatus) {
  const env={...process.env, PATH:join(work,'bin')+':'+process.env.PATH,RETENTION_FIXTURE:fixture};
  delete env.R2_REMOTE;
  delete env.R2_CF_TRANSPORT;
+ delete env.R2_CLEANUP_WORKERS;
+ if(options.workers) env.R2_CLEANUP_WORKERS=String(options.workers);
  if(options.transport) {env.R2_CF_TRANSPORT=options.transport;env.CLOUDFLARE_API_TOKEN='fixture-token';}
  const args=['cleanup','plan'].includes(options.mode)?[options.mode]:['deploy','beta','scripts/deploy-cloudflare-beta.sh'];
  const r=spawnSync(process.execPath,[join(work,'scripts/map-retention.mjs'),...args],{env,encoding:'utf8'});
@@ -128,7 +132,9 @@ s=scenario('resume-job',{mode:'cleanup',state:{...initial,jobs:{'2026-10-02':'sa
 assert.equal(s.state.jobs,undefined);assert.equal(s.lock,null);
 s=scenario('lagging-job-status',{mode:'cleanup',behavior:'job-stale'},0);
 assert.deepEqual(s.folders.sort(),retained(s.state));
+s=scenario('parallel-jobs',{mode:'cleanup',transport:'curl',workers:4,folders:[...retained(initial),'2026-10-02','2026-10-03','2026-10-26','2026-11-02','beta-27205fdd273b']},0);
+assert.deepEqual(s.folders.sort(),retained(s.state));assert.equal(s.lock,null);assert.equal(s.state.jobs,undefined);
 s=scenario('curl-transport',{transport:'curl',newMap:'beta-f2f6699f4fb0'},0);
 assert.deepEqual(s.folders.sort(),retained(s.state));assert.equal(s.lock,null);
 assert.ok(!JSON.stringify(s.calls).includes('fixture-token'),'bearer token must not appear in child arguments');
-console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery, empty-folder verification and curl fallback passed.');
+console.log('Retention CLI integration: verified deploy, code-only deploy, failed deploy, invalid live version, concurrent lock, live-state mismatch, aborted lock update, missing index, foreign job prefix, failed job, read-only plan, completed-job recovery, empty-folder verification, parallel jobs and curl fallback passed.');

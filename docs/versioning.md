@@ -256,6 +256,10 @@ token is passed through stdin and is never written to a file or command argument
 An expired default login must be refreshed with cf first. Normal deployments use
 the cf CLI unless this fallback is selected in their environment.
 
+For a large initial backlog, set `R2_CLEANUP_WORKERS=4` to run up to four
+independent prefix-deletion jobs together. Ordinary cleanup uses one worker.
+All workers finish or stop before the shared mutex is released.
+
 Inspect or retry cleanup without redeploying the game:
 
     node scripts/map-retention.mjs plan
