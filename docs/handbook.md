@@ -507,9 +507,9 @@ where IPR's survey has a powered sign), zones, speed and vehicle limits and turn
 lanes before a junction have their painted arrows. On the main roads, arrow plates at the
 junctions, and boards or gantries over the lanes before them, show where each way leads
 (`docs/traffic-signs.md`).
-Higher up, now and then an air conditioner hangs on brackets under a window, mostly on
-functionalist and panel fronts, and once in a while a satellite dish beside one
-(`airConditioner`, `satelliteDish`).
+Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
+and panel fronts (`satelliteDish`). Wall air conditioners are modelled (`airConditioner`)
+but hidden for now, being rarely seen in Prague (`SHOW_AIR_CONDITIONERS`).
 On about a fifth of the first-floor windows of older houses stands a box of red and white
 geraniums (`windowBox`); while the trees are bare it holds only earth.
 

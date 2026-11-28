@@ -275,8 +275,7 @@ for (const floor of [1,2,4]) assert.deepEqual(upper(pitched,floor,countFlats),[1
 const [l,t,r,b] = apertures[25][0];
 assert.ok((r-l)/256 > .9 && (b-t)/512 > .49, 'ribbon lights fill the bay and reach about half a storey');
 assert.deepEqual(apertures[41], apertures[113], 'the pictured balcony and its physical door coincide');
-// Upper storeys now and then carry an air conditioner under a window or a dish beside one,
-// more on modern fronts than old ones; they are painted kit (shopPaint) off the plaster.
+// Air conditioners are hidden for now (SHOW_AIR_CONDITIONERS): no upper storey carries one.
 {
   const count = (look, style) => {
     let kit = 0;
@@ -292,7 +291,6 @@ assert.deepEqual(apertures[41], apertures[113], 'the pictured balcony and its ph
     return kit;
   };
   const modern = count(LOOK.functionalist, 2), old = count(LOOK.neoRenaissance, 0);
-  assert.ok(modern > 0, 'some modern upper storeys have air conditioners: ' + modern);
-  assert.ok(modern > old, `more on modern fronts than old ones: ${modern} against ${old}`);
-  console.log('Verified air conditioners and dishes on upper storeys.');
+  assert.equal(modern + old, 0, `no air conditioners: ${modern} on modern fronts, ${old} on old ones`);
+  console.log('Verified no air conditioners on upper storeys.');
 }
