@@ -1006,8 +1006,13 @@ The metro ride uses its overhead cutaway camera.
   about 45 km/h. Officers out on foot look round the spot for a few seconds and go back
   to their car, and the helicopter sweeps its light round it.
   Police cars chase you along the streets and ram you; one stuck behind another goes
-  round it to come up alongside you rather than ramming it. Some carry a ram frame on the
-  nose, more of them the more stars you have. From two stars, when you're doing more than
+  round it to come up alongside you rather than ramming it. With two or more after you
+  while you drive, the nearest stays on your tail and up to half of them go round by
+  other streets to cut you off (`Police.cutOff`, scenario `police-cutoff`): each to a
+  different place 45–320 m ahead on the way you're likely to drive, one it reckons
+  it gets to well before you, and waits there to go for you as you come. Turn off and
+  they look again; if nowhere is in time, it comes after you instead. Some carry a ram
+  frame on the nose, more of them the more stars you have. From two stars, when you're doing more than
   about 30 km/h, a car behind you now and then tries a PIT manoeuvre (`pitting` in
   `src/police.ts`, more often with more stars, `PITS` and `PIT_REST`): it pulls up beside
   your back wheels, keeps pace, then steers into your rear quarter. A blow from the side
@@ -2702,8 +2707,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   the stream plays or fails.
 - **Police** patrol with the traffic. Chasing cars find their way with an A* search over
   the street graph (both ways along every street) and drive it with the same physics as
-  your car; within 40 m and in sight of your car they head straight for it. After you
-  on foot, the route ends in the traffic lane nearest you, clear of the parked cars,
+  your car; within 40 m and in sight of your car they head straight for it. Which car
+  cuts you off, and where, is looked at every 1.5 s: the places ahead are the ones a
+  roadblock would pick from (`ahead` in `src/roadblock.ts`), and a car is sent to one
+  only if its A* way there, at 13 m/s plus a moment to set off, gets there with a fifth
+  of your time to spare, and first comes onto your road ahead of you rather than behind
+  (`CUT_PACE`, `CUT_MARGIN`).
+  After you on foot, the route ends in the traffic lane nearest you, clear of the parked cars,
   and a car that finds another police car already stopped just ahead waits behind
   it. What the police see
   is checked with rays over the collision grid; the helicopter needs no line of sight.

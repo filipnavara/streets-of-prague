@@ -22,7 +22,8 @@ import type { Point3 } from './guns.ts';
 // trying one. `block`: parked across the road as part of a roadblock (see roadblock.ts).
 // (`halt`: pulling up to let its officer out, see Police.crime.)
 // (`look`: where it's looking for you once they've lost you, see Police.lookout.)
-interface ChaseCar extends Follower { car: Car; calm: boolean; wrecked: boolean; gone?: boolean; reload?: number; side?: number; pit?: Pit; trick?: number; block?: Roadblock; halt?: boolean; look?: Look }
+// (`cut`: the place on the road ahead of you it's racing to, to cut you off, see Police.cutOff.)
+interface ChaseCar extends Follower { car: Car; calm: boolean; wrecked: boolean; gone?: boolean; reload?: number; side?: number; pit?: Pit; trick?: number; block?: Roadblock; halt?: boolean; look?: Look; cut?: Point2 }
 // A search for you once they've lost sight of you: from where they last knew you to be,
 // the way you were heading then (a unit vector, or 0 for a crime phoned in), seconds
 // they've been at it, whether a car has been to see the spot itself, and the street
@@ -92,7 +93,8 @@ interface PoliceOptions {
 // more and more likely, nearly certain at 30 km/h over.
 //
 // A few police cars patrol with the traffic. Once you're wanted, cars chase you along
-// the street network, more of them the more stars you have, and ram you. When you're
+// the street network, more of them the more stars you have, and ram you; with two or
+// more, some go round by other streets to cut you off ahead (cutOff). When you're
 // on foot or stopped, an officer gets out and runs after you: if they reach you,
 // you're busted, unless you break away before they've had hold of you for a moment
 // or two. Stay out of their sight for a while and you lose a star at a time.
@@ -190,6 +192,16 @@ const SEARCH_APART = 50; // m: two cars don't look at corners nearer each other 
 const SEARCH_TOP = 13; // m/s
 const LOOK_GIVE_UP = 45; // s to get to a spot before it looks somewhere else
 const LOOK_FOR = 6; // s
+// Cutting you off (Police.cutOff): with two cars or more after you while you drive, the
+// nearest stays on your tail and up to half of them race to places CUT_NEAR–CUT_FAR m
+// ahead along the way you're likely to drive, ones they'd get to first: reckoned at
+// CUT_PACE m/s along their way there by road, and CUT_OFF s to get going, against you at
+// your speed (CUT_SLOW at the least), with CUT_MARGIN to spare (none for the place a car
+// is on its way to already). Each to a different place, CUT_APART m from the others.
+// They look again every CUT_EVERY s, trying CUT_TRIES places each, and wait CUT_WAIT m
+// short of the place.
+const CUT_NEAR = 45, CUT_FAR = 320, CUT_PACE = 13, CUT_OFF = 1.5, CUT_SLOW = 8, CUT_MARGIN = 0.8, CUT_TRIES = 6; // m, m, m/s, s, m/s, ×
+const CUT_APART = 40, CUT_EVERY = 1.5, CUT_WAIT = 8, CUT_TOP = 27; // m, s, m, m/s
 // Officers on foot find their way round the buildings, walls and fences in the way
 // (Police.footway): over squares of FOOT_CELL m within FOOT_MARGIN m round the straight
 // line, looking at no more than FOOT_MOST of them, again when where they're going has
@@ -281,6 +293,9 @@ export class Police {
   block: Roadblock | null = null;
   blockT = 4;
   private spots: Spot[] = [];
+  private cutSpots: Spot[] = [];
+  // Seconds before cutOff looks again.
+  cutT = 0;
   private placed: Placed[] = [];
   // Where the police think you are: where they last saw you, or where a crime was
   // phoned in from. Out of sight, that is where they go, not to you.
@@ -508,6 +523,18 @@ export class Police {
     return this.nearestWay(x, y, radius, false) as { e: DriveEdge & { mid: Polyline }; s: number; d: number } | null;
   }
 
+  // The street you're driving along, heading (hx, hy) (a unit vector): at a crossing, the
+  // one that runs your way rather than the one across it.
+  streetAlong(x: number, y: number, hx: number, hy: number, radius = 12) {
+    let best: { e: DriveEdge & { mid: Polyline }; s: number; d: number } | null = null, least = Infinity;
+    for (const e of this.edgesNear(x, y, radius)) {
+      e.mid = e.mid || new Polyline(e.pts);
+      const p = project(e.mid, x, y), q = e.mid.at(p.s), off = p.d + 10 * (1 - Math.abs(hx * Math.cos(q.ang) + hy * Math.sin(q.ang)));
+      if (p.d < radius && off < least) { least = off; best = { e: e as DriveEdge & { mid: Polyline }, s: p.s, d: p.d }; }
+    }
+    return best;
+  }
+
   // The same, with (`foot`) the footpaths an emergency vehicle may take. With a
   // `level`, a street on another one (the road over a tunnel you're in) counts only if
   // nothing on yours is much nearer.
@@ -695,15 +722,20 @@ export class Police {
       // not every frame: a search that fails has looked at thousands of streets. On
       // foot the way ends at the roadside nearest you, and the car doesn't look for a
       // new one while its officer is out.
-      if (c.crew && (p.replan < 0 || (drives && p.path && p.s > p.path.length - 6))) {
-        const to = me.car ? null : this.roadside(me.x, me.y, true, me.level);
+      // (Cutting you off, it keeps to that till cutOff looks again, should it lose sight of
+      // you for a moment meanwhile.)
+      const cut = p.cut;
+      if (c.crew && (p.replan < 0 || (drives && !cut && p.path && p.s > p.path.length - 6))) {
+        const to = cut ? { x: cut[0], y: cut[1] } : me.car ? null : this.roadside(me.x, me.y, true, me.level);
         p.path = this.route(c.x, c.y, to ? to.x : me.x, to ? to.y : me.y, true, [c.level ?? 0, me.level]);
         p.s = 0;
         p.replan = 1.2 + this.r() * 0.8;
       }
       if (!p.path) { tx = me.x; ty = me.y; want = 8; }
       else {
-        ({ tx, ty, want } = along(c, p, p.path, hunting ? SEARCH_TOP : 24));
+        ({ tx, ty, want } = along(c, p, p.path, cut ? CUT_TOP : hunting ? SEARCH_TOP : 24));
+        // Cutting you off: there, it waits for you (and goes for you once you're near, above).
+        if (cut) want = Math.min(want, clamp((Math.hypot(cut[0] - c.x, cut[1] - c.y) - CUT_WAIT) * 0.8, 0, CUT_TOP));
         // On foot: slow down for the end of the way and stop there.
         if (!drives) want = Math.min(want, clamp((p.path.length - p.s - 4) * 0.9, 0, 24));
       }
@@ -1242,6 +1274,10 @@ export class Police {
       if (this.stars >= BLOCK_FROM && this.seen && me.car && !me.level && me.speed > 6) this.roadblock(me);
     }
 
+    // Cars ahead of you to cut you off.
+    this.cutT -= dt;
+    if (this.cutT < 0) { this.cutT = CUT_EVERY; this.cutOff(me); }
+
     for (const p of this.cars) {
       const c = p.car;
       if (!p.wrecked && (c.damage > WRECKED || c.roll)) p.wrecked = true;
@@ -1275,6 +1311,62 @@ export class Police {
     for (const o of this.officers) this.walk(o, dt, me, goal);
     for (const o of this.officers) if (o.gone) this.dismiss(o);
     this.officers = this.officers.filter((o) => !o.gone);
+  }
+
+  // ---- Cutting you off ----------------------------------------------------
+
+  // Which of the cars after you go ahead to cut you off, and where to (ChaseCar.cut):
+  // see CUT_NEAR. A place it already has it keeps while it's still ahead of you and it's
+  // in time, or it's there waiting for you; you turn off, and it looks again.
+  cutOff(me: PlayerTarget) {
+    const ch = this.chasing.filter((p) => p.car.crew && !p.halt);
+    for (const p of this.cars) if (!ch.includes(p)) p.cut = undefined;
+    const st = this.seen && me.car && ch.length >= 2 && me.speed > 4 ? (this.sync(), this.streetAlong(me.x, me.y, me.vx / me.speed, me.vy / me.speed)) : null;
+    if (!st) { for (const p of ch) p.cut = undefined; return; }
+    const q = st.e.mid.at(st.s), fwd = me.vx * Math.cos(q.ang) + me.vy * Math.sin(q.ang) >= 0;
+    const spots = ahead(st.e, st.s, fwd, this.links, CUT_NEAR, CUT_FAR, this.cutSpots);
+    const d = (p: ChaseCar) => Math.hypot(p.car.x - me.x, p.car.y - me.y), slow = Math.max(me.speed, CUT_SLOW);
+    const order = [...ch].sort((a, b) => d(a) - d(b)), taken: Point2[] = [];
+    const most = Math.floor(ch.length / 2);
+    order.forEach((p, i) => {
+      const c = p.car, had = p.cut;
+      p.cut = undefined;
+      if (i === 0 || taken.length >= most || p.pit) { if (had) p.replan = 0; return; }
+      // In time by road: the way it has (to the place it has), or a new one.
+      const time = (sp: Spot) => (sp.d / slow) * CUT_MARGIN;
+      const free = (sp: Spot) => !taken.some((t) => Math.hypot(t[0] - sp.x, t[1] - sp.y) < CUT_APART);
+      // (There and waiting, with you still to come: you're too near for it to be among the
+      // places ahead by now.)
+      const waiting = had && Math.hypot(c.x - had[0], c.y - had[1]) < CUT_WAIT + 6 && (had[0] - me.x) * me.vx + (had[1] - me.y) * me.vy > 0;
+      const kept = had && p.path && spots.find((sp) => Math.hypot(sp.x - had[0], sp.y - had[1]) < 12 && free(sp));
+      if (waiting || (kept && (p.path!.length - p.s) / CUT_PACE < time(kept) / CUT_MARGIN)) { p.cut = had; taken.push(had!); return; }
+      let tries = 0;
+      for (const sp of spots) {
+        // (The straight line there is the least it could be.)
+        if (!free(sp) || Math.hypot(sp.x - c.x, sp.y - c.y) / CUT_PACE + CUT_OFF >= time(sp)) continue;
+        if (tries++ >= CUT_TRIES) break;
+        const way = this.route(c.x, c.y, sp.x, sp.y, true, [c.level ?? 0, me.level]);
+        if (!way || way.length / CUT_PACE + CUT_OFF >= time(sp) || this.behindYou(way, spots, time)) continue;
+        p.cut = [sp.x, sp.y];
+        p.path = way;
+        p.s = 0;
+        p.replan = 1.2 + this.r() * 0.8;
+        taken.push([sp.x, sp.y]);
+        return;
+      }
+      if (had) p.replan = 0;
+    });
+  }
+
+  // Whether a way to a place ahead of you comes onto your own way after you've gone by:
+  // that's following you, not cutting you off. (Where it first gets to your way, it has to
+  // be there first, in `time`.)
+  private behindYou(way: Polyline, spots: Spot[], time: (sp: Spot) => number) {
+    for (let k = 0; k < way.length; k += 6) {
+      const q = way.at(k), on = spots.find((sp) => Math.hypot(sp.x - q.x, sp.y - q.y) < 7);
+      if (on) return k / CUT_PACE + CUT_OFF >= time(on);
+    }
+    return false;
   }
 
   // ---- Searching ----------------------------------------------------------
