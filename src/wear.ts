@@ -52,14 +52,17 @@ vec3 wearColor(vec3 c, vec3 p, vec3 n, float h, vec4 k, float mottle) {
   float fine = 1. - smoothstep(.04, .25, length(fwidth(p)));
   float along = p.x * .83 + p.z * 1.07;
   vec2 q = vec2(along, p.y);
-  float m = wearNoise(q * 1.6 + 3.1) * .65 + wearNoise(q * 4.3 + 7.7) * .35;
+  // (The finer octave and the dust's blotches settle to their mean far off, as the streaks
+  // do: grain smaller than a pixel only shimmers.)
+  float m = wearNoise(q * 1.6 + 3.1) * .65 + mix(.5, wearNoise(q * 4.3 + 7.7), fine) * .35;
   c *= 1. + mottle * (m - .5) * 2.;
   float s = wearNoise(vec2(along * 9., p.y * .7 + along * .3));
   c = mix(c, ${v3(WEAR_STREAK)}, k.z * ${f(WEAR_MIX.streak)} * (1. - abs(n.y)) * fine * smoothstep(.5, .9, s) * (.5 + m));
   float edge = (wearNoise(vec2(along * 3.5, 1.7)) - .5) * k.x * .6;
-  float g = 1. - smoothstep(0., max(k.x, 1e-3), h - edge);
+  // (Splashed onto the sides: what faces up takes less of it, and dust instead.)
+  float g = (1. - smoothstep(0., max(k.x, 1e-3), h - edge)) * (1. - .7 * smoothstep(.6, .95, n.y));
   c = mix(c, ${v3(WEAR_GRIME)}, g * k.y * ${f(WEAR_MIX.grime)} * (.7 + .6 * m));
-  float d = smoothstep(.6, .92, n.y) * smoothstep(.3, .8, wearNoise(p.xz * 1.9 + 5.3));
+  float d = smoothstep(.6, .92, n.y) * smoothstep(.3, .8, mix(.55, wearNoise(p.xz * 1.9 + 5.3), fine));
   return mix(c, ${v3(WEAR_DUST)}, d * k.w * ${f(WEAR_MIX.dust)});
 }`;
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { cutAway } from './shading.ts';
+import { worn } from './wear.ts';
 import { sendInstances } from './gpu.ts';
 import { furnitureAtlas, furnitureModels } from './furnitureModels.ts';
 import { furnitureOverview } from './furnitureOverview.ts';
@@ -12,7 +13,11 @@ const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking
 function prepareStreet() {
   const models = furnitureModels();
   const map = furnitureAtlas();
-  const solid = cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.86 }), 'furniture');
+  // Most of their parts are flat colours (furnitureModels.ts: the atlas's plain swatch):
+  // grime round the foot, streaks and dust (wear.ts), fixed to the model, since a knocked
+  // bollard or bin moves.
+  const solid = worn(cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.86 }), 'furniture-street'),
+    { foot: 0.45, grime: 0.7, streaks: 0.35, dust: 0.3, mottle: 0.12 });
   const shrub = cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.96, alphaTest: 0.42, side: THREE.DoubleSide }), 'furniture-leaves');
   const leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide });
   return { models, solid, shrub, leafDepth };

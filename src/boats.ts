@@ -1,4 +1,5 @@
 import { swanBoat } from './swanBoat.ts';
+import { worn } from './wear.ts';
 import { RIVER_MODEL_LAYER } from './mirror.ts';
 import { distantCruiseFittings, passengerVessel, pedalFittings } from './boatFittings.ts';
 import { cruiserHull } from './riverHull.ts';
@@ -244,6 +245,9 @@ export function boatMaterial() {
   if (vGlow > .005 && uLampOn > .005) totalEmissiveRadiance += (vGlow > 1.5 ? vColor.rgb * 1.6 : vec3(1., .86, .62) * (.6 * vGlow)) * uLampOn;`);
   };
   material.customProgramCacheKey = () => 'boats';
+  // A dark stain along the waterline (y = 0), rust and rain run down the hull, dust on the
+  // decks (wear.ts); the cabin glass stays clean.
+  worn(material, { foot: 0.45, grime: 0.8, streaks: 0.45, dust: 0.25, mottle: 0.1, glass: true });
   return material;
 }
 
