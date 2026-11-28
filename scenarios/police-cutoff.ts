@@ -53,7 +53,7 @@ export default {
         [c.x, c.y, c.h] = [q0.x, q0.y, fw ? q0.ang : q0.ang + Math.PI];
         fx = Math.cos(c.h); fy = Math.sin(c.h);
         c.vx = fx * V; c.vy = fy * V;
-        t.set({ stars: 2 });
+        t.set({ stars: 3 });
         P.reset();
         tail = P.dispatch(c.x - fx * 25, c.y - fy * 25, c.h);
         const me = { x: c.x, y: c.y, z: 0, level: 0, vx: fx * V, vy: fy * V, speed: V, car: c, air: false, riding: false };

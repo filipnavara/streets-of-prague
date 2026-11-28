@@ -1117,6 +1117,8 @@ async function main() {
   const police = new Police({
     scene, drive, traffic, grid, height: ground, rng: seeded, edgesNear, walk, walkNear, offscreen, onBusted: busted, kit,
     trackNear: (x, y, r) => trams.trackNear(x, y, r),
+    // Who's about on foot to see a crime and phone it in (not those lying in the road).
+    onlookers: (x, y, r) => crowd.people.filter((p) => p.state !== 'down' && Math.abs(p.x - x) < r && Math.abs(p.y - y) < r).map((p) => [p.x, p.y] as [number, number]),
     // A shot is heard, seen and sends people running; one that hits you in a car mostly
     // hits the car.
     onShot: (from, to, hit) => {

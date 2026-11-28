@@ -18,10 +18,14 @@ export default {
     const g = window.__drive as { police: Police; walker: { x: number; y: number; h: number } };
     const P = g.police, w = g.walker;
 
-    // Nobody from the police about: the crime is only phoned in.
+    // Nobody from the police about: the crime is only phoned in, by someone standing by.
     if (!t.check('no police in sight', !P.sees(w.x, w.y), 'a patrol is near')) return;
     const at = { x: w.x, y: w.y };
+    const onlookers = P.onlookers;
+    const by = Array.from({ length: 16 }, (_, i) => [at.x + Math.cos(i * 0.4) * 8, at.y + Math.sin(i * 0.4) * 8] as [number, number]).find(([x, y]) => P.clear(x, y, at.x, at.y) && !P.blocked(x, y));
+    P.onlookers = () => (by ? [by] : []);
     P.crime('stealCop', at.x, at.y);
+    P.onlookers = onlookers;
     t.check('no stars at once for a crime they didn’t see', P.heat === 0 && P.reports.length === 1, { heat: P.heat, reports: P.reports.length });
     // Gone well away before the call comes in (not with t.go, which the police take as
     // a dev teleport and forget the chase).
@@ -29,7 +33,7 @@ export default {
     const away = Array.from({ length: 72 }, (_, i) => [at.x + Math.cos(i * 0.35) * (180 + i), at.y + Math.sin(i * 0.35) * (180 + i)]).find(([x, y]) => grid.at(x, y) === 0);
     if (!t.check('somewhere to go', !!away)) return;
     [w.x, w.y] = away!;
-    await t.wait(12);
+    await t.wait(17); // (one witness: 10–16 s)
     t.check('phoned in some seconds later', t.probe().stars === 1, t.probe().stars);
     const known = P.known ?? [NaN, NaN];
     t.check('they go to where it happened, not to you', Math.hypot(known[0] - at.x, known[1] - at.y) < 1 && Math.hypot(w.x - at.x, w.y - at.y) > 150,

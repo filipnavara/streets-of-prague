@@ -992,10 +992,18 @@ The metro ride uses its overhead cutaway camera.
   (`knock` in `src/car.ts`, the pools of light in `src/lamps.ts`).
 - **Police.** Knocking people over, pulling drivers out of their cars, wrecking
   traffic, ramming or stealing a police car and speeding past the police (20 km/h over
-  the limit) earn stars, up to five; crimes the police see count three times as much.
-  A crime none of them saw is phoned in six to eleven seconds later, and they go to
-  where it happened rather than to you: the police only know where you are while they
-  can see you, and otherwise make for where they last saw you. Within 8 m they notice you
+  the limit) earn stars, up to five. One police car patrols in the traffic round you.
+  Once you're wanted, one car comes after you at one or two stars, two at three, four at
+  four and six at five; another is sent 10–20 s after it's wanted at one star, down to
+  2–4 s at five, from 140–300 m off (`CHASERS`, `SEND`, roughly as GTA V sends more
+  police every 10–20 s). A crime none of them saw is phoned in by whoever saw it (within
+  35 m, in view) or heard it (a shot or a blast, within 120 m): with one witness 10–16 s
+  later, with nine 6–8 s, and with nobody about not at all (`Police.witnesses`, scenario
+  `police-witness`). Phoned in, it counts two thirds of what it would if the police saw
+  it, so a carjacking or a shot is still a star; a wrecked car or a dodged fare counts a
+  third. They go to where it happened rather than to you, and search round it the way
+  the caller saw you go: the police only know where you are while they can see you, and
+  otherwise make for where they last saw you. Within 8 m they notice you
   whatever is between; further off they need a clear line, a car that isn't after you
   yet sees behind it only within 30 m, and nobody sees you on another level (from the
   street over the tunnel you're in). The dark, mist and rain or snow bring their sight
