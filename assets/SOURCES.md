@@ -89,8 +89,10 @@ The model in `mala-strana-nicholas/` retains the nave and adjoining masonry from
 IPR Praha's survey. Its roof sections set the positions and profiles of the dome
 and bell tower. [IPR Praha, 3D mesh, CC BY](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh).
 
-The west façade uses Ludek's photograph, rectified across the three bays with
-the northern bay mirrored over an obstructing street lamp. The drum windows,
+The west façade follows Ludek's photograph, rectified across the three bays with
+the northern bay mirrored over an obstructing street lamp. Local crops supply
+the glazing, carved panels and inscriptions. A softened version supplies stucco
+weathering between the modeled openings. The drum windows,
 bell chambers, dormers and dials use cropped and rectified details from the
 tower photograph by Petr Šmerkl, Wikipedia. Both originals are available under
 CC BY-SA 3.0. The lower tower, choir bays and tiled hip use details from

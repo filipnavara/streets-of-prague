@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "assets/old-town-square"))
 from craft import Atlas, Building, at, drum, edges, lathe, rod, shell, survey
+from west_front import light_carved_stone, masonry_texture, west_front
 
 FRAME = (-4460, 3150, 17, 0)
 DOME = np.array([11.53, 0.56])
@@ -145,113 +146,6 @@ def saint(m, p):
     )
     rod(m, (x, y - 0.23, z + 1.52), (x - 0.17, y - 0.31, z + 1.04), 0.105, "carving")
     rod(m, (x - 0.17, y - 0.31, z + 1.04), (x - 0.26, y + 0.09, z + 1.34), 0.09, "carving")
-
-
-def sculpted_front(m):
-    # Trace the balustrade, scrolls and central gable on the rectified west
-    # elevation. The three bays bow in plan; the central door sits behind columns.
-    outline = [
-        (0, 109),
-        (8, 114),
-        (23, 118),
-        (40, 117),
-        (54, 113),
-        (63, 106),
-        (68, 91),
-        (71, 68),
-        (72, 55),
-        (83, 51),
-        (92, 48),
-        (103, 39),
-        (110, 29),
-        (122, 21),
-        (132, 18),
-        (144, 18),
-        (155, 21),
-        (167, 26),
-        (178, 36),
-        (184, 39),
-        (181, 51),
-        (181, 69),
-        (185, 81),
-        (192, 94),
-        (196, 105),
-        (208, 114),
-        (221, 118),
-        (238, 118),
-        (250, 114),
-        (257, 109),
-    ]
-
-    # Pixel positions on the 258 x 340 reference (image Y increases down).
-    def point(px, py, offset=0):
-        u = px / 257
-        depth = 0.54 + 0.53 * math.cos(math.tau * (u - 0.50) * 2)
-        return np.array([-38.71 - depth - offset, 17.45 - u * 31.18, (1 - py / 339) * 42.5])
-
-    for (x0, y0), (x1, y1) in zip(outline, outline[1:]):
-        a, b = point(x0, y0), point(x1, y1)
-        bottom = [point(x0, 339), point(x1, 339)]
-        m.face(
-            [*bottom, b, a],
-            "west-front",
-            [(x0 / 257, 1), (x1 / 257, 1), (x1 / 257, y1 / 339), (x0 / 257, y0 / 339)],
-        )
-        back = np.array([1.55, 0, 0])
-        m.face([a, b, b + back, a + back], "carving")
-        m.face([a + back, b + back, bottom[1] + back, bottom[0] + back], "plaster")
-        # Shallow stone ledges across the balcony and under the three pediments.
-        for py, projection in [(231, 0.26), (240, 0.39)]:
-            p, q = point(x0, py, projection), point(x1, py, projection)
-            m.face([p, q, q + [0, 0, 0.18], p + [0, 0, 0.18]], "sandstone")
-            m.face(
-                [p + [0, 0, 0.18], q + [0, 0, 0.18], q + [projection, 0, 0.18], p + [projection, 0, 0.18]],
-                "carving",
-            )
-    for x, y in (outline[0], outline[-1]):
-        a, b = point(x, 339), point(x, y)
-        side = [a, b, b + [1.55, 0, 0], a + [1.55, 0, 0]]
-        m.face(side if x == 0 else side[::-1], "plaster")
-    for px in (80, 93, 168, 177):
-        b = point(px, np.interp(px, *np.array(outline).T))
-        lathe(
-            m,
-            *b[:2],
-            [
-                (b[2] - 0.26, 0.30),
-                (b[2] + 0.20, 0.37),
-                (b[2] + 0.46, 0.19),
-                (b[2] + 0.79, 0.34),
-                (b[2] + 1.16, 0.21),
-                (b[2] + 1.53, 0.04),
-            ],
-            "carving",
-            10,
-        )
-    for px in (3, 64, 193, 254):
-        saint(m, point(px, np.interp(px, *np.array(outline).T)))
-    p = point(130, 18)
-    rod(m, p, p + [0, 0, 3.4], 0.11, "gold")
-    rod(m, p + [0, -0.92, 2.48], p + [0, 0.92, 2.48], 0.10, "gold")
-    for px in (78, 92, 163, 177):
-        p = point(px, 339, 0.14)
-        lathe(
-            m,
-            *p[:2],
-            [
-                (0, 0.71),
-                (1.7, 0.71),
-                (1.89, 0.55),
-                (2.12, 0.62),
-                (2.43, 0.48),
-                (10.36, 0.41),
-                (10.57, 0.55),
-                (10.86, 0.68),
-                (11.2, 0.65),
-            ],
-            "sandstone",
-            14,
-        )
 
 
 def dome(m):
@@ -516,14 +410,24 @@ def nave(m, tris):
 def build():
     tris, photo = survey("mikulas-ms", FRAME)
     panels = {p.stem: Image.open(p).convert("RGB") for p in sorted(HERE.glob("*.webp"))}
-    mesh = Building(Atlas(2048, dict(panels, survey=photo, metal=weathered_copper())))
+    panels.update(
+        {
+            "survey": photo,
+            "metal": weathered_copper(),
+            "west-stucco": masonry_texture(panels["west-front"]),
+            "west-front": light_carved_stone(panels["west-front"]),
+            "oak": Image.new("RGB", (8, 8), (94, 70, 53)),
+            "oak-bead": Image.new("RGB", (8, 8), (120, 94, 70)),
+        }
+    )
+    mesh = Building(Atlas(2048, panels))
     xy = tris[:, :, :2]
     on_drum = np.linalg.norm(xy - DOME, axis=2).max(1) < 12.4
     on_tower = np.linalg.norm(xy - TOWER, axis=2).max(1) < 9.7
     nave(mesh, tris[~(on_drum | on_tower)])
     shell(mesh, tris[on_drum], 32)
     choir(mesh)
-    sculpted_front(mesh)
+    west_front(mesh, saint)
     dome(mesh)
     tower(mesh)
     mesh.save(
