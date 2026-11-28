@@ -14,6 +14,7 @@ import type { StartSpot } from './startmap.ts';
 import type { PlayerView } from './streetView.ts';
 import { leftLabel } from './loadProgress.ts';
 import { CHOICES, type Choice, type Tier } from './graphics.ts';
+import { headOf, lookOf, pickCharacter, type Character } from './characters.ts';
 
 // The start of the game, on the loading screen: where it begins (a random street, or a
 // spot picked on a map of Prague, startmap.ts), the date, time and weather it will begin
@@ -95,6 +96,9 @@ interface StartOptions {
   // The graphics setting (graphics.ts), the same as in the settings, and who to tell when
   // it changes (at once: the game applies it while it loads).
   graphics?: { choice: Choice; pick: (choice: Choice) => void };
+  // Who you are in the street (characters.ts), and who to tell when it changes (at once:
+  // your avatar may be loading already).
+  character?: { current: Character; pick: (c: Character) => void };
 }
 
 export function startScreen(root: HTMLElement, opts: StartOptions) {
@@ -180,6 +184,37 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
   // headset is the view, and Play without VR starts from above, as it always has.
   const viewRow = row<StartView>('View', VIEWS.map((v) => ({ id: v.id, label: () => t(v.label) })), view, (id) => { view = id; opts.onView?.(id); });
   viewRow.row.hidden = !!opts.vr?.mode;
+  // Who you are: someone new each game, or one picked from the cast (characters.ts), shown
+  // on its button by their face and what they wear.
+  let character: Character = opts.character?.current ?? null;
+  const characterRow = opts.character ? row<'random' | 'pick'>('Character', [
+    { id: 'random', label: () => t('Random') },
+    { id: 'pick', label: () => character === null ? t('Choose someone') : lookOf(character) },
+  ], character === null ? 'random' : 'pick', (id) => {
+    if (id === 'random') { character = null; opts.character!.pick(null); showCharacter(); return false; }
+    void pickCharacter(root, character).then((c) => {
+      if (c !== undefined) { character = c; opts.character!.pick(c); }
+      showCharacter();
+      characterRow!.buttons[character === null ? 0 : 1].focus();
+    });
+    return false;
+  }) : null;
+  const showCharacter = () => {
+    if (!characterRow) return;
+    const [random, pick] = characterRow.buttons;
+    random.setAttribute('aria-pressed', String(character === null));
+    pick.setAttribute('aria-pressed', String(character !== null));
+    pick.replaceChildren();
+    if (character !== null) {
+      const face = document.createElement('img');
+      face.className = 'ls-chip-face';
+      face.alt = '';
+      face.src = headOf(character);
+      pick.append(face);
+    }
+    pick.append(character === null ? t('Choose someone') : lookOf(character));
+  };
+  relabel.push(showCharacter);
   // How detailed the city looks. Auto adjusts to keep the game smooth, and says which level
   // it's on once the game knows the graphics chip (autoTier).
   let autoNow: Tier | null = null;

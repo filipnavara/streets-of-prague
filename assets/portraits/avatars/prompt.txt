@@ -1,0 +1,13 @@
+$imagegen
+Use the built-in image_gen tool (not the CLI). Generate ONE new image.
+
+Input images, in order:
+- Images 1-3: STYLE references only — portraits from the game's loading screen. Match their illustration style exactly: gritty graphic-novel ink drawing, confident black contour lines and hatching, textured painterly colour over the ink, realistic adult proportions, muted earthy palette, slightly world-weary expression, three-quarter view, half-length crop, background fully transparent.
+- Images 4-5: SUBJECT references — the playable 3D character "{ID}" in the game (full outfit, then face). Draw THIS person: keep their hair colour and style, face shape, apparent age, skin tone, and every piece of clothing with its colours and details (collar, sleeves, pockets, rolled cuffs, etc.). Do not copy the low-poly 3D look, the cobblestone background or the flat lighting; reinterpret them as a real person in the style of images 1-3.
+
+Asset: character-select portrait, portrait orientation 1024x1536, one figure.
+Framing: like the style references — head and shoulders down to about the waist, head in the upper third with free space above the hair, figure filling the width, cropped at the bottom edge.
+Background: transparent (genuine alpha), no panel, no scenery, no frame.
+Constraints: no text, no logo, no watermark, no border, no extra people, no props unless the subject reference shows them.
+
+Save the result as assets/portraits/avatars/{ID}.png in this workspace (copy it from $CODEX_HOME/generated_images). Do not modify any other files.

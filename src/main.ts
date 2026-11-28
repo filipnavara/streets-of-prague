@@ -101,6 +101,7 @@ import { readSave, writeSave, clearSave, listSaves, newSlot, unreadable, describ
 import type { Slot, SaveData } from './save.ts';
 import { dressLoading, Dialog } from './portraits.ts';
 import { startScreen } from './startscreen.ts';
+import { savedCharacter, saveCharacter, type Character } from './characters.ts';
 import { LoadProgress, type Stage as LoadStage } from './loadProgress.ts';
 import { liveWeather } from './liveweather.ts';
 import { Season, parseDay } from './season.ts';
@@ -275,7 +276,11 @@ async function main() {
   let viewPicked = (_view: PlayerView) => {};
   let graphicsPicked: Choice | null = null;
   let pickGraphics = (choice: Choice) => { graphicsPicked = choice; };
-  const start = params.has('go') ? null : startScreen($('loading'), { onView: (v) => viewPicked(v), graphics: { choice: savedChoice(params), pick: (c) => pickGraphics(c) }, now: Clock.nowLabel(), linkedStart, season: season.day, dateLinked, timeLinked: clock.linkedTime, weather: weather.kind, weatherFixed: weather.fixed,
+  // Who you are in the street (the start screen's Character, remembered): one of the
+  // avatars, or null for someone new each game. Told on to your avatar below, once there is one.
+  let character: Character = savedCharacter();
+  let pickCharacter = (c: Character) => { character = c; };
+  const start = params.has('go') ? null : startScreen($('loading'), { onView: (v) => viewPicked(v), graphics: { choice: savedChoice(params), pick: (c) => pickGraphics(c) }, character: { current: character, pick: (c) => { saveCharacter(c); pickCharacter(c); } }, now: Clock.nowLabel(), linkedStart, season: season.day, dateLinked, timeLinked: clock.linkedTime, weather: weather.kind, weatherFixed: weather.fixed,
     view: startView,
     vr: { mode: initialView(params) === 'vr', supported: vrSupported(), pick: () => { savePlayerView('vr'); location.reload(); } },
     sound: savedSound !== 'off', saved: saved && (() => describe(saved)), savedLook: saved ? { clock: saved.clock, weather: saved.weather.fixed ? saved.weather.kind : automaticWeather(saved.weather.kind), season: saved.season } : undefined, lost: !saved && !params.has('go') && unreadable('auto', AREA) });
@@ -364,8 +369,10 @@ async function main() {
   // (?rocketbox=0 keeps the usual figures, to compare.)
   lifeSize.enabled = params.get('rocketbox') !== '0';
   // Who you are in the street, picked now so your avatar can load with the map (the Walker
-  // takes it below).
-  lifeSize.playerSeed = Math.floor(Math.random() * 0x100000000);
+  // takes it below): the one chosen on the start screen, or someone new each game.
+  const anyone = Math.floor(Math.random() * 0x100000000);
+  lifeSize.playerSeed = character ?? anyone;
+  pickCharacter = (c) => { character = c; lifeSize.playerSeed = c ?? anyone; };
   scene.background = new THREE.Color(BACKDROP);
   const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 1, 6000);
   camera.up.set(0, 0, -1);
@@ -700,6 +707,7 @@ async function main() {
   // ---- Player ------------------------------------------------------------
   const walker = new Walker(grid, kit, world, (helicopter) => showBanner(t(helicopter ? 'Back on dry land' : 'Back where you jumped after a splash')), (points) => hurt(points));
   walker.fig.avatarSeed = lifeSize.playerSeed;
+  pickCharacter = (c) => { character = c; walker.fig.avatarSeed = lifeSize.playerSeed = c ?? anyone; };
   carPool.playerRider = walker.fig;
   lifeSize.footGround = (x,z) => walker.flight || walker.perch>.02 || walker.z>.02 || walker.down>0
     ? NaN : world.levelAt(x,-z,walker.level ?? 0);
