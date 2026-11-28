@@ -111,8 +111,10 @@ class Building:
     def save(self, out, name, copyright, extent=104):
         vertices = np.array(self.vertices, dtype="<f4")
         assert np.abs(vertices[:, :3]).max() < extent
-        indices = np.array(self.indices, dtype="<u2")
-        assert len(vertices) < 65536 and int(indices.max()) == len(vertices) - 1
+        # glTF reserves the maximum value of each index type for primitive restart.
+        small = len(vertices) <= 65535
+        indices = np.array(self.indices, dtype="<u2" if small else "<u4")
+        assert int(indices.max()) == len(vertices) - 1
         raw = bytearray()
         views = []
 
@@ -143,7 +145,7 @@ class Building:
         access.append(
             dict(
                 bufferView=view(indices.tobytes(), 34963),
-                componentType=5123,
+                componentType=5123 if small else 5125,
                 count=len(indices),
                 type="SCALAR",
             )
