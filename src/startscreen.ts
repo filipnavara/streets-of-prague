@@ -122,6 +122,10 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
   let spot: StartSpot | null = null;
   let view: StartView = opts.view === 'first' || opts.view === 'third' ? opts.view : 'overhead';
 
+  // What each row has picked, written on its one line (below).
+  const sums: (() => void)[] = [];
+  const summaries = () => { for (const f of sums) f(); };
+
   // The poster behind shows what is picked: the sky's light for the time of day, and
   // the weather over it (index.html). "Now" shows the part of the day it is now.
   // Carrying on a saved game shows the save's own time and weather.
@@ -133,13 +137,44 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
     root.dataset.weather = look ? look.weather : weather;
     root.dataset.season = seasonOfDay(look?.season ?? day);
     if (liveButton) liveButton.hidden = !liveAvailable();
+    summaries();
   };
 
   // Text that follows the language: each is given again when it changes.
   const relabel: (() => void)[] = [];
-  onLang(() => { for (const f of relabel) f(); });
+  onLang(() => { for (const f of relabel) f(); summaries(); });
 
-  // A row of buttons of which one is picked.
+  // The game to carry on, or the one about to begin, as a card: the place, big, and the
+  // rest on a line under it (a saved game's own line; a new game's season, time and weather).
+  const found = el('div', 'ls-saved', panel);
+  const foundLabel = el('span', 'ls-saved-label', found);
+  const foundPlace = el('span', 'ls-saved-place', found);
+  const foundInfo = el('span', 'ls-saved-info', found);
+  // A save this version can't open: said so, and kept in the browser, not dropped.
+  const lost = el('div', 'ls-lost', panel);
+  relabel.push(() => { lost.textContent = opts.lost ? t('The saved game from an earlier version can’t be opened.') : ''; });
+  lost.hidden = !opts.lost;
+  // The button comes first, above the choices, so it stays in one place and in view.
+  const actions = el('div', 'ls-actions', panel);
+  const go = el('button', 'ls-go', actions) as HTMLButtonElement;
+  const fresh = el('button', 'ls-new', actions) as HTMLButtonElement;
+  // Play in VR, where the phone can show it; on a page opened for VR, Play without VR.
+  const vrMode = !!opts.vr?.mode;
+  const vrButton = el('button', 'ls-new', actions) as HTMLButtonElement;
+  vrButton.type = 'button';
+  vrButton.hidden = true;
+  if (opts.vr) void opts.vr.supported.then((ok) => { vrButton.hidden = !ok && !vrMode; });
+  // How far loading has got: the share, a bar and the time left. A quiet line under the
+  // button while the choices are up; once the button is pressed, all there is to watch.
+  const load = el('div', 'ls-load', panel);
+  const loadText = el('div', 'ls-load-text', load);
+  el('div', 'ls-load-bar', load);
+  const eta = el('div', 'ls-eta', load);
+
+  // A choice, closed to one line: its name and what is picked. Pressing the line opens its
+  // buttons, of which one is picked, and closes whichever other row was open.
+  let openRow: HTMLElement | null = null;
+  const shut: (() => void)[] = [];
   function row<T extends string>(label: string, items: { id: T; label: () => string }[], picked: T, pick: (id: T) => void | false) {
     const r = el('div', 'ls-row', panel);
     const name = el('span', 'ls-label', r);
@@ -147,6 +182,19 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
     const chips = el('div', 'ls-chips', r);
     chips.setAttribute('role', 'group');
     relabel.push(() => chips.setAttribute('aria-label', t(label)));
+    const value = el('button', 'ls-value', r) as HTMLButtonElement;
+    value.type = 'button';
+    const shown = () => {
+      const open = openRow === r;
+      chips.hidden = !open;
+      r.classList.toggle('open', open);
+      value.setAttribute('aria-expanded', String(open));
+    };
+    shut.push(shown);
+    const toggle = () => { openRow = openRow === r ? null : r; for (const f of shut) f(); };
+    value.addEventListener('click', toggle);
+    name.addEventListener('click', toggle);
+    shown();
     const buttons = items.map((it) => {
       const b = el('button', 'ls-chip', chips) as HTMLButtonElement;
       relabel.push(() => { b.textContent = it.label(); });
@@ -158,9 +206,16 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
       });
       return b;
     });
-    return { chips, buttons, pick, row: r };
+    const out = {
+      chips, buttons, pick, row: r, value,
+      text: () => buttons.find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent ?? '',
+      sum: () => { value.textContent = out.text(); },
+    };
+    sums.push(() => out.sum());
+    return out;
   }
 
+  // This game: where and when it begins.
   type PlaceChoice = 'link' | 'random' | 'map';
   let place: PlaceChoice = opts.linkedStart ? 'link' : 'random';
   const places: { id: PlaceChoice; label: () => string }[] = [
@@ -184,53 +239,12 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
     }
     return false;
   });
-  // Where the camera is: above the city, or down in the street. On a page opened for VR the
-  // headset is the view, and Play without VR starts from above, as it always has.
-  const viewRow = row<StartView>('View', VIEWS.map((v) => ({ id: v.id, label: () => t(v.label) })), view, (id) => { view = id; opts.onView?.(id); });
-  viewRow.row.hidden = !!opts.vr?.mode;
-  // Who you are: someone new each game, or one picked from the cast (characters.ts), shown
-  // on its button by their face and what they wear.
-  let character: Character = opts.character?.current ?? null;
-  const characterRow = opts.character ? row<'random' | 'pick'>('Character', [
-    { id: 'random', label: () => t('Random') },
-    { id: 'pick', label: () => character === null ? t('Choose someone') : lookOf(character) },
-  ], character === null ? 'random' : 'pick', (id) => {
-    if (id === 'random') { character = null; opts.character!.pick(null); showCharacter(); return false; }
-    void pickCharacter(root, character).then((c) => {
-      if (c !== undefined) { character = c; opts.character!.pick(c); }
-      showCharacter();
-      characterRow!.buttons[character === null ? 0 : 1].focus();
-    });
-    return false;
-  }) : null;
-  const showCharacter = () => {
-    if (!characterRow) return;
-    const [random, pick] = characterRow.buttons;
-    random.setAttribute('aria-pressed', String(character === null));
-    pick.setAttribute('aria-pressed', String(character !== null));
-    pick.replaceChildren();
-    if (character !== null) {
-      const face = document.createElement('img');
-      face.className = 'ls-chip-face';
-      face.alt = '';
-      face.src = headOf(character);
-      pick.append(face);
-    }
-    pick.append(character === null ? t('Choose someone') : lookOf(character));
-  };
-  relabel.push(showCharacter);
-  // How detailed the city looks. Auto adjusts to keep the game smooth, and says which level
-  // it's on once the game knows the graphics chip (autoTier).
-  let autoNow: Tier | null = null;
-  const tierName = (tier: string) => t(tier[0].toUpperCase() + tier.slice(1));
-  const graphicsRow = opts.graphics ? row<Choice>('Graphics', CHOICES.map((id) => ({
-    id, label: () => id === 'auto' ? (autoNow ? t('Auto ({tier})', { tier: tierName(autoNow).toLowerCase() }) : t('Auto')) : tierName(id),
-  })), opts.graphics.choice, (id) => { opts.graphics!.pick(id); }) : null;
   const showPlace = () => {
     placeRow.buttons.forEach((b, i) => {
       b.setAttribute('aria-pressed', String(places[i].id === place));
       b.textContent = places[i].label();
     });
+    summaries();
   };
   const seasonRow = row('Season', SEASONS.map(id => ({ id, label: () => t(SEASON_NAMES[id]) })), seasonOfDay(day), (id) => {
     const today = pragueToday();
@@ -258,57 +272,114 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
     weatherRow.buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(!usingLive && KINDS[i] === weather)));
     liveButton?.setAttribute('aria-pressed', String(usingLive));
   };
+  const gameRows = [placeRow, seasonRow, timeRow, weatherRow];
+  // You, in any game (each remembered). Where the camera is: above the city, or down in the
+  // street. On a page opened for VR the headset is the view, and Play without VR starts
+  // from above, as it always has.
+  const viewRow = row<StartView>('View', VIEWS.map((v) => ({ id: v.id, label: () => t(v.label) })), view, (id) => { view = id; opts.onView?.(id); });
+  viewRow.row.hidden = !!opts.vr?.mode;
+  // Who you are: someone new each game, or one picked from the cast (characters.ts), shown
+  // by their face and what they wear.
+  let character: Character = opts.character?.current ?? null;
+  const characterRow = opts.character ? row<'random' | 'pick'>('Character', [
+    { id: 'random', label: () => t('Random') },
+    { id: 'pick', label: () => character === null ? t('Choose someone') : lookOf(character) },
+  ], character === null ? 'random' : 'pick', (id) => {
+    if (id === 'random') { character = null; opts.character!.pick(null); showCharacter(); return false; }
+    void pickCharacter(root, character).then((c) => {
+      if (c !== undefined) { character = c; opts.character!.pick(c); }
+      showCharacter();
+      characterRow!.buttons[character === null ? 0 : 1].focus();
+    });
+    return false;
+  }) : null;
+  const face = () => {
+    const img = document.createElement('img');
+    img.className = 'ls-chip-face';
+    img.alt = '';
+    img.src = headOf(character!);
+    return img;
+  };
+  const showCharacter = () => {
+    if (!characterRow) return;
+    const [random, pick] = characterRow.buttons;
+    random.setAttribute('aria-pressed', String(character === null));
+    pick.setAttribute('aria-pressed', String(character !== null));
+    pick.replaceChildren();
+    if (character !== null) pick.append(face());
+    pick.append(character === null ? t('Choose someone') : lookOf(character));
+    characterRow.sum();
+  };
+  if (characterRow) characterRow.sum = () => {
+    characterRow.value.replaceChildren();
+    if (character !== null) characterRow.value.append(face());
+    characterRow.value.append(character === null ? t('Random') : lookOf(character));
+  };
+  relabel.push(showCharacter);
+  // How detailed the city looks. Auto adjusts to keep the game smooth, and says which level
+  // it's on once the game knows the graphics chip (autoTier).
+  let autoNow: Tier | null = null;
+  const tierName = (tier: string) => t(tier[0].toUpperCase() + tier.slice(1));
+  const graphicsRow = opts.graphics ? row<Choice>('Graphics', CHOICES.map((id) => ({
+    id, label: () => id === 'auto' ? (autoNow ? t('Auto ({tier})', { tier: tierName(autoNow).toLowerCase() }) : t('Auto')) : tierName(id),
+  })), opts.graphics.choice, (id) => { opts.graphics!.pick(id); }) : null;
 
-  // The saved game as a card: where you were, big, and the rest (on foot, the time,
-  // money, how long ago) on a line under it.
-  const found = el('div', 'ls-saved', panel);
-  panel.insertBefore(found, panel.firstChild);
-  const foundLabel = el('span', 'ls-saved-label', found);
-  const foundPlace = el('span', 'ls-saved-place', found);
-  const foundInfo = el('span', 'ls-saved-info', found);
-  relabel.push(() => {
-    const [place, ...rest] = opts.saved ? opts.saved().split(' · ') : [''];
-    foundLabel.textContent = t('Saved game');
-    foundPlace.textContent = place;
-    foundInfo.textContent = rest.join(' · ');
-  });
-  // A save this version can't open: said so, and kept in the browser, not dropped.
-  const lost = el('div', 'ls-lost', panel);
-  relabel.push(() => { lost.textContent = opts.lost ? t('The saved game from an earlier version can’t be opened.') : ''; });
-  lost.hidden = !opts.lost;
-  const actions = el('div', 'ls-actions', panel);
-  const go = el('button', 'ls-go', actions) as HTMLButtonElement;
-  const fresh = el('button', 'ls-new', actions) as HTMLButtonElement;
-  // Play in VR, where the phone can show it; on a page opened for VR, Play without VR.
-  const vrMode = !!opts.vr?.mode;
-  const vrButton = el('button', 'ls-new', actions) as HTMLButtonElement;
-  vrButton.type = 'button';
-  vrButton.hidden = true;
-  if (opts.vr) void opts.vr.supported.then((ok) => { vrButton.hidden = !ok && !vrMode; });
-  if (!vrMode) vrButton.addEventListener('click', () => opts.vr?.pick());
-  // While the map loads, the button fills up and says how far along it is, with the time
-  // left on a line under the buttons.
-  const eta = el('div', 'ls-eta', panel);
-  panel.insertBefore(eta, actions.nextSibling);
-  let ready = false, loaded: number | null = null, left: number | null = null;
+  // The button can be pressed (into the headset or not) before the map has loaded: the
+  // game then begins as soon as it has. The choices give way to the card and the bar.
+  let ready = false, pressed: boolean | null = null, noted = false, over = false, noteAgain = false;
+  let loaded: number | null = null, left: number | null = null;
+  let resolve: ((choice: StartChoice) => void) | null = null;
   const sync = () => {
+    const started = pressed !== null;
     panel.classList.toggle('resume', resuming);
-    found.hidden = fresh.hidden = !resuming;
-    for (const r of [placeRow.row, seasonRow.row, timeRow.row, weatherRow.row]) r.hidden = resuming;
+    panel.classList.toggle('starting', started);
+    found.hidden = !resuming && !started;
+    fresh.hidden = !resuming;
+    for (const r of gameRows) r.row.hidden = resuming;
+    const [savedPlace, ...savedRest] = opts.saved ? opts.saved().split(' · ') : [''];
+    foundLabel.textContent = resuming ? t('Saved game') : t('New game');
+    foundPlace.textContent = resuming ? savedPlace : placeRow.text();
+    foundInfo.textContent = resuming ? savedRest.join(' · ') : [seasonRow, timeRow, weatherRow].map((r) => r.text()).join(' · ');
     const loading = loaded !== null && loaded < 1;
-    go.style.setProperty('--p', String(loading ? loaded : 0));
-    go.toggleAttribute('data-loading', loading);
+    load.hidden = !loading && !started;
+    load.style?.setProperty('--p', String(loading ? loaded : started && ready ? 1 : 0));
+    loadText.textContent = loading ? t('Loading {n} %', { n: Math.floor(loaded! * 100) }) : started ? t('Loading…') : '';
     eta.textContent = loading ? leftLabel(left) : '';
-    eta.hidden = !loading;
-    go.textContent = loading ? t('Loading {n} %', { n: Math.floor(loaded! * 100) }) : !ready ? t('Loading…') : vrMode ? (resuming ? t('Continue in VR') : t('Start in VR')) : resuming ? t('Continue') : opts.saved ? t('Start new game') : t('Start game');
+    go.textContent = vrMode ? (resuming ? t('Continue in VR') : t('Start in VR')) : resuming ? t('Continue') : opts.saved ? t('Start new game') : t('Start game');
     fresh.textContent = t('New game');
     vrButton.textContent = vrMode ? t('Play without VR') : t('Play in VR');
-    if (vrMode) vrButton.disabled = !ready;
+    // The headset needs the press itself (vr.ts), so on its page the buttons wait for the map.
+    go.disabled = started || (vrMode && !ready);
+    if (vrMode) vrButton.disabled = started || !ready;
   };
   relabel.push(sync);
+  sums.push(sync);
   go.type = fresh.type = 'button';
   fresh.addEventListener('click', () => { resuming = false; sync(); show(); opts.onLocation?.(); go.focus(); });
-  go.disabled = true;
+  const finish = () => {
+    if (pressed === null || !noted || !ready || !resolve) return;
+    const done = resolve, picked = TIMES.find((x) => x.id === time);
+    resolve = null;
+    over = true;
+    const startDay = resuming ? opts.savedLook?.season ?? day : useToday ? pragueToday() : day;
+    // A page or beta note kept open across midnight still starts in today's Prague.
+    const liveExpired = !resuming && startDay !== day && usingLive;
+    const startWeather = liveExpired ? 'clear' : weather;
+    const startSources: StartSources = { ...sources, weatherSource: liveExpired ? 'default' : sources.weatherSource };
+    const at: StartChoice['at'] = resuming ? null : place === 'link' ? opts.linkedStart : spot ? [spot.lon, spot.lat] : null;
+    done({ time: picked ? picked.sec : null, weather: startWeather, sources: startSources, live: !resuming && usingLive && startWeather === weather && liveAvailable(), sound, season: startDay, resume: resuming, at, vr: pressed, view: vrMode ? 'overhead' : view });
+  };
+  const press = (inVR: boolean) => {
+    if (pressed !== null) return;
+    pressed = inVR;
+    opts.onStart?.();
+    sync();
+    // The first time, the beta note comes between the button and the game.
+    void betaNote(noteAgain).then(() => { noted = true; finish(); });
+  };
+  go.addEventListener('click', () => press(vrMode));
+  vrButton.addEventListener('click', () => { if (vrMode) press(false); else opts.vr?.pick(); });
+
   // Sound and language as quiet toggles, then news by email and the code on GitHub, all on
   // one line, so the menu stays short enough to clear a phone browser's bottom bar.
   const links = el('div', 'ls-links', panel);
@@ -349,7 +420,7 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
   for (const f of relabel) f();
   show();
 
-  // Enables the button; resolves with the choice when it's pressed.
+  // Enables the start; resolves with the choice when the button is pressed.
   return {
     // The view picked so far.
     view: () => view,
@@ -358,6 +429,7 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
     autoTier(tier: Tier) {
       autoNow = tier;
       if (graphicsRow) graphicsRow.buttons[CHOICES.indexOf('auto')].textContent = t('Auto ({tier})', { tier: tierName(tier).toLowerCase() });
+      summaries();
     },
     // How far loading has got (loadProgress.ts); 1 when done.
     progress(share: number, secondsLeft: number | null) {
@@ -387,35 +459,16 @@ export function startScreen(root: HTMLElement, opts: StartOptions) {
       relabel[relabel.length - 1]();
       show();
     },
-    // `noteAgain` shows the beta note even if it has been seen (?menu).
-    ready(noteAgain = false): Promise<StartChoice> {
-      go.disabled = false;
+    // The map is ready for the game to begin: resolves with the choice once the button has
+    // been pressed, which it may have been already. `again` shows the beta note even if it
+    // has been seen, and a call after a start brings the menu back (both for ?menu).
+    ready(again = false): Promise<StartChoice> {
+      if (over) { over = false; pressed = null; noted = false; }
+      noteAgain = again;
       ready = true;
       sync();
-      go.focus();
-      // The first time, the beta note comes between the button and the game.
-      return new Promise((resolve) => {
-        let begun = false;
-        const begin = (inVR: boolean) => {
-          if (begun) return;
-          begun = true;
-          opts.onStart?.();
-          go.disabled = true;
-          if (vrMode) vrButton.disabled = true;
-          const t = TIMES.find((x) => x.id === time);
-          void betaNote(noteAgain).then(() => {
-            const startDay = resuming ? opts.savedLook?.season ?? day : useToday ? pragueToday() : day;
-            // A page or beta note kept open across midnight still starts in today's Prague.
-            const liveExpired = !resuming && startDay !== day && usingLive;
-            const startWeather = liveExpired ? 'clear' : weather;
-            const startSources: StartSources = { ...sources, weatherSource: liveExpired ? 'default' : sources.weatherSource };
-            const at: StartChoice['at'] = resuming ? null : place === 'link' ? opts.linkedStart : spot ? [spot.lon, spot.lat] : null;
-            resolve({ time: t ? t.sec : null, weather: startWeather, sources: startSources, live: !resuming && usingLive && startWeather === weather && liveAvailable(), sound, season: startDay, resume: resuming, at, vr: inVR, view: vrMode ? 'overhead' : view });
-          });
-        };
-        go.addEventListener('click', () => begin(vrMode));
-        if (vrMode) vrButton.addEventListener('click', () => begin(false));
-      });
+      if (pressed === null) go.focus();
+      return new Promise((done) => { resolve = done; finish(); });
     },
   };
 }

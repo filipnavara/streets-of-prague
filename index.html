@@ -262,7 +262,7 @@
          title and menu keep the proportions they have at 16:9 and stay on the dark wedge. The
          height left over (--slack) moves them down a little, so they don't hug the top. */
       #loading { --u: min(1vh, 0.5625vw); --slack: max(0px, 100vh - 100 * var(--u)); }
-      #loading { position: fixed; inset: 0; z-index: 20; overflow: hidden; background: var(--poster-black); transition: opacity 0.6s; font: 28px 'Bebas Neue', sans-serif; letter-spacing: 0.05em; }
+      #loading { position: fixed; inset: 0; z-index: 20; overflow: hidden; overflow: clip; background: var(--poster-black); transition: opacity 0.6s; font: 28px 'Bebas Neue', sans-serif; letter-spacing: 0.05em; }
       #loading.done { opacity: 0; pointer-events: none; }
       .portrait { display: block; opacity: 0; transition: opacity 0.4s; }
       .portrait.in { opacity: 1; }
@@ -311,12 +311,17 @@
       .ls-start { position: absolute; z-index: 2; left: 5vw; top: calc(31 * var(--u) + 0.25 * var(--slack)); width: calc(57 * var(--u)); display: flex; flex-direction: column; gap: var(--u); font: max(calc(2.2 * var(--u)), 11px)/1.1 'Bebas Neue', sans-serif; color: var(--poster-paper);
         /* Runs down to the bottom of the screen and scrolls when the menu is taller than that. The padding keeps the shadows, outlines and the news link's offset from being cut off. */
         bottom: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0.5em 1em 1em; margin: -0.5em 0 0 -1em; }
-      /* A label beside its choices, so the menu stays short and on the dark wedge. */
-      .ls-row { display: flex; align-items: flex-start; gap: var(--u); }
-      .ls-label { flex: 0 0 4.8em; padding-top: 0.55em; }
-      .ls-chips { flex: 1; min-width: 0; }
-      .ls-label { opacity: 0.85; letter-spacing: 0.08em; text-shadow: 0 0 6px var(--poster-black), 0 0 3px var(--poster-black); }
-      .ls-chips { display: flex; flex-wrap: wrap; gap: calc(0.6 * var(--u)) calc(0.8 * var(--u)); }
+      /* Each choice is one line, its name and what is picked, so the menu stays short and on
+         the dark wedge. Pressing the line opens its buttons under it. */
+      .ls-row { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); align-items: center; column-gap: var(--u); }
+      .ls-label { grid-area: 1 / 1; cursor: pointer; opacity: 0.6; letter-spacing: 0.1em; font-size: 0.85em; }
+      .ls-value { grid-area: 1 / 2; display: flex; align-items: center; gap: 0.6em; min-width: 0; font: inherit; font-size: 1.15em; letter-spacing: inherit; text-align: left; color: var(--poster-paper); background: none; border: 0; padding: 0.26em 0.2em 0.26em 0; cursor: pointer; }
+      .ls-value::after { content: ''; flex: none; margin-left: auto; width: 0.42em; height: 0.42em; border: solid currentColor; border-width: 0 0.14em 0.14em 0; transform: translateY(-25%) rotate(45deg); opacity: 0.5; transition: transform 0.15s, opacity 0.15s; }
+      .ls-row.open .ls-value::after { transform: translateY(20%) rotate(-135deg); }
+      .ls-row:hover .ls-value::after, .ls-row.open .ls-value::after { opacity: 1; }
+      .ls-row:hover .ls-label, .ls-row.open .ls-label { opacity: 0.9; }
+      .ls-value .ls-chip-face { margin: -0.3em 0 -0.2em; }
+      .ls-chips { grid-area: 2 / 2; min-width: 0; display: flex; flex-wrap: wrap; gap: calc(0.6 * var(--u)) calc(0.8 * var(--u)); padding: 0.2em 0 0.7em; }
       .ls-chip { font: inherit; letter-spacing: inherit; color: var(--poster-paper); background: rgba(20, 13, 12, 0.7); border: max(calc(0.25 * var(--u)), 1px) solid rgba(236, 228, 214, 0.5); padding: max(calc(0.6 * var(--u)), 5px) max(calc(1.4 * var(--u)), 8px); cursor: pointer; }
       .ls-chip[aria-pressed='true'] { background: var(--poster-paper); color: var(--poster-black); border-color: var(--poster-paper); }
       .ls-chip { transition: background 0.12s, border-color 0.12s, transform 0.12s; }
@@ -328,9 +333,19 @@
       .ls-go:not(:disabled):hover { background: #e2342b; transform: translate(-0.2vh, -0.2vh); box-shadow: 0.8vh 0.8vh 0 var(--poster-black); }
       .ls-go:not(:disabled):active { transform: translate(0.4vh, 0.4vh); box-shadow: 0.2vh 0.2vh 0 var(--poster-black); }
       .ls-go:disabled { background: #4a3f3c; color: rgba(236, 228, 214, 0.55); cursor: default; }
+      /* How far loading has got: a line under the button while the choices are up. */
+      .ls-load { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5em 1em; margin-top: calc(0.4 * var(--u)); letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+      .ls-load-text { opacity: 0.85; }
+      .ls-eta { opacity: 0.55; }
+      .ls-load-bar { order: 1; flex: 0 0 100%; height: max(calc(0.5 * var(--u)), 3px); background: rgba(236, 228, 214, 0.16); overflow: hidden; }
+      .ls-load-bar::after { content: ''; display: block; height: 100%; background: var(--poster-red); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 0.25s linear; }
+      /* Start pressed: the choices give way to the game's card and the bar, now large. */
+      .ls-start.starting > :not(.ls-saved, .ls-load) { display: none; }
+      .ls-start.starting .ls-load { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: var(--u); margin-top: var(--u); animation: ls-fade 0.3s both; }
+      .ls-start.starting .ls-load-text { opacity: 1; font-size: max(calc(5.4 * var(--u)), 26px); line-height: 0.9; }
+      .ls-start.starting .ls-load-bar { order: 0; flex: none; height: max(calc(1.2 * var(--u)), 6px); box-shadow: calc(0.5 * var(--u)) calc(0.5 * var(--u)) 0 var(--poster-black); }
+      .ls-start.starting .ls-eta { opacity: 0.7; min-height: 1.1em; }
       /* Loading: the button fills from the left as the map comes in (startscreen.ts). */
-      .ls-go[data-loading] { background: linear-gradient(90deg, #8a2b25 calc(var(--p, 0) * 100%), #4a3f3c 0); color: rgba(236, 228, 214, 0.8); font-variant-numeric: tabular-nums; }
-      .ls-eta { min-height: 1.2em; margin-top: calc(0.6 * var(--u)); font: max(calc(1.9 * var(--u)), 12px)/1.2 'Bebas Neue', sans-serif; letter-spacing: 0.06em; color: rgba(236, 228, 214, 0.6); }
       .ls-start [hidden] { display: none; }
       /* The menu's scroll bar: the game's thin bar, but in solid paper on a faint track, so it reads against the dark wedge. */
       .ls-start { scrollbar-color: var(--poster-paper) rgba(236, 228, 214, 0.14); }
@@ -413,7 +428,7 @@
       .ls-saved-place { font-size: 1.9em; line-height: 0.95; }
       .ls-saved-info { opacity: 0.8; }
       .ls-lost { letter-spacing: 0.06em; opacity: 0.8; }
-      .ls-saved[hidden], .ls-lost[hidden], .ls-new[hidden], .ls-eta[hidden] { display: none; }
+      .ls-saved[hidden], .ls-lost[hidden], .ls-new[hidden], .ls-load[hidden] { display: none; }
       /* The big button, and "New game" beside it as a plain outlined one. */
       .ls-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u) calc(1.6 * var(--u)); margin-top: var(--u); }
       .ls-actions .ls-go { margin-top: 0; }
@@ -451,7 +466,10 @@
       /* Focused on its own when the map is ready: lifted like on hover, not boxed in. */
       .ls-start .ls-go:focus-visible { outline: none; background: #e2342b; transform: translate(-0.2vh, -0.2vh); box-shadow: 0.8vh 0.8vh 0 var(--poster-black); }
       .ls-start button:focus-visible { outline: 0.4vh solid var(--poster-paper); outline-offset: 0.3vh; }
-      .ls-row + .ls-row { border-top: 1px solid rgba(236, 228, 214, 0.14); padding-top: var(--u); }
+      .ls-row { border-top: 1px solid rgba(236, 228, 214, 0.14); }
+      /* The first row in view stands clear of the button and its shadow; the rest follow as a list, with no gap between its lines. */
+      .ls-row { margin-top: calc(1.6 * var(--u)); }
+      .ls-row:not([hidden]) ~ .ls-row { margin-top: calc(-1 * var(--u)); }
       .ls-go:not(:disabled)::before { content: ''; display: inline-block; width: 0.6em; height: 0.7em; margin-right: 0.4em; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
       /* The band printed like the sky: a dot screen, fading out towards its top edge. */
       .ls-band::before { content: ''; position: absolute; inset: 0; background: radial-gradient(circle, rgba(20, 13, 12, 0.22) 38%, transparent 42%) 0 0 / 0.9vh 0.9vh; -webkit-mask-image: linear-gradient(transparent 5%, #000 70%); mask-image: linear-gradient(transparent 5%, #000 70%); }
@@ -506,8 +524,7 @@
         .ls-title { top: 5vh; }
         .ls-start { top: 28vh; width: 52vw; gap: 3px; font-size: 10px; }
         .ls-go { font-size: 15px; margin-top: 2px; }
-        .ls-row { align-items: center; gap: 8px; }
-        .ls-label { flex: 0 0 52px; padding-top: 0; }
+        .ls-row { grid-template-columns: 52px minmax(0, 1fr); column-gap: 8px; }
         .ls-face:nth-child(1) { display: none; }
       }
       /* A screen upright: the dark ground behind all of the menu, one figure below it.
@@ -517,11 +534,10 @@
         #loading { --u: 1svh; --slack: 0px; }
         .ls-title { top: 5svh; font-size: 17vw; line-height: 0.9; }
         .ls-start { width: 90vw; top: calc(8svh + 31vw); bottom: calc(100% - 100svh); font-size: min(2.2svh, 4vw); }
-        /* Each label over its choices, so the choices get the full width and most rows fit on one line. */
-        .ls-row { flex-direction: column; gap: 0.4em; }
-        .ls-label { flex: none; padding-top: 0; font-size: 0.85em; }
+        /* An open row's choices get the full width, so most fit on one line. */
+        .ls-chips { grid-column: 1 / -1; }
         .ls-wedge { clip-path: polygon(0 0, 100% 0, 100% 60%, 0 76%); }
-        .ls-cast { right: -6vw; height: 32svh; }
+        .ls-cast { right: -6vw; height: 28svh; }
         .ls-sun { display: none; } /* the wedge covers its sky; it would only show through as a grey disc */
         .ls-face:nth-child(1), .ls-face:nth-child(3) { display: none; }
       }

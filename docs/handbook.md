@@ -180,10 +180,15 @@ it. `?date=MM-DD` keeps an exact date and `?season=spring|summer|autumn|winter` 
 season's representative date. These links keep their date until a season button is picked.
 The weather changes by itself every half hour or so of the game's clock;
 `?weather=clear|cloudy|rain|storm|mist|snow` fixes it, and `?go` skips the start screen
-(place, view, graphics, season, time and weather, a row each, with sound and the language as
-quiet toggles in the line of links under the Start button). The map loads behind it: the
-Start button fills up with how far loading has got, with the seconds left under it
-(`src/loadProgress.ts`). The estimate uses typical times for each stage (the map's index,
+(the Start button first, then place, season, time, weather, view, character and graphics, each
+one line with its name and what is picked, which opens to its choices when pressed, one row
+at a time; sound and the language are quiet toggles in the line of links at the bottom). The
+map loads behind it: a thin bar under the Start button shows how far loading has got, with
+the seconds left (`src/loadProgress.ts`). Start can be pressed before the map has loaded:
+the choices then give way to a card of the game about to begin and the bar, large, and the
+game begins as soon as it's ready (on a page opened for VR the button waits for the map,
+since the headset needs the press itself). The same card and bar show while the game moves
+to the start spot after a press. The estimate uses typical times for each stage (the map's index,
 starting the graphics, the models, the streets, setting up, preparing the view), replaced
 by this device's own times from its last load (`loadTimes` in local storage), at the pace
 of the stages so far; the start report sends the stages' times so the typical ones can be
@@ -2518,6 +2523,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   The speedometer reads road speed and the centre display goes dark in a parked car.
   Occupied cars draw a seated driver. The three static poses in `car-drivers.glb` load
   on the first close view of an occupied car and share instance batches across models.
+  At your own wheel your life-size avatar sits there instead (`CarPool.seatPlayer`); the
+  static pose stands in while it can't be drawn, and in the free camera.
   The doors stay in the body's instanced mesh. Each door vertex carries its hinge and number, and
   each car supplies its four opening angles to the vertex shader (`Car.open`,
   `webgpu/vehicles.ts`). The bus is built from boxes in `src/car.ts`. Rebuild with

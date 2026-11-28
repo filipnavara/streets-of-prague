@@ -164,7 +164,9 @@ browser's back/forward cache, and is not proof of permanent abandonment.
 
 `elapsedMs`, `menuReadyMs` and `startClickMs` are milliseconds since navigation.
 `afterClickMs` measures work after the actual button press, including the beta note
-if shown, without counting time spent choosing settings. `playable` follows the
+if shown, without counting time spent choosing settings. The button can be pressed
+before the map has loaded (`startClickMs` is then lower than `menuReadyMs`), and
+`afterClickMs` includes the rest of that loading. `playable` follows the
 first game render, rather than shader warm-up behind the menu; it measures CPU render
 submission, not GPU completion or display presentation. Existing `loadMs` and stage
 fields on `start` retain their meanings.
