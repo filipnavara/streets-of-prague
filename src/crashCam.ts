@@ -7,7 +7,7 @@ import type { Car } from './car.ts';
 // brush with a police car in a chase doesn't), and after one there's a pause before the
 // next. It lasts while the car is in the air or tumbling (5 s at most), and the camera
 // takes one of a few angles (SHOTS) with nothing between it and the car. In the street views only, not in the headset, and not while the developer panel
-// runs the world itself. Off unless you turn it on (Settings → Crash slow motion).
+// runs the world itself. On by default (Settings → Controls → Crash slow motion).
 //
 // The world is watched as it steps (notice, in the game's time); the clock is slowed and
 // the camera moved as the frames are drawn (step and frame, in real time).
@@ -44,8 +44,8 @@ const SUITS: Record<Moment, ShotName[]> = {
 // Sees whether anything stands between two points (TileWorld.sightBlocked).
 export type Sight = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
 const KEY = 'crashSlowMo';
-let on = false;
-try { on = localStorage.getItem(KEY) === 'on'; } catch { /* the default */ }
+let on = true;
+try { on = localStorage.getItem(KEY) !== 'off'; } catch { /* the default */ }
 export const crashSlowMoOn = () => on;
 export function setCrashSlowMo(enabled: boolean) {
   on = enabled;

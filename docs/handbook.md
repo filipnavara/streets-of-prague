@@ -1175,7 +1175,7 @@ The metro ride uses its overhead cutaway camera.
   the sun or mirror the sky, so a patch of it glints as you walk past. An explosion throws burning embers and
   charred pieces far around. Smoke and flames face the camera, so they read from the
   street as well as from above (`src/debris.ts`, `src/particles.ts`).
-- **Crash slow motion** (`src/crashCam.ts`, Settings → Crash slow motion, off unless you turn it on).
+- **Crash slow motion** (`src/crashCam.ts`, Settings → Controls → Crash slow motion, on by default; a saved choice to turn it off is kept).
   In the street views, a big moment of your driving plays at 0.3× speed between black
   bars, as in a film: a hit that changes the car's speed by 40 km/h or more in one step
   (so a brush with a police car in a chase doesn't count), a quarter of a second in the

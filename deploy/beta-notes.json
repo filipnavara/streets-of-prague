@@ -1,6 +1,7 @@
 {
   "after": "v0.13.0",
   "en": [
+    "Crash slow motion is now on by default in first and third person; you can turn it off in Settings → Controls",
     "Fixed the player avatar jumping back and forth while moving in third person",
     "Explore Prague Castle with detailed palaces, gardens and St Vitus Cathedral",
     "New full-size bus and minibus models, plus the Kronberg Silhouette sports coupé",
@@ -33,6 +34,7 @@
     "The National Theatre, the Jan Hus Memorial and the Old Town Square landmarks, modelled in detail"
   ],
   "cs": [
+    "Zpomalení při nehodě je v pohledu z první a třetí osoby nově zapnuté ve výchozím nastavení; vypnout ho můžete v Nastavení → Ovládání",
     "Opravené poskakování postavy při pohybu z pohledu třetí osoby",
     "Prozkoumejte Pražský hrad s detailními paláci, zahradami a katedrálou svatého Víta",
     "Nové modely autobusů a minibusů a sportovní kupé Kronberg Silhouette",
