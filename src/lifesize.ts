@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type { ModelCompiler } from './modelWarmup.ts';
 import type { LifeSize as Avatars } from './rocketbox.ts';
 import type { FootGround } from './playerFooting.ts';
 
@@ -22,7 +23,7 @@ export class LifeSize {
   freeAfter = 120; // seconds out of first person (shorter in tests)
   // Compiles an object's shaders (renderer.compileAsync): the avatars' and the street
   // crowd's are compiled with it before anyone is drawn in them, however the game was opened.
-  compile?: (o: THREE.Object3D) => Promise<unknown>;
+  compile?: ModelCompiler;
   private avatars: Avatars | null = null;
   private importing = false;
   private since = performance.now(); // when first person was last on

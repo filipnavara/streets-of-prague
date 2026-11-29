@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "npm run typecheck && vite build",
-    "test:startup": "node scripts/check-renderer-startup.mjs && node scripts/check-tile-fetch.mjs && node scripts/check-tile-lifecycle.mjs && node scripts/check-startup.mjs",
+    "test:startup": "node scripts/check-renderer-startup.mjs && node scripts/check-tile-fetch.mjs && node scripts/check-tile-lifecycle.mjs && node scripts/check-startup.mjs && node scripts/check-model-warmup.mjs && node scripts/check-hitch-report.mjs",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0",
     "test": "cd pipeline && uv run --group cover python -X warn_default_encoding -W error::EncodingWarning -W ignore::EncodingWarning:lazy_loader -B -m unittest discover -s . -p \"test_*.py\""

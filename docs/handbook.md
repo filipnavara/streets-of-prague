@@ -2611,6 +2611,18 @@ record the measurements, merge decisions and pending landmark asset activation.
   The 52T has five double doors and four bogies, with the centre section suspended.
   The 15T and KT8 ride on bogies at the ends and under the two articulations.
   Close models are prepared one section at a time as a tram approaches.
+  On WebGPU their shader pipelines are also prepared asynchronously at the outer
+  approach distance, before the detailed model is shown. The existing exterior
+  stays visible until that finishes. Retained preparation meshes share the fitted
+  geometry, including its door morph targets, so later trams of that type reuse
+  the prepared shaders (`src/modelWarmup.ts`, `src/tramStreet.ts`). Read this when
+  changing tram geometry, materials or graphics transitions: a changed material,
+  tier or post-processing target must be prepared again, and retiring preparation
+  objects must never dispose the shared geometry or materials.
+  The game's shader preparations share a queue. Temporary avatar-material and
+  scene-visibility changes are made when a queued job collects its objects, then
+  restored immediately. A loading-screen timeout does not mark compilation as
+  finished or allow a second compile to overlap the first.
 - Embedded tram rails show a polished running head and a dark flange groove on the
   inside. They are let into whatever the street is paved with there, as the survey has it
   (asphalt or setts run on between and beside the rails, as they mostly do in Prague; on a

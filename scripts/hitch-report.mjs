@@ -29,7 +29,7 @@ if (TABLE) {
 function table(file) {
   const raw = JSON.parse(readFileSync(file, 'utf8')), m = raw.meta || {};
   const from = raw.marks.find((x) => x.name === FROM)?.t ?? raw.t0, again = raw.marks.find((x) => x.name === 'again')?.t ?? Infinity;
-  const fs = raw.frames.filter((f) => f.t != null), i0 = Math.max(1, fs.findIndex((f) => f.end >= from));
+  const fs = raw.frames.filter((f) => f.t != null), i0 = Math.max(1, fs.findIndex((f) => f.t >= from));
   const ivs = [];
   // (The jump back to the start for the second pass redraws it at once: its first
   // 10 s are left out.)
@@ -65,7 +65,7 @@ for (const file of files) {
   const from = raw.marks.find((x) => x.name === FROM)?.t ?? raw.t0;
   const again = raw.marks.find((x) => x.name === 'again')?.t ?? Infinity;
   const fs = raw.frames.filter((f) => f.t != null);
-  const i0 = fs.findIndex((f) => f.end >= from);
+  const i0 = fs.findIndex((f) => f.t >= from);
   console.log(`\n== ${file}\n${m.name} ${m.backend} ${m.base} seated after ${f1(m.seated)} s, loaded in ${f1(m.loadTime)} s${m.temperature ? `, ${m.temperature} °C` : ''}; long animation frames ${raw.loafSupported ? 'recorded' : 'unsupported (unknown)'}`);
 
   const ivs = [];

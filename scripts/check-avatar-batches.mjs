@@ -3,6 +3,7 @@ import './offline-city.mjs';
 import * as THREE from 'three';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 const { AvatarBatches, setAvatarBatchGPU } = await import('../src/avatarBatches.ts');
+const { CompileQueue } = await import('../src/modelWarmup.ts');
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 material.customProgramCacheKey = () => 'cut-rocketbox-fixture';
@@ -112,6 +113,15 @@ await shadows.compileOriginal(root1,async()=>assert(originals[0].every(m=>m.mate
 assert(originals[0].every((m,i)=>m.material===hiddenMaterials[i]),'compiling fallback restores batching immediately');
 assert.throws(()=>shadows.compileOriginal(root1,()=>{throw new Error('compile failed');}),/compile failed/);
 assert(originals[0].every((m,i)=>m.material===hiddenMaterials[i]),'failed compilation also restores batching');
+const compilation = new CompileQueue(); let finishPrevious;
+const previous = compilation.run(() => new Promise(resolve => finishPrevious = resolve));
+const collected = compilation.run(() => shadows.compileOriginal(root1, async () => {
+  assert(originals[0].every(m => m.material === material), 'queued preparation collects the real fallback materials');
+}));
+await Promise.resolve();
+assert(originals[0].every((m,i) => m.material === hiddenMaterials[i]), 'waiting for another compiler keeps the visible batching materials');
+finishPrevious(); await previous; await collected;
+assert(originals[0].every((m,i) => m.material === hiddenMaterials[i]), 'queued collection restores the live material state');
 shadows.frame([people[0]],()=>template);
 assert(originals[1].every(m=>m.material===material&&m.castShadow),'a live rig excluded from batching retains its original rendering');
 checkPose(.5);

@@ -195,11 +195,13 @@
       const e = now();
       renderMs += e - t;
       if (s === d.scene) {
-        const car = d.car, cb = b?.cb;
+        const car = d.car, actor = car || d.walker, cb = b?.cb;
         const f = H.acc;
         f.t = cb?.t ?? null; f.start = cb?.t0 ?? null; f.end = e; f.render = renderMs; f.pre = cb ? renderStart - cb.t0 : null;
-        f.x = car ? Math.round(car.x) : null; f.y = car ? Math.round(car.y) : null; f.kmh = car ? Math.round(car.speed * 3.6) : null;
-        f.drawnHere = car ? !!w.tileAt(car.x, car.y)?.drawn : null;
+        f.x = actor ? Math.round(actor.x) : null; f.y = actor ? Math.round(actor.y) : null;
+        f.kmh = actor ? Math.round((car ? car.speed : Math.hypot(actor.vx, actor.vy)) * 3.6) : null;
+        f.mode = car ? 'car' : 'foot';
+        f.drawnHere = actor ? !!w.tileAt(actor.x, actor.y)?.drawn : null;
         H.frames.push(f);
         H.acc = blank();
         renderMs = 0; renderStart = null;

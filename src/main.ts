@@ -39,6 +39,7 @@ import { loadKit, FIGURE_SIZE, SCALE, WARDROBE, PEOPLE_SHADOWS, CAST_LAYER } fro
 import { Culler } from './occlusion.ts';
 import { LifeSize } from './lifesize.ts';
 import { BuildingDepth } from './buildingDepth.ts';
+import { CompileQueue, type ModelCompiler } from './modelWarmup.ts';
 import { Traffic, trafficWanted, roadLoad, type TrafficAgent } from './traffic.ts';
 import { StopWaiting, busStanding, tramStanding, funicularStops, funicularStanding, type WaitStop } from './stopWaiting.ts';
 import { Tours } from './tours.ts';
@@ -376,13 +377,16 @@ async function main() {
   // First person: life-size people near you (lifesize.ts, rocketbox.ts), loaded the first time it's on.
   const lifeSize = new LifeSize(scene, renderer);
   const buildingDepth = new BuildingDepth(scene, renderer, gpuBackend?.isWebGPUBackend === true);
-  lifeSize.compile = (o) => {
+  const compilation = new CompileQueue();
+  const compileModel: ModelCompiler = (o, collect) => compilation.run(() => {
     const was = renderer.getRenderTarget(), into = postTarget();
     try {
       if (into) renderer.setRenderTarget(into as THREE.WebGLRenderTarget);
-      return renderer.compileAsync(o, camera, scene);
+      const compile = () => renderer.compileAsync(o, camera, scene);
+      return collect ? collect(compile) : compile();
     } finally { renderer.setRenderTarget(was); }
-  };
+  });
+  lifeSize.compile = compileModel;
   // (?rocketbox=0 keeps the usual figures, to compare.)
   lifeSize.enabled = params.get('rocketbox') !== '0';
   // Who you are in the street, picked now so your avatar can load with the map (the Walker
@@ -415,19 +419,13 @@ async function main() {
   const warmStreetView = () => {
     const dp = (renderer as unknown as { drawingPipeline?: { isCulled: (o: THREE.Object3D, c: THREE.Camera) => boolean } }).drawingPipeline;
     if (!gpuBackend || !dp) return;
-    const culled = dp.isCulled, was = renderer.getRenderTarget(), x = camera.position.x, z = camera.position.z;
-    let done: Promise<unknown> = Promise.resolve();
-    world.furnitureCamera(true, x, z);
-    dp.isCulled = () => false;
-    try {
-      const into = postTarget();
-      if (into) renderer.setRenderTarget(into as THREE.WebGLRenderTarget); // (a WebGPU one: typed as the legacy renderer's)
-      done = renderer.compileAsync(scene, camera);
-    } finally {
-      dp.isCulled = culled;
-      renderer.setRenderTarget(was);
-      world.furnitureCamera(false, x, z);
-    }
+    const done = compileModel(scene, compile => {
+      const culled = dp.isCulled, x = camera.position.x, z = camera.position.z;
+      world.furnitureCamera(true, x, z);
+      dp.isCulled = () => false;
+      try { return compile(); }
+      finally { dp.isCulled = culled; world.furnitureCamera(false, x, z); }
+    });
     done.catch((e) => console.warn('Street view warm-up', e));
   };
   const streetPeople = (view: PlayerView) => { if (view === 'first' || view === 'third') void lifeSize.preload(mapIn); };
@@ -616,6 +614,16 @@ async function main() {
   });
   const tramLines = (await lines).lines;
   const trams = new Trams(tramLines, scene, { clock, rng: seeded });
+  if (gpuBackend?.isWebGPUBackend) {
+    trams.compileKey = () => `${graphics.describe()}/${postTarget()?.texture.uuid ?? 'canvas'}`;
+    trams.compile = model => compileModel(model, compile => {
+      const pipeline = (renderer as unknown as { drawingPipeline: { isCulled: (object: THREE.Object3D, camera: THREE.Camera) => boolean } }).drawingPipeline;
+      const culled = pipeline.isCulled;
+      pipeline.isCulled = () => false;
+      try { return compile(); }
+      finally { pipeline.isCulled = culled; }
+    });
+  }
   const ride = new TramRide(trams, world, $('ride'), new TrackNet(tramLines));
   const board = new StopBoard(trams, $('board'));
   // (On the pavement or the platform beside the track, once that tile has loaded.)
@@ -3115,7 +3123,11 @@ async function main() {
       // operator colours; a slow or missing feed must never hold the loading screen.
       await Promise.race([bikeShare.ready, new Promise<void>((resolve) => setTimeout(resolve, 250))]);
       carPool.prepare(ordinaryCarBodies(bikeShare.colours()));
-      await carPool.warm(() => renderer.compileAsync(scene, camera)).catch((e) => console.warn(e));
+      // Limit only the loading screen's wait. The compilation queue still tracks
+      // the real completion, so a slow compile cannot overlap another preparation.
+      await carPool.warm(() => Promise.race([
+        compileModel(scene), new Promise<void>(resolve => setTimeout(resolve, 10000)),
+      ])).catch((e) => console.warn(e));
       // compileAsync prepares the main view, while tree shadows get their own
       // renderer pass. Draw once behind the loading screen with every retained
       // page visible, then hide the empty reserve again.

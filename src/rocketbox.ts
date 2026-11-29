@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ModelCompiler } from './modelWarmup.ts';
 import { AVATARS, CLIPS, avatarIndex, inPlace, readClips } from './rocketboxClips.ts';
 import { StreetCrowd } from './streetCrowd.ts';
 import { PlayerGaze } from './avatarGaze.ts';
@@ -171,7 +172,7 @@ export class LifeSize {
   // a passer-by in it, dyed: compiled out of the scene, then drawn for a couple of frames
   // shrunk to nothing where you are, for the sun's shadow pass, which compile leaves out.
   // The passer-by then waits among the spares.
-  compile?: (o: THREE.Object3D) => Promise<unknown>;
+  compile?: ModelCompiler;
   private warmed: boolean[] = []; // by kind: false while it's warming
   private compiled = new Map<number, Promise<void>>();
   private warmQueue: Promise<unknown> = Promise.resolve();
@@ -225,7 +226,7 @@ export class LifeSize {
         this.batchWarming.set(passer.root, kind);
         this.syncBatches(); this.batches.updateVisible();
       }
-      await (batching && passer ? this.batches.compileOriginal(passer.root, () => this.compile!(this.group)) : this.compile(copy));
+      await (batching && passer ? this.compile(this.group, compile => this.batches.compileOriginal(passer.root, compile)) : this.compile(copy));
       compiled();
       copy.scale.setScalar(1e-4);
       copy.position.copy(this.cam);

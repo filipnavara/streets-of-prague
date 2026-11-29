@@ -70,6 +70,31 @@ function setFleetNumber(mesh: THREE.Mesh, number: number) {
 // Pooled instances share all fitted geometry. Only the deployed door fraction,
 // cab occupant and destination belong to an individual tram.
 const driverCoat = new THREE.MeshLambertMaterial({ vertexColors: true, color: '#dedbd1' });
+export const tramWarmMaterials = [streetEnamel, streetGlass, driverCoat];
+
+// Use the fitted models' actual geometry and material layouts, including their
+// morph targets. The compiler keeps these meshes; they never enter the scene.
+export async function tramShaderSamples(fittings: TramFittings[], ref: string, to: string, classic: boolean) {
+  const group = new THREE.Group(); group.name = 'Prepared street tram';
+  for (const fitted of fittings) {
+    const body = new THREE.Mesh(fitted.body, streetEnamel);
+    body.castShadow = body.receiveShadow = true;
+    group.add(body, new THREE.Mesh(fitted.glass, streetGlass));
+    for (const geometry of fitted.displays) group.add(new THREE.Mesh(geometry, tramDestination(ref, to, classic)));
+    if (fitted.numbers) group.add(new THREE.Mesh(fitted.numbers, fleetInk()));
+  }
+  // Drivers use the same geometry as the shared seated people. A missing optional
+  // passenger asset must not hold back the tram's prepared shell and glazing.
+  try {
+    const source = await seatedPeople();
+    const person = source.getObjectByName('seated_driver_0') as THREE.Mesh;
+    if (person?.isMesh) {
+      const driver = new THREE.Mesh(person.geometry, driverCoat); driver.receiveShadow = true; group.add(driver);
+    }
+  } catch { /* the existing driver loader can retry later */ }
+  return group;
+}
+
 export class TramStreetView {
   visible = false;
   private rows: {

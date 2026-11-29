@@ -853,10 +853,8 @@ export function configureRenderer(renderer: WebGPURenderer) {
   // WebGPURenderer calls camera.updateProjectionMatrix(); the lamps' light map is drawn with a bare THREE.Camera, which has none.
   (THREE.Camera.prototype as { updateProjectionMatrix?: () => void }).updateProjectionMatrix ??= () => {};
   Object.defineProperty(THREE.ShaderMaterial.prototype, 'visible', { get: () => false, set: () => {}, configurable: true });
-  // Under Chrome's --disable-frame-rate-limit (bench.mjs) compiling ahead never
-  // finishes; what isn't compiled by then is compiled when it's first drawn.
-  const compileAsync = renderer.compileAsync.bind(renderer);
-  renderer.compileAsync = (...a: Parameters<typeof compileAsync>) => Promise.race([compileAsync(...a), new Promise<void>((r) => setTimeout(r, 10000))]);
+  // Keep compileAsync's real completion promise: the application's compilation
+  // queue must not start another job while a timed-out native compile still runs.
   // three.js sends every uniform buffer again each frame its object is drawn, changed or
   // not. For matrices that is the whole array, once for each of the mesh's shaders that
   // reads it: about 60 buffers and 600 KB a frame for the trees round Újezd. They are sent

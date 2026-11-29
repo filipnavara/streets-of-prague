@@ -2523,3 +2523,38 @@ at 2× reached 47 km/h with no renderer errors: 44.6 FPS, median/p95/p99 frame
 intervals 16.7/33.4/50.1 ms. This is a moving-game smoke check, not a driving
 speedup comparison. The full scenario and map-pipeline suites were not run.
 Working records remain in the ignored evidence directory above.
+
+## 29 November 2026 — Running stalls on Resslova and Karlovo náměstí
+
+Read when changing streamed street models or asynchronous shader preparation.
+On the M5 in Chrome 158 WebGPU, a normally paced Low/third-person run along
+Resslova, round Karlovo náměstí and back recorded ten pauses over 100 ms,
+worst 850 ms. Façade assembly stayed below 3 ms; new pipelines, including
+detailed tram models, appeared shortly before the gaps. Later warmed controls
+were smooth too, so this does not establish that façade loading alone caused
+the stalls or quantify the benefit of the change below.
+
+Detailed trams now prepare their actual geometry/material layouts asynchronously
+at the outer approach distance. Retained preparation meshes share the fitted
+geometry and door morph targets. The existing exterior remains until the
+pipelines finish. Material disposal, graphics and post-target changes invalidate
+readiness. Preparation jobs share one queue with avatars and startup warm-up;
+temporary avatar materials are restored immediately after collection. The
+renderer reports real compilation completion even when the loading screen stops
+waiting, preventing overlapping jobs from corrupting its preparation state.
+
+The final 120-second route capture covered about 895 m: median/p95/p99 frame
+intervals 16.7/16.7/16.8 ms, maximum 33.3 ms, no intervals over 50 ms and no
+renderer errors. Fourteen pipelines were created asynchronously before display.
+The warmed preparation-disabled control also had no gaps over 50 ms: this is
+verified work relocation, not proof that every cold-cache freeze is fixed.
+
+All five tram types, open/closed doors, Low-to-High transitions, avatar material
+restoration and preparation lifecycle checks passed. The hitch report now uses
+frame timestamps at its start marker, excluding an interval completed before
+running began; foot captures include position and tile-presence data. Startup
+checks include regression coverage. Typecheck and production bundling passed;
+the ordinary build's public-data copy was blocked by an existing dangling
+`.DS_Store` link in `bridge-joins-preview_now`, so bundling used
+`copyPublicDir: false`. The full pipeline suite and mobile runs were not repeated.
+Raw records and images are under `docs/evidence/street-stutter-2026-11-29/` (ignored).

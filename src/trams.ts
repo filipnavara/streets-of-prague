@@ -8,7 +8,8 @@ import type { Car } from './car.ts';
 import type { Clock } from './clock.ts';
 import { lampLit } from './lamps.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
-import { TramStreetView } from './tramStreet.ts';
+import { TramStreetView, tramShaderSamples, tramWarmMaterials } from './tramStreet.ts';
+import { ModelWarmup, type ModelCompiler } from './modelWarmup.ts';
 import { tramFittings, type TramFittings, type TramLayout, type TramSources } from './tramStreetModel.ts';
 
 export interface RawTramLine {
@@ -104,6 +105,7 @@ interface SectionSpec {
 interface TramType {
   sections: SectionSpec[]; length: number; sign: [number, number];
   preparing?: boolean; fittings?: TramFittings[];
+  warmup?: ModelWarmup;
 }
 const pendingFittings: (() => void)[] = [];
 function prepareOneSection() {
@@ -169,6 +171,7 @@ export async function loadTrams(url = 'trams.glb') {
     }
     if (!sections.length) throw new Error(`Missing ${kind} in trams.glb`);
     const last = sections[sections.length - 1];
+    types.get(kind)?.warmup?.dispose();
     types.set(kind, { sections, length: last.front + last.length, sign });
   }
 }
@@ -295,6 +298,8 @@ function prepare(line: RawTramLine): TramLine {
 }
 
 export class Trams {
+  compile?: ModelCompiler;
+  compileKey?: () => string;
   scene: THREE.Scene;
   rng: () => number;
   clock: Clock;
@@ -722,7 +727,12 @@ export class Trams {
       // The street model within 57 m on Medium (68 once shown), further on High and Ultra (fewReach).
       const reach = STREET_QUALITY.fewReach;
       if (street && distance < 110 * reach && !type.preparing) prepareFittings(v.kind, type);
-      if (street && distance < (look.street?.visible ? 68 : 57) * reach && type.fittings) {
+      let prepared = true;
+      if (street && distance < 110 * reach && type.fittings && this.compile) {
+        type.warmup ??= new ModelWarmup(() => tramShaderSamples(type.fittings!, v.line.ref, headsignAt(v.line, v.s), v.kind === 'T3'), tramWarmMaterials);
+        prepared = type.warmup.ensure(this.compileKey?.() ?? '', this.compile);
+      }
+      if (street && distance < (look.street?.visible ? 68 : 57) * reach && type.fittings && prepared) {
         look.street ??= new TramStreetView(look.sections, type.fittings, v.kind === 'T3');
         look.street.player = !!(v.driven && v.rider);
         look.street.show(v.line.ref, headsignAt(v.line, v.s), v.driven ? manualDoors === v : v.dwell > 0, dt, v.id);
