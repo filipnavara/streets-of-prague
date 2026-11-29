@@ -22,6 +22,7 @@
 // walls, posts and other cars push it there (Car.move, collideBodies). Each step this
 // model writes the car's plan position, heading and speeds back, and reads what the flat
 // game did to them since (a wall's bounce, a blow from another car) as an impulse.
+import { corneringGrip } from './driveTune.ts';
 import type { CarControl, CarSpec } from './car.ts';
 
 // A wheel is bent by a crash's dents as a whole, by how far they push in its hub: the
@@ -478,6 +479,7 @@ export class PhysicalHandling {
 
     // Tyres. An axle's drive and brakes go half to each wheel (an open differential: a
     // wheel lifted off the road by a hard turn spins).
+    const lateralGrip = corneringGrip(s, speed);
     const share = (i: number) => W[i].contact ? .5 : 0;
     const ca = Math.cos(this.steer), sa = Math.sin(this.steer), each = m / 4 / dt;
     for (let i = 0; i < 4; i++) {
@@ -519,7 +521,7 @@ export class PhysicalHandling {
       let fa = 0, fs = 0;
       if (slip > 1e-9) {
         const f = most * T.curve(slip);
-        fa = f * sx / slip; fs = -f * sy / slip;
+        fa = f * sx / slip; fs = -f * sy / slip * lateralGrip;
       }
       // Never more sideways than stops the tyre's slide this step.
       fs = clamp(fs, -Math.abs(across) * each, Math.abs(across) * each);

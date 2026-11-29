@@ -31,3 +31,10 @@ export function drivingSpec<T extends Partial<CarSpec>>(spec: T): T {
   }
   return out;
 }
+
+// Extra lateral tyre grip blends in between 50 and 100 km/h.
+export function corneringGrip(s: CarSpec, speed: number) {
+  if (!s.fastCornerGrip) return 1;
+  const blend = Math.min(1, Math.max(0, (speed * 3.6 - 50) / 50));
+  return 1 + s.fastCornerGrip * blend;
+}

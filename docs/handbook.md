@@ -2581,7 +2581,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   change there needs both files rebuilt.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
-  than the saloon. The door shoulders rise toward the broad rear arches, with a low roof,
+  than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Classic
+  handling, steering also becomes gentler through that speed range. The door shoulders rise toward the broad rear arches, with a low roof,
   a small lip on the engine cover and a full-width tail lamp. At the nose, each headlamp has a recessed
   projector and a separate reflector under one clear cover. Build the close version with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/coupe.py`.

@@ -3,7 +3,7 @@ import { worn, type Wear } from './wear.ts';
 import { StreetHandling, ROLL_CENTRE } from './streetHandling.ts';
 import { PhysicalHandling, WHEEL_BEND, type Axles, type Rim } from './physicalHandling.ts';
 import { KEEP, STREET_QUALITY } from './streetQuality.ts';
-import { drivingSpec } from './driveTune.ts';
+import { corneringGrip, drivingSpec } from './driveTune.ts';
 import { Rollover, SCRAPE, tripSpeed } from './rollover.ts';
 import { TwoWheel, type Fall } from './twoWheel.ts';
 import { commercialCab } from './commercialCab.ts';
@@ -76,6 +76,7 @@ export interface CarSpec {
   // Which wheels drive it (fwd): rwd slides out when you floor it in a bend, fwd runs
   // wide (understeers), awd suffers less from rain and snow.
   drive?: 'fwd' | 'rwd' | 'awd';
+  fastCornerGrip?: number;
   brake?: number; radius?: number; response?: number; fade?: number; drag?: number; reverse?: number; tough?: number; weather?: number;
 }
 export interface CarControl { throttle: number; steer: number; handbrake: boolean; cap?: number | null }
@@ -103,7 +104,7 @@ export interface Body { x: number; y: number; vx: number; vy: number; w?: number
 export const TYPES: Record<string, CarSpec> = {
   hatch: { L: 3.9, W: 1.75, H: 1.45, mass: 1100, accel: 9, vmax: 36, grip: 9, turn: 2.6, cabin: [-1.15, 0.85], weight: 4, radius: 3.2, response: 11, brake: 17 },
   sedan: { L: 4.6, W: 1.82, H: 1.45, mass: 1450, accel: 10, vmax: 42, grip: 8.5, turn: 2.4, cabin: [-1.25, 0.8], weight: 4, radius: 3.8 },
-  coupe: { L: 4.48, W: 1.94, H: 1.26, mass: 1510, accel: 14.5, vmax: 58, grip: 10.5, turn: 2.65,
+  coupe: { L: 4.48, W: 1.94, H: 1.26, mass: 1510, accel: 14.5, vmax: 58, grip: 10.5, turn: 2.65, fastCornerGrip: .15,
     cabin: [-1.67, .88], drive: 'rwd', wheelbase: 2.51, radius: 4.1, response: 11, brake: 19,
     weight: .23, traffic: .26, headlights: { forward: 1.937, across: .557, height: .583, glow: .30 } },
   estate: { L: 4.7, W: 1.82, H: 1.5, mass: 1500, accel: 9, vmax: 40, grip: 8.5, turn: 2.3, cabin: [-1.95, 0.8], weight: 2, radius: 4, brake: 15 },
@@ -2440,7 +2441,8 @@ export class Car {
     // one rolling), so a slide carries on for a moment after the handbrake is let go,
     // and longer with the gas held in a rear-wheel-drive car.
     const sliding = clamp((Math.abs(vl) - 1) / 5, 0, 1);
-    const grip = (ctl.handbrake ? 1.1 : S.grip * (1 - (S.fade ?? 0.45) * fast) * (S.drive === 'rwd' ? 1 - (0.3 + 0.5 * sliding) * bend : 1) * (1 - 0.6 * sliding)) * road;
+    const cornerGrip = corneringGrip(S, Math.abs(vf));
+    const grip = (ctl.handbrake ? 1.1 : S.grip * cornerGrip * (1 - (S.fade ?? 0.45) * fast) * (S.drive === 'rwd' ? 1 - (0.3 + 0.5 * sliding) * bend : 1) * (1 - 0.6 * sliding)) * road;
     vl *= Math.exp(-grip * (1 - SPIN.slide * lost) * dt);
     // How much of the car's turning its travel follows. Rolling tyres take it all; with
     // the back wheels locked by the handbrake the nose swings round while the car goes
@@ -2458,7 +2460,7 @@ export class Car {
     this.skidFront = Math.max(slide * 0.7, braking);
 
     const sgn = vf >= 0 ? 1 : -1;
-    const maxW = S.turn * (1 - 0.35 * fast) * (ctl.handbrake ? 1.35 : 1) * (!S.drive || S.drive === 'fwd' ? 1 - 0.12 * bend : 1);
+    const maxW = S.turn / (ctl.handbrake ? 1 : cornerGrip) * (1 - 0.35 * fast) * (ctl.handbrake ? 1.35 : 1) * (!S.drive || S.drive === 'fwd' ? 1 - 0.12 * bend : 1);
     // Sliding, the back keeps swinging round on the car's whole speed, not just the part
     // still along its nose.
     const swing = ctl.handbrake ? Math.hypot(vf, vl) : Math.abs(vf);

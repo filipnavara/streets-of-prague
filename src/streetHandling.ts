@@ -1,5 +1,6 @@
 // A single-track model for the player's car. X is forward, lateral force is
 // positive to the left and positive yaw turns left. Forces below are per kg.
+import { corneringGrip } from './driveTune.ts';
 import type { Car, CarControl, CarSpec } from './car.ts';
 
 const G = 9.81;
@@ -87,13 +88,14 @@ export class StreetHandling {
     const rearSlip = rearLeft / Math.max(2.5, speed);
     const frontBudget = Math.sqrt(Math.max(0, frontLimit ** 2 - frontX ** 2));
     const rearBudget = Math.sqrt(Math.max(0, rearLimit ** 2 - rearDrive ** 2));
-    const frontY = -frontBudget * Math.tanh(8.0 * frontSlip);
+    const lateralGrip = corneringGrip(s, speed);
+    const frontY = -lateralGrip * frontBudget * Math.tanh(8.0 * frontSlip);
     // A locked rear tyre still drags against its direction of travel. As the
     // tail steps out more of that drag acts sideways, arresting the spin.
     this.rearLock += (Number(ctl.handbrake) - this.rearLock) * (1 - Math.exp(-12 * dt));
     const lockedDrag = rearLimit * .78 / Math.max(.65, Math.hypot(forward, rearLeft));
     const rearX = (1 - this.rearLock) * rearDrive - this.rearLock * lockedDrag * forward;
-    const rearY = -(1 - this.rearLock) * rearBudget * Math.tanh(10.2 * rearSlip) - this.rearLock * lockedDrag * rearLeft;
+    const rearY = -(1 - this.rearLock) * lateralGrip * rearBudget * Math.tanh(10.2 * rearSlip) - this.rearLock * lockedDrag * rearLeft;
     const frontSide = frontY * cs + frontX * sn;
     const lateral = frontSide + rearY;
     const resistance = Math.min(speed / dt, .16 + .00032 * speed ** 2 + (1 - Math.abs(this.pedal)) * (s.drag ?? .6) * .65);
