@@ -60,6 +60,7 @@ class Plane:
         self.basis = np.stack((self.right, self.up))
         self.shape = Polygon(self.flat(ring), [self.flat(h) for h in holes]).buffer(0)
         self.cuts = []
+        self.bands = []
 
     def flat(self, points):
         return (points - self.origin) @ self.basis.T
@@ -79,7 +80,15 @@ class Plane:
 
     def finish(self, material):
         shape = self.shape.difference(shapely.union_all(self.cuts)) if self.cuts else self.shape
-        if shape.is_empty:
+        for low, high, mat in self.bands:
+            a, _, b, _ = self.shape.bounds
+            zone = box(a - 1, low, b + 1, high)
+            self.textured(shape.intersection(zone), mat)
+            shape = shape.difference(zone)
+        self.textured(shape, material)
+
+    def textured(self, shape, material):
+        if shape.is_empty or shape.area < 0.00005:
             return
         if material not in SCALE:
             self.fill(shape, material)

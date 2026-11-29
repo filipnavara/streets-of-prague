@@ -15,6 +15,15 @@ export default {
       ['lobkowicz', 'Lobkowicz_Palace'], ['golden-lane', 'Golden_Lane'],
       ['mihulka', 'Mihulka_Powder_Tower'], ['white-tower', 'White_Tower'],
       ['black-tower', 'Black_Tower'], ['daliborka', 'Daliborka'],
+      ['old-provostry', 'Old_Provostry'], ['new-provostry', 'New_Provostry'],
+      ['obelisk', 'Third_Courtyard_Obelisk'], ['deanery', 'Chapter_Deanery_and_Canon_Houses'],
+      ['vikarska', 'Vicars_Lane'], ['jirska', 'Jirska_Courtyard_Houses'],
+      ['burgraviate', 'Supreme_Burgraves_House'], ['little-lobkowicz', 'Little_Lobkowicz_Palace'],
+      ['archbishop', 'Archbishops_Palace'], ['sternberg', 'Sternberg_Palace'],
+      ['schwarzenberg', 'Schwarzenberg_Palace'], ['salm', 'Salm_Palace'],
+      ['martinic', 'Martinic_Palace'], ['tuscan', 'Tuscan_Palace'],
+      ['summer-palace', 'Queen_Annes_Summer_Palace'], ['ball-game-hall', 'Ball_Game_Hall'],
+      ['riding-school', 'Castle_Riding_School'],
     ];
     // Sample the nave ridge and the open Third Courtyard in the active map grid.
     const nave = t.toLocal([50.09087, 14.40071]);
@@ -25,6 +34,8 @@ export default {
     const courtyard = world.rooftopAt(...t.toLocal([50.09036, 14.40042]));
     t.check('the courtyard beside the cathedral is open above', !Number.isFinite(courtyard), { courtyard });
     await t.go([50.09173, 14.40394]);
+    await t.go([50.08964, 14.39661]); // palaces on Hradčanské Square
+    await t.go([50.09353, 14.40398]); // Royal Garden, beside the Belvedere
     for (const [id, mesh] of sites) {
       const group = await world.landmarkModels.get(id);
       t.check(id, !!group?.getObjectByName(mesh));

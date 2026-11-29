@@ -23,6 +23,8 @@ from masonry import Plane, arch, polygons
 from materials import surfaces
 import cathedral
 import precinct
+import palaces
+import garden
 
 # CityGML building IDs. IPR models the Old and New Royal Palaces as one continuous
 # building, including the connecting wings around the Second and Third Courtyards.
@@ -38,6 +40,23 @@ SITES = {
     "black-tower": ("Black Tower", [69235]),
     "white-tower": ("White Tower", [69038]),
     "daliborka": ("Daliborka", [68414]),
+    "old-provostry": ("Old Provostry", [71271, 71185]),
+    "obelisk": ("Third Courtyard Obelisk", [71723]),
+    "new-provostry": ("New Provostry", [69714]),
+    "deanery": ("Chapter Deanery and Canon Houses", [69802, 69649, 69575]),
+    "vikarska": ("Vicars Lane", [69926, 69871, 69867, 70184]),
+    "jirska": ("Jirska Courtyard Houses", [69290, 69980, 69363, 69228, 69196, 69210, 69654, 69624, 69561]),
+    "burgraviate": ("Supreme Burgraves House", [68953]),
+    "little-lobkowicz": ("Little Lobkowicz Palace", [69140]),
+    "archbishop": ("Archbishops Palace", [70263, 70256]),
+    "sternberg": ("Sternberg Palace", [70133, 70753]),
+    "schwarzenberg": ("Schwarzenberg Palace", [73068]),
+    "salm": ("Salm Palace", [72939]),
+    "martinic": ("Martinic Palace", [70627]),
+    "tuscan": ("Tuscan Palace", [72080]),
+    "summer-palace": ("Queen Annes Summer Palace", [65396]),
+    "ball-game-hall": ("Ball Game Hall", [67267]),
+    "riding-school": ("Castle Riding School", [67005]),
     "golden-lane": (
         "Golden Lane",
         [
@@ -76,6 +95,29 @@ SITES = {
             69192,
         ],
     ),
+}
+
+PALACES = {
+    "royal-palace",
+    "rosenberg",
+    "lobkowicz",
+    "convent",
+    "old-provostry",
+    "new-provostry",
+    "deanery",
+    "vikarska",
+    "jirska",
+    "burgraviate",
+    "little-lobkowicz",
+    "archbishop",
+    "sternberg",
+    "schwarzenberg",
+    "salm",
+    "martinic",
+    "tuscan",
+    "summer-palace",
+    "ball-game-hall",
+    "riding-school",
 }
 
 ANGLE = math.radians(19.2)
@@ -183,10 +225,18 @@ def build(name, records, streets, atlas, out):
         return np.column_stack(((p[:, :2] - origin) @ ROT, p[:, 2] - elevation))
 
     for bid in ids:
+        if name == "obelisk":
+            base = next(r for k, r, _ in records[bid] if k == 2)
+            palaces.obelisk(m, local(base)[:, :2])
+            continue
         for index, (kind, r, holes) in enumerate(records[bid]):
             if kind == 2:
                 continue
             ring = local(r)
+            if name == "summer-palace" and 6 <= index <= 15:
+                continue
+            if name == "new-provostry" and index in (3, 4, 9, 10, 15, 16, 20, 21):
+                continue
             if name == "vit" and cathedral.omit(ring):
                 continue
             shift = ring - ring[0]
@@ -210,9 +260,30 @@ def build(name, records, streets, atlas, out):
                         if ring[:, 2].max() < 28
                         else "slates"
                     )
+                if bid == 71185 and kind == 1:
+                    mat = "lead"
                 if kind == 0:
                     mat = "ashlar" if name == "vit" else "plaster"
-                if name in ("royal-palace", "rosenberg", "lobkowicz", "convent") and kind == 1:
+                if kind == 1 and (
+                    name == "summer-palace"
+                    or name == "new-provostry"
+                    or (name == "royal-palace" and 352 <= index <= 405)
+                ):
+                    mat = "copper" if name == "summer-palace" else "slate"
+                if (
+                    name
+                    in (
+                        "royal-palace",
+                        "rosenberg",
+                        "lobkowicz",
+                        "convent",
+                        "archbishop",
+                        "sternberg",
+                        "tuscan",
+                    )
+                    and kind == 1
+                    and mat == "pantiles"
+                ):
                     precinct.roof_fittings(m, f)
             elif name == "vit":
                 mat = "ashlar"
@@ -229,8 +300,34 @@ def build(name, records, streets, atlas, out):
                         mat = "bluewash"
                 centre = r[:, :2].mean(0)
                 streets.open_passages(f, origin, elevation)
-                precinct.palace_wall(f, name, index, bid, streets.ground(centre) - elevation)
+                ground = streets.ground(centre) - elevation
+                if bid == 71185:
+                    mat = "blocks"
+                elif name == "rosenberg" and 180 <= index <= 188:
+                    mat = palaces.rosenberg_portico(f, index)
+                elif name == "summer-palace":
+                    mat = garden.summer_palace(f, index)
+                elif name in ("ball-game-hall", "riding-school"):
+                    mat = garden.hall(f, name, index, ground)
+                elif name == "royal-palace":
+                    special = palaces.royal(f, index, ground)
+                    if special:
+                        mat = special
+                    else:
+                        precinct.palace_wall(f, name, index, bid, ground)
+                elif name in ("rosenberg", "lobkowicz"):
+                    mat = palaces.italian_palace(f, name, index, ground) or "warm-lime"
+                elif name in PALACES:
+                    mat = palaces.smaller_palace(f, name, index, ground)
+                else:
+                    precinct.palace_wall(f, name, index, bid, ground)
             f.finish(mat)
+    if name == "summer-palace":
+        garden.belvedere_roof(m, [(k, local(r), h) for k, r, h in records[65396]])
+    if name == "new-provostry":
+        garden.dormer_fronts(m, [(k, local(r), h) for k, r, h in records[69714]])
+    if name == "rosenberg":
+        palaces.portico_interior(m, [(k, local(r), h) for k, r, h in records[69894]])
     if name == "vit":
         cathedral.furnishings(m)
     if name == "st-george":
@@ -239,7 +336,9 @@ def build(name, records, streets, atlas, out):
             finial(m, x, y, 43.25, 1.9, True)
     credit = "IPR Praha, CC BY 4.0. Custom architecture: Streets of Prague."
     if name == "vit":
-        credit += " Adapted photos: Yair Haklai, Myrabella. Cathedral model and atlas CC BY-SA 4.0. See assets/SOURCES.md."
+        credit += " Adapted photos: Yair Haklai, Myrabella, Dennis Jarvis. Cathedral model and atlas CC BY-SA 4.0. See assets/SOURCES.md."
+    if name in PALACES:
+        credit += " Palace sash and Rococo detail crops: Warren LeMay, CC0. See assets/SOURCES.md."
     m.save(out / f"{name}.glb", label, credit, extent=300 if name == "royal-palace" else 110)
     # A small eave allowance suppresses the survey triangles with centroids on
     # the outer edge; courtyard holes remain open and hold unrelated buildings.
@@ -268,5 +367,14 @@ if __name__ == "__main__":
     atlases = (surfaces(), surfaces(True))
     out = ROOT / "public/prague-castle"
     out.mkdir(exist_ok=True)
-    entries = [build(name, records, streets, atlases[name == "vit"], out) for name in SITES]
+    entries = [
+        build(
+            name,
+            records,
+            streets,
+            surfaces(palace=name) if name in PALACES or name == "obelisk" else atlases[name == "vit"],
+            out,
+        )
+        for name in SITES
+    ]
     (HERE / "placement.json").write_text(json.dumps(entries, separators=(",", ":")) + "\n", encoding="utf-8")

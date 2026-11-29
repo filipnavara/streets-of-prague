@@ -183,6 +183,38 @@ def facade(m, f, index):
     x0, z0, x1, z1 = f.shape.bounds
     w = x1 - x0
     cx = (x0 + x1) / 2
+    if index in (449, 598):
+        # These survey walls close the south porch just behind the arcade.
+        for xx in (-4.33, 0.90, 6.13):
+            c = f.flat(np.array([[xx, -32.5, 0.0]]))[0, 0]
+            f.cuts.append(Polygon(arch(c, 0.40, 4.68, 9.47, "pointed")))
+        return
+    if index == 481:
+        from palaces import cornice
+
+        f.opening(
+            cx, 2.5, w * 0.64, 13.55, style="pointed", infill="leaded", frame=0.34, depth=0.62, lights=3
+        )
+        f.opening(cx, 20.0, w * 0.73, 14.3, style="pointed", infill="parler-grille", frame=0.34, depth=0.54)
+        f.opening(cx, 41.0, w * 0.72, 14.30, style="pointed", infill="recess", frame=0.34, depth=0.65)
+        for x in (cx - w * 0.164, cx + w * 0.164):
+            rim = arch(x, 41.23, w * 0.326, 7.42, "pointed")
+            light = arch(x, 41.38, w * 0.286, 7.03, "pointed")
+            f.strip(rim, light, -0.06, -0.11, "carving")
+            f.fill(Polygon(light), "bell-rosettes", -0.46, (x - w * 0.143, 41.38, w * 0.286, 7.03))
+        angles = np.arange(48) * math.tau / 48
+        disc = np.column_stack((cx + 2.0 * np.cos(angles), 51.32 + 2.0 * np.sin(angles)))
+        f.fill(Polygon(disc), "parler-dial", 0.13, (cx - 2, 49.32, 4, 4))
+        f.strip(disc, [cx, 51.32] + (disc - [cx, 51.32]) * 0.94, 0.18, 0.22, "gold")
+        for j in range(7):
+            c = x0 + w * (j + 0.5) / 7
+            f.opening(c, 36.5, 0.87, 2.50, style="pointed", frame=0.10, infill="shutter", depth=0.30)
+        for level in (16.75, 35.8, 39.4, 55.65):
+            cornice(f, level, x0, x1, 0.32, "sandstone")
+        for c in (x0 + 0.26, x1 - 0.26):
+            for base, height in [(1.2, 15.2), (17.5, 18.1), (38.9, 16.5)]:
+                shaft(f, c, base, height, 0.87)
+        return
     if index == 109:  # Three bronze west portals in deep stepped archivolts.
         for fraction, width, height in ((0.19, 5.0, 9.85), (0.50, 6.7, 12.15), (0.81, 5.0, 9.85)):
             s = x0 + w * fraction
@@ -205,8 +237,12 @@ def facade(m, f, index):
             pinnacle(m, x, y, z, 3.2, 0.25)
         for col in range(5):
             f.opening(cx + (col - 2) * 1.5, 36.2, 0.98, 3.7, style="pointed", frame=0.12, infill="shutter")
-    elif index in (36, 56):
-        base = 18.0 if index == 36 else 9.2
+    elif index == 36:
+        from transept import window
+
+        window(f)
+    elif index == 56:
+        base = 9.2
         f.opening(
             cx,
             base,
@@ -320,65 +356,113 @@ def south_crown(m):
     x, y = -11.56, -19.6
     for z, w, h in [(55.1, 14.5, 0.52), (58.8, 14.7, 0.46), (60.6, 15.3, 0.67)]:
         band(m, x, y, w, w, z, h, "carving")
-    for a, b in edges(rect(x, y, 14.5, 14.5)):
-        d = unit(b - a)
-        f = plane_at(m, (a + b) / 2, d, 14.5, 57, 61)
-        c = sum(f.shape.bounds[::2]) / 2
-        for j in range(9):
-            f.ledge(c + (j - 4) * 1.48, 59.1, 0.22, 1.47, 0.16)
-        # A gilded dial above the Gothic belfry on each elevation.
-        angles = np.arange(32) * math.tau / 32
+    for a, b in edges(rect(x, y, 14.45, 14.45)):
+        f = plane_at(m, (a + b) / 2, unit(b - a), 14.45, 57, 61)
+        for j in range(4):
+            c = 1.86 + j * 3.58
+            hole = arch(c, 57.30, 2.45, 2.76, "round")
+            f.cuts.append(Polygon(hole))
+            f.strip(hole, hole, 0.05, -0.43, "sandstone")
+            f.fill(Polygon(hole), "shutter", -0.48, (c - 1.23, 57.3, 2.46, 2.76))
+        f.finish("blocks")
 
-        def disc(r):
-            return np.column_stack((c + r * np.cos(angles), 55.9 + r * np.sin(angles)))
+    # Profile from the Great South Tower: a broad square copper pavilion, then
+    # two diminishing octagonal lanterns separated by convex and concave eaves.
+    def pavilion(profile, sides, phase=0):
+        lathe(m, x, y, profile, "verdigris", sides, phase)
+        for theta in np.arange(sides) * math.tau / sides + phase:
+            for (z, r), (h, t) in zip(profile, profile[1:]):
+                rod(
+                    m,
+                    (x + r * math.cos(theta), y + r * math.sin(theta), z),
+                    (x + t * math.cos(theta), y + t * math.sin(theta), h),
+                    0.06,
+                    "seam",
+                    5,
+                )
 
-        f.strip(disc(1.58), disc(1.38), 0.14, 0.24, "gold")
-        f.fill(Polygon(disc(1.38)), "clock", 0.21, (c - 1.38, 54.52, 2.76, 2.76))
-    for xx, yy in rect(x, y, 12.5, 12.5):
-        lathe(m, xx, yy, [(60.9, 0.96), (62.4, 0.93), (64.1, 1.1), (65.2, 0.52), (67.6, 0.16)], "copper", 8)
-        finial(m, xx, yy, 67.4, 1.5)
-    profile = [
-        (61.2, 7.28),
-        (62.0, 7.35),
-        (64, 6.2),
-        (65.8, 5.0),
-        (67.7, 4.7),
-        (69, 4.95),
-        (70.2, 4.6),
-        (72.6, 2.85),
-        (74.0, 2.0),
-        (74.6, 2.12),
-    ]
-    lathe(m, x, y, profile, "verdigris", 24)
-    for a in np.arange(12) * math.tau / 12:
-
-        def rib(z, r):
-            return (x + (r + 0.035) * math.cos(a), y + (r + 0.035) * math.sin(a), z)
-
-        for lo, hi in zip(profile, profile[1:]):
-            rod(m, rib(*lo), rib(*hi), 0.055, "seam", 4)
-    for a in np.arange(8) * math.tau / 8:
-        q = (x + 1.8 * math.cos(a), y + 1.8 * math.sin(a))
-        lathe(m, *q, [(74.4, 0.22), (74.9, 0.30), (75.3, 0.18), (79.4, 0.16), (79.8, 0.32)], "carving", 8)
-    lathe(
-        m,
-        x,
-        y,
+    pavilion(
         [
-            (79.7, 2.35),
-            (80.2, 2.65),
-            (81.4, 2.25),
-            (82.5, 1.34),
-            (84, 0.69),
-            (85.1, 0.75),
-            (86, 0.92),
-            (87, 0.43),
-            (90, 0.13),
+            (61.16, 9.85),
+            (61.75, 10.03),
+            (62.35, 9.34),
+            (63.0, 8.54),
+            (65.5, 6.35),
+            (66.42, 6.05),
+            (66.70, 6.26),
+            (67.02, 6.10),
         ],
-        "verdigris",
-        20,
+        4,
+        math.pi / 4,
     )
-    finial(m, x, y, 89.9, 5.9, True)
+    for xx, yy in rect(x, y, 12.5, 12.5):
+        lathe(
+            m,
+            xx,
+            yy,
+            [(60.90, 1.06), (62.3, 0.95), (63.4, 1.14), (64.26, 0.87), (65.28, 0.32), (66.1, 0.14)],
+            "copper",
+            12,
+        )
+        finial(m, xx, yy, 66.0, 2.05)
+
+    def lantern(base, height, radius):
+        angles = np.arange(8) * math.tau / 8 + math.pi / 8
+        ring = np.column_stack((x + radius * np.cos(angles), y + radius * np.sin(angles)))
+        for a, b in edges(ring):
+            width = np.linalg.norm(b - a)
+            f = plane_at(m, (a + b) / 2, unit(b - a), width, base, base + height)
+            hole = arch(width / 2, base + 0.12, width * 0.65, height - 0.40, "round")
+            f.cuts.append(Polygon(hole))
+            f.strip(hole, hole, 0.01, -0.23, "seam")
+            f.finish("copper")
+        for xx, yy in ring:
+            lathe(
+                m,
+                xx,
+                yy,
+                [
+                    (base, 0.22),
+                    (base + 0.23, 0.30),
+                    (base + 0.42, 0.18),
+                    (base + height - 0.36, 0.16),
+                    (base + height - 0.22, 0.30),
+                    (base + height, 0.24),
+                ],
+                "copper",
+                8,
+            )
+
+    pavilion([(66.98, 4.55), (67.35, 4.91), (68.16, 4.65), (68.68, 4.32)], 8, math.pi / 8)
+    lantern(68.65, 6.22, 4.0)
+    pavilion(
+        [
+            (74.84, 4.32),
+            (75.26, 4.56),
+            (76.2, 3.85),
+            (77.38, 2.86),
+            (78.2, 2.42),
+            (78.66, 2.48),
+            (79.02, 2.58),
+        ],
+        8,
+        math.pi / 8,
+    )
+    lantern(78.97, 4.74, 2.24)
+    pavilion(
+        [
+            (83.66, 2.46),
+            (84.25, 2.65),
+            (85.05, 2.29),
+            (86.2, 1.55),
+            (87.1, 1.02),
+            (88.85, 0.47),
+            (90.46, 0.15),
+        ],
+        8,
+        math.pi / 8,
+    )
+    finial(m, x, y, 90.35, 5.45, True)
 
 
 def flyer(m, outer, inner):
@@ -422,7 +506,17 @@ def furnishings(m):
     # South porch: three separate arched entrances and their gold-ground tympana.
     p = plane_at(m, (0.90, -32.65), (1, 0), 15.9, 0.63, 16.7)
     for i, c in enumerate((2.72, 7.95, 13.18)):
-        p.opening(c, 0.76, 4.60, 8.65, style="pointed", infill="oak", frame=0.46, depth=0.8)
+        outer = arch(c, 0.65, 4.75, 8.79, "pointed")
+        inner = arch(c, 0.70, 4.29, 8.53, "pointed")
+        p.cuts.append(Polygon(outer))
+        p.strip(outer, inner, 0.16, -0.14, "carving")
+        p.strip(inner, inner, -0.14, -2.75, "sandstone")
+        p.fill(Polygon(inner), "shutter", -2.78, (c - 2.15, 0.7, 4.29, 8.53))
+        for j in range(11):
+            u = c + (j - 5) * 0.326
+            p.relief(arch(u, 0.72, 0.047, 4.68 - 0.05 * abs(j - 5), "square"), -1.78, "iron", -1.84)
+        for zz in (1.35, 3.25, 4.55):
+            p.relief(arch(c, zz, 4.15, 0.068, "square"), -1.75, "iron", -1.83)
         p.opening(c, 9.58, 4.86, 5.1, infill=f"judgement-{i}", frame=0.11, depth=0.12)
         shaft(p, c - 2.56, 0.78, 13.7, 0.53)
     p.ledge(7.95, 14.65, 16.1, 0.45, 0.34)

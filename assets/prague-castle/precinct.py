@@ -181,37 +181,23 @@ def palace_wall(f, name, index, bid, ground):
         if w > 3:
             f.ledge(cx, top - 0.62, w, 0.32, 0.24)
         return
-    gate_front = name == "royal-palace" and index == 443
-    if gate_front:
-        matthias_gate(f, ground)
+    # Smaller back walls of the royal wings, outside the measured principal elevations.
     if w < 2.3 or top - z < 3.9:
         return
-    # The large cross windows of Vladislav Hall sit above the lower palace tiers.
-    hall = name == "royal-palace" and index in (570, 638)
-    spacing = 6.35 if hall else 3.38 if name == "convent" else 3.68
-    count = max(1, round(w / spacing))
-    pitch = 4.35 if hall else 3.85
-    level = top - (6.65 if hall else 3.35)
+    count = max(1, round(w / 3.68))
+    level = top - 3.35
     row = 0
     while level >= max(z + 0.35, ground - 0.25):
         for col in range(count):
             x = a + w * (col + 0.5) / count
-            if gate_front and abs(x - 12.11) < 5.75 and level < ground + 10.5:
-                continue
-            broad = hall and row == 0
-            width = min(w / count * 0.58, 3.15 if broad else 1.4)
-            height = 4.5 if broad else (2.42 if row == 1 else 2.12)
-            if f.opening(
-                x, level, width, height, frame=0.19 if broad else 0.12, depth=0.43 if broad else 0.23
-            ):
+            width = min(w / count * 0.58, 1.4)
+            height = 2.42 if row == 1 else 2.12
+            if f.opening(x, level, width, height, frame=0.12, depth=0.23):
                 f.ledge(x, level - 0.08, width + 0.3, 0.15, 0.24)
-                if broad:
-                    f.ledge(x, level + 0.2, 0.17, height - 0.36, 0.06)
-                    f.ledge(x, level + 2.8, width - 0.20, 0.15, 0.06)
-                elif row == 1 and name in ("royal-palace", "rosenberg", "lobkowicz"):
+                if row == 1:
                     f.ledge(x, level + height + 0.08, width + 0.37, 0.13, 0.25)
         row += 1
-        level -= pitch
+        level -= 3.85
     if w > 4.5 and f.shape.covers(Polygon(arch(cx, top - 0.77, w - 0.20, 0.39, "square"))):
         f.ledge(cx, top - 0.60, w + 0.13, 0.30, 0.25, "cream")
 

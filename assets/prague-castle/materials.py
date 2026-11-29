@@ -13,6 +13,16 @@ SIZE = 192
 # Physical width and height of each repeating sample in metres.
 SCALE = {
     "lozenge": (4.2, 4.2),
+    "warm-lime": (10, 9),
+    "sand-lime": (10, 9),
+    "chapel-stucco": (10, 9),
+    "imperial-lime": (10, 9),
+    "apricot": (10, 9),
+    "oxide": (6, 6),
+    "buff-brick": (3.8, 1.9),
+    "rusticated": (6.4, 3.2),
+    "diamond-sgraffito": (3.75, 2.75),
+    "ochre-sgraffito": (4.2, 2.85),
     "ashlar": (4.8, 3.0),
     "blocks": (5.0, 3.2),
     "slates": (3.2, 3.2),
@@ -34,7 +44,7 @@ COLORS = {
 }
 
 
-def surfaces(cathedral=False):
+def surfaces(cathedral=False, palace=None):
     rng = np.random.default_rng(1344)
     images = {}
     for key, color in COLORS.items():
@@ -130,6 +140,8 @@ def surfaces(cathedral=False):
         d.text((32, 20), "22", fill=(242, 230, 205), anchor="mm", font_size=25)
         images["house-number"] = plaque
     if cathedral:
+        for unused in ("pantiles", "vermilion", "clock", "ivory"):
+            images.pop(unused)
         # Slate fields with pale and green diagonal bands on the high roofs.
         y, x = np.mgrid[:SIZE, :SIZE]
         lines = np.minimum((x + y) % 96, (x - y) % 96)
@@ -137,11 +149,101 @@ def surfaces(cathedral=False):
         v[lines < 10] = v[lines < 10] * 0.78 + [33, 44, 37]
         v[(lines >= 10) & (lines < 14)] = v[(lines >= 10) & (lines < 14)] * 0.75 + [58, 62, 55]
         images["lozenge"] = Image.fromarray(np.uint8(np.clip(v, 0, 255)))
-        for name in ("bronze-door", "tympanum", "cusps", "judgement-0", "judgement-1", "judgement-2"):
+        for name in (
+            "bell-rosettes",
+            "grisaille",
+            "parler-grille",
+            "parler-dial",
+            "bronze-door",
+            "tympanum",
+            "cusps",
+            "judgement-0",
+            "judgement-1",
+            "judgement-2",
+        ):
             images[name] = Image.open(Path(__file__).with_name(name + ".webp")).convert("RGB")
     else:
         for name in ("leaded", "sash", "shutter", "oak"):
             images[name] = images[name].resize((72, 108), Image.Resampling.LANCZOS)
         for name in ("ashlar", "slates", "verdigris", "clock"):
             images.pop(name)
+    if palace == "obelisk":
+        images["monolith"] = Image.new("RGB", (16, 16), (178, 173, 163))
+    elif palace:
+        palace_materials(images, palace)
     return Atlas(1024, images)
+
+
+def palace_materials(images, site):
+    rng = np.random.default_rng(1560)
+    y, x = np.mgrid[:SIZE, :SIZE]
+    noise = (
+        rng.normal(0, 2, (SIZE, SIZE)) + gaussian_filter(rng.normal(0, 1, (SIZE, SIZE)), 6, mode="wrap") * 102
+    )
+
+    def sample(key, colour, variation=noise):
+        images[key] = Image.fromarray(np.uint8(np.clip(np.array(colour) + variation[:, :, None], 0, 255)))
+
+    for key, col in (
+        ("warm-lime", (225, 214, 187)),
+        ("imperial-lime", (226, 211, 175)),
+        ("chapel-stucco", (232, 225, 205)),
+        ("sand-lime", (221, 196, 155)),
+        ("apricot", (211, 174, 132)),
+        ("oxide", (158, 86, 69)),
+    ):
+        sample(key, col)
+    images["palace-glass"] = (
+        Image.open(Path(__file__).with_name("palace-sash.webp")).convert("RGB").crop((19, 24, 93, 165))
+    )
+    images["panel-door"] = images["oak"]
+    if site in (
+        "archbishop",
+        "royal-palace",
+        "old-provostry",
+        "rosenberg",
+        "lobkowicz",
+        "salm",
+        "tuscan",
+        "sternberg",
+    ):
+        yy = y % 32
+        xx = (x + 48 * ((y // 32) % 2)) % 96
+        sample(
+            "rusticated", (201, 193, 173), noise - 32 * ((yy <= 1) | (xx < 1)) + 14 * ((yy == 2) | (xx == 1))
+        )
+    if site in ("new-provostry", "deanery"):
+        row = y // 8
+        joints = (y % 8 < 1) | ((x + 12 * (row % 2)) % 24 < 1)
+        sample("buff-brick", (195, 172, 137), noise - 21 * joints + 4 * (y % 8 == 1))
+    if site in ("schwarzenberg", "martinic", "ball-game-hall"):
+        key = "diamond-sgraffito" if site == "schwarzenberg" else "ochre-sgraffito"
+        col = (206, 200, 179) if site == "schwarzenberg" else (207, 194, 162)
+        im = Image.fromarray(np.uint8(np.clip(np.array(col) + noise[:, :, None], 0, 255)))
+        d = ImageDraw.Draw(im)
+        for row in range(6):
+            for i in range(-1, 5):
+                l = i * 48 + (row % 2) * 24
+                t = row * 32
+                d.rectangle((l, t, l + 47, t + 31), outline=(91, 86, 74), width=1)
+                d.polygon([(l + 2, t + 3), (l + 24, t + 15), (l + 45, t + 3)], fill=(224, 218, 195))
+                d.polygon([(l + 46, t + 4), (l + 26, t + 16), (l + 46, t + 29)], fill=(118, 109, 89))
+                d.polygon([(l + 2, t + 29), (l + 24, t + 17), (l + 45, t + 29)], fill=(90, 87, 76))
+                for k in range(5, 44, 4):
+                    d.line((l + k, t + 28, l + 24 + (k - 24) * 0.45, t + 22), fill=(151, 145, 124), width=1)
+        images[key] = im
+        frieze = Image.new("RGB", (192, 46), (209, 203, 183))
+        d = ImageDraw.Draw(frieze)
+        for off in range(-48, 210, 48):
+            tt = np.linspace(0, math.tau, 36)
+            d.line(
+                [(off + int(theta * 48 / math.tau), 23 + int(11 * math.sin(theta))) for theta in tt],
+                fill=(74, 73, 63),
+                width=2,
+            )
+            for cx, cy in [(off + 12, 13), (off + 33, 31)]:
+                d.arc((cx - 8, cy - 7, cx + 8, cy + 7), 10, 315, fill=(89, 85, 70), width=2)
+        images["graffito-frieze"] = frieze
+    if site == "archbishop":
+        for key in ("archiepiscopal-arms", "rococo-shell"):
+            images[key] = Image.open(Path(__file__).with_name(key + ".webp")).convert("RGB")
