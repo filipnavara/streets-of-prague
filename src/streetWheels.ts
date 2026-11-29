@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 type Rim = 'steel' | 'alloy' | 'split' | 'touring';
-const templates = new Map<Rim, THREE.BufferGeometry>();
+const templates = new Map<Rim | 'coupe', THREE.BufferGeometry>();
 
 function wheel(rim: Rim) {
   const parts: THREE.BufferGeometry[] = [];
@@ -150,9 +150,22 @@ function wheelWell(x: number, radius: number, z: number, width: number) {
 }
 
 export function buildStreetWheels(type: string, mounts: readonly number[]) {
-  const rim: Rim = type === 'sport-sedan' ? 'touring' : type === 'van' || type === 'hatch' ? 'steel' : type === 'suv' || type === 'estate' ? 'split' : 'alloy';
-  let original = templates.get(rim);
-  if (!original) { original = wheel(rim); templates.set(rim, original); }
+  const rim: Rim = type === 'sport-sedan' || type === 'coupe' ? 'touring' : type === 'van' || type === 'hatch' ? 'steel' : type === 'suv' || type === 'estate' ? 'split' : 'alloy';
+  const key = type === 'coupe' ? 'coupe' : rim;
+  let original = templates.get(key);
+  if (!original) {
+    original = wheel(rim);
+    if (key === 'coupe') {
+      // A larger wheel face and shorter sidewall on the same outside tyre diameter.
+      const pos = original.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), r = Math.hypot(x, y);
+        const scale = r <= .68 ? 1.14 : 1 + .0952 * Math.max(0, 1 - r) / (.32 * r);
+        pos.setXY(i, x * scale, y * scale);
+      }
+    }
+    templates.set(key, original);
+  }
   const wheels: THREE.BufferGeometry[] = [];
   for (let i = 0; i < mounts.length; i += 4) {
     const [x, radius, z, width] = mounts.slice(i, i + 4);
@@ -172,7 +185,7 @@ export function buildStreetWheels(type: string, mounts: readonly number[]) {
       caliper.deleteAttribute('uv');
       caliper.rotateZ(.26).translate(x - radius * .43, radius * 1.10, z + Math.sign(z) * width * .22);
       const n = caliper.attributes.position.count, pivots = new Float32Array(n * 3), rgb = new Float32Array(n * 3);
-      const coat = new THREE.Color('#62625c');
+      const coat = new THREE.Color(type === 'coupe' ? '#a93227' : '#62625c');
       for (let k = 0; k < n; k++) { pivots.set([x, z, -radius - 2], k * 3); coat.toArray(rgb, k * 3); }
       caliper.setAttribute('color', new THREE.BufferAttribute(rgb, 3)); caliper.setAttribute('hinge', new THREE.BufferAttribute(pivots, 3));
       caliper.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(n), 1)); wheels.push(caliper);

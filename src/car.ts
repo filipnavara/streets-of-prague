@@ -103,6 +103,9 @@ export interface Body { x: number; y: number; vx: number; vy: number; w?: number
 export const TYPES: Record<string, CarSpec> = {
   hatch: { L: 3.9, W: 1.75, H: 1.45, mass: 1100, accel: 9, vmax: 36, grip: 9, turn: 2.6, cabin: [-1.15, 0.85], weight: 4, radius: 3.2, response: 11, brake: 17 },
   sedan: { L: 4.6, W: 1.82, H: 1.45, mass: 1450, accel: 10, vmax: 42, grip: 8.5, turn: 2.4, cabin: [-1.25, 0.8], weight: 4, radius: 3.8 },
+  coupe: { L: 4.48, W: 1.94, H: 1.26, mass: 1510, accel: 14.5, vmax: 58, grip: 10.5, turn: 2.65,
+    cabin: [-1.67, .88], drive: 'rwd', wheelbase: 2.51, radius: 4.1, response: 11, brake: 19,
+    weight: .23, traffic: .26, headlights: { forward: 1.8, across: .626, height: .72, glow: .34 } },
   estate: { L: 4.7, W: 1.82, H: 1.5, mass: 1500, accel: 9, vmax: 40, grip: 8.5, turn: 2.3, cabin: [-1.95, 0.8], weight: 2, radius: 4, brake: 15 },
   // A crossover such as a Torra or Ionia: taller and heavier than an estate.
   suv: { L: 4.65, W: 1.88, H: 1.65, mass: 1900, accel: 8.5, vmax: 40, grip: 8.3, turn: 2.2, cabin: [-2, 0.85], weight: 3, radius: 4.4, response: 8.5, brake: 15 },
@@ -215,6 +218,7 @@ export const VARIANTS: Record<string, Variant[]> = {
     { id: 'threecyl', make: 'Schade', model: 'Vima', engine: '1.2', freq: 0, app: 0.05, tune: { accel: 6, vmax: 33, brake: 14, weather: 1.2, mass: 1000 } },
     { id: 'taxi', make: 'Sakura', model: 'Nami', engine: '1.6', freq: 0, app: 0.03, tune: { accel: 9, vmax: 39, mass: 1300 } },
   ],
+  coupe: [{ id: 'flat6', make: 'Kronberg', model: 'Silhouette', engine: '3.0 S', freq: 1, tune: {} }],
   pickup: [{ id: 'v8', make: 'Prairie', model: 'Rancher', engine: '5.0 V8', freq: 1, tune: {} }],
   estate: [
     { id: 'diesel', make: 'Schade', model: 'Avanta Kombi', engine: '1.9 D', freq: 0.14, tune: { accel: 10, vmax: 38, tough: 4 } },
@@ -242,7 +246,8 @@ function tuned(type: string, v: Variant): CarSpec {
   return m;
 }
 const PAINT = ['#e8e6e1', '#bfc3c7', '#8d9398', '#2c2f33', '#1d2a44', '#7a1f1f', '#b33a2c', '#2f5140', '#5b6d7c', '#d9d2c0', '#3f4a5a', '#9a7b4f'];
-const TWO_PAINT: Record<string, string[]> = {
+const MODEL_PAINT: Record<string, string[]> = {
+  coupe: ['#c83b30', '#28649a', '#b5c0c6', '#e5b13a', '#354f49', '#ebe8df', '#343944'],
   bike: ['#1d2a44', '#b33a2c', '#2f5140', '#e8e6e1', '#2c2f33', '#d94f8c', '#e0b32a', '#5b6d7c', '#8fb3c9'],
   truck: ['#1d4fa3', '#b33a2c', '#2f5140', '#e8e6e1', '#e0b32a', '#5b6d7c', '#2c2f33'],
   artic: ['#1d4fa3', '#b33a2c', '#2f5140', '#e8e6e1', '#e0b32a', '#2c2f33', '#7a1f1f'],
@@ -575,14 +580,16 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   // and engine bay, including on the distant body used by overturned wrecks.
   const { L, W } = TYPES[accessoryBody];
   const floor = (base.userData.cabinLayout as number[] | undefined)?.[3] ?? 0.36;
-  const underside = new THREE.BoxGeometry(L - 0.32, 0.08, W - 0.30);
-  underside.deleteAttribute('uv');
-  underside.translate(0, floor - 0.06, 0);
-  const count = underside.attributes.position.count;
-  underside.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(0.012), 3));
-  underside.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(count), 1));
-  underside.setAttribute('hinge', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  parts.push(underside);
+  if (type !== 'coupe') { // The coupé has a tapered belly pan in its shell.
+    const underside = new THREE.BoxGeometry(L - 0.32, 0.08, W - 0.30);
+    underside.deleteAttribute('uv');
+    underside.translate(0, floor - 0.06, 0);
+    const count = underside.attributes.position.count;
+    underside.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(0.012), 3));
+    underside.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(count), 1));
+    underside.setAttribute('hinge', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    parts.push(underside);
+  }
   if (!glazing.length) return mergeGeometries(parts);
   const result = mergeGeometries(parts.concat(glazing));
   const solid = parts.reduce((sum, g) => sum + g.index!.count, 0);
@@ -1926,7 +1933,7 @@ export class Car {
   constructor(type: string, r: () => number, x = 0, y = 0, h = 0, colour?: string, box?: string) {
     this.type = type;
     this.spec = TYPES[type];
-    const paints = TWO_PAINT[type] || PAINT;
+    const paints = MODEL_PAINT[type] || PAINT;
     // Keep the colour pick before refitting, even for a fixed or explicit colour.
     const paintRoll = r();
     const pick = paints[Math.floor(paintRoll * paints.length)], paint = colour || this.spec.color || pick;

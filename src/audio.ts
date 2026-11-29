@@ -103,6 +103,9 @@ export const PETROL: EngineSpec = { idle: 850, redline: 6200, cylinders: 4, gear
 export const ENGINES: Record<string, EngineSpec | null> = {
   // By variant (see VARIANTS in car.ts), before the type.
   electric: ELECTRIC,
+  flat6: { idle: 820, redline: 7200, cylinders: 6, gears: [.18, .30, .44, .60, .78, 1.02], rough: .009,
+    voice: { ...EVERYDAY, harmonics: [0, 1, .35, .15, .08], tone: [135, 1.55, 190], shift: [.32, .82],
+      roar: [.001, .018, 4], level: [.015, .007, .005], clutch: 930, blip: .8 } },
   v8: { idle: 650, redline: 5500, cylinders: 8, gears: [0.16, 0.28, 0.42, 0.58, 0.78, 1.02], rough: 0.015, voice: V8_VOICE },
   threecyl: { idle: 900, redline: 5500, cylinders: 3, gears: [0.25, 0.42, 0.6, 0.8, 1.02], rough: 0.02, voice: EVERYDAY },
   diesel: { idle: 800, redline: 4500, cylinders: 4, gears: [0.24, 0.4, 0.58, 0.78, 1.02], rough: 0.012, voice: DIESEL },

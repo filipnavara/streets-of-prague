@@ -8,6 +8,7 @@ import type { Car } from './car.ts';
 
 const CARS: Record<string, { name: string; spec: EngineSpec; vmax: number; accel: number }> = {
   kona: { name: 'Recorded petrol car', spec: RECORDED, vmax: 42, accel: 10 },
+  flat6: { name: 'Kronberg Silhouette 3.0 S', spec: ENGINES.flat6!, vmax: 58, accel: 14.5 },
   petrol: { name: 'Most cars', spec: PETROL, vmax: 42, accel: 10 },
   threecyl: { name: 'Schade Vima', spec: ENGINES.threecyl!, vmax: 33, accel: 6 },
   diesel: { name: 'Diesel', spec: ENGINES.diesel!, vmax: 40, accel: 9 },

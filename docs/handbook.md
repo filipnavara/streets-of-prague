@@ -2506,7 +2506,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   overhead view and distant tables share the original single mesh. Nothing collides
   with them yet.
 - **Cars** are built the same way (`assets/cars/build.py` → `public/cars.glb`): one
-  low-poly body per type (hatchback, saloon, estate, SUV, van, pickup, taxi, police), shaped for
+  low-poly body per type (hatchback, saloon, coupé, estate, SUV, van, pickup, taxi, police), shaped for
   the view from above, where the bonnet, cabin, windows and roof show, with a little
   of the sides, wheels and lights towards the edges of the screen; on top, the black
   scuttle and the wipers under the windscreen, an aerial, a glass roof panel on the
@@ -2534,6 +2534,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   faintly and out of focus than from above (`CAR_REFLECT.street` in `src/car.ts`): a
   sharp, bright street on every panel made smooth bodies look crumpled. The bonnet's profile and the van's waist come from `build.py`, so a
   change there needs both files rebuilt.
+  The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
+  and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
+  than the saloon. The door shoulders rise toward the broad rear arches, with a low roof,
+  a small lip on the engine cover and a full-width tail lamp. Build the close version with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/coupe.py`.
   Both police liveries keep their markings and optional ram on the close body.
   The bodies' proportions follow measurements of a real liftback: sides flat from the sill to
   a crease under the glass, side glass leaning in some 25°, the windscreen's base well ahead

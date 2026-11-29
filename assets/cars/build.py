@@ -37,6 +37,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "public" / "cars.glb"
 sys.path.insert(0, str(HERE))
+from coupe import coupe
 from street_trim import build_trim
 from driver_mesh import build_driver
 
@@ -852,6 +853,7 @@ def build(factory=Car):
         passenger("suv", 4.65, 1.88, 1.65, "estate", rails=True, r=0.36, lift=0.07, sunroof=1.0, blunt=0.08),
         van(factory=factory),
         pickup(factory=factory),
+        coupe(Car),
         passenger("taxi", 4.6, 1.82, 1.45, "sedan", sign=True, r=0.325, fit=LIFTBACK),
         passenger("police", 4.7, 1.84, 1.5, "estate", stripe=POLICE_STRIPE, bar=-0.25, rails=True, word="POLICIE", fin=False),
         ram("police_ram", 4.7, 1.84),
