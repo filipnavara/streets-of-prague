@@ -2418,8 +2418,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   On WebGPU, High and Ultra also group close people with the same model and material
   into shared colour draws, and merge each model's opaque parts for its shadow draws
   (`src/avatarBatches.ts`, `src/webgpu/avatarBatches.ts`). Each person keeps their own
-  pose and clothing colours. Original rigs guide occlusion culling; transparent and
-  unsupported parts retain their original rendering. The retained batches are warmed
+  pose and clothing colours. When uploading the shared bone buffer, after the renderer
+  updates the world transforms, the batch reads each rig's current pose afresh. An earlier
+  skeleton read during render preparation must not leave the moving avatar a frame behind.
+  Original rigs guide occlusion culling; transparent and unsupported parts retain their
+  original rendering. The retained batches are warmed
   before they replace those originals, including after switching up from a lower tier.
   Custom uses them with High's close-avatar budget or greater. `?avatarBatches=off`
   keeps the original rendering for comparison. Read this part when changing avatar

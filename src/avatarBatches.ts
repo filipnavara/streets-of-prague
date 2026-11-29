@@ -277,7 +277,11 @@ export class AvatarBatches {
     let count = 0;
     const { normal, fix } = this;
     for (const b of this.active) {
-      b.skeleton.update();
+      // A preparation pass can have read the skeleton before the current pose's
+      // world matrices were ready. Build the upload from the finished rig rather
+      // than accepting that earlier read from the per-frame skeleton cache.
+      b.originalUpdate.call(b.skeleton);
+      b.updated = b.version;
       const matrices = b.skeleton.boneMatrices;
       if (!matrices) throw new Error('Avatar shadow palette is not initialized');
       const first = b.original[0].mesh;

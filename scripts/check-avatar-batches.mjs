@@ -120,6 +120,20 @@ culled.layers.disable(0);shadows.updateVisible();assert.equal(main.mesh.geometry
 culled.layers.enable(0);shadows.updateVisible();assert.equal(main.mesh.geometry.instanceCount,2,'visible parts return without rebuilding geometry');
 culled.userData.dye.top.x=.123456789;shadows.updateVisible();const dyeVersion=main.data.version;
 shadows.updateVisible();assert.equal(main.data.version,dyeVersion,'unchanged colours do not repeatedly upload because of float32 rounding');
+// A preparatory draw can request the skeleton before the new world transforms
+// have propagated. Its cached palette must not become this frame's upload.
+shadows.frame(people,()=>template);
+const movingBinding=[...shadows.bindings].find(b=>b.root===root1);
+movingBinding.skeleton.update();
+root1.position.x+=.4;
+root1.children[0].children[0].rotation.z+=.25;
+scene.updateMatrixWorld(true);
+shadows.prepare();
+for(let i=0;i<movingBinding.skeleton.bones.length;i++) {
+ const expected=new THREE.Matrix4().multiplyMatrices(movingBinding.skeleton.bones[i].matrixWorld,movingBinding.skeleton.boneInverses[i]);
+ const uploaded=new THREE.Matrix4().fromArray(shadows.gpu.matrices.array,(movingBinding.base+1+i)*16);
+ assert(uploaded.elements.every((v,j)=>Math.abs(v-expected.elements[j])<2e-5),'an early skeleton read cannot freeze the uploaded pose');
+}
 let sourceDisposed=0;for(const m of originals[0])m.geometry.addEventListener('dispose',()=>sourceDisposed++);
 shadows.dispose();
 shadows.dispose();
