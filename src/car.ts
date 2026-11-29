@@ -105,7 +105,7 @@ export const TYPES: Record<string, CarSpec> = {
   sedan: { L: 4.6, W: 1.82, H: 1.45, mass: 1450, accel: 10, vmax: 42, grip: 8.5, turn: 2.4, cabin: [-1.25, 0.8], weight: 4, radius: 3.8 },
   coupe: { L: 4.48, W: 1.94, H: 1.26, mass: 1510, accel: 14.5, vmax: 58, grip: 10.5, turn: 2.65,
     cabin: [-1.67, .88], drive: 'rwd', wheelbase: 2.51, radius: 4.1, response: 11, brake: 19,
-    weight: .23, traffic: .26, headlights: { forward: 1.942, across: .542, height: .560, glow: .30 } },
+    weight: .23, traffic: .26, headlights: { forward: 1.985, across: .557, height: .624, glow: .30 } },
   estate: { L: 4.7, W: 1.82, H: 1.5, mass: 1500, accel: 9, vmax: 40, grip: 8.5, turn: 2.3, cabin: [-1.95, 0.8], weight: 2, radius: 4, brake: 15 },
   // A crossover such as a Torra or Ionia: taller and heavier than an estate.
   suv: { L: 4.65, W: 1.88, H: 1.65, mass: 1900, accel: 8.5, vmax: 40, grip: 8.3, turn: 2.2, cabin: [-2, 0.85], weight: 3, radius: 4.4, response: 8.5, brake: 15 },

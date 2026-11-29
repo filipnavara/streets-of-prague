@@ -2537,8 +2537,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. The door shoulders rise toward the broad rear arches, with a low roof,
-  a small lip on the engine cover and a full-width tail lamp. At the nose, slim headlamps
-  sweep back over the wings above recessed air intakes. Build the close version with
+  a small lip on the engine cover and a full-width tail lamp. At the nose, paired round projectors sit
+  in compact headlamp housings above the bumper intakes. Build the close version with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/coupe.py`.
   Both police liveries keep their markings and optional ram on the close body.
   The bodies' proportions follow measurements of a real liftback: sides flat from the sill to

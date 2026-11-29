@@ -42,11 +42,31 @@ def belt(x):
     return 0.891 + 0.087 * blend(x, 0.65, -1.12)
 
 
+def lamp_station(y):
+    return 2.045 - 0.15 * (abs(y) - 0.51)
+
+
 def deck_z(x, y):
     u = abs(y) / width(x)
     center = belt(x) - 0.434 * blend(x, COWL, NOSE) - 0.202 * blend(x, DECK, TAIL)
     wing = 0.143 * math.exp(-(((x - 1.52) / 0.64) ** 2)) + 0.065 * math.exp(-(((x + 1.30) / 0.65) ** 2))
-    return center + wing * math.exp(-(((u - 0.79) / 0.22) ** 2)) - 0.056 * u**8
+    deck = center + wing * math.exp(-(((u - 0.79) / 0.22) ** 2)) - 0.056 * u**8
+    # A continuous shoulder rolls into the lamp face, then levels at the
+    # bumper. Round the two changes in slope so highlights run down the wing.
+    d = x - lamp_station(y)
+
+    def roll(t):
+        return math.log1p(math.exp(24 * t)) / 24
+
+    shoulder = (
+        0.73
+        - 0.10 * (d + 0.32)
+        - 0.95 * roll(d + 0.11)
+        + 0.89 * roll(d - 0.083)
+        - 0.054 * (1 - blend(abs(y), 0, 0.63))
+        - 0.060 * u**8
+    )
+    return deck + (shoulder - deck) * blend(x, 1.46, 1.83)
 
 
 def canopy(x):
@@ -79,6 +99,7 @@ def coupe(Car, close=False):
     steps = 44 if close else 17
     radius = RADIUS + 0.021
     xs = {round(x, 7) for x in [*samples(TAIL, NOSE, steps), DECK, COWL, HINGE, LATCH, -0.71, 0.12, -0.85, 0.22]}
+    xs.update(samples(1.79, 2.22, 16 if close else 9))
     for axle in AXLES:
         xs.update(round(axle + radius * math.cos(a), 7) for a in samples(0, math.pi, 16 if close else 8))
         xs.update([axle - radius - 0.012, axle + radius + 0.012])
@@ -329,40 +350,66 @@ def coupe(Car, close=False):
         for axle in AXLES:
             c.wheels([axle], width(axle), RADIUS, 0.285 if axle < 0 else 0.245)
 
-    # Slim projector units swept back into the front wings. Each cross-section
-    # follows the bonnet so the eyebrow remains visible from overhead as well.
     lamps = trim if close else c
 
-    def lens(side, t, across, lift):
-        y = side * (0.34 + 0.420 * t)
-        x = 2.105 - 0.172 * t - 0.265 * t * t
-        half = 0.084 * (0.32 + 0.68 * math.sin(math.pi * t) ** 0.72)
-        x += across * half
-        return end_x(x, y / width(x)), y, deck_z(x, y) + lift
+    # Coordinates across and up the headlamp face, in metres. Curving the face
+    # around the bumper leaves the two optical chambers visible from the front.
+    def lens(side, across, up, proud):
+        y = side * (0.505 + across)
+        x = lamp_station(y) - up / 1.10
+        return end_x(x, y / width(x)) + proud * 0.74, y, deck_z(x, y) + proud * 0.67
+
+    angles = samples(0, math.tau, 32 if close else 16)
+
+    def lens_rings(side, outline, rings, materials):
+        rows = [[lens(side, *outline(a, scale), depth) for a in angles] for scale, depth in rings]
+        for outer, inner, (inner_scale, _), mat in zip(rows, rows[1:], rings[1:], materials):
+            for i in range(len(angles) - 1):
+                face = [outer[i], outer[i + 1], inner[i + 1]]
+                if inner_scale:
+                    face.append(inner[i])
+                quad(face, mat, mesh=lamps)
 
     for side in [-1, 1]:
-        ts = samples(0, 1, 20 if close else 10)
-        sections = [(-1, 0.010), (-0.86, 0.019), (-0.64, 0.020), (0.31, 0.020), (0.78, 0.022), (1, 0.012)]
-        for a, b in zip(ts, ts[1:]):
-            for ((l, h), (r, k)), mat in zip(
-                zip(sections, sections[1:]), ["PanelGap", "Metal", "Trim", "Lamp", "PanelGap"]
-            ):
-                quad(
-                    [lens(side, a, l, h), lens(side, b, l, h), lens(side, b, r, k), lens(side, a, r, k)],
-                    mat,
-                    mesh=lamps,
-                )
-            if close and (0.2 <= a < 0.32 or 0.43 <= a < 0.55):
-                quad(
-                    [
-                        lens(side, a, -0.57, 0.025),
-                        lens(side, b, -0.57, 0.025),
-                        lens(side, b, 0.25, 0.027),
-                        lens(side, a, 0.25, 0.027),
-                    ],
-                    "Optic",
-                    mesh=lamps,
-                )
+        # Rounded rectangular housing, with a wider outer reflector and a thin
+        # rubber gasket. There is just a slight lift at its outboard corner.
+        def housing(a, scale):
+            u, v = math.cos(a), math.sin(a)
+            across = 0.192 * math.copysign(abs(u) ** 0.54, u) * scale
+            up = 0.070 * math.copysign(abs(v) ** 0.54, v) * scale * (1 + 0.08 * u) + 0.028 * across
+            return across, up
+
+        lens_rings(
+            side,
+            housing,
+            [(1.05, 0.009), (1, 0.014), (0.94, 0.021), (0.86, 0.022), (0, 0.022)],
+            ["GlassSeal", "DarkChrome", "Metal", "PanelGap"],
+        )
+
+        # Circular glass projectors sit inside individual polished reflector bowls.
+        for offset, radius in [(-0.084, 0.046), (0.052, 0.055)]:
+
+            def projector(a, scale):
+                return offset + radius * scale * math.cos(a), radius * scale * math.sin(a)
+
+            lens_rings(
+                side,
+                projector,
+                [(1, 0.026), (0.89, 0.031), (0.72, 0.032), (0.58, 0.037), (0.43, 0.041), (0, 0.048)],
+                ["RubStrip", "Metal", "Optic", "Lamp", "LensBed"],
+            )
+
+        # A narrow outboard reflector has fine flutes visible at street height.
+        for i in range(4 if close else 1):
+            y = 0.137 + i * 0.008
+            quad(
+                [
+                    lens(side, u, h, 0.029)
+                    for u, h in [(y, -0.023), (y + 0.005, -0.020), (y + 0.005, 0.035), (y, 0.032)]
+                ],
+                "Optic",
+                mesh=lamps,
+            )
 
     # Cross-car tail lamp and twin exhaust outlets. Apply
     # the same end curvature as the bumper so the fittings turn the corners.
@@ -463,13 +510,21 @@ def coupe(Car, close=False):
         for (x, y), (nx, ny) in zip(points, points[1:]):
             outline = [(x, side * y), (nx, side * ny), (nx, side * (ny + 0.009)), (x, side * (y + 0.009))]
             quad([(end_x(a, b / width(a)), b, deck_z(a, b) + 0.009) for a, b in outline], "PanelGap")
-    c.decal([(2.025, -0.32), (2.025, 0.32), (2.034, 0.32), (2.034, -0.32)], "PanelGap", deck_z, 0.009)
+    seam_y = samples(-0.32, 0.32, 10)
+    for a, b in zip(seam_y, seam_y[1:]):
+        quad(
+            [
+                (end_x(x, y / width(x)), y, deck_z(x, y) + 0.006)
+                for x, y in [(2.025, a), (2.025, b), (2.034, b), (2.034, a)]
+            ],
+            "PanelGap",
+        )
     c.decal([(2.015, 0), (1.95, -0.032), (1.932, 0), (1.95, 0.032)], "Metal", deck_z, 0.014)
 
     root = c.finish("coupe")
     if close:
         optics = trim.finish("coupe_street_trim")
-        optics["headlamp"] = list(lens(1, 0.48, 0.69, 0.022))
+        optics["headlamp"] = list(lens(1, 0.052, 0, 0.050))
     return root
 
 
