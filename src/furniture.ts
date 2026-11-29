@@ -18,10 +18,16 @@ function prepareStreet() {
   // bollard or bin moves.
   const solid = worn(cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.86 }), 'furniture-street'),
     { foot: 0.45, grime: 0.7, streaks: 0.35, dust: 0.3, mottle: 0.12 });
+  // The recycling bells and containers: moulded plastic and fibreglass with a little sheen,
+  // dirtier than the rest (grime kicked up to the knee, rain run down from the lids).
+  const plastic = worn(cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.58 }), 'furniture-plastic'),
+    { foot: 0.55, grime: 0.8, streaks: 0.55, dust: 0.35, mottle: 0.1 });
   const shrub = cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.96, alphaTest: 0.42, side: THREE.DoubleSide }), 'furniture-leaves');
   const leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide });
-  return { models, solid, shrub, leafDepth };
+  return { models, solid, plastic, shrub, leafDepth };
 }
+// (The glass bells to the metal containers in `names`.)
+const CONTAINERS = new Set([7, 8, 9, 10, 11, 12]);
 const names = ['benches', 'bins', 'courtyard planters', 'bike stands', 'parking machines', 'bollards', 'post boxes',
   'glass bells', 'clear glass bells', 'paper containers', 'plastic containers', 'carton containers', 'metal containers', 'post boxes on walls', 'Stolpersteine',
   'street cabinets', 'advertising columns', 'poster cases', 'drinking fountains', 'tree grates'];
@@ -29,8 +35,8 @@ const names = ['benches', 'bins', 'courtyard planters', 'bike stands', 'parking 
 function changeModel(body: THREE.InstancedMesh, fromStreet: boolean) {
   const kind: number = body.userData.kind;
   if (fromStreet) {
-    const { models, solid, shrub, leafDepth } = street ??= prepareStreet();
-    body.geometry = models[kind]; body.material = kind === 2 ? shrub : solid;
+    const { models, solid, plastic, shrub, leafDepth } = street ??= prepareStreet();
+    body.geometry = models[kind]; body.material = kind === 2 ? shrub : CONTAINERS.has(kind) ? plastic : solid;
     body.customDepthMaterial = kind === 2 ? leafDepth : depth;
   } else {
     body.geometry = (overview ??= furnitureOverview())[kind]; body.material = mapMaterial; body.customDepthMaterial = depth;

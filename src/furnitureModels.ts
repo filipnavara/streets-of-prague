@@ -261,39 +261,166 @@ function drinkingFountain() {
     box(.05, .03, .05, 0, 1.05, 0, '#b9bdbc')]);
 }
 
-// A glass bell: a round fibreglass dome with two openings and a lifting hook.
-function glassBell(color: string) {
-  const g = spun([[.001, .05], [.62, .05], [.66, .12], [.68, .55], [.66, .95], [.58, 1.22], [.42, 1.42], [.2, 1.52], [.001, 1.545]], 20, color, undefined, false);
-  const parts = [g, rod([0, 1.53, 0], [0, 1.72, 0], .03, 6, '#5c625f')];
-  // Ring for the crane's hook.
-  for (let i = 0; i < 8; i++) {
-    const a = i * Math.PI / 4, b = (i + 1) * Math.PI / 4;
-    parts.push(rod([Math.cos(a) * .09, 1.80 + Math.sin(a) * .09, 0], [Math.cos(b) * .09, 1.80 + Math.sin(b) * .09, 0], .018, 5, '#5c625f'));
+// A box with rounded edges, its middle at the origin: `r` the radius along the bottom
+// edges, `top` along the top edges (the bells' big shoulders), `plan` the upright edges'
+// (r unless given), rounding off more going up to meet shoulders bigger than it. The
+// normals are the rounding's own, so it shades smooth.
+function roundedBox(w: number, h: number, d: number, r: number, top = r, steps = 8, plan = r) {
+  r = Math.min(r, h / 2); top = Math.min(top, h / 2); plan = Math.min(plan, w / 2, d / 2);
+  const g = new THREE.BoxGeometry(w, h, d, steps, steps, steps), p = g.attributes.position, n = g.attributes.normal;
+  const v = new THREE.Vector3(), c = new THREE.Vector3(), k = new THREE.Vector3(), o = new THREE.Vector3();
+  // Rows in each face bunched towards its edges, where the rounding is.
+  const bunch = (x: number, half: number) => Math.sign(x) * half * Math.pow(Math.abs(x) / half, 0.6);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    v.set(bunch(v.x, w / 2), bunch(v.y, h / 2), bunch(v.z, d / 2));
+    const side = Math.min(plan + Math.max(0, top - plan) * THREE.MathUtils.smoothstep(v.y, -h / 2, h / 2 - top), w / 2, d / 2);
+    k.set(side, v.y > 0 ? top : r, side);
+    c.set(THREE.MathUtils.clamp(v.x, -w / 2 + k.x, w / 2 - k.x), THREE.MathUtils.clamp(v.y, -h / 2 + r, h / 2 - top), THREE.MathUtils.clamp(v.z, -d / 2 + k.z, d / 2 - k.z));
+    o.copy(v).sub(c).divide(k);
+    if (o.lengthSq() < 1e-12) continue;
+    o.normalize();
+    p.setXYZ(i, c.x + o.x * k.x, c.y + o.y * k.y, c.z + o.z * k.z);
+    o.divide(k).normalize();
+    n.setXYZ(i, o.x, o.y, o.z);
   }
-  for (const a of [Math.PI / 2, -Math.PI / 2]) {
-    const disc = new THREE.CircleGeometry(.11, 14);
-    const at = new THREE.Vector3(Math.sin(a) * .675, 1.02, Math.cos(a) * .675);
-    disc.lookAt(at.clone().setY(0).normalize()).translate(at.x, at.y, at.z);
-    parts.push(finish(disc, '#151816'), box(.30, .06, .06, at.x * .99, 1.17, at.z * .99, color).rotateY(a));
+  return g;
+}
+
+// A flat polygon (x, y) on a face looking along +z, `z` out from the origin: a sticker.
+function decal(pts: [number, number][], z: number, color: string) {
+  const pos: number[] = [], uv: number[] = [];
+  for (let i = 1; i < pts.length - 1; i++) for (const q of [pts[0], pts[i], pts[i + 1]]) { pos.push(q[0], q[1], z); uv.push(0, 0); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return finish(g, color);
+}
+// The polygon cut to the rectangle (Sutherland–Hodgman, one side at a time).
+function clipTo(pts: [number, number][], x0: number, y0: number, x1: number, y1: number) {
+  const sides: [number, number, number][] = [[1, 0, -x0], [-1, 0, x1], [0, 1, -y0], [0, -1, y1]];
+  for (const [a, b, c] of sides) {
+    const out: [number, number][] = [], f = (q: [number, number]) => a * q[0] + b * q[1] + c;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length], fp = f(p), fq = f(q);
+      if (fp >= 0) out.push(p);
+      if (fp * fq < 0) { const t = fp / (fp - fq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+    pts = out;
+  }
+  return pts;
+}
+// The red and white diagonal stripes at a container's corners (so a driver sees it at
+// night), w by h with its lower left at (x, y), on the face at z (facing +z).
+function hazard(x: number, y: number, w: number, h: number, z: number, flip = false) {
+  const parts = [decal([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], z, '#eeeae0')], band = .055;
+  for (let s = -h; s < w; s += band * 2) {
+    const a = flip ? x + w - s : x + s, d = flip ? -1 : 1;
+    const pts = clipTo([[a, y], [a + d * band, y], [a + d * (band + h), y + h], [a + d * h, y + h]], x, y, x + w, y + h);
+    if (pts.length > 2) parts.push(decal(flip ? pts.reverse() : pts, z + .001, '#c42d26'));
+  }
+  return parts;
+}
+// The sorting label: a white card with a coloured head and lines of print, the pictogram
+// a block of the head's colour.
+function label(x: number, y: number, w: number, h: number, z: number, head: string) {
+  const parts = [decal([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], z, '#ece9df'),
+    decal([[x, y + h * .78], [x + w, y + h * .78], [x + w, y + h], [x, y + h]], z + .001, head),
+    decal([[x + w * .1, y + h * .45], [x + w * .45, y + h * .45], [x + w * .45, y + h * .7], [x + w * .1, y + h * .7]], z + .001, head)];
+  for (let i = 0; i < 5; i++) {
+    const ly = y + h * (.08 + i * .07), lw = w * (i % 2 ? .62 : .8);
+    parts.push(decal([[x + w * .1, ly], [x + w * .1 + lw, ly], [x + w * .1 + lw, ly + h * .025], [x + w * .1, ly + h * .025]], z + .001, '#5a5c5a'));
+  }
+  parts.push(decal([[x + w * .52, y + h * .5], [x + w * .9, y + h * .5], [x + w * .9, y + h * .53], [x + w * .52, y + h * .53]], z + .001, '#5a5c5a'));
+  return parts;
+}
+// Each face's stickers turned to face `a` round y (0: +z).
+const onFace = (parts: THREE.BufferGeometry[], a: number) => parts.map(p => p.rotateY(a));
+
+// A glass bell (zvon): a squat fibreglass box with big rounded shoulders, a round mouth
+// with a black rubber collar on either long side, the crane's lifting mushroom on top,
+// hazard stripes at the corners and the sorting label. Its long sides face the pavement
+// and the street (local ±z).
+function glassBell(color: string) {
+  const w = 1.24, h = 1.5, d = 1.12, grey = '#5c625f', rubber = '#141615';
+  const shell = roundedBox(w, h, d, .05, .38, 10).translate(0, h / 2 + .03, 0);
+  const parts = [finish(shell, color),
+    // A dark foot rim where the fibreglass meets the base frame.
+    finish(roundedBox(w - .02, .05, d - .02, .02, .02, 2, .06).translate(0, .025, 0), '#3d403e'),
+    // The lifting mushroom: a post through the lid, a cap.
+    rod([0, h, 0], [0, h + .17, 0], .035, 8, grey), spun([[.001, h + .15], [.1, h + .15], [.11, h + .18], [.06, h + .22], [.001, h + .23]], 10, grey, undefined, true)];
+  for (const a of [0, Math.PI]) {
+    const z = d / 2;
+    const mouth: THREE.BufferGeometry[] = [];
+    const collar = new THREE.RingGeometry(.1, .145, 18).translate(0, .95, z + .004);
+    const hole = new THREE.CircleGeometry(.1, 18).translate(0, .95, z + .002);
+    mouth.push(finish(collar, rubber), finish(hole, '#060606'));
+    // A raised moulded rim round the mouth, in the bell's colour.
+    mouth.push(finish(new THREE.TorusGeometry(.16, .018, 5, 20).translate(0, .95, z), color));
+    if (a === 0) {
+      mouth.push(...label(-.14, .28, .28, .4, z + .001, color === CONTAINER_COLOURS[1] ? '#8f9590' : color));
+      mouth.push(...hazard(-w / 2 + .07, .12, .17, .22, z + .002), ...hazard(w / 2 - .24, .12, .17, .22, z + .002, true));
+    }
+    parts.push(...onFace(mouth, a));
   }
   return join(parts);
 }
 
-// A 1100 l steel container on four castors with a domed plastic lid.
-function container(color: string) {
-  const body = color, lid = color, dark = '#2b2e2d';
-  const parts = [box(1.30, .95, 1.0, 0, .62, 0, body), box(1.36, .06, 1.06, 0, 1.11, 0, '#4e5352')];
-  const dome = spun([[.001, 0], [.5, 0], [.48, .09], [.36, .17], [.001, .2]], 16, lid, undefined, true);
-  dome.scale(1.32, 1, 1.02); dome.translate(0, 1.14, 0);
-  parts.push(dome, box(1.2, .04, .05, 0, 1.12, .53, dark));
-  for (const x of [-.55, .55]) for (const z of [-.4, .4]) parts.push(rod([x, .02, z], [x, .14, z], .05, 8, dark));
-  parts.push(rod([-.67, .95, -.2], [-.67, .95, .2], .02, 6, '#7d8281'), rod([.67, .95, -.2], [.67, .95, .2], .02, 6, '#7d8281'));
-  return join(parts);
+// A 1100 l plastic container (SULO's shape): a body narrowing to its foot with ribs round
+// it, a thick rim with a lifting comb along the front, a flat lid with an overhang, a
+// trunnion each side for the lorry's arms and four castors under it. `body` and `lid`
+// differ on the metal one (a galvanised steel body). Its front, with the label, faces the
+// pavement.
+function container(body: string, lid = body, slot = '#0d0e0e') {
+  const w = 1.34, d = 1.04, foot = .17, top = 1.12, dark = '#262928', parts: THREE.BufferGeometry[] = [];
+  // The body, tapered: 86% of the rim's size at its foot.
+  const shell = roundedBox(w, top - foot, d, .07, .03, 8, .07).translate(0, (top + foot) / 2, 0);
+  const sp = shell.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    const t = .86 + .14 * (sp.getY(i) - foot) / (top - foot);
+    sp.setXYZ(i, sp.getX(i) * t, sp.getY(i), sp.getZ(i) * t);
+  }
+  parts.push(finish(shell, body));
+  // Ribs round it, slightly proud.
+  for (const y of [.42, .74]) {
+    const t = .86 + .14 * (y - foot) / (top - foot);
+    parts.push(finish(roundedBox(w * t + .025, .045, d * t + .025, .015, .015, 3, .07).translate(0, y, 0), body));
+  }
+  // The rim and its lifting comb along the front, then the lid with a slot for the
+  // sorting (a dark rubber-lipped opening).
+  parts.push(finish(roundedBox(w + .05, .09, d + .05, .03, .02, 3, .08).translate(0, top - .02, 0), body),
+    finish(roundedBox(w * .9, .1, .1, .03, .03, 2).translate(0, top - .1, -d / 2 - .03), body),
+    finish(roundedBox(w + .07, .055, d + .1, .01, .025, 3, .08).translate(0, top + .06, .02), lid),
+    finish(roundedBox(w * .85, .04, d * .8, .005, .03, 3, .12).translate(0, top + .1, .03), lid),
+    box(.42, .012, .1, 0, top + .121, -.18, slot), box(.46, .006, .13, 0, top + .117, -.18, '#2a2c2b'));
+  // The lid's handles at the front.
+  for (const x of [-.45, .45]) parts.push(box(.16, .03, .05, x, top + .06, -d / 2 - .055, lid));
+  // Trunnions, the hinges at the back.
+  for (const s of [-1, 1]) {
+    parts.push(rod([s * w / 2, top - .1, 0], [s * (w / 2 + .055), top - .1, 0], .045, 10, dark),
+      rod([s * (w / 2 + .055), top - .1, 0], [s * (w / 2 + .07), top - .1, 0], .06, 10, dark));
+    parts.push(box(.1, .05, .06, s * .45, top + .03, d / 2 + .04, dark));
+  }
+  // Castors: a plate, a fork and a rubber wheel.
+  for (const x of [-.48, .48]) for (const z of [-.34, .34]) {
+    parts.push(box(.15, .03, .15, x, foot - .01, z, dark), box(.05, .08, .09, x, foot - .06, z, '#555a58'),
+      rod([x - .028, .065, z], [x + .028, .065, z], .065, 12, '#111312'), rod([x - .032, .065, z], [x + .032, .065, z], .025, 8, '#8b908e'));
+  }
+  // The front: the label, and hazard stripes high on both front corners (they're angled
+  // with the taper; the stickers sit on the sloping face).
+  const lean = Math.atan2(.07 * d, top - foot), front: THREE.BufferGeometry[] = [
+    ...label(-.17, -.2, .34, .44, 0, lid === body ? body : lid),
+    ...hazard(-.55, .02, .16, .2, 0), ...hazard(.39, .02, .16, .2, 0, true)];
+  const at = .78, face = d * (.86 + .14 * (at - foot) / (top - foot)) / 2 + .003;
+  for (const f of front) parts.push(f.rotateX(lean).translate(0, at, face).rotateY(Math.PI));
+  // (Built facing -z; the mapped containers stand with +z to the pavement, as the bells'
+  // labels do.)
+  return join(parts).rotateY(Math.PI);
 }
 export const CONTAINER_COLOURS = ['#2f6b3a', '#e6e6dc', '#2a5aa8', '#e8c22a', '#e27a24', '#7b8180'];
 
 export function furnitureModels() {
   return [bench(), bin(), planter(), bikeStand(), parkingMachine(), bollard(), postBox(),
-    glassBell(CONTAINER_COLOURS[0]), glassBell(CONTAINER_COLOURS[1]), ...CONTAINER_COLOURS.slice(2).map(container), wallPostBox(), stolperstein(),
+    glassBell(CONTAINER_COLOURS[0]), glassBell(CONTAINER_COLOURS[1]), ...CONTAINER_COLOURS.slice(2, 5).map(c => container(c)), container('#a2a7a5', CONTAINER_COLOURS[5]), wallPostBox(), stolperstein(),
     cabinet(), advertisingColumn(), posterCase(), drinkingFountain(), treeGrate()];
 }
