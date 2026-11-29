@@ -248,11 +248,14 @@ or superseded by a newer explicit upload. A failed upload can leave that staged
 entry; resume it before deploying. The normal steady state is at most four maps.
 The helper needs `cf`, `rclone` with the existing `streets:` remote, and AWS CLI v2
 with conditional PutObject support. It reads S3 credentials from that remote without
-printing them or changing AWS configuration.
+printing them or changing AWS configuration. On Windows it runs npm's `cf` script
+with Node directly (a `cf.cmd` shim can't be started without a shell), and AWS CLI v2
+must be on the `PATH` (winget installs it to `C:\Program Files\Amazon\AWSCLIV2`;
+without it, taking the lock fails with "Could not acquire").
 
 If cf's Node HTTP client cannot connect but curl can, run cleanup with
 `R2_CF_TRANSPORT=curl`. This sends the same lock and job requests through curl,
-using `CLOUDFLARE_API_TOKEN` or the existing default cf login on macOS. The bearer
+using `CLOUDFLARE_API_TOKEN` or the existing default cf login (on macOS, or in `%APPDATA%\xdg.config` on Windows). The bearer
 token is passed through stdin and is never written to a file or command argument.
 An expired default login must be refreshed with cf first. Normal deployments use
 the cf CLI unless this fallback is selected in their environment.
