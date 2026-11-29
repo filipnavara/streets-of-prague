@@ -9,8 +9,11 @@ every building whose footprint centre is in the tile, with roof or wall colours 
 roof material per triangle (MATERIALS); the
 tile JSON gets "ipr" so the game draws these instead of extruding OSM footprints. OSM
 buildings that no IPR building stands on (newer ones, sheds, anything past the edge of
-the model) get "noIpr" and are still extruded. OSM footprints still drive collisions
-and contact shadows. What the tiles get is kept as the ipr layer (see layers.py).
+the model) get "noIpr" and are still extruded. OSM footprints still drive
+contact shadows, but not collisions: the ground IPR's buildings stand on goes in the tile
+as "solid", which the collision grid takes instead of the footprints of the OSM
+buildings IPR has (solid_ground). What the tiles get is kept as the
+ipr layer (see layers.py).
 
 Each sheet is read once: its buildings, triangulated in the area's local metres, are
 kept in pipeline/.cache/ipr/parsed/<area>/, so running this again (after the OSM
@@ -38,7 +41,7 @@ import shapely
 from lxml import etree
 from pyproj import Transformer
 from shapely import STRtree, constrained_delaunay_triangles
-from shapely.geometry import MultiPoint, Point, Polygon
+from shapely.geometry import LineString, MultiPoint, Point, Polygon
 
 import building_age
 import layers
@@ -243,6 +246,14 @@ REGION_SHARE = 0.5  # of a roof triangle's area (from above) inside a region for
 # tiles (náměstí Jiřího z Poděbrad), and slate wants a steep roof. mesh_colours.py
 # measures by the same rule.
 LEVEL = math.cos(math.radians(3))
+# The ground IPR's buildings stand on, for the collision grid (solid_ground). A street or
+# path that goes right through a building (in at one side, out at another, at least
+# SOLID_THROUGH inside) is an archway or a house over the street, and stays open as wide
+# as it is, within SOLID_DRIVE or SOLID_WALK; one that only clips a corner, or ends
+# inside, as a driveway at a gate does, doesn't.
+SOLID_THROUGH = 3.0
+SOLID_DRIVE = (3.0, 8.0)  # m, the narrowest and the widest
+SOLID_WALK = (2.0, 5.0)
 NOT_SHALLOW = ("", "slate", "bitumen", "membrane", "gravel")
 
 
@@ -303,6 +314,52 @@ class RoofRegions:
             out[t[first]] = self.covers[reg[first]]
         return out
 
+
+def solid_ground(box, footprints, drive, walk):
+    """The ground in `box` that IPR's buildings (`footprints`) stand on, as polygons
+    (rings of [x, y]): in a tile with IPR's houses the collision grid takes these
+    instead of OSM's footprints, so you meet the walls you see. `drive` and `walk`:
+    (centre line, width) of the streets and paths, kept open where they go through."""
+    if not footprints:
+        return []
+    rest = shapely.union_all([g.buffer(0) for g in footprints]).intersection(box)
+    if rest.is_empty:
+        return []
+    ways = [(line, min(hi, max(lo, width))) for lines, (lo, hi) in ((drive, SOLID_DRIVE), (walk, SOLID_WALK))
+            for line, width in lines if line.distance(rest) < 0.05]
+    if ways:
+        # The ways' pieces inside, taken together where they meet inside.
+        edge, parts = rest.boundary, []
+        for line, width in ways:
+            parts += [(g, width) for g in shapely.get_parts(line.intersection(rest)) if g.geom_type == "LineString" and g.length > 0.1]
+        group = list(range(len(parts)))
+
+        def root(k):
+            while group[k] != k:
+                group[k] = group[group[k]]
+                k = group[k]
+            return k
+
+        tree = STRtree([g for g, _ in parts])
+        for m, (g, _) in enumerate(parts):
+            for k in tree.query(g, predicate="dwithin", distance=0.05):
+                if k < m:
+                    group[root(m)] = root(int(k))
+        ends, length = {}, {}
+        for k, (g, _) in enumerate(parts):
+            r = root(k)
+            ends.setdefault(r, []).extend(q for q in (Point(g.coords[0]), Point(g.coords[-1])) if q.distance(edge) < 0.05)
+            length[r] = length.get(r, 0) + g.length
+        through = [g.buffer(width / 2) for k, (g, width) in enumerate(parts)
+                   if length[root(k)] >= SOLID_THROUGH and any(q.distance(r) > 2 for q in ends[root(k)] for r in ends[root(k)])]
+        if through:
+            rest = rest.difference(shapely.union_all(through))
+    out = []
+    for g in getattr(rest, "geoms", [rest]):
+        if isinstance(g, Polygon) and g.area >= 0.5:
+            g = g.simplify(0.05)
+            out.append([[[round(x, 2), round(y, 2)] for x, y in r.coords[:-1]] for r in (g.exterior, *g.interiors)])
+    return out
 
 PARSED_VERSION = 1  # bump when read_sheet's output changes
 
@@ -527,9 +584,13 @@ def main() -> None:
 
     # OSM buildings per tile, to borrow tags (church, roof shape, roof cover) for colours.
     osm_by_tile = {}
+    drive_by_tile, walk_by_tile = {}, {}  # the streets' and paths' centre lines and widths, for solid_ground
     for i, j, t in layers.tiles(area, meta):
         bs = [b for b in t["buildings"] if len(b["rings"][0]) >= 3]
         osm_by_tile[(i, j)] = (bs, [Polygon(b["rings"][0]) for b in bs], None)
+        drive_by_tile[(i, j)] = [(LineString(e["pts"]), (e.get("width") or 3) * max(1, e.get("lanes") or 1))
+                                 for e in t.get("drive", []) if len(e["pts"]) >= 2]
+        walk_by_tile[(i, j)] = [(LineString(e["pts"]), e.get("width") or 0) for e in t.get("walk", []) if len(e["pts"]) >= 2]
 
     def osm_at(i, j, pt):
         bs, polys, tree = osm_by_tile[(i, j)]
@@ -599,6 +660,7 @@ def main() -> None:
     timings.lap("osm_roofs_water")
     per_tile = {}  # (i, j) → list of (int16 positions, uint8 colours), one pair per building
     footprints = []  # ground outlines of every IPR building, to find OSM ones it doesn't cover
+    footprints_by_tile = {}  # the same by the tile the building is in, for solid_ground
     shallow = [0, 0.0]  # buildings with shallow roofs made sheet metal (LEVEL), and those roofs' m2
     for name, found in build_cache.parallel_map(read_sheet, sheets, args.jobs):
         count = 0
@@ -612,6 +674,7 @@ def main() -> None:
             wall, roof, default = colours(bid or f"{name}/{count}", osm)
             if pos is not None:
                 footprints += fp
+                footprints_by_tile.setdefault((i, j), []).extend(fp)
                 # Colour 0 is the wall, 1-3 the pitched roofs and 4-6 the flat ones, by cover.
                 palette = np.array([wall] + [roof[c] for c in COVERS] + [flat_roof(roof[c]) for c in COVERS], dtype=np.uint8)
                 which = np.zeros(len(codes), dtype=np.int8)
@@ -685,7 +748,15 @@ def main() -> None:
         hit = sum(poly.intersection(footprints[k]).area for k in tree.query(poly, predicate="intersects"))
         return hit >= 0.4 * poly.area
 
-    total = extra = 0
+    def solid_here(i, j):
+        near = [(i + di, j + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)]
+        x0, y0 = i * T - origin[0], j * T - origin[1]
+        return solid_ground(shapely.box(x0 - 2, y0 - 2, x0 + T + 2, y0 + T + 2),
+                            [g for n in near for g in footprints_by_tile.get(n, [])],
+                            [r for n in near for r in drive_by_tile.get(n, [])],
+                            [w for n in near for w in walk_by_tile.get(n, [])])
+
+    total = extra = solids = 0
     tiles = {}
     payloads = {}
     for (i, j), blist in per_tile.items():
@@ -696,9 +767,15 @@ def main() -> None:
         pad = (4 - (8 + pos_arr.nbytes) % 4) % 4
         blob = struct.pack("<II", n_tris, len(blist)) + pos_arr.tobytes() + b"\0" * pad + col.tobytes() + mat.tobytes()
         layers.write_bin(out_dir / "tiles", f"{i}_{j}.ipr.bin", blob, payloads)
-        missing = [layers.building_key(b) for b in osm_by_tile[(i, j)][0] if b["own"] and not covered(b)]
-        extra += len(missing)
+        # (Those reaching in from the tiles round it too: the collision grid takes them.)
+        missing = [(layers.building_key(b), b["own"]) for b in osm_by_tile[(i, j)][0] if not covered(b)]
+        extra += sum(own for _, own in missing)
+        missing = [key for key, _ in missing]
         tiles[f"{i}_{j}"] = {"buildings": len(blist), "triangles": n_tris, "noIpr": missing}
+        solid = solid_here(i, j)
+        if solid:
+            tiles[f"{i}_{j}"]["solid"] = solid
+            solids += len(solid)
         total += len(blob)
     # Tiles that no longer get IPR buildings go back to OSM ones.
     for i, j in osm_by_tile:
@@ -710,7 +787,8 @@ def main() -> None:
     layers.write_layer(area, "ipr", {"iprRef": REF_HEIGHT, "gzip": True, "tile": T, "made_for": [f"{i}_{j}" for i, j in osm_by_tile],
                                      "tiles": tiles, **inputs,
                                      "payloads": payloads})
-    print(f"{len(per_tile)} tiles with IPR buildings, {total / 1e6:.1f} MB before gzip; {extra} OSM buildings IPR doesn't have")
+    print(f"{len(per_tile)} tiles with IPR buildings, {total / 1e6:.1f} MB before gzip; {extra} OSM buildings IPR doesn't have; "
+          f"{solids} pieces of solid ground")
     timings.lap("match_pack_write")
     if not args.no_assemble:
         layers.assemble(area)

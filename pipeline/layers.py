@@ -592,9 +592,12 @@ def put_together(area: str, strict=False) -> dict:
         if got:
             missing = set(got["noIpr"])
             for b in t["buildings"]:
-                if b["own"] and building_key(b) in missing:
+                if building_key(b) in missing:
                     b["noIpr"] = True
             t["ipr"] = {"buildings": got["buildings"], "triangles": got["triangles"]}
+            # The ground IPR's houses stand on, for the collision grid (tiles.ts).
+            if got.get("solid"):
+                t["solid"] = got["solid"]
         # A way tagged as a tunnel that no tunnel level has (structures.drop_shallow) is on the ground.
         if terrain:
             for edges in (t["drive"], t["walk"]):

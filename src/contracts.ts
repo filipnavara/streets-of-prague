@@ -107,6 +107,9 @@ export interface TileJSON extends GroundTileData {
   drive?: RawStreetEdge[];
   walk?: RawStreetEdge[];
   ipr?: object;
+  // The ground IPR's buildings stand on (pipeline/ipr_buildings.py, solid_ground): polygons
+  // as rings. Where IPR's houses are drawn the collision grid takes these, not OSM's footprints.
+  solid?: Point2[][][];
   structures?: TileStructure[];
   // Its terraces at the foot of retaining walls (pipeline/dtm_heights.py).
   terraces?: Terrace[];

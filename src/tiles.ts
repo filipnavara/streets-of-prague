@@ -1831,8 +1831,12 @@ export class TileWorld {
       ...edges.flatMap((e) => bridgeApproaches(e).map((pts) => ({ pts, half: e.width / 2 + 2.5, hw: 'drive' }))),
       ...walks.filter((e) => !e.bridge && !e.tunnel).flatMap((e) => clipLine(e.pts, t.box).flatMap(short).map((pts) => ({ pts, half: Math.max(1.5, e.width / 2 + 0.5), hw: e.hw }))),
     ];
-    // (A monument that is no building on the map stands in the way like one.)
-    const outlines = [...t.buildings.filter(grounded).map((b) => ({ rings: b.rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
+    // What stands in the way: the houses as drawn. With IPR's, the ground they stand on
+    // (TileJSON.solid) and the OSM buildings IPR doesn't have; else OSM's footprints. (A
+    // monument that is no building on the map stands in the way like one.)
+    const iprSolid = withIpr && t.solid ? t.solid : null;
+    const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings })),
+      ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
     const reservedAll = await this.furnitureReserved, reserved: number[] = [];
     for (let n = 0; reservedAll && n < reservedAll.length; n += 2) {
       const x = reservedAll[n], y = reservedAll[n + 1];

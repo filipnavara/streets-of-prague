@@ -1807,6 +1807,16 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Buildings** come from IPR Praha's open 3D model (CityGML LOD3: real roofs, towers
   and domes), which covers the whole city. OSM buildings that the model doesn't have
   (newer ones, sheds, anything past the city limits) are extruded from their footprints.
+  Where IPR's houses are drawn, the collision grid follows them too: the ground IPR's
+  buildings stand on (the tile's `solid`, `solid_ground` in `pipeline/ipr_buildings.py`),
+  plus the OSM buildings IPR doesn't have (`noIpr`), not the footprints of those it does.
+  Before this, a house IPR draws in a gap between two OSM footprints (the hospital front
+  on Sokolská) could be driven through, and OSM outlines larger than the drawn walls
+  (a church's buttresses) stopped you short of them. A mapped street or path that goes
+  right through a building, at least 3 m inside, stays open as wide as it is. That covers
+  an archway OSM didn't tag, or a house over a street. A way that only clips a corner, or
+  ends inside, as a driveway at a gate does, doesn't. Tiles built before this have no
+  `solid` and keep OSM's footprints, and so does `?osm`.
 - **Trees** are IPR's surveyed ones (`pipeline/ipr_trees.py`)
   plus OSM's; where both have a tree within 2.5 m, IPR's stands. The build also drops
   rows of OSM points in a surveyed travel lane when at least three distinct IPR
