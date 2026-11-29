@@ -303,53 +303,141 @@ def facade(m, f, index):
         f.ledge(cx, 1.55, w, 0.28, 0.17, "sandstone")
 
 
+def crocket(m, origin, outward, size):
+    """A projecting stone leaf turns up at its tip and folds about a central ridge."""
+    radial = np.array([*outward, 0.0])
+    tangent = np.array([-outward[1], outward[0], 0.0])
+    up = np.array([0, 0, 1])
+    rings = []
+    for reach, height, width, depth in [
+        (0, 0, 0.15, 0.24),
+        (0.38, 0.19, 0.31, 0.22),
+        (0.68, 0.40, 0.42, 0.20),
+        (0.78, 0.69, 0.32, 0.14),
+        (0.63, 0.95, 0.08, 0.07),
+    ]:
+        centre = np.asarray(origin) + size * (reach * radial + height * up)
+        rings.append(
+            [centre + size * v for v in (radial * depth, tangent * width, -radial * depth, -tangent * width)]
+        )
+    for lower, upper in zip(rings, rings[1:]):
+        for i in range(4):
+            j = (i + 1) % 4
+            m.face([lower[i], lower[j], upper[j], upper[i]], "sandstone")
+    m.face(rings[-1], "carving")
+
+
+def blind_trefoil(face, cx, z, radius, depth):
+    angles = np.arange(30) * math.tau / 30
+    r = radius * (0.79 + 0.21 * np.cos(3 * (angles - math.pi / 2)))
+    offset = np.column_stack([r * np.cos(angles), r * np.sin(angles)])
+    centre = np.array([cx, z])
+    face.strip(centre + offset, centre + offset * 0.79, depth, depth + 0.07, "sandstone")
+    face.fill(Polygon(centre + offset * 0.79), "spire-stone", depth + 0.006)
+
+
 def west_spire(m, x, y):
-    # Open octagonal belfry, crocketed gables and a pierced ribbed spire.
-    for z, w, h in [(37.7, 9.9, 0.65), (39, 9.4, 0.33), (51.8, 8.1, 0.44)]:
-        band(m, x, y, w, w, z, h, "sandstone")
+    centre = np.array([x, y])
     square = rect(x, y, 8.8, 8.8)
+    band(m, x, y, 9.55, 9.55, 37.7, 0.67, "sandstone")
+    # Paired bell openings, with the stone jambs continuing into the shoulders.
     for a, b in edges(square):
-        f = plane_at(m, (a + b) / 2, unit(b - a), np.linalg.norm(b - a), 38.25, 52.1)
-        f.opening(4.4, 39.7, 6.6, 11.4, style="pointed", frame=0.42, infill="shutter", depth=0.70, lights=3)
+        f = plane_at(m, (a + b) / 2, unit(b - a), 8.8, 38.24, 53.35)
+        f.opening(
+            4.4, 39.25, 6.48, 12.85, style="pointed", frame=0.40, infill="shutter", depth=0.68, lights=2
+        )
+        for offset in (0.42, 8.38):
+            shaft(f, offset, 38.35, 13.55, 0.53)
+        f.finish("ashlar")
+    for zz, w, h in [(51.92, 9.06, 0.23), (52.22, 9.40, 0.38), (52.69, 9.17, 0.50)]:
+        band(m, x, y, w, w, zz, h, "sandstone")
+
+    # Sloping stone shoulders carry the square tower into the octagonal crown.
+    direction = np.column_stack(
+        [np.cos(np.arange(8) * math.tau / 8 + math.pi / 8), np.sin(np.arange(8) * math.tau / 8 + math.pi / 8)]
+    )
+    ring = centre + 4.03 * direction
+    outer = centre + 4.49 * direction / np.max(np.abs(direction), axis=1)[:, None]
+    # Include the corners of the square under the diagonal facets.
+    for i, (a, b) in enumerate(edges(ring)):
+        j = (i + 1) % 8
+        bottom = [at(outer[i], 53.12)]
+        if np.all(np.sign(direction[i]) == np.sign(direction[j])):
+            bottom.append(at(centre + 4.49 * np.sign(direction[i]), 53.12))
+        bottom.append(at(outer[j], 53.12))
+        m.face([*bottom, at(b, 55.0), at(a, 55.0)], "sandstone")
+
+    for a, b in edges(ring):
+        width = np.linalg.norm(b - a)
+        f = plane_at(m, (a + b) / 2, unit(b - a), width, 54.94, 63.05)
+        c = width / 2
+        f.opening(
+            c, 56.08, width * 0.77, 5.79, style="pointed", frame=0.19, infill="shutter", depth=0.45, lights=2
+        )
+        f.ledge(c, 55.60, width, 0.27, 0.16, "carving")
+        f.ledge(c, 61.98, width + 0.06, 0.27, 0.15, "sandstone")
+        # A solid gable rises in front of each facet at the base of the spire.
+        f.relief([(0, 62.30), (width, 62.30), (c, 65.30)], 0.11, "ashlar")
+        blind_trefoil(f, c, 63.18, 0.72, 0.13)
+        for s in (0, width):
+            rod(m, *f.lift([[s, 62.32], [c, 65.36]], 0.18), 0.13, "carving", 6)
         f.finish("ashlar")
     for xx, yy in square:
-        pinnacle(m, xx, yy, 37.3, 21, 0.62)
-    angles = np.arange(8) * math.tau / 8 + math.pi / 8
-    octagon = np.column_stack([x + 3.7 * np.cos(angles), y + 3.7 * np.sin(angles)])
-    lathe(m, x, y, [(51.7, 4.1), (52.6, 4.1), (53.2, 3.8)], "carving", 8, math.pi / 8)
-    for a, b in edges(octagon):
-        f = plane_at(m, (a + b) / 2, unit(b - a), np.linalg.norm(b - a), 53, 63.0)
-        low, _, high, _ = f.shape.bounds
-        c = (low + high) / 2
-        f.cuts.append(Polygon(arch(c, 53.5, (high - low) * 0.72, 7.7, "pointed")))
-        f.finish("ashlar")
-        apex = [*(a + b) / 2, 66.4]
-        rod(m, at(a, 61.6), apex, 0.16, "carving", 5)
-        rod(m, at(b, 61.6), apex, 0.16, "carving", 5)
-        pinnacle(m, *a, 59.7, 7.0, 0.31)
-    # Bands of triangular openings between the tapered carved stone ribs.
-    for a, b in edges(octagon):
-        for lo, hi in ((62.6, 68.4), (68.4, 73.8), (73.8, 78.2), (78.2, 81.9)):
+        # Clustered corner pinnacles overlap the belfry and frame the octagon.
+        pinnacle(m, xx, yy, 45.0, 14.65, 0.74)
+    for p in ring:
+        pinnacle(m, *p, 59.65, 6.13, 0.32)
 
-            def point(p, z):
-                return at(np.array([x, y]) + (p - [x, y]) * ((84.3 - z) / 21.7), z)
-
-            p, q, r, s = point(a, lo), point(b, lo), point(b, hi), point(a, hi)
-            face = Plane(m, np.array([p, q, r, s]))
+    # The steep stone spire has blind panels between its ribs. All eight faces
+    # meet at every course, including behind the gables and below the finial.
+    profile = [(62.70, 4.07), (68.15, 3.01), (73.40, 2.09), (78.30, 1.17), (83.20, 0.20)]
+    for tier, ((lo, r0), (hi, r1)) in enumerate(zip(profile, profile[1:])):
+        lower, upper = centre + r0 * direction, centre + r1 * direction
+        for i, (a, b) in enumerate(edges(lower)):
+            j = (i + 1) % 8
+            face = Plane(m, np.array([at(a, lo), at(b, lo), at(upper[j], hi), at(upper[i], hi)]))
             left, bottom, right, top = face.shape.bounds
-            width = right - left
-            # Carved, continuous stone panels with a lancet in each facet.
-            # Enough stone remains between the openings to read across the city.
-            hole = arch((left + right) / 2, bottom + 0.20, width * 0.48, (top - bottom) * 0.76, "pointed")
-            face.cuts.append(Polygon(hole))
-            face.strip(hole, hole, 0.01, -0.13, "carving")
-            face.finish("ashlar")
-            rod(m, p, s, 0.13 if lo > 73 else 0.19, "sandstone", 5)
-            for t in (0.25, 0.52, 0.8):
-                xx, yy, zz = p + (s - p) * t
-                lathe(m, xx, yy, [(zz, 0.19), (zz + 0.14, 0.28), (zz + 0.35, 0.12)], "carving", 6)
-    lathe(m, x, y, [(81.8, 0.52), (84, 0.10)], "sandstone", 8)
-    finial(m, x, y, 83.9, 1.9, True)
+            # Carved panels sit between horizontal courses on the solid facets.
+            for t in (0.27, 0.63):
+                width = ((1 - t) * r0 + t * r1) * 2 * math.sin(math.pi / 8)
+                z = bottom + t * (top - bottom)
+                mid = (left + right) / 2
+                if tier < 3:
+                    blind_trefoil(face, mid, z, min(0.51, width * 0.24), 0.045)
+                rod(
+                    m,
+                    *face.lift([[mid - width * 0.46, z - 0.65], [mid + width * 0.46, z - 0.65]], 0.04),
+                    0.053,
+                    "sandstone",
+                    5,
+                )
+            face.finish("spire-stone")
+            rod(m, at(a, lo), at(upper[i], hi), 0.142 - 0.018 * tier, "sandstone", 6)
+            if tier:
+                rod(m, at(a, lo), at(b, lo), 0.076, "sandstone", 5)
+            for t in (0.12, 0.37, 0.62, 0.87):
+                root = (1 - t) * at(a, lo) + t * at(upper[i], hi)
+                crocket(m, root, direction[i], 0.65 - 0.085 * tier)
+    # The photograph shows a stone cross-flower on both tips.
+    lathe(
+        m,
+        x,
+        y,
+        [
+            (83.13, 0.24),
+            (83.52, 0.24),
+            (83.69, 0.39),
+            (83.91, 0.21),
+            (84.17, 0.23),
+            (84.43, 0.34),
+            (84.75, 0.16),
+            (85.12, 0.055),
+        ],
+        "sandstone",
+        8,
+    )
+    for d in direction[::2]:
+        crocket(m, [x, y, 83.76], d, 0.71)
 
 
 def south_crown(m):

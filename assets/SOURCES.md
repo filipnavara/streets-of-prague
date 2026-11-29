@@ -15,6 +15,8 @@ Dennis Jarvis’s south elevation photograph supplied cropped details of the Gre
 
 The New Royal Palace roof covers, chimneys and window bays follow the IPR survey. The Third Courtyard porticoes use modelled stonework, columns and railings. The Paradise Garden wall beside Zámecké schody follows its OpenStreetMap alignment, with the stepped coping and stair heights traced from the IPR mesh. The survey also supplies the building envelopes for the former Theatine monastery and its neighbours. [Third Courtyard portico, Prague Castle Administration](https://www.hrad.cz/file/edee/2017/04/3_novy_palac_portikus.pdf) · [South wing photographic reference](https://commons.wikimedia.org/wiki/File:Neuer_K%C3%B6nigspalast_(Prager_Burg)_S%C3%BCdfl%C3%BCgel.jpg)
 
+The western spires were modelled against Yair Haklai’s photograph of the cathedral’s west front. The belfry recesses, weathered masonry, crockets and cross-flowers are procedural geometry and materials. [West façade reference photograph](https://commons.wikimedia.org/wiki/File:West_facade_of_St._Vitus_Cathedral-Prague.jpg)
+
 ## Old Town Square
 
 The Old Town Hall and Orloj, Týn Church, St Nicholas and the Marian Column are

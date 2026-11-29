@@ -1915,6 +1915,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   in `pipeline/`. The column needs only its checked-in sources.
   Prague Castle has 30 custom exterior landmarks on both Prague maps. The Third
   Courtyard includes the Old Provostry, granite obelisk and St Vitus’s Golden Gate.
+  The western towers have octagonal belfries and tapering stone spires, with
+  recessed panels, carved leaves along the ribs and stone finials.
   Above the porch, the south transept window has modelled stone tracery and inset
   grisaille glass. The Great South Tower has a clock, gilded grille and two open
   copper lanterns. The New Provostry and chapter houses line Vikářská. On the

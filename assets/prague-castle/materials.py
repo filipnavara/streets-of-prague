@@ -16,6 +16,7 @@ SCALE = {
     "cloister-lime": (7.5, 6),
     "garden-plinth": (6.4, 5.0),
     "palace-slate": (3.25, 2.85),
+    "spire-stone": (3.6, 2.6),
     "lozenge": (4.2, 4.2),
     "warm-lime": (10, 9),
     "sand-lime": (10, 9),
@@ -146,6 +147,8 @@ def surfaces(cathedral=False, palace=None):
     if cathedral:
         for unused in ("pantiles", "vermilion", "clock", "ivory"):
             images.pop(unused)
+        stone = np.asarray(images["ashlar"].resize((96, 96), Image.Resampling.LANCZOS), dtype=float)
+        images["spire-stone"] = Image.fromarray(np.uint8(stone * [0.80, 0.81, 0.82]))
         # Slate fields with pale and green diagonal bands on the high roofs.
         y, x = np.mgrid[:SIZE, :SIZE]
         lines = np.minimum((x + y) % 96, (x - y) % 96)
