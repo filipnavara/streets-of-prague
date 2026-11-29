@@ -27,6 +27,7 @@ export class DriverExit {
   }
 
   get progress() { return Math.min(1,this.elapsed/this.duration); }
+  get seatMatrix() { return this.seat; }
 
   get standingWeight() { return THREE.MathUtils.smoothstep(this.progress,.45,1); }
   get seatedPhase() { return 1-THREE.MathUtils.smoothstep(this.progress,.03,.87); }

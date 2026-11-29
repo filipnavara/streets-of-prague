@@ -25,6 +25,7 @@ class Leg {
   private measuredNormal = new THREE.Vector3();
   private soleTilt = new THREE.Quaternion();
   private toeAt = new THREE.Vector3();
+  private inverseSeat = new THREE.Matrix4();
 
   private thigh: THREE.Object3D;
   private shin: THREE.Object3D;
@@ -88,8 +89,28 @@ class Leg {
     }
     this.soleNormal.lerp(this.measuredNormal,ease).normalize();
     if (Math.abs(this.offset)<.008 && this.soleNormal.y>.9995 && Math.abs(x-this.ankle.x)+Math.abs(z-this.ankle.z)<.002) return;
-    this.thigh.getWorldPosition(this.hip); this.shin.getWorldPosition(this.knee);
     this.target.set(x,this.ankle.y+this.offset,z);
+    this.solve();
+  }
+
+  sit(seat: THREE.Matrix4, weight: number) {
+    if (weight < .01) return;
+    this.inverseSeat.copy(seat).invert();
+    this.foot.getWorldPosition(this.ankle);
+    this.target.copy(this.ankle).applyMatrix4(this.inverseSeat);
+    const toeHeight = this.toe ? this.toe.getWorldPosition(this.toeAt).applyMatrix4(this.inverseSeat).y : this.target.y;
+    // The seat is .205 m above the cabin floor. Leave room below the ankle
+    // and toe for the shoe, in the car's frame even when it is upside down.
+    const lift = Math.max(0, -.12 - Math.min(this.target.y, toeHeight));
+    if (lift < .001) return;
+    this.target.y += lift * weight;
+    this.target.applyMatrix4(seat);
+    this.soleNormal.copy(UP);
+    this.solve();
+  }
+
+  private solve() {
+    this.thigh.getWorldPosition(this.hip); this.shin.getWorldPosition(this.knee);
     this.axis.subVectors(this.target,this.hip);
     const distance=this.axis.length(), upper=this.hip.distanceTo(this.knee), lower=this.knee.distanceTo(this.ankle);
     if (distance<.01 || upper<.01 || lower<.01) return;
@@ -131,6 +152,7 @@ export class PlayerFooting {
   }
   restore() { for (const leg of this.legs) leg.restore(); }
   release() { for (const leg of this.legs) leg.reset(); }
+  sit(seat: THREE.Matrix4, weight: number) { for (const leg of this.legs) leg.sit(seat,weight); }
   apply(dt: number, ground: FootGround, floor: number, weight: number, phase=0, lock=0) {
     for (const [i,leg] of this.legs.entries()) {
       const step=phase-i*.5;

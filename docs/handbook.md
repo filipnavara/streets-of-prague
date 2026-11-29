@@ -2597,6 +2597,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   on the first close view of an occupied car and share instance batches across models.
   At your own wheel your life-size avatar sits there instead (`CarPool.seatPlayer`); the
   static pose stands in while it can't be drawn, and in the free camera.
+  The live avatar bends its knees to keep its shoes above the cabin floor in the
+  car's own frame, including during rollovers. The adjustment fades as it gets out.
+  `node scripts/check-player-footing.mjs` checks every avatar upright, on either
+  side and upside down, as well as walking foot placement.
   The doors stay in the body's instanced mesh. Each door vertex carries its hinge and number, and
   each car supplies its four opening angles to the vertex shader (`Car.open`,
   `webgpu/vehicles.ts`). The bus is built from boxes in `src/car.ts`. Rebuild with

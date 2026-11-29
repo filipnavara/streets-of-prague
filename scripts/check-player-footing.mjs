@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
+import { glbSkeleton } from '../assets/rocketbox/format.mjs';
+import { AVATARS, readClips } from '../src/rocketboxClips.ts';
 import { PlayerFooting } from '../src/playerFooting.ts';
+import { DriverExit } from '../src/driverExit.ts';
 
 const root=new THREE.Group(), feet=[];
 for(const [side,offset] of [['L',.13],['R',-.13]]) {
@@ -45,3 +49,40 @@ rig.apply(1/60,()=>0,0,1,.025,1);
 assert(feet[0][3].getWorldPosition(vector()).distanceTo(plantedToe)<.003,'contact holds the toe as the hips advance');
 rig.release();
 assert(rotations().every((q,i)=>q.angleTo(base[i])<1e-6),'a released plant leaves the next action its original pose');
+
+const bytes=readFileSync('public/rocketbox/actions.bin');
+const source=readClips(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)).getin;
+for (const [name] of AVATARS) {
+  const {root}=glbSkeleton('public/rocketbox/'+name+'.glb');
+  const hips=root.getObjectByName('Bip01'), clip=source.clone();
+  for (let i=0;i<clip.tracks[0].values.length;i++) clip.tracks[0].values[i]*=hips.position.y;
+  const mixer=new THREE.AnimationMixer(root), action=mixer.clipAction(clip);
+  action.setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;action.play();mixer.update(clip.duration);
+  const seated=hips.getWorldPosition(vector()), footing=new PlayerFooting(root);
+  const front=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2);
+  const bones=['L','R'].flatMap(side=>['Thigh','Calf','Foot','Toe0'].map(b=>root.getObjectByName('Bip01_'+side+'_'+b)));
+  const original=bones.map(b=>b.quaternion.clone());
+  for (const roll of [0,Math.PI/2,Math.PI,-Math.PI/2]) {
+    footing.release();root.position.set(0,0,0);root.quaternion.identity();root.scale.setScalar(1);
+    const seat=new THREE.Matrix4().compose(new THREE.Vector3(3,2,-4),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(.13,.7,roll)),new THREE.Vector3(.83,.83,.83));
+    const exit=new DriverExit(seat,5,3,false);
+    exit.place(root,seated,front);root.quaternion.multiply(front);
+    const inverse=seat.clone().invert();
+    const segments=()=>['L','R'].map(side=>{
+      const at=b=>root.getObjectByName('Bip01_'+side+'_'+b).getWorldPosition(vector());
+      return [at('Thigh').distanceTo(at('Calf')),at('Calf').distanceTo(at('Foot'))];
+    }).flat();
+    const before=segments();
+    footing.sit(seat,1);
+    for (const b of bones.filter(b=>/_(Foot|Toe0)$/.test(b.name))) {
+      const y=b.getWorldPosition(vector()).applyMatrix4(inverse).y;
+      assert(y>=-.12001,`${name} ${b.name} stays above the cabin floor at roll ${roll}: ${y}`);
+    }
+    const after=segments();
+    assert(after.every((v,i)=>Math.abs(v-before[i])<1e-4),`${name}: seated knees retain leg lengths: ${before} -> ${after}`);
+    footing.release();
+    assert(bones.every((b,i)=>b.quaternion.equals(original[i])),'leaving the seat restores the animation');
+  }
+}
+console.log('All 14 seated avatars: upright, side and roof rolls, unchanged leg lengths and restored poses passed');

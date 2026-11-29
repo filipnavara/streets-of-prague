@@ -764,6 +764,7 @@ export class LifeSize {
       else if (p.root.scale.x!==1) p.root.scale.setScalar(1);
       if (p.self && p.strideYaw) p.root.quaternion.multiply(_q.setFromAxisAngle(UP, p.strideYaw));
       p.root.quaternion.multiply(TURN);
+      if (p.exit) (p.footing ??= new PlayerFooting(p.root)).sit(p.exit.seatMatrix,1-p.exit.standingWeight);
       // (Not in a seat: no looking round or finding the ground with their feet.)
       if (p.self && !p.mounted && !p.exit) {
         const neutral = p.rest.startsWith('idle_neutral') ? p.w[p.rest] : 0;
