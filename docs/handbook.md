@@ -453,8 +453,14 @@ On High and Ultra the frame goes through one more pass (`src/webgpu/post.ts`, th
 `RenderPipeline`): the scene is drawn to a target of its own, what is brighter than a
 threshold spills light round itself (bloom: by day only glints and the brightest plaster,
 at night the lamps' pools, lit windows and headlights), then the tone curve runs and the
-corners are darkened a little (by up to 16%; the Picture tab's Dark corners slider,
-`VIGNETTE_TUNE` in `src/post.ts`, scales that). The bloom's first copy is a quarter of the picture's width.
+corners are darkened (the Picture tab's Dark corners slider defaults to 4× the original
+16% shading and ranges from 0 to 12; `VIGNETTE_TUNE` in `src/post.ts`). Above 6.25×,
+the darkest corners reach black and the shading spreads inward. The Picture tab also
+offers Top grad · hard edge and Top grad · soft edge (`GRAD_TUNE`): neutral darkening
+from the top, with a short transition near the middle or a broad fade downwards.
+Both default to 0 (off), can be combined, and use the same High/Ultra output pass.
+Picture adjustments are saved in this browser; Reset restores these defaults.
+The bloom's first copy is a quarter of the picture's width.
 `?post=on|off` overrides the tier for one visit.
 
 Driving faster than about 20 km/h in first or third person, that pass also blurs the picture

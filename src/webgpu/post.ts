@@ -11,7 +11,7 @@ import { Fn, If, pass, renderOutput, uniform, uv, vec2, vec3, vec4, length, smoo
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
-import { BLUR_TUNE, OTHERS, POST, VIGNETTE_TUNE, setPost } from '../post.ts';
+import { BLUR_TUNE, GRAD_TUNE, OTHERS, POST, VIGNETTE_TUNE, setPost } from '../post.ts';
 import type { N } from './common.ts';
 
 // Bloom by day and at night: [strength, radius, threshold], the threshold in the picture's
@@ -22,6 +22,7 @@ const DAY = [0.22, 0.55, 1.35], NIGHT = [0.4, 0.7, 0.55];
 const VIGNETTE = 0.16;
 // (Read each frame: the developer panel can change it.)
 const vignette: N = uniform(VIGNETTE);
+const gradHard: N = uniform(0), gradSoft: N = uniform(0);
 // How deep the ambient shading goes at each strength (Custom: light, medium, strong): what
 // it worked out is raised to this power. (Read each frame.)
 const AO_POWER = [0, 0.8, 2, 3.5];
@@ -134,8 +135,20 @@ export function makePost(renderer: WebGPURenderer) {
     }
     const lit: N = renderOutput(glow ? colour.add(glow) : colour);
     const p: N = uv().sub(0.5).mul(vec2(1, 0.85));
-    const shade: N = POST.glow ? float(1).sub(smoothstep(0.38, 0.82, length(p)).mul(vignette)) : float(1);
-    pipeline = new RenderPipeline(renderer, vec4(lit.rgb.mul(shade), 1) as any);
+    const shade: N = POST.glow ? float(1).sub(smoothstep(0.38, 0.82, length(p)).mul(vignette)).max(0) : float(1);
+    // In the existing output pass: no texture reads or extra render targets. UV y
+    // starts at the top. Skip the grad math entirely while both strengths are zero.
+    const graded: N = Fn(() => {
+      const out: N = lit.rgb.mul(shade).toVar();
+      if (POST.glow) If(gradHard.add(gradSoft).greaterThan(0), () => {
+        const y: N = uv().y;
+        const hard: N = smoothstep(0.38, 0.46, y).oneMinus().mul(gradHard);
+        const soft: N = smoothstep(0, 0.85, y).oneMinus().mul(gradSoft);
+        out.mulAssign(float(1).sub(hard.mul(0.9)).mul(float(1).sub(soft.mul(0.9))));
+      });
+      return vec4(out, 1);
+    })();
+    pipeline = new RenderPipeline(renderer, graded as any);
     pipeline.outputColorTransform = false;
   };
   setPost((scene, camera) => {
@@ -147,7 +160,10 @@ export function makePost(renderer: WebGPURenderer) {
       glow.radius.value = mixed(1);
       glow.threshold.value = mixed(2) / exposure;
     }
-    vignette.value = Math.min(1, VIGNETTE * VIGNETTE_TUNE.strength);
+    // Above 6.25×, the darkest corners reach black while shading spreads inward.
+    vignette.value = VIGNETTE * Math.max(0, VIGNETTE_TUNE.strength);
+    gradHard.value = Math.max(0, Math.min(1, GRAD_TUNE.hard));
+    gradSoft.value = Math.max(0, Math.min(1, GRAD_TUNE.soft));
     aoPower.value = AO_POWER[POST.aoLevel] ?? AO_POWER[2];
     camera.updateMatrixWorld();
     speed.fromArray(POST.going);
