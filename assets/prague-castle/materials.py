@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter
 
-from craft import Atlas
+from craft import Atlas, COLORS as STONEWORK
 
 SIZE = 192
 # Physical width and height of each repeating sample in metres.
@@ -16,6 +16,7 @@ SCALE = {
     "cloister-lime": (7.5, 6),
     "garden-plinth": (6.4, 5.0),
     "palace-slate": (3.25, 2.85),
+    "weathered-ashlar": (1.14, 3.30),
     "spire-stone": (3.6, 2.6),
     "lozenge": (4.2, 4.2),
     "warm-lime": (10, 9),
@@ -147,15 +148,25 @@ def surfaces(cathedral=False, palace=None):
     if cathedral:
         for unused in ("pantiles", "vermilion", "clock", "ivory"):
             images.pop(unused)
-        stone = np.asarray(images["ashlar"].resize((96, 96), Image.Resampling.LANCZOS), dtype=float)
-        images["spire-stone"] = Image.fromarray(np.uint8(stone * [0.80, 0.81, 0.82]))
-        # Slate fields with pale and green diagonal bands on the high roofs.
-        y, x = np.mgrid[:SIZE, :SIZE]
-        lines = np.minimum((x + y) % 96, (x - y) % 96)
-        v = np.asarray(images["slates"]).astype(float)
-        v[lines < 10] = v[lines < 10] * 0.78 + [33, 44, 37]
-        v[(lines >= 10) & (lines < 14)] = v[(lines >= 10) & (lines < 14)] * 0.75 + [58, 62, 55]
-        images["lozenge"] = Image.fromarray(np.uint8(np.clip(v, 0, 255)))
+        # Surface finishes in the south elevation: grey sandstone, pale roof
+        # slates and blue-green copper. Keep sunlight in the game lighting.
+        stone = np.asarray(images["ashlar"], dtype=float).mean(2) - 129
+        blocks = np.asarray(images["blocks"], dtype=float).mean(2) - 158
+
+        def grain(rgb, detail):
+            return Image.fromarray(np.uint8(np.clip(np.array(rgb) + detail[:, :, None], 0, 255)))
+
+        images["ashlar"] = grain((145, 143, 138), stone * 0.81)
+        images["blocks"] = grain((178, 172, 169), blocks * 0.70)
+        images["weathered-ashlar"] = Image.open(Path(__file__).with_name("tower-masonry.webp")).convert("RGB")
+        images["spire-stone"] = grain((104, 105, 109), stone * 0.85).resize(
+            (96, 96), Image.Resampling.LANCZOS
+        )
+        copper = np.asarray(images["verdigris"], dtype=float).mean(2) - 122
+        images["verdigris"] = grain((128, 169, 168), copper * 0.76)
+        slates = np.asarray(images["slates"], dtype=float).mean(2) - 72
+        images["slates"] = grain((115, 123, 130), slates * 0.75)
+        images["lozenge"] = Image.open(Path(__file__).with_name("patterned-slate.webp")).convert("RGB")
         for name in (
             "bell-rosettes",
             "grisaille",
@@ -178,6 +189,38 @@ def surfaces(cathedral=False, palace=None):
         images["monolith"] = Image.new("RGB", (16, 16), (178, 173, 163))
     elif palace:
         palace_materials(images, palace)
+    if cathedral:
+        for key in (
+            "parler-grille",
+            "bell-rosettes",
+            "parler-dial",
+            "grisaille",
+            "judgement-0",
+            "judgement-1",
+            "judgement-2",
+        ):
+            im = np.asarray(images[key], dtype=float)
+            grey = im @ np.array([0.26, 0.55, 0.19])
+            strength = 0.61 if key in ("parler-grille", "bell-rosettes") else 0.83
+            # Fine gilding is seen against ironwork and aged stone.
+            corrected = (grey[:, :, None] + strength * (im - grey[:, :, None])) * (
+                0.80 if key == "parler-grille" else 0.93
+            )
+            images[key] = Image.fromarray(np.uint8(np.clip(corrected, 0, 255)))
+        return Atlas(
+            1024,
+            images,
+            {
+                **STONEWORK,
+                "sandstone": (141, 138, 133),
+                "carving": (178, 175, 169),
+                "copper": (125, 164, 163),
+                "seam": (69, 91, 93),
+                "gold": (205, 177, 108),
+                "recess": (40, 43, 46),
+                "cream": (191, 188, 181),
+            },
+        )
     return Atlas(1024, images)
 
 

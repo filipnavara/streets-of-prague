@@ -1918,8 +1918,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   The western towers have octagonal belfries and tapering stone spires, with
   recessed panels, carved leaves along the ribs and stone finials.
   Above the porch, the south transept window has modelled stone tracery and inset
-  grisaille glass. The Great South Tower has a clock, gilded grille and two open
-  copper lanterns. The New Provostry and chapter houses line Vikářská. On the
+  grisaille glass. The Great South Tower has a clock, gilded grille and two arcaded
+  copper lanterns under a gilded Bohemian lion. The curved copper helmet and
+  four onion-capped turrets rise above the weathered grey stone of the shaft.
+  The New Provostry and chapter houses line Vikářská. On the
   opposite side of the cathedral, Vladislav Hall has stone cross-windows above the
   gardens. The New Royal Palace wings and Holy Cross Chapel enclose the courtyards.
   The New Royal Palace has slate roofs above the South Gardens and red-tiled

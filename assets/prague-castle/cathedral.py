@@ -179,10 +179,95 @@ def blind_gallery(f, z):
     f.ledge((a + b) / 2, z + 1.00, b - a, 0.22, 0.48, "sandstone")
 
 
+# Five outward facets of each surveyed corner stair turret, in perimeter order.
+SOUTH_TURRETS = (range(332, 337), range(358, 363), range(577, 582), range(591, 596))
+
+
+def south_masonry(f, index):
+    turret = any(index in group for group in SOUTH_TURRETS)
+    if not turret and index not in (477, 478, 480, 481, 483):
+        return False
+    a, z, b, top = f.shape.bounds
+    width = b - a
+    mid = (a + b) / 2
+    # Open the Renaissance gallery in the surveyed walls themselves. A second
+    # facade in front would leave the old stone showing through its openings.
+    f.bands.append((55.85, top + 0.05, "blocks"))
+    count = 1 if turret or width < 6 else 2
+    for j in range(count):
+        cx = a + width * (j + 0.5) / count
+        f.opening(
+            cx,
+            57.05,
+            min(width / count * 0.69, 2.78),
+            2.65,
+            style="round" if turret else "square",
+            frame=0.12,
+            depth=0.48,
+            infill="recess",
+        )
+    if not turret:
+        return False
+    f.bands.append((z - 0.05, 55.85, "weathered-ashlar"))
+    # The corner buttresses break up the shaft with weathered mouldings,
+    # slender colonnettes and pointed blind niches at successive levels.
+    for base, height in [(18.40, 15.85), (36.15, 17.90)]:
+        if base < z or width < 1.05:
+            continue
+        f.opening(
+            mid,
+            base + 0.46,
+            width * 0.64,
+            height - 1.1,
+            style="pointed",
+            frame=0.105,
+            depth=0.19,
+            infill="spire-stone",
+        )
+        f.ledge(mid, base - 0.10, width + 0.12, 0.25, 0.17, "sandstone")
+        c = f.lift([[a + 0.10, base]], 0.125)[0]
+        lathe(
+            f.mesh,
+            *c[:2],
+            [
+                (base, 0.15),
+                (base + 0.23, 0.18),
+                (base + 0.44, 0.115),
+                (base + height - 0.40, 0.103),
+                (base + height - 0.22, 0.17),
+                (base + height, 0.19),
+            ],
+            "carving",
+            7,
+        )
+    if index in (333, 335, 359, 361, 577, 580, 591, 594):
+        # Little gabled hoods step out from the shafts. Their weathered soffits
+        # and pale ridge mouldings read separately from the stone behind them.
+        for level in (31.9, 49.1):
+            if z > level or top < level + 3.2:
+                continue
+            side = width * 0.45
+            left, right, peak = f.lift([[mid - side, level], [mid + side, level], [mid, level + 2.6]], 0.29)
+            nose = f.lift([[mid, level - 0.22]], 0.90)[0]
+            m = f.mesh
+            m.face([left, nose, peak], "spire-stone")
+            m.face([nose, right, peak], "sandstone")
+            m.face([right, nose, left], "spire-stone")
+            rod(m, left, peak, 0.088, "carving", 6)
+            rod(m, right, peak, 0.088, "carving", 6)
+            pinnacle(m, *peak, 1.64, 0.18)
+    for level in (35.0, 54.91, 60.46):
+        if top > level > z:
+            f.ledge(mid, level, width + 0.10, 0.30, 0.18, "sandstone")
+    return True
+
+
 def facade(m, f, index):
     x0, z0, x1, z1 = f.shape.bounds
     w = x1 - x0
     cx = (x0 + x1) / 2
+    if south_masonry(f, index):
+        return
     if index in (449, 598):
         # These survey walls close the south porch just behind the arcade.
         for xx in (-4.33, 0.90, 6.13):
@@ -440,69 +525,154 @@ def west_spire(m, x, y):
         crocket(m, [x, y, 83.76], d, 0.71)
 
 
+def tower_lion(m, x, y, z):
+    """Small gilded rampant lion above the terminal ball, modelled on both sides."""
+
+    def p(u, v, h):
+        return np.array([x + u, y + v, z + h])
+
+    def limb(points, radii):
+        for a, b, r in zip(points, points[1:], radii):
+            rod(m, p(*a), p(*b), r, "gold", 8)
+
+    # Torso, haunch and mane overlap the limbs; the lifted forepaws and forked
+    # tail keep their distinct outlines against the sky.
+    for dx, dy, dz, profile in [
+        (0, 0, 0.66, [(0, 0.14), (0.18, 0.34), (0.58, 0.37), (0.91, 0.22)]),
+        (-0.22, 0, 1.20, [(0, 0.21), (0.29, 0.31), (0.70, 0.39), (1.00, 0.28)]),
+        (-0.40, 0, 2.00, [(0, 0.28), (0.18, 0.37), (0.44, 0.33), (0.60, 0.20)]),
+        (-0.64, 0, 2.16, [(0, 0.16), (0.10, 0.23), (0.28, 0.20)]),
+    ]:
+        lathe(m, x + dx, y + dy, [(z + dz + h, r) for h, r in profile], "gold", 10)
+    limb([(0, 0, 0.92), (0.33, 0.11, 0.58), (0.17, 0.11, 0.14), (-0.12, 0.11, 0.08)], [0.17, 0.12, 0.11])
+    limb(
+        [(-0.10, -0.11, 1.01), (-0.46, -0.10, 0.86), (-0.63, -0.10, 0.52), (-0.90, -0.10, 0.51)],
+        [0.17, 0.11, 0.09],
+    )
+    for dy, base, rise in [(0.12, 1.87, 0.56), (-0.13, 1.54, 0.12)]:
+        limb(
+            [
+                (-0.38, dy, base),
+                (-0.73, dy, base - 0.02),
+                (-0.96, dy, base + rise),
+                (-1.18, dy, base + rise + 0.09),
+            ],
+            [0.14, 0.10, 0.10],
+        )
+    for side in (-1, 1):
+        limb(
+            [
+                (0.22, 0, 1.11),
+                (0.65, side * 0.09, 1.46),
+                (0.84, side * 0.12, 1.81),
+                (0.74 + side * 0.13, side * 0.16, 2.13),
+                (0.55 + side * 0.22, side * 0.14, 2.43),
+                (0.68 + side * 0.25, side * 0.14, 2.68),
+            ],
+            [0.09, 0.09, 0.085, 0.07, 0.095],
+        )
+    for dx in (-0.59, -0.39, -0.19):
+        lathe(m, x + dx, y, [(z + 2.49, 0.09), (z + 2.65, 0.095), (z + 2.84, 0.016)], "gold", 6)
+
+
 def south_crown(m):
     x, y = -11.56, -19.6
-    for z, w, h in [(55.1, 14.5, 0.52), (58.8, 14.7, 0.46), (60.6, 15.3, 0.67)]:
-        band(m, x, y, w, w, z, h, "carving")
-    for a, b in edges(rect(x, y, 14.45, 14.45)):
-        f = plane_at(m, (a + b) / 2, unit(b - a), 14.45, 57, 61)
-        for j in range(4):
-            c = 1.86 + j * 3.58
-            hole = arch(c, 57.30, 2.45, 2.76, "round")
-            f.cuts.append(Polygon(hole))
-            f.strip(hole, hole, 0.05, -0.43, "sandstone")
-            f.fill(Polygon(hole), "shutter", -0.48, (c - 1.23, 57.3, 2.46, 2.76))
-        f.finish("blocks")
+    # The gallery cornice carries a four-sided roof, followed by a lobed
+    # octagonal helmet. Close the undersides of projecting copper eaves.
+    band(m, x, y, 14.68, 14.68, 55.74, 0.25, "sandstone")
+    band(m, x, y, 15.16, 15.16, 60.59, 0.39, "carving")
 
-    # Profile from the Great South Tower: a broad square copper pavilion, then
-    # two diminishing octagonal lanterns separated by convex and concave eaves.
-    def pavilion(profile, sides, phase=0):
-        lathe(m, x, y, profile, "verdigris", sides, phase)
-        for theta in np.arange(sides) * math.tau / sides + phase:
-            for (z, r), (h, t) in zip(profile, profile[1:]):
-                rod(
-                    m,
-                    (x + r * math.cos(theta), y + r * math.sin(theta), z),
-                    (x + t * math.cos(theta), y + t * math.sin(theta), h),
-                    0.06,
-                    "seam",
-                    5,
+    def copper(profile, sides=8, phase=math.pi / 8):
+        angles = np.arange(sides) * math.tau / sides + phase
+        ring = np.column_stack((np.cos(angles), np.sin(angles)))
+        # Each sheet bows gently between its raised seams. Keep the UVs
+        # continuous down each sheet, including where the roof changes pitch.
+        divisions = 3 if sides == 8 else 1
+        unit_ring = []
+        for a, b in edges(ring):
+            for u in np.arange(divisions) / divisions:
+                unit_ring.append(((1 - u) * a + u * b) * (1 + 0.035 * math.sin(math.pi * u)))
+        ring = np.array(unit_ring)
+        z0, z1 = profile[0][0], profile[-1][0]
+        for (base, r), (top, t) in zip(profile, profile[1:]):
+            lower = (x, y) + r * ring
+            upper = (x, y) + t * ring
+            finish = "seam" if t > r + 0.12 and top - base < 0.40 else "verdigris"
+            for i in range(len(ring)):
+                j = (i + 1) % len(ring)
+                u0 = (i % divisions) / divisions
+                u1 = u0 + 1 / divisions
+                v0, v1 = (z1 - base) / (z1 - z0), (z1 - top) / (z1 - z0)
+                m.face(
+                    [at(lower[i], base), at(lower[j], base), at(upper[j], top), at(upper[i], top)],
+                    finish,
+                    [(u0, v0), (u1, v0), (u1, v1), (u0, v1)],
                 )
+                if i % divisions == 0:
+                    rod(m, at(lower[i], base), at(upper[i], top), 0.036, "seam", 5)
+        base, r = profile[0]
+        top, t = profile[-1]
+        m.face([at(v, base) for v in ((x, y) + r * ring)[::-1]], "seam")
+        m.face([at(v, top) for v in (x, y) + t * ring], "copper")
 
-    pavilion(
-        [
-            (61.16, 9.85),
-            (61.75, 10.03),
-            (62.35, 9.34),
-            (63.0, 8.54),
-            (65.5, 6.35),
-            (66.42, 6.05),
-            (66.70, 6.26),
-            (67.02, 6.10),
-        ],
+    copper(
+        [(60.91, 10.66), (61.22, 10.80), (61.51, 10.40), (62.35, 8.20), (63.22, 7.14), (63.48, 7.02)],
         4,
         math.pi / 4,
     )
-    for xx, yy in rect(x, y, 12.5, 12.5):
-        lathe(
-            m,
-            xx,
-            yy,
-            [(60.90, 1.06), (62.3, 0.95), (63.4, 1.14), (64.26, 0.87), (65.28, 0.32), (66.1, 0.14)],
-            "copper",
-            12,
-        )
-        finial(m, xx, yy, 66.0, 2.05)
+    copper(
+        [
+            (63.28, 7.19),
+            (63.65, 7.24),
+            (64.15, 6.52),
+            (64.92, 5.70),
+            (65.32, 5.45),
+            (65.64, 5.54),
+            (65.93, 6.22),
+            (66.31, 6.50),
+            (66.89, 6.51),
+            (67.56, 6.28),
+            (68.22, 5.88),
+            (68.93, 5.21),
+            (69.59, 4.48),
+            (70.06, 4.20),
+            (70.37, 4.20),
+            (70.57, 4.47),
+            (70.84, 4.46),
+        ]
+    )
 
-    def lantern(base, height, radius):
+    def lantern(base, height, radius, bays):
         angles = np.arange(8) * math.tau / 8 + math.pi / 8
         ring = np.column_stack((x + radius * np.cos(angles), y + radius * np.sin(angles)))
+        # Set a dark interior behind the columns. The openings still have
+        # real depth and a little daylight at their oblique edges.
+        lathe(m, x, y, [(base + 0.07, radius * 0.72), (base + height - 0.06, radius * 0.72)], "recess", 16)
         for a, b in edges(ring):
             width = np.linalg.norm(b - a)
             f = plane_at(m, (a + b) / 2, unit(b - a), width, base, base + height)
-            hole = arch(width / 2, base + 0.12, width * 0.65, height - 0.40, "round")
-            f.cuts.append(Polygon(hole))
-            f.strip(hole, hole, 0.01, -0.23, "seam")
+            pitch = width / bays
+            for i in range(bays):
+                opening = arch((i + 0.5) * pitch, base + 0.24, pitch * 0.73, height - 0.55, "round")
+                f.cuts.append(Polygon(opening))
+                f.strip(opening, opening, 0.015, -0.27, "seam")
+                if i:
+                    # Paired arcade, with a smaller secondary column at the mullion.
+                    xx, yy, _ = f.lift([[i * pitch, base]], 0.06)[0]
+                    lathe(
+                        m,
+                        xx,
+                        yy,
+                        [
+                            (base, 0.14),
+                            (base + 0.30, 0.17),
+                            (base + 0.46, 0.11),
+                            (base + height - 0.51, 0.10),
+                            (base + height - 0.35, 0.18),
+                        ],
+                        "copper",
+                        8,
+                    )
             f.finish("copper")
         for xx, yy in ring:
             lathe(
@@ -510,47 +680,91 @@ def south_crown(m):
                 xx,
                 yy,
                 [
-                    (base, 0.22),
-                    (base + 0.23, 0.30),
-                    (base + 0.42, 0.18),
-                    (base + height - 0.36, 0.16),
-                    (base + height - 0.22, 0.30),
-                    (base + height, 0.24),
+                    (base, 0.24),
+                    (base + 0.25, 0.30),
+                    (base + 0.43, 0.19),
+                    (base + height - 0.45, 0.165),
+                    (base + height - 0.28, 0.27),
+                    (base + height - 0.10, 0.31),
                 ],
                 "copper",
-                8,
+                9,
             )
 
-    pavilion([(66.98, 4.55), (67.35, 4.91), (68.16, 4.65), (68.68, 4.32)], 8, math.pi / 8)
-    lantern(68.65, 6.22, 4.0)
-    pavilion(
+    lantern(70.81, 4.58, 3.95, 2)
+    copper(
         [
-            (74.84, 4.32),
-            (75.26, 4.56),
-            (76.2, 3.85),
-            (77.38, 2.86),
-            (78.2, 2.42),
-            (78.66, 2.48),
-            (79.02, 2.58),
-        ],
-        8,
-        math.pi / 8,
+            (75.34, 3.99),
+            (75.50, 4.54),
+            (75.88, 4.68),
+            (76.25, 4.48),
+            (76.95, 4.02),
+            (77.75, 3.67),
+            (78.45, 3.23),
+            (79.22, 2.45),
+            (79.75, 2.26),
+            (80.07, 2.26),
+            (80.30, 2.50),
+            (80.51, 2.48),
+        ]
     )
-    lantern(78.97, 4.74, 2.24)
-    pavilion(
+    lantern(80.49, 3.78, 2.20, 1)
+    copper(
         [
-            (83.66, 2.46),
-            (84.25, 2.65),
-            (85.05, 2.29),
-            (86.2, 1.55),
-            (87.1, 1.02),
-            (88.85, 0.47),
-            (90.46, 0.15),
-        ],
-        8,
-        math.pi / 8,
+            (84.24, 2.22),
+            (84.51, 2.68),
+            (84.87, 2.82),
+            (85.25, 2.69),
+            (85.76, 2.30),
+            (86.14, 2.00),
+            (86.32, 1.99),
+            (86.50, 2.31),
+            (86.75, 2.18),
+            (87.56, 1.49),
+            (88.55, 1.09),
+            (89.78, 0.64),
+            (91.10, 0.23),
+            (91.48, 0.16),
+        ]
     )
-    finial(m, x, y, 90.35, 5.45, True)
+    lathe(
+        m,
+        x,
+        y,
+        [(91.42, 0.17), (91.75, 0.19), (91.93, 0.35), (92.23, 0.41), (92.49, 0.27), (92.65, 0.15)],
+        "gold",
+        12,
+    )
+    tower_lion(m, x, y, 92.60)
+    rod(m, (x, y, 91.46), (x, y, 95.95), 0.052, "gold", 6)
+
+    # Four little onion helmets sit directly on the surveyed octagonal corner
+    # turrets, with a waist, round bulb, point, and a ball on a slender stem.
+    for xx, yy in [(-17.86, -25.39), (-5.30, -25.24), (-18.02, -13.85), (-5.43, -13.54)]:
+        lathe(
+            m,
+            xx,
+            yy,
+            [
+                (60.73, 1.93),
+                (61.18, 2.01),
+                (61.53, 1.84),
+                (62.25, 1.38),
+                (62.68, 1.30),
+                (63.08, 1.39),
+                (63.55, 1.67),
+                (64.21, 1.83),
+                (64.85, 1.74),
+                (65.45, 1.41),
+                (66.02, 0.97),
+                (66.64, 0.54),
+                (67.37, 0.29),
+                (68.04, 0.15),
+            ],
+            "verdigris",
+            16,
+        )
+        finial(m, xx, yy, 67.97, 2.50)
 
 
 def flyer(m, outer, inner):
