@@ -803,7 +803,8 @@ The metro ride uses its overhead cutaway camera.
 - **Indicators** (`src/blinkers.ts`): with directions on, your car's indicators flash
   amber on their own from about 4 s (at least 35 m) before each turn until you're
   through it, to the left for turning round. Glows over the car's corners, as its own
-  lamps are drawn in its shader.
+  lamps are drawn in its shader. These glows appear only in the overhead view;
+  first- and third-person views leave them hidden until the models have proper indicators.
 - **Minimap** (`src/minimap.ts`): a round map under the corner buttons, north up, about
   560 m round you: the streets you can drive (as far as they've loaded), the way the
   directions give, where it leads, the job's spot and the police. A click opens the big

@@ -3504,7 +3504,7 @@ async function main() {
     VR_SEAT.car = vr?.active ? inCar : null; VR_SEAT.frames++;
     carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
     refuse.render(carPool);
-    blinkers.update(dt, inCar, inCar ? satnav.signal(inCar.speed) : null, carPool);
+    blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null, carPool);
     skids.update(dt * scale, drawn, ground);
     steerGuide.update(dt, inCar, inCar && guideOn && !usingPad() ? held : null, (x, y) => ground(x, y, inCar), clamp(height / 120, 1, 3));
     spray.update(dt * scale, drawn, ground, renderer.domElement.height);
