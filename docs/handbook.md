@@ -225,6 +225,16 @@ stand to be seen, and tile meshes,
 instanced batches and other meshes below that leave the main pass but keep casting
 shadows (`src/occlusion.ts`, `docs/occlusion-culling.md`). On by default since 23 November 2026; `?cull=0` draws everything, for comparison.
 
+High WebGPU street views also draw opaque buildings and landmarks into
+depth before shading the scene, so ground hidden behind them can be rejected early
+(`src/buildingDepth.ts`, `src/webgpu/buildingDepth.ts`). This uses the original
+geometry and follows its visibility. It runs only for the main view, outside VR,
+and switches off when a passage, bridge or tunnel needs a cutaway. Overhead views
+keep their existing rendering. `?buildingDepth=off` disables it for comparison.
+Read this paragraph when changing tile lifetime, building shaders or render passes:
+depth helpers borrow tile geometry, release their own shaders, and never enter
+mirror, probe or shadow draws.
+
 `?farground=250` is an experiment for the street views (first person, third person and
 VR): the ground of tiles more than that many metres from the camera is left out, as the
 buildings hide it almost everywhere at street level (`FAR_GROUND` in `src/tiles.ts`). It

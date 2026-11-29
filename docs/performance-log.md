@@ -2482,3 +2482,44 @@ at 29 km/h (median/p95/p99 intervals 16.7/16.8/33.4 ms), with no renderer errors
 Driving before/after gains remain unmeasured.
 The map-pipeline suite was not run. Working records are under
 `docs/evidence/high-ultra-2026-11-29/` (ignored).
+
+## 29 November 2026 — High building depth pass
+
+Read when changing building shaders, tile disposal or the main render passes.
+High WebGPU street views now draw opaque buildings and landmarks into depth first,
+using their original geometry. This avoids shading ground hidden behind them.
+The helpers follow source visibility and borrow its geometry; they stay outside
+mirrors, probes, shadows, VR and overhead views. Cutaways use the original path.
+Ultra retains its original depth rendering and the avatar batching above.
+
+Final native-device comparisons against both optimizations disabled, Old Town
+Square, third person, clear weather, Chrome 158 WebGPU:
+
+| Case | Original FPS | Final FPS | Gain |
+|---|---:|---:|---:|
+| Pixel 5 High, 14:00, tier's 2× cap | 11.7 | 13.1 | 12.1% |
+| Apple M5 Ultra, 22:00, 2× | 46.0 | 52.6 | 14.2% |
+
+Each used 96 seconds of three-second ABBA/BAAB windows, six seconds of warm-up
+per state, all fourteen avatar variants ready, and no CPU throttling. Gains by
+order were 9.4%/14.9% on High and 14.1%/14.4% on Ultra. High's slow candidate
+window remains included. No touches or renderer errors were recorded. Pixel
+battery temperature started at 34.6 °C. Ultra's throughput drifted down during
+the run; both balanced orders gave similar gains. These are throughput results
+for these cases, rather than a guarantee for every device or view.
+
+High draws fell from 374 to 292 while triangles increased from 2.40 M to 2.54 M
+because of the extra depth draws. Ultra draws fell from 509 to 323; its shadow
+cadence can also reduce triangles per frame. Visible detail is unchanged.
+
+A small depth offset prevents precision holes on transformed landmarks; the
+unbiased prototype's timings were rejected after screenshot inspection. In a
+frozen 1440×900 frame, only five pixels differed by more than two colour levels
+with the corrected pass. Day, rain, cutaway, overhead and eye-height screenshots
+were inspected, including the Pixel. All twelve owned depth shader states were
+released after clearing the helpers. Lifecycle tests and WebGPU/WebGL graphics
+checks and the production build passed. A normally paced 15-second High drive
+at 2× reached 47 km/h with no renderer errors: 44.6 FPS, median/p95/p99 frame
+intervals 16.7/33.4/50.1 ms. This is a moving-game smoke check, not a driving
+speedup comparison. The full scenario and map-pipeline suites were not run.
+Working records remain in the ignored evidence directory above.

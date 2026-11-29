@@ -38,6 +38,7 @@ import { RestingCars } from './restingCars.ts';
 import { loadKit, FIGURE_SIZE, SCALE, WARDROBE, PEOPLE_SHADOWS, CAST_LAYER } from './figures.ts';
 import { Culler } from './occlusion.ts';
 import { LifeSize } from './lifesize.ts';
+import { BuildingDepth } from './buildingDepth.ts';
 import { Traffic, trafficWanted, roadLoad, type TrafficAgent } from './traffic.ts';
 import { StopWaiting, busStanding, tramStanding, funicularStops, funicularStanding, type WaitStop } from './stopWaiting.ts';
 import { Tours } from './tours.ts';
@@ -369,6 +370,7 @@ async function main() {
   const scene = new THREE.Scene();
   // First person: life-size people near you (lifesize.ts, rocketbox.ts), loaded the first time it's on.
   const lifeSize = new LifeSize(scene, renderer);
+  const buildingDepth = new BuildingDepth(scene, renderer, gpuBackend?.isWebGPUBackend === true);
   lifeSize.compile = (o) => {
     const was = renderer.getRenderTarget(), into = postTarget();
     try {
@@ -4123,11 +4125,12 @@ async function main() {
       const probed = renderProbe(renderer, scene, camPos.x, camGround, camPos.z, carPool.allMeshes());
       const mirrorDrawn = renderMirror(renderer, scene, camera, camGround, weather.now.wet);
       sun.shadow.needsUpdate = shadowDue;
-      if (mirrorDrawn || riverMirrorDrawn || probed) {
-        scene.matrixWorldAutoUpdate = false;
-        if (!drawPost(scene, camera)) renderer.render(scene, camera);
-        scene.matrixWorldAutoUpdate = true;
-      } else if (!drawPost(scene, camera)) renderer.render(scene, camera);
+      buildingDepth.render(world.loaded.values(), camera, fromStreet && graphics.tier === 'high', CUTAWAY.value.w, () => {
+        const update = scene.matrixWorldAutoUpdate;
+        if (mirrorDrawn || riverMirrorDrawn || probed) scene.matrixWorldAutoUpdate = false;
+        try { if (!drawPost(scene, camera)) renderer.render(scene, camera); }
+        finally { scene.matrixWorldAutoUpdate = update; }
+      });
     });
     startup.playable();
     const timed = hitches.end();
@@ -4138,7 +4141,7 @@ async function main() {
   });
 
   window.__drive = {
-    culler, hitches, tilePrograms, birds, birdsView, lifeSize, scene, camera, traffic, crowd, stopWaiting, tours, loose, looseFurniture, restingByCar, restingIndex, get resting() { return resting; }, boats, drive, walk, grid, walker, stats, world, renderer, police, brigade, refuse, health, fires, trams, ride, taxi, clock, board, busStops, busRide, metro, funicular, ferries, graphics, sound, weather, lamps, sky, skids, bikeShare, carPool, spawnWork, bags,
+    culler, hitches, tilePrograms, birds, birdsView, lifeSize, buildingDepth, scene, camera, traffic, crowd, stopWaiting, tours, loose, looseFurniture, restingByCar, restingIndex, get resting() { return resting; }, boats, drive, walk, grid, walker, stats, world, renderer, police, brigade, refuse, health, fires, trams, ride, taxi, clock, board, busStops, busRide, metro, funicular, ferries, graphics, sound, weather, lamps, sky, skids, bikeShare, carPool, spawnWork, bags,
     get car() { return inCar; },
     // (The least time between drawings of the sun's shadow map, ms: 0 for every frame.)
     get shadowMs() { return shadowMsTest ?? (graphics.sunEveryFrame ? 0 : SHADOW_MS); }, set shadowMs(ms: number | null) { shadowMsTest = ms; },
