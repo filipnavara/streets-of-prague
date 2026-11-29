@@ -1,6 +1,9 @@
 {
   "after": "v0.13.0",
   "en": [
+    "Fixed the player avatar jumping back and forth while moving in third person",
+    "Explore Prague Castle with detailed palaces, gardens and St Vitus Cathedral",
+    "New full-size bus and minibus models, plus the Kronberg Silhouette sports coupé",
     "A hard crash can bend a wheel: with Physical handling the car then pulls to that side and slows",
     "Traffic signs, lane arrows, direction boards and gantries over the main roads, and house numbers by the doors",
     "Shops, cafés and pubs on ground floors across the city, and benches, bins and other street furniture where OpenStreetMap has it",
@@ -30,6 +33,9 @@
     "The National Theatre, the Jan Hus Memorial and the Old Town Square landmarks, modelled in detail"
   ],
   "cs": [
+    "Opravené poskakování postavy při pohybu z pohledu třetí osoby",
+    "Prozkoumejte Pražský hrad s detailními paláci, zahradami a katedrálou svatého Víta",
+    "Nové modely autobusů a minibusů a sportovní kupé Kronberg Silhouette",
     "Tvrdý náraz může ohnout kolo: s fyzikálním řízením pak auto táhne na tu stranu a zpomaluje",
     "Dopravní značky, šipky v pruzích, směrové tabule a portály nad hlavními silnicemi a čísla domů u dveří",
     "Obchody, kavárny a hospody v přízemích po celém městě a lavičky, koše a další mobiliář tam, kde je zná OpenStreetMap",
