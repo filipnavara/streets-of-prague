@@ -2434,3 +2434,51 @@ tabs forward and closes failed loading/A/B pages. Local raw window records,
 comparison scripts and screenshots are in `docs/evidence/quality-tiers-2026-11-29/`
 (ignored working records). Exploratory candidates without a reliable FPS benefit
 were left out of the source changes.
+
+## 29 November 2026 — High and Ultra avatar batches
+
+Read when changing close-avatar rendering, warm-up, culling or tier transitions.
+High/Ultra WebGPU street views now share colour draws for identical avatar parts
+and merge each model's opaque shadow parts. A shared palette keeps each rig's
+current pose; clothing colours remain per instance. Original rigs still guide
+occlusion and provide fallback. Preset resolution, MSAA, population, models and
+shadow-map sizes are unchanged. Smaller tiers and WebGL retain the original path.
+
+Final matched comparisons on the Apple M5, Chrome 158 WebGPU, Old Town Square,
+third person, 2× resolution and clear weather:
+
+| Case | Original FPS | Batched FPS | FPS gain |
+|---|---:|---:|---:|
+| High, 14:00, page CPU slowed 4× | 28.7 | 31.8 | 11.0% |
+| Ultra, 22:00, native CPU | 39.8 | 46.7 | 17.3% |
+
+Each comparison used 96 seconds of three-second windows, alternating ABBA and
+BAAB blocks in one page, six seconds of warm-up per state, and all fourteen
+variants prepared before timing. High's two orders gave 9.9% and 12.1%; Ultra's
+18.1% and 16.5%. An unchanged-build ABBA control differed by 0.1%. These are
+unpaced throughput comparisons. CPU throttling slows the page's main thread,
+not a whole device. An earlier native-CPU High check gained only 2.5%
+(76.6 → 78.5 FPS); a universal 10% gain has not been established.
+
+The final Pixel 5 High comparison (Android 14, Chrome 158, the tier's 2× cap)
+gave 11.8 → 12.4 FPS, a 5.0% gain: 4.4% in ABBA blocks and 5.6% in BAAB blocks.
+It used the same 96-second method, all variants warmed, no shader errors and no
+touches; battery temperature started at 24.5 °C. Draw calls fell from 372 to 280,
+with triangle counts within 0.01%. The native High target remains open; its
+remaining frame cost needs further work despite the lower JavaScript cost.
+
+Draw calls fell from 413 to 325 on CPU-limited High and 549 to 337 on Ultra.
+Ultra also crossed the existing 24 ms shadow-update threshold, reducing shadow
+work per frame; its total triangle reduction is not removed scenery.
+
+The production build, avatar position/normal/dye/culling/fallback tests, slot and
+identity tests, both renderer graphics checks and material-sharing checks passed.
+Street-camera and lazy-load/unload/reload scenarios passed. Detailed day/night
+contact sheets and normal overhead views were inspected; tier changes refreshed
+53 original materials, and retiring the manager released its seven owned shader
+states. Tilted test cameras now request the detailed avatars they are meant to show.
+A separate normally paced 15-second High drive at 2× ran at 56.1 FPS while moving
+at 29 km/h (median/p95/p99 intervals 16.7/16.8/33.4 ms), with no renderer errors.
+Driving before/after gains remain unmeasured.
+The map-pipeline suite was not run. Working records are under
+`docs/evidence/high-ultra-2026-11-29/` (ignored).

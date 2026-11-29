@@ -8,7 +8,8 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { LIFE_SIZE, LAMP_CAST_LAYER } from './figures.ts';
-import { MOST_AVATARS, STREET_QUALITY } from './streetQuality.ts';
+import { MOST_AVATARS, STREET_QUALITY, STREET_TIERS } from './streetQuality.ts';
+import { AvatarBatches, AVATAR_BATCHING } from './avatarBatches.ts';
 import { cutAway } from './shading.ts';
 import { fireGear } from './responderGear.ts';
 import { DYES, dyeMaterial, dress, type DyeState } from './avatarDyes.ts';
@@ -120,10 +121,18 @@ export class LifeSize {
   private reserved = 0;
   private offered: number[] = []; // how far off this frame's candidates were
   private renderer: unknown;
+  private readonly batches: AvatarBatches;
+  private batchReady = new Set<number>();
+  private batchQueued = new Set<number>();
+  private batchFailed = new Map<number, string>();
+  private batchWarming = new Map<THREE.Object3D, number>();
+  private warming = 0;
   private umbrellas = new THREE.InstancedMesh(gripped(umbrellaShape()), umbrellaMaterial(), MOST);
 
   constructor(scene: THREE.Scene, renderer: unknown, private playerSeed?: number) {
     this.renderer = renderer;
+    const supportsBatches = (renderer as { backend?: { isWebGPUBackend?: boolean } } | null)?.backend?.isWebGPUBackend === true;
+    this.batches = new AvatarBatches(this.group, false, supportsBatches);
     this.group.name = 'rocketbox';
     scene.add(this.group);
     this.umbrellas.frustumCulled = false;
@@ -190,20 +199,69 @@ export class LifeSize {
     if (!this.compile || this.disposed) return;
     const copy = new THREE.Group();
     copy.add(SkeletonUtils.clone(k.template));
-    const passer = !k.role && DYES[k.name] ? this.take(kind) : undefined;
+    const batching = this.wantsBatches(), passer = batching || (!k.role && DYES[k.name]) ? this.take(kind) : undefined;
     if (passer) copy.add(passer.root);
+    this.warming++;
     try {
-      await this.compile(copy);
+      if (batching && passer) {
+        // Compile and draw the actual retained batches, with a tiny warm-up rig.
+        // A later passer-by then changes only the palette and instance count.
+        copy.scale.setScalar(1e-4); copy.position.copy(this.cam);
+        this.group.add(copy); copy.updateMatrixWorld(true);
+        this.batchWarming.set(passer.root, kind);
+        this.syncBatches(); this.batches.updateVisible();
+      }
+      await (batching && passer ? this.batches.compileOriginal(passer.root, () => this.compile!(this.group)) : this.compile(copy));
       compiled();
       copy.scale.setScalar(1e-4);
       copy.position.copy(this.cam);
       this.group.add(copy);
       await this.frames(2);
+      if (batching && this.wantsBatches()) this.batchReady.add(kind);
     } finally {
+      this.warming--;
+      if (passer) this.batchWarming.delete(passer.root);
       copy.removeFromParent();
       if (passer) { passer.root.visible = false; this.group.add(passer.root); this.spare[kind].push(passer); }
     }
   }
+
+  private wantsBatches() {
+    return this.batches.available && AVATAR_BATCHING.value && STREET_QUALITY.avatars >= STREET_TIERS.high.avatars;
+  }
+
+  private queueBatchWarm(kind: number) {
+    if (this.batchReady.has(kind) || this.batchQueued.has(kind) || this.batchFailed.has(kind)) return;
+    this.batchQueued.add(kind);
+    this.warmQueue = this.warmQueue.then(async () => {
+      if (this.wantsBatches() && !this.batchReady.has(kind)) await this.warmUp(kind, () => {});
+    }).catch(e => { this.batchFailed.set(kind, String(e?.stack ?? e)); console.warn('Avatar batches could not warm', e); })
+      .finally(() => { this.batchQueued.delete(kind); });
+  }
+
+  // Also used by the benchmark when turning batching on after an original-only load.
+  async warmBatches() {
+    await this.warmQueue;
+    if (!this.wantsBatches()) return;
+    for (let kind = 0; kind < this.kinds.length; kind++) this.queueBatchWarm(kind);
+    await this.warmQueue;
+  }
+
+  private syncBatches() {
+    const wanted = this.wantsBatches();
+    this.batches.setEnabled(wanted);
+    if (!wanted) return;
+    const ready: { root: THREE.Object3D; kind: number }[] = [];
+    for (const p of this.live.values()) {
+      if (this.batchReady.has(p.kind)) ready.push(p);
+      else if (this.warmed[p.kind]) this.queueBatchWarm(p.kind);
+    }
+    for (const [root, kind] of this.batchWarming) ready.push({ root, kind });
+    this.batches.frame(ready, kind => this.kinds[kind].template);
+  }
+
+  // Keep the original rigs as the culler's guides, then copy its colour visibility.
+  culled() { this.batches.updateVisible(); }
   private frames(n: number) {
     return new Promise<void>((done) => {
       const tick = () => { if (--n > 0) this.waiting.push(tick); else done(); };
@@ -326,12 +384,13 @@ export class LifeSize {
     }
   }
 
-  // Not in the middle of loading (so dispose() leaves nothing behind).
-  get idle() { return this.state !== 'loading' && this.pendingUniforms === 0; }
+  // Do not retire the manager's buffers while shader preparation is using them.
+  get idle() { return this.state !== 'loading' && this.pendingUniforms === 0 && this.warming === 0; }
 
   // Lets go of the avatars, their clips and textures, and stops offering to draw anyone.
   dispose() {
     this.disposed = true;
+    this.batches.dispose();
     this.middle.dispose();
     if (LIFE_SIZE.claim) LIFE_SIZE.claim = null;
     this.group.removeFromParent();
@@ -711,6 +770,7 @@ export class LifeSize {
     this.umbrellas.visible = held > 0;
     this.umbrellas.instanceMatrix.needsUpdate = true;
     if (this.umbrellas.instanceColor) this.umbrellas.instanceColor.needsUpdate = true;
+    this.syncBatches();
   }
 }
 

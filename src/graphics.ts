@@ -459,6 +459,8 @@ export class Graphics {
         const m = (o as THREE.Mesh).material;
         if (Array.isArray(m)) for (const item of m) materials.add(item);
         else if (m) materials.add(m);
+        const original = o.userData.avatarBatchMaterial as THREE.Material | undefined;
+        if (original) materials.add(original);
       });
       for (const material of materials) material.dispose();
     }

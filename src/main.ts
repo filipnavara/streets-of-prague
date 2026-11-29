@@ -369,7 +369,13 @@ async function main() {
   const scene = new THREE.Scene();
   // First person: life-size people near you (lifesize.ts, rocketbox.ts), loaded the first time it's on.
   const lifeSize = new LifeSize(scene, renderer);
-  lifeSize.compile = (o) => renderer.compileAsync(o, camera, scene);
+  lifeSize.compile = (o) => {
+    const was = renderer.getRenderTarget(), into = postTarget();
+    try {
+      if (into) renderer.setRenderTarget(into as THREE.WebGLRenderTarget);
+      return renderer.compileAsync(o, camera, scene);
+    } finally { renderer.setRenderTarget(was); }
+  };
   // (?rocketbox=0 keeps the usual figures, to compare.)
   lifeSize.enabled = params.get('rocketbox') !== '0';
   // Who you are in the street, picked now so your avatar can load with the map (the Walker
@@ -4056,8 +4062,9 @@ async function main() {
 
     dev.update();
     // (Ultra: the street round the middle of the view, for the cars to mirror.)
-    lifeSize.frame(dt, (!!eyes || above) && !underway, camera);
+    lifeSize.frame(dt, fromStreet && !underway, camera);
     if (!vr?.active) culler?.update(camera, !!eyes && !underway && !metro.active);
+    lifeSize.culled();
     hitches.render(() => {
       if (vr?.active) {
         RIVER_MIRROR.active.value = 0;
@@ -4073,6 +4080,7 @@ async function main() {
         const draw = () => {
           const at = vr.eyes();
           culler?.update(camera, at.length > 0 && !underway && !metro.active, at);
+          lifeSize.culled();
           renderer.render(scene, camera);
         };
         // Inside the car you drive its windows are left out (car.ts), as they would be

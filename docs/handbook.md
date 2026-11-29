@@ -16,6 +16,11 @@ node scripts/bench.mjs   # frame times in Chrome at a few places (options in the
 node scripts/scene.mjs run all   # test scenarios in headless Chrome (see Testing below)
 ```
 
+For an in-page performance comparison, `bench.mjs --ab-order abba` balances gradual
+drift across four timing windows; `baab` reverses that order. Use a duration containing
+complete four-window blocks. The JSON includes each window's FPS, draw calls and triangles.
+`abba-baab` alternates both orders in one page and requires complete eight-window blocks.
+
 On Windows, the same development command works in Command Prompt or PowerShell.
 Use `npm.cmd` if PowerShell blocks `npm.ps1`. The default port is 5191; set the
 `PORT` environment variable or pass `npm run dev -- --port 5192` to change it. A git
@@ -2364,6 +2369,16 @@ record the measurements, merge decisions and pending landmark asset activation.
   then each batch is drawn once, shrunk to nothing, one a frame, for the builds that
   only a draw makes (on WebGPU each batch has its own, and the shadow pass). Without
   that, its first frame built 15–18 shaders on WebGPU.
+  On WebGPU, High and Ultra also group close people with the same model and material
+  into shared colour draws, and merge each model's opaque parts for its shadow draws
+  (`src/avatarBatches.ts`, `src/webgpu/avatarBatches.ts`). Each person keeps their own
+  pose and clothing colours. Original rigs guide occlusion culling; transparent and
+  unsupported parts retain their original rendering. The retained batches are warmed
+  before they replace those originals, including after switching up from a lower tier.
+  Custom uses them with High's close-avatar budget or greater. `?avatarBatches=off`
+  keeps the original rendering for comparison. Read this part when changing avatar
+  shaders, warm-up, culling or tier transitions: replacement materials must refresh
+  with their originals, and manager-owned shader graphs must be released on disposal.
   The player's model starts loading alongside the animation clips. The player gets
   a random avatar each session and keeps it when switching between
   first and third person, including after the detailed models are freed and reloaded.

@@ -12,7 +12,7 @@
 //     [--browser chrome|chromium] [--angle metal|swiftshader (software, drawing like
 //     a desktop GPU that shades every covered pixel: for overdraw)]
 //     [--vs http://localhost:5192/ (compare with another server, taking turns)] [--fresh-browser] [--loading-frames]
-//     [--ab "window.__ab = async (on) => { … }" (awaits each toggle) [--window 2] [--warmup 2]] [--shot /tmp/look-%v-%s.png (%v = baseline/candidate, %s = scene) [--zoom 0.5]]
+//     [--ab "window.__ab = async (on) => { … }" (awaits each toggle) [--window 2] [--warmup 2] [--ab-order ab|ba|abba|baab|abba-baab]] [--shot /tmp/look-%v-%s.png (%v = baseline/candidate, %s = scene) [--zoom 0.5]]
 //     [--stalls (what each long task was: shader builds, pipelines, uploads, tile builds)]
 //     [--hitches (every frame's work recorded from the end of loading, before the player
 //       gets into the car, with no settling: cold first visits; see bench-hitches.js)
@@ -383,9 +383,14 @@ async function runScene(browser, name, base = URL_BASE) {
 }
 
 // --ab "js": the code defines window.__ab(on), which switches a change on or off in
-// the page. Off and on take turns in short windows (--window seconds, default 2) for
-// --seconds in all, so a machine that gets busier or cooler meanwhile affects both alike.
+// the page. --ab-order chooses the window order (default ab).
+// ABBA/BAAB balance a linear drift; abba-baab alternates the two within one page.
 async function abScene(page, ctx, name, close) {
+  const order = String(args['ab-order'] || 'ab'), pattern = order.replace('-', ''), win = Number(args.window || 2) * 1000;
+  const windows = Math.ceil(SECONDS * 1000 / win);
+  if (!(win > 0) || !Number.isFinite(win) || !['ab', 'ba', 'abba', 'baab', 'abba-baab'].includes(order) || (pattern.length >= 4 && windows % pattern.length !== 0)) {
+    throw new Error('--ab-order needs ab, ba, abba, baab or abba-baab, a positive window and complete balanced blocks');
+  }
   await page.evaluate(args.ab);
   // Both paths must draw before timing: shadow/MSAA changes create new pipelines,
   // which can take longer than the short gap between measurement windows.
@@ -393,17 +398,19 @@ async function abScene(page, ctx, name, close) {
     await page.evaluate(async (on) => { window.__bench.on = false; await window.__ab(on); }, on);
     await page.waitForTimeout(Number(args.warmup || 2) * 1000);
   }
-  const win = Number(args.window || 2) * 1000, sums = { off: [], on: [] };
+  const sums = { off: [], on: [] }, samples = [];
   for (let t = 0, k = 0; t < SECONDS * 1000; t += win, k++) {
-    const on = k % 2 === 1;
+    const on = pattern[k % pattern.length] === 'b';
     await page.evaluate(async (on) => { window.__bench.on = false; await window.__ab(on); }, on);
     await page.waitForTimeout(400); // (a changed shader compiles, the frame queue drains)
     await page.evaluate(() => { const b = window.__bench; for (const k of ['frames', 'js', 'render', 'gpu', 'calls', 'tris']) b[k] = []; b.on = true; });
     const t0 = Date.now();
     await page.waitForTimeout(win);
-    const res = await page.evaluate(() => { const b = window.__bench; b.on = false; return { n: b.frames.length, js: b.js, gpu: b.gpu }; });
+    const res = await page.evaluate(() => { const b = window.__bench; b.on = false; return { n: b.frames.length, js: b.js, gpu: b.gpu, calls: b.calls, tris: b.tris }; });
     if (res.n < 2) { await close(); throw new Error(`[${name}] no game frames in A/B window ${k}; refusing a suspended benchmark`); }
-    sums[on ? 'on' : 'off'].push({ fps: res.n / ((Date.now() - t0) / 1000), js: mean(res.js), gpu: res.gpu.length ? mean(res.gpu) : NaN });
+    const sample = { fps: res.n / ((Date.now() - t0) / 1000), js: mean(res.js), gpu: res.gpu.length ? mean(res.gpu) : NaN, calls: mean(res.calls), tris: mean(res.tris) };
+    sums[on ? 'on' : 'off'].push(sample);
+    samples.push({ on, ...sample });
   }
   if (args['eval-after']) {
     const out = await page.evaluate(args['eval-after']);
@@ -412,7 +419,7 @@ async function abScene(page, ctx, name, close) {
   await close();
   const agg = (xs) => ({ fps: mean(xs.map((x) => x.fps)), ms: mean(xs.map((x) => 1000 / x.fps)), js: mean(xs.map((x) => x.js)), gpu: mean(xs.map((x) => x.gpu)), each: xs.map((x) => Math.round(x.fps)).join(' ') });
   const off = agg(sums.off), on = agg(sums.on);
-  return { name, ab: true, off, on };
+  return { name, ab: true, order, off, on, windows: samples };
 }
 
 function topSelf(profile, n = 25) {

@@ -36,6 +36,7 @@ import './webgpu/soft.ts';
 import './webgpu/vehicles.ts';
 import './webgpu/figures.ts';
 import './webgpu/avatars.ts';
+import './webgpu/avatarBatches.ts';
 import './webgpu/glows.ts';
 import './webgpu/weather.ts';
 import './webgpu/underground.ts';
@@ -773,7 +774,7 @@ export function configureRenderer(renderer: WebGPURenderer) {
   // few dozen variants in all.
   const nodes = (renderer as any)._nodes;
   const decided = new WeakSet<object>();
-  const sharedGraph = (m: THREE.Material) => !!m.userData?.flatten || /^(buildings-procedural|street-facade|cut-)/.test(m.customProgramCacheKey?.() ?? '');
+  const sharedGraph = (m: THREE.Material) => !m.userData?.avatarBatchOwned && (!!m.userData?.flatten || /^(buildings-procedural|street-facade|cut-)/.test(m.customProgramCacheKey?.() ?? ''));
   const hold = (ro: { material: THREE.Material }, state: { usedTimes: number } | undefined) => {
     if (!state || decided.has(state)) return;
     decided.add(state);

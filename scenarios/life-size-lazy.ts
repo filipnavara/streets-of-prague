@@ -1,11 +1,17 @@
 import type { Scenario } from '../src/testkit.ts';
+import type { Object3D, SkinnedMesh } from 'three';
 
 interface Shell { enabled: boolean; freeAfter: number; loaded: boolean }
 const shell = () => (window.__drive as { lifeSize: Shell }).lifeSize;
-// Avatars posed in the scene (the group's first child is the umbrellas).
+// Count posed rigs, excluding instanced helpers and the batch container.
 const shown = () => {
-  const g = (window.__drive as { scene: { getObjectByName(n: string): { children: { visible: boolean }[] } | undefined } }).scene.getObjectByName('rocketbox');
-  return g ? g.children.slice(1).filter((c) => c.visible).length : 0;
+  const g = (window.__drive as { scene: { getObjectByName(n: string): Object3D | undefined } }).scene.getObjectByName('rocketbox');
+  return g ? g.children.filter(c => {
+    if (!c.visible) return false;
+    let skin = false;
+    c.traverse(o => { if ((o as SkinnedMesh).isSkinnedMesh) skin = true; });
+    return skin;
+  }).length : 0;
 };
 const until = async (t: Parameters<Scenario['run']>[0], ok: () => boolean, seconds = 30) => {
   const end = performance.now() + seconds * 1000;

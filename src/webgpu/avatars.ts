@@ -70,6 +70,11 @@ addPort(/^cut-rocketbox-dye$/, (node) => {
   dyeAfter(node, () => dyed(diffuseColor.rgb, uv().mul(512).toVar(), top, bottom));
 });
 
+addPort(/^cut-rocketbox-dye-avatar-batch$/, (node) => {
+  dyeAfter(node, () => dyed(diffuseColor.rgb, uv().mul(512).toVar(),
+    attribute('avatarTop', 'vec4'), attribute('avatarBottom', 'vec4')));
+});
+
 // The middle-distance crowd: the body's cell in the atlas (`dyeCell` on the batch's mesh,
 // scale and offset to the body texture's 512 units) and each instance's colours.
 addPort(/^street-crowd-dye$/, (node) => {

@@ -229,6 +229,12 @@ before that day's frame-count fix may be doubled.
 
 ## Performance
 
+- **Higher tiers (29 November):** WebGPU close-avatar batches preserve detailed
+  models, poses and outfits while sharing colour/shadow draws. Final M5 comparisons
+  gained 11% on CPU-limited High (4× page-CPU throttling) and 17% on Ultra at night,
+  with both window orders. Final Pixel 5 High gained 5%; native-CPU M5 High's
+  earlier gain was only 2.5%. The native High 10% target remains open.
+  See the performance log.
 - **Quality tiers (29 November):** background crowds now scale through Medium,
   Low and Lowest; WebGPU MSAA stays on High/Ultra, and Lowest has a separate
   resolution/shadow budget. Low gained 11.8% benchmark FPS on the M5 in a

@@ -67,6 +67,9 @@ export class LifeSize {
     this.avatars.frame(dt, wanted, camera, this.footGround);
   }
 
+  // Copy the main camera's visibility after occlusion culling.
+  culled() { this.avatars?.culled(); }
+
   // (For scripts: whether the avatars are in memory now.)
   get loaded() { return !!this.avatars; }
 }

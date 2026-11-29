@@ -11,6 +11,10 @@ try {
   Object.assign(STREET_QUALITY, { avatars: 2, avatarReach: 24 });
   const clips = Object.fromEntries(['idle', 'umbrella', 'arm'].map(name => [name, new THREE.AnimationClip(name, 30, [])]));
   avatars.state = 'ready';
+  avatars.warming = 1;
+  assert(!avatars.idle, 'pending shader preparation keeps its owner alive');
+  avatars.warming = 0;
+  assert(avatars.idle, 'completed shader preparation permits retirement');
   avatars.baseKinds = Array(14).fill(0);
   avatars.kinds = [{ clips, stride: {}, standing: ['idle'], template: new THREE.Group() }];
   avatars.spare = [[]];
