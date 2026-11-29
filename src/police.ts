@@ -22,7 +22,8 @@ import type { Point3 } from './guns.ts';
 // trying one. `block`: parked across the road as part of a roadblock (see roadblock.ts).
 // (`halt`: pulling up to let its officer out, see Police.crime.)
 // (`look`: where it's looking for you once they've lost you, see Police.lookout.)
-interface ChaseCar extends Follower { car: Car; calm: boolean; wrecked: boolean; gone?: boolean; reload?: number; side?: number; pit?: Pit; trick?: number; block?: Roadblock; halt?: boolean; look?: Look }
+// (`cut`: the place on the road ahead of you it's racing to, to cut you off, see Police.cutOff.)
+interface ChaseCar extends Follower { car: Car; calm: boolean; wrecked: boolean; gone?: boolean; reload?: number; side?: number; pit?: Pit; trick?: number; block?: Roadblock; halt?: boolean; look?: Look; cut?: Point2 }
 // A search for you once they've lost sight of you: from where they last knew you to be,
 // the way you were heading then (a unit vector, or 0 for a crime phoned in), seconds
 // they've been at it, whether a car has been to see the spot itself, and the street
@@ -81,25 +82,31 @@ interface PoliceOptions {
   onShot?: (from: Point3, to: Point3, hit: boolean) => void;
   // Whether a tram track runs within r m of (x, y): no roadblock there.
   trackNear?: (x: number, y: number, r: number) => boolean;
+  // People on foot within r m of (x, y) who could see a crime and phone it in.
+  onlookers?: (x: number, y: number, r: number) => Point2[];
 }
 
 // The police and your wanted level, GTA 2 style.
 //
-// Crimes build up heat, and heat is shown as stars. A crime the police see counts
-// three times as much as one somebody phones in: knocking people over, pulling
-// drivers out of their cars, wrecking traffic, ramming or stealing a police car.
+// Crimes build up heat, and heat is shown as stars: knocking people over, pulling
+// drivers out of their cars, wrecking traffic, ramming or stealing a police car, shooting.
+// One the police see counts half as much again as when somebody who saw it phones it in,
+// and a minor one (MINOR) only a third as much phoned in.
 // Speeding past a police car gets you one star: never up to 10 km/h over the limit, then
 // more and more likely, nearly certain at 30 km/h over.
 //
-// A few police cars patrol with the traffic. Once you're wanted, cars chase you along
-// the street network, more of them the more stars you have, and ram you. When you're
+// A police car patrols with the traffic round you. Once you're wanted, cars chase you along
+// the street network, more of them the more stars you have, and ram you; with two or
+// more, some go round by other streets to cut you off ahead (cutOff). When you're
 // on foot or stopped, an officer gets out and runs after you: if they reach you,
 // you're busted, unless you break away before they've had hold of you for a moment
 // or two. Stay out of their sight for a while and you lose a star at a time.
 //
 // The police only know where you are while they can see you. A crime none of them saw
-// is phoned in some seconds later, and they go to where it happened; once there,
-// they find you only if you're still in sight of them.
+// is phoned in some seconds later by those who did (or heard it: a shot, a blast), the
+// sooner the more of them there were, and nobody about, nobody calls (see witnesses).
+// The police go to where it happened and look round it the way the caller saw you go;
+// they find you only if they get you in sight again.
 // From three stars a helicopter joins in (src/helicopter.ts), and the officers draw
 // their pistols: they stop where they can see you and shoot rather than run you down.
 // From four stars they shoot from the cars as well.
@@ -113,9 +120,17 @@ interface PoliceOptions {
 
 const STARS = [1, 4, 9, 16, 25]; // heat for each star
 const BRAKED = { throttle: 0, steer: 0, handbrake: true };
-const CHASERS = [0, 1, 2, 3, 4, 6]; // police cars after you, by stars
+// Police cars after you, by stars: one at one or two (a patrol has a word with you, as
+// it were), a proper hunt from three.
+const CHASERS = [0, 1, 1, 2, 4, 6];
+// Seconds before another is sent after you, once one more is wanted (a first one, or one
+// you've wrecked or lost): this, and as much again at most, by stars. (As GTA V sends
+// more police every 10 to 20 s.)
+const SEND = [0, 10, 8, 5, 3, 2];
 const HELIS = [0, 0, 0, 1, 1, 1];
-const PATROLS = 3;
+// Patrols riding along with the traffic round you. (Real Prague has perhaps a police car
+// to a square kilometre in the centre, many of them parked; this is still more than that.)
+const PATROLS = 1;
 const RAMS = [0.15, 0.2, 0.35, 0.5, 0.7, 0.85]; // how many of the cars sent after you carry the ram frame, by stars
 const POINTS = { knock: 1, carjack: 1, wreck: 0.6, hitCop: 2, stealCop: 3, stealTram: 1.5, blowUp: 1.5, blowUpCop: 3, fareDodge: 2, gunfire: 1 };
 // What each is called in the statistics (src/telemetry.ts).
@@ -143,7 +158,15 @@ const ARMED = 3; // stars from which officers on foot shoot
 const FROM_CARS = 4; // and from which they shoot from the cars
 const RANGE = 24; // m; further off they come closer first
 const ON_DUTY = { lose: 3, crash: 0.35, drain: 0.05 }; // (drain: heat a second, below the first star)
-const REPORT = 6; // s at least before a crime the police didn't see is phoned in
+// A crime the police didn't see is phoned in REPORT s later, and up to twice REPORT_MORE
+// more over the square root of how many saw it: 10–16 s with one witness, 6–8 s with nine.
+const REPORT = 4, REPORT_MORE = 6; // s
+// Who's a witness: someone within WITNESS_SEE m with a clear view, or within WITNESS_HEAR
+// m of a crime you hear (HEARD). The minor crimes (MINOR) are phoned in for a third of
+// what they're worth, as against two thirds for the rest.
+const WITNESS_SEE = 35, WITNESS_HEAR = 120; // m
+const HEARD = new Set(['gunfire', 'blowUp', 'blowUpCop']);
+const MINOR = new Set(['wreck', 'fareDodge']);
 const GRIP = 1.4; // s an officer has to keep hold of you on foot before you're busted
 // s an officer getting out takes in the doorway (the door is fully open after 0.2 s).
 const STEP_OUT = 0.5;
@@ -190,6 +213,16 @@ const SEARCH_APART = 50; // m: two cars don't look at corners nearer each other 
 const SEARCH_TOP = 13; // m/s
 const LOOK_GIVE_UP = 45; // s to get to a spot before it looks somewhere else
 const LOOK_FOR = 6; // s
+// Cutting you off (Police.cutOff): with two cars or more after you while you drive, the
+// nearest stays on your tail and up to half of them race to places CUT_NEAR–CUT_FAR m
+// ahead along the way you're likely to drive, ones they'd get to first: reckoned at
+// CUT_PACE m/s along their way there by road, and CUT_OFF s to get going, against you at
+// your speed (CUT_SLOW at the least), with CUT_MARGIN to spare (none for the place a car
+// is on its way to already). Each to a different place, CUT_APART m from the others.
+// They look again every CUT_EVERY s, trying CUT_TRIES places each, and wait CUT_WAIT m
+// short of the place.
+const CUT_NEAR = 45, CUT_FAR = 320, CUT_PACE = 13, CUT_OFF = 1.5, CUT_SLOW = 8, CUT_MARGIN = 0.8, CUT_TRIES = 6; // m, m, m/s, s, m/s, ×
+const CUT_APART = 40, CUT_EVERY = 1.5, CUT_WAIT = 8, CUT_TOP = 27; // m, s, m, m/s
 // Officers on foot find their way round the buildings, walls and fences in the way
 // (Police.footway): over squares of FOOT_CELL m within FOOT_MARGIN m round the straight
 // line, looking at no more than FOOT_MOST of them, again when where they're going has
@@ -269,6 +302,7 @@ export class Police {
   onBusted: PoliceOptions['onBusted']; kit: FigureKit; bodyAt: NonNullable<PoliceOptions['bodyAt']>;
   height: PoliceOptions['height']; onShot: NonNullable<PoliceOptions['onShot']>;
   trackNear: NonNullable<PoliceOptions['trackNear']>;
+  onlookers: NonNullable<PoliceOptions['onlookers']>;
   private nextOfficerId = 0;
   spare: Figures[]; helis: Helicopters; heat: number; cars: ChaseCar[]; officers: Officer[];
   seen: boolean; lose: number; cool: Record<string, number>; spawnT: number; checkT: number; limit: number;
@@ -281,6 +315,11 @@ export class Police {
   block: Roadblock | null = null;
   blockT = 4;
   private spots: Spot[] = [];
+  private cutSpots: Spot[] = [];
+  // Seconds before another car is sent after you (see SEND), while one more is wanted.
+  sendT: number | null = null;
+  // Seconds before cutOff looks again.
+  cutT = 0;
   private placed: Placed[] = [];
   // Where the police think you are: where they last saw you, or where a crime was
   // phoned in from. Out of sight, that is where they go, not to you.
@@ -302,12 +341,12 @@ export class Police {
   // Looking for you, once they've lost you (see Search).
   search: Search | null = null;
 
-  constructor({ scene, drive, traffic, grid, height, rng, edgesNear, walk = undefined, walkNear = () => [], offscreen, onBusted, kit, bodyAt = () => false, onShot = () => {}, trackNear = () => false }: PoliceOptions) {
+  constructor({ scene, drive, traffic, grid, height, rng, edgesNear, walk = undefined, walkNear = () => [], offscreen, onBusted, kit, bodyAt = () => false, onShot = () => {}, trackNear = () => false, onlookers = () => [] }: PoliceOptions) {
     this.scene = scene; this.drive = drive; this.traffic = traffic; this.grid = grid;
     this.r = rng; this.edgesNear = edgesNear; this.offscreen = offscreen;
     this.paths = walk ?? null; this.walkNear = walkNear;
     this.onBusted = onBusted; this.kit = kit; this.bodyAt = bodyAt;
-    this.height = height; this.onShot = onShot; this.trackNear = trackNear;
+    this.height = height; this.onShot = onShot; this.trackNear = trackNear; this.onlookers = onlookers;
     this.spare = []; // figures of officers who've gone, to reuse
     this.helis = new Helicopters(scene, height);
     this.heat = 0;
@@ -396,7 +435,22 @@ export class Police {
       this.heat = Math.min(40, this.heat + points * 1.5);
       this.lose = 0;
       this.known = [x, y];
-    } else this.reports.push({ heat: points * 0.5, x, y, t: REPORT + this.r() * 5 });
+    } else {
+      // Phoned in by those who saw it, if anyone did.
+      const n = this.witnesses(kind, x, y);
+      if (n) this.reports.push({ heat: points * (MINOR.has(kind) ? 0.5 : 1), x, y, t: REPORT + (REPORT_MORE * (1 + this.r())) / Math.sqrt(n) });
+    }
+  }
+
+  // How many people saw a crime at (x, y), or heard it (HEARD): on foot (onlookers) or
+  // driving by. (No more than nine counted: past that, it's phoned in as soon as it is.)
+  witnesses(kind: keyof typeof POINTS, x: number, y: number) {
+    const hear = HEARD.has(kind), r = hear ? WITNESS_HEAR : WITNESS_SEE;
+    let n = 0;
+    const saw = (wx: number, wy: number) => Math.hypot(wx - x, wy - y) < r && (hear || this.clear(wx, wy, x, y));
+    for (const [wx, wy] of this.onlookers(x, y, r)) if (saw(wx, wy) && ++n >= 9) return n;
+    for (const a of this.traffic.agents) if (a.car.type !== 'police' && saw(a.car.x, a.car.y) && ++n >= 9) return n;
+    return n;
   }
 
   // You got into a police car, with its crew or one they've left to come after you on
@@ -431,6 +485,7 @@ export class Police {
     this.headed = null;
     this.search = null;
     this.block = null;
+    this.sendT = null;
     this.helis.reset();
   }
 
@@ -506,6 +561,18 @@ export class Police {
 
   nearestStreet(x: number, y: number, radius = 40): { e: DriveEdge & { mid: Polyline }; s: number; d: number } | null {
     return this.nearestWay(x, y, radius, false) as { e: DriveEdge & { mid: Polyline }; s: number; d: number } | null;
+  }
+
+  // The street you're driving along, heading (hx, hy) (a unit vector): at a crossing, the
+  // one that runs your way rather than the one across it.
+  streetAlong(x: number, y: number, hx: number, hy: number, radius = 12) {
+    let best: { e: DriveEdge & { mid: Polyline }; s: number; d: number } | null = null, least = Infinity;
+    for (const e of this.edgesNear(x, y, radius)) {
+      e.mid = e.mid || new Polyline(e.pts);
+      const p = project(e.mid, x, y), q = e.mid.at(p.s), off = p.d + 10 * (1 - Math.abs(hx * Math.cos(q.ang) + hy * Math.sin(q.ang)));
+      if (p.d < radius && off < least) { least = off; best = { e: e as DriveEdge & { mid: Polyline }, s: p.s, d: p.d }; }
+    }
+    return best;
   }
 
   // The same, with (`foot`) the footpaths an emergency vehicle may take. With a
@@ -625,14 +692,14 @@ export class Police {
 
   // ---- Cars --------------------------------------------------------------
 
-  // A new police car on a street out of view, 90–250 m from (x, y).
+  // A new police car on a street out of view, 140–300 m from (x, y).
   spawn(x: number, y: number) {
-    const edges = this.edgesNear(x, y, 250);
+    const edges = this.edgesNear(x, y, 300);
     for (let t = 0; t < 30 && edges.length; t++) {
       const e = edges[Math.floor(this.r() * edges.length)];
       if (e.bridge || e.tunnel || e.path.length < 12) continue;
       const q = e.path.at(this.r() * e.path.length), d = Math.hypot(q.x - x, q.y - y);
-      if (d < 90 || d > 250 || !this.offscreen(q.x, q.y)) continue;
+      if (d < 140 || d > 300 || !this.offscreen(q.x, q.y)) continue;
       const car = new Car('police', this.r, q.x, q.y, q.ang);
       if (car.worldSamples().some(([sx, sy]) => this.grid.at(sx, sy))) continue;
       if (this.r() < RAMS[this.stars]) car.armour();
@@ -695,15 +762,20 @@ export class Police {
       // not every frame: a search that fails has looked at thousands of streets. On
       // foot the way ends at the roadside nearest you, and the car doesn't look for a
       // new one while its officer is out.
-      if (c.crew && (p.replan < 0 || (drives && p.path && p.s > p.path.length - 6))) {
-        const to = me.car ? null : this.roadside(me.x, me.y, true, me.level);
+      // (Cutting you off, it keeps to that till cutOff looks again, should it lose sight of
+      // you for a moment meanwhile.)
+      const cut = p.cut;
+      if (c.crew && (p.replan < 0 || (drives && !cut && p.path && p.s > p.path.length - 6))) {
+        const to = cut ? { x: cut[0], y: cut[1] } : me.car ? null : this.roadside(me.x, me.y, true, me.level);
         p.path = this.route(c.x, c.y, to ? to.x : me.x, to ? to.y : me.y, true, [c.level ?? 0, me.level]);
         p.s = 0;
         p.replan = 1.2 + this.r() * 0.8;
       }
       if (!p.path) { tx = me.x; ty = me.y; want = 8; }
       else {
-        ({ tx, ty, want } = along(c, p, p.path, hunting ? SEARCH_TOP : 24));
+        ({ tx, ty, want } = along(c, p, p.path, cut ? CUT_TOP : hunting ? SEARCH_TOP : 24));
+        // Cutting you off: there, it waits for you (and goes for you once you're near, above).
+        if (cut) want = Math.min(want, clamp((Math.hypot(cut[0] - c.x, cut[1] - c.y) - CUT_WAIT) * 0.8, 0, CUT_TOP));
         // On foot: slow down for the end of the way and stop there.
         if (!drives) want = Math.min(want, clamp((p.path.length - p.s - 4) * 0.9, 0, 24));
       }
@@ -1195,8 +1267,13 @@ export class Police {
     for (const p of this.reports) {
       if ((p.t -= dt) > 0) continue;
       this.heat = Math.min(40, this.heat + p.heat);
-      // (Where it happened, not which way you went from there.)
-      if (!this.seen) { this.known = [p.x, p.y]; this.headed = null; }
+      // Where it happened, and which way you went from there as the caller saw you go, if
+      // you've gone some way.
+      if (!this.seen) {
+        const dx = me.x - p.x, dy = me.y - p.y, d = Math.hypot(dx, dy);
+        this.known = [p.x, p.y];
+        this.headed = d > 15 ? [dx / d, dy / d] : null;
+      }
     }
     this.reports = this.reports.filter((p) => p.t > 0);
     if (me.duty && this.stars === 0) this.heat = Math.max(0, this.heat - ON_DUTY.drain * dt);
@@ -1224,10 +1301,11 @@ export class Police {
       this.enlist(a.car);
       chasing = this.chasing;
     }
-    if (chasing.length < want && this.spawnT < 0) {
-      this.spawnT = 1.5;
-      this.spawn(goal.x, goal.y);
-    }
+    // Others are sent after a while (SEND), from out of sight further off.
+    if (chasing.length < want) {
+      if (this.sendT === null) this.sendT = SEND[this.stars] * (1 + this.r());
+      else if ((this.sendT -= dt) < 0) this.sendT = this.spawn(goal.x, goal.y) ? null : 1.5;
+    } else this.sendT = null;
     if (chasing.length > want) {
       const far = [...chasing].sort((a, b) => Math.hypot(b.car.x - goal.x, b.car.y - goal.y) - Math.hypot(a.car.x - goal.x, a.car.y - goal.y));
       for (const p of far.slice(0, chasing.length - want)) p.calm = true;
@@ -1241,6 +1319,10 @@ export class Police {
       this.blockT = 1.5;
       if (this.stars >= BLOCK_FROM && this.seen && me.car && !me.level && me.speed > 6) this.roadblock(me);
     }
+
+    // Cars ahead of you to cut you off.
+    this.cutT -= dt;
+    if (this.cutT < 0) { this.cutT = CUT_EVERY; this.cutOff(me); }
 
     for (const p of this.cars) {
       const c = p.car;
@@ -1275,6 +1357,62 @@ export class Police {
     for (const o of this.officers) this.walk(o, dt, me, goal);
     for (const o of this.officers) if (o.gone) this.dismiss(o);
     this.officers = this.officers.filter((o) => !o.gone);
+  }
+
+  // ---- Cutting you off ----------------------------------------------------
+
+  // Which of the cars after you go ahead to cut you off, and where to (ChaseCar.cut):
+  // see CUT_NEAR. A place it already has it keeps while it's still ahead of you and it's
+  // in time, or it's there waiting for you; you turn off, and it looks again.
+  cutOff(me: PlayerTarget) {
+    const ch = this.chasing.filter((p) => p.car.crew && !p.halt);
+    for (const p of this.cars) if (!ch.includes(p)) p.cut = undefined;
+    const st = this.seen && me.car && ch.length >= 2 && me.speed > 4 ? (this.sync(), this.streetAlong(me.x, me.y, me.vx / me.speed, me.vy / me.speed)) : null;
+    if (!st) { for (const p of ch) p.cut = undefined; return; }
+    const q = st.e.mid.at(st.s), fwd = me.vx * Math.cos(q.ang) + me.vy * Math.sin(q.ang) >= 0;
+    const spots = ahead(st.e, st.s, fwd, this.links, CUT_NEAR, CUT_FAR, this.cutSpots);
+    const d = (p: ChaseCar) => Math.hypot(p.car.x - me.x, p.car.y - me.y), slow = Math.max(me.speed, CUT_SLOW);
+    const order = [...ch].sort((a, b) => d(a) - d(b)), taken: Point2[] = [];
+    const most = Math.floor(ch.length / 2);
+    order.forEach((p, i) => {
+      const c = p.car, had = p.cut;
+      p.cut = undefined;
+      if (i === 0 || taken.length >= most || p.pit) { if (had) p.replan = 0; return; }
+      // In time by road: the way it has (to the place it has), or a new one.
+      const time = (sp: Spot) => (sp.d / slow) * CUT_MARGIN;
+      const free = (sp: Spot) => !taken.some((t) => Math.hypot(t[0] - sp.x, t[1] - sp.y) < CUT_APART);
+      // (There and waiting, with you still to come: you're too near for it to be among the
+      // places ahead by now.)
+      const waiting = had && Math.hypot(c.x - had[0], c.y - had[1]) < CUT_WAIT + 6 && (had[0] - me.x) * me.vx + (had[1] - me.y) * me.vy > 0;
+      const kept = had && p.path && spots.find((sp) => Math.hypot(sp.x - had[0], sp.y - had[1]) < 12 && free(sp));
+      if (waiting || (kept && (p.path!.length - p.s) / CUT_PACE < time(kept) / CUT_MARGIN)) { p.cut = had; taken.push(had!); return; }
+      let tries = 0;
+      for (const sp of spots) {
+        // (The straight line there is the least it could be.)
+        if (!free(sp) || Math.hypot(sp.x - c.x, sp.y - c.y) / CUT_PACE + CUT_OFF >= time(sp)) continue;
+        if (tries++ >= CUT_TRIES) break;
+        const way = this.route(c.x, c.y, sp.x, sp.y, true, [c.level ?? 0, me.level]);
+        if (!way || way.length / CUT_PACE + CUT_OFF >= time(sp) || this.behindYou(way, spots, time)) continue;
+        p.cut = [sp.x, sp.y];
+        p.path = way;
+        p.s = 0;
+        p.replan = 1.2 + this.r() * 0.8;
+        taken.push([sp.x, sp.y]);
+        return;
+      }
+      if (had) p.replan = 0;
+    });
+  }
+
+  // Whether a way to a place ahead of you comes onto your own way after you've gone by:
+  // that's following you, not cutting you off. (Where it first gets to your way, it has to
+  // be there first, in `time`.)
+  private behindYou(way: Polyline, spots: Spot[], time: (sp: Spot) => number) {
+    for (let k = 0; k < way.length; k += 6) {
+      const q = way.at(k), on = spots.find((sp) => Math.hypot(sp.x - q.x, sp.y - q.y) < 7);
+      if (on) return k / CUT_PACE + CUT_OFF >= time(on);
+    }
+    return false;
   }
 
   // ---- Searching ----------------------------------------------------------

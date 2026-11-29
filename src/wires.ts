@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Point2 } from './map/geo.ts';
-import { fall, type Post } from './posts.ts';
+import type { Post } from './posts.ts';
+import { looseFurniture } from './looseFurniture.ts';
 
 // The trams' overhead wires, built with each tile from its tram tracks and buildings.
 // A contact wire runs over every track at WIRE above the rails (where the trams'
@@ -10,7 +11,8 @@ import { fall, type Post } from './posts.ts';
 // Each end of it is held as in Prague: anchored to the front of a building when there
 // is one close enough (in the old town's narrow streets most are), otherwise on a
 // steel pole beside the outermost track. A pole is one of the posts a car can knock
-// over (posts.ts): its span wire comes down with it.
+// over (posts.ts): its span wire comes down with it, and the pole is thrown as a loose
+// body (looseFurniture.launch) that tumbles and lands however it falls.
 
 const WIRE = 5.6; // m above the rails
 const SPAN = 30; // m between supports along a track
@@ -25,6 +27,8 @@ const SAG = 0.35; // m the span wire sags in the middle
 // would thin out to nothing between the pixels.
 const THICK = 0.06;
 const POLE_R = 0.18, TOUGH = 9, GIVE = 0.5; // a pole: its radius at the foot, how hard a hit knocks it over, how much it slows the car
+const POLE_MASS = 400; // kg, a steel traction pole
+let thrown = 0; // the bodies of the poles knocked over, numbered
 
 // A pole standing on its foot at the origin, for one that is falling.
 let fallen: THREE.BufferGeometry | null = null;
@@ -32,7 +36,6 @@ const poleGeometry = () => fallen ||= mergeGeometries([
   new THREE.CylinderGeometry(0.12, POLE_R, POLE_H, 8).translate(0, POLE_H / 2, 0).toNonIndexed(),
   new THREE.SphereGeometry(0.18, 8, 4).translate(0, POLE_H, 0).toNonIndexed(),
 ]);
-const axis = new THREE.Vector3();
 
 type HeightAt = (x: number, y: number) => number;
 interface Seg { ax: number; ay: number; bx: number; by: number }
@@ -191,7 +194,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
     out.push(poleMesh);
   }
   // Knocked over: the pole and its span wire gone from the tile's meshes, and in its
-  // place one that falls the way it was hit (drawn with the tile, so gone with it).
+  // place one drawn where its body has taken it (drawn with the tile, so gone with it).
   const collapse = (mesh: THREE.Mesh | null, from: number, to: number) => {
     if (!mesh || to <= from) return;
     const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
@@ -199,7 +202,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
     pos.needsUpdate = true;
   };
   for (const s of standing) {
-    s.post.knocked = (p) => {
+    s.post.knocked = (p, speed) => {
       collapse(poleMesh, s.from, s.to);
       collapse(wireMesh, s.span[0], s.span[1]);
       const parent = poleMesh?.parent;
@@ -208,15 +211,16 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
       m.castShadow = true;
       m.frustumCulled = false;
       m.matrixAutoUpdate = false;
-      m.position.set(s.x, s.z, -s.y);
-      const ang = p.down?.ang ?? 0;
-      const place = () => {
-        m.quaternion.setFromAxisAngle(axis.set(-Math.sin(ang), 0, -Math.cos(ang)), fall(p, performance.now()));
-        m.updateMatrix();
-        m.matrixWorld.copy(m.matrix); // (the tile's group is where the world is, and never moves)
-      };
-      place();
-      m.onBeforeRender = place;
+      const rest = new THREE.Matrix4().makeTranslation(s.x, s.z, -s.y);
+      m.matrix.copy(rest);
+      m.matrixWorld.copy(rest); // (the tile's group is where the world is, and never moves)
+      p.loose = 'wire:' + thrown++;
+      looseFurniture.launch({
+        tile: p.loose, from: [s.x, s.y], middle: new THREE.Vector3(s.x, s.z + POLE_H / 2, -s.y), half: new THREE.Vector3(POLE_R, POLE_H / 2, POLE_R),
+        mass: POLE_MASS, sound: 'post', ground: s.z, ang: p.down?.ang ?? 0, speed, keep: 0.5,
+        put: (moved) => { m.matrix.multiplyMatrices(moved, rest); m.matrixWorld.copy(m.matrix); },
+      });
+      m.onBeforeRender = () => m.matrixWorld.copy(m.matrix);
       parent.add(m);
     };
   }

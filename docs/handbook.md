@@ -536,9 +536,9 @@ where IPR's survey has a powered sign), zones, speed and vehicle limits and turn
 lanes before a junction have their painted arrows. On the main roads, arrow plates at the
 junctions, and boards or gantries over the lanes before them, show where each way leads
 (`docs/traffic-signs.md`).
-Higher up, now and then an air conditioner hangs on brackets under a window, mostly on
-functionalist and panel fronts, and once in a while a satellite dish beside one
-(`airConditioner`, `satelliteDish`).
+Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
+and panel fronts (`satelliteDish`). Wall air conditioners are modelled (`airConditioner`)
+but hidden for now, being rarely seen in Prague (`SHOW_AIR_CONDITIONERS`).
 On about a fifth of the first-floor windows of older houses stands a box of red and white
 geraniums (`windowBox`); while the trees are bare it holds only earth.
 
@@ -1013,18 +1013,26 @@ The metro ride uses its overhead cutaway camera.
   (`src/shelterGlass.ts`).
 - **Lamp posts** go over when a car hits one at about 18 km/h, and come loose: the pole
   is thrown on, tumbles and lies where it lands, its light out (`src/lamps.ts`,
-  `looseFurniture.launch`). The tram wires' poles still fall as before, scripted, with
-  their span wire.
+  `looseFurniture.launch`). A tram wire's steel pole goes the same way at about 32 km/h,
+  bringing its span wire down (`src/wires.ts`; `scenarios/wire-pole-knock.ts`).
 - **Lamps.** A hard knock (from about 16 km/h) smashes the headlamp or tail lamp it lands
   on, which then stays dark and lights nothing at night; the headlamps behind a police
   ram frame never break. The tail lamps light up when a car brakes, by day as well
   (`knock` in `src/car.ts`, the pools of light in `src/lamps.ts`).
 - **Police.** Knocking people over, pulling drivers out of their cars, wrecking
   traffic, ramming or stealing a police car and speeding past the police (20 km/h over
-  the limit) earn stars, up to five; crimes the police see count three times as much.
-  A crime none of them saw is phoned in six to eleven seconds later, and they go to
-  where it happened rather than to you: the police only know where you are while they
-  can see you, and otherwise make for where they last saw you. Within 8 m they notice you
+  the limit) earn stars, up to five. One police car patrols in the traffic round you.
+  Once you're wanted, one car comes after you at one or two stars, two at three, four at
+  four and six at five; another is sent 10–20 s after it's wanted at one star, down to
+  2–4 s at five, from 140–300 m off (`CHASERS`, `SEND`, roughly as GTA V sends more
+  police every 10–20 s). A crime none of them saw is phoned in by whoever saw it (within
+  35 m, in view) or heard it (a shot or a blast, within 120 m): with one witness 10–16 s
+  later, with nine 6–8 s, and with nobody about not at all (`Police.witnesses`, scenario
+  `police-witness`). Phoned in, it counts two thirds of what it would if the police saw
+  it, so a carjacking or a shot is still a star; a wrecked car or a dodged fare counts a
+  third. They go to where it happened rather than to you, and search round it the way
+  the caller saw you go: the police only know where you are while they can see you, and
+  otherwise make for where they last saw you. Within 8 m they notice you
   whatever is between; further off they need a clear line, a car that isn't after you
   yet sees behind it only within 30 m, and nobody sees you on another level (from the
   street over the tunnel you're in). The dark, mist and rain or snow bring their sight
@@ -1035,8 +1043,13 @@ The metro ride uses its overhead cutaway camera.
   about 45 km/h. Officers out on foot look round the spot for a few seconds and go back
   to their car, and the helicopter sweeps its light round it.
   Police cars chase you along the streets and ram you; one stuck behind another goes
-  round it to come up alongside you rather than ramming it. Some carry a ram frame on the
-  nose, more of them the more stars you have. From two stars, when you're doing more than
+  round it to come up alongside you rather than ramming it. With two or more after you
+  while you drive, the nearest stays on your tail and up to half of them go round by
+  other streets to cut you off (`Police.cutOff`, scenario `police-cutoff`): each to a
+  different place 45–320 m ahead on the way you're likely to drive, one it reckons
+  it gets to well before you, and waits there to go for you as you come. Turn off and
+  they look again; if nowhere is in time, it comes after you instead. Some carry a ram
+  frame on the nose, more of them the more stars you have. From two stars, when you're doing more than
   about 30 km/h, a car behind you now and then tries a PIT manoeuvre (`pitting` in
   `src/police.ts`, more often with more stars, `PITS` and `PIT_REST`): it pulls up beside
   your back wheels, keeps pace, then steers into your rear quarter. A blow from the side
@@ -2606,8 +2619,8 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Posts** (`src/posts.ts`): the wires' poles and the lamp posts are solid, and nobody
   parks round one. Drive into one slowly and you bounce off; hit a lamp post at more
   than 18 km/h or a wire pole at more than 32 km/h and it goes over the way you were
-  going, and you carry on slowed. A fallen lamp goes dark, and a fallen wire pole
-  brings its span wire down with it.
+  going, and you carry on slowed. Either is thrown on as a loose body and lies where it
+  lands. A fallen lamp goes dark, and a fallen wire pole brings its span wire down with it.
 - **Fences and hedges** (`src/fences.ts`, `src/map/fences.ts`): OSM's `barrier=fence` and
   `barrier=hedge` lines are cut into sections of up to 3 m, drawn as pickets between two
   rails and as a leafy box (a tagged `height` is used, else 1.2 m and 1.5 m). From
@@ -2751,8 +2764,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   the stream plays or fails.
 - **Police** patrol with the traffic. Chasing cars find their way with an A* search over
   the street graph (both ways along every street) and drive it with the same physics as
-  your car; within 40 m and in sight of your car they head straight for it. After you
-  on foot, the route ends in the traffic lane nearest you, clear of the parked cars,
+  your car; within 40 m and in sight of your car they head straight for it. Which car
+  cuts you off, and where, is looked at every 1.5 s: the places ahead are the ones a
+  roadblock would pick from (`ahead` in `src/roadblock.ts`), and a car is sent to one
+  only if its A* way there, at 13 m/s plus a moment to set off, gets there with a fifth
+  of your time to spare, and first comes onto your road ahead of you rather than behind
+  (`CUT_PACE`, `CUT_MARGIN`).
+  After you on foot, the route ends in the traffic lane nearest you, clear of the parked cars,
   and a car that finds another police car already stopped just ahead waits behind
   it. What the police see
   is checked with rays over the collision grid; the helicopter needs no line of sight.

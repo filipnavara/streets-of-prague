@@ -36,7 +36,8 @@ export const MAPPED: Record<string, FurnitureKind> = {
   stolperstein: KIND.stolperstein, bench: KIND.bench, cabinet: KIND.cabinet, 'advertising column': KIND.advertisingColumn,
   'poster case': KIND.posterCase, 'drinking fountain': KIND.drinkingFountain,
 };
-export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number }
+// `slope`: for a piece lying in the ground, how much the ground rises a metre east and north.
+export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2 }
 export interface FurnitureInstances { matrices: Float32Array[]; spots: FurnitureSpot[] }
 export interface FurnitureData extends TreeTileData {
   walk: RawStreetEdge[];
@@ -81,8 +82,8 @@ export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[],
 
 // A surveyed tree planted in paving (no mapped green under it, and a road within
 // GRATE_ROAD or a paved square round it) has a cast-iron grate round its foot, square to
-// the nearest road it finds.
-const GRATE_ROAD = 7;
+// the nearest road it finds. It lies in the plane of the pavement round it.
+const GRATE_ROAD = 7, GRATE_HALF = 0.6;
 export function treeGrates(trees: readonly (readonly (number | undefined)[])[], areas: Record<string, Polygons | undefined>, onRoad: (x: number, y: number) => boolean,
   box: Bounds, height: (x: number, y: number) => number) {
   const green = onPolygons(["park", "garden", "lawn", "verge", "meadow", "field", "wood", "orchard", "cover_grass", "dtm_green", "dtm_garden", "dtm_wood", "dtm_yard", "dtm_pitch", "bare",
@@ -98,7 +99,15 @@ export function treeGrates(trees: readonly (readonly (number | undefined)[])[], 
       if (onRoad(x + Math.cos(a) * r, y + Math.sin(a) * r)) { angle = a; break; }
     }
     if (Number.isNaN(angle) && !square(x, y)) continue;
-    out.push({ kind: KIND.treeGrate, x, y, z: height(x, y), angle: Number.isNaN(angle) ? 0 : angle });
+    const z = height(x, y);
+    // The ground's rise a metre along an axis: the gentler of the two sides, so a kerb's
+    // step on one side doesn't tip the grate into the road.
+    const rise = (dx: number, dy: number) => {
+      const a = (height(x + dx * GRATE_HALF, y + dy * GRATE_HALF) - z) / GRATE_HALF, b = (z - height(x - dx * GRATE_HALF, y - dy * GRATE_HALF)) / GRATE_HALF;
+      const gentler = Math.abs(a) < Math.abs(b) ? a : b;
+      return Number.isFinite(gentler) ? gentler : 0;
+    };
+    out.push({ kind: KIND.treeGrate, x, y, z, angle: Number.isNaN(angle) ? 0 : angle, slope: [rise(1, 0), rise(0, 1)] });
   }
   return out;
 }
@@ -226,7 +235,15 @@ export function furnitureMatrices(spots: FurnitureSpot[]) {
   return Array.from({ length: FURNITURE_KINDS }, (_, kind) => {
     const own = spots.filter(p => p.kind === kind), out = new Float32Array(own.length * 16);
     const m = new THREE.Matrix4();
-    own.forEach((p, i) => { m.makeRotationY(p.angle); m.setPosition(p.x, p.z - 0.04, -p.y); m.toArray(out, i * 16); });
+    own.forEach((p, i) => {
+      m.makeRotationY(p.angle); m.setPosition(p.x, p.z - 0.04, -p.y);
+      if (p.slope) {
+        // Sheared to the ground's plane (north is -z): the footprint and uprights stay as they were.
+        const [east, north] = p.slope, e = m.elements;
+        e[1] = east * e[0] - north * e[2]; e[9] = east * e[8] - north * e[10];
+      }
+      m.toArray(out, i * 16);
+    });
     return out;
   });
 }

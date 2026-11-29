@@ -46,10 +46,12 @@ export default {
 
     // ---- The search: two cars after you, who last knew you to be here, and you well away.
     // (Staged: cars left to spawn and find you by themselves made the checks a matter of luck.)
-    const spawn = P.spawn;
+    // (Three stars for two cars; no helicopter, which would find you from the air.)
+    const spawn = P.spawn, heli = P.helis.update;
     P.spawn = () => false;
+    P.helis.update = () => {};
     try {
-      t.set({ stars: 2 });
+      t.set({ stars: 3 });
       P.reset();
       const at = { x: w.x, y: w.y };
       const away = Array.from({ length: 72 }, (_, i) => [at.x + Math.cos(i * 0.35) * (240 + i), at.y + Math.sin(i * 0.35) * (240 + i)])
@@ -74,7 +76,7 @@ export default {
         { seen: P.seen, off: s && Math.round(Math.hypot(s.x - at.x, s.y - at.y)) });
       if (!s) return;
       let fast = 0, spread = false, spot1 = false, looked = 0;
-      for (let i = 0; i < 24 && P.search === s; i++) {
+      for (let i = 0; i < 36 && P.search === s; i++) {
         await t.wait(0.5);
         const hunting = P.chasing.filter((p) => p.look?.of === s);
         for (const p of hunting) fast = Math.max(fast, p.car.speed);
@@ -90,6 +92,7 @@ export default {
       t.check('somewhere has been looked at', s.checked || s.been.size > 0, { checked: s.checked, corners: s.been.size, officersLooked: +looked.toFixed(1), stillAfter: P.chasing.map((p) => Math.round(Math.hypot(p.car.x - (p.look?.x ?? p.car.x), p.car.y - (p.look?.y ?? p.car.y)))) });
     } finally {
       P.spawn = spawn;
+      P.helis.update = heli;
       t.set({ stars: 0 });
     }
   },

@@ -183,6 +183,20 @@ export class LifeSize {
     const player = this.playerSeed === undefined ? undefined : this.baseKinds[this.playerSeed % AVATARS.length];
     return this.warmKind(player ?? 0);
   }
+  // Someone else picked to be you (characters.ts) after your avatar was in: the old one
+  // goes back among the spares and the next frame dresses you as the new one.
+  setPlayer(seed: number) {
+    this.playerSeed = seed;
+    for (const [key, p] of this.live) {
+      if (!p.self) continue;
+      p.gaze?.release();
+      p.footing?.release();
+      p.root.visible = false;
+      this.live.delete(key);
+      this.spare[p.kind].push(p);
+    }
+    void this.warm();
+  }
   private warmKind(kind: number) {
     let w = this.compiled.get(kind);
     if (!w && this.kinds[kind]) {

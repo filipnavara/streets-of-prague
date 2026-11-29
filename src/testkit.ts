@@ -984,10 +984,11 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // The nearest standing post (lamp, pole) within r m, and how to reach it.
     // `runUp`: the nearest one your car has a clear run of that many metres up to (see
     // aimAt, which this leaves the car set for, `beyond` too): a lamp between parked cars has none.
-    post(r = 60, runUp = 0, beyond = 0): Post | null {
+    // `which`: only the posts it's true of.
+    post(r = 60, runUp = 0, beyond = 0, which: (p: Post) => boolean = () => true): Post | null {
       const m = g.me();
       // (Lamp posts and the tram wires' poles: not the signs, trees and the rest, which are posts too.)
-      const near = posts.near(m.x, m.y, r).filter((p) => !p.down && p.shades !== false).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
+      const near = posts.near(m.x, m.y, r).filter((p) => !p.down && p.shades !== false && which(p)).sort((a, b) => Math.hypot(a.x - m.x, a.y - m.y) - Math.hypot(b.x - m.x, b.y - m.y));
       if (!runUp) return near[0] ?? null;
       for (const p of near) { try { return kit.aimAt(p, runUp, beyond); } catch { /* the next one */ } }
       return null;

@@ -257,6 +257,10 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
 - **Character portraits** (`portraits/sheetN.webp` → `public/portraits/`): generated
   with ChatGPT; faces that came out too alike were redone one by one with Codex
   (`portraits/faces/`). `portraits/cut.py` cuts them out.
+- **Playable avatars' portraits** (`portraits/avatars/<id>.png` → `public/portraits/avatars/`):
+  generated with OpenAI's image models through Codex from `portraits/avatars/prompt.txt`,
+  with three of the loading screen's portraits for the style and each Rocketbox avatar
+  photographed in the game for who they are. `portraits/avatars/pack.py` packs them.
 - **Street-level hedges and grass** (`hedges/cluster.webp`, `hedges/face.webp` → `public/hedge-leaves.webp`, `public/hedge-face.webp`; `grass/blades.webp` → `public/grass-blades.webp`): generated for the game with OpenAI's image models through Codex. The prompts are beside the pictures (`cluster.txt`, `face.txt`, `blades.txt`); `build.py` in each folder packs them.
 - **Street-level setts** (`ground/setts.py` → `public/street-setts.webp`): [Cobblestone Pavement by Charlotte Baglioni, Poly Haven](https://polyhaven.com/a/cobblestone_pavement), CC0. The 2.5 m scan supplies stone reflectance, joint shading and normals.
 - **Pavement mosaic** (`ground/pavement.py` → `public/street-mosaic.webp` and `public/street-mosaic-relief.webp`): original procedural limestone cubes at the six-centimetre size described in the city’s [public-space guide](https://praha.eu/documents/42395/71960/mhmp_verejne_prostranstvi_2022_08_19_web.pdf/4ead22ca-2a90-4314-0a5a-639093405d73). The layout on each stretch is inferred.

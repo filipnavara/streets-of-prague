@@ -11,7 +11,14 @@ import type { FootGround } from './playerFooting.ts';
 export class LifeSize {
   footGround?: FootGround;
   enabled = true;
-  playerSeed?: number;
+  // Who you are (main.ts, from the start screen's Character): told to the avatars too if
+  // they're in already.
+  private seed?: number;
+  get playerSeed() { return this.seed; }
+  set playerSeed(seed: number | undefined) {
+    this.seed = seed;
+    if (seed !== undefined) this.avatars?.setPlayer(seed);
+  }
   freeAfter = 120; // seconds out of first person (shorter in tests)
   // Compiles an object's shaders (renderer.compileAsync): the avatars' and the street
   // crowd's are compiled with it before anyone is drawn in them, however the game was opened.

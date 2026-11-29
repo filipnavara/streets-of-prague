@@ -356,6 +356,52 @@
       .sm-stop:hover, .sm-stop:focus-visible { border-color: var(--poster-paper); outline: none; }
       .sm-stop[hidden] { display: none; }
       @media (max-width: 520px) { .sm-bar { flex-wrap: wrap; } .sm-text { flex-basis: 100%; } }
+      /* Who you are (src/characters.ts): the loading poster again, with the cast's heads on
+         the dark wedge and the one in view large at the right, cut from a print over the band. */
+      .ls-chip-face { height: 1.7em; width: auto; vertical-align: middle; margin: -0.45em 0.45em -0.35em -0.7em; }
+      .cp { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: var(--poster-black); color: var(--poster-paper); font: max(calc(2.4 * var(--u)), 14px)/1.1 'Bebas Neue', sans-serif; letter-spacing: 0.05em; }
+      .cp::backdrop { background: var(--poster-black); }
+      .cp-sky { position: absolute; inset: 0; background: center 70% / cover repeat-x; opacity: 0.7; }
+      .cp-wedge { position: absolute; inset: 0; background: var(--poster-black); clip-path: polygon(0 0, 60% 0, 50% 100%, 0 100%); opacity: 0.94; }
+      .cp-hero { position: absolute; right: 3vw; bottom: 9vh; top: 5vh; width: 40vw; display: flex; justify-content: center; align-items: flex-end; pointer-events: none; }
+      .cp-cut { position: relative; height: 100%; display: flex; align-items: flex-end; justify-content: center;
+        filter: drop-shadow(0.5vh 0 0 var(--poster-paper)) drop-shadow(-0.5vh 0 0 var(--poster-paper)) drop-shadow(0 -0.5vh 0 var(--poster-paper)) drop-shadow(1.2vh 1.2vh 0 rgba(20, 13, 12, 0.55)); }
+      .cp-big { height: 100%; width: auto; max-width: 40vw; object-fit: contain; object-position: bottom; clip-path: polygon(0 -50%, 100% -50%, 100% 22%, 94% 100%, 6% 100%, 0 22%); }
+      .cp-big.in { animation: cp-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+      @keyframes cp-in { from { opacity: 0; transform: translateY(3vh); } }
+      .cp-big[hidden], .cp-unknown[hidden] { display: none; }
+      .cp-unknown { align-self: center; font: min(56vh, 34vw)/1 'Bebas Neue', sans-serif; color: var(--poster-paper); text-shadow: 2vh 2vh 0 var(--poster-red); }
+      .cp-stripe { position: absolute; left: 0; right: 0; bottom: 21vh; height: 1.4vh; background: var(--poster-paper); transform-origin: left; transform: rotate(-4deg) scaleX(1.2); pointer-events: none; }
+      .cp-band { position: absolute; left: -5%; right: -5%; bottom: -14vh; height: 36vh; background: var(--poster-red); transform: rotate(-4deg); box-shadow: 0 -2vh 0 var(--poster-black); pointer-events: none; }
+      .cp-side { position: absolute; z-index: 1; left: 5vw; top: calc(5 * var(--u) + 0.25 * var(--slack)); bottom: 3vh; width: min(50vw, calc(80 * var(--u))); display: flex; flex-direction: column; gap: calc(2 * var(--u)); }
+      .cp-title { margin: 0; font: calc(8.5 * var(--u))/0.9 'Bebas Neue', sans-serif; letter-spacing: 0.01em; font-weight: normal; text-shadow: calc(0.5 * var(--u)) calc(0.5 * var(--u)) 0 var(--poster-red); }
+      .cp-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: calc(1.2 * var(--u)); padding: 0.4em; margin: -0.4em; overflow-y: auto; scrollbar-color: var(--poster-paper) rgba(236, 228, 214, 0.14); }
+      .cp-tile { position: relative; aspect-ratio: 1; padding: 0; overflow: hidden; cursor: pointer; background: #2c2220; border: max(calc(0.35 * var(--u)), 2px) solid rgba(236, 228, 214, 0.3); transition: border-color 0.12s, transform 0.12s, box-shadow 0.12s; -webkit-tap-highlight-color: transparent; }
+      .cp-tile img { display: block; width: 100%; height: 100%; filter: saturate(0.55) brightness(0.8); transition: filter 0.15s; }
+      .cp-tile:hover, .cp-tile:focus-visible { border-color: var(--poster-paper); transform: translate(-0.25vh, -0.25vh); box-shadow: 0.6vh 0.6vh 0 var(--poster-black); outline: none; }
+      .cp-tile:hover img, .cp-tile:focus-visible img, .cp-tile[aria-checked='true'] img { filter: none; }
+      .cp-tile[aria-checked='true'] { border-color: var(--poster-paper); box-shadow: calc(0.7 * var(--u)) calc(0.7 * var(--u)) 0 var(--poster-red); }
+      .cp-q { display: flex; align-items: center; justify-content: center; height: 100%; font: calc(9 * var(--u))/1 'Bebas Neue', sans-serif; color: var(--poster-paper); background: var(--poster-red); }
+      .cp-bar { display: flex; align-items: center; gap: 16px; margin-top: auto; padding: 12px 12px 12px 18px; background: rgba(20, 13, 12, 0.92); border-left: 5px solid var(--poster-red); box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.35); }
+      .cp-look { flex: 1; min-width: 0; font-size: max(calc(3.4 * var(--u)), 20px); line-height: 1; }
+      .cp-go { flex: none; font: max(calc(3 * var(--u)), 20px)/1 'Bebas Neue', sans-serif; letter-spacing: 0.06em; padding: 10px 22px; color: var(--poster-paper); background: var(--poster-red); border: 0; cursor: pointer; box-shadow: 4px 4px 0 #000; transition: background 0.12s, transform 0.12s; }
+      .cp-go:hover, .cp-go:focus-visible { background: #e2342b; transform: translate(-2px, -2px); outline: none; }
+      .cp-close { position: absolute; z-index: 2; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); width: 48px; height: 48px; font: 32px/1 Inter, system-ui, sans-serif; color: var(--poster-paper); background: var(--poster-black); border: 0; cursor: pointer; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.35); }
+      .cp-close:hover, .cp-close:focus-visible { background: var(--poster-red); outline: none; }
+      @media (prefers-reduced-motion: reduce) { .cp-big.in { animation: none; } }
+      /* Upright screens: the one in view stands at the top, the heads and the button under it. */
+      @media (max-aspect-ratio: 1/1) {
+        .cp-wedge { clip-path: polygon(0 46%, 100% 40%, 100% 100%, 0 100%); }
+        .cp-hero { left: 0; right: 0; width: auto; top: 9vh; bottom: auto; height: 36vh; }
+        .cp-big { max-width: 90vw; }
+        .cp-unknown { font-size: 30vh; }
+        .cp-stripe, .cp-band { display: none; }
+        .cp-side { left: 16px; right: 16px; width: auto; top: max(16px, env(safe-area-inset-top)); bottom: max(16px, env(safe-area-inset-bottom)); }
+        .cp-title { align-self: flex-start; margin-right: 60px; font-size: clamp(24px, 6.5vw, 44px); line-height: 1; padding: 8px 14px 4px; background: var(--poster-black); text-shadow: none; box-shadow: 5px 5px 0 var(--poster-red); transform: rotate(-2deg); transform-origin: left; }
+        .cp-grid { margin-top: 33vh; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
+        .cp-q { font-size: 40px; }
+        .cp-bar { flex-wrap: wrap; padding: 10px 10px 10px 14px; }
+      }
       /* Where you are, on the map of where to drive. */
       .sm-you { width: 14px; height: 14px; border-radius: 50%; background: #6cc4ff; border: 3px solid var(--poster-paper); box-shadow: 0 0 0 2px var(--poster-black); }
       .sm-pin { width: 36px; height: 44px; cursor: default; }

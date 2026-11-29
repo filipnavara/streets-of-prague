@@ -85,7 +85,9 @@ loose body (`looseFurniture.launch`: a box round its vertices, thrown by the blo
 pose moves those vertices in the mesh each frame it moves. A gantry's posts stay fixed. A
 stop's sign (`src/stopSign.ts`) is a post while it's shown, and knocked over, a body
 that moves the whole sign (its matrix). A lamp post (`src/lamps.ts`) is a body the
-height of its pole, and the lamp is drawn where it has moved it (`Post.moved`). A café's
+height of its pole, and the lamp is drawn where it has moved it (`Post.moved`); a tram
+wire's pole (`src/wires.ts`) is the same, a 400 kg body whose own mesh follows it, its
+span wire gone (`Post.loose` names its body, dropped with the tile). A café's
 chalkboard is drawn in its wall's close-up mesh (`map/streetFacade.ts`, `boards`: its
 foot and its runs of vertices), and is a light post only while that mesh is shown.
 `scenarios/sign-knock.ts` checks all three.
@@ -126,7 +128,7 @@ instancing, collision and overhead blocks; the models are in `src/furnitureModel
 Without the file a map has only the inferred furniture.
 
 A surveyed tree standing in paving (no mapped green under it, and a road within 7 m or a
-paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`).
+paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`), tilted to the pavement's slope.
 
 The traffic signs, including the one-way streets', are `docs/traffic-signs.md`.
 

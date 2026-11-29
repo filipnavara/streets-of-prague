@@ -13,6 +13,7 @@ export interface Post {
   give: number; // how much of the car's speed into it the car loses knocking it over (0..1)
   down: { ang: number; t: number } | null; // knocked over: the way it fell (radians), when (performance.now)
   knocked?: (p: Post, speed: number) => void; // (speed: how fast the car hit it, m/s)
+  loose?: string; // knocked over as a loose body: its key there (looseFurniture.launch's `tile`)
   // How near a car's box comes before it touches (m; r when not given): a sign post's grid
   // cells stop a car well short of its thin tube, so it's hit there.
   reach?: number;

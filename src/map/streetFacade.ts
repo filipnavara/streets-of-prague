@@ -194,6 +194,8 @@ function windowBox(x0: number, x1: number, y: number, seed: number): [Point[], n
   }
   return out;
 }
+// Hidden for now: they're rarely seen on Prague's house fronts.
+const SHOW_AIR_CONDITIONERS: boolean = false;
 function airConditioner(x: number, top: number): [Point[], number, number][] {
   const out: [Point[], number, number][] = [], w = .78, h = .52;
   boxFaces(out, x - w / 2, top - h, x + w / 2, top, .07, .33, -10);
@@ -898,13 +900,13 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
             emit(poly.map(([x, y, z]) => [x, bottom + y, z]), layer, ao, S.shopPaint, WALL_KIT_PAINT[-10 - kind], kind <= -15 ? FLOWERS : undefined);
           }
         }
-        // Now and then an air conditioner under a window, mostly on modern and panel fronts,
-        // or a satellite dish beside one.
+        // Once in a while a satellite dish beside a window, more on modern and panel fronts
+        // (and, if SHOW_AIR_CONDITIONERS, an air conditioner under one).
         if (row && !isLoggia(layer) && openings[layer]?.length && layer !== 113) {
           const chance = pick(seed, j + row * 41, 31), modern = style >= STYLE.functionalist;
           const [x0, , x1, y1] = openings[layer][0], mw = Math.min(bay, F_STREET_WIDTH[layer]), start = j * bay + (bay - mw) / 2;
           const sill = (1 - y1 / 512) * h, middle = start + (x0 + x1) / 512 * mw, side = start + x1 / 256 * mw + .45;
-          const kit = chance < (modern ? .09 : .025) && sill > .75 ? airConditioner(middle, sill - .16)
+          const kit = SHOW_AIR_CONDITIONERS && chance < (modern ? .09 : .025) && sill > .75 ? airConditioner(middle, sill - .16)
             : chance > (modern ? .96 : .995) && side + .35 < (j + 1) * bay ? satelliteDish(side, sill + .9) : [];
           for (const [poly, kind, ao] of kit) {
             emit(poly.map(([x, y, z]) => [x, bottom + y, z]), layer, ao, kind <= -10 ? S.shopPaint : kind, kind <= -10 ? WALL_KIT_PAINT[-10 - kind] : undefined);
