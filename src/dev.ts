@@ -16,6 +16,7 @@ import { did } from './telemetry.ts';
 import { DRIVE_TUNE, DRIVE_TUNE_DEFAULT, type DriveTuneKey } from './driveTune.ts';
 import { BLUR_TUNE, GRAD_TUNE, VIGNETTE_TUNE } from './post.ts';
 import { GRADE_TUNE } from './grade.ts';
+import { policeDebugOn, setPoliceDebug } from './policeDebug.ts';
 
 export let watchTransitWhileWaiting = false;
 
@@ -805,7 +806,12 @@ function setupBench(kit: Testkit, $: (id: string) => HTMLElement) {
         <button id="dev-heal">Full health</button>
         <label class="dev-check" title="Crashes, shots and explosions don't hurt you"><input id="dev-unhurt" type="checkbox" /> Nothing hurts</label>
         <label class="dev-check" title="Players have no gun. This hands you the pistol (click, F on foot, RB, the Shoot button), and this browser keeps it"><input id="dev-gun" type="checkbox" /> Pistol</label>
-      </div>`);
+      </div>`) + group('Police', `
+      <label class="dev-check"><input id="dev-police-log" type="checkbox" /> Log crimes and police reactions to the console</label>
+      <div class="dev-note">Includes collisions that do not count as crimes, witness reports, police sight and dispatch decisions. On by default on localhost.</div>`);
+  const policeLog = $('dev-police-log') as HTMLInputElement;
+  policeLog.checked = policeDebugOn;
+  policeLog.onchange = () => setPoliceDebug(policeLog.checked);
   $('dev-scenario-slot').innerHTML = group('Scenarios', `
       <label class="dev-pick"><span>Scenario</span>
         <select id="dev-scenario">${kit.scenarios.map((n) => `<option>${n}</option>`).join('')}</select>

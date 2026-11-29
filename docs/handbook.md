@@ -1043,7 +1043,12 @@ The metro ride uses its overhead cutaway camera.
   (`knock` in `src/car.ts`, the pools of light in `src/lamps.ts`).
 - **Police.** Knocking people over, pulling drivers out of their cars, wrecking
   traffic, ramming or stealing a police car and speeding past the police (20 km/h over
-  the limit) earn stars, up to five. One police car patrols in the traffic round you.
+  the limit) earn stars, up to five. Driving into parked or already-crashed cars also
+  counts when the impact exceeds 12.6 km/h and you're moving into the other car;
+  light parking contact and another car hitting you while stopped do not. Repeated
+  crash offences have a one-second cooldown. A crash witnessed by police immediately
+  gives at least one star, including in an emergency vehicle (`parked-car-crime`).
+  One police car patrols in the traffic round you.
   Once you're wanted, one car comes after you at one or two stars, two at three, four at
   four and six at five; another is sent 10–20 s after it's wanted at one star, down to
   2–4 s at five, from 140–300 m off (`CHASERS`, `SEND`, roughly as GTA V sends more
@@ -1130,8 +1135,9 @@ The metro ride uses its overhead cutaway camera.
   round slowly (scenario `siren-yield`).
   The police go easier on you in a fire engine or an ambulance: taking one is still a
   carjack, but stars above the first go three times as fast out of sight, and while you're not
-  wanted they let speeding go, a wreck or someone knocked over counts about a third as
-  much, and that little heat drains away by itself (`ON_DUTY` in `src/police.ts`,
+  wanted they let speeding go and someone knocked over counts about a third as
+  much; heat below one star drains away by itself. Witnessed crashes still get at least
+  one star (`ON_DUTY` in `src/police.ts`,
   `scenarios/emergency-duty.ts`). From three stars a helicopter
   joins in and sees you over the rooftops, and the officers carry pistols: once they can
   see you from close enough they stop and shoot instead of running you down, and from
@@ -1378,6 +1384,14 @@ The metro ride uses its overhead cutaway camera.
   and wet ground mirrors the sky low over the far end of the street. Under Testing: pause, one frame at a time, slow
   motion or 2–4×, money, stars, full health, nothing hurts, into a new car of any type,
   the test places, and the scenarios (see Testing above).
+  **Log crimes and police reactions to the console** (Testing → Police) writes
+  `[Police]` records to the browser console. It defaults on for localhost, loopback
+  addresses and `.localhost` names, and off elsewhere; the switch works on every
+  host and remembers your choice. Records explain collisions that did not count as
+  crimes, crimes seen by police (including heat below one star), witness counts and
+  delayed calls, sight limits and obstructions, dispatch delays and responses, and
+  losing sight or a star. Repeated vehicle contacts are limited to one record per
+  second per other car. These diagnostics stay in the console and are not telemetry.
   **Watch approaching buses and trams** follows the next vehicle to your platform
   while you hold Space. Release Space to return to the player.
   "Helicopter next to me" parks one on the nearest open ground (flown like the one on

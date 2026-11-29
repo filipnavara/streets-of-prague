@@ -1,6 +1,7 @@
 import { Heap, slicePath as slice } from './pathfinding.ts';
 export { Heap } from './pathfinding.ts';
 import * as telemetry from './telemetry.ts';
+import { policeDebugOn, policeDebug } from './policeDebug.ts';
 import { aim } from './difficulty.ts';
 import * as THREE from 'three';
 import { Car, TYPES } from './car.ts';
@@ -143,7 +144,7 @@ const CRIME_NAMES: Record<keyof typeof POINTS, string> = {
   stealCop: 'took a police car', stealTram: 'took a tram', blowUp: 'blew up a car', blowUpCop: 'blew up a police car', fareDodge: 'ran from a ticket inspector',
   gunfire: 'fired a gun',
 };
-const COOLDOWN: Partial<Record<keyof typeof POINTS, number>> = { hitCop: 1, gunfire: 2.5 }; // one scrape (or one burst) shouldn't count ten times
+const COOLDOWN: Partial<Record<keyof typeof POINTS, number>> = { wreck: 1, hitCop: 1, gunfire: 2.5 }; // one scrape (or one burst) shouldn't count ten times
 const RUN = 6.4; // officers on foot, m/s: you can outrun them, but not walking
 // Close behind someone running from them (you run at 7.5 m/s), an officer sprints for a
 // moment and then is winded for a while: from a few metres off that gets them near enough
@@ -329,7 +330,9 @@ export class Police {
   // phoned in from. Out of sight, that is where they go, not to you.
   known: Point2 | null = null;
   // Crimes nobody from the police saw, on their way in by phone.
-  reports: { heat: number; x: number; y: number; t: number }[] = [];
+  reports: { heat: number; x: number; y: number; t: number; kind?: keyof typeof POINTS; id?: number }[] = [];
+  private reportId = 0;
+  private loggedCooldown = new Set<string>();
   // How fast you really got anywhere in the last step, m/s (running into a wall, the
   // legs go but you don't).
   moved = 0;
@@ -395,21 +398,32 @@ export class Police {
   }
 
   // Whether any of them sees (x, y), at height `z` on `level` (yours, by default). See HEAR.
-  sees(x: number, y: number, far = 110, z = this.at.z, level = this.at.level) {
+  sees(x: number, y: number, far = 110, z = this.at.z, level = this.at.level, evidence?: Record<string, unknown>[]) {
     const reach = far * (1 - DIM_MOST * clamp(this.dim, 0, 1));
+    let any = false;
     for (const e of this.eyes()) {
       const d = Math.hypot(e.x - x, e.y - y);
-      if ('air' in e && e.air) { if (d < HELI_SIGHT) return true; continue; }
+      if ('air' in e && e.air) {
+        const visible = d < HELI_SIGHT;
+        if (evidence) evidence.push({ observer: 'helicopter', distanceM: +d.toFixed(1), rangeM: HELI_SIGHT, visible });
+        if (visible) { if (!evidence) return true; any = true; }
+        continue;
+      }
       const who = e as Car | Officer;
       // On another level and well above or below: the street over the tunnel, the bridge
       // over the street. (Both, so a steep street or a bridge's ramp doesn't count.)
-      if (Math.sign(who.level ?? 0) !== Math.sign(level) && Math.abs(this.height(who.x, who.y, who) - z) >= LEVEL_APART) continue;
-      if (d < HEAR) return true;
       let r = reach;
-      if (who instanceof Car && !this.seen && (x - who.x) * Math.cos(who.h) + (y - who.y) * Math.sin(who.h) < -0.3 * d) r = Math.min(r, BEHIND);
-      if (d < r && this.clear(who.x, who.y, x, y)) return true;
+      const behind = who instanceof Car && !this.seen && (x - who.x) * Math.cos(who.h) + (y - who.y) * Math.sin(who.h) < -0.3 * d;
+      if (behind) r = Math.min(r, BEHIND);
+      const otherLevel = Math.sign(who.level ?? 0) !== Math.sign(level) && Math.abs(this.height(who.x, who.y, who) - z) >= LEVEL_APART;
+      const reason = otherLevel ? 'on another level' : d < HEAR ? 'close enough to notice without a clear view' :
+        d >= r ? (behind ? 'behind the car and outside rear sight range' : 'outside sight range (including weather and darkness)') :
+        this.clear(who.x, who.y, x, y) ? 'clear view' : 'view blocked by a building';
+      const visible = !otherLevel && (d < HEAR || (d < r && reason === 'clear view'));
+      if (evidence) evidence.push({ observer: who instanceof Car ? 'police car' : 'officer', distanceM: +d.toFixed(1), rangeM: +r.toFixed(1), behind, visible, reason });
+      if (visible) { if (!evidence) return true; any = true; }
     }
-    return false;
+    return any;
   }
 
   // `car`: the police car that was hit (rammed or shot at), if any; its crew gets out and
@@ -431,18 +445,34 @@ export class Police {
       if (p && car.speed > 1) p.halt = true;
       else this.getOut(car);
     }
-    if (this.cool[kind] > 0) return;
+    if (this.cool[kind] > 0) {
+      if (policeDebugOn && !this.loggedCooldown.has(kind)) {
+        policeDebug('Crime ignored during cooldown', { crime: CRIME_NAMES[kind], kind, x, y, cooldownSeconds: this.cool[kind] });
+        this.loggedCooldown.add(kind);
+      }
+      return;
+    }
+    this.loggedCooldown.delete(kind);
     telemetry.did(`crime: ${CRIME_NAMES[kind]}`);
     this.cool[kind] = COOLDOWN[kind] || 0;
     const points = POINTS[kind] * (this.duty && this.stars === 0 && (kind === 'wreck' || kind === 'knock') ? ON_DUTY.crash : 1);
-    if (this.sees(x, y)) {
-      this.heat = Math.min(40, this.heat + points * 1.5);
+    const heatBefore = this.heat, starsBefore = this.stars;
+    const sight = policeDebugOn ? [] as Record<string, unknown>[] : undefined;
+    const saw = this.sees(x, y, 110, undefined, undefined, sight);
+    if (saw) {
+      // A witnessed crash always warrants a response, including in emergency vehicles.
+      this.heat = Math.min(40, Math.max(kind === 'wreck' ? STARS[0] : 0, this.heat + points * 1.5));
       this.lose = 0;
       this.known = [x, y];
+      if (policeDebugOn) policeDebug('Crime witnessed by police', { crime: CRIME_NAMES[kind], kind, x, y, heatBefore, heatAfter: this.heat, starsBefore, starsAfter: this.stars,
+        reaction: this.stars ? 'wanted; nearby patrols or dispatch respond on the next update' : 'noticed, but total heat is below the first star', sight });
     } else {
       // Phoned in by those who saw it, if anyone did.
       const n = this.witnesses(kind, x, y);
-      if (n) this.reports.push({ heat: points * (MINOR.has(kind) ? 0.5 : 1), x, y, t: REPORT + (REPORT_MORE * (1 + this.r())) / Math.sqrt(n) });
+      const report = n ? { heat: points * (MINOR.has(kind) ? 0.5 : 1), x, y, t: REPORT + (REPORT_MORE * (1 + this.r())) / Math.sqrt(n), kind, id: ++this.reportId } : null;
+      if (report) this.reports.push(report);
+      if (policeDebugOn) policeDebug(report ? 'Witness report queued' : 'Crime unreported: no witnesses', { crime: CRIME_NAMES[kind], kind, x, y, witnesses: n,
+        reportId: report?.id, delaySeconds: report?.t, heat: this.heat, stars: this.stars, sight });
     }
   }
 
@@ -1226,6 +1256,7 @@ export class Police {
   // `me`: { x, y, vx, vy, speed, car, air, riding } for the player (car is null on
   // foot; air while flying a helicopter or riding a tram, out of the officers' reach).
   update(dt: number, me: PlayerTarget) {
+    const wasSeen = this.seen;
     for (const k in this.cool) this.cool[k] -= dt;
     const stars = this.stars;
     this.duty = !!me.duty;
@@ -1255,13 +1286,19 @@ export class Police {
       // (twice a second, and police see you for a few seconds) grows steeply: about 6% of
       // passes at 15 over, 40% at 20, most at 25, nearly all at 30.
       const over = me.speed * 3.6 - this.limit;
-      if (me.car && !(me.duty && stars === 0) && over > 10 && this.r() < 0.5 * ((over - 10) / 20) ** 3 && this.sees(me.x, me.y, 60)) this.heat = Math.max(this.heat, STARS[0]);
+      if (me.car && !(me.duty && stars === 0) && over > 10 && this.r() < 0.5 * ((over - 10) / 20) ** 3 && this.sees(me.x, me.y, 60)) {
+        const heatBefore = this.heat;
+        this.heat = Math.max(this.heat, STARS[0]);
+        if (policeDebugOn && heatBefore < STARS[0]) policeDebug('Speeding noticed by police', { speedKmh: me.speed * 3.6, limitKmh: this.limit, x: me.x, y: me.y, heatBefore, heatAfter: this.heat, starsAfter: this.stars });
+      }
     }
 
     // Out of sight long enough, you lose a star.
     this.seen = stars > 0 && this.sees(me.x, me.y);
+    if (policeDebugOn && stars > 0 && this.seen !== wasSeen) policeDebug(this.seen ? 'Police spotted the player' : 'Police lost sight; searching', { x: me.x, y: me.y, stars });
     if (stars === 0 || this.seen) this.lose = 0;
     else if ((this.lose += dt * (stars === 1 ? 1 : me.riding ? 2 : me.duty ? ON_DUTY.lose : 1)) > (stars === 1 ? FIRST_SEARCH : 8 + 3 * stars)) {
+      if (policeDebugOn) policeDebug('Wanted level fell after time out of sight', { starsBefore: stars, starsAfter: stars - 1, heatBefore: this.heat, escapeTimerSeconds: this.lose });
       this.heat = stars >= 2 ? STARS[stars - 2] : 0;
       this.lose = 0;
     }
@@ -1270,8 +1307,10 @@ export class Police {
     // they're watching you already).
     for (const p of this.reports) {
       if ((p.t -= dt) > 0) continue;
+      const heatBefore = this.heat, starsBefore = this.stars;
       this.heat = Math.min(40, Math.max(STARS[0], this.heat + p.heat));
       this.lose = 0;
+      if (policeDebugOn) policeDebug('Witness report received; escape timer restarted', { reportId: p.id, kind: p.kind, x: p.x, y: p.y, heatBefore, heatAfter: this.heat, starsBefore, starsAfter: this.stars });
       // Where it happened, and which way you went from there as the caller saw you go, if
       // you've gone some way.
       if (!this.seen) {
@@ -1304,12 +1343,19 @@ export class Police {
       if (Math.hypot(a.car.x - goal.x, a.car.y - goal.y) > 250) continue;
       this.traffic.release(a);
       this.enlist(a.car);
+      if (policeDebugOn) policeDebug('Nearby patrol responding', { x: a.car.x, y: a.car.y, targetX: goal.x, targetY: goal.y, stars: this.stars });
       chasing = this.chasing;
     }
     // Others are sent after a while (SEND), from out of sight further off.
     if (chasing.length < want) {
-      if (this.sendT === null) this.sendT = SEND[this.stars] * (1 + this.r());
-      else if ((this.sendT -= dt) < 0) this.sendT = this.spawn(goal.x, goal.y) ? null : 1.5;
+      if (this.sendT === null) {
+        this.sendT = SEND[this.stars] * (1 + this.r());
+        if (policeDebugOn) policeDebug('Police dispatch scheduled', { delaySeconds: this.sendT, stars: this.stars, targetX: goal.x, targetY: goal.y });
+      } else if ((this.sendT -= dt) < 0) {
+        const sent = this.spawn(goal.x, goal.y);
+        this.sendT = sent ? null : 1.5;
+        if (policeDebugOn) policeDebug(sent ? 'Police car dispatched' : 'Dispatch could not place a car; retrying in 1.5 seconds', { stars: this.stars, targetX: goal.x, targetY: goal.y });
+      }
     } else this.sendT = null;
     if (chasing.length > want) {
       const far = [...chasing].sort((a, b) => Math.hypot(b.car.x - goal.x, b.car.y - goal.y) - Math.hypot(a.car.x - goal.x, a.car.y - goal.y));

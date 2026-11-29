@@ -4,6 +4,7 @@ import { StartPreparation, StartupTiming } from './startup.ts';
 import { DriverExit } from './driverExit.ts';
 import { ROOFTOP } from './roofSurface.ts';
 import { headingUpOn } from './headingup.ts';
+import { policeDebugOn, policeCollision } from './policeDebug.ts';
 import { FollowCamera } from './followCamera.ts';
 import { CrashCam, crashSlowMoOn } from './crashCam.ts';
 import { DATA_FORMAT, dataUrl, mapData } from './data.ts';
@@ -2790,6 +2791,11 @@ async function main() {
           const d = Math.hypot(b.x - a.x, b.y - a.y) || 1;
           const closing = ((a.vx - b.vx) * (b.x - a.x) + (a.vy - b.vy) * (b.y - a.y)) / d;
           const ag = traffic.agents.find((x) => x.car === b);
+          if (policeDebugOn && a === inCar) policeCollision(b, {
+            otherVehicle: b.type, otherMode: b.mode, x: b.x, y: b.y,
+            closingKmh: +(closing * 3.6).toFixed(1), thresholdKmh: 12.6,
+            crime: closing > 3.5 && ag ? (b.type === 'police' ? 'hitCop' : 'wreck') : 'none from the traffic-crash rule: closing speed too low or no traffic driver',
+          });
           if (closing > 3.5 && ag) {
             traffic.release(ag);
             b.mode = 'loose';
@@ -2811,7 +2817,20 @@ async function main() {
           }
           continue;
         }
+        const player = a === inCar ? a : b === inCar ? b : null;
+        const other = player === a ? b : a;
+        // Before the collision changes velocities: don't blame a stopped player for
+        // another car driving into them. Use the moving-traffic crash threshold.
+        const towardOther = player ? (player.vx * (other.x - player.x) + player.vy * (other.y - player.y)) / (Math.hypot(other.x - player.x, other.y - player.y) || 1) : 0;
         const hit = collideBodies(a, ca, a.r, 1 / a.mass, b, cb, b.r, 1 / b.mass);
+        const wreckCrime = !!player && other.type !== 'police' && other.mode !== 'police' && hit > 3.5 && towardOther > 3;
+        if (wreckCrime) police.crime('wreck', other.x, other.y, other);
+        if (policeDebugOn && hit > 0 && (a === inCar || b === inCar)) {
+          policeCollision(other, { otherVehicle: other.type, otherMode: other.mode, x: other.x, y: other.y,
+            impactKmh: +(hit * 3.6).toFixed(1), playerApproachKmh: +(towardOther * 3.6).toFixed(1),
+            crime: wreckCrime ? 'wreck' : 'no ordinary wreck crime: light impact, player not driving into the other car, or police-car impact checked separately',
+          });
+        }
         if (hit) a.settled = b.settled = false;
         smash(a, b, hit);
         if (a === inCar || b === inCar) jolt = Math.max(jolt, hit);

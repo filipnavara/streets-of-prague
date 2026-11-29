@@ -499,6 +499,10 @@ before that day's frame-count fix may be doubled.
 
 ## Gameplay
 
+- [ ] **Half-star traffic stops for minor offences:** consider a wanted level below
+  one star where police flash their lights and tell you to pull over. If you stop,
+  they write a ticket and let you go. Decide which offences qualify, the fine, how
+  the stop request is shown, and when ignoring it or fleeing escalates to a full star.
 - **`scene.mjs run all` mostly passes.** It was unstable before the night of 5–6
   October (two of twenty failing in every run on `27bc5ef`); what was wrong is in the
   commits of 6–7 October (arrests and trips to the hospital reaching into the next
