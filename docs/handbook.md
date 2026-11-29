@@ -2323,7 +2323,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   traffic behind it. Where a line leaves the streets on the map, the bus carries on along
   the main roads and is replaced once out of sight; without `buses.json` all buses just
   drive the main roads. You can take one like any car, but it's slow to pick up speed,
-  wide in the turns and shoves smaller cars aside.
+  wide in the turns and shoves smaller cars aside. On both the full-size bus and the minibus,
+  you can see the validator at the entrance, the driver's glazed partition
+  and the raised seats over the wheels. From above, the route number sits ahead of
+  the roof fans.
 - **Bus timetables.** The departure board at a bus stop shows the next scheduled boarding
   departure per line at that platform alongside countdowns for simulated buses approaching
   the stop. Schedules use representative weekday, Saturday and Sunday service in game time.

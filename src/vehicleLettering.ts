@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 // Painted lettering on service vehicles and river craft. Accented letters have an extra row.
 export const GLYPHS: Record<string, string[]> = {
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
   O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
   Á: ['00010', '01110', '10001', '10001', '11111', '10001', '10001', '10001'],
   '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],

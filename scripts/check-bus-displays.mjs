@@ -18,7 +18,20 @@ for (const type of ['bus', 'minibus']) {
   pool.render([c]);
   const meshes = pool.boards.slice(0, 3), materials = meshes.map(b => b.material), textures = materials.map(m => m.map);
   check(meshes.length === 3 && meshes.every(b => b.visible), type + ': front, side and roof boards');
-  check(materials[0] !== materials[1] || !line.to, type + ': front number is separate from side destination');
+  check(materials[0] !== materials[1], type + ': front and side use their own lettering sizes');
+  if (line.to) {
+    for (const map of textures.slice(0, 2)) {
+      const canvas = map.image;
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      const amberIn = (left, right) => {
+        for (let y = 0; y < canvas.height; y++) for (let x = left; x < right; x++) {
+          if (pixels[(y * canvas.width + x) * 4] > 160) return true;
+        }
+        return false;
+      };
+      check(amberIn(8, 70) && amberIn(180, 300), type + ': amber number and destination on both displays');
+    }
+  }
   const front = meshes[0].matrix.elements;
   check(Math.hypot(front[4], front[5], front[6]) >= .28, type + ': readable front board height');
   const create = document.createElement;

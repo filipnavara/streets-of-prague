@@ -6,7 +6,9 @@ import { KEEP, STREET_QUALITY } from './streetQuality.ts';
 import { drivingSpec } from './driveTune.ts';
 import { Rollover, SCRAPE, tripSpeed } from './rollover.ts';
 import { TwoWheel, type Fall } from './twoWheel.ts';
-import { busCabin, commercialCab } from './commercialCab.ts';
+import { commercialCab } from './commercialCab.ts';
+import { buildBus, busDimensions } from './busBody.ts';
+export { busDoors } from './busBody.ts';
 import { twoWheelerStreet } from './twoWheelerStreet.ts';
 import { CycleCranks } from './cycleCranks.ts';
 import * as THREE from 'three';
@@ -119,9 +121,9 @@ export const TYPES: Record<string, CarSpec> = {
   // Lorries: only on the motorways and out in the suburbs (Traffic.spawn), never parked.
   truck: { L: 8, W: 2.5, H: 3.6, mass: 7500, accel: 3.2, vmax: 25, grip: 7, turn: 1.4, weight: 0, traffic: 0, heavy: true, wheelbase: 4.6, drive: 'rwd', radius: 8, response: 5, brake: 9, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 5, weather: 1.15 },
   artic: { L: 16.5, W: 2.55, H: 4, mass: 30000, accel: 2, vmax: 24, grip: 6.5, turn: 1.1, weight: 0, traffic: 0, heavy: true, wheelbase: 9, drive: 'rwd', radius: 12, response: 3.5, brake: 7, fade: 0.25, drag: 0.35, reverse: 0.15, tough: 6, weather: 1.2 },
-  bus: { L: 12, W: 2.55, H: 3.1, mass: 12000, accel: 2.6, vmax: 24, grip: 7, turn: 1.25, weight: 0, color: '#c8102e', heavy: true, drive: 'rwd', radius: 10, response: 4, brake: 8, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 5, weather: 1.15 },
+  bus: { L: 12, W: 2.55, H: 3.1, headlights: { forward: 6.02, across: .81, height: .725, glow: .34 }, mass: 12000, accel: 2.6, vmax: 24, grip: 7, turn: 1.25, weight: 0, color: '#c8102e', heavy: true, drive: 'rwd', radius: 10, response: 4, brake: 8, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 5, weather: 1.15 },
   // The small buses of the centre's lines (194, 207): the same build, 7.5 m long.
-  minibus: { L: 7.5, W: 2.2, H: 2.8, mass: 5500, accel: 3.4, vmax: 24, grip: 7.5, turn: 1.7, weight: 0, color: '#c8102e', heavy: true, drive: 'rwd', radius: 6.5, response: 5, brake: 9, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 4.5, weather: 1.15 },
+  minibus: { L: 7.5, W: 2.2, H: 2.8, headlights: { forward: 3.77, across: .635, height: .725, glow: .34 }, mass: 5500, accel: 3.4, vmax: 24, grip: 7.5, turn: 1.7, weight: 0, color: '#c8102e', heavy: true, drive: 'rwd', radius: 6.5, response: 5, brake: 9, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 4.5, weather: 1.15 },
   // A fire engine: src/brigade.ts sends these to burning cars. Never parked or in traffic.
   fire: { L: 8.5, W: 2.5, H: 3.2, headlights: { forward: 4.32, across: .75, height: .71, glow: .38 }, mass: 14000, accel: 2.4, vmax: 25, grip: 7, turn: 1.3, weight: 0, traffic: 0, color: '#c4161c', heavy: true, wheelbase: 5, drive: 'rwd', radius: 8.5, response: 4, brake: 8, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 6, weather: 1.15 },
   // An ambulance: src/ambulance.ts sends these to people lying hurt. Never parked or in traffic.
@@ -610,12 +612,9 @@ function doorsOf(type: string) {
   return doors;
 }
 
-// The bus is built here from boxes rather than in Blender: red below the windows, a
-// white roof with the air conditioning on top, a dark band of glass all round with
-// white pillars, three doors on the right, and the line board over the windscreen.
-// (Forward is +x, right +z, the ground y = 0, as for the car bodies.)
 const HEADLAMP = '#fff6d8', TAIL_LAMP = '#b3161b'; // (a box in one of these is a lamp)
-function boxBuilder(paintColour?: string, serviceAtlas?: 'ambulance' | 'fire') {
+export type VehicleBuilder = ReturnType<typeof boxBuilder>;
+function boxBuilder(paintColour?: string, serviceAtlas?: 'ambulance' | 'fire', indexed = serviceAtlas === 'fire') {
   const parts: THREE.BufferGeometry[] = [], windows: THREE.BufferGeometry[] = [];
   const c = new THREE.Color();
   const add = (g: THREE.BufferGeometry, colour: string, x: number, y: number, z: number) => {
@@ -637,7 +636,7 @@ function boxBuilder(paintColour?: string, serviceAtlas?: 'ambulance' | 'fire') {
     g.setAttribute('hinge', new THREE.BufferAttribute(hinge, 3));
     if (colour === HEADLAMP || colour === TAIL_LAMP) markLamp(g, colour === HEADLAMP);
     const target = g.userData.cabWindow ? windows : parts;
-    if (serviceAtlas === 'fire') {
+    if (indexed) {
       // Keep the curved wheel, lens and tube vertices shared between triangles.
       if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i));
       target.push(g);
@@ -712,73 +711,9 @@ function boxBuilder(paintColour?: string, serviceAtlas?: 'ambulance' | 'fire') {
   return { add, box, rounded, panel, wheel, roadWheel, setSeat, done };
 }
 
-// Where along a bus its doors are, in metres forward of its middle (they're on its right).
-export function busDoors(length: number, street = true) {
-  const L = length / 2;
-  return length < 10 ? [L - (street ? 2.75 : 1.1), -L + 2.6] : [L - 1.35, 0.6, -3.8];
-}
-
-function busGeometry(S: CarSpec, street = false): THREE.BufferGeometry {
-  const builder = boxBuilder(S.color || '#c8102e');
-  const { box, rounded, done } = builder;
-  const wheel = street ? builder.roadWheel : builder.wheel;
-  const L = S.L / 2, W = S.W, red = S.color || '#c8102e', white = '#eeeeea', glass = '#1b242c', grey = '#8a8f94';
-  const small = S.L < 10;
-  const sill = 1.15, top = small ? 2.3 : 2.55, roof = small ? 2.65 : 2.95;
-  // Rounded at the corners, more at the front than the back.
-  const nose = 0.3, tail = 0.16;
-  rounded('#2a2c2f', -L + 0.05, L - 0.05, 0.28, 0.5, W - (street ? .70 : .02), [nose, tail]); // skirt and bumpers
-  const doors = busDoors(S.L, street);
-  if (street) {
-    busCabin(builder, L, W, small, sill, top, doors, red);
-    for (const x of [-L + .12, L - .12]) rounded('#2a2c2f', x - .12, x + .12, .28, .50, W - .08, .10);
-  }
-  else {
-    rounded(red, -L, L, 0.5, sill, W, [nose, tail]);
-    rounded(glass, -L + 0.02, L - 0.02, sill, top, W - 0.06, [nose - 0.02, tail - 0.02]);
-  }
-  // The roof stops short of the front, so from above the dark windscreen and line
-  // board show which way the bus faces; its edges are rounded off.
-  rounded(white, -L, L - 0.4, top, roof, W, [0.06, tail], 0.1);
-  rounded('#141414', L - 0.4, L, top, roof - 0.08, W - 0.04, [nose, 0.01], 0.04);
-  const ac = small ? 0.6 : 1;
-  rounded('#9a9fa3', -3.3 * ac, 0.9 * ac, roof - 0.02, roof + 0.18, 1.8 * (small ? 0.85 : 1), 0.25, 0.05); // air conditioning
-  rounded('#e2e4e2', -3.2 * ac, 0.8 * ac, roof + 0.1, roof + 0.3, 1.7 * (small ? 0.85 : 1), 0.2, 0.06);
-  rounded('#9a9fa3', -L + 0.3, -L + 2.0, roof - 0.02, roof + 0.25, W - 0.55, 0.12, 0.05); // engine vents
-  if (!small) {
-    box('#b9bdbf', 1.9, 2.7, roof, roof + 0.06, 0.8); // roof hatches
-    box('#b9bdbf', -5.0, -4.2, roof, roof + 0.06, 0.8);
-  }
-  if (!street) {
-    // Pillars between the side windows (none where the doors are).
-    for (let x = -L + 0.9; x < L - 2.2; x += 1.45) {
-      if (doors.some((d) => Math.abs(x - d) < 0.9)) continue;
-      box(white, x - 0.07, x + 0.07, sill, top, W + 0.01);
-    }
-    box(white, L - 2.25, L - 2.1, sill, top, W + 0.01);
-    rounded(white, -L + 0.02, -L + 0.5, sill, top, W + 0.01, [0.005, tail]); // the back corners
-    // Doors on the right (+z): glass nearly down to the kerb, a red frame round them.
-    for (const d of doors) {
-      box(red, d - 0.68, d + 0.68, 0.32, top, 0.04, W / 2);
-      box('#26313a', d - 0.6, d + 0.6, 0.38, top - 0.08, 0.06, W / 2 + 0.005);
-      box('#15191d', d - 0.02, d + 0.02, 0.38, top - 0.08, 0.08, W / 2 + 0.005);
-    }
-    // Front: a tall windscreen, the line board above it, headlamps; tail lamps at the back.
-    // (Everything on the front and back stays inside the rounded corners.)
-    box(glass, L - 0.05, L + 0.02, 0.9, top, W - 2 * nose);
-  }
-  box('#141414', L - 0.04, L + 0.03, top + 0.04, roof - 0.06, W - 0.62);
-  box('#ffb020', L - 0.03, L + 0.035, top + 0.1, roof - 0.12, W - 0.9);
-  for (const z of [-1, 1]) {
-    box('#fff6d8', L - 0.05, L + 0.03, 0.55, 0.72, 0.36, z * (W / 2 - nose - 0.2));
-    box('#b3161b', -L - 0.03, -L + 0.05, 0.6, 1.1, 0.22, z * (W / 2 - tail - 0.13));
-  }
-  if (!street) box(glass, -L - 0.02, -L + 0.05, 1.4, top - 0.1, W - 0.5);
-  box('#e3e5e0', L - 0.03, L + 0.04, 0.3, 0.42, 0.52); // number plate
-  // Wheels: two at the front, twin tyres at the back.
-  wheel(L - (small ? 1.3 : 2.7), W);
-  wheel(-L + (small ? 1.7 : 3.3), W);
-  return done();
+function busGeometry(spec: CarSpec, street = false) {
+  const red = spec.color!;
+  return buildBus(boxBuilder(red, undefined, true), spec.L, spec.W, red, street);
 }
 
 // A fire engine from boxes, after the Prague brigade's water tenders: a red crew cab with
@@ -2041,7 +1976,7 @@ export class Car {
     this.door[3 + n] = on ? DOOR_OPEN : 0;
   }
 
-  // A bus's passenger doors (busCabin), all of them at once.
+  // Open or close every passenger entrance on the bus together.
   passengerDoors(on: boolean) {
     if (!on && !this.door) return;
     this.door ||= new Float32Array(8);
@@ -2619,8 +2554,8 @@ export class Car {
 // A line board: the number big on the left and where the bus is going, in amber on
 // black, one small texture per line and direction (there are only ever a few buses).
 const boards = new Map<string, THREE.MeshBasicMaterial>();
-function boardMaterial(ref: string, to: string) {
-  const k = `${ref}|${to}`;
+function boardMaterial(ref: string, to: string, front = false) {
+  const k = `${front}|${ref}|${to}`;
   let m = boards.get(k);
   if (m) return m;
   const cv = document.createElement('canvas');
@@ -2632,16 +2567,20 @@ function boardMaterial(ref: string, to: string) {
   g.fillStyle = '#ffb020';
   g.textBaseline = 'middle';
   if (to) {
-    g.font = 'bold 54px sans-serif';
-    g.fillText(ref, 10, 35, 170);
-    g.font = 'bold 40px sans-serif';
-    g.fillText(to, 190, 35, 312);
+    g.font = front ? 'bold 62px sans-serif' : 'bold 54px sans-serif';
+    g.fillText(ref, 10, 35, 142);
+    const offset = Math.min(142, g.measureText(ref).width) + 31;
+    g.font = front ? 'bold 47px sans-serif' : 'bold 40px sans-serif';
+    g.fillText(to, offset, 35, cv.width - offset - 10);
   } else {
-    // The front board is for the number alone, readable as the bus approaches.
     g.textAlign = 'center';
     g.font = 'bold 58px sans-serif';
     g.fillText(ref, 256, 35, 480);
   }
+  // Gaps between the amber LEDs disappear into the lettering at a distance.
+  g.fillStyle = 'rgba(12,12,12,.32)';
+  for (let x = 0; x < cv.width; x += 4) g.fillRect(x, 0, 1, cv.height);
+  for (let y = 0; y < cv.height; y += 4) g.fillRect(0, y, cv.width, 1);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
@@ -2676,9 +2615,9 @@ const boardPlane = new THREE.PlaneGeometry(1, 1);
 // forward, and on the right over the glass behind the front door.
 const boardPlacement = (type: 'bus' | 'minibus') => {
   const spec = TYPES[type], L = spec.L / 2, W = spec.W, small = type === 'minibus', m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-  const top = small ? 2.3 : 2.55, roof = small ? 2.65 : 2.95;
-  const front = m.clone().compose(new THREE.Vector3(L + 0.045, (top + roof) / 2, 0), q.clone().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), s.clone().set(W - 0.5, roof - top - 0.06, 1));
-  const side = m.clone().compose(new THREE.Vector3(L - (small ? 2.4 : 3.4), top - 0.17, W / 2 + 0.05), q.clone(), s.clone().set(small ? 1.6 : 2, 0.28, 1));
+  const { top, roof, sideBoardX } = busDimensions(spec.L);
+  const front = m.clone().compose(new THREE.Vector3(L - 0.112, (top + roof) / 2, 0), q.clone().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), s.clone().set(W - 0.64, roof - top - 0.06, 1));
+  const side = m.clone().compose(new THREE.Vector3(sideBoardX, top - 0.17, W / 2 + 0.029), q.clone(), s.clone().set(small ? 1.35 : 2, 0.28, 1));
   // On the roof between the hatch and the front, lying flat, reading from the front.
   const flat = new THREE.Matrix4().compose(new THREE.Vector3(L - (small ? 1.2 : 1.95), roof + 0.005, 0),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, -Math.PI / 2, 0, 'YXZ')), new THREE.Vector3(small ? 1.8 : 2.2, small ? 0.9 : 1.1, 1));
@@ -3149,7 +3088,7 @@ export class CarPool {
         const ref = c.line?.ref.trim();
         if (ref && !c.burnt && (c.type === 'bus' || c.type === 'minibus')) {
           const at = BOARD_AT[c.type === 'minibus' ? 'minibus' : 'bus'];
-          this.board(nb++, boardMaterial(ref, ''), d.matrix, at.boards[0]);
+          this.board(nb++, boardMaterial(ref, c.line!.to, true), d.matrix, at.boards[0]);
           this.board(nb++, boardMaterial(ref, c.line!.to), d.matrix, at.boards[1]);
           this.board(nb++, roofMaterial(ref), d.matrix, at.roof);
         }
