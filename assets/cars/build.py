@@ -56,6 +56,7 @@ COLOURS = {
     "SimpleMirrorPaint": (.35,.05,.05), "SimpleMirrorTrim": (.02,.02,.02), "SimpleMirrorGlass": (.02,.03,.04),
     "SimpleWiper": (.02,.02,.02), "DoorPaint": (.35,.05,.05), "DoorTrim": (.025,.026,.027),
     "DoorMirror": (.10,.14,.16), "DoorSeam": (.025,.026,.026), "DoorBright": (.38,.40,.4), "GlassSeal": (.02,.022,.024), "WheelHub": (0.35, 0.37, 0.4),
+    "LensCover": (.25, .36, .41), "LampHousing": (.009, .011, .012), "ProjectorGlass": (.045, .083, .10),
     "Bumper": (0.02, 0.02, 0.02), "RubStrip": (0.018, 0.020, 0.021), "LensBed": (0.18, 0.20, 0.21),
     "Optic": (0.58, 0.65, 0.68), "PanelGap": (0.035, 0.038, 0.04), "DarkChrome": (0.12, 0.14, 0.14),
     "RedLens": (0.28, 0.012, 0.019), "Indicator": (0.61, 0.26, 0.06), "EUBlue": (0.02, 0.07, 0.18),

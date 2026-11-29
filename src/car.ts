@@ -105,7 +105,7 @@ export const TYPES: Record<string, CarSpec> = {
   sedan: { L: 4.6, W: 1.82, H: 1.45, mass: 1450, accel: 10, vmax: 42, grip: 8.5, turn: 2.4, cabin: [-1.25, 0.8], weight: 4, radius: 3.8 },
   coupe: { L: 4.48, W: 1.94, H: 1.26, mass: 1510, accel: 14.5, vmax: 58, grip: 10.5, turn: 2.65,
     cabin: [-1.67, .88], drive: 'rwd', wheelbase: 2.51, radius: 4.1, response: 11, brake: 19,
-    weight: .23, traffic: .26, headlights: { forward: 1.985, across: .557, height: .624, glow: .30 } },
+    weight: .23, traffic: .26, headlights: { forward: 1.937, across: .557, height: .583, glow: .30 } },
   estate: { L: 4.7, W: 1.82, H: 1.5, mass: 1500, accel: 9, vmax: 40, grip: 8.5, turn: 2.3, cabin: [-1.95, 0.8], weight: 2, radius: 4, brake: 15 },
   // A crossover such as a Torra or Ionia: taller and heavier than an estate.
   suv: { L: 4.65, W: 1.88, H: 1.65, mass: 1900, accel: 8.5, vmax: 40, grip: 8.3, turn: 2.2, cabin: [-2, 0.85], weight: 3, radius: 4.4, response: 8.5, brake: 15 },
@@ -503,7 +503,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     if (!node) throw new Error(`Missing ${name} in cars.glb`);
     return node;
   });
-  const glazing: THREE.BufferGeometry[] = [];
+  const glazing: THREE.BufferGeometry[] = [], lampCovers: THREE.BufferGeometry[] = [];
   const base = nodes[0];
   const layout = closeCar ? base.userData.cabinLayout as number[] | undefined : undefined;
   const coachwork = type === 'sedan' ? replacement?.shell : undefined;
@@ -544,7 +544,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     g.setAttribute('hinge', new THREE.BufferAttribute(hinge, 3));
     const paint = name === 'Paint' || name === 'DoorPaint' || name === 'SimpleMirrorPaint';
     const authored = Array.isArray(o.material) ? o.material[0] : o.material;
-    c.set(paint ? '#ffffff' : name === 'Window' && !layout ? PART.Glass : PART[name] || (coachwork ? authored.color : '#777777'));
+    c.set(paint ? '#ffffff' : name === 'Window' && !layout ? PART.Glass : PART[name] || (coachwork || name === 'LensCover' ? authored.color : '#777777'));
     const col = new Float32Array(g.attributes.position.count * 3);
     const ao = coachwork && !['Window', 'RearWindow', 'LensCover', 'Lamp', 'Tail', 'GaugeFace', 'DisplayFace'].includes(name) && o.geometry.getAttribute('_cavity');
     for (let i = 0; i < col.length; i += 3) {
@@ -566,11 +566,13 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(paint ? 1 : 0), 1));
     if (name === 'Lamp' || name === 'Tail') markLamp(g, name === 'Lamp');
-    if (coachwork) {
+    if (coachwork || name === 'LensCover') {
       const tag = sedanFinish(name) / 16, attr = g.attributes.painted;
       for (let i = 0; i < attr.count; i++) attr.setX(i, attr.getX(i) + tag);
     }
-    (layout && (name === 'Window' || name === 'RearWindow' || name === 'LensCover') ? glazing : parts).push(g);
+    if (layout && name === 'LensCover' && !coachwork) lampCovers.push(g);
+    else if (layout && (name === 'Window' || name === 'RearWindow' || name === 'LensCover')) glazing.push(g);
+    else parts.push(g);
     if ((node === trim || node === coachwork) && name === 'Plate') parts.push(registrationFaces(g));
   });
   if (closeCar) parts.push(...buildStreetWheels(coachwork ? 'sport-sedan' : type, base.userData.wheelMounts));
@@ -591,10 +593,13 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     parts.push(underside);
   }
   if (!glazing.length) return mergeGeometries(parts);
-  const result = mergeGeometries(parts.concat(glazing));
+  const result = mergeGeometries(parts.concat(glazing, lampCovers));
   const solid = parts.reduce((sum, g) => sum + g.index!.count, 0);
   result.addGroup(0, solid, 0);
-  result.addGroup(solid, result.index!.count - solid, 1);
+  const covers = lampCovers.reduce((sum, g) => sum + g.index!.count, 0);
+  const coverStart = result.index!.count - covers;
+  result.addGroup(solid, coverStart - solid, 1);
+  if (covers) result.addGroup(coverStart, covers, 2);
   return result;
 }
 
@@ -1220,6 +1225,7 @@ const PART: Record<string, string> = {
   DarkChrome: '#666e71', RedLens: '#91232d', Indicator: '#dfa154', EUBlue: '#24528a',
   WheelHub: '#70757b', Glass: '#1e2830', Trim: '#1f2022', Tyre: '#161616', Metal: '#70757b', Lamp: '#fff6d8', Tail: '#b3161b',
   PatrolNavy: '#234574', PatrolWhite: '#e9ebe7', BeaconLens: '#365d91', BeaconLED: '#a8c1c9',
+  LampHousing: '#222323', ProjectorGlass: '#304654',
   Plate: '#e3e5e0', Sign: '#fff4c2', Blue: '#1d4fa3', Yellow: '#d4e02b', Bar: '#1b1f2a', Seat: '#3a393b',
 };
 let bodies: THREE.Object3D | null = null;
@@ -1803,6 +1809,14 @@ coachPaint.onBeforeCompile = (sh, renderer) => {
     .replace('reflectedLight.directDiffuse += vWheelCoat * carCoat(', 'reflectedLight.directDiffuse += (vFinish==3.?.018:vFinish==4.?.065:vFinish==6.?.085:vWheelCoat) * carCoat(');
 };
 const sedanMaterials = [coachPaint, coachGlass];
+// The coupé’s broad bonnet picks up a long sun highlight. Keep the
+// enamel visible beneath it while the clear headlamp covers catch the sky.
+const coupePaint = streetWheelMaterial.clone();
+coupePaint.specular.setScalar(.065);
+coupePaint.shininess = 68;
+coupePaint.customProgramCacheKey = streetWheelMaterial.customProgramCacheKey;
+coupePaint.onBeforeCompile = streetWheelMaterial.onBeforeCompile;
+const coupeMaterials = [coupePaint, passengerGlass, coachGlass];
 const depthMaterial = new THREE.MeshDepthMaterial();
 
 // Points round a car's outline for its collisions, the same for every car of a type
@@ -2774,7 +2788,8 @@ export class CarPool {
     if (street || wheels || key.endsWith('|fitted')) {
       for (const g of body.groups) geometry.addGroup(g.start, g.count, g.materialIndex);
     }
-    const finish = key === STREET_SEDAN ? sedanMaterials : wheels ? (body.groups.length ? passengerMaterials : streetWheelMaterial) : key === 'garbage' || key === 'garbage|burnt' ? dustcartMaterial : material;
+    const wheelMaterials = body.groups.length ? passengerMaterials : streetWheelMaterial;
+    const finish = key === STREET_SEDAN ? sedanMaterials : key === 'coupe|formed|street-wheels' ? coupeMaterials : wheels ? wheelMaterials : key === 'garbage' || key === 'garbage|burnt' ? dustcartMaterial : material;
     const fitted = key.endsWith('|fitted') && body.groups.length > 0;
     const materials = fitted ? [key === 'garbage|fitted' ? dustcartMaterial : material, passengerGlass] : street ? streetMaterials(key === STREET_FIRE ? 'fire-appliance.webp' : 'ambulance-livery.webp') : finish;
     const mesh = mirrored(new THREE.InstancedMesh(geometry, materials, CarPool.pageCapacity));
