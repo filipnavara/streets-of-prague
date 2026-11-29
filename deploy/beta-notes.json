@@ -1,6 +1,7 @@
 {
   "after": "v0.13.0",
   "en": [
+    "Drivers stay in their cars after a crash, and police wait for their doors to close before driving off",
     "Crashing into parked cars can now bring the police, even in an emergency vehicle",
     "The Silhouette grips better in fast corners, and bikes can move forward again after bouncing backwards",
     "Quieter footsteps, a better seated driving pose, and clearer first- and third-person views",
@@ -37,6 +38,7 @@
     "The National Theatre, the Jan Hus Memorial and the Old Town Square landmarks, modelled in detail"
   ],
   "cs": [
+    "Řidiči po nehodě zůstávají v autech a policisté před rozjezdem počkají, až se zavřou dveře",
     "Za náraz do zaparkovaného auta vás teď může stíhat policie, i když řídíte sanitku nebo hasičské auto",
     "Silhouette lépe drží v rychlých zatáčkách a kola i motorky se po odrazu dozadu znovu rozjedou vpřed",
     "Tišší kroky, lepší poloha za volantem a přehlednější pohled z první i třetí osoby",
