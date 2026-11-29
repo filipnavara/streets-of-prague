@@ -800,7 +800,9 @@ The metro ride uses its overhead cutaway camera.
   the route extends as the streets ahead load. Getting
   into a car switches the same pin to driving directions. Getting out resumes the walk.
 
-- **Indicators** (`src/blinkers.ts`): with directions on, your car's indicators flash
+- **Indicators** (`src/blinkers.ts`): disabled by default. Enable **Show navigation
+  indicator glows** in the developer panel's Driving → Vehicle section to try them
+  until the page reloads. With directions on, your car's indicators flash
   amber on their own from about 4 s (at least 35 m) before each turn until you're
   through it, to the left for turning round. Glows over the car's corners, as its own
   lamps are drawn in its shader. These glows appear only in the overhead view;

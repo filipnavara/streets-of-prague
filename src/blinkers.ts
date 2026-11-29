@@ -8,6 +8,7 @@ import type { Car, CarPool } from './car.ts';
 
 const RATE = 1.5; // flashes a second (the rules allow 1 to 2)
 const GLOW = 1.6; // m across
+export const INDICATOR_GLOWS = { enabled: false };
 
 function glow() {
   const c = document.createElement('canvas');
@@ -48,7 +49,7 @@ export class Blinkers {
 
   // Once a frame, after the cars are drawn: `side`, which way you're about to turn.
   update(dt: number, car: Car | null, side: 'left' | 'right' | null, pool: CarPool) {
-    if (!side || !car || car.spec.two === 'bike' || car.burnt || !pool.matrixOf(car, this.m)) {
+    if (!INDICATOR_GLOWS.enabled || !side || !car || car.spec.two === 'bike' || car.burnt || !pool.matrixOf(car, this.m)) {
       this.group.visible = false;
       this.clock = 0;
       return;

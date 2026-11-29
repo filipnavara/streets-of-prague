@@ -11,6 +11,7 @@ import { LOCAL_MIST, LOCAL_MIST_DEFAULT, MIST_MODE, supportsLocalMist, type Mist
 import type { Testkit } from './testkit.ts';
 import { gunOn, setGun } from './pistol.ts';
 import { headingUpOn, setHeadingUp } from './headingup.ts';
+import { INDICATOR_GLOWS } from './blinkers.ts';
 import { did } from './telemetry.ts';
 import { DRIVE_TUNE, DRIVE_TUNE_DEFAULT, type DriveTuneKey } from './driveTune.ts';
 import { BLUR_TUNE, GRAD_TUNE, VIGNETTE_TUNE } from './post.ts';
@@ -193,6 +194,7 @@ export function setupDev({ area, index, teleport, position, helicopter, setFire,
     ${pane('driving', `
       ${group('Vehicle', `
         <div id="dev-car-slot"></div>
+        <label class="dev-check" title="Show the experimental amber glows before navigation turns in the overhead view. Off again when the page reloads."><input id="dev-indicators" type="checkbox" /> Show navigation indicator glows</label>
         <button id="dev-road" title="Puts the car you are driving back on the nearest road">Back on the road</button>`)}
       ${group('Handling', `
         <div class="dev-note">Changes how the vehicle you drive handles, whichever one it is. 1× is the game as it ships. Double-click a slider to put it back.</div>
@@ -389,6 +391,9 @@ export function setupDev({ area, index, teleport, position, helicopter, setFire,
   country.addEventListener('keydown', (ev) => { if (ev.code !== 'Backquote') ev.stopPropagation(); });
   setupMist($, weather, flash);
   setupDriving($, flash);
+  const indicators = $('dev-indicators') as HTMLInputElement;
+  indicators.checked = INDICATOR_GLOWS.enabled;
+  indicators.onchange = () => { INDICATOR_GLOWS.enabled = indicators.checked; };
   setupPicture($, flash);
   const time = $('dev-time') as HTMLInputElement;
   let dragging = false;
