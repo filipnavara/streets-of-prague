@@ -1,6 +1,6 @@
 // Local survey fits. The mask feathers into ordinary terrain and the terrain
 // labels keep the two sides of a retaining wall separate.
-import type { Bounds } from './map/geo.ts';
+import type { Bounds, Point2 } from './map/geo.ts';
 
 interface SurfaceFootprint {
   id: string;
@@ -120,4 +120,37 @@ function weighted(h: number[], w: number[], k: number, stride: number, a: number
 function bilinear(v: number[], k: number, stride: number, a: number, b: number) {
   return (v[k] * (1 - a) + v[k + 1] * a) * (1 - b)
     + (v[k + stride] * (1 - a) + v[k + stride + 1] * a) * b;
+}
+
+// The upper garden and its staircase share a survey lattice cell at the wall.
+// Fit only the strip at the foot of the masonry. Its heights are absolute, so
+// walking, ground meshes and both map origins use the same stair profile.
+export function stairWallSurface(line: Point2[], grade: number[][]): RoadSurface {
+  const xs = line.map(p => p[0]), ys = line.map(p => p[1]);
+  const box: Bounds = [Math.floor(Math.min(...xs)) - 6, Math.floor(Math.min(...ys)) - 6,
+    Math.ceil(Math.max(...xs)) + 6, Math.ceil(Math.max(...ys)) + 6];
+  const nx = box[2] - box[0] + 1, ny = box[3] - box[1] + 1;
+  const weights = Array<number>(nx * ny).fill(0), heights = Array<number>(nx * ny).fill(0);
+  let station = 0;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1], [bx, by] = line[i];
+    const length = Math.hypot(bx - ax, by - ay), dx = (bx - ax) / length, dy = (by - ay) / length;
+    for (let y = Math.floor(Math.min(ay, by)) - 5; y <= Math.ceil(Math.max(ay, by)) + 5; y++) {
+      for (let x = Math.floor(Math.min(ax, bx)) - 5; x <= Math.ceil(Math.max(ax, bx)) + 5; x++) {
+        const along = (x - ax) * dx + (y - ay) * dy, across = (x - ax) * dy - (y - ay) * dx;
+        // Taper the cut underneath the wall, then into the existing stair paving.
+        const blend = Math.min(1, (across + 2.3) / 1.3, (5 - across) / 1.6, along + 1, length + 1 - along);
+        const k = (y - box[1]) * nx + x - box[0], weight = Math.round(255 * blend);
+        if (weight <= weights[k]) continue;
+        const stationAtNode = station + Math.max(0, Math.min(length, along));
+        let j = 1;
+        while (j + 1 < grade.length && grade[j][0] < stationAtNode) j++;
+        const [s0, z0] = grade[j - 1], [s1, z1] = grade[j];
+        heights[k] = z0 + (z1 - z0) * Math.min(1, (stationAtNode - s0) / (s1 - s0));
+        weights[k] = weight;
+      }
+    }
+    station += length;
+  }
+  return { id: 'castle-steps', box, n: [nx, ny], weights, heights, lowerOnly: true };
 }

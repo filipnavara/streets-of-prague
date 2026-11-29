@@ -13,6 +13,8 @@ The palace window spacing, orders, roof shapes and exterior colours were checked
 
 Dennis Jarvis’s south elevation photograph supplied cropped details of the Great South Tower clock, belfry rosettes and gilded grille, and a sample of the south transept’s grisaille glazing. The tower lanterns, masonry and window tracery are modelled in relief. The photograph is CC BY-SA 2.0 and the adapted cathedral model and atlas are CC BY-SA 4.0. [South side of St Vitus Cathedral](https://commons.wikimedia.org/wiki/File:Czech-03758_-_South_Side_of_St._Vitus_Cathedral_(32637395700).jpg) · [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
+The New Royal Palace roof covers, chimneys and window bays follow the IPR survey. The Third Courtyard porticoes use modelled stonework, columns and railings. The Paradise Garden wall beside Zámecké schody follows its OpenStreetMap alignment, with the stepped coping and stair heights traced from the IPR mesh. The survey also supplies the building envelopes for the former Theatine monastery and its neighbours. [Third Courtyard portico, Prague Castle Administration](https://www.hrad.cz/file/edee/2017/04/3_novy_palac_portikus.pdf) · [South wing photographic reference](https://commons.wikimedia.org/wiki/File:Neuer_K%C3%B6nigspalast_(Prager_Burg)_S%C3%BCdfl%C3%BCgel.jpg)
+
 ## Old Town Square
 
 The Old Town Hall and Orloj, Týn Church, St Nicholas and the Marian Column are

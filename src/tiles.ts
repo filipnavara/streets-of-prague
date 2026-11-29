@@ -1711,7 +1711,8 @@ export class TileWorld {
     const own = t.buildings.filter((b) => b.own);
     // What stands on the ground: not the parts raised well above it (a covered bridge
     // between two buildings, an overhang on pillars), which you walk and drive under.
-    const grounded = (b: { minh?: number }) => !((b.minh ?? 0) >= RAISED);
+    const grounded = (b: { id?: string; minh?: number }) => !((b.minh ?? 0) >= RAISED)
+      && !(b.id === 'way/1175378494' && marks.some(l => l.name === 'royal-palace'));
     // The tile's paid-parking sections (clipped to it, with their share of spaces).
     const zones = new Zones({ sections: (t.sections || []).map((z) => ({ ...z, inside: z.share })) });
     if (!this.available.has(k) || this.country?.partial(t.i, t.j)) {
@@ -1752,10 +1753,17 @@ export class TileWorld {
     const pilot = this.roadProfiles && this.available.has(k) && shade ? await this.roadProfiles : null;
     const roadProfile = pilot?.tiles.includes(k) ? pilot.profile : undefined;
     if (shade && roadProfile) shade.sample = withRoadProfile(shade.sample, roadProfile, this.ref);
+    // Register walking and driving edges while app-only models download.
+    // Only a replacement that loaded may hide the ordinary city geometry.
+    if (modelReady) {
+      const ready = await modelReady;
+      marks = marks.filter((_, i) => ready[i]);
+    }
     const trial = this.roadSurfaces && this.available.has(k) && shade ? (await this.roadSurfaces)?.get(k) : undefined;
     const lower = preview?.ground.get(k);
     const fits = lower ? [...lower, ...(trial ?? [])] : trial;
-    const surfaces = fits;
+    const stairGround = marks.find(l => l.stairGround)?.stairGround;
+    const surfaces = stairGround ? [stairGround, ...(fits ?? [])] : fits;
     if (shade && surfaces) shade.sample = withRoadSurfaces(shade.sample, surfaces, this.ref, terraceAt(t.terraces));
     if (shade && t.magistrala) shade.sample = withMagistrala(shade.sample, t.magistrala, 0, this.ref);
     const underpass = shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined;
@@ -1779,12 +1787,6 @@ export class TileWorld {
     })) : null;
     lap('terrain');
 
-    // Register walking and driving edges while app-only models download.
-    // Only a replacement that loaded may hide the ordinary city geometry.
-    if (modelReady) {
-      const ready = await modelReady;
-      marks = marks.filter((_, i) => ready[i]);
-    }
     // Landmarks reaching into the tile: its buildings in their footprints give way.
     const hide = marks.flatMap((l) => l.polygons);
     for (const b of t.buildings) if (isStationStairwell(b)) hide.push(b.rings);
@@ -1881,6 +1883,7 @@ export class TileWorld {
     const early = this.shown.has(k) ? this.meshJobs(k, source) : null;
     early?.catch(() => {});
     const landJob = this.workers.run('land', {
+      replacedCityWalls: marks.some(l => l.cityWall) ? marks.flatMap(l => l.cityWall ? [l.cityWall] : []) : undefined,
       data: { size: data.size, origin: data.origin, areas: withPatches(t), roads: t.roads, buildings: outlines, walls: t.walls, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped, bbox: this.index.bbox_wgs84, sheds: t.sheds ?? [], trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, mapped: new Float32Array(mapped), signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined, directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined, passages: t.passages || [], levels: !!tileLevels, crossers, stepEdges: !location.search.includes('nostepedges'),
         walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings }))], furnitureEnabled: reservedAll !== null && !location.search.includes('nofurniture') },
       seeds: seedArray, ground, bridges: (tileLevels || []).filter((l) => l.kind === 'bridge').map((l) => l.heights),

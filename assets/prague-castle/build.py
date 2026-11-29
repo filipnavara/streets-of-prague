@@ -24,12 +24,15 @@ from materials import surfaces
 import cathedral
 import precinct
 import palaces
+import castle_steps
+import royal_perimeter
 import garden
 
 # CityGML building IDs. IPR models the Old and New Royal Palaces as one continuous
 # building, including the connecting wings around the Second and Third Courtyards.
 SITES = {
     "vit": ("St Vitus Cathedral", [70215]),
+    "castle-steps": ("Theatine Monastery and Castle Steps", [73346, 73506, 73522]),
     "royal-palace": ("Old and New Royal Palaces", [70087]),
     "st-george": ("St George Basilica", [70151]),
     "convent": ("St George Convent", [69398]),
@@ -137,12 +140,18 @@ class Streets:
         self.geo = Transformer.from_crs(self.crs, 4326, always_xy=True)
         self.centre = np.array(self.geo.transform(*CATHEDRAL, direction="INVERSE"))
         self.paths = []
+        self.court_porch = None
         i, j = np.floor((self.offset + self.centre) / self.tile).astype(int)
         seen = set()
         for a in range(i - 2, i + 3):
             for b in range(j - 1, j + 2):
                 path = MAP / f"tiles/{a}_{b}.json"
-                for p in json.loads(path.read_text(encoding="utf-8")).get("passages", []):
+                tile = json.loads(path.read_text(encoding="utf-8"))
+                for building in tile["buildings"]:
+                    if building["id"] == "way/1175378494":
+                        rings = building["rings"]
+                        self.court_porch = Polygon(rings[0], rings[1:])
+                for p in tile.get("passages", []):
                     pts = np.array(p["pts"])
                     key = pts.tobytes()
                     if key in seen:
@@ -232,6 +241,10 @@ def build(name, records, streets, atlas, out):
         for index, (kind, r, holes) in enumerate(records[bid]):
             if kind == 2:
                 continue
+            # IPR closes the courtyard balcony with solid walls. Its open
+            # colonnade is built with the matching elevation below.
+            if name == "royal-palace" and 684 <= index <= 693:
+                continue
             ring = local(r)
             if name == "summer-palace" and 6 <= index <= 15:
                 continue
@@ -264,12 +277,14 @@ def build(name, records, streets, atlas, out):
                     mat = "lead"
                 if kind == 0:
                     mat = "ashlar" if name == "vit" else "plaster"
-                if kind == 1 and (
-                    name == "summer-palace"
-                    or name == "new-provostry"
-                    or (name == "royal-palace" and 352 <= index <= 405)
-                ):
+                if kind == 1 and (name == "summer-palace" or name == "new-provostry"):
                     mat = "copper" if name == "summer-palace" else "slate"
+                if name == "royal-palace" and kind == 1:
+                    mat = royal_perimeter.roof_material(index, f)
+                    if index < 202 and not 122 <= index <= 140 and f.normal[2] > 0.98:
+                        royal_perimeter.chimney_cap(m, ring)
+                    if mat == "palace-slate":
+                        royal_perimeter.slate_vents(f)
                 if (
                     name
                     in (
@@ -301,7 +316,9 @@ def build(name, records, streets, atlas, out):
                 centre = r[:, :2].mean(0)
                 streets.open_passages(f, origin, elevation)
                 ground = streets.ground(centre) - elevation
-                if bid == 71185:
+                if name == "castle-steps":
+                    mat = castle_steps.buildings(f, bid, index, ground)
+                elif bid == 71185:
                     mat = "blocks"
                 elif name == "rosenberg" and 180 <= index <= 188:
                     mat = palaces.rosenberg_portico(f, index)
@@ -310,7 +327,14 @@ def build(name, records, streets, atlas, out):
                 elif name in ("ball-game-hall", "riding-school"):
                     mat = garden.hall(f, name, index, ground)
                 elif name == "royal-palace":
-                    special = palaces.royal(f, index, ground)
+
+                    def grade_at(u):
+                        p = f.lift([[u, 0]], 0.95)[0, :2]
+                        return streets.ground(p @ ROT.T + origin) - elevation
+
+                    special = royal_perimeter.elevation(f, index, ground, grade_at) or palaces.royal(
+                        f, index, ground
+                    )
                     if special:
                         mat = special
                     else:
@@ -322,6 +346,13 @@ def build(name, records, streets, atlas, out):
                 else:
                     precinct.palace_wall(f, name, index, bid, ground)
             f.finish(mat)
+    extra = {}
+    if name == "castle-steps":
+        lon, lat = np.array(castle_steps.LINE).T
+        line = (np.column_stack(streets.geo.transform(lon, lat, direction="INVERSE")) - origin) @ ROT
+        castle_steps.garden_wall(m, line, elevation)
+        extra["cityWall"] = np.round(line, 3).tolist()
+        extra["stairGrade"] = castle_steps.PROFILE[:, :2].tolist()
     if name == "summer-palace":
         garden.belvedere_roof(m, [(k, local(r), h) for k, r, h in records[65396]])
     if name == "new-provostry":
@@ -337,11 +368,13 @@ def build(name, records, streets, atlas, out):
     credit = "IPR Praha, CC BY 4.0. Custom architecture: Streets of Prague."
     if name == "vit":
         credit += " Adapted photos: Yair Haklai, Myrabella, Dennis Jarvis. Cathedral model and atlas CC BY-SA 4.0. See assets/SOURCES.md."
-    if name in PALACES:
+    if name in PALACES or name == "castle-steps":
         credit += " Palace sash and Rococo detail crops: Warren LeMay, CC0. See assets/SOURCES.md."
     m.save(out / f"{name}.glb", label, credit, extent=300 if name == "royal-palace" else 110)
     # A small eave allowance suppresses the survey triangles with centroids on
     # the outer edge; courtyard holes remain open and hold unrelated buildings.
+    if name == "royal-palace" and streets.court_porch is not None:
+        feet = feet.union(streets.court_porch)
     mask = feet.buffer(0.46, join_style="mitre").simplify(0.12, preserve_topology=True)
 
     def coords(r):
@@ -352,6 +385,7 @@ def build(name, records, streets, atlas, out):
         elevation=elevation,
         origin=np.round(streets.geo.transform(*origin), 9).tolist(),
         axis=np.round(streets.geo.transform(*(origin + 100 * ROT[:, 0])), 9).tolist(),
+        **extra,
         polygons=[
             [coords(r) for r in (g.exterior, *g.interiors) if Polygon(r).area > 0.5] for g in polygons(mask)
         ],
@@ -372,7 +406,9 @@ if __name__ == "__main__":
             name,
             records,
             streets,
-            surfaces(palace=name) if name in PALACES or name == "obelisk" else atlases[name == "vit"],
+            surfaces(palace=name)
+            if name in PALACES or name in ("obelisk", "castle-steps")
+            else atlases[name == "vit"],
             out,
         )
         for name in SITES

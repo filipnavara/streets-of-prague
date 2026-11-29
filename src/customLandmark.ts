@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, MapIndex } from './contracts.ts';
+import { stairWallSurface } from './roadSurfaces.ts';
 import { cutAway } from './shading.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
@@ -46,17 +47,25 @@ export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landma
     const [lon, lat] = site.origin;
     if (lon < west || lon > east || lat < south || lat > north || survey.some(l => l.name === site.name)) continue;
     const { x, y, turn } = placement(site, index), c = Math.cos(turn), s = Math.sin(turn);
-    const polygons = site.polygons.map(poly => poly.map(ring => ring.map(([u, v]): Point2 =>
-      [x + u * c - v * s, y + u * s + v * c])));
+    const project = ([u, v]: number[]): Point2 => [x + u * c - v * s, y + u * s + v * c];
+    const polygons = site.polygons.map(poly => poly.map(ring => ring.map(project)));
+    const cityWall = site.cityWall?.map(project);
+    const stairGround = cityWall && site.stairGrade ? stairWallSurface(cityWall, site.stairGrade) : undefined;
     const home = `${Math.floor((x + ox) / size)}_${Math.floor((y + oy) / size)}`;
     const tiles = new Set([home]);
-    for (const [outline] of polygons) {
+    const outlines = polygons.map(poly => poly[0]);
+    if (cityWall) outlines.push(cityWall);
+    if (stairGround) {
+      const [x0, y0, x1, y1] = stairGround.box;
+      outlines.push([[x0, y0], [x1, y1]]);
+    }
+    for (const outline of outlines) {
       const is = outline.map(([px]) => Math.floor((px + ox) / size));
       const js = outline.map(([, py]) => Math.floor((py + oy) / size));
       for (let i = Math.min(...is); i <= Math.max(...is); i++)
         for (let j = Math.min(...js); j <= Math.max(...js); j++) tiles.add(`${i}_${j}`);
     }
-    result.push({ name: site.name, home, tiles: [...tiles], polygons, mapPassages: site.name !== 'vit' && site.name !== 'st-george' });
+    result.push({ name: site.name, home, tiles: [...tiles], polygons, cityWall, stairGround, mapPassages: site.name !== 'vit' && site.name !== 'st-george' });
   }
   return result;
 }

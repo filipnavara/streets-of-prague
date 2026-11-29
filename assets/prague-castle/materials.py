@@ -12,6 +12,10 @@ from craft import Atlas
 SIZE = 192
 # Physical width and height of each repeating sample in metres.
 SCALE = {
+    "garden-stone": (4.4, 3.1),
+    "cloister-lime": (7.5, 6),
+    "garden-plinth": (6.4, 5.0),
+    "palace-slate": (3.25, 2.85),
     "lozenge": (4.2, 4.2),
     "warm-lime": (10, 9),
     "sand-lime": (10, 9),
@@ -212,6 +216,67 @@ def palace_materials(images, site):
         sample(
             "rusticated", (201, 193, 173), noise - 32 * ((yy <= 1) | (xx < 1)) + 14 * ((yy == 2) | (xx == 1))
         )
+    if site == "castle-steps":
+        sample("cloister-lime", (216, 199, 166), noise * 1.2)
+        images["niche-plaster"] = Image.new("RGB", (24, 24), (188, 176, 147))
+        images["coping"] = Image.new("RGB", (24, 24), (159, 149, 130))
+        # Irregular coursed rubble with narrow pale mortar beds.
+        stone = Image.new("RGB", (SIZE, SIZE), (167, 157, 136))
+        draw = ImageDraw.Draw(stone)
+        for row in range(9):
+            yy = round(row * SIZE / 9)
+            base = round((row + 1) * SIZE / 9) - 1
+            xx = -int(rng.integers(9, 33))
+            while xx < SIZE:
+                width = int(rng.integers(18, 48))
+                tone = int(rng.integers(-15, 16))
+                colour = (150 + tone, 142 + tone, 124 + tone)
+                draw.polygon(
+                    [
+                        (xx + 1, yy + 3),
+                        (xx + 7, yy + 1),
+                        (xx + width - 4, yy + 2),
+                        (xx + width - 1, yy + 6),
+                        (xx + width - 3, base - 1),
+                        (xx + 5, base),
+                    ],
+                    fill=colour,
+                )
+                xx += width
+        v = np.asarray(stone).astype(float)
+        images["garden-stone"] = Image.fromarray(np.uint8(np.clip(v + noise[:, :, None] * 1.45, 0, 255)))
+    if site == "royal-palace":
+        # Dark overlapping slates and the lighter, weathered render of the
+        # garden basement have a different scale from the clay and rustication.
+        yy = y % 12
+        xx = (x + 7 * ((y // 12) % 2)) % 16
+        sample("palace-slate", (68, 73, 81), noise * 0.8 - 17 * ((yy < 1) | (xx < 1)) + 7 * (yy == 1))
+        sample(
+            "garden-plinth",
+            (202, 192, 165),
+            noise * 0.75 + gaussian_filter(rng.normal(0, 1, (SIZE, SIZE)), 10, mode="wrap") * 165,
+        )
+        images["pale-panel"] = Image.new("RGB", (24, 24), (223, 214, 189))
+        for key, rows in (("tall-sash", 4), ("attic-sash", 2)):
+            im = Image.new("RGB", (88, 128), (204, 201, 182))
+            draw = ImageDraw.Draw(im)
+            for col in range(2):
+                for row in range(rows):
+                    x0, x1 = (4, 42) if col == 0 else (46, 83)
+                    y0, y1 = 3 + row * 122 // rows, (row + 1) * 122 // rows + 1
+                    val = int(rng.integers(-7, 8))
+                    draw.rectangle((x0, y0, x1, y1), fill=(59 + val, 69 + val, 70 + val))
+                    draw.polygon(
+                        [
+                            (x0 + 2, y0 + 2),
+                            (x1 - 1, y0 + 2),
+                            (x1 - 1, y0 + (y1 - y0) * 0.32),
+                            (x0 + 2, y0 + (y1 - y0) * 0.58),
+                        ],
+                        fill=(67 + val, 80 + val, 83 + val),
+                    )
+                    draw.line((x0, y1, x1, y1), fill=(141, 144, 131))
+            images[key] = im
     if site in ("new-provostry", "deanery"):
         row = y // 8
         joints = (y % 8 < 1) | ((x + 12 * (row % 2)) % 24 < 1)
