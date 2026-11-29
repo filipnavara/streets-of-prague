@@ -2210,6 +2210,9 @@ export class Car {
   // `cap` (m/s, optional) limits the speed: the gas fades as the car gets near it, and
   // above it the car eases down, as if you'd lifted off and touched the brake.
   update(dt: number, ctl: CarControl | null, grid: CarGrid, handling: Handling = false) {
+    // Police must finish closing their doors before moving, even off camera.
+    // Other cars retain the visual-only door animation in CarPool.render.
+    if (this.mode === 'police' && this.door) this.swing(dt);
     if (grid.view) grid = grid.view(this);
     if (this.roll) return this.rolling(dt, grid);
     ctl = ctl || IDLE;
@@ -2935,7 +2938,7 @@ export class CarPool {
     CAR_STREET.value = streetView ? 1 : 0;
     for (const c of cars) {
       if (c.two) this.lean(c, dt);
-      else if (c.door) c.swing(dt);
+      else if (c.door && c.mode !== 'police') c.swing(dt);
     }
     [this.closeBefore, this.closeCars] = [this.closeCars, this.closeBefore];
     this.closeCars.clear();

@@ -1103,7 +1103,9 @@ The metro ride uses its overhead cutaway camera.
   harder to shift than moving ones and it costs you speed and damage. Once you're past
   (or 450 m off, or after a minute and a half, or the chase is over) the officers get back
   in and the cars drive off (while you're still wanted they join the chase, as any patrol
-  nearby would); out of sight they simply go. When you're on foot they stay
+  nearby would); the cars wait for their doors to finish closing before driving or
+  returning to patrol traffic. Police doors advance with simulation even off camera
+  (`police-door`). Out of sight they simply go. When you're on foot they stay
   on the road and stop at the kerb nearest you; then (or when you stop the car) an
   officer gets out (their door stays open till they're back; a car rammed or shot at
   while it's moving pulls up first, scenario `police-door`) and runs after you, to

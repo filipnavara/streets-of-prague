@@ -1377,6 +1377,7 @@ export class Police {
 
     for (const p of this.cars) {
       const c = p.car;
+      if (c.crew && c.door) for (let n = 1; n <= 4; n++) c.open(n, false);
       if (!p.wrecked && (c.damage > WRECKED || c.roll)) p.wrecked = true;
       let ctl = null;
       if (p.block && !p.wrecked) {
@@ -1388,6 +1389,13 @@ export class Police {
       else if (!p.wrecked) ctl = { throttle: c.forwardSpeed > 0.3 ? -1 : 0, steer: 0, handbrake: false };
       // (Rolled over, it keeps its crew, belted in their seats.)
       if (p.wrecked && !c.roll) c.mode = 'loose';
+      // Boarding is not permission to drive until the doors have finished closing.
+      // Also override pedals calculated on the frame an officer gets out.
+      if (!p.wrecked && (!c.crew || c.door)) {
+        ctl = BRAKED;
+        p.reverse = 0;
+        p.stuck = 0;
+      }
       c.update(dt, ctl, this.grid);
       if (p.halt && c.speed < 1) {
         p.halt = false;
@@ -1398,7 +1406,7 @@ export class Police {
       p.gone = !waiting && this.offscreen(c.x, c.y) && (p.calm || p.wrecked ? d > 120 : d > 450);
       // Once its officers are back aboard, a car that has given up pulls out into the traffic
       // instead of standing in the lane.
-      if (!p.gone && p.calm && !p.wrecked && !waiting && c.crew && Math.abs(c.forwardSpeed) < 0.5 && this.rejoin(c)) p.gone = true;
+      if (!p.gone && p.calm && !p.wrecked && !waiting && c.crew && !c.door && Math.abs(c.forwardSpeed) < 0.5 && this.rejoin(c)) p.gone = true;
     }
     this.cars = this.cars.filter((p) => !p.gone);
 
