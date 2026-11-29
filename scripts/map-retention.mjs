@@ -1,9 +1,9 @@
 // Serializes map uploads/deploys on R2, then retains two distinct maps per site.
 // Usage and recovery: docs/versioning.md, "Keeping old maps".
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir, hostname, homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { advance, lockRules, mapName, obsoletePrefix, plan, retained, validateJob, validateState } from './lib/map-retention.mjs';
@@ -27,6 +27,20 @@ function run(command, args, options = {}) {
   return execFileSync(command, args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], ...options });
 }
 const json = (command, args) => JSON.parse(run(command, args));
+// On Windows npm installs cf as a cf.cmd shim, which execFileSync can't start without a
+// shell (and a shell would re-parse the arguments), so run its script with this Node.
+function cfCommand(args) {
+  if (process.platform !== 'win32') return ['cf', args];
+  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter)) {
+    const script = join(dir, 'node_modules', 'cf', 'bin', 'cf');
+    if (dir && existsSync(join(dir, 'cf.cmd')) && existsSync(script)) return [process.execPath, [script, ...args]];
+  }
+  return ['cf', args];
+}
+// Where cf keeps its login: macOS, else the XDG config folder (on Windows under %APPDATA%).
+const cfConfig = () => process.platform === 'darwin'
+  ? join(homedir(), 'Library/Preferences/cloudflare/config/default.json')
+  : join(env.XDG_CONFIG_HOME ?? (process.platform === 'win32' ? join(env.APPDATA ?? '', 'xdg.config') : join(homedir(), '.config')), 'cloudflare/config/default.json');
 function aws(args) {
   if (!credentialsLoaded) {
     // Credentials stay in process memory and the child environment, never arguments/logs.
@@ -42,7 +56,7 @@ function aws(args) {
   return run('aws', ['s3api', ...args, '--endpoint-url', `https://${account}.r2.cloudflarestorage.com`, '--bucket', bucket]);
 }
 function cfOnce(args) {
-  if (env.R2_CF_TRANSPORT !== 'curl') return run('cf', args);
+  if (env.R2_CF_TRANSPORT !== 'curl') return run(...cfCommand(args));
   // Fallback for machines where cf's Node HTTP client cannot connect reliably.
   // These resource commands were discovered/previewed through cf; curl sends
   // the same API requests. Keep the bearer token in stdin, never argv or files.
@@ -61,7 +75,7 @@ function cfOnce(args) {
   if (args.includes('--dry-run')) return JSON.stringify({ method, path, body });
   let token = env.CLOUDFLARE_API_TOKEN;
   if (!token) {
-    const config = JSON.parse(readFileSync(join(homedir(), 'Library/Preferences/cloudflare/config/default.json'), 'utf8'));
+    const config = JSON.parse(readFileSync(cfConfig(), 'utf8'));
     if (Date.parse(config.expiration_time) <= Date.now()) throw new Error('Cloudflare login expired; refresh it with cf before cleanup.');
     token = config.oauth_token;
   }
