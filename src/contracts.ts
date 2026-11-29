@@ -30,7 +30,8 @@ export interface TerrainMetadata {
 // the footprint it takes over, the tile it's drawn with and the tiles it reaches into.
 // `plain`: it has no tiled roofs, so it's drawn as photographed throughout.
 // `solid`: not a building on the map (a monument), so its footprint is what stands in the way.
-export interface Landmark { name: string; file: string; polygons: Point2[][][]; home: string; tiles: string[]; plain?: boolean; solid?: boolean }
+// App-supplied landmarks can use ordinary map buildings as their fallback.
+export interface Landmark { name: string; file?: string; polygons: Point2[][][]; home: string; tiles: string[]; plain?: boolean; solid?: boolean; mapPassages?: boolean }
 
 export type TileIndexEntry = [number, number, number] | [number, number, number, number];
 

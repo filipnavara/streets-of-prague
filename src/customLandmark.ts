@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import proj4 from 'proj4';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { MapIndex } from './contracts.ts';
+import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
+import type { Point2 } from './map/geo.ts';
+import type { Landmark, MapIndex } from './contracts.ts';
 import { cutAway } from './shading.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
@@ -24,6 +26,41 @@ const models = new Map([
     origin: [14.42130505449, 50.08737675359], axis: [14.42260032244, 50.08771402386] }],
 ]);
 
+for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
+
+function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
+  const [w, s, e, n] = index.bbox_wgs84;
+  const crs = `+proj=tmerc +lat_0=${(s + n) / 2} +lon_0=${(w + e) / 2} +ellps=WGS84 +units=m`;
+  const [x, y] = proj4('EPSG:4326', crs, model.origin);
+  const [ex, ey] = proj4('EPSG:4326', crs, model.axis);
+  return { x, y, turn: Math.atan2(ey - y, ex - x) };
+}
+
+// Shipped maps predate most of the castle models. Transform their metre-scale
+// masks with the same anchors as the mesh, preserving the palace courtyard holes.
+export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landmark[] {
+  const result = [...survey];
+  const [west, south, east, north] = index.bbox_wgs84;
+  const [ox, oy] = index.origin, size = index.tile;
+  for (const site of castle) {
+    const [lon, lat] = site.origin;
+    if (lon < west || lon > east || lat < south || lat > north || survey.some(l => l.name === site.name)) continue;
+    const { x, y, turn } = placement(site, index), c = Math.cos(turn), s = Math.sin(turn);
+    const polygons = site.polygons.map(poly => poly.map(ring => ring.map(([u, v]): Point2 =>
+      [x + u * c - v * s, y + u * s + v * c])));
+    const home = `${Math.floor((x + ox) / size)}_${Math.floor((y + oy) / size)}`;
+    const tiles = new Set([home]);
+    for (const [outline] of polygons) {
+      const is = outline.map(([px]) => Math.floor((px + ox) / size));
+      const js = outline.map(([, py]) => Math.floor((py + oy) / size));
+      for (let i = Math.min(...is); i <= Math.max(...is); i++)
+        for (let j = Math.min(...js); j <= Math.max(...js); j++) tiles.add(`${i}_${j}`);
+    }
+    result.push({ name: site.name, home, tiles: [...tiles], polygons, mapPassages: site.name !== 'vit' && site.name !== 'st-george' });
+  }
+  return result;
+}
+
 export function customLandmark(name: string, index: MapIndex) {
   const model = models.get(name);
   return model && load(model, index);
@@ -31,12 +68,9 @@ export function customLandmark(name: string, index: MapIndex) {
 
 async function load(model: { file: string; elevation: number; origin: number[]; axis: number[] }, index: MapIndex) {
   const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + model.file);
-  const [w, s, e, n] = index.bbox_wgs84;
-  const crs = `+proj=tmerc +lat_0=${(s + n) / 2} +lon_0=${(w + e) / 2} +ellps=WGS84 +units=m`;
-  const [x, y] = proj4('EPSG:4326', crs, model.origin);
-  const [ex, ey] = proj4('EPSG:4326', crs, model.axis);
+  const { x, y, turn } = placement(model, index);
   scene.position.set(x, model.elevation - (index.iprRef ?? 180), -y);
-  scene.rotation.y = Math.atan2(ey - y, ex - x);
+  scene.rotation.y = turn;
   const mesh = scene.children[0] as THREE.Mesh;
   const original = mesh.material as THREE.MeshStandardMaterial;
   if (original.map) original.map.anisotropy = 4;

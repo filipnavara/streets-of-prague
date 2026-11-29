@@ -3,6 +3,12 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Prague Castle
+
+The twelve models in `public/prague-castle/` adapt the building outlines, walls and roofs from IPR Praha’s CityGML survey, sheet `BD3_Prah_7-1`. The carved stonework, belfries, buttresses, windows, dormers and surface patterns were modelled for the game. The courtyard passages follow OpenStreetMap. The castle administration’s visitor plan was used as an architectural reference. [IPR Praha 3D model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Prague Castle visitor plan](https://www.hrad.cz/en/prague-castle-for-visitors/castle-map)
+
+The St Vitus Cathedral model and its atlas are released under CC BY-SA 4.0. Yair Haklai’s photograph of the western portal provided cropped bronze door panels, tympanum relief and a pierced stone frieze. The three panels over the Golden Gate use crops of Myrabella’s photograph of the Last Judgement mosaic, originally licensed under CC BY-SA 3.0. The crops were resized and mapped to individual features. [Western portal photograph](https://commons.wikimedia.org/wiki/File:West_facade_of_St._Vitus_Cathedral-Portal_and_Rose_Window.jpg) · [Mosaic photograph](https://commons.wikimedia.org/wiki/File:Cathedrale_Saint-Guy_Prague_facade_sud_mosaique_Jugement_dernier.jpg) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
+
 ## Old Town Square
 
 The Old Town Hall and Orloj, Týn Church, St Nicholas and the Marian Column are

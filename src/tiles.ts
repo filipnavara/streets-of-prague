@@ -6,7 +6,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { customLandmark } from './customLandmark.ts';
+import { customLandmark, withCastleLandmarks } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -646,7 +646,8 @@ export class TileWorld {
     for (const tile of want) if (!this.passageRooms.has(tile)) {
       const job = this.workers.submit('passage', () => ({
         paths: tileOpenings(tile.source.t), houses: tile.source.t.buildings.filter(b => !(b.minh >= RAISED) && b.h >= 3.25),
-        landmarks: tile.source.hide, box: tile.box, ground: tile.source.ground, facades: this.facadesNear(tile),
+        landmarks: tile.source.hide.filter(rings => !tile.source.marks.some(l => l.mapPassages && l.polygons.includes(rings))),
+        box: tile.box, ground: tile.source.ground, facades: this.facadesNear(tile),
       }), [], 'optional');
       const room: PassageRoom = { cancel: job.cancel };
       this.passageRooms.set(tile, room);
@@ -866,7 +867,8 @@ export class TileWorld {
     this.skyTotals = { coalesced: 0, cancelled: 0 };
     // Landmarks from IPR's photorealistic mesh, where the area has any (?osm: none).
     this.landmarks = osmBuildings ? Promise.resolve([]) : fetch(dataUrl(area, 'landmarks.json'))
-      .then((r) => (r.ok ? r.json() as Promise<Landmark[]> : [])).catch(() => []);
+      .then((r) => (r.ok ? r.json() as Promise<Landmark[]> : [])).catch(() => [])
+      .then(survey => withCastleLandmarks(survey, index));
     this.landmarkModels = new Map();
     // A stable survey source, independent of the live post index and load order.
     this.furnitureReserved = furnitureSurvey(dataUrl(area, 'lamps.bin.gz'));
@@ -1697,26 +1699,16 @@ export class TileWorld {
     // Fetch only the adjacent JSON, before any render resources/leases are created.
     const clearanceEdges = await this.parkingEdges(t);
     const nearBuildings = await this.parkingBuildings(t);
-    const marks = (await this.landmarks).filter((l) => l.tiles.includes(k));
+    let marks = (await this.landmarks).filter(l => l.tiles.includes(k));
+    const modelReady = marks.some(l => !l.file)
+      ? Promise.all(marks.map(l => l.file ? true : this.loadLandmark(l)))
+      : null;
     const hus = marks.find(l => l.name === 'hus');
     if (hus) t = memorialLawn(t, hus);
     const [x0, y0, x1, y1] = t.box;
     const data = { ...t, size: [x1 - x0, y1 - y0] as Point2, origin: [-x0, -y0] as Point2 };
     const geo = new Geo(data);
     const own = t.buildings.filter((b) => b.own);
-    // Landmarks reaching into the tile: its buildings in their footprints give way.
-    const hide = marks.flatMap((l) => l.polygons);
-    for (const b of t.buildings) if (isStationStairwell(b)) hide.push(b.rings);
-    // Older theatre footprints stop at the main wall. Its carriage porch on the
-    // embankment also has an OSM building, which would fill the three open arches.
-    if (marks.some((l) => l.name === 'divadlo')) {
-      const porch = t.buildings.find((b) => b.id === 'way/379386266');
-      if (porch) hide.push(porch.rings);
-    }
-    const givesWay = (rings: Point2[][]) => {
-      const cx = rings[0].reduce((a, p) => a + p[0], 0) / rings[0].length, cy = rings[0].reduce((a, p) => a + p[1], 0) / rings[0].length;
-      return hide.some((r) => inRing(cx, cy, r[0]) && !r.slice(1).some((h) => inRing(cx, cy, h)));
-    };
     // What stands on the ground: not the parts raised well above it (a covered bridge
     // between two buildings, an overhang on pillars), which you walk and drive under.
     const grounded = (b: { minh?: number }) => !((b.minh ?? 0) >= RAISED);
@@ -1786,6 +1778,26 @@ export class TileWorld {
       ...s, heights: { magistrala: t.magistrala, roadLevel: s.level, hm: heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN), box: t.box, n: terrain.n, step: terrain.step, ramps: s.ramps, ref: this.ref },
     })) : null;
     lap('terrain');
+
+    // Register walking and driving edges while app-only models download.
+    // Only a replacement that loaded may hide the ordinary city geometry.
+    if (modelReady) {
+      const ready = await modelReady;
+      marks = marks.filter((_, i) => ready[i]);
+    }
+    // Landmarks reaching into the tile: its buildings in their footprints give way.
+    const hide = marks.flatMap((l) => l.polygons);
+    for (const b of t.buildings) if (isStationStairwell(b)) hide.push(b.rings);
+    // Older theatre footprints stop at the main wall. Its carriage porch on the
+    // embankment also has an OSM building, which would fill the three open arches.
+    if (marks.some((l) => l.name === 'divadlo')) {
+      const porch = t.buildings.find((b) => b.id === 'way/379386266');
+      if (porch) hide.push(porch.rings);
+    }
+    const givesWay = (rings: Point2[][]) => {
+      const cx = rings[0].reduce((a, p) => a + p[0], 0) / rings[0].length, cy = rings[0].reduce((a, p) => a + p[1], 0) / rings[0].length;
+      return hide.some((r) => inRing(cx, cy, r[0]) && !r.slice(1).some((h) => inRing(cx, cy, h)));
+    };
 
     // Real 3D buildings from IPR where the area has them (unless ?osm), else OSM
     // footprints extruded with roofs on their straight skeletons, each set on the lowest ground
@@ -2037,6 +2049,23 @@ export class TileWorld {
     return tile.dressing;
   }
 
+  private loadLandmark(l: Landmark): Promise<THREE.Group | null> {
+    let pending = this.landmarkModels.get(l.name);
+    if (!pending) {
+      const survey = () => l.file ? landmarkModel(dataUrl(this.area, l.file), l.plain) : Promise.resolve(null);
+      const custom = customLandmark(l.name, this.index);
+      pending = (custom ? custom.catch(error => {
+        console.warn(`Custom landmark ${l.name} could not be loaded`, error);
+        return survey();
+      }) : survey()).catch(error => {
+        console.warn(`Survey landmark ${l.name} could not be loaded`, error);
+        return null;
+      });
+      this.landmarkModels.set(l.name, pending);
+    }
+    return pending;
+  }
+
   private async assemble(tile: Tile, jobs: MeshJobs) {
     const { k, source: s } = tile, { t } = s, [x0, y0, x1, y1] = t.box, key = t.i * 65536 + t.j;
     const ms: Record<string, number> = tile.drawMs = {};
@@ -2044,20 +2073,7 @@ export class TileWorld {
     const lap = (name: string) => { const t1 = performance.now(); ms[name] = Math.round(t1 - t0); t0 = t1; };
     const gone = () => !tile.shown || this.loaded.get(k) !== tile;
     // The landmarks drawn with this tile (each with one tile only, where it mostly is).
-    const models = Promise.all(s.marks.filter((l) => l.home === k).map((l) => {
-      if (!this.landmarkModels.has(l.name)) {
-        const photo = () => landmarkModel(dataUrl(this.area, l.file), l.plain);
-        const model = customLandmark(l.name, this.index)?.catch((e) => {
-          console.warn(`Using the survey model for ${l.name}`, e);
-          return photo();
-        }) ?? photo();
-        this.landmarkModels.set(l.name, model.catch((e) => {
-          console.warn(`Landmark ${l.name} could not be loaded`, e);
-          return null;
-        }));
-      }
-      return this.landmarkModels.get(l.name)!;
-    }));
+    const models = Promise.all(s.marks.filter(l => l.home === k).map(l => this.loadLandmark(l)));
     const [{ layers, ms: groundMs, triangles }, iprArrays, roofArrays] = await jobs;
     const landmarks = (await models).filter((m): m is THREE.Group => m !== null);
     const power = await this.powerGrid;
