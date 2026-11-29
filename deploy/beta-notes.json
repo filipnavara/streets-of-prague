@@ -1,6 +1,9 @@
 {
   "after": "v0.13.0",
   "en": [
+    "Crashing into parked cars can now bring the police, even in an emergency vehicle",
+    "The Silhouette grips better in fast corners, and bikes can move forward again after bouncing backwards",
+    "Quieter footsteps, a better seated driving pose, and clearer first- and third-person views",
     "Crash slow motion is now on by default in first and third person; you can turn it off in Settings → Controls",
     "Fixed the player avatar jumping back and forth while moving in third person",
     "Explore Prague Castle with detailed palaces, gardens and St Vitus Cathedral",
@@ -34,6 +37,9 @@
     "The National Theatre, the Jan Hus Memorial and the Old Town Square landmarks, modelled in detail"
   ],
   "cs": [
+    "Za náraz do zaparkovaného auta vás teď může stíhat policie, i když řídíte sanitku nebo hasičské auto",
+    "Silhouette lépe drží v rychlých zatáčkách a kola i motorky se po odrazu dozadu znovu rozjedou vpřed",
+    "Tišší kroky, lepší poloha za volantem a přehlednější pohled z první i třetí osoby",
     "Zpomalení při nehodě je v pohledu z první a třetí osoby nově zapnuté ve výchozím nastavení; vypnout ho můžete v Nastavení → Ovládání",
     "Opravené poskakování postavy při pohybu z pohledu třetí osoby",
     "Prozkoumejte Pražský hrad s detailními paláci, zahradami a katedrálou svatého Víta",
