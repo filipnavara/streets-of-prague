@@ -1855,7 +1855,7 @@ export class Car {
   x: number; y: number; h: number;
   vx: number; vy: number; w: number;
   mode: string;
-  entryDriver = false; // waits in the seat while the normal door interaction runs
+  entryDriver = false; // civilian stays seated after a crash or while the door interaction runs
   damage: number;
   touchDriving = false;
   pedaling = false;

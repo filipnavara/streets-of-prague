@@ -311,7 +311,9 @@ export class Traffic {
     return this.kerbAgents.some((a) => Math.abs(a.car.x - x) < d && Math.abs(a.car.y - y) < d);
   }
 
-  release(agent: TrafficAgent) {
+  release(agent: TrafficAgent, crashed = false) {
+    // Leaving the lane simulation does not remove a seated driver. Riders are thrown off separately.
+    if (crashed && !agent.car.two) agent.car.entryDriver = true;
     agent.car.grounded = agent.car.roadLevel = undefined;
     this.agents.splice(this.agents.indexOf(agent), 1);
   }

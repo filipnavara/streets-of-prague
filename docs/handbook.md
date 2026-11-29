@@ -765,6 +765,8 @@ The metro ride uses its overhead cutaway camera.
   to rest on its wheels again, on its side or on its roof, a little further across.
   Each landing on a new corner is heard, shakes the view and hurts you a little.
   Nobody drives or gets into an overturned car; you climb out with E, without the door.
+  Drivers stay seated when a collision knocks their car out of traffic; taking the
+  damaged car still makes its driver get out, and fire makes them flee.
   Any car, van or bus can roll except one still in the traffic, which leaves the traffic
   when it's hit hard. A police car, fire engine or ambulance that rolls is out of action
   for good: it drops out of the chase or the call, its lights go out, and its crew stays

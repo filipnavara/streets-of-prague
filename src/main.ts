@@ -1571,6 +1571,7 @@ async function main() {
     // down if the bike was going, and runs off once up again.
     const evict = (pulled: boolean) => {
       const car = best!, own = car.doors[0];
+      car.entryDriver = false;
       let lx = -Math.sin(car.h), ly = Math.cos(car.h), off = 1.6, back = 0;
       if (car.two) {
         off = car.spec.W / 2 + 0.5;
@@ -1611,7 +1612,7 @@ async function main() {
       police.crime('carjack', car.x, car.y);
       return door?.side===side;
     };
-    const driver = !!agent && !cop;
+    const driver = (!!agent || best.entryDriver) && !cop;
     if (door) {
       // The car waits where it is (its driver still in it) until you're at the door.
       if (!loose.includes(best)) loose.push(best);
@@ -2218,10 +2219,11 @@ async function main() {
       if (!missions.owns(c)) brigade.call(c); // (a fire that is your job is yours alone)
       // A driver from the traffic gets out of a car that's on fire and runs, leaving it where it stands.
       const agent = traffic.agents.find((k) => k.car === c);
-      if (agent && c !== inCar) {
-        traffic.release(agent);
+      if ((agent || c.entryDriver) && c !== inCar) {
+        if (agent) traffic.release(agent);
+        c.entryDriver = false;
         c.mode = 'loose';
-        loose.push(c);
+        if (!loose.includes(c)) loose.push(c);
         const lx = -Math.sin(c.h), ly = Math.cos(c.h), off = 1.6;
         const p = crowd.spawnAt(c.x + lx * off, c.y + ly * off, c.rider || undefined);
         Object.assign(p, { state: 'flee', t: 3, vx: lx * 5, vy: ly * 5 });
@@ -2797,7 +2799,7 @@ async function main() {
             crime: closing > 3.5 && ag ? (b.type === 'police' ? 'hitCop' : 'wreck') : 'none from the traffic-crash rule: closing speed too low or no traffic driver',
           });
           if (closing > 3.5 && ag) {
-            traffic.release(ag);
+            traffic.release(ag, true);
             b.mode = 'loose';
             loose.push(b);
             throwRider(b, a.vx, a.vy, closing > HURTS ? 1 : 0);
@@ -2877,7 +2879,7 @@ async function main() {
       if (!traffic.agents.includes(ag) || (closing <= 3.5 && pen < 0.25)) continue;
       const ca = a.circles(), cb = b.circles();
       if (closing > 3.5) {
-        traffic.release(ag);
+        traffic.release(ag, true);
         a.mode = 'loose';
         loose.push(a);
         throwRider(a, a.vx, a.vy, closing > HURTS ? 1 : 0);
@@ -2900,7 +2902,7 @@ async function main() {
           const closing = ((t.vx - a.vx) * (a.x - t.x) + (t.vy - a.vy) * (a.y - t.y)) / d;
           const ag = traffic.agents.find((x) => x.car === a);
           if ((closing < 1 && !t.v.shove.includes(a)) || !ag) continue; // only just touching: the car is braking for the tram
-          traffic.release(ag);
+          traffic.release(ag, true);
           a.mode = 'loose';
           loose.push(a);
           throwRider(a, t.vx, t.vy);
