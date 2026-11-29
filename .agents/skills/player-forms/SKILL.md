@@ -121,7 +121,8 @@ All of this is in place since release v0.1.1 (1 October 2026), when the round tr
 run for real with `jonas@streetsofprague.com`: the real Turnstile widget, Brevo's
 template 1, delivery to Gmail through the incoming route, the confirmation and the
 contact on list 3. The secrets set on the Worker beforehand were still there after the
-release replaced it. Still open: a Czech template and the language attribute.
+release replaced it. The `LANGUAGE` attribute has been saved since release v0.10.2
+(12 November 2026); earlier contacts have none. Still open: a Czech template.
 
 ### Feedback (Cloudflare email sending)
 
@@ -149,9 +150,28 @@ path it answers on), call it once, and have the user delete it afterwards
 ### Sending a newsletter
 
 *Not yet seen; correct this after the first edition.* An edition is a campaign in
-Brevo, sent from `news@streetsofprague.com` to the list. With the language attribute in
-place, write it twice and send each to the segment whose attribute is `en` or `cs`;
-contacts from before the attribute have none, so decide which edition they get.
+Brevo, sent from `news@streetsofprague.com` to the list. Write it in Czech, in English
+and as one email with both, and pick each contact's edition from three attributes:
+
+| Attribute | Holds |
+|---|---|
+| `LANGUAGE` | `en` or `cs`, saved by the game's forms. It always wins over a guess. |
+| `LANGUAGE_GUESS` | `en` or `cs`, guessed for contacts from before `LANGUAGE` was saved. |
+| `LANGUAGE_GUESS_BASIS` | How sure the guess is (it starts with `strong`, `likely`, `weak` or `very weak`), then why. |
+
+| Edition | Contacts |
+|---|---|
+| Czech | `LANGUAGE` is `cs`; or it is empty, the guess is `cs` and the basis starts with `likely` or `strong` |
+| English | `LANGUAGE` is `en`; or it is empty, the guess is `en` and the basis starts with `likely` or `strong` |
+| Both languages | everyone else: weak and very weak guesses, and no guess |
+
+Match the start of the basis: "contains weak" also matches `very weak`. Check that the
+three segments add up to the list and don't overlap. The guesses were imported once, on
+29 November 2026, from the language of players' feedback (`strong`) and from what their
+addresses suggest (the rest); the game never writes them. To add or change guesses, use
+Brevo's contact import for existing contacts, with "import empty fields" off and without
+a `LANGUAGE` column. It asks for an opt-in declaration, which is the user's to approve.
+
 Brevo's free plan sends 300 emails a day, so a list beyond that goes out over several
 days or needs a paid plan. Every campaign carries Brevo's unsubscribe link; people who
 use it stay in the contacts as unsubscribed and are skipped from then on.
