@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { segDist } from '../network.ts';
 import { mirrored } from '../mirror.ts';
 import { signedArea, hash } from './geo.ts';
 import type { GeoData, Point2 } from './geo.ts';
@@ -313,7 +314,7 @@ export function buildBuildings(data: BuildingTile) {
 
 // Garden walls, city walls, the Hunger Wall: thin extruded strips, standing on the
 // terrain (`height(x, y)`). The arrays for wallMesh; runs in the tile workers.
-export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0): WallBuffers {
+export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0, replacedCityWalls?: Point2[][]): WallBuffers {
   const pos: number[] = [], nor: number[] = [];
   const quad = (a: number[], b: number[], c: number[], d: number[], n: number[]) => {
     for (const p of [a, b, c, a, c, d]) {
@@ -328,6 +329,13 @@ export function wallArrays(data: WallTile, height: (x: number, y: number) => num
     const hw = big ? 1.4 : w.h ? 0.22 : 0.35, h = w.h ?? (big ? 5 : 2.6);
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [x1, y1] = w.pts[i], [x2, y2] = w.pts[i + 1];
+      // The line may have been cut at a tile edge. Suppress only the piece
+      // covered by the loaded landmark, keeping the continuation and collision grid.
+      if (w.kind === 'city_wall' && replacedCityWalls?.some(line => line.some((end, j) => {
+        if (j === 0) return false;
+        const start = line[j - 1];
+        return segDist(x1, y1, start, end) < 0.12 && segDist(x2, y2, start, end) < 0.12;
+      }))) continue;
       const len = Math.hypot(x2 - x1, y2 - y1) || 1;
       const nx = (y2 - y1) / len * hw, ny = -(x2 - x1) / len * hw;
       const L1 = [x1 - nx, y1 - ny], L2 = [x2 - nx, y2 - ny], R1 = [x1 + nx, y1 + ny], R2 = [x2 + nx, y2 + ny];

@@ -412,7 +412,7 @@ function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['
   return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal) };
 }
 
-function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['land']): LandResult {
+function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls }: WorkerJobs['land']): LandResult {
   const geo = new Geo(data), hAt = groundAt(ground);
   // How much room a tree has under the bridges (Infinity where there's none over it).
   const decks = bridges.map((b) => groundAt(b));
@@ -426,7 +426,7 @@ function land({ data, seeds, ground, bridges, box, structures }: WorkerJobs['lan
   };
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
-  const walls = joinWalls(wallArrays(data, hAt), parapetArrays(edges));
+  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls), parapetArrays(edges));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt);
   const sheds = shedArrays(data.sheds, hAt);

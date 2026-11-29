@@ -12,7 +12,7 @@ from scipy.ndimage import gaussian_filter
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
-from landmark_geometry import Building, at, edges, unit
+from landmark_geometry import Building as Building, at, edges, unit
 from landmark_colours import parse_glb
 
 # Prague survey X/Y, height above its 180 m datum, anticlockwise angle of local X.
@@ -50,12 +50,12 @@ COLORS = {
 
 
 class Atlas:
-    def __init__(self, size, images):
+    def __init__(self, size, images, colors=COLORS):
         self.image = Image.new("RGB", (size, size), (128, 121, 108))
         self.tiles = {}
         free = [(0, 0, size, size)]
         rng = np.random.default_rng(1410)
-        for name, color in COLORS.items():
+        for name, color in colors.items():
             noise = rng.normal(0, 1.5 if name == "rose" else 5, (48, 48))
             noise += 4 * gaussian_filter(noise, 3, mode="wrap")
             images[name] = Image.fromarray(np.uint8(np.clip(np.array(color) + noise[:, :, None], 0, 255)))

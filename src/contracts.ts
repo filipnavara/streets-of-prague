@@ -30,7 +30,20 @@ export interface TerrainMetadata {
 // the footprint it takes over, the tile it's drawn with and the tiles it reaches into.
 // `plain`: it has no tiled roofs, so it's drawn as photographed throughout.
 // `solid`: not a building on the map (a monument), so its footprint is what stands in the way.
-export interface Landmark { name: string; file: string; polygons: Point2[][][]; home: string; tiles: string[]; plain?: boolean; solid?: boolean }
+// App-supplied landmarks can use ordinary map buildings as their fallback.
+export interface Landmark {
+  name: string;
+  file?: string;
+  polygons: Point2[][][];
+  home: string;
+  tiles: string[];
+  plain?: boolean;
+  solid?: boolean;
+  mapPassages?: boolean;
+  // Only the drawn wall gives way. The full mapped line still blocks movement.
+  cityWall?: Point2[];
+  stairGround?: RoadSurface;
+}
 
 export type TileIndexEntry = [number, number, number] | [number, number, number, number];
 
@@ -187,6 +200,7 @@ export interface WorkerJobs {
   kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][] };
   land: {
     data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; crossings: Point2[][]; roadEdges: GroundRoadEdge[]; bbox: Bounds; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
+    replacedCityWalls?: Point2[][]; // Custom landmark wall faces. The map still supplies collisions.
     seeds: Float64Array; ground: HeightGrid | null; bridges: HeightGrid[];
     // The bridges and tunnels to rasterise, each a level to get about on (ground.ts).
     box: Bounds; structures: TileStructure[];
