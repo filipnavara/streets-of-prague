@@ -504,6 +504,7 @@ export class LifeSize {
       // blended into this pose for a few frames would pass through the frame.
       for (const c in p.w) p.w[c] = p.want[c] ?? 0;
     }
+    if (anim.driverExit) { p.gaze?.release(); p.footing?.release(); p.strideYaw = 0; }
     p.seen = true;
     return true;
   }
@@ -762,7 +763,8 @@ export class LifeSize {
       else if (p.root.scale.x!==1) p.root.scale.setScalar(1);
       if (p.self && p.strideYaw) p.root.quaternion.multiply(_q.setFromAxisAngle(UP, p.strideYaw));
       p.root.quaternion.multiply(TURN);
-      if (p.self && !p.mounted) {
+      // (Not in a seat: no looking round or finding the ground with their feet.)
+      if (p.self && !p.mounted && !p.exit) {
         const neutral = p.rest.startsWith('idle_neutral') ? p.w[p.rest] : 0;
         const freedom = Math.min(1, neutral + p.w.walk + p.w.jog + p.w.run);
         (p.gaze ??= new PlayerGaze(p.root)).apply(dt,camera,p.root,freedom);

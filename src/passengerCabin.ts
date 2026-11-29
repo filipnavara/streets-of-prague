@@ -120,6 +120,8 @@ export function seatedPeople() {
     seatedSource = undefined; throw error;
   });
 }
+// Takes a seat (its world matrix, at the pelvis) if it can draw someone there.
+export type SeatRig = (seat: THREE.Matrix4) => boolean;
 type DriverKind = { geometry: THREE.BufferGeometry; height: number; pages: THREE.InstancedMesh[]; count: number };
 export class SeatedDrivers {
   private kinds: DriverKind[] = [];
@@ -164,12 +166,13 @@ export class SeatedDrivers {
   }
   *meshes() { for (const k of this.kinds) yield* k.pages; }
   begin() { for (const k of this.kinds) k.count = 0; }
-  put(layout: readonly number[], plate: number, officer: boolean, matrix: THREE.Matrix4, dent?: [number, number]) {
-    return this.putAt(layout[9] - .14, layout[3] + .205, -layout[10], layout[5], plate, officer, matrix, dent);
+  put(layout: readonly number[], plate: number, officer: boolean, matrix: THREE.Matrix4, dent?: [number, number], rig?: SeatRig) {
+    return this.putAt(layout[9] - .14, layout[3] + .205, -layout[10], layout[5], plate, officer, matrix, dent, rig);
   }
   // `dent`: how far in a crumpled door has pushed the driver and the share of the
   // height the car keeps over them (seatDent in car.ts).
-  putAt(x: number, pelvis: number, z: number, roof: number, variant: number, officer: boolean, matrix: THREE.Matrix4, dent?: [number, number]) {
+  // `rig` may draw a full avatar in the seat instead of the baked mesh.
+  putAt(x: number, pelvis: number, z: number, roof: number, variant: number, officer: boolean, matrix: THREE.Matrix4, dent?: [number, number], rig?: SeatRig) {
     if (!this.kinds.length) {
       if (!this.loading && performance.now() >= this.retryAt) void this.load();
       return;
@@ -179,9 +182,11 @@ export class SeatedDrivers {
     const [inward, keep] = dent ?? [0, 1];
     const size = Math.min(1.01, (roof - 0.115 - pelvis) / k.height) * keep;
     this.local.makeTranslation(x, pelvis * keep, z - Math.sign(z) * Math.min(inward, Math.abs(z))).scale(this.scale.setScalar(size));
+    this.world.multiplyMatrices(matrix, this.local);
+    if (rig?.(this.world)) return this.world;
     const i = k.count++, batch = Math.floor(i / 64);
     if (!k.pages[batch]) this.page(k);
-    k.pages[batch].setMatrixAt(i % 64, this.world.multiplyMatrices(matrix, this.local));
+    k.pages[batch].setMatrixAt(i % 64, this.world);
     return this.world;
   }
   end() {

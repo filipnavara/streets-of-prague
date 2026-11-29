@@ -11,6 +11,7 @@ import { twoWheelerStreet } from './twoWheelerStreet.ts';
 import { CycleCranks } from './cycleCranks.ts';
 import * as THREE from 'three';
 import { SeatedDrivers, passengerCabin } from './passengerCabin.ts';
+import { DriverExit } from './driverExit.ts';
 import { buildStreetWheels } from './streetWheels.ts';
 import { sedanFinish, sedanInstruments, sedanWeave } from './sedanFinish.ts';
 import { registrationAtlas, registrationFaces } from './registrationPlates.ts';
@@ -2867,6 +2868,18 @@ export class CarPool {
     if (!c.entryDriver || !seat) return;
     this.departingCar=c; this.departingDonor=donor; this.departingSeat.copy(seat);
   }
+  // At street level you're at your own wheel as yourself: your avatar, held in the
+  // pose it ducked in with. False if it can't be drawn (the baked driver sits there).
+  private playerSeated?: Anim;
+  private seatPlayer = (seat: THREE.Matrix4) => {
+    if (!kit || !this.playerRider) return false;
+    const anim = this.playerSeated ??= new Anim(kit, 'getin');
+    anim.t = anim.duration;
+    // (A DriverExit that never starts holds the rig where the seat is.)
+    if (anim.driverExit) anim.driverExit.reseat(seat);
+    else anim.driverExit = new DriverExit(seat, 0, 0, false);
+    return this.playerRider.streetModel(0, seat, anim);
+  };
   private wheelTravel = new WeakMap<Car, { x: number; y: number; angle: number; plate: number }>();
   private renderKey(key: string) {
     if (this.streetView) {
@@ -3109,13 +3122,15 @@ export class CarPool {
             VR_SEAT.frame = VR_SEAT.frames;
           } else if (occupied && fit.layout) {
             const l = fit.layout, dent = c.blows.length ? seatDent(c.blows, l[9] - .14, l[3] + .205, -l[10], l[5]) : undefined;
-            const seat=this.drivers?.put(fit.layout,travel.plate,c.type==='police' && c.mode!=='player',d.matrix,dent);
+            const rig = streetView && c.mode === 'player' ? this.seatPlayer : undefined;
+            const seat=this.drivers?.put(fit.layout,travel.plate,c.type==='police' && c.mode!=='player',d.matrix,dent,rig);
             if (c.entryDriver) this.rememberDriver(c,travel.plate%2,seat);
           }
         }
         if (driverSeat && (c.mode !== 'loose' || c.entryDriver) && c !== VR_SEAT.car) {
           const dent = c.blows.length ? seatDent(c.blows, driverSeat[0], driverSeat[1], driverSeat[2], driverSeat[3]) : undefined;
-          const seat=this.drivers?.putAt(driverSeat[0],driverSeat[1],driverSeat[2],driverSeat[3],0,false,d.matrix,dent);
+          const rig = streetView && c.mode === 'player' ? this.seatPlayer : undefined;
+          const seat=this.drivers?.putAt(driverSeat[0],driverSeat[1],driverSeat[2],driverSeat[3],0,false,d.matrix,dent,rig);
           if (c.entryDriver) this.rememberDriver(c,0,seat);
         }
         if (under && !c.two && shaded < UNDER.most) {

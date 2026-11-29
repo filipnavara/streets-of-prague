@@ -20,6 +20,12 @@ export class DriverExit {
     this.duration=pulled ? .48 : DRIVER_STAND;
   }
 
+  // Someone staying in the seat follows it as the car moves.
+  reseat(seat: THREE.Matrix4) {
+    this.seat.copy(seat);
+    seat.decompose(this.start,this.facing,this.size);
+  }
+
   get progress() { return Math.min(1,this.elapsed/this.duration); }
 
   get standingWeight() { return THREE.MathUtils.smoothstep(this.progress,.45,1); }
