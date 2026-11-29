@@ -67,8 +67,12 @@ export default {
           r.y += r.vy / 60;
           if (fall) return fall;
         }
-        return Math.round(Math.hypot(r.vx, r.vy) * 3.6);
+        return Math.round((r.vx * Math.cos(r.h) + r.vy * Math.sin(r.h)) * 3.6);
       };
+      for (const type of ['bike', 'moto']) for (const slope of [0, 0.01, 0.08]) {
+        const speed = sim(type, { throttle: 1, kmh: -0.72, slope });
+        t.check(`${type} drives forward after a light backwards bounce on a ${slope * 100}% hill`, typeof speed === 'number' && speed > 3, `${speed} km/h forwards`);
+      }
       const level = sim('bike', { throttle: 1, secs: 60 }), up = sim('bike', { throttle: 1, slope: 0.08, secs: 60 });
       t.check('a bicycle does about 32 km/h on the level and 11 up an 8 % street', level as number > 29 && level as number < 35 && up as number > 9 && up as number < 14, `${level}, ${up} km/h`);
       t.check('braking hard down 8 % is fine', typeof sim('bike', { throttle: -1, slope: -0.08, kmh: 30 }) === 'number');

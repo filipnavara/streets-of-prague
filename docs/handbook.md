@@ -2319,8 +2319,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   back brake alone, which skids. Braking hard down a street steeper than about 15 % sends
   you over a bicycle's handlebars. A bicycle is pedalled at about 250 W: about 32 km/h on
   the level, 19 up a 4 % street, 11 up 8 % and 8 up 12 %; downhill it coasts up to about
-  50. Stopped on a hill, the rider puts a foot down. Kerbs: a bump head-on, but riding
-  straight at one faster than about 22 km/h on a bicycle (36 on a motorbike), or at a
+  50. Stopped on a hill, the rider puts a foot down. Pedalling or accelerating takes it
+  forward again after a light collision bounces it backwards, including uphill.
+  Kerbs: a bump head-on, but riding straight at one faster than about 22 km/h on a
+  bicycle (36 on a motorbike), or at a
   step much higher than a kerb, throws you over the bars; crossing one at a shallow angle
   (under about 20° to its line) washes the front wheel out. The `bike-handling` scene
   checks it. The developer panel's Grip, Steering response and Acceleration sliders also

@@ -98,7 +98,9 @@ export class TwoWheel {
     else {
       const resist = spec.two === 'bike' ? (0.6125 * CDA * v * v) / S.mass + ROLLING * G : throttle > 0 ? 0 : S.drag ?? 0.6;
       const slowing = (brake + back + resist) * dt;
-      vf = vf >= 0 ? Math.max(0, vf - slowing) + drive * dt : Math.min(0, vf + slowing);
+      // A light collision can leave it rolling backwards below walking pace. Apply
+      // the drive there too, so pedalling can take it through zero even uphill.
+      vf = (vf >= 0 ? Math.max(0, vf - slowing) : Math.min(0, vf + slowing)) + drive * dt;
     }
     // (Stopped, the rider puts a foot down rather than roll back down the hill.)
     if (Math.abs(vf) > 0.5 || throttle !== 0) vf -= G * slope * dt;
