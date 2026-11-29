@@ -14,6 +14,12 @@
 // by pipeline/build_audio.py, so these set their levels against each other.
 export const AMBIENCE: Record<string, number> = { crowd: 0.25, crowd2: 0.25, traffic: 0.3, night: 0.3, blackbird: 0.07, garden: 0.07, morning: 0.06 };
 
+// First-person steps are 3 dB softer than the original mix; third person is
+// another 6 dB quieter. Apply this to landings and passage reflections too.
+export function footfallGain(kind: 'step' | 'land', strength: number, third = false) {
+  return (kind === 'land' ? .38 : .14 + .14 * strength) * (third ? .35 : .7);
+}
+
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 // 0 outside [a, d], 1 within [b, c], smooth in between (hours, round midnight too).

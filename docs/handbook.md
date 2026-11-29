@@ -1309,7 +1309,9 @@ The metro ride uses its overhead cutaway camera.
   controller the right stick looks around. On a touchscreen, drag the street with your
   free thumb. In open space the third-person camera shows your feet at its neutral
   pitch. Next to a wall, the lens lowers toward your shoulder as it moves in.
-  In first person each footfall follows the distance you actually cover.
+  In first and third person each footfall follows the distance you actually cover.
+  First-person footsteps and landings are about 3 dB quieter than the original mix;
+  third-person footfalls are another 6 dB quieter. They stay silent from above.
   Stone, grass, gravel and settled snow have different footfalls. A paved path across a
   lawn sounds like pavement, even while the grass on either side crunches under snow.
   The

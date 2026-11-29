@@ -1,7 +1,7 @@
 import type { Footing } from './map/footing.ts';
 import { clamp } from './network.ts';
 import { BOGIES, frontOf } from './trams.ts';
-import { AMBIENCE, ambienceGains, ambienceMuffle, sirenGain, SIREN_RANGE, PASSING, passingFalloff, passingNote, passingLevels, ROTORS, rotorFalloff, sourcePan, PASSAGE_SOUND, CRASH, crashMix, crashFalloff } from './soundmix.ts';
+import { AMBIENCE, ambienceGains, ambienceMuffle, footfallGain, sirenGain, SIREN_RANGE, PASSING, passingFalloff, passingNote, passingLevels, ROTORS, rotorFalloff, sourcePan, PASSAGE_SOUND, CRASH, crashMix, crashFalloff } from './soundmix.ts';
 import { playCrash, CRASH_CLIPS } from './crashsound.ts';
 import type { Impact } from './impacts.ts';
 import type { EarRight, PassingKind } from './soundmix.ts';
@@ -358,7 +358,7 @@ export class Sound {
     }).catch(() => { this.stepRetry = performance.now() + 60000; });
   }
 
-  footfall(kind: 'step' | 'land', strength: number, footing: Footing = 'hard') {
+  footfall(kind: 'step' | 'land', strength: number, footing: Footing = 'hard', third = false) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || !this.on || !this.steps) return;
     // The original quarter-second hard-ground bank is also a fallback for older cached audio.
@@ -369,7 +369,7 @@ export class Sound {
     const source = ctx.createBufferSource();
     source.buffer = this.steps;
     source.playbackRate.value = (kind === 'land' ? 0.82 : 0.94 + strength * 0.12) + Math.random() * 0.05;
-    const dry = gain(ctx, kind === 'land' ? .38 : .14 + .14 * strength);
+    const dry = gain(ctx, footfallGain(kind, strength, third));
     source.connect(dry).connect(this.buses.city);
     let send: GainNode | undefined;
     if (this.shelter > .01) {

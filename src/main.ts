@@ -2539,7 +2539,7 @@ async function main() {
       if (walker.down > 0) getIn.cancel();
       else getIn.update(dt);
     }
-    const footView = !testkit?.cam && !!testkit?.eyes && !testkit.eyes.third && !scripted && !arrest.active &&
+    const footView = !testkit?.cam && !!testkit?.eyes && !scripted && !arrest.active &&
       !inCar && !inHeli && !ride.on && !boats.me && !funicular.me && !ferries.me && !passenger() && walker.down <= 0;
     if (!footView && gaitActive) gait.reset();
     gaitActive = footView;
@@ -2603,7 +2603,7 @@ async function main() {
           const footing = walker.perch > .25 ? 'hard' : world.footSurface(walker.x, walker.y, walker.level);
           const snow = weather.now.cover;
           const exposed = snow > .48 && rainSurface(walker.x, -walker.y) < walker.mesh.position.y + 1;
-          sound.footfall(contact, gait.strength, exposed ? snowFooting(footing, snow, weather.now.cleared) : footing);
+          sound.footfall(contact, gait.strength, exposed ? snowFooting(footing, snow, weather.now.cleared) : footing, !!testkit?.eyes?.third);
         }
       }
     }
@@ -2740,7 +2740,7 @@ async function main() {
     stopWaiting.update(dt);
     tours.update(dt);
     crowd.update(dt, threats, carsOnly, (x, y) => !offscreen(x, y),
-      gaitActive && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
+      gaitActive && !testkit?.eyes?.third && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
     bags.update(dt, px(), py());
     missions.update(dt);
     shootStep(dt);
