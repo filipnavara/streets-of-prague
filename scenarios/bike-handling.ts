@@ -43,6 +43,8 @@ export default {
       t.check('on a wet road it leans less', !!wet && wet.off < 0 && wet.most < dry!.most - 4, `${Math.round(wet?.most ?? 0)}° against ${Math.round(dry!.most)}°`);
       const grab = await ride('moto', 'clear', 1.2);
       t.check('grabbing the brakes in the lean slides it out from under you', !!grab && grab.off > 1.2 && grab.off < 1.8, `off after ${grab?.off.toFixed(2)} s`);
+      await t.wait(0.1);
+      t.check('simulation continues on foot after falling off', !t.probe().car);
       t.check('and it lies on its side', !!grab?.c.tipped);
       await t.shot('bike-slide');
 

@@ -2544,6 +2544,9 @@ async function main() {
     if (!footView && gaitActive) gait.reset();
     gaitActive = footView;
     if (inCar) {
+      // Falling off or being hurt can clear inCar during this step. Finish handling
+      // the vehicle we updated even after the player has left it.
+      const car = inCar;
       // (Each view has its own handling: carHandling.)
       const handling = carHandling[cameraChoice.get()];
       let steer = ctl.aim ? steerToward(inCar, ctl.aim.h, ctl.move) : ctl.turn;
@@ -2555,25 +2558,25 @@ async function main() {
       // Keeping to the lane, you keep to the speed limit too.
       const cap = assisted ? (assist.limit ?? 50) / 3.6 : null;
       inCar.touchDriving = touch.active;
-      const upright = !inCar.roll && !inCar.physics?.tipped;
+      const upright = !car.roll && !car.physics?.tipped;
       // (A bus stands still while its doors are open, and until they've shut.)
       const doorsOpen = stopWaiting.doorsOpen(inCar) || (isBus(inCar) && !!inCar.door && inCar.door[2] + inCar.door[3] > 0.02);
-      const hit = inCar.update(dt, { throttle: doorsOpen ? 0 : ctl.move, steer, handbrake: doorsOpen || ctl.brake, cap }, grid, handling);
+      const hit = car.update(dt, { throttle: doorsOpen ? 0 : ctl.move, steer, handbrake: doorsOpen || ctl.brake, cap }, grid, handling);
       // Rolling over (rollover.ts, or physicalHandling.ts): each landing on a new corner
       // knocks you about.
-      if (inCar.roll || inCar.physics?.tipped) {
+      if (car.roll || car.physics?.tipped) {
         if (upright) telemetry.did('rolled a car over');
-        if ((inCar.roll?.moving || inCar.physics?.tumbling) && hit > 4) hurt(hit * 0.6);
+        if ((car.roll?.moving || car.physics?.tumbling) && hit > 4) hurt(hit * 0.6);
       }
       if (hit > 6) { shake = Math.min(1.2, shake + hit * 0.04); hapticCrash(hit); }
       jolt = hit;
-      if (inCar.fell) throwOff(inCar.fell);
+      if (inCar === car && car.fell) throwOff(car.fell);
       // Over a bridge's parapet (physicalHandling.ts): into the river, back on the deck; onto
       // the ground, a long drop hurts you.
-      if (inCar.splashed) { inCar.splashed = false; showBanner(t('Back where you went over after a splash')); }
-      if (inCar.dropped) {
-        const hard = Math.min(1, (inCar.dropped - 8) / (35 - 8));
-        inCar.dropped = 0;
+      if (car.splashed) { car.splashed = false; showBanner(t('Back where you went over after a splash')); }
+      if (car.dropped) {
+        const hard = Math.min(1, (car.dropped - 8) / (35 - 8));
+        car.dropped = 0;
         if (hard > 0) hurt(100 * hard);
       }
     } else if (!scripted && !arrest.active && !inHeli && !ride.on && !boats.me && !funicular.me && !ferries.me && !passenger()) {
