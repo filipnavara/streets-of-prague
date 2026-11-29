@@ -229,6 +229,11 @@ before that day's frame-count fix may be doubled.
 
 ## Performance
 
+- **Quality tiers (29 November):** background crowds now scale through Medium,
+  Low and Lowest; WebGPU MSAA stays on High/Ultra, and Lowest has a separate
+  resolution/shadow budget. Low gained 11.8% benchmark FPS on the M5 in a
+  same-scene comparison with both run orders. Final phone timings remain open;
+  this does not establish a gain for every tier or scene. See the performance log.
 - **Street views and VR (22 November):** lower tiers now limit detailed avatars,
   close car bodies and branch geometry; grass placement is sliced and stationary
   street details no longer force uploads every render. Pixel 5 FPV budget switches

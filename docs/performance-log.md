@@ -2382,3 +2382,55 @@ before Start; its first playable frame followed the click by 958 ms in that loca
 run. An earlier New game run recorded 715 ms. These are development-server smoke
 checks, not paired speedup measurements or mobile performance results. The repaired
 renderer/tile checks and new coordination checks run in CI as `npm run test:startup`.
+
+## 29 November 2026 — quality tiers and CPU budgets
+
+High and Ultra keep their settings. Beyond the first 150 people, Medium now keeps
+three quarters of the background crowd, Low half and Lowest a quarter. Medium and
+Low give up WebGPU MSAA; Lowest also caps the pixel ratio at 0.75 and uses a 512²
+sun shadow map. Custom includes those resolution/shadow choices, in English and
+Czech, so starting from Lowest displays its actual settings.
+
+On an Apple M5, macOS 27.2.1, Chrome 158 WebGPU, Low's old and new budgets were
+alternated in one live scene: Old Town Square, third person, clear at 14:00,
+1440×900, pixel ratio 1. Each of two opposite run orders had six five-second
+windows per state: twelve per state altogether. Population changes settled outside
+timing; returning to the full budget reused the same off-screen people. GPU
+attachments were checked at every window: four samples before, one after. The old
+crowd was 1200; the new one was 673–675, with 30 moving cars in both states.
+
+| Metric | Old Low | New Low |
+|---|---:|---:|
+| Mean of window frame times | 6.86 ms | 6.14 ms |
+| Pooled p95 frame interval | 8.7 ms | 7.8 ms |
+| Pooled p99 frame interval | 9.9 ms | 9.1 ms |
+| Frames over 100 ms | 0 | 0 |
+| Mean draws | 189.9 | 186.6 |
+| Mean triangles | 1.31 M | 1.27 M |
+
+The mean window times imply **11.8% higher FPS**. The two orders separately gave
+9.1% and 14.6%. These are unpaced throughput measurements of a deliberate quality
+tradeoff. The machine slowed substantially within each series; reversing the order
+reduces that bias. The results do not establish a gain for every scene, tier or
+device. Long-task attribution was not collected. Earlier phone experiments did
+not validate the final configuration; final mobile FPS remains unverified.
+
+A separate normally paced drive on the final Low preset ran at 59.9 FPS (median
+16.7 ms, p95 16.7, p99 16.8), with no renderer errors. That short run is a smoke
+check, not evidence of a driving speedup. Overhead and street-level screenshots,
+including an eye-height view, were inspected. Typecheck, the street-quality check,
+and repeated tier/Custom checks on WebGPU and WebGL passed. The full build and
+full scenario suite were intentionally skipped.
+
+Repeated switches also exposed a destroyed sun-shadow texture: three.js resized
+it inside the nested shadow pass, after colour-pass bindings had been prepared.
+`Graphics.apply` now resizes and initializes the existing target first. This fixes
+the invalid binding without disposing materials. The regression check verifies
+actual scene MSAA attachments, imports the live Vite module instances, checks the
+new Custom choices and ensures a sun-map resize does not dispose materials.
+
+The benchmark now awaits asynchronous A/B toggles before timing, brings Android
+tabs forward and closes failed loading/A/B pages. Local raw window records,
+comparison scripts and screenshots are in `docs/evidence/quality-tiers-2026-11-29/`
+(ignored working records). Exploratory candidates without a reliable FPS benefit
+were left out of the source changes.

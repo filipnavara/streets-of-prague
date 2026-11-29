@@ -6,7 +6,7 @@ import * as THREE from 'three';
 const { STREET_QUALITY, STREET_TIERS } = await import('../src/streetQuality.ts');
 const { StreetGrass, setGrassMaterial } = await import('../src/streetGrass.ts');
 const { streetTreeGeometry } = await import('../src/map/streetTree.ts');
-const { AutoTier } = await import('../src/graphics.ts');
+const { AutoTier, customFrom } = await import('../src/graphics.ts');
 const { LifeSize } = await import('../src/rocketbox.ts');
 const { VR } = await import('../src/vr.ts');
 const { inStreetCone } = await import('../src/streetView.ts');
@@ -159,6 +159,19 @@ for (const tier of ['lowest', 'low', 'medium', 'high', 'ultra']) {
   previous = budget;
 }
 assert.deepEqual(STREET_QUALITY, STREET_TIERS.high, 'startup budget retains High detail');
+const presets = ['lowest', 'low', 'medium', 'high', 'ultra'].map(customFrom);
+for (const key of ['maxRatio', 'samples', 'shadowSize', 'crowd', 'traffic', 'view', 'aniso']) {
+  for (let i = 1; i < presets.length; i++) assert(presets[i][key] >= presets[i - 1][key], `${key}: higher tiers never reduce the budget`);
+}
+assert.equal(presets[0].maxRatio, .75, 'Lowest can reduce shading below Low, even on a 1x screen');
+assert.equal(presets[0].shadowSize, 512, 'Lowest has a smaller sun shadow budget than Low');
+assert.equal(presets[1].samples, 0, 'Low prioritises throughput over MSAA');
+assert.deepEqual(presets.map(p => p.crowd), [.25, .5, .75, 1, 1], 'background crowds scale with CPU budgets');
+assert.equal(presets[2].samples, 0, 'Medium keeps MSAA in the higher tiers');
+assert.equal(presets[3].samples, 4, 'High retains smooth edges');
+const custom = customFrom('low');
+custom.crowd = 2;
+assert.equal(customFrom('low').crowd, .5, 'custom changes do not mutate the preset');
 for (const tier of ['lowest', 'medium', 'ultra']) {
   Object.assign(STREET_QUALITY, STREET_TIERS[tier]);
   const avatars = new LifeSize(new THREE.Scene(), null);

@@ -24,7 +24,9 @@ import { setAnisotropy } from './textureQuality.ts';
 // Medium and Low keep the dirt, grime, leaves, tone curve and detailed roofs too.
 // Pixel ratio scales shading; streetQuality.ts also scales close avatars, cars and
 // tree branches, so lower tiers reduce geometry and CPU work at street level and in VR.
-// Low also halves the sun shadow map.
+// Presets reserve WebGPU MSAA for High and Ultra. Beyond the first 150 people,
+// Medium keeps three quarters of the crowd, Low half and Lowest a quarter. Low
+// also halves the sun shadow map; Lowest cuts the map and resolution again.
 // High and Ultra add relief and sheen up close to kerbs, stone steps, tram rails and
 // rendered walls (CLOSE_RELIEF); Medium and below keep them flat.
 // Ultra is High with a sun shadow map twice as sharp and softer shadow edges, and
@@ -35,12 +37,12 @@ import { setAnisotropy } from './textureQuality.ts';
 // second's freeze each way, so a computer that can't hold it doesn't go back and forth.
 // On Low and Lowest a person's shadow from the sun is a plain shape, not their own
 // (PEOPLE_SHADOWS in figures.ts: about 1 ms of 25 a frame on a Pixel 5 on a full square).
-// Lowest drops MSAA on WebGPU, roof detail and those looks, and halves the crowd (beyond
-// the first 150 round you) and the cars driving about (Low has three quarters of the cars);
+// Lowest drops roof detail and those looks, and halves the cars driving about
+// (Low has three quarters of the cars);
 // it also leaves out the drifting mist, the mist over the river and the raindrops' rings
 // in the puddles (the thin haze over the view, the rain and the wet ground stay).
 // The water's waves and reflections (webgpu/water.ts) are a setting of their own: on with
-// Ultra and off below it until the player chooses (at the river on an M5 at 2× they measured
+// Low and up until the player chooses (at the river on an M5 at 2× they measured
 // no cost: 8.6 against 8.5 ms a frame), and never drawn on Lowest; ?water=on|off
 // overrides it for one visit.
 // What the wet streets reflect is one too: nothing but the sky, the lights' streaks
@@ -96,7 +98,8 @@ export const CHOICES: Choice[] = ['auto', 'ultra', 'high', 'medium', 'low', 'low
 // round each car, 0 nothing. `lights`: the cones and glints.
 // `shadowBlur`: how far the sun shadow's edge is softened, in shadow-map texels.
 // `crowd`: how many people are about beyond the first 150 round you, times the usual
-// (half on Lowest; Custom from a quarter to double; main.ts, peopleWanted). `traffic`: how many cars drive about, times the usual (three quarters
+// (three quarters on Medium, half on Low, a quarter on Lowest; main.ts,
+// peopleWanted). `traffic`: how many cars drive about, times the usual (three quarters
 // on Low, half on Lowest; Custom from a quarter to double). Buses, parked cars and the
 // police aren't counted. Standing in third person on the Old Town Square, each car cost
 // about 45 µs of the main thread a frame and each person about 3.5 µs, nearly all of it
@@ -114,9 +117,9 @@ type Settings = { look: boolean; maxRatio: number; samples: 0 | 4; shadowSize: n
 const TIERS: Record<Tier, Settings> = {
   ultra: { look: true, maxRatio: 2, samples: 4, shadowSize: 4096, shadowBlur: 2, sunEveryFrame: false, roofs: true, clutter: true, crowd: 1, traffic: 1, cars: 3, lights: true, lampMap: 2048, people: 'full', view: 500, aniso: 2, textures: 'full' },
   high: { look: true, maxRatio: 2, samples: 4, shadowSize: 2048, shadowBlur: 1, sunEveryFrame: false, roofs: true, clutter: true, crowd: 1, traffic: 1, cars: 2, lights: true, lampMap: 2048, people: 'full', view: 400, aniso: 1, textures: 'full' },
-  medium: { look: true, maxRatio: 1.5, samples: 4, shadowSize: 2048, shadowBlur: 1, sunEveryFrame: false, roofs: true, clutter: false, crowd: 1, traffic: 1, cars: 1, lights: false, lampMap: 1024, people: 'full', view: 400, aniso: 1, textures: 'full' },
-  low: { look: true, maxRatio: 1, samples: 4, shadowSize: 1024, shadowBlur: 1, sunEveryFrame: false, roofs: true, clutter: false, crowd: 1, traffic: 0.75, cars: 1, lights: false, lampMap: 1024, people: 'simple', view: 300, aniso: 0.5, textures: 'full' },
-  lowest: { look: false, maxRatio: 1, samples: 0, shadowSize: 1024, shadowBlur: 1, sunEveryFrame: false, roofs: false, clutter: false, crowd: 0.5, traffic: 0.5, cars: 0, lights: false, lampMap: 1024, people: 'simple', view: 250, aniso: 0, textures: 'half' },
+  medium: { look: true, maxRatio: 1.5, samples: 0, shadowSize: 2048, shadowBlur: 1, sunEveryFrame: false, roofs: true, clutter: false, crowd: 0.75, traffic: 1, cars: 1, lights: false, lampMap: 1024, people: 'full', view: 400, aniso: 1, textures: 'full' },
+  low: { look: true, maxRatio: 1, samples: 0, shadowSize: 1024, shadowBlur: 1, sunEveryFrame: false, roofs: true, clutter: false, crowd: 0.5, traffic: 0.75, cars: 1, lights: false, lampMap: 1024, people: 'simple', view: 300, aniso: 0.5, textures: 'full' },
+  lowest: { look: false, maxRatio: 0.75, samples: 0, shadowSize: 512, shadowBlur: 1, sunEveryFrame: false, roofs: false, clutter: false, crowd: 0.25, traffic: 0.5, cars: 0, lights: false, lampMap: 1024, people: 'simple', view: 250, aniso: 0, textures: 'half' },
 };
 
 // The switches a tier sets on its own (apply), which Custom lets the player set one by one.
@@ -155,6 +158,7 @@ type GPURenderer = THREE.WebGLRenderer & {
   _samples: number;
   _canvasTarget: unknown;
   _frameBufferTargets: Map<unknown, THREE.RenderTarget>;
+  initRenderTarget(target: THREE.RenderTarget): void;
 };
 function setSamples(renderer: THREE.WebGLRenderer, samples: number) {
   const r = renderer as GPURenderer;
@@ -351,7 +355,7 @@ export class Graphics {
       && STREET_TIERS[a].carReach === STREET_TIERS[b].carReach;
   }
 
-  // Fewer people on Lowest, with the usual off-screen retirement (no popping).
+  // Lower tiers keep fewer background people, retiring them out of sight.
   get crowd() { return this.settings().crowd; }
   // How many cars drive about, times the usual (Custom).
   get traffic() { return this.settings().traffic; }
@@ -436,9 +440,15 @@ export class Graphics {
     shadow.radius = shadowBlur;
     if (shadow.mapSize.x !== shadowSize || shadow.mapSize.y !== shadowSize) {
       shadow.mapSize.set(shadowSize, shadowSize);
-      // WebGPU resizes the shadow target itself, and the materials bind the new depth
-      // texture by themselves; WebGL needs a new one.
-      if (!(this.renderer as GPURenderer).backend) { shadow.map?.dispose(); shadow.map = null; }
+      const renderer = this.renderer as GPURenderer;
+      if (renderer.backend && shadow.map) {
+        // Resize before the next colour pass prepares its bindings. Waiting for
+        // the nested shadow pass replaces the texture after those bindings have
+        // already been made, leaving a destroyed depth texture in that frame.
+        shadow.map.setSize(shadowSize, shadowSize);
+        renderer.initRenderTarget(shadow.map);
+        shadow.needsUpdate = true;
+      } else if (!renderer.backend) { shadow.map?.dispose(); shadow.map = null; }
     }
     if ((resized || ((refiltered || reclosed) && !first)) && (this.renderer as GPURenderer).backend) {
       // The materials don't notice the lamps' maps being replaced and would go on

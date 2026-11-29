@@ -159,6 +159,9 @@ Benchmark runs can require WebGPU
 with `--require-webgpu`, and `--load-progress` reports the loading stage every 5 seconds.
 For Chrome/Metal loading hangs, `--fresh-browser --loading-frames` keeps runs separate
 and the frame scheduler active during loading; the heartbeat stops before timing.
+An in-page A/B toggle (`window.__ab`) may return a promise: the benchmark waits for
+it before warming or timing that state. Android test tabs are brought to the front;
+failed loading and A/B runs close their test page and release its GPU device.
 
 The map data is built locally (see [Building the map](#building-the-map)); nothing
 generated is committed. The whole city (`?area=praha`) is the default, `?area=centrum`
@@ -286,14 +289,14 @@ Graphics (<kbd>G</kbd> cycles it, remembered in the browser):
 
 | Setting | Ultra | High | Medium | Low | Lowest |
 |---|---|---|---|---|---|
-| Pixel ratio, up to the screen's own | 2 | 2 | 1.5 | 1 | 1 |
-| MSAA on WebGPU | 4 samples | 4 samples | 4 samples | 4 samples | Off |
-| Sun shadow map | 4096², softer edges | 2048² | 2048² | 1024² | 1024² |
+| Pixel ratio, up to the screen's own | 2 | 2 | 1.5 | 1 | 0.75 |
+| MSAA on WebGPU | 4 samples | 4 samples | Off | Off | Off |
+| Sun shadow map | 4096², softer edges | 2048² | 2048² | 1024² | 512² |
 | Dirt, grime, small leaves and tone curve | On | On | On | On | Off |
 | Roof tiles and weathering | On | On | On | On | Off |
 | Drifting mist, mist over the river, raindrops' rings in puddles | On | On | On | On | Off |
 | Shadows in lamplight | Cars, people, trams, posts | Cars | Soft, cars | Soft, cars | Off |
-| Lamps' light map | 2048² | 1024² | 1024² | 1024² | 1024² |
+| Lamps' light map | 2048² | 2048² | 1024² | 1024² | 1024² |
 | Lamps' sharp map round you, first and third person (40 m) | 1024² | 512² | Off | Off | Off |
 | Shadows from the three lamps lighting you most, as the sun's, first and third person (WebGPU) | 2048² each | Off | Off | Off | Off |
 | Cones of light in the air, glints on cars and wet ground (WebGPU) | On | On | Off | Off | Off |
@@ -304,7 +307,7 @@ Graphics (<kbd>G</kbd> cycles it, remembered in the browser):
 | Shadows that soften with distance from what casts them | On | Off | Off | Off | Off |
 | A soft shade under every car | On | On | On | On | Off |
 | A person's shadow from the sun | Their own shape | Their own shape | Their own shape | A plain shape | A plain shape |
-| People about (1200 at most, round the Old Town Square) | As usual | As usual | As usual | As usual | Half beyond the first 150 |
+| People beyond the first 150 (1200 total at most, round the Old Town Square) | As usual | As usual | Three quarters | Half | A quarter |
 | Cars driving about | As usual | As usual | As usual | Three quarters | Half |
 | Close detailed people, up to | 32 | 24 | 12 | 6 | 2 |
 | Detailed people within | 45 m | 36 m | 22 m | 14 m | 8 m |
@@ -318,8 +321,10 @@ Graphics (<kbd>G</kbd> cycles it, remembered in the browser):
 | VR resolution at session entry | 75% | 75% | 65% | 55% | 45% |
 
 The sun shadow map covers just what is on screen, as the sun sees it, so shadows stay
-sharp when you drive and when the sun is low. Street patterns and facade pictures
-stay on at every tier. Quieter streets have
+sharp when you drive and when the sun is low. Medium and Low give up MSAA for speed;
+High and Ultra retain smooth edges and their existing detail. Lowest reduces the scene
+resolution further and uses coarser shadows. Menus and on-screen controls stay sharp.
+Street patterns and facade pictures stay on at every tier. Quieter streets have
 fewer people; changing tiers lets surplus people leave out of sight.
 At street level, people and cars beyond the close-detail ranges use their usual
 instanced models. Your own avatar and the car you drive keep their close models

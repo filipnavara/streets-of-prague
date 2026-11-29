@@ -7,18 +7,31 @@ const arg = process.argv.indexOf('--url');
 const url = (arg >= 0 ? process.argv[arg + 1] : null) || 'http://localhost:5201/';
 const check = `(async () => {
   const d = window.__drive, r = d.renderer, g = d.graphics;
-  const { DIRT, LEAVES, ROOF_DETAIL, WATER } = await import('/src/shading.ts');
-  const { LAMP_SHADOWS, LIGHT_FX } = await import(performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/lamps.ts').name);
-  const { POST } = await import(performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/post.ts').name);
-  const { CANOPY_LEAVES } = await import(performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/trees.ts').name);
-  const { AutoTier } = await import('/src/graphics.ts');
-  const { PEOPLE_SHADOWS } = await import(performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/figures.ts').name);
+  // Vite may serve the game's modules with ?t= versions after an edit. Import the
+  // copies actually in use, rather than testing a second set of unused switches.
+  const resources = performance.getEntriesByType('resource');
+  const loaded = path => resources.filter(e => new URL(e.name).pathname === path).at(-1)?.name || path;
+  const { DIRT, LEAVES, ROOF_DETAIL, WATER } = await import(loaded('/src/shading.ts'));
+  const { LAMP_SHADOWS, LIGHT_FX } = await import(loaded('/src/lamps.ts'));
+  const { POST, postTarget } = await import(loaded('/src/post.ts'));
+  const { CANOPY_LEAVES } = await import(loaded('/src/trees.ts'));
+  const { AutoTier } = await import(loaded('/src/graphics.ts'));
+  const { PEOPLE_SHADOWS } = await import(loaded('/src/figures.ts'));
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   for (const [tier, size, samples, look, cars, crowd, blur] of [
-    ['lowest',1024,0,0,0,0.5,1], ['high',2048,4,1,2,1,1], ['ultra',4096,4,1,3,1,2],
-    ['low',1024,4,1,1,1,1], ['medium',2048,4,1,1,1,1], ['lowest',1024,0,0,0,0.5,1],
+    ['lowest',512,0,0,0,0.25,1], ['high',2048,4,1,2,1,1], ['ultra',4096,4,1,3,1,2],
+    ['low',1024,0,1,1,0.5,1], ['medium',2048,0,1,1,0.75,1], ['lowest',512,0,0,0,0.25,1],
   ]) {
+    const resizeOnly = g.tier === 'low' && tier === 'medium', watched = new Set();
+    let disposed = 0;
+    const onDispose = () => disposed++;
+    if (resizeOnly && r.backend) d.scene.traverse(o => {
+      for (const material of (Array.isArray(o.material) ? o.material : [o.material])) if (material) watched.add(material);
+    });
+    for (const material of watched) material.addEventListener('dispose', onDispose);
     g.set(tier);
+    for (const material of watched) material.removeEventListener('dispose', onDispose);
+    assert(disposed === 0, 'A sun-map resize does not rebuild materials');
     await new Promise(resolve => setTimeout(resolve, 600));
     assert(d.sky.sun.shadow.mapSize.x === size, tier + ': requested shadow size');
     assert(d.sky.sun.shadow.map.width === size, tier + ': actual shadow size');
@@ -35,7 +48,11 @@ const check = `(async () => {
     if (r.backend?.isWebGPUBackend) {
       const target = r._frameBufferTargets.get(r._canvasTarget);
       assert(r.samples === samples && target.samples === samples, tier + ': canvas MSAA');
-      assert(r.backend.get(r._textures.get(target).depthTexture).texture.sampleCount === (samples || 1), tier + ': actual MSAA depth texture');
+      const sceneTarget = POST.on ? postTarget() : target;
+      assert(sceneTarget.samples === samples, tier + ': scene MSAA');
+      const data = r.backend.get(sceneTarget.texture);
+      const attachment = data.msaaTexture || data.msaaTextures?.[0] || data.texture;
+      assert(attachment.sampleCount === (samples || 1), tier + ': actual MSAA colour attachment');
     } else assert(r.getContext().getContextAttributes().antialias, tier + ': WebGL MSAA');
   }
   const auto = new AutoTier('high', () => false);
@@ -71,7 +88,7 @@ const check = `(async () => {
   assert(autoStart('apple', true) === 'high' && autoStart('nvidia ampere', false) === 'high' && autoStart('', true) === 'medium' && autoStart('', false) === 'high', 'Auto starts others as before, or High on phones that hold it');
 
   // A frame over 100 ms is put down to the part that took longest, if it took enough of it.
-  const { blame, scriptCause } = await import('/src/hitches.ts');
+  const { blame, scriptCause } = await import(loaded('/src/hitches.ts'));
   const before = (o) => ({ began: 0, ended: 0, work: 10, tiles: 0, joined: false, render: 0, built: false, gpu: 0, ...o });
   assert(blame(150, before({ work: 140, render: 120, built: true }), [], true) === 'shaders', 'A long frame that built a shader is the shaders');
   assert(blame(150, before({ work: 140, render: 120 }), [], true) === 'drawing', 'A long drawing without a build is the drawing');
@@ -87,7 +104,7 @@ const check = `(async () => {
   for (let w = 0; w < 3; w++) for (let i = 0; i < 60; i++) assert(paused.record(i ? 16 : 5000, 1000 + w * 2000 + i * 20) === null, 'A pause is not a hitch');
   g.set('ultra');
   g.set('auto');
-  assert(g.tier === 'high', 'Auto goes no higher than High');
+  assert(g.tier === (g.auto.top === 'ultra' ? 'ultra' : 'high'), 'Auto respects its device ceiling');
   g.set('high');
   g.setWater(false);
   g.set('low');
@@ -96,6 +113,24 @@ const check = `(async () => {
   assert(g.water && WATER.value === 1, 'Water On restores waves on Low');
   g.set('lowest');
   assert(WATER.value === 0, 'Lowest skips water effects');
+  // The normal preset cap also works without the benchmark's fixed-DPR override.
+  g.fixedRatio = null;
+  g.set('lowest');
+  assert(r.getPixelRatio() === Math.min(devicePixelRatio, .75), 'Lowest uses its own resolution cap');
+  g.set('low');
+  assert(r.getPixelRatio() === Math.min(devicePixelRatio, 1), 'Low restores its resolution cap');
+  g.set('lowest');
+  g.custom = null;
+  g.set('custom');
+  const { t } = await import(loaded('/src/i18n.ts'));
+  const settings = [...document.querySelectorAll('.corner-btn')].find(b => b.ariaLabel === t('Settings'));
+  assert(settings, 'Settings button exists');
+  settings.click();
+  const selected = label => document.querySelector('select[data-custom="' + label + '"]').selectedOptions[0].textContent;
+  assert(selected('Sharpness') === t('Up to 0.75×'), 'Custom represents Lowest sharpness correctly');
+  assert(selected('Sun shadows') === t('Very coarse (512)'), 'Custom represents Lowest shadows correctly');
+  document.querySelector('dialog.settings').close();
+  g.set('low');
   return 'Graphics checks passed: ' + (r.backend ? 'WebGPU' : 'WebGL');
 })()`;
 for (const extra of ['', '&renderer=webgl&dev']) {
