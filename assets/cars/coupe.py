@@ -28,14 +28,14 @@ def width(x):
         0.891
         + 0.042 * math.exp(-(((x - 1.3) / 0.59) ** 2))
         + 0.082 * math.exp(-(((x + 1.24) / 0.62) ** 2))
-        - 0.09 * blend(x, 1.77, NOSE)
+        - 0.126 * blend(x, 1.77, NOSE)
         - 0.050 * blend(x, -1.80, TAIL)
     )
 
 
 def end_x(x, u):
     # The bumper sweeps back round the corners while the plate stays nearly flat.
-    return x - 0.31 * abs(u) ** 3.6 * blend(x, 1.68, NOSE) + 0.24 * abs(u) ** 3.2 * blend(x, -1.68, TAIL)
+    return x - 0.35 * abs(u) ** 2.65 * blend(x, 1.65, NOSE) + 0.24 * abs(u) ** 3.2 * blend(x, -1.68, TAIL)
 
 
 def belt(x):
@@ -44,7 +44,7 @@ def belt(x):
 
 def deck_z(x, y):
     u = abs(y) / width(x)
-    center = belt(x) - 0.395 * blend(x, COWL, NOSE) - 0.202 * blend(x, DECK, TAIL)
+    center = belt(x) - 0.434 * blend(x, COWL, NOSE) - 0.202 * blend(x, DECK, TAIL)
     wing = 0.143 * math.exp(-(((x - 1.52) / 0.64) ** 2)) + 0.065 * math.exp(-(((x + 1.30) / 0.65) ** 2))
     return center + wing * math.exp(-(((u - 0.79) / 0.22) ** 2)) - 0.056 * u**8
 
@@ -94,7 +94,9 @@ def coupe(Car, close=False):
 
     def bumper_inset(x, level):
         # The bumper projects beneath the lamps and tucks back under the car.
-        return (0.122, 0.058, -0.014, -0.031, -0.025, -0.012, 0)[level] * (blend(x, 1.86, NOSE) - blend(x, -1.92, TAIL))
+        return (0.122, 0.058, -0.014, -0.031, -0.025, -0.012, 0)[level] * (
+            blend(x, 1.86, NOSE) - blend(x, -1.92, TAIL)
+        )
 
     def ring(x, side):
         w = width(x)
@@ -169,17 +171,61 @@ def coupe(Car, close=False):
         return end_x(x, y / width(x)) - bumper_inset(x, j), y, height
 
     for x in [TAIL, NOSE]:
-        # Close the bumper below the deck with a rounded valance.
         for side in [-1, 1]:
             outer = ring(x, side)
             us = samples(0, 1, 12 if close else 6)
+            # Openings in the bumper skin. The painted diagonal between the two
+            # ducts narrows towards the lip and flares out beneath the headlamp.
+            ducts = [(0.0, 0.49, 3), (0.62, 0.95, 4)] if x == NOSE else []
+            us = sorted(set(us) | {u for lo, hi, _ in ducts for u in (lo, hi)})
+
+            def cap(k, u):
+                if x == NOSE:
+                    u += (0, -.067, -.018, .040, .078, .026, 0)[k] * math.sin(math.pi * u) ** 2
+                return cap_point(x, k, outer[k][1] * u)
+
+            def throat(k, u, duct):
+                lo, hi, top = duct
+                middle = (lo + hi) / 2 if lo else 0
+                xx, y, z = cap(k, u + 0.13 * (middle - u))
+                cz = (cap(1, u)[2] + cap(top, u)[2]) / 2
+                return xx - 0.105, y, cz + 0.76 * (z - cz)
+
             for u, v in zip(us, us[1:]):
-                for j in range(len(outer) - 1):
+                for k in range(6):
+                    corners = [(k, u), (k, v), (k + 1, v), (k + 1, u)]
+                    duct = next((d for d in ducts if d[0] <= u and v <= d[1] and 1 <= k < d[2]), None)
+                    if duct is None:
+                        quad([cap(j, t) for j, t in corners], "Trim" if k == 0 else "Paint")
+                        continue
+                    lo, hi, top = duct
+                    rim = [cap(j, t) for j, t in corners]
+                    back = [throat(j, t, duct) for j, t in corners]
+                    quad(back, "Trim")
+                    for i, edge in enumerate([k == 1, v == hi, k + 1 == top, u == lo and lo > 0]):
+                        if edge:
+                            n = (i + 1) % 4
+                            quad([rim[i], rim[n], back[n], back[i]], "Paint" if i in (1, 3) else "RubStrip")
+                    if close:
+                        # The recessed vanes stop short of the painted mouth.
+                        a, b = back[:2]
+                        quad(
+                            [
+                                (px + 0.038, py, pz + 0.023 + dz)
+                                for px, py, pz, dz in [(*a, 0), (*b, 0), (*b, 0.009), (*a, 0.009)]
+                            ],
+                            "DarkChrome",
+                        )
+                if x == NOSE:
 
-                    def cap(k, t):
-                        return cap_point(x, k, outer[k][1] * t)
+                    def lip(t, proud, dz):
+                        xx, y, z = cap(0, t)
+                        return xx + proud * (1 - 0.5 * t * t), y, z + dz
 
-                    quad([cap(j, u), cap(j, v), cap(j + 1, v), cap(j + 1, u)], "Trim" if j == 0 else "Paint")
+                    quad([lip(u, 0, 0.014), lip(v, 0, 0.014), lip(v, 0.090, 0), lip(u, 0.090, 0)], "RubStrip")
+                    quad(
+                        [lip(u, 0.090, 0), lip(v, 0.090, 0), lip(v, 0.084, -0.022), lip(u, 0.084, -0.022)], "Trim"
+                    )
 
     # One curved windscreen and backlight between the narrow painted pillars.
     # The glass and roof follow the same arc and meet along bowed header rails.
@@ -283,48 +329,42 @@ def coupe(Car, close=False):
         for axle in AXLES:
             c.wheels([axle], width(axle), RADIUS, 0.285 if axle < 0 else 0.245)
 
-    # Stamped oval lamp wells, inset projector and four small running lights.
-    # Work in the bonnet's own coordinates so every lens follows the fender.
+    # Slim projector units swept back into the front wings. Each cross-section
+    # follows the bonnet so the eyebrow remains visible from overhead as well.
     lamps = trim if close else c
 
-    def oval(side, cx0, cy, rx, ry, rings, mats):
-        count = 28 if close else 12
-
-        def pt(a, k, dz):
-            x = cx0 + rx * math.cos(a) * k
-            y = side * (cy + ry * math.sin(a) * k)
-            return end_x(x, y / width(x)), y, deck_z(x, y) + dz
-
-        for (ra, za), (rb, zb), mat in zip(rings, rings[1:], mats):
-            for a, b in zip(samples(0, math.tau, count), samples(0, math.tau, count)[1:]):
-                points = [pt(a, ra, za), pt(b, ra, za)]
-                points += [pt(b, rb, zb), pt(a, rb, zb)] if rb else [pt(0, 0, zb)]
-                quad(points, mat, mesh=lamps)
+    def lens(side, t, across, lift):
+        y = side * (0.34 + 0.420 * t)
+        x = 2.105 - 0.172 * t - 0.265 * t * t
+        half = 0.084 * (0.32 + 0.68 * math.sin(math.pi * t) ** 0.72)
+        x += across * half
+        return end_x(x, y / width(x)), y, deck_z(x, y) + lift
 
     for side in [-1, 1]:
-        oval(
-            side,
-            1.84,
-            0.626,
-            0.232,
-            0.14,
-            [(1.05, 0.011), (0.99, 0.019), (0.94, 0.026), (0.84, 0.029), (0, 0.045)],
-            ["PanelGap", "Metal", "DarkChrome", "Trim"],
-        )
-        oval(
-            side,
-            1.83,
-            0.626,
-            0.091,
-            0.066,
-            [(1, 0.048), (0.86, 0.056), (0.66, 0.06), (0, 0.067)],
-            ["DarkChrome", "Optic", "LensBed"],
-        )
-        for dx in [-0.09, 0.09]:
-            for dy in [-0.063, 0.063]:
-                oval(side, 1.84 + dx, 0.626 + dy, 0.026, 0.018, [(1, 0.049), (0, 0.053)], ["Lamp"])
+        ts = samples(0, 1, 20 if close else 10)
+        sections = [(-1, 0.010), (-0.86, 0.019), (-0.64, 0.020), (0.31, 0.020), (0.78, 0.022), (1, 0.012)]
+        for a, b in zip(ts, ts[1:]):
+            for ((l, h), (r, k)), mat in zip(
+                zip(sections, sections[1:]), ["PanelGap", "Metal", "Trim", "Lamp", "PanelGap"]
+            ):
+                quad(
+                    [lens(side, a, l, h), lens(side, b, l, h), lens(side, b, r, k), lens(side, a, r, k)],
+                    mat,
+                    mesh=lamps,
+                )
+            if close and (0.2 <= a < 0.32 or 0.43 <= a < 0.55):
+                quad(
+                    [
+                        lens(side, a, -0.57, 0.025),
+                        lens(side, b, -0.57, 0.025),
+                        lens(side, b, 0.25, 0.027),
+                        lens(side, a, 0.25, 0.027),
+                    ],
+                    "Optic",
+                    mesh=lamps,
+                )
 
-    # Front intakes, fine cross-car tail lamp and twin exhaust outlets. Apply
+    # Cross-car tail lamp and twin exhaust outlets. Apply
     # the same end curvature as the bumper so the fittings turn the corners.
     def fascia(end, outline, mat, offset=0.009):
         def point(y, z):
@@ -345,26 +385,6 @@ def coupe(Car, close=False):
             fascia(end, [(a, z0(a)), (b, z0(b)), (b, z1(b)), (a, z1(a))], mat, offset)
 
     for side in [1, -1]:
-        for lo, hi in [(0, 0.385), (0.46, 0.714)]:
-
-            def bottom(y):
-                return 0.229 + 0.026 * ((abs(y) - lo) / (hi - lo)) ** 6
-
-            def top(y):
-                return 0.344 + 0.038 * (abs(y) - lo) / (hi - lo) - 0.012 * ((abs(y) - lo) / (hi - lo)) ** 6
-
-            ribbon(NOSE, lo * side, hi * side, bottom, top, "Trim", 0.017)
-            if close:
-                for z in [0.266, 0.302]:
-                    ribbon(
-                        NOSE,
-                        (lo + 0.020) * side,
-                        (hi - 0.018) * side,
-                        lambda y: z,
-                        lambda y: z + 0.009,
-                        "DarkChrome",
-                        0.023,
-                    )
         ribbon(TAIL, 0, side * 0.75, lambda y: 0.190, lambda y: 0.283 + 0.032 * abs(y), "Trim", 0.014)
         for a, b in zip(samples(0, 0.767, 9), samples(0, 0.767, 9)[1:]):
 
@@ -449,7 +469,7 @@ def coupe(Car, close=False):
     root = c.finish("coupe")
     if close:
         optics = trim.finish("coupe_street_trim")
-        optics["headlamp"] = [1.80, 0.626, deck_z(1.84, 0.626) + 0.05]
+        optics["headlamp"] = list(lens(1, 0.48, 0.69, 0.022))
     return root
 
 
