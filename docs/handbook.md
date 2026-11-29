@@ -1041,9 +1041,13 @@ The metro ride uses its overhead cutaway camera.
   police every 10–20 s). A crime none of them saw is phoned in by whoever saw it (within
   35 m, in view) or heard it (a shot or a blast, within 120 m): with one witness 10–16 s
   later, with nine 6–8 s, and with nobody about not at all (`Police.witnesses`, scenario
-  `police-witness`). Phoned in, it counts two thirds of what it would if the police saw
-  it, so a carjacking or a shot is still a star; a wrecked car or a dodged fare counts a
-  third. They go to where it happened rather than to you, and search round it the way
+  `police-witness`). Victims can report too, including people knocked down or pulled
+  from their cars. Every report raises the wanted level to at least one star. Further
+  reports add two thirds of what a police witness would count, or a third for a wrecked
+  car or a dodged fare. Each call restarts the time before a star is lost. At one star,
+  police have 40 seconds out of sight to respond and search, including when you're on
+  transit or driving an emergency vehicle; higher stars keep their usual shorter
+  escape timers. They go to where it happened rather than to you, and search round it the way
   the caller saw you go: the police only know where you are while they can see you, and
   otherwise make for where they last saw you. Within 8 m they notice you
   whatever is between; further off they need a clear line, a car that isn't after you
@@ -1116,7 +1120,7 @@ The metro ride uses its overhead cutaway camera.
   junction wait. Nobody honks at you, and a siren car standing still is only driven
   round slowly (scenario `siren-yield`).
   The police go easier on you in a fire engine or an ambulance: taking one is still a
-  carjack, but the stars go three times as fast out of sight, and while you're not
+  carjack, but stars above the first go three times as fast out of sight, and while you're not
   wanted they let speeding go, a wreck or someone knocked over counts about a third as
   much, and that little heat drains away by itself (`ON_DUTY` in `src/police.ts`,
   `scenarios/emergency-duty.ts`). From three stars a helicopter

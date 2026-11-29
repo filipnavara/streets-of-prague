@@ -92,6 +92,7 @@ interface PoliceOptions {
 // drivers out of their cars, wrecking traffic, ramming or stealing a police car, shooting.
 // One the police see counts half as much again as when somebody who saw it phones it in,
 // and a minor one (MINOR) only a third as much phoned in.
+// Every phone report raises the total to at least the first star.
 // Speeding past a police car gets you one star: never up to 10 km/h over the limit, then
 // more and more likely, nearly certain at 30 km/h over.
 //
@@ -127,6 +128,9 @@ const CHASERS = [0, 1, 1, 2, 4, 6];
 // you've wrecked or lost): this, and as much again at most, by stars. (As GTA V sends
 // more police every 10 to 20 s.)
 const SEND = [0, 10, 8, 5, 3, 2];
+// At one star, allow the full 10–20 s dispatch delay plus time to drive to the call.
+// Transit and emergency vehicles don't shorten this initial response window.
+const FIRST_SEARCH = 40; // s out of sight
 const HELIS = [0, 0, 0, 1, 1, 1];
 // Patrols riding along with the traffic round you. (Real Prague has perhaps a police car
 // to a square kilometre in the centre, many of them parked; this is still more than that.)
@@ -1257,7 +1261,7 @@ export class Police {
     // Out of sight long enough, you lose a star.
     this.seen = stars > 0 && this.sees(me.x, me.y);
     if (stars === 0 || this.seen) this.lose = 0;
-    else if ((this.lose += dt * (me.riding ? 2 : me.duty ? ON_DUTY.lose : 1)) > 8 + 3 * stars) { // faster on a tram
+    else if ((this.lose += dt * (stars === 1 ? 1 : me.riding ? 2 : me.duty ? ON_DUTY.lose : 1)) > (stars === 1 ? FIRST_SEARCH : 8 + 3 * stars)) {
       this.heat = stars >= 2 ? STARS[stars - 2] : 0;
       this.lose = 0;
     }
@@ -1266,7 +1270,8 @@ export class Police {
     // they're watching you already).
     for (const p of this.reports) {
       if ((p.t -= dt) > 0) continue;
-      this.heat = Math.min(40, this.heat + p.heat);
+      this.heat = Math.min(40, Math.max(STARS[0], this.heat + p.heat));
+      this.lose = 0;
       // Where it happened, and which way you went from there as the caller saw you go, if
       // you've gone some way.
       if (!this.seen) {
