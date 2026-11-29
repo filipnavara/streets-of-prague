@@ -12,7 +12,7 @@
 //     [--browser chrome|chromium] [--angle metal|swiftshader (software, drawing like
 //     a desktop GPU that shades every covered pixel: for overdraw)]
 //     [--vs http://localhost:5192/ (compare with another server, taking turns)] [--fresh-browser] [--loading-frames]
-//     [--ab "window.__ab = (on) => { … }" [--window 2] [--warmup 2]] [--shot /tmp/look-%v-%s.png (%v = baseline/candidate, %s = scene) [--zoom 0.5]]
+//     [--ab "window.__ab = async (on) => { … }" (awaits each toggle) [--window 2] [--warmup 2]] [--shot /tmp/look-%v-%s.png (%v = baseline/candidate, %s = scene) [--zoom 0.5]]
 //     [--stalls (what each long task was: shader builds, pipelines, uploads, tile builds)]
 //     [--hitches (every frame's work recorded from the end of loading, before the player
 //       gets into the car, with no settling: cold first visits; see bench-hitches.js)
@@ -180,6 +180,7 @@ async function runScene(browser, name, base = URL_BASE) {
   const errors = [];
   let closing = false;
   const close = async () => {
+    if (closing) return;
     closing = true;
     // Release the owned device before opening the next context. Context closure
     // alone can leave GPU resources queued for reclamation between --vs scenes.
@@ -207,6 +208,7 @@ async function runScene(browser, name, base = URL_BASE) {
   page.on('requestfinished', (r) => pending.delete(r.url()));
   page.on('requestfailed', (r) => pending.delete(r.url()));
   await page.goto(base + q);
+  if (ANDROID) await page.bringToFront(); // Android can throttle a tab created behind the current one.
   // Loaded: the loading screen is gone and the game is available.
   const loadingState = () => page.evaluate(() => ({
     stage: document.getElementById('loading-text')?.textContent,
@@ -220,6 +222,7 @@ async function runScene(browser, name, base = URL_BASE) {
     await page.waitForFunction(() => document.getElementById('loading')?.classList.contains('done') && window.__drive, null, { timeout: Number(process.env.SOP_LOAD_TIMEOUT || 120) * 1000, polling: 100 });
   } catch (e) {
     console.error(`[${name}] load did not finish`, await loadingState().catch(() => null), 'requests', [...pending]);
+    await close();
     throw e;
   } finally {
     if (progress) clearInterval(progress);
@@ -316,9 +319,11 @@ async function runScene(browser, name, base = URL_BASE) {
   });
   if (args.stalls && !args.ab) await page.evaluate(readFileSync(new URL('./bench-stalls.js', import.meta.url), 'utf8'));
   if (args.ab) {
-    const result = await abScene(page, ctx, name, close);
-    result.errors = errors;
-    return result;
+    try {
+      const result = await abScene(page, ctx, name, close);
+      result.errors = errors;
+      return result;
+    } catch (error) { await close(); throw error; }
   }
   const t0 = Date.now();
   const againAt = args['again-at'] ? Number(args['again-at']) : null;
@@ -385,13 +390,13 @@ async function abScene(page, ctx, name, close) {
   // Both paths must draw before timing: shadow/MSAA changes create new pipelines,
   // which can take longer than the short gap between measurement windows.
   for (const on of [false, true]) {
-    await page.evaluate((on) => { window.__ab(on); window.__bench.on = false; }, on);
+    await page.evaluate(async (on) => { window.__bench.on = false; await window.__ab(on); }, on);
     await page.waitForTimeout(Number(args.warmup || 2) * 1000);
   }
   const win = Number(args.window || 2) * 1000, sums = { off: [], on: [] };
   for (let t = 0, k = 0; t < SECONDS * 1000; t += win, k++) {
     const on = k % 2 === 1;
-    await page.evaluate((on) => { window.__ab(on); const b = window.__bench; b.on = false; }, on);
+    await page.evaluate(async (on) => { window.__bench.on = false; await window.__ab(on); }, on);
     await page.waitForTimeout(400); // (a changed shader compiles, the frame queue drains)
     await page.evaluate(() => { const b = window.__bench; for (const k of ['frames', 'js', 'render', 'gpu', 'calls', 'tris']) b[k] = []; b.on = true; });
     const t0 = Date.now();
