@@ -17,26 +17,78 @@ sys.path.insert(0, str(HERE))
 from build import Car, build
 from sedan_surfaces import lerp, smooth
 
-# Rearward belt rise, roof shoulder roll, trailing roof setback, fender flare.
-FORMS = {
-    "hatch": (0.050, 0.070, 0.23, 0.010),
-    "estate": (0.042, 0.066, 0.23, 0.010),
-    "suv": (0.060, 0.080, 0.31, 0.022),
-    "taxi": (0.050, 0.070, 0.00, 0.010),
-    "police": (0.045, 0.066, 0.22, 0.010),
-    "police_city": (0.050, 0.070, 0.02, 0.010),
-    "van": (0.012, 0.093, 0.03, 0.012),
-    "pickup": (0.018, 0.076, 0.06, 0.030),
-    "sedan": (0.050, 0.070, 0.02, 0.010),
+# What sets one kind of car apart from another at street level. Every kind starts from
+# BASE and changes what it needs.
+BASE = dict(
+    rise=0.050,  # how far the waist climbs from the front door to the tail
+    roll=0.070,  # the roll of the roof's shoulder
+    setback=0.02,  # how much further back the roof ends than the overhead body's
+    flare=0.010,  # how far the wings stand out round the wheels
+    lead=0.065,  # the windscreen's base, ahead of the front door
+    screen=0.62,  # where the windscreen meets the roof, behind the front door's leading edge
+    cladding=False,  # black plastic round the arches and along the sills
+    tall=False,  # an upright cabin: an SUV, a van, a pickup
+    long_roof=False,  # the roof carries on level to a tailgate
+    tailgate=False,  # a wiper on the back glass, a lip over it and a high brake light
+    spoiler=0.055,  # how far that lip stands out over the glass
+    utility=False,  # a van's or a pickup's cab on a chassis
+    box=False,  # a van's upright sides, and its doors at the back
+    quarter=True,  # glass behind the rear doors (painted steel without)
+    bed=False,  # an open load bed behind the cab
+    rubbing=False,  # a black rubbing strip along the doors
+    scallop=0.009,  # the hollow pressed along the bottom of the doors
+    lean=-0.050,  # how much narrower (or wider) the roof is than the overhead body's
+    nose_roll=0.062,  # how far the top of the nose and tail rolls back into the bonnet and boot
+    chin=0.045,  # how far the bottom of the bumpers tucks under
+    bow=0.036,  # how far the middle of each bumper stands ahead of its corners
+    face="liftback",  # the lamps, grille and bumper at the front (street_faces.py)
+    tail="liftback",  # and the lamps and bumper at the back
+)
+STYLE = {
+    "hatch": dict(setback=0.23, lead=0.22, screen=0.58, tailgate=True, quarter=False, spoiler=0.12,
+                  face="hatch", tail="hatch"),
+    "estate": dict(rise=0.042, roll=0.066, setback=0.23, lead=0.20, long_roof=True, tailgate=True,
+                   face="estate", tail="estate"),
+    "suv": dict(rise=0.060, roll=0.080, setback=0.24, flare=0.022, lead=0.24, cladding=True, tall=True,
+                long_roof=True, tailgate=True, spoiler=0.11, face="suv", tail="suv"),
+    "taxi": dict(setback=0.0, lead=0.23, face="liftback", tail="liftback"),
+    "police": dict(rise=0.045, roll=0.066, setback=0.22, lead=0.20, long_roof=True, tailgate=True, scallop=0,
+                   face="estate", tail="estate"),
+    "police_city": dict(lead=0.23, scallop=0, face="liftback", tail="liftback"),
+    "van": dict(rise=0.012, roll=0.093, setback=0.03, flare=0.012, tall=True, utility=True, box=True, scallop=0,
+                lean=0.040, face="van", tail="van"),
+    "pickup": dict(rise=0.018, roll=0.076, setback=0.06, flare=0.030, cladding=True, tall=True, utility=True,
+                   bed=True, scallop=0, lean=0.040, face="truck", tail="truck"),
+    "sedan": dict(),
+    # A city car: short and upright, a wheel at each corner.
+    "mini": dict(rise=0.060, setback=0.20, lead=0.24, screen=0.50, tailgate=True, quarter=False, spoiler=0.10,
+                 face="city", tail="city"),
+    # A people carrier: the windscreen runs on from the bonnet, with a quarter light beside it.
+    "mpv": dict(rise=0.035, roll=0.075, setback=0.10, lead=0.42, screen=0.40, tall=True, long_roof=True,
+                tailgate=True, spoiler=0.10, face="mpv", tail="mpv"),
+    # A small van on a car's floor.
+    "smallvan": dict(rise=0.012, roll=0.085, setback=0.03, flare=0.012, tall=True, utility=True, box=True, scallop=0,
+                  lean=0.0, face="smallvan", tail="van"),
+    # A three-box saloon of the 1980s: flat panels, thin pillars, bright bumpers.
+    "classic": dict(rise=0.0, roll=0.034, lead=0.10, screen=0.42, lean=0.015, nose_roll=0.02, chin=0.03, bow=0.012,
+                    scallop=0, flare=0.004, rubbing=True, face="retro", tail="retro"),
 }
+# (build.py asks which kinds have a street body.)
+FORMS = STYLE
+# The hollow along the doors: where it begins and where its upper edge is, as shares of
+# the side's height from the sill to the waist. PAINT_ROWS: the heights of the side's rows.
+SCALLOP = (0.10, 0.355)
+PAINT_ROWS = [0.11, 0.14, 0.17, 0.21, 0.27, 0.32, 0.355, 0.375, 0.395, 0.44, 0.50, 0.57, 0.64, 0.71, 0.78,
+              0.83, 0.87, 0.895, 0.92, 0.945, 0.965, 0.985, 1.0]
 
 
 class StreetCar(Car):
     def __init__(self, name):
         super().__init__(name)
         self.kind = name
-        self.rise, self.roll, self.setback, self.flare = FORMS[name]
-        self.utility = name in ("van", "pickup")
+        self.style = {**BASE, **STYLE[name]}
+        self.rise, self.roll, self.setback, self.flare = (self.style[k] for k in ("rise", "roll", "setback", "flare"))
+        self.utility = self.style["utility"]
 
     def patch(self, mat, us, vs, point, outward, door=0):
         rows = [[self.v(*point(u, v)) for u in us] for v in vs]
@@ -55,16 +107,33 @@ class StreetCar(Car):
         t = max(0, min(1, (x - a[0]) / (b[0] - a[0])))
         return tuple(lerp(p, q, t) for p, q in zip(a[1:], b[1:]))
 
+    def top_line(self, x):
+        """The top of the body's side along the car. The stations give it as straight
+        runs between a few heights, which showed as kinks along the bonnet and the boot:
+        here it is the same line with those corners rounded off (over some 20 cm)."""
+        t = (x - self.xs[0]) / self.top_step
+        i = max(0, min(len(self.tops) - 2, int(t)))
+        return lerp(self.tops[i], self.tops[i + 1], max(0, min(1, t - i)))
+
     def belt(self, x):
         # The waist climbs steadily from the front door to the rear wheel and stays
         # there: the tail lamps and the plate are fitted that much higher (build.py).
-        return self.station(x)[1] + self.rise * smooth((self.front_door - x) / 1.6)
+        return self.top_line(x) + self.rise * smooth((self.front_door - x) / 1.6)
 
     def side_width(self, x, z):
         width, _, sill = self.station(x)
         h = max(0, min(1, (z - sill) / (self.belt(x) - sill)))
         arches = min(math.hypot(x - axle, z - self.radius) for axle in self.axles)
         arch = math.exp(-(((arches - self.arch - 0.035) / 0.105) ** 2))
+        # A hollow along the bottom of the doors, between the wheels: its upper edge is a
+        # crisp line that catches the light, as the pressing on a real door does.
+        hollow = (
+            self.style["scallop"]
+            * smooth((h - SCALLOP[0]) / 0.07)
+            * (1 - smooth((h - SCALLOP[1]) / 0.035))
+            * smooth((x - self.axles[1] - self.arch - 0.06) / 0.30)
+            * smooth((self.axles[0] - self.arch - 0.06 - x) / 0.30)
+        )
         # A real car's side is close to flat from the sill to the shoulder, then steps
         # in under the glass in a few centimetres: that crease is what the eye follows.
         # (Measured on a real liftback: within 1 cm from 0.25 m up to 0.85 m, then 8 cm in.)
@@ -72,8 +141,9 @@ class StreetCar(Car):
             width
             - 0.030 * (1 - smooth(h / 0.20))
             # (a van's box stands straight up from its waist, without a car's shoulder)
-            - (0.035 if self.kind == "van" else 0.085) * smooth((h - 0.87) / 0.13)
+            - (0.035 if self.style["box"] else 0.085) * smooth((h - 0.87) / 0.13)
             - 0.006 * math.sin(math.pi * h) ** 2
+            - hollow
             - 0.008 * math.exp(-((min(abs(x - e) for e in self.shut_lines) / 0.011) ** 2)) * smooth(h / 0.15)
             + self.flare * arch
         )
@@ -81,10 +151,10 @@ class StreetCar(Car):
     def deck_height(self, x, y):
         belt = self.belt(x)
         q = min(1, abs(y) / self.side_width(x, belt))
-        hood = smooth((x - self.cowl) / 0.22)
+        hood = smooth((x - self.cowl) / 0.36)
         ridge = (
             0.024
-            * smooth((self.end - x) / 0.18)
+            * smooth((self.end - x) / 0.34)
             * math.exp(-(((q - (0.73 - 0.16 * smooth((x - self.front_door) / 1.15))) / 0.14) ** 2))
         )
         return belt + (1 - q * q) * (0.018 + 0.026 * hood) + hood * ridge * (1 - q**6)
@@ -104,16 +174,23 @@ class StreetCar(Car):
         self.stations = sorted(stations)
         self.xs = [p[0] for p in self.stations]
         self.end, self.front_door = self.xs[-1], doors[0][0]
-        lead = {
-            "hatch": 0.22,
-            "estate": 0.20,
-            "suv": 0.24,
-            "taxi": 0.23,
-            "police": 0.20,
-            "police_city": 0.23,
-        }.get(self.kind, 0.065)
+        # The top line, rounded: each height the average of those within some 10 cm.
+        self.top_step = 0.01
+        count = int((self.xs[-1] - self.xs[0]) / self.top_step) + 2
+        kernel = [(k * 0.02, math.exp(-((k * 0.02 / 0.085) ** 2))) for k in range(-9, 10)]
+        raw = [self.station(self.xs[0] + i * self.top_step)[1] for i in range(count)]
+
+        def rounded(i):
+            total = weight = 0.0
+            for d, w in kernel:
+                j = max(0, min(count - 1, i + round(d / self.top_step)))
+                total, weight = total + w * raw[j], weight + w
+            return total / weight
+
+        self.tops = [rounded(i) for i in range(count)]
         self.shut_lines = sorted({edge for a, b, _ in doors for edge in (a, b)})
-        self.cowl = self.front_door + lead
+        # (A van's windscreen begins well ahead of its doors: `cabin` says where.)
+        self.cowl = max(self.front_door, cabin[0] if self.utility else self.front_door) + self.style["lead"]
         self.axles, self.radius, self.arch = wheels, r, r + 0.045
         self.arch_ends = [a + s * self.arch for a in wheels for s in [-1, 1]]
         xs = {self.cowl} | set(self.xs) | set(cabin) | {e for a, b, _ in doors for e in (a, b)}
@@ -143,30 +220,46 @@ class StreetCar(Car):
             levels.append((z, mat))
         levels.append((1, "Paint"))
 
+        # The side's rows are closer together where it turns: at the hollow along the
+        # doors and over the shoulder under the glass. (Cladding: a taller black sill.)
+        sill_band = 0.150 if self.style["cladding"] else 0.072
+        self.sill_band = sill_band
+        paint_rows = [sill_band] + [h for h in PAINT_ROWS if h > sill_band + 0.02]
+
         def section(x):
             hi, lo = self.belt(x), lower(x)
+            if not stripes:
+                # (Measured from the sill, not from the top of an arch: the rows
+                # run level along the car and only bunch up over the wheels.)
+                base = self.station(x)[2]
+                row = [(lo, "RubStrip" if self.style["cladding"] else "Trim")]
+                for h in paint_rows[:-1]:
+                    row.append((max(lerp(base, hi, h), lerp(lo, hi, h * 0.6)), "Paint"))
+                return row + [(hi, "Paint")]
             cuts = [lo, lerp(lo, hi, 0.072)]
             for z, _ in stripes:
                 cuts.append(min(hi - 0.012, max(cuts[-1] + 0.001, z)))
             cuts.append(hi)
             row = []
             for j, (bottom, top) in enumerate(zip(cuts, cuts[1:])):
-                count = 1 if j == 0 else (6 if stripes else 15)
+                count = 1 if j == 0 else 6
                 for k in range(count):
                     row.append((lerp(bottom, top, k / count), levels[j][1]))
             return row + [(hi, "Paint")]
+
+        chin, nose_roll, bow = (self.style[k] for k in ("chin", "nose_roll", "bow"))
 
         def cutback(x, z):
             # Roll the top and valance back into the nose and tail. Keep the
             # plate and the slats on the centre band at their existing mount.
             e = smooth((abs(x) - self.end + 0.45) / 0.45)
             h = (z - self.station(x)[2]) / (self.belt(x) - self.station(x)[2])
-            return x - math.copysign(e * (0.045 * (1 - smooth(h / 0.30)) + 0.062 * smooth((h - 0.73) / 0.27)), x)
+            return x - math.copysign(e * (chin * (1 - smooth(h / 0.30)) + nose_roll * smooth((h - 0.73) / 0.27)), x)
 
         def face_x(x, z, q):
             # The centre of each bumper bows beyond the ends of the wings.
             reach = smooth((abs(x) - self.end + 0.42) / 0.42)
-            return cutback(x, z) + math.copysign(0.036 * reach * (1 - q * q), x)
+            return cutback(x, z) + math.copysign(bow * reach * (1 - q * q), x)
 
         rows = [section(x) for x in xs]
         for side in [-1, 1]:
@@ -205,7 +298,7 @@ class StreetCar(Car):
             for axle in wheels:
                 # The lip has a rolled outer edge and a flat return. Split at the
                 # same door cuts so the rear portion swings clear with the door.
-                trim = self.kind in ("suv", "pickup")
+                trim = self.style["cladding"]
                 reach = 0.060 if trim else 0.029
                 radius = self.arch + reach * 0.5
                 angles = {math.pi * i / 32 for i in range(33)}
@@ -243,7 +336,7 @@ class StreetCar(Car):
             self.patch("Paint", steps(14), [z for z, _ in row], fascia, Vector((end, 0, 0)))
         for a, b in zip(xs, xs[1:]):
             mid = (a + b) / 2
-            if cabin[1] < mid < self.cowl or (self.kind == "pickup" and mid < cabin[1]):
+            if cabin[1] < mid < self.cowl or (self.style["bed"] and mid < cabin[1]):
                 continue
 
             def deck(x, u):
@@ -252,6 +345,40 @@ class StreetCar(Car):
                 return (face_x(x, z, 2 * u - 1), y, self.deck_height(x, y))
 
             self.patch("Paint", [a, b], steps(14), deck, Vector((0, 0, 1)))
+
+        def on_deck(x, q, lift=0.0035):
+            z = self.belt(x)
+            y = q * self.side_width(x, z)
+            return (face_x(x, z, q), y, self.deck_height(x, y) + lift)
+
+        # The bonnet's shut lines: back along each wing from the lamps to the windscreen,
+        # and across the nose above the grille.
+        start, front = self.cowl + 0.03, self.end - 0.085
+        for side in (-1, 1):
+            self.patch(
+                "PanelGap",
+                steps(26),
+                [0, 1],
+                lambda t, v: on_deck(lerp(start, front, t), side * (0.84 - 0.12 * smooth((t - 0.45) / 0.55) + 0.011 * v)),
+                Vector((0, 0, 1)),
+            )
+        self.patch("PanelGap", [0, 1], steps(16), lambda v, t: on_deck(front + 0.009 * v, lerp(-0.72, 0.72, t)), Vector((0, 0, 1)))
+        if self.style["rubbing"]:
+            # A rubbing strip along the doors, between the wheels, in a length for each panel.
+            edges = [self.axles[1] + self.arch + 0.05, *self.shut_lines[::-1][::-1], self.axles[0] - self.arch - 0.05]
+            edges = sorted(set(edges))
+            for side in (-1, 1):
+                for a, b in zip(edges, edges[1:]):
+                    mid = (a + b) / 2
+                    k = next((d + (side < 0) for front_edge, back_edge, d in doors if back_edge < mid < front_edge), 0)
+
+                    def strip(t, v):
+                        x = lerp(a + 0.012, b - 0.012, t)
+                        sill = self.station(x)[2]
+                        z = lerp(sill, self.belt(x), 0.50) + 0.036 * (v - 0.5)
+                        return (x, side * (self.side_width(x, z) + 0.006 + 0.006 * math.sin(math.pi * v)), z)
+
+                    self.patch("RubStrip", steps(max(2, round((b - a) / 0.12))), steps(3), strip, Vector((0, side, 0)), k)
         self.side_fittings()
 
     def side_fittings(self):
@@ -294,53 +421,6 @@ class StreetCar(Car):
 
         self.patch("PanelGap", steps(32), [0, 1], rim, Vector((0, -1, 0)))
 
-    def front_intakes(self, panels, shell, lamp, low):
-        # The grille follows the crown of the actual bumper all the way round
-        # its corners. An inset dark face, four returns and a raised edge give
-        # each opening visible depth from oblique angles.
-        def projected(across, height, proud):
-            return shell(1, 1 if across >= 0 else -1, abs(across), height, proud)
-
-        def opening(lo, hi, bottom, top, taper, frame, slats):
-            def point(u, v, inset, proud):
-                u, v = lerp(inset, 1 - inset, u), lerp(inset, 1 - inset, v)
-                # Trim the lower corners and carry the upper edge towards the headlamps.
-                trim = taper * (1 - v) ** 2 + 0.012 * v**5
-                reach = lerp(lo + trim, hi - trim, u)
-                h = lerp(bottom, top, v) + 0.023 * (abs(reach) / max(abs(lo), abs(hi))) ** 3
-                return Vector(projected(reach, h, proud))
-
-            out = Vector((1, 0, 0.1))
-            panels.patch("Trim", 18, 5, lambda u, v: point(u, v, 0.035, 0.009), out)
-            for edge in [lambda t: (t, 0), lambda t: (t, 1), lambda t: (0, t), lambda t: (1, t)]:
-
-                def rim(t, v):
-                    u, b = edge(t)
-                    return point(u, b, 0, 0.027).lerp(point(u, b, 0.035, 0.009), v)
-
-                panels.patch("Trim", 18, 2, rim, out)
-                panels.patch(frame, 18, 1, lambda t, v: point(*edge(t), 0.005 * v, 0.028), out)
-            for i in range(slats):
-                y = (i + 1) / (slats + 1)
-                panels.patch(
-                    "DarkChrome",
-                    18,
-                    2,
-                    lambda u, v: point(u, y + 0.063 * (v - 0.5), 0.052, 0.021 + 0.004 * v),
-                    out,
-                )
-
-        tall = self.utility
-        truck = self.kind == "pickup"
-        top = lamp + (0.075 if tall else 0.055)
-        opening(-0.49, 0.49, top - (0.34 if truck else 0.198 if tall else 0.128), top, 0.075, "DarkChrome", 5 if truck else 3 if tall else 2)
-        opening(-0.56, 0.56, low + 0.008, low + (0.14 if tall else 0.133), 0.053, "RubStrip", 2)
-        # A pair of cheek pockets bracket the lower mouth. Their angled inner
-        # walls leave a painted bridge beneath each headlight.
-        for sign in [-1, 1]:
-            a, b = sorted((sign * 0.62, sign * 0.88))
-            opening(a, b, low + 0.032, low + (0.173 if tall else 0.155), 0.053, "RubStrip", 2)
-
     def cabin(
         self,
         belt,
@@ -360,15 +440,16 @@ class StreetCar(Car):
         edge=None,
         **kwargs,
     ):
-        tall = self.kind in ("suv", "van", "pickup")
+        style = self.style
+        tall = style["tall"]
         # The front header leads the roof into the screen, while the rear
         # header falls away towards the hatch instead of ending at a right angle.
         xa = self.cowl
         # (The windscreen reaches the roof half a metre behind the front door's leading edge, at its middle.)
-        xb = xb + 0.06 + 0.70 * (xa - self.front_door) if self.utility else self.front_door - (0.58 if self.kind == "hatch" else 0.62)
+        xb = xb + 0.06 + 0.70 * style["lead"] if self.utility else self.front_door - style["screen"]
         xc += self.setback
 
-        long_roof = self.kind in ("estate", "suv", "police")
+        long_roof = style["long_roof"]
         fall_front = 0.045 if tall else 0.06
         fall_back = 0.04 if self.utility else 0.03 if long_roof else 0.07
 
@@ -377,7 +458,7 @@ class StreetCar(Car):
             # Widest over the front seats, drawn in evenly to the windscreen and the
             # tail: a pinch near either end shows as a notch above the pillar.
             # The side glass leans in some 25 degrees: the roof is two thirds of the body's width.
-            gain = 0.040 if self.utility else -0.050
+            gain = style["lean"]
             w = wr + gain - 0.045 * (1 - t / 0.42) ** 2 if t < 0.42 else wr + gain - 0.035 * ((t - 0.42) / 0.58) ** 2
             z = top - (0.04 if self.utility else 0.085) - fall_front * (1 - smooth(t / 0.38)) - fall_back * smooth((t - 0.55) / 0.45)
             return x, w, z
@@ -436,7 +517,8 @@ class StreetCar(Car):
         def on_back(u, v, proud):
             return screen(1, u, v) + back.normalized() * proud
 
-        tailgate = glass_rear and not self.utility and self.kind not in ("taxi", "police_city", "sedan")
+        tailgate = glass_rear and style["tailgate"]
+        spoiler = style["spoiler"]
         if tailgate:
             # The rear wiper, parked along the bottom of the glass, and its arm.
             self.patch("RubStrip", steps(8), [0, 1], lambda u, v: on_back(0.47 + 0.27 * u, 0.125 + 0.022 * v, 0.006), back)
@@ -448,9 +530,10 @@ class StreetCar(Car):
                 lambda t, r: on_back(0.50 + 0.022 * r * math.cos(math.tau * t), 0.070 + 0.040 * r * math.sin(math.tau * t), 0.014),
                 back,
             )
-            # The high brake light, behind the top of the glass.
-            self.patch("RedLens", steps(6), [0, 1], lambda u, v: on_back(0.39 + 0.22 * u, 0.895 + 0.024 * v, 0.001), back)
-        if self.kind == "van":
+            if spoiler < 0.09:
+                # The high brake light, behind the top of the glass.
+                self.patch("RedLens", steps(6), [0, 1], lambda u, v: on_back(0.39 + 0.22 * u, 0.895 + 0.024 * v, 0.001), back)
+        if style["box"]:
             # The pair of back doors: the gap between them, their hinges and the handle.
             self.patch("PanelGap", [0, 1], steps(8), lambda u, v: on_back(0.497 + 0.006 * u, 0.02 + 0.93 * v, 0.002), back)
             for u in (0.045, 0.955):
@@ -486,10 +569,16 @@ class StreetCar(Car):
                     return sidepane(lerp(lo, hi, u), lerp(lid0, lid1, u), v, s)
 
                 k = door + (s < 0) if door else 0
-                if hi == sail:
+                if hi == sail and xa - self.front_door > 0.35:
+                    # A van's quarter light, between the windscreen and the door.
+                    self.window(panel, normal, 0, (0.13, 0.06, 0.34), 6, 7, ("Paint", "Paint", "Paint", "GlassSeal"))
+                elif hi == sail:
                     # The front pillar, between the windscreen and the door's glass: paint,
                     # as the body is (in black it read as a sliver of glass).
                     self.patch("Paint", steps(3), steps(7), panel, normal)
+                elif lo >= rear_cut and xq is not None and not style["quarter"]:
+                    # A broad painted pillar behind the rear door, as a small hatchback has.
+                    self.patch("Paint", steps(6), steps(7), panel, normal)
                 elif not glass_back_side and lo >= b:
 
                     def cargo(u, v):
@@ -536,32 +625,40 @@ class StreetCar(Car):
                             return p + Vector((0, s * 0.004, 0))
 
                         self.patch("GlassSeal", steps(4), steps(4), mount, normal, k)
-        if not self.utility and self.kind not in ("taxi", "police_city", "sedan"):
-            # The tailgate glass tucks under a shallow lip. Both surfaces of
-            # the overhang are present when it is seen from underneath.
+        if tailgate:
+            # The tailgate glass tucks under a lip (a spoiler, when it stands well out).
+            # Both surfaces of the overhang are present when it is seen from underneath.
             def lip(u, v):
                 q = u * 2 - 1
                 x, y, z = roof(1, q)
-                return (x - v * 0.055 * (1 - 0.8 * q**4), y, z - 0.004 - 0.022 * v * v)
+                return (x - v * spoiler * (1 - 0.8 * q**4), y, z - 0.004 - (0.022 if spoiler < 0.09 else 0.012) * v * v)
 
             self.patch("Paint", steps(16), steps(3), lip, Vector((0, 0, 1)))
             self.patch(
                 "Trim",
                 steps(16),
                 [0, 1],
-                lambda u, v: Vector(lip(u, v)) - Vector((0, 0, 0.015 * v)),
+                lambda u, v: Vector(lip(u, v)) - Vector((0, 0, 0.015 * v + (0.012 if spoiler >= 0.09 else 0))),
                 Vector((0, 0, -1)),
             )
+            if spoiler >= 0.09:
+                # Its trailing edge, with the high brake light let into the middle.
+                def edge(u, v):
+                    return Vector(lip(u, 1)) - Vector((0.001, 0, 0.027 * v))
+
+                self.patch("Paint", steps(16), [0, 1], edge, back)
+                self.patch("RedLens", steps(6), [0, 1], lambda u, v: edge(0.38 + 0.24 * u, 0.2 + 0.6 * v) - Vector((0.002, 0, 0)), back)
         self.roof_range = (xb, xc)
 
     def window(self, surf, normal, door, margins, cols, rows, frames=("Paint",) * 4):
         side, base, header = margins
 
         def uv(u, v, seal):
-            # Round each corner in panel space; the larger trailing pillars on
-            # the quarter lights are made from the same surface as their glass.
-            k = max(0, 1 - min(v, 1 - v) / 0.14)
-            inset = 0.062 * (1 - math.sqrt(max(0, 1 - k * k)))
+            # Round the corners in panel space, the upper ones more than the lower, as
+            # a door's glass is; the larger trailing pillars on the quarter lights are
+            # made from the same surface as their glass.
+            low, high = max(0, 1 - v / 0.07), max(0, 1 - (1 - v) / 0.16)
+            inset = 0.020 * (1 - math.sqrt(max(0, 1 - low * low))) + 0.058 * (1 - math.sqrt(max(0, 1 - high * high)))
             x = lerp(side + inset + seal, 1 - side - inset - seal, u)
             y = lerp(base + seal, 1 - header - seal, v)
             return Vector(surf(x, y)) - normal * (0.003 + seal * 0.55)
@@ -569,8 +666,14 @@ class StreetCar(Car):
         def glass(u, v):
             return uv(u, v, 0.010)
 
-        edges = [lambda t: (t, 0), lambda t: (t, 1), lambda t: (0, t), lambda t: (1, t)]
-        for edge, finish in zip(edges, frames):
+        # The frame, the seal and the glass share their divisions along every edge, and
+        # the uprights have more of them where the corners turn: with different counts the
+        # corners opened into slits one could see the street through.
+        across = steps(cols)
+        up = sorted({0, 0.012, 0.03, 0.05, 0.07, 0.84, 0.88, 0.92, 0.95, 0.975, 0.99, 1}
+                    | {0.07 + 0.77 * i / max(1, rows - 4) for i in range(max(1, rows - 4) + 1)})
+        edges = [(lambda t: (t, 0), across), (lambda t: (t, 1), across), (lambda t: (0, t), up), (lambda t: (1, t), up)]
+        for (edge, along), finish in zip(edges, frames):
             for inside, mat in [(False, finish), (True, "GlassSeal")]:
 
                 def strip(t, v):
@@ -578,8 +681,8 @@ class StreetCar(Car):
                     a, b = (uv(u, q, 0), glass(u, q)) if inside else (Vector(surf(u, q)), uv(u, q, 0))
                     return a.lerp(b, v)
 
-                self.patch(mat, steps(cols), [0, 1], strip, normal, door)
-        self.patch("Window", steps(cols), steps(rows), glass, normal, door)
+                self.patch(mat, along, [0, 1], strip, normal, door)
+        self.patch("Window", across, up, glass, normal, door)
 
     def bed(self, shape, front, rail):
         rear = -self.end + 0.095
@@ -625,7 +728,7 @@ class StreetCar(Car):
         for x in [x0 - 0.06, x1 + 0.08]:
             beside = any(abs(x - axle) < self.arch + 0.03 for axle in self.axles)
             super().block((x, 0, (floor + belt) / 2), (0.055, 2 * w - (0.50 if beside else 0.075), belt - floor), "Seat")
-        if self.kind == "van":
+        if self.style["box"]:
             super().block((x1 + 0.06, 0, (top + floor) / 2), (0.07, 2 * wr, top - floor), "Seat")
 
     def block(self, c, size, mat):

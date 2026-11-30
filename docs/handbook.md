@@ -2569,7 +2569,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   overhead view and distant tables share the original single mesh. Nothing collides
   with them yet.
 - **Cars** are built the same way (`assets/cars/build.py` → `public/cars.glb`): one
-  low-poly body per type (hatchback, saloon, coupé, estate, SUV, van, pickup, taxi, police), shaped for
+  low-poly body per type (hatchback, city car, saloon, coupé, estate, SUV, people carrier, 1980s saloon,
+  van, small van, pickup, taxi, police), shaped for
   the view from above, where the bonnet, cabin, windows and roof show, with a little
   of the sides, wheels and lights towards the edges of the screen; on top, the black
   scuttle and the wipers under the windscreen, an aerial, a glass roof panel on the
@@ -2585,10 +2586,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   Each street body downloads separately when its type comes within 14 m of the close-car range of the street
   camera. Inside the close-car range the sculpted shell takes over when ready. Until then the car
   keeps its fitted wheels and original body. The new shells share those wheel mounts and
-  door pivots. The hatchback has a short bonnet and a raked tailgate, the estate a longer
-  roof, and the SUV flared wheel openings and a taller, blunter nose. The estate, the SUV
-  and the state police car carry low roof rails that follow the roof on three feet. The
-  van has a tall nose and a high waist under its cab windows. Each has an amber
+  door pivots. The hatchback has a short bonnet, a raked tailgate under a small spoiler and
+  a broad painted pillar behind the rear doors, the estate a longer roof, and the SUV a
+  taller, blunter nose with black cladding round its arches and along its sills. The estate,
+  the SUV, the people carrier and the state police car carry low roof rails that follow the
+  roof on three feet. The van's cab sits behind its front wheels, with a short bonnet, a
+  fixed quarter light between the windscreen and each door, and a high waist. Each has an amber
   repeater on the front wings, red reflectors in the rear bumper and a tailpipe under
   it. The cars have a fuel flap on the right; those with a tailgate have a rear wiper and a
   high brake light, and the van a pair of back doors with hinges. The pickup is a
@@ -2597,6 +2600,29 @@ record the measurements, merge decisions and pending landmark asset activation.
   faintly and out of focus than from above (`CAR_REFLECT.street` in `src/car.ts`): a
   sharp, bright street on every panel made smooth bodies look crumpled. The bonnet's profile and the van's waist come from `build.py`, so a
   change there needs both files rebuilt.
+  Each kind of car has a front and a back of its own (`assets/cars/street_faces.py`): slim
+  lamps with a daytime strip and a narrow grille on the hatchback, an upright grille in a
+  bright frame on the estates and liftbacks, a deep grille over lamps in the bumper on the
+  SUV, tall lamps and an unpainted bumper on the vans, a grille the size of a door on the
+  pickup. A design is drawn on the body's own skin, each part placed by how far across the
+  car and how far up the bumper it is, so one design fits several bodies; none copies a real
+  car's face. What else sets the kinds apart (the waist's rise, the roof, cladding, the
+  hollow along the doors, which design goes on each end) is one table, `STYLE` in
+  `assets/cars/street_shapes.py`. The bonnets have shut lines and the bumpers a seam to the
+  wheel arch. The side windows' frames, seals and glass share their divisions along every
+  edge: with different counts the corners opened into slits one could see through.
+  Four more kinds stand and drive among the others. The city car (`mini`, the Schade Pico
+  and its like) is 3.6 m long, with big lamps and a wheel at each corner. The people
+  carrier (`mpv`) is a tall family car whose windscreen runs on from a short bonnet, with a
+  quarter light beside it and tall tail lamps. The small van (`smallvan`) is a panel van
+  on a car's floor, mostly white; some of the delivery vans on the pavements are these.
+  The 1980s saloon (`classic`, the Schade 140 L) is rare: a three-box body with flat
+  panels, rectangular lamps in bright frames, bright bumpers, a rubbing strip along the
+  doors, rear-wheel drive and weak brakes, in the solid colours of its day.
+  `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
+  Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
+  from a Blender script, and the street bodies with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/street_shapes.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Classic

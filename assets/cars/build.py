@@ -1,6 +1,7 @@
 """Build the car bodies into public/cars.glb.
 
-One low-poly mesh per car type (hatch, sedan, estate, suv, van, pickup, taxi, police), and the
+One low-poly mesh per car type (hatch, mini, sedan, coupe, estate, suv, mpv, classic, van,
+smallvan, pickup, taxi, police), and the
 ram frame some police cars carry (police_ram, put on the body in src/car.ts), made from
 code so they can be tweaked and rebuilt. The game looks down on them, so what counts is
 the shape from above and a little of the sides: a body rounded off at the corners in
@@ -60,6 +61,7 @@ COLOURS = {
     "Bumper": (0.02, 0.02, 0.02), "RubStrip": (0.018, 0.020, 0.021), "LensBed": (0.18, 0.20, 0.21),
     "Optic": (0.58, 0.65, 0.68), "PanelGap": (0.035, 0.038, 0.04), "DarkChrome": (0.12, 0.14, 0.14),
     "RedLens": (0.28, 0.012, 0.019), "Indicator": (0.61, 0.26, 0.06), "EUBlue": (0.02, 0.07, 0.18),
+    "Chrome": (0.52, 0.55, 0.56),
 }
 MATS = list(COLOURS)
 # How far in from the side a rounded body's top begins (see Car.body's crown).
@@ -194,7 +196,7 @@ class Car:
                 self.face([L[-1], C[0], C[2], C[1], R[-1]], "Paint")
 
     def cabin(self, belt, xa, xb, xm, xc, xd, wb, wr, top, glass_rear=True, glass_back_side=True, xm_top=None,
-              rear_doors=True, xq=None, edge=None, crown=0.0, bow=0.0):
+              rear_doors=True, xq=None, edge=None, crown=0.0, bow=0.0, door_front=None, quarter=True):
         """Windscreen from (xa, belt) up to (xb, top), roof to xc, rear window down to
         xd; sides from half width wb at the belt to wr at the roof, split at xm by the
         B pillar. Every window is inset, so the pillars and frames show in paint.
@@ -203,7 +205,10 @@ class Car:
         edge: x to the half width at the belt, where the body narrows (instead of wb).
         crown: how far the middle of the roof stands above its sides; bow: how much
         further the roof reaches over the windscreen and the rear window in the middle
-        (or a pair: front, back), so seen from above it's rounded, not a rectangle."""
+        (or a pair: front, back), so seen from above it's rounded, not a rectangle.
+        door_front: where the front door's glass begins, if that is behind the windscreen's
+        base (a van): the glass ahead of it is a fixed quarter light.
+        quarter: whether there is glass behind the rear doors (painted steel without)."""
         xm_top = xm if xm_top is None else xm_top
         z0 = belt - 0.02
         half = edge or (lambda x: wb)
@@ -227,7 +232,13 @@ class Car:
                     self.face([a[2], a[1], b[1], b[2]], "Paint")
                 else:
                     self.face([a[0], a[1], b[1], b[0]], "Paint")
-        sides_front = [self.face([A[0], B[0], T[0], M[0]], "Window"), self.face([A[1], M[1], T[1], B[1]], "Window")]
+        if door_front is not None and door_front < xa - 0.05:
+            S = [self.v(door_front, s * half(door_front), z0) for s in (1, -1)]
+            sides_front = [self.face([S[0], B[0], T[0], M[0]], "Window"), self.face([S[1], M[1], T[1], B[1]], "Window")]
+            lights = [self.face([A[0], B[0], S[0]], "Window"), self.face([A[1], S[1], B[1]], "Window")]
+        else:
+            S, lights = None, []
+            sides_front = [self.face([A[0], B[0], T[0], M[0]], "Window"), self.face([A[1], M[1], T[1], B[1]], "Window")]
         for k, f in enumerate(sides_front):
             f[self.door] = 1 + k
         roof(B, T)
@@ -235,7 +246,7 @@ class Car:
             sides_back = [self.face([M[0], T[0], C[0], D[0]], "Window"), self.face([M[1], D[1], C[1], T[1]], "Window")]
             behind = sides_back
             roof(T, C)
-            floor = self.face([A[0], M[0], D[0], D[1], M[1], A[1]], "Paint")
+            floor = self.face([A[0], *([S[0]] if S else []), M[0], D[0], D[1], M[1], *([S[1]] if S else []), A[1]], "Paint")
         else:
             Q = [self.v(xq, s * half(xq), z0) for s in (1, -1)]
             P = [self.v(xq - 0.06, s * wr, top) for s in (1, -1)]
@@ -244,16 +255,19 @@ class Car:
             behind = [self.face([M[0], T[0], P[0], Q[0]], "Window"), self.face([M[1], Q[1], P[1], T[1]], "Window")]
             sides_back = behind + [self.face([Q[0], P[0], C[0], D[0]], "Window"), self.face([Q[1], D[1], C[1], P[1]], "Window")]
             roof(T, P, C)
-            floor = self.face([A[0], M[0], Q[0], D[0], D[1], Q[1], M[1], A[1]], "Paint")
+            floor = self.face([A[0], *([S[0]] if S else []), M[0], Q[0], D[0], D[1], Q[1], M[1], *([S[1]] if S else []), A[1]], "Paint")
         if rear_doors:
             for k, f in enumerate(behind):
                 f[self.door] = 3 + k
         # (The floor under the windows is only there to close the shape.)
         self.under.append(floor)
         self.inset([screen], 0.055)
-        self.inset(sides_front + (sides_back if glass_back_side else []), 0.06)
-        if not glass_back_side:
-            for f in sides_back:
+        glazed = sides_back if glass_back_side else []
+        if not quarter and xq is not None:
+            glazed = behind if glass_back_side else []
+        self.inset(sides_front + lights + glazed, 0.06)
+        for f in sides_back:
+            if f not in glazed:
                 f.material_index = MATS.index("Paint")
         if glass_rear:
             self.inset([rear], 0.06)
@@ -618,7 +632,8 @@ def patrol_word(parent, word, width, ink, project):
 
 
 def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, r=0.31, lift=0.0, word=None,
-           sunroof=0.0, fin=True, blunt=0.0, fit=None, factory=Car):
+           sunroof=0.0, fin=True, blunt=0.0, fit=None, factory=Car, bonnet=None, axles=None, belt=None,
+           corners=None, quarter=True, door=1.1, screen_lead=0.0, fall=None, rear_glass=None):
     """A car: `rear` is 'hatch', 'sedan' or 'estate'; `bar` is where along the roof the
     light bar goes (the middle of `cabin` in src/car.ts, where src/police.ts flashes it).
     `r` is the wheel radius and `lift` how much higher the bonnet and sills sit (an SUV).
@@ -628,6 +643,16 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
     `blunt` is how much higher the nose stands (an SUV's tall, upright front).
     `fit` moves the cabin, the door cuts and the wheels to where a street shell made
     elsewhere has them (xa, xb, xc, xd, xm, xq, wheels, top: the cabin's ceiling).
+    The rest say how this car differs from the usual one with its kind of rear:
+    `bonnet` is how far behind the nose the front doors begin, `axles` how far in from
+    the nose and from the tail the wheels are, `belt` the height of the waist, `corners`
+    how the nose and the tail are rounded off from above ((along, across) each),
+    `quarter` whether there is glass behind the rear doors, `door` how long the
+    front doors are and `screen_lead` how far ahead of them the windscreen begins (a
+    people carrier's, with a fixed quarter light between the two). `fall` is how
+    much of the usual drop from the windscreen to the nose the bonnet has (an old
+    saloon's is nearly level), and `rear_glass` how far in from the tail the roof ends
+    and the back window meets the boot (an upright window, instead of the usual rake).
 
     Seen from above (and from above at a slant, away from the middle of the screen) a
     car is its outline, its glass and how the light runs over it, so: corners rounded
@@ -637,20 +662,27 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
     top of the nose and tail."""
     c = factory(name)
     w, n = W / 2, L / 2
-    belt = 0.93 if H < 1.48 else 0.95 if H < 1.6 else 1.03
+    belt = belt or (0.93 if H < 1.48 else 0.95 if H < 1.6 else 1.03)
     boot = {"hatch": belt, "sedan": belt + 0.03, "estate": belt}[rear]
+    usual = {"hatch": 1.28, "sedan": 1.45, "estate": 1.35}[rear]
+    # (A shorter bonnet reaches the waist's height sooner.)
+    k = min(1.0, (bonnet or usual) / usual)
     # The heights of the top and of the sill along the car: (x, top, sill). The bonnet
     # is convex: nearly level at the windscreen, turning down more and more to the nose.
+    tops = [0.73 + lift + blunt, 0.8 + lift + blunt, 0.85 + lift + 0.8 * blunt, 0.895 + lift + 0.4 * blunt]
+    if fall is not None:
+        tops = [belt - fall * drop for drop in (0.20, 0.13, 0.08, 0.035)]
     profile = [
-        (n, 0.73 + lift + blunt, 0.3 + lift), (n - 0.12, 0.8 + lift + blunt, 0.26 + lift),
-        (n - 0.35, 0.85 + lift + 0.8 * blunt, 0.24 + lift), (n - 0.8, 0.895 + lift + 0.4 * blunt, 0.22 + lift),
-        (n - 1.25, belt - 0.015, 0.22 + lift), (n - 1.45, belt, 0.22 + lift),
+        (n, tops[0], 0.3 + lift), (n - 0.12, tops[1], 0.26 + lift),
+        (n - 0.35 * k, tops[2], 0.24 + lift), (n - 0.8 * k, tops[3], 0.22 + lift),
+        (n - 1.25 * k, belt - 0.015, 0.22 + lift), (n - 1.45 * k, belt, 0.22 + lift),
         (-n + 0.7, boot, 0.22 + lift), (-n + 0.3, boot, 0.24 + lift), (-n + 0.1, boot - 0.02, 0.27 + lift),
         (-n, boot - 0.06, 0.3 + lift),
     ]
 
     # The back corners of an estate or a hatchback squarer than a saloon's.
-    shape = Shape(n, w, profile, nose=(0.5, 0.36), tail={"hatch": (0.26, 0.24), "sedan": (0.36, 0.3), "estate": (0.24, 0.22)}[rear])
+    nose, tail = corners or ((0.5, 0.36), {"hatch": (0.26, 0.24), "sedan": (0.36, 0.3), "estate": (0.24, 0.22)}[rear])
+    shape = Shape(n, w, profile, nose=nose, tail=tail)
     half, nb, stations = shape.half, shape.nb, shape.stations
 
     # A small hatchback's bonnet is shorter, and its back wheels sit nearer the tail; an
@@ -660,15 +692,18 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
     # (Measured on a real liftback, as a share of its length: front wheels 19% back from
     # the nose, back wheels 23% in from the tail, the front door starting 13 cm behind
     # the front arch, 1.1 m long, and the back door ending over the axle.)
-    xa = n - {"hatch": 1.28, "sedan": 1.45, "estate": 1.35}[rear]
+    xa = n - (bonnet or usual)
     if rear == "hatch":
         xb, xc, xd = xa - 0.72, -n + 0.45, -n + 0.12
     elif rear == "sedan":
         xb, xc, xd = xa - 0.78, -n + 1.55, -n + 0.85
     else:
         xb, xc, xd = xa - 0.78, -n + 0.3, -n + 0.1
-    xm = (xa + xd) / 2 + 0.1 if rear == "sedan" else xa - 1.1
-    wheels = (n - {"hatch": 0.8, "sedan": 0.82, "estate": 0.89}[rear], -n + {"hatch": 0.68, "sedan": 0.8, "estate": 1.06}[rear])
+    if rear_glass:
+        xc, xd = -n + rear_glass[0], -n + rear_glass[1]
+    xm = (xa + xd) / 2 + 0.1 if rear == "sedan" else xa - door
+    ahead, behind = axles or ({"hatch": 0.8, "sedan": 0.82, "estate": 0.89}[rear], {"hatch": 0.68, "sedan": 0.8, "estate": 1.06}[rear])
+    wheels = (n - ahead, -n + behind)
     # The rear doors end over the wheel, their bottom edge following its arch; a window
     # going on behind that (a hatchback's, an estate's) gets a pillar there.
     xq = max(wheels[1] + 0.05, xm - (0.95 if rear == "sedan" else 1.08))
@@ -679,7 +714,7 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
 
     def bulge(x):
         # Most in the middle of the bonnet and boot, nothing where they meet the glass.
-        return 0.035 * min(abs(x - xa), abs(x - back), 0.3) / 0.3
+        return 0.035 * min(abs(x - xa - screen_lead), abs(x - back), 0.3) / 0.3
     shape.bulge = bulge
 
     def livery(x, mat):
@@ -691,7 +726,7 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
             return mat
         return "Paint" if x > n - 0.3 or x < -n + 0.25 else "Yellow" if int((x + n) / 0.19) % 2 else "Blue"
 
-    c.body(stations, wheels, r, stripe=stripe, doors=[(xa, xm, 1), (xm, xq, 3)], cabin=(xa, back),
+    c.body(stations, wheels, r, stripe=stripe, doors=[(xa, xm, 1), (xm, xq, 3)], cabin=(xa + screen_lead, back),
            livery=livery if word else None, crown=bulge)
     shape.top = getattr(c, "deck_height", shape.top)
     shape.bumpers(c, (0.3 + lift, 0.52 + lift), (0.32 + lift, 0.56 + lift))
@@ -702,8 +737,9 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
             c.decal([(n-.37,side*.50),(n-.38,side*.61),(xa+.14,side*.79),
                      (xa+.075,side*.57)], "PatrolNavy", shape.top, .004)
     roof = H - 0.035
-    c.cabin(belt, xa, xb, xm, xc, xd, w - 0.11, w * 0.74, roof, xm_top=(xb + xc) / 2 + 0.05,
-            xq=xq if xq - 0.06 > xc + 0.2 else None, edge=lambda x: half(x) - LID, crown=0.035, bow=0.05)
+    c.cabin(belt, xa + screen_lead, xb, xm, xc, xd, w - 0.11, w * 0.74, roof, xm_top=(xb + xc) / 2 + 0.05,
+            xq=xq if xq - 0.06 > xc + 0.2 else None, edge=lambda x: half(x) - LID, crown=0.035, bow=0.05,
+            quarter=quarter, door_front=xa if screen_lead else None)
     floor = 0.36 + lift
     c.interior(xa - 0.01, back, w - 0.08, floor, belt - 0.02, (fit or {}).get("top", H - 0.07), xb - 0.03, xc + 0.03, w * 0.66 - 0.03,
                [((xa + xm) / 2 - 0.1, s * w * 0.48, 0.5) for s in (1, -1)] + [((xm + xq) / 2 - 0.05, 0, W - 0.4)])
@@ -711,14 +747,14 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
     c.mirrors(xa - 0.1, half(xa - 0.1), belt + 0.08, stalk=True)
     front, end = nb - 0.06, -nb + 0.06
     # (Placed by the width at the very end: the corners round off in front of the lamps.)
-    lamp = 0.64 + lift + 0.8 * blunt
+    lamp = tops[0] - 0.09 + (0 if fall is not None else -0.2 * blunt)
     c.lamps(front, end, half(nb) - 0.17, half(-nb) - 0.15, lamp, boot - 0.12,
             plates=((n - 0.01, 0.42 + lift), (-n + 0.01, 0.46 + lift)))
     # (Tail lamps from above only on a saloon, with a boot behind the rear window.)
     shape.lamps(c, back=rear == "sedan")
     mid = (xb + xc) / 2
     wr = w * 0.74
-    c.screen(shape, xa, xb, belt - 0.02, roof, half(xa) - LID - 0.03)
+    c.screen(shape, xa + screen_lead, xb, belt - 0.02, roof, half(xa + screen_lead) - LID - 0.03)
     if sunroof:
         x0 = xb - 0.16
         c.strip(x0, max(x0 - sunroof, xc + 0.2), [-0.6 * wr, 0, 0.6 * wr], "Glass", lambda x, y: roof + 0.035 * (1 - abs(y) / wr))
@@ -747,39 +783,44 @@ def saloon(name, L, W, H, rear, stripe=None, sign=False, bar=None, rails=False, 
     return body
 
 
-def van(name="van", L=5.2, W=2.0, H=2.3, factory=Car):
+def van(name="van", L=5.2, W=2.0, H=2.3, factory=Car, belt=1.25, nose=1.03, bonnet=0.85, door_at=1.42,
+        axles=(1.0, 1.0), r=0.34, tyre=0.23, floor=0.5):
+    """A panel van. `belt` is the height of the bottom of the cab's glass and `nose` that
+    of the bonnet's leading edge; `bonnet` is how far behind the nose the windscreen
+    begins and `door_at` how far behind it the cab doors do (behind the front wheels,
+    `axles` in from each end): the glass between the two is a fixed quarter light."""
     c = factory(name)
     w, n = W / 2, L / 2
-    belt = 1.2
     profile = [
-        (n, 0.96, 0.34), (n - 0.12, 1.05, 0.3), (n - 0.4, 1.15, 0.28),
-        (n - 0.62, belt, 0.28), (-n + 0.2, belt, 0.28), (-n, belt, 0.32),
+        (n, nose, 0.34), (n - 0.12, nose + 0.07, 0.3), (n - 0.5 * bonnet, nose + 0.72 * (belt - nose), 0.28),
+        (n - bonnet, belt, 0.28), (-n + 0.2, belt, 0.28), (-n, belt, 0.32),
     ]
     # A short rounded nose, and a box behind that's square but for its corners.
     shape = Shape(n, w, profile, nose=(0.42, 0.34), tail=(0.1, 0.08), bow=0.01)
     half, nb = shape.half, shape.nb
-    xa = n - 0.62
-    wheels = (n - 0.9, -n + 0.95)
-    xm = xa - 1.05
+    xa, xs = n - bonnet, n - door_at
+    wheels = (n - axles[0], -n + axles[1])
+    xm = xs - 1.05
     shape.bulge = lambda x: 0.03 * min(max(x - xa, 0.0), 0.25) / 0.25
-    c.body(shape.stations, wheels, 0.34, doors=[(xa, xm, 1)], cabin=(xa, xm - 0.3), crown=shape.bulge)
+    c.body(shape.stations, wheels, r, doors=[(xs, xm, 1)], cabin=(xa, xm - 0.3), crown=shape.bulge)
     shape.top = getattr(c, "deck_height", shape.top)
     shape.bumpers(c, (0.34, 0.56), (0.36, 0.6))
     # A tall box behind the cab: windows only in the cab doors, none in the back; the
     # roof bulges a little and reaches over the windscreen in the middle.
     c.cabin(belt, xa, xa - 0.72, xm, -nb + 0.06, -nb + 0.02, w - 0.02, w * 0.93, H - 0.06,
             glass_rear=False, glass_back_side=False, xm_top=xm, rear_doors=False,
-            edge=lambda x: half(x) - 0.03, crown=0.06, bow=(0.08, 0.0))
-    c.interior(xa - 0.01, xm - 0.3, w - 0.08, 0.5, belt - 0.02, H - 0.07, xa - 0.75, xm - 0.3, w * 0.93 - 0.03,
-               [(xa - 0.6, s * w * 0.5, 0.55) for s in (1, -1)])
+            edge=lambda x: half(x) - 0.03, crown=0.06, bow=(0.08, 0.0), door_front=xs)
+    c.interior(xa - 0.01, xm - 0.3, w - 0.08, floor, belt - 0.02, H - 0.07, xa - 0.75, xm - 0.3, w * 0.93 - 0.03,
+               [(xs - 0.55, s * w * 0.5, 0.55) for s in (1, -1)])
     c.screen(shape, xa, xa - 0.72, belt - 0.02, H - 0.06, half(xa) - 0.1)
     c.roof_pressings(xa, nb, w * .93, H)
-    c.wheels(wheels, w, 0.34, 0.23)
-    c.mirrors(xa - 0.05, half(xa - 0.05) + 0.03, belt + 0.1, stalk=True)
-    c.lamps(nb - 0.06, -nb + 0.06, half(nb) - 0.17, half(-nb) - 0.15, 0.84, 0.95,
+    c.wheels(wheels, w, r, tyre)
+    c.mirrors(xs - 0.05, half(xs - 0.05) + 0.03, belt + 0.1, stalk=True)
+    lamp = nose - 0.11
+    c.lamps(nb - 0.06, -nb + 0.06, half(nb) - 0.17, half(-nb) - 0.15, lamp, 0.95,
             plates=((n - 0.01, 0.45), (-n + 0.01, 0.48)))
     shape.lamps(c)
-    build_trim(name, shape, c, 0.84, 0.95, material, MATS)
+    build_trim(name, shape, c, lamp, 0.95, material, MATS)
     return c.finish(name)
 
 
@@ -848,10 +889,11 @@ def build(factory=Car):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     passenger = partial(saloon, factory=factory)
     return [
-        passenger("hatch", 3.9, 1.75, 1.45, "hatch"),
+        passenger("hatch", 3.9, 1.75, 1.45, "hatch", quarter=False),
         passenger("sedan", 4.6, 1.82, 1.45, "sedan", sunroof=0.5),
         passenger("estate", 4.7, 1.82, 1.5, "estate", rails=True),
-        passenger("suv", 4.65, 1.88, 1.65, "estate", rails=True, r=0.36, lift=0.07, sunroof=1.0, blunt=0.08),
+        passenger("suv", 4.65, 1.88, 1.65, "estate", rails=True, r=0.36, lift=0.07, sunroof=1.0, blunt=0.08,
+                  axles=(0.93, 0.93)),
         van(factory=factory),
         pickup(factory=factory),
         coupe(Car),
@@ -861,6 +903,16 @@ def build(factory=Car):
         passenger("police_city", 4.7, 1.84, 1.5, "sedan",
                stripe=[(.52,"PatrolNavy"),(.71,"PatrolWhite"),(.775,"Paint")],
                bar=-.25, word="POLICIE"),
+        # A city car, a people carrier, a small van and a saloon from the 1980s.
+        passenger("mini", 3.6, 1.65, 1.5, "hatch", r=0.295, bonnet=1.08, axles=(0.70, 0.58), quarter=False,
+                  door=1.02, fin=True),
+        passenger("mpv", 4.5, 1.82, 1.68, "estate", r=0.33, lift=0.02, blunt=0.09, bonnet=1.14, axles=(0.90, 0.86),
+                  belt=1.0, screen_lead=0.32, sunroof=1.1, rails=True),
+        van("smallvan", 4.5, 1.8, 1.86, factory=factory, belt=1.02, nose=0.80, bonnet=0.92, door_at=1.27,
+            axles=(0.88, 0.80), r=0.31, tyre=0.21, floor=0.42),
+        passenger("classic", 4.1, 1.6, 1.4, "sedan", r=0.29, belt=0.90, bonnet=1.30, axles=(0.74, 0.90),
+                  corners=((0.20, 0.13), (0.18, 0.12)), fin=False, fall=0.55, fit=dict(top=1.24),
+                  rear_glass=(1.12, 0.80)),
     ]
 
 
@@ -883,6 +935,9 @@ def export():
         filepath=str(OUT), export_format="GLB", export_texcoords=False, export_normals=True,
         export_materials="EXPORT", export_vertex_color="ACTIVE", export_active_vertex_color_when_no_material=True, export_extras=True, export_yup=True, export_animations=False, export_cameras=False,
         export_lights=False,
+        # (Packed as the street bodies are: the file is fetched before the first game, and
+        # this makes it two fifths smaller on the wire.)
+        export_meshopt_compression_enable=True, export_meshopt_extension="EXT_meshopt_compression",
     )
     print("wrote", OUT, OUT.stat().st_size, "bytes")
     for o in bpy.context.scene.objects:
@@ -901,8 +956,14 @@ def preview(out_dir):
     for o in scene.objects:
         if o.name.endswith("_street_trim"):
             o.hide_render = True
-    for i, o in enumerate(cars):
-        o.location = (0, (min(i, 7) - 3.5) * 3.2, 0)  # (the ram goes on the police car)
+    # Two rows of eight, the second behind the first (the ram goes on the police car).
+    spots = {}
+    for o in cars:
+        if o.name != "police_ram":
+            spots[o.name] = (-7.5 * (len(spots) // 8), (len(spots) % 8 - 3.5) * 3.2, 0)
+    for o in cars:
+        o.location = spots["police" if o.name == "police_ram" else o.name]
+    px, py, _ = spots["police"]
     ground = bpy.data.meshes.new("ground")
     bm = bmesh.new()
     bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=30)
@@ -926,12 +987,13 @@ def preview(out_dir):
     # (camera, looking at): the game looks straight down, so cars off the middle of the
     # screen show a little of their sides.
     views = {
-        "top": ((0, 0, 26), (0, 0, 0)),
+        "top": ((-3.75, 0, 58), (-3.75, 0, 0)),
         "offset": ((-4, 0, 13), (-4, 0, 0)),
         "close": ((7, -9, 7), (0, -1.5, 0.6)),
+        "second_row": ((-0.5, -9, 7), (-7.5, -1.5, 0.6)),
         "wheel": ((3.5, -6.5, 1.2), (1.5, -3, 0.4)),
-        "police": ((4.5, 7, 6), (0, 11.2, 0.6)),
-        "police_top": ((0, 11.2, 9), (0, 11.2, 0)),
+        "police": ((px + 4.5, py - 4.2, 6), (px, py, 0.6)),
+        "police_top": ((px, py, 9), (px, py, 0)),
     }
     for v, (loc, at) in views.items():
         cam.location = loc
@@ -944,7 +1006,7 @@ def preview(out_dir):
     for o in scene.objects:
         if "_door" in o.name:
             o.rotation_euler = (0, 0, math.radians(-62 if o.location.y > 0 else 62))
-    views = {"doors": ((-1, -7.5, 5), (0, -1.6, 0.5)), "doors_back": ((-7, -5, 4.5), (0, -1.6, 0.5)), "doors_top": ((0, 0, 20), (0, 0, 0))}
+    views = {"doors": ((-1, -7.5, 5), (0, -1.6, 0.5)), "doors_back": ((-7, -5, 4.5), (0, -1.6, 0.5)), "doors_top": ((-3.75, 0, 58), (-3.75, 0, 0))}
     for v, (loc, at) in views.items():
         cam.location = loc
         cam.rotation_euler = (Vector(at) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()

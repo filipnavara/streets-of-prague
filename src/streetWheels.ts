@@ -150,7 +150,7 @@ function wheelWell(x: number, radius: number, z: number, width: number) {
 }
 
 export function buildStreetWheels(type: string, mounts: readonly number[]) {
-  const rim: Rim = type === 'sport-sedan' || type === 'coupe' ? 'touring' : type === 'van' || type === 'hatch' ? 'steel' : type === 'suv' || type === 'estate' ? 'split' : 'alloy';
+  const rim: Rim = type === 'sport-sedan' || type === 'coupe' ? 'touring' : ['van', 'hatch', 'mini', 'smallvan', 'classic'].includes(type) ? 'steel' : type === 'suv' || type === 'estate' ? 'split' : 'alloy';
   const key = type === 'coupe' ? 'coupe' : rim;
   let original = templates.get(key);
   if (!original) {

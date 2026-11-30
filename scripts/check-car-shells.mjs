@@ -10,7 +10,7 @@ const { Car, CarPool } = await import(loaded('/src/car.ts'));
 const THREE = await import(loaded('/node_modules/.vite/deps/three.js'));
 const pool = new CarPool(new THREE.Scene());
 const report = [];
-for (const type of ['hatch', 'sedan', 'coupe', 'estate', 'suv', 'van', 'taxi', 'police', 'pickup']) {
+for (const type of ['hatch', 'sedan', 'coupe', 'estate', 'suv', 'van', 'taxi', 'police', 'pickup', 'mini', 'mpv', 'smallvan', 'classic']) {
   const car = new Car(type, () => .3, 0, 0, 0);
   for (const close of [false, true]) {
     pool.render([car], null, 0, 1, close, { x: 0, z: 0 });

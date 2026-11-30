@@ -114,6 +114,15 @@ export const TYPES: Record<string, CarSpec> = {
   taxi: { L: 4.6, W: 1.82, H: 1.45, mass: 1450, accel: 10, vmax: 42, grip: 8.5, turn: 2.4, cabin: [-1.25, 0.8], weight: 1, color: '#e9c62f', radius: 3.8 },
   // A full-size American pickup (an F-150): rare, long, heavy and rear-wheel drive.
   pickup: { L: 5.9, W: 2.03, H: 1.95, mass: 2500, accel: 8, vmax: 38, grip: 7.6, turn: 1.9, cabin: [-1, 0.7], weight: 0.5, drive: 'rwd', radius: 5.8, response: 7.5, brake: 13, tough: 4.5, drag: 0.5, weather: 1.05 },
+  // A city car such as a Pico: short, light and easy to place, out of breath on a fast road.
+  mini: { L: 3.6, W: 1.65, H: 1.5, mass: 950, accel: 7.5, vmax: 33, grip: 9, turn: 2.8, cabin: [-1.25, 0.75], weight: 1.4, radius: 2.9, response: 12, brake: 16, weather: 1.15 },
+  // A people carrier: a tall family car, heavier and softer than an estate.
+  mpv: { L: 4.5, W: 1.82, H: 1.68, mass: 1650, accel: 8.5, vmax: 39, grip: 8.2, turn: 2.2, cabin: [-1.9, 1], weight: 1.2, radius: 4.2, response: 8.5, brake: 15 },
+  // A small van on a car's floor, a tradesman's or a courier's: two seats and a load box.
+  smallvan: { L: 4.5, W: 1.8, H: 1.86, mass: 1500, accel: 7.5, vmax: 35, grip: 8.2, turn: 2.2, cabin: [-2.2, 1.25], weight: 0.8, radius: 4.4, response: 8.5, brake: 13, tough: 4, weather: 1.05 },
+  // A rear-engined saloon from the 1980s that is still someone's daily car: light, slow,
+  // weak brakes, and a tail that comes round when you lift off in a bend.
+  classic: { L: 4.1, W: 1.6, H: 1.4, mass: 900, accel: 5.5, vmax: 30, grip: 7.6, turn: 2.5, cabin: [-1.1, 0.65], weight: 0.12, traffic: 0.1, drive: 'rwd', radius: 3.6, response: 8, brake: 11, weather: 1.3 },
   // Never parked or in ordinary traffic: src/police.ts puts these on the streets.
   police: { L: 4.7, W: 1.84, H: 1.5, mass: 1500, accel: 11, vmax: 44, grip: 9, turn: 2.5, cabin: [-1.3, 0.8], weight: 0, color: '#c9ced2', drive: 'rwd', radius: 3.8, brake: 19, tough: 4 },
   // Two-wheelers (drawn from the figures kit, as big as the people riding them). A bike
@@ -220,6 +229,40 @@ export const VARIANTS: Record<string, Variant[]> = {
     { id: 'taxi', make: 'Sakura', model: 'Nami', engine: '1.6', freq: 0, app: 0.03, tune: { accel: 9, vmax: 39, mass: 1300 } },
   ],
   coupe: [{ id: 'flat6', make: 'Kronberg', model: 'Silhouette', engine: '3.0 S', freq: 1, tune: {} }],
+  mini: [
+    { id: 'threecyl', make: 'Schade', model: 'Pico', engine: '1.0', freq: 0.24, tune: {} },
+    { id: 'threecyl', make: 'Nordwerk', model: 'Tika', engine: '1.0', freq: 0.16, tune: { accel: 7.2 } },
+    { id: 'threecyl', make: 'Rivière', model: 'Lune', engine: '0.9 T', freq: 0.12, tune: { accel: 8.2, vmax: 34 } },
+    { id: 'hatch', make: 'Lyonel', model: 'Pavo', engine: '1.2', freq: 0.12, tune: { accel: 8, vmax: 34, mass: 1000 } },
+    { id: 'hatch', make: 'Sakura', model: 'Yumi', engine: '1.0', freq: 0.1, tune: { accel: 7.2, mass: 900 } },
+    { id: 'hatch', make: 'Hanbit', model: 'Mora', engine: '1.0', freq: 0.1, tune: { accel: 7, mass: 980 } },
+    { id: 'hatch', make: 'Carpatia', model: 'Vara', engine: '1.0', freq: 0.08, tune: { accel: 6.8, vmax: 32, tough: 3.5 } },
+    { id: 'electric', make: 'Voltar', model: 'Mite', engine: 'Elektro', freq: 0.08, tune: { accel: 9.5, vmax: 32, drag: 1.1, mass: 1150 } },
+  ],
+  mpv: [
+    { id: 'diesel', make: 'Schade', model: 'Prostor', engine: '1.9 D', freq: 0.2, tune: { tough: 4 } },
+    { id: 'diesel', make: 'Nordwerk', model: 'Arlan', engine: '2.0 D', freq: 0.18, tune: { accel: 9.5, vmax: 41 } },
+    { id: 'mpv', make: 'Nordwerk', model: 'Arlan', engine: '1.4 T', freq: 0.1, tune: { accel: 9, vmax: 40, mass: 1550 } },
+    { id: 'diesel', make: 'Rivière', model: 'Panora', engine: '1.5 D', freq: 0.12, tune: { accel: 8, vmax: 38, mass: 1500 } },
+    { id: 'diesel', make: 'Lyonel', model: 'Plein', engine: '1.6 D', freq: 0.1, tune: { accel: 8.2, vmax: 38, mass: 1550 } },
+    { id: 'diesel', make: 'Prairie', model: 'Galea', engine: '2.0 D', freq: 0.12, tune: { accel: 9.3, vmax: 41, mass: 1750 } },
+    { id: 'diesel', make: 'Hanbit', model: 'Daro', engine: '1.7 D', freq: 0.08, tune: { accel: 8.5, mass: 1600 } },
+    { id: 'mpv', make: 'Sakura', model: 'Kazoku', engine: '1.8 Hybrid', freq: 0.1, tune: { accel: 8.8, vmax: 38, brake: 14 } },
+  ],
+  smallvan: [
+    { id: 'diesel', make: 'Schade', model: 'Furgo', engine: '1.9 D', freq: 0.22, tune: {} },
+    { id: 'diesel', make: 'Nordwerk', model: 'Karo', engine: '2.0 D', freq: 0.2, tune: { accel: 8.2, vmax: 37 } },
+    { id: 'diesel', make: 'Rivière', model: 'Colis', engine: '1.5 D', freq: 0.16, tune: { accel: 7.2, mass: 1400 } },
+    { id: 'diesel', make: 'Lyonel', model: 'Messager', engine: '1.5 D', freq: 0.14, tune: { accel: 7.2, mass: 1400 } },
+    { id: 'diesel', make: 'Prairie', model: 'Runner', engine: '1.5 D', freq: 0.12, tune: { accel: 7.8, vmax: 36 } },
+    { id: 'diesel', make: 'Carpatia', model: 'Hamal', engine: '1.5 D', freq: 0.08, tune: { accel: 7, vmax: 34, mass: 1350 } },
+    { id: 'electric', make: 'Voltar', model: 'Axion Cargo', engine: 'Elektro', freq: 0.08, tune: { accel: 9.5, vmax: 35, drag: 1.1, mass: 1750 } },
+  ],
+  classic: [
+    { id: 'classic', make: 'Schade', model: '140 L', engine: '1.2', freq: 0.5, tune: {} },
+    { id: 'classic', make: 'Schade', model: '140 GLS', engine: '1.3', freq: 0.25, tune: { accel: 6, vmax: 32 } },
+    { id: 'classic', make: 'Volna', model: 'Klasik', engine: '1.5', freq: 0.25, tune: { accel: 6.2, vmax: 33, mass: 1000 } },
+  ],
   pickup: [{ id: 'v8', make: 'Prairie', model: 'Rancher', engine: '5.0 V8', freq: 1, tune: {} }],
   estate: [
     { id: 'diesel', make: 'Schade', model: 'Avanta Kombi', engine: '1.9 D', freq: 0.14, tune: { accel: 10, vmax: 38, tough: 4 } },
@@ -249,6 +292,11 @@ function tuned(type: string, v: Variant): CarSpec {
 const PAINT = ['#e8e6e1', '#bfc3c7', '#8d9398', '#2c2f33', '#1d2a44', '#7a1f1f', '#b33a2c', '#2f5140', '#5b6d7c', '#d9d2c0', '#3f4a5a', '#9a7b4f'];
 const MODEL_PAINT: Record<string, string[]> = {
   coupe: ['#c83b30', '#28649a', '#b5c0c6', '#e5b13a', '#354f49', '#ebe8df', '#343944'],
+  // City cars come in brighter colours than the rest, small vans mostly in white, and
+  // the old saloon in the solid colours of its day.
+  mini: ['#e8e6e1', '#c83b30', '#2c2f33', '#e0b32a', '#3d7fb8', '#8d9398', '#7fb069', '#f08a24', '#bfc3c7', '#1d2a44'],
+  smallvan: ['#e8e6e1', '#e8e6e1', '#e8e6e1', '#e8e6e1', '#bfc3c7', '#8d9398', '#1d4fa3', '#b33a2c', '#e0b32a', '#2c2f33'],
+  classic: ['#d8cfae', '#c9b458', '#8fb0c4', '#b5432e', '#e6e2d6', '#7c8a55', '#c2702e', '#5a7d6b', '#8a6f52'],
   bike: ['#1d2a44', '#b33a2c', '#2f5140', '#e8e6e1', '#2c2f33', '#d94f8c', '#e0b32a', '#5b6d7c', '#8fb3c9'],
   truck: ['#1d4fa3', '#b33a2c', '#2f5140', '#e8e6e1', '#e0b32a', '#5b6d7c', '#2c2f33'],
   artic: ['#1d4fa3', '#b33a2c', '#2f5140', '#e8e6e1', '#e0b32a', '#2c2f33', '#7a1f1f'],
@@ -516,7 +564,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     const name = (Array.isArray(o.material) ? o.material[0] : o.material).name;
     if (closeCar && (name === 'Tyre' || name === 'WheelHub')) return;
     if (layout && (name === 'SimpleSeat' || name === 'WindowInside' || name === 'WindowBacking' ||
-      name === 'DoorBacking' || (name === 'RearBacking' && type !== 'van'))) return;
+      name === 'DoorBacking' || (name === 'RearBacking' && type !== 'van' && type !== 'smallvan'))) return;
     if (trim && node !== trim && (name === 'Lamp' || name === 'Tail' || name === 'Plate' || name === 'Bumper')) return;
     if (closeCar && (name.startsWith('SimpleMirror') || name === 'SimpleWiper')) return;
     if (!closeCar && (name.startsWith('Door') && name !== 'DoorBacking')) return;
@@ -1223,7 +1271,7 @@ const PART: Record<string, string> = {
   DoorPaint: '#ffffff', DoorTrim: '#282d2e', DoorMirror: '#273a46', DoorSeam: '#303637', DoorBright: '#a0a6a5', GlassSeal: '#24292b',
   Window: '#263844', WindowInside: '#1e2830', SimpleSeat: '#3a393b', WindowBacking: '#3a393b',
   DoorBacking: '#3a393b', RearBacking: '#3a393b', PanelGap: '#48505a', Bumper: '#1f2022', RubStrip: '#313638', LensBed: '#697478', Optic: '#c2cccf',
-  DarkChrome: '#666e71', RedLens: '#91232d', Indicator: '#dfa154', EUBlue: '#24528a',
+  DarkChrome: '#666e71', Chrome: '#aeb5b7', RedLens: '#91232d', Indicator: '#dfa154', EUBlue: '#24528a',
   WheelHub: '#70757b', Glass: '#1e2830', Trim: '#1f2022', Tyre: '#161616', Metal: '#70757b', Lamp: '#fff6d8', Tail: '#b3161b',
   PatrolNavy: '#234574', PatrolWhite: '#e9ebe7', BeaconLens: '#365d91', BeaconLED: '#a8c1c9',
   LampHousing: '#222323', ProjectorGlass: '#304654',
@@ -1231,7 +1279,7 @@ const PART: Record<string, string> = {
 };
 let bodies: THREE.Object3D | null = null;
 export async function loadCars(url = 'cars.glb') {
-  const gltf = await new GLTFLoader().loadAsync(url);
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
   if (typeof document !== 'undefined' && !/^(data|blob):/.test(url)) {
     carAssetUrl = new URL(url, document.baseURI).href;
   }

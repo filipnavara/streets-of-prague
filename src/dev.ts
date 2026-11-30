@@ -789,7 +789,7 @@ function setupBench(kit: Testkit, $: (id: string) => HTMLElement) {
       </div>`);
   $('dev-car-slot').innerHTML = `
       <div class="dev-row">
-        <select id="dev-car-kind" title="Which vehicle">${['hatch', 'sedan', 'coupe', 'suv', 'van', 'taxi', 'police', 'pickup', 'truck', 'bus', 'minibus', 'moto', 'bike'].map((k) => `<option>${k}</option>`).join('')}</select>
+        <select id="dev-car-kind" title="Which vehicle">${['hatch', 'sedan', 'coupe', 'estate', 'suv', 'mini', 'mpv', 'classic', 'van', 'smallvan', 'taxi', 'police', 'pickup', 'truck', 'bus', 'minibus', 'moto', 'bike'].map((k) => `<option>${k}</option>`).join('')}</select>
         <button id="dev-car" title="A vehicle on clear ground ahead of you, with you in it">Put me in a new one</button>
       </div>`;
   $('dev-testing-slot').innerHTML = group('Time runs', `

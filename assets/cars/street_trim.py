@@ -2,6 +2,10 @@
 
 The fittings trace the same outline as the body loft in build.py. Coordinates
 are in metres, +x at the nose, +y on the driver's side and z up.
+
+A street-level body (street_shapes.py) gets the front and back designed for its kind of
+car in street_faces.py. The simple body the game shows from above keeps one plain set,
+built here: it stands in at street level until the street body has downloaded.
 """
 import math
 
@@ -52,9 +56,9 @@ class Panels:
 def build_trim(name, shape, source, front_z, rear_z, material, materials):
     """Single badge-free front and rear assemblies, fitted to each car shell."""
     panels = Panels()
-    formed = hasattr(source, "front_intakes")
-    utility = name in ("van", "pickup")
-    tall = name in ("suv", "van", "pickup")
+    formed = hasattr(source, "style")
+    utility = name in ("van", "pickup", "smallvan")
+    tall = name in ("suv", "van", "pickup", "smallvan", "mpv")
 
     # Fit the hardware to the actual loft, including its roll into the bonnet.
     # The low-detail light blocks, tyres and bumpers must not be hit by these rays.
@@ -88,20 +92,17 @@ def build_trim(name, shape, source, front_z, rear_z, material, materials):
                     bottom + v * (top-bottom) + .012 * t**4)
         panels.patch(mat, 12, 2, pos, Vector((end, 0, 0)))
 
-    for end, height in ((1, front_z), (-1, rear_z)):
+    if formed:
+        # A street-level body has a front and a back of its own design.
+        from street_faces import fit_faces
+        head_mount = fit_faces(panels, shell, shape, source, rear_z)
+    for end, height in () if formed else ((1, front_z), (-1, rear_z)):
         # The bumper is painted through to the wheel arch. A narrower dark valance
         # runs along its lower edge, where a real moulding meets the undertray.
         low = shape.stations[0 if end > 0 else -1][3] + .006
-        # The valance stops at the wheel arch: past it there is no body to lie on.
-        corner = (shape.nose if end > 0 else shape.tail)[0]
-        arch = max((end * x for x in getattr(source, "arch_ends", [])), default=0) + .02
-        turn = math.acos(max(0., min(1., 1 - (shape.nb - arch) / corner)))
-        edge = shape.half(end * shape.nb)
-        straight = edge / (edge + math.pi * sum(shape.nose if end > 0 else shape.tail) / 4)
-        reach = straight + (1 - straight) * turn / (math.pi / 2) if formed else 1
         for side in (-1, 1):
             normal = Vector((end, side, .12))
-            panels.patch("Trim" if formed else "RubStrip", 24, 2, lambda u, v: shell(end, side, u * reach, low + v * .071, .012 if formed else .018), normal)
+            panels.patch("RubStrip", 24, 2, lambda u, v: shell(end, side, u, low + v * .071, .018), normal)
             if end > 0:
                 first = .39 if utility else .41
                 last = .92 if name == "hatch" else .97
@@ -158,9 +159,7 @@ def build_trim(name, shape, source, front_z, rear_z, material, materials):
                     panels.patch("Tail",15,1,lambda u,v:tail(.07+.85*u,row+.085*v,.034),normal)
                 panels.patch("Optic",4,1,lambda u,v:tail(.07+.17*u,.35+.14*v,.034),normal)
 
-        if end > 0 and formed:
-            source.front_intakes(panels, shell, height, low)
-        elif end > 0:
+        if end > 0:
             top = height + (.067 if utility else .039)
             half = shape.half(shape.nb) * (.82 if utility else .76)
             bottom = top - (.205 if utility else .138)
@@ -170,23 +169,6 @@ def build_trim(name, shape, source, front_z, rear_z, material, materials):
                 z = bottom + (i+1)*(top-bottom)/(4 if utility else 3)
                 centre(end,half-.012,z,z+.012,"DarkChrome",.026,.03)
             centre(end,shape.w*.52,low+.035,low+.115,"RubStrip",.026,.045)
-        if end < 0 and formed:
-            # A red reflector in each corner of the bumper, and the tailpipe under it.
-            for side in (-1, 1):
-                panels.patch("RedLens", 6, 1, lambda u, v: shell(end, side, .56 + .17 * u, low + .105 + .026 * v, .004),
-                             Vector((end, side, 0)))
-            pipe = Vector((-shape.nb + .15, -.36 * shape.w, low - .022))
-            for k in range(10):
-                a0, a1 = math.tau * k / 10, math.tau * (k + 1) / 10
-                def ring(u, v, r=.024):
-                    a = a0 + (a1 - a0) * u
-                    return pipe + Vector((-.125 * v, r * math.cos(a), r * math.sin(a)))
-                mid = (a0 + a1) / 2
-                panels.patch("DarkChrome", 1, 1, ring, Vector((0, math.cos(mid), math.sin(mid))))
-                panels.patch("Trim", 1, 1, lambda u, v: ring(u, 1, .024 * (1 - v)) + Vector((.012 * v, 0, 0)), Vector((-1, 0, 0)))
-            if name == "van":
-                panels.patch("PanelGap", 1, 6, lambda u, v: (-shape.nb - .004, .003 * (2 * u - 1), low + .16 + (height + .2 - low) * v),
-                             Vector((-1, 0, 0)))
         plate_z = height - (.18 if utility else .17) if end < 0 else low + .155
         if end < 0:
             centre(end, .28, plate_z+.075,plate_z+.104,"DarkChrome",.025,.016)
@@ -199,12 +181,8 @@ def build_trim(name, shape, source, front_z, rear_z, material, materials):
                     return (-shape.nb-.004,across,z)
                 panels.patch("PanelGap",2,6,seam,Vector((-1,0,0)))
             centre(end,shape.half(-shape.nb)*.67,low+.152,low+.162,"PanelGap",.005,.004)
-        # One flat mounting plinth clears the convex fascia, even at the lip of
-        # the lower air intake. The glyph shader expects a planar plate face.
-        plate_base = shape.nb + (.044 if formed else 0)
-        if formed:
-            panels.patch("Trim",8,3,lambda u,v:
-                (end*(plate_base+.036*v),(.536-.012*v)*(u-.5),plate_z-.061),Vector((0,0,-1)))
+        # The glyph shader expects a planar plate face.
+        plate_base = shape.nb
         for half, high, offset, mat in ((.265,.064,.037,"RubStrip"),(.254,.055,.041,"Plate")):
             panels.patch(mat,1,1,lambda u,v: (end*(plate_base+offset),(2*u-1)*half,plate_z+(2*v-1)*high),Vector((end,0,0)))
         # Blue country strip on the reader's left. No manufacturer badges.

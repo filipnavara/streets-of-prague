@@ -14,7 +14,8 @@ export function passengerCabin(type: string, layout: number[]) {
   const [front, back, half, floor, belt, roof, roofFront, roofBack, roofHalf] = layout;
   const seats = layout.slice(9), parts: THREE.BufferGeometry[] = [];
   const fabric = type === 'taxi' || type === 'police' ? '#3d403f' : '#484b49';
-  const insert = type === 'van' ? '#51565a' : '#555858';
+  const van = type === 'van' || type === 'smallvan';
+  const insert = van ? '#51565a' : '#555858';
   const trim = '#343735', plastic = '#505350', chrome = '#959995';
 
   function finish(g: THREE.BufferGeometry, marker: number) {
@@ -104,7 +105,7 @@ export function passengerCabin(type: string, layout: number[]) {
   for (const z of [-0.065, 0.065]) add('#676d6c', new THREE.CylinderGeometry(0.018, 0.018, 0.017, 10)
     .rotateZ(Math.PI / 2), front - 0.363, belt - 0.223, z);
   // Rear parcel shelf on cars with a boot; vans retain their sealed cargo partition.
-  if (type !== 'van' && back < roofBack - 0.35) {
+  if (!van && back < roofBack - 0.35) {
     box(fabric, (back + roofBack) * 0.5, belt - 0.048, 0, roofBack - back, 0.048, 2 * roofHalf - 0.08);
   }
 
