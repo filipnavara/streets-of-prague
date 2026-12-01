@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { registerClockHands } from './streetClockHands.ts';
 import { printOn, printRect, BOOK_SIGN, BAG_SIGN } from './streetPrints.ts';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { box, finish, join, rod, type Swatch, type Point } from './furnitureParts.ts';
+import { newsstand } from './newsstandModel.ts';
+export { box, join, rod } from './furnitureParts.ts';
 
 // Atlas coordinates are pixels, measured down from the top of furniture-surfaces.webp.
-type Swatch = readonly [number, number, number, number];
-type Point = [number, number, number];
-const plain: Swatch = [470, 445, 471, 446], stone: Swatch = [5, 135, 506, 244], leaf: Swatch = [1, 257, 254, 510];
+const stone: Swatch = [5, 135, 506, 244], leaf: Swatch = [1, 257, 254, 510];
 let atlas: THREE.Texture | undefined;
 export function furnitureAtlas() {
   if (!atlas) {
@@ -16,35 +16,12 @@ export function furnitureAtlas() {
   }
   return atlas;
 }
-function finish(g: THREE.BufferGeometry, color: string, patch: Swatch = plain) {
-  const part = g.index ? g.toNonIndexed() : g, uv = part.attributes.uv;
-  const c = new THREE.Color(color), rgb = new Float32Array(uv.count * 3);
-  const [left, top, right, bottom] = patch;
-  for (let i = 0; i < uv.count; i++) {
-    c.toArray(rgb, i * 3);
-    uv.setXY(i, (left + (right - left) * uv.getX(i)) / 512, 1 - (bottom + (top - bottom) * uv.getY(i)) / 512);
-  }
-  part.setAttribute('color', new THREE.BufferAttribute(rgb, 3)); return part;
-}
-export const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: string, patch?: Swatch) =>
-  finish(new THREE.BoxGeometry(w, h, d).translate(x, y, z), color, patch);
-export function join(parts: THREE.BufferGeometry[]) {
-  const merged = mergeGeometries(parts)!; parts.forEach(p => p.dispose()); return merged;
-}
 // A turned casting; the profile may return down the inside of an open rim.
 export function spun(profile: [number, number][], sides: number, color: string, patch?: Swatch, flat = false) {
   const g = new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), sides).toNonIndexed();
   if (flat) g.computeVertexNormals();
   return finish(g, color, patch);
 }
-export function rod(a: Point, b: Point, r: number, sides: number, color: string, end = r) {
-  const start = new THREE.Vector3(...a), delta = new THREE.Vector3(...b).sub(start);
-  const g = new THREE.CylinderGeometry(end, r, delta.length(), sides);
-  start.addScaledVector(delta, 0.5);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize()));
-  return finish(g.translate(start.x, start.y, start.z), color);
-}
-
 // Board length runs along X. The bevel catches the light along the slat. Each
 // board uses a different strip of grain, with tight sampling across its cut ends.
 export function slat(w: number, h: number, d: number, tone: string, row: number) {
@@ -569,6 +546,7 @@ const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
   (edition, detail) => billboard(edition, false, detail, true), (edition, detail) => billboard(edition, true, detail, true),
   ...[2, 3, 4].map(faces => (_edition: number, detail: boolean) => streetClock(faces, detail)),
   (_edition, detail) => ticketMachine(false, detail), (_edition, detail) => ticketMachine(true, detail),
+  (_edition, detail) => newsstand(detail),
 ];
 const models = new Map<number, THREE.BufferGeometry>();
 export function furnitureModel(kind: number, edition = 0, detail = true) {

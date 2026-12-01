@@ -74,6 +74,7 @@ import { chimneySmoke, dropChimneySmoke } from './chimneySmoke.ts';
 import { furnitureSurvey } from './furnitureSurvey.ts';
 import { shelterPrintMesh } from './streetPrints.ts';
 import { KIND, type FurnitureSpot } from './map/furniture.ts';
+import { placeNewsstands } from './map/newsstands.ts';
 import { mappedFurniture } from './mappedFurniture.ts';
 import { loadTrafficSigns, signMesh, lightSigns, directionMesh, mountOnWalls } from './signs.ts';
 import type { TrafficSigns } from './signs.ts';
@@ -1829,8 +1830,6 @@ export class TileWorld {
     // (noIpr, see ipr_buildings.py) are still extruded.
     const withIpr = !!(t.ipr && !this.osmBuildings && ipr);
     const edges = this.driveBy.get(k) || [];
-    const extrude = own.filter((b) => (!withIpr || b.noIpr) && !givesWay(b.rings))
-      .map((b) => ({ ...b, base: Math.min(...b.rings[0].map(([x, y]) => hAt(x, y))), street: streetOf(b.rings[0], edges) }));
     // (An edge that changes level along itself is painted stretch by stretch.)
     const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts) => (
       { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck }))));
@@ -1879,7 +1878,7 @@ export class TileWorld {
       if (x > x0 - 4 && x < x1 + 4 && y > y0 - 4 && y < y1 + 4) reserved.push(x, y);
     }
     // Each item belongs to the one tile its point is in; so does each traffic sign.
-    const mappedAll = await this.furnitureMapped, mapped: number[] = [];
+    const mappedAll = await this.furnitureMapped, mapped: number[] = [], kioskSites: number[] = [];
     const signsAll = await this.trafficSigns, signPoints: number[] = [];
     for (let n = 0; signsAll && n < signsAll.points.length; n += 4) {
       const x = signsAll.points[n + 1], y = signsAll.points[n + 2];
@@ -1890,8 +1889,15 @@ export class TileWorld {
     const directionsHere = (signsAll?.directions ?? []).filter(s => s.x >= x0 && s.x < x1 && s.y >= y0 && s.y < y1);
     for (let n = 0; mappedAll && n < mappedAll.length; n += 4) {
       const x = mappedAll[n + 1], y = mappedAll[n + 2];
-      if (x >= x0 && x < x1 && y >= y0 && y < y1) mapped.push(mappedAll[n], x, y, mappedAll[n + 3]);
+      if (x < x0 || x >= x1 || y < y0 || y >= y1) continue;
+      if (mappedAll[n] === KIND.newsstand) kioskSites.push(x, y, mappedAll[n + 3]);
+      else mapped.push(mappedAll[n], x, y, mappedAll[n + 3]);
     }
+    const furnitureEnabled = reservedAll !== null && !location.search.includes('nofurniture');
+    const newsstands = placeNewsstands(t, ground && furnitureEnabled ? kioskSites : [], mapped, reserved, hide, withIpr, hAt);
+    outlines.push(...newsstands.footprints); // keep generated trees and parking clear of the kiosk body
+    const extrude = own.filter((b) => (!withIpr || b.noIpr) && !newsstands.replaced.has(b.id) && !givesWay(b.rings))
+      .map((b) => ({ ...b, base: Math.min(...b.rings[0].map(([x, y]) => hAt(x, y))), street: streetOf(b.rings[0], edges) }));
     const shapes: Shadower[] = t.buildings.filter(b => grounded(b) && !isStationStairwell(b)).map((b) => ({ rings: b.rings, h: b.h }));
     const bounds: Bounds = [geo.minX, geo.minY, geo.maxX, geo.maxY];
     const source: TileSource = {
@@ -1907,7 +1913,7 @@ export class TileWorld {
     const landJob = this.workers.run('land', {
       replacedCityWalls: marks.some(l => l.cityWall) ? marks.flatMap(l => l.cityWall ? [l.cityWall] : []) : undefined,
       data: { size: data.size, origin: data.origin, areas: withPatches(t), roads: t.roads, buildings: outlines, walls: t.walls, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped, bbox: this.index.bbox_wgs84, sheds: t.sheds ?? [], trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, mapped: new Float32Array(mapped), signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined, directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined, passages: t.passages || [], levels: !!tileLevels, crossers, stepEdges: !location.search.includes('nostepedges'),
-        walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings }))], furnitureEnabled: reservedAll !== null && !location.search.includes('nofurniture') },
+        walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings })), ...newsstands.footprints], furnitureEnabled, newsstands: newsstands.spots },
       seeds: seedArray, ground, bridges: (tileLevels || []).filter((l) => l.kind === 'bridge').map((l) => l.heights),
       box: bounds, structures: tileLevels ? structures : [],
     }, [seedArray.buffer]);

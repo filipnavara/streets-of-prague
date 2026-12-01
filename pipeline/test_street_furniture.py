@@ -1,6 +1,6 @@
 import unittest
 
-from build_street_furniture import transit_furniture
+from build_street_furniture import newsstand_trade, transit_furniture
 
 
 class TransitFurnitureTest(unittest.TestCase):
@@ -19,3 +19,12 @@ class TransitFurnitureTest(unittest.TestCase):
         for change in ({"indoor": "yes"}, {"level": "-1"}, {"layer": "-1"}, {"location": "underground"},
                        {"level": "1"}, {"operator": "Arriva"}, {"access": "private"}, {"vending": "parking_tickets"}):
             self.assertIsNone(transit_furniture({**machine, **change}))
+
+    def test_newsstand_candidates_require_news_retail(self):
+        for tags in ({"shop": "newsagent"}, {"shop": "kiosk", "name": "Puzle trafika"},
+                     {"shop": "tobacco", "building": "kiosk"}):
+            self.assertTrue(newsstand_trade(tags))
+        for tags in ({"shop": "kiosk"}, {"shop": "kiosk", "name": "Kebab48"},
+                     {"shop": "newsagent", "level": "-1"}, {"shop": "newsagent", "indoor": "yes"},
+                     {"shop": "tobacco", "name": "Cigar Lounge"}, {"shop": "kiosk", "amenity": "fuel"}):
+            self.assertFalse(newsstand_trade(tags))

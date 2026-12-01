@@ -17,7 +17,7 @@ export const KIND = {
   glass: 7, clearGlass: 8, paper: 9, plastic: 10, cartons: 11, metal: 12, wallPostBox: 13, stolperstein: 14,
   cabinet: 15, advertisingColumn: 16, posterCase: 17, drinkingFountain: 18, treeGrate: 19,
   billboard: 20, doubleBillboard: 21, dogBags: 22, bookBooth: 23, litBillboard: 24, litDoubleBillboard: 25,
-  clockTwo: 26, clockThree: 27, clockFour: 28, ticketMachine: 29, touchTicketMachine: 30,
+  clockTwo: 26, clockThree: 27, clockFour: 28, ticketMachine: 29, touchTicketMachine: 30, newsstand: 31,
 } as const;
 export const BILLBOARDS = new Set<number>([KIND.billboard, KIND.doubleBillboard, KIND.litBillboard, KIND.litDoubleBillboard]);
 export type FurnitureKind = (typeof KIND)[keyof typeof KIND];
@@ -41,10 +41,10 @@ export const MAPPED: Record<string, FurnitureKind> = {
   billboard: KIND.billboard, 'double billboard': KIND.doubleBillboard, 'dog bags': KIND.dogBags, 'book booth': KIND.bookBooth,
   'lit billboard': KIND.litBillboard, 'lit double billboard': KIND.litDoubleBillboard,
   'two-faced clock': KIND.clockTwo, 'three-faced clock': KIND.clockThree, 'four-faced clock': KIND.clockFour,
-  'ticket machine': KIND.ticketMachine, 'touch ticket machine': KIND.touchTicketMachine,
+  'ticket machine': KIND.ticketMachine, 'touch ticket machine': KIND.touchTicketMachine, newsstand: KIND.newsstand,
 };
 // `slope`: for a piece lying in the ground, how much the ground rises a metre east and north.
-export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2 }
+export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2; size?: Point2 }
 export interface FurnitureInstances { matrices: Float32Array[]; spots: FurnitureSpot[] }
 export interface FurnitureData extends TreeTileData {
   walk: RawStreetEdge[];
@@ -135,7 +135,7 @@ export const FURNITURE_SIZE = [[0.95, 0.42], [0.32, 0.32], [0.65, 0.65],
   [0.66, 0.66], [0.66, 0.66], [0.70, 0.56], [0.70, 0.56], [0.70, 0.56], [0.70, 0.56], [0.18, 0.12], [0.05, 0.05],
   [0.42, 0.2], [0.62, 0.62], [0.62, 0.1], [0.2, 0.2], [0.6, 0.6],
   [0.46, 0.40], [0.46, 0.40], [0.17, 0.10], [0.47, 0.44], [0.46, 0.40], [0.46, 0.40],
-  [0.15, 0.15], [0.15, 0.15], [0.15, 0.15], [0.32, 0.23], [0.34, 0.25]] as const;
+  [0.15, 0.15], [0.15, 0.15], [0.15, 0.15], [0.32, 0.23], [0.34, 0.25], [1.60, 1.02]] as const;
 export const FURNITURE_KINDS = FURNITURE_SIZE.length;
 const STEP = 14;
 const INSET = 12; // neighbouring generated tree crowns can reach across a tile edge
@@ -256,6 +256,11 @@ export function furnitureMatrices(spots: FurnitureSpot[]) {
     const m = new THREE.Matrix4();
     own.forEach((p, i) => {
       m.makeRotationY(p.angle); m.setPosition(p.x, p.z - 0.04, -p.y);
+      if (p.size) {
+        const [hx, hz] = FURNITURE_SIZE[kind], e = m.elements;
+        e[0] *= p.size[0] / hx; e[2] *= p.size[0] / hx;
+        e[8] *= p.size[1] / hz; e[10] *= p.size[1] / hz;
+      }
       if (p.slope) {
         // Sheared to the ground's plane (north is -z): the footprint and uprights stay as they were.
         const [east, north] = p.slope, e = m.elements;

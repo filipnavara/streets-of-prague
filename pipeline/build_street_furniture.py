@@ -28,12 +28,13 @@ command-line tool it reads the extract with pyosmium
 
 import json
 import math
+import re
 import sys
 from collections import Counter
 
 from pyproj import Transformer
 from shapely import STRtree
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
 from shapely.ops import nearest_points, transform
 
 from build_shops import features
@@ -44,7 +45,7 @@ KINDS = ["bin", "bike stand", "parking machine", "bollard", "post box",
          "glass", "clear glass", "paper", "plastic", "cartons", "metal", "stolperstein",
          "bench", "cabinet", "advertising column", "poster case", "drinking fountain",
          "billboard", "double billboard", "dog bags", "book booth", "lit billboard", "lit double billboard",
-         "two-faced clock", "three-faced clock", "four-faced clock", "ticket machine", "touch ticket machine"]
+         "two-faced clock", "three-faced clock", "four-faced clock", "ticket machine", "touch ticket machine", "newsstand"]
 # Prague's colours: green bells for coloured glass, white for clear, blue paper, yellow
 # plastic, orange cartons, grey metal (the city's sorting guide).
 RECYCLING = [("recycling:glass_bottles", "glass"), ("recycling:glass", "glass"), ("recycling:white_glass", "clear glass"),
@@ -74,6 +75,21 @@ def transit_furniture(tags):
                    ("cards", "debit_cards", "credit_cards", "contactless", "visa", "mastercard", "maestro"))
         return "touch ticket machine" if card else "ticket machine"
     return None
+
+
+def newsstand_trade(tags):
+    """News retailers to check against actual footprints when the tile loads."""
+    if tags.get("indoor") == "yes" or tags.get("location") in ("indoor", "underground") or tags.get("amenity"):
+        return False
+    if any(tags.get(k, "0") != "0" for k in ("level", "layer")) or tags.get("access") == "private":
+        return False
+    shop = tags.get("shop")
+    if shop == "newsagent":
+        return True
+    if shop not in ("kiosk", "tobacco"):
+        return False
+    return (tags.get("building") == "kiosk" and shop == "tobacco") or bool(
+        re.search(r"\b(trafik\w*|novin\w*|tabák)\b", tags.get("name", ""), re.I))
 
 
 def furniture(area):
@@ -125,7 +141,7 @@ def furniture(area):
             add(p.x + dx * off, p.y + dy * off, kind, angle)
 
     plaques = []
-    for tags, g in features(pbf, ["amenity", "barrier", "vending", "memorial", "man_made", "advertising"]):
+    for tags, g in features(pbf, ["amenity", "barrier", "vending", "memorial", "man_made", "advertising", "shop"]):
         amenity, barrier, memorial = tags.get("amenity"), tags.get("barrier"), tags.get("memorial")
         geo = transform(tf.transform, g)
         if barrier == "bollard" and geo.geom_type == "LineString":
@@ -166,6 +182,14 @@ def furniture(area):
                 if tags.get("lit") in ("yes", "automatic"):
                     kind = "lit " + kind
                 add(geo.x, geo.y, kind, board_angle)
+            continue
+        if newsstand_trade(tags) and (g.geom_type == "Point" or g.geom_type == "LineString" and g.is_ring):
+            # A closed shop way describes the outline. Its representative point must
+            # be inside the polygon, not an arbitrary vertex along the shop wall.
+            loc = Polygon(g.coords).representative_point() if g.geom_type == "LineString" else g
+            if w <= loc.x <= e and s <= loc.y <= n:
+                centre = transform(tf.transform, loc)
+                add(centre.x, centre.y, "newsstand", angle_at(centre))
             continue
         if g.geom_type != "Point":
             # osmium export can return both a closed way and its area. Use the way,

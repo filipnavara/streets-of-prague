@@ -31,12 +31,21 @@ const CONTAINERS = new Set([7, 8, 9, 10, 11, 12]);
 const names = ['benches', 'bins', 'courtyard planters', 'bike stands', 'parking machines', 'bollards', 'post boxes',
   'glass bells', 'clear glass bells', 'paper containers', 'plastic containers', 'carton containers', 'metal containers', 'post boxes on walls', 'Stolpersteine',
   'street cabinets', 'advertising columns', 'poster cases', 'drinking fountains', 'tree grates', 'billboards', 'double-sided billboards', 'dog-bag dispensers', 'book exchanges', 'lit billboards', 'lit double-sided billboards',
-  'two-faced street clocks', 'three-faced street clocks', 'four-faced street clocks', 'button ticket machines', 'touchscreen ticket machines'];
+  'two-faced street clocks', 'three-faced street clocks', 'four-faced street clocks', 'button ticket machines', 'touchscreen ticket machines', 'newsstands'];
 
 // A tile shares one edition per kind. Keep the edition chosen at creation even when a
 // car moves its first case, and reuse the same geometries when switching cameras.
 const backlit = new Set<number>([KIND.posterCase, KIND.litBillboard, KIND.litDoubleBillboard, KIND.clockTwo, KIND.clockThree, KIND.clockFour, KIND.touchTicketMachine]);
 const printed = new Set<number>([...backlit, KIND.advertisingColumn, KIND.bookBooth, KIND.dogBags, KIND.ticketMachine]);
+let kioskInk: THREE.MeshStandardMaterial | undefined;
+function newsstandMaterial() {
+  if (!kioskInk) {
+    const map = new THREE.TextureLoader().load(import.meta.env.BASE_URL + 'newsstand.webp');
+    map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+    kioskInk = cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: .8 }), 'furniture-kiosk');
+  }
+  return kioskInk;
+}
 function changeModel(body: THREE.InstancedMesh, fromStreet: boolean) {
   const kind: number = body.userData.kind;
   const board = BILLBOARDS.has(kind);
@@ -45,6 +54,8 @@ function changeModel(body: THREE.InstancedMesh, fromStreet: boolean) {
   if (board || (fromStreet && printed.has(kind))) {
     body.geometry = furnitureModel(kind, campaign ? body.userData.edition : 0, fromStreet);
     body.material = printMaterial(backlit.has(kind));
+  } else if (fromStreet && kind === KIND.newsstand) {
+    body.geometry = furnitureModel(kind); body.material = newsstandMaterial();
   } else if (fromStreet) {
     const { solid, plastic, shrub, leafDepth } = street ??= prepareStreet();
     body.geometry = furnitureModel(kind); body.material = kind === KIND.planter ? shrub : CONTAINERS.has(kind) ? plastic : solid;

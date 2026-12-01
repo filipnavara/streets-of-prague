@@ -125,3 +125,33 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   assert(Math.abs(pos.getY(12) - 3.743) < .00001, 'midnight minute hand points to twelve');
   console.log('Clock hands: first load, facing, minute ticks and midnight passed');
 }
+
+// A shop point in a big building belongs to its façade. Only replace a simple,
+// freestanding extrusion after its fitted kiosk and hatch clear every obstruction.
+{
+  const { placeNewsstands } = await import('../src/map/newsstands.ts');
+  const { furnitureMatrices } = await import('../src/map/furniture.ts');
+  const rect = (w, d) => [[[-w, -d], [w, -d], [w, d], [-w, d]]];
+  const host = { id: 'booth', kind: 'retail', h: 2.9, minh: 0, own: true, noIpr: true, rings: rect(2.2, 1.4) };
+  const tile = { buildings: [], solid: [], roads: {}, areas: {}, rails: [], walls: [], trees: [], box: [-15, -15, 15, 15] };
+  const place = (overrides = {}, candidates = [0, 0, 0], mapped = []) =>
+    placeNewsstands({ ...tile, ...overrides }, candidates, mapped, [], [], true, () => 0);
+  assert.equal(place().spots.length, 1);
+  const fitted = place({ buildings: [host] }, [0, 0, 0, .2, .2, 0]);
+  assert.deepEqual([...fitted.replaced], ['booth']);
+  assert.deepEqual(fitted.spots.map(p => p.size), [[2.2, 1.4]], 'the shop point and outline produce one fitted stand');
+  const m = furnitureMatrices(fitted.spots)[KIND.newsstand];
+  assert(Math.abs(m[0] * 1.6 - 2.2) < 1e-5 && Math.abs(m[10] * 1.02 - 1.4) < 1e-5, 'render follows solid footprint');
+  for (const overrides of [
+    { buildings: [{ ...host, rings: rect(8, 7) }] }, { buildings: [{ ...host, noIpr: false }] },
+    { buildings: [{ ...host, shelter: 1 }] }, { solid: [rect(2, 2)] },
+    { buildings: [host], roads: { road: [rect(8, .025)] } },
+    { box: [-1, -8, 8, 8] }, { trees: [[0, -1.6]] }, { walls: [{ pts: [[0, -9], [0, 9]] }] },
+    { walk: [{ hw: 'footway', pts: [[-5, -1], [5, -1]] }] },
+  ]) {
+    const blocked = place(overrides);
+    assert.equal(blocked.spots.length + blocked.replaced.size, 0, 'a rejected site keeps its building');
+  }
+  assert.equal(place({}, [0, 0, 0], [KIND.parkingMachine, 1, 0, 0]).spots.length, 0);
+  console.log('Newsstands: fitted footprint, intact storefronts, duplicate POIs, clearance and seams passed');
+}

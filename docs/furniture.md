@@ -126,6 +126,23 @@ hangs on its wall instead of standing on a post. They share the furniture kinds'
 instancing, collision and overhead blocks; the models are in `src/furnitureModels.ts`.
 Without the file a map has only the inferred furniture.
 
+### Trafiky
+
+The freestanding newsstand has a raised metal hatch, a counter with a till and folded
+dailies, an outdoor magazine rack and a service door at the back. The Czech newspapers
+and magazine covers are fictional. Their artwork is packed into one 512 × 512 texture
+by `assets/furniture/newsstand.py`, using the original street-poster illustrations.
+Close-up models share the geometry and texture.
+At normal overhead zoom only the shell, roof, hatch and sill are drawn.
+
+The furniture builder records newsagents and kiosks identified as news or tobacco
+retailers. When a tile loads, the game checks each candidate against its buildings,
+carriageways, tracks, paths and other street furniture. An open site uses the standard
+booth. Where a small rectangular shop would otherwise get a generic extruded building,
+the kiosk follows its footprint and faces the pavement. Shops in larger buildings keep
+their existing façades. A map built before this addition can pick up the candidates by
+rerunning `pipeline/build_street_furniture.py` for its area.
+
 ### Public clocks and ticket machines
 
 Outdoor analogue clocks mapped on poles carry two, three or four dials. The pale-blue
