@@ -1937,6 +1937,15 @@ record the measurements, merge decisions and pending landmark asset activation.
   and samples roof colours from `public/data/praha_now/landmarks/obecni.glb`.
   [Municipal House and Powder Gate credits](../assets/SOURCES.md#municipal-house-and-powder-gate)
 
+  On Petřín, the lattice lookout tower has two observation galleries, spiral
+  stairs and an entrance pavilion on eight supports. Mánes spans the channel
+  beside the Šítkov water tower on five open bays, with the gallery roof and
+  island terrace visible from the embankment. The swimming stadium in Podolí
+  has its glazed indoor hall, descending grandstands, outdoor pools and diving
+  tower. Each model can be rebuilt with `build.py` in its asset directory:
+  `assets/petrin-tower/`, `assets/manes/` or `assets/podoli-pool/`.
+  [Architectural sources](../assets/SOURCES.md#petřín-mánes-and-plavecký-stadion-podolí)
+
   House Okamura in Břevnov has a custom exterior with sixteen brick cylinders
   rising to different heights, recessed windows and open roof terraces.
   It uses the full-city map’s existing landmark footprint and survey fallback.

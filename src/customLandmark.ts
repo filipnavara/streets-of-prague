@@ -4,6 +4,9 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
 import city from '../assets/city-landmarks/placement.json' with { type: 'json' };
 import letenska from '../assets/letenska/placement.json' with { type: 'json' };
+import petrin from '../assets/petrin-tower/placement.json' with { type: 'json' };
+import manes from '../assets/manes/placement.json' with { type: 'json' };
+import pool from '../assets/podoli-pool/placement.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
 import { stairWallSurface } from './roadSurfaces.ts';
@@ -37,11 +40,11 @@ const models = new Map([
 
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
-models.set(letenska.name, { ...letenska, file: 'letenska.glb' });
-const placedSites: typeof castle = [...castle, ...city, letenska];
+for (const site of [letenska, petrin, manes, pool]) models.set(site.name, { ...site, file: `${site.name}.glb` });
+const placedSites: typeof castle = [...castle, ...city, letenska, petrin, pool];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['obecni', 'tancici', letenska.name]);
+const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name]);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
