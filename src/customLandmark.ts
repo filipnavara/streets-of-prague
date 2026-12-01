@@ -70,10 +70,10 @@ function placement(model: { origin: number[]; axis: number[] }, index: MapIndex)
 
 // Metres along the Ambrožova façade and back from its door. The fence is at
 // -3.72 and its gate is centred on zero. Heights follow the street photograph.
-type GardenPlant = [along: number, back: number, kind: 0 | 1 | 3, height: number, radius: number];
+type GardenPlant = [along: number, back: number, kind: 1 | 3 | 4, height: number, radius: number];
 const frontGarden: GardenPlant[] = [
-  // A tall deciduous tree on the left and tiered evergreens on the right.
-  [-4.6, -1.6, 0, 15.6, 2.85], [4.85, -1.65, 1, 4.8, 1.65], [9.6, -0.75, 1, 7.3, 2.0],
+  // A silver birch on the left and two conifers below the upper-storey sills.
+  [-4.8, -1.9, 4, 15.8, 2.65], [4.85, -1.65, 1, 4.15, 1.50], [9.6, -0.75, 1, 6.05, 1.78],
   // Stagger the shrubs behind the pickets, either side of the entrance path.
   [-6.6, -1.8, 3, 2.7, 1.52], [-3.6, -2.05, 3, 3.25, 1.55], [-2.15, -1.5, 3, 2.85, 1.05],
   [2.4, -1.7, 3, 3.05, 1.18], [3.65, -1.9, 3, 3.35, 1.30], [6.45, -1.8, 3, 2.70, 1.45],
@@ -91,10 +91,14 @@ export function ambrozovaGarden(tile: TileJSON, index: MapIndex): TileJSON {
     const u = (px - x) * c + (py - y) * s, v = (py - y) * c - (px - x) * s;
     return u >= -7.9 && u <= 12.55 && v >= -3.72 && v <= 0;
   };
+  // The mapped broadleaf on the verge opposite the right-hand windows has no
+  // counterpart in the street photo. Also keep canopy scatter off its planting pit.
+  const [tx, ty] = point(4.54, -7.39);
+  const pit = [point(3.54, -8.39), point(5.54, -8.39), point(5.54, -6.39), point(3.54, -6.39)];
   const planting = frontGarden.map(([u, v, kind, height, radius]): TileJSON['trees'][number] =>
     [...point(u, v), kind, height, radius]);
-  return { ...tile, areas: { ...tile.areas, no_trees: [...(tile.areas.no_trees ?? []), [bed]] },
-    trees: [...tile.trees.filter(([px, py]) => !inside(px, py)), ...planting],
+  return { ...tile, areas: { ...tile.areas, no_trees: [...(tile.areas.no_trees ?? []), [bed], [pit]] },
+    trees: [...tile.trees.filter(([px, py]) => !inside(px, py) && Math.hypot(px - tx, py - ty) > 1), ...planting],
     shrubs: tile.shrubs?.filter(([px, py]) => !inside(px, py)) };
 }
 

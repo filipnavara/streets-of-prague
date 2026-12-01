@@ -2040,7 +2040,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   At Jiřího z Poděbrad, the Church of the Most Sacred Heart has a broad clock
   tower above its brick nave. The house at Ambrožova 1565/8 in Žižkov has a raised
   stair bay and an arched stone doorway. Behind the timber fence, shrubs flank the gate,
-  with a tall deciduous tree on the left and two conifers on the right. Rebuild the models and their
+  with a tall silver birch on the left and two shorter conifers on the right. Rebuild the models and their
   footprints with `uv run --project pipeline python assets/city-landmarks/build.py`
   using the cached IPR building sheets. [Žižkov, Výstaviště and Podolí credits](../assets/SOURCES.md#žižkov-výstaviště-and-podolí) · [Dejvice and Vinohrady credits](../assets/SOURCES.md#dejvice-and-vinohrady)
 

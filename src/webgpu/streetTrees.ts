@@ -11,7 +11,7 @@ import {
   floor, fract, dot, mix, smoothstep, step, length, min, max, pow, clamp, normalize, select, cameraViewMatrix, cameraPosition, sin, uniform, renderGroup,
 } from 'three/tsl';
 import { BARE, SEASON, TREE_SWAY, SUN_DIR, SUN_LIGHT, LEAF_LIGHT, LEAF_VARY } from '../shading.ts';
-import { STEM } from '../map/vegetation.ts';
+import { BIRCH_YEAR, STEM } from '../map/vegetation.ts';
 import { CROWN_FOOT, TREE_FROM, CANOPY, BOUGH } from '../map/streetTree.ts';
 import { setStreetTreeMaterial } from '../trees.ts';
 import { lampLit } from './lamps.ts';
@@ -58,6 +58,7 @@ export function loadStreetTrees() {
 // `yearly` as in webgpu/trees.ts: the tree's own timing, whether it changes at all, and how
 // far below the crown the ground is.
 const year: N = yearly.mod(STEM.span), own: N = fract(year);
+const birch: N = year.equal(BIRCH_YEAR);
 const changes: N = float(1).sub(step(0.995, year).mul(step(year, 1.5)));
 const stem: N = floor(yearly.div(STEM.span)).mul(STEM.step);
 const bareTree = (): N => clamp(uBare.mul(1.6).sub(own.mul(0.6)), 0, 1).mul(changes);
@@ -99,7 +100,10 @@ const shaped = (): N => {
   const lean: N = swing.mul(reach).mul(uSway.y).mul(0.035);
   const free: N = uv().y.sub(select(spray, 0.08, 0));
   const flutter: N = sin(uSway.x.mul(3.7).add(part.z.mul(53))).mul(uSway.y).mul(0.025).mul(float(1).sub(part.x)).mul(step(0.3, reach)).mul(free);
-  return vec3(p.x.mul(wide).add(uSway.z.mul(lean)), y.add(flutter), p.z.mul(wide).add(uSway.w.mul(lean)));
+  // The birch's outer boughs bow down. Hang each terminal spray from its
+  // attachment, so the twigs stay joined to the wood in leaf and in winter.
+  const droop: N = select(birch.and(tree), reach.mul(reach).mul(.23).add(select(spray, free.mul(.46), 0)), 0);
+  return vec3(p.x.mul(wide).add(uSway.z.mul(lean)), y.add(flutter).sub(droop), p.z.mul(wide).add(uSway.w.mul(lean)));
 };
 
 const uSunDir: N = (() => {
@@ -138,9 +142,15 @@ function material() {
     // Young twigs have a smoother, warmer skin than the mature wood.
     const c: N = vec3(0).toVar();
     If(part.x.greaterThan(.5), () => {
-      const grain: N = bark.sample(vec2(card.x, select(card.y.lessThan(0), positionWorld.y.mul(1.1), card.y))).rgb.mul(1.7);
+      const barkUV: N = vec2(card.x, select(card.y.lessThan(0), positionWorld.y.mul(1.1), card.y));
+      // Crosswise fissures in the birch's pale bark. Its fine twigs stay brown.
+      const grain: N = bark.sample(select(birch, barkUV.yx.mul(vec2(1.6, .35)), barkUV)).rgb.mul(1.7);
       const wood: N = mix(vec3(.12, .092, .075), grain, smoothstep(.15, 1, part.w));
       c.assign(wood);
+      If(birch, () => {
+        const silver: N = mix(vec3(.12, .10, .085), vec3(.84, .82, .76), smoothstep(.04, .20, grain.r));
+        c.assign(mix(wood, silver, smoothstep(.21, .85, part.w)));
+      });
     }).Else(() => {
       const p: N = picture().toVar();
       // (A bare spray is thinner than the same card in leaf, and two cards in five show nothing:

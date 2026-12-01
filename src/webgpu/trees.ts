@@ -108,7 +108,7 @@ const yearColour = (colour: N) => {
   const turn = crownMix().w;
   c.assign(mix(c, autumn.mul(shade).mul(0.7), turn));
   const flower = mix(vec3(0.8, 0.78, 0.72), vec3(0.8, 0.6, 0.62), step(0.6, pick)).toVarying('treeFlower');
-  const inFlower = uSeason.y.mul(step(1.5, year)).mul(step(0, tuft.z)).mul(0.85).toVarying('treeInFlower');
+  const inFlower = uSeason.y.mul(step(2, year)).mul(step(0, tuft.z)).mul(0.85).toVarying('treeInFlower');
   return mix(c, flower.mul(shade).mul(0.7), inFlower);
 };
 
