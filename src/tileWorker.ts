@@ -461,7 +461,12 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
           if (Math.hypot(data.reserved[n] - x, data.reserved[n + 1] - y) < .33) return true;
         return (data.trees ?? []).some(([tx, ty]) => Math.hypot(tx - x, ty - y) < .43);
       };
-      const mapped = mappedSpots(data.mapped, data.buildings, onRoad, hAt, cabinetBlocked);
+      let playObstruction: ReturnType<typeof onPolygons> | undefined;
+      const playBlocked = (x: number, y: number) => {
+        playObstruction ??= onPolygons([...(data.areas.pool ?? []), ...(data.areas.parking ?? []), ...data.structures]);
+        return playObstruction(x, y);
+      };
+      const mapped = mappedSpots(data.mapped, data.buildings, onRoad, hAt, cabinetBlocked, data.mappedSizes, playBlocked);
       furniture.spots = furniture.spots.filter(p => (p.kind !== KIND.bench && p.kind !== KIND.bin) || !mapped.some(m => m.kind === p.kind && Math.hypot(m.x - p.x, m.y - p.y) < 12));
       furniture.spots.push(...mapped);
     }
@@ -496,7 +501,16 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
   // (A sign post as a 12 cm square.)
   // (`spot`: the index in furniture.spots of a piece a car can knock loose, POST_OWNER and
   // its index in `posts` for a sign post one can knock over, else -1.)
-  const solid = [...furniture.spots.flatMap((p, spot) => FLAT_FURNITURE.has(p.kind) ? [] : [{ x: p.x, y: p.y, angle: p.angle, size: p.size ?? FURNITURE_SIZE[p.kind], spot: KNOCKABLE.has(p.kind) ? spot : -1 }]),
+  type Solid = { x: number; y: number; angle: number; size: readonly [number, number]; spot: number };
+  const solid = [...furniture.spots.flatMap<Solid>((p, spot) => {
+    if (FLAT_FURNITURE.has(p.kind)) return [];
+    if (p.kind === KIND.swing) {
+      // The A-frames and seat are solid. Leave the openings between them walkable.
+      return [-1.28, 0, 1.28].map(u => ({ x: p.x + Math.cos(p.angle) * u, y: p.y + Math.sin(p.angle) * u,
+        angle: p.angle, size: u ? [.10, .89] as const : [.32, .10] as const, spot: -1 }));
+    }
+    return [{ x: p.x, y: p.y, angle: p.angle, size: p.size ?? FURNITURE_SIZE[p.kind], spot: KNOCKABLE.has(p.kind) ? spot : -1 }];
+  }),
     ...posts.map((p, k) => ({ x: p.x, y: p.y, angle: 0, size: [0.06, 0.06] as const, spot: p.part >= 0 ? POST_OWNER + k : -1 }))];
   const signPostList = new Float32Array(posts.flatMap(p => [p.x, p.y, p.z, p.mesh, p.part]));
   // The cells only knockable pieces made solid: cell → [what the cell was, the spots…].

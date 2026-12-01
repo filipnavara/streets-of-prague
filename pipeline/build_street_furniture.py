@@ -18,7 +18,7 @@ point, as build_shops.py has, for the game to find the wall). Each item turns wi
 mapped way within 30 m: its local x runs along that street and its local +z faces it.
 
 street-furniture.json: {"kinds": [name, ...], "points": [[x, y, kind, angle], ...],
-"plaques": [[sx, sy, px, py], ...]} in
+"plaques": [[sx, sy, px, py], ...]} (a mapped sandpit outline also carries width and depth after the angle) in
 the area's local metres (+x east, +y north); the angle is the street's, in whole
 degrees anticlockwise from east. The game's kinds are by name (MAPPED in
 src/map/furniture.ts), so this file's order can't drift out of step with them. Without the osmium
@@ -40,13 +40,14 @@ from shapely.ops import nearest_points, transform
 from build_shops import features
 from build_tiles import PBF, cut
 from osm_area import AREAS, OUT
+import playground_equipment
 
 KINDS = ["bin", "bike stand", "parking machine", "bollard", "post box",
          "glass", "clear glass", "paper", "plastic", "cartons", "metal", "stolperstein",
          "bench", "cabinet", "advertising column", "poster case", "drinking fountain",
          "billboard", "double billboard", "dog bags", "book booth", "lit billboard", "lit double billboard",
          "two-faced clock", "three-faced clock", "four-faced clock", "ticket machine", "touch ticket machine", "newsstand",
-         "Z-BOX", "AlzaBox", "textile container"]
+         "Z-BOX", "AlzaBox", "textile container", *playground_equipment.KINDS.values(), "boat spring rider"]
 # Prague's colours: green bells for coloured glass, white for clear, blue paper, yellow
 # plastic, orange cartons, grey metal (the city's sorting guide).
 RECYCLING = [("recycling:glass_bottles", "glass"), ("recycling:glass", "glass"), ("recycling:white_glass", "clear glass"),
@@ -108,7 +109,7 @@ def newsstand_trade(tags):
         re.search(r"\b(trafik\w*|novin\w*|tabák)\b", tags.get("name", ""), re.I))
 
 
-def furniture(area):
+def furniture_source(area):
     w, s, e, n = AREAS[area]
     tf = Transformer.from_crs("EPSG:4326", f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 "
                               "+y_0=0 +ellps=WGS84 +units=m", always_xy=True)
@@ -118,6 +119,20 @@ def furniture(area):
             sys.exit(f"needs the OSM extract {PBF} (see 'Building the map' in docs/handbook.md)")
         pbf = cut((w - 0.01, s - 0.01, e + 0.01, n + 0.01), pbf)
 
+    return tf, pbf
+
+
+def playground_rows(area):
+    """Just the play equipment, for updating an existing area's furniture sidecar."""
+    tf, pbf = furniture_source(area)
+    return sorted([round(p.x, 1), round(p.y, 1), KINDS.index(kind), round(math.degrees(angle)) % 360, *(size or [])]
+                  for kind, p, angle, size in playground_equipment.equipment(
+                      features(pbf, ["playground", "leisure"]), tf, AREAS[area]))
+
+
+def furniture(area):
+    w, s, e, n = AREAS[area]
+    tf, pbf = furniture_source(area)
     lines, roads = [], []
     for tags, g in features(pbf, ["highway"]):
         hw = tags.get("highway", "")
@@ -289,6 +304,9 @@ def furniture(area):
         if KINDS[kind] == "dog bags" and (x, y) in bins:
             angle = math.radians(degrees)
             point[:2] = [round(x + .57 * math.cos(angle), 1), round(y + .57 * math.sin(angle), 1)]
+    play = playground_rows(area)
+    points.extend(play)
+    counts.update(KINDS[row[2]] for row in play)
     points.sort()
     plaques.sort()
     print(f"{len(points)} items:", ", ".join(f"{k} {v}" for k, v in counts.most_common()), f"and {len(plaques)} plaques")

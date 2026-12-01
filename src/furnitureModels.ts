@@ -6,6 +6,7 @@ import { KIND } from './map/furniture.ts';
 import { parcelLockerModel } from './parcelLockerModel.ts';
 import { textileContainerModel } from './textileContainerModel.ts';
 import { publicSeatingModel } from './publicSeatingModel.ts';
+import { swing, springRider, slide, sandpit, boatRider } from './playgroundModels.ts';
 import { newsstand } from './newsstandModel.ts';
 export { box, join, rod } from './furnitureParts.ts';
 
@@ -554,6 +555,7 @@ const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
   (_edition, detail) => parcelLockerModel(false, detail), (_edition, detail) => parcelLockerModel(true, detail),
   (_edition, detail) => textileContainerModel(detail),
   ...[KIND.publicTable, KIND.publicChair, KIND.occupiedPublicChair].map(kind => (_edition: number, detail: boolean) => publicSeatingModel(kind, detail)),
+  ...[swing, springRider, slide, sandpit, boatRider].map(make => (_edition: number, detail: boolean) => make(detail)),
 ];
 const models = new Map<number, THREE.BufferGeometry>();
 export function furnitureModel(kind: number, edition = 0, detail = true) {

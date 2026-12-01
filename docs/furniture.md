@@ -126,6 +126,20 @@ hangs on its wall instead of standing on a post. They share the furniture kinds'
 instancing, collision and overhead blocks; the models are in `src/furnitureModels.ts`.
 Without the file a map has only the inferred furniture.
 
+### Playgrounds
+
+The game places equipment where OpenStreetMap records individual swings, spring
+riders, slides and sandpits. The timber swing has a rubber seat, the slide has a
+stainless chute, and the spring riders include a blue boat at Vrchlického sady where
+the map specifies a ship. The other horses share their geometry and vary in paint.
+
+The furniture builder accepts points, line axes and equipment outlines. Duplicate
+area and way records collapse to one item. A sandpit fitted to an outline carries
+its width and depth into the tile; its timber rim follows gentle slopes. You can
+walk across the sand and through the gaps between a swing’s seat and supports.
+Roads, buildings, water and steep ground can exclude a mapped item. A playground
+area without equipment records keeps its surface.
+
 ### Parcel lockers and textile collection bins
 
 Zásilkovna Z-BOXes and AlzaBoxes use their own cabinet shapes, door patterns, controls

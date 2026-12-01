@@ -172,3 +172,31 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   const atWall = spots([[KIND.zBox, 0, 0, Math.PI / 2]], undefined, undefined, [house])[0];
   assert(atWall && Math.cos(atWall.angle) > .99 && atWall.y < -.15, 'bank lies along the wall with its doors facing out');
 }
+
+{
+  const { furniturePoints } = await import('../src/mappedFurniture.ts');
+  const { mappedSpots, furnitureMatrices, FLAT_FURNITURE } = await import('../src/map/furniture.ts');
+  const { swing, springRider, slide, sandpit, boatRider } = await import('../src/playgroundModels.ts');
+  const sizes = new Map(), file = { kinds: ['unknown', 'sandpit', 'swing'], points: [
+    [0, 0, 0, 0], [0, 0, 1, 90, 6, 4], [10, 0, 2, 0], [20, 0, 2, 0]] };
+  const points = furniturePoints(file, sizes);
+  assert.deepEqual([...sizes], [[0,[3,2]]], 'a traced pit keeps its measured size after unknown rows are skipped');
+  const play = mappedSpots(points, [], x => x > 10.99 && x < 12, (x, y) => x * .02 + y * .025, () => false, sizes);
+  assert.deepEqual(play.map(p => p.kind), [KIND.sandpit, KIND.swing], 'the full swing frame must clear the road');
+  assert.deepEqual(play[0].slope, [.02, .025]);
+  assert(FLAT_FURNITURE.has(play[0].kind), 'the shallow sandpit is walkable');
+  const pitMatrix = furnitureMatrices(play)[KIND.sandpit];
+  assert.ok(Math.abs(pitMatrix[2] * FURNITURE_SIZE[KIND.sandpit][0] + 3) < 1e-5, 'traced width follows the mapped bearing');
+  for (const make of [swing, springRider, slide, sandpit, boatRider]) {
+    const far = make(false), near = make(true);
+    assert.ok(near.attributes.position.count > far.attributes.position.count);
+    assert.ok(far.attributes.position.count / 3 <= 320, 'overhead equipment budget');
+    for (const g of [near, far]) {
+      assert(g.attributes.position.array.every(Number.isFinite));
+      assert(g.attributes.normal.array.every(Number.isFinite));
+      assert.equal(g.attributes.color.count,g.attributes.position.count);
+      g.dispose();
+    }
+  }
+  console.log('Mapped playground positions, pit sizing, clearance, slope and both model detail levels passed');
+}

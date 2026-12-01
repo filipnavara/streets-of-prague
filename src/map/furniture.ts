@@ -19,12 +19,14 @@ export const KIND = {
   billboard: 20, doubleBillboard: 21, dogBags: 22, bookBooth: 23, litBillboard: 24, litDoubleBillboard: 25,
   clockTwo: 26, clockThree: 27, clockFour: 28, ticketMachine: 29, touchTicketMachine: 30, newsstand: 31,
   zBox: 32, alzaBox: 33, textileContainer: 34, publicTable: 35, publicChair: 36, occupiedPublicChair: 37,
+  swing: 38, springRider: 39, slide: 40, sandpit: 41, boatRider: 42,
 } as const;
 export const BILLBOARDS = new Set<number>([KIND.billboard, KIND.doubleBillboard, KIND.litBillboard, KIND.litDoubleBillboard]);
 export const STREET_CABINETS = new Set<number>([KIND.zBox, KIND.alzaBox, KIND.textileContainer]);
+export const PLAY_EQUIPMENT = new Set<number>([KIND.swing, KIND.springRider, KIND.slide, KIND.sandpit, KIND.boatRider]);
 export type FurnitureKind = (typeof KIND)[keyof typeof KIND];
 // Kinds that lie flat in the ground and stop nobody.
-export const FLAT_FURNITURE = new Set<number>([KIND.stolperstein, KIND.treeGrate]);
+export const FLAT_FURNITURE = new Set<number>([KIND.stolperstein, KIND.treeGrate, KIND.sandpit]);
 // Kinds a car can knock loose (src/looseFurniture.ts): the tile worker notes which grid
 // cells only these made solid, so they can be freed when they come loose.
 export const KNOCKABLE = new Set<number>([KIND.bench, KIND.bin, KIND.paper, KIND.plastic, KIND.cartons, KIND.metal, KIND.posterCase,
@@ -45,6 +47,7 @@ export const MAPPED: Record<string, FurnitureKind> = {
   'two-faced clock': KIND.clockTwo, 'three-faced clock': KIND.clockThree, 'four-faced clock': KIND.clockFour,
   'ticket machine': KIND.ticketMachine, 'touch ticket machine': KIND.touchTicketMachine, newsstand: KIND.newsstand,
   'Z-BOX': KIND.zBox, AlzaBox: KIND.alzaBox, 'textile container': KIND.textileContainer,
+  swing: KIND.swing, 'spring rider': KIND.springRider, slide: KIND.slide, sandpit: KIND.sandpit, 'boat spring rider': KIND.boatRider,
 };
 // `slope`: for a piece lying in the ground, how much the ground rises a metre east and north.
 export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2; size?: Point2 }
@@ -61,7 +64,8 @@ export interface FurnitureData extends TreeTileData {
 // else whose point is inside a building, or on the game's carriageway, is left out.
 const WALL_BOX = 1.2;
 export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[], onRoad: (x: number, y: number) => boolean,
-  height: (x: number, y: number) => number, cabinetBlocked: (x: number, y: number) => boolean = () => false) {
+  height: (x: number, y: number) => number, siteBlocked: (x: number, y: number) => boolean = () => false,
+  mappedSizes?: Map<number, Point2>, playBlocked: (x: number, y: number) => boolean = () => false) {
   const inside = onPolygons(buildings.map(b => b.rings));
   const wall = (x: number, y: number) => {
     let best: { x: number; y: number; d: number; angle: number } | null = null;
@@ -86,6 +90,24 @@ export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[],
       // (Its front, the slot, faces local -z on the freestanding box; on the wall it faces out.)
       kind = KIND.wallPostBox;
     } else if (inside(x, y) || onRoad(x, y)) continue;
+    if (PLAY_EQUIPMENT.has(kind)) {
+      const size = mappedSizes?.get(i), [hx, hz] = size ?? FURNITURE_SIZE[kind];
+      const c = Math.cos(angle), s = Math.sin(angle), z = height(x, y);
+      const slope: Point2 | undefined = kind === KIND.sandpit ?
+        [height(x + .5, y) - height(x - .5, y), height(x, y + .5) - height(x, y - .5)] : undefined;
+      if (!Number.isFinite(z) || (slope && !(Math.hypot(...slope) < .15))) continue;
+      const nx = Math.ceil(2 * hx / .45), nz = Math.ceil(2 * hz / .45);
+      let clear = true;
+      for (let j = 0; j <= nx && clear; j++) for (let k = 0; k <= nz; k++) {
+        const u = hx * (2 * j / nx - 1), v = hz * (2 * k / nz - 1);
+        const dx = c * u + s * v, dy = s * u - c * v, px = x + dx, py = y + dy;
+        const expected = z + (slope ? slope[0] * dx + slope[1] * dy : 0);
+        if (inside(px, py) || onRoad(px, py) || siteBlocked(px, py) || playBlocked(px, py) ||
+            !(Math.abs(height(px, py) - expected) < (slope ? .09 : .21))) { clear = false; break; }
+      }
+      if (clear) out.push({ kind, x, y, z, angle, size, slope });
+      continue;
+    }
     // The billboard stands on a single plinth. Check the elevated board's full span too,
     // so the wider in-game streets and buildings cannot cut through its printed face.
     if (BILLBOARDS.has(kind)) {
@@ -117,7 +139,7 @@ export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[],
     const spans = Math.ceil(2 * hx / .4);
     for (let k = 0; fits && k <= spans; k++) for (const v of [-hz, 0, hz, hz + .45]) {
       const u = hx * (2 * k / spans - 1), px = x + c * u + s * v, py = y + s * u - c * v;
-      if (onRoad(px, py) || inside(px, py) || cabinetBlocked(px, py) || !(Math.abs(height(px, py) - z) < .24)) { fits = false; break; }
+      if (onRoad(px, py) || inside(px, py) || siteBlocked(px, py) || !(Math.abs(height(px, py) - z) < .24)) { fits = false; break; }
     }
     if (!fits || out.some(o => {
       if (FLAT_FURNITURE.has(o.kind)) return false;
@@ -170,7 +192,8 @@ export const FURNITURE_SIZE = [[0.95, 0.42], [0.32, 0.32], [0.65, 0.65],
   [0.42, 0.2], [0.62, 0.62], [0.62, 0.1], [0.2, 0.2], [0.6, 0.6],
   [0.46, 0.40], [0.46, 0.40], [0.17, 0.10], [0.47, 0.44], [0.46, 0.40], [0.46, 0.40],
   [0.15, 0.15], [0.15, 0.15], [0.15, 0.15], [0.32, 0.23], [0.34, 0.25], [1.60, 1.02],
-  [1.50, .34], [1.84, .39], [.57, .55], [.31, .31], [.23, .26], [.26, .43]] as const;
+  [1.50, .34], [1.84, .39], [.57, .55], [.31, .31], [.23, .26], [.26, .43],
+  [1.47, .92], [.65, .22], [1.65, .38], [1.475, 1.205], [.70, .26]] as const;
 export const FURNITURE_KINDS = FURNITURE_SIZE.length;
 const STEP = 14;
 const INSET = 12; // neighbouring generated tree crowns can reach across a tile edge

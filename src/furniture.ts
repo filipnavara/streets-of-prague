@@ -34,7 +34,9 @@ const names = ['benches', 'bins', 'courtyard planters', 'bike stands', 'parking 
   'glass bells', 'clear glass bells', 'paper containers', 'plastic containers', 'carton containers', 'metal containers', 'post boxes on walls', 'Stolpersteine',
   'street cabinets', 'advertising columns', 'poster cases', 'drinking fountains', 'tree grates', 'billboards', 'double-sided billboards', 'dog-bag dispensers', 'book exchanges', 'lit billboards', 'lit double-sided billboards',
   'two-faced street clocks', 'three-faced street clocks', 'four-faced street clocks', 'button ticket machines', 'touchscreen ticket machines', 'newsstands',
-  'Z-BOX parcel lockers', 'AlzaBox parcel lockers', 'textile collection bins', 'public bistro tables', 'public folding chairs', 'public chairs with readers'];
+  'Z-BOX parcel lockers', 'AlzaBox parcel lockers', 'textile collection bins', 'public bistro tables', 'public folding chairs', 'public chairs with readers',
+  'playground swings', 'playground spring riders', 'playground slides', 'sandpits', 'playground boat rockers'];
+const rockerPaint = ['#d58472', '#e0b56d', '#88aea4', '#91b5c5'].map(hex => new THREE.Color(hex));
 
 // A tile shares one edition per kind. Keep the edition chosen at creation even when a
 // car moves its first case, and reuse the same geometries when switching cameras.
@@ -88,7 +90,15 @@ export function furnitureMeshes(instances: FurnitureInstances, fromStreet = fals
     const body = new THREE.InstancedMesh((overview ??= furnitureOverview())[kind], mapMaterial, count);
     body.name = names[kind]; body.userData.furniture = true; body.userData.kind = kind;
     body.userData.edition = localEdition(matrices[12], -matrices[14]);
-    body.instanceMatrix.array.set(matrices); sendInstances(body);
+    body.instanceMatrix.array.set(matrices);
+    if (kind === KIND.springRider) {
+      for (let i = 0; i < count; i++) {
+        const x = Math.round(matrices[i * 16 + 12] * 10), y = Math.round(-matrices[i * 16 + 14] * 10);
+        const seed = Math.imul(x, 73856093) ^ Math.imul(y, 19349663);
+        body.setColorAt(i, rockerPaint[(seed >>> 0) % rockerPaint.length]);
+      }
+    }
+    sendInstances(body);
     body.castShadow = body.receiveShadow = true; changeModel(body, fromStreet); meshes.push(body); made.add(body);
   }
   return meshes;

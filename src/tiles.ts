@@ -750,6 +750,7 @@ export class TileWorld {
   furnitureReserved: Promise<Float32Array | null>;
   // OSM's street furniture (mappedFurniture.ts): [kind, x, y, angle] per item, or none.
   furnitureMapped: Promise<Float32Array | null>;
+  private furnitureSizes = new Map<number, Point2>();
   // The traffic signs (signs.ts), or none.
   trafficSigns: Promise<TrafficSigns | null>;
   private roadSurfaces: Promise<ReturnType<typeof readRoadSurfaces>> | null;
@@ -869,7 +870,7 @@ export class TileWorld {
     this.drawTimes = [];
     this.retry = new Map(); // key → when to try a tile that failed again
     const furnitureFile = readStreetFurniture(dataUrl(area, 'street-furniture.json'));
-    this.furnitureMapped = furnitureFile.then(furniturePoints);
+    this.furnitureMapped = furnitureFile.then(file => furniturePoints(file, this.furnitureSizes));
     this.workers = new TileWorkers();
     this.facades = new StreetFacades(this.scene, this.workers, file => dataUrl(area, file), (x, y) => this.tileAt(x, y)?.sample?.(x, y) ?? NaN, (x, y) => {
       const tile = this.tileAt(x, y);
@@ -1894,6 +1895,7 @@ export class TileWorld {
     }
     // Each item belongs to the one tile its point is in; so does each traffic sign.
     const mappedAll = await this.furnitureMapped, mapped: number[] = [], kioskSites: number[] = [];
+    const mappedSizes = new Map<number, Point2>();
     const signsAll = await this.trafficSigns, signPoints: number[] = [];
     for (let n = 0; signsAll && n < signsAll.points.length; n += 4) {
       const x = signsAll.points[n + 1], y = signsAll.points[n + 2];
@@ -1906,7 +1908,11 @@ export class TileWorld {
       const x = mappedAll[n + 1], y = mappedAll[n + 2];
       if (x < x0 || x >= x1 || y < y0 || y >= y1) continue;
       if (mappedAll[n] === KIND.newsstand) kioskSites.push(x, y, mappedAll[n + 3]);
-      else mapped.push(mappedAll[n], x, y, mappedAll[n + 3]);
+      else {
+        const size = this.furnitureSizes.get(n);
+        if (size) mappedSizes.set(mapped.length, size);
+        mapped.push(mappedAll[n], x, y, mappedAll[n + 3]);
+      }
     }
     const furnitureEnabled = reservedAll !== null && !location.search.includes('nofurniture');
     const newsstands = placeNewsstands(t, ground && furnitureEnabled ? kioskSites : [], mapped, reserved, hide, withIpr, hAt);
@@ -1936,7 +1942,7 @@ export class TileWorld {
     const landJob = this.workers.run('land', {
       landmarkFloor,
       replacedCityWalls: marks.some(l => l.cityWall) ? marks.flatMap(l => l.cityWall ? [l.cityWall] : []) : undefined,
-      data: { size: data.size, origin: data.origin, areas: withPatches(t), roads: t.roads, buildings: outlines, walls: t.walls, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped, bbox: this.index.bbox_wgs84, sheds: t.sheds ?? [], trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, mapped: new Float32Array(mapped), signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined, directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined, passages: t.passages || [], levels: !!tileLevels, crossers, stepEdges: !location.search.includes('nostepedges'),
+      data: { size: data.size, origin: data.origin, areas: withPatches(t), roads: t.roads, buildings: outlines, walls: t.walls, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped, bbox: this.index.bbox_wgs84, sheds: t.sheds ?? [], trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, mapped: new Float32Array(mapped), mappedSizes: mappedSizes.size ? mappedSizes : undefined, signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined, directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined, passages: t.passages || [], levels: !!tileLevels, crossers, stepEdges: !location.search.includes('nostepedges'),
         walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings })), ...newsstands.footprints], furnitureEnabled, plannedFurniture: newsstands.spots.concat(publicSeats) },
       seeds: seedArray, ground, bridges: (tileLevels || []).filter((l) => l.kind === 'bridge').map((l) => l.heights),
       box: bounds, structures: tileLevels ? structures : [],
