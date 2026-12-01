@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import proj4 from 'proj4';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
+import city from '../assets/city-landmarks/placement.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, MapIndex } from './contracts.ts';
 import { stairWallSurface } from './roadSurfaces.ts';
@@ -30,6 +31,8 @@ const models = new Map([
 ]);
 
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
+for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
+const placedSites: typeof castle = [...castle, ...city];
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
   const [w, s, e, n] = index.bbox_wgs84;
@@ -39,13 +42,13 @@ function placement(model: { origin: number[]; axis: number[] }, index: MapIndex)
   return { x, y, turn: Math.atan2(ey - y, ex - x) };
 }
 
-// Shipped maps predate most of the castle models. Transform their metre-scale
-// masks with the same anchors as the mesh, preserving the palace courtyard holes.
+// Place app-bundled landmarks even on maps that predate them. Keep courtyard
+// holes when projecting their footprints into the active map's grid.
 export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landmark[] {
   const result = [...survey];
   const [west, south, east, north] = index.bbox_wgs84;
   const [ox, oy] = index.origin, size = index.tile;
-  for (const site of castle) {
+  for (const site of placedSites) {
     const [lon, lat] = site.origin;
     if (lon < west || lon > east || lat < south || lat > north || survey.some(l => l.name === site.name)) continue;
     const { x, y, turn } = placement(site, index), c = Math.cos(turn), s = Math.sin(turn);

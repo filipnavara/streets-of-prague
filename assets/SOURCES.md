@@ -7,6 +7,12 @@ and the map data its credits in the README.
 
 The villa’s drum positions, roof heights and window placement follow IPR Praha’s 2023 survey. Christian Kerez’s plans and Maxime Delvaux’s exterior photographs were references for the entrance canopies, recessed glazing and brickwork. The builder generates the materials. [IPR Praha city survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [House Okamura, photographs and drawings](https://arquitecturaviva.com/works/casa-okamura-en-praga)
 
+## Žižkov, Výstaviště and Podolí
+
+The three models in `public/city-landmarks/` adapt exterior geometry from IPR Praha’s CityGML sheets `BD3_Prah_6-2`, `6-0` and `7-3`. The materials, window patterns and clock dials are generated for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+The tower’s cabins and simplified silhouettes of David Černý’s *Babies* follow exterior views of Mahlerovy sady. The exhibition palace represents both wings after its 2026 restoration. At the waterworks, the mullions, circular lights and brackets follow Antonín Engel’s south façade. The eleven simplified figures represent the Vltava and its tributaries. [Žižkov Television Tower](https://prague.eu/en/objevujte/prague-tv-tower-zizkov-television-tower/) · [Průmyslový palác, Výstaviště Praha](https://navystavisti.cz/areal/prumyslovy-palac/) · [Podolská vodárna, Prague City Tourism](https://prague.eu/cs/objevujte/muzeum-prazskeho-vodarenstvi/)
+
 ## Prague Castle
 
 The castle models in `public/prague-castle/` adapt the building outlines, walls and roofs from IPR Praha’s CityGML survey, sheet `BD3_Prah_7-1`. The carved stonework, belfries, buttresses, windows, dormers and surface patterns were modelled for the game. The courtyard passages follow OpenStreetMap. The castle administration’s visitor plan was used as an architectural reference. [IPR Praha 3D model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Prague Castle visitor plan](https://www.hrad.cz/en/prague-castle-for-visitors/castle-map)
