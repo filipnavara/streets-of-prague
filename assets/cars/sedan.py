@@ -534,6 +534,29 @@ def shell():
     body.patch(
         "Upholstery", 16, 8, lambda u, v: Vector(roof(v, 2 * u - 1)) + Vector((0, 0, -0.023)), (0, 0, -1)
     )
+    # Folded visors lie just behind the windscreen header. Place the pads and
+    # the passenger grips on the curved headlining, clear of the door openings.
+    def overhead(t, q, drop):
+        return Vector(roof(t, q)) - Vector((0, 0, 0.023 + drop))
+
+    for side in (-1, 1):
+        def visor(u, v):
+            # Round the four corners in plan; roll the edge up into its backing.
+            inset = .027 * (max(0, 1 - v / .13, 1 - (1 - v) / .13)) ** 2
+            q = side * lerp(.22 + inset, .82 - inset, u)
+            return overhead(lerp(.033, .181, v), q, .012 + .011 * math.sin(math.pi * u))
+
+        body.patch("Upholstery", 8, 8, visor, (0, 0, -1))
+        for edge in (lambda s: (s, 0), lambda s: (s, 1), lambda s: (0, s), lambda s: (1, s)):
+            body.tube("DoorInsert", [visor(*edge(i / 8)) for i in range(9)], .006)
+        # The driver has no front grab handle. The rear passengers have one each.
+        for t in ((.66,) if side == 1 else (.29, .66)):
+            body.tube("SoftTouch", [overhead(t + dt, side * q, d) for dt, q, d in
+                                    [(-.083,.939,.002),(-.075,.925,.029),(-.058,.901,.039),
+                                     (.058,.901,.039),(.075,.925,.029),(.083,.939,.002)]], .011)
+    body.patch("Graphite", 8, 6, lambda u, v: overhead(lerp(.035, .158, v), lerp(-.135, .135, u), .014), (0, 0, -1))
+    for side in (-1, 1):
+        body.patch("Smoked", 5, 3, lambda u, v: overhead(lerp(.070, .123, v), side * lerp(.025, .103, u), .016), (0, 0, -1))
     # Closed underside follows the width between the wheel tubs. The undertray
     # and muffler also read from below when the car tips onto its side.
     body.patch(

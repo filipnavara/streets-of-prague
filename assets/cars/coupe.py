@@ -238,6 +238,9 @@ def coupe(Car, close=False):
             # Openings in the bumper skin. The painted diagonal between the two
             # ducts narrows towards the lip and flares out beneath the headlamp.
             ducts = [(0.0, 0.49, 3), (0.62, 0.95, 4)] if x == NOSE else []
+            if close and x == TAIL:
+                # The exhausts and diffuser sit inside one opening below the plate.
+                ducts = [(0, 0.92, 2)]
             us = sorted(set(us) | {u for lo, hi, _ in ducts for u in (lo, hi)})
 
             def cap(k, u):
@@ -250,7 +253,7 @@ def coupe(Car, close=False):
                 middle = (lo + hi) / 2 if lo else 0
                 xx, y, z = cap(k, u + 0.13 * (middle - u))
                 cz = (cap(1, u)[2] + cap(top, u)[2]) / 2
-                return xx - 0.105, y, cz + 0.76 * (z - cz)
+                return xx - math.copysign(0.105, x), y, cz + 0.76 * (z - cz)
 
             for u, v in zip(us, us[1:]):
                 for k in range(6):
@@ -267,7 +270,7 @@ def coupe(Car, close=False):
                         if edge:
                             n = (i + 1) % 4
                             quad([rim[i], rim[n], back[n], back[i]], "Paint" if i in (1, 3) else "RubStrip")
-                    if close:
+                    if close and x == NOSE:
                         # The recessed vanes stop short of the painted mouth.
                         a, b = back[:2]
                         quad(
@@ -456,16 +459,16 @@ def coupe(Car, close=False):
 
     # Cross-car tail lamp and twin exhaust outlets. Apply
     # the same end curvature as the bumper so the fittings turn the corners.
-    def fascia(end, outline, mat, offset=0.009):
-        def point(y, z):
-            levels = [cap_point(end, k, y) for k in range(7)]
-            for low, high in zip(levels, levels[1:]):
-                if low[2] <= z <= high[2]:
-                    t = (z - low[2]) / (high[2] - low[2])
-                    return low[0] + (high[0] - low[0]) * t + math.copysign(offset, end), y, z
-            return levels[-1][0] + math.copysign(offset, end), y, z
+    def fascia_point(end, y, z, offset):
+        levels = [cap_point(end, k, y) for k in range(7)]
+        for low, high in zip(levels, levels[1:]):
+            if low[2] <= z <= high[2]:
+                t = (z - low[2]) / (high[2] - low[2])
+                return low[0] + (high[0] - low[0]) * t + (offset if end > 0 else -offset), y, z
+        return levels[-1][0] + (offset if end > 0 else -offset), y, z
 
-        quad([point(y, z) for y, z in outline], mat, mesh=lamps)
+    def fascia(end, outline, mat, offset=0.009):
+        quad([fascia_point(end, y, z, offset) for y, z in outline], mat, mesh=lamps)
 
     def ribbon(end, low, high, z0, z1, mat, offset):
         # Divide curved inserts into narrow quads so they clear the bumper
@@ -475,6 +478,46 @@ def coupe(Car, close=False):
             fascia(end, [(a, z0(a)), (b, z0(b)), (b, z1(b)), (a, z1(a))], mat, offset)
 
     for side in [1, -1]:
+        if close:
+            # A narrow light guide crosses the deck while the outer pods deepen
+            # into the haunches. A dark gasket separates the lens from the steel.
+            def tail_top(y):
+                return 0.642 + 0.047 * (abs(y) / 0.775) ** 2
+
+            def tail_base(y):
+                return tail_top(y) - 0.030 - 0.060 * blend(abs(y), 0.35, 0.68)
+
+            ribbon(TAIL, 0, side * 0.780, lambda y: tail_base(y) - .008, lambda y: tail_top(y) + .008, "LampHousing", .010)
+            ribbon(TAIL, 0, side * 0.775, tail_base, tail_top, "RedLens", .019)
+            ribbon(TAIL, 0, side * 0.768, lambda y: tail_top(y) - .021, lambda y: tail_top(y) - .008, "Tail", .023)
+            for i in range(5):
+                y = .472 + i * .058
+                fascia(TAIL, [(side * v, tail_top(v) - h) for v, h in
+                              [(y, .030), (y + .044, .030), (y + .034, .065), (y, .063)]], "Tail", .025)
+            ribbon(TAIL, side * .418, side * .543, lambda y: tail_base(y) + .005,
+                   lambda y: tail_base(y) + .015, "Optic", .023)
+
+            # Rolled stainless tips: the inner wall runs back into the opening.
+            def outlet(angle, scale, depth):
+                y = side * (.553 + .095 * scale * math.cos(angle))
+                z = .268 + .043 * scale * math.sin(angle)
+                return fascia_point(TAIL, y, z, depth)
+
+            angles = samples(0, math.tau, 22)
+            rings = [(1.0, -.048), (1.0, .020), (.93, .024), (.86, .018), (.81, -.078)]
+            for (r, d), (rr, dd), metal in zip(rings, rings[1:], ["DarkChrome", "Chrome", "Metal", "RubStrip"]):
+                for a, b in zip(angles, angles[1:]):
+                    quad([outlet(a,r,d), outlet(b,r,d), outlet(b,rr,dd), outlet(a,rr,dd)], metal, mesh=lamps)
+            quad([outlet(a,.81,-.078) for a in angles[:-1]], "Trim", mesh=lamps)
+            # Short fins bridge the floor of the recess and its lower lip.
+            for y in (.16, .327):
+                profile = [(-.079,.224), (-.064,.296), (.012,.272), (.018,.207)]
+                for sign in (-1, 1):
+                    quad([fascia_point(TAIL, side * y + sign * .007, z, d) for d,z in profile], "RubStrip", mesh=lamps)
+                for (d,z),(dd,zz) in zip(profile,profile[1:] + profile[:1]):
+                    quad([fascia_point(TAIL, side*y + width_offset, height, depth)
+                          for width_offset,height,depth in [(-.007,z,d),(.007,z,d),(.007,zz,dd),(-.007,zz,dd)]], "Trim", mesh=lamps)
+            continue
         ribbon(TAIL, 0, side * 0.75, lambda y: 0.190, lambda y: 0.283 + 0.032 * abs(y), "Trim", 0.014)
         for a, b in zip(samples(0, 0.767, 9), samples(0, 0.767, 9)[1:]):
 

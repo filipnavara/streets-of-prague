@@ -2699,11 +2699,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   bright frame on the estates and liftbacks, a deep grille over lamps in the bumper on the
   SUV, tall lamps and an unpainted bumper on the vans, a grille the size of a door on the
   pickup. A design is drawn on the body's own skin, each part placed by how far across the
-  car and how far up the bumper it is, so one design fits several bodies; none copies a real
-  car's face. What else sets the kinds apart (the waist's rise, the roof, cladding, the
-  hollow along the doors, which design goes on each end) is one table, `STYLE` in
-  `assets/cars/street_shapes.py`. The bonnets have shut lines and the bumpers a seam to the
-  wheel arch. The side windows' frames, seals and glass share their divisions along every
+  car and how far up the bumper it is. The main proportions come from `STYLE` in
+  `assets/cars/street_shapes.py`. The three neighbouring `*_forms.py` files shape
+  the model-specific panels. The estate's long roof ends over a low loading lip, while
+  the liftback has a sloping rear window and a raised edge above the number plate.
+  The full-size van has pressed steel rear doors. The compact van has asymmetric glazed
+  doors and a rear wiper. On the pickup, a step runs under the cab and the rear bumper
+  forms a second step up to the load bed. The side windows' frames, seals and glass share their divisions along every
   edge: with different counts the corners opened into slits one could see through.
   Four more kinds stand and drive among the others. The city car (`mini`, the Schade Pico
   and its like) is 3.6 m long, with big lamps and a wheel at each corner. The people
@@ -2712,7 +2714,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   on a car's floor, mostly white; some of the delivery vans on the pavements are these.
   The 1980s saloon (`classic`, the Schade 140 L) is rare: a three-box body with flat
   panels, rectangular lamps in bright frames, bright bumpers, a rubbing strip along the
-  doors, rear-wheel drive and weak brakes, in the solid colours of its day.
+  doors, rear-wheel drive and weak brakes, in the solid colours of its day. Its louvred
+  rear engine lid and deep eight-spoke rims are visible from the pavement. The city car
+  has six broad spokes, while the pickup rides on pressed steel wheels with domed caps.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
   Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
   from a Blender script, and the street bodies with
@@ -2721,7 +2725,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Classic
   handling, steering also becomes gentler through that speed range. The door shoulders rise toward the broad rear arches, with a low roof,
-  a small lip on the engine cover and a full-width tail lamp. At the nose, each headlamp has a recessed
+  a small lip on the engine cover and a full-width tail lamp. Up close, the thin centre
+  light joins two deeper outer lamps. Twin rolled exhaust tips sit beside the diffuser
+  fins in an opening below the plate. At the nose, each headlamp has a recessed
   projector and a separate reflector under one clear cover. Build the close version with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/coupe.py`.
   Both police liveries keep their markings and optional ram on the close body.
@@ -2734,7 +2740,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   sunroof, clear-coated paint, dark rear glazing, and separate lamp bowls below clear
   covers. Each tyre sits on its own ground sample when the car straddles a kerb.
   The brake calipers steer with the front hubs while the discs and wheels rotate.
-  The speedometer reads road speed and the centre display goes dark in a parked car.
+  Folded sun visors follow the windscreen header, and the passenger grab handles sit
+  inside the headlining. The speedometer reads road speed and the centre display goes
+  dark in a parked car.
   Occupied cars draw a seated driver. The three static poses in `car-drivers.glb` load
   on the first close view of an occupied car and share instance batches across models.
   At your own wheel your life-size avatar sits there instead (`CarPool.seatPlayer`); the

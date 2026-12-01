@@ -10,6 +10,7 @@ No design copies a real car's face, and none carries a badge.
 import math
 
 from mathutils import Vector
+from compact_forms import period_bumper
 
 
 def lerp(a, b, t):
@@ -202,7 +203,14 @@ def valance(face, height=0.071, mat="Trim", proud=0.012):
 def plate(face, z, plinth=0.044):
     """The number plate on a flat plinth clear of the curved bumper (the game writes the
     registration on a flat face), with the blue strip at its left-hand end."""
-    end, panels, nb = face.end, face.panels, face.shape.nb + plinth
+    end, panels = face.end, face.panels
+    nb = face.shape.nb + plinth
+    if face.car.kind in ("estate", "police", "taxi", "police_city", "suv", "mpv"):
+        # The flat registration and its glyphs sit in the stamped recess. Sample the
+        # width and height of the plinth so its corners also clear the bowed bumper.
+        skin = max(end * face.at(y / face.span, face.up(z + dz), 0).x
+                   for y in (0, 0.13, 0.265) for dz in (-0.061, 0, 0.061))
+        nb = skin - 0.030
     panels.patch("Trim", 8, 3, lambda u, v: (end * (nb + 0.036 * v), (0.536 - 0.012 * v) * (u - 0.5), z - 0.061),
                  Vector((0, 0, -1)))
     for half, high, offset, mat in ((0.265, 0.064, 0.037, "RubStrip"), (0.254, 0.055, 0.041, "Plate")):
@@ -252,206 +260,298 @@ def lid_handle(face, z_up, half=0.24):
 # Each returns where the main beam starts on the left-hand lamp.
 
 
+class StampedLamp(Unit):
+    """Lamp outline across a pressed wing, sampled along its upper and lower edges."""
+    def __init__(self, face, side, outline):
+        self.outline = outline
+        a, b = outline[0], outline[-1]
+        super().__init__(face, side, [(a[0], a[1]), (b[0], b[1]), (b[0], b[2]), (a[0], a[2])])
+
+    def place(self, a, b):
+        across = lerp(self.outline[0][0], self.outline[-1][0], a)
+        for start, end in zip(self.outline, self.outline[1:]):
+            if across <= end[0] + 1e-8:
+                t = (across - start[0]) / (end[0] - start[0])
+                return self.side * across, lerp(lerp(start[1], end[1], t), lerp(start[2], end[2], t), b)
+        return self.side * across, lerp(self.outline[-1][1], self.outline[-1][2], b)
+
+    def bowl(self, a, b, rx, ry):
+        # A pressed reflector. Alternating flutes around a set-back bulb show from
+        # several metres away without turning the entire lamp into a white rectangle.
+        for i in range(12):
+            def flute(u, v):
+                angle = math.tau * (i + u) / 12
+                r = 0.18 + 0.82 * v
+                return self.face.at(*self.place(a + rx*r*math.cos(angle), b + ry*r*math.sin(angle)),
+                                    0.015 + 0.015*v*v)
+            self.face.patch(("Optic", "LensBed", "Chrome")[i % 3], 2, 2, flute, self.side, False)
+        across, up = self.place(a, b)
+        self.disc("Lamp", a, b, 0.018, 0.020, n=10)
+        return list(self.face.at(across, up, 0.020))
+
+
 def front_hatch(face):
-    """A small car: a slim grille joining swept-up lamps, a broad intake below."""
-    face.opening(-0.355, 0.355, 0.675, 0.80, taper=0.025, slats=1, lift=0.03)
-    face.opening(-0.47, 0.47, 0.085, 0.285, taper=-0.06, frame="RubStrip", slats=2, lift=0.0, bar="RubStrip")
+    """Low, creased bonnet; angular upper grille, swept lamps and separate corner intakes."""
+    face.opening(-0.385, 0.385, 0.58, 0.895, taper=0.075, slats=0, uprights=11, lift=0.03,
+                 rim=0.010, depth=0.024)
+    face.opening(-0.50, 0.50, 0.078, 0.30, taper=-0.08, frame="RubStrip", slats=2, lift=0.0, bar="RubStrip")
     for s in (1, -1):
-        lamp = Unit(face, s, [(0.385, 0.665), (0.90, 0.80), (0.90, 1.06), (0.385, 0.845)])
-        lamp.body()
-        mount = lamp.projector(0.30, 0.52, 0.038, 0.010)
-        lamp.projector(0.60, 0.52, 0.032, 0.010)
-        lamp.rect("Lamp", 0.05, 0.80, 0.10, 0.20, 0.011)  # the daytime strip along the bottom
-        lamp.rect("Indicator", 0.82, 0.96, 0.25, 0.80, 0.011)
+        lamp = StampedLamp(face, s, [(0.376, 0.81, 0.875), (0.45, 0.75, 0.925), (0.66, 0.775, 0.99),
+                                     (0.81, 0.82, 1.055), (0.932, 1.035, 1.10)])
+        lamp.body("LampHousing", 0.011)
+        mount = lamp.projector(0.275, 0.52, 0.036, 0.016)
+        lamp.bowl(0.58, 0.54, 0.115, 0.28)
+        lamp.rect("Lamp", 0.09, 0.85, 0.14, 0.245, 0.032)
+        lamp.rect("Indicator", 0.77, 0.88, 0.42, 0.66, 0.030)
         if s > 0:
             head = mount
-        # The fog lamp's pocket in the corner of the bumper.
-        a, b = sorted((s * 0.58, s * 0.86))
-        face.opening(a, b, 0.10, 0.285, taper=0.03, frame=None, slats=0, lift=0.0)
-        pocket = Unit(face, s, [(0.58, 0.10), (0.86, 0.10), (0.86, 0.285), (0.58, 0.285)])
-        pocket.disc("Optic", 0.5, 0.52, 0.030, 0.016, 0.55)
-        pocket.disc("LensBed", 0.5, 0.52, 0.0165, 0.017)
-    face.wing_seam(0.90, 0.80)
-    return head, 0.465
+        face.quad("RubStrip", [(s*0.52, 0.12), (s*0.835, 0.14), (s*0.79, 0.355), (s*0.60, 0.26)], 0.016)
+        face.line("DarkChrome", [(s*0.60, 0.22), (s*0.76, 0.27)], 0.018, 0.022)
+    face.wing_seam(0.91, 0.94)
+    return head, 0.41
 
 
-def front_family(face, bars="uprights", low_slats=1):
-    """The family look of the estates and liftbacks: an upright grille standing between
-    the lamps, with a bright frame, and a shallow intake the width of the car below."""
-    grille = dict(uprights=9, slats=0) if bars == "uprights" else dict(slats=3)
-    face.opening(-0.31, 0.31, 0.60, 0.925, taper=0.05, lift=0.0, rim=0.012, **grille)
-    face.opening(-0.60, 0.60, 0.085, 0.235, taper=0.05, frame="RubStrip", slats=low_slats, lift=0.045, bar="RubStrip")
+class FamilyLamp(Unit):
+    """A stamped lamp aperture with a shaped lower edge and an angled cap on the wing."""
+
+    def __init__(self, face, side, sections):
+        self.face, self.side, self.sections = face, side, sections
+        inner, low, high = sections[0]
+        outer, bottom, top = sections[-1]
+        self.corners = [(inner, low), (outer, bottom), (outer, top), (inner, high)]
+
+    def place(self, a, b):
+        reach = lerp(self.sections[0][0], self.sections[-1][0], a)
+        for start, finish in zip(self.sections, self.sections[1:]):
+            if reach <= finish[0] + 1e-8:
+                t = (reach - start[0]) / (finish[0] - start[0])
+                lo, hi = lerp(start[1], finish[1], t), lerp(start[2], finish[2], t)
+                return self.side * reach, lerp(lo, hi, b)
+        return self.side * reach, lerp(self.sections[-1][1], self.sections[-1][2], b)
+
+    def reflector(self, a, span, centre=0.53, height=0.35):
+        """Facets fold back into a pressed reflector bowl around the light source."""
+        for i in range(10):
+            def at(u, v):
+                angle = math.tau * (i + u) / 10
+                r = 0.24 + 0.76 * v
+                return self.face.at(*self.place(a + span*r*math.cos(angle), centre + height*r*math.sin(angle)),
+                                    0.012 + 0.012 * v * v)
+
+            self.face.patch(("Optic", "LensBed", "Chrome", "DarkChrome", "Optic")[i % 5], 2, 1, at,
+                            self.place(a, centre)[0], False)
+        self.rect("Lamp", a - 0.032, a + 0.032, centre - 0.075, centre + 0.075, 0.014)
+
+    def head(self, radius, projector=0.36):
+        self.body("LensBed", proud=0.009)
+        self.rect("LampHousing", 0.035, 0.95, 0.12, 0.83, 0.010)
+        self.reflector(0.70, 0.20)
+        self.rect("Optic", 0.08, 0.87, 0.80, 0.87, 0.018)
+        self.rect("Indicator", 0.86, 0.95, 0.19, 0.55, 0.022)
+        return self.projector(projector, 0.51, radius, 0.017)
+
+
+def front_family(face, estate=False):
+    """The estate has an unbroken swept optic. The liftback has a separate inner lamp."""
+    face.opening(-0.355, 0.355, 0.55, 0.94, taper=0.073, slats=0, uprights=13 if estate else 11,
+                 lift=0.020, depth=0.026, rim=0.010)
+    face.opening(-0.485, 0.485, 0.075, 0.30, taper=-0.052, frame="RubStrip", slats=2, lift=0.005, bar="DarkChrome")
     for s in (1, -1):
-        lamp = Unit(face, s, [(0.345, 0.70), (0.88, 0.815), (0.88, 1.045), (0.345, 0.905)])
-        lamp.body()
-        mount = lamp.projector(0.27, 0.50, 0.036, 0.010)
-        lamp.projector(0.53, 0.52, 0.036, 0.010)
-        # The daytime light: a strip under the lenses that turns up at the outer end.
-        lamp.rect("Lamp", 0.05, 0.74, 0.09, 0.17, 0.011)
-        lamp.rect("Lamp", 0.72, 0.78, 0.09, 0.62, 0.011)
-        lamp.rect("Indicator", 0.82, 0.965, 0.30, 0.82, 0.011)
+        if estate:
+            lamp = FamilyLamp(face, s, [(0.364, 0.72, 0.92), (0.47, 0.65, 0.94), (0.74, 0.75, 1.065),
+                                        (0.92, 0.97, 1.12)])
+            mount = lamp.head(0.036, 0.29)
+            lamp.rect("Lamp", 0.08, 0.79, 0.17, 0.26, 0.024)
+        else:
+            inner = FamilyLamp(face, s, [(0.369, 0.64, 0.92), (0.455, 0.66, 0.95), (0.535, 0.75, 0.97)])
+            inner.body("LensBed", proud=0.009)
+            inner.reflector(0.53, 0.38, height=0.36)
+            lamp = FamilyLamp(face, s, [(0.552, 0.72, 0.98), (0.71, 0.745, 1.04), (0.86, 0.84, 1.10),
+                                        (0.93, 1.00, 1.125)])
+            mount = lamp.head(0.038, 0.34)
+            lamp.rect("Lamp", 0.07, 0.85, 0.13, 0.22, 0.023)
+        a, b = sorted((s * 0.536, s * 0.83))
+        face.opening(a, b, 0.13, 0.33, taper=-0.032, frame=None, slats=1, lift=0.05, depth=0.025)
+        face.line("Optic", [(s * 0.566, 0.246), (s * 0.77, 0.293)], 0.021, 0.034)
         if s > 0:
             head = mount
-        # A bright strip joins the corners of the lower intake.
-        face.line("DarkChrome", [(s * 0.63, 0.28), (s * 0.86, 0.34)], 0.014, 0.012)
-    face.wing_seam(0.88, 0.815)
-    return head, 0.44
+    face.wing_seam(0.90, 0.88)
+    return head, 0.455
 
 
 def front_suv(face):
-    """A tall, upright face: a deep six-sided grille, slim lamps high up, the main lamps
-    in pockets below them and a black bumper with a bright skid plate."""
-    face.opening(-0.335, 0.335, 0.50, 0.90, taper=0.07, slats=4, lift=0.0, rim=0.016)
-    # Unpainted plastic across the bottom, deeper in the middle.
+    """High swept headlights, a narrow fog lamp below and a deep corner intake."""
+    face.opening(-0.365, 0.365, 0.56, 0.94, taper=0.075, slats=0, uprights=11, lift=0.01,
+                 depth=0.028, rim=0.014)
     for s in (1, -1):
-        face.quad("RubStrip", [(0, 0), (s * face.reach, 0), (s * face.reach, 0.20), (0, 0.26)], 0.014)
-    face.opening(-0.40, 0.40, 0.055, 0.215, taper=-0.04, frame=None, slats=1, lift=0.0, bar="RubStrip", depth=0.012)
-    face.quad("Metal", [(-0.30, 0.0), (0.30, 0.0), (0.26, 0.075), (-0.26, 0.075)], 0.030, 1)
-    for s in (1, -1):
-        lamp = Unit(face, s, [(0.365, 0.80), (0.88, 0.865), (0.88, 1.03), (0.365, 0.93)])
-        lamp.body()
-        lamp.rect("Lamp", 0.04, 0.90, 0.58, 0.80, 0.011)  # the daytime strip, along the top
-        lamp.rect("Optic", 0.06, 0.52, 0.16, 0.46, 0.010)
-        lamp.rect("Indicator", 0.56, 0.94, 0.16, 0.46, 0.011)
-        # The main lamps sit lower, in the corners of the bumper.
-        pod = Unit(face, s, [(0.50, 0.40), (0.83, 0.42), (0.83, 0.65), (0.50, 0.63)])
-        pod.body()
-        for a in (0.10, 0.40, 0.70):
-            pod.rect("Optic", a, a + 0.22, 0.20, 0.80, 0.009)
-            pod.rect("ProjectorGlass", a + 0.035, a + 0.185, 0.30, 0.70, 0.011)
-        pod.rect("Lamp", 0.165, 0.265, 0.42, 0.58, 0.012)
+        face.quad("RubStrip", [(0, 0), (s * face.reach, 0), (s * face.reach, 0.22), (0, 0.16)], 0.011)
+        a, b = sorted((s * 0.51, s * 0.84))
+        face.opening(a, b, 0.11, 0.345, taper=-0.058, frame=None, slats=1, lift=0.05, depth=0.026)
+        lamp = FamilyLamp(face, s, [(0.380, 0.76, 0.94), (0.50, 0.68, 0.956), (0.762, 0.76, 1.05),
+                                    (0.91, 0.94, 1.09)])
+        mount = lamp.head(0.040, 0.33)
+        lamp.rect("Lamp", 0.055, 0.77, 0.15, 0.25, 0.023)
+        fog = FamilyLamp(face, s, [(0.46, 0.51, 0.62), (0.56, 0.475, 0.63), (0.76, 0.54, 0.685)])
+        fog.body("LensBed", proud=0.008)
+        fog.rect("Optic", 0.10, 0.71, 0.37, 0.64, 0.015)
         if s > 0:
-            head = list(face.at(*pod.place(0.21, 0.5), 0.012))
-    face.wing_seam(0.88, 0.80)
-    return head, 0.37
+            head = mount
+    face.opening(-0.46, 0.46, 0.065, 0.235, taper=0.032, frame=None, slats=2, lift=0.005, depth=0.020)
+    face.quad("DarkChrome", [(-0.46, 0.008), (0.46, 0.008), (0.39, 0.070), (-0.39, 0.070)], 0.026)
+    face.wing_seam(0.90, 0.84)
+    return head, 0.40
+
+
+def utility_bumper(face, contour, coat="RubStrip", depth=0.024, step=0):
+    """A moulded bumper with a rolled upper edge and a return under the sill."""
+    for side in (-1, 1):
+        for (u0, h0), (u1, h1) in zip(contour, contour[1:]):
+            def surface(u, v, tread=1):
+                across = lerp(u0, u1, u) * face.reach
+                height = lerp(h0, h1, u)
+                # The grille and plate bolt to the flat central face. The corners
+                # project to protect the wings when a van brushes a loading bay.
+                corner = max(0, min(1, (across - 0.56) / 0.24))
+                bulge = math.sin(math.pi * v) * corner
+                step_depth = step * min(1, across / 0.43) * v * tread
+                return face.at(side * across, lerp(0.012, height, v), 0.004 + depth * bulge + step_depth)
+
+            cols = max(3, round((u1 - u0) * face.span / .045))
+            across = side * (u0 + u1) / 2
+            face.patch(coat, cols, 5, surface, across)
+            if step:
+                face.panels.patch(coat, cols, 1, lambda u, v: surface(u, 1, v), Vector((0, 0, 1)))
 
 
 def front_van(face):
-    """A working van: tall lamps up the corners, a broad barred grille between them and
-    an unpainted bumper right across."""
-    face.opening(-0.44, 0.44, 0.60, 0.90, taper=0.04, frame="RubStrip", slats=3, lift=0.0, bar="RubStrip", rim=0.014)
-    face.line("DarkChrome", [(-0.40, 0.905), (0.40, 0.905)], 0.016, 0.03)
+    """Short high bonnet, swept corner lamps and a deep commercial lower grille."""
+    utility_bumper(face, [(0, 0.49), (0.44, 0.49), (0.58, 0.59), (0.80, 0.52), (1, 0.48)], depth=0.019)
+    face.opening(-0.38, 0.38, 0.77, 0.915, taper=0.055, slats=1, frame="DarkChrome", lift=0.018, rim=0.010)
+    face.opening(-0.46, 0.46, 0.115, 0.59, taper=-0.11, frame="RubStrip", slats=4, uprights=3,
+                 lift=0.0, bar="DarkChrome", depth=0.032, rim=0.016)
     for s in (1, -1):
-        # The bumper: unpainted, round to the arch, with a step in its top.
-        face.quad("RubStrip", [(0, 0.0), (s * face.reach, 0.0), (s * face.reach, 0.40), (0, 0.40)], 0.022, 3)
-        lamp = Unit(face, s, [(0.49, 0.58), (0.92, 0.64), (0.92, 1.04), (0.49, 0.93)])
+        lamp = Unit(face, s, [(0.41, 0.67), (0.90, 0.82), (0.94, 1.11), (0.37, 0.93)])
         lamp.body()
-        mount = lamp.projector(0.36, 0.60, 0.050, 0.010)
-        lamp.disc("Optic", 0.36, 0.24, 0.040, 0.010, 0.25)
-        lamp.rect("Indicator", 0.66, 0.92, 0.12, 0.86, 0.011)
+        lamp.rect("LensBed", 0.05, 0.93, 0.22, 0.84, 0.009)
+        mount = lamp.projector(0.31, 0.52, 0.047, 0.013)
+        lamp.disc("Optic", 0.64, 0.54, 0.038, 0.014, 0.40)
+        lamp.rect("Optic", 0.14, 0.84, 0.78, 0.85, 0.014)
+        lamp.rect("Indicator", 0.83, 0.95, 0.32, 0.71, 0.014)
         if s > 0:
             head = mount
-    face.opening(-0.42, 0.42, 0.07, 0.20, taper=0.03, frame=None, slats=2, lift=0.0, bar="RubStrip", depth=0.012)
-    for s in (1, -1):
-        pocket = Unit(face, s, [(0.55, 0.09), (0.80, 0.09), (0.80, 0.24), (0.55, 0.24)])
-        pocket.disc("Optic", 0.5, 0.5, 0.034, 0.028, 0.5)
-        pocket.disc("LensBed", 0.5, 0.5, 0.017, 0.029)
+        pocket = Unit(face, s, [(0.54, 0.20), (0.82, 0.23), (0.78, 0.39), (0.51, 0.37)])
+        pocket.rect("Trim", 0, 1, 0, 1, 0.023)
+        pocket.rect("DarkChrome", 0.15, 0.90, 0.39, 0.48, 0.026)
+    face.wing_seam(0.89, 0.78)
     return head, 0.29
 
 
 def front_truck(face):
-    """A full-size pickup: a grille as big as a door, square lamps stacked beside it and
-    a steel bumper."""
-    face.opening(-0.47, 0.47, 0.40, 0.955, taper=0.03, slats=4, uprights=1, lift=0.0, rim=0.03)
+    """Two heavy grille bars meet the stacked reflectors in a deep full-width nose."""
+    utility_bumper(face, [(0, 0.36), (0.32, 0.36), (0.48, 0.44), (0.80, 0.38), (1, 0.34)],
+                   coat="DarkChrome", depth=0.033)
+    face.opening(-0.53, 0.53, 0.40, 0.935, taper=0.075, slats=5, uprights=8, lift=0.022,
+                 bar="RubStrip", depth=0.025, rim=0.026)
+    for z in (0.52, 0.73):
+        face.quad("DarkChrome", [(-0.48,z), (0.48,z), (0.49,z+0.049), (-0.49,z+0.049)], 0.038)
     for s in (1, -1):
-        face.quad("DarkChrome", [(0, 0.03), (s * face.reach, 0.03), (s * face.reach, 0.30), (0, 0.30)], 0.035, 3)
-        lamp = Unit(face, s, [(0.52, 0.56), (0.86, 0.58), (0.86, 0.98), (0.52, 0.955)])
+        lamp = Unit(face, s, [(0.58, 0.44), (0.91, 0.47), (0.94, 0.99), (0.52, 0.96)])
         lamp.body()
-        lamp.rect("Optic", 0.08, 0.92, 0.56, 0.92, 0.009)
-        mount = lamp.projector(0.36, 0.74, 0.042, 0.011)
-        lamp.projector(0.72, 0.74, 0.034, 0.011)
-        lamp.rect("Lamp", 0.08, 0.92, 0.42, 0.50, 0.011)
-        lamp.rect("Indicator", 0.08, 0.92, 0.10, 0.34, 0.011)
+        for low, high in ((0.15, 0.41), (0.53, 0.87)):
+            lamp.rect("LensBed", 0.09, 0.81, low, high, 0.010)
+        mount = lamp.projector(0.44, 0.70, 0.044, 0.014)
+        lamp.disc("Optic", 0.45, 0.30, 0.038, 0.014, 0.30)
+        lamp.rect("Lamp", 0.06, 0.76, 0.87, 0.93, 0.015)
+        lamp.rect("Optic", 0.78, 0.90, 0.12, 0.93, 0.015)
+        lamp.rect("Indicator", 0.10, 0.85, 0.43, 0.51, 0.016)
         if s > 0:
             head = mount
-        pocket = Unit(face, s, [(0.56, 0.08), (0.78, 0.08), (0.78, 0.25), (0.56, 0.25)])
-        pocket.rect("Trim", 0, 1, 0, 1, 0.037)
-        pocket.disc("Optic", 0.5, 0.5, 0.030, 0.039, 0.5)
-    face.band("Trim", -0.36, 0.36, 0.06, 0.27, 0.037, 1)
+        face.quad("Trim", [(s*0.49, 0.10), (s*0.80, 0.11), (s*0.82, 0.27), (s*0.53, 0.25)], 0.038)
+        face.band("Optic", *sorted((s*0.60, s*0.75)), 0.17, 0.20, 0.040)
+    face.band("Trim", -0.34, 0.34, 0.05, 0.29, 0.036)
+    face.wing_seam(0.91, 0.47)
     return head, 0.165
 
 
 def front_city(face):
-    """A city car: big lamps high on the corners, a narrow slot between them and one
-    broad intake that takes up most of the bumper."""
-    face.opening(-0.30, 0.30, 0.74, 0.83, taper=0.02, frame=None, slats=0, lift=0.02)
-    face.opening(-0.43, 0.43, 0.10, 0.40, taper=0.09, frame="RubStrip", slats=2, lift=0.0, bar="RubStrip")
+    """Short rolled nose with generous teardrop reflectors and one wide lower slot."""
+    face.opening(-0.32, 0.32, 0.57, 0.83, taper=0.083, slats=0, uprights=7, lift=0.06, rim=0.007)
+    face.opening(-0.70, 0.70, 0.10, 0.285, taper=0.072, frame="RubStrip", slats=1, lift=0.024, bar="DarkChrome")
     for s in (1, -1):
-        lamp = Unit(face, s, [(0.44, 0.66), (0.88, 0.76), (0.88, 1.07), (0.40, 0.92)])
-        lamp.body()
-        mount = lamp.projector(0.38, 0.52, 0.050, 0.010)
-        lamp.disc("Lamp", 0.38, 0.52, 0.072, 0.011, 0.86, n=18)  # a ring of daytime light round the lens
-        lamp.rect("Indicator", 0.70, 0.94, 0.30, 0.76, 0.011)
+        lamp = StampedLamp(face, s, [(0.314, 0.79, 0.845), (0.42, 0.705, 0.93), (0.61, 0.74, 1.04),
+                                     (0.76, 0.85, 1.13), (0.84, 0.966, 1.135), (0.885, 1.04, 1.09)])
+        lamp.body("LensBed", 0.012)
+        mount = lamp.bowl(0.47, 0.53, 0.275, 0.39)
+        lamp.rect("Optic", 0.10, 0.22, 0.28, 0.66, 0.021)
+        lamp.rect("Indicator", 0.79, 0.89, 0.26, 0.74, 0.023)
         if s > 0:
             head = mount
-        pocket = Unit(face, s, [(0.58, 0.14), (0.82, 0.14), (0.82, 0.34), (0.58, 0.34)])
-        pocket.disc("RubStrip", 0.5, 0.5, 0.046, 0.008)
-        pocket.disc("Optic", 0.5, 0.5, 0.032, 0.010, 0.5)
-        pocket.disc("LensBed", 0.5, 0.5, 0.016, 0.011)
-    face.wing_seam(0.88, 0.76)
-    return head, 0.52
+    face.wing_seam(0.85, 0.98)
+    return head, 0.45
 
 
 def front_mpv(face):
-    """A people carrier: lamps that sweep up and back along the wings, a shallow grille
-    with two bright bars and a wide intake under the bumper."""
-    face.opening(-0.36, 0.36, 0.66, 0.86, taper=0.05, slats=2, lift=0.03, rim=0.010)
-    face.opening(-0.52, 0.52, 0.085, 0.27, taper=0.06, frame="RubStrip", slats=2, lift=0.03, bar="RubStrip")
+    """Deep clear reflector units and a simple two-bar grille across the short bonnet."""
+    face.opening(-0.365, 0.365, 0.68, 0.895, taper=0.015, slats=1, lift=0.008,
+                 frame="DarkChrome", bar="Chrome", rim=0.007)
+    face.opening(-0.64, 0.64, 0.085, 0.354, taper=0.08, frame="DarkChrome", slats=2, uprights=5,
+                 lift=0.016, bar="RubStrip", depth=0.027)
     for s in (1, -1):
-        lamp = Unit(face, s, [(0.40, 0.70), (0.90, 0.86), (0.90, 1.10), (0.40, 0.90)])
-        lamp.body()
-        mount = lamp.projector(0.24, 0.50, 0.040, 0.010)
-        lamp.rect("Optic", 0.40, 0.66, 0.26, 0.74, 0.009)
-        lamp.rect("LensBed", 0.43, 0.63, 0.36, 0.64, 0.011)
-        lamp.rect("Lamp", 0.05, 0.92, 0.82, 0.91, 0.011)  # the daytime strip, along the top edge
-        lamp.rect("Indicator", 0.72, 0.94, 0.24, 0.72, 0.011)
+        lamp = FamilyLamp(face, s, [(0.38, 0.68, 0.90), (0.53, 0.62, 0.965), (0.76, 0.68, 1.12),
+                                    (0.905, 0.92, 1.16)])
+        lamp.body("LensBed", proud=0.008)
+        lamp.reflector(0.32, 0.23, height=0.39)
+        lamp.reflector(0.66, 0.15)
+        lamp.rect("Optic", 0.08, 0.90, 0.80, 0.87, 0.025)
+        lamp.rect("Indicator", 0.79, 0.94, 0.17, 0.47, 0.023)
         if s > 0:
-            head = mount
-        a, b = sorted((s * 0.62, s * 0.86))
-        face.opening(a, b, 0.10, 0.27, taper=0.03, frame=None, slats=1, lift=0.0, bar="RubStrip")
-    face.wing_seam(0.90, 0.86)
-    return head, 0.44
+            head = list(face.at(*lamp.place(0.32, 0.53), 0.014))
+        face.line("DarkChrome", [(s*0.49, 0.08), (s*0.75, 0.13)], 0.015, 0.015)
+    face.wing_seam(0.89, 0.88)
+    return head, 0.505
 
 
 def front_smallvan(face):
-    """A small van: the car it is built on from the windscreen forward, with a plain
-    black grille and an unpainted bumper."""
-    face.opening(-0.36, 0.36, 0.66, 0.85, taper=0.04, frame="RubStrip", slats=2, lift=0.02, bar="RubStrip")
+    """A car-height bonnet. The upper grille extends into horizontal headlamp units,
+    and the broad textured bumper rolls under a narrow lower intake."""
+    utility_bumper(face, [(0, 0.66), (0.52, 0.67), (0.74, 0.62), (1, 0.56)], depth=0.023)
+    face.opening(-0.43, 0.43, 0.67, 0.89, taper=0.035, frame="RubStrip", slats=2, lift=0.022, rim=0.009)
     for s in (1, -1):
-        face.quad("RubStrip", [(0, 0.0), (s * face.reach, 0.0), (s * face.reach, 0.36), (0, 0.36)], 0.020, 3)
-        lamp = Unit(face, s, [(0.40, 0.66), (0.90, 0.78), (0.90, 1.10), (0.40, 0.90)])
+        lamp = Unit(face, s, [(0.42, 0.65), (0.89, 0.74), (0.92, 1.11), (0.46, 0.91)])
         lamp.body()
-        mount = lamp.projector(0.30, 0.50, 0.046, 0.010)
-        lamp.disc("Optic", 0.60, 0.50, 0.040, 0.010, 0.3)
-        lamp.rect("Indicator", 0.78, 0.95, 0.20, 0.80, 0.011)
+        lamp.rect("LensBed", 0.04, 0.95, 0.15, 0.85, 0.008)
+        mount = lamp.projector(0.55, 0.54, 0.042, 0.012)
+        lamp.disc("Optic", 0.24, 0.48, 0.038, 0.013, 0.32)
+        lamp.rect("Indicator", 0.76, 0.94, 0.16, 0.37, 0.012)
         if s > 0:
             head = mount
-    face.opening(-0.40, 0.40, 0.07, 0.19, taper=0.03, frame=None, slats=1, lift=0.0, bar="RubStrip", depth=0.012)
-    return head, 0.27
+        face.quad("Trim", [(s*0.54, 0.16), (s*0.78, 0.17), (s*0.80, 0.33), (s*0.57, 0.31)], 0.028)
+    face.opening(-0.48, 0.48, 0.085, 0.26, taper=0.055, frame="Trim", slats=2, lift=0.01,
+                 bar="DarkChrome", depth=0.033, rim=0.010)
+    face.wing_seam(0.90, 0.74)
+    return head, 0.48
 
 
 def front_retro(face):
-    """An old saloon: a flat black grille between rectangular lamps in bright frames,
-    and a bright bumper bar with rubber ends."""
-    face.band("Trim", -0.50, 0.50, 0.58, 0.93, 0.008, 3)
-    for i in range(6):
-        t = 0.615 + i * 0.052
-        face.band("RubStrip", -0.49, 0.49, t, t + 0.022, 0.014, 1)
-    face.band("Chrome", -0.50, 0.50, 0.925, 0.955, 0.016, 1)
-    for s in (1, -1):
-        lamp = Unit(face, s, [(0.50, 0.57), (0.90, 0.57), (0.90, 0.95), (0.50, 0.95)])
-        lamp.rect("Chrome", 0, 1, 0, 1, 0.010, 2)
-        lamp.rect("LensBed", 0.05, 0.70, 0.10, 0.90, 0.014, 2)
-        lamp.rect("Optic", 0.10, 0.65, 0.18, 0.82, 0.016, 2)
-        lamp.rect("Lamp", 0.28, 0.47, 0.38, 0.62, 0.018)
-        lamp.rect("Indicator", 0.72, 0.95, 0.10, 0.90, 0.014, 2)
+    """Two rectangular glass lamps in a continuous black panel, with amber corner lights."""
+    face.band("Trim", -0.83, 0.83, 0.53, 0.95, 0.013, 3)
+    for i in range(5):
+        h = 0.57 + 0.070 * i
+        face.band("DarkChrome", -0.416, 0.416, h, h + 0.020, 0.019)
+    for s in (-1, 1):
+        lamp = StampedLamp(face, s, [(0.425, 0.59, 0.89), (0.45, 0.565, 0.92),
+                                     (0.73, 0.57, 0.92), (0.76, 0.60, 0.89)])
+        lamp.body("LensBed", 0.019, "DarkChrome")
+        mount = lamp.bowl(0.50, 0.50, 0.435, 0.40)
+        # A coarse vertical flute in the pressed glass over the reflector.
+        for i in (0.16, 0.32, 0.68, 0.83):
+            lamp.rect("Optic", i, i+0.013, 0.19, 0.81, 0.032)
         if s > 0:
-            head = list(face.at(*lamp.place(0.375, 0.5), 0.018))
-        # The bumper: a bright bar round the corner, capped in rubber.
-        face.quad("Chrome", [(0, 0.27), (s * 0.93, 0.27), (s * 0.93, 0.43), (0, 0.43)], 0.045, 2)
-        face.quad("RubStrip", [(s * 0.86, 0.25), (s * face.reach, 0.25), (s * face.reach, 0.45), (s * 0.86, 0.45)], 0.050, 2)
-        face.quad("RubStrip", [(0, 0.335), (s * 0.86, 0.335), (s * 0.86, 0.365), (0, 0.365)], 0.049, 1)
-    return head, 0.35
+            head = mount
+        corner = Unit(face, s, [(0.775, 0.53), (0.948, 0.56), (0.945, 0.94), (0.775, 0.95)])
+        corner.body("Indicator", 0.018)
+    period_bumper(face)
+    return head, 0.33
 
 
 # ---- Backs -------------------------------------------------------------------------------
@@ -478,113 +578,178 @@ def back_bumper(face, insert=0.62, height=0.17, mat="Trim"):
 
 
 def tail_hatch(face, lamp_up):
-    """A small hatchback: tall lamps in the corners, beside the tailgate."""
+    """Two-piece cut-crystal lamps cross the gate shut line under a broad glazed hatch."""
     for s in (1, -1):
-        tail_lamp(face, s, [(0.68, lamp_up - 0.25), (0.99, lamp_up - 0.20), (0.99, lamp_up + 0.16), (0.62, lamp_up + 0.11)],
-                  [(0.10, 0.90, 0.60, 0.88), (0.66, 0.90, 0.12, 0.60)], reverse=(0.14, 0.56, 0.14, 0.27),
-                  amber=(0.14, 0.56, 0.36, 0.49))
-    boot_lines(face, lamp_up - 0.26, 0.42, 0.66)
-    back_bumper(face)
-    reflectors(face, 0.66, 0.84, 0.21)
-    return lamp_up - 0.30
+        for outline in (
+            [(0.32, 0.80, 0.835), (0.44, 0.735, 0.875), (0.64, 0.716, 0.91)],
+            [(0.654, 0.714, 0.91), (0.76, 0.64, 0.935), (0.87, 0.69, 0.956), (0.982, 0.86, 0.93)],
+        ):
+            lamp = StampedLamp(face, s, outline)
+            lamp.body("RedLens", 0.020)
+            lamp.rect("Tail", 0.05, 0.95, 0.66, 0.82, 0.025)
+            lamp.rect("Optic" if outline[0][0] < 0.5 else "Indicator", 0.20, 0.79, 0.35, 0.49, 0.025)
+        face.line("PanelGap", [(s*0.645, 0.92), (s*0.645, 0.65), (s*0.568, 0.40), (s*0.52, 0.37)], 0.008, 0.005)
+    face.band("PanelGap", -0.52, 0.52, 0.365, 0.378, 0.006)
+    back_bumper(face, 0.76, 0.195)
+    reflectors(face, 0.61, 0.83, 0.22)
+    return 0.60
+
+
+def folded_tail(face, s, sections, amber=False):
+    """Wrap a red lens around a bright horseshoe, with a deeper clear reflector inside."""
+    lamp = FamilyLamp(face, s, sections)
+    lamp.body("RedLens", proud=0.010)
+    lamp.rect("Tail", 0.06, 0.93, 0.74, 0.89, 0.016)
+    lamp.rect("Tail", 0.78, 0.91, 0.17, 0.76, 0.017)
+    lamp.rect("Tail", 0.19, 0.82, 0.12, 0.27, 0.016)
+    lamp.rect("LensBed", 0.06, 0.71, 0.32, 0.67, 0.014)
+    lamp.rect("Indicator" if amber else "Optic", 0.10, 0.66, 0.40, 0.57, 0.016)
+    return lamp
 
 
 def tail_estate(face, lamp_up):
-    """An estate: lamps that run from the wing onto the tailgate, split where it opens."""
+    """Corner-mounted combination lamps leave room for a wide, low load opening."""
     for s in (1, -1):
-        tail_lamp(face, s, [(0.685, lamp_up - 0.15), (0.985, lamp_up - 0.11), (0.985, lamp_up + 0.13), (0.685, lamp_up + 0.10)],
-                  [(0.08, 0.92, 0.58, 0.84), (0.60, 0.92, 0.14, 0.58)], amber=(0.08, 0.52, 0.16, 0.44))
-        tail_lamp(face, s, [(0.36, lamp_up - 0.13), (0.665, lamp_up - 0.15), (0.665, lamp_up + 0.10), (0.40, lamp_up + 0.06)],
-                  [(0.06, 0.94, 0.60, 0.86)], reverse=(0.30, 0.92, 0.16, 0.46))
-    boot_lines(face, lamp_up - 0.16, 0.40, 0.675)
-    back_bumper(face)
-    reflectors(face)
-    return lamp_up - 0.29
+        folded_tail(face, s, [(0.525, lamp_up-0.18, lamp_up+0.12), (0.65, lamp_up-0.23, lamp_up+0.14),
+                              (0.83, lamp_up-0.19, lamp_up+0.15), (0.965, lamp_up-0.15, lamp_up+0.055)])
+        face.line("PanelGap", [(s*0.52, lamp_up+0.12), (s*0.505, lamp_up-0.18), (s*0.49, 0.40),
+                               (s*0.435, 0.326), (0, 0.319)], 0.008, 0.004)
+        face.line("RedLens", [(s*0.57, 0.244), (s*0.82, 0.261)], 0.023, 0.009)
+    back_bumper(face, 0.58, 0.11)
+    return 0.63
 
 
 def tail_liftback(face, lamp_up):
-    """A liftback: broad, shallow lamps across the corners with a C-shaped light."""
+    """The short deck folds into the boot above broad, clipped-corner C lights."""
     for s in (1, -1):
-        tail_lamp(face, s, [(0.33, lamp_up - 0.11), (0.975, lamp_up - 0.04), (0.975, lamp_up + 0.15), (0.33, lamp_up + 0.07)],
-                  [(0.05, 0.95, 0.70, 0.90), (0.86, 0.95, 0.12, 0.70), (0.30, 0.95, 0.10, 0.28)],
-                  reverse=(0.06, 0.26, 0.14, 0.50), amber=(0.34, 0.80, 0.38, 0.58))
-    boot_lines(face, lamp_up - 0.12, 0.40, 0.84)
-    back_bumper(face)
-    reflectors(face)
-    return lamp_up - 0.27
+        folded_tail(face, s, [(0.45, lamp_up-0.18, lamp_up+0.08), (0.54, lamp_up-0.22, lamp_up+0.115),
+                              (0.79, lamp_up-0.17, lamp_up+0.145), (0.955, lamp_up-0.05, lamp_up+0.13)])
+        face.line("PanelGap", [(s*0.432, lamp_up+0.11), (s*0.444, lamp_up-0.16),
+                               (s*0.396, 0.425), (s*0.327, 0.392), (0, 0.389)], 0.008, 0.004)
+        face.line("RedLens", [(s*0.53, 0.189), (s*0.80, 0.238)], 0.022, 0.006)
+    back_bumper(face, 0.64, 0.105)
+    return 0.63
 
 
 def tail_suv(face, lamp_up):
-    """A crossover: lamps high in the corners, and a black bumper with a bright plate."""
+    """Slim tailgate lights flare into deeper corner pieces above a high black bumper."""
     for s in (1, -1):
-        tail_lamp(face, s, [(0.50, lamp_up - 0.06), (0.985, lamp_up - 0.03), (0.985, lamp_up + 0.15), (0.56, lamp_up + 0.10)],
-                  [(0.05, 0.95, 0.66, 0.90), (0.78, 0.95, 0.12, 0.66)], reverse=(0.10, 0.40, 0.16, 0.50),
-                  amber=(0.44, 0.74, 0.16, 0.50))
-        face.quad("RubStrip", [(0, 0), (s * face.reach, 0), (s * face.reach, 0.24), (0, 0.30)], 0.016, 3)
-    face.quad("Metal", [(-0.34, 0.0), (0.34, 0.0), (0.30, 0.10), (-0.30, 0.10)], 0.030, 1)
-    boot_lines(face, lamp_up - 0.07, 0.44, 0.50)
-    reflectors(face, 0.60, 0.80, 0.14)
-    return lamp_up - 0.24
+        # The tailgate lamp is a narrow wedge. The thicker section belongs to the wing.
+        inner = FamilyLamp(face, s, [(0.273, lamp_up+0.016, lamp_up+0.043),
+                                     (0.37, lamp_up+0.024, lamp_up+0.099),
+                                     (0.585, lamp_up-0.030, lamp_up+0.117)])
+        inner.body("RedLens", proud=0.012)
+        inner.rect("Tail", 0.04, 0.96, 0.58, 0.82, 0.018)
+        folded_tail(face, s, [(0.596, lamp_up-0.03, lamp_up+0.12), (0.744, lamp_up-0.13, lamp_up+0.125),
+                              (0.82, lamp_up-0.155, lamp_up+0.12), (0.96, lamp_up+0.028, lamp_up+0.091)])
+        face.line("PanelGap", [(s*0.59, lamp_up+0.11), (s*0.59, lamp_up-0.07),
+                               (s*0.52, 0.47), (s*0.42, 0.405), (0, 0.398)], 0.009, 0.004)
+        face.quad("RubStrip", [(0, 0), (s*face.reach, 0), (s*face.reach, 0.29), (0, 0.345)], 0.014, 4)
+        face.line("RedLens", [(s*0.50, 0.278), (s*0.81, 0.295)], 0.025, 0.023)
+        face.line("DarkChrome", [(s*0.35, 0.058), (s*0.53, 0.13), (s*0.78, 0.15)], 0.021, 0.020)
+    return 0.65
 
 
 def tail_utility(face, lamp_up, van=True):
-    """Tall lamps either side of a van's doors or a pickup's tailgate."""
-    span = 0.48 / face.height
-    for s in (1, -1):
-        tail_lamp(face, s, [(0.53, lamp_up - 0.22 / face.height), (0.76, lamp_up - 0.22 / face.height),
-                            (0.76, lamp_up - 0.22 / face.height + span), (0.53, lamp_up - 0.22 / face.height + span)],
-                  [(0.12, 0.88, 0.69, 0.92), (0.12, 0.88, 0.08, 0.26)], reverse=(0.12, 0.88, 0.46, 0.60),
-                  amber=(0.12, 0.88, 0.30, 0.42), proud=0.024)
-        if van:
-            face.quad("RubStrip", [(0, 0.0), (s * face.reach, 0.0), (s * face.reach, 0.21), (0, 0.21)], 0.020, 2)
-        else:
-            face.quad("DarkChrome", [(0, 0.03), (s * face.reach, 0.03), (s * face.reach, 0.27), (0, 0.27)], 0.032, 2)
-    if not van:
-        face.band("Trim", -0.36, 0.36, 0.20, 0.27, 0.034, 1)
-    return lamp_up - 0.18 / face.height
+    compact = face.car.kind == "smallvan"
+    if van:
+        utility_bumper(face, [(0, 0.26), (0.64, 0.26), (0.78, 0.31), (1, 0.38)], depth=0.033)
+        # The compact van has low square units below the glazing. The high van's
+        # lower clusters grow into narrow strip lamps beside its upper door hinges.
+        corners = ([(0.76, 0.45), (0.95, 0.46), (0.96, 0.97), (0.76, 0.97)] if compact else
+                   [(0.79, 0.43), (0.93, 0.43), (0.94, 0.99), (0.79, 0.99)])
+        for s in (-1, 1):
+            tail_lamp(face, s, corners, [(0.10,0.90,0.66,0.92), (0.10,0.90,0.08,0.24)],
+                      reverse=(0.11,0.89,0.30,0.45), amber=(0.11,0.89,0.49,0.59))
+            if not compact:
+                for mat, inner, outer, lo, hi, depth in (
+                    ("RubStrip",0.882,0.994,0.0,0.79,0.006), ("RedLens",0.889,0.988,0.0,0.77,0.010),
+                    ("Tail",0.943,0.966,0.075,0.73,0.013),
+                ):
+                    def upper(u, v):
+                        high = lerp(lo, hi, v)
+                        # The inner edge curves towards the outside as the lamp narrows.
+                        q = lerp(inner + 0.053 * high, outer, u)
+                        return face.car.cargo_back(0.5 + s * 0.5 * q, high, depth)
+                    face.patch(mat, 4, 12, upper, s)
+        # Continue the joint between the leaves from the waist down to the load sill.
+        split = -0.38 * face.car.side_width(-face.shape.nb+0.02, face.top) / face.span if compact else 0
+        face.line("DoorSeam", [(split, 0.99), (split, 0.275)], 0.011, 0.008)
+        face.line("PanelGap", [(-0.74, 0.31), (-0.67, 0.28), (0.67, 0.28), (0.74, 0.31)], 0.010, 0.006)
+        if not compact:
+            face.band("RubStrip", 0.045, 0.235, 0.77, 0.812, 0.020)
+            face.pair("RedLens", [(0.64,0.12), (0.79,0.13), (0.79,0.17), (0.64,0.16)], 0.038)
+        return 0.65 if compact else 0.15
+
+    # A separate tailgate between the two rear corner posts, above a broad step bumper.
+    utility_bumper(face, [(0, 0.31), (0.31, 0.31), (0.43, 0.38), (0.84, 0.38), (1, 0.30)],
+                   depth=0.036, step=0.068)
+    for side in (-1, 1):
+        tail_lamp(face, side, [(0.70,0.40), (0.97,0.44), (0.98,0.98), (0.69,0.965)],
+                  [(0.10,0.89,0.70,0.91), (0.71,0.91,0.16,0.70), (0.18,0.80,0.08,0.19)],
+                  reverse=(0.15,0.61,0.26,0.40), amber=(0.15,0.61,0.49,0.61))
+        face.line("DoorSeam", [(side*0.68,0.98), (side*0.68,0.45), (side*0.58,0.38), (0,0.38)], 0.014, 0.011)
+    # A broad shoulder and a second raised line stamped across the width of the gate.
+    for low, tall, amount in ((0.78,0.15,0.028), (0.46,0.055,0.018)):
+        def pressing(u, v):
+            q = 2*u-1
+            shape = min(1, (1-abs(q)) / 0.16)
+            return face.at(q*0.65, low + 0.024*q*q + tall*v, 0.003 + amount*shape*math.sin(math.pi*v))
+        face.patch("Paint", 24, 5, pressing, 0)
+    face.band("RubStrip", -0.145, 0.145, 0.78, 0.87, 0.041)
+    face.band("DarkChrome", -0.11, 0.11, 0.825, 0.851, 0.046)
+    return 0.17
 
 
 def tail_city(face, lamp_up):
-    """A city car: small lamps high in the corners, beside the glass's lower edge."""
-    for s in (1, -1):
-        tail_lamp(face, s, [(0.72, lamp_up - 0.12), (0.99, lamp_up - 0.09), (0.99, lamp_up + 0.20), (0.70, lamp_up + 0.16)],
-                  [(0.12, 0.88, 0.50, 0.88)], reverse=(0.14, 0.50, 0.12, 0.36), amber=(0.54, 0.88, 0.12, 0.36))
-    boot_lines(face, lamp_up - 0.13, 0.46, 0.70)
-    back_bumper(face, 0.58, 0.20)
-    reflectors(face, 0.66, 0.84, 0.26)
-    return lamp_up - 0.22
+    """An upright gate between slim vertical corner lamps, above a body-colour bumper shelf."""
+    for s in (-1, 1):
+        lamp = StampedLamp(face, s, [(0.60, 0.54, 0.80), (0.64, 0.50, 0.925), (0.73, 0.52, 0.98),
+                                     (0.80, 0.57, 0.99), (0.84, 0.66, 0.93)])
+        lamp.body("RedLens", 0.020)
+        lamp.rect("Tail", 0.19, 0.85, 0.12, 0.23, 0.025)
+        lamp.rect("Tail", 0.69, 0.85, 0.23, 0.82, 0.025)
+        lamp.rect("Optic", 0.20, 0.60, 0.27, 0.65, 0.026)
+        lamp.rect("Indicator", 0.20, 0.59, 0.67, 0.82, 0.026)
+        face.line("PanelGap", [(s*0.61, 0.93), (s*0.595, 0.55), (s*0.53, 0.49)], 0.008, 0.005)
+    face.band("PanelGap", -0.53, 0.53, 0.484, 0.496, 0.005)
+    back_bumper(face, 0.55, 0.09)
+    return 0.285
 
 
 def tail_mpv(face, lamp_up):
-    """A people carrier: tall lamps up the corners, as far as the waist."""
+    """Deep wraparound lamps split at the square liftgate over a low loading lip."""
     for s in (1, -1):
-        tail_lamp(face, s, [(0.76, lamp_up - 0.34), (0.995, lamp_up - 0.30), (0.995, lamp_up + 0.17), (0.72, lamp_up + 0.13)],
-                  [(0.14, 0.86, 0.56, 0.92), (0.56, 0.86, 0.10, 0.50)], reverse=(0.14, 0.50, 0.10, 0.26),
-                  amber=(0.14, 0.50, 0.32, 0.48))
-    boot_lines(face, lamp_up - 0.34, 0.40, 0.74)
-    back_bumper(face)
-    reflectors(face, 0.66, 0.84, 0.20)
-    return lamp_up - 0.28
+        inner = FamilyLamp(face, s, [(0.39, lamp_up-0.18, lamp_up-0.012), (0.46, lamp_up-0.16, lamp_up+0.097),
+                                     (0.61, lamp_up-0.15, lamp_up+0.13)])
+        inner.body("RedLens", proud=0.011)
+        inner.rect("Tail", 0.12, 0.94, 0.57, 0.78, 0.017)
+        inner.rect("Optic", 0.10, 0.82, 0.16, 0.29, 0.017)
+        folded_tail(face, s, [(0.627, lamp_up-0.15, lamp_up+0.135), (0.79, lamp_up-0.14, lamp_up+0.12),
+                              (0.94, lamp_up-0.10, lamp_up+0.028)], amber=True)
+        face.line("PanelGap", [(s*0.62, lamp_up+0.135), (s*0.62, lamp_up-0.17), (s*0.60, 0.35),
+                               (s*0.53, 0.28), (0, 0.274)], 0.009, 0.005)
+        face.line("RedLens", [(s*0.55, 0.147), (s*0.78, 0.165)], 0.025, 0.008)
+    return 0.54
 
 
 def tail_retro(face, lamp_up):
-    """An old saloon: square clusters in bright frames and a bright bumper bar."""
-    for s in (1, -1):
-        lamp = Unit(face, s, [(0.44, 0.56), (0.93, 0.56), (0.93, 0.86), (0.44, 0.86)])
-        lamp.rect("Chrome", 0, 1, 0, 1, 0.010, 2)
-        lamp.rect("RedLens", 0.03, 0.97, 0.07, 0.93, 0.014, 2)
-        lamp.rect("Tail", 0.40, 0.70, 0.14, 0.86, 0.016, 2)
-        lamp.rect("Indicator", 0.72, 0.95, 0.14, 0.86, 0.016, 2)
-        lamp.rect("Optic", 0.06, 0.20, 0.14, 0.86, 0.016, 2)
-        face.quad("Chrome", [(0, 0.24), (s * 0.93, 0.24), (s * 0.93, 0.40), (0, 0.40)], 0.045, 2)
-        face.quad("RubStrip", [(s * 0.86, 0.22), (s * face.reach, 0.22), (s * face.reach, 0.42), (s * 0.86, 0.42)], 0.050, 2)
-        face.quad("RubStrip", [(0, 0.305), (s * 0.86, 0.305), (s * 0.86, 0.335), (0, 0.335)], 0.049, 1)
-    return 0.71
+    """Square combination lights with ribbed red and amber cells below the engine lid."""
+    for s in (-1, 1):
+        lamp = Unit(face, s, [(0.36, 0.505), (0.91, 0.52), (0.90, 0.87), (0.36, 0.87)])
+        lamp.body("RedLens", 0.019)
+        lamp.rect("Tail", 0.045, 0.955, 0.54, 0.88, 0.024)
+        lamp.rect("Optic", 0.05, 0.29, 0.13, 0.46, 0.023)
+        lamp.rect("Indicator", 0.56, 0.95, 0.13, 0.46, 0.023)
+        lamp.rect("Trim", 0.032, 0.96, 0.475, 0.53, 0.025)
+    face.band("RubStrip", -0.77, 0.77, 0.938, 0.975, 0.017)
+    period_bumper(face)
+    return 0.68
 
 
 FRONTS = {
     "hatch": front_hatch,
-    "estate": lambda face: front_family(face, "slats", 2),
+    "estate": lambda face: front_family(face, estate=True),
     "liftback": front_family,
     "suv": front_suv,
     "van": front_van,
@@ -623,8 +788,4 @@ def fit_faces(panels, shell, shape, car, tail_z):
     if style["tail"] != "retro":
         lid_handle(back, back.up(plate_z + 0.075))
     tailpipe(back)
-    if style["box"]:
-        # The gap between a van's back doors carries on down to the bumper.
-        panels.patch("PanelGap", 1, 6, lambda u, v: (-shape.nb - 0.004, 0.003 * (2 * u - 1),
-                                                     back.low + 0.16 + (tail_z + 0.2 - back.low) * v), Vector((-1, 0, 0)))
     return head
