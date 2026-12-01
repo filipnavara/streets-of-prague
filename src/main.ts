@@ -3483,7 +3483,7 @@ async function main() {
     eyes && weather.now.rain > .01 ? weatherFx.sheltered : undefined);
     birds.update(dt, Object.assign(birdsView, { x: camPos.x, y: -camPos.z, radius: viewRadius(), height: eyes ? 1000 : height, dark: sky.dark, rain: weather.now.rain, snow: weather.now.snow }),
       fromStreet ? near : undefined);
-    farmersMarkets?.update(dt, clock.day, clock.hour, season.day);
+    farmersMarkets?.update(dt, clock.day, clock.hour, season.day, fromStreet);
     terraces.update(dt, Object.assign(terraceView, { x: camPos.x, y: -camPos.z, radius: viewRadius(), day: season.day }),
       fromStreet ? STREET_QUALITY.carReach : 0);
     police.render(ground, time.value, fromStreet ? near : undefined);

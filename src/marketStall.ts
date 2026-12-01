@@ -30,7 +30,7 @@ function ellipsoid(x: number, y: number, z: number, rx: number, ry: number, rz: 
   return finish(new THREE.IcosahedronGeometry(1,0).scale(rx,ry,rz).rotateZ(lean).translate(x,y,z),color);
 }
 
-function stall(kind: number) {
+function stall(kind: number, street: boolean) {
   const parts: THREE.BufferGeometry[] = [];
   const plank = (...args: Parameters<typeof box>) => parts.push(box(...args));
   const beam = (...args: Parameters<typeof rod>) => parts.push(rod(...args));
@@ -57,18 +57,22 @@ function stall(kind: number) {
   for (const x of [-1.41,1.41]) {
     for (const z of [-.91,.91]) {
       plank(.052, eave, .052, x, eave/2, z, steel);
-      beam([x,eave-.34,z],[x,eave,z*.67],.018,4,steel);
+      if (street) beam([x,eave-.34,z],[x,eave,z*.67],.018,4,steel);
     }
-    beam([x,eave,-.91],[x,peak,0],.035,4,steel);
-    beam([x,peak,0],[x,eave,.91],.035,4,steel);
+    if (street) {
+      beam([x,eave,-.91],[x,peak,0],.035,4,steel);
+      beam([x,peak,0],[x,eave,.91],.035,4,steel);
+    }
   }
-  plank(2.84,.045,.045,0,peak-.035,0,steel);
-  // A trestle table with hanging linen, a boarded top and a chalkboard.
+  // The roof, poles, counter top and linen keep their outline in both views.
   const cloth = ['#566d47','#ccbd99','#857154','#536c77'][kind];
-  for (const x of [-1.16,1.16]) for (const z of [.35,.88])
-    beam([x*1.04,0,z],[x*.98,.82,z],.04,4,wood);
   plank(2.78,.09,.73,0,.81,.625,wood);
   plank(2.74,.44,.03,0,.585,.986,cloth);
+  if (!street) return join(parts);
+
+  plank(2.84,.045,.045,0,peak-.035,0,steel);
+  for (const x of [-1.16,1.16]) for (const z of [.35,.88])
+    beam([x*1.04,0,z],[x*.98,.82,z],.04,4,wood);
   const card = new THREE.PlaneGeometry(1.05,.22);
   parts.push(finish(card.translate(0,.64,1.007),'#ffffff',[4,8+kind*102,402,88+kind*102]));
 
@@ -110,12 +114,21 @@ function stall(kind: number) {
       }
     }
   }
-  const geo = join(parts);
-  geo.computeBoundingSphere();
-  return geo;
+  return join(parts);
 }
 
 export function marketStallModels() {
-  return { geometries: BOARDS.map((_,i) => stall(i)),
+  let streetModels: THREE.BufferGeometry[] | undefined, overheadModels: THREE.BufferGeometry[] | undefined;
+  const build = (street: boolean) => BOARDS.map((_, kind) => {
+    const geometry = stall(kind, street);
+    // Both forms fit this sphere. Keep the instance batch's culling volume
+    // valid across camera changes without revisiting its stall transforms.
+    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,1.5,0),2.6);
+    return geometry;
+  });
+  return { geometries(street: boolean) {
+      if (street) return streetModels ??= build(true);
+      return overheadModels ??= build(false);
+    },
     material: new THREE.MeshLambertMaterial({vertexColors:true, map:stallCards(), side:THREE.DoubleSide}) };
 }

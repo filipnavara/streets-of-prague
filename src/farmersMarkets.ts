@@ -74,6 +74,7 @@ export class FarmersMarkets {
   private models?: ReturnType<typeof marketStallModels>;
   private schedule = -1;
   private wait = 0;
+  private street = false;
 
   constructor(scene: THREE.Scene, toLocal: (lon: number, lat: number) => [number, number], world: MarketWorld) {
     this.scene = scene;
@@ -93,9 +94,15 @@ export class FarmersMarkets {
     });
   }
 
-  update(dt: number, weekday: number, hour: number, date: number) {
+  update(dt: number, weekday: number, hour: number, date: number, street: boolean) {
     const mask = +marketOpen(MARKETS[0].first, weekday, hour, date)
       | (+marketOpen(MARKETS[1].first, weekday, hour, date) << 1);
+    if (this.street !== street) {
+      this.street = street;
+      if (mask && this.models) for (const site of this.sites) {
+        if (site.meshes.some(mesh => mesh.visible)) this.setView(site);
+      }
+    }
     // Closed/offsite markets allocate no meshes. Check streamed tiles twice a
     // second on trading days and rebuild only when a tile or the schedule changes.
     if (this.schedule === mask && (!mask || (this.wait -= dt) > 0)) return;
@@ -119,17 +126,24 @@ export class FarmersMarkets {
     }
   }
 
+  private setView(site: Site) {
+    // Both forms have the same outer roof and pole dimensions for culling.
+    // The existing instance matrices also serve the new view.
+    const geometries = this.models!.geometries(this.street);
+    site.meshes.forEach((mesh, kind) => { mesh.geometry = geometries[kind]; });
+  }
+
   private draw(site: Site) {
     if (!site.meshes.length) {
       this.models ??= marketStallModels();
-      site.meshes = this.models.geometries.map((g, kind) => {
+      site.meshes = this.models.geometries(this.street).map((g, kind) => {
         const mesh = new THREE.InstancedMesh(g, this.models!.material, site.stalls.filter(s => s.kind === kind).length);
         mesh.name = site.market.name + ' · ' + ['Zelenina', 'Pečivo', 'Květiny', 'Ovoce'][kind];
         mesh.castShadow = mesh.receiveShadow = true;
         this.scene.add(mesh);
         return mesh;
       });
-    }
+    } else if (site.stalls.some(s => s.height !== null)) this.setView(site);
     const transform = new THREE.Matrix4();
     for (const mesh of site.meshes) mesh.count = 0;
     for (const s of site.stalls) if (s.height !== null) {
