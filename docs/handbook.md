@@ -2010,6 +2010,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   the fence follows the mapped park outline. If the custom file fails to
   load, the tile uses its original survey mesh. Rebuild the app asset from the
   checked-in atlas with `uv run --project pipeline python assets/jan-hus/build.py`.
+  On Václavské náměstí, St Wenceslas rides downhill above the four patron saints.
+  At the Old Town end of Charles Bridge, Charles IV stands above the four university
+  faculties on Křižovnické náměstí. Both monuments ship with the game and use the
+  same models in driving and pedestrian views. Rebuild them with
+  `uv run --project pipeline python assets/square-monuments/build.py`.
   The other four Old Town Square landmarks also have custom models. The Old Town
   Hall has a projecting Orloj with static astronomical and calendar dials, a
   gallery above the tower clocks and an oriel chapel. Týn Church has two tiers of
