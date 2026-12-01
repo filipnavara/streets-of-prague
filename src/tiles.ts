@@ -6,7 +6,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { customLandmark, hasCustomFloor, landmarkFloors, withCastleLandmarks } from './customLandmark.ts';
+import { ambrozovaGarden, customLandmark, hasCustomFloor, landmarkFloors, withCastleLandmarks } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -1737,6 +1737,7 @@ export class TileWorld {
       : null;
     const hus = marks.find(l => l.name === 'hus');
     if (hus) t = memorialLawn(t, hus);
+    if (marks.some(l => l.name === 'ambrozova' && l.home === k)) t = ambrozovaGarden(t, this.index);
     const [x0, y0, x1, y1] = t.box;
     const data = { ...t, size: [x1 - x0, y1 - y0] as Point2, origin: [-x0, -y0] as Point2 };
     const geo = new Geo(data);

@@ -29,7 +29,7 @@ export interface CanopyCells { w: number; h: number; runs: string }
 const CANOPY_CELL = 2;
 
 // A tree's place in metres, and what kind it is when the map knows: 1 a conifer, 2 a fruit
-// tree (0 not known). Then, when the surface models show it, its top and its crown's
+// tree, 3 an evergreen shrub (0 not known). Then, when the surface models show it, its top and its crown's
 // radius in metres (pipeline/tree_sizes.py) and its outline (how far it reaches in OUTLINE
 // directions, from the east anticlockwise, in hundredths of the radius); and when the summer
 // photo shows it, its crown's colour there (red, green, blue, 0 to 255).
@@ -176,14 +176,14 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   const real = new Map<number, number[]>(); // (indices into `trees`, by REAL_CELL)
   const REAL_CELL = 16;
   for (const [x, y, k, surveyedTop, radius, ...rest] of d.trees) {
-    const kind = k === 1 ? CONIFER : k === 2 ? 2 : 1;
+    const kind = k === 1 ? CONIFER : k === 3 ? SHRUB : k === 2 ? 2 : 1;
     // Prague's tallest trees are under 40 m. Above that the surface models measured
     // something else (a crane, a mast, a tower), and the crown's width with it: such a
     // tree gets a made-up size, like one that wasn't measured.
     const top = surveyedTop !== undefined && surveyedTop <= TALLEST_TREE ? surveyedTop : undefined;
     if (top !== undefined && radius !== undefined && radius > 0) {
-      trees.push([x, y, Math.min(Math.max(radius, 1.5), kind === 1 ? 9 : 5), kind, 1, false, top,
-        rest.length === OUTLINE + 3 ? rest.slice(OUTLINE) : undefined, rest.length >= OUTLINE ? rest.slice(0, OUTLINE) : undefined]);
+      trees.push([x, y, Math.min(Math.max(radius, kind === SHRUB ? 0.25 : 1.5), kind === 1 ? 9 : 5), kind, 1, false, top,
+        rest.length === OUTLINE + 3 ? rest.slice(OUTLINE) : undefined, rest.length >= OUTLINE ? rest.slice(0, OUTLINE) : undefined, k === 3]);
     } else if (top !== undefined && radius === 0) {
       // Lower than the surface models see a crown (tree_sizes.py gives it no radius): a
       // young tree, planted a few years ago, with a small crown on a thin stem.
@@ -261,7 +261,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     [new THREE.Color('#3f5e3a'), new THREE.Color('#34523a'), new THREE.Color('#4a6842')], // conifers
   ];
   const c = new THREE.Color();
-  trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline], i) => {
+  trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline, evergreen], i) => {
     // A shrub's crown sits on the ground, a little flattened.
     let h = kind === SHRUB ? rad * (0.42 + r() * 0.12) : rad * (1.6 + r() * 0.6) * tall;
     let deep = kind === SHRUB ? 0.65 + r() * 0.2 : (0.85 + r() * 0.3) * tall; // the crown's height to its width
@@ -302,7 +302,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     c.toArray(colours, i * 3);
     // (By where it stands, so the other trees' looks don't change.)
     const own = rng(Math.imul(Math.floor(x * 8), 73856093) ^ Math.imul(Math.floor(y * 8), 19349663));
-    yearly[i] = kind === CONIFER || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
+    yearly[i] = kind === CONIFER || evergreen || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
     // (How long its trunk is, for the shader: see STEM.)
     if ((kind === 1 || kind === 2) && rad > 0) yearly[i] += STEM.span * Math.min(STEM.most, Math.round(h / (rad * deep) / STEM.step));
   });

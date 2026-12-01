@@ -14,7 +14,7 @@ import faculty from '../assets/jana-palacha/faculty.json' with { type: 'json' };
 import oldTownTower from '../assets/bridge-towers/east.json' with { type: 'json' };
 import lesserTownTowers from '../assets/bridge-towers/west.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
-import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
+import type { Landmark, LandmarkFloor, MapIndex, TileJSON } from './contracts.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
 import { cutAway, shadeDancingGlass } from './shading.ts';
 
@@ -66,6 +66,36 @@ function placement(model: { origin: number[]; axis: number[] }, index: MapIndex)
   const [x, y] = proj4('EPSG:4326', crs, model.origin);
   const [ex, ey] = proj4('EPSG:4326', crs, model.axis);
   return { x, y, turn: Math.atan2(ey - y, ex - x) };
+}
+
+// Metres along the Ambrožova façade and back from its door. The fence is at
+// -3.72 and its gate is centred on zero. Heights follow the street photograph.
+type GardenPlant = [along: number, back: number, kind: 0 | 1 | 3, height: number, radius: number];
+const frontGarden: GardenPlant[] = [
+  // A tall deciduous tree on the left and tiered evergreens on the right.
+  [-4.6, -1.6, 0, 15.6, 2.85], [4.85, -1.65, 1, 4.8, 1.65], [9.6, -0.75, 1, 7.3, 2.0],
+  // Stagger the shrubs behind the pickets, either side of the entrance path.
+  [-6.6, -1.8, 3, 2.7, 1.52], [-3.6, -2.05, 3, 3.25, 1.55], [-2.15, -1.5, 3, 2.85, 1.05],
+  [2.4, -1.7, 3, 3.05, 1.18], [3.65, -1.9, 3, 3.35, 1.30], [6.45, -1.8, 3, 2.70, 1.45],
+  [7.95, -2.1, 3, 2.35, 1.18], [11.25, -1.4, 3, 2.6, 1.30],
+];
+
+export function ambrozovaGarden(tile: TileJSON, index: MapIndex): TileJSON {
+  const { x, y, turn } = placement(models.get('ambrozova')!, index);
+  const c = Math.cos(turn), s = Math.sin(turn);
+  const point = (u: number, v: number): Point2 => [x + u * c - v * s, y + u * s + v * c];
+  const bed = [point(-7.9, -3.72), point(12.55, -3.72), point(12.55, 0), point(-7.9, 0)];
+  // Replace scattered planting in this narrow strip. Ordinary city tree instances
+  // supply the seasonal crowns, terrain heights, shadows and trunk collisions.
+  const inside = (px: number, py: number) => {
+    const u = (px - x) * c + (py - y) * s, v = (py - y) * c - (px - x) * s;
+    return u >= -7.9 && u <= 12.55 && v >= -3.72 && v <= 0;
+  };
+  const planting = frontGarden.map(([u, v, kind, height, radius]): TileJSON['trees'][number] =>
+    [...point(u, v), kind, height, radius]);
+  return { ...tile, areas: { ...tile.areas, no_trees: [...(tile.areas.no_trees ?? []), [bed]] },
+    trees: [...tile.trees.filter(([px, py]) => !inside(px, py)), ...planting],
+    shrubs: tile.shrubs?.filter(([px, py]) => !inside(px, py)) };
 }
 
 // Place app-bundled landmarks even on maps that predate them. Keep courtyard
