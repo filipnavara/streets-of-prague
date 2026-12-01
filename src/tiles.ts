@@ -6,7 +6,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { customLandmark, landmarkFloors, withCastleLandmarks } from './customLandmark.ts';
+import { customLandmark, hasCustomFloor, landmarkFloors, withCastleLandmarks } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -115,6 +115,7 @@ interface Picks {
 interface TileMeshes { shelterPrints: THREE.Mesh | null; group: THREE.Group; surfaces: Surfaces; own: THREE.Mesh[]; smoke: THREE.Object3D | null }
 interface Tile {
   k: string; i: number; j: number; box: Bounds; passages: TilePassage[]; raised: Point2[][][];
+  authoredPassages?: Polygons;
   grid: Grid; trunkCells: LandResult['trunkCells']; levels: TileLevel[];
   cars: Car[]; ms: Record<string, number>;
   // Drawn only near the view (see TileWorld.update): `shown` says it should be,
@@ -650,7 +651,8 @@ export class TileWorld {
     for (const tile of want) if (!this.passageRooms.has(tile)) {
       const job = this.workers.submit('passage', () => ({
         paths: tileOpenings(tile.source.t), houses: tile.source.t.buildings.filter(b => !(b.minh >= RAISED) && b.h >= 3.25),
-        landmarks: tile.source.hide.filter(rings => !tile.source.marks.some(l => l.mapPassages && l.polygons.includes(rings))),
+        landmarks: tile.source.hide.filter(rings => !tile.source.marks.some(l => l.mapPassages && l.polygons.includes(rings)))
+          .concat(tile.authoredPassages ?? []),
         box: tile.box, ground: tile.source.ground, facades: this.facadesNear(tile),
       }), [], 'optional');
       const room: PassageRoom = { cancel: job.cancel };
@@ -1913,10 +1915,11 @@ export class TileWorld {
     // along with this one.
     const early = this.shown.has(k) ? this.meshJobs(k, source) : null;
     early?.catch(() => {});
-    const arcadeSite = marks.find(l => l.name === 'tancici' || l.name === 'obecni');
+    const arcadeSite = marks.find(hasCustomFloor);
     const arcade = arcadeSite && await this.loadLandmark(arcadeSite);
+    const landmarkFloor = arcade ? landmarkFloors.get(arcade) : undefined;
     const landJob = this.workers.run('land', {
-      landmarkFloor: arcade ? landmarkFloors.get(arcade) : undefined,
+      landmarkFloor,
       replacedCityWalls: marks.some(l => l.cityWall) ? marks.flatMap(l => l.cityWall ? [l.cityWall] : []) : undefined,
       data: { size: data.size, origin: data.origin, areas: withPatches(t), roads: t.roads, buildings: outlines, walls: t.walls, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped, bbox: this.index.bbox_wgs84, sheds: t.sheds ?? [], trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, mapped: new Float32Array(mapped), signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined, directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined, passages: t.passages || [], levels: !!tileLevels, crossers, stepEdges: !location.search.includes('nostepedges'),
         walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings })), ...newsstands.footprints], furnitureEnabled, newsstands: newsstands.spots },
@@ -1995,6 +1998,9 @@ export class TileWorld {
     const handrails = underpass ? bridgeStairRails(underpass, this.ref) : null;
     const stairwells = stationStairwells(own, shade?.sample, this.ref);
     const tile: Tile = {
+      // The pavement can extend into a courtyard hole in the building mask.
+      // Leave that space open even when the older OSM passage ends inside it.
+      authoredPassages: landmarkFloor && [...landmarkFloor.pavement, ...landmarkFloor.walls],
       k, i: t.i, j: t.j, box: t.box, passages: t.passages || [], raised: t.buildings.filter((b) => !grounded(b)).map((b) => b.rings), grid, trunkCells: land.trunkCells, levels: onLevels, cars, ms,
       source, shown: false, dressing: null, drawn: null, drawMs: {}, drawAfter: 0, fixtures: [walls, ...(handrails ? [handrails] : []), fenceRows.fence, fenceRows.hedge, fenceRows.rail, fenceRows.railing, fenceRows.chain, ...(sheds ? [sheds] : []), ...wires, ...lights, ...statues, ...stairwells],
       ticketMachines: land.furniture.spots.filter(p => p.kind === KIND.ticketMachine || p.kind === KIND.touchTicketMachine),

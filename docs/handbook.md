@@ -611,13 +611,22 @@ tile-worker job and released on returning overhead.
 Streets mapped through a building (`tunnel=building_passage`, a průjezd) get an
 arched opening and a vault over plastered walls on a stone plinth, with a stone
 surround at each end and a lantern under the crown. Drive or walk under the two
-arches at the end of Smetanovo nábřeží by Křižovnické náměstí, or through the
-gateway from Letenská into Josefská. A pavement mapped beside the road under the
+arches at the end of Smetanovo nábřeží by Křižovnické náměstí. A pavement mapped beside the road under the
 same arch widens that arch, but the vault stays inside the houses the road runs
 through, so it doesn't spill onto a neighbour's pavement where OSM's outlines overlap
 the street. Two roads either side of a pillar stay two arches.
-Tram tracks alone don't open a building, because where they really pass through
-one a road is mapped with them. The vault's shape and the finishes are inferred.
+The standard vault and finishes are inferred from the mapped pedestrian or road passage.
+
+On the approach to Letenská from Malostranské náměstí, the three passages through
+Oettingenský palác have their own model. On the right, pedestrians go through an
+arched doorway, cross a small open courtyard and pass under the east wing. The
+middle carriageway has a square-headed entrance on Josefská and a vaulted ceiling
+inside. On the left, the tram follows the rails beside St Thomas, under a narrow
+arch, through an open stretch and under the connecting gallery. The two maps
+share the palace exterior, interior walls and collision outlines. To rebuild them
+from cached IPR sheet `BD3_Prah_7-1.gml`, run
+`uv run --project pipeline python assets/letenska/build.py`.
+[Landmark sources](../assets/SOURCES.md#letenská-passages)
 
 A mapped passage often stops short of the façade, and a tile's copy of it stops at
 the tile's edge. Its loose ends are carried on until they leave the building (up to

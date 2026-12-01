@@ -3,6 +3,7 @@ import proj4 from 'proj4';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
 import city from '../assets/city-landmarks/placement.json' with { type: 'json' };
+import letenska from '../assets/letenska/placement.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
 import { stairWallSurface } from './roadSurfaces.ts';
@@ -36,7 +37,12 @@ const models = new Map([
 
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
-const placedSites: typeof castle = [...castle, ...city];
+models.set(letenska.name, { ...letenska, file: 'letenska.glb' });
+const placedSites: typeof castle = [...castle, ...city, letenska];
+
+// These meshes supply the walls and open pavement at street level.
+const customFloors = new Set(['obecni', 'tancici', letenska.name]);
+export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
   const [w, s, e, n] = index.bbox_wgs84;
@@ -74,7 +80,8 @@ export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landma
       for (let i = Math.min(...is); i <= Math.max(...is); i++)
         for (let j = Math.min(...js); j <= Math.max(...js); j++) tiles.add(`${i}_${j}`);
     }
-    result.push({ name: site.name, home, tiles: [...tiles], polygons, cityWall, stairGround, mapPassages: site.name !== 'vit' && site.name !== 'st-george' });
+    result.push({ name: site.name, home, tiles: [...tiles], polygons, cityWall, stairGround,
+      mapPassages: !hasCustomFloor(site) && site.name !== 'vit' && site.name !== 'st-george' });
   }
   return result;
 }

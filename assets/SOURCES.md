@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Letenská passages
+
+The model of Oettingenský palác and its connection to St Thomas uses the IPR Praha CityGML survey, sheet `BD3_Prah_7-1`. The passage axes follow the game's OpenStreetMap road, footway and tram data. Exterior and passage photographs guided the shape of the vaults, the breaks in the ceilings and the Josefská façade. Surface materials and enamel signs are generated for the game. The interior measurements between the surveyed façades are approximate. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [National Heritage Institute description](https://pamatkovykatalog.cz/oettingensky-palac-15634367) · [Passage photographs, Our Beautiful Prague](https://www.ourbeautifulprague.com/oettingen-palace/)
+
 ## Municipal House and Powder Gate
 
 The two buildings share a model. Prašná brána’s portals, vault and turrets follow the tower’s measured exterior and photographic references. Obecní dům’s walls and roofs adapt the IPR CityGML survey. The entrance canopy and the enclosed gallery connecting the two buildings were modelled separately. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Powder Gate reference photograph](https://commons.wikimedia.org/wiki/File:Prag,_Pulverturm_--_2019_--_6605.jpg) · [Municipal House, Prague City Tourism](https://prague.eu/en/objevujte/municipal-house-obecni-dum/)
