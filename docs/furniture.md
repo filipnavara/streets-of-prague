@@ -118,8 +118,8 @@ stop nobody (`FLAT_FURNITURE`). A bike stand of `capacity` n becomes a row of
 n/2 inverted Us; a collection point one container per kind it takes, in Prague's
 colours (green and white glass bells, blue paper, yellow plastic, orange cartons, grey
 metal); a mapped row of bollards one every 1.6 m. The pipeline turns each item square to
-the nearest mapped way, its local +z towards it. The main thread loads the file with the
-lamp survey's three-second deadline and hands each tile the items whose points are in
+the nearest mapped way, its local +z towards it. The world requests the file once at startup for both furniture and wall plaques,
+with a ten-second deadline. It hands each tile the items whose points are in
 it; the land worker leaves out those inside a building or on the game's carriageway
 (`mappedSpots`, `src/map/furniture.ts`). A post box mapped within 1.2 m of a building
 hangs on its wall instead of standing on a post. They share the furniture kinds'

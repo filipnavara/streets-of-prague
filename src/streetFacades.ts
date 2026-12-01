@@ -94,9 +94,9 @@ export class StreetFacades {
   private flights = new Map<number, Flight[]>();
   // `data`: the URL of a file of the area's data (dataUrl(area, file)). Its shops.json says
   // which bays are shops, addresses.json the house numbers; none of either without it.
-  constructor(scene: THREE.Scene, workers: TileWorkers, data?: (file: string) => string, groundAt: GroundAt = () => NaN, paved = (_x: number, _y: number) => false) {
+  constructor(scene: THREE.Scene, workers: TileWorkers, data?: (file: string) => string, groundAt: GroundAt = () => NaN, paved = (_x: number, _y: number) => false, furnitureFile?: Promise<unknown>) {
     this.scene = scene; this.workers = workers; this.groundAt = groundAt; this.paved = paved;
-    this.frontages = new MappedFrontages(data?.('shops.json'), data?.('street-furniture.json'));
+    this.frontages = new MappedFrontages(data?.('shops.json'), furnitureFile ?? data?.('street-furniture.json'));
     if (data) this.numbers = new HouseNumbers(data);
     // Walls queued while the shops were still on their way go out once they're here.
     void this.frontages.ready.then(() => this.pump());

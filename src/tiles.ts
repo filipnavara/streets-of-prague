@@ -76,7 +76,7 @@ import { shelterPrintMesh } from './streetPrints.ts';
 import { KIND, type FurnitureSpot } from './map/furniture.ts';
 import { placePublicSeating } from './map/publicSeating.ts';
 import { placeNewsstands } from './map/newsstands.ts';
-import { mappedFurniture } from './mappedFurniture.ts';
+import { furniturePoints, readStreetFurniture } from './mappedFurniture.ts';
 import { loadTrafficSigns, signMesh, lightSigns, directionMesh, mountOnWalls } from './signs.ts';
 import type { TrafficSigns } from './signs.ts';
 // A tile's direction signs have a material and canvas of their own.
@@ -868,6 +868,8 @@ export class TileWorld {
     this.dressing = new Set();
     this.drawTimes = [];
     this.retry = new Map(); // key → when to try a tile that failed again
+    const furnitureFile = readStreetFurniture(dataUrl(area, 'street-furniture.json'));
+    this.furnitureMapped = furnitureFile.then(furniturePoints);
     this.workers = new TileWorkers();
     this.facades = new StreetFacades(this.scene, this.workers, file => dataUrl(area, file), (x, y) => this.tileAt(x, y)?.sample?.(x, y) ?? NaN, (x, y) => {
       const tile = this.tileAt(x, y);
@@ -875,7 +877,7 @@ export class TileWorld {
       const { roads, areas } = tile.source.t;
       return [roads.pavement, roads.pavement_asphalt, roads.path, areas.square, areas.square_setts, areas.square_asphalt, areas.cover_paving]
         .some(polys => polys?.some(poly => inPoly(x, y, poly)));
-    });
+    }, furnitureFile);
     this.buildTimes = [];
     this.skyTotals = { coalesced: 0, cancelled: 0 };
     // Landmarks from IPR's photorealistic mesh, where the area has any (?osm: none).
@@ -885,7 +887,6 @@ export class TileWorld {
     this.landmarkModels = new Map();
     // A stable survey source, independent of the live post index and load order.
     this.furnitureReserved = furnitureSurvey(dataUrl(area, 'lamps.bin.gz'));
-    this.furnitureMapped = mappedFurniture(dataUrl(area, 'street-furniture.json'));
     this.trafficSigns = loadTrafficSigns(dataUrl(area, 'traffic-signs.json'));
     // Collision lookups across tiles; anywhere not loaded counts as solid.
     // Game y = 0 is this height above sea level (IPR buildings are stored against it).

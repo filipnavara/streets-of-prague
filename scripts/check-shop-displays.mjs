@@ -55,3 +55,22 @@ manager.update(true,8,1,3,true,false); assert.equal(display.visible,false,'stock
 manager.update(true,8,1,3,true,true); assert.equal(display.visible,true,'stock returns when shop opens');
 manager.drop(base); assert.equal(display.parent,null,'tile unload removes the display');
 console.log('Verified mapped trades, door and sidewalk clearance, model footprints, trading hours, and tile unload.');
+
+// Both consumers use the same request and JSON result for the citywide furniture file.
+{
+  const { readStreetFurniture, furniturePoints } = await import('../src/mappedFurniture.ts');
+  const { MappedFrontages } = await import('../src/mappedFrontages.ts');
+  const original = globalThis.fetch, requests = [];
+  globalThis.fetch = async url => {
+    requests.push(url);
+    return Response.json(url === 'furniture' ? { kinds: ['Z-BOX'], points: [[10, 5, 0, 0]], plaques: [[0, 0, 0, 2]] } : { shops: [], trades: [] });
+  };
+  try {
+    const file = readStreetFurniture('furniture'), frontages = new MappedFrontages('shops', file);
+    const points = furniturePoints(await file);
+    await frontages.ready;
+    assert.equal(points.length, 4);
+    assert.deepEqual(requests, ['furniture', 'shops']);
+    assert.equal(await readStreetFurniture('slow', 15, () => new Promise(() => {})), null);
+  } finally { globalThis.fetch = original; }
+}

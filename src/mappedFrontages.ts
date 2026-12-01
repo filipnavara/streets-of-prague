@@ -35,10 +35,11 @@ export class MappedFrontages {
   settled = false;
   // `url`: the area's shops.json (dataUrl(area, 'shops.json')); `furniture`: its
   // street-furniture.json, for the plaques.
-  constructor(url?: string, furniture?: string) {
+  constructor(url?: string, furniture?: string | Promise<unknown>) {
     if (!url) { this.settled = true; this.ready = Promise.resolve(); return; }
     const get = (u?: string) => u ? fetch(u).then(r => (r.ok ? r.json() as Promise<unknown> : null)).catch(() => null) : Promise.resolve(null);
-    const load = Promise.all([get(url).then(d => this.read(d)), get(furniture).then(d => {
+    const furnitureFile = typeof furniture === 'string' ? get(furniture) : furniture ?? Promise.resolve(null);
+    const load = Promise.all([get(url).then(d => this.read(d)), furnitureFile.then(d => {
       const rows = (d as { plaques?: unknown } | null)?.plaques;
       if (Array.isArray(rows)) for (const r of rows) if (Array.isArray(r)) this.plaques.add(r[0], r[1], r[2], r[3], true);
     })]).catch(() => {});
