@@ -1,0 +1,17 @@
+relation/128154	U Zlatého jednorožce
+relation/4444474	U Modré hvězdy
+relation/4444475	U Červené lišky
+relation/5652978	U Čápů
+way/173673025	U Zlatého anděla
+way/173673048	U Vola
+way/173673212	Staroměstské náměstí 28
+way/27375019	Staroměstské náměstí 22–23 wing
+way/27375020	Staroměstské náměstí 22–23 wing
+way/27375021	Staroměstské náměstí 21
+way/27859033	U Minuty
+way/27859034	U Zlatého rohu
+way/27859067	Na Kamenci
+way/34114708	Dům U Lazara
+way/34114709	U Kamenného stolu
+way/34114710	U Kamenného beránka
+way/34114711	Štorchův dům

@@ -1,17 +1,19 @@
 """Rebuild the Old Town Square GLBs from the Prague survey shells and local photo panels."""
 
 import argparse
-from PIL import Image
-from craft import Atlas, Building, HERE, ROOT, NAMES, survey
+
 import churches
 import column
 import hall
+from craft import HERE, NAMES, ROOT, Atlas, Building, survey
+from hall_fronts import textures as hall_textures
+from PIL import Image
 
 ASSETS = {
     "radnice": (
-        hall.PANELS,
+        (),
         hall.build,
-        "Dietmar Rabich, Yair Haklai, Jorge Láscar, PatrikPaprika, Sajjadmrt",
+        "CAPTAIN RAJU, Francesco Lombardi, Pucikjan, Dietmar Rabich, Jorge Láscar, PatrikPaprika, Sajjadmrt",
     ),
     "tyn": (churches.TYN_PANELS, churches.tyn, "Dennis Jarvis"),
     "mikulas": (churches.NICHOLAS_PANELS, churches.nicholas, "Petr Šmerkl, Wikipedia"),
@@ -22,7 +24,10 @@ ASSETS = {
 def build(name):
     panels, sculpt, photographers = ASSETS[name]
     images = {key: Image.open(HERE / f"{key}.webp").convert("RGB") for key in panels}
-    if name == "sloup":
+    if name == "radnice":
+        mesh = Building(hall_textures())
+        sculpt(mesh)
+    elif name == "sloup":
         mesh = Building(Atlas(1024, images))
         sculpt(mesh)
     else:

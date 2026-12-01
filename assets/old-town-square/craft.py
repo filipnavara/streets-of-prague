@@ -1,6 +1,7 @@
 """Metre-scale geometry, texture packing and survey-shell import for Old Town Square."""
 
 import io
+import json
 import math
 import sys
 from pathlib import Path
@@ -78,6 +79,30 @@ class Atlas:
     def uv(self, key, t):
         x, y, w, h = self.tiles[key]
         return (x + w * t[0]) / self.image.width, (y + h * t[1]) / self.image.height
+
+
+def square_crs():
+    """Metric projection used by the full-city map containing the survey."""
+    index = json.loads((ROOT / "public/data/praha_now/index.json").read_text())
+    w, s, e, n = index["bbox_wgs84"]
+    return f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +ellps=WGS84 +units=m"
+
+
+def survey_buildings(ids):
+    """Select complete CityGML solids, retaining their holes and original face order."""
+    from ipr_buildings import buildings
+
+    remaining = set(ids)
+    selected = {}
+    for ident, faces in buildings(ROOT / "pipeline/.cache/ipr/BD3_Prah_7-1.gml"):
+        if ident in remaining:
+            selected[ident] = faces
+            remaining.remove(ident)
+            if not remaining:
+                break
+    if remaining:
+        raise ValueError(f"Missing Old Town Square survey buildings: {sorted(remaining)}")
+    return selected
 
 
 def survey(name, frame=None):

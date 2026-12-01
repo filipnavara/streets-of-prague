@@ -4,6 +4,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
 import city from '../assets/city-landmarks/placement.json' with { type: 'json' };
 import monuments from '../assets/square-monuments/placement.json' with { type: 'json' };
+import westFrontage from '../assets/old-town-square/west/placement.json' with { type: 'json' };
+import northFrontage from '../assets/old-town-square/north/placement.json' with { type: 'json' };
+import eastFrontage from '../assets/old-town-square/east/placement.json' with { type: 'json' };
+import southFrontage from '../assets/old-town-square/south/placement.json' with { type: 'json' };
 import letenska from '../assets/letenska/placement.json' with { type: 'json' };
 import petrin from '../assets/petrin-tower/placement.json' with { type: 'json' };
 import manes from '../assets/manes/placement.json' with { type: 'json' };
@@ -44,6 +48,8 @@ const models = new Map([
     origin: [14.42130505449, 50.08737675359], axis: [14.42260032244, 50.08771402386] }],
 ]);
 
+const squareHouses = [...northFrontage, ...eastFrontage, ...southFrontage, ...westFrontage];
+for (const site of squareHouses) models.set(site.name, { ...site, file: `old-town-square/${site.name}.glb` });
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
 for (const site of monuments) models.set(site.name, { ...site, file: `square-monuments/${site.name}.glb` });
@@ -53,7 +59,7 @@ for (const site of [letenska, petrin, manes, pool, smetanovo, rudolfinum, facult
 type PlacedSite = (typeof castle)[number] & { walkway?: typeof smetanovo.walkway; solid?: boolean };
 models.set(oldTownTower.name, { ...oldTownTower, file: 'old-town-bridge-tower.glb' });
 models.set(lesserTownTowers.name, { ...lesserTownTowers, file: 'lesser-town-bridge-towers.glb' });
-const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
+const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHouses, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name, faculty.name,
