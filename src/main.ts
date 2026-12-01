@@ -171,6 +171,7 @@ import { Minimap, minimapOn } from './minimap.ts';
 import { PLACES as NAMED_PLACES } from './taxi.ts';
 import * as telemetry from './telemetry.ts';
 import { Birds, BIRDS } from './birds.ts';
+import { FarmersMarkets } from './farmersMarkets.ts';
 import { Terraces } from './terraces.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { Hitches } from './hitches.ts';
@@ -690,6 +691,9 @@ async function main() {
   const beacons = new Beacons(scene);
   const birds = new Birds(scene);
   const terraces = new Terraces(scene, AREA);
+  const localProjection = `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
+  const farmersMarkets = anywhere ? null : new FarmersMarkets(scene, (lon, lat) =>
+    proj4('EPSG:4326', localProjection, [lon, lat]) as [number, number], world);
   const birdsView = {
     x: 0, y: 0, radius: 0, height: 0, dark: 0, rain: 0, snow: 0,
     ground: (x: number, y: number) => world.heightAt(x, y), water: (x: number, y: number) => !!world.waterAt(x, y),
@@ -3479,6 +3483,7 @@ async function main() {
     eyes && weather.now.rain > .01 ? weatherFx.sheltered : undefined);
     birds.update(dt, Object.assign(birdsView, { x: camPos.x, y: -camPos.z, radius: viewRadius(), height: eyes ? 1000 : height, dark: sky.dark, rain: weather.now.rain, snow: weather.now.snow }),
       fromStreet ? near : undefined);
+    farmersMarkets?.update(dt, clock.day, clock.hour, season.day);
     terraces.update(dt, Object.assign(terraceView, { x: camPos.x, y: -camPos.z, radius: viewRadius(), day: season.day }),
       fromStreet ? STREET_QUALITY.carReach : 0);
     police.render(ground, time.value, fromStreet ? near : undefined);
