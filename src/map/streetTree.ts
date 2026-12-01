@@ -176,6 +176,9 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
   // in vegetation.ts run from 0.5 at the top to -0.08 at the rim).
   const dome = (d: number) => 0.6 - 0.62 * Math.pow(Math.min(d, 1.15), 1.7);
   const at = new THREE.Vector3(), out = new THREE.Vector3(), grown = new THREE.Vector3(), across = new THREE.Vector3(), corner = new THREE.Vector3(), n = new THREE.Vector3(), round = new THREE.Vector3();
+  // Three uneven spray tips interrupt a shrub's dome. Each instance turns the clump
+  // a different way, while the existing cards still cover the middle in street views.
+  const shootTip = (a: number) => skirt.length ? 0.12 * Math.sin(3 * a + 0.6) + 0.065 * Math.cos(2 * a) : 0;
   rings.forEach((count, ring) => {
     const d0 = rings.length > 1 ? (ring / (rings.length - 1)) * 0.74 : 0, turn = r() * Math.PI * 2;
     for (let i = 0; i < count; i++) {
@@ -186,7 +189,7 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
       const slope = (dome(d + 0.2) - dome(d)) / 0.2;
       grown.copy(out).applyAxisAngle(new THREE.Vector3(0, 1, 0), (r() - 0.5) * 0.9).setY(slope * 0.8 + 0.08).normalize();
       across.set(-grown.z, (r() - 0.5) * 0.3, grown.x).normalize();
-      at.copy(out).multiplyScalar(d).setY(dome(d) + lift);
+      at.copy(out).multiplyScalar(d).setY(dome(d) + lift + shootTip(a) * d);
       const own = r(), flip = r() < 0.5, first = pos.length / 3;
       for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
         corner.copy(at).addScaledVector(grown, (cy - 0.12) * size).addScaledVector(across, cx * size * 0.5);
@@ -212,7 +215,7 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
       out.set(Math.cos(a), 0, Math.sin(a));
       grown.copy(out).applyAxisAngle(new THREE.Vector3(0, 1, 0), (r() - 0.5) * 1.0).setY((0.6 + r() * 0.75) * (1 - 0.15 * f)).normalize();
       across.set(-grown.z, (r() - 0.5) * 0.4, grown.x).normalize();
-      at.copy(out).multiplyScalar(d).setY(y + (r() - 0.5) * 0.1);
+      at.copy(out).multiplyScalar(d * (1 + shootTip(a) - 0.48 * f)).setY(y + shootTip(a) * (1 - f) + (r() - 0.5) * 0.1);
       const own = r(), flip = r() < 0.5, first = pos.length / 3;
       for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
         corner.copy(at).addScaledVector(grown, (cy - 0.12) * size).addScaledVector(across, cx * size * 0.5);

@@ -1404,7 +1404,10 @@ The metro ride uses its overhead cutaway camera.
   too. Nearby trees stay detailed on every side for their shadows. Turning
   reveals the boughs ahead, and looking steeply into the canopy restores the
   full circle of street trees.
-  Shrubs there are a body of the same sprays, and
+  Surveyed shrub beds grow in patches of low, spreading and taller bushes. Crowns
+  taper at bed edges beside paths. On unsurveyed park grass, small groups can grow
+  near existing crowns, leaving open grass between stands and beside paths.
+  At street level the shrubs are a body of leaf sprays, and
   conifers get whorls of spruce boughs laid over their plain tiers (`canopyGeometry`,
   `coniferGeometry`; `TreePool.canopy`). On High and Ultra the view from above has them too: sprays
   laid like shingles over every broadleaf crown's tufts, which keep its shape, shade and

@@ -3,7 +3,7 @@ import { mirrored } from '../mirror.ts';
 import { Grid, fillPolys, strokeLines, rng } from './geo.ts';
 import { cutAway, NOISE, NOISE_GLSL, LEAVES, SNOW, WET, BARE, SEASON } from '../shading.ts';
 import { PITCH_KINDS } from './pitches.ts';
-import { scatterWoods, edgeShrubs, conifer, toBand, WOOD, PARK, GROVE, SHRUB, CONIFER, CONIFERS } from './woodScatter.ts';
+import { scatterWoods, edgeShrubs, valueNoise, conifer, toBand, WOOD, PARK, GROVE, SHRUB, CONIFER, CONIFERS } from './woodScatter.ts';
 import type { Tree, Standing } from './woodScatter.ts';
 import type { Geo, GeoData, Point2, Polygons } from './geo.ts';
 
@@ -184,11 +184,12 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     if (top !== undefined && radius !== undefined && radius > 0) {
       trees.push([x, y, Math.min(Math.max(radius, kind === SHRUB ? 0.25 : 1.5), kind === 1 ? 9 : 5), kind, 1, false, top,
         rest.length === OUTLINE + 3 ? rest.slice(OUTLINE) : undefined, rest.length >= OUTLINE ? rest.slice(0, OUTLINE) : undefined, k === 3]);
-    } else if (top !== undefined && radius === 0) {
+    } else if (kind !== SHRUB && top !== undefined && radius === 0) {
       // Lower than the surface models see a crown (tree_sizes.py gives it no radius): a
       // young tree, planted a few years ago, with a small crown on a thin stem.
       trees.push([x, y, (kind === CONIFER ? 1 : 1.2) + r() * 0.6, kind, 1, false, 4 + r() * 1.5]);
-    } else if (k === 1) trees.push([x, y, 2.6 + r() * 1.8, CONIFER]);
+    } else if (kind === SHRUB) trees.push([x, y, 0.9 + r() * 0.7, SHRUB, 1, false, undefined, undefined, undefined, true]);
+    else if (k === 1) trees.push([x, y, 2.6 + r() * 1.8, CONIFER]);
     else if (k === 2) trees.push([x, y, 1.7 + r() * 0.9, 2]);
     else trees.push([x, y, 3 + r() * 2.5, 1]);
     const cell = Math.floor(x / REAL_CELL) * 65536 + Math.floor(y / REAL_CELL);
@@ -233,16 +234,30 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   if (canopy) canopyTrees(geo, grid, trees, standing);
   // Surveyed groups of shrubs, filled from a lattice fixed to the map, and the single ones.
   // A tile with very large shrubberies gets fewer, larger shrubs: never more than MAX_BUSHES.
-  const BUSH = 2.2, MAX_BUSHES = 500, found: [number, number, number, number][] = [];
-  for (let j = Math.ceil(geo.minY / BUSH); j * BUSH < geo.maxY; j++) {
-    for (let i = Math.ceil(geo.minX / BUSH); i * BUSH < geo.maxX; i++) {
-      const g = rng(Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ 0x3e71);
-      const x = (i + 0.2 + g() * 0.6) * BUSH, y = (j + 0.2 + g() * 0.6) * BUSH;
-      if (grid.at(x, y) === SHRUBBERY) found.push([x, y, 1.1 + g() * 0.6, g()]);
+  const BUSH = 2.2, MAX_BUSHES = 500, found: [number, number, number][] = [];
+  if (d.areas.ipr_shrubs?.length) {
+    for (let j = Math.floor(geo.minY / BUSH); j * BUSH < geo.maxY; j++) {
+      for (let i = Math.floor(geo.minX / BUSH); i * BUSH < geo.maxX; i++) {
+        const g = rng(Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ 0x3e71);
+        const x = (i + 0.12 + g() * 0.76) * BUSH, y = (j + 0.12 + g() * 0.76) * BUSH;
+        if (x >= geo.minX && x < geo.maxX && y >= geo.minY && y < geo.maxY && grid.at(x, y) === SHRUBBERY) found.push([x, y, g()]);
+      }
     }
   }
-  const keep = Math.min(1, MAX_BUSHES / Math.max(1, found.length)), grow = Math.min(1.8, 1 / Math.sqrt(keep));
-  for (const [x, y, rad, pick] of found) if (pick < keep) trees.push([x, y, rad * grow, SHRUB]);
+  const grow = Math.min(1.8, Math.sqrt(Math.max(1, found.length / MAX_BUSHES)));
+  if (found.length > MAX_BUSHES) found.sort((a, b) => a[2] - b[2]).length = MAX_BUSHES;
+  for (const [x, y] of found) {
+    // Neighbouring bushes form a stand. Its middle rises above the shorter edging plants.
+    let radius = (1 + valueNoise(x, y, 8, 0xb051)) * grow;
+    for (let k = 0; k < 8; k++) {
+      const dx = Math.cos(k * Math.PI / 4), dy = Math.sin(k * Math.PI / 4);
+      for (let reach = 0.75; reach < radius; reach += 0.5) {
+        const land = grid.at(x + dx * reach, y + dy * reach);
+        if (land !== SHRUBBERY && land !== 255) { radius = reach; break; }
+      }
+    }
+    trees.push([x, y, radius, SHRUB]);
+  }
   for (const [x, y] of d.shrubs ?? []) trees.push([x, y, 0.9 + r() * 0.7, SHRUB]);
 
   // The big crowns, the shrubs, then the conifers, last: each has its own mesh.
@@ -263,13 +278,17 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   const c = new THREE.Color();
   trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline, evergreen], i) => {
     // A shrub's crown sits on the ground, a little flattened.
-    let h = kind === SHRUB ? rad * (0.42 + r() * 0.12) : rad * (1.6 + r() * 0.6) * tall;
-    let deep = kind === SHRUB ? 0.65 + r() * 0.2 : (0.85 + r() * 0.3) * tall; // the crown's height to its width
-    // The crown's top is 0.75 of its height above its centre (a conifer's, 1.4).
+    const habit = kind === SHRUB ? valueNoise(x, y, 7, 0x617b) : 0;
+    let h = kind === SHRUB ? 0 : rad * (1.6 + r() * 0.6) * tall;
+    let deep = kind === SHRUB ? 0.49 + habit * 0.72 + r() * 0.12 : (0.85 + r() * 0.3) * tall;
     const above = kind === CONIFER ? 1.4 : 0.75;
-    if (measured !== undefined) {
-      // A measured tree: its top where the surface models have it, and a tall tree's crown
-      // deeper than wide, about half its height (a conifer's, more).
+    if (kind === SHRUB) {
+      // The lower leaf sprays start 0.46 crown heights below the centre. Set their
+      // roots just inside the soil, including when the survey gives the bush's top.
+      const root = 0.37;
+      if (measured !== undefined) deep = Math.max(0.1, measured) / ((above + root) * rad);
+      h = root * deep * rad;
+    } else if (measured !== undefined) {
       deep = Math.min(1.8, Math.max(deep, measured * (kind === CONIFER ? 0.35 : 0.27) / (above * rad)));
       h = Math.max(measured - above * deep * rad, 0.5 * rad);
     }
@@ -291,6 +310,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     }
     const w = rad * (0.9 + r() * 0.2);
     sc.set(w, rad * deep, rad * (0.9 + r() * 0.2));
+    if (kind === SHRUB && !outline) sc.z *= 0.69 + 0.3 * habit;
     m.compose(p, q, sc);
     m.elements[13] += height(x, y);
     m.toArray(matrices, i * 16);
@@ -371,7 +391,15 @@ function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
   scatter(5.5, 0x2c9e, (x, y, g) => {
     if (g() > 0.1) return;
     const rad = 0.8 + g() * 0.9;
-    if (!clear(x, y, rad + 0.3, 1) || crowded(x, y, rad, 0.7)) return;
+    if (grid.at(x, y) === PARK) {
+      // Only small stands near existing crowns, with a grass shoulder around each bush.
+      if (standing(x, y) === 0 || valueNoise(x, y, 16, 0x593a) < 0.58 ||
+        !crowded(x, y, rad, 1.8) || crowded(x, y, rad, 0.65)) return;
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4;
+        if (grid.at(x + Math.cos(a) * (rad + 0.8), y + Math.sin(a) * (rad + 0.8)) !== PARK) return;
+      }
+    } else if (!clear(x, y, rad + 0.3, 1) || crowded(x, y, rad, 0.7)) return;
     trees.push([x, y, rad, SHRUB]);
     index(trees.length - 1);
   });
