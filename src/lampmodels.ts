@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { ball, box, cyl, emitting, merge, part, turned, type Part } from './lampGeometry.ts';
 
 // Prague's street lamps as small models, drawn instanced (lamps.ts). Each is built
 // facing +X, that being the way its arm points, towards the street; y is up, metres.
@@ -14,41 +14,6 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 const IRON = '#1f342b', IRON_LIGHT = '#2b4438', GLASS = '#a9bbb2', STEEL = '#9a9f9e', STEEL_DARK = '#6a6e6e'; // galvanised masts, a darker sleeve at the foot
 const HEAD_GREY = '#8a8e8f', LENS = '#d9d6c8', OPAL = '#e8e4d6';
-
-type Part = THREE.BufferGeometry;
-const part = (g: Part, colour: string, at: [number, number, number] = [0, 0, 0], scale?: [number, number, number], rotate?: [number, number, number]) => {
-  if (scale) g.scale(...scale);
-  if (rotate) { g.rotateX(rotate[0]); g.rotateY(rotate[1]); g.rotateZ(rotate[2]); }
-  g.translate(...at);
-  const c = new THREE.Color(colour), n = g.getAttribute('position').count, col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g.index ? g.toNonIndexed() : g;
-};
-const merge = (parts: Part[]) => {
-  const panes = parts.filter(p=>p.userData.pane);
-  const solid = panes.length ? parts.filter(p=>!p.userData.pane) : parts;
-  const ordered = panes.length ? [...solid,...panes] : parts;
-  for (const p of ordered) {
-    p.deleteAttribute('uv');
-    if (panes.length) {
-      const uv = new Float32Array(p.getAttribute('position').count*2);
-      for (let i=0;i<uv.length;i+=2) { uv[i]=p.userData.mantle ? .75 : .25; uv[i+1]=.5; }
-      p.setAttribute('uv',new THREE.BufferAttribute(uv,2));
-    }
-  }
-  const g = mergeGeometries(ordered, false);
-  if (panes.length) {
-    const count = solid.reduce((sum,p)=>sum+p.getAttribute('position').count,0);
-    g.addGroup(0,count,0);
-    g.addGroup(count,g.getAttribute('position').count-count,1);
-  }
-  parts.forEach((p) => p.dispose());
-  return g;
-};
-const cyl = (rt: number, rb: number, h: number, seg = 8) => new THREE.CylinderGeometry(rt, rb, h, seg);
-const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);
-const ball = (r: number) => new THREE.SphereGeometry(r, 8, 6);
 
 // A hexagonal glass lantern standing on `y`, its middle over (x, z): a base, six corner
 // bars round glass, a cap and a finial. `s` scales the whole.
@@ -73,7 +38,7 @@ function lantern(x: number, y: number, z: number, s = 1, detailed = false): Part
   return out;
 }
 
-// A clear lantern at pedestrian height. The four small mantles share the
+// A clear lantern at pedestrian height. The six small mantles share the
 // ironwork draw; only the six panes need a transparent pass.
 function streetLantern(x: number, y: number, z: number, scale: number) {
   const pieces: Part[] = [];
@@ -100,17 +65,19 @@ function streetLantern(x: number, y: number, z: number, scale: number) {
   ring(.077,.069,.021,.777,IRON_LIGHT);
   ring(.014,.074,.060,.817);
   pieces.push(part(ball(.018),IRON,[0,.859,0]));
+  // ELTODO HL 052-G: six burner socks under a white enamel reflector.
+  pieces.push(part(turned([[.542,.025],[.534,.151]], 6),'#dcdcd1'));
   const brass='#83754e';
   ring(.018,.043,.072,.100,brass,8);
   ring(.013,.016,.252,.257,brass,8);
   ring(.042,.038,.043,.374,'#595d4f',8);
   const mantle = [[0,0],[.017,.007],[.025,.028],[.024,.064],[.015,.081],[.012,.090]].map(([r,h])=>new THREE.Vector2(r,h));
-  for (let j=0;j<4;j++) {
-    const angle=.29+j*Math.PI/2, dx=.055*Math.cos(angle), dz=.055*Math.sin(angle);
+  for (let j=0;j<6;j++) {
+    const angle=.29+j*Math.PI/3, dx=.066*Math.cos(angle), dz=.066*Math.sin(angle);
     rod(new THREE.Vector3(0,.385,0),new THREE.Vector3(dx,.385,dz),.009,brass);
     pieces.push(part(cyl(.015,.014,.026,6),'#766d53',[dx,.371,dz]));
     const sock=part(new THREE.LatheGeometry(mantle,7),'#e9ddbb',[dx,.272,dz]);
-    sock.userData.mantle=true; pieces.push(sock);
+    pieces.push(emitting(sock));
   }
   const hook = part(new THREE.TorusGeometry(.027,.005,4,10),brass,[.112,.094,0]);
   pieces.push(hook);
@@ -122,6 +89,40 @@ function strut(top: number, reach: number, flip: number): Part {
   const drop = 0.32, len = Math.hypot(reach, drop), g = box(0.03, 0.03, len);
   g.rotateX(flip * Math.atan2(drop, reach));
   return part(g, IRON_LIGHT, [0, top - drop / 2, flip * reach / 2]);
+}
+
+// Curved cast-iron stays under a horizontal arm. The lower stem sweeps up to
+// the lamp socket and the returning curl leaves an opening above the stem.
+function scrollBracket(reach: number, drop: number): Part[] {
+  const stay = new THREE.CubicBezierCurve3(new THREE.Vector3(0, -drop, 0),
+    new THREE.Vector3(.18 * reach, -drop, 0), new THREE.Vector3(.74 * reach, -.03, 0), new THREE.Vector3(reach, 0, 0));
+  const curl = new THREE.CurvePath<THREE.Vector3>();
+  const p = (x: number, y: number) => new THREE.Vector3(x * reach, y * drop, 0);
+  curl.add(new THREE.CubicBezierCurve3(stay.getPoint(.74), p(.46, -.19), p(.24, -.06), p(.25, -.36)));
+  curl.add(new THREE.CubicBezierCurve3(p(.25, -.36), p(.26, -.57), p(.48, -.51), p(.41, -.32)));
+  return [part(new THREE.TubeGeometry(stay, 10, .020, 6, false), IRON),
+    part(new THREE.TubeGeometry(curl, 16, .014, 5, false), IRON_LIGHT)];
+}
+
+function castColumn(top: number, r: number, bridge = false): Part[] {
+  const foot = bridge ? .15 : .22;
+  const base = turned([[0, foot], [.06, foot], [.09, foot * .85], [.13, foot * .84],
+    [.145, foot * .92], [.17, foot * .92], [.20, foot * .78], [.45, foot * .72],
+    [.52, foot * .64], [.55, foot * .71], [.58, foot * .72], [.62, r * 1.45]], 12);
+  // Ten concave channels end inside the round collars at either end.
+  const shaft = turned([[.60, r * 1.48], [.69, r * 1.31], [.74, r * 1.31],
+    [top - .28, r * .82], [top - .21, r * .87]], 40);
+  const pos = shaft.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const theta = Math.atan2(pos.getX(i), pos.getZ(i));
+    const groove = .89 + .11 * Math.cos(theta * 10);
+    pos.setXYZ(i, pos.getX(i) * groove, pos.getY(i), pos.getZ(i) * groove);
+  }
+  shaft.computeVertexNormals();
+  const capital = turned([[top - .26, r * .82], [top - .24, r * 1.22], [top - .22, r * 1.22],
+    [top - .19, r * .87], [top - .14, r * .87], [top - .08, r * 1.43],
+    [top - .055, r * 1.56], [top - .035, r * 1.56], [top, r * 1.02], [top, 0]], 12);
+  return [part(base, IRON), part(shaft, IRON), part(capital, IRON_LIGHT)];
 }
 
 // The post of a cast-iron gas lamp up to `top`: plinth, fluted shaft with collars,
@@ -140,13 +141,14 @@ function ironPost(top: number, r = 0.075): Part[] {
 // Two lanterns on arms across the top of an iron post (the arms lie along z, over the
 // street's edge). Light at the lanterns' middles.
 export function gasPair(detailed = false): Part {
-  const top = 3.3, out = ironPost(top);
+  const top = 3.3, out = detailed ? castColumn(top, .075) : ironPost(top);
   out.push(part(new THREE.CapsuleGeometry(0.05, 0.06, 2, 6), IRON, [0, top + 0.06, 0]));
   out.push(part(ball(0.07), IRON, [0, top + 0.19, 0], [0.85, 1.25, 0.85]));
   out.push(part(box(0.13, 0.18, 0.1), IRON_LIGHT, [0, top - 0.02, 0]));
   out.push(part(box(0.04, 0.05, 1.3), IRON, [0, top + 0.03, 0]));
   for (const f of [-1, 1]) {
-    out.push(strut(top, 0.6, f));
+    if (detailed) out.push(...scrollBracket(.6, .41).map(g => g.rotateY(-f * Math.PI / 2).translate(0, top + .03, 0)));
+    else out.push(strut(top, 0.6, f));
     out.push(...lantern(0, top + 0.05, 0.6 * f, 1.2, detailed));
     out.push(part(cyl(0.02, 0.02, 0.1, 6), IRON, [0, top + 0.02, 0.6 * f]));
   }
@@ -155,7 +157,7 @@ export function gasPair(detailed = false): Part {
 
 // A single lantern on a shorter iron post, the lantern above the post's head.
 export function gasSingle(detailed = false): Part {
-  const top = 3.0, out = ironPost(top, 0.06);
+  const top = 3.0, out = detailed ? castColumn(top, .065) : ironPost(top, 0.06);
   out.push(part(ball(0.06), IRON_LIGHT, [0, top + 0.02, 0], [1.2, 0.9, 1.2]));
   out.push(part(cyl(0.05, 0.08, 0.09, 8), IRON, [0, top + 0.09, 0]));
   out.push(...lantern(0, top + 0.13, 0, 1.3, detailed));
@@ -166,10 +168,13 @@ export function gasSingle(detailed = false): Part {
 // on Charles Bridge. Light at the lantern's middle, `lift` + 3.1 m up.
 export function parapetLantern(lift: number, detailed = false): Part {
   const top = 2.6, out: Part[] = [];
-  out.push(part(cyl(0.13, 0.15, 0.12, 8), IRON, [0, 0.06, 0]));
-  out.push(part(cyl(0.08, 0.11, 0.5, 8), IRON, [0, 0.37, 0]));
-  out.push(part(cyl(0.05, 0.065, top - 0.6, 10), IRON, [0, (top + 0.6) / 2, 0]));
-  out.push(part(cyl(0.085, 0.085, 0.04, 8), IRON_LIGHT, [0, top - 0.1, 0]));
+  if (detailed) out.push(...castColumn(top, .052, true));
+  else {
+    out.push(part(cyl(0.13, 0.15, 0.12, 8), IRON, [0, 0.06, 0]));
+    out.push(part(cyl(0.08, 0.11, 0.5, 8), IRON, [0, 0.37, 0]));
+    out.push(part(cyl(0.05, 0.065, top - 0.6, 10), IRON, [0, (top + 0.6) / 2, 0]));
+    out.push(part(cyl(0.085, 0.085, 0.04, 8), IRON_LIGHT, [0, top - 0.1, 0]));
+  }
   out.push(part(cyl(0.05, 0.08, 0.09, 8), IRON, [0, top + 0.04, 0]));
   out.push(...lantern(0, top + 0.08, 0, 1.4, detailed));
   out.forEach((p) => p.translate(0, lift, 0));
@@ -181,9 +186,14 @@ export function wallLantern(detailed = false): Part {
   const out: Part[] = [];
   out.push(part(box(0.05, 0.4, 0.12), IRON, [0.025, 0, 0]));
   out.push(part(box(0.55, 0.035, 0.035), IRON, [0.3, 0.06, 0]));
-  const brace = box(0.4, 0.03, 0.03);
-  brace.rotateZ(Math.PI / 4);
-  out.push(part(brace, IRON_LIGHT, [0.2, -0.12, 0]));
+  if (detailed) {
+    out.push(...scrollBracket(.52, .31).map(g => g.translate(.03, .06, 0)));
+    out.push(part(box(.045, .54, .09), IRON_LIGHT, [.023, -.04, 0]));
+  } else {
+    const brace = box(0.4, 0.03, 0.03);
+    brace.rotateZ(Math.PI / 4);
+    out.push(part(brace, IRON_LIGHT, [0.2, -0.12, 0]));
+  }
   out.push(part(cyl(0.02, 0.02, 0.12, 6), IRON, [0.55, 0.12, 0]));
   out.push(...lantern(0.55, 0.18, 0, 1.2, detailed));
   out.forEach((p) => p.translate(0, 4.2, 0));

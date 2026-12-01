@@ -1,15 +1,20 @@
 import * as THREE from 'three';
 import { sendInstances } from './gpu.ts';
 
-// A small separate batch for each nearby type of gas post. Metal and mantles
-// share one draw, with a second for the clear panes. The overhead pole pages
-// keep their original geometry, material and instance budget.
+// Twenty nearby fixtures share their source models, with one instanced draw
+// per shape and light colour. Only gas lanterns need a second, clear-glass pass.
 const LIMIT = 20;
+const GAS = new THREE.Color(0xffd79b);
+type Model = () => THREE.BufferGeometry;
+
 export class CloseLanterns {
   street = false;
   private count = 0;
+  private level = 0;
   private batches = new Map<number, THREE.InstancedMesh>();
-  private body?: THREE.MeshStandardMaterial;
+  private geometries = new Map<Model, THREE.BufferGeometry>();
+  private bodies = new Map<THREE.Color, THREE.MeshStandardMaterial>();
+  private mask?: THREE.DataTexture;
   private panes?: THREE.MeshPhongMaterial;
 
   begin() {
@@ -17,32 +22,59 @@ export class CloseLanterns {
     for (const mesh of this.batches.values()) mesh.count = 0;
   }
 
-  add(kind: number, build: (() => THREE.BufferGeometry) | undefined, matrix: THREE.Matrix4, original: THREE.InstancedMesh, distance2: number) {
-    if (!this.street || !build || !original.parent || distance2 > 40**2 || this.count >= LIMIT) return false;
-    let mesh = this.batches.get(kind);
-    if (!mesh) {
-      if (!this.body) {
-        // The UV on the burner socks reads the light texel. Iron, brass and
-        // the post read black, so switching on at dusk only lights the mantles.
-        const mask = new THREE.DataTexture(new Uint8Array([0,0,0,255,255,255,255,255]),2,1);
-        mask.minFilter = mask.magFilter = THREE.NearestFilter; mask.needsUpdate = true;
-        this.body = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.52, metalness:.18,
-          emissive:0xffd79b, emissiveMap:mask, emissiveIntensity:0 });
-        this.panes = new THREE.MeshPhongMaterial({ vertexColors:true, transparent:true, opacity:.18, depthWrite:false,
-          shininess:72, specular:0xadb9b6, side:THREE.FrontSide });
+  private metal(colour: THREE.Color) {
+    let material = this.bodies.get(colour);
+    if (!material) {
+      // The luminous faces sample the white texel. The same geometry shows
+      // their unlit colours during the day, without lighting the metalwork.
+      if (!this.mask) {
+        this.mask = new THREE.DataTexture(new Uint8Array([0,0,0,255,255,255,255,255]), 2, 1);
+        this.mask.minFilter = this.mask.magFilter = THREE.NearestFilter;
+        this.mask.needsUpdate = true;
       }
-      mesh = new THREE.InstancedMesh(build(),[this.body,this.panes!],LIMIT);
-      mesh.name = 'Close gas lantern '+kind;
-      mesh.frustumCulled = false; mesh.count = 0;
-      mesh.layers.mask = original.layers.mask;
-      this.batches.set(kind,mesh); original.parent.add(mesh);
+      material = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.52, metalness:.18,
+        emissive:colour, emissiveMap:this.mask, emissiveIntensity:this.level });
+      this.bodies.set(colour, material);
     }
-    mesh.setMatrixAt(mesh.count++,matrix);
+    return material;
+  }
+
+  add(kind: number, build: Model | undefined, matrix: THREE.Matrix4, original: THREE.InstancedMesh, distance2: number, colour = GAS) {
+    if (!this.street || !build || !original.parent || distance2 > 40**2 || this.count >= LIMIT) return false;
+    const key = kind * 0x1000000 + colour.getHex();
+    let mesh = this.batches.get(key);
+    if (!mesh) {
+      let geometry = this.geometries.get(build);
+      if (!geometry) {
+        geometry = build();
+        this.geometries.set(build, geometry);
+      }
+      const body = this.metal(colour);
+      if (geometry.groups.length) {
+        this.panes ??= new THREE.MeshPhongMaterial({ vertexColors:true, transparent:true, opacity:.18, depthWrite:false,
+          shininess:72, specular:0xadb9b6, side:THREE.FrontSide });
+        mesh = new THREE.InstancedMesh(geometry, [body,this.panes], LIMIT);
+        mesh.name = 'Close gas lantern '+kind;
+      } else {
+        mesh = new THREE.InstancedMesh(geometry, body, LIMIT);
+        mesh.name = 'Close electric lamp '+kind+' '+colour.getHexString();
+      }
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      mesh.layers.mask = original.layers.mask;
+      this.batches.set(key, mesh);
+      original.parent.add(mesh);
+    }
+    mesh.setMatrixAt(mesh.count++, matrix);
     this.count++;
     return true;
   }
 
-  lit(amount: number) { if (this.body) this.body.emissiveIntensity = amount*2.8; }
+  lit(amount: number) {
+    if (this.level === amount * 2.8) return;
+    this.level = amount * 2.8;
+    for (const body of this.bodies.values()) body.emissiveIntensity = this.level;
+  }
 
   finish() {
     for (const mesh of this.batches.values()) {

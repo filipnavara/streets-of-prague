@@ -11,6 +11,7 @@ import { CLOUD, CLOUD_MAP, CLOUD_GLSL } from './clouds.ts';
 import { posts, type Post } from './posts.ts';
 import { looseFurniture } from './looseFurniture.ts';
 import { armLamp, gasPair, gasSingle, wallLantern, globeLamp, hungLamp, parapetLantern } from './lampmodels.ts';
+import { streetArm, streetGlobe, streetPendant } from './electricLampModels.ts';
 import { PARAPET } from './ground.ts';
 import { send, sendInstances } from './gpu.ts';
 import { LightFx } from './lightfx.ts';
@@ -229,13 +230,14 @@ const PAIRED_CABLE = 9; // two adjacent survey records, both rendered as ordinar
 // The models (lampmodels.ts) and where their lights are (x along the arm, y, z across it).
 // A kind's lamps take one by hash: the Old Town has big two-lantern gas posts and small
 // single lanterns both.
-const MODELS: { make: () => THREE.BufferGeometry; detailed?: () => THREE.BufferGeometry; glows: number[][] }[] = [
-  { make: () => armLamp(7.5), glows: [[1.68, 7.62, 0]] },
+type LampModel = () => THREE.BufferGeometry;
+const MODELS: { make: LampModel; detailed: LampModel; electric?: boolean; sodium?: LampModel; glows: number[][] }[] = [
+  { make: () => armLamp(7.5), detailed: () => streetArm(7.5,false), sodium: () => streetArm(7.5,true), electric: true, glows: [[1.68, 7.62, 0]] },
   { make: gasPair, detailed: () => gasPair(true), glows: [[0, 3.7, 0.6], [0, 3.7, -0.6]] },
   { make: gasSingle, detailed: () => gasSingle(true), glows: [[0, 3.5, 0]] },
   { make: wallLantern, detailed: () => wallLantern(true), glows: [[0.55, 4.7, 0]] },
-  { make: () => globeLamp(5.5), glows: [[0, 5.5, 0]] },
-  { make: () => hungLamp(6.3), glows: [[0, 6.25, 0]] },
+  { make: () => globeLamp(5.5), detailed: () => streetGlobe(5.5), electric: true, glows: [[0, 5.5, 0]] },
+  { make: () => hungLamp(6.3), detailed: () => streetPendant(6.3), electric: true, glows: [[0, 6.25, 0]] },
   { make: () => parapetLantern(PARAPET), detailed: () => parapetLantern(PARAPET,true), glows: [[0, PARAPET + 3.1, 0]] },
 ];
 const modelOf = (kind: number, i: number) => kind === 0 ? 0 : kind === 2 ? (hash(i + 7) < 0.5 ? 1 : 2) : kind === 1 ? 3 : kind === 3 ? 4 : kind === HUNG ? 5 : kind === ON_PARAPET ? 6 : -1;
@@ -1119,24 +1121,27 @@ export class Lamps {
         const post = this.posts[i];
         d.updateMatrix();
         if (post?.down && post.moved) d.matrix.premultiply(post.moved);
-        const close = !post?.down && this.closeLanterns.add(m,MODELS[m].detailed,d.matrix,this.models[m],(lx-x)**2+(ly-y)**2);
+        const model = MODELS[m], colour = colourOf(this.kind[i], this.seeds[i]);
+        const build = model.sodium && colour === SODIUM ? model.sodium : model.detailed;
+        const close = !post?.down && this.closeLanterns.add(m, build, d.matrix, this.models[m],
+          (lx - x)**2 + (ly - y)**2, model.electric ? colour : undefined);
         if (!close) this.models[m].setMatrixAt(used[m]++, d.matrix);
         // A main road's arm lamp may fly a banner (lampBanners.ts), not one knocked over.
         const design = m === 0 && !post?.down ? bannerAt(lx, ly) : -1;
         if (design >= 0) this.banners[design].setMatrixAt(flown[design]++, d.matrix);
         d.rotation.set(0, 0, 0);
         if (post?.down) continue; // (and its light is out)
-        for (const [gx, gy, gz] of MODELS[m].glows) {
+        for (const [gx, gy, gz] of model.glows) {
           if (g >= this.glows.instanceMatrix.count) break;
           // (a local x along the arm is (cos, -sin) in world x, z; z across it, (sin, cos).)
           d.position.set(lx + gx * co + gz * si, z + gy, -ly - gx * si + gz * co);
-          // A detailed lantern has luminous mantles of its own. Keep the small
-          // halo around the glass without washing out its frame from below.
+          // A close fixture has its own luminous optics. Keep the halo small
+          // enough to see the housing and the unlit edges from below.
           const halo = close ? GLOW*.56 : GLOW;
           d.scale.set(halo, 1, halo);
           d.updateMatrix();
           this.glows.setMatrixAt(g, d.matrix);
-          this.glows.setColorAt(g++, this.c.copy(colourOf(this.kind[i], this.seeds[i])).multiplyScalar(k.glow * (close ? 1.05 : 2)));
+          this.glows.setColorAt(g++, this.c.copy(colour).multiplyScalar(k.glow * (close ? 1.05 : 2)));
         }
       } else if (k.glow && g < this.glows.instanceMatrix.count) {
         d.position.set(lx, z + k.head, -ly);

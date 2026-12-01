@@ -1798,6 +1798,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   clearance from the kerb, including where the mapped driving lanes are narrower.
   On the Zborovská block by the police station, each cable carries two lamps across
   the width of the street.
+  At street level on Medium and above, up to twenty fixtures within 40 m show their
+  fittings. Road lamps have tapered steel poles with service doors and curved arms.
+  The LED heads have flat lens arrays and the older sodium heads have dropped bowls.
+  Cable lamps hang from clamps above their enamel shades, and park globes sit in
+  metal collars. These are representative models. The map supplies the locations.
   Where there are still none, the game adds its own on lit
   streets and paths: hung on cables between houses that stand close, on poles
   elsewhere, small globes along footpaths. Lit means tagged lit in OSM, or untagged
@@ -2314,9 +2319,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   the river under the arches are left out. `?nostatues` leaves out the statues and
   piers, keeps the deck as OSM has it and the lamps as the survey has them.
   Once the tile is drawn, each gas lantern sits at the height and centre of the
-  coping beneath it. On Medium and above, up to twenty nearby gas posts and wall
-  brackets show their brass burners, clear glass and individual mantles. At dusk
-  the mantles light up inside the iron frames. Beyond 40 m the lamps use their
+  coping beneath it. The close models show fluted iron columns or curved wall
+  brackets, with brass burners and six mantles behind clear glass. At dusk
+  the mantles light up beneath an enamel reflector. Beyond 40 m the lamps use their
   simpler heads. At street level the wall shows courses of sandstone and
   separate coping stones. The pedestrian deck is paved with granite setts.
   From the river and Kampa the sixteen vaults are open from one side to the other,

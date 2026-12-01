@@ -8,6 +8,8 @@ import ts from 'typescript';
 import * as THREE from 'three';
 
 registerHooks({ load(url, context, next) {
+  if (url.endsWith('.json') && url.startsWith(new URL('../src/', import.meta.url).href))
+    return { format: 'json', shortCircuit: true, source: readFileSync(new URL(url), 'utf8') };
   if (!url.endsWith('.ts')) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(
     readFileSync(new URL(url), 'utf8').replaceAll('import.meta.env', '({})'),
@@ -18,6 +20,7 @@ globalThis.location = { search: '' };
 globalThis.self = globalThis;
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem() {} }, configurable: true });
 const { Lamps } = await import('../src/lamps.ts');
+const { CloseLanterns } = await import('../src/closeLanterns.ts');
 const { posts } = await import('../src/posts.ts');
 const { TileWorld } = await import('../src/tiles.ts');
 
@@ -26,10 +29,10 @@ function fixture() {
   cable.setAttribute('position', new THREE.BufferAttribute(new Float32Array(240), 3));
   return Object.assign(Object.create(Lamps.prototype), {
     xy: [], kind: [], seeds: [], free: [], generatedOwners: new Map(), loaded: true, surveyed: 0, lit: null,
-    surveyCables: new Map(), waiting: new Map(), tiles: new Map(), hung: new Map(),
+    surveyCables: new Map(), cablePairs: new Map(), waiting: new Map(), tiles: new Map(), hung: new Map(),
     grid: new Map(), streets: new Map(), facing: new Map(), posts: [], spots: [],
     rise: [], high: [], near: [], nearAt: { x: Infinity, y: Infinity, r: 0, asked: 0, t: 0 },
-    height: () => 0, deck: () => null, falling: 0, models: [],
+    height: () => 0, deck: () => null, falling: 0, models: [], banners: [], closeLanterns: new CloseLanterns(),
     dummy: new THREE.Object3D(), c: new THREE.Color(), tilt: new THREE.Quaternion(), axis: new THREE.Vector3(),
     cables: { geometry: cable }, glows: { instanceMatrix: { count: 0 }, count: 0 },
   });
