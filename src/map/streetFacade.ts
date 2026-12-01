@@ -5,6 +5,7 @@ import { baysOf, wallLength, BLANK, F_SURFACE as S, F_GROUND, F_STOREY, STOREY_F
 import openings from './facadeOpenings.json' with {type: 'json'};
 import caps from './facadeCaps.json' with {type: 'json'};
 import { rainpipe } from './rainpipe.ts';
+import { balconyFurniture, balconyLayout, isLoggia } from './balcony.ts';
 import { SIGN_WORDS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH } from '../facadeFinishes.ts';
 import type { BuildingArrays } from '../contracts.ts';
 
@@ -26,7 +27,6 @@ const UTILITY_DOOR = [.40, .48, .64];
 const houseDoor = (layer: number) => F_DOOR.includes(layer) && !SHOPFRONTS.has(layer) && layer !== 19;
 // The bell panel: width, height and how high its foot is above the pavement (m).
 const INTERCOM = [.13, .34, 1.17];
-const isLoggia = (layer: number) => layer === 28 || layer === 122 || layer === 123 || layer === 125;
 // Exact integer arithmetic within float32's precision, also used by the street
 // shader on distant shells. A portal stays in the same bay throughout approach.
 function pick(seed: number, column: number, salt: number) {
@@ -263,9 +263,8 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
   if (isLoggia(layer)) {
     // A balcony is a room behind a guard. The atlas gives the perimeter of
     // its mouth; the ceiling, cheeks and rear door must move in parallax.
-    const [x0, y0, x1, y1] = regions[0];
-    const l = (bay - moduleWidth) / 2 + x0 / 256 * moduleWidth, r = l + (x1 - x0) / 256 * moduleWidth;
-    const b = (1 - y1 / 512) * storey, t = (1 - y0 / 512) * storey, rear = -.92;
+    const { left: l, right: r, deck: b, guard, back: rear, front, doorEnd: mullion } = balconyLayout(layer, bay, storey, moduleWidth);
+    const t = (1 - regions[0][1] / 512) * storey;
     const mouth = rectangle(l, b, r, t);
     fill(rectangle(0, 0, bay, storey), [mouth], 0, 1);
     ring(mouth, mouth, 0, rear, .83, S.precast);
@@ -274,7 +273,7 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       ring(face, face, back, front, ao, kind);
       fill(face, [], front, ao, kind);
     };
-    const span = r - l, left = l + span * .09, right = r - span * .09, mullion = left + span * .29;
+    const span = r - l, left = l + span * .09, right = r - span * .09;
     const head = t - .27, foot = b + .06, sill = b + .79;
     const frame: V2[] = [[left, foot], [mullion, foot], [mullion, sill], [right, sill], [right, head], [left, head]];
     const door = rectangle(left + .055, foot + .10, mullion - .027, head - .055);
@@ -285,7 +284,6 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       ring(pane, pane, rear + .055, rear + .025, .88, S.metalFrame);
       fill(pane, [], rear + .025, 1, S.balconyGlass);
     }
-    const guard = storey * (1 - 319 / 512);
     if (layer === 123) {
       const bars = Math.ceil(span / .14);
       for (let i = 1; i < bars; i++) {
@@ -297,7 +295,7 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       solid(sheet, -.075, -.025, .94, S.joinery);
       fill([...sheet].reverse(), [], -.075, .78, S.precast);
     }
-    solid(rectangle(l, guard - .018, r, guard + .022), -.075, .012, 1, S.metalFrame);
+    solid(rectangle(l, guard - .018, r, guard + .022), -.075, front, 1, S.metalFrame);
     if (layer === 125) {
       // Slim aluminium meeting stiles and top track of a glazed-in loggia.
       // The clear lights leave the real door visible a metre behind them.
@@ -561,7 +559,8 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
   if (layer === 113) {
     // Cast balcony with rounded front corners. Both cheeks run back to the
     // wall, leaving the doorway clear. Distances are in the wall's frame.
-    const half = moduleWidth * .47, centre = bay / 2, reach = .82;
+    const { left, right, deck, guard: top, front: reach } = balconyLayout(layer, bay, storey, moduleWidth);
+    const half = (right-left)/2, centre = bay / 2;
     const contour = (inset: number): V2[] => {
       const radius = .23 - inset, edge = half - inset, front = reach - inset;
       const points: V2[] = [[centre-edge, 0]];
@@ -573,7 +572,6 @@ function cellShape(layer: number, bay: number, storey: number, moduleWidth: numb
       return points;
     };
     const outside = contour(0), inside = contour(.09);
-    const deck = storey * 28/512, top = storey * 176/512;
     const at = ([x,z]: V2, y: number): Point => [x,y,z];
     const quad = (a: Point, b: Point, c: Point, d: Point, kind: number) =>
       tris.push([a,b,c,1,kind],[a,c,d,1,kind]);
@@ -669,6 +667,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
   const moduleAt = (j:number,row:number) => !row && displays.has(j)
     ? (pick(seed,j,19)<.5 ? 58 : 66) : streetModule(w,j,row,bays);
   const shapes = new Map<number, Triangle[]>();
+  const balconyKits = new Map<number, ReturnType<typeof balconyFurniture>>();
   const eligible = new Map<number, boolean>();
   const onWall = (x: number, y: number) => {
     for (const tri of triangles) {
@@ -892,6 +891,21 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           const finishValue = pane ? furnishing : surface === S.shopSign ? trade
             : surface===S.display && mapped && mapped.stock >= 0 ? mapped.stock+1 : undefined;
           emit([l, m, r].map(([x, y, z, light]) => [dx + x, bottom + y, z, light]), layer === 113 ? 41 : layer, ao, surface, paint, finishValue);
+        }
+        // Furnish the first four upper floors, where someone on the pavement can make
+        // out a pot or towel. Adjacent source triangles share the same household.
+        if (row > 0 && row <= 4 && (isLoggia(layer) || layer === 113)) {
+          const household = row*bays+j;
+          let items = balconyKits.get(household);
+          if (!items) {
+            const space = balconyLayout(layer, bay, h, Math.min(bay, F_STREET_WIDTH[layer]));
+            items = balconyFurniture(space, layer, pick(seed,j+row*41,46), pick(seed,j+row*37,47));
+            balconyKits.set(household,items);
+          }
+          for (const item of items) {
+            emit(item.points.map(([x,y,z]) => [j*bay+x,bottom+y,z]), layer === 113 ? 41 : layer,
+              1, S.shopPaint, item.paint, item.seasonal ? FLOWERS : undefined);
+          }
         }
         // A window box of geraniums on some first-floor sills of older houses, spring to autumn.
         if (row === 1 && style <= STYLE.baroque && !isLoggia(layer) && openings[layer]?.length && layer !== 113 && pick(seed, j + 7, 33) < .22) {

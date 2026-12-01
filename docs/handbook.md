@@ -1710,7 +1710,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   balconies at the ends, with rounded rendered parapets.
   Ordinary windows get physical depth through the first three upper floors.
   Nearby loggias have a slab, a guard and a rear door 0.92 m back, up to twelve upper
-  floors. On High, up to 24 nearby walls qualify within 42 m (Ultra: 36 within 56 m). Lowest
+  floors. On the first four upper floors, some households have geranium boxes on
+  their guards, a drying rack or a striped towel, or a small table with a potted herb.
+  The placement follows each deck, rail and doorway. Enclosed loggias can have a
+  table inside. Foliage and blossoms follow the façade’s existing seasonal treatment.
+  These details share the wall mesh and material. On High, up to 24 nearby walls qualify within 42 m (Ultra: 36 within 56 m). Lowest
   and the overhead camera use the original flat geometry. Photo landmarks keep
   their authored models.
 - **Portraits and the loading screen.** Characters are half-length portraits drawn by
