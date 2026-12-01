@@ -71,6 +71,16 @@ class OnLevelsTests(unittest.TestCase):
         xs = [p[0] for p in got[0]["pts"]]
         self.assertTrue(-54.1 <= min(xs) <= -46 and max(xs) == -20)
 
+    def test_railway_passes_under_a_footbridge(self):
+        rail = [{"kind": "rail", "pts": [[-20, 30], [20, 30]]}]
+        self.assertEqual(self.on.rails("0_0", rail, kind="rail"), [])
+
+    def test_railway_uses_the_deck_it_runs_along(self):
+        rail = [{"kind": "rail", "pts": [[-48, 1], [48, 1]]}]
+        got = self.on.rails("0_0", rail, kind="rail")
+        self.assertEqual([r["level"] for r in got], [1])
+        self.assertAlmostEqual(LineString(got[0]["pts"]).length, 96, delta=0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

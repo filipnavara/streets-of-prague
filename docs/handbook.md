@@ -2738,8 +2738,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   with them. `uv run di_tracks.py` reports how far each kind moved.
 - **Railway tracks** (OSM's `railway=rail`, out of tunnels) are drawn on the ground as
   a ballast bed with sleepers and two rails at standard gauge (`railwayLayers` in
-  `src/ground.ts`); a stretch over a bridge that carries no street (a railway bridge such
-  as Železniční most) lies on its deck, and one under a road bridge stays on the ground.
+  `src/ground.ts`). The pipeline assigns bridge stretches to `bridgeTracks` with
+  `structures.OnLevels`, using their alignment with the bridge's ways. A railway
+  crossing beneath a road bridge or footbridge stays on the ground. The renderer uses
+  these assignments and the surveyed bridge-track overlays. Older maps without either
+  keep the tracks on the ground until their ground layer is rebuilt.
   Where the ground under a track falls more than 1.2 m below the grade the railway
   runs at (3.5 %, from the ground within 60 m either way), the track is on a bridge the
   map doesn't have (the terrain model is bare earth, and OSM often maps the street under

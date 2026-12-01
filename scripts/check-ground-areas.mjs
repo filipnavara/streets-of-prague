@@ -103,6 +103,28 @@ globalThis.OffscreenCanvas = class {
 };
 try {
   const levelPoly = [[[[0, 0], [100, 0], [100, 100], [0, 100]]]];
+  const railway = { kind: 'rail', pts: [[10, 50], [90, 50]] };
+  const railwayOpts = { box: [0, 0, 100, 100], height: () => 0,
+    levels: [{ kind: 'bridge', level: 1, polys: levelPoly, height: () => 10 }] };
+  const railLayers = (tile) => groundLayers(tile, railwayOpts).layers
+    .filter(l => l.pattern === 'railHead' && l.geometry.index.length);
+  // A footbridge has no car edges. Its footprint alone must not lift the railway.
+  for (const bridgeTracks of [undefined, []]) {
+    const rails = railLayers({ ...data(), rails: [railway], bridgeTracks });
+    assert.ok(rails.length && rails.every(l => l.level === undefined), 'railway beneath a footbridge stays on the ground, including older maps');
+    assert.ok(rails.every(l => l.geometry.position.every((v, i) => i % 3 !== 1 || v === 0)), 'ground railway keeps ground height');
+  }
+  const elevated = { level: 1, pts: railway.pts };
+  const raisedTile = { ...data(), rails: [railway], bridgeTracks: [elevated] };
+  const raisedRails = railLayers(raisedTile);
+  assert.equal(raisedRails.length, 1, 'assigned railway is drawn once, without a duplicate on the ground');
+  assert.equal(raisedRails[0].level, 1);
+  assert.ok(raisedRails[0].geometry.position.every((v, i) => i % 3 !== 1 || Math.abs(v - 10.12) < 1e-4), 'assigned railway follows the bridge deck');
+  const crossing = { kind: 'rail', pts: [[50, 10], [50, 90]] };
+  const crossingRails = railLayers({ ...raisedTile, rails: [railway, crossing] });
+  const groundCrossing = crossingRails.find(l => l.level === undefined);
+  assert.deepEqual(groundCrossing?.geometry.position, railLayers({ ...data(), rails: [crossing] })[0].geometry.position,
+    'another railway passes beneath the assigned railway bridge without a gap');
   for (const kind of ['bridge', 'tunnel']) {
     const levelOpts = { ...opts, edges: [{ ...roadEdge, [kind]: true, level: 1 }],
       levels: [{ kind, level: 1, polys: levelPoly, height: () => kind === 'bridge' ? 5 : -5 }] };

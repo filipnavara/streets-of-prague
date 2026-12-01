@@ -9,7 +9,7 @@ import { shared, stepSides } from './stepEdges.ts';
 import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
 import type { Terrace } from './terrain.ts';
-import { offsetLine } from './network.ts';
+import { offsetLine, segDist } from './network.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import type { GroundLayer } from './surface.ts';
 import { pavingRaster, refineRasterRoad, roadRasterGeometry, type RoadRaster } from './roadRaster.ts';
@@ -29,6 +29,7 @@ export interface GroundTileData {
   // The stretches of tram track on a bridge, each with its level (pipeline/structures.py,
   // OnLevels), in a tile with bridges; not in older maps.
   deckRails?: { level: number; pts: Point2[] }[];
+  // Railway stretches assigned to bridge levels by OnLevels or the survey overlay.
   bridgeTracks?: { level: number; pts: Point2[] }[];
   station?: StationTracks;
   weirs?: Point2[][];
@@ -732,14 +733,21 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
     const k = e.level !== undefined && indexOf.has(e.level) ? indexOf.get(e.level)! : mostlyOn(e.pts, (x, y) => levels.map((l, i) => (l.kind === (onDeck(e) ? 'bridge' : 'tunnel') && on(i, x, y) ? i : -1)).filter((i) => i >= 0));
     if (k >= 0) paintOn.set(k, [...(paintOn.get(k) || []), e]);
   }
-  // The railway's tracks: a stretch over a bridge that carries no street (a railway
-  // bridge) lies on its deck; the rest on the ground (under a road bridge too).
-  const railsOn = splitByLevel(railLines(d), (x, y) => {
-    let best = -1;
-    levels.forEach((l, i) => { if (l.kind === 'bridge' && !paintOn.get(i)?.length && on(i, x, y) && (best < 0 || l.level < levels[best].level)) best = i; });
-    return best;
-  });
-  const onGround = splitByLevel(railLines(d), (x, y) => (levels.some((l, i) => l.kind === 'bridge' && !paintOn.get(i)?.length && on(i, x, y)) ? -1 : 0)).get(0) ?? [];
+  // Use the mapped railway stretches on each deck. A bridge with no car road can
+  // also be a footbridge over the railway. Older maps without assigned tracks keep
+  // their rails on the ground, except where the survey overlay supplies them.
+  const bridgeTracks = (d.station?.bridgeTracks ?? d.bridgeTracks ?? [])
+    .filter((r) => levels.some((l) => l.kind === 'bridge' && l.level === r.level));
+  const onGround = splitByLevel(railLines(d), (x, y, a, b) => {
+    const raised = bridgeTracks.some(({ pts }) => pts.some((p, i) => {
+      const q = pts[i + 1];
+      if (!q || segDist(x, y, p, q) > 0.25) return false;
+      // Another railway can cross beneath this track too.
+      const dot = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
+      return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]);
+    }));
+    return raised ? -1 : 0;
+  }).get(0) ?? [];
   doorAt = height ? tunnelDoors(levels, edges) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];
@@ -767,11 +775,10 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
   const upper: GroundLayer[] = [];
   const bores: ReturnType<typeof tunnelPrisms> = [];
   const railway = new Map<number, Point2[][]>();
-  for (const track of d.station?.bridgeTracks ?? d.bridgeTracks ?? []) {
+  for (const track of bridgeTracks) {
     const lines = railway.get(track.level);
     if (lines) lines.push(track.pts); else railway.set(track.level, [track.pts]);
   }
-  for (const [k, lines] of railsOn) railway.set(levels[k].level, [...(railway.get(levels[k].level) ?? []), ...lines]);
   const lowerFine = groundMax;
   // Bridge decks and tunnel floors keep their original TIN precision even when
   // the ordinary ground uses fewer triangles on a lower graphics tier.
@@ -860,13 +867,13 @@ function mostlyOn(pts: Point2[], at: (x: number, y: number) => number[]) {
 }
 
 // Lines cut into the stretches on each level (`level(x, y)`: -1 for none).
-function splitByLevel(lines: Point2[][], level: (x: number, y: number) => number) {
+function splitByLevel(lines: Point2[][], level: (x: number, y: number, a: Point2, b: Point2) => number) {
   const out = new Map<number, Point2[][]>();
   for (const pts of lines) {
     let cur: Point2[] | null = null, curK = -1;
     const ps = [...along(pts, 4), pts[pts.length - 1]];
     for (let i = 0; i < ps.length - 1; i++) {
-      const a = ps[i], b = ps[i + 1], k = level((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      const a = ps[i], b = ps[i + 1], k = level((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, a, b);
       if (k !== curK) {
         if (cur && curK >= 0) out.set(curK, [...(out.get(curK) || []), cur]);
         cur = k >= 0 ? [a] : null;
