@@ -98,3 +98,30 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   assert(Math.sin(g[0].angle) < 0, 'turned towards the road it found');
   console.log('Tree grates: paving by a road, not lawns, not far from roads, not outside the tile');
 }
+
+// A shared clock model first loaded at 03:15 reads from left to right on every face.
+// Within one displayed minute no vertex buffer upload is requested.
+{
+  const { BufferAttribute, BufferGeometry } = await import('three');
+  const { registerClockHands, setStreetClockTime } = await import('../src/streetClockHands.ts');
+  const pos = new BufferAttribute(new Float32Array((6 + 36) * 3), 3);
+  setStreetClockTime(195 * 60);
+  registerClockHands(new BufferGeometry().setAttribute('position', pos), 3, 3.45, .25);
+  for (let face = 0; face < 3; face++) {
+    const yaw = face * 2 * Math.PI / 3;
+    for (const [offset, angle, length] of [[0, 97.5, .205], [6, 90, .293]]) {
+      const i = 6 + face * 12 + offset;
+      const x = (pos.getX(i) + pos.getX(i + 2)) / 2, z = (pos.getZ(i) + pos.getZ(i + 2)) / 2;
+      assert(Math.abs(x * Math.cos(yaw) - z * Math.sin(yaw) - length * Math.sin(angle * Math.PI / 180)) < .00001);
+      assert(Math.abs((pos.getY(i) + pos.getY(i + 2)) / 2 - 3.45 - length * Math.cos(angle * Math.PI / 180)) < .00001);
+    }
+  }
+  const version = pos.version;
+  setStreetClockTime(195 * 60 + 59);
+  assert.equal(pos.version, version);
+  setStreetClockTime(0);
+  assert.equal(pos.version, version + 1);
+  assert.deepEqual(pos.updateRanges, [{ start: 18, count: 108 }]);
+  assert(Math.abs(pos.getY(12) - 3.743) < .00001, 'midnight minute hand points to twelve');
+  console.log('Clock hands: first load, facing, minute ticks and midnight passed');
+}

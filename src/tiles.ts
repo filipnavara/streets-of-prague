@@ -73,6 +73,7 @@ import { riverBanks } from './riverReflection.ts';
 import { chimneySmoke, dropChimneySmoke } from './chimneySmoke.ts';
 import { furnitureSurvey } from './furnitureSurvey.ts';
 import { shelterPrintMesh } from './streetPrints.ts';
+import { KIND, type FurnitureSpot } from './map/furniture.ts';
 import { mappedFurniture } from './mappedFurniture.ts';
 import { loadTrafficSigns, signMesh, lightSigns, directionMesh, mountOnWalls } from './signs.ts';
 import type { TrafficSigns } from './signs.ts';
@@ -133,6 +134,7 @@ interface Tile {
   poles: Post[]; // the wires' poles, among the posts a car can hit
   fences: FenceSection[];
   furniture: THREE.InstancedMesh[];
+  ticketMachines: FurnitureSpot[];
   signs: THREE.Mesh | null; // the traffic signs on their posts (signs.ts)
   directions: THREE.Mesh | null; // the direction plates and boards (signs.ts directionMesh), with a material and canvas of their own
   relief: { texture: THREE.DataTexture; box: number[]; sample: (x: number, y: number, side?: number | boolean) => number; hm: Float32Array; labels: Uint8Array | null; edges: () => void } | null;
@@ -905,6 +907,25 @@ export class TileWorld {
       last.tile = this.byIndex.get(i * 65536 + j);
     }
     return last.tile;
+  }
+
+  // Within arm's reach of the controls. At a tile edge the machine may stand in
+  // the next tile; only consult the small lists made from accepted placements.
+  atTicketMachine(x: number, y: number) {
+    const reach = 1.8;
+    const i0 = Math.floor((x + this.ox - reach) / this.T), i1 = Math.floor((x + this.ox + reach) / this.T);
+    const j0 = Math.floor((y + this.oy - reach) / this.T), j1 = Math.floor((y + this.oy + reach) / this.T);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const tile = this.byIndex.get(i * 65536 + j);
+      if (!tile) continue;
+      for (const p of tile.ticketMachines) {
+        const dx = x - p.x, dy = y - p.y;
+        if (dx * dx + dy * dy > reach * reach) continue;
+        const c = Math.cos(p.angle), s = Math.sin(p.angle);
+        if (dx * s - dy * c > .15 && Math.abs(dx * c + dy * s) < 1.05) return true;
+      }
+    }
+    return false;
   }
 
   // Whether a point is on a carriageway (not a pavement): false too where nothing is loaded.
@@ -1964,6 +1985,7 @@ export class TileWorld {
     const tile: Tile = {
       k, i: t.i, j: t.j, box: t.box, passages: t.passages || [], raised: t.buildings.filter((b) => !grounded(b)).map((b) => b.rings), grid, trunkCells: land.trunkCells, levels: onLevels, cars, ms,
       source, shown: false, dressing: null, drawn: null, drawMs: {}, drawAfter: 0, fixtures: [walls, ...(handrails ? [handrails] : []), fenceRows.fence, fenceRows.hedge, fenceRows.rail, fenceRows.railing, fenceRows.chain, ...(sheds ? [sheds] : []), ...wires, ...lights, ...statues, ...stairwells],
+      ticketMachines: land.furniture.spots.filter(p => p.kind === KIND.ticketMachine || p.kind === KIND.touchTicketMachine),
       roads, crossers, poles, fences: fenceSections, furniture, signs, directions, relief: shade, sample: shade?.sample,
       water: (t.areas.water || []).map((rings) => {
         const xs = rings[0].map((p) => p[0]), ys = rings[0].map((p) => p[1]);

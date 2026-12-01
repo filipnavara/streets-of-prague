@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { registerClockHands } from './streetClockHands.ts';
 import { printOn, printRect, BOOK_SIGN, BAG_SIGN } from './streetPrints.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -492,6 +493,71 @@ function container(body: string, lid = body, slot = '#0d0e0e') {
 }
 export const CONTAINER_COLOURS = ['#2f6b3a', '#e6e6dc', '#2a5aa8', '#e8c22a', '#e27a24', '#7b8180'];
 
+// The three-faced clock has the powder-blue Pulkrabka housing. Two dials sit back to
+// back in a shallow case; four dials wrap a square head. The pole alone meets the ground.
+function streetClock(faces: number, detail: boolean) {
+  const h = 3.45, w = .84, depth = faces === 2 ? .11 : .5 * w / Math.tan(Math.PI / faces);
+  const blue = faces === 3 ? '#80b9cd' : '#627e88', metal = '#788789';
+  const housing = (width: number, thick: number, y: number, color: string) => {
+    if (faces === 2) return box(width, thick, 2 * depth * width / w, 0, y, 0, color);
+    const radius = width / (2 * Math.sin(Math.PI / faces));
+    const g = new THREE.CylinderGeometry(radius, radius, thick, faces, 1, false, Math.PI / faces).toNonIndexed();
+    g.computeVertexNormals();
+    return finish(g.translate(0, y, 0), color);
+  };
+  const parts = [rod([0, .04, 0], [0, h - .39, 0], .087, detail ? 10 : 6, metal, .059),
+    housing(w, .82, h, blue), housing(w + .024, .032, h + .42, blue)];
+  if (detail) {
+    parts.push(spun([[.14, 0], [.14, .065], [.094, .09], [.094, .35], [.087, .365]], 12, '#717b7b'),
+      housing(w + .01, .023, h - .412, '#648a98'));
+    for (let side = 0; side < faces; side++) {
+      const a = side * 2 * Math.PI / faces;
+      parts.push(box(.749, .749, .014, 0, h, depth, '#516b74').rotateY(a),
+        printOn(new THREE.PlaneGeometry(.728, .728), [888, 263, 128, 128]).translate(0, h, depth + .009).rotateY(a),
+        finish(new THREE.CircleGeometry(.032, 12).translate(0, h, depth + .018).rotateY(a), '#252827'));
+    }
+    // Keep these quads together at the end so a clock tick uploads only the hands.
+    for (let side = 0; side < faces; side++) for (let hand = 0; hand < 2; hand++) {
+      parts.push(finish(new THREE.PlaneGeometry(1, 1).rotateY(side * 2 * Math.PI / faces), '#202524'));
+    }
+  }
+  const clock = join(parts);
+  if (detail) registerClockHands(clock, faces, h, depth + .009);
+  return clock;
+}
+
+// DPP street ticket machines. The older case has a printed fare list and selector
+// buttons; the card machine has a recessed display and an angled payment terminal.
+function ticketMachine(touch: boolean, detail: boolean) {
+  const w = touch ? .66 : .60, d = touch ? .44 : .40, z = d / 2;
+  const yellow = touch ? '#e5a331' : '#edbe35', seam = '#3a4040', steel = '#9b9e96';
+  const parts = [box(w - .10, .19, d - .045, 0, .12, 0, '#6d716e'),
+    box(w, 1.53, d, 0, .96, 0, yellow), box(w + .025, .049, d + .025, 0, 1.745, 0, '#686d69')];
+  if (!detail) return join(parts);
+  const face = (width: number, height: number, x: number, y: number, out: number, rect: Parameters<typeof printOn>[1]) =>
+    printOn(new THREE.PlaneGeometry(width, height), rect).translate(x, y, z + out);
+  parts.push(box(w - .05, 1.39, .012, 0, .975, z, '#8e772f'),
+    box(w - .06, 1.38, .014, 0, .975, z + .004, yellow),
+    face(w - .085, .152, 0, 1.56, .014, [880, 404, 136, 40]),
+    box(.32, .112, .02, -.018, .655, z + .015, seam), box(.286, .070, .025, -.018, .65, z + .016, '#1b211e'),
+    box(.33, .021, .055, -.018, .599, z + .031, steel), box(.29, .017, .045, -.018, .706, z + .026, yellow),
+    box(.025, .061, .016, w / 2 - .063, .84, z + .018, steel));
+  if (touch) {
+    parts.push(box(.49, .359, .035, 0, 1.278, z + .012, seam),
+      face(.45, .304, 0, 1.28, .032, [881, 467, 134, 90]),
+      box(.157, .163, .075, .125, .987, z + .041, '#45494a'),
+      face(.121, .095, .125, 1.003, .082, [891, 725, 100, 76]),
+      box(.152, .05, .02, -.129, .994, z + .021, steel), box(.112, .008, .015, -.129, .998, z + .035, seam));
+  } else {
+    parts.push(face(.415, .405, -.048, 1.23, .019, [880, 578, 126, 124]),
+      box(.18, .076, .022, -.115, .95, z + .02, seam), box(.151, .048, .012, -.115, .953, z + .035, '#879880'),
+      box(.082, .141, .018, .145, .93, z + .018, steel), box(.011, .075, .012, .145, .948, z + .032, seam));
+    for (let i = 0; i < 5; i++) parts.push(box(.035, .031, .022, .203, 1.379 - i * .074, z + .023, '#65685f'));
+  }
+  for (let i = 0; i < 5; i++) parts.push(box(.006, .012, .155, w / 2 + .001, .448 + i * .026, -.036, '#8b762f'));
+  return join(parts);
+}
+
 // Build only the shapes encountered on this map. The renderer and rigid-body bounds
 // share the immutable models, including after a tile has unloaded and returns.
 const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
@@ -501,6 +567,8 @@ const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
   wallPostBox, stolperstein, cabinet, advertisingColumn, posterCase, drinkingFountain, treeGrate,
   (edition, detail) => billboard(edition, false, detail), (edition, detail) => billboard(edition, true, detail), dogBags, bookBooth,
   (edition, detail) => billboard(edition, false, detail, true), (edition, detail) => billboard(edition, true, detail, true),
+  ...[2, 3, 4].map(faces => (_edition: number, detail: boolean) => streetClock(faces, detail)),
+  (_edition, detail) => ticketMachine(false, detail), (_edition, detail) => ticketMachine(true, detail),
 ];
 const models = new Map<number, THREE.BufferGeometry>();
 export function furnitureModel(kind: number, edition = 0, detail = true) {

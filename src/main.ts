@@ -1264,11 +1264,12 @@ async function main() {
     if (jump) fallOut(Math.cos(h) * sp, Math.sin(h) * sp);
     if (inspector.phase === 'decide') inspector.run(walker.x, walker.y, h);
   };
-  // A PID ticket, while you're riding without one.
+  // The same ticket before boarding at a machine, or during a ride.
   const buyTicket = (kind = TICKET) => {
-    if (pid.state !== 'grace' && pid.state !== 'dodging') return;
+    const aboard = pid.state === 'grace' || pid.state === 'dodging';
+    if (!aboard && !canBuyAtMachine()) return;
     const price = kc(kind.price);
-    const bought = pid.buy(clock.t, kind);
+    const bought = aboard ? pid.buy(clock.t, kind) : wallet.buyTicket(clock.t, kind);
     if (bought) telemetry.count('tickets');
     showBanner(bought ? t('Ticket for {validity}: {price}', { validity: validity(kind.minutes), price }) : t('Not enough money for a ticket ({price})', { price }));
   };
@@ -1979,13 +1980,14 @@ async function main() {
   const spotAt = (name: string, lon: number, lat: number): Spot => { const [x, y] = dev.toLocal(lon, lat); return { name, x, y }; };
   const hospitals = HOSPITALS.flatMap(([lon, lat], i) => (inMap(lon, lat) ? [spotAt(HOSPITAL_NAMES[i], lon, lat)] : []));
   const footpaths: Footpaths = { graph: walk, near: walkNear, accessible: (a, b, level) => world.walkAccess(a, b, level) };
-  const onFootForHandoff = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
+  const onFootAtStreetLevel = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
     !walker.flight && !walker.onRoof && !walker.level && walker.down <= 0 && walker.z + walker.perch < 1 && inspector.phase !== 'decide' && !getIn.active && !dialog.active && !arrest.active && wastedT <= 0;
+  const canBuyAtMachine = () => onFootAtStreetLevel() && !wallet.hasTicket(clock.t) && world.atTicketMachine(walker.x, walker.y);
   const missions = new Missions({
-    courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootForHandoff()
+    courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootAtStreetLevel()
       ? courierWalk(footpaths, walker, (x, y) => names.at(x, y, 35), seeded) : null,
     canReachContact: s => {
-      if (!onFootForHandoff()) return false;
+      if (!onFootAtStreetLevel()) return false;
       // In first person the action belongs to the person in front of you.
       const dx = s.x - walker.x, dy = s.y - walker.y;
       if (cameraChoice.get() === 'first' && Math.hypot(dx, dy) > .55 &&
@@ -3950,8 +3952,9 @@ async function main() {
     const ferryHere = onFoot && !ferries.me ? ferries.near(walker.x, walker.y, true) : null;
     const canEnter = !walker.flight && !inCar && !inHeli && !ride.on && !metro.active && (!!enterable || !!boat || choppers.some((c) => Math.hypot(c.x - walker.x, c.y - walker.y) < 4 && Math.abs(c.z - walker.mesh.position.y) < 2.5 && c.landed));
     const enterHint = t(enterable?.two ? '<b>E</b> get on' : !enterable && boat ? (boat.kind === 'swan' ? '<b>E</b> get in the swan' : '<b>E</b> get in the pedal boat') : '<b>E</b> get in');
+    const fareKeys = () => TICKETS.map((k, i) => `<b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}`).join(' · ');
     const ticketHint = () => pid.state === 'grace'
-      ? `${touch.active ? t('Buy a ticket ({price})', { price: kc(TICKET.price) }) : usingPad() ? `<b>B</b> ${t('Buy a ticket ({price})', { price: kc(TICKET.price) })}` : TICKETS.map((k, i) => `<b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}`).join(' · ')} · ${t('{secs} s left', { secs: Math.ceil(pid.left) })}`
+      ? `${touch.active ? t('Buy a ticket ({price})', { price: kc(TICKET.price) }) : usingPad() ? `<b>B</b> ${t('Buy a ticket ({price})', { price: kc(TICKET.price) })}` : fareKeys()} · ${t('{secs} s left', { secs: Math.ceil(pid.left) })}`
       : pid.state === 'dodging' ? t('No ticket') : '';
     let hint = '';
     if (metro.active) hint = '';
@@ -4047,6 +4050,13 @@ async function main() {
         if (b) { hint = [t('Your {name} bike is still rented: {minutes} min, {price} so far', b), hint].filter(Boolean).join(' · '); break; }
       }
     }
+    const machineSale = canBuyAtMachine();
+    if (machineSale) {
+      const price = kc(TICKET.price);
+      const offer = touch.active ? t('Buy a ticket ({price})', { price })
+        : usingPad() ? t('<b>B</b> buy a ticket ({price})', { price }) : `${t('Buy a ticket')} · ${fareKeys()}`;
+      hint = [offer, hint].filter(Boolean).join(' · ');
+    }
     if (inspector.phase === 'decide') hint = touch.active ? t('Ticket inspection! Pay the fine ({fine}) or get off and run · {secs} s', { fine: kc(FINE), secs: Math.ceil(inspector.left) }) : t('Ticket inspection! <b>B</b> pay the fine ({fine}) · <b>E</b> get off and run · {secs} s', { fine: kc(FINE), secs: Math.ceil(inspector.left) });
     taxi.render(touch.active, usingPad());
     busRide.render();
@@ -4069,7 +4079,7 @@ async function main() {
     ride.render();
     const label = ride.driving ? (ride.canLeave() ? 'Get off' : null) : ride.on ? (ride.atStop() ? 'Get off' : ride.stuck ? 'Get off here' : ride.dest === ride.upcoming()[0] ? 'Stop requested' : 'Request stop') : funicular.me ? (funicular.me.stop !== null ? 'Get off' : null) : ferries.me ? (ferries.me.stop !== null ? 'Get off' : null) : canBoard || cabin || ferryHere?.open || enterable?.two ? 'Get on' : inCar?.two ? 'Get off' : null;
     const cab = taxi.riding ? 'Get out' : taxi.near() ? 'Get in' : busRide.on ? 'Get off' : canBus ? 'Get on' : null;
-    const ticketBtn = inspector.phase === 'decide' ? 2 : pid.state === 'grace' ? 1 : 0;
+    const ticketBtn = inspector.phase === 'decide' ? 2 : pid.state === 'grace' || machineSale ? 1 : 0;
     if (shown.ticketBtn !== ticketBtn) {
       shown.ticketBtn = ticketBtn;
       $('t-ticket').hidden = !ticketBtn;

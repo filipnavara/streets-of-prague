@@ -10,7 +10,8 @@ recycling containers of a collection point (`amenity=recycling` with
 `recycling_type=container`: one container in its colour for each kind it takes, in a
 row along the street), benches, street cabinets (`man_made=street_cabinet`), advertising
 columns, poster cases (`advertising=poster_box|totem|board`), freestanding billboards,
-dog-bag dispensers, phone boxes converted to book exchanges, drinking fountains,
+dog-bag dispensers, phone boxes converted to book exchanges, public clocks on poles,
+street-level transport ticket machines, drinking fountains,
 Stolpersteine (`memorial=stolperstein`, brass cobbles in the
 pavement) and memorial plaques (`memorial=plaque`: a ray from the nearest street to the
 point, as build_shops.py has, for the game to find the wall). Each item turns with the street it stands by, the nearest
@@ -42,7 +43,8 @@ from osm_area import AREAS, OUT
 KINDS = ["bin", "bike stand", "parking machine", "bollard", "post box",
          "glass", "clear glass", "paper", "plastic", "cartons", "metal", "stolperstein",
          "bench", "cabinet", "advertising column", "poster case", "drinking fountain",
-         "billboard", "double billboard", "dog bags", "book booth", "lit billboard", "lit double billboard"]
+         "billboard", "double billboard", "dog bags", "book booth", "lit billboard", "lit double billboard",
+         "two-faced clock", "three-faced clock", "four-faced clock", "ticket machine", "touch ticket machine"]
 # Prague's colours: green bells for coloured glass, white for clear, blue paper, yellow
 # plastic, orange cartons, grey metal (the city's sorting guide).
 RECYCLING = [("recycling:glass_bottles", "glass"), ("recycling:glass", "glass"), ("recycling:white_glass", "clear glass"),
@@ -52,6 +54,26 @@ RECYCLING = [("recycling:glass_bottles", "glass"), ("recycling:glass", "glass"),
 CONTAINER_GAP = 1.6  # m between the middles of neighbouring containers
 STAND_GAP = 0.9
 BOLLARD_GAP = 1.6
+
+
+def transit_furniture(tags):
+    """Select an outdoor station machine or freestanding clock the street model can represent."""
+    if tags.get("indoor") == "yes" or tags.get("location") in ("indoor", "underground") or tags.get("access") == "private":
+        return None
+    if any(tags.get(k, "0") != "0" for k in ("level", "layer")):
+        return None
+    if tags.get("amenity") == "clock" and tags.get("display") == "analog":
+        faces = tags.get("faces")
+        if tags.get("support") == "pole" or ("support" not in tags and faces == "3"):
+            return {None: "three-faced clock", "2": "two-faced clock", "3": "three-faced clock", "4": "four-faced clock"}.get(faces)
+    if "public_transport_tickets" in tags.get("vending", "").split(";"):
+        operator = tags.get("operator", "").lower()
+        if operator and not (operator.startswith(("dpp", "dopravní podnik")) or operator in ("cz:dpp", "pid")):
+            return None
+        card = any(tags.get("payment:" + method) == "yes" for method in
+                   ("cards", "debit_cards", "credit_cards", "contactless", "visa", "mastercard", "maestro"))
+        return "touch ticket machine" if card else "ticket machine"
+    return None
 
 
 def furniture(area):
@@ -183,6 +205,8 @@ def furniture(area):
             add(p.x, p.y, "dog bags", angle)
         elif amenity == "public_bookcase" and tags.get("public_bookcase:type") == "phone_box" and tags.get("indoor") != "yes":
             add(p.x, p.y, "book booth", angle_at(p))
+        elif (kind := transit_furniture(tags)):
+            add(p.x, p.y, kind, angle_at(p))
         elif amenity == "drinking_water":
             add(p.x, p.y, "drinking fountain", angle_at(p))
         elif amenity == "waste_basket":

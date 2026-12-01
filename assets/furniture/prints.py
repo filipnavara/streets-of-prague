@@ -198,6 +198,52 @@ for i, (bg, fg, title) in enumerate(
     sd.line((4, 2, 4, 16), fill=fg)
     sd.rectangle((79, 7, 83, 11), outline=fg)
     put(strip.transpose(Image.Transpose.ROTATE_270), xx, yy)
+# Clock dials and ticket-machine controls occupy the narrow strip beside the billboards.
+dial = Image.new("RGB", (384, 384), "#e8e8d9")
+d = ImageDraw.Draw(dial)
+for hour in range(12):
+    a = hour * math.pi / 6
+    x, y = 192 + 151 * math.sin(a), 192 - 151 * math.cos(a)
+    r = 11 if hour % 3 == 0 else 8
+    d.ellipse((x - r, y - r, x + r, y + r), fill="#202c30")
+put(dial.resize((128, 128), Image.Resampling.LANCZOS), 888, 263, True)
+
+header = Image.new("RGB", (272, 80), "#f0bf38")
+d = ImageDraw.Draw(header)
+label(d, (7, 5), "JÍZDENKY", bold, 47, "#202b31", 258)
+label(d, (9, 54), "TICKETS", narrow, 21, "#324047", 252)
+put(header.resize((136, 40), Image.Resampling.LANCZOS), 880, 404)
+
+screen = Image.new("RGB", (268, 180), "#d8edf0")
+d = ImageDraw.Draw(screen)
+d.rectangle((0, 0, 268, 39), fill="#183c60")
+label(d, (12, 8), "Zvolte jízdenku", bold, 24, "#f7f7e9", 240)
+for i, title in enumerate(("30 min", "90 min", "24 hod", "72 hod")):
+    x, y = 10 + (i % 2) * 127, 49 + (i // 2) * 52
+    d.rounded_rectangle((x, y, x + 117, y + 44), radius=4, fill="#19617f")
+    label(d, (x + 11, y + 9), title, bold, 24, "#f5f8ee", 100)
+label(d, (12, 159), "Čeština    English    Deutsch", narrow, 14, "#365b67", 246)
+put(screen.resize((134, 90), Image.Resampling.LANCZOS), 881, 467, True)
+
+tariff = Image.new("RGB", (252, 248), "#efebce")
+d = ImageDraw.Draw(tariff)
+for i, title in enumerate(("30 minut", "90 minut", "24 hodin", "72 hodin", "Zlevněné jízdné")):
+    y = 4 + 45 * i
+    d.rectangle((3, y, 246, y + 41), fill="#e1d8ac" if i % 2 else "#f4edd8")
+    d.rectangle((3, y, 10, y + 41), fill="#aa4736" if i < 2 else "#517a7e")
+    label(d, (20, y + 7), title, bold, 24, "#282c2e", 194)
+    d.polygon([(222, y + 9), (236, y + 21), (222, y + 33)], fill="#383b37")
+label(d, (7, 231), "Stiskněte tlačítko vedle jízdného", narrow, 14, "#363c39", 235)
+put(tariff.resize((126, 124), Image.Resampling.LANCZOS), 880, 578)
+
+reader = Image.new("RGB", (100, 76), "#323c42")
+d = ImageDraw.Draw(reader)
+d.rounded_rectangle((12, 27, 45, 50), radius=3, outline="#edf1de", width=3)
+for size in (12, 22, 32):
+    d.arc((42 - size, 37 - size, 42 + size, 37 + size), -48, 48, fill="#e4ecd9", width=3)
+d.ellipse((81, 8, 88, 15), fill="#a2c385")
+put(reader, 891, 725)
+
 # Glass on the underside of the floodlamp housings.
 ImageDraw.Draw(atlas).rectangle((894, 838, 906, 850), fill="#e3dcbd")
 ImageDraw.Draw(emit).rectangle((894, 838, 906, 850), fill="#fff5ce")

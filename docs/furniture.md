@@ -126,6 +126,22 @@ hangs on its wall instead of standing on a post. They share the furniture kinds'
 instancing, collision and overhead blocks; the models are in `src/furnitureModels.ts`.
 Without the file a map has only the inferred furniture.
 
+### Public clocks and ticket machines
+
+Outdoor analogue clocks mapped on poles carry two, three or four dials. The pale-blue
+three-sided head is modeled after Prague’s *pulkrabky*. Where a pole clock’s face count
+is missing, it gets three. All sides show the game’s time, including after a time jump.
+Each head shares its geometry across the city. Once per game minute only the vertices
+of the hour and minute hands need updating. At night the dial uses the same emissive
+atlas as the citylights. [Prague public clocks (THMP)](https://thmp.cz/aktuality/praha-zavadi-chytre-verejne-hodiny-aktualne-jich-v-ulicich-metropole-testuje-nekolik-desitek/)
+
+Street-level machines selling public transport tickets have a yellow push-button case or
+an ochre touchscreen case. A mapped card-payment option selects the touchscreen as a
+visual approximation. The builder filters indoor, underground and off-level points.
+Only a machine that passes placement checks can sell a ticket. Stand in front of it and
+use the usual PID fare controls. The game uses its existing ticket prices and validity.
+[PID ticket machine types](https://pid.cz/en/tickets-and-fare/how-to-buy-ticket/)
+
 ### Posters and roadside signs
 
 The six fictional Czech campaigns have separate portrait and landscape artwork. A

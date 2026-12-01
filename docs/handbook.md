@@ -881,6 +881,10 @@ The metro ride uses its overhead cutaway camera.
   available while any metro line is running.
   Taxis need money for the fare, and let you out when it reaches your balance. Shared bikes are
   paid as you ride (below).
+  You can also buy a PID ticket before boarding. Walk up to the controls of a street
+  ticket machine. Keys 1–4 select the four durations shown in the hint. B (keyboard
+  or gamepad) or **Buy a ticket** on touch buys the 90-minute fare. The ticket is
+  valid immediately and the machine offers another sale once it expires.
 - **Jobs** (`src/missions.ts`, `src/jobs.ts`): work that pays. Press J to ask for a
   job (on touch, tap the job card), J again to take the one on offer, K to turn it down and get
   another straight away (on touch, tap "another one" on the card), and J twice to give one up. With a keyboard or a
