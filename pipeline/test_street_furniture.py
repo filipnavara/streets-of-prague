@@ -1,6 +1,6 @@
 import unittest
 
-from build_street_furniture import newsstand_trade, transit_furniture
+from build_street_furniture import newsstand_trade, parcel_locker, transit_furniture
 
 
 class TransitFurnitureTest(unittest.TestCase):
@@ -28,3 +28,11 @@ class TransitFurnitureTest(unittest.TestCase):
                      {"shop": "newsagent", "level": "-1"}, {"shop": "newsagent", "indoor": "yes"},
                      {"shop": "tobacco", "name": "Cigar Lounge"}, {"shop": "kiosk", "amenity": "fuel"}):
             self.assertFalse(newsstand_trade(tags))
+
+    def test_outdoor_parcel_lockers_preserve_the_mapped_network(self):
+        for tags, kind in (({"brand": "Z-Box"}, "Z-BOX"), ({"name": "AlzaBox"}, "AlzaBox"),
+                           ({"brand:wikidata": "Q121537464"}, "Z-BOX")):
+            self.assertEqual(parcel_locker({"amenity": "parcel_locker", **tags}), kind)
+        for override in ({"brand": "PPL Parcelbox", "operator": "Zásilkovna"}, {"indoor": "yes"},
+                         {"location": "underground"}, {"level": "-1"}, {"access": "private"}, {"amenity": "post_office"}):
+            self.assertIsNone(parcel_locker({"amenity": "parcel_locker", "brand": "Z-Box", **override}))

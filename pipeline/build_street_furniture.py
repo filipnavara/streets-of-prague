@@ -11,7 +11,7 @@ recycling containers of a collection point (`amenity=recycling` with
 row along the street), benches, street cabinets (`man_made=street_cabinet`), advertising
 columns, poster cases (`advertising=poster_box|totem|board`), freestanding billboards,
 dog-bag dispensers, phone boxes converted to book exchanges, public clocks on poles,
-street-level transport ticket machines, drinking fountains,
+street-level transport ticket machines, Z-BOX and AlzaBox parcel lockers, textile containers, drinking fountains,
 Stolpersteine (`memorial=stolperstein`, brass cobbles in the
 pavement) and memorial plaques (`memorial=plaque`: a ray from the nearest street to the
 point, as build_shops.py has, for the game to find the wall). Each item turns with the street it stands by, the nearest
@@ -45,7 +45,8 @@ KINDS = ["bin", "bike stand", "parking machine", "bollard", "post box",
          "glass", "clear glass", "paper", "plastic", "cartons", "metal", "stolperstein",
          "bench", "cabinet", "advertising column", "poster case", "drinking fountain",
          "billboard", "double billboard", "dog bags", "book booth", "lit billboard", "lit double billboard",
-         "two-faced clock", "three-faced clock", "four-faced clock", "ticket machine", "touch ticket machine", "newsstand"]
+         "two-faced clock", "three-faced clock", "four-faced clock", "ticket machine", "touch ticket machine", "newsstand",
+         "Z-BOX", "AlzaBox", "textile container"]
 # Prague's colours: green bells for coloured glass, white for clear, blue paper, yellow
 # plastic, orange cartons, grey metal (the city's sorting guide).
 RECYCLING = [("recycling:glass_bottles", "glass"), ("recycling:glass", "glass"), ("recycling:white_glass", "clear glass"),
@@ -57,11 +58,26 @@ STAND_GAP = 0.9
 BOLLARD_GAP = 1.6
 
 
+def street_level(tags):
+    return not (tags.get("indoor") == "yes" or tags.get("location") in ("indoor", "underground") or
+                tags.get("access") == "private" or any(tags.get(k, "0") != "0" for k in ("level", "layer")))
+
+
+def parcel_locker(tags):
+    if tags.get("amenity") != "parcel_locker" or not street_level(tags):
+        return None
+    # Prefer the mapped brand. Other networks may also handle parcels for these carriers.
+    brand = (tags.get("brand") or tags.get("name", "")).casefold().replace("-", "").replace(" ", "")
+    if brand == "zbox" or tags.get("brand:wikidata") == "Q121537464":
+        return "Z-BOX"
+    if brand == "alzabox" or tags.get("brand:wikidata") == "Q115254158":
+        return "AlzaBox"
+    return None
+
+
 def transit_furniture(tags):
     """Select an outdoor station machine or freestanding clock the street model can represent."""
-    if tags.get("indoor") == "yes" or tags.get("location") in ("indoor", "underground") or tags.get("access") == "private":
-        return None
-    if any(tags.get(k, "0") != "0" for k in ("level", "layer")):
+    if not street_level(tags):
         return None
     if tags.get("amenity") == "clock" and tags.get("display") == "analog":
         faces = tags.get("faces")
@@ -229,6 +245,8 @@ def furniture(area):
             add(p.x, p.y, "dog bags", angle)
         elif amenity == "public_bookcase" and tags.get("public_bookcase:type") == "phone_box" and tags.get("indoor") != "yes":
             add(p.x, p.y, "book booth", angle_at(p))
+        elif (kind := parcel_locker(tags)):
+            add(p.x, p.y, kind, angle_at(p))
         elif (kind := transit_furniture(tags)):
             add(p.x, p.y, kind, angle_at(p))
         elif amenity == "drinking_water":
@@ -258,6 +276,11 @@ def furniture(area):
             for k, kind in enumerate(kinds):
                 off = (k - (len(kinds) - 1) / 2) * CONTAINER_GAP
                 add(p.x + dx * off, p.y + dy * off, kind, angle)
+            if tags.get("recycling:clothes") == "yes" and street_level(tags):
+                # Preserve the measured row's other container positions. A clothes-only
+                # site has its box at the point; on a mixed site put it at the row's end.
+                off = (len(kinds) + 1) / 2 * CONTAINER_GAP if kinds else 0
+                add(p.x + dx * off, p.y + dy * off, "textile container", angle)
     # The bag supply is often tagged on its bin. Mount it alongside the bin, where both
     # are usable, also when the mapper recorded the two as coincident nodes.
     bins = {(x, y) for x, y, kind, _ in points if KINDS[kind] == "bin"}

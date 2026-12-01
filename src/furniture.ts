@@ -3,9 +3,11 @@ import { cutAway } from './shading.ts';
 import { worn } from './wear.ts';
 import { sendInstances } from './gpu.ts';
 import { furnitureAtlas, furnitureModel } from './furnitureModels.ts';
+import { parcelLockerMaterial } from './parcelLockerModel.ts';
+import { textileContainerMaterial } from './textileContainerModel.ts';
 import { furnitureOverview } from './furnitureOverview.ts';
 import { localEdition, printMaterial } from './streetPrints.ts';
-import { BILLBOARDS, KIND, type FurnitureInstances } from './map/furniture.ts';
+import { BILLBOARDS, KIND, STREET_CABINETS, type FurnitureInstances } from './map/furniture.ts';
 
 let overview: ReturnType<typeof furnitureOverview> | undefined;
 let street: ReturnType<typeof prepareStreet> | undefined;
@@ -31,7 +33,8 @@ const CONTAINERS = new Set([7, 8, 9, 10, 11, 12]);
 const names = ['benches', 'bins', 'courtyard planters', 'bike stands', 'parking machines', 'bollards', 'post boxes',
   'glass bells', 'clear glass bells', 'paper containers', 'plastic containers', 'carton containers', 'metal containers', 'post boxes on walls', 'Stolpersteine',
   'street cabinets', 'advertising columns', 'poster cases', 'drinking fountains', 'tree grates', 'billboards', 'double-sided billboards', 'dog-bag dispensers', 'book exchanges', 'lit billboards', 'lit double-sided billboards',
-  'two-faced street clocks', 'three-faced street clocks', 'four-faced street clocks', 'button ticket machines', 'touchscreen ticket machines', 'newsstands'];
+  'two-faced street clocks', 'three-faced street clocks', 'four-faced street clocks', 'button ticket machines', 'touchscreen ticket machines', 'newsstands',
+  'Z-BOX parcel lockers', 'AlzaBox parcel lockers', 'textile collection bins', 'public bistro tables', 'public folding chairs', 'public chairs with readers'];
 
 // A tile shares one edition per kind. Keep the edition chosen at creation even when a
 // car moves its first case, and reuse the same geometries when switching cameras.
@@ -46,6 +49,12 @@ function newsstandMaterial() {
   }
   return kioskInk;
 }
+let lockerInk: THREE.MeshStandardMaterial | undefined, textileInk: THREE.MeshStandardMaterial | undefined;
+function cabinetMaterial(kind: number) {
+  return kind === KIND.textileContainer
+    ? (textileInk ??= cutAway(textileContainerMaterial(), 'furniture-textile'))
+    : (lockerInk ??= cutAway(parcelLockerMaterial(), 'furniture-locker'));
+}
 function changeModel(body: THREE.InstancedMesh, fromStreet: boolean) {
   const kind: number = body.userData.kind;
   const board = BILLBOARDS.has(kind);
@@ -54,6 +63,8 @@ function changeModel(body: THREE.InstancedMesh, fromStreet: boolean) {
   if (board || (fromStreet && printed.has(kind))) {
     body.geometry = furnitureModel(kind, campaign ? body.userData.edition : 0, fromStreet);
     body.material = printMaterial(backlit.has(kind));
+  } else if (fromStreet && STREET_CABINETS.has(kind)) {
+    body.geometry = furnitureModel(kind); body.material = cabinetMaterial(kind);
   } else if (fromStreet && kind === KIND.newsstand) {
     body.geometry = furnitureModel(kind); body.material = newsstandMaterial();
   } else if (fromStreet) {

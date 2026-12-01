@@ -126,6 +126,41 @@ hangs on its wall instead of standing on a post. They share the furniture kinds'
 instancing, collision and overhead blocks; the models are in `src/furnitureModels.ts`.
 Without the file a map has only the inferred furniture.
 
+### Parcel lockers and textile collection bins
+
+Zásilkovna Z-BOXes and AlzaBoxes use their own cabinet shapes, door patterns, controls
+and Czech lettering. Their positions come from street-level OSM parcel-locker nodes
+identified by brand. Next to a building, the long side follows the wall and the doors
+face out. Placement checks the width of the bank and the approach to its doors.
+The two models share a printed texture in the street view.
+
+A clothes collection point (`recycling_type=container`, `recycling:clothes=yes`) gets
+a graphite steel bin with a pivoting hopper and an *Oděvy a obuv* label. Its
+operator-neutral body follows the district practice described by [Praha 7](https://www.praha7.cz/temata/odpad/kontejnery-na-textil/). At mixed collection
+points it stands at the end of the row. The positions of the other bins stay the same.
+Rebuild the street-furniture file to add locker and textile-bin records to an older map.
+
+### Public seating, shop displays and markets
+
+Black folding chairs and round tables stand in small groups on Mariánské náměstí,
+in the Klementinum courtyard and beside Galerie Rudolfinum. These locations come
+from the city's public seating programme. The arrangements and readers are authored
+for the game and checked against the mapped paths and obstacles. [Prague Tables & Chairs](https://iprpraha.cz/domains/iprpraha.cz/project/118/prague-tables-chairs)
+
+In daylight between 08:00 and 18:00 a mapped florist can put three zinc buckets of
+cut flowers beside its entrance. Greengrocers put out slatted crates of apples and
+pears with handwritten price cards. The detailed shopfront checks the door approach,
+terrain and an additional 1.5 m of paved sidewalk. Stock and trading hours are
+illustrative. To distinguish greengrocers in an existing shop file, run
+`uv run build_shops.py praha --refresh-displays` from `pipeline/`.
+
+On Saturdays in season, stalls sell bread, produce and flowers on the lower Náplavka
+quay and on the plaza at Kulaťák. Their layouts are authored around the available
+aisles. A counter and its rear tent feet occupy ground cells only while the pitch
+is in use. Visiting after 14:00 or on a different weekday leaves the promenade clear.
+The seasonal windows and weekly hours follow the organisers' programmes.
+[Náplavka](https://www.farmarsketrziste.cz/trh/naplavka) · [Kulaťák](https://www.trhynakulataku.cz/seznam-farmaru-kulatak/)
+
 ### Trafiky
 
 The freestanding newsstand has a raised metal hatch, a counter with a till and folded

@@ -155,3 +155,20 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   assert.equal(place({}, [0, 0, 0], [KIND.parkingMachine, 1, 0, 0]).spots.length, 0);
   console.log('Newsstands: fitted footprint, intact storefronts, duplicate POIs, clearance and seams passed');
 }
+
+// Door banks must fit across their width and leave working space at the front.
+// Mixed recycling sites keep their other containers, even when the new bin cannot fit.
+{
+  const { mappedSpots } = await import('../src/map/furniture.ts');
+  const spots = (rows, road = () => false, blocked = () => false, buildings = []) =>
+    mappedSpots(Float32Array.from(rows.flat()), buildings, road, () => 0, blocked);
+  const locker = [KIND.zBox, 0, 0, 0], other = [KIND.alzaBox, .1, 0, 0], textile = [KIND.textileContainer, 2.8, 0, 0];
+  assert.deepEqual(spots([locker, other, textile]).map(p => p.kind), [KIND.zBox, KIND.textileContainer]);
+  assert.equal(spots([locker], x => x > 1.2).length, 0, 'bank end on road');
+  assert.equal(spots([locker], () => false, (_, y) => y < -.65).length, 0, 'no room to open the doors');
+  const paper = [KIND.paper, .3, 0, 0];
+  assert.deepEqual(spots([locker, paper]).map(p => p.kind), [KIND.paper]);
+  const house = { rings: [[[-8, .2], [8, .2], [8, 6], [-8, 6]]] };
+  const atWall = spots([[KIND.zBox, 0, 0, Math.PI / 2]], undefined, undefined, [house])[0];
+  assert(atWall && Math.cos(atWall.angle) > .99 && atWall.y < -.15, 'bank lies along the wall with its doors facing out');
+}

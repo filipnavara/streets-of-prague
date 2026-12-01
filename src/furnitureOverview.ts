@@ -46,5 +46,6 @@ export function furnitureOverview() {
     merge([box(.08, 1.12, .07, 0, .56, 0, '#63756b'), box(.33, .54, .16, 0, 1.17, 0, '#35624f')]),
     merge([box(.87, 2.13, .80, 0, 1.07, 0, '#929f9f'), box(.96, .18, .90, 0, 2.13, 0, '#345c86')]),
     furnitureModel(KIND.litBillboard, 0, false), furnitureModel(KIND.litDoubleBillboard, 0, false),
-    ...[KIND.clockTwo, KIND.clockThree, KIND.clockFour, KIND.ticketMachine, KIND.touchTicketMachine, KIND.newsstand].map(kind => furnitureModel(kind, 0, false))];
+    ...[KIND.clockTwo, KIND.clockThree, KIND.clockFour, KIND.ticketMachine, KIND.touchTicketMachine, KIND.newsstand, KIND.zBox, KIND.alzaBox,
+      KIND.textileContainer, KIND.publicTable, KIND.publicChair, KIND.occupiedPublicChair].map(kind => furnitureModel(kind, 0, false))];
 }

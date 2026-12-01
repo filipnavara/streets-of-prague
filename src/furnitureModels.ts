@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { registerClockHands } from './streetClockHands.ts';
 import { printOn, printRect, BOOK_SIGN, BAG_SIGN } from './streetPrints.ts';
 import { box, finish, join, rod, type Swatch, type Point } from './furnitureParts.ts';
+import { KIND } from './map/furniture.ts';
+import { parcelLockerModel } from './parcelLockerModel.ts';
+import { textileContainerModel } from './textileContainerModel.ts';
+import { publicSeatingModel } from './publicSeatingModel.ts';
 import { newsstand } from './newsstandModel.ts';
 export { box, join, rod } from './furnitureParts.ts';
 
@@ -547,6 +551,9 @@ const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
   ...[2, 3, 4].map(faces => (_edition: number, detail: boolean) => streetClock(faces, detail)),
   (_edition, detail) => ticketMachine(false, detail), (_edition, detail) => ticketMachine(true, detail),
   (_edition, detail) => newsstand(detail),
+  (_edition, detail) => parcelLockerModel(false, detail), (_edition, detail) => parcelLockerModel(true, detail),
+  (_edition, detail) => textileContainerModel(detail),
+  ...[KIND.publicTable, KIND.publicChair, KIND.occupiedPublicChair].map(kind => (_edition: number, detail: boolean) => publicSeatingModel(kind, detail)),
 ];
 const models = new Map<number, THREE.BufferGeometry>();
 export function furnitureModel(kind: number, edition = 0, detail = true) {

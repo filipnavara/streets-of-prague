@@ -74,6 +74,7 @@ import { chimneySmoke, dropChimneySmoke } from './chimneySmoke.ts';
 import { furnitureSurvey } from './furnitureSurvey.ts';
 import { shelterPrintMesh } from './streetPrints.ts';
 import { KIND, type FurnitureSpot } from './map/furniture.ts';
+import { placePublicSeating } from './map/publicSeating.ts';
 import { placeNewsstands } from './map/newsstands.ts';
 import { mappedFurniture } from './mappedFurniture.ts';
 import { loadTrafficSigns, signMesh, lightSigns, directionMesh, mountOnWalls } from './signs.ts';
@@ -1907,6 +1908,8 @@ export class TileWorld {
     }
     const furnitureEnabled = reservedAll !== null && !location.search.includes('nofurniture');
     const newsstands = placeNewsstands(t, ground && furnitureEnabled ? kioskSites : [], mapped, reserved, hide, withIpr, hAt);
+    const publicSeats = furnitureEnabled && ground && this.available.has(k)
+      ? placePublicSeating(this.index, t, hAt, mapped, reserved, newsstands.spots) : [];
     outlines.push(...newsstands.footprints); // keep generated trees and parking clear of the kiosk body
     // The Municipal House canopy has its own OSM roof outside the hall's footprint.
     // Extruding it in front of the landmark puts a solid wall across its balcony.
@@ -1932,7 +1935,7 @@ export class TileWorld {
       landmarkFloor,
       replacedCityWalls: marks.some(l => l.cityWall) ? marks.flatMap(l => l.cityWall ? [l.cityWall] : []) : undefined,
       data: { size: data.size, origin: data.origin, areas: withPatches(t), roads: t.roads, buildings: outlines, walls: t.walls, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped, bbox: this.index.bbox_wgs84, sheds: t.sheds ?? [], trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, mapped: new Float32Array(mapped), signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined, directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined, passages: t.passages || [], levels: !!tileLevels, crossers, stepEdges: !location.search.includes('nostepedges'),
-        walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings })), ...newsstands.footprints], furnitureEnabled, newsstands: newsstands.spots },
+        walk: t.walk ?? [], reserved: new Float32Array(reserved), structures: structures.flatMap(s => s.polys), furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings })), ...newsstands.footprints], furnitureEnabled, plannedFurniture: newsstands.spots.concat(publicSeats) },
       seeds: seedArray, ground, bridges: (tileLevels || []).filter((l) => l.kind === 'bridge').map((l) => l.heights),
       box: bounds, structures: tileLevels ? structures : [],
     }, [seedArray.buffer]);

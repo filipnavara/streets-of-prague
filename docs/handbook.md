@@ -593,6 +593,12 @@ steel over the window (`shutter` in `src/streetFacadeGL.ts`, `shopShutter` in
 `src/webgpu/buildings.ts`). About half the mapped cafés, bakeries, restaurants and pubs put a
 chalkboard with their word out on the pavement (`chalkboard`), and a third of the shops
 have a red alarm box high on the wall (`alarmBox`).
+In daylight from 08:00 to 18:00, look outside mapped florists for buckets of cut flowers
+and outside greengrocers for crates of fruit. They stand beside the entrance where
+there is still room to walk past. On Saturdays there are also seasonal farmers' markets
+on Náplavka and at Kulaťák from 08:00 until 14:00. See [Street furniture](furniture.md)
+for the markets, public bistro chairs, parcel lockers and clothing-collection bins.
+
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
 

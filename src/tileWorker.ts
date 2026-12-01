@@ -448,16 +448,24 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
   // OSM's bins, bike stands, parking machines, bollards, post boxes and the rest where it
   // maps them (mappedFurniture.ts), each square to its street, and the tree grates. (The
   // survey's standing hydrants are left out: Prague's hydrants are underground.)
-  if (ground && data.furnitureEnabled && (data.mapped?.length || data.trees?.length || data.newsstands?.length)) {
+  if (ground && data.furnitureEnabled && (data.mapped?.length || data.trees?.length || data.plannedFurniture?.length)) {
     // (Not one the game's carriageway covers: its streets are not always as wide as the real ones.)
     const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     if (data.mapped?.length) {
       // Where the map has its own benches and bins, the inferred ones near them go.
-      const mapped = mappedSpots(data.mapped, data.buildings, onRoad, hAt);
+      let cabinetObstruction: ((x: number, y: number) => boolean) | undefined;
+      const cabinetBlocked = (x: number, y: number) => {
+        cabinetObstruction ??= onPolygons([...data.furnitureBuildings.map(b => b.rings), ...(data.roads.trambed ?? []), ...(data.areas.water ?? [])]);
+        if (grid.at(x, y) === 255 || cabinetObstruction(x, y)) return true;
+        for (let n = 0; n < data.reserved.length; n += 2)
+          if (Math.hypot(data.reserved[n] - x, data.reserved[n + 1] - y) < .33) return true;
+        return (data.trees ?? []).some(([tx, ty]) => Math.hypot(tx - x, ty - y) < .43);
+      };
+      const mapped = mappedSpots(data.mapped, data.buildings, onRoad, hAt, cabinetBlocked);
       furniture.spots = furniture.spots.filter(p => (p.kind !== KIND.bench && p.kind !== KIND.bin) || !mapped.some(m => m.kind === p.kind && Math.hypot(m.x - p.x, m.y - p.y) < 12));
       furniture.spots.push(...mapped);
     }
-    if (data.newsstands) furniture.spots.push(...data.newsstands);
+    if (data.plannedFurniture) furniture.spots.push(...data.plannedFurniture);
     furniture.spots.push(...treeGrates(data.trees ?? [], data.areas, onRoad, box, hAt));
     furniture.matrices = furnitureMatrices(furniture.spots);
   }
