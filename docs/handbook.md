@@ -1407,9 +1407,10 @@ The metro ride uses its overhead cutaway camera.
   Surveyed shrub beds grow in patches of low, spreading and taller bushes. Crowns
   taper at bed edges beside paths. On unsurveyed park grass, small groups can grow
   more densely around existing crowns, leaving open grass between stands and beside paths.
-  At street level, overlapping leaf sprays follow each bush’s rounded outline, and
-  conifers get whorls of spruce boughs laid over their plain tiers (`canopyGeometry`,
-  `coniferGeometry`; `TreePool.canopy`). On High and Ultra the view from above has them too: sprays
+  Neighbouring shrubs overlap. From the path you can see individual stems fork
+  at different heights, with leaf clusters at their tips. The overhead view draws
+  only the larger sprays. Conifers have whorls of spruce boughs over their plain tiers
+  (`shrubGeometry`, `coniferGeometry` and `TreePool.canopy`). On High and Ultra the view from above has them too: sprays
   laid like shingles over every broadleaf crown's tufts, which keep its shape, shade and
   shadow underneath, and over shrubs and conifers; a spray whose leaves have fallen is not
   drawn. The free camera uses the street models once tilted more than 35°. The hole that opens the floors above you in a

@@ -390,8 +390,8 @@ function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
     trees.push(toBand(conifer(x, y, CONIFERS[1]) ? [x, y, rad * 0.8, CONIFER] : [x, y, rad, g() < 0.15 ? 2 : 1], band, g()));
     index(trees.length - 1);
   });
-  const parkClear = (x: number, y: number, rad: number) => {
-    if (grid.at(x, y) !== PARK || standing(x, y) === 0 || crowded(x, y, rad, 0.65)) return false;
+  const parkClear = (x: number, y: number, rad: number, apart = 0.65) => {
+    if (grid.at(x, y) !== PARK || standing(x, y) === 0 || crowded(x, y, rad, apart)) return false;
     for (let k = 0; k < 8; k++) {
       const a = k * Math.PI / 4;
       if (grid.at(x + Math.cos(a) * (rad + 0.8), y + Math.sin(a) * (rad + 0.8)) !== PARK) return false;
@@ -408,10 +408,10 @@ function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
     trees.push([x, y, rad, SHRUB]);
     index(trees.length - 1);
     // Lower neighbours grow against the first bush, making patches with a scalloped edge.
-    if (park) for (let k = 0, angle = g() * 2 * Math.PI; k < 2; k++, angle += 1.7 + g()) {
-      const small = rad * (0.52 + 0.27 * g()), distance = (rad + small) * 0.82;
+    if (park) for (let k = 0, angle = g() * 2 * Math.PI; k < 2; k++, angle += 0.8 + g() * 2.1) {
+      const small = rad * (0.52 + 0.27 * g()), distance = (rad + small) * (0.46 + 0.15 * g());
       const bx = x + Math.cos(angle) * distance, by = y + Math.sin(angle) * distance;
-      if (!parkClear(bx, by, small)) continue;
+      if (!parkClear(bx, by, small, 0.42)) continue;
       trees.push([bx, by, small, SHRUB]);
       index(trees.length - 1);
     }

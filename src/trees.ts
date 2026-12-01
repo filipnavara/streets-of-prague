@@ -3,7 +3,7 @@ import { STREET_QUALITY } from './streetQuality.ts';
 import { inStreetCone } from './streetView.ts';
 import { send } from './gpu.ts';
 import { distantTreeCrown, treePageFactory, OUTLINE, type TreeInstances } from './map/vegetation.ts';
-import { streetTreeGeometry, canopyGeometry, coniferGeometry } from './map/streetTree.ts';
+import { streetTreeGeometry, canopyGeometry, shrubGeometry, coniferGeometry } from './map/streetTree.ts';
 import { StreetLitter, type LitterGround } from './streetLitter.ts';
 
 export const TREE_PAGE_CAPACITY = [1200, 128, 128, 256] as const;
@@ -369,7 +369,7 @@ export class TreePool {
     if (!shrubs && !this.canopyOn) { CANOPY_SHOWN.value = 0; return; }
     this.canopyOn = shrubs;
     if (shrubs && !this.streetMade && streetMaterial) this.streetMade = streetMaterial();
-    if (shrubs && !this.canopyShapes) this.canopyShapes = [canopyGeometry(21, [1, 6, 11, 15]), canopyGeometry(23, [2, 8, 14, 20, 24]), canopyGeometry(27, [], [9, 14, 18, 18, 17, 14, 9, 4]), coniferGeometry(31)];
+    if (shrubs && !this.canopyShapes) this.canopyShapes = [canopyGeometry(21, [1, 6, 11, 15]), canopyGeometry(23, [2, 8, 14, 20, 24]), shrubGeometry(27), coniferGeometry(31)];
     const ready = !!this.streetMade && streetReady.value;
     CANOPY_SHOWN.value = ready && on && !street ? 1 : 0;
     for (const page of this.pages) {
@@ -383,7 +383,11 @@ export class TreePool {
       // (From the street a shrub is its sprays alone: its tufts' rim showed under them as a dark faceted skirt.)
       if (page.kind === 1) {
         mesh.visible = page.owner !== null && mesh.count > 0 && !(street && show);
-        if (page.canopy) page.canopy.castShadow = street;
+        if (page.canopy) {
+          page.canopy.castShadow = street;
+          // Individual leaves and woody forks are below pixel size at overhead zoom.
+          page.canopy.geometry.setDrawRange(0, street ? Infinity : this.canopyShapes![2].userData.overheadCount);
+        }
       }
     }
   }

@@ -167,9 +167,7 @@ export function streetTreeGeometry(seed: number, boughs: number, sprays: number,
 // tufts underneath keep the crown's shape, its shade and its shadow; these give it real
 // leaves and a ragged outline in place of the tufts' smooth lobes. `rings`: how many
 // sprays in each ring, from the top outwards.
-// `skirt`: a shrub's: more rings carry on down its sides to the ground it sits on (a shrub's
-// crown is its whole body). Short overlapping sprays wrap around the sides.
-export function canopyGeometry(seed: number, rings: number[], skirt: number[] = []) {
+export function canopyGeometry(seed: number, rings: number[]) {
   const r = rng(seed);
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
   // The crown's top surface: how high it is at a distance from the middle (the tufts' tiers
@@ -200,30 +198,75 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
       idx.push(first, first + 2, first + 1, first, first + 3, first + 2);
     }
   });
-  // Overlap short sprays around the whole shrub. Both ends of each spray follow
-  // the rounded surface, so its tip stays in the foliage even when seen edge-on.
-  skirt.forEach((count, ring) => {
-    const latitude = -1.08 + 2.5 * ring / (skirt.length - 1), turn = r() * 2 * Math.PI;
-    for (let i = 0; i < count; i++) {
-      const angle = turn + (i + 0.35 * r()) * 2 * Math.PI / count;
-      const span = 0.58 + 0.16 * r(), twist = (r() - 0.5) * 0.46;
-      const width = Math.min(1.05, (0.27 + 0.08 * r()) / Math.max(0.28, Math.cos(latitude)));
-      const own = r(), flip = r() < 0.5, first = pos.length / 3;
-      for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-        const lat = Math.min(1.54, latitude + (cy - 0.5) * span);
-        const a = angle + cx * width + (cy - 0.5) * twist;
-        const lobe = 0.13 * Math.cos(3 * a + lat) + 0.065 * Math.sin(5 * a - lat);
-        const radius = Math.pow(Math.cos(lat), 0.72) * (0.9 + lobe - 0.08 * Math.sin(lat));
-        const x = Math.cos(a), z = Math.sin(a);
-        const y = 0.025 + 0.59 * Math.sin(lat) + (0.1 * x + lobe) * Math.cos(lat);
-        pos.push(x * radius, y, z * radius);
-        n.set(x * Math.cos(lat), 1.4 * Math.sin(lat), z * Math.cos(lat)).normalize();
-        nor.push(n.x, n.y, n.z); uv.push((cx > 0) !== flip ? 1 : 0, cy);
-        part.push(0, CANOPY, own, 0.76 + 0.21 * Math.sin(lat) + 0.09 * own);
-      }
-      idx.push(first, first + 2, first + 1, first, first + 3, first + 2);
+  return sprayGeometry(pos, nor, uv, part, idx);
+}
+
+// Multi-stem shrub in the same frame as the overhead tufts. The shoots carry the
+// foliage: gaps between neighbouring forks expose the stems below and break the skyline.
+export function shrubGeometry(seed: number) {
+  const r = rng(seed);
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
+  const detail: number[] = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  const stem = (from: THREE.Vector3, to: THREE.Vector3, base: number, tip: number) => {
+    const dir = to.clone().sub(from).normalize();
+    const u = dir.clone().cross(up).normalize(), v = dir.clone().cross(u);
+    const first = pos.length / 3;
+    for (let k = 0; k < 2; k++) for (let j = 0; j < 3; j++) {
+      const a = j * 2 * Math.PI / 3;
+      const n = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
+      const p = (k ? to : from).clone().addScaledVector(n, k ? tip : base);
+      pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(j / 3, k);
+      part.push(1, BOUGH, 1, 0.1); // bark, with the shrub's unscaled local height
     }
-  });
+    for (let j = 0; j < 3; j++) {
+      const here = first + j, next = first + (j + 1) % 3;
+      detail.push(here, next, here + 3, next, next + 3, here + 3);
+    }
+  };
+  const spray = (root: THREE.Vector3, heading: number, rise: number, size: number, tip: boolean) => {
+    const dir = new THREE.Vector3(Math.cos(heading), rise, Math.sin(heading)).normalize();
+    const side = new THREE.Vector3(-dir.z, r() - 0.5, dir.x).normalize();
+    const first = pos.length / 3, own = r(), flip = r() < 0.5;
+    for (const [x, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
+      const p = root.clone().addScaledVector(dir, y * size).addScaledVector(side, x * size * 0.55);
+      const n = new THREE.Vector3(p.x, 0.4 + p.y, p.z).normalize();
+      pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z);
+      // The top-left shoot in the broadleaf atlas has a handful of individually visible leaves.
+      const u = (x > 0) !== flip ? 1 : 0;
+      uv.push(tip ? 0.33 + 0.16 * u : u, tip ? 0.68 + y * 0.16 : y);
+      part.push(0, CANOPY, own, tip ? 1 : 0.72 + own * 0.22);
+    }
+    (tip ? detail : idx).push(first, first + 2, first + 1, first, first + 3, first + 2);
+  };
+  for (let i = 0; i < 17; i++) {
+    const a = i * 2.4 + r() * 0.4, outward = Math.pow(r(), 0.55);
+    const radius = 0.18 + outward * (0.50 + 0.14 * Math.cos(3 * a));
+    const fork = new THREE.Vector3(radius * Math.cos(a), 0.19 + 0.4 * (1 - outward) + (r() - 0.5) * 0.28, radius * Math.sin(a));
+    const root = new THREE.Vector3(fork.x * 0.55, -0.65, fork.z * 0.55);
+    const bend = root.clone().lerp(fork, 0.49);
+    bend.x += 0.09 * Math.sin(a); bend.z -= 0.09 * Math.cos(a);
+    stem(root, bend, 0.011, 0.008);
+    stem(bend, fork, 0.008, 0.004);
+    for (let j = 0; j < 3; j++) {
+      const heading = a + (j - 1) * 1.25 + (r() - 0.5) * 0.6;
+      const start = j === 0 ? bend : bend.clone().lerp(fork, j * 0.48);
+      const length = 0.13 + r() * 0.16;
+      const end = start.clone().add(new THREE.Vector3(length * Math.cos(heading), 0.07 + r() * 0.14, length * Math.sin(heading)));
+      stem(start, end, 0.006, 0.0025);
+      // Low shoots arch over their stems. The outer leaves turn sideways along
+      // the edge while the denser sprays inside grow up through the fork.
+      spray(start, heading + 0.9, j === 0 ? -0.28 : 0.48 + r(), 0.29 + r() * 0.17, false);
+      spray(end, heading - 0.7, r() - 0.25, 0.21 + r() * 0.12, false);
+      spray(end, heading + 0.6, 0.4 + r(), 0.14 + r() * 0.06, true);
+    }
+  }
+  const shape = sprayGeometry(pos, nor, uv, part, idx.concat(detail));
+  shape.userData.overheadCount = idx.length;
+  return shape;
+}
+
+function sprayGeometry(pos: number[], nor: number[], uv: number[], part: number[], idx: number[]) {
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geom.setAttribute('branchAnchor', geom.getAttribute('position'));
