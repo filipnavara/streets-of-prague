@@ -310,7 +310,7 @@ function ipr({ buffer, box: [x0, y0], absolute, ground, bbox, hide, clutter, foo
 // Walkable/drivable cells: 0 free, 255 solid, 254 free but walled in (a closed
 // courtyard). Only cells reachable from the street network (`seeds`: x, y pairs
 // along every street and path in the tile) count as free.
-function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: StepEdge[]) {
+function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: StepEdge[], floor?: WorkerJobs['land']['landmarkFloor']) {
   const grid = new Grid(geo, RES, (ctx, s) => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -335,6 +335,12 @@ function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: S
     for (const p of t.passages) {
       ctx.lineWidth = p.w * s;
       strokeLines(ctx, geo, [p.pts], s);
+    }
+    if (floor) {
+      ctx.fillStyle = '#000';
+      fillPolys(ctx, geo, floor.pavement, s);
+      ctx.fillStyle = '#fff';
+      fillPolys(ctx, geo, floor.walls, s);
     }
   });
   const { w, h, cells } = grid;
@@ -419,7 +425,7 @@ function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['
   return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal) };
 }
 
-function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls }: WorkerJobs['land']): LandResult {
+function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
   const geo = new Geo(data), hAt = groundAt(ground);
   // How much room a tree has under the bridges (Infinity where there's none over it).
   const decks = bridges.map((b) => groundAt(b));
@@ -437,7 +443,7 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt);
   const sheds = shedArrays(data.sheds, hAt);
-  const grid = tileGrid(geo, data, seeds, edges);
+  const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
   // OSM's bins, bike stands, parking machines, bollards, post boxes and the rest where it
   // maps them (mappedFurniture.ts), each square to its street, and the tree grates. (The

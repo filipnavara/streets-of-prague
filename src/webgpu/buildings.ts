@@ -7,13 +7,13 @@
 import * as THREE from 'three';
 import {
   Fn, If, Discard, uniformArray, float, int, vec2, vec3, vec4, texture, attribute, vertexColor, positionWorld, normalWorld, normalWorldGeometry, transformNormalToView, diffuseColor,
-  materialColor, materialEmissive, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, reflect, pow, uniform, renderGroup, uv,
+  materialColor, materialEmissive, materialReference, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, cameraWorldMatrix, positionViewDirection, normalView, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
 import { passageAtlas } from '../passageMaterial.ts';
 import { facadeFinishes, shopReady, SIGN_WORDS } from '../facadeFinishes.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
-import { WINDOWS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, BARE } from '../shading.ts';
+import { WINDOWS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
 import { lampLit } from './lamps.ts';
 import { EDGE, EDGE_STEP } from '../map/roofEdges.ts';
 import { type N, follow, followColor, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
@@ -972,6 +972,36 @@ addPort(/^street-facade$/, node => {
 // The billboard lamps and citylight lenses have their own emission. Start with it
 // before the general cutaway port adds light reflected from the street.
 addPort(/^cut-street-citylight$/, node => { node.emissiveNode = materialEmissive; });
+
+// River and sky on the Dancing House's glazed tower. The following cutaway port
+// adds the landmark floodlights to this, just as it does on the solid walls.
+const glassRect: N = materialReference('userData.glassUV', 'vec4');
+const glassSky: N = followColor(SKY_REF), glassStreet: N = followColor(STREET_REF);
+const dancingGlassLight = Fn(() => {
+  const result = vec3(0).toVar(), at = uv();
+  If(at.x.greaterThanEqual(glassRect.x).and(at.y.greaterThanEqual(glassRect.y))
+    .and(at.x.lessThanEqual(glassRect.z)).and(at.y.lessThanEqual(glassRect.w)), () => {
+    const ray = cameraWorldMatrix.mul(vec4(reflect(positionViewDirection.negate(), normalView), 0)).xyz.toVar();
+    const daylight = dot(glassSky, vec3(.3, .59, .11)).toVar();
+    const haze = mix(glassSky, vec3(daylight), .64);
+    const sky = mix(haze.mul(8), glassSky.mul(3.2), smoothstep(.05, .85, ray.y));
+    const glaze = mix(glassStreet, sky, smoothstep(-.12, .14, ray.y)).toVar();
+    const v = float(.806).mul(float(1).sub(ray.y.div(max(length(ray.xz), .001)).div(.7))).toVar();
+    If(reflectStreetOn.greaterThan(.5).and(v.greaterThanEqual(0)).and(v.lessThanEqual(1)), () => {
+      const st = vec2(atan(ray.z, ray.x).div(2 * Math.PI).add(.5),
+        float(1).sub(v.clamp(.01, .99).add(KINDS.indexOf('river')).div(KINDS.length)));
+      const strip = reflectedStreet.sample(st).level(float(2)).toVar();
+      glaze.assign(mix(glaze, strip.rgb.mul(dot(glassStreet, vec3(.3, .59, .11))).mul(18), strip.a));
+    });
+    const sunward = dot(ray.xz, uSunDir.xz).div(max(length(ray.xz).mul(length(uSunDir.xz)), .001));
+    const silver = smoothstep(.59, .97, sunward).mul(smoothstep(-.42, -.02, ray.y));
+    glaze.addAssign(vec3(1, .99, .94).mul(daylight).mul(24).mul(silver).mul(smoothstep(.003, .018, daylight)));
+    const slant = abs(dot(positionViewDirection, normalView)).clamp(0, 1).oneMinus();
+    result.assign(glaze.mul(slant.mul(slant).mul(.74).add(.46)));
+  });
+  return result;
+})();
+addPort(/^cut-landmark-dancing-glass$/, node => { node.emissiveNode = dancingGlassLight; });
 
 // The same hole in the landmarks, trees and the ground's depth pass (cutAway in shading.ts).
 addPort(/^cut-/, (node, legacy) => {

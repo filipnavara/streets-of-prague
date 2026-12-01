@@ -4,12 +4,14 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
 import city from '../assets/city-landmarks/placement.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
-import type { Landmark, MapIndex } from './contracts.ts';
+import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
 import { stairWallSurface } from './roadSurfaces.ts';
-import { cutAway } from './shading.ts';
+import { cutAway, shadeDancingGlass } from './shading.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
 const models = new Map([
+  ['tancici', { file: 'dancing-house.glb', elevation: 195,
+    origin: [14.414191529952326, 50.07541668304302], axis: [14.415588498675383, 50.07541729325374] }],
   ['okamura', { file: 'okamura.glb', elevation: 351,
     origin: [14.37324780169, 50.08193629614], axis: [14.37464495864, 50.08193739915] }],
   ['divadlo', { file: 'national-theatre.glb', elevation: 190,
@@ -80,15 +82,29 @@ export function customLandmark(name: string, index: MapIndex) {
   return model && load(model, index);
 }
 
+// Set only on a successfully loaded custom model. A failed download falls
+// back to the survey mesh and its original mapped passages.
+export const landmarkFloors = new WeakMap<THREE.Group, LandmarkFloor>();
+
 async function load(model: { file: string; elevation: number; origin: number[]; axis: number[] }, index: MapIndex) {
   const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + model.file);
   const { x, y, turn } = placement(model, index);
   scene.position.set(x, model.elevation - (index.iprRef ?? 180), -y);
   scene.rotation.y = turn;
   const mesh = scene.children[0] as THREE.Mesh;
+  const floor = mesh.userData.walkingFloor as LandmarkFloor | undefined;
+  if (floor) {
+    const c = Math.cos(turn), s = Math.sin(turn);
+    const project = (polys: LandmarkFloor['walls']) => polys.map(poly => poly.map(ring =>
+      ring.map(([u, v]): Point2 => [x + c*u - s*v, y + s*u + c*v])));
+    landmarkFloors.set(scene, { pavement: project(floor.pavement), walls: project(floor.walls) });
+  }
   const original = mesh.material as THREE.MeshStandardMaterial;
   if (original.map) original.map.anisotropy = 4;
-  mesh.material = cutAway(new THREE.MeshLambertMaterial({ map: original.map }), 'landmark-plain');
+  const material = new THREE.MeshLambertMaterial({ map: original.map });
+  mesh.material = mesh.userData.glassUV
+    ? shadeDancingGlass(material, new THREE.Vector4().fromArray(mesh.userData.glassUV))
+    : cutAway(material, 'landmark-plain');
   original.dispose();
   mesh.castShadow = mesh.receiveShadow = true;
   return scene;

@@ -1906,9 +1906,18 @@ record the measurements, merge decisions and pending landmark asset activation.
   renderer checks and seasonal screenshots. Run `node scripts/check-tree-pool.mjs
   --url http://localhost:5191/` for the existing reuse and shader-preparation checks;
   add `--full-shadows` to check the original detailed mode.
-- **Landmarks** (so far Mánes with Šítkovská vodárenská věž, the Týn Church, the Old Town Hall with its tower, St Nicholas at Old Town Square, the Jan Hus memorial and the Marian column on the square, the National Theatre, the Rudolfinum, the Municipal House with the Powder Tower, House Okamura in Břevnov, and the Dancing House, which is the mesh as it is, since the city model has it as a plain prism without the legs you walk between) are cut out of IPR's
+- **Landmarks** (so far Mánes with Šítkovská vodárenská věž, the Týn Church, the Old Town Hall with its tower, St Nicholas at Old Town Square, the Jan Hus memorial and the Marian column on the square, the National Theatre, the Rudolfinum, the Municipal House with the Powder Tower, House Okamura in Břevnov, and the Dancing House) are cut out of IPR's
   photorealistic 3D model instead: a textured mesh of the whole city from oblique aerial
   photographs (summer 2023, about 5 cm/px), published as an I3S scene layer.
+  At the Dancing House, you can walk between the inclined columns on Resslova and
+  the curved lobby windows behind them. The outer ribs stand clear of the inner
+  glazing, and the panes reflect the sky and riverbank as the viewing angle changes.
+  The concrete corner tower stands on a separate pier. Both Prague maps use the
+  same custom exterior. The GLB carries its pavement and column outlines so a map
+  that falls back to the original survey also keeps its mapped passages.
+  Rebuild it with `uv run --project pipeline python assets/dancing-house/build.py`.
+  [Dancing House model credits](../assets/SOURCES.md#dancing-house)
+
   House Okamura in Břevnov has a custom exterior with sixteen brick cylinders
   rising to different heights, recessed windows and open roof terraces.
   It uses the full-city map’s existing landmark footprint and survey fallback.

@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Dancing House
+
+The Dancing House model follows horizontal sections of IPR Praha’s 2023 photogrammetry. Permasteelisa’s exterior photographs supplied references for the taper of the glass, the floor edges, curved columns and balcony supports. The window boxes and metal rooftop sculpture on the adjoining tower follow exterior and detail photographs. The mesh, glazing, interior shades and surface textures were made for the game. Individual column positions are approximations where the photogrammetry loses their outlines. [IPR Praha 3D survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Façade contractor’s project photographs](https://www.permasteelisagroup.com/historic-project/nationale-nederlanden-building/) · [Street elevation](https://commons.wikimedia.org/wiki/File:Dancing_House,_Prague.jpg) · [Rooftop detail](https://commons.wikimedia.org/wiki/File:DancingHouseDetail1.jpg)
+
 ## House Okamura
 
 The villa’s drum positions, roof heights and window placement follow IPR Praha’s 2023 survey. Christian Kerez’s plans and Maxime Delvaux’s exterior photographs were references for the entrance canopies, recessed glazing and brickwork. The builder generates the materials. [IPR Praha city survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [House Okamura, photographs and drawings](https://arquitecturaviva.com/works/casa-okamura-en-praga)

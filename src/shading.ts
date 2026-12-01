@@ -3,6 +3,7 @@ import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, FACADE_GLSL } from './facades.t
 import { LAMP_ON, lampLit } from './lamps.ts';
 import { MIRROR, MIRROR_BRIGHT, MIRROR_K, MIRROR_MAP, MIRROR_MATRIX } from './mirror.ts';
 import { ROOF_TILES } from './map/roofPalette.ts';
+import { KINDS, STRIPS, STRIPS_ON } from './reflections.ts';
 import { GRASS_SEASON, WOOD_SEASON, FIELD_SEASON, BED_SEASON } from './groundSeason.ts';
 
 // Procedural surface patterns in world space, shared by the ground and the buildings.
@@ -814,6 +815,50 @@ export function cutAway<M extends THREE.Material>(material: M, key: string): M {
   if (vCutWorld.y > uCut.y && distance(vCutWorld.xz, uCut.xz) < uCut.w) discard;`);
   };
   material.customProgramCacheKey = () => `cut-${key}`;
+  return material;
+}
+
+// Ginger's curved panes share the authored landmark's atlas with its steel, concrete
+// and plaster. Only their rectangle reflects the Vltava panorama used by the cars.
+export function shadeDancingGlass(material: THREE.MeshLambertMaterial, glassUV: THREE.Vector4) {
+  cutAway(material, 'landmark-dancing-glass');
+  material.userData.glassUV = glassUV;
+  const cut = material.onBeforeCompile;
+  material.onBeforeCompile = (sh, renderer) => {
+    cut(sh, renderer);
+    Object.assign(sh.uniforms, { uGlassUV: { value: glassUV }, uGlassSky: SKY_REF, uGlassStreet: STREET_REF,
+      uGlassStrip: STRIPS, uGlassStripOn: STRIPS_ON, uGlassSun: SUN_DIR });
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform vec4 uGlassUV;
+uniform vec3 uGlassSky, uGlassStreet, uGlassSun;
+uniform sampler2D uGlassStrip;
+uniform float uGlassStripOn;`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+#ifdef USE_MAP
+  if (all(greaterThanEqual(vMapUv, uGlassUV.xy)) && all(lessThanEqual(vMapUv, uGlassUV.zw))) {
+    vec3 eye = isOrthographic ? vec3(0., 0., 1.) : normalize(vViewPosition);
+    vec3 ray = (vec4(reflect(-eye, normal), 0.) * viewMatrix).xyz;
+    float daylight = dot(uGlassSky, vec3(.3, .59, .11));
+    vec3 haze = mix(uGlassSky, vec3(daylight), .64);
+    vec3 sky = mix(haze * 8., uGlassSky * 3.2, smoothstep(.05, .85, ray.y));
+    vec3 glaze = mix(uGlassStreet, sky, smoothstep(-.12, .14, ray.y));
+    float v = .806 * (1. - ray.y / max(length(ray.xz), .001) / .7);
+    if (uGlassStripOn > .5 && v >= 0. && v <= 1.) {
+      vec2 at = vec2(atan(ray.z, ray.x) / 6.2831853 + .5, 1. - (${KINDS.indexOf('river')}. + clamp(v, .01, .99)) / ${KINDS.length}.);
+      vec4 strip = textureLod(uGlassStrip, at, 2.);
+      glaze = mix(glaze, strip.rgb * dot(uGlassStreet, vec3(.3, .59, .11)) * 18., strip.a);
+    }
+    // The bright sector of sky and waterfront beneath the sun. Following its azimuth
+    // keeps the silver reflection running down the tower as its individual panes tilt.
+    float sunward = dot(ray.xz, uGlassSun.xz) / max(length(ray.xz) * length(uGlassSun.xz), .001);
+    float silver = smoothstep(.59, .97, sunward) * smoothstep(-.42, -.02, ray.y);
+    glaze += vec3(1., .99, .94) * daylight * 24. * silver * smoothstep(.003, .018, daylight);
+    float slant = 1. - clamp(abs(dot(eye, normal)), 0., 1.);
+    totalEmissiveRadiance += glaze * (.46 + .74 * slant * slant);
+  }
+#endif`);
+  };
   return material;
 }
 
