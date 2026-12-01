@@ -3831,7 +3831,7 @@ async function main() {
     riverBanks.view(eyeStreet && !vr?.active && !!DOME_NODE.value && graphics.water && graphics.tier !== 'lowest', camera.position.x, camera.position.z);
     const streetWalls = fromStreet;
     if (streetWalls && graphics.tier !== 'lowest') loadFacadeFinishes();
-    world.facades.update(streetWalls, near.x, near.y, near.z, !!facadeFinishes.masks);
+    world.facades.update(streetWalls, near.x, near.y, near.z, !!facadeFinishes.masks, clock.hour >= 8 && clock.hour < 18 && sky.dark < .1);
     tunnelFinishesView(!!eyes && !underway);
     for (const b of boats.list) {
       if (b.live) b.mesh.nearCamera(fromStreet ? near.distanceToSquared(b.mesh.position) : Infinity);

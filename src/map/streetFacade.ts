@@ -5,7 +5,7 @@ import { baysOf, wallLength, BLANK, F_SURFACE as S, F_GROUND, F_STOREY, STOREY_F
 import openings from './facadeOpenings.json' with {type: 'json'};
 import caps from './facadeCaps.json' with {type: 'json'};
 import { rainpipe } from './rainpipe.ts';
-import { SIGN_WORDS } from '../facadeFinishes.ts';
+import { SIGN_WORDS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH } from '../facadeFinishes.ts';
 import type { BuildingArrays } from '../contracts.ts';
 
 // Along, above foot, outward from wall, how much light reaches it (1 when left out), and on
@@ -612,6 +612,7 @@ export interface FacadeGeometry {
   plateMounts: Float32Array; // a clear patch of plaster near either end, in world coordinates
   plaqueMounts: Float32Array; // the middle of each mapped memorial plaque (PLAQUE), in world coordinates
   doorPlates: Float32Array; // the middle of each house door's number plates (DOOR_PLATES), in world coordinates
+  shopMounts: Float32Array; // pavement displays: x, y, z at wall, sign word
   boards: Float32Array; // the chalkboards on the pavement: [x, y, z (its feet, world), runs, first vertex, count, …] each
 }
 const cross = (ax: number, ay: number, bx: number, by: number) => ax * by - ay * bx;
@@ -953,6 +954,35 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
     }
     return null;
   }
+  // Reserve the entire approach to every doorway, including the shop's own raised
+  // landing. Look for an uninterrupted strip of wall beside its window. A gap at
+  // foot level can be a mapped passage even when the wall continues overhead.
+  const shopMounts: number[] = [];
+  const stalls = [...displays].filter(([, d]) => d.word === FLOWER_BUCKETS || d.word === PRODUCE_CRATES);
+  if (stalls.length) {
+    const avoid: [number, number][] = [];
+    for (let j = 0; j < bays; j++) {
+      const layer = moduleAt(j, 0), mw = Math.min(bay, F_STREET_WIDTH[layer]);
+      const start = (j + .5) * bay - mw / 2;
+      for (const [left, top, right, bottom] of openings[layer] || []) {
+        if (bottom - top > 512 * .49 && bottom > 512 * .78) avoid.push([start + left * mw / 256 - .15, start + right * mw / 256 + .15]);
+      }
+    }
+    for (const [j, {word}] of stalls) {
+      if (!fits(moduleAt(j, 0), j, 0, 0, ground)) continue;
+      const centre = (j + .5) * bay, side = pick(seed, j, 38) < .5 ? 1 : -1;
+      // Closest to this shop first, then into the adjoining masonry pier.
+      let placed = false;
+      for (let distance = .5; distance <= bay / 2 + .65 && !placed; distance += .10) for (const sign of [side, -side]) {
+        const u = centre + distance * sign, left = u - DISPLAY_HALF_WIDTH, right = u + DISPLAY_HALF_WIDTH;
+        if (left < .08 || right > width - .08 || avoid.some(([lo, hi]) => left < hi && right > lo)) continue;
+        if (pipeU >= left - .08 && pipeU <= right + .08) continue;
+        if (![left, u, right].every(x => onWall(x, .12) && onWall(x, .8))) continue;
+        const at = worldAt(u, .12);
+        if (at) { shopMounts.push(at[0], at[1] - .12, at[2], word); avoid.push([left - .12, right + .12]); placed = true; break; }
+      }
+    }
+  }
   // Find room for an 80 × 40 cm enamel plate. Keep the whole tablet clear of
   // door surrounds, sills, the storey cornice and holes in the source wall.
   const mounts: number[] = [], taken: [number, number, number, number][] = [];
@@ -1000,5 +1030,5 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
     }
     boards.push((x0 + x1) / 2, y0, (z0 + z1) / 2, runs.length / 2, ...runs);
   }
-  return { boards: Float32Array.from(boards), plateMounts: Float32Array.from(mounts), plaqueMounts: Float32Array.from(plaques), doorPlates: Float32Array.from(doors), footShade: Float32Array.from(foot), steps: Float32Array.from(steps), position: new Float32Array(pos), normal: new Float32Array(norm), color: new Float32Array(col), facade: new Float32Array(fac), sky: new Float32Array(shade), detail: new Float32Array(detail) };
+  return { shopMounts: Float32Array.from(shopMounts), boards: Float32Array.from(boards), plateMounts: Float32Array.from(mounts), plaqueMounts: Float32Array.from(plaques), doorPlates: Float32Array.from(doors), footShade: Float32Array.from(foot), steps: Float32Array.from(steps), position: new Float32Array(pos), normal: new Float32Array(norm), color: new Float32Array(col), facade: new Float32Array(fac), sky: new Float32Array(shade), detail: new Float32Array(detail) };
 }

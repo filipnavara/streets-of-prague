@@ -13,7 +13,10 @@ export const shopTexture: { value: THREE.Texture | null } = { value: null };
 export const SIGN_WORDS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'RESTAURACE', 'BAR', 'PIVNICE',
   'BISTRO', 'ZMRZLINA', 'LÉKÁRNA', 'DROGERIE', 'BANKA', 'SMĚNÁRNA', 'MÓDA', 'OBUV', 'POTRAVINY', 'ŘEZNICTVÍ', 'SUVENÝRY',
   'KADEŘNICTVÍ', 'KOSMETIKA', 'ŠPERKY', 'CUKRÁRNA', 'PAPÍRNICTVÍ', 'VINOTÉKA', 'OPTIKA', 'TRAFIKA', 'GALERIE',
-  'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE'];
+  'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE', 'OVOCE A ZELENINA', 'ZAHRADNICTVÍ'];
+export const FLOWER_BUCKETS = SIGN_WORDS.indexOf('KVĚTINY'), PRODUCE_CRATES = SIGN_WORDS.indexOf('OVOCE A ZELENINA');
+// The two displays fit in the same footprint, including the flowers' spreading heads.
+export const DISPLAY_HALF_WIDTH = .46, DISPLAY_DEPTH = .46;
 // All shop fascias share this little mask; the wall material supplies the paint and lighting.
 function shopLetters() {
   const canvas = document.createElement('canvas');

@@ -1,6 +1,7 @@
 """Which ground-floor bays are shops, from OpenStreetMap, for the street façades.
 
     uv run build_shops.py praha      # → public/data/praha_now/shops.json
+    uv run build_shops.py praha --refresh-displays  # reclassify existing rows in place
 
 OSM puts a shop, café, restaurant or pub at a point, usually inside the building just
 behind its window. The game casts a ray from the street to that point and turns the
@@ -50,13 +51,13 @@ TRADE = {
     "pharmacy": "pharmacy", "chemist": "chemist",
     "bank": "bank", "bureau_de_change": "exchange",
     "clothes": "clothes", "boutique": "clothes", "fashion": "clothes", "shoes": "shoes",
-    "convenience": "grocery", "supermarket": "grocery", "greengrocer": "grocery", "deli": "grocery", "butcher": "butcher",
+    "convenience": "grocery", "supermarket": "grocery", "greengrocer": "greengrocer", "deli": "grocery", "butcher": "butcher",
     "gift": "gift", "souvenir": "gift",
     "hairdresser": "hairdresser", "beauty": "beauty", "cosmetics": "beauty",
     "jewelry": "jewelry",
     "bakery": "bakery", "pastry": "confectionery", "confectionery": "confectionery", "chocolate": "confectionery",
     "books": "books", "stationery": "stationery",
-    "florist": "florist", "garden_centre": "florist",
+    "florist": "florist", "garden_centre": "garden_centre",
     "alcohol": "wine", "wine": "wine", "beverages": "wine",
     "optician": "optician",
     "tobacco": "tobacco", "newsagent": "tobacco", "kiosk": "tobacco",
@@ -114,11 +115,52 @@ def ground_floor(tags):
         return True
 
 
+def shop_point(g):
+    if g.geom_type == "Point":
+        return g
+    if g.geom_type in {"Polygon", "MultiPolygon"} or g.is_closed:
+        return g.representative_point()
+    return g.interpolate(.5, normalized=True)
+
+
+def projection(area):
+    w, s, e, n = AREAS[area]
+    return Transformer.from_crs("EPSG:4326", f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 "
+                                "+y_0=0 +ellps=WGS84 +units=m", always_xy=True)
+
+
+def refresh_displays(area, data):
+    """Split the old grocery/florist classes at exact shop points, keeping every ray."""
+    pois = PBF.parent / f"{area}_poi.osm.pbf"
+    if not pois.exists():
+        sys.exit(f"needs the existing cut {pois}")
+    tf = projection(area)
+    changes = {"greengrocer": "grocery", "garden_centre": "florist"}
+    points = {}
+    for tags, g in features(pois, ["shop"]):
+        trade = tags.get("shop")
+        if trade not in changes or not ground_floor(tags) or tags.get("amenity") in AMENITIES:
+            continue
+        p = shop_point(g)
+        x, y = tf.transform(p.x, p.y)
+        points[(round(x, 1), round(y, 1))] = trade
+    trades = data["trades"]
+    count = Counter()
+    for row in data["shops"]:
+        trade = points.get(tuple(row[2:4]))
+        if trade and trades[row[4]] == changes[trade]:
+            if trade not in trades:
+                trades.append(trade)
+            row[4] = trades.index(trade)
+            count[trade] += 1
+    print("reclassified existing shops:", dict(count))
+    return data
+
+
 def shops(area):
     w, s, e, n = AREAS[area]
     # The area's local metres, as the game and the other small data files have them.
-    tf = Transformer.from_crs("EPSG:4326", f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 "
-                              "+y_0=0 +ellps=WGS84 +units=m", always_xy=True)
+    tf = projection(area)
     pois = PBF.parent / f"{area}_poi.osm.pbf"
     streets_pbf = PBF.parent / f"{area}.osm.pbf"
     if not pois.exists() or not streets_pbf.exists():
@@ -142,7 +184,7 @@ def shops(area):
         if not ground_floor(tags):
             skipped["another level"] += 1
             continue
-        c = g if g.geom_type == "Point" else g.representative_point() if g.is_closed else g.interpolate(.5, normalized=True)
+        c = shop_point(g)
         if not (w <= c.x <= e and s <= c.y <= n):
             continue
         p = transform(tf.transform, c)
@@ -176,5 +218,6 @@ def shops(area):
 if __name__ == "__main__":
     area = sys.argv[1] if len(sys.argv) > 1 else "centrum"
     path = OUT / f"{area}_now" / "shops.json"
-    path.write_text(json.dumps(shops(area), separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    data = refresh_displays(area, json.loads(path.read_text(encoding="utf-8"))) if "--refresh-displays" in sys.argv else shops(area)
+    path.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     print("wrote", path, path.stat().st_size, "bytes")

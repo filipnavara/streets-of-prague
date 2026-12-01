@@ -9,7 +9,8 @@ import { RayGrid, type WallBox } from './rayGrid.ts';
 const TRADES: Record<string, { stock?: number; word?: string }> = {
   books: { stock: 0, word: 'KNIHKUPECTVÍ' }, stationery: { stock: 0, word: 'PAPÍRNICTVÍ' },
   bakery: { stock: 1, word: 'PEKAŘSTVÍ' }, confectionery: { stock: 1, word: 'CUKRÁRNA' }, cafe: { stock: 1, word: 'KAVÁRNA' },
-  florist: { stock: 2, word: 'KVĚTINY' },
+  florist: { stock: 2, word: 'KVĚTINY' }, garden_centre: { stock: 2, word: 'ZAHRADNICTVÍ' },
+  greengrocer: { word: 'OVOCE A ZELENINA' },
   gift: { stock: 3, word: 'SUVENÝRY' }, art: { stock: 3, word: 'GALERIE' }, antiques: { stock: 3, word: 'STAROŽITNOSTI' },
   restaurant: { word: 'RESTAURACE' }, bar: { word: 'BAR' }, pub: { word: 'PIVNICE' }, fast_food: { word: 'BISTRO' },
   ice_cream: { word: 'ZMRZLINA' }, pharmacy: { word: 'LÉKÁRNA' }, chemist: { word: 'DROGERIE' }, bank: { word: 'BANKA' },
