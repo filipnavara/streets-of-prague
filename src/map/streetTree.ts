@@ -168,7 +168,7 @@ export function streetTreeGeometry(seed: number, boughs: number, sprays: number,
 // leaves and a ragged outline in place of the tufts' smooth lobes. `rings`: how many
 // sprays in each ring, from the top outwards.
 // `skirt`: a shrub's: more rings carry on down its sides to the ground it sits on (a shrub's
-// crown is its whole body), each spray growing outwards and a little up, as a bush's do.
+// crown is its whole body). Short overlapping sprays wrap around the sides.
 export function canopyGeometry(seed: number, rings: number[], skirt: number[] = []) {
   const r = rng(seed);
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
@@ -176,9 +176,6 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
   // in vegetation.ts run from 0.5 at the top to -0.08 at the rim).
   const dome = (d: number) => 0.6 - 0.62 * Math.pow(Math.min(d, 1.15), 1.7);
   const at = new THREE.Vector3(), out = new THREE.Vector3(), grown = new THREE.Vector3(), across = new THREE.Vector3(), corner = new THREE.Vector3(), n = new THREE.Vector3(), round = new THREE.Vector3();
-  // Three uneven spray tips interrupt a shrub's dome. Each instance turns the clump
-  // a different way, while the existing cards still cover the middle in street views.
-  const shootTip = (a: number) => skirt.length ? 0.12 * Math.sin(3 * a + 0.6) + 0.065 * Math.cos(2 * a) : 0;
   rings.forEach((count, ring) => {
     const d0 = rings.length > 1 ? (ring / (rings.length - 1)) * 0.74 : 0, turn = r() * Math.PI * 2;
     for (let i = 0; i < count; i++) {
@@ -189,7 +186,7 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
       const slope = (dome(d + 0.2) - dome(d)) / 0.2;
       grown.copy(out).applyAxisAngle(new THREE.Vector3(0, 1, 0), (r() - 0.5) * 0.9).setY(slope * 0.8 + 0.08).normalize();
       across.set(-grown.z, (r() - 0.5) * 0.3, grown.x).normalize();
-      at.copy(out).multiplyScalar(d).setY(dome(d) + lift + shootTip(a) * d);
+      at.copy(out).multiplyScalar(d).setY(dome(d) + lift);
       const own = r(), flip = r() < 0.5, first = pos.length / 3;
       for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
         corner.copy(at).addScaledVector(grown, (cy - 0.12) * size).addScaledVector(across, cx * size * 0.5);
@@ -203,27 +200,26 @@ export function canopyGeometry(seed: number, rings: number[], skirt: number[] = 
       idx.push(first, first + 2, first + 1, first, first + 3, first + 2);
     }
   });
+  // Overlap short sprays around the whole shrub. Both ends of each spray follow
+  // the rounded surface, so its tip stays in the foliage even when seen edge-on.
   skirt.forEach((count, ring) => {
-    const f = ring / Math.max(1, skirt.length - 1), y = 0.28 - f * 0.74, turn = r() * Math.PI * 2;
+    const latitude = -1.08 + 2.5 * ring / (skirt.length - 1), turn = r() * 2 * Math.PI;
     for (let i = 0; i < count; i++) {
-      // Shoots standing up and out from inside the bush, as a bush's do (lying near flat, the
-      // cards were edge-on from the street and the bush a see-through heap of fronds), a third
-      // from near the middle, a third half way out, a third near the rim, all within the
-      // crown's outline. The inner ones, darker, are its body.
-      const a = turn + (i / count) * Math.PI * 2 + (r() - 0.5) * 0.5, d = [0.08, 0.3, 0.5][i % 3] + r() * 0.14;
-      const size = 0.48 + r() * 0.18;
-      out.set(Math.cos(a), 0, Math.sin(a));
-      grown.copy(out).applyAxisAngle(new THREE.Vector3(0, 1, 0), (r() - 0.5) * 1.0).setY((0.6 + r() * 0.75) * (1 - 0.15 * f)).normalize();
-      across.set(-grown.z, (r() - 0.5) * 0.4, grown.x).normalize();
-      at.copy(out).multiplyScalar(d * (1 + shootTip(a) - 0.48 * f)).setY(y + shootTip(a) * (1 - f) + (r() - 0.5) * 0.1);
+      const angle = turn + (i + 0.35 * r()) * 2 * Math.PI / count;
+      const span = 0.58 + 0.16 * r(), twist = (r() - 0.5) * 0.46;
+      const width = Math.min(1.05, (0.27 + 0.08 * r()) / Math.max(0.28, Math.cos(latitude)));
       const own = r(), flip = r() < 0.5, first = pos.length / 3;
       for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-        corner.copy(at).addScaledVector(grown, (cy - 0.12) * size).addScaledVector(across, cx * size * 0.5);
-        round.set(corner.x, 0.35, corner.z).normalize();
-        n.copy(round).addScaledVector(across, cx * 0.18).addScaledVector(grown, (cy - 0.5) * 0.18).normalize();
-        pos.push(corner.x, corner.y, corner.z); nor.push(n.x, n.y, n.z); uv.push((cx > 0) !== flip ? 1 : 0, cy);
-        // (Darker towards the ground, under the bush's own overhang.)
-        part.push(0, CANOPY, own, (0.5 + 0.5 * Math.min(1, d / 0.6)) * (1 - 0.3 * f) + (r() - 0.5) * 0.12);
+        const lat = Math.min(1.54, latitude + (cy - 0.5) * span);
+        const a = angle + cx * width + (cy - 0.5) * twist;
+        const lobe = 0.13 * Math.cos(3 * a + lat) + 0.065 * Math.sin(5 * a - lat);
+        const radius = Math.pow(Math.cos(lat), 0.72) * (0.9 + lobe - 0.08 * Math.sin(lat));
+        const x = Math.cos(a), z = Math.sin(a);
+        const y = 0.025 + 0.59 * Math.sin(lat) + (0.1 * x + lobe) * Math.cos(lat);
+        pos.push(x * radius, y, z * radius);
+        n.set(x * Math.cos(lat), 1.4 * Math.sin(lat), z * Math.cos(lat)).normalize();
+        nor.push(n.x, n.y, n.z); uv.push((cx > 0) !== flip ? 1 : 0, cy);
+        part.push(0, CANOPY, own, 0.76 + 0.21 * Math.sin(lat) + 0.09 * own);
       }
       idx.push(first, first + 2, first + 1, first, first + 3, first + 2);
     }

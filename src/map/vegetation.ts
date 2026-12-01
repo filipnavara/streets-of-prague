@@ -29,17 +29,18 @@ export interface CanopyCells { w: number; h: number; runs: string }
 const CANOPY_CELL = 2;
 
 // A tree's place in metres, and what kind it is when the map knows: 1 a conifer, 2 a fruit
-// tree, 3 an evergreen shrub (0 not known). Then, when the surface models show it, its top and its crown's
+// tree, 3 an evergreen shrub, 4 a birch (0 not known). Then, when the surface models show it, its top and its crown's
 // radius in metres (pipeline/tree_sizes.py) and its outline (how far it reaches in OUTLINE
 // directions, from the east anticlockwise, in hundredths of the radius); and when the summer
 // photo shows it, its crown's colour there (red, green, blue, 0 to 255).
 export type TreeSpot = [number, number, number?, number?, number?, ...number[]];
 export const OUTLINE = 8;
+export const BIRCH_YEAR = 1.75; // exactly representable alongside the packed stem height
 
 // The instances run broadleaf, then `big` broadleaf (BIG_CROWN), then `shrubs`, then
 // `conifers`: one page kind each.
 // `yearly`: how each goes through the year: 1 an evergreen, which doesn't change; below
-// 1 a tree that turns and sheds, and 2 and more a fruit tree, which also flowers. The
+// 1 a tree that turns and sheds, 1.75 a deciduous birch, and 2 and more a fruit tree, which also flowers. The
 // fraction is the tree's own timing (early or late) and picks its autumn colour. On top of
 // that comes STEM.span times how long a broadleaf's trunk is (STEM).
 // `outlines`: OUTLINE numbers each, how far the crown reaches (1 its radius) in each
@@ -192,6 +193,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     else if (k === 1) trees.push([x, y, 2.6 + r() * 1.8, CONIFER]);
     else if (k === 2) trees.push([x, y, 1.7 + r() * 0.9, 2]);
     else trees.push([x, y, 3 + r() * 2.5, 1]);
+    if (k === 4) trees[trees.length - 1][9] = 'birch';
     const cell = Math.floor(x / REAL_CELL) * 65536 + Math.floor(y / REAL_CELL);
     const list = real.get(cell);
     if (list) list.push(trees.length - 1); else real.set(cell, [trees.length - 1]);
@@ -276,7 +278,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     [new THREE.Color('#3f5e3a'), new THREE.Color('#34523a'), new THREE.Color('#4a6842')], // conifers
   ];
   const c = new THREE.Color();
-  trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline, evergreen], i) => {
+  trees.forEach(([x, y, rad, kind, tall = 1, , measured, seen, outline, foliage], i) => {
     // A shrub's crown sits on the ground, a little flattened.
     const habit = kind === SHRUB ? valueNoise(x, y, 7, 0x617b) : 0;
     let h = kind === SHRUB ? 0 : rad * (1.6 + r() * 0.6) * tall;
@@ -322,7 +324,8 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     c.toArray(colours, i * 3);
     // (By where it stands, so the other trees' looks don't change.)
     const own = rng(Math.imul(Math.floor(x * 8), 73856093) ^ Math.imul(Math.floor(y * 8), 19349663));
-    yearly[i] = kind === CONIFER || evergreen || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
+    if (foliage === 'birch') yearly[i] = BIRCH_YEAR;
+    else yearly[i] = kind === CONIFER || foliage || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
     // (How long its trunk is, for the shader: see STEM.)
     if ((kind === 1 || kind === 2) && rad > 0) yearly[i] += STEM.span * Math.min(STEM.most, Math.round(h / (rad * deep) / STEM.step));
   });
@@ -387,21 +390,31 @@ function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
     trees.push(toBand(conifer(x, y, CONIFERS[1]) ? [x, y, rad * 0.8, CONIFER] : [x, y, rad, g() < 0.15 ? 2 : 1], band, g()));
     index(trees.length - 1);
   });
-  // Then shrubs, along the edges as much as in the open.
+  const parkClear = (x: number, y: number, rad: number) => {
+    if (grid.at(x, y) !== PARK || standing(x, y) === 0 || crowded(x, y, rad, 0.65)) return false;
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4;
+      if (grid.at(x + Math.cos(a) * (rad + 0.8), y + Math.sin(a) * (rad + 0.8)) !== PARK) return false;
+    }
+    return true;
+  };
   scatter(5.5, 0x2c9e, (x, y, g) => {
-    if (g() > 0.1) return;
+    const park = grid.at(x, y) === PARK;
+    if (g() > (park ? 0.24 : 0.1)) return;
     const rad = 0.8 + g() * 0.9;
-    if (grid.at(x, y) === PARK) {
-      // Only small stands near existing crowns, with a grass shoulder around each bush.
-      if (standing(x, y) === 0 || valueNoise(x, y, 16, 0x593a) < 0.58 ||
-        !crowded(x, y, rad, 1.8) || crowded(x, y, rad, 0.65)) return;
-      for (let k = 0; k < 8; k++) {
-        const a = k * Math.PI / 4;
-        if (grid.at(x + Math.cos(a) * (rad + 0.8), y + Math.sin(a) * (rad + 0.8)) !== PARK) return;
-      }
+    if (park) {
+      if (valueNoise(x, y, 16, 0x593a) < 0.58 || !crowded(x, y, rad, 1.8) || !parkClear(x, y, rad)) return;
     } else if (!clear(x, y, rad + 0.3, 1) || crowded(x, y, rad, 0.7)) return;
     trees.push([x, y, rad, SHRUB]);
     index(trees.length - 1);
+    // Lower neighbours grow against the first bush, making patches with a scalloped edge.
+    if (park) for (let k = 0, angle = g() * 2 * Math.PI; k < 2; k++, angle += 1.7 + g()) {
+      const small = rad * (0.52 + 0.27 * g()), distance = (rad + small) * 0.82;
+      const bx = x + Math.cos(angle) * distance, by = y + Math.sin(angle) * distance;
+      if (!parkClear(bx, by, small)) continue;
+      trees.push([bx, by, small, SHRUB]);
+      index(trees.length - 1);
+    }
   });
 }
 
@@ -807,7 +820,7 @@ const YEAR_VERTEX = ['#include <color_vertex>', `#include <color_vertex>
     if (tuft.z < -3.5) turn = 1.; // (fallen leaves have all turned)
     vColor.rgb = mix(vColor.rgb, autumn * shade * .7, turn);
     vec3 flower = mix(vec3(.8, .78, .72), vec3(.8, .6, .62), step(.6, pick));
-    vColor.rgb = mix(vColor.rgb, flower * shade * .7, uSeason.y * step(1.5, year) * step(0., tuft.z) * .85);
+    vColor.rgb = mix(vColor.rgb, flower * shade * .7, uSeason.y * step(2., year) * step(0., tuft.z) * .85);
   }`] as const;
 
 // Leaves: every tuft is five big leaves with five smaller ones on top, set between
