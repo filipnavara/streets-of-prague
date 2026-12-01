@@ -72,6 +72,11 @@ try {
       const file = new URL(route.request().url()).pathname.split('/').at(-1);
       return route.fulfill({ status: 200, contentType: 'model/gltf-binary', body: synthetic[file] });
     });
+    // Exercise the full-city survey fallback even when the authored villa ships.
+    if (chosen.name === 'okamura') {
+      await page.route(new URL('okamura.glb', url).href, route =>
+        route.fulfill({ contentType: 'model/gltf-binary', body: 'invalid test GLB' }));
+    }
     if (variant === 'staged') {
       await page.route(`**/data/${area}_now/landmarks.json`, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(manifest) }));
       await page.route(`**/data/${area}_now/landmarks/*.warm-v1.glb`, (route) => {

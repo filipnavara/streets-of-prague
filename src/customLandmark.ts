@@ -9,6 +9,8 @@ import { cutAway } from './shading.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
 const models = new Map([
+  ['okamura', { file: 'okamura.glb', elevation: 351,
+    origin: [14.37324780169, 50.08193629614], axis: [14.37464495864, 50.08193739915] }],
   ['divadlo', { file: 'national-theatre.glb', elevation: 190,
     origin: [14.41348669212441, 50.081278066926764], axis: [14.414883831157802, 50.08127868567036] }],
   ['fantova', { file: 'fantova.glb', elevation: 209.9,

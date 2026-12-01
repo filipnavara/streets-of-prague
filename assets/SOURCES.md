@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## House Okamura
+
+The villa’s drum positions, roof heights and window placement follow IPR Praha’s 2023 survey. Christian Kerez’s plans and Maxime Delvaux’s exterior photographs were references for the entrance canopies, recessed glazing and brickwork. The builder generates the materials. [IPR Praha city survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [House Okamura, photographs and drawings](https://arquitecturaviva.com/works/casa-okamura-en-praga)
+
 ## Prague Castle
 
 The castle models in `public/prague-castle/` adapt the building outlines, walls and roofs from IPR Praha’s CityGML survey, sheet `BD3_Prah_7-1`. The carved stonework, belfries, buttresses, windows, dormers and surface patterns were modelled for the game. The courtyard passages follow OpenStreetMap. The castle administration’s visitor plan was used as an architectural reference. [IPR Praha 3D model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Prague Castle visitor plan](https://www.hrad.cz/en/prague-castle-for-visitors/castle-map)

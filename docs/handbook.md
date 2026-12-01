@@ -1905,6 +1905,10 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Landmarks** (so far Mánes with Šítkovská vodárenská věž, the Týn Church, the Old Town Hall with its tower, St Nicholas at Old Town Square, the Jan Hus memorial and the Marian column on the square, the National Theatre, the Rudolfinum, the Municipal House with the Powder Tower, House Okamura in Břevnov, and the Dancing House, which is the mesh as it is, since the city model has it as a plain prism without the legs you walk between) are cut out of IPR's
   photorealistic 3D model instead: a textured mesh of the whole city from oblique aerial
   photographs (summer 2023, about 5 cm/px), published as an I3S scene layer.
+  House Okamura in Břevnov has a custom exterior with sixteen brick cylinders
+  rising to different heights, recessed windows and open roof terraces.
+  It uses the full-city map’s existing landmark footprint and survey fallback.
+  Rebuild it with `uv run --project pipeline python assets/okamura/build.py`.
   Fantova budova, the historic main station building facing Wilsonova, has a custom
   model of its entrance gable, twin clock towers, glazed canopy and gallery windows.
   Both galleries meet modelled end pavilions with recessed windows, tiled roofs and
