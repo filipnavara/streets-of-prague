@@ -823,6 +823,18 @@ The metro ride uses its overhead cutaway camera.
   walls, the train pulling in and stopping, the station's name as it stands there.
   It slows down while the map ahead loads; E skips to the end. You come up at an entrance of that station, and the police have
   lost you: completing the ride clears all wanted stars, including when skipped. After midnight the metro is shut until about five.
+- **Trains on the inner ring**: the railway stations round the centre (Smíchov, hlavní
+  nádraží, Masarykovo, Vršovice, Eden, Libeň, Vysočany, Holešovice, Bubny, Výstaviště,
+  Dejvice, Podbaba, Krč, Kačerov, Zlíchov) have signs with a train on them, and the
+  metro's screen has a Trains tab listing them. A trip can mix the S- and R-trains and the
+  metro, changing between lines where they meet or walking between a railway station and
+  the metro beside it (hlavní nádraží, Smíchov, Holešovice, Vysočany, Bubny, Masarykovo,
+  Dejvice, Kačerov), by the timetable's waits and travel times. The view follows your
+  train along the real rails, over bridges and viaducts on their decks, and through the
+  Vinohrady and Vítkov tunnels as the metro is shown, through a hole in the ground. The
+  trains run in the open, so a ride with a train in it doesn't lose the police: your
+  wanted stars stay. Tickets and inspectors work as on the metro. Trains are seen only on
+  your own ride, from above, for now (`src/metro.ts`, `src/railTrain.ts`).
 - **Funiculars**: the Petřín funicular's two cars run on one cable from Újezd up to
   Petřín, one going up as the other comes down, and pass each other at Nebozízek,
   where both stop; from 7:00 to 22:00 a car leaves each end every four minutes or so.
@@ -2724,6 +2736,20 @@ record the measurements, merge decisions and pending landmark asset activation.
   in Prague, median 0.12 m, with the rest in yards and depots the survey leaves out,
   and the funicular by up to 0.5 m. Hlavní nádraží's tracks (`station_tracks.py`) move
   with them. `uv run di_tracks.py` reports how far each kind moved.
+- **Railway tracks** (OSM's `railway=rail`, out of tunnels) are drawn on the ground as
+  a ballast bed with sleepers and two rails at standard gauge (`railwayLayers` in
+  `src/ground.ts`); a stretch over a bridge that carries no street (a railway bridge such
+  as Železniční most) lies on its deck, and one under a road bridge stays on the ground.
+  Where the ground under a track falls more than 1.2 m below the grade the railway
+  runs at (3.5 %, from the ground within 60 m either way), the track is on a bridge the
+  map doesn't have (the terrain model is bare earth, and OSM often maps the street under
+  it as the tunnel: Sulická under the tracks by Praha-Krč), and it's drawn there at that
+  grade on a concrete deck of its own (`carriedRails`, `liftedRailway`), as the trains
+  ride it. It is only drawn: nothing walks or drives on it.
+  Snow lies on the ballast and the sleepers but never on the rails (their own pattern,
+  `railHead`, in both renderers' `weathered`): the trains keep them clear.
+  The sleepers are geometry: a busy tile (3 km of track round Karlín) gains about 16,000
+  triangles, under 4 % of its ground.
 - **Overhead wires** (`src/wires.ts`) are built with each tile over its tram tracks: a
   contact wire 5.6 m above every track, where the pantographs reach, and every 30 m or so
   a span wire across the tracks, anchored to a building front when one is within 11 m
@@ -3145,6 +3171,7 @@ uv run build_signals.py centrum    # traffic lights at junctions from OSM → si
 uv run build_river.py centrum      # the river's fairway, weirs and ferries → river.json
 uv run build_lines.py centrum      # tram lines from OSM's route relations → lines.json
 uv run build_metro.py centrum      # the metro from PID's timetables → metro.json
+uv run --with osmium build_trains.py centrum   # the trains on the inner ring → trains.json
 uv run build_buses.py centrum      # PID routes and platform timetables → buses.json and bus-timetable-*.json
 uv run build_footfall.py centrum   # how busy the streets are → footfall.png
 uv run build_lamps.py centrum      # street lamps from IPR's utility map → lamps.bin.gz
@@ -3524,6 +3551,19 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   every station's entrances (PID's feed has them all, 331), and the track from the
   feed's shapes, with how far along it each station is. It follows the current
   timetable, so a station closed for works (Flora, as of autumn 2026) isn't there.
+- **Trains on the inner ring.** `build_trains.py` (with pyosmium: `uv run --with osmium`)
+  takes the S- and R-trains from the same timetables, for the stations in its `INNER`
+  list. Each pattern of those stations that trains call at in turn is a line (lines with
+  the same pattern, S7 and R16 say, make one, under the ref that runs most), with the
+  typical minutes between stations, trips per hour, and where the trains are going at
+  either end. Its track is the drawn one: OSM's `railway=rail` ways moved onto the
+  surveyed axes (as `di_tracks.py` moves the tiles' rails), followed from station to
+  station by the shortest way that keeps near the timetable's own shape; it prints any
+  stretch more than 15 m off that shape, and tunnels (`tunnel=yes`) are kept as
+  distances along the track. The feed has no entrances for the railway: OSM's
+  `railway=train_station_entrance` nodes near a station, else its station building's
+  entrances, else the station itself. It also lists the metro stations within a walk of
+  each railway station, for changes. Widen the ring by adding names to `INNER`.
 - **Parts of town.** `build_districts.py` needs the local OSM extract: it takes the
   cadastral areas (`boundary=cadastral`, the katastrální území, which is what people
   call the parts of town) once into `pipeline/.cache/osm/cadastral.osm.pbf` and keeps

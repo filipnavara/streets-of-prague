@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import type { Point2 } from './map/geo.ts';
 import { DIG, NOISE, NOISE_GLSL } from './shading.ts';
+import { railCar, poseCar, RAIL_COLOURS, RAIL_CARS, type CarPose } from './railTrain.ts';
 
 // What you see of the metro on a ride (see metro.ts): the line's two tunnels, the
 // platforms at its stations and your train, deep under the street. As in a road tunnel,
 // they show only in the hole dug round you (DIG), where the ground is bare earth.
 // Here the hole is a disc of earth drawn after the street, over whatever is on it
-// (cars, trams, people), then the tunnels over that.
+// (cars, trams, people), then the tunnels over that. The trains on the inner ring go
+// through the railway's tunnels the same way (showRail, placeRail).
 
 export const DEPTH = 18; // m the track runs under the ground
 const TUBE = 6.5; // m from the line's middle to each track
@@ -40,13 +42,14 @@ export class Track {
   }
 
   // A flat strip `w` wide along the track, `side` metres to its left, from `from` to
-  // `to` metres along, `y` up (x, y, z as in the scene).
-  strip(w: number, side = 0, y = 0, from = 0, to = this.length) {
+  // `to` metres along, `y` up (x, y, z as in the scene), and `lift(d)` more where the
+  // track climbs.
+  strip(w: number, side = 0, y = 0, from = 0, to = this.length, lift?: (d: number) => number) {
     const ds = [from, ...this.at.filter((d) => d > from && d < to), to];
     const pos: number[] = [], index: number[] = [];
     ds.forEach((d, i) => {
-      const a = this.point(d, side - w / 2), b = this.point(d, side + w / 2);
-      pos.push(a.x, y, -a.y, b.x, y, -b.y);
+      const a = this.point(d, side - w / 2), b = this.point(d, side + w / 2), h = y + (lift ? lift(d) : 0);
+      pos.push(a.x, h, -a.y, b.x, h, -b.y);
       if (i) index.push(2 * i - 2, 2 * i, 2 * i - 1, 2 * i - 1, 2 * i, 2 * i + 1);
     });
     const g = new THREE.BufferGeometry();
@@ -97,6 +100,11 @@ const HOLE_ORDER = 5, TUNNEL_ORDER = 6; // after everything on the street
 
 const WALL = holed('#4b4843'), LINING = holed('#7f7b74'), BED = holed('#524e49'), RAIL = holed('#aaa7a0'), STONE = holed('#c2bbae'), EDGE = holed('#e6dfc9');
 const BODY = holed('#d6d9db'), GLASS = holed('#262b30'), ROOF = holed('#979ca0');
+const RAIL_HOLED = Object.fromEntries(Object.entries(RAIL_COLOURS).map(([k, c]) => [k, holed(c)])) as unknown as Record<keyof typeof RAIL_COLOURS, THREE.Material>;
+
+// A railway tunnel along the track, from `a` to `b` m, its track at height `ha` at one
+// portal and `hb` at the other (and straight between).
+export interface RailTunnel { a: number; b: number; ha: number; hb: number }
 
 // One car of the train, along x, its floor at y = 0.
 const box = (l: number, h: number, w: number, y: number) => new THREE.BoxGeometry(l, h, w).translate(0, y, 0);
@@ -114,6 +122,9 @@ export class Underground {
   parts: THREE.Mesh[] = []; // the line's tunnels and stations, made for each line
   colour = holed('#ffffff'); // the line's colour: a band along the train, the station walls
   cars: THREE.Group[];
+  railCars: THREE.Group[]; // a train on the inner ring, in a tunnel
+  disc: THREE.Mesh;
+  private railKey = '';
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -127,11 +138,53 @@ export class Underground {
       }
       return car;
     });
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2).translate(0, DEPTH, 0), earth());
+    this.railCars = Array.from({ length: RAIL_CARS }, (_, i) => railCar((part) => RAIL_HOLED[part], TUNNEL_ORDER, i));
+    const disc = this.disc = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2).translate(0, DEPTH, 0), earth());
     disc.renderOrder = HOLE_ORDER;
     disc.receiveShadow = true;
     disc.frustumCulled = false;
-    this.group.add(disc, ...this.cars);
+    this.group.add(disc, ...this.cars, ...this.railCars);
+  }
+
+  private clear() {
+    for (const p of this.parts) p.geometry.dispose();
+    this.group.remove(...this.parts);
+    this.parts = [];
+  }
+  private add(g: THREE.BufferGeometry, m: THREE.Material) {
+    const o = new THREE.Mesh(g, m);
+    o.receiveShadow = true;
+    o.frustumCulled = false;
+    o.renderOrder = TUNNEL_ORDER;
+    this.parts.push(o);
+  }
+
+  // A line of the railway's tunnels: one bore round the track in each, at the heights
+  // the track has there (built again when they change, as the map loads).
+  showRail(track: Track, tunnels: RailTunnel[]) {
+    if (!this.group.parent) this.scene.add(this.group);
+    const key = tunnels.map((t) => `${t.a}:${t.ha.toFixed(1)}:${t.hb.toFixed(1)}`).join();
+    if (this.track === track && this.railKey === key) return;
+    this.track = track;
+    this.railKey = key;
+    this.clear();
+    for (const { a, b, ha, hb } of tunnels) {
+      const lift = (d: number) => ha + (hb - ha) * Math.min(1, Math.max(0, (d - a) / (b - a || 1)));
+      this.add(track.strip(9, 0, -0.4, a, b, lift), LINING);
+      for (const w of [-4.5, 4.5]) this.add(track.strip(0.5, w, 3, a, b, lift), WALL);
+      this.add(track.strip(3, 0, -0.3, a, b, lift), BED);
+      for (const r of [-0.72, 0.72]) this.add(track.strip(0.3, r, 0.15, a, b, lift), RAIL);
+    }
+    this.group.add(...this.parts);
+  }
+
+  // Every frame on a train: the hole's floor of earth at `ground`, and the cars that
+  // are in a tunnel (the others are SurfaceTrain's, in the open).
+  placeRail(ground: number, poses: CarPose[] | null) {
+    this.group.position.y = 0;
+    this.disc.position.y = ground - DEPTH;
+    for (const c of this.cars) c.visible = false;
+    this.railCars.forEach((c, i) => poseCar(c, poses?.[i] as CarPose, !!poses && !poses[i].open));
   }
 
   // The line's tunnels: two tracks side by side, and at each station (at `stops`, m
@@ -139,18 +192,11 @@ export class Underground {
   show(track: Track, colour: string, stops: number[]) {
     if (!this.group.parent) this.scene.add(this.group);
     this.colour.color.set(colour);
-    if (this.track === track) return;
+    if (this.track === track && !this.railKey) return;
     this.track = track;
-    for (const p of this.parts) p.geometry.dispose();
-    this.group.remove(...this.parts);
-    const add = (g: THREE.BufferGeometry, m: THREE.Material) => {
-      const o = new THREE.Mesh(g, m);
-      o.receiveShadow = true;
-      o.frustumCulled = false;
-      o.renderOrder = TUNNEL_ORDER;
-      this.parts.push(o);
-    };
-    this.parts = [];
+    this.railKey = '';
+    this.clear();
+    const add = (g: THREE.BufferGeometry, m: THREE.Material) => this.add(g, m);
     for (const s of [-TUBE, TUBE]) {
       add(track.strip(5.6, s, 0), LINING);
       for (const w of [-2.9, 2.9]) add(track.strip(0.5, s + w, 2.5), WALL);
@@ -174,6 +220,8 @@ export class Underground {
   // the right-hand track; no train with d null.
   place(ground: number, d: number | null, dir: number) {
     this.group.position.y = ground - DEPTH;
+    this.disc.position.y = 0;
+    for (const c of this.railCars) c.visible = false;
     const track = this.track;
     this.cars.forEach((c, i) => {
       c.visible = d !== null && !!track;

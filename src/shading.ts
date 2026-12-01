@@ -386,7 +386,7 @@ float ripples(vec2 p) {
 }
 vec3 weathered(int id, vec3 c, vec2 p, inout float shine) {
   if (id == 10 || id == 17) { shine = .35; return c; }
-  bool paved = id <= 4 || id == 9 || id == 16 || id == 20 || id >= 22, road = id == 1 || id == 2;
+  bool paved = id <= 4 || id == 9 || id == 16 || id == 20 || (id >= 22 && id != 26), road = id == 1 || id == 2;
   // Streets cleared of snow are wet with the slush.
   float wet = paved && uSnow > .01 ? max(uWet, uSnow * (1. - uStreetSnow) * .8) : uWet;
   if (wet > .01) {
@@ -399,7 +399,8 @@ vec3 weathered(int id, vec3 c, vec2 p, inout float shine) {
       if (d > 0.) shine += ripples(p) * uRain * .8 * d;
     }
   }
-  if (uSnow > .01) {
+  // (A railway's rail heads, 26, stay bare: the trains keep them clear.)
+  if (uSnow > .01 && id != 26) {
     // The roads are cleared first; the pavements keep some along their edges.
     float lie = road ? uStreetSnow : paved ? .15 + .85 * uStreetSnow : 1.;
     float n = fbm2(p * .3 + 9.);
@@ -431,7 +432,7 @@ vec3 mirrorOf(vec3 w, vec2 p) {
 }
 `;
 
-export const PATTERN: Record<string, number> = { flat: 0, asphalt: 1, setts: 2, mosaic: 3, slabs: 4, grass: 5, wood: 6, pitch: 7, dirt: 8, concrete: 9, water: 10, gravel: 11, field: 12, meadow: 13, lawn: 14, garden: 15, pavement: 16, quietWater: 17, groovedRail: 18, graniteKerb: 20, stairStone: 21, paint: 22, tactileStuds: 23, tactileRibs: 24, flowerbed: 25 };
+export const PATTERN: Record<string, number> = { flat: 0, asphalt: 1, setts: 2, mosaic: 3, slabs: 4, grass: 5, wood: 6, pitch: 7, dirt: 8, concrete: 9, water: 10, gravel: 11, field: 12, meadow: 13, lawn: 14, garden: 15, pavement: 16, quietWater: 17, groovedRail: 18, graniteKerb: 20, stairStone: 21, paint: 22, tactileStuds: 23, tactileRibs: 24, flowerbed: 25, railHead: 26 };
 
 // Buildings: tiles laid in rows down the slope of every roof face (the slope comes
 // from the face normal), slate in smaller rows, gravel on flat roofs, and a grid of

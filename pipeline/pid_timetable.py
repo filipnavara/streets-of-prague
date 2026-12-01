@@ -1,14 +1,15 @@
-"""How often Prague's trams and metro run, from PID's timetables (GTFS).
+"""How often Prague's trams, metro and trains run, from PID's timetables (GTFS).
 
     uv run pid_timetable.py            # print a summary
 
 Downloads https://data.pid.cz/PID_GTFS.zip into .cache/pid/ (about 50 MB; again
 when it's a week old) and reduces it to what the game needs, cached next to it as
-summary.json: for every tram and metro trip on a typical weekday, Saturday and
-Sunday, the line, where it starts and ends, when it leaves and how long it takes
-(for the metro, to each station); and the metro's stations with their entrances.
-build_lines.py turns that into trips per hour for each tram line, build_metro.py
-into the metro's lines.
+summary.json: for every tram, metro and train trip on a typical weekday, Saturday
+and Sunday, the line, where it starts and ends, when it leaves and how long it takes
+(for the metro and trains, to each station); and the metro's and the railway's
+stations, the metro's with their entrances. build_lines.py turns that into trips per
+hour for each tram line, build_metro.py into the metro's lines and build_trains.py
+into the trains on the inner ring.
 """
 
 import csv
@@ -29,9 +30,9 @@ URL = "https://data.pid.cz/PID_GTFS.zip"
 CACHE = Path(__file__).parent / ".cache" / "pid"
 FEED = CACHE / "PID_GTFS.zip"
 SUMMARY = CACHE / "summary.json"
-VERSION = 2  # of the summary's contents: rebuilt when this changes
+VERSION = 3  # of the summary's contents: rebuilt when this changes
 DAYS = ("weekday", "saturday", "sunday")
-KINDS = {"0": "tram", "1": "metro"}
+KINDS = {"0": "tram", "1": "metro", "2": "train"}
 REQUIRED_FILES = {"feed_info.txt", "calendar.txt", "calendar_dates.txt", "routes.txt", "trips.txt", "stops.txt", "stop_times.txt"}
 
 
@@ -120,12 +121,13 @@ def summary():
         kind, ref, colour, night = routes[rid]
         trip = {"kind": kind, "ref": ref, "colour": colour, "night": night, "days": days, "dir": direction,
                 "from": names[c[0][1]], "to": names[c[-1][1]], "dep": c[0][3], "dur": c[-1][2] - c[0][3]}
-        if kind == "metro":
-            # Station by station (the station's id), for the metro's travel times.
+        if kind in ("metro", "train"):
+            # Station by station (the station's id), for the travel times.
             trip["stops"] = [[stops[s]["parent_station"] or s, a - c[0][3]] for _, s, a, _ in c]
         out.append(trip)
-    # The metro's stations: name, where, and their entrances.
-    used = {s for t in out if t["kind"] == "metro" for s, _ in t["stops"]}
+    # The metro's and the railway's stations: name, where, and their entrances (the
+    # feed has them for the metro only).
+    used = {s for t in out if "stops" in t for s, _ in t["stops"]}
     stations = {k: {"name": stops[k]["stop_name"], "lat": float(stops[k]["stop_lat"]), "lon": float(stops[k]["stop_lon"]), "entrances": []}
                 for k in used}
     for r in stops.values():

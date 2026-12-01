@@ -138,7 +138,7 @@ import { Boats } from './boats.ts';
 import { isMapIndex } from './contracts.ts';
 import type { MapIndex } from './contracts.ts';
 import type { RawTramLine, TramBody } from './trams.ts';
-import type { MetroLine } from './metro.ts';
+import type { MetroLine, MetroTransfer } from './metro.ts';
 import { BikeShare } from './bikeshare.ts';
 import { rentalCost } from './pricing.ts';
 import { Wallet, PidRide, TICKET, TICKETS, validity, FINE, CHECK_STOP, CHECK_METRO, kc } from './money.ts';
@@ -346,6 +346,11 @@ async function main() {
   const metroData: Promise<{ lines: MetroLine[] }> = fetch(dataUrl(AREA, 'metro.json'))
     .then(async (r) => r.ok ? parseMetroLines(await r.json()) : { lines: [] })
     .catch(() => ({ lines: [] }));
+  // The trains on the inner ring (pipeline/build_trains.py), ridden from the same
+  // screen as the metro; without the file there are none.
+  const trainData: Promise<{ lines: MetroLine[]; transfers: MetroTransfer[] }> = fetch(dataUrl(AREA, 'trains.json'))
+    .then(async (r) => r.ok ? parseTrainLines(await r.json()) : { lines: [], transfers: [] })
+    .catch(() => ({ lines: [], transfers: [] }));
   // The river's fairway and PID's ferries (pipeline/build_river.py); without them the
   // cruise boats wander and there are no ferries.
   const riverData = fetch(dataUrl(AREA, 'river.json'))
@@ -631,18 +636,21 @@ async function main() {
   const tramStops = new TramStops(trams, scene, {
     loaded: (x, y) => world.loaded.has(world.keyAt(x, y)), onRoad: (x, y) => !!crowd?.road?.(x, y), solid: (x, y) => grid.at(x, y) === 255,
   });
-  // Down into the metro and up again at the station you picked (the police lose you).
-  const metro = new Metro(await metroData, scene, $('metro'), {
+  // Down into the metro and up again at the station you picked (the police lose you),
+  // or by train round the inner ring (they don't: the trains run in the open).
+  const [metroLines, trainLines] = await Promise.all([metroData, trainData]);
+  const metro = new Metro({ lines: [...metroLines.lines, ...trainLines.lines], transfers: trainLines.transfers }, scene, $('metro'), {
     clock,
     inMap: (x, y) => world.available.has(world.keyAt(x, y)),
     ready: (x, y) => { const k = world.keyAt(x, y); return !world.available.has(k) || world.loaded.has(k); },
     terrain: (x, y) => world.terrainAt(x, y),
+    surface: (who, x, y) => world.groundFor(who, x, y),
     standAt: (x, y) => nearestWalkable(grid, x, y, 30),
-    onArrive: async (x, y, name) => {
+    onArrive: async (x, y, name, byTrain) => {
       await teleportTo(x, y);
-      police.forgive();
+      if (!byTrain) police.forgive();
       police.seen = false;
-      telemetry.did('travelled by metro');
+      telemetry.did(byTrain ? 'travelled by train' : 'travelled by metro');
       walker.mesh.visible = true;
       showBanner(name);
       if (metro.dodging && Math.random() < CHECK_METRO) inspector.start('street', walker.x, walker.y);
@@ -3549,7 +3557,7 @@ async function main() {
     const earZ = rotors.length ? (inHeli ? inHeli.z : walker.flight?.height ?? ground(px(), py(), inCar || walker)) : 0;
     if (gaitActive) sound.warmFootfalls();
     sound.right = eyes && !metro.active ? earRight.set(1, 0, 0).applyQuaternion(camera.quaternion) : null;
-    sound.update(dt, { x: px(), y: py(), z: earZ, shelter: eyes && !eyes.third && gaitActive && !walker.flight ? passageSound() : 0, rotors, car: inCar, throttle: ctl.move, surface, trams: trams.list, quiet: metro.active, rain: weather.now.rain, wet: weather.now.wet, snow: weather.now.snow, strikes: weather.now.strikes, busy, road, hour: (clock.t % 86400) / 3600, season, aloft: inHeli ? clamp((inHeli.air - 5) / 40, 0, 1) : 0, traffic: traffic.agents, sirens: [
+    sound.update(dt, { x: px(), y: py(), z: earZ, shelter: eyes && !eyes.third && gaitActive && !walker.flight ? passageSound() : 0, rotors, car: inCar, throttle: ctl.move, surface, trams: trams.list, quiet: metro.quiet(), rain: weather.now.rain, wet: weather.now.wet, snow: weather.now.snow, strikes: weather.now.strikes, busy, road, hour: (clock.t % 86400) / 3600, season, aloft: inHeli ? clamp((inHeli.air - 5) / 40, 0, 1) : 0, traffic: traffic.agents, sirens: [
       ...police.chasing.map((p) => ({ key: p, kind: 'police' as const, x: p.car.x, y: p.car.y, vx: p.car.vx, vy: p.car.vy })),
       ...brigade.engines.filter((e) => e.phase === 'go' && !e.wrecked).map((e) => ({ key: e, kind: 'fire' as const, x: e.car.x, y: e.car.y, vx: e.car.vx, vy: e.car.vy })),
       ...ambulances.rigs.filter((r) => r.phase === 'go' && !r.wrecked).map((r) => ({ key: r, kind: 'ambulance' as const, x: r.car.x, y: r.car.y, vx: r.car.vx, vy: r.car.vy })),
@@ -4020,7 +4028,7 @@ async function main() {
       hint = parts.filter(Boolean).join(' · ');
     } else if (canBus && !touch.active) hint = tHtml('<b>E</b> get on the {line} to {name}', { line: canBus.bus!.line.ref, name: canBus.bus!.line.to });
     else if (canBoard && !touch.active) hint = tHtml('<b>E</b> get on the {line} to {name}', { line: canBoard.line.ref, name: ride.headsign(canBoard) });
-    else if (station && !touch.active) hint = tHtml('<b>E</b> take the metro from {name}', { name: station.name });
+    else if (station && !touch.active) hint = station.train ? tHtml('<b>E</b> take the train from {name}', { name: station.name }) : tHtml('<b>E</b> take the metro from {name}', { name: station.name });
     else if ((cabin && !touch.active) || shut) hint = funicular.offer((cabin || shut)!);
     else if (ferryHere && (!ferryHere.open || !touch.active)) hint = ferries.offer(ferryHere);
     else if (board.shown) {
@@ -4077,7 +4085,7 @@ async function main() {
     }
     const stealLabel = busRide.on ? 'Take over the bus' : 'Take over the tram', stealBtn = $('t-steal');
     if (stealBtn.dataset.t !== stealLabel) { stealBtn.dataset.t = stealLabel; stealBtn.textContent = t(stealLabel); }
-    touch.update({ car: inCar || inHeli, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? 'Metro' : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
+    touch.update({ car: inCar || inHeli, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? (station.train ? 'Train' : 'Metro') : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
     // (Nothing to count yet: no line.)
     show('tally', [stats.wrecked ? tn(stats.wrecked, '{n} car wrecked|{n} cars wrecked') : '', stats.busted ? t('busted {n}×', { n: stats.busted }) : '', stats.wasted ? t('wasted {n}×', { n: stats.wasted }) : ''].filter(Boolean).join(' · '));
     // Wanted stars: they blink while the police have lost sight of you.
@@ -4232,7 +4240,7 @@ async function main() {
     steps: (x, y, r) => world.stepEdgesNear(x, y, r), ground: (x, y) => world.terrainAt(x, y), levelAt: (x, y, l) => world.levelAt(x, y, l),
     streets: drive, countryside: () => !!world.country?.box, place: () => $('district').textContent || null, taxi,
     builtMap: (x, y) => !pastMap(x, y) && world.available.has(world.keyAt(x, y)),
-    grid, boats, ferries, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, tours, busStops, tramStops, busDoorKey,
+    grid, boats, ferries, metro, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, tours, busStops, tramStops, busDoorKey,
     missions, satnav, standing: repute, cannon: (on) => { cannonHeld = on; }, tram: { ride, list: () => trams.list, clearRun: (vehicle) => {
       const mid = vehicle.parts[1];
       if (!world.tileAt(mid.x, mid.y)?.drawn) return false;
@@ -4313,6 +4321,17 @@ function parseTramLines(value: unknown): { lines: RawTramLine[] } {
     throw new Error('The tram line data has invalid fields');
   }
   return value as unknown as { lines: RawTramLine[] };
+}
+
+function parseTrainLines(value: unknown): { lines: MetroLine[]; transfers: MetroTransfer[] } {
+  const spans = (v: unknown) => Array.isArray(v) && v.every(pair);
+  if (!record(value) || !Array.isArray(value.lines) || !Array.isArray(value.transfers)
+    || !value.lines.every((line: unknown) => record(line) && line.kind === 'train' && Array.isArray(line.refs) && line.refs.every((r) => typeof r === 'string')
+      && Array.isArray(line.towards) && line.towards.length === 2 && line.towards.every((x) => typeof x === 'string') && spans(line.tunnels))
+    || !value.transfers.every((w: unknown) => record(w) && typeof w.train === 'string' && typeof w.metro === 'string' && typeof w.s === 'number')) {
+    throw new Error('The train line data has invalid fields');
+  }
+  return { lines: parseMetroLines({ lines: value.lines }).lines, transfers: value.transfers as unknown as MetroTransfer[] };
 }
 
 function parseMetroLines(value: unknown): { lines: MetroLine[] } {

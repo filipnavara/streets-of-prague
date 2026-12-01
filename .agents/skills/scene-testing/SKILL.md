@@ -164,6 +164,17 @@ in compass degrees (0 north, 90 east), speeds in km/h.
   `cruise-lock` and `cruise-weir`; offline, `scripts/check-river.mjs` and `scripts/check-river-boats.mjs`.
   With a dev server on another port pass `--url http://localhost:<port>/` to every
   command, `run` included: without it the command loads the game from port 5191.
+- The metro and the trains on the inner ring (`src/metro.ts`): `t.metroRide(from, to)` is E
+  at a `from` station's entrance (with a ticket) and picking `to`, returning the legs
+  (`line`, `kind` metro or train, `from`, `to`, a `walk` before it or `then` after) and the
+  minutes; the ride then plays in the live game. `t.metroState()` says how it stands
+  (`phase`, `step`, `line`, `quiet`, `stars`, the `view` with its hole's radius `r`, each
+  car's height `z` and whether it's `open` or seen in a tunnel, and the `ground` levels
+  under the view); `t.metroSkip()` is E during it. `t.metroEntrances(name)` gives a
+  station's signs, `t.metroTrackAt(ref, d)` the point `d` m along a line's track (with its
+  heading and the track's length). Wait for `t.metroState().phase` to be null before the next ride: an
+  arrival closes the screen. Scenario `train-ride` (over the Vltava, the Vinohrady tunnel,
+  mixed trips, the police).
 - `t.gun(on)`: players have no pistol; this hands it out (or takes it away) for the page,
   as the developer panel's Pistol box does for good. `t.shoot(at)` returns null without it.
 - `t.watchCrashes()`: from now on, each crash the sound is told of (`src/impacts.ts`) as
