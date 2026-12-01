@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Náměstí Jana Palacha
+
+Rudolfinum and the main building of Charles University’s Faculty of Arts use the IPR CityGML survey for their positions, courtyards and roofs. Exterior views guided the entrance steps and façades facing the square. The atlas materials and ornaments are original. [Rudolfinum history](https://www.rudolfinum.cz/en/history/) · [Faculty of Arts entrance, Charles University](https://centrumcarolina.cuni.cz/CA-56.html) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
 ## Smetanovo nábřeží and Křižovnické náměstí
 
 The paired traffic arches, U Šalamouna and the riverside buildings around the pedestrian passage follow IPR Praha’s CityGML sheet `BD3_Prah_7-1`. The curve of the covered walk and the tracks under the two arches follow the mapped routes. Photographs taken from the square, embankment and inside the passage supplied visual references. The shop displays and surface materials are original. Interior profiles are reconstructed, with clearance checked against the game’s vehicles. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [U Šalamouna exterior photographs](https://commons.wikimedia.org/wiki/Category:U_%C5%A0alamouna_(K%C5%99i%C5%BEovnick%C3%A9_n%C3%A1m%C4%9Bst%C3%AD)) · [Passage interior photographs](https://commons.wikimedia.org/wiki/Category:Passage_through_Karlovy_l%C3%A1zn%C4%9B)

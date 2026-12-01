@@ -8,6 +8,8 @@ import petrin from '../assets/petrin-tower/placement.json' with { type: 'json' }
 import manes from '../assets/manes/placement.json' with { type: 'json' };
 import pool from '../assets/podoli-pool/placement.json' with { type: 'json' };
 import smetanovo from '../assets/smetanovo/placement.json' with { type: 'json' };
+import rudolfinum from '../assets/jana-palacha/rudolfinum.json' with { type: 'json' };
+import faculty from '../assets/jana-palacha/faculty.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
@@ -41,14 +43,14 @@ const models = new Map([
 
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
-for (const site of [letenska, petrin, manes, pool, smetanovo]) {
+for (const site of [letenska, petrin, manes, pool, smetanovo, rudolfinum, faculty]) {
   models.set(site.name, { ...site, file: `${site.name}.glb` });
 }
 type PlacedSite = (typeof castle)[number] & { walkway?: typeof smetanovo.walkway };
-const placedSites: PlacedSite[] = [...castle, ...city, letenska, petrin, pool, smetanovo];
+const placedSites: PlacedSite[] = [...castle, ...city, letenska, petrin, pool, smetanovo, faculty];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name]);
+const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name, faculty.name]);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {

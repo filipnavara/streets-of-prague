@@ -1955,6 +1955,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   `assets/petrin-tower/`, `assets/manes/` or `assets/podoli-pool/`.
   [Architectural sources](../assets/SOURCES.md#petřín-mánes-and-plavecký-stadion-podolí)
 
+  Across náměstí Jana Palacha, the Rudolfinum concert hall and Charles University’s
+  Faculty of Arts each have a custom exterior. The Rudolfinum faces the square
+  with its staircase and loggia. Across the tram tracks, the faculty building has
+  a recessed entrance arcade and two interior courtyards. Their editable sources
+  are in `assets/jana-palacha/`. [Sources](../assets/SOURCES.md#náměstí-jana-palacha)
+
   House Okamura in Břevnov has a custom exterior with sixteen brick cylinders
   rising to different heights, recessed windows and open roof terraces.
   It uses the full-city map’s existing landmark footprint and survey fallback.
