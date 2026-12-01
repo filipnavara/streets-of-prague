@@ -3,6 +3,12 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Municipal House and Powder Gate
+
+The two buildings share a model. Prašná brána’s portals, vault and turrets follow the tower’s measured exterior and photographic references. Obecní dům’s walls and roofs adapt the IPR CityGML survey. The entrance canopy and the enclosed gallery connecting the two buildings were modelled separately. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Powder Gate reference photograph](https://commons.wikimedia.org/wiki/File:Prag,_Pulverturm_--_2019_--_6605.jpg) · [Municipal House, Prague City Tourism](https://prague.eu/en/objevujte/municipal-house-obecni-dum/)
+
+Karel Špillar designed *Apotheosis of Prague* (1909), executed by A. Neuhauser in Innsbruck. The entrance mosaic texture adapts Tony Hisgett’s photograph *Municipal House 2*. It was cropped, perspective-corrected, masked and colour-adjusted. [Original photograph](https://www.flickr.com/photos/hisgett/2550281667/) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) · [Mosaic conservation record](https://ceskemozaiky.upce.cz/zaznam/379)
+
 ## Dancing House
 
 The Dancing House model follows horizontal sections of IPR Praha’s 2023 photogrammetry. Permasteelisa’s exterior photographs supplied references for the taper of the glass, the floor edges, curved columns and balcony supports. The window boxes and metal rooftop sculpture on the adjoining tower follow exterior and detail photographs. The mesh, glazing, interior shades and surface textures were made for the game. Individual column positions are approximations where the photogrammetry loses their outlines. [IPR Praha 3D survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Façade contractor’s project photographs](https://www.permasteelisagroup.com/historic-project/nationale-nederlanden-building/) · [Street elevation](https://commons.wikimedia.org/wiki/File:Dancing_House,_Prague.jpg) · [Rooftop detail](https://commons.wikimedia.org/wiki/File:DancingHouseDetail1.jpg)

@@ -10,6 +10,8 @@ import { cutAway, shadeDancingGlass } from './shading.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
 const models = new Map([
+  ['obecni', { file: 'municipal-house.glb', elevation: 194.6,
+    origin: [14.42776076308817, 50.087244182307764], axis: [14.429158075815133, 50.087244629309474] }],
   ['tancici', { file: 'dancing-house.glb', elevation: 195,
     origin: [14.414191529952326, 50.07541668304302], axis: [14.415588498675383, 50.07541729325374] }],
   ['okamura', { file: 'okamura.glb', elevation: 351,
@@ -91,21 +93,27 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
   const { x, y, turn } = placement(model, index);
   scene.position.set(x, model.elevation - (index.iprRef ?? 180), -y);
   scene.rotation.y = turn;
-  const mesh = scene.children[0] as THREE.Mesh;
-  const floor = mesh.userData.walkingFloor as LandmarkFloor | undefined;
+  const root = scene.children[0];
+  const floor = root.userData.walkingFloor as LandmarkFloor | undefined;
   if (floor) {
     const c = Math.cos(turn), s = Math.sin(turn);
     const project = (polys: LandmarkFloor['walls']) => polys.map(poly => poly.map(ring =>
       ring.map(([u, v]): Point2 => [x + c*u - s*v, y + s*u + c*v])));
     landmarkFloors.set(scene, { pavement: project(floor.pavement), walls: project(floor.walls) });
   }
-  const original = mesh.material as THREE.MeshStandardMaterial;
-  if (original.map) original.map.anisotropy = 4;
-  const material = new THREE.MeshLambertMaterial({ map: original.map });
-  mesh.material = mesh.userData.glassUV
-    ? shadeDancingGlass(material, new THREE.Vector4().fromArray(mesh.userData.glassUV))
-    : cutAway(material, 'landmark-plain');
-  original.dispose();
-  mesh.castShadow = mesh.receiveShadow = true;
+  root.traverse(mesh => {
+    if (!(mesh instanceof THREE.Mesh)) return;
+    const original = mesh.material as THREE.MeshStandardMaterial;
+    if (original.map) original.map.anisotropy = 4;
+    const material = new THREE.MeshLambertMaterial({ map: original.map, side: original.side,
+      transparent: original.transparent, opacity: original.opacity, depthWrite: !original.transparent });
+    if (original.transparent) material.forceSinglePass = true;
+    mesh.material = root.userData.glassUV
+      ? shadeDancingGlass(material, new THREE.Vector4().fromArray(root.userData.glassUV))
+      : cutAway(material, 'landmark-plain');
+    mesh.castShadow = !original.transparent;
+    mesh.receiveShadow = true;
+    original.dispose();
+  });
   return scene;
 }

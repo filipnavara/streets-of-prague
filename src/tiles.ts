@@ -1896,7 +1896,10 @@ export class TileWorld {
     const furnitureEnabled = reservedAll !== null && !location.search.includes('nofurniture');
     const newsstands = placeNewsstands(t, ground && furnitureEnabled ? kioskSites : [], mapped, reserved, hide, withIpr, hAt);
     outlines.push(...newsstands.footprints); // keep generated trees and parking clear of the kiosk body
-    const extrude = own.filter((b) => (!withIpr || b.noIpr) && !newsstands.replaced.has(b.id) && !givesWay(b.rings))
+    // The Municipal House canopy has its own OSM roof outside the hall's footprint.
+    // Extruding it in front of the landmark puts a solid wall across its balcony.
+    const canopy = marks.some(l => l.name === 'obecni') ? 'way/482524693' : null;
+    const extrude = own.filter((b) => (!withIpr || b.noIpr) && b.id !== canopy && !newsstands.replaced.has(b.id) && !givesWay(b.rings))
       .map((b) => ({ ...b, base: Math.min(...b.rings[0].map(([x, y]) => hAt(x, y))), street: streetOf(b.rings[0], edges) }));
     const shapes: Shadower[] = t.buildings.filter(b => grounded(b) && !isStationStairwell(b)).map((b) => ({ rings: b.rings, h: b.h }));
     const bounds: Bounds = [geo.minX, geo.minY, geo.maxX, geo.maxY];
@@ -1910,8 +1913,8 @@ export class TileWorld {
     // along with this one.
     const early = this.shown.has(k) ? this.meshJobs(k, source) : null;
     early?.catch(() => {});
-    const dancingHouse = marks.find(l => l.name === 'tancici');
-    const arcade = dancingHouse && await this.loadLandmark(dancingHouse);
+    const arcadeSite = marks.find(l => l.name === 'tancici' || l.name === 'obecni');
+    const arcade = arcadeSite && await this.loadLandmark(arcadeSite);
     const landJob = this.workers.run('land', {
       landmarkFloor: arcade ? landmarkFloors.get(arcade) : undefined,
       replacedCityWalls: marks.some(l => l.cityWall) ? marks.flatMap(l => l.cityWall ? [l.cityWall] : []) : undefined,

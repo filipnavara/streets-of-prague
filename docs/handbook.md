@@ -1918,6 +1918,16 @@ record the measurements, merge decisions and pending landmark asset activation.
   Rebuild it with `uv run --project pipeline python assets/dancing-house/build.py`.
   [Dancing House model credits](../assets/SOURCES.md#dancing-house)
 
+  From Celetná, the street passes through the stone vault of Prašná brána.
+  An enclosed gallery above the pavement connects the tower to Obecní dům.
+  At the entrance on náměstí Republiky, a glass and iron canopy projects below
+  Špillar’s mosaic. Both Prague maps use one custom model for the two buildings
+  and keep the original survey as a fallback. To rebuild it, run
+  `uv run --project pipeline python assets/municipal-house/build.py`.
+  The builder reads IPR sheet `BD3_Prah_6-1.gml` from `pipeline/.cache/ipr/`
+  and samples roof colours from `public/data/praha_now/landmarks/obecni.glb`.
+  [Municipal House and Powder Gate credits](../assets/SOURCES.md#municipal-house-and-powder-gate)
+
   House Okamura in Břevnov has a custom exterior with sixteen brick cylinders
   rising to different heights, recessed windows and open roof terraces.
   It uses the full-city map’s existing landmark footprint and survey fallback.
