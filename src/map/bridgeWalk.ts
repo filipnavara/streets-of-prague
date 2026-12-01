@@ -36,7 +36,7 @@ type Segment = {
 export interface BridgeWalk {
   box: Bounds;
   segments: Segment[];
-  charlesJoin?: { x: number; y: number; ux: number; uy: number; width: number; level: number };
+  charlesJoin?: { x: number; y: number; ux: number; uy: number; width: number; level: number; square?: boolean };
 }
 type Height = (x: number, y: number, side?: number | boolean) => number;
 
@@ -51,6 +51,19 @@ export function bridgeWalk(ways: RawStreetEdge[] | undefined): BridgeWalk | unde
     if (length > .01) return {
       box: [x - 19, y - 19, x + 19, y + 19], segments: [],
       charlesJoin: { x, y, ux: (ex - x) / length, uy: (ey - y) / length, width: stub.width, level: stub.level },
+    };
+  }
+  // The mapped deck extends beyond the Old Town tower and under part of the
+  // square. Its eastern tip lies at the intermediate vertex of this walkway.
+  const square = ways.find(e => e.u === '295173688' && e.v === '5010098613');
+  const bridge = ways.find(e => e.u === '1083674658' && e.v === '2596760291' && e.bridge);
+  if (square && bridge?.level && square.pts.length >= 3) {
+    const [x, y] = square.pts[1], [ex, ey] = square.pts[0];
+    const length = Math.hypot(ex - x, ey - y);
+    if (length > .01) return {
+      box: [x - 34, y - 34, x + 34, y + 34], segments: [],
+      charlesJoin: { x, y, ux: (ex - x) / length, uy: (ey - y) / length,
+        width: square.width, level: bridge.level, square: true },
     };
   }
   if (!ways.some((e) => e.u === '1238413407' || e.v === '1238413407')) return;
@@ -90,15 +103,21 @@ export function bridgeWalk(ways: RawStreetEdge[] | undefined): BridgeWalk | unde
 // On the town side the surveyed DTM ZPS pavement edges rise from 192.39 m at
 // station -11.6 to 192.75–192.78 m at -3.7. The bare-earth grid there also
 // samples the lower riverside, and the deck raster contains a 2.6 m pit at zero.
-const bankHeight = (s: number) => 192.94 + .046 * s;
+// On the Old Town side ZPS pavement edges read 193.24 m three metres out
+// from the deck and 192.19 m at twenty metres. The deck and the upper square
+// must share a height wherever the pedestrian changes level.
+function bankHeight(s: number, square?: boolean) {
+  return square ? 193.43 + .061 * s : 192.94 + .046 * s;
+}
 
 export function charlesDeckRamp(fit: BridgeWalk | undefined, level: number, heightAt: (x: number, y: number) => number, ref: number): Ramp | undefined {
   const j = fit?.charlesJoin;
   if (!j || j.level !== level) return;
   const at = (s: number): Point2 => [j.x + s * j.ux, j.y + s * j.uy];
-  const inside = at(16), deck = heightAt(...inside) + ref;
+  const inside = at(j.square ? 22 : 16), deck = heightAt(...inside) + ref;
   if (!Number.isFinite(deck)) return;
-  return { w: j.width + 0.6, pts: [[...at(-1.5), bankHeight(-1.5)], [...at(0), bankHeight(0)], [...inside, deck]] };
+  return { w: j.width + 0.6, pts: [[...at(-1.5), bankHeight(-1.5, j.square)],
+    [...at(0), bankHeight(0, j.square)], [...inside, deck]] };
 }
 
 export function withBridgeWalk(base: Height, fit: BridgeWalk | undefined, ref: number): Height {
@@ -112,8 +131,10 @@ export function withBridgeWalk(base: Height, fit: BridgeWalk | undefined, ref: n
     // Keep the low shore under the bridge intact. Only the landing and a
     // short overlap beneath the end of the deck carry the upper pavement.
     const across = Math.abs(dx * j.uy - dy * j.ux);
-    const mix = Math.max(0, Math.min(1, s + 13, 1.8 - s, j.width / 2 + 1 - across));
-    return original + (bankHeight(s) - ref - original) * mix * mix * (3 - 2 * mix);
+    const outside = j.square ? (s + 27) / 5 : s + 13;
+    const inside = j.square ? (16 - s) / 3 : 1.8 - s;
+    const mix = Math.max(0, Math.min(1, outside, inside, j.width / 2 + 1 - across));
+    return original + (bankHeight(s, j.square) - ref - original) * mix * mix * (3 - 2 * mix);
   };
   return (x, y, side = false) => {
     const h = base(x, y, side);

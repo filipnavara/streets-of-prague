@@ -6,7 +6,8 @@ import type { TileWorld } from '../src/tiles.ts';
 // Vertices of the mapped walk from Křižovnické náměstí through Karlův most
 // and onto Mostecká. Geographic coordinates cover both local projections.
 const route: Point2[] = [
-  [50.08612227, 14.41397664], [50.08614136, 14.41383088], [50.08618663, 14.41353489],
+  // Start and finish on the square, beyond the eastern tip of the deck mask.
+  [50.08608319, 14.41423224], [50.08614136, 14.41383088], [50.08618663, 14.41353489],
   [50.08637040, 14.41236739], [50.08666713, 14.40980414],
   [50.08675801, 14.40920376], [50.08684032, 14.40875625],
   [50.08703616, 14.40773766], [50.08710281, 14.40743129],
@@ -79,7 +80,7 @@ export default {
         const node = westbound ? 'Lesser_Town_Bridge_Towers' : 'Old_Town_Bridge_Tower';
         const gateway = await world.landmarkModels.get(id);
         t.check(direction + ': walked out through the gateway onto the opposite bank',
-          !!gateway?.getObjectByName(node) && walked > 530 && walker.level === world.guess(walker.x, walker.y).level,
+          !!gateway?.getObjectByName(node) && walked > 550 && walker.level === 0,
           { metres: walked, endpoint: t.where(), level: walker.level });
       }
     } finally { t.eyes = previousEyes; t.paused = wasPaused; }

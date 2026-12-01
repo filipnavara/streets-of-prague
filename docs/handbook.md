@@ -1970,8 +1970,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   At Karlův most, the Old Town tower’s vaulted passage sits at bridge-deck
   height, beside a low stone parapet on the square. At the Lesser Town end,
   two pointed gates frame the short open-air space between the towers. The
-  Kampa landing follows the surveyed pavement grade and meets the existing
-  bridge deck without dropping to the water-level terrain. The existing stone
+  Kampa landing follows the surveyed pavement grade. On the Old Town side the
+  raised apron slopes down into Křižovnické náměstí. The bridge surface and
+  the walker's footing follow that slope through the change of level. The existing stone
   arches and statues continue across the river. Rebuild the tower models with
   `uv run --project pipeline python assets/bridge-towers/build.py`.
   [Tower sources](../assets/SOURCES.md#charles-bridge-towers)
