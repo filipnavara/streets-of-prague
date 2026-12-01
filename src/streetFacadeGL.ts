@@ -3,7 +3,7 @@
 // lighting and shadows. Only the nearby replacement meshes use this program.
 import { streetFacadeMaterial as material } from './streetFacades.ts';
 import { F_SURFACE as S, FACADE_ATLAS, FACADE_GLSL, FACADE_ON, STREET_FACADE, FLOWERS } from './facades.ts';
-import { facadeFinishes, shopReady, shopTexture, SIGN_WORDS } from './facadeFinishes.ts';
+import { facadeFinishes, shopReady, shopTexture, SIGN_WORDS, STOCK_GLSL, STOCK_METRES } from './facadeFinishes.ts';
 import { BARE, CUTAWAY, NOISE, NOISE_GLSL, SKY_LEAST, SKY_REF, WET, WINDOWS } from './shading.ts';
 import { KINDS, STRIPS, STRIPS_ON } from './reflections.ts';
 import { lampLit } from './lamps.ts';
@@ -28,19 +28,21 @@ float shutter(vec4 f) {
   float col = floor(f.x / (2. * f.z / max(1., fBays(f)))), seed = floor(fract(f.w) * 32768.);
   return smoothstep(.01, .09, uWindows) * (1. - step(.33, streetPick(seed, col, 10.))) * step(streetPick(seed, col, 24.), .75);
 }
+${STOCK_GLSL}
 vec3 shopRoom(vec4 f, vec3 eye, vec3 n) {
   vec2 size = vec2(2. * f.z / max(1., fBays(f)), fStorey(f).x);
   float col = floor(f.x / size.x), seed = floor(fract(f.w) * 32768.);
-  float art = vDetail.w >= 1. ? clamp(floor(vDetail.w) - 1., 0., 3.) : floor(streetPick(seed, col, 9.) * 4.);
+  float art = floor(vDetail.w) - 1.;
   vec3 ray = vec3(dot(eye, vec3(n.z, 0., -n.x)), eye.y, max(.001, -dot(eye, n)));
   vec2 face = vec2((1. - fract(f.x / size.x)) * size.x, f.y);
   vec2 sides = mix(face, size - face, step(vec2(0.), ray.xy)) / max(abs(ray.xy), vec2(.001));
   float back = 1.05 / ray.z, travel = max(0., min(back, min(sides.x, sides.y)));
   vec3 hit = vec3(face, 0.) + ray * travel;
   vec2 uv = clamp(hit.xy / size, vec2(.012), vec2(.988));
-  vec3 stock = textureLod(uShop, (vec2(mod(art, 2.), 1. - floor(art / 2.)) + uv) * .5,
-                          clamp(log2(max(1., distance(cameraPosition, vWorld) / 4.)), 0., 5.))
-                   .rgb;
+  float v = hit.y / size.y;
+  vec2 shelf = vec2((hit.x - size.x * .25) / ${STOCK_METRES} + .5,
+                    clamp((hit.y - size.y * .52) / ${STOCK_METRES} + .5, v * .28, .8 + v * .2));
+  vec3 stock = shopStock(uShop, art, shelf, clamp(log2(max(1., distance(cameraPosition, vWorld) / 4.)), 0., 5.));
   vec3 trim = mix(vec3(.155, .115, .078), vec3(.30, .265, .213), smoothstep(.12, .16, uv.y));
   vec3 lining = (sides.x < sides.y ? trim : (ray.y > 0. ? vec3(.39, .35, .28) : vec3(.125, .081, .055))) *
                 mix(1., .62, hit.z / 1.05);

@@ -6,15 +6,27 @@ let shopRetry = 0;
 export const shopReady = { value: 0 };
 export const shopTexture: { value: THREE.Texture | null } = { value: null };
 
-// The words a shop's fascia can carry, one row each of the sign mask. The first four are
-// the trades in shop-displays.webp, in the same order: a shopfront the map doesn't name
-// picks one of them. The others name the trades of mapped shops (mappedFrontages.ts).
+// The words a shop's fascia can carry, one row each of the sign mask.
 // The shaders read row `n` of SIGN_WORDS.length.
 export const SIGN_WORDS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'RESTAURACE', 'BAR', 'PIVNICE',
   'BISTRO', 'ZMRZLINA', 'LÉKÁRNA', 'DROGERIE', 'BANKA', 'SMĚNÁRNA', 'MÓDA', 'OBUV', 'POTRAVINY', 'ŘEZNICTVÍ', 'SUVENÝRY',
   'KADEŘNICTVÍ', 'KOSMETIKA', 'ŠPERKY', 'CUKRÁRNA', 'PAPÍRNICTVÍ', 'VINOTÉKA', 'OPTIKA', 'TRAFIKA', 'GALERIE',
   'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE', 'OVOCE A ZELENINA', 'ZAHRADNICTVÍ'];
 export const FLOWER_BUCKETS = SIGN_WORDS.indexOf('KVĚTINY'), PRODUCE_CRATES = SIGN_WORDS.indexOf('OVOCE A ZELENINA');
+// Reading order of the two-column shop atlas, and the fascia for an inferred shop.
+export const STOCK_SIGNS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'VINOTÉKA', 'MÓDA', 'LÉKÁRNA'].map(word => SIGN_WORDS.indexOf(word));
+export const SHOP_ROWS = STOCK_SIGNS.length / 2;
+// Width and height in metres of one photographed section of shelving.
+export const STOCK_METRES = 2.2;
+// Continue the shelves across a wider room without stretching the items or
+// exposing the cut edges of the photograph.
+export const STOCK_GLSL = `
+vec3 shopStock(sampler2D atlas, float slot, vec2 st, float lod) {
+  vec2 tile = vec2(mod(slot, 2.), ${SHOP_ROWS - 1}. - floor(slot * .5));
+  vec2 section = vec2(1. - abs(mod(st.x, 2.) - 1.), st.y);
+  vec2 uv = (tile + clamp(section, .012, .988)) / vec2(2., ${SHOP_ROWS}.);
+  return textureLod(atlas, uv, lod).rgb;
+}`;
 // The two displays fit in the same footprint, including the flowers' spreading heads.
 export const DISPLAY_HALF_WIDTH = .46, DISPLAY_DEPTH = .46;
 // All shop fascias share this little mask; the wall material supplies the paint and lighting.

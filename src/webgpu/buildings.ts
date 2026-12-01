@@ -10,7 +10,7 @@ import {
   materialColor, materialEmissive, materialReference, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, cameraWorldMatrix, positionViewDirection, normalView, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
 import { passageAtlas } from '../passageMaterial.ts';
-import { facadeFinishes, shopReady, SIGN_WORDS } from '../facadeFinishes.ts';
+import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES } from '../facadeFinishes.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
 import { WINDOWS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
@@ -781,8 +781,7 @@ addPort(/^passage-lining$/, node => {
   const at = clamp(fract(st), .003, .997).add(vec2(mod(tile, 2), float(1).sub(floor(tile.mul(.5))))).mul(.5);
   const surface = passageMap.sample(at).grad(dFdx(st).mul(.5), dFdy(st).mul(.5)).rgb;
   const slot = tile.sub(5);
-  const stockUV = clamp(st, .005, .995).add(vec2(mod(slot, 2), float(1).sub(floor(slot.mul(.5))))).mul(.5);
-  const stock = shopAtlas.sample(stockUV).rgb;
+  const stock = shopStock(slot, st);
   node.colorNode = vec4(vertexColor().rgb.mul(select(tile.lessThan(3.5), surface, select(tile.greaterThan(4.5), stock, vec3(1)))), 1);
 });
 
@@ -802,6 +801,13 @@ shopStandIn.colorSpace = THREE.SRGBColorSpace;
 shopStandIn.magFilter = THREE.LinearFilter; shopStandIn.minFilter = THREE.LinearMipmapLinearFilter;
 shopStandIn.generateMipmaps = true; shopStandIn.needsUpdate = true;
 const shopAtlas = texture(shopStandIn).onRenderUpdate(() => { shopAtlas.value = facadeFinishes.shops ?? shopStandIn; });
+function shopStock(slot: N, st: N, lod?: N) {
+  const tile = vec2(mod(slot, 2), float(SHOP_ROWS - 1).sub(floor(slot.mul(.5))));
+  const section = vec2(float(1).sub(abs(mod(st.x, 2).sub(1))), st.y);
+  const uv = tile.add(clamp(section, .012, .988)).div(vec2(2, SHOP_ROWS));
+  const shelf = shopAtlas.sample(uv);
+  return (lod ? shelf.level(lod) : shelf).rgb;
+}
 
 // A shallow display bay behind the real mullions. Trace to the first surface
 // inside it. All panes in a bay look into the same room as the player walks by.
@@ -812,12 +818,11 @@ function shopShutter(f: N): N {
   return smoothstep(.01, .09, uWindows).mul(float(1).sub(step(.33, streetPick(seed, column, 10)))).mul(step(streetPick(seed, column, 24), .75));
 }
 function shopInterior(f: N, eye: N, normal: N) {
-  // Two neighbouring bays share one stockroom: the next window reveals the
-  // other half of the shelves. The wall between them stays opaque.
+  // Two neighbouring bays share a room with continuous shelves behind the glass.
   const width: N = f.z.div(fBays(f)).mul(2), height = fStorey(f).x;
   const column = floor(f.x.div(width)), seed = floor(fract(f.w).mul(32768));
   const frontage = attribute('detail','vec4').w;
-  const design = select(frontage.greaterThanEqual(1),clamp(floor(frontage).sub(1),0,3),floor(streetPick(seed, column, 9).mul(4)));
+  const design = floor(frontage).sub(1);
   const depth = float(1.05);
   const fromLeft: N = width.mul(float(1).sub(fract(f.x.div(width))));
   const face = vec2(fromLeft, f.y);
@@ -826,10 +831,13 @@ function shopInterior(f: N, eye: N, normal: N) {
   const ty = select(ray.y.greaterThan(0), height.sub(face.y), face.y).div(max(.001, abs(ray.y)));
   const tz = depth.div(ray.z), travel = max(0, min(tz, min(tx, ty)));
   const hit = vec3(face, 0).add(ray.mul(travel));
-  const u = clamp(hit.x.div(width), .012, .988), v = clamp(hit.y.div(height), .012, .988);
-  const uv = vec2(mod(design, 2).add(u), float(1).sub(floor(design.div(2))).add(v)).mul(.5);
+  const v = hit.y.div(height);
+  const shelfX = hit.x.sub(width.mul(.25)).div(STOCK_METRES).add(.5);
+  // Keep the merchandise at scale in the window. Only the toe kick and the
+  // strip above the stock extend to meet the room's floor and ceiling.
+  const shelfY = clamp(hit.y.sub(height.mul(.52)).div(STOCK_METRES).add(.5), v.mul(.28), v.mul(.2).add(.8));
   const lod = clamp(distance(cameraPosition, positionWorld).div(4).max(1).log2(), 0, 5);
-  const stock = shopAtlas.sample(uv).level(lod).rgb;
+  const stock = shopStock(design, vec2(shelfX, shelfY), lod);
   const trim = mix(vec3(.155, .115, .078), vec3(.30, .265, .213), smoothstep(.12, .16, v));
   const flat = select(ray.y.greaterThan(0), vec3(.39, .35, .28), vec3(.125, .081, .055));
   const lining = select(tx.lessThan(ty), trim, flat).mul(mix(1, .62, hit.z.div(depth)));

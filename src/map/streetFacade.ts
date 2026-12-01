@@ -6,7 +6,7 @@ import openings from './facadeOpenings.json' with {type: 'json'};
 import caps from './facadeCaps.json' with {type: 'json'};
 import { rainpipe } from './rainpipe.ts';
 import { balconyFurniture, balconyLayout, isLoggia } from './balcony.ts';
-import { SIGN_WORDS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH } from '../facadeFinishes.ts';
+import { SIGN_WORDS, STOCK_SIGNS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH } from '../facadeFinishes.ts';
 import type { BuildingArrays } from '../contracts.ts';
 
 // Along, above foot, outward from wall, how much light reaches it (1 when left out), and on
@@ -871,9 +871,12 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
         // Two adjacent displays see one room; only its first fascia names it. A mapped
         // shop names its own trade, and the other bay of its room stays plain.
         const mapped = !row ? displays.get(j) : undefined;
+        const neighbour = shop ? displays.get(j % 2 ? j - 1 : j + 1) : undefined;
         const sign = shop && (mapped ? mapped.word >= 0
-          : !displays.has(j % 2 ? j - 1 : j + 1) && (j % 2 === 0 || !SHOPFRONTS.has(moduleAt(j-1,0))));
-        const trade = mapped ? mapped.word : Math.floor(pick(seed, group, 9) * 4);
+          : !neighbour && (j % 2 === 0 || !SHOPFRONTS.has(moduleAt(j-1,0))));
+        const room = mapped ?? neighbour;
+        const stock = room && room.stock >= 0 ? room.stock : Math.floor(pick(seed, group, 9) * STOCK_SIGNS.length);
+        const trade = mapped ? mapped.word : STOCK_SIGNS[stock];
         const furnishing = pick(seed, j, 20 + row);
         const key = layer * 4 + Number(!!row) * 2 + Number(awning);
         let shape = shapes.get(key);
@@ -889,7 +892,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           const pane = kind === FURNISHED_PANE;
           const surface = pane ? S.glass : (kind === S.shopSign && !sign) || kind === NAME_STRIP || kind in UTILITY_PAINT ? S.shopPaint : kind;
           const finishValue = pane ? furnishing : surface === S.shopSign ? trade
-            : surface===S.display && mapped && mapped.stock >= 0 ? mapped.stock+1 : undefined;
+            : surface === S.display ? stock + 1 : undefined;
           emit([l, m, r].map(([x, y, z, light]) => [dx + x, bottom + y, z, light]), layer === 113 ? 41 : layer, ao, surface, paint, finishValue);
         }
         // Furnish the first four upper floors, where someone on the pavement can make

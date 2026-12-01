@@ -4,6 +4,7 @@
 // carts and cars (průjezd) gets plastered walls on a stone plinth under a vault.
 import * as THREE from 'three';
 import { difference, intersection, union } from 'polyclip-ts';
+import { STOCK_METRES, STOCK_SIGNS } from '../facadeFinishes.ts';
 import { onPolygons } from './geo.ts';
 import { ARCH_SPRING, PASSAGE_HEAD, passageKind, passageOutline, passageSections, vaultHeight } from './passageOpenings.ts';
 import type { TilePassage } from '../contracts.ts';
@@ -17,6 +18,8 @@ export interface PassageLining {
   portalPosition: Float32Array;
   portalColor: Float32Array;
 }
+// Portal stone goes into its own mesh, outside the range of stock finishes (5 and up).
+const PORTAL = -1;
 type V = [number, number, number]; // map x, map y, height above the ground
 const wall = new THREE.Color('#f6dcb7'), floor = new THREE.Color('#d3c2a5'), ceiling = new THREE.Color('#d6c9b5');
 const brass = new THREE.Color('#695741'), jamb = new THREE.Color('#a99b85'), bulb = new THREE.Color().setRGB(1.8, 1.45, .94);
@@ -144,7 +147,7 @@ export function passageLining(
   };
   function vertex(v: V, tex: Point2, tile: number, tint: THREE.Color, shade = 1) {
     const y = height(v[0], v[1]) + v[2];
-    if (tile === 9) {
+    if (tile === PORTAL) {
       portalPosition.push(v[0], y, -v[1]);
       portalColor.push(tint.r * shade, tint.g * shade, tint.b * shade);
       return;
@@ -212,7 +215,7 @@ export function passageLining(
               at(inside, back, -.02),
               at(inside, back, PASSAGE_HEAD),
               at(inside, front, PASSAGE_HEAD),
-              9,
+              PORTAL,
               jamb,
               0,
               1,
@@ -223,7 +226,7 @@ export function passageLining(
               at(inside, front, -.02),
               at(inside, front, PASSAGE_HEAD + .1),
               at(outside, front, PASSAGE_HEAD + .1),
-              9,
+              PORTAL,
               jamb,
             );
           }
@@ -232,7 +235,7 @@ export function passageLining(
             at(len + .13, front, PASSAGE_HEAD - .045),
             at(len + .13, front, PASSAGE_HEAD + .13),
             at(-.13, front, PASSAGE_HEAD + .13),
-            9,
+            PORTAL,
             jamb,
           );
           quad(
@@ -240,13 +243,13 @@ export function passageLining(
             at(len, front, PASSAGE_HEAD - .045),
             at(len, back, PASSAGE_HEAD - .045),
             at(0, back, PASSAGE_HEAD - .045),
-            9,
+            PORTAL,
             jamb,
             0,
             1,
             .58,
           );
-          quad(at(0, front, .05), at(len, front, .05), at(len, .12, .05), at(0, .12, .05), 9, jamb, 0, 1, .78);
+          quad(at(0, front, .05), at(len, front, .05), at(len, .12, .05), at(0, .12, .05), PORTAL, jamb, 0, 1, .78);
         }
         if (left === right) continue;
         const side = left ? 1 : -1;
@@ -297,7 +300,8 @@ export function passageLining(
               v = lo + r * (hi - lo),
               sill = -.08 + bottom * (PASSAGE_HEAD + .08),
               lintel = -.08 + top * (PASSAGE_HEAD + .08);
-            const stock = 5 + Math.abs(Math.floor(mx * 1.7 + my * .83) + j) % 4;
+            const stock = 5 + Math.abs(Math.floor(mx * 1.7 + my * .83) + j) % STOCK_SIGNS.length;
+            const halfWidth = (v - u) / (2 * STOCK_METRES) * side;
             // How far the glass is set back. At 25 cm it sank into the building's own walls
             // behind the lining, which cut across it (U Nováků, the Myslbek and Hrzánská
             // arcades, November 2026; some striping on part of a window remains, plan 039).
@@ -309,8 +313,11 @@ export function passageLining(
               at(u, lintel, -VITRINE),
               stock,
               wall,
-              side > 0 ? 0 : 1,
-              side > 0 ? 1 : 0,
+              .5 - halfWidth,
+              .5 + halfWidth,
+              1,
+              .5 - (lintel - sill) / (2 * STOCK_METRES),
+              .5 + (lintel - sill) / (2 * STOCK_METRES),
             );
             for (const edge of [u, v]) {
               quad(at(edge, sill), at(edge, sill, -VITRINE), at(edge, lintel, -VITRINE), at(edge, lintel), 4, brass);
@@ -422,17 +429,17 @@ export function passageLining(
           for (let k = 0; k < n; k++) {
             const [u0, h0] = arch[k], [u1, h1] = arch[k + 1];
             // The soffit of the arch through the wall, and the band of stone round it.
-            quad(at(u0, front, h0), at(u1, front, h1), at(u1, back, h1), at(u0, back, h0), 9, jamb, 0, 1, .6);
-            quad(at(u0, front, h0 - .04), at(u1, front, h1 - .04), at(u1, front, h1 + band), at(u0, front, h0 + band), 9, jamb);
+            quad(at(u0, front, h0), at(u1, front, h1), at(u1, back, h1), at(u0, back, h0), PORTAL, jamb, 0, 1, .6);
+            quad(at(u0, front, h0 - .04), at(u1, front, h1 - .04), at(u1, front, h1 + band), at(u0, front, h0 + band), PORTAL, jamb);
           }
           for (const [end, side] of [[0, -1], [len, 1]] as const) {
             if (isFront(end ? i + 1 : i - 1)) continue;
             const h = arch[end ? n : 0][1], inside = end - side * .02, outside = end + side * band;
-            quad(at(inside, front, -.02), at(inside, back, -.02), at(inside, back, h), at(inside, front, h), 9, jamb, 0, 1, .63);
-            quad(at(outside, front, -.02), at(inside, front, -.02), at(inside, front, h + band), at(outside, front, h + band), 9, jamb);
+            quad(at(inside, front, -.02), at(inside, back, -.02), at(inside, back, h), at(inside, front, h), PORTAL, jamb, 0, 1, .63);
+            quad(at(outside, front, -.02), at(inside, front, -.02), at(inside, front, h + band), at(outside, front, h + band), PORTAL, jamb);
             // A kerbstone at the foot of each side, to keep wheels off the jambs.
             const kerb = end - side * .3;
-            quad(at(kerb, front - .05, .5), at(end, front - .05, .5), at(end, front - .05, -.02), at(kerb, front - .05, -.02), 9, jamb, 0, 1, .72);
+            quad(at(kerb, front - .05, .5), at(end, front - .05, .5), at(end, front - .05, -.02), at(kerb, front - .05, -.02), PORTAL, jamb, 0, 1, .72);
           }
           continue;
         }

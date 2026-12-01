@@ -3,20 +3,20 @@ import { RayGrid, type WallBox } from './rayGrid.ts';
 
 
 // What a trade from pipeline/build_shops.py looks like in its window: `stock`, the picture
-// in shop-displays.webp (0 books, 1 bakery, 2 flowers, 3 ceramics; none: the shopfront's
+// in shop-displays.webp (in STOCK_SIGNS order; none: the shopfront's
 // usual pick), and `word`, the fascia's word in SIGN_WORDS (none: a plain fascia).
 // Trades not named here, "shop" among them, get both defaults.
 const TRADES: Record<string, { stock?: number; word?: string }> = {
   books: { stock: 0, word: 'KNIHKUPECTVÍ' }, stationery: { stock: 0, word: 'PAPÍRNICTVÍ' },
-  bakery: { stock: 1, word: 'PEKAŘSTVÍ' }, confectionery: { stock: 1, word: 'CUKRÁRNA' }, cafe: { stock: 1, word: 'KAVÁRNA' },
+  bakery: { stock: 1, word: 'PEKAŘSTVÍ' }, confectionery: { stock: 1, word: 'CUKRÁRNA' }, cafe: { stock: 4, word: 'KAVÁRNA' },
   florist: { stock: 2, word: 'KVĚTINY' }, garden_centre: { stock: 2, word: 'ZAHRADNICTVÍ' },
   greengrocer: { word: 'OVOCE A ZELENINA' },
   gift: { stock: 3, word: 'SUVENÝRY' }, art: { stock: 3, word: 'GALERIE' }, antiques: { stock: 3, word: 'STAROŽITNOSTI' },
   restaurant: { word: 'RESTAURACE' }, bar: { word: 'BAR' }, pub: { word: 'PIVNICE' }, fast_food: { word: 'BISTRO' },
-  ice_cream: { word: 'ZMRZLINA' }, pharmacy: { word: 'LÉKÁRNA' }, chemist: { word: 'DROGERIE' }, bank: { word: 'BANKA' },
-  exchange: { word: 'SMĚNÁRNA' }, clothes: { word: 'MÓDA' }, shoes: { word: 'OBUV' }, grocery: { word: 'POTRAVINY' },
+  ice_cream: { word: 'ZMRZLINA' }, pharmacy: { stock: 7, word: 'LÉKÁRNA' }, chemist: { stock: 7, word: 'DROGERIE' }, bank: { word: 'BANKA' },
+  exchange: { word: 'SMĚNÁRNA' }, clothes: { stock: 6, word: 'MÓDA' }, shoes: { word: 'OBUV' }, grocery: { word: 'POTRAVINY' },
   butcher: { word: 'ŘEZNICTVÍ' }, hairdresser: { word: 'KADEŘNICTVÍ' }, beauty: { word: 'KOSMETIKA' },
-  jewelry: { word: 'ŠPERKY' }, wine: { word: 'VINOTÉKA' }, optician: { word: 'OPTIKA' }, tobacco: { word: 'TRAFIKA' },
+  jewelry: { word: 'ŠPERKY' }, wine: { stock: 5, word: 'VINOTÉKA' }, optician: { word: 'OPTIKA' }, tobacco: { word: 'TRAFIKA' },
   toys: { word: 'HRAČKY' }, electronics: { word: 'ELEKTRO' }, massage: { word: 'MASÁŽE' },
 };
 // Street façades wait this long at most for the file before building without it.

@@ -575,13 +575,15 @@ swing back, in gusts that pass from tree to tree, about three times as hard in a
 Towards sunset or dawn, look along the river at the sun: the horizon there is orange
 and the clouds on that side are lit warm, with only a blush on the opposite side.
 
-At street level on WebGPU and WebGL, a glazed shopfront can show bookshelves, a bakery,
-flowers or ceramics. Look through the glass from the side to see the walls
+At street level on WebGPU and WebGL, look for bookshelves, bread baskets, flowers,
+ceramics, espresso counters, wine racks, clothing rails and pharmacy shelves.
+The stock keeps its size across different window widths, including in covered passages.
+Look through the glass from the side to see the walls
 and floor behind the window frame. Adjacent bays share a display and some
 stay lit after dark. Where OpenStreetMap has a shop, café, restaurant or pub on the
 ground floor, the bay in front of it becomes a shopfront with a Czech word for its
-trade on the fascia (KAVÁRNA, LÉKÁRNA, POTRAVINY …) and, for books, bakeries and
-cafés, flowers and gifts, the matching stock (`pipeline/build_shops.py` → `shops.json`,
+trade on the fascia (KAVÁRNA, LÉKÁRNA, POTRAVINY …) and matching stock when artwork
+exists for that trade (`pipeline/build_shops.py` → `shops.json`,
 `src/mappedFrontages.ts`; 11,244 in `praha`). Other bays are inferred as before. A
 map without the file has only inferred shops. The words are generic: no shop names
 or brands. The stock and joinery are imagined for the game. Pharmacies, pubs, restaurants,

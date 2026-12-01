@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import { ARCH_SPRING, openPassages, PASSAGE_HEAD, reachPassages, vaultHeight } from '../src/map/passageOpenings.ts';
 import { passageLining } from '../src/map/passageLining.ts';
+import { STOCK_METRES, STOCK_SIGNS } from '../src/facadeFinishes.ts';
 
 const p = new Float32Array([-4, 0, 0, 4, 0, 0, 4, 7, 0, -4, 0, 0, 4, 7, 0, -4, 7, 0]);
 const g = new T.BufferGeometry();
@@ -73,6 +74,24 @@ assert.equal(rays([0, 1.7, 7], [0, 0, -1], 14), 0, 'the entrance and the crossin
 assert.equal(rays([-7, 1.7, 0], [1, 0, 0], 14), 0, 'the cross passage stays open');
 assert(rays([0, 1.7, 0], [0, 1, 0], 2) > 0 && rays([0, 1.7, 0], [0, -1, 0], 2) > 0);
 assert.equal(rays([0, 1.7, 7], [0, 1, 0], 2), 0, 'the ceiling ends at the building');
+
+// Different panel widths crop the same life-size stock. Include enough windows
+// to catch a display finish accidentally being sent to the portal-stone mesh.
+for (const length of [95, 98]) {
+  const end = length / 2, hall = [{ rings: [[[-5,-end],[5,-end],[5,end],[-5,end]]] }];
+  const cases = passageLining([{ ...path, pts: [[0,-end-1],[0,end+1]] }], hall, [-60,-60,60,60], () => 0);
+  const slots = new Set();
+  for (let i = 0; i < cases.finish.length; i += 3) {
+    if (cases.finish[i] < 5) continue;
+    slots.add(cases.finish[i] - 5);
+    for (const j of [i+1, i+2]) {
+      const metres = Math.hypot(...[0,1,2].map(k => cases.position[3*j+k] - cases.position[3*i+k]));
+      const uv = Math.hypot(cases.uv[2*j] - cases.uv[2*i], cases.uv[2*j+1] - cases.uv[2*i+1]);
+      assert.ok(Math.abs(metres - uv * STOCK_METRES) < .00001, 'stock keeps its scale along both axes');
+    }
+  }
+  assert.deepEqual([...slots].sort((a,b) => a-b), STOCK_SIGNS.map((_, slot) => slot));
+}
 console.log(
   'Verified open portals, preserved lintels, interpolated attributes, wall groups, intersecting passages, outdoor pavement, arched gateways and loose ends.',
 );

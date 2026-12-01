@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { facadeFinishes, loadFacadeFinishes } from './facadeFinishes.ts';
+import { facadeFinishes, loadFacadeFinishes, STOCK_GLSL } from './facadeFinishes.ts';
 import type { PassageLining } from './map/passageLining.ts';
 
 const neutral = new THREE.DataTexture(new Uint8Array([180, 173, 157, 255]), 1, 1);
@@ -29,7 +29,7 @@ lining.onBeforeCompile = (shader) => {
     .replace('#include <uv_vertex>', '#include <uv_vertex>\nvFinish = finish;');
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <common>',
-    '#include <common>\nuniform sampler2D uPassageStock; varying float vFinish;',
+    '#include <common>\nuniform sampler2D uPassageStock; varying float vFinish;\n' + STOCK_GLSL,
   )
     .replace(
       '#include <map_fragment>',
@@ -37,9 +37,8 @@ lining.onBeforeCompile = (shader) => {
       vec2 at = (clamp(fract(vMapUv), .003, .997) + vec2(mod(vFinish, 2.), 1. - floor(vFinish*.5))) * .5;
       diffuseColor.rgb *= textureGrad(map, at, dFdx(vMapUv)*.5, dFdy(vMapUv)*.5).rgb;
     } else if (vFinish > 4.5) {
-      float slot = vFinish - 5.;
-      vec2 at = (clamp(vMapUv, .005, .995) + vec2(mod(slot,2.), 1.-floor(slot*.5)))*.5;
-      diffuseColor.rgb *= texture2D(uPassageStock, at).rgb;
+      vec2 footprint = fwidth(vMapUv) * 512.;
+      diffuseColor.rgb *= shopStock(uPassageStock, vFinish - 5., vMapUv, clamp(log2(max(1., max(footprint.x, footprint.y))), 0., 5.));
     }`,
     );
 };

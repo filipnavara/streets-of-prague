@@ -139,17 +139,17 @@ assert(shopPanes.length > 0 && shopPanes.every(([h, layer]) => h < 4.4 && (layer
 console.log('Ground-floor display panes stay within the authored shop windows.');
 
 // A mapped café (mappedFrontages.ts: u, stock, word): its bay becomes a shopfront with
-// the bakery stock and KAVÁRNA (SIGN_WORDS[4]) on the fascia; a shop the game has no
+// the espresso counter and KAVÁRNA (SIGN_WORDS[4]) on the fascia; a shop the game has no
 // word for gets a plain fascia, and the other bay of its room carries no made-up sign.
 const mappedWall = (stock, word) => buildStreetWall({ ...buffers, shops: Float32Array.of(2.5, stock, word) }, sky, tris);
-const cafe = mappedWall(1, 4), words = new Set(), stocks = new Set();
+const cafe = mappedWall(4, 4), words = new Set(), stocks = new Set();
 for (let i = 0; i < cafe.detail.length; i += 4) {
   if (cafe.facade[i] > 5) continue;
   if (cafe.detail[i + 2] === F_SURFACE.shopSign) words.add(Math.floor(cafe.detail[i + 3]));
   if (cafe.detail[i + 2] === F_SURFACE.display) stocks.add(Math.floor(cafe.detail[i + 3]));
 }
 assert.deepEqual([...words], [4], 'the mapped café names itself, and only itself: ' + [...words]);
-assert.deepEqual([...stocks], [2], 'its window holds the bakery stock: ' + [...stocks]);
+assert.deepEqual([...stocks], [5], 'its window holds the espresso counter: ' + [...stocks]);
 const plain = mappedWall(-1, -1);
 let plainSigns = 0, plainDisplays = 0;
 for (let i = 0; i < plain.detail.length; i += 4) {
