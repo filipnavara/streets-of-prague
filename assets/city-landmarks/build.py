@@ -1,4 +1,4 @@
-"""Rebuild three Prague exteriors from the cached IPR CityGML and their authored details."""
+"""Rebuild Prague landmark exteriors from cached IPR CityGML and their authored details."""
 
 import json
 import math
@@ -20,13 +20,18 @@ from ipr_buildings import buildings, krovak_to_local
 from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
+import hotel
+import sacred_heart
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
 SITES = [
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
+    hotel.SITE,
+    sacred_heart.SITE,
 ]
+DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart)}
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),
@@ -99,6 +104,7 @@ def atlas():
 
 def build(site, textures, crs):
     name, title, sheet, ids, centre, angle, elevation = site
+    design = DESIGNS.get(name)
     mesh = Building(textures)
     tr = krovak_to_local(crs)
     geo = Transformer.from_crs(crs, 4326, always_xy=True)
@@ -129,7 +135,9 @@ def build(site, textures, crs):
             face = Plane(mesh, ring, holes)
             if face.shape.is_empty:
                 continue
-            if name == "zizkov":
+            if design:
+                design.decorate(face, index, kind, ring, ident)
+            elif name == "zizkov":
                 tower(face, index, kind, ring)
             elif ident == 46428:
                 entrance_hall(face, kind, ring)
@@ -139,7 +147,9 @@ def build(site, textures, crs):
                 waterworks(face, kind, ring)
     if found != set(ids):
         raise ValueError(f"{title} missing survey records {set(ids) - found}")
-    if name == "zizkov":
+    if design:
+        design.finish(mesh)
+    elif name == "zizkov":
         tower_details(mesh)
     elif name == "prumyslovy-palac":
         clock_tower(mesh)
@@ -171,5 +181,8 @@ if __name__ == "__main__":
     w, s, e, n = index["bbox_wgs84"]
     crs = f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +ellps=WGS84 +units=m"
     textures = atlas()
-    sites = [build(site, textures, crs) for site in SITES]
+    sites = []
+    for site in SITES:
+        design = DESIGNS.get(site[0])
+        sites.append(build(site, design.textures() if design else textures, crs))
     (HERE / "placement.json").write_text(json.dumps(sites, separators=(",", ":")) + "\n", encoding="utf-8")

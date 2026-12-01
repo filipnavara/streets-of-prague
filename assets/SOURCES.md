@@ -13,6 +13,12 @@ The three models in `public/city-landmarks/` adapt exterior geometry from IPR Pr
 
 The tower’s cabins and simplified silhouettes of David Černý’s *Babies* follow exterior views of Mahlerovy sady. The exhibition palace represents both wings after its 2026 restoration. At the waterworks, the mullions, circular lights and brackets follow Antonín Engel’s south façade. The eleven simplified figures represent the Vltava and its tributaries. [Žižkov Television Tower](https://prague.eu/en/objevujte/prague-tv-tower-zizkov-television-tower/) · [Průmyslový palác, Výstaviště Praha](https://navystavisti.cz/areal/prumyslovy-palac/) · [Podolská vodárna, Prague City Tourism](https://prague.eu/cs/objevujte/muzeum-prazskeho-vodarenstvi/)
 
+## Dejvice and Vinohrady
+
+Hotel International adapts the hotel wings and lower tower from IPR Praha’s CityGML sheet `BD3_Prah_7-0`. Exterior photographs guided the entrance portico, upper lantern and star. [Hotel International Prague](https://commons.wikimedia.org/wiki/File:Hotel_International_Prague.jpg) · [Hotel International Praha Dejvice](https://commons.wikimedia.org/wiki/File:Hotel_International_Praha_Dejvice.jpg)
+
+The Church of the Most Sacred Heart adapts its nave and campanile from sheet `BD3_Prah_6-2`. The parish and Prague City Tourism supplied visual references for Plečnik’s façades and clock. Both buildings use materials generated for the game. [Parish of the Most Sacred Heart](https://srdcepane.cz/) · [Prague City Tourism](https://prague.eu/en/objevujte/church-of-the-most-sacred-heart-of-our-lord-kostel-nejsvetejsiho-srdce-pane/) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
 ## Prague Castle
 
 The castle models in `public/prague-castle/` adapt the building outlines, walls and roofs from IPR Praha’s CityGML survey, sheet `BD3_Prah_7-1`. The carved stonework, belfries, buttresses, windows, dormers and surface patterns were modelled for the game. The courtyard passages follow OpenStreetMap. The castle administration’s visitor plan was used as an architectural reference. [IPR Praha 3D model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Prague Castle visitor plan](https://www.hrad.cz/en/prague-castle-for-visitors/castle-map)
