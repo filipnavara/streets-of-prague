@@ -1407,8 +1407,10 @@ The metro ride uses its overhead cutaway camera.
   Surveyed shrub beds grow in patches of low, spreading and taller bushes. Crowns
   taper at bed edges beside paths. On unsurveyed park grass, small groups can grow
   more densely around existing crowns, leaving open grass between stands and beside paths.
-  Neighbouring shrubs overlap. From the path you can see individual stems fork
-  at different heights, with leaf clusters at their tips. The overhead view draws
+  Low drifts follow some stretches of mapped park paths, set back from the walking
+  surface. A few have cream or blush flower heads in late April and early May.
+  Neighbouring shrubs overlap. Leaf fans fill the lower forks, with shorter twigs
+  and individual leaves showing at the irregular outer tips. The overhead view draws
   only the larger sprays. Conifers have whorls of spruce boughs over their plain tiers
   (`shrubGeometry`, `coniferGeometry` and `TreePool.canopy`). On High and Ultra the view from above has them too: sprays
   laid like shingles over every broadleaf crown's tufts, which keep its shape, shade and

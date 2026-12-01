@@ -26,6 +26,8 @@ export const CROWN_FOOT = -1.3, TREE_FROM = 0.2;
 export const CANOPY = -2;
 // …and of a conifer's bough (coniferGeometry): its card shows the atlas's third picture.
 export const BOUGH = -3;
+// part.x on the small clusters of flowers attached to park shrub shoots.
+export const FLORET = 2;
 
 export function streetTreeGeometry(seed: number, boughs: number, sprays: number, woodDetail = 1) {
   const r = rng(seed);
@@ -206,7 +208,7 @@ export function canopyGeometry(seed: number, rings: number[]) {
 export function shrubGeometry(seed: number) {
   const r = rng(seed);
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
-  const detail: number[] = [];
+  const detail: number[] = [], blossoms: number[] = [];
   const up = new THREE.Vector3(0, 1, 0);
   const stem = (from: THREE.Vector3, to: THREE.Vector3, base: number, tip: number) => {
     const dir = to.clone().sub(from).normalize();
@@ -224,20 +226,41 @@ export function shrubGeometry(seed: number) {
       detail.push(here, next, here + 3, next, next + 3, here + 3);
     }
   };
-  const spray = (root: THREE.Vector3, heading: number, rise: number, size: number, tip: boolean) => {
+  const spray = (root: THREE.Vector3, heading: number, rise: number, size: number, tip: boolean, interior = false) => {
     const dir = new THREE.Vector3(Math.cos(heading), rise, Math.sin(heading)).normalize();
     const side = new THREE.Vector3(-dir.z, r() - 0.5, dir.x).normalize();
     const first = pos.length / 3, own = r(), flip = r() < 0.5;
     for (const [x, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-      const p = root.clone().addScaledVector(dir, y * size).addScaledVector(side, x * size * 0.55);
+      const p = root.clone().addScaledVector(dir, y * size).addScaledVector(side, x * size * (interior ? 0.78 : 0.55));
       const n = new THREE.Vector3(p.x, 0.4 + p.y, p.z).normalize();
       pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z);
       // The top-left shoot in the broadleaf atlas has a handful of individually visible leaves.
       const u = (x > 0) !== flip ? 1 : 0;
       uv.push(tip ? 0.33 + 0.16 * u : u, tip ? 0.68 + y * 0.16 : y);
-      part.push(0, CANOPY, own, tip ? 1 : 0.72 + own * 0.22);
+      part.push(0, CANOPY, own, tip ? 1 : (interior ? 0.56 : 0.72) + own * 0.22);
     }
-    (tip ? detail : idx).push(first, first + 2, first + 1, first, first + 3, first + 2);
+    (tip || interior ? detail : idx).push(first, first + 2, first + 1, first, first + 3, first + 2);
+  };
+  // Shallow flower heads made of small pale florets. Keep them on real shoots;
+  // the material opens these only on flowering instances during spring.
+  const flowers = rng(seed ^ 0x31a7);
+  const flowerHead = (at: THREE.Vector3, angle: number) => {
+    const sideways = new THREE.Vector3(-Math.sin(angle), 0, Math.cos(angle));
+    const forward = new THREE.Vector3(Math.cos(angle), -0.5, Math.sin(angle)).normalize();
+    const opening = 0.12 + flowers() * 0.72;
+    for (let f = 0; f < 9; f++) {
+      const turn = 2.4 * f, spread = 0.054 * Math.sqrt(f / 8);
+      const centre = at.clone().addScaledVector(sideways, Math.cos(turn) * spread).addScaledVector(forward, Math.sin(turn) * spread);
+      centre.y += 0.025 * (1 - f / 8);
+      const first = pos.length / 3, size = 0.012 + flowers() * 0.008;
+      for (let k = 0; k < 4; k++) {
+        const a = turn + k * Math.PI / 2;
+        const p = centre.clone().addScaledVector(sideways, size * Math.cos(a)).addScaledVector(forward, size * Math.sin(a));
+        pos.push(p.x, p.y, p.z); nor.push(forward.x * 0.4, 0.9, forward.z * 0.4); uv.push(0, 0);
+        part.push(FLORET, CANOPY, opening, 0.64 + 0.12 * k);
+      }
+      blossoms.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    }
   };
   for (let i = 0; i < 17; i++) {
     const a = i * 2.4 + r() * 0.4, outward = Math.pow(r(), 0.55);
@@ -258,11 +281,36 @@ export function shrubGeometry(seed: number) {
       // the edge while the denser sprays inside grow up through the fork.
       spray(start, heading + 0.9, j === 0 ? -0.28 : 0.48 + r(), 0.29 + r() * 0.17, false);
       spray(end, heading - 0.7, r() - 0.25, 0.21 + r() * 0.12, false);
-      spray(end, heading + 0.6, 0.4 + r(), 0.14 + r() * 0.06, true);
+      const rise = 0.4 + r(), size = 0.14 + r() * 0.06;
+      spray(end, heading + 0.6, rise, size, true);
+      if (j === 2) {
+        const shoot = new THREE.Vector3(Math.cos(heading + 0.6), rise, Math.sin(heading + 0.6)).normalize();
+        flowerHead(end.clone().addScaledVector(shoot, size), heading);
+      }
     }
   }
-  const shape = sprayGeometry(pos, nor, uv, part, idx.concat(detail));
+  // Cross the lower shoots at different angles to cover the stems from the path.
+  // Interleave several fans at ankle and knee height, with offsets around the
+  // forks. Keep the highest leaves and woody tips of the original silhouette.
+  const fill = rng(seed ^ 0x5b21);
+  for (let i = 0; i < 21; i++) {
+    const a = i * 2.4 + fill() * 0.45;
+    const reach = 0.22 + 0.29 * fill() + 0.08 * Math.cos(3 * a);
+    const low = new THREE.Vector3(reach * Math.cos(a), -0.37 + 0.1 * fill(), reach * Math.sin(a));
+    spray(low, a + 0.75, 0.78 + fill(), 0.40 + 0.14 * fill(), false, true);
+    spray(low, a - 0.9, 0.35 + fill(), 0.33 + 0.15 * fill(), false, true);
+    if (i % 2 === 0) {
+      const skirt = low.clone().multiplyScalar(1.25);
+      skirt.y = -0.21 + 0.08 * Math.cos(a * 2);
+      spray(skirt, a + 0.3, -0.31, 0.32 + 0.12 * fill(), false, true);
+    }
+    const middle = low.clone().multiplyScalar(0.7);
+    middle.y = -0.13 + 0.12 * fill();
+    spray(middle, a + 1.65, 1 + fill(), 0.44 + 0.14 * fill(), false, true);
+  }
+  const shape = sprayGeometry(pos, nor, uv, part, idx.concat(detail, blossoms));
   shape.userData.overheadCount = idx.length;
+  shape.userData.streetCount = idx.length + detail.length;
   return shape;
 }
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mirrored } from '../mirror.ts';
-import { Grid, fillPolys, strokeLines, rng } from './geo.ts';
+import { Grid, fillPolys, strokeLines, rng, onPolygons } from './geo.ts';
 import { cutAway, NOISE, NOISE_GLSL, LEAVES, SNOW, WET, BARE, SEASON } from '../shading.ts';
 import { PITCH_KINDS } from './pitches.ts';
 import { scatterWoods, edgeShrubs, valueNoise, conifer, toBand, WOOD, PARK, GROVE, SHRUB, CONIFER, CONIFERS } from './woodScatter.ts';
@@ -284,6 +284,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     let h = kind === SHRUB ? 0 : rad * (1.6 + r() * 0.6) * tall;
     let deep = kind === SHRUB ? 0.49 + habit * 0.72 + r() * 0.12 : (0.85 + r() * 0.3) * tall;
     const above = kind === CONIFER ? 1.4 : 0.75;
+    if (foliage === 'floweringShrub') deep *= 0.72;
     if (kind === SHRUB) {
       // The lower leaf sprays start 0.46 crown heights below the centre. Set their
       // roots just inside the soil, including when the survey gives the bush's top.
@@ -324,7 +325,8 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     c.toArray(colours, i * 3);
     // (By where it stands, so the other trees' looks don't change.)
     const own = rng(Math.imul(Math.floor(x * 8), 73856093) ^ Math.imul(Math.floor(y * 8), 19349663));
-    if (foliage === 'birch') yearly[i] = BIRCH_YEAR;
+    if (foliage === 'floweringShrub') yearly[i] = 2 + own() * 0.98;
+    else if (foliage === 'birch') yearly[i] = BIRCH_YEAR;
     else yearly[i] = kind === CONIFER || foliage || own() < EVERGREEN[kind] ? 1 : (kind === 2 ? 2 : 0) + own() * 0.98;
     // (How long its trunk is, for the shader: see STEM.)
     if ((kind === 1 || kind === 2) && rad > 0) yearly[i] += STEM.span * Math.min(STEM.most, Math.round(h / (rad * deep) / STEM.step));
@@ -338,7 +340,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
 // the trees already there, fewer than in a park. Each spot's own random numbers come
 // from where it is, so a garden looks the same every time it loads, whatever else
 // the tile has.
-function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
+function gardenTrees(geo: Geo<TreeTileData>, grid: Grid, trees: Tree[], standing: Standing) {
   // The trees already placed, in 8 m cells, to keep new ones apart from them.
   const CELL = 8, near = new Map<number, number[]>();
   const key = (i: number, j: number) => i * 65536 + j;
@@ -416,6 +418,40 @@ function gardenTrees(geo: Geo, grid: Grid, trees: Tree[], standing: Standing) {
       index(trees.length - 1);
     }
   });
+  // Along mapped park walks, scatter low sweeps on the grass side of the path.
+  // A continuous field leaves long gaps between sweeps even on paths made of
+  // many short polygon edges. The exclusion raster still has the final say.
+  const areas = geo.data.areas;
+  if (!areas.park?.length) return;
+  const inPark = onPolygons(areas.park);
+  for (const kind of ['path', 'dirt', 'pavement']) for (const rings of geo.data.roads[kind] ?? []) {
+    const rim = rings[0];
+    if (!rim?.length) continue;
+    let carry = 1.5;
+    for (let i = 0; i < rim.length; i++) {
+      const [x, y] = rim[i], [ex, ey] = rim[(i + 1) % rim.length];
+      const length = Math.hypot(ex - x, ey - y);
+      if (length === 0) continue;
+      const ux = (ex - x) / length, uy = (ey - y) / length;
+      while (carry < length) {
+        const px = x + carry * ux, py = y + carry * uy;
+        const patch = valueNoise(px, py, 19, 0x7d13);
+        // Plants overlap through the heart of a border and thin out at its ends.
+        carry += Math.max(1.35, 3.2 - (patch - 0.62) * 9);
+        if (patch < 0.62) continue;
+        const g = rng(Math.imul(Math.floor(px * 8), 73856093) ^ Math.imul(Math.floor(py * 8), 19349663));
+        const inset = 2.15 + 1.1 * valueNoise(px, py, 7, 0x3e1f) + g() * 0.65;
+        for (const side of [-1, 1]) {
+          const bx = px - side * uy * inset, by = py + side * ux * inset;
+          const radius = 0.58 + 0.65 * g();
+          if (!inPark(bx, by) || !parkClear(bx, by, radius)) continue;
+          trees.push([bx, by, radius, SHRUB, 1, false, undefined, undefined, undefined, patch > 0.68 ? 'floweringShrub' : undefined]);
+          index(trees.length - 1);
+        }
+      }
+      carry -= length;
+    }
+  }
 }
 
 // The cells of a tile's canopy layer (CanopyCells), row by row from the south.

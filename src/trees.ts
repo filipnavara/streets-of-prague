@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { STREET_QUALITY } from './streetQuality.ts';
+import { SEASON } from './shading.ts';
 import { inStreetCone } from './streetView.ts';
 import { send } from './gpu.ts';
 import { distantTreeCrown, treePageFactory, OUTLINE, type TreeInstances } from './map/vegetation.ts';
@@ -386,7 +387,9 @@ export class TreePool {
         if (page.canopy) {
           page.canopy.castShadow = street;
           // Individual leaves and woody forks are below pixel size at overhead zoom.
-          page.canopy.geometry.setDrawRange(0, street ? Infinity : this.canopyShapes![2].userData.overheadCount);
+          const { overheadCount, streetCount } = this.canopyShapes![2].userData;
+          const count = street && SEASON.value.y > 0.12 ? Infinity : streetCount;
+          page.canopy.geometry.setDrawRange(0, street ? count : overheadCount);
         }
       }
     }

@@ -12,7 +12,7 @@ import {
 } from 'three/tsl';
 import { BARE, SEASON, TREE_SWAY, SUN_DIR, SUN_LIGHT, LEAF_LIGHT, LEAF_VARY } from '../shading.ts';
 import { BIRCH_YEAR, STEM } from '../map/vegetation.ts';
-import { CROWN_FOOT, TREE_FROM, CANOPY, BOUGH } from '../map/streetTree.ts';
+import { CROWN_FOOT, TREE_FROM, CANOPY, BOUGH, FLORET } from '../map/streetTree.ts';
 import { setStreetTreeMaterial } from '../trees.ts';
 import { lampLit } from './lamps.ts';
 import { instanceMatrix, shareInstances, outlineAt, crownBase } from './trees.ts';
@@ -79,7 +79,9 @@ const fitted = (y: N): N => {
   return select(y.lessThan(TREE_FROM), float(TREE_FROM).sub(float(TREE_FROM).sub(y).mul(k)), y);
 };
 const shaped = (): N => {
-  const p: N = positionGeometry.mul(folded());
+  const flower: N = part.x.equal(FLORET);
+  const visible: N = select(flower, step(2, year).mul(step(part.z, uSeason.y)), folded());
+  const p: N = positionGeometry.mul(visible);
   const tree: N = part.y.greaterThan(-1.5); // (the street tree itself: not a spray laid over a crown, a shrub's or a conifer's bough)
   // Fit a whole spray at its attachment, rather than fitting its four corners
   // separately: their interpolated stem otherwise drifts off the wooden branch.
@@ -141,7 +143,9 @@ function material() {
     // Furrows rise up a trunk and follow the length of a sideways bough.
     // Young twigs have a smoother, warmer skin than the mature wood.
     const c: N = vec3(0).toVar();
-    If(part.x.greaterThan(.5), () => {
+    If(part.x.equal(FLORET), () => {
+      c.assign(mix(vec3(.94, .88, .70), vec3(.91, .72, .78), own).mul(part.w));
+    }).ElseIf(part.x.greaterThan(.5), () => {
       const barkUV: N = vec2(card.x, select(card.y.lessThan(0), positionWorld.y.mul(1.1), card.y));
       // Crosswise fissures in the birch's pale bark. Its fine twigs stay brown.
       const grain: N = bark.sample(select(birch, barkUV.yx.mul(vec2(1.6, .35)), barkUV)).rgb.mul(1.7);
