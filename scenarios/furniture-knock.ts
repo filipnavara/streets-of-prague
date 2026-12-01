@@ -33,9 +33,10 @@ export default {
       for (const place of PLACES) {
         await t.go(place, { heading: 315 });
         car = await t.drive('hatch');
-        // (Where there's none on its own, one in a row or a group, through its neighbours.)
-        for (const through of [false, true]) {
-          for (const kind of c.kinds) if ((piece = t.piece(kind, 400, 16, through ? 3 : 10, through))) break;
+        // A shorter clear approach still starts at the same speed. Prefer it to hitting
+        // a neighbouring bench on the way to a bin, which distorts the speed check.
+        for (const [back, beyond, through] of [[16, 10, false], [10, 3, false], [16, 3, true]] as const) {
+          for (const kind of c.kinds) if ((piece = t.piece(kind, 400, back, beyond, through))) break;
           if (piece) break;
         }
         if (piece) break;
@@ -47,7 +48,7 @@ export default {
       // (What the car ran into on the way, for when it never gets there.)
       const stop = onCrash((e) => { if (e.a === car && hits.length < 6) hits.push(`${e.kind} ${e.speed.toFixed(1)} m/s ${Math.hypot(e.x - piece!.x, e.y - piece!.y).toFixed(1)} m off`); });
       t.push(c.kmh);
-      // On at that speed until it's hit (a 16 m run up), a moment more, then off the gas
+      // On at that speed until it's hit, a moment more, then off the gas
       // and on the brakes so the car doesn't push it along.
       // (By where it stood: pieces from tiles that have gone are dropped from the list.)
       const it = () => t.pieces().find((b) => Math.hypot(b.from[0] - piece!.x, b.from[1] - piece!.y) < 0.01);

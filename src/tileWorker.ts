@@ -30,7 +30,7 @@ import type { WallLine } from './facades.ts';
 import { roofClutter, smokingChimneys } from './map/roofClutter.ts';
 import { roofEdges } from './map/roofEdges.ts';
 import { crownRoofs } from './map/crownRoofs.ts';
-import { shelterOf, shelterParts } from './map/stopShelters.ts';
+import { shelterLightbox, shelterOf, shelterParts } from './map/stopShelters.ts';
 import { groundLayers, layerBuffers, levelMask } from './ground.ts';
 import { flatTerraces, heightSampler, lineReach, stepLineIndex, terraceAt, withRamps } from './terrain.ts';
 import { withRoadProfile } from './roadProfiles.ts';
@@ -109,10 +109,16 @@ function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJo
   let vertices = 0;
   // Stop shelters OSM has as buildings (map/stopShelters.ts) are drawn as shelters.
   let shelters: DetailArrays | null = null;
+  const lightboxes: number[] = [];
   const marked = buildings.some((b) => b.shelter);
   for (const b of buildings) {
     const sh = stops ? shelterOf(b, stops, marked) : null;
-    if (sh) { shelters = joinDetails(shelters, partArrays(shelterParts(sh), b.base || 0, hAt)); continue; }
+    if (sh) {
+      shelters = joinDetails(shelters, partArrays(shelterParts(sh), b.base || 0, hAt));
+      const p = shelterLightbox(sh);
+      lightboxes.push(p.x, p.y, b.base || 0, p.c, p.s, p.b, p.a);
+      continue;
+    }
     const built = buildBuildings({ size, origin, buildings: [b] , areas: { water } });
     for (const s of built.sites) sites.push({ ...s, z: s.z + (b.base || 0) });
     for (const { start, end, finish } of built.flatSurfaces) {
@@ -142,7 +148,8 @@ function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJo
   }
   // The authored openings already have geometry and colour.
   for (const [start, end] of modeledFacades) facade.fill(0, start * 4, end * 4);
-  return { ...appendTo({ ...arrays, facade }, joinDetails(detailArrays(sites, hAt), shelters), (x, y) => [(x + ox) / W, (y + oy) / H]), streetWalls: packStreetWalls(facade, lines) };
+  return { ...appendTo({ ...arrays, facade }, joinDetails(detailArrays(sites, hAt), shelters), (x, y) => [(x + ox) / W, (y + oy) / H]), streetWalls: packStreetWalls(facade, lines),
+    lightboxes: lightboxes.length ? new Float32Array(lightboxes) : undefined };
 }
 
 // Whether (x, y) is inside a polygon (outer ring, then holes).

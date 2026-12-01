@@ -86,7 +86,7 @@ const rgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => lin(
 // is also a post and a bench along the back. (Some have a low railing beyond the other
 // end; the map doesn't say which, so none gets one.) Their glass back wall and side pane aren't drawn: the game can't make them see-
 // through, and from above they would only cast a shadow the real glass doesn't.
-const STEEL = rgb('#26292b'), POSTER = rgb('#d9dcd6'), BENCH = rgb('#5b4a38');
+const STEEL = rgb('#26292b'), POSTER = rgb('#454d50'), BENCH = rgb('#5b4a38');
 const ROOF_AT = 2.6, ROOF = 0.12, POST = 0.1, OVERHANG = 0.4;
 
 // A shelter's parts (roofDetails.ts Part, drawn by partArrays at the ground's height).
@@ -100,7 +100,7 @@ export function shelterParts(sh: Shelter): Part[] {
     // The roof, reaching a little further forward than the outline.
     box(0, -back * OVERHANG / 2, length, depth + OVERHANG, ROOF, ROOF_AT, STEEL),
     // The light box across one end, from the back nearly to the roof's front edge.
-    box(length / 2 - 0.15, back * 0.1, 0.25, Math.min(1.4, depth - 0.3), ROOF_AT, 0, STEEL, POSTER),
+    shelterLightbox(sh),
     // A bench along the back.
     box(-0.2, back * (depth / 2 - 0.4), Math.min(2.4, length - 1.4), 0.4, 0.45, 0, BENCH),
   ];
@@ -110,4 +110,11 @@ export function shelterParts(sh: Shelter): Part[] {
     parts.push(box(u, backV, POST, POST, ROOF_AT, 0, STEEL));
   }
   return parts;
+}
+
+// The print and its solid frame share this placement, including the narrower bus platforms.
+export function shelterLightbox(sh: Shelter): Part {
+  const { c, s } = sh, u = sh.length / 2 - .15, v = sh.back * .1;
+  return { shape: 'box', x: sh.x + c * u - s * v, y: sh.y + s * u + c * v, c, s,
+    a: .25, b: Math.min(1.4, Math.max(1.5, sh.depth) - .3), h: ROOF_AT, lift: 0, rgb: STEEL, side: POSTER, top: 0 };
 }

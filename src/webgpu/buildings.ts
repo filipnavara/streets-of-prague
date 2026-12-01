@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import {
   Fn, If, Discard, uniformArray, float, int, vec2, vec3, vec4, texture, attribute, vertexColor, positionWorld, normalWorld, normalWorldGeometry, transformNormalToView, diffuseColor,
-  materialColor, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, reflect, pow, uniform, renderGroup, uv,
+  materialColor, materialEmissive, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
 import { passageAtlas } from '../passageMaterial.ts';
 import { facadeFinishes, shopReady, SIGN_WORDS } from '../facadeFinishes.ts';
@@ -968,6 +968,10 @@ addPort(/^street-facade$/, node => {
   node.normalNode = streetWallNormal;
   node.aoNode = buildingGraph.ambient; lampLit(node, positionWorld, true);
 });
+
+// The billboard lamps and citylight lenses have their own emission. Start with it
+// before the general cutaway port adds light reflected from the street.
+addPort(/^cut-street-citylight$/, node => { node.emissiveNode = materialEmissive; });
 
 // The same hole in the landmarks, trees and the ground's depth pass (cutAway in shading.ts).
 addPort(/^cut-/, (node, legacy) => {

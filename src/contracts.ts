@@ -137,6 +137,7 @@ export interface HeightGrid { magistrala?: import('./magistrala.ts').RoadGrade[]
 export interface LevelInput extends TileStructure { heights: HeightGrid }
 
 export interface BuildingArrays {
+  lightboxes?: Float32Array; // Stop shelter print placements (streetPrints.ts).
   streetWalls?: Uint32Array;
   position: Float32Array;
   normal: Float32Array;

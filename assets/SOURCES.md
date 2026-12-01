@@ -206,6 +206,12 @@ parking machines, bollards, post boxes and recycling containers from the local
 OpenStreetMap extract. The models are made in code (`src/furnitureModels.ts`).
 [OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright).
 
+The roadside billboards, dog-bag dispensers and book exchanges in former phone
+booths use locations from the same extract. The six fictional campaigns use original
+ImageGen illustrations in `furniture/poster-art.webp`. The Czech lettering, book
+spines, signs and night lighting are baked by `furniture/prints.py` into
+`public/street-prints.webp` and `public/street-print-light.webp`.
+
 ## Made from code
 
 - The street pigeon is an original Blender mesh with vertex-coloured plumage.

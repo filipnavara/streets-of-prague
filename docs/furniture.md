@@ -49,8 +49,7 @@ recessed liner, and individual sprays of leaves rise from the planter. Each kind
 draw per populated tile. The survey's standing hydrants and phone boxes are left out: the
 standing model looked American, and Prague's hydrants are mostly underground (their
 covers are drawn with the street's ironwork); nearly all its phone boxes were removed in
-the early 2020s. The kinds have names (`KIND` in `src/map/furniture.ts`). Switching cameras reuses the instance placements. The street models share a
-single surface atlas, loaded on first use in the street view.
+the early 2020s. The kinds have names (`KIND` in `src/map/furniture.ts`). Switching cameras reuses the instance placements. The models are built on first use and shared across tiles. Timber, stone and foliage share a surface atlas, and printed signs and book spines share a second atlas.
 
 The worker stamps the solid footprints into the existing collision grid before
 parking. `&nofurniture` disables generation and collision for baseline comparisons;
@@ -112,8 +111,8 @@ the light box, and throws its crumbs (`Debris.spill('glass')`).
 Along the streets the furniture is OpenStreetMap's, where it stands on the map:
 litter bins, benches, bike stands, pay-and-display machines, bollards, post boxes,
 recycling containers, street cabinets, advertising columns, poster cases, drinking
-fountains and Stolpersteine (`pipeline/build_street_furniture.py` → `street-furniture.json`,
-about 64,000 items in `praha`; `src/mappedFurniture.ts`). Inferred park benches and bins
+fountains and Stolpersteine, roadside billboards, dog-bag dispensers and book exchanges in old phone booths (`pipeline/build_street_furniture.py` → `street-furniture.json`,
+about 65,000 items in `praha`; `src/mappedFurniture.ts`). Inferred park benches and bins
 within 12 m of a mapped one of the same kind are left out. Stolpersteine lie flat and
 stop nobody (`FLAT_FURNITURE`). A bike stand of `capacity` n becomes a row of
 n/2 inverted Us; a collection point one container per kind it takes, in Prague's
@@ -126,6 +125,31 @@ it; the land worker leaves out those inside a building or on the game's carriage
 hangs on its wall instead of standing on a post. They share the furniture kinds'
 instancing, collision and overhead blocks; the models are in `src/furnitureModels.ts`.
 Without the file a map has only the inferred furniture.
+
+### Posters and roadside signs
+
+The six fictional Czech campaigns have separate portrait and landscape artwork. A
+pavement citylight carries a different print on each face. The cast-iron columns have
+two courses of pasted sheets, and the lightboxes built into tram and bus shelters have
+backlit posters on both sides. The cases use an emissive texture, so their faces stay
+readable after dark without adding lights to the scene. The printed sheets share one
+atlas. All the shelters in one tile draw their prints together.
+
+The illustrations in `public/street-prints.webp` were generated with ImageGen as a
+six-panel sheet of film noir portraiture, a jazz trumpet, market pears, a bakery roll,
+cut glass and a T3 tram on a Prague bridge. The Czech type was set separately.
+Prague’s municipal advertising guidelines give a typical citylight print as 118.5 × 175 cm.
+[City guidelines (PDF)](https://praha.eu/documents/d/praha/Zasady_zabezpecovani_propagace_na_reklamnich_plochach_mestskeho_mobiliare_2014472#page=1)
+
+Freestanding OSM billboards get a five-metre board on a steel mast. Its face follows
+the mapped bearing or way, or angles towards approaching traffic when neither is
+available. A board tagged with two faces has a second print. On single-faced boards
+the steel ribs show at the back. Boards mapped as lit have projecting floodlamps. At dusk
+two pools of light appear on each printed face. The land worker checks the span against roads and
+buildings and stamps the concrete foot into the collision grid. Existing map files
+get the new artwork on their cases, columns and shelters. Rebuild the street-furniture
+file to pick up billboard locations, `vending=excrement_bags`, and
+`amenity=public_bookcase` with `public_bookcase:type=phone_box`.
 
 A surveyed tree standing in paving (no mapped green under it, and a road within 7 m or a
 paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`), tilted to the pavement's slope.

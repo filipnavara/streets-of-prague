@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { furnitureModel } from './furnitureModels.ts';
+import { KIND } from './map/furniture.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // Small silhouettes for the normal overhead camera.
@@ -39,5 +41,9 @@ export function furnitureOverview() {
   return [merge(bench), merge(bin), merge(planter), merge(stand), merge(machine), merge(post), merge(box2),
     ...bells.map(merge), ...bins.map(merge), merge([box(0.34, 0.46, 0.22, 0, 1.13, 0, '#e7862a')]), merge([box(0.1, 0.05, 0.1, 0, 0.03, 0, '#b8933f')]),
     merge([box(0.8, 1.2, 0.36, 0, 0.6, 0, '#9a9b94')]), merge([box(1.15, 2.7, 1.15, 0, 1.35, 0, '#a9785a'), box(1.25, 0.4, 1.25, 0, 2.9, 0, '#2f4a3c')]),
-    merge([box(1.2, 1.9, 0.14, 0, 1.15, 0, '#565c5e')]), merge([box(0.35, 1.0, 0.35, 0, 0.5, 0, '#3a3f3f')]), merge([box(1.2, 0.006, 1.2, 0, 0.047, 0, '#2c2e2c')])];
+    merge([box(1.2, 1.9, 0.14, 0, 1.15, 0, '#565c5e')]), merge([box(0.35, 1.0, 0.35, 0, 0.5, 0, '#3a3f3f')]), merge([box(1.2, 0.006, 1.2, 0, 0.047, 0, '#2c2e2c')]),
+    furnitureModel(KIND.billboard, 0, false), furnitureModel(KIND.doubleBillboard, 0, false),
+    merge([box(.08, 1.12, .07, 0, .56, 0, '#63756b'), box(.33, .54, .16, 0, 1.17, 0, '#35624f')]),
+    merge([box(.87, 2.13, .80, 0, 1.07, 0, '#929f9f'), box(.96, .18, .90, 0, 2.13, 0, '#345c86')]),
+    furnitureModel(KIND.litBillboard, 0, false), furnitureModel(KIND.litDoubleBillboard, 0, false)];
 }

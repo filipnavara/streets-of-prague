@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { printOn, printRect, BOOK_SIGN, BAG_SIGN } from './streetPrints.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // Atlas coordinates are pixels, measured down from the top of furniture-surfaces.webp.
@@ -211,28 +212,100 @@ function cabinet() {
   return join(parts);
 }
 
-// The round advertising column (reklamní sloup): a green cast foot and crown, and a drum
-// of posters between, each in its own faded colours.
+// The drum is papered in two courses. Slightly crooked edges and narrow strips of old
+// paper survive between the sheets; the lower row has faded in the street grime.
 function advertisingColumn() {
-  const green = '#2f4a3c', posters = ['#c9b48a', '#a3402f', '#e2ddcf', '#2f5d86', '#d8a531', '#55734f', '#c96b8c', '#efe8d8', '#7a3b2e', '#4a4a52'];
-  const parts = [spun([[.001, 0], [.66, 0], [.66, .1], [.6, .16], [.58, .42], [.62, .46], [.001, .46]], 24, green, undefined, true)];
-  for (let i = 0; i < 12; i++) {
-    const a0 = i * Math.PI / 6, a1 = (i + 1) * Math.PI / 6, r = .57, low = .46 + (i % 3) * .02, high = 2.62 - (i % 2) * .05;
-    const g = new THREE.CylinderGeometry(r, r, high - low, 3, 1, true, a0, a1 - a0).translate(0, (low + high) / 2, 0);
-    parts.push(finish(g, posters[(i * 7) % posters.length]));
-    const top = new THREE.CylinderGeometry(r, r, .9, 3, 1, true, a0, (a1 - a0) / 2).translate(0, 1.95, 0);
-    parts.push(finish(top.scale(1.004, 1, 1.004), posters[(i * 3 + 4) % posters.length]));
+  const green = '#304e43', radius = .575;
+  const parts = [spun([[.001, 0], [.66, 0], [.66, .1], [.60, .16], [.58, .38], [.62, .43], [.62, .48], [.57, .51]], 24, green),
+    spun([[radius, .48], [radius, 2.64]], 32, '#ccbb99'),
+    spun([[.57, 2.58], [.65, 2.61], [.67, 2.67], [.64, 2.71], [.70, 2.75], [.65, 2.80], [.50, 2.97], [.26, 3.11], [.08, 3.2], [.045, 3.36], [.08, 3.41], [.001, 3.49]], 24, green)];
+  for (let row = 0; row < 2; row++) for (let i = 0; i < 5; i++) {
+    const start = (i + row * .42) * 2 * Math.PI / 5;
+    const g = new THREE.CylinderGeometry(.583, .583, 1.03, 7, 1, true, start, 2 * Math.PI / 5 - .018);
+    g.translate(0, 1.02 + row * 1.056 + Math.sin(i * 2) * .014, 0);
+    parts.push(printOn(g, printRect((i * 5 + row * 3) % 6), row ? '#f5edde' : '#dbd0b9'));
   }
-  parts.push(spun([[.001, 2.6], [.6, 2.6], [.66, 2.66], [.7, 2.72], [.66, 2.78], [.5, 2.95], [.28, 3.1], [.1, 3.22], [.05, 3.42], [.08, 3.5], [.001, 3.56]], 24, green, undefined, true));
   return join(parts);
 }
 
-// A poster case on the pavement: an aluminium frame on two legs, a poster behind glass on
-// either face.
-function posterCase() {
-  const frame = '#5d6365', parts = [box(1.24, 1.84, .12, 0, 1.18, 0, frame)];
-  for (const z of [-.061, .061]) parts.push(box(1.12, 1.7, .004, 0, 1.18, z, z > 0 ? '#d7c59a' : '#7d9db5'), box(.9, .3, .004, 0, 1.6, z * 1.02, '#a8452f'));
-  for (const x of [-.5, .5]) parts.push(box(.08, .3, .08, x, .14, 0, frame), box(.2, .03, .2, x, .015, 0, '#45494a'));
+// Faces are wound separately: lettering reads from either pavement.
+function printedFace(width: number, height: number, y: number, z: number, edition: number, wide = false) {
+  return printOn(new THREE.PlaneGeometry(width, height), printRect(edition, wide))
+    .rotateY(z > 0 ? 0 : Math.PI).translate(0, y, z);
+}
+function posterCase(edition: number) {
+  const metal = '#626d70', parts = [box(1.25, 1.88, .16, 0, 1.30, 0, metal),
+    box(1.27, .036, .18, 0, 2.25, 0, '#9ba6a4')];
+  for (const sign of [-1, 1]) {
+    parts.push(box(1.19, 1.80, .018, 0, 1.30, sign * .083, '#242c30'),
+      printedFace(1.145, 1.72, 1.30, sign * .095, edition + (sign > 0 ? 0 : 3)));
+    parts.push(box(.075, .38, .08, sign * .47, .2, 0, metal), box(.17, .06, .17, sign * .47, .035, 0, '#515856'));
+  }
+  return join(parts);
+}
+
+function billboard(edition: number, twoFaces: boolean, detail = true, lit = false) {
+  const steel = '#8b9490', back = '#727d7b', y = 4.07;
+  const parts = [box(.92, .30, .80, 0, .15, 0, '#a7a395'), box(.33, 2.55, .31, 0, 1.56, 0, back),
+    box(5.18, 2.47, .24, 0, y, 0, '#a5aba7'), printedFace(5.06, 2.36, y, .125, edition, true)];
+  if (twoFaces) parts.push(printedFace(5.06, 2.36, y, -.125, edition + 3, true));
+  if (lit) for (const side of twoFaces ? [1, -1] : [1]) for (const x of [-1.32, 1.32]) {
+    parts.push(box(.045, .05, .61, x, 5.32, .27 * side, back),
+      box(.38, .11, .16, x, 5.34, .58 * side, '#515953'),
+      printOn(new THREE.PlaneGeometry(.31, .115), [896, 840, 8, 8]).rotateX(Math.PI / 2).translate(x, 5.28, .58 * side));
+  }
+  if (detail) {
+    parts.push(box(.52, .055, .54, 0, .328, 0, '#545e5d'), box(4.44, .12, .17, 0, 2.82, 0, back));
+    for (const sign of [-1, 1]) {
+      parts.push(rod([0, 2.25, 0], [1.32 * sign, 2.83, 0], .046, 6, steel));
+      if (!twoFaces) parts.push(box(4.98, .075, .07, 0, y + sign * .69, -.149, back));
+    }
+    if (!twoFaces) for (const x of [-2.26, -1.12, 0, 1.12, 2.26]) parts.push(box(.055, 2.31, .035, x, y, -.143, steel));
+  }
+  return join(parts);
+}
+
+function dogBags() {
+  const green = '#35624f';
+  return join([box(.08, 1.14, .07, 0, .57, -.03, '#63756b'), box(.17, .045, .16, 0, .032, -.03, '#757c74'),
+    box(.32, .53, .15, 0, 1.17, 0, green), box(.35, .038, .19, 0, 1.452, .012, '#496f58'),
+    printOn(new THREE.PlaneGeometry(.275, .196), BAG_SIGN).translate(0, 1.30, .078),
+    box(.245, .10, .016, 0, 1.07, .078, '#242d28'), box(.191, .128, .009, .004, 1.012, .094, '#bea276'),
+    box(.185, .091, .009, -.008, 1.038, .103, '#dfc594'), box(.25, .026, .035, 0, 1.125, .087, '#658270')]);
+}
+
+// Prague book exchanges in former phone booths. The door opening and the gaps between
+// the shelves are real openings, so they need neither transparent panes nor sorting.
+function bookBooth() {
+  const uprights = '#899da4', blue = '#345c86', wood = '#997953', parts = [
+    box(.94, .08, .88, 0, .06, 0, '#a39f94'), box(.93, .17, .87, 0, 2.12, 0, blue),
+    box(.96, .05, .90, 0, 2.23, 0, '#b8c2c1'), box(.82, 1.86, .045, 0, 1.06, -.382, '#c2c5bd'),
+    printOn(new THREE.PlaneGeometry(.79, .146), BOOK_SIGN).translate(0, 2.12, .438)];
+  for (const x of [-.435, .435]) for (const z of [-.397, .397]) parts.push(box(.05, 2.02, .055, x, 1.06, z, uprights));
+  for (const x of [-.435, .435]) {
+    parts.push(box(.035, .12, .77, x, 1.02, 0, blue), box(.04, .34, .77, x, .28, 0, '#9baeb3'));
+  }
+  const spines = ['#7b3731', '#cdab6b', '#485763', '#e1d6b7', '#557263', '#b46542', '#77576a'];
+  for (let shelf = 0; shelf < 4; shelf++) {
+    const at = .47 + shelf * .36;
+    parts.push(box(.81, .033, .36, 0, at, -.178, wood));
+    let x = -.373;
+    for (let j = 0; j < 11; j++) {
+      if ((j + shelf * 3) % 9 === 1) { x += .061; continue; }
+      const w = .032 + ((j * 3 + shelf) % 5) * .007, h = .18 + ((j * 7 + shelf) % 6) * .017;
+      const spine = (j * 3 + shelf) % spines.length, depth = .16 + .011 * (j % 4), cx = x + w / 2, cy = at + .017 + h / 2;
+      parts.push(box(w, h, depth, cx, cy, -.09, spines[spine]),
+        printOn(new THREE.PlaneGeometry(w, h), [520 + spine * 24, 910, 18, 90]).translate(cx, cy, -.089 + depth / 2),
+        finish(new THREE.PlaneGeometry(w * .85, depth * .95).rotateX(-Math.PI / 2).translate(cx, cy + h / 2 + .001, -.093), '#cebf9e'));
+      x += w + .005;
+    }
+    // A few paperbacks laid flat in the unused end of the shelf, covers a little askew.
+    for (let j = 0; j < (shelf % 3) + 1; j++) {
+      const cy = at + .035 + .032 * j, a = .10 - j * .09;
+      parts.push(box(.14, .028, .20, 0, 0, 0, '#d7c8aa').rotateY(a).translate(.304, cy, -.10),
+        box(.145, .004, .204, 0, 0, 0, spines[(j + shelf * 2) % 7]).rotateY(a).translate(.304, cy + .016, -.10));
+    }
+  }
   return join(parts);
 }
 
@@ -419,8 +492,20 @@ function container(body: string, lid = body, slot = '#0d0e0e') {
 }
 export const CONTAINER_COLOURS = ['#2f6b3a', '#e6e6dc', '#2a5aa8', '#e8c22a', '#e27a24', '#7b8180'];
 
-export function furnitureModels() {
-  return [bench(), bin(), planter(), bikeStand(), parkingMachine(), bollard(), postBox(),
-    glassBell(CONTAINER_COLOURS[0]), glassBell(CONTAINER_COLOURS[1]), ...CONTAINER_COLOURS.slice(2, 5).map(c => container(c)), container('#a2a7a5', CONTAINER_COLOURS[5]), wallPostBox(), stolperstein(),
-    cabinet(), advertisingColumn(), posterCase(), drinkingFountain(), treeGrate()];
+// Build only the shapes encountered on this map. The renderer and rigid-body bounds
+// share the immutable models, including after a tile has unloaded and returns.
+const makers: ((edition: number, detail: boolean) => THREE.BufferGeometry)[] = [
+  bench, bin, planter, bikeStand, parkingMachine, bollard, postBox,
+  () => glassBell(CONTAINER_COLOURS[0]), () => glassBell(CONTAINER_COLOURS[1]),
+  ...CONTAINER_COLOURS.slice(2, 5).map(c => () => container(c)), () => container('#a2a7a5', CONTAINER_COLOURS[5]),
+  wallPostBox, stolperstein, cabinet, advertisingColumn, posterCase, drinkingFountain, treeGrate,
+  (edition, detail) => billboard(edition, false, detail), (edition, detail) => billboard(edition, true, detail), dogBags, bookBooth,
+  (edition, detail) => billboard(edition, false, detail, true), (edition, detail) => billboard(edition, true, detail, true),
+];
+const models = new Map<number, THREE.BufferGeometry>();
+export function furnitureModel(kind: number, edition = 0, detail = true) {
+  const key = (kind * 6 + edition) * 2 + Number(detail);
+  let g = models.get(key);
+  if (!g) { g = makers[kind](edition, detail); models.set(key, g); }
+  return g;
 }

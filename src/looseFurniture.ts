@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { Car } from './car.ts';
 import { crash, type ImpactKind } from './impacts.ts';
 import { sendInstances } from './gpu.ts';
-import { furnitureModels } from './furnitureModels.ts';
-import { FURNITURE_SIZE, KIND, KNOCKABLE, POST_OWNER, type FurnitureSpot } from './map/furniture.ts';
+import { furnitureModel } from './furnitureModels.ts';
+import { FURNITURE_SIZE, KIND, POST_OWNER, type FurnitureSpot } from './map/furniture.ts';
 import type { Grid } from './map/geo.ts';
 
 // Street furniture a car can knock loose (plan 040): bins, the 1100 l containers, benches,
@@ -100,22 +100,17 @@ const hitter: Hitter = { vx: 0, vy: 0, mass: 0, level: 0, who: {}, lift: 0.08, a
 const hit = { nx: 0, ny: 0, pen: 0 };
 
 // The street models' boxes, per kind: [half size, middle], in the model's frame.
-let boxes: Map<number, [THREE.Vector3, THREE.Vector3]> | undefined;
-function boxOf(kind: number) {
-  if (!boxes) {
-    boxes = new Map();
-    const models = furnitureModels();
-    models.forEach((g, k) => {
-      if (KNOCKABLE.has(k)) {
-        g.computeBoundingBox();
-        const b = g.boundingBox!, half = new THREE.Vector3(), mid = new THREE.Vector3();
-        b.getSize(half).multiplyScalar(0.5); b.getCenter(mid);
-        boxes!.set(k, [half, mid]);
-      }
-      g.dispose();
-    });
+const boxes = new Map<number, [THREE.Vector3, THREE.Vector3]>();
+function boxOf(kind: number): [THREE.Vector3, THREE.Vector3] {
+  let box = boxes.get(kind);
+  if (!box) {
+    const model = furnitureModel(kind);
+    model.computeBoundingBox();
+    const bounds = model.boundingBox!;
+    box = [bounds.getSize(new THREE.Vector3()).multiplyScalar(.5), bounds.getCenter(new THREE.Vector3())];
+    boxes.set(kind, box);
   }
-  return boxes.get(kind)!;
+  return box;
 }
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), rr = new THREE.Vector3();

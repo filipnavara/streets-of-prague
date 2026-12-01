@@ -66,6 +66,9 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   const m = Float32Array.of(KIND.postBox, 5, -0.5, 0, KIND.postBox, 5, -3, 0, KIND.bin, 5, 5, 0, KIND.bollard, 2, -8, 0, KIND.bikeStand, 2, -2, 0.3);
   const spots = mappedSpots(m, house, road, () => 0);
   assert.deepEqual(spots.map(s => s.kind), [KIND.wallPostBox, KIND.postBox, KIND.bikeStand], 'wall box, box on its post, bike stand; nothing in the house or on the road');
+  const boards = Float32Array.of(KIND.billboard, -1, 3, 0, KIND.doubleBillboard, -4, -4, Math.PI / 2, KIND.billboard, -5, 3, 0);
+  assert.deepEqual(mappedSpots(boards, house, road, () => 0).map(p => p.x), [-5],
+    'a board with a clear pole still needs room for its face beside the house and road');
   const wall = spots[0];
   assert(Math.abs(wall.y + 0.13) < 1e-6 && Math.abs(Math.sin(wall.angle) * 0 - Math.cos(wall.angle) - -1) < 1e-6,
     `the wall box stands just off the wall with its front (+z) facing out of the house: ${wall.y}, ${wall.angle}`);

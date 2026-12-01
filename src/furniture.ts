@@ -2,16 +2,16 @@ import * as THREE from 'three';
 import { cutAway } from './shading.ts';
 import { worn } from './wear.ts';
 import { sendInstances } from './gpu.ts';
-import { furnitureAtlas, furnitureModels } from './furnitureModels.ts';
+import { furnitureAtlas, furnitureModel } from './furnitureModels.ts';
 import { furnitureOverview } from './furnitureOverview.ts';
-import type { FurnitureInstances } from './map/furniture.ts';
+import { localEdition, printMaterial } from './streetPrints.ts';
+import { BILLBOARDS, KIND, type FurnitureInstances } from './map/furniture.ts';
 
 let overview: ReturnType<typeof furnitureOverview> | undefined;
 let street: ReturnType<typeof prepareStreet> | undefined;
 const mapMaterial = cutAway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), 'furniture');
 const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
 function prepareStreet() {
-  const models = furnitureModels();
   const map = furnitureAtlas();
   // Most of their parts are flat colours (furnitureModels.ts: the atlas's plain swatch):
   // grime round the foot, streaks and dust (wear.ts), fixed to the model, since a knocked
@@ -24,22 +24,31 @@ function prepareStreet() {
     { foot: 0.55, grime: 0.8, streaks: 0.55, dust: 0.35, mottle: 0.1 });
   const shrub = cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.96, alphaTest: 0.42, side: THREE.DoubleSide }), 'furniture-leaves');
   const leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide });
-  return { models, solid, plastic, shrub, leafDepth };
+  return { solid, plastic, shrub, leafDepth };
 }
 // (The glass bells to the metal containers in `names`.)
 const CONTAINERS = new Set([7, 8, 9, 10, 11, 12]);
 const names = ['benches', 'bins', 'courtyard planters', 'bike stands', 'parking machines', 'bollards', 'post boxes',
   'glass bells', 'clear glass bells', 'paper containers', 'plastic containers', 'carton containers', 'metal containers', 'post boxes on walls', 'Stolpersteine',
-  'street cabinets', 'advertising columns', 'poster cases', 'drinking fountains', 'tree grates'];
+  'street cabinets', 'advertising columns', 'poster cases', 'drinking fountains', 'tree grates', 'billboards', 'double-sided billboards', 'dog-bag dispensers', 'book exchanges', 'lit billboards', 'lit double-sided billboards'];
 
+// A tile shares one edition per kind. Keep the edition chosen at creation even when a
+// car moves its first case, and reuse the same geometries when switching cameras.
+const printed = new Set<number>([KIND.advertisingColumn, KIND.bookBooth, KIND.dogBags, KIND.posterCase]);
 function changeModel(body: THREE.InstancedMesh, fromStreet: boolean) {
   const kind: number = body.userData.kind;
-  if (fromStreet) {
-    const { models, solid, plastic, shrub, leafDepth } = street ??= prepareStreet();
-    body.geometry = models[kind]; body.material = kind === 2 ? shrub : CONTAINERS.has(kind) ? plastic : solid;
-    body.customDepthMaterial = kind === 2 ? leafDepth : depth;
+  const board = BILLBOARDS.has(kind);
+  const campaign = board || kind === KIND.posterCase;
+  body.customDepthMaterial = depth;
+  if (board || (fromStreet && printed.has(kind))) {
+    body.geometry = furnitureModel(kind, campaign ? body.userData.edition : 0, fromStreet);
+    body.material = printMaterial(kind === KIND.posterCase || kind === KIND.litBillboard || kind === KIND.litDoubleBillboard);
+  } else if (fromStreet) {
+    const { solid, plastic, shrub, leafDepth } = street ??= prepareStreet();
+    body.geometry = furnitureModel(kind); body.material = kind === KIND.planter ? shrub : CONTAINERS.has(kind) ? plastic : solid;
+    if (kind === KIND.planter) body.customDepthMaterial = leafDepth;
   } else {
-    body.geometry = (overview ??= furnitureOverview())[kind]; body.material = mapMaterial; body.customDepthMaterial = depth;
+    body.geometry = (overview ??= furnitureOverview())[kind]; body.material = mapMaterial;
   }
   body.computeBoundingBox(); body.computeBoundingSphere();
 }
@@ -54,6 +63,7 @@ export function furnitureMeshes(instances: FurnitureInstances, fromStreet = fals
     if (!count) continue;
     const body = new THREE.InstancedMesh((overview ??= furnitureOverview())[kind], mapMaterial, count);
     body.name = names[kind]; body.userData.furniture = true; body.userData.kind = kind;
+    body.userData.edition = localEdition(matrices[12], -matrices[14]);
     body.instanceMatrix.array.set(matrices); sendInstances(body);
     body.castShadow = body.receiveShadow = true; changeModel(body, fromStreet); meshes.push(body); made.add(body);
   }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SKY_REF, STREET_REF, SUN_DIR, SUN_LIGHT, WINDOWS } from './shading.ts';
 import { CLEAR, MIST } from './weather.ts';
+import { lightPrints } from './streetPrints.ts';
 import { updateClouds } from './clouds.ts';
 import type { Conditions } from './weather.ts';
 import { GRADE, GRADE_TUNE, OLD_GRADE, filmic, lookAt, ungrade } from './grade.ts';
@@ -235,6 +236,7 @@ export class Sky {
     }
     // The lamps come on at dusk, earlier under heavy cloud.
     this.dark = THREE.MathUtils.clamp((3 + 3 * w.cloud - deg) / 7, 0, 1);
+    lightPrints(this.dark);
     const hour = Math.floor(sec / 3600) % 24;
     WINDOWS.value = THREE.MathUtils.lerp(LIT[hour], LIT[(hour + 1) % 24], (sec % 3600) / 3600) * this.dark;
     // Puddles mirror the sky above.

@@ -16,7 +16,9 @@ export const KIND = {
   bench: 0, bin: 1, planter: 2, bikeStand: 3, parkingMachine: 4, bollard: 5, postBox: 6,
   glass: 7, clearGlass: 8, paper: 9, plastic: 10, cartons: 11, metal: 12, wallPostBox: 13, stolperstein: 14,
   cabinet: 15, advertisingColumn: 16, posterCase: 17, drinkingFountain: 18, treeGrate: 19,
+  billboard: 20, doubleBillboard: 21, dogBags: 22, bookBooth: 23, litBillboard: 24, litDoubleBillboard: 25,
 } as const;
+export const BILLBOARDS = new Set<number>([KIND.billboard, KIND.doubleBillboard, KIND.litBillboard, KIND.litDoubleBillboard]);
 export type FurnitureKind = (typeof KIND)[keyof typeof KIND];
 // Kinds that lie flat in the ground and stop nobody.
 export const FLAT_FURNITURE = new Set<number>([KIND.stolperstein, KIND.treeGrate]);
@@ -35,6 +37,8 @@ export const MAPPED: Record<string, FurnitureKind> = {
   glass: KIND.glass, 'clear glass': KIND.clearGlass, paper: KIND.paper, plastic: KIND.plastic, cartons: KIND.cartons, metal: KIND.metal,
   stolperstein: KIND.stolperstein, bench: KIND.bench, cabinet: KIND.cabinet, 'advertising column': KIND.advertisingColumn,
   'poster case': KIND.posterCase, 'drinking fountain': KIND.drinkingFountain,
+  billboard: KIND.billboard, 'double billboard': KIND.doubleBillboard, 'dog bags': KIND.dogBags, 'book booth': KIND.bookBooth,
+  'lit billboard': KIND.litBillboard, 'lit double billboard': KIND.litDoubleBillboard,
 };
 // `slope`: for a piece lying in the ground, how much the ground rises a metre east and north.
 export interface FurnitureSpot { kind: FurnitureKind; x: number; y: number; z: number; angle: number; slope?: Point2 }
@@ -75,6 +79,16 @@ export function mappedSpots(m: Float32Array, buildings: { rings: Point2[][] }[],
       // (Its front, the slot, faces local -z on the freestanding box; on the wall it faces out.)
       kind = KIND.wallPostBox;
     } else if (inside(x, y) || onRoad(x, y)) continue;
+    // The billboard stands on a single plinth. Check the elevated board's full span too,
+    // so the wider in-game streets and buildings cannot cut through its printed face.
+    if (BILLBOARDS.has(kind)) {
+      let clear = true;
+      for (let u = -2.6; u <= 2.61 && clear; u += .65) {
+        const px = x + Math.cos(angle) * u, py = y + Math.sin(angle) * u;
+        clear = !inside(px, py) && !onRoad(px, py);
+      }
+      if (!clear) continue;
+    }
     out.push({ kind, x, y, z: height(x, y), angle });
   }
   return out;
@@ -116,7 +130,8 @@ export function treeGrates(trees: readonly (readonly (number | undefined)[])[], 
 export const FURNITURE_SIZE = [[0.95, 0.42], [0.32, 0.32], [0.65, 0.65],
   [0.05, 0.40], [0.24, 0.18], [0.12, 0.12], [0.2, 0.16],
   [0.66, 0.66], [0.66, 0.66], [0.70, 0.56], [0.70, 0.56], [0.70, 0.56], [0.70, 0.56], [0.18, 0.12], [0.05, 0.05],
-  [0.42, 0.2], [0.62, 0.62], [0.62, 0.1], [0.2, 0.2], [0.6, 0.6]] as const;
+  [0.42, 0.2], [0.62, 0.62], [0.62, 0.1], [0.2, 0.2], [0.6, 0.6],
+  [0.46, 0.40], [0.46, 0.40], [0.17, 0.10], [0.47, 0.44], [0.46, 0.40], [0.46, 0.40]] as const;
 export const FURNITURE_KINDS = FURNITURE_SIZE.length;
 const STEP = 14;
 const INSET = 12; // neighbouring generated tree crowns can reach across a tile edge

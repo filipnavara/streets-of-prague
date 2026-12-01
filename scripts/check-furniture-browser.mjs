@@ -13,12 +13,13 @@ try {
   await page.goto(new URL('src/map/furniture.ts', base).href);
   const result = await page.evaluate(async () => {
     const { Geo } = await import('/src/map/geo.ts');
-    const { furnitureInstances, YARD, FURNITURE_KINDS } = await import('/src/map/furniture.ts');
+    const { furnitureInstances, YARD, FURNITURE_KINDS, KIND } = await import('/src/map/furniture.ts');
     const { furnitureMeshes, furnitureView, disposeFurniture } = await import('/src/furniture.ts');
+    const { lightPrints, printMaterial } = await import('/src/streetPrints.ts');
     const { TileWorkers } = await import('/src/tileWorkers.ts');
     const assert = (v, text) => { if (!v) throw new Error(text); };
     const poly = [[[[0, 0], [100, 0], [100, 100], [0, 100]]]];
-    const data = { size: [100, 100], origin: [0, 0], areas: { dtm_yard: poly }, roads: {}, buildings: [], sheds: [], furnitureBuildings: [], walls: [], fences: [], trees: [], walk: [], passages: [], structures: [], reserved: new Float32Array(0), levels: false, furnitureEnabled: true };
+    const data = { bbox: [14.2, 49.94, 14.7, 50.18], crossings: [], roadEdges: [], size: [100, 100], origin: [0, 0], areas: { dtm_yard: poly }, roads: {}, buildings: [], sheds: [], furnitureBuildings: [], walls: [], fences: [], trees: [], walk: [], passages: [], structures: [], reserved: new Float32Array(0), levels: false, furnitureEnabled: true };
     const trees = { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), count: 0, shrubs: 0, conifers: 0 };
     const run = d => furnitureInstances(new Geo(d), trees, () => 0);
     const yard = run(data);
@@ -81,6 +82,12 @@ try {
       const triangles = all.map(countTriangles);
       assert(triangles.every((n, i) => n > 0 && n <= ([1100, 1350, 300][i] ?? 4000)), 'street triangle budgets: ' + triangles);
       assert(all[2].material.alphaTest > 0 && all[2].customDepthMaterial.alphaTest > 0, 'leaf silhouettes and shadows');
+      assert(all[KIND.posterCase].material.emissiveMap && !all[KIND.billboard].material.emissiveMap, 'citylights glow and paper billboards reflect daylight');
+      assert(all[KIND.advertisingColumn].material.map === all[KIND.posterCase].material.map, 'pasted paper and citylights share the atlas');
+      assert(all[KIND.litBillboard].material === all[KIND.posterCase].material, 'floodlights and citylights share their illumination atlas');
+      const lamp = printMaterial(true);
+      lightPrints(1); assert(lamp.emissiveIntensity > .5, 'the printed faces light up at night');
+      lightPrints(0); assert(lamp.emissiveIntensity === 0, 'lamps switch off by day');
       const close = all[0].geometry;
       furnitureView(all, false);
       assert(all[2].geometry === second[0].geometry, 'switch back to the overhead view');

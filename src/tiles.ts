@@ -72,6 +72,7 @@ import { BridgeArches } from './bridgeArches.ts';
 import { riverBanks } from './riverReflection.ts';
 import { chimneySmoke, dropChimneySmoke } from './chimneySmoke.ts';
 import { furnitureSurvey } from './furnitureSurvey.ts';
+import { shelterPrintMesh } from './streetPrints.ts';
 import { mappedFurniture } from './mappedFurniture.ts';
 import { loadTrafficSigns, signMesh, lightSigns, directionMesh, mountOnWalls } from './signs.ts';
 import type { TrafficSigns } from './signs.ts';
@@ -109,7 +110,7 @@ interface Picks {
 }
 // A tile's meshes while it's near the view: the ground, the buildings and what was
 // made with them (own), all in one group in the scene.
-interface TileMeshes { group: THREE.Group; surfaces: Surfaces; own: THREE.Mesh[]; smoke: THREE.Object3D | null }
+interface TileMeshes { shelterPrints: THREE.Mesh | null; group: THREE.Group; surfaces: Surfaces; own: THREE.Mesh[]; smoke: THREE.Object3D | null }
 interface Tile {
   k: string; i: number; j: number; box: Bounds; passages: TilePassage[]; raised: Point2[][][];
   grid: Grid; trunkCells: LandResult['trunkCells']; levels: TileLevel[];
@@ -2147,6 +2148,9 @@ export class TileWorld {
     });
     const transmission = power ? powerMesh(power, k, this.ref, tile.sample) : null;
     const own = [...buildings, ...(hidden ? [hidden] : []), ...(transmission ? [transmission] : [])];
+    // The built Prague map carries local campaigns. A live map elsewhere has its own streets.
+    const shelterPrints = this.available.has(k) && roofArrays?.lightboxes ? shelterPrintMesh(roofArrays.lightboxes) : null;
+    if (shelterPrints) group.add(shelterPrints);
     const smoke = iprArrays?.chimneys ? chimneySmoke(iprArrays.chimneys, this.scene) : null;
     group.add(surfaces.group, ...buildings, ...tile.fixtures, ...landmarks, ...tile.furniture);
     // The signs on house fronts, moved onto the walls as drawn.
@@ -2164,7 +2168,7 @@ export class TileWorld {
     if (!this.urgent) {
       await new Promise<void>((go) => this.turns.push(go));
       // Left behind meanwhile: thrown away the way it would have been once drawn.
-      if (gone()) { tile.drawn = { group, surfaces, own, smoke }; this.undress(tile); return; }
+      if (gone()) { tile.drawn = { group, surfaces, own, smoke, shelterPrints }; this.undress(tile); return; }
     }
     // The tree pages are leased last: if they can't be, nothing is left half done.
     this.trees.add(k, s.trees);
@@ -2172,7 +2176,7 @@ export class TileWorld {
     this.scene.add(group);
     buildings.forEach((m, i) => this.facades.register(m, arraysOf[i].streetWalls, tile.box));
     this.joined++;
-    tile.drawn = { group, surfaces, own, smoke };
+    tile.drawn = { group, surfaces, own, smoke, shelterPrints };
     lap('meshes');
   }
 
@@ -2188,6 +2192,8 @@ export class TileWorld {
     this.scene.remove(drawn.group);
     // (The landmarks and what stays with the tile go into a new group next time.)
     drawn.group.clear();
+    drawn.shelterPrints?.dispose();
+    drawn.shelterPrints?.geometry.dispose();
     drawn.surfaces.dispose();
     if (drawn.smoke) dropChimneySmoke(drawn.smoke);
     const sky = this.sky.get(tile.i * 65536 + tile.j);

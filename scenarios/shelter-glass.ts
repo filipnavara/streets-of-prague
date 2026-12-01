@@ -12,7 +12,7 @@ export default {
     for (const place of ['karlak', 'vodickova', 'ujezd', 'malostranske', 'mustek', 'letna']) {
       await t.go(place, { heading: 315 });
       car = await t.drive('hatch');
-      if ((sh = t.shelter(300, 14, 4))) break;
+      if ((sh = t.shelter(300, 14, 4) ?? t.shelter(300, 9, 3))) break;
     }
     if (!sh || !car) { t.check('a stop shelter with a clear run up to it', true, 'none found: skipped'); return; }
     await t.wait(0.3, { brake: true });
