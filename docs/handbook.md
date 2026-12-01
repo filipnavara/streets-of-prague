@@ -610,12 +610,21 @@ tile-worker job and released on returning overhead.
 
 Streets mapped through a building (`tunnel=building_passage`, a průjezd) get an
 arched opening and a vault over plastered walls on a stone plinth, with a stone
-surround at each end and a lantern under the crown. Drive or walk under the two
-arches at the end of Smetanovo nábřeží by Křižovnické náměstí. A pavement mapped beside the road under the
+surround at each end and a lantern under the crown. A pavement mapped beside the road under the
 same arch widens that arch, but the vault stays inside the houses the road runs
 through, so it doesn't spill onto a neighbour's pavement where OSM's outlines overlap
 the street. Two roads either side of a pillar stay two arches.
 The standard vault and finishes are inferred from the mapped pedestrian or road passage.
+
+At Křižovnické náměstí, the two road and tram arches over Smetanovo nábřeží
+have a shared masonry pier. Alongside them, a separate pedestrian route runs
+from Novotného lávka through the Karlovy lázně block to the square. Between its
+shop windows are recessed doors, display cases and souvenir racks beneath a
+shallow tiled ceiling. Both Prague maps fit the pavement inside the passage to
+the same grade and retain their own road and tram routes. Rebuild the model from
+IPR sheet `BD3_Prah_7-1.gml` with
+`uv run --project pipeline python assets/smetanovo/build.py`.
+[Passage credits](../assets/SOURCES.md#smetanovo-nábřeží-and-křižovnické-náměstí)
 
 On the approach to Letenská from Malostranské náměstí, the three passages through
 Oettingenský palác have their own model. On the right, pedestrians go through an

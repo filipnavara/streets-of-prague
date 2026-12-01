@@ -7,9 +7,10 @@ import letenska from '../assets/letenska/placement.json' with { type: 'json' };
 import petrin from '../assets/petrin-tower/placement.json' with { type: 'json' };
 import manes from '../assets/manes/placement.json' with { type: 'json' };
 import pool from '../assets/podoli-pool/placement.json' with { type: 'json' };
+import smetanovo from '../assets/smetanovo/placement.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
-import { stairWallSurface } from './roadSurfaces.ts';
+import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
 import { cutAway, shadeDancingGlass } from './shading.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
@@ -40,11 +41,14 @@ const models = new Map([
 
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
-for (const site of [letenska, petrin, manes, pool]) models.set(site.name, { ...site, file: `${site.name}.glb` });
-const placedSites: typeof castle = [...castle, ...city, letenska, petrin, pool];
+for (const site of [letenska, petrin, manes, pool, smetanovo]) {
+  models.set(site.name, { ...site, file: `${site.name}.glb` });
+}
+type PlacedSite = (typeof castle)[number] & { walkway?: typeof smetanovo.walkway };
+const placedSites: PlacedSite[] = [...castle, ...city, letenska, petrin, pool, smetanovo];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name]);
+const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name]);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
@@ -68,7 +72,8 @@ export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landma
     const project = ([u, v]: number[]): Point2 => [x + u * c - v * s, y + u * s + v * c];
     const polygons = site.polygons.map(poly => poly.map(ring => ring.map(project)));
     const cityWall = site.cityWall?.map(project);
-    const stairGround = cityWall && site.stairGrade ? stairWallSurface(cityWall, site.stairGrade) : undefined;
+    const stairGround = site.walkway ? walkwaySurface(site.walkway.edge.map(project), site.walkway.grade, site.name)
+      : cityWall && site.stairGrade ? stairWallSurface(cityWall, site.stairGrade) : undefined;
     const home = `${Math.floor((x + ox) / size)}_${Math.floor((y + oy) / size)}`;
     const tiles = new Set([home]);
     const outlines = polygons.map(poly => poly[0]);

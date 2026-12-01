@@ -126,6 +126,12 @@ function bilinear(v: number[], k: number, stride: number, a: number, b: number) 
 // Fit only the strip at the foot of the masonry. Its heights are absolute, so
 // walking, ground meshes and both map origins use the same stair profile.
 export function stairWallSurface(line: Point2[], grade: number[][]): RoadSurface {
+  return walkwaySurface(line, grade, 'castle-steps', true);
+}
+
+// Sample a longitudinal grade beside a wall. Taper both sides and the ends
+// into the adjoining map pavement; a covered passage may also raise the ground.
+export function walkwaySurface(line: Point2[], grade: number[][], id: string, lowerOnly?: true): RoadSurface {
   const xs = line.map(p => p[0]), ys = line.map(p => p[1]);
   const box: Bounds = [Math.floor(Math.min(...xs)) - 6, Math.floor(Math.min(...ys)) - 6,
     Math.ceil(Math.max(...xs)) + 6, Math.ceil(Math.max(...ys)) + 6];
@@ -152,5 +158,5 @@ export function stairWallSurface(line: Point2[], grade: number[][]): RoadSurface
     }
     station += length;
   }
-  return { id: 'castle-steps', box, n: [nx, ny], weights, heights, lowerOnly: true };
+  return { id, box, n: [nx, ny], weights, heights, lowerOnly };
 }

@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Smetanovo nábřeží and Křižovnické náměstí
+
+The paired traffic arches, U Šalamouna and the riverside buildings around the pedestrian passage follow IPR Praha’s CityGML sheet `BD3_Prah_7-1`. The curve of the covered walk and the tracks under the two arches follow the mapped routes. Photographs taken from the square, embankment and inside the passage supplied visual references. The shop displays and surface materials are original. Interior profiles are reconstructed, with clearance checked against the game’s vehicles. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [U Šalamouna exterior photographs](https://commons.wikimedia.org/wiki/Category:U_%C5%A0alamouna_(K%C5%99i%C5%BEovnick%C3%A9_n%C3%A1m%C4%9Bst%C3%AD)) · [Passage interior photographs](https://commons.wikimedia.org/wiki/Category:Passage_through_Karlovy_l%C3%A1zn%C4%9B)
+
 ## Petřín, Mánes and Plavecký stadion Podolí
 
 The Petřín lookout tower uses the city survey for placement and gallery dimensions. The latticework, paired stairs and pavilion were modelled against photographs and structural drawings. The gallery and water tower at Mánes follow the IPR survey, with the exhibition hall, skylights, bridge piers and terrace checked against Mánes’s own exterior photographs. The materials are generated. [Petřín tower, Prague City Tourism](https://praguecitytourism.com/care-for-cultural-heritage-and-operation-of-important-monuments/petrin-tower/) · [EXCON structural drawings](https://www.excon.cz/file_download/139) · [Mánes](https://www.manes.cz/o-manesu/) · [Exhibition hall](https://www.manes.cz/vystavni-sin/) · [Šítkov water tower](https://virtualni.praha.eu/towers/the-sitkovska-water-tower)
