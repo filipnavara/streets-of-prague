@@ -439,7 +439,7 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
   };
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
-  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls), parapetArrays(edges));
+  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(edges));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt);
   const sheds = shedArrays(data.sheds, hAt);

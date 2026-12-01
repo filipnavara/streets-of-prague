@@ -1,5 +1,5 @@
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
-import { bridgeWalk, withBridgeWalk } from './map/bridgeWalk.ts';
+import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
 import { footSurfaces, type Footing } from './map/footing.ts';
 import { liningMesh, passageView } from './passageMaterial.ts';
 import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
@@ -1807,9 +1807,13 @@ export class TileWorld {
     // (Charles Bridge's cutwaters come off its deck.)
     const structures = clipDecks(t.structures || [], this.charles.piers, t.box);
     const heights = levels && terrain ? decodeLevels(levels, terrain.n, structures.length, this.ref) : [];
-    const tileLevels: LevelInput[] | null = this.leveled && terrain ? structures.map((s, i) => ({
-      ...s, heights: { magistrala: t.magistrala, roadLevel: s.level, hm: heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN), box: t.box, n: terrain.n, step: terrain.step, ramps: s.ramps, ref: this.ref },
-    })) : null;
+    const tileLevels: LevelInput[] | null = this.leveled && terrain ? structures.map((s, i) => {
+      const hm = heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN);
+      const join = underpass?.charlesJoin?.level === s.level
+        ? charlesDeckRamp(underpass, s.level, heightSampler(hm, t.box, terrain.n, terrain.step), this.ref) : undefined;
+      const ramps = join ? [...(s.ramps ?? []), join] : s.ramps;
+      return { ...s, ramps, heights: { magistrala: t.magistrala, roadLevel: s.level, hm, box: t.box, n: terrain.n, step: terrain.step, ramps, ref: this.ref } };
+    }) : null;
     lap('terrain');
 
     // Landmarks reaching into the tile: its buildings in their footprints give way.
@@ -2170,7 +2174,7 @@ export class TileWorld {
       levelMasks.set(mask.level, { texture, box: [x0, y1, x0 + mask.w / RES, y1 - mask.h / RES] });
     }
     const shade = tile.relief, terrain = this.index.terrain;
-    const rails = finishBridgeStone(layers, this.charles, tile.box);
+    const rails = finishBridgeStone(layers, this.charles, tile.box, tile.source.ground?.underpass?.charlesJoin);
     if (rails.length) this.onBridgeRails?.(tile.k, rails);
     const surfaces = new Surfaces(layers, { time: this.time, relief: shade ? { texture: shade.texture, box: shade.box, sky: skyTexture ? { texture: skyTexture, box: skyBox } : null } : null, masks: levelMasks, photo: photo ? { texture: photo, box: [x0, y0, x1, y1] } : null });
     if (this.streetFurniture) surfaces.bridgeView(true);

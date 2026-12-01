@@ -1961,6 +1961,15 @@ record the measurements, merge decisions and pending landmark asset activation.
   a recessed entrance arcade and two interior courtyards. Their editable sources
   are in `assets/jana-palacha/`. [Sources](../assets/SOURCES.md#náměstí-jana-palacha)
 
+  At Karlův most, the Old Town tower’s vaulted passage sits at bridge-deck
+  height, beside a low stone parapet on the square. At the Lesser Town end,
+  two pointed gates frame the short open-air space between the towers. The
+  Kampa landing follows the surveyed pavement grade and meets the existing
+  bridge deck without dropping to the water-level terrain. The existing stone
+  arches and statues continue across the river. Rebuild the tower models with
+  `uv run --project pipeline python assets/bridge-towers/build.py`.
+  [Tower sources](../assets/SOURCES.md#charles-bridge-towers)
+
   House Okamura in Břevnov has a custom exterior with sixteen brick cylinders
   rising to different heights, recessed windows and open roof terraces.
   It uses the full-city map’s existing landmark footprint and survey fallback.

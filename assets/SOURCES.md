@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Charles Bridge towers
+
+The two ends of Karlův most use custom exterior models based on the IPR city survey. The eastern gateway follows the Old Town tower at the level of the bridge deck. On the opposite bank, the smaller Romanesque tower, taller Gothic tower and connecting gates enclose a short open space. The vaults, carved details and materials were modelled for the game. A photograph taken from the Old Town gateway supplied the stepped profile and coping of the adjoining parapet. [Square-side parapet reference, Miaow Miaow](https://commons.wikimedia.org/wiki/File:Prague_CZ_Old_Town_Knights_of_the_Cross_Square_at_dawn_065.jpg) · [Old Town Bridge Tower](https://prague.eu/en/objevujte/old-town-bridge-tower-staromestska-mostecka-vez/) · [Lesser Town Bridge Tower](https://praguecitytourism.com/care-for-cultural-heritage-and-operation-of-important-monuments/lesser-town-bridge-tower/) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
 ## Náměstí Jana Palacha
 
 Rudolfinum and the main building of Charles University’s Faculty of Arts use the IPR CityGML survey for their positions, courtyards and roofs. Exterior views guided the entrance steps and façades facing the square. The atlas materials and ornaments are original. [Rudolfinum history](https://www.rudolfinum.cz/en/history/) · [Faculty of Arts entrance, Charles University](https://centrumcarolina.cuni.cz/CA-56.html) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

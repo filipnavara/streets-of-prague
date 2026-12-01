@@ -314,7 +314,8 @@ export function buildBuildings(data: BuildingTile) {
 
 // Garden walls, city walls, the Hunger Wall: thin extruded strips, standing on the
 // terrain (`height(x, y)`). The arrays for wallMesh; runs in the tile workers.
-export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0, replacedCityWalls?: Point2[][]): WallBuffers {
+export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0,
+  replacedCityWalls?: Point2[][], replacedWalls?: Point2[][]): WallBuffers {
   const pos: number[] = [], nor: number[] = [];
   const quad = (a: number[], b: number[], c: number[], d: number[], n: number[]) => {
     for (const p of [a, b, c, a, c, d]) {
@@ -327,11 +328,12 @@ export function wallArrays(data: WallTile, height: (x: number, y: number) => num
     // (A surveyed wall, pipeline/dtm_walls.py, has its height; it's drawn thinner: the
     // survey has every garden wall, not only the big ones OSM bothers with.)
     const hw = big ? 1.4 : w.h ? 0.22 : 0.35, h = w.h ?? (big ? 5 : 2.6);
+    const replacements = w.kind === 'city_wall' ? replacedCityWalls : w.kind === 'wall' ? replacedWalls : undefined;
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [x1, y1] = w.pts[i], [x2, y2] = w.pts[i + 1];
       // The line may have been cut at a tile edge. Suppress only the piece
       // covered by the loaded landmark, keeping the continuation and collision grid.
-      if (w.kind === 'city_wall' && replacedCityWalls?.some(line => line.some((end, j) => {
+      if (replacements?.some(line => line.some((end, j) => {
         if (j === 0) return false;
         const start = line[j - 1];
         return segDist(x1, y1, start, end) < 0.12 && segDist(x2, y2, start, end) < 0.12;

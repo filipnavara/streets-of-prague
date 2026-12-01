@@ -3,9 +3,9 @@
 // 186.6–187.1 m Bpv, six metres below the bridge. The OSM stair ways and their
 // surveyed landings identify the walking surface even on older map builds. The
 // intermediate stair landings are cross-checked against IPR’s 2023 terrain raster.
-import type { Bounds } from './geo.ts';
+import type { Bounds, Point2 } from './geo.ts';
 import type { RawStreetEdge } from '../network.ts';
-import { WATER } from '../terrain.ts';
+import { WATER, type Ramp } from '../terrain.ts';
 
 const landings: Record<string, number> = {
   '1238413407': 187.0,
@@ -36,11 +36,24 @@ type Segment = {
 export interface BridgeWalk {
   box: Bounds;
   segments: Segment[];
+  charlesJoin?: { x: number; y: number; ux: number; uy: number; width: number; level: number };
 }
 type Height = (x: number, y: number, side?: number | boolean) => number;
 
 export function bridgeWalk(ways: RawStreetEdge[] | undefined): BridgeWalk | undefined {
-  if (!ways?.some((e) => e.u === '1238413407' || e.v === '1238413407')) return;
+  if (!ways) return;
+  // The short pedestrian edge ends exactly at the western abutment of Karlův most
+  // on both projections. Its direction points back along the physical deck.
+  const stub = ways.find(e => e.u === '2455467935' && e.v === '5070400055' && e.bridge);
+  if (stub?.level && stub.pts.length >= 2) {
+    const [x, y] = stub.pts[stub.pts.length - 1], [ex, ey] = stub.pts[0];
+    const length = Math.hypot(ex - x, ey - y);
+    if (length > .01) return {
+      box: [x - 19, y - 19, x + 19, y + 19], segments: [],
+      charlesJoin: { x, y, ux: (ex - x) / length, uy: (ey - y) / length, width: stub.width, level: stub.level },
+    };
+  }
+  if (!ways.some((e) => e.u === '1238413407' || e.v === '1238413407')) return;
   const box: Bounds = [Infinity, Infinity, -Infinity, -Infinity], segments: Segment[] = [];
   for (const e of ways) {
     const z = landings[e.u], end = landings[e.v];
@@ -74,9 +87,34 @@ export function bridgeWalk(ways: RawStreetEdge[] | undefined): BridgeWalk | unde
   return segments.length ? { box, segments } : undefined;
 }
 
+// On the town side the surveyed DTM ZPS pavement edges rise from 192.39 m at
+// station -11.6 to 192.75–192.78 m at -3.7. The bare-earth grid there also
+// samples the lower riverside, and the deck raster contains a 2.6 m pit at zero.
+const bankHeight = (s: number) => 192.94 + .046 * s;
+
+export function charlesDeckRamp(fit: BridgeWalk | undefined, level: number, heightAt: (x: number, y: number) => number, ref: number): Ramp | undefined {
+  const j = fit?.charlesJoin;
+  if (!j || j.level !== level) return;
+  const at = (s: number): Point2 => [j.x + s * j.ux, j.y + s * j.uy];
+  const inside = at(16), deck = heightAt(...inside) + ref;
+  if (!Number.isFinite(deck)) return;
+  return { w: j.width + 0.6, pts: [[...at(-1.5), bankHeight(-1.5)], [...at(0), bankHeight(0)], [...inside, deck]] };
+}
+
 export function withBridgeWalk(base: Height, fit: BridgeWalk | undefined, ref: number): Height {
   if (!fit) return base;
   const [x0, y0, x1, y1] = fit.box;
+  const j = fit.charlesJoin;
+  if (j) return (x, y, side = false) => {
+    const original = base(x, y, side);
+    if (side === WATER || side === true || x < x0 || y < y0 || x > x1 || y > y1) return original;
+    const dx = x - j.x, dy = y - j.y, s = dx * j.ux + dy * j.uy;
+    // Keep the low shore under the bridge intact. Only the landing and a
+    // short overlap beneath the end of the deck carry the upper pavement.
+    const across = Math.abs(dx * j.uy - dy * j.ux);
+    const mix = Math.max(0, Math.min(1, s + 13, 1.8 - s, j.width / 2 + 1 - across));
+    return original + (bankHeight(s) - ref - original) * mix * mix * (3 - 2 * mix);
+  };
   return (x, y, side = false) => {
     const h = base(x, y, side);
     if (side === WATER || side === true || x < x0 || x > x1 || y < y0 || y > y1) return h;

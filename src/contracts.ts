@@ -46,7 +46,12 @@ export interface Landmark {
 }
 
 // Pavement and ground-level supports in a custom landmark's covered arcade.
-export interface LandmarkFloor { pavement: Polygons; walls: Polygons }
+export interface LandmarkFloor {
+  pavement: Polygons;
+  walls: Polygons;
+  // The model draws these mapped wall segments; their collision lines stay active.
+  replacedWalls?: Point2[][];
+}
 
 export type TileIndexEntry = [number, number, number] | [number, number, number, number];
 

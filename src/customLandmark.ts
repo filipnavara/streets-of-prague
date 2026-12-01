@@ -10,6 +10,8 @@ import pool from '../assets/podoli-pool/placement.json' with { type: 'json' };
 import smetanovo from '../assets/smetanovo/placement.json' with { type: 'json' };
 import rudolfinum from '../assets/jana-palacha/rudolfinum.json' with { type: 'json' };
 import faculty from '../assets/jana-palacha/faculty.json' with { type: 'json' };
+import oldTownTower from '../assets/bridge-towers/east.json' with { type: 'json' };
+import lesserTownTowers from '../assets/bridge-towers/west.json' with { type: 'json' };
 import type { Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex } from './contracts.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
@@ -47,10 +49,13 @@ for (const site of [letenska, petrin, manes, pool, smetanovo, rudolfinum, facult
   models.set(site.name, { ...site, file: `${site.name}.glb` });
 }
 type PlacedSite = (typeof castle)[number] & { walkway?: typeof smetanovo.walkway };
-const placedSites: PlacedSite[] = [...castle, ...city, letenska, petrin, pool, smetanovo, faculty];
+models.set(oldTownTower.name, { ...oldTownTower, file: 'old-town-bridge-tower.glb' });
+models.set(lesserTownTowers.name, { ...lesserTownTowers, file: 'lesser-town-bridge-towers.glb' });
+const placedSites: PlacedSite[] = [...castle, ...city, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name, faculty.name]);
+const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name, faculty.name,
+  oldTownTower.name, lesserTownTowers.name]);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
@@ -114,9 +119,10 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
   const floor = root.userData.walkingFloor as LandmarkFloor | undefined;
   if (floor) {
     const c = Math.cos(turn), s = Math.sin(turn);
-    const project = (polys: LandmarkFloor['walls']) => polys.map(poly => poly.map(ring =>
-      ring.map(([u, v]): Point2 => [x + c*u - s*v, y + s*u + c*v])));
-    landmarkFloors.set(scene, { pavement: project(floor.pavement), walls: project(floor.walls) });
+    const projectLine = (line: Point2[]) => line.map(([u, v]): Point2 => [x + c*u - s*v, y + s*u + c*v]);
+    const project = (polys: LandmarkFloor['walls']) => polys.map(poly => poly.map(projectLine));
+    landmarkFloors.set(scene, { pavement: project(floor.pavement), walls: project(floor.walls),
+      replacedWalls: floor.replacedWalls?.map(projectLine) });
   }
   root.traverse(mesh => {
     if (!(mesh instanceof THREE.Mesh)) return;
