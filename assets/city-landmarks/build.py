@@ -20,6 +20,7 @@ from ipr_buildings import buildings, krovak_to_local
 from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
+import ambrozova
 import hotel
 import sacred_heart
 
@@ -30,8 +31,9 @@ SITES = [
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
     hotel.SITE,
     sacred_heart.SITE,
+    ambrozova.SITE,
 ]
-DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart)}
+DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart, ambrozova)}
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),

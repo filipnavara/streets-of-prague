@@ -45,6 +45,8 @@ The three models in `public/city-landmarks/` adapt exterior geometry from IPR Pr
 
 The tower’s cabins and simplified silhouettes of David Černý’s *Babies* follow exterior views of Mahlerovy sady. The exhibition palace represents both wings after its 2026 restoration. At the waterworks, the mullions, circular lights and brackets follow Antonín Engel’s south façade. The eleven simplified figures represent the Vltava and its tributaries. [Žižkov Television Tower](https://prague.eu/en/objevujte/prague-tv-tower-zizkov-television-tower/) · [Průmyslový palác, Výstaviště Praha](https://navystavisti.cz/areal/prumyslovy-palac/) · [Podolská vodárna, Prague City Tourism](https://prague.eu/cs/objevujte/muzeum-prazskeho-vodarenstvi/)
 
+Ambrožova 1565/8 uses IPR Praha’s CityGML sheet `BD3_Prah_5-1`, building `_85652` (CC BY 4.0). The supplied street photograph guided the stair windows, entrance and garden gate. Side window layouts are inferred. All surface textures are procedural.
+
 ## Dejvice and Vinohrady
 
 Hotel International adapts the hotel wings and lower tower from IPR Praha’s CityGML sheet `BD3_Prah_7-0`. Exterior photographs guided the entrance portico, upper lantern and star. [Hotel International Prague](https://commons.wikimedia.org/wiki/File:Hotel_International_Prague.jpg) · [Hotel International Praha Dejvice](https://commons.wikimedia.org/wiki/File:Hotel_International_Praha_Dejvice.jpg)

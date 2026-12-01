@@ -2023,7 +2023,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   river figures stand on the south tower façade. In Dejvice, Hotel International’s
   stepped tower ends in a lantern, spire and star above the entrance on Koulova.
   At Jiřího z Poděbrad, the Church of the Most Sacred Heart has a broad clock
-  tower above its brick nave. Rebuild the models and their
+  tower above its brick nave. The house at Ambrožova 1565/8 in Žižkov has a raised
+  stair bay, an arched stone doorway and a timber fence along the street. Rebuild the models and their
   footprints with `uv run --project pipeline python assets/city-landmarks/build.py`
   using the cached IPR building sheets. [Žižkov, Výstaviště and Podolí credits](../assets/SOURCES.md#žižkov-výstaviště-and-podolí) · [Dejvice and Vinohrady credits](../assets/SOURCES.md#dejvice-and-vinohrady)
 
