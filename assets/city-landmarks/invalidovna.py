@@ -8,16 +8,16 @@ import math
 
 if __name__ == "__main__":
     import json
+
     from build import build
     from craft import square_crs
 
 import numpy as np
-from PIL import Image, ImageDraw
-from shapely.geometry import Polygon, box
-
 from craft import Atlas, lathe, rect, rod
 from masonry import Plane, arch
 from materials import SCALE
+from PIL import Image, ImageDraw
+from shapely.geometry import Polygon, box
 
 SITE = ("invalidovna", "Invalidovna", "5-1", [71975], (-285.0, 3923.0), 18.0, 184.0)
 COPYRIGHT = "CityGML © IPR Praha, CC BY 4.0. Passage © OpenStreetMap contributors. Exterior and materials: Streets of Prague."
@@ -57,6 +57,11 @@ def textures():
     im = Image.new("RGB", (192, 192), (40, 40, 40))
     d = ImageDraw.Draw(im)
     d.ellipse((4, 4, 187, 187), outline=(218, 183, 108), width=4)
+    strokes = {
+        "I": [((0, -8), (0, 8))],
+        "V": [((-3, 8), (0, -8)), ((0, -8), (3, 8))],
+        "X": [((-3, 8), (3, -8)), ((3, 8), (-3, -8))],
+    }
     for i, roman in enumerate(("XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI")):
         angle = math.tau * i / 12
         radial = np.array([math.sin(angle), -math.cos(angle)])
@@ -64,15 +69,9 @@ def textures():
         for j, char in enumerate(roman):
             base = 95.5 + radial * 70 + tangent * (j - (len(roman) - 1) / 2) * 7
 
-            def line(x1, y1, x2, y2):
-                start, end = [base + tangent * u + radial * v for u, v in [(x1, y1), (x2, y2)]]
-                d.line([tuple(start), tuple(end)], fill=(229, 198, 129), width=3)
-
-            if char == "I":
-                line(0, -8, 0, 8)
-            else:
-                line(-3, 8, 3, -8)
-                line(3, 8, 3 if char == "V" else -3, -8)
+            for stroke in strokes[char]:
+                endpoints = [tuple(base + tangent * u + radial * v) for u, v in stroke]
+                d.line(endpoints, fill=(229, 198, 129), width=3)
     d.line([(66, 75), (96, 96), (118, 47)], fill=(232, 196, 115), width=4)
     images["dial"] = im
     return Atlas(
@@ -296,10 +295,9 @@ def elevation(f, index):
         x = a + (i + 0.5) * span
         if index == 83 and abs(x - coordinate(f, x=GATE_X)) < 3:
             continue
-        if index in (27, 31, 90):
-            # The exposed south gable ends are almost blind.
-            if i not in (0, count - 1):
-                continue
+        # The exposed gable ends are almost blind.
+        if index in (27, 31, 90) and i not in (0, count - 1):
+            continue
         if street_wing:
             window(f, x, 2.35, 1.40, 2.95, grille=True)
             window(f, x, 8.0, 1.48, 2.66, hood=True)
@@ -348,15 +346,15 @@ def finish(mesh):
     # The arch profiles at both façades bound one unobstructed vaulted passage.
     # At the south end it runs beside the surveyed projection into the courtyard.
     profile = passage_profile(GATE_X)
+
+    def vault_end(p, front):
+        x, z = p
+        y = 59.43 + 0.00485 * x if front else 38.94 - 0.01648 * x
+        return [x, y, z]
+
     for i in range(1, len(profile)):
         a, b = profile[i], profile[(i + 1) % len(profile)]
-
-        def foot(p, front):
-            x, z = p
-            y = 59.43 + 0.00485 * x if front else 38.94 - 0.01648 * x
-            return [x, y, z]
-
-        mesh.face([foot(a, False), foot(b, False), foot(b, True), foot(a, True)], "cream")
+        mesh.face([vault_end(a, False), vault_end(b, False), vault_end(b, True), vault_end(a, True)], "cream")
     # Stacks sit just below the main ridges, grouped in pairs around former
     # flues. Use the surveyed pitch, rather than a single common base height.
     stacks = [(x, 47.48, 23.5) for x in (-62, -46, -26, -8, 8, 27, 42, 58)]
