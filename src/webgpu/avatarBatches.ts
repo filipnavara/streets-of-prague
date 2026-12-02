@@ -3,10 +3,7 @@ import { NodeMaterial, StorageBufferAttribute } from 'three/webgpu';
 import { Fn, attribute, int, normalLocal, positionGeometry, storage, tangentLocal, uvec4, vec4 } from 'three/tsl';
 import { AvatarBatches, setAvatarBatchGPU } from '../avatarBatches.ts';
 export { AvatarBatches };
-import { addPort, type N } from './common.ts';
-
-const skins = new WeakMap<THREE.Material, N>();
-addPort(/-avatar-batch$/, (node, legacy) => { const position = skins.get(legacy); if (position) node.positionNode = position; });
+import { type N } from './common.ts';
 
 setAvatarBatchGPU(count => {
   const matrices = new StorageBufferAttribute(count, 16);
@@ -31,5 +28,10 @@ setAvatarBatchGPU(count => {
   const material = new NodeMaterial();
   material.positionNode = shadow; material.colorNode = vec4(0, 0, 0, 1); material.fog = false;
   material.name = 'Batched avatar shadow';
-  return { matrices, material, bindMaterial: (legacy: THREE.Material) => { skins.set(legacy, visible); } };
+  return { matrices, material, bindMaterial: (legacy: THREE.Material) => {
+    // The renderer observes the original material, before its node conversion.
+    // Expose skinning there too so identity-transform batches refresh their
+    // storage bindings even on frames when the sun's shadows aren't redrawn.
+    (legacy as THREE.Material & { positionNode: N }).positionNode = visible;
+  } };
 });

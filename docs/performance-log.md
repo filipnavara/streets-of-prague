@@ -2435,6 +2435,21 @@ comparison scripts and screenshots are in `docs/evidence/quality-tiers-2026-11-2
 (ignored working records). Exploratory candidates without a reliable FPS benefit
 were left out of the source changes.
 
+## 2 December 2026 — Avatar palette refresh between shadow draws
+
+Read when changing batched avatar materials or renderer refresh decisions.
+The earlier fresh-pose fix still left the colour batches' skinning node only on
+the converted material. Three.js observes the original material, so it treated
+these identity-transform meshes as static and skipped their storage bindings
+between shadow-map refreshes. The node now lives on the original material and
+is copied through conversion, keeping the colour palette current every frame.
+
+Chrome WebGPU, High, Old Town Square, third-person live walking: instrumentation
+compared the player's CPU palette with the most recent backend buffer upload at
+each colour draw. Before: 40 of 80 frames used stale data. After: 0 of 80;
+the shared palette uploaded once per frame. Batching remains enabled. This is a
+correctness measurement, not an FPS benchmark; frame-time impact was not measured.
+
 ## 29 November 2026 — High and Ultra avatar batches
 
 Read when changing close-avatar rendering, warm-up, culling or tier transitions.

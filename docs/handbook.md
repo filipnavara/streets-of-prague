@@ -2614,6 +2614,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   pose and clothing colours. When uploading the shared bone buffer, after the renderer
   updates the world transforms, the batch reads each rig's current pose afresh. An earlier
   skeleton read during render preparation must not leave the moving avatar a frame behind.
+  The skinning node also lives on the original batch material: three.js observes that
+  material when deciding whether to refresh GPU bindings. A node added only during
+  conversion leaves colour draws using old bones between shadow-map refreshes, making
+  the player jump back and forth while walking. `scripts/check-avatar-batches.mjs`
+  checks this refresh decision as well as the uploaded poses.
   Original rigs guide occlusion culling; transparent and unsupported parts retain their
   original rendering. The retained batches are warmed
   before they replace those originals, including after switching up from a lower tier.

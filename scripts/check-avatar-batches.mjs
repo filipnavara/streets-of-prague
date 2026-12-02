@@ -153,4 +153,28 @@ assert.equal(disposedMaterials,1,'factory material is released');
 assert(originals.flat().every(m=>m.castShadow),'disposal restores original casters');
 setAvatarBatchGPU(null);
 const fallback=new AvatarBatches(scene);fallback.frame(people,()=>template);assert.equal(fallback.bindings.size,0,'legacy rendering keeps its original shadows');fallback.dispose();
+// The renderer monitors the source material, not the converted node material.
+// Without a visible node there, stationary batch meshes skip storage uploads
+// between shadow refreshes even though the rigs inside them keep walking.
+await import('../src/webgpu/avatarBatches.ts');
+const { default: NodeMaterialObserver } = await import('../node_modules/three/src/materials/nodes/manager/NodeMaterialObserver.js');
+const { default: NodeLibrary } = await import('../node_modules/three/src/renderers/common/nodes/NodeLibrary.js');
+const { MeshBasicNodeMaterial } = await import('three/webgpu');
+const { RenderObjectRefreshType } = await import('three');
+const library = new NodeLibrary();
+library.addMaterial(MeshBasicNodeMaterial, 'MeshBasicMaterial');
+const gpuBatches = new AvatarBatches(scene);
+gpuBatches.frame(people,()=>template);
+for (const batch of gpuBatches.mainBatches) {
+ const source = batch.mesh.material;
+ const observer = new NodeMaterialObserver({ material: source, object: batch.mesh, context: {} });
+ assert(observer.hasNode, 'source material exposes GPU skinning to the renderer observer');
+ assert.equal(library.fromMaterial(source).positionNode, source.positionNode, 'conversion preserves the shared skinning graph');
+ for (let frame = 0; frame < 4; frame++) {
+  assert.equal(observer.needsRefresh({ object: batch.mesh }, { renderId: frame }), RenderObjectRefreshType.FULL,
+   'every colour draw refreshes its palette without a shadow draw or object transform change');
+ }
+}
+assert(gpuBatches.mainBatches.size > 0, 'GPU refresh check exercises visible colour batches');
+gpuBatches.dispose();setAvatarBatchGPU(null);
 console.log('Avatar batches: positions, normals, dyes, culling, independent rigs, animated fallback and disposal passed.');
