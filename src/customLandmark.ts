@@ -63,7 +63,7 @@ const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHo
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set(['obecni', 'tancici', letenska.name, petrin.name, smetanovo.name, faculty.name,
-  oldTownTower.name, lesserTownTowers.name]);
+  oldTownTower.name, lesserTownTowers.name, 'ludmila']);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {
@@ -151,6 +151,23 @@ export function customLandmark(name: string, index: MapIndex) {
 // Set only on a successfully loaded custom model. A failed download falls
 // back to the survey mesh and its original mapped passages.
 export const landmarkFloors = new WeakMap<THREE.Group, LandmarkFloor>();
+
+// Use the same treads the model draws, including the flat landing at the door.
+// The terrain sampler still supplies the square around the steps and the water level.
+type GroundHeight = (x: number, y: number, side?: number | boolean) => number;
+export function withEntranceSteps(model: THREE.Group | null | undefined, ground?: GroundHeight): GroundHeight | undefined {
+  const steps = model?.children[0]?.userData.entranceSteps as
+    { start: number; end: number; halfWidth: number; base: number; tread: number; rise: number; count: number } | undefined;
+  if (!model || !steps || !ground) return ground;
+  const { x, y: elevation, z } = model.position, c = Math.cos(model.rotation.y), s = Math.sin(model.rotation.y);
+  return (east, north, side) => {
+    const height = ground(east, north, side);
+    const dx = east - x, dy = north + z, along = c * dx + s * dy;
+    if (side || along < steps.start || along > steps.end || Math.abs(c * dy - s * dx) > steps.halfWidth) return height;
+    const tread = Math.min(steps.count, 1 + Math.floor((along - steps.start) / steps.tread));
+    return Math.max(height, elevation + steps.base + tread * steps.rise);
+  };
+}
 
 async function load(model: { file: string; elevation: number; origin: number[]; axis: number[] }, index: MapIndex) {
   const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + model.file);

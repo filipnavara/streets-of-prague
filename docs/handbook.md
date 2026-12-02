@@ -2060,6 +2060,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
   The full-city map also has custom landmarks beyond the historic centre.
+  At náměstí Míru, St. Ludmila’s twin clock towers flank the rose window.
+  You can climb the nineteen steps from the square to the carved west portal.
   At Žižkovská věž, the viewing cabins have recessed glazing and ten dark figures
   climb the three shafts. Průmyslový palác at Výstaviště has two exhibition
   wings, a glazed entrance gable and an open frame beneath the clock. In Podolí,

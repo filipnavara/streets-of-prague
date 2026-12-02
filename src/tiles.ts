@@ -6,7 +6,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { ambrozovaGarden, customLandmark, hasCustomFloor, landmarkFloors, withCastleLandmarks } from './customLandmark.ts';
+import { ambrozovaGarden, customLandmark, hasCustomFloor, landmarkFloors, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -2025,7 +2025,7 @@ export class TileWorld {
       k, i: t.i, j: t.j, box: t.box, passages: t.passages || [], raised: t.buildings.filter((b) => !grounded(b)).map((b) => b.rings), grid, trunkCells: land.trunkCells, levels: onLevels, cars, ms,
       source, shown: false, dressing: null, drawn: null, drawMs: {}, drawAfter: 0, fixtures: [walls, ...(handrails ? [handrails] : []), fenceRows.fence, fenceRows.hedge, fenceRows.rail, fenceRows.railing, fenceRows.chain, ...(sheds ? [sheds] : []), ...wires, ...lights, ...statues, ...stairwells],
       ticketMachines: land.furniture.spots.filter(p => p.kind === KIND.ticketMachine || p.kind === KIND.touchTicketMachine),
-      roads, crossers, poles, fences: fenceSections, furniture, signs, directions, relief: shade, sample: shade?.sample,
+      roads, crossers, poles, fences: fenceSections, furniture, signs, directions, relief: shade, sample: withEntranceSteps(arcade, shade?.sample),
       water: (t.areas.water || []).map((rings) => {
         const xs = rings[0].map((p) => p[0]), ys = rings[0].map((p) => p[1]);
         return { rings, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as Bounds };

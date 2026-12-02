@@ -22,6 +22,7 @@ from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import ambrozova
 import hotel
+import ludmila
 import sacred_heart
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
@@ -32,8 +33,9 @@ SITES = [
     hotel.SITE,
     sacred_heart.SITE,
     ambrozova.SITE,
+    ludmila.SITE,
 ]
-DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart, ambrozova)}
+DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart, ambrozova, ludmila)}
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),
@@ -149,8 +151,12 @@ def build(site, textures, crs):
                 waterworks(face, kind, ring)
     if found != set(ids):
         raise ValueError(f"{title} missing survey records {set(ids) - found}")
+    extras = None
     if design:
-        design.finish(mesh)
+        extras = design.finish(mesh)
+        if extras:
+            floor = extras["walkingFloor"]
+            projected.extend(Polygon(rings[0], rings[1:]) for rings in floor["pavement"] + floor["walls"])
     elif name == "zizkov":
         tower_details(mesh)
     elif name == "prumyslovy-palac":
@@ -162,8 +168,9 @@ def build(site, textures, crs):
     mesh.save(
         out / f"{name}.glb",
         title,
-        "Survey © IPR Praha, CC BY 4.0. Custom exterior: Streets of Prague.",
+        getattr(design, "COPYRIGHT", "Survey © IPR Praha, CC BY 4.0. Custom exterior: Streets of Prague."),
         extent=240,
+        extras=extras,
     )
     outline = union_all(projected).buffer(0.48, join_style="mitre").simplify(0.10)
     return dict(

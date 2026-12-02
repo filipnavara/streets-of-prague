@@ -108,7 +108,7 @@ class Building:
         if r > 0:
             self.face([at(centre + c * r, z) for c in circle], material)
 
-    def save(self, out, name, copyright, extent=104):
+    def save(self, out, name, copyright, extent=104, extras=None):
         vertices = np.array(self.vertices, dtype="<f4")
         assert np.abs(vertices[:, :3]).max() < extent
         # glTF reserves the maximum value of each index type for primitive restart.
@@ -180,6 +180,8 @@ class Building:
             bufferViews=views,
             buffers=[dict(byteLength=len(raw))],
         )
+        if extras:
+            doc["nodes"][0]["extras"] = extras
         out.write_bytes(pack_glb(doc, bytes(raw)))
         print(
             f"{out.name}: {len(indices) // 3:,} triangles, {len(vertices):,} vertices, {out.stat().st_size:,} bytes"

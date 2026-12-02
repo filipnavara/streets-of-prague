@@ -13,6 +13,7 @@ export default {
       { id: 'podolska-vodarna', mesh: 'Podolská_vodárna', at: [50.056498, 14.419838], offset: [-4.1, -26.1], top: 237.2 },
       { id: 'hotel-international', mesh: 'Hotel_International', at: [50.109365869, 14.393432865], offset: [-.355, 3.142], top: 264.45 },
       { id: 'sacred-heart', mesh: 'Church_of_the_Most_Sacred_Heart', at: [50.078017403, 14.450683054], offset: [18.1, 1.64], top: 313.06 },
+      { id: 'ludmila', mesh: 'Bazilika_svaté_Ludmily', at: [50.075421226, 14.436857145], offset: [-1.83, 7.60], top: 306.1 },
     ] as const;
     for (const site of sites) {
       const where: [number, number] = [...site.at];
@@ -29,6 +30,14 @@ export default {
         const sx = x + 20.36, sy = y - 4.32;
         const rise = world.rooftopAt(sx, sy) - world.terrainAt(sx, sy);
         t.check('the hotel steps rise above the forecourt', rise > 0.6 && rise < 1.7, { rise });
+      }
+      if (site.id === 'ludmila') {
+        const [sx, sy] = t.toLocal([50.07541151, 14.43679324]); // landing before the west door
+        const landing = world.terrainAt(sx, sy);
+        const [fx, fy] = t.toLocal([50.07539438, 14.43668040]); // square at the foot of the stairs
+        const rise = landing - world.terrainAt(fx, fy);
+        t.check('the walking surface climbs to the top tread at St. Ludmila',
+          rise > 2.8 && rise < 3.5 && Math.abs(landing - world.rooftopAt(sx, sy)) < .03, { rise, landing });
       }
     }
   },
