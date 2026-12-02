@@ -1,6 +1,10 @@
 {
   "after": "v0.13.0",
   "en": [
+    "Parking follows more accurately mapped bays, removing some duplicate blue lines and cars parked on the wrong side",
+    "With Physical handling, slides are easier to catch and cars are less prone to spinning in rain and snow",
+    "Ride S-trains between stations around central Prague and combine them with metro journeys",
+    "See the new, detailed Basilica of St. Ludmila on náměstí Míru",
     "Bikes pick up speed faster while keeping their usual cruising pace, and pedestrians no longer jump away from them",
     "More detailed Prague landmarks, walkable gateways and passages, and statues on the squares",
     "Markets, playgrounds, furnished balconies and varied life-size shop displays across the city",
@@ -44,6 +48,10 @@
     "The National Theatre, the Jan Hus Memorial and the Old Town Square landmarks, modelled in detail"
   ],
   "cs": [
+    "Parkování se nově řídí podrobněji zmapovanými stáními, takže zmizely některé zdvojené modré čáry a auta zaparkovaná na nesprávné straně",
+    "S fyzikálním řízením se smyk snáze vyrovnává a auta mají za deště a sněhu menší sklon se roztočit",
+    "Jezděte příměstskými vlaky mezi stanicemi v širším centru Prahy a kombinujte je s metrem",
+    "Prohlédněte si novou, detailně zpracovanou baziliku svaté Ludmily na náměstí Míru",
     "Kola se rychleji rozjíždějí při zachování obvyklé rychlosti jízdy a chodci před nimi už neuskakují",
     "Podrobnější pražské památky, průchozí brány a pasáže a sochy na náměstích",
     "Trhy, hřiště, zařízené balkony a rozmanité výlohy ve skutečné velikosti po celém městě",
