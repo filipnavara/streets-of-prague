@@ -139,6 +139,14 @@ def curtain(f, depth, low, high, bays, entrances=()):
     # depth from an oblique angle. All its fittings stay behind the door line.
     inner = depth + 5.2
     f.panel(0, f.length, inner + 1.4, low, high, "lobby")
+    # From the lower curb a passenger looks up through the top lights.
+    # Close the vestibule overhead and at its ends, beneath the outer roof.
+    f.face(
+        [(0, depth, high), (0, inner + 1.4, high), (f.length, inner + 1.4, high), (f.length, depth, high)],
+        "soffit",
+    )
+    for x, near, far in [(0, depth, inner + 1.4), (f.length, inner + 1.4, depth)]:
+        f.face([(x, near, low), (x, far, low), (x, far, high), (x, near, high)], "lobby")
     for z in sorted({p[1] for p in entrances}):
         f.bar(0, f.length, depth + 0.72, inner + 1.4, z - 0.24, z, "threshold")
         for i in range(0, bays, 2):
@@ -239,7 +247,7 @@ def t1_departures(f):
             f.tube((x, d - 1.35, 9.72), (x, d, 8.62 + 0.07 * abs(d + 7)), 0.055)
         f.tube((x, -9.0, 1.1), (x, -9.0, 8.75), 0.21, "bright")
     curtain(f, -7.65, -2.5, 9.72, 26, [(6, 2.05, "t1-depart"), (20, 2.05, "t1-depart")])
-    f.panel(41, 58, -7.92, 6.43, 7.72, "t1-name")
+    f.panel(45.75, 53.25, -7.92, 6.43, 7.72, "t1-name")
     for x, sign in [(0, -1), (f.length, 1)]:
         pts = [(x, -7.65, -2.5), (x, 0, -2.5), (x, 0, 9.72), (x, -7.65, 9.72)]
         f.face(pts if sign == 1 else pts[::-1], "pane3")
@@ -252,7 +260,7 @@ def t1_arrivals(f):
     for x in np.linspace(1.0, f.length - 1, 19):
         f.bar(x - 0.13, x + 0.13, 1.6, 2.05, 1.7, 11.5, "bright")
         f.bar(x - 0.12, x + 0.12, 0.05, d, 11.34, 11.54, "steel")
-    f.panel(43, 61, -0.08, 11.67, 13.13, "t1-name")
+    f.panel(47.75, 56.25, -0.08, 11.67, 13.13, "t1-name")
 
 
 def airport_letters(f):
