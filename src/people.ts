@@ -10,6 +10,7 @@ import type { TileWorld } from './tiles.ts';
 import { ROOFTOP } from './roofSurface.ts';
 import { parachute } from './parachute.ts';
 import { Umbrellas } from './umbrellas.ts';
+import { leaveStepOverlap } from './walkOverlap.ts';
 
 interface WalkGrid {
   at(x: number, y: number): number;
@@ -1260,8 +1261,17 @@ export class Walker {
     this.vx = c * this.speed - sn * this.side;
     this.vy = sn * this.speed + c * this.side;
     if (this.jumping && this.z > 0.45 && (this.level ?? 0) >= 0 && this.leaveLedge(dt)) return;
+    const beforeX = this.x, beforeY = this.y;
     if (!this.blocked(this.x + this.vx * dt, this.y)) this.x += this.vx * dt;
     if (!this.blocked(this.x, this.y + this.vy * dt)) this.y += this.vy * dt;
+    if ((this.vx || this.vy) && this.x === beforeX && this.y === beforeY && (this.level ?? 0) === 0 && !this.jumping
+      && this.world.facades.stepAt(this.x, this.y)) {
+      const escape = leaveStepOverlap(this.x, this.y, this.vx, this.vy,
+        (x, y) => this.world.facades.stepAt(x, y), (x, y) => this.blocked(x, y),
+        (x, y) => !!this.grid.at(x, y) || !!this.grid.at(x + .3, y) || !!this.grid.at(x - .3, y)
+          || !!this.grid.at(x, y + .3) || !!this.grid.at(x, y - .3) || fences.blocks(x, y, .15, this.z));
+      if (escape) [this.x, this.y] = escape;
+    }
     // (Sideways, the legs walk at the pace you go.)
     const pace = Math.abs(this.side) > Math.abs(this.speed) ? Math.abs(this.side) : this.speed;
     if (a.name === 'jump' && !a.done) a.step(dt);

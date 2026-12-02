@@ -2991,7 +2991,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   the wall's shape; none of it says how dirty a real house is.
   A raised doorway in a modelled wall has stone steps up from the pavement, and while
   the wall is modelled they are solid: a car stops against them as against the wall
-  (`stepAt` in `src/streetFacades.ts`, asked by `World.cellAt`). A wall's height above
+  (`stepAt` in `src/streetFacades.ts`, asked by `World.cellAt`).
+  If steps load around a player already standing there, their next movement can
+  leave that overlap within 0.8 m, with walls, fences and other steps still blocking
+  the way (`src/walkOverlap.ts`). A wall's height above
   the ground is measured in the tile worker on the ground of its building's tile, which
   stops at that tile's edge. Before a wall is modelled it is measured again on the ground
   of the loaded tiles round it, so a building across a tile edge still stands on its
