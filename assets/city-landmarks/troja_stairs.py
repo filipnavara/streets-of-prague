@@ -263,6 +263,15 @@ def garden_stairs(mesh):
         )
     slab([(-2.10, -12.21), (2.10, -12.21), (2.10, -11.63), (-2.10, -11.63)], -0.42, LOW)
 
+    # The grotto floor has radial paving inside the stairs. The garden lawn ends
+    # at the outer shell. Keep this paving entirely under the lip of the well.
+    angles = np.linspace(0, math.tau, 33)
+    for i, (a, b) in enumerate(pairwise(angles)):
+        outer = [(5.05 * math.cos(t), CY + 3.17 * math.sin(t), 0.34) for t in (a, b)]
+        inner = [(2.1 * math.cos(t), CY + 1.30 * math.sin(t), 0.34) for t in (a, b)]
+        mesh.face([outer[0], outer[1], inner[1], inner[0]], "rock" if i % 4 else "stone")
+        mesh.face([(0, CY, 0.34), *inner], "rock")
+
     # Broken rock around the inner wall and two fallen giants in the central well.
     rng = np.random.default_rng(1708)
     for i in range(28):
@@ -279,7 +288,7 @@ def garden_stairs(mesh):
             phase=t,
         )
     for side in (-1, 1):
-        sculpture(mesh, (side * 1.65, -6.29 + 0.48 * side, 0.22), 1.18, side * 1.21, 4, fallen=True)
+        sculpture(mesh, (side * 1.65, -6.29 + 0.48 * side, 0.42), 1.18, side * 1.21, 4, fallen=True)
 
     def rings(poly):
         return [np.round(r.coords[:-1], 3).tolist() for r in (poly.exterior, *poly.interiors)]

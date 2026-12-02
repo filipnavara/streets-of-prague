@@ -166,7 +166,9 @@ def facade(f, count, hall=False, garden=False, centre_door=False):
     edges = np.linspace(left + 0.48, right - 0.48, count + 1)
     width = 0.91 if hall else 0.68
     for u in edges:
-        order(f, u, 0.34, eaves - (2.53 if hall else 1.65), width)
+        capital = eaves - (2.53 if hall else 1.65)
+        order(f, u, 0.34, capital, width)
+        f.ledge(u, capital, width, eaves - capital - 0.40, 0.12, "red")
     f.bands.extend([(low - 0.01, 0.42, "sandstone"), (0.42, 0.65, "red"), (eaves - 0.83, eaves + 0.01, "red")])
     cornice(f, eaves - 0.66, left - 0.05, right + 0.05, 0.49, "red-shade")
     cornice(f, eaves - 1.42, left, right, 0.25, "red")
@@ -218,8 +220,9 @@ def decorate(f, index, kind, ring, ident):
         ]
         if index == 135:
             # The survey makes the east belvedere continuous with the outer wall.
-            for z, h in [(1.0, 2.7), (6.1, 3.1), (14.6, 2.8)]:
+            for z, h in [(1.0, 2.7), (6.1, 3.1), (16.50, 2.12)]:
                 window(f, centre, z, 1.90, h, "shelf")
+            window(f, centre, 19.05, 1.27, 0.75)
             for x in [left + 0.37, right - 0.37]:
                 order(f, x, 0.34, 10.06, 0.68)
                 order(f, x, 13.2, top - 1.03, 0.56)
@@ -230,8 +233,9 @@ def decorate(f, index, kind, ring, ident):
             facade(f, count, centre_door=index in (77, 81, 111, 118) and count % 2 == 1)
     elif 124 <= index <= 127 or 132 <= index <= 134:
         # Single attic sash and a smaller transom framed by the corner lesenes.
-        window(f, centre, 15.02, 1.77, 2.26, "shelf")
-        window(f, centre, 18.05, 1.14, 0.77)
+        # On the two inner faces the lower roof reaches 16.25 m at the window axis.
+        window(f, centre, 16.50, 1.85, 2.12, "shelf")
+        window(f, centre, 19.05, 1.27, 0.75)
         for x in (left + 0.40, right - 0.40):
             order(f, x, 14.2, top - 1.05, 0.60)
         cornice(f, top - 0.60, left, right, 0.43, "red-shade")
