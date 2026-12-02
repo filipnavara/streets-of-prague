@@ -17,7 +17,7 @@ from craft import Atlas, lathe, rect, rod
 from masonry import Plane, arch
 from materials import SCALE
 from PIL import Image, ImageDraw
-from shapely.geometry import Polygon, box
+from shapely.geometry import Point, Polygon, box
 
 SITE = ("invalidovna", "Invalidovna", "5-1", [71975], (-285.0, 3923.0), 18.0, 184.0)
 COPYRIGHT = "CityGML © IPR Praha, CC BY 4.0. Passage © OpenStreetMap contributors. Exterior and materials: Streets of Prague."
@@ -204,7 +204,9 @@ def north(f):
     # the triangular frontispiece. The eastern one carries the clock and arch.
     for centre in (GATE_X, -32):
         x = coordinate(f, x=centre)
-        f.ledge(x, 17.13, 23.1, 3.54, 0.08, "cream")
+        attic = arch(x, 17.13, 23.1, 3.54, "square")
+        f.relief(attic, 0.08, "cream", back=-0.38)
+        f.mesh.face(f.lift(attic[::-1], -0.38), "cream")
         f.ledge(x, 20.56, 23.54, 0.27, 0.25, "lime")
         pediment(f, x, 17.27, 8.0, 2.95, clock=centre == GATE_X)
         for offset in (-11.4, -7.0, -2.35, 2.35, 7.0, 11.4):
@@ -323,6 +325,9 @@ def elevation(f, index):
 
 def decorate(f, index, kind, ring, ident):
     if kind == 1:
+        if not hasattr(f.mesh, "invalidovna_roofs"):
+            f.mesh.invalidovna_roofs = []
+        f.mesh.invalidovna_roofs.append((Polygon(ring[:, :2]), ring[0], f.normal))
         f.finish("lead" if 106 <= index <= 109 or 125 <= index <= 129 else "invalidovna-tile")
     elif index == 89:
         north(f)
@@ -357,12 +362,18 @@ def finish(mesh):
         mesh.face([vault_end(a, False), vault_end(b, False), vault_end(b, True), vault_end(a, True)], "cream")
     # Stacks sit just below the main ridges, grouped in pairs around former
     # flues. Use the surveyed pitch, rather than a single common base height.
-    stacks = [(x, 47.48, 23.5) for x in (-62, -46, -26, -8, 8, 27, 42, 58)]
-    stacks += [(x, -44.0, 20.8) for x in (-29, -13, 4, 22, 43)]
-    stacks += [(x, y, 20.9) for x in (-32.4, 49.5) for y in (-38, -18, 1, 18, 31)]
-    for i, (x, y, z) in enumerate(stacks):
+    stacks = [(x, 47.48) for x in (-62, -46, -26, -8, 8, 27, 42, 58)]
+    stacks += [(x, -44.0) for x in (-29, -13, 4, 22, 43)]
+    stacks += [(x, y) for x in (-32.4, 49.5) for y in (-38, -18, 1, 18, 31)]
+    for i, (x, y) in enumerate(stacks):
         for dx in (0, 1.46) if i % 3 == 1 else (0,):
             cx = x + dx
+            centre = np.array([cx, y])
+            z = max(
+                origin[2] - np.dot(centre - origin[:2], normal[:2]) / normal[2]
+                for outline, origin, normal in mesh.invalidovna_roofs
+                if outline.covers(Point(cx, y))
+            )
             mesh.box(cx - 0.47, y - 0.35, cx + 0.47, y + 0.35, z - 1.55, z + 1.50, "cream")
             mesh.box(cx - 0.56, y - 0.44, cx + 0.56, y + 0.44, z + 1.49, z + 1.62, "sandstone")
             mesh.box(cx - 0.33, y - 0.22, cx + 0.33, y + 0.22, z + 1.62, z + 1.64, "shade")
