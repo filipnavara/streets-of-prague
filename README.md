@@ -9,7 +9,9 @@ together from.
 **Play it at [play.streetsofprague.com](https://play.streetsofprague.com)**, in a recent
 browser on a computer, a tablet or a phone.
 
-![A street in Prague from above, at dusk](site/media/hero.webp)
+![Old Town Square on a summer evening, seen from above in the game](site/media/old-town-square.webp)
+
+There's a trailer and more pictures at [streetsofprague.com](https://streetsofprague.com).
 
 ## What's in it
 
