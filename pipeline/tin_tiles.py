@@ -284,10 +284,10 @@ def held_ground(tile_of, i, j):
     - "cars": the car streets' middles alone (the carriageways' rule);
     - "aloft": those further than TUNNEL_NEAR m from a tunnel (ALOFT);
     - "landings": the ways' middles within LANDING m of where a bridge's way comes down
-      onto a way on the ground;
+      onto a way on the ground, across all lanes at a transition inside an edge;
     - "carriage": the car streets' carriageways on the ground, kerb to kerb (the survey's
       kerbs where the map measured them, else half the width either side)."""
-    bridges, tunnels, cars, ways, sides = [], [], [], [], []
+    bridges, tunnels, cars, ways, sides, span_landings = [], [], [], [], [], []
     on_deck, on_ground, at = set(), set(), {}
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
@@ -305,15 +305,26 @@ def held_ground(tile_of, i, j):
                     line = shapely.LineString(e["pts"])
                     ways.append(line)
                     deck = bool(e.get("bridge") or e.get("level"))
-                    for node, p in ((e.get("u"), e["pts"][0]), (e.get("v"), e["pts"][-1])):
+                    spans = e.get("levels") or [[0, e.get("level") or int(bool(e.get("bridge")))]]
+                    for node, p, level in ((e.get("u"), e["pts"][0], spans[0][1]), (e.get("v"), e["pts"][-1], spans[-1][1])):
                         if node is not None:
-                            (on_deck if deck else on_ground).add(node)
+                            if level >= 0:
+                                (on_deck if level > 0 else on_ground).add(node)
                             at[node] = p
+                    support = line.buffer(MIDDLE, cap_style="flat")
                     if kind == "drive" and not deck:
                         cars.append(line)
                         w = e.get("width") or 6.0
                         kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
-                        sides += [shapely.buffer(line, kl, single_sided=True), shapely.buffer(line, -kr, single_sided=True)]
+                        carriage = [shapely.buffer(line, kl, single_sided=True), shapely.buffer(line, -kr, single_sided=True)]
+                        sides += carriage
+                        support = shapely.union_all(carriage)
+                    # Assembly can move a bridge's landing partway along an edge.
+                    # Hold the approach across every lane there, rather than keep
+                    # blending in LiDAR offsets from the old OSM endpoint.
+                    for (_, before), (distance, after) in zip(spans, spans[1:]):
+                        if (before > 0 and after == 0) or (before == 0 and after > 0):
+                            span_landings.append(support.intersection(line.interpolate(distance).buffer(LANDING)))
     union = lambda parts: shapely.union_all(shapely.make_valid(np.array(parts, dtype=object))) if parts else None
     car_mid = shapely.buffer(union(cars), MIDDLE, cap_style="flat") if cars else None
     way_mid = shapely.buffer(union(ways), MIDDLE, cap_style="flat") if ways else None
@@ -323,6 +334,8 @@ def held_ground(tile_of, i, j):
     landings = None
     if way_mid is not None and (down := [at[n] for n in on_deck & on_ground]):
         landings = shapely.intersection(way_mid, shapely.buffer(shapely.multipoints(down), LANDING))
+    if span_landings:
+        landings = union(span_landings + ([landings] if landings is not None else []))
     aloft = car_mid
     if car_mid is not None and tunnels:
         aloft = shapely.difference(car_mid, shapely.buffer(union(tunnels), TUNNEL_NEAR))

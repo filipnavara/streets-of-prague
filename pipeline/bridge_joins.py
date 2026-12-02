@@ -38,12 +38,18 @@ def landing(road, half, pad_height, ground, shallow=False):
     for i in range(2, len(meets)):
         if meets[i - 1] and meets[i]:
             if shallow:
-                # Meet the road beyond the sharp lip, rather than end the new
-                # deck just where the approach's uphill grade is steepest.
-                # Six further metres spread the small rise over the apron.
-                i = min(i + 6, len(meets) - 1)
-                if np.ptp(zs[i]) > 0.3 or np.max(np.abs(zs[i] - pad_height)) > 0.45:
-                    return None
+                # Meet the road beyond the sharp lip, at a compatible grade as
+                # well as height. Ending on its steepest metre leaves a jolt even
+                # when the apron itself is smooth (the other D0 carriageway).
+                for end in range(max(i, min(i + 6, len(meets) - 3)), len(meets) - 2):
+                    height = float(np.median(zs[end]))
+                    grade = (height - pad_height) / (distances[end] + 1)
+                    ahead = np.diff(zs[end:end + 3], axis=0)
+                    # The next two metres differ from the apron's grade by <3%.
+                    if (np.ptp(zs[end]) < 0.15 and np.max(np.abs(zs[end] - pad_height)) < 0.45
+                            and np.max(np.abs(ahead - grade)) < 0.03):
+                        return float(distances[end]), height
+                return None
             return float(distances[i]), float(np.median(zs[i]))
     return None
 

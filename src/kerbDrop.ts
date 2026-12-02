@@ -13,8 +13,15 @@ import type { Bounds, Point2, Polygons } from './map/geo.ts';
 
 export const KERB_HEIGHT = 0.12; // m
 const RES = 4; // cells a metre
-const FADE_RES = 1, FADE_PAD = 9; // the way up to a bridge: cells a metre, and how far past the tile it looks (m)
-const JOIN_NEAR = 1.5, JOIN_FAR = 8; // m from a bridge or tunnel: level with it, a full kerb
+const JOIN_NEAR = 1.5, JOIN_FAR = 16; // m from a bridge or tunnel: level with it, a full kerb
+const FADE_RES = 1, FADE_PAD = JOIN_FAR + 1; // cells a metre, and how far past the tile it looks (m)
+
+// Spread the artificial rise over the approach, including a graded bridge apron.
+// A shorter fade added a crest before an otherwise smooth landing on the D0.
+export function kerbJoinDepth(distance: number) {
+  const t = Math.min(1, Math.max(0, (distance - JOIN_NEAR) / (JOIN_FAR - JOIN_NEAR)));
+  return t * t * (3 - 2 * t);
+}
 
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 
@@ -72,8 +79,7 @@ function fadeFrom(joins: Polygons, box: Bounds) {
     dist[k] = d;
   }
   for (let i = 0; i < dist.length; i++) {
-    const t = Math.min(1, Math.max(0, (dist[i] / FADE_RES - JOIN_NEAR) / (JOIN_FAR - JOIN_NEAR)));
-    cells[i] = Math.round(t * t * (3 - 2 * t) * 255);
+    cells[i] = Math.round(kerbJoinDepth(dist[i] / FADE_RES) * 255);
   }
   return { w, h, cells };
 }
