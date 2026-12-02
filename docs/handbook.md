@@ -2083,6 +2083,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
   The full-city map also has custom landmarks beyond the historic centre.
+  In Holešovice, four floors of ribbon windows project over the recessed gallery entrance
+  on Dukelských hrdinů. Rows of skylights cover the great hall at Veletržní palác.
+  To rebuild the palace alone from IPR sheet `BD3_Prah_6-0.gml`, run
+  `uv run --project pipeline python assets/city-landmarks/veletrzni_palac.py`.
   In Libeň, the O2 arena’s glazed concourse projects over its north entrance.
   You can cross the forecourt and climb the steps to the ticket doors.
   To rebuild just the arena, run `uv run --project pipeline python assets/city-landmarks/o2_arena.py`.

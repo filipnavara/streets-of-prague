@@ -63,7 +63,7 @@ const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHo
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set(['vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
-  oldTownTower.name, lesserTownTowers.name, 'ludmila', 'o2-arena']);
+  oldTownTower.name, lesserTownTowers.name, 'ludmila', 'o2-arena', 'veletrzni-palac']);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {

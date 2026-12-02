@@ -28,6 +28,7 @@ import chodovska_tvrz
 import hotel
 import hvezda
 import ludmila
+import veletrzni_palac
 import o2_arena
 import sacred_heart
 
@@ -44,10 +45,12 @@ SITES = [
     ambrozova.SITE,
     hvezda.SITE,
     ludmila.SITE,
+    veletrzni_palac.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 DESIGNS[troja.SITE[0]] = troja
 DESIGNS[vitkov.SITE[0]] = vitkov
+DESIGNS[veletrzni_palac.SITE[0]] = veletrzni_palac
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),

@@ -3,6 +3,10 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Veletržní palác
+
+The palace footprint and roof levels come from IPR Praha’s building `_53346` on sheet `BD3_Prah_6-0`. The National Gallery’s street photographs guided the entrance and window framing, and IPR’s orthophoto guided the roof glazing. The model generates the stone, glass and metalwork for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [IPR orthophoto](https://gs-pub.praha.eu/imgs/rest/services/ort/letecke_snimkovani/ImageServer) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [National Gallery Prague photographs](https://www.ngprague.cz/o-nas/budovy/veletrzni-palac)
+
 ## Charles Bridge towers
 
 The two ends of Karlův most use custom exterior models based on the IPR city survey. The eastern gateway follows the Old Town tower at the level of the bridge deck. On the opposite bank, the smaller Romanesque tower, taller Gothic tower and connecting gates enclose a short open space. The vaults, carved details and materials were modelled for the game. A photograph taken from the Old Town gateway supplied the stepped profile and coping of the adjoining parapet. [Square-side parapet reference, Miaow Miaow](https://commons.wikimedia.org/wiki/File:Prague_CZ_Old_Town_Knights_of_the_Cross_Square_at_dawn_065.jpg) · [Old Town Bridge Tower](https://prague.eu/en/objevujte/old-town-bridge-tower-staromestska-mostecka-vez/) · [Lesser Town Bridge Tower](https://praguecitytourism.com/care-for-cultural-heritage-and-operation-of-important-monuments/lesser-town-bridge-tower/) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
