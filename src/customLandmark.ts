@@ -17,7 +17,7 @@ import rudolfinum from '../assets/jana-palacha/rudolfinum.json' with { type: 'js
 import faculty from '../assets/jana-palacha/faculty.json' with { type: 'json' };
 import oldTownTower from '../assets/bridge-towers/east.json' with { type: 'json' };
 import lesserTownTowers from '../assets/bridge-towers/west.json' with { type: 'json' };
-import type { Point2 } from './map/geo.ts';
+import { onPolygons, type Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex, TileJSON } from './contracts.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
 import { cutAway, shadeDancingGlass } from './shading.ts';
@@ -62,7 +62,7 @@ models.set(lesserTownTowers.name, { ...lesserTownTowers, file: 'lesser-town-brid
 const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHouses, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['vitkov', 'chodovska-tvrz', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
+const customFloors = new Set(['vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
   oldTownTower.name, lesserTownTowers.name, 'ludmila', 'o2-arena']);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
@@ -158,8 +158,24 @@ type GroundHeight = (x: number, y: number, side?: number | boolean) => number;
 export function withEntranceSteps(model: THREE.Group | null | undefined, ground?: GroundHeight): GroundHeight | undefined {
   const steps = model?.children[0]?.userData.entranceSteps as
     { start: number; end: number; halfWidth: number; base: number; tread: number; rise: number; count: number } | undefined;
-  if (!model || !steps || !ground) return ground;
+  if (!model || !ground) return ground;
   const { x, y: elevation, z } = model.position, c = Math.cos(model.rotation.y), s = Math.sin(model.rotation.y);
+  // Curved flights use the same polygons and heights as the visible tread tops.
+  const treads = model.children[0]?.userData.landmarkTreads as [number, Point2[]][] | undefined;
+  if (treads?.length) {
+    const floor = model.children[0].userData.walkingFloor as LandmarkFloor;
+    const onSteps = onPolygons(floor.pavement);
+    const tops = treads.map(([height, ring]) => ({ top: elevation + height, contains: onPolygons([[ring]]) }))
+      .sort((a, b) => b.top - a.top);
+    return (east, north, side) => {
+      const base = ground(east, north, side);
+      if (side) return base;
+      const dx = east - x, dy = north + z, u = c * dx + s * dy, v = c * dy - s * dx;
+      if (!onSteps(u, v)) return base;
+      return Math.max(base, tops.find(tread => tread.contains(u, v))?.top ?? base);
+    };
+  }
+  if (!steps) return ground;
   return (east, north, side) => {
     const height = ground(east, north, side);
     const dx = east - x, dy = north + z, along = c * dx + s * dy;

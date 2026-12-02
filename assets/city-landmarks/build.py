@@ -21,6 +21,7 @@ from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import airport
+import troja
 import vitkov
 import ambrozova
 import chodovska_tvrz
@@ -36,6 +37,7 @@ SITES = [
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
     chodovska_tvrz.SITE,
+    troja.SITE,
     vitkov.SITE,
     hotel.SITE,
     sacred_heart.SITE,
@@ -44,6 +46,7 @@ SITES = [
     ludmila.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS[troja.SITE[0]] = troja
 DESIGNS[vitkov.SITE[0]] = vitkov
 PALETTE = {
     "ivory-stone": (223, 215, 196),
@@ -130,7 +133,8 @@ def build(site, textures, crs):
         xy = np.column_stack(tr.transform(*points[:, :2].T))
         return np.column_stack(((xy - centre) @ axes, points[:, 2] - elevation))
 
-    for bid, faces in buildings(ROOT / f"pipeline/.cache/ipr/BD3_Prah_{sheet}.gml"):
+    block = getattr(design, "SHEET_BLOCK", "Prah")
+    for bid, faces in buildings(ROOT / f"pipeline/.cache/ipr/BD3_{block}_{sheet}.gml"):
         ident = int(bid.lstrip("_"))
         if ident not in ids:
             continue
