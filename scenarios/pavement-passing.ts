@@ -13,6 +13,7 @@ export default {
     const p = crowd.people.find((p) => p.state === 'walk');
     if (!t.check('a pedestrian is available', !!p) || !p) return;
     const saved = { ...p };
+    const gridAt = crowd.grid.at, blocked = crowd.blocked;
     const [x, y] = [w.x, w.y];
     const edge: WalkEdge = { ...p.e, side: 0, width: 4, path: new Polyline([[x - 9, y], [x + 12, y]]) };
     const stage = () => {
@@ -39,6 +40,11 @@ export default {
     try {
       t.paused = true;
       crowd.r = () => .5;
+      // This synthetic corridor must not inherit the square's kerbs and furniture.
+      // Its declared width still determines whether there is room to pass.
+      const inside = (xx: number, yy: number) => xx >= x - 10 && xx <= x + 13 && Math.abs(yy - y) < 5;
+      crowd.grid.at = (xx, yy) => inside(xx, yy) ? 0 : gridAt.call(crowd.grid, xx, yy);
+      crowd.blocked = (xx, yy, ...rest) => inside(xx, yy) ? false : blocked.call(crowd, xx, yy, ...rest);
       stage();
       let closest = Infinity, aside = 0;
       for (let i = 0; i < 55; i++) {
@@ -71,6 +77,8 @@ export default {
       w.y = y;
       w.sync();
       crowd.r = oldRandom;
+      crowd.grid.at = gridAt;
+      crowd.blocked = blocked;
       t.paused = paused;
       t.eyes = null;
     }

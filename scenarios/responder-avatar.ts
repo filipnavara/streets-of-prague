@@ -34,6 +34,8 @@ export default {
       officer = police.officers[police.officers.length - 1];
       officer.x = walker.x + 2.5;
       officer.y = walker.y;
+      // We staged them outside while simulation is paused: finish the exit too.
+      officer.out = 0;
       const byOfficer = () => shown().some(o => Math.hypot(o.position.x - officer!.x, o.position.z + officer!.y) < 0.03);
       t.check('the arriving officer is drawn life size', await until(byOfficer));
       t.check('the pool stays within its previous count', shown().length <= count, shown().length);

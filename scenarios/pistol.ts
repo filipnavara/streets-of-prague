@@ -1,4 +1,6 @@
 import type { Scenario } from '../src/testkit.ts';
+import { trace } from '../src/pistol.ts';
+import type { Car } from '../src/car.ts';
 
 // The player's pistol: bullets go into cars (damage, smashed lamps, in the end a fire),
 // stop at walls, and never hit anyone, however many people stand in the way. Players
@@ -18,13 +20,16 @@ export default {
     if (!t.check('a car to shoot at', !!car)) return;
     const g = window.__drive as {
       crowd: { people: { state: string; x: number; y: number }[] }; police: { heat: number; reports: unknown[] }; fires: { onFire: (c: unknown) => boolean };
-      walker: { x: number; y: number }; grid: { at: (x: number, y: number) => number }; loose: { x: number; y: number }[];
+      walker: { x: number; y: number }; grid: { at: (x: number, y: number) => number }; loose: Car[];
     };
     // Stand where nothing but open ground is between you and the car, 12 m off.
     const clear = (x: number, y: number) => {
-      if (g.loose.some((c) => c !== car && Math.hypot(c.x - x, c.y - y) < 4)) return false;
-      for (let s = 0; s <= 1; s += 0.05) if (g.grid.at(x + (car!.x - x) * s, y + (car!.y - y) * s) !== 0 && s < 0.85) return false;
-      return true;
+      if (g.grid.at(x, y) || g.loose.some((c) => c !== car && Math.hypot(c.x - x, c.y - y) < 4)) return false;
+      // Check the whole shot, including parked cars near the target. Clear ground
+      // alone does not mean the target is visible between their bodies.
+      return trace(x, y, Math.atan2(car.y - y, car.x - x), {
+        wall: (xx, yy) => g.grid.at(xx, yy) !== 0, cars: g.loose, trams: [],
+      }).car === car;
     };
     const stand = Array.from({ length: 16 }, (_, i) => [car!.x + Math.cos(i * Math.PI / 8) * 12, car!.y + Math.sin(i * Math.PI / 8) * 12]).find(([x, y]) => clear(x, y));
     if (!t.check('somewhere with a clear shot at it', !!stand)) return;

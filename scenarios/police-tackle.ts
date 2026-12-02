@@ -31,7 +31,8 @@ export default {
     const ready = async (behind: number) => {
       Object.assign(w, { x: start.x, y: start.y, h: way });
       t.set({ stars: 1 });
-      for (let i = 0; i < 30 && !P.cars.length; i++) await t.wait(0.5);
+      // One-star dispatch takes 10–20 seconds, before the next spawn search.
+      for (let i = 0; i < 60 && !P.cars.length; i++) await t.wait(0.5);
       const car = P.cars[0]?.car;
       if (!car) return null;
       for (const o of [...P.officers]) { o.gone = true; P.dismiss(o); }
