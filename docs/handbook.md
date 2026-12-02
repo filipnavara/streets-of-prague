@@ -3293,6 +3293,83 @@ used only in experiments. A build uses it only when the command asks for it
 for it stops if it's missing. `terrainOptions` in the map's `index.json` says whether
 it was used.
 
+### Targeted railway metadata updates
+
+<!-- read_when: refreshing trains.json or bridgeTracks from an existing map, or deciding whether a railway change needs terrain regeneration -->
+
+A change confined to `trains.json` and the tiles' `bridgeTracks` can use the existing
+map and terrain cache. `bridgeTracks` assigns railway stretches to bridge levels.
+`structures.OnLevels.rails` works out those assignments from the track's alignment
+with the bridge's ways. Start by identifying the fields the change affects. Changes
+to heights, bridge levels, street graphs or the inputs used by `tin_record.own`
+require the corresponding producer stages in the staged rebuild sequence below.
+
+Use a checkout containing the pipeline change and stage a separate copy of the map.
+On macOS, an APFS clone makes this quick and shares the existing file data:
+
+```bash
+rail_stage="$(mktemp -d /tmp/sop-rail-map.XXXXXX)"
+cp -cR public/data/praha_now "$rail_stage/praha_now"
+```
+
+On other filesystems, use an ordinary independent copy. Keep the staging folder
+outside the checkout's `public/` directory, where a map's many files can stall the
+development server's watcher.
+
+1. Load the source map's `index.json` and the matching cached
+   `pipeline/.cache/layers/praha/terrain.json`. The cache supplies `ways` with their
+   bridge levels. Compare each candidate tile's actual level IDs, kinds and outlines
+   with the cache. A matching `wayLevels` boolean flag only confirms feature support.
+   An edited outline can be retained when its level IDs
+   and supporting ways still agree. Use the tile's current outline for the assignment.
+2. Visit railway tiles with bridge structures and calculate their assignments with
+   the existing implementation. For each tile, the essential calls are:
+
+   ```python
+   on = structures.OnLevels(terrain["ways"], {})
+   on.tiles[key] = tile["structures"]
+   tracks = on.rails(key, tile["rails"], kind="rail")
+   before = tin_record.own(tile, None)
+   tile["bridgeTracks"] = tracks
+   assert tin_record.own(tile, None) == before
+   ```
+
+   Reuse one `OnLevels` instance across tiles. Treat missing `bridgeTracks` as an
+   empty list when deciding which tiles to write. Write changed assignments atomically
+   in the staged copy. Verify that every other tile field matches the source and
+   that the terrain mesh input digest is equal before and after the edit. The copy's
+   height and mesh payloads can then be reused. If these checks fail, rebuild the
+   affected producer stage.
+3. Generate `trains.json` with `uv run --with osmium build_trains.py praha` from an
+   isolated checkout's `pipeline/` directory, with its own writable cache and
+   `public/data` pointing at the staging folder. A previously built
+   train file can be reused when its source inputs and local coordinate projection
+   still match. Inspect the builder's missing-station and disconnected-track reports
+   and record the coverage that was actually produced.
+4. Give the staged `index.json` a fresh UTC `built` stamp and record the pipeline
+   commit. Update the `built` stamp of sidecars such as `road-fit.json` when it
+   matches the old index stamp and their geometry-dependent inputs remain valid.
+   Record the source index hash,
+   changed tile keys, input versions and validation results in a build manifest.
+5. Check the staged data and use the scene-testing workflow to run the real game:
+
+   ```bash
+   node scripts/check-data-format.mjs "$rail_stage"
+   node scripts/scene.mjs run train-ride --fresh --map "$rail_stage"
+   ```
+
+   `--map` takes the parent folder containing `praha_now/`. For a normal browser
+   preview, point the isolated checkout's `public/data` at that folder and verify
+   the `built` stamp through its HTTP map index. Inspect the railway at normal
+   overhead zoom and pedestrian eye height. Put the test subject on the deck for
+   those views so the player's under-bridge cutaway leaves the tracks visible.
+
+The 2 December 2026 S-train update changed 129 of 14,595 tiles, adding about 140 KB
+of bridge metadata, plus a 34 KB train file. The cached train inputs served 14
+stations and left Zlíchov unconnected. Those counts describe that build; recalculate
+the affected tiles and coverage for each update. Publication uses a fresh map version
+through the [deployment workflow](#deploying).
+
 ### The steps
 
 What `build_map.sh` runs, for `centrum`:

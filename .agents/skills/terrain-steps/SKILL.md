@@ -1,6 +1,6 @@
 ---
 name: terrain-steps
-description: How Streets of Prague's terrain gets its quay walls, retaining walls and bridge heads (the steps in the ground, from the technical map's survey), and how to find and fix a place where the ground looks broken. Use when the ground is ragged, pitted or spiked somewhere, when a bridge dips, kinks or doesn't meet its street, when water climbs a bank or a wall has a hole in it, when working on pipeline/dtm_heights.py, pipeline/structures.py, pipeline/ipr_terrain.py, pipeline/terrain_keep.json, pipeline/terrain_walls.json, the labels in src/terrain.ts or the cutting and walls in src/ground.ts, or when rebuilding the terrain.
+description: How Streets of Prague's terrain gets its quay walls, retaining walls and bridge heads (the steps in the ground, from the technical map's survey), and how to find and fix a place where the ground looks broken. Use when the ground is ragged, pitted or spiked somewhere, when a bridge dips, kinks or doesn't meet its street, when water climbs a bank or a wall has a hole in it, when working on pipeline/dtm_heights.py, pipeline/structures.py, pipeline/ipr_terrain.py, pipeline/terrain_keep.json, pipeline/terrain_walls.json, the labels in src/terrain.ts or the cutting and walls in src/ground.ts, when rebuilding the terrain, or when preparing a targeted railway metadata update.
 ---
 
 # Steps in the ground
@@ -21,6 +21,15 @@ The handbook's (`docs/handbook.md`) "Steps in the ground" has the outline; the t
   a wall there (`stepWalls`). A terrace with `h` is flat at that height whatever the
   lattice says: the last metres of a street before its bridge (`structures.pads`).
 - **Bridges** end on the street they come off (`abutment`), not on the quay below.
+
+## Targeted railway metadata updates
+
+For changes to `bridgeTracks` or `trains.json`, read the handbook's
+[Targeted railway metadata updates](../../../docs/handbook.md#targeted-railway-metadata-updates)
+recipe. It covers cloned map staging, reuse of `OnLevels`, checks against current tile
+geometry and terrain mesh inputs, build stamps, train coverage and visual verification.
+Choose the rebuild stages from the fields affected by the change. Use the terrain
+loop below when heights or the terrain mesh inputs change.
 
 ## The loop
 
