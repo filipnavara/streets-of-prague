@@ -2091,6 +2091,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   Both terminal fronts fit on the full-city map. Rebuild just the airport with
   `uv run --project pipeline python assets/city-landmarks/airport.py` using
   the cached IPR sheet `BD3_Klad_1-9.gml`.
+  In Chodov, the northwest gate of Chodovská tvrz opens into a circular courtyard
+  surrounded by glazed arches and a shingled roof.
   At náměstí Míru, St. Ludmila’s twin clock towers flank the rose window.
   You can climb the nineteen steps from the square to the carved west portal.
   At Žižkovská věž, the viewing cabins have recessed glazing and ten dark figures

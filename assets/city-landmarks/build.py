@@ -22,6 +22,7 @@ from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import airport
 import ambrozova
+import chodovska_tvrz
 import hotel
 import hvezda
 import ludmila
@@ -33,13 +34,14 @@ SITES = [
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
+    chodovska_tvrz.SITE,
     hotel.SITE,
     sacred_heart.SITE,
     ambrozova.SITE,
     hvezda.SITE,
     ludmila.SITE,
 ]
-DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),

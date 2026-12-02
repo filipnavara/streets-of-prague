@@ -59,6 +59,12 @@ The arena footprint, gallery rim and roof heights follow the northern part of IP
 
 ATIP’s photographs guided the curtain wall and recessed entrance. The roof profile and steelwork follow the engineers’ description and Fatra’s view of the gallery roof. [ATIP architectural photographs](https://atip.cz/reference/o2-arena/) · [ČKAIT roof structure](https://30let.ckait.cz/stavba-04-ocelova-konstrukce-zastreseni-o2-areny.html) · [Fatra gallery roof photograph](https://www.fatra.cz/en/news/fatrafol-at-the-o2-arena-in-prague)
 
+## Chodovská tvrz
+
+The roof and wall outline come from IPR Praha’s CityGML building `_177157` on sheet `BD3_Prah_5-4`. OpenStreetMap way `29208804` records the northwest gate screens and the approach to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/way/29208804)
+
+The district’s aerial photograph and views of the gate and courtyard guided the plaster panels, glazed arches, roof vents and chimneys. Window spacing and small roof fittings are approximations. All materials were generated for the model. [Praha 11 aerial photograph](https://www.50letjiznihomesta.cz/images/location-chodovska-tvr.jpeg) · [Entrance photograph](https://foto.turistika.cz/foto/46438/66772/full_f0027c_pc270035.jpg) · [Courtyard photograph](https://d48-a.sdn.cz/d_48/c_img_QQ_s/9ZQE66.jpeg) · [Vojtěch Kašpar’s architectural history and exterior photographs](https://www.prazskyprehled.cz/clanek/10005/goticka-tvrz-a-stredoveke-osidleni-chodova)
+
 ## Dejvice and Vinohrady
 
 Hotel International adapts the hotel wings and lower tower from IPR Praha’s CityGML sheet `BD3_Prah_7-0`. Exterior photographs guided the entrance portico, upper lantern and star. [Hotel International Prague](https://commons.wikimedia.org/wiki/File:Hotel_International_Prague.jpg) · [Hotel International Praha Dejvice](https://commons.wikimedia.org/wiki/File:Hotel_International_Praha_Dejvice.jpg)
