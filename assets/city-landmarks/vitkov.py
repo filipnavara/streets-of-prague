@@ -308,6 +308,9 @@ def finish(mesh):
         walls.append(rings(box(START + 1, y0, END, y1)))
     # Slab and columns, rather than the survey's solid box across the south path.
     canopy = box(79.2, -26.88, 89.22, -12.95)
+    # The full-city OSM roof runs to x=89.55. Clear both ends beyond the
+    # last collision cell while retaining the hall wall behind the portico.
+    canopy_path = box(78.2, -27.15, 90.22, -12.95)
     slab(mesh, canopy, 4.64, 5.29, STONE)
     mesh.face([at(p, 4.64) for p in ring(canopy)[::-1]], "coping")
     for x in (79.74, 88.68):
@@ -328,7 +331,7 @@ def finish(mesh):
     upper = LANDING.union(flights[0]).union(flights[1]).buffer(-0.18, join_style="mitre").difference(PLINTH)
     return {
         "walkingFloor": {
-            "pavement": [rings(box(left, -13.6, right, 13.6)), rings(canopy), *[rings(p) for p in flights]],
+            "pavement": [rings(box(left, -13.6, right, 13.6)), rings(canopy_path), *[rings(p) for p in flights]],
             "walls": walls,
         },
         "vitkovTerrace": {
