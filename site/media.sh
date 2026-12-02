@@ -39,9 +39,6 @@ ffmpeg -v error -y -i trailer/release.mp4 -vf scale=1280:-2 -c:v libx264 -preset
 # The card that link previews show (Open Graph / Twitter) is not made here. It is
 # site/media/og.jpg, copied to public/og.jpg because the game's page needs it at its own
 # address: a 1200x630 JPEG
-# (not every site that unfurls links reads WebP) scaled from a 1800x945 shot over Old Town
-# Square (scene.mjs --size 1800x945 --graphics high --date 06-20: t.go('staromak'),
-# 18:00, clear, t.camera({ at: [50.0873, 14.4206], height: 120, tilt: 55, heading: 330,
-# level: true }), the HUD hidden, ten seconds for the tiles and people to load). The same
-# shot, as site/media/old-town-square.webp, is the README's picture. Shoot both again when
-# the look of the city changes.
+# (not every site that unfurls links reads WebP) cut from a straight-down shot over
+# Malostranské náměstí (scene.mjs: t.camera({ at: 'malostranske', height: 260, tilt: 0 }),
+# midday, clear, summer, the HUD hidden). Shoot it again when the look of the roofs changes.
