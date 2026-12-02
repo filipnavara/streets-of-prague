@@ -5,12 +5,13 @@ import type { DriveEdge, ParkingOrientation } from './network.ts';
 import type { Point2, Polygons, Bounds } from './map/geo.ts';
 import { clearanceSteps, finish, parkingObstacleClearance, type ParkingObstacle } from './parkingClearance.ts';
 import { Demand, occupancy } from './parkingDemand.ts';
+import { difference } from 'polyclip-ts';
 import type { DemandBuilding, Floors } from './parkingDemand.ts';
 
 type BayOrientation = Exclude<ParkingOrientation, 'no'>;
 interface ParkingSection {
   code: string; category: string; spaces: number; occDay?: number; occNight?: number;
-  inside: number; polys: Polygons;
+  inside: number; polys: Polygons; bays?: Polygons;
 }
 interface LocatedSection extends ParkingSection { box: Bounds }
 interface ParkingData {
@@ -66,6 +67,37 @@ export class Zones {
     }
     return null;
   }
+
+  // A published technical strip takes precedence over the generic kerb fallback
+  // throughout its occupancy section, including the opposite side of the street.
+  detailedAt(x: number, y: number) {
+    return this.sections.some(s => s.bays !== undefined && x >= s.box[0] && y >= s.box[1]
+      && x <= s.box[2] && y <= s.box[3] && s.polys.some(r => inPoly(x, y, r)));
+  }
+
+  allows(x: number, y: number) {
+    if (!this.detailedAt(x, y)) return true;
+    return this.sections.some(s => s.bays?.some(r => inPoly(x, y, r)));
+  }
+}
+
+// Replace only the mapped areas covered by detailed data. Preserve private lots
+// and unregulated parking outside those sections, including polygon holes.
+export function technicalParking<T extends ParkingData>(data: T, zones: Zones): T {
+  const detailed = zones.sections.filter(s => s.bays !== undefined);
+  if (!detailed.length) return data;
+  const coverage = detailed.flatMap(s => s.polys);
+  const original = data.lots ?? (data.areas.parking ?? []).map(rings => ({ o: null, rings }));
+  const lots = original.flatMap(lot => (difference([lot.rings], coverage) as Polygons).map(rings => ({ ...lot, rings })));
+  for (const s of detailed) for (const rings of s.bays!) {
+    // The public feed omits orientation. Preserve the overlapping lot's tagged
+    // or inferred layout: splitting a wide perpendicular lot into 5 m strips
+    // must not turn its cars diagonally. Otherwise infer from the new strip.
+    const r = rings[0], x = r.reduce((a, p) => a + p[0], 0) / r.length, y = r.reduce((a, p) => a + p[1], 0) / r.length;
+    const mapped = original.find(lot => inPoly(x, y, lot.rings));
+    lots.push({ o: mapped ? mapped.o ?? guess(stripWidth(mapped.rings[0])) : null, rings });
+  }
+  return { ...data, lots, areas: { ...data.areas, parking: lots.map(lot => lot.rings) } };
 }
 
 // Angled bays: how far the cars turn from the kerb, and their spacing along it.
@@ -131,7 +163,7 @@ export function kerbPaint(edges: DriveEdge[], zones: Zones, box: Bounds, mapped:
     for (let i = 0; i <= n; i++) {
       const q = line.at(KERB_ROW_END + (span * i) / n);
       const x = q.x + Math.sin(q.ang) * offset, y = q.y - Math.cos(q.ang) * offset;
-      const here = x < x0 || x > x1 || y < y0 || y > y1 || mapped.some((rings) => inPoly(x, y, rings)) || nearCrossing(x, y) ? null : zones.at(x, y)?.category ?? null;
+      const here = x < x0 || x > x1 || y < y0 || y > y1 || zones.detailedAt(x, y) || mapped.some((rings) => inPoly(x, y, rings)) || nearCrossing(x, y) ? null : zones.at(x, y)?.category ?? null;
       if (here !== cat) {
         // Keep the line going to where the next stretch starts.
         if (cat && run.length) run.push([x, y]);
@@ -176,6 +208,8 @@ export function parkingSigns(edges: DriveEdge[], zones: Zones, box: Bounds, cros
       const at = KERB_ROW_END + (span * i) / n, q = line.at(at);
       const x = q.x + Math.sin(q.ang) * offset, y = q.y - Math.cos(q.ang) * offset;
       const section = zones.at(x, y);
+      const bx = q.x + Math.sin(q.ang) * kerb * side, by = q.y - Math.cos(q.ang) * kerb * side;
+      if (!zones.allows(bx, by)) { code = null; continue; }
       const here = section && ['RES', 'MIX', 'VIS'].includes(section.category) ? section : null;
       if ((here?.code ?? null) !== code) { code = here?.code ?? null; since = -Infinity; }
       if (!here || at - since < PARKING_SIGN_EVERY || line.length - KERB_ROW_END - at < PARKING_SIGN_LEAST) continue;
@@ -530,7 +564,7 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
 
   const bySection = new Map<LocatedSection, ParkingSlot[]>(), free: ParkingSlot[] = [];
   for (const s of slots(data, edges)) {
-    if (!inside(s.x, s.y)) continue;
+    if (!inside(s.x, s.y) || !zones.allows(s.x, s.y)) continue;
     const z = zones.at(s.x, s.y);
     if (!z) { free.push(s); continue; }
     if (!bySection.has(z)) bySection.set(z, []);
@@ -562,6 +596,7 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
   // corner, and as often as not a delivery van. Where the street is too narrow for
   // the kerb, the residents' cars stand there in a row, as many as the buildings call for.
   for (const s of pavementSlots(edges, r)) {
+    if (zones.detailedAt(s.x, s.y)) continue;
     if (!inside(s.x, s.y) || r() > (s.only && !s.corner ? taken(s) : s.corner ? 0.2 : 0.07) || crowded(s.x, s.y, s.only ? 4.8 : 5.5)) continue;
     const n = cars.length;
     if (place(s, r() < (s.only ? 0.08 : 0.45) ? (r() < 0.4 ? 'smallvan' : 'van') : randomType(r))) onPavement.set(cars[n], { edge: s.edge, s: s.s });

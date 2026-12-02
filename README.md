@@ -110,6 +110,7 @@ libraries to `dist/licenses.txt`.
 - Outdoor stairs: the stairway outlines and their surveyed edges in Digitální technická mapa kraje,
   datový podklad © [IPR Praha](https://geoportalpraha.cz/), CC BY.
 - Paid-parking sections and occupancy: [TSK Praha](https://zps.tsk-praha.cz/).
+- Detailed paid-parking strips: TSK data published by [IPR Praha](https://gs-pub.praha.eu/arcgis/rest/services/dop/placene_parkovani/MapServer/6), CC BY 4.0.
 - Street lamps, manhole covers, storm drains and traffic-light poles: the surface marks
   of the archived utility map (DTMP_CUR_TMISZNAK_B), datový podklad ©
   [IPR Praha](https://geoportalpraha.cz/), CC BY.

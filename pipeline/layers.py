@@ -447,6 +447,38 @@ def add_moravkova_frontage(tile):
                                  "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]})
 
 
+def assemble_parking(area: str) -> dict:
+    """Update paid-parking sections without reassembling unrelated map layers.
+
+    The geometry build timestamp and road-fit.json stay paired. A parking refresh
+    has its own timestamp, and never revalidates or drops cached visual layers.
+    """
+    meta = read_meta(area)
+    out = OUT / f"{area}_now"
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    if index.get("format") != FORMAT or any(index.get(k) != meta.get(k) for k in
+                                           ("area", "tile", "cols", "rows", "origin", "size", "bbox_wgs84")):
+        raise ValueError("Parking-only assembly requires an existing map with the same format and tile grid")
+    written = 0
+    for ci, cj in chunks(meta):
+        parking = read_chunk(area, "parking", ci, cj)["tiles"]
+        for i, j in chunk_tiles(meta, ci, cj):
+            path = out / "tiles" / f"{i}_{j}.json"
+            if not path.exists():
+                continue
+            sections = parking.get(f"{i}_{j}", {}).get("sections", [])
+            tile = json.loads(path.read_text(encoding="utf-8"))
+            if tile.get("sections", []) == sections:
+                continue
+            tile["sections"] = sections
+            written += write(path, dumps(tile))
+    index["parkingInTiles"] = bool(meta.get("parking"))
+    index["parkingBuilt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    write(out / "index.json", dumps(index))
+    print(f"{area}: parking sections updated in {written} tiles; other layers preserved", flush=True)
+    return index
+
+
 def assemble(area: str, strict=False) -> dict:
     """Write the game's tiles, index.json and names.json from the layers, then the road
     fit over them (road_fit.after_assemble), which must carry the same build."""

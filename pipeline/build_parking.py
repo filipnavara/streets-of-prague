@@ -24,6 +24,7 @@ from shapely.geometry import box, shape
 from shapely.ops import transform
 
 from osm_area import AREAS, OUT, _polys, _rings
+import parking_geometry
 
 SRC = Path(os.environ.get("PARKING_DATA", Path(__file__).parent / ".cache" / "parking"))
 NAME = re.compile(r"^(P\d+)-OB_(\d{6})([DNP])_NA\.json$")  # D day, N night, P weekdays outside paid hours
@@ -57,6 +58,7 @@ def main(area: str = "ujezd") -> None:
     x1, y1 = tf.transform(e, n)
     clip = box(x0, y0, x1, y1)
     bbox = box(w, s, e, n)
+    technical = parking_geometry.sections(tf, clip)
 
     found = latest(SRC.glob("P*-OB_*_NA.json"))
     if not found:
@@ -83,6 +85,8 @@ def main(area: str = "ujezd") -> None:
                 "occNight": night.get(p["CODE"], {}).get("Obs"),
                 "inside": round(inside.area / local.area, 3),  # share of the section in the area
                 "polys": [_rings(q) for q in _polys(inside)],
+                **({"bays": [_rings(q) for g in technical[p["CODE"]] for q in _polys(g)]}
+                   if technical is not None and p["CODE"] in technical else {}),
             })
 
     out = {"area": area, "source": "TSK Praha, zóny placeného stání", "months": sorted(months), "sections": sections}

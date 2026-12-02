@@ -18,6 +18,8 @@
 - TSK's paid-parking counts (build_parking.py): the newest month of every district,
   from the copy kept in github.com/jonasjancarik/parkovani-praha (TSK's own server
   needs a login), into .cache/parking/.
+- Detailed technical parking strips: the public IPR/TSK service, in native
+  S-JTSK coordinates, into .cache/parking/technical-sections.json.
 
 Everything else (IPR's buildings, terrain, aerial photos and photo mesh, PID's
 timetables, the bike feeds) is downloaded by the step that needs it.
@@ -34,6 +36,7 @@ from pathlib import Path
 import requests
 
 import dtm
+import parking_geometry
 from build_parking import NAME, latest
 
 CACHE = Path(__file__).parent / ".cache"
@@ -143,6 +146,7 @@ def surface_model():
 
 
 def parking():
+    parking_geometry.download(refresh=True)
     tree = requests.get(f"https://api.github.com/repos/{PARKING_REPO}/git/trees/main?recursive=1",
                         headers=HEADERS, timeout=120)
     tree.raise_for_status()
@@ -158,7 +162,7 @@ def parking():
         _download(f"https://raw.githubusercontent.com/{PARKING_REPO}/main/{f.as_posix()}", path)
         got += 1
     keep = {f.name for f in wanted}
-    for old in PARKING.glob("*.json"):
+    for old in PARKING.glob("P*-OB_*_NA.json"):
         if old.name not in keep:
             old.unlink()
     print(f"parking: {len(wanted)} files for {len(latest(files))} districts ({got} new) in {PARKING}")

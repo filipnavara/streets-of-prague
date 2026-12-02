@@ -68,6 +68,7 @@ export interface MapIndex extends GeoData {
   rails: { kind: string; pts: Point2[] }[];
   graphs?: boolean;
   parkingInTiles?: boolean;
+  parkingBuilt?: string; // parking-only refresh; built remains the geometry/road-fit version
   leaving?: boolean; // leaving.json lists the streets that run on past the map's edge
   ipr?: boolean;
   iprRef?: number;
@@ -92,6 +93,7 @@ export interface TileSection {
   occNight?: number;
   share: number;
   polys: Polygons;
+  bays?: Polygons; // public IPR/TSK technical strips; polys remain occupancy coverage
 }
 
 export interface TilePassage { hw?: string; pts: Point2[]; w: number }

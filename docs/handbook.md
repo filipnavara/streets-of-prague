@@ -3084,6 +3084,23 @@ record the measurements, merge decisions and pending landmark asset activation.
   measured occupancy cars (day or night), placed in OSM's parking lanes and lots and
   then along the kerb (`src/parking.ts`). The game checks the terrain under each
   parked car and skips places steeper than 30% across or 40% along the car.
+  Where public IPR/TSK technical parking strips are available, their polygons replace
+  approximate OSM parking areas within the occupancy section. Cars and painted
+  outlines use those strips; additional kerbside rows, their paint and pavement
+  parking are suppressed there. The broad occupancy polygons still determine demand,
+  not which side of a street permits parking. The public feed omits orientation;
+  overlapping OSM orientation is retained, otherwise strip width determines it.
+  Zero paid-space strips and other regulation types are not filled with paid parking.
+  Refresh with `cd pipeline && uv run parking_geometry.py --refresh`, then
+  `uv run build_parking.py praha` and `uv run build_tiles.py praha --layers parking`.
+  `fetch_sources.py` refreshes the strips too. The snapshot is cached in
+  `.cache/parking/technical-sections.json`; fetch native EPSG:5514 and transform
+  locally, since the service's default WGS84 conversion is displaced here. These
+  are current published strips, while occupancy remains the latest downloaded month.
+  Without a cached snapshot, builds retain the original parking behaviour.
+  A parking-only build updates `sections` in the existing map tiles and records
+  `parkingBuilt` in the index. It keeps all other layers and the geometry build date,
+  so the existing road-height fit remains valid; it requires the same tile grid.
   Outside the paid zones (most of the east and
   south of the city and everything past the city limits) each spot's chance of a car
   comes from the buildings within about 60 m (`src/parkingDemand.ts`): the floor area

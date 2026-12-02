@@ -26,7 +26,7 @@ import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRaster
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
 import { loadFacadeAtlas } from './facades.ts';
 import type { Footprint } from './facades.ts';
-import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns } from './parking.ts';
+import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
 import { finish, parkingAisles } from './parkingClearance.ts';
 import { openWater } from './river.ts';
@@ -1740,6 +1740,9 @@ export class TileWorld {
     const hus = marks.find(l => l.name === 'hus');
     if (hus) t = memorialLawn(t, hus);
     if (marks.some(l => l.name === 'ambrozova' && l.home === k)) t = ambrozovaGarden(t, this.index);
+    // Broad paid sections supply demand; technical strips determine the parking areas.
+    const zones = new Zones({ sections: (t.sections || []).map((z) => ({ ...z, inside: z.share })) });
+    t = technicalParking(t, zones);
     const [x0, y0, x1, y1] = t.box;
     const data = { ...t, size: [x1 - x0, y1 - y0] as Point2, origin: [-x0, -y0] as Point2 };
     const geo = new Geo(data);
@@ -1748,8 +1751,6 @@ export class TileWorld {
     // between two buildings, an overhang on pillars), which you walk and drive under.
     const grounded = (b: { id?: string; minh?: number }) => !((b.minh ?? 0) >= RAISED)
       && !(b.id === 'way/1175378494' && marks.some(l => l.name === 'royal-palace'));
-    // The tile's paid-parking sections (clipped to it, with their share of spaces).
-    const zones = new Zones({ sections: (t.sections || []).map((z) => ({ ...z, inside: z.share })) });
     if (!this.available.has(k) || this.country?.partial(t.i, t.j)) {
       const ring = (r: Point2[]) => Math.abs(r.reduce((sum, p, n) => sum + p[0] * r[(n + 1) % r.length][1] - r[(n + 1) % r.length][0] * p[1], 0)) / 2;
       this.builtUp.set(k, t.buildings.reduce((sum, b) => sum + (b.own ? ring(b.rings[0]) : 0), 0) / (this.T * this.T));

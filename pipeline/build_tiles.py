@@ -299,6 +299,8 @@ def load_sections(area):
             polys = [Polygon(r[0], r[1:]) for r in sec["polys"]]
             full = sum(p.area for p in polys) / max(sec["inside"], 1e-6)
             meta = {k: sec.get(k) for k in ("code", "category", "spaces", "occDay", "occNight")}
+            if "bays" in sec:
+                meta["bays"] = sec["bays"]
             sections.append((meta, polys, full))
     return sections
 
@@ -470,7 +472,11 @@ def build_chunk(job):
                 parts = [q for p in polys for q in _polys(p.intersection(bx))]
                 a = sum(q.area for q in parts)
                 if a > 1:
-                    found.append({**sec_meta, "share": round(a / full, 4), "polys": [_rings(q) for q in parts]})
+                    detail = {}
+                    if "bays" in sec_meta:
+                        detail["bays"] = [_rings(q) for r in sec_meta["bays"]
+                                          for q in _polys(Polygon(r[0], r[1:]).buffer(0).intersection(bx))]
+                    found.append({**sec_meta, **detail, "share": round(a / full, 4), "polys": [_rings(q) for q in parts]})
             if found:
                 layer[f"{i}_{j}"] = {"sections": found}
         out["parking"] = {"tiles": layer}
@@ -616,7 +622,10 @@ def main() -> None:
     worker_wall = time.perf_counter() - started
     assembly_started = time.perf_counter()
     if not args.no_assemble:
-        layers.assemble(area)
+        if wanted == {"parking"}:
+            layers.assemble_parking(area)
+        else:
+            layers.assemble(area)
     build_cache.report_times(f"{area} build_tiles", {"prepare": prepared, "workers": worker_wall,
                              "assembly": time.perf_counter() - assembly_started,
                              "total": time.perf_counter() - command_started})
