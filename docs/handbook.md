@@ -1411,6 +1411,8 @@ The metro ride uses its overhead cutaway camera.
   more densely around existing crowns, leaving open grass between stands and beside paths.
   Low drifts follow some stretches of mapped park paths, set back from the walking
   surface. A few have cream or blush flower heads in late April and early May.
+  At the front of the border, creeping blue flowers alternate with taller violet
+  spires. Their leaves follow the slope and the blooms follow the flower-bed season.
   Neighbouring shrubs overlap. Leaf fans fill the lower forks, with shorter twigs
   and individual leaves showing at the irregular outer tips. The overhead view draws
   only the larger sprays. Conifers have whorls of spruce boughs over their plain tiers

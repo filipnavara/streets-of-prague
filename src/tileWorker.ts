@@ -616,6 +616,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
       case 'land': {
         const result = land(event.data.data);
         const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
+        if (result.trees.perennials) buffers.push(result.trees.perennials.buffer);
         buffers.push(...result.furniture.matrices.map(a => a.buffer));
         if (result.signs) buffers.push(...Object.values(result.signs).map(a => a.buffer));
         if (result.directions) buffers.push(...Object.values(result.directions).map(a => a.buffer));

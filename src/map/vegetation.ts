@@ -45,7 +45,7 @@ export const BIRCH_YEAR = 1.75; // exactly representable alongside the packed st
 // that comes STEM.span times how long a broadleaf's trunk is (STEM).
 // `outlines`: OUTLINE numbers each, how far the crown reaches (1 its radius) in each
 // direction of its own frame (turned with the instance), for the shader (outlineAt).
-export interface TreeInstances { matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number }
+export interface TreeInstances { perennials?: Float32Array; matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number }
 // A broadleaf crown this wide (radius, m) and more is drawn with more, smaller tufts
 // (bigCrownGeometry): a big old tree's crown is many clumps, not a small one's few blown up.
 export const BIG_CROWN = 5;
@@ -232,7 +232,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   }
   // (The neighbours' crowns have done their work: the gardens and the rest see only the tile's own.)
   trees.splice(0, trees.length, ...trees.filter((t) => !t[5]));
-  gardenTrees(geo, grid, trees, standing);
+  const perennials = gardenTrees(geo, grid, trees, standing, height);
   if (canopy) canopyTrees(geo, grid, trees, standing);
   // Surveyed groups of shrubs, filled from a lattice fixed to the map, and the single ones.
   // A tile with very large shrubberies gets fewer, larger shrubs: never more than MAX_BUSHES.
@@ -331,7 +331,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     // (How long its trunk is, for the shader: see STEM.)
     if ((kind === 1 || kind === 2) && rad > 0) yearly[i] += STEM.span * Math.min(STEM.most, Math.round(h / (rad * deep) / STEM.step));
   });
-  return { matrices, colours, yearly, outlines, count: trees.length, big, shrubs, conifers };
+  return { matrices, colours, yearly, outlines, perennials, count: trees.length, big, shrubs, conifers };
 }
 
 
@@ -340,7 +340,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
 // the trees already there, fewer than in a park. Each spot's own random numbers come
 // from where it is, so a garden looks the same every time it loads, whatever else
 // the tile has.
-function gardenTrees(geo: Geo<TreeTileData>, grid: Grid, trees: Tree[], standing: Standing) {
+function gardenTrees(geo: Geo<TreeTileData>, grid: Grid, trees: Tree[], standing: Standing, height: (x: number, y: number) => number) {
   // The trees already placed, in 8 m cells, to keep new ones apart from them.
   const CELL = 8, near = new Map<number, number[]>();
   const key = (i: number, j: number) => i * 65536 + j;
@@ -424,15 +424,51 @@ function gardenTrees(geo: Geo<TreeTileData>, grid: Grid, trees: Tree[], standing
   const areas = geo.data.areas;
   if (!areas.park?.length) return;
   const inPark = onPolygons(areas.park);
+  const plants: number[] = [];
+  const occupied = new Set<number>();
+  // Each clump covers about a metre. Let neighbouring leaves meet while avoiding
+  // duplicate plants where a path has several overlapping surface polygons.
+  const plant = (x: number, y: number, scale: number, g: () => number) => {
+    if (!inPark(x, y) || grid.at(x, y) !== PARK) return;
+    const reach = 0.94 * scale;
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4;
+      if (grid.at(x + Math.cos(a) * reach, y + Math.sin(a) * reach) !== PARK) return;
+    }
+    const key = Math.floor(x / 0.85) * 65536 + Math.floor(y / 0.85);
+    if (occupied.has(key)) return;
+    const east = (height(x + reach, y) - height(x - reach, y)) / (2 * reach);
+    const north = (height(x, y + reach) - height(x, y - reach)) / (2 * reach);
+    if (Math.hypot(east, north) > 0.7) return;
+    occupied.add(key);
+    const kind = valueNoise(x, y, 8, 0x7ab5) + 0.14 * g() > 0.57 ? 1 : 0;
+    plants.push(x, height(x, y), y, g() * Math.PI * 2, scale, kind, east, north);
+  };
   for (const kind of ['path', 'dirt', 'pavement']) for (const rings of geo.data.roads[kind] ?? []) {
     const rim = rings[0];
     if (!rim?.length) continue;
-    let carry = 1.5;
+    let carry = 1.5, cover = 0.65;
     for (let i = 0; i < rim.length; i++) {
       const [x, y] = rim[i], [ex, ey] = rim[(i + 1) % rim.length];
       const length = Math.hypot(ex - x, ey - y);
       if (length === 0) continue;
       const ux = (ex - x) / length, uy = (ey - y) / length;
+      while (cover < length) {
+        const px = x + cover * ux, py = y + cover * uy;
+        const drift = valueNoise(px, py, 15, 0x7d13);
+        cover += drift > 0.49 ? 0.95 : 1.65;
+        if (drift < 0.34) continue;
+        const g = rng(Math.imul(Math.floor(px * 16), 19349663) ^ Math.imul(Math.floor(py * 16), 83492791));
+        for (const side of [-1, 1]) {
+          const depth = 1.18 + 0.72 * g();
+          plant(px - side * uy * depth, py + side * ux * depth, 0.87 + g() * 0.43, g);
+          if (drift > 0.52) {
+            const back = depth + 0.65 + g() * 0.75;
+            plant(px + ux * 0.47 - side * uy * back, py + uy * 0.47 + side * ux * back, 0.87 + g() * 0.48, g);
+          }
+        }
+      }
+      cover -= length;
       while (carry < length) {
         const px = x + carry * ux, py = y + carry * uy;
         const patch = valueNoise(px, py, 19, 0x7d13);
@@ -452,6 +488,7 @@ function gardenTrees(geo: Geo<TreeTileData>, grid: Grid, trees: Tree[], standing
       carry -= length;
     }
   }
+  return plants.length ? new Float32Array(plants) : undefined;
 }
 
 // The cells of a tile's canopy layer (CanopyCells), row by row from the south.

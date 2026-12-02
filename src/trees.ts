@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { STREET_QUALITY } from './streetQuality.ts';
+import { ParkPerennials } from './map/parkPerennials.ts';
 import { SEASON } from './shading.ts';
 import { inStreetCone } from './streetView.ts';
 import { send } from './gpu.ts';
@@ -75,6 +76,7 @@ export class TreePool {
   readonly pages: Page[] = [];
   readonly leases = new Map<string, Page[]>();
   readonly growth = [0, 0, 0, 0];
+  private readonly perennials = new ParkPerennials();
   private readonly factory = treePageFactory();
   private readonly capacity: PerKind;
   private disposed = false;
@@ -89,7 +91,7 @@ export class TreePool {
     this.group.updateMatrix();
     this.group.updateMatrixWorld(true);
     scene.add(this.group);
-    this.group.add(this.litter.group);
+    this.group.add(this.litter.group, this.perennials.group);
   }
 
   private create(kind: TreeKind, overflow: boolean) {
@@ -173,10 +175,13 @@ export class TreePool {
         mesh.computeBoundingSphere();
         mesh.visible = true;
       }
-      this.leases.set(tileKey, acquired);
+      this.perennials.add(tileKey, instances.perennials);
       this.litter.add(tileKey, instances);
+      this.leases.set(tileKey, acquired);
       return acquired;
     } catch (error) {
+      this.perennials.remove(tileKey);
+      this.litter.remove(tileKey);
       for (const page of acquired) this.release(page);
       throw error;
     }
@@ -364,6 +369,7 @@ export class TreePool {
   private canopyShapes: THREE.BufferGeometry[] | null = null;
   private canopyOn = false;
   canopy(on: boolean, street = false) {
+    this.perennials.season();
     on &&= CANOPY_LEAVES.value;
     // (From the street the shrubs and conifers have theirs at every tier, as the trees have their own models there.)
     const shrubs = (on || (street && STREET_TREES.value)) && !!streetMaterial;
@@ -401,6 +407,7 @@ export class TreePool {
     for (const page of pages) this.release(page);
     this.leases.delete(tileKey);
     this.litter.remove(tileKey);
+    this.perennials.remove(tileKey);
   }
 
   stats() {
@@ -419,6 +426,7 @@ export class TreePool {
     this.disposed = true;
     this.group.removeFromParent();
     this.litter.dispose();
+    this.perennials.dispose();
     for (const page of this.pages) {
       page.mesh.geometry.dispose();
       page.mesh.dispose();

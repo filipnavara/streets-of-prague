@@ -169,7 +169,7 @@ export interface LandResult {
   // The tile's traffic signs on their posts as one geometry (map/signs.ts), or none.
   signs: import('./map/signs.ts').SignArrays | null;
   directions: import('./map/directions.ts').DirectionArrays | null; // the direction plates and boards
-  trees: { matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number };
+  trees: { perennials?: Float32Array; matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number };
   walls: { position: Float32Array; normal: Float32Array };
   fences: FenceBuffers;
   sheds: ShedBuffers;
