@@ -50,5 +50,27 @@ class GuardRailTests(unittest.TestCase):
         self.assertEqual(len([ln for ln in got if ln.coords[0][1] < 0]), 1)
 
 
+    def test_a_mapped_barrier_along_a_bridge_is_on_its_deck(self):
+        # Untagged in the map, but beside the bridge's carriageway: it would stand
+        # across the street under the bridge.
+        along = LineString([(0, 4.8), (200, 4.8)])
+        self.assertEqual(self.rails(skip=True, mapped=[along]), [])
+
+    def test_a_barrier_on_the_road_under_a_bridge_stays(self):
+        under = LineString([(100, -40), (100, 40)])
+        self.assertEqual(self.rails(skip=True, mapped=[under]), [under])
+
+    def test_a_mapped_barrier_keeps_its_stretch_off_the_bridge(self):
+        # Along the bridge's last 50 m and on along the embankment past its end.
+        bridge = LineString([(0, 0), (100, 0)])
+        rail = LineString([(50, 4.8), (200, 4.8)])
+        got = barriers.guard_rails([bridge], ["primary"], SIDES, [True], [surface(bridge, 4.0)], [rail])
+        self.assertEqual(len(got), 1)
+        self.assertAlmostEqual(got[0].coords[-1][0], 200)
+        # Clear of the deck's end by what counts as beside it.
+        self.assertGreater(got[0].coords[0][0], 100)
+        self.assertLess(got[0].coords[0][0], 100 + 4.0 + barriers.BESIDE_DECK + barriers.PIECE)
+
+
 if __name__ == "__main__":
     unittest.main()
