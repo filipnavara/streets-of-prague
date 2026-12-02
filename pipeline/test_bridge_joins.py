@@ -7,6 +7,13 @@ from bridge_joins import apply_spans, landing
 
 
 class BridgeJoins(unittest.TestCase):
+    def test_shallow_apron_reaches_past_a_steep_landing_grade(self):
+        road = LineString([(0, 0), (22, 0)])
+        def ground(pts):
+            rise = np.clip(pts[:, 0] - 8, 0, 4) * 0.08
+            return np.where((pts[:, 0] < 4) & (pts[:, 1] > 1), 241.2, 242 + rise)
+        self.assertEqual(landing(road, 5, 242, ground, shallow=True), (12.0, 242.32))
+
     def test_shallow_landing_meets_both_sides_even_if_centre_is_already_level(self):
         road = LineString([(0, 0), (22, 0)])
         ground = lambda pts: np.where((pts[:, 0] < 4) & (pts[:, 1] > 1), 241.2, 242.0)

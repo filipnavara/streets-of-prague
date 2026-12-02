@@ -2261,6 +2261,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   recovers within 16 m, the deck and the driving graph can continue to that landing.
   A shallow gap along one side needs no raised pad: both sides must meet the
   deck within 0.2 m, followed by a short graded apron onto the supported road.
+  The apron ends where the next two metres have a compatible grade. The terrain
+  mesh follows that new transition across all lanes, including changes of level
+  partway along a driving edge.
   The lower street keeps its terrain. To compare map builds, run
   `node scripts/check-bridge-decks.mjs praha --ride-joins --save joins.json`.
   Its ride check ranks joins by how much the pitch over a 4 m span changes in 2 m of travel.
