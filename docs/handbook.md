@@ -3738,7 +3738,11 @@ and unpacked by the game. The caches (OSM extract and IPR sheets) are about
 
 ## Deploying
 
-The mbxp beta site at <https://beta.streetsofprague.com> runs from mbxp.
+The beta at <https://beta.streetsofprague.com> runs on Cloudflare, not mbxp.
+Deploy it with `scripts/deploy-cloudflare-beta.sh`.
+
+The old mbxp deployment remains available through `scripts/deploy-mbxp.sh`,
+but the public beta address no longer points to it.
 <https://streets-beta.jonasjancarik.cz> remains an alternate address.
 `scripts/deploy-mbxp.sh` builds committed code, syncs `public/data/` from this
 machine, and restarts the `streets-of-prague` container on `127.0.0.1:3017`.
@@ -3755,7 +3759,7 @@ all: the beta then reads the one production serves (`deploy/data-version`, from
 The `urad-ai-poc` tunnel routes the hostname there. `scripts/httpd.conf` gives
 JSON the content type Cloudflare needs for compression.
 
-Since 8 November 2026 the beta can run on Cloudflare too, which is where
+Since 8 November 2026 the beta runs on Cloudflare, which is where
 beta.streetsofprague.com points now: `scripts/deploy-cloudflare-beta.sh` deploys any
 committed code (no release) as the assets-only Worker `streets-of-prague-beta`, and
 uploads the local map to R2 as `beta-<id>`, with the same fingerprint as on mbxp, unless

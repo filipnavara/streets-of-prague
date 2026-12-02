@@ -8,3 +8,5 @@
   short. How the game works, the URL options, the pipeline and deploying go in
   `docs/handbook.md` (formerly the README); credits stay in the README.
 - `docs/evidence/` and `screenshots/` are local working records and aren't committed.
+
+- Beta is hosted on Cloudflare, not MBXP. Use `scripts/deploy-cloudflare-beta.sh` for <https://beta.streetsofprague.com>.

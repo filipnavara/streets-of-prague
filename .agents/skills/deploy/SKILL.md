@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: How to put Streets of Prague online, on the mbxp beta (beta.streetsofprague.com) and on production at Cloudflare (play.streetsofprague.com), which script to run in which situation, in what order, and what to check afterwards. Use when the user asks to deploy, ship, publish, release, cut a version, update the beta or production, upload new map data, or roll back a bad deploy or a bad map.
+description: How to put Streets of Prague online, on the Cloudflare beta (beta.streetsofprague.com; no longer mbxp) and on production at Cloudflare (play.streetsofprague.com), which script to run in which situation, in what order, and what to check afterwards. Use when the user asks to deploy, ship, publish, release, cut a version, update the beta or production, upload new map data, or roll back a bad deploy or a bad map.
 ---
 
 # Deploying Streets of Prague
