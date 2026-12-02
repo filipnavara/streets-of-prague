@@ -18,8 +18,8 @@
 // than about 15 % sends you over the bars. The handbrake button is the back brake alone: it
 // locks the back wheel and skids, stopping you gently.
 //
-// A bicycle is pedalled: about 250 W, so its speed comes from the road's gradient and the
-// air (about 32 km/h on the level, 12 up an 8 % street, and over 50 coasting down one).
+// A bicycle is pedalled: extra power at low speed gets it moving briskly, tapering
+// back to 250 W by 29 km/h so level cruising stays around 32 km/h.
 //
 // Kerbs: met nearly head-on the wheel rides up them with a bump, unless you hit one fast
 // (over about 22 km/h on a bicycle, 36 on a motorbike) or it's a much higher step, which
@@ -45,9 +45,9 @@ const KERB = 0.12; // m (kerbDrop.ts)
 const CARE = 0.88;
 // Seconds over the tyres' grip before they let go.
 const SLIDE = 0.12;
-// The bicycle: the rider's power (W), the air's drag area (m², with the rider) and the
-// tyres' rolling resistance.
-const PEDAL = 250, CDA = 0.45, ROLLING = 0.006;
+// The bicycle: cruising power and an extra push (W) up to 5 m/s, fading out at 8 m/s;
+// the air's drag area (m², with the rider) and the tyres' rolling resistance.
+const PEDAL = 250, PEDAL_BOOST = 200, CDA = 0.45, ROLLING = 0.006;
 // How long (s) squeezing the brake levers fully takes.
 const SQUEEZE = 0.3;
 
@@ -76,7 +76,7 @@ export class TwoWheel {
     let drive = 0;
     if (throttle > 0 && vf > -0.3) {
       drive = spec.two === 'bike'
-        ? Math.min(S.accel, (PEDAL * (S.accel / spec.accel) * throttle) / (S.mass * Math.max(v, 1)))
+        ? Math.min(S.accel, ((PEDAL + PEDAL_BOOST * clamp((8 - v) / 3, 0, 1)) * (S.accel / spec.accel) * throttle) / (S.mass * Math.max(v, 1)))
         : S.accel * throttle * (1 - (v / S.vmax) ** 2);
       drive = Math.min(drive, room);
     }

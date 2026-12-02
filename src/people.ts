@@ -739,12 +739,14 @@ export class Crowd {
   }
 
   // `seen`: whether a spot is in view; out of it, nobody's walk or fall is animated.
-  update(dt: number, threats: Iterable<{ x: number; y: number; vx: number; vy: number }>, near?: Obstructions, seen: (x: number, y: number) => boolean = () => true, player?: PersonOnFoot) {
+  update(dt: number, threats: Iterable<{ x: number; y: number; vx: number; vy: number; spec?: { two?: 'bike' | 'moto' } }>, near?: Obstructions, seen: (x: number, y: number) => boolean = () => true, player?: PersonOnFoot) {
     const r = this.r;
     // All walkers see the same car positions during this step. Prepare speed,
     // direction and reach once per car rather than once per walker and car.
     let threatN = 0;
     for (const car of threats) {
+      // Bicycles don't provoke the running and jumping used to escape motor traffic.
+      if (car.spec?.two === 'bike') continue;
       const speed = Math.hypot(car.vx, car.vy);
       if (speed < 1.5) continue;
       const item = this.threatScan[threatN] ??= { x: 0, y: 0, ux: 0, uy: 0, reach2: 0, jump2: 0 };

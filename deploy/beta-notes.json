@@ -1,6 +1,7 @@
 {
   "after": "v0.13.0",
   "en": [
+    "Bikes pick up speed faster while keeping their usual cruising pace, and pedestrians no longer jump away from them",
     "More detailed Prague landmarks, walkable gateways and passages, and statues on the squares",
     "Markets, playgrounds, furnished balconies and varied life-size shop displays across the city",
     "Fuller park shrubs, flowering path borders, and detailed electric and gas streetlights",
@@ -43,6 +44,7 @@
     "The National Theatre, the Jan Hus Memorial and the Old Town Square landmarks, modelled in detail"
   ],
   "cs": [
+    "Kola se rychleji rozjíždějí při zachování obvyklé rychlosti jízdy a chodci před nimi už neuskakují",
     "Podrobnější pražské památky, průchozí brány a pasáže a sochy na náměstích",
     "Trhy, hřiště, zařízené balkony a rozmanité výlohy ve skutečné velikosti po celém městě",
     "Bohatší keře v parcích, kvetoucí záhony podél cest a detailní elektrické i plynové lampy",

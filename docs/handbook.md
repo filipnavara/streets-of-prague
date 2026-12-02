@@ -2375,7 +2375,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   behind it is clear. Traffic gives way to the right (`src/traffic.ts`) and stops at red
   lights; pedestrians on the footpath network who round its
   corners, step past parked cars and bikes in their way, leap out of the way of fast
-  cars and get knocked over, then get up again (`src/people.ts`). Traffic and
+  cars and get knocked over, then get up again (`src/people.ts`). Bicycles do not
+  make pedestrians run or leap away. Traffic and
   people live within about 330 m of the player.
   Pedestrians step round each other too, keeping right when they meet someone; on a
   path too narrow to pass they fall in behind someone slower, and when two meet in a
@@ -2465,8 +2466,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   and a shower starting mid-bend can slide it out. The brakes stop a motorbike from 50
   km/h in about 11 m and a bicycle from 25 in about 5.5 m; the handbrake button is the
   back brake alone, which skids. Braking hard down a street steeper than about 15 % sends
-  you over a bicycle's handlebars. A bicycle is pedalled at about 250 W: about 32 km/h on
-  the level, 19 up a 4 % street, 11 up 8 % and 8 up 12 %; downhill it coasts up to about
+  you over a bicycle's handlebars. Pedalling has an extra push at low speed: 450 W up
+  to 18 km/h, fading to the normal 250 W by 29 km/h. This gives quicker starts while
+  keeping level cruising around 32 km/h, with about 24 up a 4 % street, 19 up 8 % and
+  14 up 12 %; downhill it coasts up to about
   50. Stopped on a hill, the rider puts a foot down. Pedalling or accelerating takes it
   forward again after a light collision bounces it backwards, including uphill.
   Kerbs: a bump head-on, but riding straight at one faster than about 22 km/h on a

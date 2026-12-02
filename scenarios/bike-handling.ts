@@ -74,7 +74,9 @@ export default {
         t.check(`${type} drives forward after a light backwards bounce on a ${slope * 100}% hill`, typeof speed === 'number' && speed > 3, `${speed} km/h forwards`);
       }
       const level = sim('bike', { throttle: 1, secs: 60 }), up = sim('bike', { throttle: 1, slope: 0.08, secs: 60 });
-      t.check('a bicycle does about 32 km/h on the level and 11 up an 8 % street', level as number > 29 && level as number < 35 && up as number > 9 && up as number < 14, `${level}, ${up} km/h`);
+      t.check('a bicycle reaches a brisk pace within five seconds', sim('bike', { throttle: 1, secs: 5 }) as number >= 22);
+      t.check('a bicycle still cruises around 32 km/h on the level, with extra help uphill', level as number > 31 && level as number < 34 && up as number > 17 && up as number < 21, `${level}, ${up} km/h`);
+      t.check('the cruising speed does not cap coasting above 32 km/h', sim('bike', { kmh: 45, secs: 3 }) as number > 38);
       t.check('braking hard down 8 % is fine', typeof sim('bike', { throttle: -1, slope: -0.08, kmh: 30 }) === 'number');
       t.check('braking hard down 18 % throws you over the bars', sim('bike', { throttle: -1, slope: -0.18, kmh: 30 }) === 'over');
       const kerbs = {

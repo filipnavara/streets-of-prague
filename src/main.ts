@@ -2979,7 +2979,7 @@ async function main() {
         crowd.leap(p, -vy / m, vx / m);
       });
       bump(p, 0.3, (c, nx, ny) => {
-        if (c.speed > 3 && p.state !== 'down' && c.mode !== 'traffic') {
+        if (c.spec.two !== 'bike' && c.speed > 3 && p.state !== 'down' && c.mode !== 'traffic') {
           crowd.leap(p, nx, ny);
         }
       });
