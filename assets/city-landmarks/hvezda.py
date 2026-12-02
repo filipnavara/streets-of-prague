@@ -179,7 +179,8 @@ def walls(mesh):
         facade(mesh, valley, end, valley, i, i == 0)
         return_wall = plane_at(mesh, (a + b) / 2, unit(b - a), np.linalg.norm(b - a), -4, 11.82)
         x = np.mean(return_wall.shape.bounds[::2])
-        window(return_wall, x, 6.87)
+        # On the entrance axis the sill sits just above the vestibule's copper ridge.
+        window(return_wall, x, 5.67 if i == 0 else 6.87)
         if i:
             window(return_wall, x, 0.99, grated=True)
             vent(return_wall, x, -0.01)
@@ -272,9 +273,12 @@ def decorate(face, index, kind, ring, ident):
 
 
 def porch(face):
-    a, _, b, _ = face.shape.bounds
+    a, _, b, top = face.shape.bounds
     x = (a + b) / 2
     sill = 0.52
+    for corner in (a + 0.065, b - 0.065):
+        rod(face.mesh, face.lift((corner, -0.3), 0.07), face.lift((corner, top - 0.18), 0.07), 0.06, "hv-lead", 8)
+        face.ledge(corner, top - 0.33, 0.16, 0.19, 0.15, "hv-lead")
     face.opening(x, sill, 1.58, 2.24, infill="hv-dark", trim="hv-sill", frame=0.13, depth=0.42)
     # Open timber leaves, with the plank grain behind the strapwork.
     for sign in (-1, 1):
