@@ -23,6 +23,7 @@ from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, riv
 import airport
 import ambrozova
 import hotel
+import hvezda
 import ludmila
 import sacred_heart
 
@@ -34,9 +35,10 @@ SITES = [
     hotel.SITE,
     sacred_heart.SITE,
     ambrozova.SITE,
+    hvezda.SITE,
     ludmila.SITE,
 ]
-DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart, ambrozova, ludmila)}
+DESIGNS = {module.SITE[0]: module for module in (hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),

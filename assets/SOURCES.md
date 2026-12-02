@@ -63,6 +63,10 @@ The Basilica of St. Ludmila uses IPR Praha’s survey of building `_104243` on s
 
 The tympanum and round medallion above the door use cropped, perspective-corrected and recoloured details from Enfo’s photograph. The other surface textures are procedural. The adapted model and atlas are released under CC BY-SA 4.0. [Enfo’s portal photograph](https://commons.wikimedia.org/wiki/File:38_Esgl%C3%A9sia_de_Santa_Ludmila,_timp%C3%A0_i_rosassa_neog%C3%B2tics.jpg) · [Original licence, CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) · [Model and atlas licence, CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
+## Letohrádek Hvězda
+
+The pavilion’s roof and entrance vestibule follow IPR Praha’s CityGML building `_71899` on sheet `BD3_Prah_9-1`. The wall returns and avenue gate use the mapped footprints in Obora Hvězda. Exterior photographs guided the staggered stair windows, striped shutters, roof vents and curved entrance steps. The textures are procedural. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [IPR licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/way/9093338) · [Avenue photograph](https://commons.wikimedia.org/wiki/File:LetohradekHvezda2.jpg) · [Exterior and entrance photographs](https://turistickyatlas.cz/vse/misto/7133_letohradek-hvezda.html)
+
 ## Prague Castle
 
 The castle models in `public/prague-castle/` adapt the building outlines, walls and roofs from IPR Praha’s CityGML survey, sheet `BD3_Prah_7-1`. The carved stonework, belfries, buttresses, windows, dormers and surface patterns were modelled for the game. The courtyard passages follow OpenStreetMap. The castle administration’s visitor plan was used as an architectural reference. [IPR Praha 3D model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Prague Castle visitor plan](https://www.hrad.cz/en/prague-castle-for-visitors/castle-map)

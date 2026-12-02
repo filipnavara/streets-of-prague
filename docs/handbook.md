@@ -2096,6 +2096,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   both waterworks halls have tall windows and round lights above them. Eleven
   river figures stand on the south tower façade. In Dejvice, Hotel International’s
   stepped tower ends in a lantern, spire and star above the entrance on Koulova.
+  In Obora Hvězda, you can walk through the avenue gate to the six-pointed
+  summer pavilion. The copper roof folds over the star’s wings, each with
+  red-and-white shutters. [Hvězda model sources](../assets/SOURCES.md#letohrádek-hvězda)
   At Jiřího z Poděbrad, the Church of the Most Sacred Heart has a broad clock
   tower above its brick nave. The house at Ambrožova 1565/8 in Žižkov has a raised
   stair bay and an arched stone doorway. Behind the timber fence, shrubs flank the gate,
