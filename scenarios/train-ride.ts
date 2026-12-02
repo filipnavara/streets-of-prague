@@ -5,7 +5,11 @@ type State = ReturnType<Test['metroState']>;
 
 // Until the last ride has come up at its station (its arrival closes the screen).
 async function settle(t: Test) {
+  // Arrival loads the destination asynchronously. Wait for that move before
+  // opening another trip, whose screen the previous arrival would otherwise close.
+  await t.settled();
   for (let k = 0; k < 400 && t.metroState().phase; k++) await t.frames(3);
+  if (t.metroState().phase) throw new Error('The previous transit trip has not finished arriving');
 }
 
 // Rides a trip to its end in the live game, sampling how it stands every few frames.
