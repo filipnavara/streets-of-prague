@@ -25,6 +25,14 @@ export default {
       t.stand([...curb]);
       const clear = t.runway(heading, 25);
       t.check(`${label} drop-off lane is clear for 25 metres`, clear === 25, clear);
+      if (number === 1) {
+        const [x, y] = t.toLocal([50.107444016, 14.268278478]);
+        const roof = world.ref + world.rooftopAt(x, y);
+        t.check('the waiting shelter has a curved roof above an open island',
+          Math.abs(roof - 365.95) < .3 && world.cellAt(x, y, 0, world.terrainAt(x, y)) === 0, roof);
+        t.stand([50.10757423, 14.268230524]);
+        t.check('the lane alongside Terminal 1 arrivals stays clear', t.runway(215, 25) === 25);
+      }
     }
   },
 } satisfies Scenario;

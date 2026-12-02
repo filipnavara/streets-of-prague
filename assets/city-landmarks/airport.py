@@ -3,6 +3,7 @@
 import json
 import math
 import sys
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +24,7 @@ from masonry import Plane, polygons
 from materials import SCALE
 
 SHEET = "BD3_Klad_1-9"
-CREDIT = "CityGML © IPR Praha, CC BY 4.0. Entrance positions © OpenStreetMap contributors. Custom exterior: Streets of Prague."
+CREDIT = "CityGML © IPR Praha, CC BY 4.0. Entrances and shelter outline © OpenStreetMap contributors. Custom exterior: Streets of Prague."
 # Longitude, latitude, and elevation datum. Independent tile owners keep both
 # façades visible from their respective drop-offs at normal overhead zoom.
 TERMINALS = [
@@ -169,7 +170,7 @@ def curtain(f, depth, low, high, bays, entrances=()):
             entry = next((p for p in entrances if bay == p[0] and p[1] <= z < p[1] + 3.39), None)
             if entry:
                 continue
-            f.glazing.append((f, l, r, depth, z, h, f"pane{(bay * 7 + row // 2) % 5}"))
+            f.glazing.append(partial(f.panel, l, r, depth, z, h, f"pane{(bay * 7 + row // 2) % 5}"))
             # A narrow glazing bead divides the broad structural bays.
             f.panel((l + r) / 2 - 0.025, (l + r) / 2 + 0.025, depth - 0.045, z, h, "steel")
         if bay < bays - 1:
@@ -191,7 +192,7 @@ def curtain(f, depth, low, high, bays, entrances=()):
             "threshold",
         )
         for a, b in [(l, split), (split, r)]:
-            f.glazing.append((f, a, b, depth + 0.65, sill, sill + 2.72, "pane0"))
+            f.glazing.append(partial(f.panel, a, b, depth + 0.65, sill, sill + 2.72, "pane0"))
             f.panel(a, b, depth + 0.63, sill + 1.25, sill + 1.31, "door-stripe")
         f.bar(split - 0.045, split + 0.045, depth + 0.55, depth + 0.65, sill, sill + 2.72, "rail")
 
@@ -261,6 +262,35 @@ def t1_arrivals(f):
         f.bar(x - 0.13, x + 0.13, 1.6, 2.05, 1.7, 11.5, "bright")
         f.bar(x - 0.12, x + 0.12, 0.05, d, 11.34, 11.54, "steel")
     f.panel(47.75, 56.25, -0.08, 11.67, 13.13, "t1-name")
+
+
+def arrivals_shelter(f):
+    # OSM way 893795901 on the waiting island. Including its own outline stops
+    # the ordinary building renderer from enclosing the long, open shelter.
+    left, right = -1.5, 141.9
+    front, back = -18.5, -14.75
+    profile = [
+        (front + (back - front) * s, 5.32 + 0.63 * math.sin(math.pi * s)) for s in np.linspace(0, 1, 7)
+    ]
+    for (d0, h0), (d1, h1) in zip(profile, profile[1:]):
+        pane = [(left, d0, h0), (right, d0, h0), (right, d1, h1), (left, d1, h1)]
+        f.glazing.append(partial(f.face, pane, "bright"))
+        f.glazing.append(partial(f.face, pane[::-1], "bright"))
+    for x in np.linspace(left + 0.08, right - 0.08, 37):
+        for (d0, h0), (d1, h1) in zip(profile, profile[1:]):
+            f.tube((x, d0, h0), (x, d1, h1), 0.047, "bright")
+    for x in np.linspace(left + 0.35, right - 0.35, 19):
+        for d in (front + 0.17, back - 0.17):
+            f.tube((x, d, 1.35), (x, d, 5.46), 0.087, "steel")
+    for d in (front, back):
+        f.bar(left, right, d - 0.05, d + 0.05, 5.19, 5.33, "bright")
+    footprints = [box(left, front, right, back)]
+    for a, b in [(17.5, 21.2), (95.5, 99.3)]:
+        f.bar(a, b, -22.1, front, 5.12, 5.28, "bright")
+        for x in (a + 0.12, b - 0.12):
+            f.tube((x, -21.95, 1.4), (x, -21.95, 5.12), 0.075)
+        footprints.append(box(a, -22.1, b, front))
+    return Polygon([f.point(x, d, 0)[:2] for x, d in union_all(footprints).exterior.coords])
 
 
 def airport_letters(f):
@@ -389,8 +419,8 @@ def survey_surface(mesh, kind, ring, holes, ident, i):
 
 def export(mesh, glazing, name, title):
     opaque_count = len(mesh.indices)
-    for frame, *pane in glazing:
-        frame.panel(*pane)
+    for draw_pane in glazing:
+        draw_pane()
     out = ROOT / "public/city-landmarks" / f"{name}.glb"
     mesh.save(out, title, CREDIT, extent=280)
     # The game's custom loader preserves GLB alpha. Use two draws sharing the
@@ -466,6 +496,8 @@ def build(crs):
                     underside = Plane(mesh, ring[::-1] - (0, 0, 0.14))
                     underside.textured(underside.shape, "flat-sheet")
             {25346: t1_departures, 27029: t1_arrivals, 27387: link, 28902: t2_departures}[ident](f)
+            if ident == 27029:
+                outline.append(arrivals_shelter(f))
 
         outline = union_all(outline).buffer(0.26, join_style="mitre").simplify(0.09)
         export(mesh, glazing, name, title)

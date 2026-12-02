@@ -1738,6 +1738,16 @@ export class TileWorld {
     const modelReady = marks.some(l => !l.file)
       ? Promise.all(marks.map(l => l.file ? true : this.loadLandmark(l)))
       : null;
+    // Both Terminal 1 canopies are mapped as buildings with zero clearance.
+    // Their replacements supply the roofs. Dropping these two shells also
+    // keeps the passage renderer from enclosing the open waiting island.
+    const terminal = marks.find(l => l.name === 'prg-terminal-1');
+    if (terminal) {
+      const roofs = t.buildings.filter(b => b.id === 'way/893795901' || b.id === 'way/900798517');
+      if (roofs.length && await this.loadLandmark(terminal)) {
+        t = { ...t, buildings: t.buildings.filter(b => !roofs.includes(b)) };
+      }
+    }
     const hus = marks.find(l => l.name === 'hus');
     if (hus) t = memorialLawn(t, hus);
     if (marks.some(l => l.name === 'ambrozova' && l.home === k)) t = ambrozovaGarden(t, this.index);
