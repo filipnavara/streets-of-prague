@@ -15,7 +15,7 @@ def shapes(rows):
     return shapely.union_all([Polygon(r[0], r[1:]).buffer(0) for r in rows])
 
 
-def landing(road, half, pad_height, ground):
+def landing(road, half, pad_height, ground, shallow=False):
     """Find the first two successive metre sections that meet the upper road across its width."""
     distances = np.arange(0, min(16, road.length - 1), 1.0)
     if len(distances) < 3:
@@ -27,11 +27,23 @@ def landing(road, half, pad_height, ground):
     points = xy[:, None, :] + normals[:, None, :] * (half * np.linspace(-0.9, 0.9, 5))[None, :, None]
     zs = ground(points.reshape(-1, 2)).reshape(-1, 5)
     # A short fall to another floor, followed by a return to the deck's height.
-    if not np.isfinite(zs).all() or pad_height - zs[:3, 2].min() < 2:
+    if not np.isfinite(zs).all():
         return None
-    meets = np.max(np.abs(zs - pad_height), axis=1) < 0.45
+    drop = pad_height - zs[:3].min() if shallow else pad_height - zs[:3, 2].min()
+    if shallow and not 0.2 < drop < 2:
+        return None
+    if not shallow and drop < 2:
+        return None
+    meets = np.max(np.abs(zs - pad_height), axis=1) < (0.2 if shallow else 0.45)
     for i in range(2, len(meets)):
         if meets[i - 1] and meets[i]:
+            if shallow:
+                # Meet the road beyond the sharp lip, rather than end the new
+                # deck just where the approach's uphill grade is steepest.
+                # Six further metres spread the small rise over the apron.
+                i = min(i + 6, len(meets) - 1)
+                if np.ptp(zs[i]) > 0.3 or np.max(np.abs(zs[i] - pad_height)) > 0.45:
+                    return None
             return float(distances[i]), float(np.median(zs[i]))
     return None
 
@@ -39,8 +51,6 @@ def landing(road, half, pad_height, ground):
 def fit_tile(tile, terrain, directory):
     """Return graph spans and extend existing deck polygons. Ground and level rasters stay intact."""
     pads = [(shapes(t["polys"]), t["h"]) for t in tile.get("terraces", []) if "h" in t]
-    if not pads:
-        return {}
     bridges = defaultdict(list)
     for e in tile["drive"]:
         if e.get("bridge") and (e.get("level") or 0) > 0 and not e.get("levels"):
@@ -102,20 +112,24 @@ def fit_tile(tile, terrain, directory):
                 if road.interpolate(3).distance(bridge.interpolate(3)) < 5.8:
                     continue
                 nearby = [h for pad, h in pads if pad.distance(at) < half]
-                if not nearby or max(nearby) - min(nearby) > 0.45:
+                if nearby and max(nearby) - min(nearby) > 0.45:
                     continue
                 # Keep the complete landing and graph transition together in one tile.
                 if not box(*tile["box"]).covers(substring(road, 0, 16).buffer(half + 1)):
                     continue
-                result = landing(road, half, nearby[0], ground)
+                inside = bridge.interpolate(1)
+                deck_height = 100 + 0.01 * interpolate(by_level[level], np.array(inside.coords), missing=True)[0]
+                if not np.isfinite(deck_height) or (nearby and abs(deck_height - nearby[0]) > 0.45):
+                    continue
+                # A shallow, oblique landing may miss just one side of the road
+                # without needing a raised abutment pad (D0 at Řepy). Require the
+                # entire carriageway to meet the deck at the new end.
+                shallow = not nearby
+                result = landing(road, half, deck_height if shallow else nearby[0], ground, shallow=shallow)
                 if not result:
                     continue
                 length, height = result
                 tip = substring(road, 0, length)
-                inside = bridge.interpolate(1)
-                deck_height = 100 + 0.01 * interpolate(by_level[level], np.array(inside.coords), missing=True)[0]
-                if not np.isfinite(deck_height) or abs(deck_height - nearby[0]) > 0.45:
-                    continue
                 line = LineString([inside.coords[0], *tip.coords])
                 deck = decks[level]
                 shape = line.buffer(half + 0.4, cap_style="flat")
@@ -138,13 +152,14 @@ def fit_tile(tile, terrain, directory):
                     if ground(np.array(crossing.coords))[0] < deck_height - 3:
                         lower = True
                         break
-                if not lower:
+                if not lower and not shallow:
                     continue
                 additions[level].append(shape)
-                # At the lip a lattice cell can have an empty corner. Keep
-                # every finite deck sample and supply only the missing ones.
+                # The shallow extension grades into its landing, including where
+                # the old lattice's margin is still finite. A deep abutment keeps
+                # the surveyed deck and fills only missing corners at its lip.
                 ramp = {
-                    "fallback": True,
+                    "fallback": not shallow,
                     "w": 2 * half + 1,
                     "pts": [
                         [
@@ -195,8 +210,6 @@ def apply_spans(edges, joins):
 def collect(streets_chunk, terrain, on_levels, bounds, directory, join_shapes, join_spans):
     for key, street_tile in streets_chunk["tiles"].items():
         terraces = terrain.get("terraces", {}).get(key, [])
-        if not any("h" in pad for pad in terraces):
-            continue
         i, j = map(int, key.split("_"))
         structures_here = [
             dict(s, ramps=list(s["ramps"])) if s.get("ramps") else dict(s) for s in terrain["tiles"].get(key, [])
