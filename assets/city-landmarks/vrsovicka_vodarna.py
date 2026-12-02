@@ -414,15 +414,16 @@ def tank(mesh):
             (32.93, 7.77),
             (33.19, 8.48),
             (33.29, 8.53),
-            (33.38, 8.48),
-            (33.45, 7.74),
-            (33.68, 6.46),
         ],
         "soffit",
     )
-    skin(mesh, [(33.24, 8.54), (33.35, 8.54), (33.42, 8.40)], "roof")
+    # The light concrete soffit turns under the dark sheet-metal drip edge.
+    # The roof sheets continue across the shallow skirt and up the helmet.
     dome = [
-        (33.52, 6.65),
+        (33.29, 8.53),
+        (33.38, 8.50),
+        (33.45, 7.74),
+        (33.62, 6.65),
         (33.90, 6.39),
         (34.72, 5.78),
         (35.75, 4.73),
