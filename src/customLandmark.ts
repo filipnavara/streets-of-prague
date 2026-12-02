@@ -62,7 +62,7 @@ models.set(lesserTownTowers.name, { ...lesserTownTowers, file: 'lesser-town-brid
 const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHouses, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['chodovska-tvrz', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
+const customFloors = new Set(['vitkov', 'chodovska-tvrz', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
   oldTownTower.name, lesserTownTowers.name, 'ludmila', 'o2-arena']);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 

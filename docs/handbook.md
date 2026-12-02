@@ -2093,6 +2093,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   the cached IPR sheet `BD3_Klad_1-9.gml`.
   In Chodov, the northwest gate of Chodovská tvrz opens into a circular courtyard
   surrounded by glazed arches and a shingled roof.
+  On Vítkov, two staircases lead up to the terrace around Jan Žižka’s horse. A passage runs
+  beneath the landing, and the south path continues under the hall’s entrance canopy.
   At náměstí Míru, St. Ludmila’s twin clock towers flank the rose window.
   You can climb the nineteen steps from the square to the carved west portal.
   At Žižkovská věž, the viewing cabins have recessed glazing and ten dark figures

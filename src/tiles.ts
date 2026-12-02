@@ -1,3 +1,4 @@
+import { vitkovTerrace } from './vitkovTerrace.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
 import { footSurfaces, type Footing } from './map/footing.ts';
@@ -1962,6 +1963,10 @@ export class TileWorld {
         sample: input ? withMagistrala(withRamps(heightSampler(input.heights.hm, t.box, input.heights.n, input.heights.step), input.ramps, this.ref), t.magistrala, mask.level, this.ref) : () => NaN,
       };
     });
+    if (arcadeSite?.name === 'vitkov' && arcade) {
+      const terrace = vitkovTerrace(arcade, geo, RES);
+      if (terrace) onLevels.push(terrace);
+    }
     const walls = wallMesh(land.walls);
     const fenceRows = fenceMeshes(land.fences, this.streetFurniture);
     const sheds = shedMesh(land.sheds);

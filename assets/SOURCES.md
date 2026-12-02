@@ -65,6 +65,10 @@ The roof and wall outline come from IPR Praha’s CityGML building `_177157` on 
 
 The district’s aerial photograph and views of the gate and courtyard guided the plaster panels, glazed arches, roof vents and chimneys. Window spacing and small roof fittings are approximations. All materials were generated for the model. [Praha 11 aerial photograph](https://www.50letjiznihomesta.cz/images/location-chodovska-tvr.jpeg) · [Entrance photograph](https://foto.turistika.cz/foto/46438/66772/full_f0027c_pc270035.jpg) · [Courtyard photograph](https://d48-a.sdn.cz/d_48/c_img_QQ_s/9ZQE66.jpeg) · [Vojtěch Kašpar’s architectural history and exterior photographs](https://www.prazskyprehled.cz/clanek/10005/goticka-tvrz-a-stredoveke-osidleni-chodova)
 
+## National Memorial on Vítkov
+
+Jan Zázvorka’s hall and terrace follow IPR Praha’s CityGML records `_82507` and `_82623` on sheet `BD3_Prah_6-1`. The placement uses the mapped plinth of Bohumil Kafka’s Jan Žižka. The horse, rider, architectural details and surface materials were modelled for the game. [IPR Praha city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap plinth outline](https://www.openstreetmap.org/way/241763487) · [Prague City Tourism, sculpture dimensions](https://prague.eu/cs/objevujte/narodni-pamatnik-na-vitkove/) · [Military History Institute’s illustrated plan](https://www.vhu.cz/wp-content/uploads/2026/03/Samoosbluzny-list-Narodni-pamatnik-na-Vitkove-2.pdf) · [National Heritage Institute, north and south elevations, p. 45](https://www.hrad-zebrak.cz/publikace/mikroklima-v-historickych-interierech.pdf#page=46)
+
 ## Dejvice and Vinohrady
 
 Hotel International adapts the hotel wings and lower tower from IPR Praha’s CityGML sheet `BD3_Prah_7-0`. Exterior photographs guided the entrance portico, upper lantern and star. [Hotel International Prague](https://commons.wikimedia.org/wiki/File:Hotel_International_Prague.jpg) · [Hotel International Praha Dejvice](https://commons.wikimedia.org/wiki/File:Hotel_International_Praha_Dejvice.jpg)
