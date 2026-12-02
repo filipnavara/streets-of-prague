@@ -2108,6 +2108,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   surrounded by glazed arches and a shingled roof.
   On Vítkov, two staircases lead up to the terrace around Jan Žižka’s horse. A passage runs
   beneath the landing, and the south path continues under the hall’s entrance canopy.
+  At Vyšehrad, the Basilica of Saints Peter and Paul has twin openwork stone spires,
+  three recessed west portals and patterned slate roofs. Its full-city survey entry
+  retains the original mesh as a fallback. To rebuild the basilica alone from
+  IPR sheet `BD3_Prah_7-2.gml`, run `uv run --project pipeline python assets/city-landmarks/vysehrad.py`.
+  [Basilica model and photograph credits](../assets/SOURCES.md#vyšehrad-basilica)
   At náměstí Míru, St. Ludmila’s twin clock towers flank the rose window.
   You can climb the nineteen steps from the square to the carved west portal.
   At Žižkovská věž, the viewing cabins have recessed glazing and ten dark figures

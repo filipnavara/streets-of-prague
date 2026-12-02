@@ -33,12 +33,14 @@ import veletrzni_palac
 import vrsovicka_vodarna
 import o2_arena
 import sacred_heart
+import vysehrad
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
 SITES = [
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
+    vysehrad.SITE,
     chodovska_tvrz.SITE,
     troja.SITE,
     vitkov.SITE,
@@ -51,6 +53,7 @@ SITES = [
     veletrzni_palac.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS[vysehrad.SITE[0]] = vysehrad
 DESIGNS[troja.SITE[0]] = troja
 DESIGNS[brevnov.SITE[0]] = brevnov
 DESIGNS[vitkov.SITE[0]] = vitkov
@@ -142,6 +145,8 @@ def build(site, textures, crs):
 
     block = getattr(design, "SHEET_BLOCK", "Prah")
     for bid, faces in buildings(ROOT / f"pipeline/.cache/ipr/BD3_{block}_{sheet}.gml"):
+        if bid is None:  # Prah_7-2 also includes buildings without a gml:id.
+            continue
         ident = int(bid.lstrip("_"))
         if ident not in ids:
             continue
