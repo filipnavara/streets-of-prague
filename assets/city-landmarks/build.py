@@ -20,6 +20,7 @@ from ipr_buildings import buildings, krovak_to_local
 from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
+import airport
 import ambrozova
 import hotel
 import ludmila
@@ -194,4 +195,5 @@ if __name__ == "__main__":
     for site in SITES:
         design = DESIGNS.get(site[0])
         sites.append(build(site, design.textures() if design else textures, crs))
+    sites.extend(airport.build(crs))
     (HERE / "placement.json").write_text(json.dumps(sites, separators=(",", ":")) + "\n", encoding="utf-8")

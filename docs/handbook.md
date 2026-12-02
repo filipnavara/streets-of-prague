@@ -2083,6 +2083,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
   The full-city map also has custom landmarks beyond the historic centre.
+  At Václav Havel Airport in Ruzyně, the public drop-off roads pass Terminal 1’s
+  scalloped entrance canopy and Terminal 2’s taller, curved departure hall.
+  Both terminal fronts fit on the full-city map. Rebuild just the airport with
+  `uv run --project pipeline python assets/city-landmarks/airport.py` using
+  the cached IPR sheet `BD3_Klad_1-9.gml`.
   At náměstí Míru, St. Ludmila’s twin clock towers flank the rose window.
   You can climb the nineteen steps from the square to the carved west portal.
   At Žižkovská věž, the viewing cabins have recessed glazing and ten dark figures
