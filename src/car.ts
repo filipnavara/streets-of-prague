@@ -2281,7 +2281,9 @@ export class Car {
       this.suspension = this.wheels = undefined;
       this.physics = new PhysicalHandling(this, S, axlesOf(this), grid.height ?? FLAT);
     }
-    if (this.physics) return this.physicalStep(dt, this.mode === 'player' ? ctl : IDLE, S, grid, 1 - weatherLoss);
+    // Physical tyres share grip between steering, drive and brakes, so use a
+    // gentler weather penalty than the other handling modes.
+    if (this.physics) return this.physicalStep(dt, this.mode === 'player' ? ctl : IDLE, S, grid, 1 - .6 * weatherLoss);
     // Sliding sideways up a kerb (or a step in the ground) fast enough trips it over.
     const tripAt = this.canRoll ? tripSpeed(S) : Infinity;
     const across = -this.vx * fy + this.vy * fx;

@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { carModule, loadModels } from './offline-city.mjs';
 const { Car, TYPES } = carModule;
+const { WET, SNOW, STREET_SNOW } = await import('../src/shading.ts');
 await loadModels();
 const verbose = process.argv.includes('-v');
 const say = (...a) => { if (verbose) console.log(...a); };
@@ -59,6 +60,62 @@ for (const type of ['hatch', 'sedan', 'suv', 'van', 'pickup', 'police']) {
   say('slip: power at 90', pushed.toFixed(1), '°; bend at 50', slip(lift).toFixed(1), '°; handbrake', slip(brake).toFixed(1), '°');
   assert.ok(pushed < 6, 'a front-drive car understeers under power');
   assert.ok(slip(brake) > slip(lift) + 15 && brake.skidBack > .5, 'the handbrake slides the back');
+}
+// Opposite lock catches a moderate slide without first stopping the car. Mirror it,
+// and sample different frame rates, so the extra rack travel cannot favour one side
+// or depend on the update interval. The driver steers towards the direction of travel.
+for (const type of ['sedan', 'hatch', 'police']) for (const sign of [-1, 1]) for (const hz of [30, 60, 144]) {
+  const c = car(type, 50);
+  run(c, .8, { throttle: 0, steer: sign, handbrake: true }, flat, hz);
+  assert.ok(slip(c) > 20, 'starts with a substantial handbrake slide');
+  let slowest = c.speed;
+  run(c, 1.8, () => {
+    slowest = Math.min(slowest, c.speed);
+    const travel = Math.atan2(c.vy, c.vx) - c.h;
+    const opposite = Math.atan2(Math.sin(travel), Math.cos(travel));
+    return { throttle: 1, steer: Math.max(-1, Math.min(1, opposite * 2)), handbrake: false };
+  }, flat, hz);
+  say('catch', type, sign, hz, 'Hz: slip', slip(c).toFixed(1), '°, minimum speed', (slowest * 3.6).toFixed(1), 'km/h');
+  assert.ok(slip(c) < 5 && Math.abs(c.w) < .3 && slowest * 3.6 > 18,
+    `${type} catches a ${sign > 0 ? 'left' : 'right'} slide at ${hz} Hz without nearly stopping`);
+}
+{
+  const c = car('sedan', 50);
+  run(c, 1.2, { throttle: 0, steer: 1, handbrake: true });
+  assert.ok(slip(c) > 55, 'a long handbrake pull still swings the car well sideways');
+  run(c, 1, { throttle: 1, steer: 0, handbrake: false });
+  assert.ok(slip(c) > 90 && c.speed * 3.6 < 10, 'releasing a long pull does not automatically save a spin');
+}
+// Rain and snow still cost acceleration and stopping distance, but full throttle
+// through an ordinary bend must not spin the coupe's rear tyres into a drift.
+{
+  const before = [WET.value, SNOW.value, STREET_SNOW.value];
+  const stops = [];
+  try {
+    for (const [name, wet, snow, streetSnow] of [['dry', 0, 0, 0], ['rain', 1, 0, 0], ['cleared snow', 0, 1, .1], ['fresh snow', 0, 1, 1]]) {
+      WET.value = wet; SNOW.value = snow; STREET_SNOW.value = streetSnow;
+      for (const type of ['coupe', 'sedan']) for (const start of [0, 30, 50]) for (const sign of [-1, 1]) {
+        const c = car(type, start);
+        let most = 0;
+        run(c, 3, () => {
+          if (c.speed > 2) most = Math.max(most, slip(c));
+          return { throttle: 1, steer: sign * .3, handbrake: false };
+        });
+        say(name, type, start, sign, 'bend: slip', most.toFixed(1), '°, ends at', (c.speed * 3.6).toFixed(1), 'km/h');
+        assert.ok(most < 8 && c.speed * 3.6 > start + 15, `${name}: ${type} accelerates through a moderate bend without spinning`);
+      }
+      const braking = car('coupe', 50);
+      for (let i = 0; i < 900 && braking.forwardSpeed > .1; i++) braking.update(1 / 60, { ...coast, throttle: -1 }, flat, 'physical');
+      stops.push(braking.x);
+      const slide = car('coupe', 50);
+      run(slide, .8, { throttle: 0, steer: 1, handbrake: true });
+      assert.ok(slip(slide) > 20, `${name}: the handbrake can still start a slide`);
+    }
+    say('coupe stopping distances: dry / rain / cleared snow / fresh snow', stops.map(n => n.toFixed(1)));
+    assert.ok(stops[1] > stops[0] * 1.05 && stops[3] > stops[1] * 1.05 && stops[2] < stops[3], 'slippery roads still lengthen stops, and clearing snow helps');
+  } finally {
+    [WET.value, SNOW.value, STREET_SNOW.value] = before;
+  }
 }
 // Body roll leans out of a bend, more in a van; the same at any frame rate.
 {

@@ -739,12 +739,23 @@ The metro ride uses its overhead cutaway camera.
   damper at each corner, an anti-roll bar per axle and each tyre's grip where it touches
   the road do everything; nothing about a slide, a lean or a rollover is scripted.
   - *Tyres.* Grip rises with slip to a peak and falls away as the tyre slides (to 0.76
-    of the peak at the front, 0.89 at the back, so cars understeer at the limit and a
+    of the peak at the front, 0.95 at the back, so cars understeer at the limit and a
     slide at the back builds gradually). Driving and braking spend grip a tyre needs for
     turning. The brakes have ABS; the handbrake locks the rear wheels. An open
     differential splits the drive evenly, so a lifted inside wheel spins. A front-drive
     car pushes wide under power, a rear-drive one can be steered on the throttle, and
     lifting off in a fast bend lets the tail come round a little.
+  - *Catching a slide.* Countersteering opens up more steering travel and responds
+    faster while the car is sliding forwards, so a moderate handbrake slide can be
+    caught without losing most of its speed. Normal turns keep their speed-limited
+    steering. Release the handbrake and steer into the slide; a long pull can still
+    spin the car.
+  - *Rain and snow.* Physical handling reduces grip by 15% on fully wet roads and
+    up to 27% in fresh snow, before each car's weather sensitivity. Cleared streets
+    regain some of that grip. Traction control gradually limits engine force as
+    grip falls, leaving the tyres room to steer under full throttle. Slippery roads
+    still mean slower acceleration, longer stops and less grip in hard turns;
+    the handbrake can still start a slide.
   - *Weight transfer.* The forces act at the road and the mass sits higher, so load
     moves to the outside tyres in a bend, the rear under power and the front under
     braking. The body leans 4–5° per g in a saloon and more in a van. In a hard

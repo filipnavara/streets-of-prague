@@ -38,7 +38,7 @@ const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(mi
 
 // A tyre's grip against its slip, normalised: 1 at the peak (s = 1), falling away as it
 // slides (a Pacejka-like sin(C·atan(B·s))). The fronts fall to 0.76 of their peak, the
-// rears only to 0.89, so a car understeers at the limit and a slide at the back builds
+// rears only to 0.95, so a car understeers at the limit and a slide at the back builds
 // gradually and can be caught. `slip(u)` is the slip that gives a share u (0–1) of the peak.
 function tyre(shape: number) {
   const stiff = Math.tan(Math.PI / (2 * shape));
@@ -47,7 +47,7 @@ function tyre(shape: number) {
     slip: (u: number) => Math.tan(Math.asin(clamp(u, 0, 1)) / shape) / stiff,
   };
 }
-const TYRES = [tyre(1.45), tyre(1.3)];
+const TYRES = [tyre(1.45), tyre(1.2)];
 // A tyre locked by the handbrake: its share of the peak.
 const LOCKED = .8;
 
@@ -409,10 +409,20 @@ export class PhysicalHandling {
     const forward = v[0] * fx + v[1] * fy, speed = Math.abs(forward);
 
     // The driver: steering, pedals and the gear (as StreetHandling).
-    const available = this.steeringRange(speed, s.radius ?? 3.8);
+    const radius = s.radius ?? 3.8;
+    const left = -v[0] * fy + v[1] * fx;
+    // The speed-limited rack keeps ordinary turns gentle, but must leave enough
+    // opposite lock to catch a slide. Open it progressively only while the driver
+    // steers towards the car's travel, and only when moving forwards.
+    const catchSlide = forward > SLOW && ctl.steer * left > 0
+      ? clamp((Math.abs(left) / forward - .04) / .35, 0, 1) : 0;
+    const normalRange = this.steeringRange(speed, radius);
+    const catchRange = Math.min(.85, 2 * Math.atan((this.axles.front - this.axles.rear) / radius));
+    const available = normalRange + (catchRange - normalRange) * catchSlide;
     const wanted = clamp(ctl.steer, -1, 1) * available;
     const unwinding = this.steer * wanted <= 0 || Math.abs(wanted) < Math.abs(this.steer);
-    this.steer += (wanted - this.steer) * (1 - Math.exp(-(unwinding ? 11 : Math.min(9, (s.response ?? 9) * .76)) * dt));
+    const response = unwinding ? 11 : Math.min(9, (s.response ?? 9) * .76);
+    this.steer += (wanted - this.steer) * (1 - Math.exp(-(response + 5 * catchSlide) * dt));
     const input = clamp(ctl.throttle, -1, 1), direction = Math.sign(input);
     if (direction && direction !== this.gearDirection && speed < .25 && !ctl.handbrake) {
       this.reverseWait += dt;
@@ -480,6 +490,10 @@ export class PhysicalHandling {
     // Tyres. An axle's drive and brakes go half to each wheel (an open differential: a
     // wheel lifted off the road by a hard turn spins).
     const lateralGrip = corneringGrip(s, speed);
+    // Ease in traction control as the road gets slippery. Leave some tyre force
+    // for steering under full throttle, especially on powerful rear-drive cars.
+    // Dry-road power delivery and the handbrake stay as they are.
+    const traction = clamp((1 - road) / .12, 0, 1);
     const share = (i: number) => W[i].contact ? .5 : 0;
     const ca = Math.cos(this.steer), sa = Math.sin(this.steer), each = m / 4 / dt;
     for (let i = 0; i < 4; i++) {
@@ -504,7 +518,8 @@ export class PhysicalHandling {
       const most = mu * load;
       // Pedals: drive, then the brakes and the drag of the engine and the tyres rolling,
       // which never do more than stop the wheel.
-      const drive = pull * (w.front ? driveFront : 1 - driveFront) * share(i);
+      const requestedDrive = pull * (w.front ? driveFront : 1 - driveFront) * share(i);
+      const drive = requestedDrive + (clamp(requestedDrive, -.85 * most, .85 * most) - requestedDrive) * traction;
       const resist = braking * (w.front ? .67 : .33) * share(i) * (1 - (w.front ? 0 : this.rearLock))
         + (.016 + w.scrub) * load + engine * (w.front ? driveFront : 1 - driveFront) * share(i);
       // (ABS: the brakes alone never lock a wheel.)
