@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { mirrored } from './mirror.ts';
 import { streetOf } from './map/roofRules.ts';
+import { invalidovnaGarden } from './map/invalidovna.ts';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { difference } from 'polyclip-ts';
 import { Geo, Grid, rng, hash, clipLine, centroid } from './map/geo.ts';
@@ -1748,6 +1749,8 @@ export class TileWorld {
         t = { ...t, buildings: t.buildings.filter(b => !roofs.includes(b)) };
       }
     }
+    const invalidovna = marks.find(l => l.name === 'invalidovna');
+    if (invalidovna) t = invalidovnaGarden(t, invalidovna);
     const hus = marks.find(l => l.name === 'hus');
     if (hus) t = memorialLawn(t, hus);
     if (marks.some(l => l.name === 'ambrozova' && l.home === k)) t = ambrozovaGarden(t, this.index);

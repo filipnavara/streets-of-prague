@@ -73,6 +73,12 @@ ATIP’s photographs guided the curtain wall and recessed entrance. The roof pro
 
 The tower’s stone base follows OpenStreetMap way 126907728. The roof and tank heights come from IPR Praha’s CityGML building `_150034` on sheet `BD3_Prah_6-3`. Exterior photographs guided the eight buttresses, glazed brickwork, entrance arch, portholes and roof lantern. The materials and simplified heraldic shield were drawn for the game. [OpenStreetMap footprint](https://www.openstreetmap.org/way/126907728) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Open House Praha photographs](https://www.openhousepraha.cz/2025/10/02/nad-zemi-i-pod-zemi-zapisky-z-koterovy-vodarny/) · [Tower entrance photograph](https://www.regiontourist.cz/uploads/what_to_do/1458/koterova-vez-praha-michle1202.jpg)
 
+## Invalidovna
+
+The four wings and their roof intersections follow IPR Praha’s CityGML building `_71975` on sheet `BD3_Prah_5-1`. The north passage follows the mapped entrance to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/relation/23106)
+
+The clock, attic trophies, arcaded elevations and fountain were modelled from exterior photographs. The window spacing, stone carvings and small roof fittings are approximations. All materials were generated for the model. [ÚZSVM photographic survey](https://uzsvm.gov.cz/prilohy/Invalidovna%20-%20informace.pdf) · [National Heritage Institute exterior gallery](https://www.invalidovna-praha.cz/cs/fotogalerie/33310-exteriery) · [Restoration architect’s aerial view](https://www.pamatkovyatelier.cz/reference/invalidovna)
+
 ## Chodovská tvrz
 
 The roof and wall outline come from IPR Praha’s CityGML building `_177157` on sheet `BD3_Prah_5-4`. OpenStreetMap way `29208804` records the northwest gate screens and the approach to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/way/29208804)

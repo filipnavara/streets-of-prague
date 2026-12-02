@@ -28,6 +28,7 @@ import ambrozova
 import chodovska_tvrz
 import hotel
 import hvezda
+import invalidovna
 import ludmila
 import veletrzni_palac
 import vrsovicka_vodarna
@@ -47,12 +48,14 @@ SITES = [
     hotel.SITE,
     sacred_heart.SITE,
     ambrozova.SITE,
+    invalidovna.SITE,
     hvezda.SITE,
     ludmila.SITE,
     brevnov.SITE,
     veletrzni_palac.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS[invalidovna.SITE[0]] = invalidovna
 DESIGNS[vysehrad.SITE[0]] = vysehrad
 DESIGNS[troja.SITE[0]] = troja
 DESIGNS[brevnov.SITE[0]] = brevnov
