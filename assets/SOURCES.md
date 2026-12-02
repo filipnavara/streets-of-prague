@@ -63,6 +63,10 @@ The arena footprint, gallery rim and roof heights follow the northern part of IP
 
 ATIP’s photographs guided the curtain wall and recessed entrance. The roof profile and steelwork follow the engineers’ description and Fatra’s view of the gallery roof. [ATIP architectural photographs](https://atip.cz/reference/o2-arena/) · [ČKAIT roof structure](https://30let.ckait.cz/stavba-04-ocelova-konstrukce-zastreseni-o2-areny.html) · [Fatra gallery roof photograph](https://www.fatra.cz/en/news/fatrafol-at-the-o2-arena-in-prague)
 
+## Vršovická vodárna at Zelená liška
+
+The tower’s stone base follows OpenStreetMap way 126907728. The roof and tank heights come from IPR Praha’s CityGML building `_150034` on sheet `BD3_Prah_6-3`. Exterior photographs guided the eight buttresses, glazed brickwork, entrance arch, portholes and roof lantern. The materials and simplified heraldic shield were drawn for the game. [OpenStreetMap footprint](https://www.openstreetmap.org/way/126907728) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Open House Praha photographs](https://www.openhousepraha.cz/2025/10/02/nad-zemi-i-pod-zemi-zapisky-z-koterovy-vodarny/) · [Tower entrance photograph](https://www.regiontourist.cz/uploads/what_to_do/1458/koterova-vez-praha-michle1202.jpg)
+
 ## Chodovská tvrz
 
 The roof and wall outline come from IPR Praha’s CityGML building `_177157` on sheet `BD3_Prah_5-4`. OpenStreetMap way `29208804` records the northwest gate screens and the approach to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/way/29208804)

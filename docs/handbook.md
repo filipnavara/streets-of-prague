@@ -2101,6 +2101,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   the cached IPR sheet `BD3_Klad_1-9.gml`.
   In Troja, both arms of Trojský zámek’s sculpted staircase lead from the garden to the great hall door.
   To rebuild the palace alone, run `uv run --project pipeline python assets/city-landmarks/troja.py`.
+  In Michle, eight brick buttresses support the metal tank of Kotěra’s water tower
+  at Zelená liška. Rebuild the tower alone with
+  `uv run --project pipeline python assets/city-landmarks/vrsovicka_vodarna.py`.
   In Chodov, the northwest gate of Chodovská tvrz opens into a circular courtyard
   surrounded by glazed arches and a shingled roof.
   On Vítkov, two staircases lead up to the terrace around Jan Žižka’s horse. A passage runs
