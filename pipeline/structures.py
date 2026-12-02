@@ -1832,8 +1832,8 @@ class OnLevels:
         far = mine(OUTLINE)
         return score(max(far, key=lambda o: self.lines[o].length)) if far else 0.6
 
-    def rails(self, key, rails, roads=None):
-        """The stretches of a tile's tram tracks that are on a bridge: [{level, pts}].
+    def rails(self, key, rails, roads=None, kind="tram"):
+        """The stretches of a tile's tracks of `kind` on a bridge: [{level, pts}].
         A stretch over two decks at once (one bridge crossing another) is on the one it
         runs along, and one that only crosses a bridge's outline, or lies in a street on
         the ground, is under it."""
@@ -1848,7 +1848,7 @@ class OnLevels:
             polys = lambda kinds: unary_union([Polygon(r[0], r[1:]).buffer(0) for k in kinds for r in roads.get(k, [])])  # noqa: E731
             on_street, on_bridge = polys([k for k in roads if k != "bridge"]), polys(["bridge"])
         for r in rails:
-            if r["kind"] != "tram" or len(r["pts"]) < 2:
+            if r["kind"] != kind or len(r["pts"]) < 2:
                 continue
             ps = [r["pts"][0]]
             for a, b in zip(r["pts"], r["pts"][1:]):

@@ -640,7 +640,7 @@ def put_together(area: str, strict=False) -> dict:
         if terrain and terrain.get("tiles", {}).get(k):
             t["structures"] = terrain["tiles"][k]
         # Which level each street on a bridge or in a tunnel is on, and each stretch of
-        # tram track on a bridge: where two bridges cross, the outlines alone don't say.
+        # tram or railway track on a bridge: where bridges cross, outlines alone don't say.
         if on_levels:
             for edges in (t["drive"], t["walk"]):
                 for e in edges:
@@ -659,6 +659,7 @@ def put_together(area: str, strict=False) -> dict:
                             e["levels"] = along
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"])
+                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail")
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]
