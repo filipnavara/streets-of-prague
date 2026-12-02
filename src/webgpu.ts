@@ -504,7 +504,7 @@ function pattern(id: number, c: N, p: N, time: N, seasonal: boolean): N {
 // WEATHER_GLSL: the colour, and in .a how much of a mirror the ground is there (shine).
 function weathered(id: number, c0: N, p: N, time: N) {
   if (id === 10 || id === 17) return vec4(c0, select(uWater.greaterThan(0.5), 0, 0.35));
-  const paved = id <= 4 || id === 9 || id === 16 || id === 18 || id === 20 || id === 21 || id >= 22, road = id === 1 || id === 2;
+  const paved = id <= 4 || id === 9 || id === 16 || id === 18 || id === 20 || id === 21 || (id >= 22 && id !== 26), road = id === 1 || id === 2;
   const c = vec3(c0).toVar(), shine = float(0).toVar();
   // (Derivatives outside the branches.)
   const ripple = paved ? detail(p, 0.12) : float(0);
@@ -528,7 +528,8 @@ function weathered(id: number, c0: N, p: N, time: N) {
       });
     }
   });
-  If(uSnow.greaterThan(0.01), () => {
+  // (A railway's rail heads, 26, stay bare: the trains keep them clear.)
+  if (id !== 26) If(uSnow.greaterThan(0.01), () => {
     const lie = road ? uStreetSnow : paved ? uStreetSnow.mul(0.85).add(0.15) : float(1);
     const n = fbm2(p.mul(0.3).add(9)).mul(0.6).toVar();
     const cover = smoothstep(n, n.add(0.25), uSnow.mul(lie).mul(1.15));

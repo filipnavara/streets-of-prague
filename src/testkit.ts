@@ -31,6 +31,7 @@ import type { TramBody } from './trams.ts';
 import type { Kind } from './weather.ts';
 import type { Boats } from './boats.ts';
 import type { Ferries } from './ferries.ts';
+import type { Metro } from './metro.ts';
 import type { Bags } from './bags.ts';
 import type { Missions } from './missions.ts';
 import type { Satnav } from './satnav.ts';
@@ -120,6 +121,7 @@ interface Game {
   taxi: { state: string; dest: number | null; key(code: string, onFoot: boolean): boolean; near(): boolean; enter(): boolean; cancel(): void };
   boats: Boats;
   ferries: Ferries;
+  metro: Metro;
   pid: { state: string | null; buy: (now: number) => boolean };
   inspector: { phase: string; where: string; owed: number; pay: () => void };
   carsNear: (x: number, y: number, r: number) => Car[];
@@ -810,6 +812,58 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     boardFerry() {
       if (g.mode() === 'foot') g.enterOrExit();
       return g.mode() === 'ferry';
+    },
+    // A ride on the metro or the trains on the inner ring, as if you'd pressed E at a
+    // `from` station's entrance (with a ticket) and picked `to`: the legs it takes and
+    // the minutes by the timetable, or null where there's no way (or it's shut).
+    metroRide(from: string, to: string) {
+      const st = g.metro.stations.get(from);
+      if (!st) return null;
+      if (!g.wallet.hasTicket(g.clock.t)) g.wallet.buyTicket(g.clock.t);
+      g.metro.open(st);
+      g.metro.go(to);
+      if (g.metro.phase !== 'ride') { const note = g.metro.note; g.metro.close(); return { legs: null, note }; }
+      return {
+        legs: g.metro.steps.filter((x, k, all) => all.findIndex((y) => y.leg === x.leg) === k).map(({ leg }) => ({
+          line: leg.line.ref, kind: leg.line.kind ?? 'metro', from: leg.line.stations[leg.i].name, to: leg.line.stations[leg.j].name, walk: leg.walk ?? null, then: leg.then ?? null,
+        })),
+        minutes: Math.round(g.metro.total / 60),
+      };
+    },
+    // How the ride stands: the step, the line, the view (where, the ground and track
+    // heights, the hole's radius), whether a train in the open is shown, and the cars'
+    // heights (`cars`: the surface train's, in the open; null while it's away).
+    metroState() {
+      const m = g.metro, step = m.steps[Math.min(m.k, m.steps.length - 1)], v = m.view();
+      const [lon, lat] = v ? g.toLonLat(v.x, v.y) : [0, 0];
+      return {
+        phase: m.phase, step: step?.kind ?? null, line: step?.leg.line.ref ?? null, quiet: m.quiet(), stars: g.police.stars,
+        view: v ? { at: [lat, lon], ground: v.ground, floor: v.floor, r: v.r } : null,
+        // Each car as it's shown, in the open or (seen through the hole) in a tunnel; null while hidden.
+        cars: m.rail.group.parent ? m.rail.cars.map((c, i) => {
+          const deep = m.under.railCars[i];
+          return c.visible ? { z: c.position.y, open: true } : deep.visible ? { z: deep.position.y, open: false } : null;
+        }) : null,
+        // The ground (and any bridge's deck, by level) under the view.
+        ground: v ? kit.heights([lat, lon]) : null,
+      };
+    },
+    metroSkip() { g.metro.skip(); },
+    // The point `d` m along a metro or train line's track (by its ref), and the track's
+    // compass heading there; null without that line or its track.
+    metroTrackAt(ref: string, d: number) {
+      const line = g.metro.lines.find((l) => l.ref === ref), track = line && g.metro.tracks.get(line);
+      if (!track) return null;
+      const p = track.point(d), [lon, lat] = g.toLonLat(p.x, p.y);
+      return { at: [lat, lon] as Point2, heading: (450 - p.ang * 180 / Math.PI) % 360, length: track.length };
+    },
+    // A metro or railway station's entrances (the signs): where, whether moved out onto
+    // the pavement yet (`placed`), merged into another (`gone`) or in the scene (`shown`).
+    metroEntrances(name: string) {
+      return g.metro.entrances.filter((e) => e.station.name === name).map((e) => {
+        const [lon, lat] = g.toLonLat(e.x, e.y);
+        return { at: [lat, lon] as Point2, placed: e.placed, gone: e.gone, shown: e.shown };
+      });
     },
     // How a ticket inspection stands: 'off', 'decide' (pay or run), 'chase', 'leaving'.
     inspection() { return { phase: g.inspector.phase, where: g.inspector.where, owed: g.inspector.owed }; },
