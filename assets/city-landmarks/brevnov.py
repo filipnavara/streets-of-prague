@@ -17,7 +17,7 @@ from ludmila_materials import clock, courses
 from masonry import Plane, arch, plane_at, polygons
 from materials import SCALE
 from PIL import Image, ImageDraw
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 from statuary import figure
 
@@ -405,6 +405,18 @@ def tiled(mesh, points, parapets=()):
         clip = Polygon(f.flat(np.column_stack((mask, f.origin[2] + dz))))
         if clip.intersects(f.shape):
             f.cuts.append(clip)
+            # Close the cheeks where the interrupted pitch meets the flat apron.
+            on_plan = Polygon(np.asarray(points)[:, :2])
+            for a, b in zip(mask, np.roll(mask, -1, axis=0)):
+                cut = LineString([a, b]).intersection(on_plan)
+                if cut.geom_type != "LineString" or cut.is_empty or cut.length < 0.01:
+                    continue
+                edge = np.array(cut.coords)
+                top = f.origin[2] - ((edge - f.origin[:2]) @ f.normal[:2]) / f.normal[2]
+                bottom_a, bottom_b = [*edge[0], EAVE], [*edge[-1], EAVE]
+                top_a, top_b = [*edge[0], top[0]], [*edge[-1], top[-1]]
+                mesh.face([bottom_a, bottom_b, top_b], "lime")
+                mesh.face([bottom_a, top_b, top_a], "lime")
     f.finish("brevnov-tiles")
 
 
@@ -556,6 +568,19 @@ def gable(mesh, centre, right, width, height, face_kind):
 
 def onion(mesh):
     cx, cy = BELL
+    corners = np.array(
+        [
+            (16.1, 6.4),
+            (24.3, 6.5),
+            (25.0, 7.3),
+            (25.1, 15.2),
+            (24.0, 16.2),
+            (15.9, 15.8),
+            (14.9, 14.8),
+            (14.8, 7.4),
+        ]
+    )
+    mesh.course(corners, (32.53, 0.42), (32.65, 0.52), "rib")
     # Eight roof ribs divide the curved copper bulb into hammered sheet gores.
     bulb = [
         (32.55, 5.08),
