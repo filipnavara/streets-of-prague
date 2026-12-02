@@ -18,7 +18,7 @@ if ! git diff --quiet HEAD; then
 fi
 RELEASE=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --points-at HEAD | head -n 1)
 if [[ -z $RELEASE && ${1:-} != --untagged && ${1:-} != --dry-run ]]; then
-  echo 'This commit is not a release. Run scripts/release.sh patch (or minor, major) to release and deploy it; try it out on the beta with scripts/deploy-mbxp.sh.' >&2
+  echo 'This commit is not a release. Run scripts/release.sh patch --notes-file <file> (or minor, major) to release and deploy it; try it on the beta with scripts/deploy-cloudflare-beta.sh.' >&2
   exit 1
 fi
 echo "Deploying ${RELEASE:-$(git describe --tags --always), which is not a release}."

@@ -4043,11 +4043,11 @@ to roll back, is in [docs/versioning.md](versioning.md).
 
 Versions are git tags on `main` (`v1.2.3`), published as GitHub releases at
 <https://github.com/jonasjancarik/streets-of-prague/releases>. With main committed
-and pushed, `scripts/release.sh patch` (or `minor`, `major`, or a number such as
-`v1.2.3`) works out the next version from the latest one, typechecks, checks that the map named in
+and pushed, `scripts/release.sh patch --notes-file docs/releases/vX.Y.Z.md` (or
+`minor`, `major`, or a number such as `v1.2.3`) works out the next version from the latest one, typechecks, checks that the map named in
 `deploy/data-version` is on R2 in the format the code reads, then tags the commit,
-creates the release with notes generated from the commits since the previous one
-(headed by the map data version), and runs
+creates the release with written player-facing notes comparing it with the previous
+production release, appends the map data version and compatibility, and runs
 `scripts/deploy-cloudflare.sh` (`--no-deploy` skips that). Production only runs
 released versions: the deploy script refuses a commit that isn't a release tag, so
 new code reaches production through `release.sh` and a rollback by checking out an

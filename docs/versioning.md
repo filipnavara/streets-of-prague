@@ -116,13 +116,25 @@ others: a corrected map always gets a new name. A production version recorded in
 
 ## Releasing
 
-    scripts/release.sh patch
+    scripts/release.sh patch --notes-file docs/releases/vX.Y.Z.md
+
+Every production release needs written, player-facing release notes. Before writing
+them, compare the proposed release with the previous production release using both
+`git log <previous>..HEAD` and `git diff <previous>...HEAD`. Describe the changes that
+remain in the final code, including new features, noticeable fixes and limitations;
+do not describe reverted commits as shipped features. Include a link to the full
+comparison and name the previous release. Save the reviewed notes in
+`docs/releases/vX.Y.Z.md` and commit them with the release preparation.
+
+The release command requires a nonempty `--notes-file` containing the comparison
+`<previous>...<new>` before it creates a tag. An automatically generated commit list does not replace
+written release notes.
 
 `patch`, `minor` and `major` count up from the latest release (after `v0.2.3`:
 `v0.2.4`, `v0.3.0`, `v1.0.0`); a number such as `v1.2.3` can be given instead. With
 `main` committed and pushed, it typechecks, checks that the map named in
 `deploy/data-version` is on R2 in the format the code reads, and only then tags the
-commit, publishes the GitHub release (the notes start with the map data version) and
+commit, publishes the GitHub release using the written notes and map compatibility, and
 runs `scripts/deploy-cloudflare.sh`. `--no-deploy` stops after the release.
 
 The release notes say which maps it works with: "Needs map X or newer" when

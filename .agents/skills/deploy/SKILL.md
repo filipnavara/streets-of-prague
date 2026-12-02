@@ -78,7 +78,20 @@ uploaded map is the same as the local one.
 
 **Production:**
 
-    scripts/release.sh patch
+Every production release must have written, player-facing release notes comparing
+it with the previous production release. Identify that release first; review both
+`git log <previous>..HEAD` and `git diff <previous>...HEAD`. Summarize the final
+features, noticeable fixes and limitations, excluding reverted changes. Name the
+previous release and link to the full comparison. An automatically generated commit
+list is not a substitute for written notes.
+
+Save the reviewed notes in `docs/releases/vX.Y.Z.md`, commit them with the release
+preparation, and pass the file explicitly. Write and review the notes before tagging
+or publishing; use the Claude writing oracle when the standing writing instructions
+apply. `release.sh` refuses missing or empty notes and requires the
+`<previous>...<new>` comparison in them.
+
+    scripts/release.sh patch --notes-file docs/releases/vX.Y.Z.md
 
 `patch`, `minor` or `major` counts up from the latest release (after `v0.2.3`: `v0.2.4`,
 `v0.3.0`, `v1.0.0`); an exact number such as `v0.2.0` works too. Main must be pushed. It
