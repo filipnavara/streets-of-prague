@@ -21,6 +21,7 @@ from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import airport
+import brevnov
 import troja
 import vitkov
 import ambrozova
@@ -45,10 +46,12 @@ SITES = [
     ambrozova.SITE,
     hvezda.SITE,
     ludmila.SITE,
+    brevnov.SITE,
     veletrzni_palac.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 DESIGNS[troja.SITE[0]] = troja
+DESIGNS[brevnov.SITE[0]] = brevnov
 DESIGNS[vitkov.SITE[0]] = vitkov
 DESIGNS[veletrzni_palac.SITE[0]] = veletrzni_palac
 PALETTE = {
