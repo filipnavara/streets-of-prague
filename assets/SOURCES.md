@@ -53,6 +53,12 @@ The tower’s cabins and simplified silhouettes of David Černý’s *Babies* fo
 
 Ambrožova 1565/8 uses IPR Praha’s CityGML sheet `BD3_Prah_5-1`, building `_85652` (CC BY 4.0). The supplied street photograph guided the stair windows, entrance and garden gate. Side window layouts are inferred. All surface textures are procedural.
 
+## O2 arena in Libeň
+
+The arena footprint, gallery rim and roof heights follow the northern part of IPR Praha’s CityGML solid `_57377` on sheet `BD3_Prah_4-0`. The north entrance follows the mapped Sever entrance. The model and material textures were made for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+
+ATIP’s photographs guided the curtain wall and recessed entrance. The roof profile and steelwork follow the engineers’ description and Fatra’s view of the gallery roof. [ATIP architectural photographs](https://atip.cz/reference/o2-arena/) · [ČKAIT roof structure](https://30let.ckait.cz/stavba-04-ocelova-konstrukce-zastreseni-o2-areny.html) · [Fatra gallery roof photograph](https://www.fatra.cz/en/news/fatrafol-at-the-o2-arena-in-prague)
+
 ## Dejvice and Vinohrady
 
 Hotel International adapts the hotel wings and lower tower from IPR Praha’s CityGML sheet `BD3_Prah_7-0`. Exterior photographs guided the entrance portico, upper lantern and star. [Hotel International Prague](https://commons.wikimedia.org/wiki/File:Hotel_International_Prague.jpg) · [Hotel International Praha Dejvice](https://commons.wikimedia.org/wiki/File:Hotel_International_Praha_Dejvice.jpg)

@@ -25,6 +25,7 @@ import ambrozova
 import hotel
 import hvezda
 import ludmila
+import o2_arena
 import sacred_heart
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
@@ -197,5 +198,6 @@ if __name__ == "__main__":
     for site in SITES:
         design = DESIGNS.get(site[0])
         sites.append(build(site, design.textures() if design else textures, crs))
+    sites.append(o2_arena.build(crs))
     sites.extend(airport.build(crs))
     (HERE / "placement.json").write_text(json.dumps(sites, separators=(",", ":")) + "\n", encoding="utf-8")

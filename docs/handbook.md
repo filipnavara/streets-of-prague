@@ -2083,6 +2083,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
   The full-city map also has custom landmarks beyond the historic centre.
+  In Libeň, the O2 arena’s glazed concourse projects over its north entrance.
+  You can cross the forecourt and climb the steps to the ticket doors.
+  To rebuild just the arena, run `uv run --project pipeline python assets/city-landmarks/o2_arena.py`.
   At Václav Havel Airport in Ruzyně, the public drop-off roads pass Terminal 1’s
   scalloped entrance canopy and Terminal 2’s taller, curved departure hall.
   Both terminal fronts fit on the full-city map. Rebuild just the airport with
