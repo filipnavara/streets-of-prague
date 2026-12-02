@@ -9,7 +9,7 @@ together from.
 **Play it at [play.streetsofprague.com](https://play.streetsofprague.com)**, in a recent
 browser on a computer, a tablet or a phone.
 
-![A street in Prague from above, at dusk](site/media/hero.webp)
+![Red roofs, streets and a tram around St Nicholas Church in Malá Strana, seen straight down from above in the game](site/media/og.jpg)
 
 ## What's in it
 
