@@ -3031,10 +3031,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   tile's `fences`): a steel beam 0.75 m high on a post every 2 m. They come from OSM's
   `barrier=guard_rail` where it is mapped (not those on a bridge or with a `layer` above
   the ground: a barrier stands on the ground, and the rails on Nuselský most's central
-  reservation stood in the valley; nor the stretches of an untagged one that run beside
-  a bridge's or a tunnel's carriageway, within 3 m of its edge and within 30° of its
-  direction: Liberecká's central reservation barrier is one way for 1.7 km, and stood
-  across Davídkova under the deck), and elsewhere `pipeline/barriers.py` puts them
+  reservation stood in the valley), and elsewhere `pipeline/barriers.py` puts them
   along both edges of every motorway and expressway carriageway on the ground (the outer
   edge and the central reservation), open where another road's surface meets it; slip
   roads, bridges and tunnels get none of their own. A car meets a barrier as a line, not
