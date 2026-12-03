@@ -26,6 +26,7 @@ import troja
 import vitkov
 import ambrozova
 import chodovska_tvrz
+import dablice_observatory
 import hotel
 import hvezda
 import invalidovna
@@ -44,6 +45,7 @@ SITES = [
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
     vysehrad.SITE,
     chodovska_tvrz.SITE,
+    dablice_observatory.SITE,
     troja.SITE,
     vitkov.SITE,
     hotel.SITE,
@@ -58,6 +60,7 @@ SITES = [
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 DESIGNS[invalidovna.SITE[0]] = invalidovna
+DESIGNS[dablice_observatory.SITE[0]] = dablice_observatory
 DESIGNS[vysehrad.SITE[0]] = vysehrad
 DESIGNS[troja.SITE[0]] = troja
 DESIGNS[brevnov.SITE[0]] = brevnov
