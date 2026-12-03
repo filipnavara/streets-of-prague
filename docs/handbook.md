@@ -2087,6 +2087,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
   The full-city map also has custom landmarks beyond the historic centre.
+  At Barrandovské terasy, the glazed restaurant tower overlooks curved, walkable
+  garden terraces above the Vltava. Rebuild the site from IPR sheet `BD3_Prah_7-4.gml`
+  with `uv run --project pipeline python assets/city-landmarks/barrandovske_terasy.py`.
   At the Střešovice public transport museum, the tram tracks fan out to the numbered
   doors under four shed gables. Rebuild the depot alone from `BD3_Prah_8-0.gml`
   with `uv run --project pipeline python assets/city-landmarks/stresovice_vozovna.py`.

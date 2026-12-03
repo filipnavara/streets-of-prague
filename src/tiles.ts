@@ -1811,6 +1811,13 @@ export class TileWorld {
       const ready = await modelReady;
       marks = marks.filter((_, i) => ready[i]);
     }
+    const barrandov = marks.find(l => l.name === 'barrandovske-terasy');
+    if (barrandov) {
+      // The canopy raster predates the restored decks. Keep trees on the cliff below them.
+      const onDeck = (x: number, y: number) => barrandov.polygons.some(rings => inPoly(x, y, rings));
+      t = { ...t, areas: { ...t.areas, no_trees: [...(t.areas.no_trees ?? []), ...barrandov.polygons] },
+        trees: t.trees.filter(([x, y]) => !onDeck(x, y)), shrubs: t.shrubs?.filter(([x, y]) => !onDeck(x, y)) };
+    }
     const trial = this.roadSurfaces && this.available.has(k) && shade ? (await this.roadSurfaces)?.get(k) : undefined;
     const lower = preview?.ground.get(k);
     const fits = lower ? [...lower, ...(trial ?? [])] : trial;
@@ -1874,6 +1881,12 @@ export class TileWorld {
     });
     // Seeds for the collision grid: points along every street and path in the tile.
     const seeds = [];
+    if (barrandov) {
+      // The garden crosses a tile edge. Its street entrance seeds only the east tile.
+      const restaurant = await this.loadLandmark(barrandov);
+      const westWalk = restaurant?.localToWorld(new THREE.Vector3(-29, 0, 55));
+      if (westWalk) seeds.push(westWalk.x, -westWalk.z);
+    }
     for (const e of [...edges, ...(this.walkBy.get(k) || [])]) {
       for (const pts of clipLine(e.pts, t.box)) {
         for (let i = 0; i < pts.length - 1; i++) {
