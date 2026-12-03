@@ -2086,6 +2086,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   `uv run --project pipeline python assets/old-town-square/<side>/build.py`
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
+  At Emauzy on Slovany, the church and its gilded concrete spires load beside the
+  surveyed cloister. Rebuild the church alone with
+  `uv run --project pipeline python assets/city-landmarks/emauzy_church.py`.
   The full-city map also has custom landmarks beyond the historic centre.
   At Barrandovské terasy, the glazed restaurant tower overlooks curved, walkable
   garden terraces above the Vltava. Rebuild the site from IPR sheet `BD3_Prah_7-4.gml`

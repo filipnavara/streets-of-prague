@@ -21,6 +21,7 @@ from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import national_technical_library
+import emauzy_church
 import airport
 import barrandovske_terasy
 import branicky_pivovar
@@ -269,5 +270,6 @@ if __name__ == "__main__":
     sites.append(o2_arena.build(crs))
     sites.append(national_technical_library.build(crs))
     sites.append(barrandovske_terasy.build(crs))
+    sites.append(emauzy_church.build(crs))
     sites.extend(airport.build(crs))
     (HERE / "placement.json").write_text(json.dumps(sites, separators=(",", ":")) + "\n", encoding="utf-8")
