@@ -93,6 +93,10 @@ The four wings and their roof intersections follow IPR Praha’s CityGML buildin
 
 The clock, attic trophies, arcaded elevations and fountain were modelled from exterior photographs. The window spacing, stone carvings and small roof fittings are approximations. All materials were generated for the model. [ÚZSVM photographic survey](https://uzsvm.gov.cz/prilohy/Invalidovna%20-%20informace.pdf) · [National Heritage Institute exterior gallery](https://www.invalidovna-praha.cz/cs/fotogalerie/33310-exteriery) · [Restoration architect’s aerial view](https://www.pamatkovyatelier.cz/reference/invalidovna)
 
+## Jinonický zámek
+
+IPR Praha’s CityGML sheet `BD3_Prah_9-3` supplies the courtyard wings. The city orthophoto locates the roof turret, stair towers and fountain. The 2023 restoration photographs guided the entrance portal, clock case, sundial, dormers and window joinery. The heraldic relief and bay spacing are approximations. All materials were generated for the model. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [IPR Praha orthophoto](https://gs-pub.praha.eu/imgs/rest/services/ort/letecke_snimkovani/ImageServer) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Stavba roku photographs, pp. 52–53](https://www.smocr.cz/Shared/Clanky/14278/14-architektura-a-verejny-prostor-smo-29-5-2024-2.pdf#page=52)
+
 ## Chodovská tvrz
 
 The roof and wall outline come from IPR Praha’s CityGML building `_177157` on sheet `BD3_Prah_5-4`. OpenStreetMap way `29208804` records the northwest gate screens and the approach to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/way/29208804)

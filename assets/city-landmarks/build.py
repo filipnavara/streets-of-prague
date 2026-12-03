@@ -21,6 +21,7 @@ from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import airport
+import jinonice
 import brevnov
 import troja
 import vitkov
@@ -45,6 +46,7 @@ SITES = [
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
     vysehrad.SITE,
+    jinonice.SITE,
     chodovska_tvrz.SITE,
     dablice_observatory.SITE,
     troja.SITE,
@@ -66,6 +68,7 @@ DESIGNS[kbely_hangar_vi.SITE[0]] = kbely_hangar_vi
 DESIGNS[dablice_observatory.SITE[0]] = dablice_observatory
 DESIGNS[vysehrad.SITE[0]] = vysehrad
 DESIGNS[troja.SITE[0]] = troja
+DESIGNS[jinonice.SITE[0]] = jinonice
 DESIGNS[brevnov.SITE[0]] = brevnov
 DESIGNS[vitkov.SITE[0]] = vitkov
 DESIGNS[veletrzni_palac.SITE[0]] = veletrzni_palac

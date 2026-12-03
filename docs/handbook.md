@@ -2112,6 +2112,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   In Karlín, you can walk from the park through Invalidovna’s clocked north entrance
   to the fountain in its courtyard. Rebuild the model from IPR sheet `BD3_Prah_5-1.gml`
   with `uv run --project pipeline python assets/city-landmarks/invalidovna.py`.
+  At Jinonický zámek, the vaulted entrance from Na Vidouli passes below the clock turret.
+  A second arch links the lower and upper courts. Rebuild just the château from IPR sheet
+  `BD3_Prah_9-3.gml` with `uv run --project pipeline python assets/city-landmarks/jinonice.py`.
   In Michle, eight brick buttresses support the metal tank of Kotěra’s water tower
   at Zelená liška. Rebuild the tower alone with
   `uv run --project pipeline python assets/city-landmarks/vrsovicka_vodarna.py`.
