@@ -40,6 +40,7 @@ import o2_arena
 import rangherka
 import sacred_heart
 import vysehrad
+import zbraslav
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
 SITES = [
@@ -47,6 +48,7 @@ SITES = [
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
     vysehrad.SITE,
+    zbraslav.SITE,
     jinonice.SITE,
     chodovska_tvrz.SITE,
     dablice_observatory.SITE,
@@ -69,6 +71,7 @@ DESIGNS[invalidovna.SITE[0]] = invalidovna
 DESIGNS[kbely_hangar_vi.SITE[0]] = kbely_hangar_vi
 DESIGNS[dablice_observatory.SITE[0]] = dablice_observatory
 DESIGNS[vysehrad.SITE[0]] = vysehrad
+DESIGNS[zbraslav.SITE[0]] = zbraslav
 DESIGNS[troja.SITE[0]] = troja
 DESIGNS[jinonice.SITE[0]] = jinonice
 DESIGNS[brevnov.SITE[0]] = brevnov
