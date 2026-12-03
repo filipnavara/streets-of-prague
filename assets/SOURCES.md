@@ -87,6 +87,10 @@ Hangar VI houses the Kbely Aviation Museum’s exhibition on Aero. Its timber wa
 
 The museum’s restoration photograph and exterior views guided the vertical boarding, sliding doors, paired gable windows and sheet-metal roof. The doors are shown closed. The rear joinery is approximate. All textures are procedural. [Restoration photographs, page 69](https://www.vhu.cz/wp-content/uploads/2017/12/V%C3%BDro%C4%8Dn%C3%AD-zpr%C3%A1va-VH%C3%9A-Praha-2016.pdf#page=69) · [Before restoration](https://commons.wikimedia.org/wiki/File:Aero_Kbely_hangar_VI.jpg) · [Restored exterior](https://commons.wikimedia.org/wiki/File:Stara_Aerovka_133157.jpg)
 
+## National Technical Library in Dejvice
+
+The rounded plan, atrium skylight and rooftop equipment follow IPR Praha’s CityGML building `_45209` on sheet `BD3_Prah_7-0`. OpenStreetMap locates the four entrance recesses. The profiled glass, foliage on the roof and applied wayfinding letters were generated for the model. [IPR Praha city model, CC BY 4.0](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [OpenStreetMap building](https://www.openstreetmap.org/way/28090508) · [Projektil Architekti’s project photographs](https://projektil.cz/en/projects/national-library-of-technology) · [Prague City Tourism’s view of the Technická entrance](https://prague.eu/en/objevujte/national-technical-library-narodni-technicka-knihovna/) · [Aerial view of the roof](https://www.archiweb.cz/Image/zpravy/2025/02/NTK.jpg)
+
 ## O2 arena in Libeň
 
 The arena footprint, gallery rim and roof heights follow the northern part of IPR Praha’s CityGML solid `_57377` on sheet `BD3_Prah_4-0`. The north entrance follows the mapped Sever entrance. The model and material textures were made for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)

@@ -20,6 +20,7 @@ from ipr_buildings import buildings, krovak_to_local
 from masonry import Plane, polygons
 from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
+import national_technical_library
 import airport
 import jinonice
 import brevnov
@@ -248,5 +249,6 @@ if __name__ == "__main__":
         sites.append(build(site, design.textures() if design else textures, crs))
     sites.append(vrsovicka_vodarna.build(crs))
     sites.append(o2_arena.build(crs))
+    sites.append(national_technical_library.build(crs))
     sites.extend(airport.build(crs))
     (HERE / "placement.json").write_text(json.dumps(sites, separators=(",", ":")) + "\n", encoding="utf-8")

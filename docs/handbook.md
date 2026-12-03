@@ -2093,6 +2093,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   At Zbraslav, the sala terrena opens from the park into the courtyard of the
   three Baroque wings. Rebuild the château alone from IPR sheet `BD3_Prah_8-7.gml`
   with `uv run --project pipeline python assets/city-landmarks/zbraslav.py`.
+  In Dejvice, the four numbered entrances to the National Technical Library open onto the
+  campus forecourts. Rebuild the library alone from IPR sheet `BD3_Prah_7-0.gml` with
+  `uv run --project pipeline python assets/city-landmarks/national_technical_library.py`.
   At Břevnov Monastery, the basilica’s south clock gable faces the approach
   and its copper bell tower rises beside the abbey courtyard. Rebuild the church
   alone with `uv run --project pipeline python assets/city-landmarks/brevnov.py`
