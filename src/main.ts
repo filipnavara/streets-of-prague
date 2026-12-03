@@ -242,6 +242,8 @@ const CROWD = 1; // people a metre of footpath that draws people fully (Footfall
 const PARKED_TWO = 10; // bikes and motorbikes parked around you
 const SHOVE = 1.2; // m/s a tram pushes a car aside, off its track
 const LIFE_RADIUS = 330; // traffic and people are kept within this distance of the player
+const WALK_CAMERA_HEIGHT = 90, CAR_CAMERA_HEIGHT = 94; // top-down heights at default zoom, in metres
+const CAR_CAMERA_SPEED_LIFT = 1.65, CAR_CAMERA_MAX_LIFT = 42;
 
 const startup = new StartupTiming((fields) => telemetry.startup(fields));
 (window as { __startupLog?: unknown }).__startupLog = startup.log;
@@ -776,7 +778,7 @@ async function main() {
   standAtStart(sx, sy);
   let inCar: Car | null = null, inHeli: Chopper | null = null;
   const choppers: Chopper[] = []; // helicopters you can fly
-  let height = 100;
+  let height = WALK_CAMERA_HEIGHT;
   let heightWanted = height; // where the camera is heading (zooming out, speeding up)
   const camPos = new THREE.Vector3(walker.x, 0, -walker.y);
   let camGround = ground(walker.x, walker.y, walker);
@@ -3589,7 +3591,11 @@ async function main() {
     // On the metro, over the train as it goes (see Metro.view).
     const underway = metro.view();
     // In the air the camera rises with the helicopter, so it stays well above it.
-    const want = (underway ? underway.height : inHeli ? 130 + sp * 2.5 : inCar ? 120 + sp * 3.4 : ride.driving ? 120 + (ride.v?.speed ?? 0) * 3.4 : ride.on ? 125 + (scale - 1) * 12 : 100) * zoom + (inHeli ? inHeli.z - world.heightAt(inHeli.x, inHeli.y) : 0);
+    const want = (underway ? underway.height : inHeli ? 130 + sp * 2.5
+      : inCar ? CAR_CAMERA_HEIGHT + Math.min(CAR_CAMERA_MAX_LIFT, sp * CAR_CAMERA_SPEED_LIFT)
+      : ride.driving ? 120 + (ride.v?.speed ?? 0) * 3.4
+      : ride.on ? 125 + (scale - 1) * 12 : WALK_CAMERA_HEIGHT) * zoom
+      + (inHeli ? inHeli.z - world.heightAt(inHeli.x, inHeli.y) : 0);
     heightWanted = want;
     height += (want - height) * Math.min(1, dt * (want > height ? 1.6 : 0.9));
     // (Heading-up keeps the vehicle in the middle of the screen instead of looking ahead of it.)
@@ -4237,7 +4243,7 @@ async function main() {
     enterOrExit, teleportTo, dev, touch, dialog, missions, repute,
     // One step of the world with these controls (for tests, and while the tab is hidden).
     simulate: (dt: number, ctl: Partial<Controls> = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
-    view: (z: number) => { zoom = z; height = (inCar ? 120 : 100) * z; },
+    view: (z: number) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },
   };
   testkit = setupTestkit({
     toLocal: dev.toLocal, toLonLat: dev.toLonLat, teleport: teleportTo,
@@ -4251,7 +4257,7 @@ async function main() {
     addCar: (c) => { loose.push(c); restingStale = true; },
     loose,
     simulate: (dt, ctl = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
-    view: (z) => { zoom = z; height = (inCar ? 120 : 100) * z; },
+    view: (z) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },
     look: () => ({ zoom, tier: graphics.tier, graphics: graphics.describe(), ratio: renderer.getPixelRatio(), reflections: graphics.reflections, gpu:!!(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend }),
     loaded: (x, y) => world.loadNow(x, y, 300, testkit?.cam ? Infinity : viewRadius() + world.drawBeyond),
     steps: (x, y, r) => world.stepEdgesNear(x, y, r), ground: (x, y) => world.terrainAt(x, y), levelAt: (x, y, l) => world.levelAt(x, y, l),

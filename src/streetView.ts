@@ -14,7 +14,7 @@ export const shoulderFraming = {
 // a page load can switch to (renderer.ts), so choosing it, or leaving it for good, reloads.
 export type PlayerView = 'overhead' | 'first' | 'third' | 'vr';
 
-export type CarHandling = 'classic' | 'realistic' | 'physical';
+export type CarHandling = 'classic' | 'physical';
 export interface FirstPersonOptions { handling: CarHandling; fov: number; sensitivity: number; motion: 'device' | 'steady' | 'gentle'; vrShortView: boolean }
 export const firstPersonOptions: FirstPersonOptions = { fov: 55, sensitivity: 100, motion: 'device', handling: 'physical', vrShortView: false };
 export function setFirstPersonOptions(pick: Partial<FirstPersonOptions>, save = true) {
@@ -28,10 +28,10 @@ export function setFirstPersonOptions(pick: Partial<FirstPersonOptions>, save = 
   if (pick.motion === 'device' || pick.motion === 'steady' || pick.motion === 'gentle') firstPersonOptions.motion = pick.motion;
   if (save) try { const { handling: _, ...rest } = firstPersonOptions; localStorage.setItem('firstPersonOptions', JSON.stringify(rest)); } catch { /* optional */ }
 }
-// The car handling of each view (Settings → Car handling sets the one you're in): Classic
-// from above, Physical in the street. (`firstPersonOptions.handling` is first person's.)
+// The car handling of each view (Settings → Car handling sets the one you're in): Arcade
+// (stored as 'classic') from above, Physical in the street.
 export const carHandling: Record<PlayerView, CarHandling> = { overhead: 'classic', first: 'physical', third: 'physical', vr: 'physical' };
-const isHandling = (h: unknown): h is CarHandling => h === 'classic' || h === 'realistic' || h === 'physical';
+const isHandling = (h: unknown): h is CarHandling => h === 'classic' || h === 'physical';
 export function setCarHandling(view: PlayerView, handling: CarHandling, save = true) {
   carHandling[view] = handling;
   if (view === 'first') firstPersonOptions.handling = handling;
@@ -48,7 +48,8 @@ try {
   const street = localStorage.getItem(HANDLING_KEY);
   for (const view of Object.keys(carHandling) as PlayerView[]) {
     const own = localStorage.getItem(`${HANDLING_KEY}.${view}`) ?? (view === 'overhead' ? null : street);
-    if (isHandling(own)) setCarHandling(view, own, false);
+    if (own === 'realistic') setCarHandling(view, 'physical');
+    else if (isHandling(own)) setCarHandling(view, own, false);
   }
 } catch { /* defaults */ }
 

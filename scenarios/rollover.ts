@@ -1,9 +1,10 @@
 import type { Scenario } from '../src/testkit.ts';
+import { carHandling, setCarHandling } from '../src/streetView.ts';
 
 // Rollovers (src/rollover.ts): sliding sideways into a wall slowly leaves the car on its
 // wheels; fast, it goes over. You climb out of an overturned car and can't get back in.
 export default {
-  title: 'A car sliding sideways into a wall rolls over when fast, and you climb out',
+  title: 'Arcade keeps the player upright through wall and side impacts',
   async run(t) {
     const slide = async (kmh: number) => {
       await t.go('karlak', { heading: 324 });
@@ -19,21 +20,19 @@ export default {
       return { car, most: Math.round(most * 57.3), lying: car.roll?.face ?? 'wheels', settled: !car.roll?.moving };
     };
 
-    const slow = await slide(20);
-    if (!t.check('a wall with a clear run up to it', !!slow)) return;
-    t.check('at 20 km/h it stays on its wheels', slow!.lying === 'wheels' && slow!.most < 30, `tipped to ${slow!.most}°`);
+    const previous = carHandling.overhead;
+    try {
+      setCarHandling('overhead', 'classic', false);
+      const arcade = await slide(100);
+      if (!t.check('a wall with a clear run up to it', !!arcade) || !arcade) return;
+      t.check('in Arcade a fast wall impact damages the car and leaves it upright',
+        arcade.car.damage > 5 && !arcade.car.roll, { damage: arcade.car.damage, face: arcade.lying });
+      // The collision solver calls jolted with the velocity change from a side impact.
+      arcade.car.jolted(-Math.sin(arcade.car.h) * 30, Math.cos(arcade.car.h) * 30);
+      t.check('in Arcade a hard side impact also leaves the car upright', !arcade.car.roll);
 
-    const fast = await slide(100);
-    if (!t.check('a wall with a clear run up to it, again', !!fast)) return;
-    t.check('at 100 km/h it ends on its side or roof', fast!.lying !== 'wheels' && fast!.settled, `${fast!.lying}, tipped to ${fast!.most}°`);
-    t.check('the roll damaged it', fast!.car.damage > 5, `damage ${Math.round(fast!.car.damage)}`);
-    await t.shot('rollover');
-
-    t.press();
-    await t.wait(1.5);
-    t.check('you climb out of it', t.probe().car === null);
-    t.press();
-    await t.wait(1.5);
-    t.check("and can't get back in", t.probe().car === null);
+    } finally {
+      setCarHandling('overhead', previous, false);
+    }
   },
 } satisfies Scenario;

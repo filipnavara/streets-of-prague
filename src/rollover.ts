@@ -1,8 +1,7 @@
 // A car or van rolling over (car.ts): what's left of the driving physics while it rolls.
 //
-// The classic and realistic driving models are flat (the physical one, physicalHandling.ts,
-// tips cars over itself): a car has a place, a heading and a speed on the map, and
-// nothing ever tips it. A rollover starts from a trip: the wheels stopped dead while the
+// Arcade and Advanced handling use flat driving physics. Outside player-controlled
+// Arcade driving, a rollover starts from a trip: the wheels stopped dead while the
 // car slides sideways (into a raised kerb, a post or a wall), or a hard enough blow in the
 // side from another vehicle. Then the car's cross-section (a box with the glasshouse
 // narrower than the body, for cars) turns about whichever of its corners is on the road.

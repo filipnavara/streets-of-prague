@@ -88,8 +88,8 @@ SITES = [
     vinohradska_vodarenska_vez.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
-DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
 DESIGNS[branicky_pivovar.SITE[0]] = branicky_pivovar
+DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
 DESIGNS[invalidovna.SITE[0]] = invalidovna
 DESIGNS[libensky_zamek.SITE[0]] = libensky_zamek
 DESIGNS[karlin_church.SITE[0]] = karlin_church

@@ -517,11 +517,11 @@ await check('return visits', async () => {
 function camera(speed, car) {
   const dt = 1 / 60, a = Math.min(1, dt * 4), fov = 50, aspect = 16 / 9, moving = 1800, still = 7200;
   const view = (h) => h * Math.tan((fov / 2) * Math.PI / 180) * Math.hypot(1, aspect) + 15;
-  let px = 1500.25, cx = px, cy = 400.75, height = car ? 120 : 100, last = null, whileMoving = 0, standing = 0, first = null;
+  let px = 1500.25, cx = px, cy = 400.75, height = car ? 94 : 90, last = null, whileMoving = 0, standing = 0, first = null;
   for (let n = 0; n < moving + still; n++) {
     const v = n < moving ? speed : 0;
     px += v * dt;
-    const want = car ? 120 + v * 3.4 : 100;
+    const want = car ? 94 + Math.min(42, v * 1.65) : 90;
     height += (want - height) * Math.min(1, dt * (want > height ? 1.6 : 0.9));
     cx += (px + v * 0.7 - cx) * a; cy += (400.75 - cy) * a;
     const key = [cx, cy, view(height) + 220, view(height) + 100].join();

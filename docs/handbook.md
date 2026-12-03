@@ -712,7 +712,8 @@ The metro ride uses its overhead cutaway camera.
 - Tank controls on foot and in the car: W/S forwards and back, A/D turn, Shift
   runs, Space is the handbrake. E gets into the nearest car, including one driving
   past (its driver runs off). R puts the car back on the road. Scroll zooms; the
-  camera also pulls up with speed. The handbrake in a turn locks the back wheels and
+  top-down camera starts close on foot, pulls back slightly when you get in, and
+  rises with speed up to a limit. The handbrake in a turn locks the back wheels and
   swings the tail out: the nose comes round while the car slides on the way it was
   going, and the slide eases off a moment after you let go (longer with the gas held
   in a rear-wheel-drive car). On a wet road a brisk turn drifts a little wide, and on
@@ -720,25 +721,24 @@ The metro ride uses its overhead cutaway camera.
   corner leave dark tyre marks that fade after a minute (`src/skids.ts`); so do the
   police and cars sent skidding by a crash.
 - **Car handling.** Each camera view has its own handling (`carHandling` in `src/streetView.ts`):
-  overhead, cars drive with **Classic** by default, and in first and third person and in VR with
-  **Physical** (below). Settings → Car handling sets it for the view you're in: **Classic**,
-  **Advanced** (`realistic` in the code) or **Physical**. Each view's choice is remembered between
+  overhead, cars drive with **Arcade** by default, and in first and third person and in VR with
+  **Physical** (below). Settings → Car handling offers **Arcade** and **Physical**
+  for the view you're in. Each view's choice is remembered between
   games (`carHandling.<view>` in the browser's storage; an older single `carHandling` pick still
   stands for the three street views) and takes effect on the next driving step. It applies to
-  the car, van or pickup you drive, including taxis and patrol cars. Heavy vehicles and AI
-  drivers use Classic; two-wheelers have their own handling (below).
-  With Advanced selected, feed in the steering as you approach a bend. Braking or
+  the car, van or pickup you drive, including taxis and patrol cars. Heavy vehicles
+  and AI drivers use the simpler steering model. Two-wheelers have their own handling (below).
+  With Physical selected, feed in the steering as you approach a bend. Braking or
   accelerating hard leaves the tyres less grip for turning. A short handbrake pull
   lets the tail step out. Release it and unwind the steering to catch the slide.
   Holding the opposite pedal brakes first, then selects the other direction after a
   brief stop. Under power the nose rises, under braking it dips, and the body
   leans outwards in a turn while the wheels follow the road. Vans and SUVs lean
   more than saloons. The chase camera follows some of the car's momentum in a slide.
-  The two-axle model and damped springs are in `src/streetHandling.ts`.
-  Run `node scripts/check-street-handling.mjs` to compare launches, stops and cornering
-  on a flat test road. The `street-handling` scene checks the driving modes in-game.
+  Saved Advanced choices migrate to Physical. The `street-handling` scene checks
+  selecting Arcade and Physical independently for each camera.
 - **Physical handling** (Settings → Car handling → **Physical**, `src/physicalHandling.ts`).
-  The same cars as Advanced, in the same views, but as a rigid body with all six degrees
+  Cars, vans and pickups drive as a rigid body with all six degrees
   of freedom on four sprung wheels, stepped 240 times a second. Gravity, a spring and
   damper at each corner, an anti-roll bar per axle and each tyre's grip where it touches
   the road do everything; nothing about a slide, a lean or a rollover is scripted.
@@ -786,8 +786,8 @@ The metro ride uses its overhead cutaway camera.
     high enough goes over the edge and falls. It keeps to the deck's level until it has
     fallen below the deck, and the chase camera follows the body down. Onto dry ground a
     long drop damages the car and, from 8 m, hurts you (35 m is fatal). Into the river
-    it's back on the deck where it last stood on its wheels, as on foot. Arcade and
-    Advanced handling still bounce off the parapet as off any wall. The `bridge-overboard`
+    it's back on the deck where it last stood on its wheels, as on foot. Arcade
+    handling still bounces off the parapet as off any wall. The `bridge-overboard`
     scene checks it on most Legií.
   - *Drawing.* The body takes its pose straight from the physics. On the street model
     each wheel moves in its arch with its own suspension travel (`WHEEL_LEVEL`,
@@ -795,7 +795,8 @@ The metro ride uses its overhead cutaway camera.
   `node scripts/check-physical-handling.mjs` (`-v` for the numbers) covers launches, stops, understeer, the
   handbrake, roll, frame rates, hills, kerb trips, swerves, a jump, a wall and the
   handoffs; the `physical-handling` scene checks it in-game.
-- **Rollovers** (`src/rollover.ts`). A car, van, bus or lorry rolls over when its
+- **Rollovers** (`src/rollover.ts`). With Arcade handling, the vehicle you're driving
+  stays upright in crashes and when sliding across kerbs. For AI vehicles, a car, van, bus or lorry rolls over when its
   wheels are stopped while it slides sideways: up a kerb at about 32 km/h across (a van
   at about 25; in practice in a fast handbrake slide, since the tyres soon scrub off any
   other sideways slide), into a wall or post at about 55 km/h across, or hit hard in
@@ -1468,8 +1469,8 @@ The metro ride uses its overhead cutaway camera.
 - **Driving sliders** (developer panel → Driving, `src/driveTune.ts`): multipliers on the
   handling of whatever vehicle you drive: acceleration, top speed, brakes, grip, grip lost
   at speed, fastest turning, turning circle, steering response, slowing when coasting, and
-  how much rain and snow matter. They work in the top-down, the realistic and the physical
-  handling (the last ignores grip lost at speed and fastest turning: its tyres decide those); 1× is the game as it ships. Each slider runs from 0.1× to 10× on a log scale
+  how much rain and snow matter. They work in Arcade and Physical
+  handling (Physical ignores grip lost at speed and fastest turning: its tyres decide those); 1× is the game as it ships. Each slider runs from 0.1× to 10× on a log scale
   (rain and snow from 0× to 5×) and says in a line what it does. Your own car's steering
   answers fifteen times as fast as the specs in `car.ts` give, and its turning circle is
   1.65 times as wide (`BASE` in `driveTune.ts`); those are the sliders' 1×. The values stay in this browser until Reset;
@@ -2122,15 +2123,6 @@ record the measurements, merge decisions and pending landmark asset activation.
   on Dukelských hrdinů. Rows of skylights cover the great hall at Veletržní palác.
   To rebuild the palace alone from IPR sheet `BD3_Prah_6-0.gml`, run
   `uv run --project pipeline python assets/city-landmarks/veletrzni_palac.py`.
-  At the Hvězda ice rink in Vokovice, the path from Na Rozdílu runs under the club balcony
-  and past the recessed glass entrance. The hall behind it has a shallow roof curved in both directions.
-  To rebuild the rink alone from IPR sheet `BD3_Prah_8-0.gml`, run
-  `uv run --project pipeline python assets/city-landmarks/hvezda_rink.py`.
-  On the full-city map, Eden stadium in Vršovice has a roof lined with solar panels, a red seating bowl and four numbered corner entrances.
-  Rebuild the stadium from IPR sheet `BD3_Prah_5-2.gml` with `uv run --project pipeline python assets/city-landmarks/eden_arena.py`.
-  In Libeň, the O2 arena’s glazed concourse projects over its north entrance.
-  You can cross the forecourt and climb the steps to the ticket doors.
-  To rebuild just the arena, run `uv run --project pipeline python assets/city-landmarks/o2_arena.py`.
   Vinohradská tržnice has a glazed clerestory and copper-capped turrets over its
   entrances on Vinohradská and Slezská. To rebuild the market hall alone from
   IPR sheet `BD3_Prah_6-2.gml`, run
@@ -2148,6 +2140,15 @@ record the measurements, merge decisions and pending landmark asset activation.
   To rebuild the palace alone, run `uv run --project pipeline python assets/city-landmarks/troja.py`.
   At Rangherka in Vršovice, stone steps lead from the square to the terrace below the château’s entrance balcony.
   Rebuild it from IPR sheet `BD3_Prah_6-2.gml` with `uv run --project pipeline python assets/city-landmarks/rangherka.py`.
+  At the Hvězda ice rink in Vokovice, the path from Na Rozdílu runs under the club balcony
+  and past the recessed glass entrance. The hall behind it has a shallow roof curved in both directions.
+  To rebuild the rink alone from IPR sheet `BD3_Prah_8-0.gml`, run
+  `uv run --project pipeline python assets/city-landmarks/hvezda_rink.py`.
+  On the full-city map, Eden stadium in Vršovice has a roof lined with solar panels, a red seating bowl and four numbered corner entrances.
+  Rebuild the stadium from IPR sheet `BD3_Prah_5-2.gml` with `uv run --project pipeline python assets/city-landmarks/eden_arena.py`.
+  In Libeň, the O2 arena’s glazed concourse projects over its north entrance.
+  You can cross the forecourt and climb the steps to the ticket doors.
+  To rebuild just the arena, run `uv run --project pipeline python assets/city-landmarks/o2_arena.py`.
   On Karlínské náměstí, broad stone steps lead to the three portals of Saints Cyril and Methodius.
   The clock towers flank the choir at the far end of the nave. Rebuild the church from
   IPR sheet `BD3_Prah_6-1.gml` with `uv run --project pipeline python assets/city-landmarks/karlin_church.py`.
@@ -2890,7 +2891,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/street_shapes.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
-  than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Classic
+  than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Arcade
   handling, steering also becomes gentler through that speed range. The door shoulders rise toward the broad rear arches, with a low roof,
   a small lip on the engine cover and a full-width tail lamp. Up close, the thin centre
   light joins two deeper outer lamps. Twin rolled exhaust tips sit beside the diffuser

@@ -434,12 +434,11 @@ export function setupSettings({ sound, graphics, weather, saves, cameraChoice }:
   relabel.push(() => { vrDistanceNote.textContent = t('Limits the view to 120 m and adds haze to help VR run faster. Off keeps the usual 400 m view.'); });
   refresh.push(() => { vrDistance.hidden = cameraChoice.get() !== 'vr'; });
   const handlingRow = row<CarHandling>('Car handling', [
-    { id: 'classic', label: () => t('Classic') },
-    { id: 'realistic', label: () => t('Advanced') },
+    { id: 'classic', label: () => t('Arcade') },
     { id: 'physical', label: () => t('Physical') },
   ], () => carHandling[cameraChoice.get()], handling => setCarHandling(cameraChoice.get(), handling));
   const handlingNote = el('p', 'settings-note', handlingRow);
-  relabel.push(() => { handlingNote.textContent = t('Each camera view keeps its own handling.') + ' ' + t('Advanced handling gives cars, vans and pickups more gradual acceleration, longer stops and body roll.') + ' ' + t('Physical handling drives them as a body on four sprung wheels: they slide, go up on two wheels, jump and roll over as the forces have it.'); });
+  relabel.push(() => { handlingNote.textContent = t('Each camera view keeps its own handling.') + ' ' + t('In Arcade, cars you drive stay on their wheels in crashes.') + ' ' + t('Physical handling drives them as a body on four sprung wheels: they slide, go up on two wheels, jump and roll over as the forces have it.'); });
   // A big crash, a car in the air or over a bridge's edge, slowed and seen from the side (src/crashCam.ts).
   const slowRow = onOff('Crash slow motion', crashSlowMoOn, setCrashSlowMo);
   const slowNote = el('p', 'settings-note', slowRow);

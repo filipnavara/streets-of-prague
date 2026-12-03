@@ -1913,6 +1913,7 @@ export class Car {
   // A car or van rolling over, or lying where it stopped (rollover.ts); gone once it's
   // back on its wheels.
   roll?: Rollover;
+  private arcadeHandling = false;
   // Gone over a bridge's parapet (in the physical handling): the deck it came off and its
   // height there, and the highest its body has been since (see Car.overSide). Where it
   // last stood on its wheels before, to come back to after a splash.
@@ -2088,7 +2089,9 @@ export class Car {
   // hard enough, it leaves the traffic first). A police car, fire engine or ambulance
   // that rolls is out of action, its crew left belted in (police.ts, brigade.ts,
   // ambulance.ts).
-  private get canRoll() { return !this.two && this.mode !== 'traffic'; }
+  private get canRoll() {
+    return !this.two && this.mode !== 'traffic' && !(this.mode === 'player' && this.arcadeHandling);
+  }
   // Tips it over: the roof thrown to its left (side +1) or right (−1) by a trip that
   // stopped `speed` m/s of sideways slide.
   tip(side: number, speed: number) {
@@ -2253,6 +2256,7 @@ export class Car {
   // `cap` (m/s, optional) limits the speed: the gas fades as the car gets near it, and
   // above it the car eases down, as if you'd lifted off and touched the brake.
   update(dt: number, ctl: CarControl | null, grid: CarGrid, handling: Handling = false) {
+    this.arcadeHandling = handling === 'classic';
     // Police must finish closing their doors before moving, even off camera.
     // Other cars retain the visual-only door animation in CarPool.render.
     if (this.mode === 'police' && this.door) this.swing(dt);
