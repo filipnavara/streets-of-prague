@@ -2109,6 +2109,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   the cached IPR sheet `BD3_Klad_1-9.gml`.
   In Troja, both arms of Trojský zámek’s sculpted staircase lead from the garden to the great hall door.
   To rebuild the palace alone, run `uv run --project pipeline python assets/city-landmarks/troja.py`.
+  At Rangherka in Vršovice, stone steps lead from the square to the terrace below the château’s entrance balcony.
+  Rebuild it from IPR sheet `BD3_Prah_6-2.gml` with `uv run --project pipeline python assets/city-landmarks/rangherka.py`.
   In Karlín, you can walk from the park through Invalidovna’s clocked north entrance
   to the fountain in its courtyard. Rebuild the model from IPR sheet `BD3_Prah_5-1.gml`
   with `uv run --project pipeline python assets/city-landmarks/invalidovna.py`.

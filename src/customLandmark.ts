@@ -62,7 +62,7 @@ models.set(lesserTownTowers.name, { ...lesserTownTowers, file: 'lesser-town-brid
 const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHouses, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
 
 // These meshes supply the walls and open pavement at street level.
-const customFloors = new Set(['invalidovna', 'vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'dablice-observatory', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
+const customFloors = new Set(['rangherka', 'invalidovna', 'vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'dablice-observatory', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
   oldTownTower.name, lesserTownTowers.name, 'ludmila', 'o2-arena', 'veletrzni-palac', 'jinonicky-zamek']);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
@@ -106,6 +106,27 @@ export function ambrozovaGarden(tile: TileJSON, index: MapIndex): TileJSON {
   return { ...tile, areas: { ...tile.areas, no_trees: [...(tile.areas.no_trees ?? []), [bed], [pit]] },
     trees: [...tile.trees.filter(([px, py]) => !inside(px, py) && Math.hypot(px - tx, py - ty) > 1), ...planting],
     shrubs: tile.shrubs?.filter(([px, py]) => !inside(px, py)) };
+}
+
+// The clipped lawn below Rangherka is planted with low shrubs. The canopy
+// raster otherwise puts full-size crowns up the middle of the public stair.
+export function rangherkaGarden(tile: TileJSON, index: MapIndex): TileJSON {
+  const { x, y, turn } = placement(models.get('rangherka')!, index);
+  const c = Math.cos(turn), s = Math.sin(turn);
+  const point = (u: number, v: number): Point2 => [x + c*u - s*v, y + s*u + c*v];
+  const lawn = [point(-31, -18), point(31, -37.5), point(31, -12), point(-31, -12)];
+  const promenade = [point(-31, -12.15), point(31, -12.15), point(32, -0.5), point(-32, -0.5)];
+  const shrubs = [...(tile.shrubs ?? [])];
+  for (const side of [-1, 1]) {
+    for (const [u, v] of [[3.8, -24.2], [4.5, -22.7], [5.7, -21.7], [6.9, -21.5],
+      [5.4, -18.9], [6.8, -18.5], [8.2, -18], [9.5, -17.9], [11, -17.7],
+      [12.4, -16.3], [13.8, -16.0], [15.2, -15.7], [16.4, -15.3], [17.6, -15.0]]) {
+      shrubs.push(point(side*u, v));
+    }
+  }
+  return { ...tile, shrubs, areas: { ...tile.areas,
+    no_trees: [...(tile.areas.no_trees ?? []), [lawn]],
+    square_setts: [...(tile.areas.square_setts ?? []), [promenade]] } };
 }
 
 // Place app-bundled landmarks even on maps that predate them. Keep courtyard

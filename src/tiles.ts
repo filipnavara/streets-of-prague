@@ -7,7 +7,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { ambrozovaGarden, customLandmark, hasCustomFloor, landmarkFloors, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
+import { ambrozovaGarden, customLandmark, hasCustomFloor, landmarkFloors, rangherkaGarden, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -1754,6 +1754,7 @@ export class TileWorld {
     const hus = marks.find(l => l.name === 'hus');
     if (hus) t = memorialLawn(t, hus);
     if (marks.some(l => l.name === 'ambrozova' && l.home === k)) t = ambrozovaGarden(t, this.index);
+    if (marks.some(l => l.name === 'rangherka' && l.home === k)) t = rangherkaGarden(t, this.index);
     // Broad paid sections supply demand; technical strips determine the parking areas.
     const zones = new Zones({ sections: (t.sections || []).map((z) => ({ ...z, inside: z.share })) });
     t = technicalParking(t, zones);

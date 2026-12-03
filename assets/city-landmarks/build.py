@@ -37,6 +37,7 @@ import veletrzni_palac
 import vinohradska_trznice
 import vrsovicka_vodarna
 import o2_arena
+import rangherka
 import sacred_heart
 import vysehrad
 
@@ -51,6 +52,7 @@ SITES = [
     dablice_observatory.SITE,
     troja.SITE,
     vitkov.SITE,
+    rangherka.SITE,
     hotel.SITE,
     sacred_heart.SITE,
     ambrozova.SITE,
@@ -71,6 +73,7 @@ DESIGNS[troja.SITE[0]] = troja
 DESIGNS[jinonice.SITE[0]] = jinonice
 DESIGNS[brevnov.SITE[0]] = brevnov
 DESIGNS[vitkov.SITE[0]] = vitkov
+DESIGNS[rangherka.SITE[0]] = rangherka
 DESIGNS[veletrzni_palac.SITE[0]] = veletrzni_palac
 DESIGNS[vinohradska_trznice.SITE[0]] = vinohradska_trznice
 PALETTE = {
