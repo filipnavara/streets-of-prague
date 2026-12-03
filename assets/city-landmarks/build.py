@@ -31,6 +31,7 @@ import hvezda
 import invalidovna
 import ludmila
 import veletrzni_palac
+import vinohradska_trznice
 import vrsovicka_vodarna
 import o2_arena
 import sacred_heart
@@ -53,6 +54,7 @@ SITES = [
     ludmila.SITE,
     brevnov.SITE,
     veletrzni_palac.SITE,
+    vinohradska_trznice.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 DESIGNS[invalidovna.SITE[0]] = invalidovna
@@ -61,6 +63,7 @@ DESIGNS[troja.SITE[0]] = troja
 DESIGNS[brevnov.SITE[0]] = brevnov
 DESIGNS[vitkov.SITE[0]] = vitkov
 DESIGNS[veletrzni_palac.SITE[0]] = veletrzni_palac
+DESIGNS[vinohradska_trznice.SITE[0]] = vinohradska_trznice
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),
