@@ -40,6 +40,7 @@ import ludmila
 import libensky_zamek
 import veletrzni_palac
 import vinohradska_trznice
+import vinohradska_vodarenska_vez
 import vrsovicka_vodarna
 import o2_arena
 import rangherka
@@ -76,6 +77,7 @@ SITES = [
     brevnov.SITE,
     veletrzni_palac.SITE,
     vinohradska_trznice.SITE,
+    vinohradska_vodarenska_vez.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
@@ -95,6 +97,7 @@ DESIGNS[vitkov.SITE[0]] = vitkov
 DESIGNS[rangherka.SITE[0]] = rangherka
 DESIGNS[veletrzni_palac.SITE[0]] = veletrzni_palac
 DESIGNS[vinohradska_trznice.SITE[0]] = vinohradska_trznice
+DESIGNS[vinohradska_vodarenska_vez.SITE[0]] = vinohradska_vodarenska_vez
 PALETTE = {
     "ivory-stone": (223, 215, 196),
     "trim": (234, 224, 199),
