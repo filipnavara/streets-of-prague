@@ -23,7 +23,9 @@ export default {
       const [x, y] = t.toLocal(where);
       const summit = () => world.ref + world.rooftopAt(x + site.offset[0], y + site.offset[1]);
       const until = performance.now() + 15_000;
-      while (!Number.isFinite(summit()) && performance.now() < until) await t.frames(2);
+      // The base roofs can already provide a finite height while the model is
+      // downloaded and the replacement collision is being prepared.
+      while (!model?.parent?.parent && performance.now() < until) await t.frames(2);
       t.check(site.id + ' rooftop', Math.abs(summit() - site.top) < 2, { elevation: summit() });
       if (site.id === 'hotel-international') {
         // The exposed entrance steps between the canopy and Koulova's sloping pavement.

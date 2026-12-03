@@ -1897,7 +1897,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   job, about 0.1 s). Its ground, buildings, trees and sky view are made only when the
   tile comes within 100 m of the edge of the view (`dress`, `drawBeyond` in
   `TileWorld`, about half a second of worker time) and taken away again 40 m further
-  out (`undress`), while the tile itself stays loaded. When a mesh retires, both its
+  out (`undress`), while the tile itself stays loaded. While a landmark downloads,
+  the tile can already show its ground, road markings and simple buildings, with
+  collision from the base map. Once the model and the detailed tile are ready,
+  the game swaps in the new scenery, collision, passage layout and stair heights
+  together. Visible tiles sharing a landmark switch in the same frame.
+  When a mesh retires, both its
   render object and its geometry are disposed. WebGPU otherwise retains the mesh and
   vertex arrays in its render-object registry even after releasing the GPU buffers.
   Shared materials remain available to the next tile. On foot that is about 6 of the

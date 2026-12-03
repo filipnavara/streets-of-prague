@@ -103,6 +103,46 @@ for (const failed of [false, true]) {
   jobs[1].resolve(); await newDraw;
   assert.equal(world.dressing.size, 0); assert.equal(world.busy, false);
 }
+// Landmark downloads do not hold up the base build. Two visible tiles that share
+// a landmark both keep their base until both replacements can be published.
+{
+  const { world, tile } = fixture();
+  const keys = ['0_0', '1_0'];
+  const marks = [{ name: 'landmark', tiles: keys }];
+  const files = {};
+  const published = [];
+  let releaseModel, releaseSecond;
+  const model = new Promise(resolve => { releaseModel = resolve; });
+  const second = new Promise(resolve => { releaseSecond = resolve; });
+  Object.assign(world, {
+    landmarks: Promise.resolve(marks), landmarkResults: new Map(), shown: new Set(keys),
+    loadLandmark: () => model,
+    async make(k, input, sliced, candidates, base, replacing) {
+      assert.equal(input, files);
+      if (base) {
+        assert.deepEqual(candidates, []);
+        const preview = { ...tile(), k, base, shown: true, drawn: {} };
+        this.loaded.set(k, preview);
+        return preview;
+      }
+      assert.deepEqual(candidates, marks);
+      if (k === keys[1]) await second;
+      if (await replacing.prepare()) published.push(k);
+    },
+  });
+  const previews = await Promise.all(keys.map(k => world.build(k, files)));
+  assert.ok(previews.every(t => !t.base.ready && t.drawn));
+  world.upgradeVisible(keys, performance.now());
+  assert.deepEqual(published, []);
+  releaseModel();
+  await new Promise(setImmediate);
+  world.upgradeVisible(keys, performance.now());
+  await new Promise(setImmediate);
+  assert.deepEqual(published, [], 'the completed tile waits for the adjoining one');
+  releaseSecond();
+  await new Promise(setImmediate);
+  assert.deepEqual(published, keys);
+}
 // Main-thread jobs (a tile's parked cars) run a slice a frame, oldest first, and give
 // the same result as run at once; one that fails rejects only its own promise; while
 // loadNow runs, a job runs to its end as soon as it is queued.

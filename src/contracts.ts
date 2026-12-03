@@ -209,6 +209,9 @@ export interface WorkerJobs {
   sky: SkyJob;
   // The tile's raised kerbs (kerbDrop.ts): its carriageway, and its bridges and tunnels.
   kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][] };
+  baseLand: Pick<WorkerJobs['land'], 'seeds' | 'ground' | 'box' | 'structures'> & {
+    data: Pick<WorkerJobs['land']['data'], 'size' | 'origin' | 'areas' | 'roads' | 'buildings' | 'walls' | 'sheds' | 'passages' | 'levels' | 'stepEdges' | 'crossers'>;
+  };
   land: {
     landmarkFloor?: LandmarkFloor;
     data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; mappedSizes?: Map<number, Point2>; plannedFurniture?: import('./map/furniture.ts').FurnitureSpot[]; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; crossings: Point2[][]; roadEdges: GroundRoadEdge[]; bbox: Bounds; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
@@ -225,6 +228,7 @@ export interface WorkerResults {
   roofs: BuildingArrays;
   ipr: BuildingArrays;
   ground: GroundResult;
+  baseLand: Pick<LandResult, 'cells' | 'masks'>;
   land: LandResult;
   sky: SkyResult;
   kerbs: import('./kerbDrop.ts').KerbDrop | null;

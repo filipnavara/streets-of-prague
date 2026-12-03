@@ -10,6 +10,7 @@ import { buildStreetWall, packStreetWalls } from './map/streetFacade.ts';
 //           facade coordinates
 //   ground  the ground's layers (ground.ts), the bridges above it and the tunnels below
 //   land    trees, walls, the collision grid, and where the bridges and tunnels are
+//   baseLand  just the collision grid and level masks while a landmark downloads
 // Everything stands on the tile's terrain, sampled from the heights sent along.
 import * as THREE from 'three';
 import { buildBuildings, moravkovaEntrance, wallArrays } from './map/buildings.ts';
@@ -310,7 +311,7 @@ function ipr({ buffer, box: [x0, y0], absolute, ground, bbox, hide, clutter, foo
 // Walkable/drivable cells: 0 free, 255 solid, 254 free but walled in (a closed
 // courtyard). Only cells reachable from the street network (`seeds`: x, y pairs
 // along every street and path in the tile) count as free.
-function tileGrid(geo: Geo<LandData>, t: LandData, seeds: Float64Array, edges: StepEdge[], floor?: WorkerJobs['land']['landmarkFloor']) {
+function tileGrid(geo: Geo, t: WorkerJobs['baseLand']['data'], seeds: Float64Array, edges: StepEdge[], floor?: WorkerJobs['land']['landmarkFloor']) {
   const grid = new Grid(geo, RES, (ctx, s) => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -425,6 +426,12 @@ function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['
   return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal) };
 }
 
+function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
+  const geo = new Geo(data);
+  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers) : [];
+  return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
+}
+
 function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
   const geo = new Geo(data), hAt = groundAt(ground);
   // How much room a tree has under the bridges (Infinity where there's none over it).
@@ -537,7 +544,7 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
 function isRequest(value: unknown): value is WorkerRequest {
   if (typeof value !== 'object' || value === null) return false;
   const message = value as Record<string, unknown>;
-  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'sky', 'streetFacade', 'passage', 'kerbs'].includes(String(message.type))
+  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'baseLand', 'sky', 'streetFacade', 'passage', 'kerbs'].includes(String(message.type))
     && typeof message.data === 'object' && message.data !== null;
 }
 
@@ -611,6 +618,11 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
       case 'sky': {
         const result = skyView(event.data.data);
         worker.postMessage({ id, result } satisfies WorkerResponse, [result.texels.buffer, ...result.walls.map((a) => a.buffer)] as ArrayBuffer[]);
+        break;
+      }
+      case 'baseLand': {
+        const result = baseLand(event.data.data);
+        worker.postMessage({ id, result } satisfies WorkerResponse, [result.cells.buffer, ...result.masks.map(m => m.cells.buffer)] as ArrayBuffer[]);
         break;
       }
       case 'land': {
