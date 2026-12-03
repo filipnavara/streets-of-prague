@@ -66,7 +66,7 @@ const customFloors = new Set([
   'congress-centre',
   'letohradek-kinskych',
   'branicky-pivovar', 'national-technical-library', 'rangherka', 'invalidovna', 'vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'dablice-observatory', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
-  'barrandovske-terasy', 'zbraslavsky-zamek', oldTownTower.name, lesserTownTowers.name, 'ludmila', 'svaty-prokop', 'o2-arena', 'veletrzni-palac', 'jinonicky-zamek', 'hvezda-rink']);
+  'barrandovske-terasy', 'zbraslavsky-zamek', oldTownTower.name, lesserTownTowers.name, 'ludmila', 'karlin-church', 'svaty-prokop', 'o2-arena', 'veletrzni-palac', 'jinonicky-zamek', 'hvezda-rink']);
 export const hasCustomFloor = (site: { name: string }) => customFloors.has(site.name);
 
 function placement(model: { origin: number[]; axis: number[] }, index: MapIndex) {

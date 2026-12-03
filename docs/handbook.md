@@ -2143,6 +2143,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   To rebuild the palace alone, run `uv run --project pipeline python assets/city-landmarks/troja.py`.
   At Rangherka in Vršovice, stone steps lead from the square to the terrace below the château’s entrance balcony.
   Rebuild it from IPR sheet `BD3_Prah_6-2.gml` with `uv run --project pipeline python assets/city-landmarks/rangherka.py`.
+  On Karlínské náměstí, broad stone steps lead to the three portals of Saints Cyril and Methodius.
+  The clock towers flank the choir at the far end of the nave. Rebuild the church from
+  IPR sheet `BD3_Prah_6-1.gml` with `uv run --project pipeline python assets/city-landmarks/karlin_church.py`.
   In Karlín, you can walk from the park through Invalidovna’s clocked north entrance
   to the fountain in its courtyard. Rebuild the model from IPR sheet `BD3_Prah_5-1.gml`
   with `uv run --project pipeline python assets/city-landmarks/invalidovna.py`.
