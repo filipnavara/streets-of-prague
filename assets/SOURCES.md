@@ -3,6 +3,12 @@
 Sounds have their own list in [`public/audio/SOURCES.md`](../public/audio/SOURCES.md),
 and the map data its credits in the README.
 
+## Branický pivovar
+
+The malt house, old brewhouse, office and boiler chimney follow IPR Praha’s CityGML records 175295, 175119, 174885 and 175411 on sheet `BD3_Prah_7-4`. OpenStreetMap way 141250386 locates the stone wall on Údolní. Exterior photographs guided the gables, kiln cowl and timber bridge. The builder generates the masonry and joinery. The rear openings and office doors are approximate. [IPR Praha city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/way/141250386) · [Brewery exterior photographs](https://commons.wikimedia.org/wiki/Category:Bran%C3%ADk_Brewery)
+
+The relief on the malt-house gable uses a cropped photograph by Hynek Moravec (Krokodyl). Its outline is cut into the projecting cartouche. [Original photograph](https://commons.wikimedia.org/wiki/File:Branik_brewery_detail_1082.JPG) · [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/)
+
 ## Veletržní palác
 
 The palace footprint and roof levels come from IPR Praha’s building `_53346` on sheet `BD3_Prah_6-0`. The National Gallery’s street photographs guided the entrance and window framing, and IPR’s orthophoto guided the roof glazing. The model generates the stone, glass and metalwork for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [IPR orthophoto](https://gs-pub.praha.eu/imgs/rest/services/ort/letecke_snimkovani/ImageServer) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [National Gallery Prague photographs](https://www.ngprague.cz/o-nas/budovy/veletrzni-palac)

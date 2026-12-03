@@ -2115,6 +2115,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   entrances on Vinohradská and Slezská. To rebuild the market hall alone from
   IPR sheet `BD3_Prah_6-2.gml`, run
   `uv run --project pipeline python assets/city-landmarks/vinohradska_trznice.py`.
+  At Branický pivovar on Údolní, a covered timber bridge links the malt house to
+  the old brewhouse. The kiln cowl rises above the guild arms on the street gable.
+  Rebuild the brewery alone from `BD3_Prah_7-4.gml` with
+  `uv run --project pipeline python assets/city-landmarks/branicky_pivovar.py`.
   At Václav Havel Airport in Ruzyně, the public drop-off roads pass Terminal 1’s
   scalloped entrance canopy and Terminal 2’s taller, curved departure hall.
   Both terminal fronts fit on the full-city map. Rebuild just the airport with

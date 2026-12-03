@@ -22,6 +22,7 @@ from materials import SCALE
 from exteriors import palace, entrance_hall, waterworks, tower, clock_tower, river_figures, tower_details
 import national_technical_library
 import airport
+import branicky_pivovar
 import jinonice
 import brevnov
 import troja
@@ -52,6 +53,7 @@ SITES = [
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
+    branicky_pivovar.SITE,
     vysehrad.SITE,
     zbraslav.SITE,
     jinonice.SITE,
@@ -77,6 +79,7 @@ SITES = [
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
 DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
+DESIGNS[branicky_pivovar.SITE[0]] = branicky_pivovar
 DESIGNS[invalidovna.SITE[0]] = invalidovna
 DESIGNS[libensky_zamek.SITE[0]] = libensky_zamek
 DESIGNS[kbely_hangar_vi.SITE[0]] = kbely_hangar_vi
