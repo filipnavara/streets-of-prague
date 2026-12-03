@@ -257,10 +257,15 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       // Put somewhere else, however near: what you stood on says nothing about what you
       // stand on now. (The game keeps you on a bridge's deck over a move of a few metres,
       // as walking does: from the deck over a quay, t.go to the quay left you on the deck.)
-      if (g.mode() === 'foot') (g.me() as { level?: number }).level = undefined;
-      await g.teleport(x, y);
-      if (opt.heading !== undefined) g.me().h = rad(opt.heading);
-      await frame();
+      const paused = kit.paused;
+      kit.paused = true;
+      try {
+        if (g.mode() === 'foot') (g.me() as { level?: number }).level = undefined;
+        // Actors must not choose a route while the old graph is being replaced.
+        await g.teleport(x, y);
+        if (opt.heading !== undefined) g.me().h = rad(opt.heading);
+        await frame();
+      } finally { kit.paused = paused; }
     },
 
     // Put the player or their car exactly here. Use go() first to load the place.
@@ -1024,7 +1029,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       } finally {
         kit.paused = was;
       }
-      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), kink: round(kink, 2), kinkAt };
+      // Assertions compare the measured value, not a rounded display value: a
+      // 0.146 m change must not become a failing 0.15 m at a 0.15 m limit.
+      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), kink, kinkAt };
     },
 
     // Your car (or c) going at this speed along the heading.

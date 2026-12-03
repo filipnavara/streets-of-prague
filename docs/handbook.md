@@ -47,6 +47,10 @@ with given controls, read back the numbers (`t.probe()`), look from anywhere wit
 from above, in third person, close up and from several sides at eye height in one
 labelled sheet (`src/lookSheet.ts`), with `rows` for before and after side by side.
 
+`t.go(...)` pauses simulation while the new tiles load, then restores the previous
+pause setting. Actors cannot choose routes while the walking graph is being replaced.
+The road kink returned by `t.follow(...)` keeps full precision for threshold checks.
+
 `node scripts/scene.mjs run <name…|all>`, `eval "<js with t>"` (or `eval --stdin`) and
 `shot` go through a scene server, headless Chrome with the game loaded: the first
 command starts one in the background (one per Claude Code session, on a port from its

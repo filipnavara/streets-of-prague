@@ -47,37 +47,42 @@ export default {
     // ---- The search: two cars after you, who last knew you to be here, and you well away.
     // (Staged: cars left to spawn and find you by themselves made the checks a matter of luck.)
     // (Three stars for two cars; no helicopter, which would find you from the air.)
-    const spawn = P.spawn, heli = P.helis.update;
+    const spawn = P.spawn, heli = P.helis.update, sees = P.sees;
     P.spawn = () => false;
     P.helis.update = () => {};
     try {
       t.set({ stars: 3 });
       P.reset();
       const at = { x: w.x, y: w.y };
-      const away = Array.from({ length: 72 }, (_, i) => [at.x + Math.cos(i * 0.35) * (240 + i), at.y + Math.sin(i * 0.35) * (240 + i)])
+      // Real sight is tested above. Hold its lost-sight input for this search
+      // check, and stay nearby so streaming cannot unload the streets they search.
+      const away = Array.from({ length: 72 }, (_, i) => [at.x + Math.cos(i * 0.35) * (40 + i / 4), at.y + Math.sin(i * 0.35) * (40 + i / 4)])
         .find(([x, y]) => g.grid.at(x, y) === 0);
-      if (!t.check('somewhere well away to go', !!away)) return;
+      if (!t.check('somewhere nearby for the unseen player', !!away)) return;
       // The cars on streets 70–150 m off, on the far side from where you go.
       const back = Math.atan2(at.y - away![1], at.x - away![0]);
       for (let i = 0, put = 0; i < 40 && put < 2; i++) {
         const a = back + (i % 2 ? 1 : -1) * (0.3 + i * 0.05), r = 70 + i * 2, st = P.nearestStreet(at.x + Math.cos(a) * r, at.y + Math.sin(a) * r, 10);
         if (!st) continue;
-        const q = st.e.mid.at(st.s);
+        const q = st.e.path.at(st.s);
         if (P.cars.some((p) => Math.hypot(p.car.x - q.x, p.car.y - q.y) < 30)) continue;
-        P.dispatch(q.x, q.y, Math.atan2(at.y - q.y, at.x - q.x));
+        P.dispatch(q.x, q.y, q.ang);
         put++;
       }
       if (!t.check('two cars after you', P.cars.length === 2, { cars: P.cars.length })) return;
       P.known = [at.x, at.y];
       [w.x, w.y] = away!;
+      P.sees = () => false;
       await t.wait(1);
       const s = P.search;
       t.check('a search from where they lost you', !P.seen && !!s && Math.hypot(s.x - at.x, s.y - at.y) < 15,
         { seen: P.seen, off: s && Math.round(Math.hypot(s.x - at.x, s.y - at.y)) });
       if (!s) return;
       let fast = 0, spread = false, spot1 = false, looked = 0;
-      for (let i = 0; i < 36 && P.search === s; i++) {
+      // Cars normally have 45 seconds to reach a search spot.
+      for (let i = 0; i < 80 && P.search === s; i++) {
         await t.wait(0.5);
+        if (P.search !== s) break;
         const hunting = P.chasing.filter((p) => p.look?.of === s);
         for (const p of hunting) fast = Math.max(fast, p.car.speed);
         spot1 ||= hunting.some((p) => !p.look!.node);
@@ -85,6 +90,7 @@ export default {
         spread ||= hunting.length >= 2 && new Set(hunting.map((p) => `${Math.round(p.look!.x)},${Math.round(p.look!.y)}`)).size === hunting.length
           && corners.every((l) => Math.hypot(l.x - s.x, l.y - s.y) > 20);
         looked = Math.max(looked, ...P.officers.map((o) => o.looked ?? 0));
+        if (i >= 35 && (s.checked || s.been.size > 0)) break;
       }
       t.check('one car goes to look at the spot itself', spot1);
       t.check('the cars look in different places', spread, { cars: P.chasing.length });
@@ -93,6 +99,7 @@ export default {
     } finally {
       P.spawn = spawn;
       P.helis.update = heli;
+      P.sees = sees;
       t.set({ stars: 0 });
     }
   },
