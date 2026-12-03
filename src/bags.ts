@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { boxGeometry } from './car.ts';
+import { bagMaterial } from './courierBag.ts';
 
 // A delivery courier's bag, once its courier has been knocked or pushed off the bike:
 // it lies where it fell until someone picks it up (or a few minutes pass), and then
@@ -12,7 +13,7 @@ export const REACH = 2; // m from a walker's feet
 
 interface Bag { x: number; y: number; colour: string; age: number; mesh: THREE.Mesh }
 
-const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+const material = bagMaterial;
 const lying = new Map<string, THREE.BufferGeometry>();
 const onBack = new Map<string, THREE.BufferGeometry>();
 const shape = (cache: Map<string, THREE.BufferGeometry>, kind: string, colour: string) => {
@@ -78,9 +79,19 @@ export class Bags {
     this.showBack();
   }
 
+  // The bag on your back, by its colour: one you picked up, or the parcel job's.
+  get worn() { return this.parcel ? '#f2a51a' : this.carried; }
+  // Drawn on the overhead figure; in a street view the life-size avatar wears its own
+  // (rocketbox.ts), shaped to its back, and `avatar` says that one is showing.
+  private avatar = false;
+  wornByAvatar(on: boolean) {
+    this.avatar = on;
+    this.back.visible = !!this.worn && !on;
+  }
+
   private showBack() {
-    const colour = this.parcel ? '#f2a51a' : this.carried;
-    this.back.visible = !!colour;
+    const colour = this.worn;
+    this.back.visible = !!colour && !this.avatar;
     if (colour) this.back.geometry = shape(onBack, 'foot', colour);
   }
 

@@ -22,7 +22,8 @@ import { ambulanceStreet } from './ambulanceStreet.ts';
 import { mirrored } from './mirror.ts';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BAG, courierBag } from './courierBag.ts';
 import { clamp } from './network.ts';
 import type { RoadHint } from './roadLevels.ts';
 import { Figures, Anim, SCALE, FIGURE_SIZE, LAMP_CAST_LAYER } from './figures.ts';
@@ -364,34 +365,25 @@ export function ordinaryCarBodies(_bikeColours: readonly string[] = []): CarBody
   }
   return bodies;
 }
-// Where the box sits on the rider's back, in the figures kit's units, and how far it
-// leans forward with them (radians).
+// Where the courier's bag (courierBag.ts) sits on the rider's back, in the figures kit's
+// units, and how far it leans forward with them (radians).
 const BOX_AT: Record<string, { x: number; y: number; lean: number }> = {
-  bike: { x: -0.36, y: 1.38, lean: 0.52 },
-  moto: { x: -0.35, y: 1.3, lean: 0.42 },
-  // On a walker's back, and lying on the ground (a courier's bag left behind).
-  foot: { x: -0.3, y: 1.32, lean: 0.12 },
-  ground: { x: 0, y: 0.17, lean: 1.25 },
+  bike: { x: -0.36, y: 1.3, lean: 0.52 },
+  moto: { x: -0.35, y: 1.24, lean: 0.42 },
+  // On a walker's back (the figure's shoulders are some 1.05 up, its back 0.1 behind
+  // its middle), and lying flat on its back on the ground (a courier's bag left behind).
+  foot: { x: -0.21, y: 0.9, lean: 0.08 },
+  ground: { x: 0, y: BAG.d / 2 + 0.01, lean: Math.PI / 2 },
 };
 export function boxGeometry(kind: string, colour: string): THREE.BufferGeometry {
-  const at = BOX_AT[kind], c = new THREE.Color(colour);
-  const parts: THREE.BufferGeometry[] = [];
-  const add = (w: number, h: number, d: number, dy: number, shade: number) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.deleteAttribute('uv');
-    g.translate(0, dy, 0);
-    g.rotateZ(-at.lean);
-    g.translate(at.x, at.y, 0);
-    g.scale(SCALE, SCALE, SCALE);
-    const col = new Float32Array(g.attributes.position.count * 3);
-    for (let i = 0; i < col.length; i += 3) col.set([c.r * shade, c.g * shade, c.b * shade], i);
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
-    parts.push(g);
-  };
-  add(0.34, 0.36, 0.44, 0, 1);
-  add(0.36, 0.06, 0.46, 0.21, 0.8); // the lid
-  return mergeGeometries(parts);
+  const at = BOX_AT[kind];
+  const g = courierBag(colour);
+  g.rotateZ(-at.lean);
+  g.translate(at.x, at.y, 0);
+  g.scale(SCALE, SCALE, SCALE);
+  g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1));
+  // (Indexed, as the two-wheelers it is merged with are.)
+  return mergeVertices(g);
 }
 
 let kit: FigureKit | null = null;
@@ -1956,6 +1948,9 @@ export class Car {
   forTram?: [number, number];
   // A delivery courier's box colour (COURIER_BOXES), on a bike or moped.
   courier?: string;
+  // Its rider was drawn life size last frame, wearing the courier's bag on their own
+  // back (rocketbox.ts): the close body is then drawn without one.
+  lifeRider = false;
   // Blown up (src/fire.ts): a charred wreck nobody can drive.
   burnt?: boolean;
   // A bus on a line: its number and where it's going, for the boards (Traffic.buses).
@@ -3014,7 +3009,7 @@ export class CarPool {
           c.streetHeadlights = c.spec.headlights;
           this.closeCars.set(c, key);
         } else if (distance2 < reach ** 2 && streetFleet.has(c.key)) {
-          key = streetFleet.get(c.key)!;
+          key = streetFleet.get(c.courier && c.lifeRider ? bodyKey(c.type) : c.key)!;
           c.streetHeadlights = c.spec.headlights;
           this.closeCars.set(c, key);
         } else if (close) {
@@ -3242,11 +3237,13 @@ export class CarPool {
     const cadence = driving && !c.pedaling ? 0 : Math.max(0,c.forwardSpeed)/6;
     c.anim.step(dt,c.two === 'bike' ? cadence*c.anim.duration : 1);
     const at = this.m.copy(matrix).multiply(this.scale);
+    c.lifeRider = false;
+    c.anim.bag = c.courier;
     if (street && c!==VR_SEAT.car && (driving || this.closeCars.has(c))) {
       if (driving && this.playerRider) {
         // Reuse the player's claimed slot and wardrobe on mount and dismount.
         c.anim.riderSeed = undefined;
-        if (this.playerRider.streetModel(0,at,c.anim)) return false;
+        if (this.playerRider.streetModel(0,at,c.anim)) return !(c.lifeRider = true);
       } else {
         let occupant = this.riderIds.get(c);
         if (occupant?.look!==c.rider) {
@@ -3254,7 +3251,7 @@ export class CarPool {
           this.riderIds.set(c,occupant);
         }
         c.anim.riderSeed = c.rider.riderSeed ??= (occupant.id+1)*104729;
-        if (this.riders.streetModel(occupant.id,at,c.anim)) return false;
+        if (this.riders.streetModel(occupant.id,at,c.anim)) return !(c.lifeRider = true);
       }
     }
     if (slot>=this.riders.capacity) return false;

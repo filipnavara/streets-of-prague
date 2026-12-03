@@ -4148,7 +4148,9 @@ async function main() {
 
     dev.update();
     // (Ultra: the street round the middle of the view, for the cars to mirror.)
+    lifeSize.carrying = bags.worn;
     lifeSize.frame(dt, fromStreet && !underway, camera);
+    bags.wornByAvatar(lifeSize.wearing);
     if (!vr?.active) culler?.update(camera, !!eyes && !underway && !metro.active);
     lifeSize.culled();
     hitches.render(() => {

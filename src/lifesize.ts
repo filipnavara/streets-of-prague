@@ -20,6 +20,10 @@ export class LifeSize {
     this.seed = seed;
     if (seed !== undefined) this.avatars?.setPlayer(seed);
   }
+  // A courier's bag on your back (its colour), worn by your avatar when it's showing:
+  // `wearing` says whether it was in the last frame.
+  carrying: string | null = null;
+  get wearing() { return !!this.avatars?.wearing; }
   freeAfter = 120; // seconds out of first person (shorter in tests)
   // Compiles an object's shaders (renderer.compileAsync): the avatars' and the street
   // crowd's are compiled with it before anyone is drawn in them, however the game was opened.
@@ -72,6 +76,7 @@ export class LifeSize {
       this.avatars = null;
       return;
     }
+    this.avatars.carrying = this.carrying;
     this.avatars.frame(dt, wanted, camera, this.footGround);
   }
 

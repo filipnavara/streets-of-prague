@@ -465,6 +465,7 @@ export class Anim {
   driverExit?: DriverExit;
   driverDonor?: number;
   riderSeed?: number;
+  bag?: string; // a courier's bag colour, worn by a life-size rider (rocketbox.ts)
   footDown = 0; // balance on the left shoe as a mounted two-wheeler stops
   clips: Record<string, ClipInfo>;
   name: string;

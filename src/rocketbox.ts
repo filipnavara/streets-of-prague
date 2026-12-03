@@ -13,6 +13,7 @@ import { MOST_AVATARS, STREET_QUALITY, STREET_TIERS } from './streetQuality.ts';
 import { AvatarBatches, AVATAR_BATCHING } from './avatarBatches.ts';
 import { cutAway } from './shading.ts';
 import { fireGear } from './responderGear.ts';
+import { bagMaterial, bagOn, courierBag, type Torso } from './courierBag.ts';
 import { DYES, dyeMaterial, dress, type DyeState } from './avatarDyes.ts';
 import type { Anim, Figures, UniformRole } from './figures.ts';
 import { shape as umbrellaShape, material as umbrellaMaterial, colour as umbrellaColour, chance } from './umbrellas.ts';
@@ -86,6 +87,8 @@ interface Person {
   mounted: boolean;
   yieldSlot: boolean;
   nozzle?: THREE.Mesh;
+  bag?: THREE.Mesh; // a courier's backpack: yours, or a courier rider's
+  wear?: string; // the colour of the bag their two-wheeler's courier wears
   dye?: THREE.MeshStandardMaterial; // their own body material, in their colourway (avatarDyes.ts)
 }
 
@@ -128,6 +131,10 @@ export class LifeSize {
   private batchFailed = new Map<number, string>();
   private batchWarming = new Map<THREE.Object3D, number>();
   private warming = 0;
+  // The colour of the courier's bag on your back (main.ts, bags.ts), or null; and whether
+  // your avatar wore it in the last frame (otherwise the overhead figure's is drawn).
+  carrying: string | null = null;
+  wearing = false;
   private umbrellas = new THREE.InstancedMesh(gripped(umbrellaShape()), umbrellaMaterial(), MOST);
 
   constructor(scene: THREE.Scene, renderer: unknown, private playerSeed?: number) {
@@ -493,6 +500,7 @@ export class LifeSize {
     } else if (!fig.self && (d > (anim.driverExit ? STREET_QUALITY.avatarReach : this.reach) + SLACK ||
       (this.live.size > STREET_QUALITY.avatars && !this.kinds[p.kind].role && !anim.driverExit))) return false;
     p.pos.copy(pos);
+    p.wear = anim.bag;
     matrix.decompose(_v, p.turn, _s);
     p.umbrella = umbrella;
     this.pose(p, anim);
@@ -659,11 +667,13 @@ export class LifeSize {
     }
     this.nearestWaiting = undefined;
     let held = 0;
+    this.wearing = false;
     for (const [key, p] of this.live) {
       if (!p.seen || !this.on) {
         p.gaze?.release();
         p.footing?.release();
         p.root.visible = false;
+        if (p.bag) p.bag.visible = false;
         this.live.delete(key);
         this.spare[p.kind].push(p);
         continue;
@@ -756,6 +766,14 @@ export class LifeSize {
         if (c.includes('phone')) phone += p.w[c];
       }
       p.phone.visible = phone > 0.5;
+      // On foot, yours; riding, the courier's whose two-wheeler it is (car.ts draws it without its box).
+      const bag = p.exit ? null : p.mounted ? p.wear : p.self ? this.carrying : null;
+      if (bag) {
+        const mesh = p.bag ??= wornBag(p.root);
+        if (mesh.userData.colour !== bag) { mesh.geometry = bagShape(bag, mesh.userData.torso); mesh.userData.colour = bag; }
+        mesh.visible = true;
+        if (p.self && !p.mounted) this.wearing = true;
+      } else if (p.bag) p.bag.visible = false;
       if (p.nozzle) p.nozzle.visible = (p.w.hose ?? 0) + (p.w.hosewalk ?? 0) > 0.5;
       p.mixer.update(0);
       p.root.position.copy(p.pos);
@@ -800,6 +818,64 @@ const UP = new THREE.Vector3(0, 1, 0);
 // the palm faces +y.
 const PHONE = new THREE.BoxGeometry(0.145, 0.008, 0.07);
 const PHONE_LOOK = new THREE.MeshLambertMaterial({ color: '#15161a' });
+
+// A courier's backpack, strapped to the upper spine (Bip01_Spine2) so it rides with the
+// walk's sway and lean, and fitted to the wearer's own back, chest and shoulders. That
+// bone's axes, in every Rocketbox rig: x up the spine, y forward, z to the left.
+const bagShapes = new Map<string, THREE.BufferGeometry>();
+const bagShape = (colour: string, torso: Torso) => {
+  const key = `${colour}|${torso.back.toFixed(3)}|${torso.top.toFixed(3)}`;
+  let g = bagShapes.get(key);
+  if (!g) bagShapes.set(key, g = courierBag(colour, torso));
+  return g;
+};
+const BAG_AXES = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+  new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1)));
+// A typical adult's, when the rig won't say.
+const TORSO: Torso = { back: -0.13, top: 0.12 };
+// The wearer's back and shoulders, from the rest pose of the skin that follows the spine
+// and collar bones: the back within 9 cm of the middle, from 14 cm below that bone to 4
+// above (below the collar); the top of the shoulders where the straps run, 6 to 11 cm out.
+function torsoOf(root: THREE.Object3D): Torso {
+  let back = Infinity, top = -Infinity;
+  root.traverse((o) => {
+    if (!(o instanceof THREE.SkinnedMesh)) return;
+    const bones = o.skeleton.bones, at = bones.findIndex((b) => b.name === 'Bip01_Spine2');
+    const index = o.geometry.getAttribute('skinIndex'), weight = o.geometry.getAttribute('skinWeight');
+    if (at < 0 || !index || !weight) return;
+    // (The bone's inverse is scaled to the rig's centimetres: the skin is put in its units.)
+    const inverse = o.skeleton.boneInverses[at], unit = 1 / _v.setFromMatrixColumn(inverse, 0).length();
+    for (let i = 0; i < index.count; i++) {
+      let most = 0, bone = 0;
+      for (let k = 0; k < 4; k++) if (weight.getComponent(i, k) > most) { most = weight.getComponent(i, k); bone = index.getComponent(i, k); }
+      if (!/^Bip01_(Spine|L_Clavicle|R_Clavicle)/.test(bones[bone].name)) continue;
+      o.getVertexPosition(i, _v).multiplyScalar(unit).applyMatrix4(inverse).multiplyScalar(0.01);
+      const side = Math.abs(_v.z);
+      if (side < 0.09 && _v.x > -0.14 && _v.x < 0.04) back = Math.min(back, _v.y);
+      if (side > 0.06 && side < 0.11) top = Math.max(top, _v.x);
+    }
+  });
+  // (Anything far off a person's shape means the rig wasn't read right.)
+  const fits = back > -0.25 && back < -0.06 && top > 0.04 && top < 0.25;
+  return fits ? { back, top } : TORSO;
+}
+function wornBag(root: THREE.Object3D) {
+  const spine = root.getObjectByName('Bip01_Spine2');
+  const torso = spine ? torsoOf(root) : TORSO;
+  const mesh = new THREE.Mesh(bagShape('#d70f64', torso), bagMaterial);
+  mesh.castShadow = true;
+  mesh.visible = false;
+  mesh.userData.torso = torso;
+  if (!spine) { root.add(mesh); return mesh; }
+  // (The skeleton is in centimetres under Bip01: the bag is sized back up to metres.)
+  root.updateMatrixWorld(true);
+  const cm = 1 / spine.getWorldScale(_s).x, at = bagOn(torso);
+  mesh.scale.setScalar(cm);
+  mesh.quaternion.copy(BAG_AXES);
+  mesh.position.set(at.up, at.forward, 0).multiplyScalar(cm);
+  spine.add(mesh);
+  return mesh;
+}
 
 // The crowd's umbrella moved so that the hand holds it 7 cm up the stick.
 function gripped(g: THREE.BufferGeometry) {
