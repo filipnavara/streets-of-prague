@@ -60,11 +60,19 @@ def textures():
     brick = np.where(mortar[:, :, None], [136, 122, 114], [139, 86, 67])
     images["vi-brick"] = Image.fromarray(np.uint8(brick + rng.normal(0, 3, (*x.shape, 1))))
     SCALE["vi-brick"] = (1.14, 0.47)
+    # One folded sheet across, eave to ridge. Narrow metal seams disappear
+    # into the mip levels at driving zoom; thin raised rods shimmer there.
+    y, x = np.mgrid[:96, :64]
+    light = 2.8 * np.cos(x * math.tau / 64) + 1.7 * np.sin(y * math.tau / 96 + x / 15)
+    light += rng.normal(0, 1.8, x.shape)
+    light[:, :2] -= 18
+    light[:, 2:4] += 11
+    light[:, -1] -= 8
+    images["vi-sheet"] = Image.fromarray(np.uint8([122, 128, 132] + light[:, :, None]))
     return Atlas(
         512,
         images,
         {
-            "sheet": (132, 138, 142),
             "fold": (142, 147, 148),
             "fascia": (114, 110, 102),
             "tar": (54, 53, 53),
@@ -231,19 +239,19 @@ def decorate(face, index, kind, ring, ident):
     high = ring[ring[:, 2] > 8]
     low = low[np.argsort(low[:, 0])]
     high = high[np.argsort(high[:, 0])]
-    # The surveyed ridges slope by a few centimetres. Build the covering and its
-    # raised seams on the same ruled surface so the seams stay above the metal.
+    # Connect corresponding points on the surveyed ridge and eave to follow the
+    # slight twist in each pitch. The folded edge of each sheet runs downslope.
     inner_pitch = abs(low[:, 1].mean()) < 10
     rises_north = high[:, 1].mean() > low[:, 1].mean()
     eaves = np.linspace(*low, 32)
     ridges = np.linspace(*high, 32)
     for n, (a, b) in enumerate(zip(eaves[:-1], ridges[:-1])):
         sheet = [a, eaves[n + 1], ridges[n + 1], b]
-        mesh.face(sheet if rises_north else sheet[::-1], "sheet")
-        if n == 0:
-            continue
-        toe = a + (b - a) * 0.024 if inner_pitch else a
-        rod(mesh, toe + [0, 0, 0.026], b + [0, 0, 0.026], 0.019, "fold", 4)
+        uv = [(0, 1), (1, 1), (1, 0), (0, 0)]
+        if not rises_north:
+            sheet.reverse()
+            uv.reverse()
+        mesh.face(sheet, "vi-sheet", uv)
         if not inner_pitch and n % 4 == 1:
             for along in (0.18, 0.55):
                 p = a + along * (b - a)
