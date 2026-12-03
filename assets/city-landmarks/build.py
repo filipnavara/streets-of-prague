@@ -31,6 +31,7 @@ import chodovska_tvrz
 import dablice_observatory
 import hotel
 import hvezda
+import hvezda_rink
 import invalidovna
 import kbely_hangar_vi
 import stresovice_vozovna
@@ -67,6 +68,7 @@ SITES = [
     kbely_hangar_vi.SITE,
     stresovice_vozovna.SITE,
     hvezda.SITE,
+    hvezda_rink.SITE,
     ludmila.SITE,
     libensky_zamek.SITE,
     brevnov.SITE,
@@ -74,6 +76,7 @@ SITES = [
     vinohradska_trznice.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
 DESIGNS[invalidovna.SITE[0]] = invalidovna
 DESIGNS[libensky_zamek.SITE[0]] = libensky_zamek
 DESIGNS[kbely_hangar_vi.SITE[0]] = kbely_hangar_vi

@@ -2104,6 +2104,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   on Dukelských hrdinů. Rows of skylights cover the great hall at Veletržní palác.
   To rebuild the palace alone from IPR sheet `BD3_Prah_6-0.gml`, run
   `uv run --project pipeline python assets/city-landmarks/veletrzni_palac.py`.
+  At the Hvězda ice rink in Vokovice, the path from Na Rozdílu runs under the club balcony
+  and past the recessed glass entrance. The hall behind it has a shallow roof curved in both directions.
+  To rebuild the rink alone from IPR sheet `BD3_Prah_8-0.gml`, run
+  `uv run --project pipeline python assets/city-landmarks/hvezda_rink.py`.
   In Libeň, the O2 arena’s glazed concourse projects over its north entrance.
   You can cross the forecourt and climb the steps to the ticket doors.
   To rebuild just the arena, run `uv run --project pipeline python assets/city-landmarks/o2_arena.py`.
