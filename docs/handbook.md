@@ -1642,7 +1642,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   there (with a ramp a quarter of a metre wide on the pavement's edge), and the ground's
   layers are built to match, so cars, trams and people stand on the lowered street. The
   12 cm is the same everywhere and is not surveyed; there are no dropped kerbs at
-  crossings or driveways. Within 16 m of a bridge or a tunnel the street comes back up
+  crossings or driveways. Within 24 m of a bridge or a tunnel the street comes back up
   level with the pavement, as their decks and floors have no step. `?flatkerbs` shows the
   ground as it was, to compare.
   The carriageway itself is worn (`streetWear`, in the gutter's own mesh): a dark stripe of
