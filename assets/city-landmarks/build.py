@@ -40,6 +40,7 @@ import vrsovicka_vodarna
 import o2_arena
 import rangherka
 import sacred_heart
+import svaty_prokop
 import vysehrad
 import zbraslav
 
@@ -58,6 +59,7 @@ SITES = [
     rangherka.SITE,
     hotel.SITE,
     sacred_heart.SITE,
+    svaty_prokop.SITE,
     ambrozova.SITE,
     invalidovna.SITE,
     kbely_hangar_vi.SITE,
@@ -75,6 +77,7 @@ DESIGNS[stresovice_vozovna.SITE[0]] = stresovice_vozovna
 DESIGNS[dablice_observatory.SITE[0]] = dablice_observatory
 DESIGNS[vysehrad.SITE[0]] = vysehrad
 DESIGNS[zbraslav.SITE[0]] = zbraslav
+DESIGNS[svaty_prokop.SITE[0]] = svaty_prokop
 DESIGNS[troja.SITE[0]] = troja
 DESIGNS[jinonice.SITE[0]] = jinonice
 DESIGNS[brevnov.SITE[0]] = brevnov

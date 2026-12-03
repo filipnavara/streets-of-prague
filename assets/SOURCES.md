@@ -63,6 +63,12 @@ The convent wings and the sala terrena follow buildings `_220270` and `_220329` 
 
 The villa’s drum positions, roof heights and window placement follow IPR Praha’s 2023 survey. Christian Kerez’s plans and Maxime Delvaux’s exterior photographs were references for the entrance canopies, recessed glazing and brickwork. The builder generates the materials. [IPR Praha city survey](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [House Okamura, photographs and drawings](https://arquitecturaviva.com/works/casa-okamura-en-praga)
 
+## Church of St Procopius in Žižkov
+
+The nave, transept, choir and sacristy follow IPR Praha’s CityGML building `_90593` on sheet `BD3_Prah_6-1`. The buttresses and polygonal west chapels follow the mapped outline. The builder generates the brick, slate, leaded glass, door panels and clock faces. [IPR Praha city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap footprint](https://www.openstreetmap.org/way/27895500)
+
+Exterior photographs guided the open belfry, gabled clocks, portal mouldings and window tracery. The recessed tympana use cropped and rectified details from two photographs by PatrikPaprika. The adapted atlas and model are available under CC BY-SA 4.0. [North portal carving](https://commons.wikimedia.org/wiki/File:Kostel_sv._Prokopa,_port%C3%A1l_na_severn%C3%AD_stran%C4%9B.jpg) · [West portal tracery](https://commons.wikimedia.org/wiki/File:Kostel_sv._Prokopa,_hlavn%C3%AD_vstup.jpg) · [Model and panel licence](https://creativecommons.org/licenses/by-sa/4.0/). [Archdiocese aerial view](https://katalog.apha.cz/web/chramy/125) · [Parish exterior photograph](https://farnost-zizkov.cz/churches_detail.php?slug=kostel-sv-prokopa) · [Architectural survey](https://umeleckepamatky.udu.cas.cz/objekt/84-kostel-sv-prokopa) · [Seifertova elevation](https://praguebestplaces.com/church-of-saint-procopius/)
+
 ## Žižkov, Výstaviště and Podolí
 
 The three models in `public/city-landmarks/` adapt exterior geometry from IPR Praha’s CityGML sheets `BD3_Prah_6-2`, `6-0` and `7-3`. The materials, window patterns and clock dials are generated for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

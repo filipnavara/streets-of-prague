@@ -2137,6 +2137,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   [Basilica model and photograph credits](../assets/SOURCES.md#vyšehrad-basilica)
   At náměstí Míru, St. Ludmila’s twin clock towers flank the rose window.
   You can climb the nineteen steps from the square to the carved west portal.
+  On Sladkovského náměstí in Žižkov, staircases climb to the north transept and
+  the portal beneath St Procopius’s clock tower. Rebuild the church alone from
+  IPR sheet `BD3_Prah_6-1.gml` with `uv run --project pipeline python assets/city-landmarks/svaty_prokop.py`.
   At Žižkovská věž, the viewing cabins have recessed glazing and ten dark figures
   climb the three shafts. Průmyslový palác at Výstaviště has two exhibition
   wings, a glazed entrance gable and an open frame beneath the clock. In Podolí,
