@@ -63,6 +63,7 @@ const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHo
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set([
+  'congress-centre',
   'letohradek-kinskych',
   'branicky-pivovar', 'national-technical-library', 'rangherka', 'invalidovna', 'vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'dablice-observatory', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
   'barrandovske-terasy', 'zbraslavsky-zamek', oldTownTower.name, lesserTownTowers.name, 'ludmila', 'svaty-prokop', 'o2-arena', 'veletrzni-palac', 'jinonicky-zamek', 'hvezda-rink']);

@@ -2090,6 +2090,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   surveyed cloister. Rebuild the church alone with
   `uv run --project pipeline python assets/city-landmarks/emauzy_church.py`.
   The full-city map also has custom landmarks beyond the historic centre.
+  At Kongresové centrum Praha in Nusle, the public footway runs beneath the
+  south façade and the enclosed hotel link spans the west approach. To rebuild
+  the Congress Centre alone from IPR sheet `BD3_Prah_7-2.gml`, run
+  `uv run --project pipeline python assets/city-landmarks/congress_centre.py`.
   At Barrandovské terasy, the glazed restaurant tower overlooks curved, walkable
   garden terraces above the Vltava. Rebuild the site from IPR sheet `BD3_Prah_7-4.gml`
   with `uv run --project pipeline python assets/city-landmarks/barrandovske_terasy.py`.
