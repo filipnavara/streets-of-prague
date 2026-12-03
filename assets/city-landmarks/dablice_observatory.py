@@ -301,13 +301,16 @@ def dome(mesh, x, radius, heading, open_slit):
     # Raised sliding leaves park either side of the slot on the eastern shell.
     for side in (-1, 1):
         lo, hi = sorted(
-            (side * (slit * 0.66 if open_slit else 0.002), side * slit * (1.76 if open_slit else 1.08))
+            (side * (slit * 0.66 if open_slit else 0.0), side * slit * (1.76 if open_slit else 1.08))
         )
         patch(lo, hi, 0, math.pi * 0.57, 0.086, "shutter", 3, 22)
         for a in [lo, hi]:
             for b, c in pairwise(np.linspace(0, math.pi * 0.57, 19)):
                 pts = [surface(a, t, d)[0] for t, d in [(b, 0.018), (b, 0.086), (c, 0.086), (c, 0.018)]]
                 mesh.face(pts if a == lo else pts[::-1], "seam")
+    if not open_slit:
+        # Folded lip over the closed leaves, sealing the crown between their tracks.
+        patch(-0.012, 0.012, 0, math.pi * 0.57, 0.101, "shutter", 1, 22)
     patch(-slit, slit, math.pi * 0.56, math.pi, 0.026, "shell", 5, 17)
     for end in (-1, 1):
         p = centre + end * (radius + 0.05) * front
