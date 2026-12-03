@@ -2123,6 +2123,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   In Karlín, you can walk from the park through Invalidovna’s clocked north entrance
   to the fountain in its courtyard. Rebuild the model from IPR sheet `BD3_Prah_5-1.gml`
   with `uv run --project pipeline python assets/city-landmarks/invalidovna.py`.
+  Libeňský zámek overlooks the park on Zenklova. The clock and Prague coat of arms
+  sit above the entrance balcony, with a second copper lantern over the courtyard chapel.
+  Rebuild the château alone from IPR sheet `BD3_Prah_5-0.gml` with
+  `uv run --project pipeline python assets/city-landmarks/libensky_zamek.py`.
   At Jinonický zámek, the vaulted entrance from Na Vidouli passes below the clock turret.
   A second arch links the lower and upper courts. Rebuild just the château from IPR sheet
   `BD3_Prah_9-3.gml` with `uv run --project pipeline python assets/city-landmarks/jinonice.py`.

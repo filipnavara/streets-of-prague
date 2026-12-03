@@ -129,6 +129,31 @@ export function rangherkaGarden(tile: TileJSON, index: MapIndex): TileJSON {
     square_setts: [...(tile.areas.square_setts ?? []), [promenade]] } };
 }
 
+// The formal approach on Zenklova crosses a tile edge. Positions in château
+// metres from the IPR orthophoto, with clipped crowns either side of the path.
+const libenLawn: Point2[] = [[-11, -1], [-13, -39], [8, -39], [11, -1]];
+const libenShrubs: Point2[] = [[7.9, -6.2], [-8.3, -5.4], [2.8, -12.8], [-3.6, -12.6],
+  [1.9, -24.2], [-4.6, -24.1], [1.2, -35.3], [-5.1, -34.7]];
+
+export function libenEntranceGarden(tile: TileJSON, index: MapIndex): TileJSON {
+  const { x, y, turn } = placement(models.get('libensky-zamek')!, index);
+  const c = Math.cos(turn), s = Math.sin(turn);
+  const project = ([u, v]: Point2): Point2 => [x + c*u - s*v, y + s*u + c*v];
+  const bed = [libenLawn.map(project)], inside = onPolygons([bed]);
+  const [west, south, east, north] = tile.box;
+  const trees = tile.trees.filter(([px, py]) => !inside(px, py));
+  const courtyard = tile.buildings.find(building => building.id === 'relation/966307')?.rings[1];
+  for (const spot of libenShrubs) {
+    const [px, py] = project(spot);
+    if (px >= west && px < east && py >= south && py < north) {
+      trees.push([px, py, 3, 2.8, 1.65, 100, 100, 100, 100, 100, 100, 100, 100, 69, 87, 47]);
+    }
+  }
+  return { ...tile, trees, shrubs: tile.shrubs?.filter(([px, py]) => !inside(px, py)),
+    areas: { ...tile.areas, no_trees: [...(tile.areas.no_trees ?? []), bed],
+      square_setts: [...(tile.areas.square_setts ?? []), ...(courtyard ? [[courtyard]] : [])] } };
+}
+
 // Place app-bundled landmarks even on maps that predate them. Keep courtyard
 // holes when projecting their footprints into the active map's grid.
 export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landmark[] {
@@ -147,6 +172,7 @@ export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landma
     const home = `${Math.floor((x + ox) / size)}_${Math.floor((y + oy) / size)}`;
     const tiles = new Set([home]);
     const outlines = polygons.map(poly => poly[0]);
+    if (site.name === 'libensky-zamek') outlines.push(libenLawn.map(project));
     if (cityWall) outlines.push(cityWall);
     if (stairGround) {
       const [x0, y0, x1, y1] = stairGround.box;

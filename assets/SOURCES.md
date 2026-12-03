@@ -109,6 +109,14 @@ The château follows IPR Praha’s CityGML building `_118463` on sheet `BD3_Prah
 
 The tower’s stone base follows OpenStreetMap way 126907728. The roof and tank heights come from IPR Praha’s CityGML building `_150034` on sheet `BD3_Prah_6-3`. Exterior photographs guided the eight buttresses, glazed brickwork, entrance arch, portholes and roof lantern. The materials and simplified heraldic shield were drawn for the game. [OpenStreetMap footprint](https://www.openstreetmap.org/way/126907728) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Open House Praha photographs](https://www.openhousepraha.cz/2025/10/02/nad-zemi-i-pod-zemi-zapisky-z-koterovy-vodarny/) · [Tower entrance photograph](https://www.regiontourist.cz/uploads/what_to_do/1458/koterova-vez-praha-michle1202.jpg)
 
+## Libeňský zámek
+
+Eight clipped shrubs follow the park approach in the city orthophoto. The courtyard paving follows the inner ring of the mapped château. [IPR Prague orthophoto](https://gs-pub.praha.eu/imgs/rest/services/ort/letecke_snimkovani/ImageServer) · [OpenStreetMap contributors](https://www.openstreetmap.org/relation/966307)
+
+IPR Praha’s CityGML building `_49013` on sheet `BD3_Prah_5-0` supplies the courtyard wings, chapel apse, roof pitches and lantern positions. The park and courtyard photographs guided the entrance columns, clock cases, attic screens and chapel portal. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Prague 8 château photographs](https://m.praha8.cz/liben-chateau.html) · [Courtyard photograph](https://whitetown.sk/cz/libensky)
+
+The small relief above the balcony uses a cropped, resized detail from ŠJů’s *Libeňský zámek, hodiny a věž*. The crest image and its region of the atlas are available under CC BY-SA 3.0. The roof tiles, window glazing, doors and clock dials were drawn procedurally. [Original photograph](https://commons.wikimedia.org/wiki/File:Libe%C5%88sk%C3%BD_z%C3%A1mek,_hodiny_a_v%C4%9B%C5%BE.jpg) · [Crest licence, CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
+
 ## Invalidovna
 
 The four wings and their roof intersections follow IPR Praha’s CityGML building `_71975` on sheet `BD3_Prah_5-1`. The north passage follows the mapped entrance to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/relation/23106)
