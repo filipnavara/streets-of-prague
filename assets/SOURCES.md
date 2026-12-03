@@ -67,6 +67,12 @@ The tower’s cabins and simplified silhouettes of David Černý’s *Babies* fo
 
 Ambrožova 1565/8 uses IPR Praha’s CityGML sheet `BD3_Prah_5-1`, building `_85652` (CC BY 4.0). The supplied street photograph guided the stair windows, entrance and garden gate. Side window layouts are inferred. All surface textures are procedural.
 
+## Stará Aerovka, Hangar VI
+
+Hangar VI houses the Kbely Aviation Museum’s exhibition on Aero. Its timber walls follow OpenStreetMap way 406802500 on Kbely parcel 1937/41. The two gables, central valley and roof heights follow IPR Praha’s CityGML building `_30162` on sheet `BD3_Krav_3-9`. [Museum exhibition guide](https://www.vhu.cz/muzea/zakladni-informace-o-lm-kbely/expozice-lm-kbely/) · [National Heritage Institute](https://www.pamatkovykatalog.cz/soubor-budov-arealu-aero-kbely-15654908) · [OpenStreetMap footprint](https://www.openstreetmap.org/way/406802500) · [IPR Praha survey, CC BY 4.0](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model)
+
+The museum’s restoration photograph and exterior views guided the vertical boarding, sliding doors, paired gable windows and sheet-metal roof. The doors are shown closed. The rear joinery is approximate. All textures are procedural. [Restoration photographs, page 69](https://www.vhu.cz/wp-content/uploads/2017/12/V%C3%BDro%C4%8Dn%C3%AD-zpr%C3%A1va-VH%C3%9A-Praha-2016.pdf#page=69) · [Before restoration](https://commons.wikimedia.org/wiki/File:Aero_Kbely_hangar_VI.jpg) · [Restored exterior](https://commons.wikimedia.org/wiki/File:Stara_Aerovka_133157.jpg)
+
 ## O2 arena in Libeň
 
 The arena footprint, gallery rim and roof heights follow the northern part of IPR Praha’s CityGML solid `_57377` on sheet `BD3_Prah_4-0`. The north entrance follows the mapped Sever entrance. The model and material textures were made for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
