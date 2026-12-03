@@ -107,6 +107,10 @@ The hall, entrance wing and service roofs follow buildings `_52537`, `_52362`, `
 
 The club photograph and ŠJů’s street views guided the entrance balcony, skater and wall crests. The accessible entrance survey records the stairs on both approaches and shows the sliding doors under the first floor. The signs and surface textures are drawn for the game. Service-wing windows and the bronze figure are approximate. [HC Hvězda Praha](https://hokejhvezda.cz/photo/max160.jpg) · [Balcony from Za Lány](https://commons.wikimedia.org/wiki/File:Vokovice,_zimn%C3%AD_stadion_Hv%C4%9Bzda.jpg) · [Na Rozdílu stairs](https://commons.wikimedia.org/wiki/File:Zimn%C3%AD_stadion_Hv%C4%9Bzda.jpg) · [Entrance survey and photographs](https://www.presbariery.cz/cz/sport/sportovni-centra/item/9838-zimni-stadion-hvezda)
 
+## Eden stadium in Vršovice
+
+The canopy and the projecting hotel wing follow IPR Praha’s CityGML solid `_123205` on sheet `BD3_Prah_5-2`. OpenStreetMap provides the pitch and the four corner gate positions. The seating, solar tables, terracotta cladding, signs and cedar soffit were modeled for the game. The west stand carries original club-colour banners. [IPR Praha city model, CC BY 4.0](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [OpenStreetMap stadium](https://www.openstreetmap.org/relation/4143072) · [SK Slavia Praha stadium guide](https://www.slavia.cz/cze/fortuna-arena) · [HOCHTIEF construction photographs](https://www.hochtief.cz/nase-projekty/referencni-projekty/obcanske-administrativni/praha-eden-arena-fotbalovy-stadion-slavia) · [Aerial photograph](https://1gr.cz/fotky/idnes/18/112/r7/MIN7758c7_eden.jpg)
+
 ## O2 arena in Libeň
 
 The arena footprint, gallery rim and roof heights follow the northern part of IPR Praha’s CityGML solid `_57377` on sheet `BD3_Prah_4-0`. The north entrance follows the mapped Sever entrance. The model and material textures were made for the game. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
