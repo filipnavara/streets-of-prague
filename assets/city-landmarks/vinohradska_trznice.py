@@ -482,7 +482,9 @@ def roof(mesh):
 def turret(mesh, x, y):
     # Square vent lantern with round louvres; the copper cap has curved hips and a ball finial.
     for n, r in [((0, -1), (1, 0)), ((1, 0), (0, 1)), ((0, 1), (-1, 0)), ((-1, 0), (0, -1))]:
-        f = wall(mesh, (x + 1.32 * n[0], y + 1.32 * n[1]), r, 2.64, 14.15, 22.72)
+        # At the gable, the masonry plate already contains the recessed narrow sash.
+        bottom = 17.68 if n[1] * y > 0 else 14.15
+        f = wall(mesh, (x + 1.32 * n[0], y + 1.32 * n[1]), r, 2.64, bottom, 22.72)
         for dx in (-0.99, 0.99):
             f.ledge(dx, 20.22, 0.21, 2.19, 0.10, "rose")
         circle = arc(0, 21.37, 1.37, 0.685)
