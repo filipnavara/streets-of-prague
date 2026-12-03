@@ -23,6 +23,6 @@ assert.ok(worst(kerbJoinDepth, true) < .15, 'the graded landing stays smooth for
 assert.ok(worst(kerbJoinDepth, false) < .05, 'a level landing stays smooth too');
 assert.equal(kerbJoinDepth(0), 0);
 assert.equal(kerbJoinDepth(1.5), 0);
-assert.equal(kerbJoinDepth(16), 1);
+assert.equal(kerbJoinDepth(24), 1);
 assert.equal(kerbJoinDepth(100), 1);
 console.log(`Kerb joins passed: graded ${worst(kerbJoinDepth, true).toFixed(3)} m, level ${worst(kerbJoinDepth, false).toFixed(3)} m`);

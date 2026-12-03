@@ -13,7 +13,7 @@ import type { Bounds, Point2, Polygons } from './map/geo.ts';
 
 export const KERB_HEIGHT = 0.12; // m
 const RES = 4; // cells a metre
-const JOIN_NEAR = 1.5, JOIN_FAR = 16; // m from a bridge or tunnel: level with it, a full kerb
+const JOIN_NEAR = 1.5, JOIN_FAR = 24; // m from a bridge or tunnel: level with it, a full kerb
 const FADE_RES = 1, FADE_PAD = JOIN_FAR + 1; // cells a metre, and how far past the tile it looks (m)
 
 // Spread the artificial rise over the approach, including a graded bridge apron.

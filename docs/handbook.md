@@ -47,6 +47,10 @@ with given controls, read back the numbers (`t.probe()`), look from anywhere wit
 from above, in third person, close up and from several sides at eye height in one
 labelled sheet (`src/lookSheet.ts`), with `rows` for before and after side by side.
 
+`t.go(...)` pauses simulation while the new tiles load, then restores the previous
+pause setting. Actors cannot choose routes while the walking graph is being replaced.
+The road kink returned by `t.follow(...)` keeps full precision for threshold checks.
+
 `node scripts/scene.mjs run <name…|all>`, `eval "<js with t>"` (or `eval --stdin`) and
 `shot` go through a scene server, headless Chrome with the game loaded: the first
 command starts one in the background (one per Claude Code session, on a port from its
@@ -1642,7 +1646,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   there (with a ramp a quarter of a metre wide on the pavement's edge), and the ground's
   layers are built to match, so cars, trams and people stand on the lowered street. The
   12 cm is the same everywhere and is not surveyed; there are no dropped kerbs at
-  crossings or driveways. Within 16 m of a bridge or a tunnel the street comes back up
+  crossings or driveways. Within 24 m of a bridge or a tunnel the street comes back up
   level with the pavement, as their decks and floors have no step. `?flatkerbs` shows the
   ground as it was, to compare.
   The carriageway itself is worn (`streetWear`, in the gutter's own mesh): a dark stripe of
