@@ -3,7 +3,7 @@ import type { RoadProfile } from './roadProfiles.ts';
 import type { Bounds, GeoData, Point2, Polygons } from './map/geo.ts';
 import type { RawStreetEdge } from './network.ts';
 import type { Ramp, StepLine, Terrace } from './terrain.ts';
-import type { DeckSurface, GroundResult, GroundRoadEdge, GroundTileData, LevelMask } from './ground.ts';
+import type { DeckSurface, GroundResult, GroundRoadEdge, GroundTileData, LevelMask, TunnelWay } from './ground.ts';
 import type { TreeSpot, CanopyCells } from './map/vegetation.ts';
 import type { FenceBuffers, FenceTile } from './map/fences.ts';
 import type { Shed, ShedBuffers } from './map/sheds.ts';
@@ -43,6 +43,9 @@ export interface Landmark {
   // Only the drawn wall gives way. The full mapped line still blocks movement.
   cityWall?: Point2[];
   stairGround?: RoadSurface;
+  // A tunnel portal's foot and floor (x, y, height): drawn only on a map with a face (a
+  // step) there to stand on.
+  face?: [number, number, number];
 }
 
 // Pavement and ground-level supports in a custom landmark's covered arcade.
@@ -199,6 +202,7 @@ export interface WorkerJobs {
   ipr: { buffer: ArrayBuffer; box: Bounds; absolute: boolean; ground: HeightGrid | null; bbox: Bounds; passages?: TilePassage[]; hide: Point2[][][]; clutter: boolean; footprints: Footprint[] };
   ground: {
     d: GroundTileData; box: Bounds; edges: GroundRoadEdge[];
+    tunnelWays?: TunnelWay[]; // the footways and paths in tunnels (ground.ts tunnelDoors: their mouths open too)
     buildings: { rings: Point2[][] }[]; parkingZones: (string | null)[];
     kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
     arrows?: Polygons; // the lanes' arrows (ground.ts turnArrows)

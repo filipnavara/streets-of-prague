@@ -58,5 +58,31 @@
    ]
   ],
   "why": "as the south mouth: the carriageway between the corner house and the stairs down from Národní came up to Národní over its first 8 m (191.3 m at the mouth, 188.0 m in the LiDAR)"
+ },
+ {
+  "name": "Žižkovský tunel's ramp out of its south mouth to Tachovské náměstí",
+  "ring": [
+   [
+    14.4530165,
+    50.0877829
+   ],
+   [
+    14.4530534,
+    50.0877826
+   ],
+   [
+    14.4530871,
+    50.0877818
+   ],
+   [
+    14.4530636,
+    50.0874638
+   ],
+   [
+    14.45299,
+    50.0874645
+   ]
+  ],
+  "why": "the path's last 35 m out of the tunnel run up a ramp about 5 m wide between two retaining walls (OSM's barrier=retaining_wall round it), from 212.8 m at the mouth to 215 m at the square; narrower than a lattice cell, it was the square's and the slope's ground, 3 m over the tunnel's floor, and the mouth was a wall. The outline is OSM's wall"
  }
 ]

@@ -1078,7 +1078,7 @@ export class Walker {
     const g = this.ground, r = 0.3;
     if (g.at(x, y) || g.at(x + r, y) || g.at(x - r, y) || g.at(x, y + r) || g.at(x, y - r)) return true;
     // A fence or a hedge stops you coming up to it, unless you're jumping (or already in it).
-    return !this.onRoof && this.perch < 0.3 && fences.blocks(x, y, 0.15, this.z) && !fences.blocks(this.x, this.y, 0.15, this.z);
+    return !this.onRoof && this.perch < 0.3 && fences.blocks(x, y, 0.15, this.z, this.gz) && !fences.blocks(this.x, this.y, 0.15, this.z, this.gz);
   }
 
   private leaveLedge(dt: number) {

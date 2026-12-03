@@ -217,8 +217,10 @@ def main():
         drawn=drawn, floors=ipr_terrain.drawn_floors(local), level_across=not args.no_level,
         cuts=[LineString(way["pts"]).buffer(way["w"] / 2) for way in ways if way.get("cut")], sharp=False,
         scan=ipr_lidar.range_sampler(ipr_lidar.CACHE)[0] if args.survey_scan else None, sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
-        street_sides=list(kerbs.values()), scan_streets=not args.no_scan_streets)
+        street_sides=list(kerbs.values()), scan_streets=not args.no_scan_streets,
+        portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)))
     labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
+    faces = surveyed.pop("faces")
     print(f"  survey: {surveyed}")
     found, steep = {}, {}
     if not args.no_bridges:
@@ -226,7 +228,7 @@ def main():
         found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=[], ramps_out=steep, streets=[line for line, _ in streets.values()],
-                                 floors=ipr_terrain.drawn_floors(local))
+                                 floors=ipr_terrain.drawn_floors(local), faces=faces)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))):
             bx0, by0, bx1, by1 = pad.bounds
@@ -269,7 +271,9 @@ def main():
                 lab[b:b + N + 1, a:a + N + 1] = labels[(i, j)]
         np.savez(args.npz, x=gx0 + (i0 * N + np.arange(h.shape[1])) * step, y=gy0 + (j0 * N + np.arange(h.shape[0])) * step, h=h, label=lab, bare=raw)
     if args.data:
-        write_map(args.data / f"{area}_now", OUT / f"{area}_now", tiles, labels, terraces, found, steep, tile_water, boxes, streets,
+        # (Not a tunnel's carriageway, as in ipr_terrain: for the step lines' `driven`.)
+        write_map(args.data / f"{area}_now", OUT / f"{area}_now", tiles, labels, terraces, found, steep, tile_water, boxes,
+                  {k: s for k, s in streets.items() if not street_edges[k].get("tunnel")},
                   N, T, step, gx0, gy0, ti, tj, args.tiles,
                   [LineString(way["pts"]).buffer(way["w"] / 2) for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1],
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.step_lines_scan or args.wall_walk else None,

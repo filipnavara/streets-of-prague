@@ -479,14 +479,15 @@ class Net:
                 self.h[i] = fixed[b[0][1]]
 
 
-def solve(ways, ground, decks, soft=frozenset(), streets=()):
+def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=()):
     """Heights along every structure way (metres above sea level), as a profile per
     way: (cumulative distance along it, heights) at its points. `ground(xs, ys)`: bare
     terrain; `decks`: IPR's bridges (ipr_decks); `soft`: the ids of the ways that are
     stairs (see stairs): between a deck and the ground it's they that take up the
     difference in height, not the deck's last metres; `streets`: the car streets on the
-    ground, as lines (see ipr_ends)."""
+    ground, as lines (see ipr_ends); `floors`: the listed floors (floor_portal)."""
     net = Net(ways, soft)
+    on_floor = shapely.union_all(list(floors)).buffer(1.0) if floors else None
     streets = (STRtree(streets), streets) if len(streets) else None
     if not len(net.xy):
         return net, []
@@ -503,7 +504,18 @@ def solve(ways, ground, decks, soft=frozenset(), streets=()):
             if g and k in (0, len(w["nodes"]) - 1):
                 i = net.key[("n", n)]
                 ahead = np.subtract(w["pts"][0], w["pts"][1]) if k == 0 else np.subtract(w["pts"][-1], w["pts"][-2])
-                if w["kind"] == "bridge":
+                if w.get("cut"):
+                    # A street's bridge over a cutting (cuttings) ends on the cutting's slope,
+                    # and the ground under its end is the terrain model's, left as it was
+                    # under the deck: 5. května's northbound deck over Kongresová came down
+                    # to 0.5 m under the street it runs on into (a car jumped there). Its end
+                    # is the street's height on past it, the highest out to CUT_END (the
+                    # terrain model's ramp runs on a few metres).
+                    d = ahead / (np.hypot(*ahead) or 1)
+                    on = net.xy[i] + d * np.linspace(2.0, CUT_END, 5)[:, None]
+                    h = ground(on[:, 0], on[:, 1])
+                    fixed[i] = float(np.nanmax(h)) if np.isfinite(h).any() else T[i]
+                elif w["kind"] == "bridge":
                     # A bridge drawn from past the edge of its wall: the street's last metres,
                     # from the wall to where the bridge begins, are at the bridge's height
                     # (ipr_terrain.py lifts the ground there; see pads).
@@ -518,6 +530,8 @@ def solve(ways, ground, decks, soft=frozenset(), streets=()):
                             fixed[i], back = T[i], 0.0
                     if back:
                         w.setdefault("raised", {})[0 if k == 0 else -1] = (back + 0.5, fixed[i])
+                elif on_floor is not None and on_floor.contains(shapely.Point(net.xy[i])):
+                    fixed[i] = floor_portal(ground, *net.xy[i])
                 else:
                     fixed[i] = portal(ground, *net.xy[i])
     # The map cuts a bridge's ways into scraps a few metres long at its ends (a turning
@@ -685,6 +699,7 @@ CUT_LONGEST = 80.0  # m: a tunnel longer than this is a tunnel, whatever the ter
 CUT_DIP = 2.0  # m the terrain model dips under a street crossing a tunnel: an open cutting there
 CUT_LOOK = 30.0  # m either side of the crossing that the street's own height is judged from
 CUT_GRADE = 0.06  # the steepest the street over it can run from one side to the other
+CUT_END = 6.0  # m past the end of a street's bridge over a cutting out to which its end's height is read
 
 
 def cuttings(ways, streets, ground, deck_survey=None, rails=()):
@@ -712,6 +727,10 @@ def cuttings(ways, streets, ground, deck_survey=None, rails=()):
         return set(), []
     lines = [LineString(e["pts"]) for e in edges]
     tree = STRtree(lines)
+    ends = defaultdict(list)
+    for k, ln in enumerate(lines):
+        for p in (ln.coords[0], ln.coords[-1]):
+            ends[_node_key(p)].append(k)
     rails = list(rails)
     rail_tree = STRtree(rails) if rails else None
     dropped, out = set(), []
@@ -759,6 +778,9 @@ def cuttings(ways, streets, ground, deck_survey=None, rails=()):
             chain = next((c for c in chains if c.distance(at) < 0.01 and c.length >= crossing.length - 0.01), crossing)
             sc = chain.project(at)
             if sc < CUT_LOOK or chain.length - sc < CUT_LOOK:
+                chain = _run_on(int(k), lines, ends, CUT_LOOK + w["w"])
+                sc = chain.project(at)
+            if sc < CUT_LOOK or chain.length - sc < CUT_LOOK:
                 continue
             ds = np.arange(0.0, CUT_LOOK + 0.5, 1.0)
             sides = []
@@ -797,6 +819,47 @@ def cuttings(ways, streets, ground, deck_survey=None, rails=()):
     return dropped, out
 
 
+RUN_ON = 0.87  # cos of the sharpest turn a street carries on through at a junction (about 30°)
+
+
+def _node_key(p):
+    return (round(p[0], 2), round(p[1], 2))
+
+
+def _run_on(k, lines, ends, reach):
+    """Street edge k carried on through the junctions at its ends, at each the straightest
+    edge on (turning less than RUN_ON), out to `reach` m past it each way or until none
+    goes on. linemerge stops at every junction: 5. května's southbound carriageway ends
+    17 m past Kongresová's cutting, where a slip road leaves it, so it was judged too
+    short to cross it and was laid down in the cutting beside the other carriageway's
+    bridge (December 2026)."""
+    coords, used = list(lines[k].coords), {k}
+    for at_start in (False, True):
+        got = 0.0
+        while got < reach:
+            p, q = (coords[0], coords[1]) if at_start else (coords[-1], coords[-2])
+            out = (p[0] - q[0], p[1] - q[1])
+            best = None
+            for o in ends.get(_node_key(p), ()):
+                if o in used:
+                    continue
+                c = list(lines[o].coords)
+                if _node_key(c[0]) != _node_key(p):
+                    c = c[::-1]
+                v = (c[1][0] - c[0][0], c[1][1] - c[0][1])
+                norm = math.hypot(*out) * math.hypot(*v)
+                cos = (out[0] * v[0] + out[1] * v[1]) / norm if norm > 0 else -1.0
+                if cos > RUN_ON and (best is None or cos > best[0]):
+                    best = (cos, o, c)
+            if best is None:
+                break
+            _, o, c = best
+            used.add(o)
+            coords = c[::-1][:-1] + coords if at_start else coords + c[1:]
+            got += lines[o].length
+    return LineString(coords)
+
+
 def companion_profile(way, ground):
     """The measured span reaches both approaches, which supply its end heights."""
     pts = np.asarray(way["pts"], dtype=float)
@@ -831,6 +894,37 @@ def portal(ground, x, y):
         return float(np.nanmin(ground(xs, ys, dry=True)))  # (not the water's level, where there's a river beside it)
     except TypeError:
         return float(np.nanmin(ground(xs, ys)))
+
+
+def floor_reach(w, end, h, ground):
+    """How far a tunnel reaches out of end `end` onto a listed floor, its floor at `h`
+    there: FLOOR_PORTAL, or less where the floor climbs away from it (FLOOR_LEVEL)."""
+    pts = w["pts"] if end == 0 else w["pts"][::-1]
+    a, b = np.asarray(pts[0], float), np.asarray(pts[1], float)
+    u = (a - b) / (np.linalg.norm(a - b) or 1)
+    ds = np.arange(0.5, FLOOR_PORTAL + 0.25, 0.5)
+    on = a[None, :] + u[None, :] * ds[:, None]
+    try:
+        hs = ground(on[:, 0], on[:, 1], low=True)
+    except TypeError:
+        hs = ground(on[:, 0], on[:, 1])
+    off = np.nonzero(~(np.abs(hs - h) <= FLOOR_LEVEL))[0]
+    return FLOOR_PORTAL if not len(off) else max(FACE_PAST, float(ds[off[0]]) - 0.5)
+
+
+def floor_portal(ground, x, y):
+    """The height of a tunnel's portal on a listed floor (terrain_floors.json): the floor's,
+    the lowest corner in the cells round it. A floor narrower than a cell (Žižkovský
+    tunel's ramp to Tachovské náměstí) has few lattice points, and portal's ground read
+    the plain ground's corners round them, the slope over the walls: the tunnel came out
+    6 m over its floor."""
+    a = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+    xs = np.concatenate([[x], x + 2 * np.cos(a)])
+    ys = np.concatenate([[y], y + 2 * np.sin(a)])
+    try:
+        return float(np.nanmin(ground(xs, ys, low=True)))
+    except TypeError:
+        return portal(ground, x, y)
 
 
 STEP = 1.0  # m: a rise of this much within 2 m, somewhere in ABUTMENT on from a bridge's end, is the wall of the street it comes off
@@ -1007,28 +1101,52 @@ class Piece:
         self.ramp = None
 
 
-def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=()):
+def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=()):
     """The pieces: every way on its own (its width wide), and every man_made=bridge
     outline (`outlines`), at the height of the ways on it or, with none, from its ends.
     Returns pieces and groups (lists of pieces that must share a level: an outline and
     the ways on it). `floors`: the streets' floors at underpasses' mouths
-    (terrain_floors.json), where a tunnel reaches only FLOOR_PORTAL out of its end."""
+    (terrain_floors.json), where a tunnel reaches only FLOOR_PORTAL out of its end;
+    `faces`: the walls across the tunnels' mouths (dtm_heights.FACE_RISE), as lines, where
+    a tunnel coming out under one starts FACE_PAST in front of it."""
     out = []
     lines = [LineString(w["pts"]) for w in ways]
-    on_floor = shapely.union_all(list(floors)).buffer(1.0) if floors else None
+    every_floor = shapely.union_all(list(floors)) if floors else None
+    on_floor = every_floor.buffer(1.0) if every_floor is not None else None
 
-    def portal_reach(w, end):
+    def portal_reach(w, prof, end, half):
+        """How far the outline reaches out of end `end`, and what to cut it back to there
+        (a polygon to take away, or None)."""
         if not w["grade"][end]:
-            return 0
+            return 0, None
         if on_floor is not None and on_floor.contains(shapely.Point(w["pts"][end])):
-            return FLOOR_PORTAL
-        return PORTAL
+            return floor_reach(w, end, float(prof[1][end]), ground), None
+        hit = face_hit(w, end, faces)
+        if hit is not None:
+            # To FACE_PAST in front of the face, along it: the way meets the face at an
+            # angle, and a square end FACE_PAST out along the way stopped short of it on
+            # one side (1.7 m at Žižkovský tunel's north portal, with the sky in the gap).
+            s, face = hit
+            return FACE_PAST - s + half, _past_face(w, end, face, FACE_PAST, half)
+        return open_reach(w, end, float(prof[1][end]), PORTAL, ground, prof), None
 
     for w, line, prof in zip(ways, lines, profiles):
-        drawn = reach(w, lambda end, w=w: portal_reach(w, end)) if w["kind"] == "tunnel" else line
+        half = w["w"] / 2 + (TUNNEL_WALKWAY if w["kind"] == "tunnel" and not own_width(w) else 0)
+        cuts = []
+        if w["kind"] == "tunnel":
+            def by(end, w=w, prof=prof, half=half):
+                r, cut = portal_reach(w, prof, end, half)
+                if cut is not None and not cut.is_empty:
+                    cuts.append(cut)
+                return r
+            drawn = reach(w, by)
+        else:
+            drawn = line
         # A tunnel has a walkway either side of the road; a bridge's pavements are
         # mostly mapped (or its man_made=bridge outline has them).
-        shape = drawn.buffer(w["w"] / 2 + (1.5 if w["kind"] == "tunnel" else 0), cap_style="flat", join_style="round")
+        shape = drawn.buffer(half, cap_style="flat", join_style="round")
+        for cut in cuts:
+            shape = shape.difference(cut)
         out.append(Piece(w["kind"], shape, (lambda xs, ys, line=line, prof=prof: height_along(line, prof, xs, ys)),
                          [w["id"]], w.get("mapped_layer"), w["nodes"]))
     groups = [[p] for p in out]
@@ -1252,8 +1370,13 @@ SCRAP = 25.0  # m: a bridge way shorter than this, lying on a much longer one, i
 PORTAL = 12.0  # m a tunnel reaches out of its portal, at the portal's height
 # m it reaches out of an end on a street's floor (terrain_floors.json), which has the
 # street's own height up to the mouth: the 12 m ran flat over Divadelní's floor as it
-# rose to the open street, and ended in a step of 0.26 m across the road.
+# rose to the open street, and ended in a step of 0.26 m across the road. Only while the
+# floor stays within FLOOR_LEVEL of the portal's height, and FACE_PAST at least (enough to
+# open the wall across the mouth): 4 m, flat, over the ramp out of Žižkovský tunel, which
+# climbs 7 %, ended in a step of 0.5 m, its riser open to the sky from inside; and the
+# pavements out of Divadelní beside its floor need the 4 m.
 FLOOR_PORTAL = 4.0
+FLOOR_LEVEL = 0.1  # m
 
 
 PAD_INTO = 2.0  # m under a bridge's first metres that the street's pad before it reaches (see pads)
@@ -1429,15 +1552,119 @@ def twin_pads(pads, keep_off=None, runs=None, ground=None):
     return out
 
 
+FACE_PAST = 1.5  # m a tunnel's outline reaches in front of the wall across its mouth, so the game opens the wall over its floor
+FACE_LOOK = 12.0  # m out of OSM's portal that a face may stand
+
+
+TUNNEL_WALKWAY = 1.5  # m either side of a tunnel's road: a walkway
+
+
+def own_width(w):
+    """Whether a tunnel's outline is the way's own width, with no walkways beside it: a way
+    for walking or cycling with its width mapped. Žižkovský tunel (width 4.5) was 7.5 m
+    wide, its lining wider than the portal's headwall, with gaps either side of the mouth."""
+    from osm_area import ROAD_WIDTH
+    hw = w.get("hw")
+    # (The ways come from the street tiles' build, without their tags: a width other than
+    # the class's is a mapped one.)
+    return hw in ON_FOOT | {"cycleway", "bridleway", "corridor"} and abs(w["w"] - ROAD_WIDTH.get(hw, 6)) > 0.05
+
+
+def face_at(w, end, faces):
+    """How far into tunnel way `w` from its end (0 or -1) the wall across its mouth
+    stands (negative: out in front of OSM's portal), or None without one."""
+    hit = face_hit(w, end, faces)
+    return None if hit is None else hit[0]
+
+
+def _end_frame(w, end):
+    """A tunnel way's end (0 or -1): its point and the unit direction out of it."""
+    pts = w["pts"] if end == 0 else w["pts"][::-1]
+    a, b = np.asarray(pts[0], float), np.asarray(pts[1], float)
+    return a, (a - b) / (np.linalg.norm(a - b) or 1)
+
+
+def _past_face(w, end, face, past, half):
+    """The ground more than `past` m in front of the face (a line) over a tunnel's end,
+    near it: what the tunnel's outline is cut back to there."""
+    a, u = _end_frame(w, end)
+    c = shapely.get_coordinates(face)
+    d = c[-1] - c[0]
+    d = d / (np.linalg.norm(d) or 1)
+    n = np.array([-d[1], d[0]])
+    if np.dot(n, u) < 0:
+        n = -n  # (out of the tunnel)
+    foot = np.asarray(shapely.get_coordinates(face.interpolate(face.project(shapely.Point(a))))[0])
+    far = 4 * half + 30.0
+    return shapely.Polygon([foot + n * past - d * far, foot + n * past + d * far, foot + n * far + d * far, foot + n * far - d * far])
+
+
+def face_hit(w, end, faces):
+    """face_at's distance and the face (a line), or None."""
+    pts = w["pts"] if end == 0 else w["pts"][::-1]
+    a, b = np.asarray(pts[0], float), np.asarray(pts[1], float)
+    u = (a - b) / (np.linalg.norm(a - b) or 1)
+    line = LineString([tuple(a + u * FACE_LOOK), *map(tuple, pts)])
+    best = None
+    which = None
+    for face in faces:
+        if not face.intersects(line):
+            continue
+        for p in shapely.get_parts(face.intersection(line)):
+            if p.geom_type != "Point":
+                continue
+            s = line.project(p) - FACE_LOOK
+            if best is None or s < best:
+                best, which = s, face
+    return None if best is None else (best, which)
+
+
+OPEN_ABOVE = 2.5  # m over a portal's road that the ground must stand for a tunnel to reach out under it
+
+
+OPEN_BACK = 15.0  # m at most that a tunnel's outline starts back inside an OSM portal in the open
+
+
+def open_reach(w, end, h, far, ground, prof=None):
+    """How far of `far` metres out of a portal (end 0 or -1 of tunnel way `w`, its road at
+    `h`) the ground stands OPEN_ABOVE over the road: the terrain model's face running on
+    past OSM's portal. Where the ground is already open there (a cutting, a street at
+    the portal's height) the tunnel reaches no further, and with the way's profile
+    `prof` the outline starts back inside, where the ground first stands over it (up to
+    OPEN_BACK: a negative reach). The fixed 12 m lay over Blanka's open ramp by Trojský
+    most as the tunnel's floor, a dark slab across the lanes, and OSM's Žižkovský tunel
+    starts 10 m out in Thámova, in front of the embankment (December 2026)."""
+    pts = w["pts"]
+    a, b = (pts[1], pts[0]) if end == 0 else (pts[-2], pts[-1])
+    d = math.dist(a, b) or 1
+    ux, uy = (b[0] - a[0]) / d, (b[1] - a[1]) / d
+    ds = np.arange(0.0, far + 0.5, 1.0)
+    above = ground(b[0] + ux * ds, b[1] + uy * ds) - h
+    open_ = np.nonzero(~(above >= OPEN_ABOVE) & ~np.isnan(above))[0]
+    if not len(open_):
+        return far
+    if open_[0] > 0 or prof is None:
+        return float(ds[open_[0]] - 1.0) if open_[0] > 0 else 0.0
+    # Open at OSM's portal itself: back along the way to where the ground covers it.
+    line = LineString(pts)
+    s = np.arange(1.0, min(OPEN_BACK, line.length / 3) + 0.5, 1.0)
+    along = s if end == 0 else line.length - s
+    xy = shapely.get_coordinates(line.interpolate(along))
+    covered = np.nonzero(ground(xy[:, 0], xy[:, 1]) - np.interp(along, *prof) >= OPEN_ABOVE)[0]
+    return -float(s[covered[0]]) if len(covered) else 0.0
+
+
 def reach(w, by):
     """A way reaching `by(end)` metres out of each end (0 its first, -1 its last), along
     the road into it, at the end's height: a tunnel out of each portal (an end on the
     ground). The terrain model rises up the face above a portal a few metres before OSM's
-    tunnel starts, so the way in starts a little before it."""
+    tunnel starts, so the way in starts a little before it. A negative reach starts it
+    that far back inside the way instead (open_reach)."""
     pts = [tuple(p) for p in w["pts"]]
+    fars = {end: by(end) for end in (0, -1)}
     for end, (a, b) in ((0, (pts[1], pts[0])), (-1, (pts[-2], pts[-1]))):
-        far = by(end)
-        if not far:
+        far = fars[end]
+        if not far or far < 0:
             continue
         d = math.dist(a, b) or 1
         out = (b[0] + (b[0] - a[0]) / d * far, b[1] + (b[1] - a[1]) / d * far)
@@ -1445,7 +1672,11 @@ def reach(w, by):
             pts.insert(0, out)
         else:
             pts.append(out)
-    return LineString(pts)
+    line = LineString(pts)
+    back0, back1 = max(0.0, -fars[0]), max(0.0, -fars[-1])
+    if back0 or back1:
+        line = shapely.ops.substring(line, back0, line.length - back1)
+    return line
 
 
 def own_profile(poly, ground, decks, road_tree):
@@ -1693,11 +1924,34 @@ def merge_ways(ways):
                         pending.append(other)
     on_ground = {n for ident, w in merged.items() if mode[ident]
                  for n, yes in zip(w["nodes"], w["on_ground"]) if yes}
+    # A tunnel's dead end is no portal where its tunnels meet the ground somewhere else:
+    # the shelter's passages beside Žižkovský tunel end inside Vítkov, and taken for
+    # portals on the hillside 30–60 m over the tunnel they pulled its floor up 56 % from
+    # Thámova (and the face over its mouth stayed shut: dtm_heights.FACE_RISE). Tunnels
+    # that meet the ground nowhere keep their dead ends for portals, as bridges do.
+    grounded = set()
+    seen = set()
+    for start in (k for k in merged if merged[k]["kind"] == "tunnel"):
+        if start in seen:
+            continue
+        group, pending = [], [start]
+        seen.add(start)
+        while pending:
+            ident = pending.pop()
+            group.append(ident)
+            for n in merged[ident]["nodes"]:
+                for other in by_node[n]:
+                    if other not in seen and merged[other]["kind"] == "tunnel":
+                        seen.add(other)
+                        pending.append(other)
+        if any(n in on_ground for ident in group for n in merged[ident]["nodes"]):
+            grounded.update(group)
     for ident, w in merged.items():
         if mode[ident]:
             ends = {w["nodes"][0], w["nodes"][-1]}
+            loose = ident not in grounded
             w["on_ground"] = [n in on_ground for n in w["nodes"]]
-            w["grade"] = [n in on_ground or (n in ends and uses[n] == 1) for n in w["nodes"]]
+            w["grade"] = [n in on_ground or (loose and n in ends and uses[n] == 1) for n in w["nodes"]]
     return [merged[k] for k in sorted(merged)]
 
 
@@ -1922,7 +2176,7 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
-def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=()):
+def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=()):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -1931,25 +2185,25 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     way's level, {kind, level, pts} (for OnLevels). `ramps_out`: an optional dictionary
     that gets, per tile and level, the profiles of the ways too steep for the lattice.
     `streets`: the car streets on the ground, as lines (see ipr_ends). `floors`: the
-    streets' floors at underpasses' mouths (see pieces).
+    streets' floors at underpasses' mouths, `faces` the walls across tunnels' mouths (see pieces).
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
     if companions:
         ways = [w for w in ways if not w.get("survey_sources")]
     decks = ipr_decks(local, source_manifest)
-    net, profiles = solve(ways, ground, decks, streets=streets)
+    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors)
     # Again with the stairs known (the first run's profiles say which ways are stairs).
     soft = frozenset(ways[k]["id"] for k in stairs(ways, profiles))
     if soft:
-        net, profiles = solve(ways, ground, decks, soft, streets)
+        net, profiles = solve(ways, ground, decks, soft, streets, floors)
     ways, profiles = drop_shallow(ways, net, profiles, ground)
     # These spans already have ground contacts at both ends. Keep their profiles
     # out of the graph for existing bridges and tunnels.
     ways += companions
     profiles += [companion_profile(w, ground) for w in companions]
     road_tree = STRtree(roads) if roads else None
-    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors)
+    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces)
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)

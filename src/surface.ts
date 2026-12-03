@@ -53,6 +53,16 @@ interface SurfaceOptions {
 // cut in it too.
 export const GROUND_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), 'ground-depth');
 const TUNNEL_TOP_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }), 'ground-depth');
+// The walls' backs, in depth alone (see below). From inside a tunnel they and the ground's
+// depth are the earth round you, and drawn in depth alone they let the sky through where
+// you look past a mouth's edge at the back of a wall or under the ground beside it
+// (Žižkovský tunel's mouths): there both are drawn in the tunnel's dark.
+const WALL_BACK = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.BackSide });
+const EARTH = new THREE.Color('#1e1f21');
+for (const m of [GROUND_DEPTH, TUNNEL_TOP_DEPTH, WALL_BACK]) m.color.copy(EARTH);
+function earthView(inside: boolean) {
+  for (const m of [GROUND_DEPTH, TUNNEL_TOP_DEPTH, WALL_BACK]) m.colorWrite = inside;
+}
 export function groundDepthView(visible: boolean) {
   GROUND_DEPTH.visible = TUNNEL_TOP_DEPTH.visible = visible;
 }
@@ -74,10 +84,27 @@ export function tunnelEarthView(inside: boolean, street = inside) {
   if (street !== fromStreet) {
     fromStreet = street;
     for (const m of coarseDepth) m.visible = !street;
+    for (const m of tubeEnds) m.visible = !street;
   }
   if (inside === insideTunnel) return;
   insideTunnel = inside;
+  earthView(inside);
+  for (const m of tubes) m.visible = !inside;
+  for (const m of fronts) frontSide(m);
   for (const [g, outside] of tunnelRanges) g.setDrawRange(0, inside ? outside : Infinity);
+}
+// A landmark's tube into a tunnel's mouth (Žižkovský tunel's portal, customLandmark.ts)
+// and its black end. From inside the tunnel the tube is left out: the tunnel's own lining
+// is there, and the tube's walls stood in it, ending in a black wall you walked through.
+// From street level only its end is: the lining carries on past it, lit. From above,
+// where the lining isn't drawn, the end keeps the hill behind it out of the opening.
+// From inside, the portal's front shows its back too: the headwall round the arch, so the
+// mouth is the arch's shape and not the wall and sky behind the model.
+const tubes = new Set<THREE.Object3D>(), tubeEnds = new Set<THREE.Object3D>(), fronts = new Set<THREE.Mesh>();
+const frontSide = (m: THREE.Mesh) => { (m.material as THREE.Material).side = insideTunnel ? THREE.DoubleSide : THREE.FrontSide; };
+export function landmarkTube(tube: THREE.Object3D, end: THREE.Object3D, front: THREE.Mesh) {
+  tubes.add(tube); tubeEnds.add(end); fronts.add(front);
+  tube.visible = !insideTunnel; end.visible = !fromStreet; frontSide(front);
 }
 function tunnelRange(g: THREE.BufferGeometry, count: number | undefined) {
   if (count === undefined) return;
@@ -185,7 +212,7 @@ export class Surfaces {
         this.group.add(depth);
       }
       if (l.wall) {
-        const back = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.BackSide }));
+        const back = new THREE.Mesh(g, WALL_BACK);
         back.renderOrder = -3000;
         this.group.add(back);
         // From street level a wall's face hides what stands behind it too: trees on the
@@ -229,7 +256,7 @@ export class Surfaces {
       // materials. Freeing the vertex buffers alone leaves the mesh reachable.
       o.dispose();
       o.geometry.dispose();
-      if (o.material !== GROUND_DEPTH && o.material !== TUNNEL_TOP_DEPTH && !isTunnelFinish(o.material)) disposeTileMaterial(o.material);
+      if (o.material !== GROUND_DEPTH && o.material !== TUNNEL_TOP_DEPTH && o.material !== WALL_BACK && !isTunnelFinish(o.material)) disposeTileMaterial(o.material);
     });
     this.group.clear();
     for (const m of this.masks) m.dispose();

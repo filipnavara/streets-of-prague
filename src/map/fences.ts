@@ -65,6 +65,8 @@ export interface FenceBuffers {
 }
 
 // Ready to run in the tile workers: `height(x, y)` is the terrain.
+const ON_TOP = 0.4; // m either side of a railing's line where the ground it stands on is read
+
 export function fenceArrays(data: FenceTile, height: (x: number, y: number) => number = () => 0): FenceBuffers {
   const out = {
     fence: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
@@ -85,10 +87,15 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
         const len = Math.hypot(bx - ax, by - ay);
         if (len < 0.05) continue;
         const n = Math.ceil(len / (chain ? CHAIN_SPAN : RAILING_SECTION));
+        // A railing stands on the top of the wall it runs along: the survey draws it on
+        // the wall's line, the step in the ground, where the height read can be the
+        // foot's (the ramp out of Žižkovský tunel had it at the foot of both walls).
+        const ox = -(by - ay) / len * ON_TOP, oy = (bx - ax) / len * ON_TOP;
+        const z = chain ? height : (x: number, y: number) => Math.max(height(x, y), height(x + ox, y + oy), height(x - ox, y - oy));
         for (let s = 0; s < n; s++) {
           const x1 = ax + (bx - ax) * s / n, y1 = ay + (by - ay) * s / n;
           const x2 = ax + (bx - ax) * (s + 1) / n, y2 = ay + (by - ay) * (s + 1) / n;
-          const z1 = height(x1, y1), z2 = height(x2, y2);
+          const z1 = z(x1, y1), z2 = z(x2, y2);
           sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, chain ? 4 : 3, m.pos.length / 3);
           if (chain) chainSection(m, x1, y1, z1, x2, y2, z2, along + len * s / n);
           else railingSection(m, x1, y1, z1, x2, y2, z2, h, line.look ?? 0);

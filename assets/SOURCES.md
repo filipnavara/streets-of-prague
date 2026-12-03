@@ -305,6 +305,16 @@ original reconstructions. All parts share the station’s texture atlas.
 | North pavilion oval windows and balconies | [Wilsonova balconies](https://commons.wikimedia.org/wiki/File:Praha_hlavn%C3%AD_n%C3%A1dra%C5%BE%C3%AD,_Fantova_budova,_z_Wilsonovy_ulice,_balk%C3%B3ny_severn%C3%ADho_k%C5%99%C3%ADdla.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | North pavilion double-height portal | [north portal](https://commons.wikimedia.org/wiki/File:Praha_hlavn%C3%AD_n%C3%A1dra%C5%BE%C3%AD,_Fantova_budova,_port%C3%A1l_severn%C3%ADho_k%C5%99%C3%ADdla.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 
+## Žižkovský tunel, north portal
+
+Built from code in `zizkov-portal/build.py`, its materials and signs drawn in code
+(the signs' lettering in Arial Bold where the machine has it). The face's foot
+and top and the headwall's width come from [IPR Praha's 3D mesh, CC BY](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh);
+the arch, the funnel and the piers from a reference photograph, not used as a texture:
+[Karlín portal of Žižkov pedestrian tunnel](https://commons.wikimedia.org/wiki/File:Neboj_Karlinsky_tunel_Praha.jpg)
+by Jeb, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The "neboj" lettering
+on the real wall is a street artist's work and isn't reproduced.
+
 ## National Theatre
 
 The building plan and roof heights follow IPR Praha’s city model. The texture of the

@@ -54,6 +54,8 @@ export interface GroundRoadEdge {
   park?: [string | null, string | null]; // how OSM says cars park on the [right, left]
   deck?: [number, number, number, number][]; // on a bridge: [x, y, right kerb, left kerb] at its two ends (deckSides)
 }
+// A way in a tunnel, for the openings in the walls across its mouths (tunnelDoors).
+export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number }
 // side: at a step in the ground, which side's height (terrain.ts, heightSampler).
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
@@ -526,7 +528,7 @@ let doorAt: ((x: number, y: number, ux: number, uy: number) => number) | null = 
 const DOOR_DARK = '#1e1f21';
 let doorFill: ReturnType<typeof quads> | null = null;
 
-function tunnelDoors(levels: GroundLevel[], edges: GroundRoadEdge[]): typeof doorAt {
+function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
   const tunnels = levels.filter((l) => l.kind === 'tunnel').map((l) => ({
     on: onPolygons(l.polys), height: l.height,
     ways: edges.filter((e) => e.tunnel && (e.level === undefined || e.level === l.level)).map((e) => e.pts),
@@ -682,8 +684,9 @@ export function groundLayers(d: GroundTileData, options: Parameters<typeof built
   }
   return result;
 }
-function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null }: {
+function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null }: {
   box: Bounds; edges?: GroundRoadEdge[]; buildings?: { rings: Point2[][] }[];
+  tunnelWays?: TunnelWay[]; // the footways and paths in tunnels: their mouths open too (Žižkovský tunel)
   parkingZones?: (string | null)[]; height?: HeightAt | null; levels?: GroundLevel[] | null; steps?: Terrace[] | null;
   kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
   arrows?: Polygons; // the lanes' arrows (turnArrows)
@@ -748,7 +751,7 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
     }));
     return raised ? -1 : 0;
   }).get(0) ?? [];
-  doorAt = height ? tunnelDoors(levels, edges) : null;
+  doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays]) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];
   try {
@@ -785,6 +788,30 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
   if (fine !== undefined) groundMax = Math.min(groundMax, 2);
   const lowerFlat = flatMax;
   flatMax = 0; // (the decks and tunnel floors as before)
+  // Tunnel levels that overlap at about one height: Žižkovský tunel's side galleries
+  // (their own level, -1, at the main passage's height on -2). The smaller level's walls
+  // are left out where they'd stand inside the larger one's floor, across its passage;
+  // the larger keeps its walls whole, and the galleries (closed to the public) stay
+  // behind them. Leaving out both left the corners of each opening as posts.
+  // Larger by reach, the diagonal of its outline's box, not by area: in the tile of the
+  // junction the galleries' floor had 16 m² more than the passage's (its outline cut at
+  // the portal's face), kept its walls, and they stood across the passage. A passage runs
+  // on through the tile (250 m there); a gallery complex is compact (86 m).
+  const reach = (polys: Polygons) => {
+    const pts = polys.flatMap((rings) => rings[0] ?? []);
+    if (!pts.length) return 0;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  };
+  const bored = levels.flatMap((l) => l.kind === 'bridge' ? [] : [{ level: l.level, on: onPolygons(l.polys), height: l.height, reach: reach(l.polys) }]);
+  const sharedBore = (level: number, H: HeightAt) => {
+    const own = bored.find((o) => o.level === level)!, larger = bored.filter((o) => o.reach > own.reach);
+    // Within SHARED_REACH of its floor, too: the stubs just outside its edge showed
+    // through the gap the larger level's lining leaves where a gallery joins it.
+    const near = (o: typeof own, x: number, y: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
+      .some(([dx, dy]) => o.on(x + dx * SHARED_REACH, y + dy * SHARED_REACH));
+    return larger.length ? (x: number, y: number) => larger.some((o) => near(o, x, y) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
+  };
   try {
     levels.forEach((l, k) => {
       const H = (x: number, y: number) => { const h = l.height(x, y); return Number.isNaN(h) ? T(x, y) : h; };
@@ -799,7 +826,7 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
-        upper.push(...tunnelLayers(l.polys, box, masks[k], H, T, paintOn.get(k) || [], l.level));
+        upper.push(...tunnelLayers(l.polys, box, masks[k], H, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H)));
       }
     });
   } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; }
@@ -1238,14 +1265,18 @@ function carriageway(e: GroundRoadEdge, trams: Point2[][]) {
 }
 
 // A tunnel level: its floor, the walls along it and its road paint.
-function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt, T: HeightAt, edges: GroundRoadEdge[], level: number): GroundLayer[] {
+// `shared`: where another tunnel level runs at this one's height, with no wall between.
+const SHARED_BORE = 1.5; // m
+const SHARED_REACH = 1; // m
+function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt, T: HeightAt, edges: GroundRoadEdge[], level: number,
+  shared?: (x: number, y: number) => boolean): GroundLayer[] {
   const out: GroundLayer[] = [];
   const add = (order: number, geometry: GroundGeometry, color: string, pattern = 'flat') => {
     if (geometry.index.length) out.push({ order, geometry, color, pattern, blend: null, tunnel: true, level });
   };
   const floor = polygons(polys);
   add(-700, floor, COLORS.tunnel, 'asphalt');
-  const shell = tunnelInterior(polys, floor, edges.map(e => e.pts), box, T, H);
+  const shell = tunnelInterior(polys, floor, edges.map(e => e.pts), box, T, H, shared);
   for (const [geometry, finish] of [[shell.roof, 'soffit'], [shell.walls, 'wall']] as const) {
     if (geometry.index.length) out.push({ order: -695, geometry, tunnel: true, level, tunnelFinish: finish });
   }
@@ -1259,8 +1290,19 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
     const t = T(p[0], p[1]);
     return Math.max(h, Math.min(h + TUNNEL_H, t - 0.5));
   };
-  openSides(polys, box, mask, H, T, (a, b, ha, hb, ox, oy) => {
+  const side = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) =>
     q.quad([b[0], hb, -b[1]], [a[0], ha, -a[1]], [a[0], top(a, ha), -a[1]], [b[0], top(b, hb), -b[1]], [-ox, 0, oy]);
+  openSides(polys, box, mask, H, T, (a, b, ha, hb, ox, oy) => {
+    if (!shared) return side(a, b, ha, hb, ox, oy);
+    // In half-metre pieces: a side piece runs 3 m, and one crossing the edge of another
+    // level's floor stood in its passage as a slab.
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5));
+    const at = (k: number): Point2 => [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
+    for (let k = 0; k < n; k++) {
+      const p = at(k), r = at(k + 1);
+      if (shared((p[0] + r[0]) / 2, (p[1] + r[1]) / 2)) continue;
+      side(p, r, ha + (hb - ha) * k / n, ha + (hb - ha) * (k + 1) / n, ox, oy);
+    }
   });
   add(-699, joined(polygons([]), q), COLORS.tunnelWall, 'concrete');
   const inner = groundHeight;

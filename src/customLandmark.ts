@@ -19,8 +19,10 @@ import oldTownTower from '../assets/bridge-towers/east.json' with { type: 'json'
 import lesserTownTowers from '../assets/bridge-towers/west.json' with { type: 'json' };
 import { onPolygons, type Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex, TileJSON } from './contracts.ts';
+import type { StepLine } from './terrain.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
 import { cutAway, shadeDancingGlass } from './shading.ts';
+import { landmarkTube } from './surface.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
 const models = new Map([
@@ -50,6 +52,16 @@ const models = new Map([
 
 const squareHouses = [...northFrontage, ...eastFrontage, ...southFrontage, ...westFrontage];
 for (const site of squareHouses) models.set(site.name, { ...site, file: `old-town-square/${site.name}.glb` });
+
+// Žižkovský tunel's north portal at the end of Thámova (assets/zizkov-portal): the
+// origin is the foot of the arch on the face of the step the pipeline puts across the
+// tunnel's way (dtm_heights._faces), the forecourt's height. It stands just in front
+// of that wall and covers it; it replaces no building, so it has no footprint.
+const portals = [{ name: 'zizkov-portal', file: 'zizkov-portal.glb', elevation: 186.41,
+  origin: [14.453397854, 50.090431381], axis: [14.454715539, 50.09072999],
+  extent: [-8, -15, 8, 7], // metres along the face, and out of it (tube, forecourt)
+  tube: -0.6 }]; // what lies further in than this is the tube, in the hill
+for (const p of portals) models.set(p.name, p);
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
 for (const site of monuments) models.set(site.name, { ...site, file: `square-monuments/${site.name}.glb` });
@@ -75,6 +87,22 @@ function placement(model: { origin: number[]; axis: number[] }, index: MapIndex)
   const [x, y] = proj4('EPSG:4326', crs, model.origin);
   const [ex, ey] = proj4('EPSG:4326', crs, model.axis);
   return { x, y, turn: Math.atan2(ey - y, ex - x) };
+}
+
+// Whether the map has a portal's face at its foot: a step at least FACE_DROP high within
+// FACE_NEAR of it, its foot within FACE_FLOOR of the portal's floor (map heights). Maps
+// built before dtm_heights put faces across tunnels' ways have a paved ramp up the
+// hillside there (the deployed map of 19 November 2026 at Žižkov), and the portal would
+// stand half buried in it.
+const FACE_NEAR = 1.5, FACE_DROP = 5, FACE_FLOOR = 0.5; // m
+export function hasFace(lines: StepLine[] | undefined, [x, y, floor]: [number, number, number]) {
+  return !!lines?.some(({ pts }) => pts.some(([px, py, a, b], i) => {
+    if (a === null || b === null || Math.abs(a - b) < FACE_DROP || i === pts.length - 1) return false;
+    if (Math.abs(Math.min(a, b) - floor) > FACE_FLOOR) return false;
+    const [qx, qy] = pts[i + 1], dx = qx - px, dy = qy - py, len2 = dx * dx + dy * dy;
+    const f = len2 ? Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / len2)) : 0;
+    return Math.hypot(px + dx * f - x, py + dy * f - y) < FACE_NEAR;
+  }));
 }
 
 // Metres along the Ambrožova façade and back from its door. The fence is at
@@ -163,6 +191,18 @@ export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landma
   const result = [...survey];
   const [west, south, east, north] = index.bbox_wgs84;
   const [ox, oy] = index.origin, size = index.tile;
+  const tileOf = ([px, py]: number[]) => [Math.floor((px + ox) / size), Math.floor((py + oy) / size)];
+  for (const p of portals) {
+    const [lon, lat] = p.origin;
+    if (lon < west || lon > east || lat < south || lat > north || survey.some(l => l.name === p.name)) continue;
+    const { x, y, turn } = placement(p, index), c = Math.cos(turn), s = Math.sin(turn);
+    const [u0, v0, u1, v1] = p.extent;
+    const corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => tileOf([x + u * c - v * s, y + u * s + v * c]));
+    const tiles = new Set<string>();
+    for (let i = Math.min(...corners.map(t => t[0])); i <= Math.max(...corners.map(t => t[0])); i++)
+      for (let j = Math.min(...corners.map(t => t[1])); j <= Math.max(...corners.map(t => t[1])); j++) tiles.add(`${i}_${j}`);
+    result.push({ name: p.name, home: tileOf([x, y]).join('_'), tiles: [...tiles], polygons: [], face: [x, y, p.elevation] });
+  }
   for (const site of placedSites) {
     const [lon, lat] = site.origin;
     if (lon < west || lon > east || lat < south || lat > north || survey.some(l => l.name === site.name)) continue;
@@ -235,7 +275,41 @@ export function withEntranceSteps(model: THREE.Group | null | undefined, ground?
   };
 }
 
-async function load(model: { file: string; elevation: number; origin: number[]; axis: number[] }, index: MapIndex) {
+// A portal stands where the tiles' coarse depth (depthOnlyGround in tiles.ts, the lattice
+// without its steps) slopes from the forecourt up over the face, and anything drawn after
+// it behind that slope is hidden: a triangle of sky in the headwall from above and in
+// third person. The front is drawn before it, as the ground's own walls are (the ground's
+// layers, drawn after, still cover it where they are nearer); the tube in the hill keeps
+// its order, so the coarse depth still hides it from above.
+const FRONT_FIRST = -3002;
+// The tube's black end, its last few centimetres: shown only from above (landmarkTube).
+const END = 0.1; // m
+function splitTube(scene: THREE.Group, behind: number) {
+  const mesh = scene.children[0] as THREE.Mesh, g = mesh.geometry, pos = g.attributes.position;
+  const index = g.index!.array, front: number[] = [], tube: number[] = [], end: number[] = [];
+  // glTF looks south along +Z: out of the face is -Z, in the mesh's own (scaled) units.
+  const zOf = (i: number) => (pos.getZ(index[i]) + pos.getZ(index[i + 1]) + pos.getZ(index[i + 2])) / 3 * mesh.scale.z;
+  let deepest = -Infinity;
+  for (let i = 0; i < index.length; i += 3) deepest = Math.max(deepest, zOf(i));
+  for (let i = 0; i < index.length; i += 3) {
+    const z = zOf(i);
+    (-z < behind ? (z > deepest - END ? end : tube) : front).push(index[i], index[i + 1], index[i + 2]);
+  }
+  const part = (ids: number[]) => {
+    const m = mesh.clone();
+    m.geometry = g.clone();
+    m.geometry.setIndex(ids);
+    scene.add(m);
+    return m;
+  };
+  const inHill = part(tube), black = part(end);
+  g.setIndex(front);
+  mesh.renderOrder = FRONT_FIRST;
+  // (They share the front's material, drawn from both sides inside the tunnel, where they're hidden.)
+  landmarkTube(inHill, black, mesh);
+}
+
+async function load(model: { file: string; elevation: number; origin: number[]; axis: number[]; tube?: number }, index: MapIndex) {
   const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + model.file);
   const { x, y, turn } = placement(model, index);
   scene.position.set(x, model.elevation - (index.iprRef ?? 180), -y);
@@ -263,5 +337,6 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
     mesh.receiveShadow = true;
     original.dispose();
   });
+  if (model.tube !== undefined) splitTube(scene, model.tube);
   return scene;
 }

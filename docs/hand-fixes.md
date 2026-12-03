@@ -50,11 +50,19 @@ instead of a wall with an opening. Each is an outline in degrees (longitude, lat
 round the street between its walls, from the mouth out to where the ground is right
 again, with a reason. Inside it the ground is the LiDAR's street level, and it steps
 down from the ground beside it, so the game builds the walls and leaves the tunnel's
-opening in the one across the mouth. There are two:
+opening in the one across the mouth. A floor may rise: it keeps to a straight line
+along its length fitted to its lattice points. A tunnel whose end is on a floor takes
+the floor's height there. There are three:
 
 - **Divadelní under Národní, both mouths.** The street stood up to 4 m too high for
   18 m before the south mouth and 8 m before the north one, and people walked down
   the bank from Národní.
+- **Žižkovský tunel's ramp to Tachovské náměstí.** The path's last 35 m out of the
+  south mouth run up a ramp about 5 m wide between two retaining walls, from 212.8 m to
+  215 m (the LiDAR). Narrower than a lattice cell, it had the square's and the slope's
+  ground, the tunnel's end took that ground's height (5 m too high, and the whole tunnel
+  9.3 % steep, not its 8 %), and the mouth was a wall. The outline is OSM's retaining
+  wall.
 
 ## Survey surfaces left out
 

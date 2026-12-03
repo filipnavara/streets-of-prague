@@ -32,6 +32,7 @@ const HEDGE = { r: 0.4, tough: 5, give: 0.2 };
 // 14 m/s (50 km/h) square into it; a car sliding along it meets it at far less.
 const RAIL = { r: 0.15, tough: 14, give: 0.5 };
 const FEET = 0.6; // m: how far below your feet's height a jump clears a fence
+const LEVELS = 2.5; // m between a fence's ground and yours that puts it on another level
 
 // Lay a section down: a fence or railing falls over whole the way the car was going,
 // turned about its foot, and a hedge is squashed.
@@ -130,10 +131,14 @@ class Fences {
   standing(x: number, y: number, r: number) { return [...this.near(x, y, r)]; }
 
   // Whether someone at (x, y) with feet `up` m off the ground is in a fence or hedge that
-  // stops them: within r of a standing section, and not high enough to clear it.
-  blocks(x: number, y: number, r: number, up: number) {
+  // stops them: within r of a standing section, and not high enough to clear it. With
+  // `ground`, the height of what they stand on, a section on other ground more than
+  // LEVELS m above or below is passed by, as cars pass it (a handrail on the hillside over
+  // a tunnel, a railing on a bridge over a street).
+  blocks(x: number, y: number, r: number, up: number, ground?: number) {
     for (const s of this.near(x, y, r)) {
       if (up + FEET >= s.h && !s.hedge) continue;
+      if (ground !== undefined && Math.abs(ground - s.z) > LEVELS) continue;
       const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len2 = dx * dx + dy * dy || 1;
       const t = Math.max(0, Math.min(1, ((x - s.x1) * dx + (y - s.y1) * dy) / len2));
       if (Math.hypot(s.x1 + dx * t - x, s.y1 + dy * t - y) < r + (s.hedge ? HEDGE.r : 0)) return true;
@@ -150,7 +155,7 @@ class Fences {
     let impact = 0;
     this.through = false;
     for (const f of this.near(car.x, car.y, Math.hypot(L, W))) {
-      if (car.gz !== undefined && Math.abs(car.gz - f.z) > 2.5) continue;
+      if (car.gz !== undefined && Math.abs(car.gz - f.z) > LEVELS) continue;
       const was = impact;
       if (f.rail) {
         impact = Math.max(impact, this.rail(f, car, c, s, L, W));

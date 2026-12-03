@@ -37,6 +37,17 @@ class Cuttings(unittest.TestCase):
         self.assertGreater(max(ys), 10)
         self.assertLess(max(ys) - min(ys), 30)
 
+    def test_street_ending_at_a_junction_just_past_the_trench_is_carried_on(self):
+        # 5. května's southbound carriageway over Kongresová: its edge ends 17 m past the
+        # cutting, where a slip road leaves, and the street runs on as another edge.
+        streets = {"in": street("in", [[0, 60], [0, 17]]), "a": street("a", [[0, 17], [0, -60]]),
+                   "slip": street("slip", [[0, 17], [40, 40]])}
+        dropped, bridges = structures.cuttings([tunnel(1, [[-20, 0], [20, 0]])], streets, trench(6))
+        self.assertEqual((dropped, len(bridges)), ({1}, 1))
+        on = structures.OnLevels([dict(w, level=1) for w in bridges], {})
+        self.assertIsNotNone(on.over_cutting(streets["a"]))
+        self.assertIsNone(on.over_cutting(streets["slip"]))
+
     def test_tunnel_under_the_ground_stays(self):
         dropped, bridges = structures.cuttings([tunnel(1, [[-20, 0], [20, 0]])], {"a": street("a", [[0, -60], [0, 60]])}, trench(0.5))
         self.assertEqual((dropped, bridges), (set(), []))
