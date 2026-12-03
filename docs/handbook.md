@@ -2099,6 +2099,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   In Dejvice, the four numbered entrances to the National Technical Library open onto the
   campus forecourts. Rebuild the library alone from IPR sheet `BD3_Prah_7-0.gml` with
   `uv run --project pipeline python assets/city-landmarks/national_technical_library.py`.
+  In Kinského zahrada, the lower garden path leads past the fountain to the villa’s balcony.
+  A second portico opens onto the uphill walk. Rebuild Letohrádek Kinských alone from
+  `BD3_Prah_7-1.gml` with `uv run --project pipeline python assets/city-landmarks/letohradek_kinskych.py`.
   At Břevnov Monastery, the basilica’s south clock gable faces the approach
   and its copper bell tower rises beside the abbey courtyard. Rebuild the church
   alone with `uv run --project pipeline python assets/city-landmarks/brevnov.py`

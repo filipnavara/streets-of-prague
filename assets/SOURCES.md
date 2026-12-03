@@ -141,6 +141,10 @@ IPR Praha’s CityGML building `_49013` on sheet `BD3_Prah_5-0` supplies the cou
 
 The small relief above the balcony uses a cropped, resized detail from ŠJů’s *Libeňský zámek, hodiny a věž*. The crest image and its region of the atlas are available under CC BY-SA 3.0. The roof tiles, window glazing, doors and clock dials were drawn procedurally. [Original photograph](https://commons.wikimedia.org/wiki/File:Libe%C5%88sk%C3%BD_z%C3%A1mek,_hodiny_a_v%C4%9B%C5%BE.jpg) · [Crest licence, CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
 
+## Letohrádek Kinských in Smíchov
+
+IPR Praha’s CityGML building `_94708` on sheet `BD3_Prah_7-1` supplies the wing footprints and roof planes. The orthophoto and mapped garden basin locate the dormers, fountain and clipped yews. Exterior photographs guided the open porticos, terraces, window bays and MUSAION inscription. The materials and ironwork are original, and the column profiles are approximations. [IPR Praha city model, CC BY 4.0](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [IPR aerial imagery](https://gs-pub.praha.eu/imgs/rest/services/ort/letecke_snimkovani/ImageServer) · [OpenStreetMap building](https://www.openstreetmap.org/way/27337088) · [Front and rear photographs](https://commons.wikimedia.org/wiki/Category:Letohr%C3%A1dek_Kinsk%C3%BDch)
+
 ## Invalidovna
 
 The four wings and their roof intersections follow IPR Praha’s CityGML building `_71975` on sheet `BD3_Prah_5-1`. The north passage follows the mapped entrance to the courtyard. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/relation/23106)

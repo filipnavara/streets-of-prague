@@ -39,6 +39,7 @@ import kbely_hangar_vi
 import stresovice_vozovna
 import ludmila
 import libensky_zamek
+import letohradek_kinskych
 import veletrzni_palac
 import vinohradska_trznice
 import vinohradska_vodarenska_vez
@@ -76,6 +77,7 @@ SITES = [
     hvezda_rink.SITE,
     ludmila.SITE,
     libensky_zamek.SITE,
+    letohradek_kinskych.SITE,
     brevnov.SITE,
     veletrzni_palac.SITE,
     vinohradska_trznice.SITE,
@@ -86,6 +88,7 @@ DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
 DESIGNS[branicky_pivovar.SITE[0]] = branicky_pivovar
 DESIGNS[invalidovna.SITE[0]] = invalidovna
 DESIGNS[libensky_zamek.SITE[0]] = libensky_zamek
+DESIGNS[letohradek_kinskych.SITE[0]] = letohradek_kinskych
 DESIGNS[kbely_hangar_vi.SITE[0]] = kbely_hangar_vi
 DESIGNS[stresovice_vozovna.SITE[0]] = stresovice_vozovna
 DESIGNS[dablice_observatory.SITE[0]] = dablice_observatory
