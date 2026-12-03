@@ -71,6 +71,10 @@ The tower’s cabins and simplified silhouettes of David Černý’s *Babies* fo
 
 Ambrožova 1565/8 uses IPR Praha’s CityGML sheet `BD3_Prah_5-1`, building `_85652` (CC BY 4.0). The supplied street photograph guided the stair windows, entrance and garden gate. Side window layouts are inferred. All surface textures are procedural.
 
+## Střešovice tram depot
+
+The four sheds use IPR Praha’s building `_60754` on sheet `BD3_Prah_8-0`, including the crosswise rooflights. The door banks follow the mapped tracks and the visitor entrance occupies bay 1. The clock, pressed-steel leaves, window grilles and roof surfaces were drawn for the game. The rear window spacing is approximate. [IPR Praha city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [Depot history](https://muzeum.dpp.cz/poznejte-muzeum/historie-vozovny-stresovice) · [Door and clock photograph](https://zpravy.aktualne.cz/domaci/foto-praha-ma-novy-typ-tramvaje-byla-i-v-brne-v-hlavnim-mest/r~d1d482e2a30c11ed8d680cc47ab5f122/r~d12950c2a30a11eda3c0ac1f6b220ee8/) · [Cukrovarnická elevation](https://commons.wikimedia.org/wiki/File:St%C5%99e%C5%A1ovick%C3%A1_vozovna,_n%C3%A1ro%C5%BE%C3%AD_Cukrovarnick%C3%A9_ulice.jpg)
+
 ## Stará Aerovka, Hangar VI
 
 Hangar VI houses the Kbely Aviation Museum’s exhibition on Aero. Its timber walls follow OpenStreetMap way 406802500 on Kbely parcel 1937/41. The two gables, central valley and roof heights follow IPR Praha’s CityGML building `_30162` on sheet `BD3_Krav_3-9`. [Museum exhibition guide](https://www.vhu.cz/muzea/zakladni-informace-o-lm-kbely/expozice-lm-kbely/) · [National Heritage Institute](https://www.pamatkovykatalog.cz/soubor-budov-arealu-aero-kbely-15654908) · [OpenStreetMap footprint](https://www.openstreetmap.org/way/406802500) · [IPR Praha survey, CC BY 4.0](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model)

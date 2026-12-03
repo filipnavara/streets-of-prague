@@ -2087,6 +2087,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
   The full-city map also has custom landmarks beyond the historic centre.
+  At the Střešovice public transport museum, the tram tracks fan out to the numbered
+  doors under four shed gables. Rebuild the depot alone from `BD3_Prah_8-0.gml`
+  with `uv run --project pipeline python assets/city-landmarks/stresovice_vozovna.py`.
   At Zbraslav, the sala terrena opens from the park into the courtyard of the
   three Baroque wings. Rebuild the château alone from IPR sheet `BD3_Prah_8-7.gml`
   with `uv run --project pipeline python assets/city-landmarks/zbraslav.py`.
