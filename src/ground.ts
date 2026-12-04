@@ -880,7 +880,7 @@ function mostlyOn(pts: Point2[], at: (x: number, y: number) => number[]) {
 }
 
 // Lines cut into the stretches on each level (`level(x, y)`: -1 for none).
-function splitByLevel(lines: Point2[][], level: (x: number, y: number, a: Point2, b: Point2) => number) {
+export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a: Point2, b: Point2) => number) {
   const out = new Map<number, Point2[][]>();
   for (const pts of lines) {
     let cur: Point2[] | null = null, curK = -1;
@@ -1108,7 +1108,7 @@ const railLines = (d: GroundTileData) => d.rails.filter((r) => r.kind === 'rail'
 // are `carried`; the rest lies on the ground.
 const RAIL_GRADE = 0.035, RAIL_REACH = 60, RAIL_SAMPLE = 2, RAIL_LIFT = 1.2;
 interface CarriedRail { pts: Point2[]; h: number[] }
-function carriedRails(lines: Point2[][], height: ((x: number, y: number) => number) | null) {
+export function carriedRails(lines: Point2[][], height: ((x: number, y: number) => number) | null) {
   if (!height) return { onGround: lines, carried: [] as CarriedRail[] };
   const onGround: Point2[][] = [], carried: CarriedRail[] = [];
   for (const line of lines) {

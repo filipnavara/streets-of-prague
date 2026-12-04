@@ -2369,6 +2369,15 @@ record the measurements, merge decisions and pending landmark asset activation.
   The lower street keeps its terrain. To compare map builds, run
   `node scripts/check-bridge-decks.mjs praha --ride-joins --save joins.json`.
   Its ride check ranks joins by how much the pitch over a 4 m span changes in 2 m of travel.
+  The tracks have a checker of their own: `node scripts/check-rails.mjs praha --save
+  rails.json` (add `--against` an earlier run's file to see what changed, `--strict` to
+  fail on new places) lays every railway and tram track as `src/ground.ts` does and walks
+  it a metre at a time. On the praha map of 4 December 2026: 748 km of railway with 183
+  breaks over 0.5 m and 749 steps over 1 m where stretches meet, most of them where a track
+  carried over a dip (`carriedRails`) meets the ground (up to its 1.2 m lift by design,
+  more where one OSM way ends inside a lift or two tiles decide differently); 354 km of
+  tram track with 205 steps over 1 m, nearly all deck/ground: gaps of a few metres in a
+  deck's `deckRails` (the tram ramp up to Barrandov), laid on the ground 20–29 m below.
 - **Crossing widths.** At junctions where road surfaces merge, zebra bars are limited
   to the crossed street's width plus 2 m on each side, adjusted for the crossing angle.
 - **Terrain.** IPR's bare-earth model on a 4 m grid per tile: the ground, buildings,

@@ -99,6 +99,14 @@ worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
    the worst break along a deck, the worst join at an end, and a list of the worst
    places in the city. It fails when a named bridge is over `--max-break` or
    `--max-join` (1 m each): several still are, see `todo.md`.
+   The tracks the same way (`scripts/check-rails.mjs`, about 2.5 minutes for praha, seconds
+   with `--near`): every railway and tram track laid as `src/ground.ts` lays it (on its
+   deck where the map says so, else on the ground or carried over a dip), walked a metre
+   at a time, with its breaks, the steps where stretches meet (deck and ground, a carried
+   stretch, two tiles laying one track differently) and the metres a deck stretch has no
+   deck. `--save`/`--against` compare two builds, `--strict` fails on new places.
+
+       node scripts/check-rails.mjs praha --save rails.json --against rails-before.json
 4. **Look.** `bridges.mjs shots after`, then `pairs.py before after out/` and read the
    pictures. Numbers miss what's beside the bridge.
 5. **Compare like with like.** "Before" is the same code with the terrain model alone:
@@ -545,4 +553,5 @@ rule here will fix that.
 - `window.py`, `window_diff.py`: the terrain build for a few tiles, and its tables and
   diffs against the LiDAR (see "The loop").
 - `scripts/check-bridge-decks.mjs` (in the repo's scripts): the decks checked offline.
+- `scripts/check-rails.mjs`: the railway's and the trams' tracks checked offline.
 - `pairs.py`: two runs' screenshots side by side.
