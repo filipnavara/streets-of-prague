@@ -2065,6 +2065,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   Žižkovský tunel's north portal is a custom model too, built from code (no photographs
   on it): `uv run --project pipeline python assets/zizkov-portal/build.py` writes
   `public/zizkov-portal.glb`. Scenario `zizkov-portal`.
+  The Pražský Semmering's lower viaduct in Hlubočepy is built from code the same way
+  (`assets/semmering-viaduct/build.py` writes `public/semmering-viaduct.glb` and its
+  `placement.json`): the stone arches, piers and steel span under the map's deck, from
+  IPR's 3D model of bridges and a photograph. The deck, its parapet and the railway are the
+  map's; the model meets the deck's height and outline as the praha map of 4 December 2026
+  has them (`DECK`, `NORTH`, `SOUTH` in the script), so measure them again if the deck
+  moves. Its piers are solid on the ground. Scenario `semmering-viaduct`.
   The Jan Hus Memorial uses a custom model in all views. The bronze groups, stepped
   granite base and carved inscriptions share one texture atlas. The model follows
   the existing solid footprint in both Prague maps. The lawn between the steps and
@@ -2424,6 +2431,17 @@ record the measurements, merge decisions and pending landmark asset activation.
   that covers most of it did: Wilsonova's viaduct falls 10 m to Bulhar, where its two
   carriageways got a level of their own and the outline stood as a slab 6 m over
   them, the trams laid on its top; `OUTLINE_ALONG = 0` brings it back to compare.)
+  A railway viaduct's outline is at its track's height, from the embankments where the
+  track comes off it (`track_ends` in `structures.py`), and a way under it that the
+  outline covers in plan isn't its deck: the Semmering's lower viaduct in Hlubočepy was
+  laid at the valley's floor, at the height of a footbridge over the stream beneath it.
+  The rails on such a viaduct are on its level wherever they follow its own track
+  (`OnLevels.own_track`; the terrain layer keeps those tracks as `tracks`): the
+  footbridge runs along under it, and a stretch of track was laid on the footbridge, 23 m down.
+  A railway near its track but not along it crosses under or over it and isn't on it (the
+  line in the valley under the same viaduct). A way that runs along the track the
+  outline's length is on its deck whatever its own profile says: Branický most's footway,
+  at its ends' height, put the railway bridge 5 m over the Vltava.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro

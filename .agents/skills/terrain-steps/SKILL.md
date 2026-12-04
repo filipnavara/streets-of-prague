@@ -338,7 +338,18 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   deck, and a way's end out on the water is not an end on the ground.
 - A bridge outline with no street on it (a railway bridge) took its height from the
   streets near its ends, which pass under it. Where IPR has a face over most of the
-  outline, it's IPR's top.
+  outline, it's IPR's top. Where a railway runs along the outline (its tracks together
+  over `TRACK_SPAN` of its length), its ends are the ground under the track 3–12 m past
+  the outline, the embankments (`track_ends`), and a way the outline covers that isn't at
+  the track's height isn't its deck: the Semmering's lower viaduct in Hlubočepy took its
+  height from a footbridge over the stream under it and lay at the valley's floor, 22 m
+  under the track at either end. The track is in pieces along an outline wherever
+  another meets it (lines join up only between junctions), so the pieces count together.
+  The rails on it are on its level where they follow its own track (`OnLevels.own_track`):
+  the footbridge runs along under the viaduct, and without that a stretch of track was laid on it.
+  A railway near the track and not along it crosses under (the line in the valley there,
+  laid on the deck at first). A way along the track the outline's length is on the deck at
+  the track's height: Branický most's footway put the railway bridge 5 m over the Vltava.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in

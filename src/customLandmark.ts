@@ -13,6 +13,7 @@ import petrin from '../assets/petrin-tower/placement.json' with { type: 'json' }
 import manes from '../assets/manes/placement.json' with { type: 'json' };
 import pool from '../assets/podoli-pool/placement.json' with { type: 'json' };
 import smetanovo from '../assets/smetanovo/placement.json' with { type: 'json' };
+import semmering from '../assets/semmering-viaduct/placement.json' with { type: 'json' };
 import rudolfinum from '../assets/jana-palacha/rudolfinum.json' with { type: 'json' };
 import faculty from '../assets/jana-palacha/faculty.json' with { type: 'json' };
 import oldTownTower from '../assets/bridge-towers/east.json' with { type: 'json' };
@@ -65,13 +66,15 @@ for (const p of portals) models.set(p.name, p);
 for (const site of castle) models.set(site.name, { ...site, file: `prague-castle/${site.name}.glb` });
 for (const site of city) models.set(site.name, { ...site, file: `city-landmarks/${site.name}.glb` });
 for (const site of monuments) models.set(site.name, { ...site, file: `square-monuments/${site.name}.glb` });
-for (const site of [letenska, petrin, manes, pool, smetanovo, rudolfinum, faculty]) {
+// The Pražský Semmering's lower viaduct (assets/semmering-viaduct): the stone and steel
+// under the map's deck, its piers solid on the ground.
+for (const site of [letenska, petrin, manes, pool, smetanovo, rudolfinum, faculty, semmering]) {
   models.set(site.name, { ...site, file: `${site.name}.glb` });
 }
 type PlacedSite = (typeof castle)[number] & { walkway?: typeof smetanovo.walkway; solid?: boolean };
 models.set(oldTownTower.name, { ...oldTownTower, file: 'old-town-bridge-tower.glb' });
 models.set(lesserTownTowers.name, { ...lesserTownTowers, file: 'lesser-town-bridge-towers.glb' });
-const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHouses, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers];
+const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHouses, letenska, petrin, pool, smetanovo, faculty, lesserTownTowers, semmering];
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set([
