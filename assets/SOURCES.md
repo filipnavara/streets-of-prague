@@ -315,6 +315,15 @@ the arch, the funnel and the piers from a reference photograph, not used as a te
 by Jeb, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The "neboj" lettering
 on the real wall is a street artist's work and isn't reproduced.
 
+## Pražský Semmering, lower viaduct
+
+Built from code in `semmering-viaduct/build.py`, its stone and steel drawn in code. The plan,
+the piers and the arches' crowns come from [IPR Praha's 3D model of bridges, CC BY](https://geoportalpraha.cz/)
+(mosty_shp, building 1000181); the round arches, the impost bands, the buttresses and the
+cornice from a reference photograph, not used as a texture:
+[Hlubočepské viadukty, JV, od zdravotního střediska](https://commons.wikimedia.org/wiki/File:Hlubo%C4%8Depsk%C3%A9_viadukty,_JV,_od_zdravotn%C3%ADho_st%C5%99ediska.jpg)
+by Honza Groh (Jagro), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+
 ## National Theatre
 
 The building plan and roof heights follow IPR Praha’s city model. The texture of the

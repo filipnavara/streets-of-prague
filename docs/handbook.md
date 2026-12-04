@@ -2060,6 +2060,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   Žižkovský tunel's north portal is a custom model too, built from code (no photographs
   on it): `uv run --project pipeline python assets/zizkov-portal/build.py` writes
   `public/zizkov-portal.glb`. Scenario `zizkov-portal`.
+  The Pražský Semmering's lower viaduct in Hlubočepy is built from code the same way
+  (`assets/semmering-viaduct/build.py` writes `public/semmering-viaduct.glb` and its
+  `placement.json`): the stone arches, piers and steel span under the map's deck, from
+  IPR's 3D model of bridges and a photograph. The deck, its parapet and the railway are the
+  map's; the model meets the deck's height and outline as the praha map of 4 December 2026
+  has them (`DECK`, `NORTH`, `SOUTH` in the script), so measure them again if the deck
+  moves. Its piers are solid on the ground. Scenario `semmering-viaduct`.
   The Jan Hus Memorial uses a custom model in all views. The bronze groups, stepped
   granite base and carved inscriptions share one texture atlas. The model follows
   the existing solid footprint in both Prague maps. The lawn between the steps and
