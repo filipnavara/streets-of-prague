@@ -58,7 +58,7 @@ export interface GroundRoadEdge {
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
 export interface DeckSurface { road: Polygons; pavement: Polygons }
-export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface }
+export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface; roads?: boolean }
 type GroundGeometry = GroundLayer['geometry'];
 
 // The present-day ground as real geometry: one mesh per surface kind, triangulated
@@ -795,7 +795,7 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other.
         groundHeight = (x: number, y: number) => H(x, y) + 0.12;
-        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface));
+        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
@@ -1051,7 +1051,10 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
 // pavements are, from parapet to parapet, with the carriageway over it between granite
 // kerbs (the survey has no pavements on the bridges); one that carries none stays plain,
 // or with a railway on it (a railway bridge), ballast with the track on it.
-function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface): GroundLayer[] {
+// `roads`: a car road runs on this deck in another tile (TileStructure.roads), so a piece of it
+// with none of its streets in this tile is paved like the rest (a corner of the tram ramp up to
+// Barrandov, beside K Barrandovu on the same level, was dark asphalt between paved tiles).
+function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false): GroundLayer[] {
   const out: GroundLayer[] = [];
   let order = -599;
   const add = (geometry: GroundGeometry, color: string, pattern = 'flat', topOnly = false) => {
@@ -1068,7 +1071,8 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
     add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
-  } else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
+  } else if (roads) add(polygons(polys), COLORS.path, 'mosaic');
+  else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
   else add(polygons(polys), COLORS.bridge, 'asphalt');
   // Finish the surveyed span right up to its approaches before painting its lanes.
   if (surveyed) {

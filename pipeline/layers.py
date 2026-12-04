@@ -393,6 +393,58 @@ def tiles(area: str, meta: dict | None = None):
             yield i, j, {"i": i, "j": j, "box": [round(v, 2) for v in tile_box(meta, i, j)], **{key: t[key] for key in ORDER}}
 
 
+class DeckRoads:
+    """Which bridge decks carry a car road, deck by deck rather than tile by tile. A tile has
+    only the streets clipped to it, and the game paints a deck that has none of them as one
+    without streets (dark asphalt): a corner of the tram ramp up to Barrandov, on one level
+    with K Barrandovu beside it, was asphalt between two paved tiles. Here a tile's piece of a
+    level is marked `roads` when a car road's bridge way of that level runs on the same deck,
+    the level's outlines in the tiles round it joined up. Not where the tile's carriageways
+    cover CARRIAGEWAY of the piece or more, nor where any of the tile's car streets runs over
+    it: that's a road's asphalt deck (the game paints a deck with none of the tile's streets
+    on its level asphalt, and a slip road's deck at 49.983, 14.394 came out paving)."""
+
+    CARRIAGEWAY = 0.2
+
+    def __init__(self, on_levels):
+        self.on_levels, self.lines = on_levels, {}
+
+    def collect(self, streets_chunk):
+        from osm_area import CAR_ROADS
+        from shapely.geometry import LineString
+        for w in streets_chunk.get("structures", []):
+            if w.get("kind") != "bridge" or w.get("hw") not in CAR_ROADS or len(w["pts"]) < 2:
+                continue
+            level = self.on_levels.edge({"bridge": True, "pts": w["pts"]})
+            if level is not None:
+                self.lines.setdefault(level, []).append(LineString(w["pts"]))
+
+    def mark(self, i, j, structures, tiles, roads=None, drive=()):
+        from shapely import STRtree
+        from shapely.geometry import Polygon
+        from shapely.ops import unary_union
+        if not hasattr(self, "trees"):
+            self.trees = {lv: STRtree(lines) for lv, lines in self.lines.items()}
+        shape = lambda polys, grow=0.0: unary_union([Polygon(p[0], p[1:]).buffer(grow) for p in polys])  # noqa: E731
+        for s in structures:
+            tree = self.trees.get(s["level"]) if s["kind"] == "bridge" else None
+            if tree is None:
+                continue
+            # (Each tile's outline is cut at its edge: grown a little, the pieces join up.)
+            near = [p for di in (-1, 0, 1) for dj in (-1, 0, 1) for o in tiles.get(f"{i + di}_{j + dj}", [])
+                    if o["kind"] == "bridge" and o["level"] == s["level"] for p in o["polys"]]
+            joined, own = shape(near, 0.05), shape(s["polys"])
+            from shapely.geometry import LineString
+            if any(len(e["pts"]) > 1 and own.intersects(LineString(e["pts"])) for e in drive):
+                continue
+            if roads and own.area:
+                lanes = shape([r for k in ("road", "sett") for r in roads.get(k, [])])
+                if own.intersection(lanes).area >= self.CARRIAGEWAY * own.area:
+                    continue
+            if any(len(tree.query(g, predicate="intersects")) for g in getattr(joined, "geoms", [joined]) if g.intersects(own)):
+                s["roads"] = True
+
+
 def tunnel_shapes(terrain):
     """The tunnel levels' outlines of every tile, as one shape (None without any)."""
     from shapely.geometry import Polygon
@@ -567,12 +619,14 @@ def put_together(area: str, strict=False) -> dict:
         on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}))
     import bridge_joins
     join_shapes, join_spans = {}, {}
+    deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
     for ci, cj in chunks(meta):
         rails += read_chunk(area, "ground", ci, cj)["rails"]
         streets_chunk = read_chunk(area, "streets", ci, cj)
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
+            deck_roads.collect(streets_chunk)
         for name, (length, x, y) in streets_chunk["names"].items():
             if length > names.get(name, (0,))[0]:
                 names[name] = (length, x, y)
@@ -668,6 +722,8 @@ def put_together(area: str, strict=False) -> dict:
             t["stepLines"] = terrain["steplines"][k]
         if k in join_shapes:
             t["structures"] = join_shapes[k]
+        if deck_roads and t.get("structures"):
+            deck_roads.mark(i, j, t["structures"], terrain.get("tiles", {}), t["roads"], t["drive"])
         bridge_joins.apply_spans(t["drive"], join_spans)
         if station_crossing:
             station_crossing.fit(t)

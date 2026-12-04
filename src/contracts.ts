@@ -101,7 +101,9 @@ export interface TilePassage { hw?: string; pts: Point2[]; w: number }
 // A level of bridges (1, 2, …) or tunnels (-1, -2, …) in a tile: its outline here;
 // its heights come in the tile's .levels.bin.
 // `ramps`: the level's stairs, each with its own profile (terrain.ts, withRamps).
-export interface TileStructure { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; ramps?: Ramp[]; deckSurface?: DeckSurface }
+// roads: a car road runs on this deck, here or in a tile next door (pipeline/layers.py,
+// deck_roads): the deck is paved as one that carries streets, whichever tile it's in.
+export interface TileStructure { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; ramps?: Ramp[]; deckSurface?: DeckSurface; roads?: boolean }
 
 export interface TileJSON extends GroundTileData {
   magistrala?: import('./magistrala.ts').RoadGrade[];

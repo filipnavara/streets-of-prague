@@ -471,6 +471,12 @@ structures, the stretches of tram track on a bridge with their level (over two d
 once, the one whose way the track runs along). The game paints and lays tracks by them
 (`groundLayers`), hangs the wires over the same deck and starts whatever is put on a
 street on that street's level. A map without the fields gets the old guesses.
+A deck is paved as one with streets (`deckLayers`) wherever it carries a car road, in
+every tile it's in: a tile has only the streets clipped to it, and a corner of a deck with
+none of them was dark asphalt between two paved tiles (the tram ramp up to Barrandov,
+on one level with K Barrandovu). `layers.DeckRoads` marks a tile's piece of a level
+`roads` when a car road's bridge way of that level runs on the same deck, its outlines in
+the tiles round it joined up; not where the tile's carriageways or car streets are on it.
 
 ## Check which game you're photographing
 
