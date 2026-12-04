@@ -19,6 +19,8 @@ export interface TreeTileData extends GeoData {
   trees: TreeSpot[];
   shrubs?: Point2[];
   canopy?: CanopyCells;
+  // The tracks (TileJSON.rails): nothing grows on them (trackClearance).
+  tracks?: { kind: string; pts: Point2[] }[];
 }
 
 // What grows in the tile (pipeline/tree_sizes.py, canopy_cells): a grid of CANOPY_CELL metres
@@ -176,6 +178,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
   // The surveyed trees (IPR's and OSM's), with which kind they are when it's known.
   const real = new Map<number, number[]>(); // (indices into `trees`, by REAL_CELL)
   const REAL_CELL = 16;
+  const listed = new Set<Tree>(); // (the surveyed ones, for trackClearance)
   for (const [x, y, k, surveyedTop, radius, ...rest] of d.trees) {
     const kind = k === 1 ? CONIFER : k === 3 ? SHRUB : k === 2 ? 2 : 1;
     // Prague's tallest trees are under 40 m. Above that the surface models measured
@@ -194,6 +197,7 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     else if (k === 2) trees.push([x, y, 1.7 + r() * 0.9, 2]);
     else trees.push([x, y, 3 + r() * 2.5, 1]);
     if (k === 4) trees[trees.length - 1][9] = 'birch';
+    listed.add(trees[trees.length - 1]);
     const cell = Math.floor(x / REAL_CELL) * 65536 + Math.floor(y / REAL_CELL);
     const list = real.get(cell);
     if (list) list.push(trees.length - 1); else real.set(cell, [trees.length - 1]);
@@ -261,6 +265,13 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     trees.push([x, y, radius, SHRUB]);
   }
   for (const [x, y] of d.shrubs ?? []) trees.push([x, y, 0.9 + r() * 0.7, SHRUB]);
+
+  // Nothing grows on the tracks, nor leans over them (trackClearance); under a bridge the
+  // room under its deck already says what grows there.
+  if (d.tracks?.length) {
+    const onTrack = trackClearance(d.tracks);
+    trees.splice(0, trees.length, ...trees.filter((t) => room(t[0], t[1]) < Infinity || !onTrack(t[0], t[1], listed.has(t) ? 0 : t[2])));
+  }
 
   // The big crowns, the shrubs, then the conifers, last: each has its own mesh.
   const isBig = (t: Tree) => t[3] === 1 && t[2] >= BIG_CROWN;
@@ -987,6 +998,44 @@ function leafy(material: THREE.MeshLambertMaterial) {
 
 // The renderer owns these shapes and this material for the whole forest's lifetime.
 // Tile workers import this module too, so create them only when the renderer asks.
+// The corridor kept clear along a track: a railway's ballast, its shoulders and the room the
+// trains and the overhead line need, and a tram's bed off the street. A tree made up by the
+// scatter keeps its trunk CLEAR metres off the track's middle and half its crown more (the
+// outer half may lean towards it); a surveyed tree goes only if it stands on the track
+// itself (ON_TRACK: a point a few metres out). Mapped woods, parks and the survey's green
+// areas run on over the railway in places, 11 km of it in Prague (December 2026), and the
+// scatter planted trees between the rails there.
+const CLEAR: Record<string, number> = { rail: 3.5, tram: 2.2, funicular: 1.8 };
+const ON_TRACK: Record<string, number> = { rail: 2.2, tram: 1.4, funicular: 1.2 };
+const TRACK_CELL = 16;
+export function trackClearance(tracks: { kind: string; pts: Point2[] }[]) {
+  const cells = new Map<number, [number, number, number, number, string][]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  for (const { kind, pts } of tracks) {
+    if (!(kind in CLEAR)) continue;
+    for (let n = 1; n < pts.length; n++) {
+      const [ax, ay] = pts[n - 1], [bx, by] = pts[n], seg: [number, number, number, number, string] = [ax, ay, bx, by, kind];
+      const reach = CLEAR[kind] + 6;
+      for (let i = Math.floor((Math.min(ax, bx) - reach) / TRACK_CELL); i <= Math.floor((Math.max(ax, bx) + reach) / TRACK_CELL); i++) {
+        for (let j = Math.floor((Math.min(ay, by) - reach) / TRACK_CELL); j <= Math.floor((Math.max(ay, by) + reach) / TRACK_CELL); j++) {
+          const list = cells.get(key(i, j));
+          if (list) list.push(seg); else cells.set(key(i, j), [seg]);
+        }
+      }
+    }
+  }
+  // Whether a tree at x, y (a made-up one with its crown's radius, a surveyed one with 0) is on a track.
+  return (x: number, y: number, rad: number) => {
+    for (const [ax, ay, bx, by, kind] of cells.get(key(Math.floor(x / TRACK_CELL), Math.floor(y / TRACK_CELL))) ?? []) {
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      const f = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+      const dist = Math.hypot(ax + dx * f - x, ay + dy * f - y);
+      if (dist < (rad > 0 ? CLEAR[kind] + 0.5 * rad : ON_TRACK[kind])) return true;
+    }
+    return false;
+  };
+}
+
 export function treePageFactory() {
   crown ??= crownGeometry();
   shrub ??= shrubGeometry();

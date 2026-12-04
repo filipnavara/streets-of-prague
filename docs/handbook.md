@@ -1939,7 +1939,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   Conifers are their own shape (`pineGeometry` in `src/map/vegetation.ts`, evergreen in
   winter), fruit trees are small. The woods, parks and gardens are filled up with made-up
   trees, 30% of them conifers in woods, but not next to a surveyed one; young woods (see
-  "Young woods" under Unmapped ground) get small, dense ones. The dark woodland floor fades out
+  "Young woods" under Unmapped ground) get small, dense ones. Nothing grows on the tracks: a
+  made-up tree keeps its trunk 3.5 m off a railway's middle (2.2 m off a tram's) and half its
+  crown more, and a surveyed tree standing on a track is left out (`trackClearance` in
+  `src/map/vegetation.ts`; not under a bridge, where the room under the deck decides). Mapped
+  woods, parks and the survey's green areas run on over 11 km of Prague's railways, and the
+  scatter planted trees between the rails there. The dark woodland floor fades out
   over the grass beside it (`woodEdges` in `src/ground.ts`). Rebuild them with
   `uv run build_tiles.py <area> --layers ground`, then `ipr_terrain.py <area>`.
   Run `uv run ipr_trees.py --refresh` first to fetch the latest IPR inventory.
