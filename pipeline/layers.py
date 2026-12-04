@@ -576,6 +576,11 @@ def put_together(area: str, strict=False) -> dict:
         for name, (length, x, y) in streets_chunk["names"].items():
             if length > names.get(name, (0,))[0]:
                 names[name] = (length, x, y)
+    # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py).
+    reach = None
+    if terrain:
+        from rail_reach import RailReach
+        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels)
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
     magistrala = tile_profiles(meta)
@@ -657,6 +662,9 @@ def put_together(area: str, strict=False) -> dict:
                         along = on_levels.stretches(e)
                         if along:  # (an edge of several ways, not all on one level)
                             e["levels"] = along
+            beyond = reach.tile(k) if reach else []
+            if beyond:
+                t["railReach"] = beyond
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"])
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail")
