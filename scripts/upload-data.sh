@@ -15,6 +15,12 @@ fi
 REMOTE=${R2_REMOTE:-streets:streets-of-prague-data}
 TARGET=$REMOTE/$VERSION
 node scripts/check-data-format.mjs public/data
+# Roads and decks no worse than the live map's, before anything is locked into the bucket.
+# To upload past it, give the reason: ROAD_GATE_ACCEPT="why" scripts/upload-data.sh <version>
+node scripts/road-gate.mjs praha ${ROAD_GATE_ACCEPT:+--warn} --list 30
+if [[ -n ${ROAD_GATE_ACCEPT:-} ]]; then
+  printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$VERSION" "$ROAD_GATE_ACCEPT" >> deploy/road-gate-accepted.tsv
+fi
 rclone lsd "$REMOTE" >/dev/null
 if [[ ${2:-} != --resume && -n $(rclone lsf "$TARGET" --max-depth 1 2>/dev/null | head -n 1) ]]; then
   echo "Version $VERSION is already on R2. Pick a new name, or pass --resume to finish an interrupted upload of the same files." >&2
@@ -31,6 +37,8 @@ rclone copy public/data/ "$TARGET" "${RELEASE[@]}" --checksum --immutable --tran
   --stats 20s --stats-one-line --log-level INFO
 rclone check public/data/ "$TARGET" "${RELEASE[@]}" --checksum --checkers 32
 printf '%s\n' "$VERSION" > deploy/data-version
+# This map is now the live one: the next map is held to its roads.
+node scripts/road-gate.mjs praha --baseline off --write-baseline deploy/road-baseline-praha.json > /dev/null
 # The order maps were uploaded in (oldest first), which deploy/data-oldest is read against.
 # --resume finishes a version that may already be recorded.
 grep -qxF "$VERSION" deploy/data-history || printf '%s\n' "$VERSION" >> deploy/data-history

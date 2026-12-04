@@ -1,6 +1,12 @@
 {
   "about": "Places where a player or a check found a broken street. scripts/check-road-flatness.mjs reports the worst of every measure within `radius` metres of each (default 40), so a fix can be seen to hold and a regression shows by name.",
   "places": [
+    { "name": "Sekaninova over Na Slupi", "at": [50.06568, 14.42331], "radius": 50, "found": "2026-12-04, owner",
+      "what": "a V-shaped pit several metres deep, tram tracks and a parked car in it: the street is on a deck the map lost (LiDAR 5 m below, surface model and IPR's bridges at the road)" },
+    { "name": "Sokolská and Legerova over the underpass", "at": [50.0691, 14.42966], "radius": 80, "found": "2026-12-04, owner",
+      "what": "the junction creased into a bowl: the LiDAR has a pedestrian underpass under the road" },
+    { "name": "Mozartova, Mrázovka ramps", "at": [50.07155, 14.39731], "radius": 120, "found": "2026-12-04, owner",
+      "what": "a trough in the trunk link, cliffs and slabs beside it, ramps hanging 10-14 m over their ends at the tunnel" },
     { "name": "Na Veselí over the underpass", "at": [50.0546, 14.43879], "found": "2026-11-08, feedback",
       "what": "a dip of several metres and a wall across: the underpass's kerbs pulled the street down (sunk kerbs, fixed 2026-11-08)" },
     { "name": "náměstí Hrdinů over Táborská", "at": [50.05715, 14.43602], "found": "2026-11-08, feedback",

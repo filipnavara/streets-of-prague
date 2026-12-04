@@ -26,6 +26,10 @@ node scripts/beta-notes.mjs
 export VITE_CHANNEL=beta
 
 node scripts/check-data-format.mjs public/data
+# Roads and decks no worse than the live map's (deploy/road-baseline-praha.json). To deploy
+# past it, give the reason: ROAD_GATE_ACCEPT="why" scripts/deploy-cloudflare-beta.sh
+node scripts/road-gate.mjs praha ${ROAD_GATE_ACCEPT:+--warn} --list 30
+[[ -z ${ROAD_GATE_ACCEPT:-} ]] || echo "Road gate overridden: $ROAD_GATE_ACCEPT"
 npm run typecheck
 REMOTE=${R2_REMOTE:-streets:streets-of-prague-data}
 PROD=$(cat deploy/data-version)

@@ -78,7 +78,7 @@ if (preview) {
 }
 const REF = 100; // heights here are metres above 100 m a.s.l.
 const STEP = 1;     // m between samples
-const END = 4;      // m at each end left out, or the street's width if more (a junction)
+const END = args.end !== undefined ? Number(args.end) : 4; // m at each end left out, or the street's width if more (a junction); --end 0 keeps junctions in
 const INSET = 0.75; // m in from each edge (the kerb itself is the pavement's)
 const TWIST = 4;    // m over which the lean's change is measured
 const BUMP = 3;     // m either side of a point its bump is measured against
