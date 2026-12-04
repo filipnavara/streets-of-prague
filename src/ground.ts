@@ -748,17 +748,30 @@ function builtGround(d: GroundTileData, { box, edges = [], buildings = [], parki
     }));
     return raised ? -1 : 0;
   }).get(0) ?? [];
+  // The tram tracks the same way: a stretch on a deck is drawn there, not on the ground
+  // under it as well (the ramp up to Barrandov had both, its tracks along the ground
+  // beneath it). With the map's `deckRails`, those stretches; on an older map, wherever a
+  // bridge's outline is.
+  const trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts);
+  const deckTrams = (d.deckRails ?? []).filter((r) => indexOf.has(r.level));
+  const tramsDown = splitByLevel(trams, d.deckRails
+    ? (x, y, a, b) => deckTrams.some(({ pts }) => pts.some((p, i) => {
+      const q = pts[i + 1];
+      if (!q || segDist(x, y, p, q) > 0.5) return false;
+      const dot = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
+      return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]);
+    })) ? -1 : 0
+    : (x, y) => levels.some((l, i) => l.kind === 'bridge' && on(i, x, y)) ? -1 : 0).get(0) ?? [];
   doorAt = height ? tunnelDoors(levels, edges) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];
   try {
-    lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround }));
+    lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown }));
     if (doorFill?.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
       lower.push({ order, geometry: joined(polygons([]), doorFill), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
     }
   } finally { doorAt = null; doorFill = null; }
-  const trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts);
   let tramsOn = new Map<number, Point2[][]>();
   if (d.deckRails) {
     for (const r of d.deckRails) {
@@ -1274,10 +1287,12 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
 }
 
 // `railways`: the railway's tracks on the ground (all of them, without levels).
-function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPaint = [], arrows = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d) }: {
+// `trams`: the tram tracks on the ground (all of them, without levels).
+function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPaint = [], arrows = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
+  trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts) }: {
   box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons;
   parkingZones: (string | null)[]; kerbPaint?: { cat: string; pts: Point2[] }[]; bridges?: boolean; rasterRoads?: boolean;
-  railways?: Point2[][];
+  railways?: Point2[][]; trams?: Point2[][];
 }): GroundLayer[] {
   const out: GroundLayer[] = [];
   const A = d.areas, R = d.roads;
@@ -1517,7 +1532,6 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     // Tram tracks: two rails at standard gauge, let into whatever the street is paved
     // with there (the survey's asphalt or setts run on between the rails, as they mostly
     // do in Prague); on a bed of their own, into the ballast.
-    const trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts);
     add(onStreet(() => tramRails(trams)), COLORS.steel, 'groovedRail');
     add(strips(d.rails.filter((r) => r.kind === 'funicular').map((r) => r.pts), 3), COLORS.funicular, 'concrete');
 
