@@ -8,7 +8,8 @@ import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chain
 // Each section is a fixed number of vertices in its mesh, so the game can find it again.
 
 // `look`: a fence's texture row (else by place, fenceLook), a railing's paint (railings.ts).
-export interface FenceTile { fences?: { kind: string; h?: number; s?: number; look?: number; pts: Point2[] }[] }
+// `level`: a crash barrier along a bridge's or a tunnel's carriageway, on its level (pipeline/barrier_levels.py).
+export interface FenceTile { fences?: { kind: string; h?: number; s?: number; look?: number; level?: number; pts: Point2[] }[] }
 
 export const FENCE_H = 1.2; // m: a fence no one tagged a height on
 export const HEDGE_H = 1.5;
@@ -65,7 +66,9 @@ export interface FenceBuffers {
 }
 
 // Ready to run in the tile workers: `height(x, y)` is the terrain.
-export function fenceArrays(data: FenceTile, height: (x: number, y: number) => number = () => 0): FenceBuffers {
+// `levels(level)`: the heights of a bridge or tunnel level in the tile (NaN off it).
+export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => number = () => 0,
+  levels?: (level: number) => ((x: number, y: number) => number) | undefined): FenceBuffers {
   const out = {
     fence: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
     hedge: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
@@ -75,6 +78,9 @@ export function fenceArrays(data: FenceTile, height: (x: number, y: number) => n
   };
   const sections: number[] = [];
   for (const line of data.fences ?? []) {
+    // On its deck (Liberecká's central barrier over Davídkova), else on the ground.
+    const deck = line.level ? levels?.(line.level) : undefined;
+    const height = deck ? (x: number, y: number) => { const h = deck(x, y); return Number.isNaN(h) ? ground(x, y) : h; } : ground;
     if (line.kind === 'railing' || line.kind === 'chain') {
       // Modelled: a post or a bollard at each end of every section (railings.ts).
       const chain = line.kind === 'chain', m = chain ? out.chain : out.railing;

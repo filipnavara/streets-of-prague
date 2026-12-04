@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 
 from osm_area import OUT
+import barrier_levels
 import build_cache
 import tin_record
 
@@ -657,6 +658,8 @@ def put_together(area: str, strict=False) -> dict:
                         along = on_levels.stretches(e)
                         if along:  # (an edge of several ways, not all on one level)
                             e["levels"] = along
+            # A crash barrier along a bridge's or a tunnel's carriageway is on its level (barrier_levels.py).
+            t["fences"] = barrier_levels.on_levels(t["fences"], t["drive"])
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"])
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail")

@@ -432,7 +432,7 @@ function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand
   return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
 
-function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
+function land({ data, seeds, ground, bridges, levelHeights, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
   const geo = new Geo(data), hAt = groundAt(ground);
   // How much room a tree has under the bridges (Infinity where there's none over it).
   const decks = bridges.map((b) => groundAt(b));
@@ -448,7 +448,12 @@ function land({ data, seeds, ground, bridges, box, structures, replacedCityWalls
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
   const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(edges));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
-  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt);
+  const onLevel = new Map<number, (x: number, y: number) => number>();
+  const levelAt = (level: number) => {
+    if (!onLevel.has(level)) { const g = levelHeights?.find(l => l.level === level); if (g) onLevel.set(level, groundAt(g.heights)); }
+    return onLevel.get(level);
+  };
+  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt, levelAt);
   const sheds = shedArrays(data.sheds, hAt);
   const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };

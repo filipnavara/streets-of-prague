@@ -2040,6 +2040,7 @@ export class TileWorld {
         furnitureBuildings: [...t.buildings.map(b => ({ rings: b.rings })), ...hide.map(rings => ({ rings })), ...newsstands.footprints],
         furnitureEnabled, plannedFurniture: newsstands.spots.concat(publicSeats) },
       bridges: (tileLevels || []).filter(l => l.level > 0).map(l => l.heights),
+      levelHeights: (tileLevels || []).map(l => ({ level: l.level, heights: l.heights })),
     }, transfer);
     const collision = land ?? await this.workers.run('baseLand', collisionJob, transfer);
     if (!replacing && this.loaded.has(k)) return this.loaded.get(k)!;
