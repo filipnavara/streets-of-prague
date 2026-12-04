@@ -2032,7 +2032,7 @@ export class TileWorld {
       ...collisionJob, landmarkFloor,
       replacedCityWalls: marks.flatMap(l => l.cityWall ? [l.cityWall] : []),
       data: { ...collisionData, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped,
-        bbox: this.index.bbox_wgs84, trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, utility: t.utility, walk: t.walk ?? [],
+        bbox: this.index.bbox_wgs84, trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, tracks: t.rails, utility: t.utility, walk: t.walk ?? [],
         mapped: new Float32Array(mapped), mappedSizes: mappedSizes.size ? mappedSizes : undefined,
         signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined,
         directions: signsAll && !location.search.includes('nosigns') ? directionsHere : undefined,
