@@ -32,6 +32,10 @@ const WILSONOVA_NORTH: Line = [[50.08149, 14.43387], [50.081665, 14.433923], [50
 const BULHAR: [number, number][] = [[50.0904, 14.43758], [50.0904, 14.43772], [50.09081, 14.43758], [50.09081, 14.43772],
   [50.09112, 14.43758], [50.09112, 14.43772]];
 
+// The sharpest change of grade per metre (over 3 m, t.follow's bend) a car should feel:
+// healthy streets measure about 0.01 (reported-road-rides).
+const BEND = 0.03;
+
 // The compass heading from one point to the next.
 const heading = (a: [number, number], b: [number, number]) =>
   (450 - Math.atan2((b[0] - a[0]) * 111320, (b[1] - a[1]) * 71500) * 180 / Math.PI) % 360;
@@ -66,6 +70,7 @@ export default {
       const got = await t.follow([...line], 50);
       const { lat, lon } = t.where();
       t.check(`${name}: the car gets to the end`, got.arrived, `stopped at ${lat}, ${lon} after ${got.seconds} s, strayed ${got.strayed} m`);
+      t.check(`${name}: no dip or crest`, got.bend < BEND, `bend ${got.bend.toFixed(3)} /m at ${got.bendAt}, kink ${got.kink.toFixed(2)} m at ${got.kinkAt}`);
     }
     // Nothing more than 3 m over the carriageways at Bulhar: the viaduct's decks there are
     // its carriageways' height (on the map of 16 November a slab at 202.5 m lay over them
