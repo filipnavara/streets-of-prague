@@ -2410,6 +2410,17 @@ record the measurements, merge decisions and pending landmark asset activation.
   that covers most of it did: Wilsonova's viaduct falls 10 m to Bulhar, where its two
   carriageways got a level of their own and the outline stood as a slab 6 m over
   them, the trams laid on its top; `OUTLINE_ALONG = 0` brings it back to compare.)
+  A railway viaduct's outline is at its track's height, from the embankments where the
+  track comes off it (`track_ends` in `structures.py`), and a way under it that the
+  outline covers in plan isn't its deck: the Semmering's lower viaduct in Hlubočepy was
+  laid at the valley's floor, at the height of a footbridge over the stream beneath it.
+  The rails on such a viaduct are on its level wherever they follow its own track
+  (`OnLevels.own_track`; the terrain layer keeps those tracks as `tracks`): the
+  footbridge runs along under it, and a stretch of track was laid on the footbridge, 23 m down.
+  A railway near its track but not along it crosses under or over it and isn't on it (the
+  line in the valley under the same viaduct). A way that runs along the track the
+  outline's length is on its deck whatever its own profile says: Branický most's footway,
+  at its ends' height, put the railway bridge 5 m over the Vltava.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro

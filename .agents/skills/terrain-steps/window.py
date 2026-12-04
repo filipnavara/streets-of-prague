@@ -121,6 +121,7 @@ def main():
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
     ground_edges = {}
     tram_rails = []
+    rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
     for ci, cj in chunks:
         parts = {layer: layers.read_chunk(area, layer, ci, cj)["tiles"] for layer in layers.CHUNKED}
         for i, j in layers.chunk_tiles(meta, ci, cj):
@@ -137,6 +138,7 @@ def main():
             water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
             weirs += t.get("weirs") or []
             tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
+            rail_lines += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
             for ed in t.get("drive") or []:
                 if not ed.get("bridge") and len(ed["pts"]) > 1 and ed["id"] not in streets:
                     half = min(ed["width"] / 2, *(ed.get("kerb") or [ed["width"] / 2]))
@@ -228,7 +230,7 @@ def main():
         found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=[], ramps_out=steep, streets=[line for line, _ in streets.values()],
-                                 floors=ipr_terrain.drawn_floors(local), faces=faces)
+                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))):
             bx0, by0, bx1, by1 = pad.bounds

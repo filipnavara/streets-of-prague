@@ -564,7 +564,7 @@ def put_together(area: str, strict=False) -> dict:
     on_levels = None
     if terrain and terrain.get("index", {}).get("wayLevels"):
         import structures
-        on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}))
+        on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}), terrain.get("tracks", []))
     import bridge_joins
     join_shapes, join_spans = {}, {}
     bounds = lambda i, j: tile_box(meta, i, j)

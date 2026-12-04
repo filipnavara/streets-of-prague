@@ -643,6 +643,7 @@ def main() -> None:
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
     ground_edges = {}  # the drive and walk edges not on a bridge (deck_ends)
     tram_rails = []  # (an underpass under them stays a tunnel: structures.cuttings)
+    rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
     for i, j, t in layers.tiles(area, meta):
         tiles[(i, j)] = np.full((N + 1, N + 1), np.nan, dtype=np.float32)
         boxes[(i, j)] = box(*t["box"])
@@ -650,6 +651,7 @@ def main() -> None:
         water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
         weirs += t.get("weirs") or []
         tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
+        rail_lines += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
         # The car streets on the ground, kerb to kerb (a tile lists each edge that touches it).
         for e in t.get("drive") or []:
             if not e.get("bridge") and len(e["pts"]) > 1 and e["id"] not in streets:
@@ -760,10 +762,10 @@ def main() -> None:
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
     merged = unary_union(outlines) if outlines else None
-    way_levels, steep = [], {}
+    way_levels, rail_levels, steep = [], [], {}
     found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
-                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces)
+                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -874,6 +876,8 @@ def main() -> None:
                                          **({"steplines": lines_by_tile} if lines_by_tile else {}),
                                          # Each bridge or tunnel way's level, for the streets and tram tracks on them (structures.OnLevels).
                                          "ways": way_levels,
+                                         # The railway bridges' own tracks and their levels, for the rails on them.
+                                         "tracks": rail_levels,
                                          **inputs, "payloads": payloads, "index": terrain_index})
     print(f"terrain {lo:.0f}–{hi:.0f} m for {len(tiles)} tiles")
     timings.lap("encode_write")
