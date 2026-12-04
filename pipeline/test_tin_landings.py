@@ -19,3 +19,8 @@ class TinLandings(unittest.TestCase):
         tile = dict(drive=[dict(u="a", v="b", pts=[[0, 0], [40, 0]], width=12, levels=[[0, -1], [11, 0]])])
         result = held_ground(lambda k: tile if k == "0_0" else None, 0, 0)
         self.assertIsNone(result["landings"])
+
+    def test_street_over_a_cutting_is_not_held_at_its_deck_ends(self):
+        tile = dict(drive=[dict(u="a", v="b", pts=[[0, 0], [40, 0]], width=12, levels=[[0, 0], [6, 1], [30, 0]], overCutting=True)])
+        result = held_ground(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertIsNone(result["landings"])

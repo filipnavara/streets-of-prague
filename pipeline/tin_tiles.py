@@ -289,7 +289,8 @@ def held_ground(tile_of, i, j):
     - "cars": the car streets' middles alone (the carriageways' rule);
     - "aloft": those further than TUNNEL_NEAR m from a tunnel (ALOFT);
     - "landings": the ways' middles within LANDING m of where a bridge's way comes down
-      onto a way on the ground, across all lanes at a transition inside an edge;
+      onto a way on the ground, across all lanes at a transition inside an edge (not
+      one over an underpass's cutting);
     - "carriage": the car streets' carriageways on the ground, kerb to kerb (the survey's
       kerbs where the map measured them, else half the width either side)."""
     bridges, tunnels, cars, ways, sides, span_landings, bores = [], [], [], [], [], [], []
@@ -333,8 +334,12 @@ def held_ground(tile_of, i, j):
                         support = shapely.union_all(carriage)
                     # Assembly can move a bridge's landing partway along an edge.
                     # Hold the approach across every lane there, rather than keep
-                    # blending in LiDAR offsets from the old OSM endpoint.
-                    for (_, before), (distance, after) in zip(spans, spans[1:]):
+                    # blending in LiDAR offsets from the old OSM endpoint. Not a street
+                    # over an underpass's cutting (`overCutting`): its deck ends at the
+                    # street's height in the terrain model, and the city pass beside the
+                    # cutting's rim lay 0.35 m under both it and the LiDAR (5. května
+                    # northbound over Kongresová: held, a step a car jumped).
+                    for (_, before), (distance, after) in ([] if e.get("overCutting") else zip(spans, spans[1:])):
                         if (before > 0 and after == 0) or (before == 0 and after > 0):
                             span_landings.append(support.intersection(line.interpolate(distance).buffer(LANDING)))
     union = lambda parts: shapely.union_all(shapely.make_valid(np.array(parts, dtype=object))) if parts else None

@@ -3764,7 +3764,11 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   the end is the model's slope into the cutting, and 5. května's northbound deck over
   Kongresová came down 0.5 m under the street it runs on into, a jump for a car. The street keeps its
   edge on the ground, with the deck's stretch as a level (`OnLevels.over_cutting`), and
-  the game paints that stretch on the deck (`onDeck` in `src/ground.ts`). Under such a
+  the game paints that stretch on the deck (`onDeck` in `src/ground.ts`). Such an edge
+  is marked `overCutting`, and the ground mesh isn't held to the lattice where it comes
+  off the deck, as it is at a landing `bridge_joins` moved along an edge (`tin_tiles.py`):
+  beside the cutting's rim the lattice lay 0.35 m under the deck and the LiDAR, and the
+  step was back at Kongresová. Under such a
   bridge the ground is the terrain model's cutting. The build log lists each one
   (`cutting: …`). See `docs/road-surface-findings.md`.
   An underpass that tram tracks cross stays a tunnel: a street with trams is wider than
