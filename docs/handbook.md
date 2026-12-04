@@ -3139,7 +3139,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   reservation stood in the valley), and elsewhere `pipeline/barriers.py` puts them
   along both edges of every motorway and expressway carriageway on the ground (the outer
   edge and the central reservation), open where another road's surface meets it; slip
-  roads, bridges and tunnels get none of their own. A car meets a barrier as a line, not
+  roads, bridges and tunnels get none of their own. A mapped barrier without a bridge
+  tag can still run along a deck: Liberecká's central reservation barrier is one way of
+  1.7 km, and over Davídkova it stood on the street under the bridge and stopped every
+  car. When the tiles are put together, a stretch of barrier within 3 m of a bridge's or
+  a tunnel's carriageway and within 30° of its direction gets that carriageway's `level`
+  (`pipeline/barrier_levels.py`; the nearest carriageway decides, so past a
+  deck's end the barrier is back on the ground), and the game stands it on that level's
+  heights; one along a street crossing under the deck stays on the ground. A car meets a barrier as a line, not
   as a row of posts: drifting into it, even at motorway speed, it scrapes along and is
   turned back, and it breaks through only when it comes at the barrier's face at more
   than 50 km/h, which costs half of that speed. On foot a barrier stops you unless you

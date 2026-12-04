@@ -74,4 +74,10 @@ assert.ok(fence.car.y < 30 && sections.some((s) => !s.rail && s.broken), 'a gard
 // On foot: it stops a walker, and a jump clears it.
 assert.ok(fences.blocks(50, 0.05, 0.15, 0), 'a barrier stops someone walking');
 assert.ok(!fences.blocks(50, 0.05, 0.15, 0.4), 'a jump clears it');
-console.log('Crash barriers: sections and mesh, glancing and slow cars turned back, fast square hit goes through, fences unchanged, walkers stopped');
+// On a deck: a barrier with a level stands on that level's heights, where the level has
+// them, and on the ground past its end (Liberecká's central barrier over Davídkova).
+const decked = fenceArrays({ fences: [{ kind: 'guard_rail', level: 1, pts: [[0, 0], [12, 0]] }] }, () => 0,
+  (level) => level === 1 ? (x) => x <= 6 ? 7 : NaN : undefined);
+const zs = Array.from({ length: decked.sections.length / SECTION_STRIDE }, (_, i) => decked.sections[i * SECTION_STRIDE + 4]);
+assert.deepEqual(zs, [7, 7, 3.5, 0], 'on the deck where it has heights, on the ground past its end');
+console.log('Crash barriers: on their level, sections and mesh, glancing and slow cars turned back, fast square hit goes through, fences unchanged, walkers stopped');
