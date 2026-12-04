@@ -286,6 +286,11 @@ one build gives both sides of the comparison.
 [Walls as lines](road-surface-findings.md#walls-as-lines),
 [on praha](road-surface-findings.md#walls-as-lines-on-praha).
 
+Before map data goes out, `scripts/road-gate.mjs` compares the road and deck checks with
+the live map's and stops a map with new breaks on car streets; `tin_tiles.py
+--road-model` (a trial) solves the carriageways as one smooth surface over the scans.
+[The road model and the road gate](road-model.md).
+
 Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from
 the matching `bridge-surfaces.json`.
 [Husitská and U Bulhara](road-surface-findings.md#the-railway-at-husitská-and-the-ramps-at-u-bulhara).

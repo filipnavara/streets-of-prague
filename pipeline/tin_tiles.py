@@ -89,6 +89,7 @@ import tin_record
 import dtm_heights
 import ipr_lidar
 import ipr_terrain
+import road_model
 import tin
 from ipr_buildings import krovak_to_local, sheet, sheet_name
 from osm_area import AREAS, OUT
@@ -434,9 +435,10 @@ def scanned_road_dips(base, scan, road, grid):
     return road * np.clip((9 - distance) / 4, 0, 1)
 
 
-def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
+def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
-    `held_at`: `held_ground`'s streets' middles."""
+    `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
+    road model (road_model.py, `--road-model`); without it the rules alone."""
     meta, h, side, paved, lines = t["meta"], t["h"], t["side"], t["paved"], t["lines"]
     nx, ny, g = meta["nx"], meta["ny"], meta["grid"]
     x0, y0, x1, y1 = meta["box"]
@@ -581,6 +583,19 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
         # At the shoulders a few high samples otherwise leave a lip around the fill.
         # Allow the same 18 cm variation as the scan-to-grade check above.
         street += dip * np.maximum(np.nan_to_num(sp - street), -.18)
+        road_stats = {}
+        if dsm_at is not None and geo.get("carriage") is not None:
+            # The road model: the carriageways (and the pavements beside them) solved as one
+            # surface over what the scans say the road is (road_model.py).
+            side_p = padded(targets, meta, "side", PAD)
+            water = side_p == WATER
+            if len(walls):
+                d_w = cKDTree(walls[:, :2]).query(np.c_[PX.ravel(), PY.ravel()], distance_upper_bound=road_model.WALL_GAP + 0.01)[0]
+                walls_mask = np.isfinite(d_w).reshape(PX.shape)
+            else:
+                walls_mask = np.zeros(PX.shape, bool)
+            street, road_stats = road_model.apply(street, h_p, sp, dsm_at, PX, PY, inside("carriage"), paved_p, water,
+                                                  walls_mask, land, g)
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
@@ -606,7 +621,9 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
     for p, s in runs:
         hk = map_coordinates(new, [(p[:, 1] - y0) / g, (p[:, 0] - x0) / g], order=1, mode="nearest")
         kerb_rows.append(np.c_[p, hk, hk, np.full(len(p), s), np.full(len(p), s)])
-    stats = dict(ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
+    if scan_at is None:
+        road_stats = {}
+    stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
                  kerbs=len(runs), kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
@@ -647,9 +664,13 @@ class Pass:
     """One process's share of the tile pass: what it reads, and the targets and tiles it
     keeps while it needs them (a city's don't fit in memory)."""
 
-    def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose):
+    def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
         self.tol, self.loose = tol, loose
+        self.dsm_at = None
+        if road and not no_lidar:
+            from road_height_sources import dsm_sampler
+            self.dsm_at = dsm_sampler(LocalToKrovak(local).transform)
         self.dense = DenseSheets(local)
         self.scan_at = None if no_lidar else ipr_lidar.sampler(ipr_lidar.CACHE, local)[0]
         self.kerbs = Kerbs(kerb_lines(area, local))
@@ -687,7 +708,7 @@ class Pass:
         pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x}
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
-                                               self.kerbs.near(t["meta"]["box"]), held_at)
+                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at)
         write_surface(self.surf, t, new, lines, kerb_rows)
         t2 = time.time()
         res = tin.build(self.surf, k, self.tol, self.loose)
@@ -734,6 +755,8 @@ def main():
     ap.add_argument("--tol", type=float, default=TOL)
     ap.add_argument("--loose", type=float, default=LOOSE)
     ap.add_argument("--keep-target", action="store_true", help="reuse the last tin-target.mjs output")
+    ap.add_argument("--road-model", action="store_true",
+                    help="car streets' carriageways solved as one surface over the scans (road_model.py)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="processes side by side")
     ap.add_argument("--work", type=Path, help="where the target, the surface and the report go (default "
                     ".cache/tin/<map>, or <data>/tin-<map> for a map outside public/data, so window builds "
@@ -747,7 +770,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     target = work / "target"
     jobs = max(1, a.jobs)
-    settings = dict(format=tin.FORMAT, tol=a.tol, loose=a.loose, lidar=not a.no_lidar)
+    settings = dict(format=tin.FORMAT, tol=a.tol, loose=a.loose, lidar=not a.no_lidar, **({"road": True} if a.road_model else {}))
     if a.stale:
         record = tin_record.read(work)
         if record["settings"] != settings:
@@ -793,7 +816,7 @@ def main():
         shutil.rmtree(surf)
     surf.mkdir(parents=True)
     tiles_dir = folder / "tiles"
-    setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose)
+    setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model)
     rows, total = [], dict(points=0, extra=0, breaklines=0, bytes=0, seconds=0.0)
     t1 = time.time()
     for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(keys, jobs)], jobs):
