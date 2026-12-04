@@ -471,6 +471,11 @@ structures, the stretches of tram track on a bridge with their level (over two d
 once, the one whose way the track runs along). The game paints and lays tracks by them
 (`groundLayers`), hangs the wires over the same deck and starts whatever is put on a
 street on that street's level. A map without the fields gets the old guesses.
+A track inside a street on the ground is under a deck over it, not on it, but only where
+it runs in the street `IN_STREET` (15 m) or more on end: a footway or a track on the ground
+that only crosses under a deck covers a few metres of it, and the tram ramp up to
+Barrandov had 4–7 m of both its tracks laid 20–29 m down at each one
+(`scripts/check-rails.mjs` finds such gaps).
 
 ## Check which game you're photographing
 
