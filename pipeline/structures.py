@@ -1707,6 +1707,11 @@ ON_WAY = 0.3  # m: a street's edge this close to a structure way is that way (th
 ALONG = 0.5  # a track at more than 60° to a bridge's ways isn't on that bridge: it crosses under or over it
 OUTLINE = 60.0  # m: as far as a bridge's outline reaches from its ways
 BY_WAY = 12.0  # m: a tram track this close to a bridge's way runs along it, or crosses it
+# m: a track is in a street on the ground (and so under a deck over it, not on it) where it
+# runs inside the street this far on end; a path on the ground that only crosses under the
+# deck covers a few metres of it (the tram ramp up to Barrandov: each footway and track
+# passing under it put 4–7 m of both its tracks on the ground, 20–29 m down).
+IN_STREET = 15.0
 
 
 class OnLevels:
@@ -1854,15 +1859,27 @@ class OnLevels:
             for a, b in zip(r["pts"], r["pts"][1:]):
                 n = max(1, math.ceil(math.dist(a, b) / 4))
                 ps += [[a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n] for k in range(1, n + 1)]
-            cur, cur_level = None, 0
-            for a, b in zip(ps, ps[1:]):
-                length = math.dist(a, b)
-                if length < 1e-6:
+            pieces = [(a, b, shapely.Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) for a, b in zip(ps, ps[1:]) if math.dist(a, b) > 1e-6]
+            in_street = [on_street is not None and on_street.contains(m) and not on_bridge.contains(m) for _, _, m in pieces]
+            # (Only a run of IN_STREET or more: a path crossing under the deck isn't the street it
+            # lies in. A run that reaches the track's end here goes on in the next tile.)
+            k = 0
+            while k < len(pieces):
+                if not in_street[k]:
+                    k += 1
                     continue
-                m = shapely.Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                end = k
+                while end < len(pieces) and in_street[end]:
+                    end += 1
+                if 0 < k and end < len(pieces) and sum(math.dist(pieces[n][0], pieces[n][1]) for n in range(k, end)) < IN_STREET:
+                    in_street[k:end] = [False] * (end - k)
+                k = end
+            cur, cur_level = None, 0
+            for (a, b, m), street in zip(pieces, in_street):
+                length = math.dist(a, b)
                 on = [lv for lv, shape in shapes if shape.contains(m)]
                 level = 0
-                if on and on_street is not None and on_street.contains(m) and not on_bridge.contains(m):
+                if on and street:
                     on = []
                 if on:
                     # On the deck it runs along; not on one it only passes under (the
