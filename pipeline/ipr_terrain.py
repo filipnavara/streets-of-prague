@@ -423,9 +423,10 @@ def sampler(tiles, N, T, step, gx0, gy0, labels=None):
     from each tile's corner as the game reads it; NaN outside the tiles. With `labels`
     (dtm_heights.py), in a cell a step crosses it's the plain ground's corners that count,
     or else the dry ones: a bridge's end by a quay wall is on the quay, not half-way down
-    to the water. `dry`: NaN on the water."""
+    to the water. `dry`: NaN on the water. `low`: in such a cell, the lowest corner (a
+    tunnel's end on a listed floor narrower than a cell: structures.floor_portal)."""
     labels = labels or {}
-    def at(xs, ys, dry=False):
+    def at(xs, ys, dry=False, low=False):
         xs, ys = np.asarray(xs, float), np.asarray(ys, float)
         out = np.full(len(xs), np.nan)
         for k in range(len(xs)):
@@ -443,6 +444,9 @@ def sampler(tiles, N, T, step, gx0, gy0, labels=None):
                 if dry and (corner == 1).all():
                     continue
                 if corner.min() != corner.max():
+                    if low:
+                        out[k] = float(np.nanmin(arr[ib:ib + 2, ia:ia + 2]))
+                        continue
                     own = corner == 0 if (corner == 0).any() else corner != 1
                     w = np.array([[(1 - fa) * (1 - fb), fa * (1 - fb)], [(1 - fa) * fb, fa * fb]]) * own
                     h = arr[ib:ib + 2, ia:ia + 2]
@@ -737,7 +741,7 @@ def main() -> None:
         ways = [w for w in ways if w["id"] not in dropped] + cut_bridges
         print(f"  {len(dropped)} underpasses in an open cutting: on the ground, {len(cut_bridges)} streets over them on bridges")
     # Streets and water from the survey on the ground (dtm_heights.py).
-    labels, terraces, ids, soft = {}, {}, {}, {}
+    labels, terraces, ids, soft, faces = {}, {}, {}, {}, []
     if not args.no_survey:
         surveyed = dtm_heights.apply(area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
                                       [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
@@ -748,8 +752,10 @@ def main() -> None:
                                       cuts=[LineString(w["pts"]).buffer(w["w"] / 2) for w in ways if w.get("cut")], sharp=args.lidar_ground,
                                       scan=ipr_lidar.range_sampler(options["survey_scan"])[0] if options.get("survey_scan") else None,
                                       sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
-                                      street_sides=[] if args.walls_on_streets else list(kerbs.values()), scan_streets=not args.no_scan_streets)
+                                      street_sides=[] if args.walls_on_streets else list(kerbs.values()), scan_streets=not args.no_scan_streets,
+                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)))
         labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
+        faces = surveyed.pop("faces")
         print(f"  survey: {surveyed}")
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
@@ -757,7 +763,7 @@ def main() -> None:
     way_levels, steep = [], {}
     found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
-                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local))
+                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -809,7 +815,9 @@ def main() -> None:
             if not options.get("survey_scan"):
                 ap.exit(1, "--step-lines-scan reads the scan of --survey-scan\n")
             read = step_lines.scan_reader(own, ipr_lidar.sampler(options["survey_scan"], local)[0], decks)
-        driven = step_lines.crossing(list(streets.values()), decks)
+        # (Not a tunnel's carriageway: it isn't on the ground's surface, and the face over
+        # its mouth is a step across it: dtm_heights.FACE_RISE.)
+        driven = step_lines.crossing([s for k, s in streets.items() if not street_edges[k].get("tunnel")], decks)
         for key, listed in terraces.items():
             own.home = key
             got = step_lines.for_tile(boxes[key].bounds, tile_water.get(key, []), listed, read, driven, soft.get(key))

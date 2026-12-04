@@ -29,7 +29,9 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
      Československého exilu). And the city pass, whatever the dense model says, on each
      patch where the two are more than AGREE m apart that reaches a face in the LiDAR
      across the middle of a car street, or of any street or path within BRIDGE_NEAR m of
-     a bridge, out to HELD_REACH m from the face: a wall both models have, which OSM
+     a bridge or of any way near a tunnel's mouth (MOUTH: the face over the portal, the
+     walls and plants beside Thámova's forecourt in the scan, which ramped the paving up
+     to it), out to HELD_REACH m from the face: a wall both models have, which OSM
      draws a street across (Sekaninova), and the ground under a deck where OSM ends a
      bridge short of its abutment (the ends of Hlávkův most, Čechův most and 5. května
      over Hvězdova came out 3–4.5 m below their decks). A patch with no such face is the
@@ -112,6 +114,7 @@ ALOFT = 3.0  # m: the city pass this far over the LiDAR on a car street's middle
 TUNNEL_NEAR = 15.0  # m round a tunnel where it is not: the ramp down to the portal, in its cutting
 ALOFT_REACH = 60.0  # m from such a middle that its patch reaches: the slip roads coming down off it
 LANDING = 6.0  # m round where a bridge's way comes down onto a way on the ground: the city pass, to meet the deck
+MOUTH = 20.0  # m round where a tunnel's way meets a way on the ground: a face in the LiDAR across a way's middle there holds the city pass
 MIDDLE = 1.0  # m either side of a street's line: a face there crosses it (one further out runs beside it)
 KERB = "010000030402"  # the survey's kerb (DTM ZPS, set 3)
 KERB_EVERY = 0.5  # m between the points taken along a kerb
@@ -279,16 +282,20 @@ def held_ground(tile_of, i, j):
     """Where the city pass is held (`surface`), round tile (i, j), as prepared shapely
     geometries (each None where there is none). `tile_of(key)` gives a tile's JSON or None.
     - "middles": where a face in the LiDAR holds it: the middles of the car streets on
-      the ground, and those of every street and path within BRIDGE_NEAR m of one of the
-      map's bridges, each MIDDLE m either side of its line;
+      the ground, those of every street and path within BRIDGE_NEAR m of one of the
+      map's bridges, and those of every way, a tunnel's too, within MOUTH m of a tunnel's
+      mouth (the face over the portal: dtm_heights.FACE_RISE), each MIDDLE m either side
+      of its line;
     - "cars": the car streets' middles alone (the carriageways' rule);
     - "aloft": those further than TUNNEL_NEAR m from a tunnel (ALOFT);
     - "landings": the ways' middles within LANDING m of where a bridge's way comes down
-      onto a way on the ground, across all lanes at a transition inside an edge;
+      onto a way on the ground, across all lanes at a transition inside an edge (not
+      one over an underpass's cutting);
     - "carriage": the car streets' carriageways on the ground, kerb to kerb (the survey's
       kerbs where the map measured them, else half the width either side)."""
-    bridges, tunnels, cars, ways, sides, span_landings = [], [], [], [], [], []
+    bridges, tunnels, cars, ways, sides, span_landings, bores = [], [], [], [], [], [], []
     on_deck, on_ground, at = set(), set(), {}
+    in_tunnel = set()
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
             tj = tile_of(f"{i + a}_{j + b}")
@@ -300,6 +307,12 @@ def held_ground(tile_of, i, j):
                     (bridges if s["kind"] == "bridge" else tunnels).extend(polys)
             for kind in ("drive", "walk"):
                 for e in tj.get(kind) or []:
+                    if len(e["pts"]) >= 2 and (e.get("tunnel") or (e.get("level") or 0) < 0):
+                        bores.append(shapely.LineString(e["pts"]))
+                        for node, p in ((e.get("u"), e["pts"][0]), (e.get("v"), e["pts"][-1])):
+                            if node is not None:
+                                in_tunnel.add(node)
+                                at[node] = p
                     if len(e["pts"]) < 2 or (e.get("level") or 0) < 0:
                         continue
                     line = shapely.LineString(e["pts"])
@@ -307,7 +320,7 @@ def held_ground(tile_of, i, j):
                     deck = bool(e.get("bridge") or e.get("level"))
                     spans = e.get("levels") or [[0, e.get("level") or int(bool(e.get("bridge")))]]
                     for node, p, level in ((e.get("u"), e["pts"][0], spans[0][1]), (e.get("v"), e["pts"][-1], spans[-1][1])):
-                        if node is not None:
+                        if node is not None and not e.get("tunnel"):
                             if level >= 0:
                                 (on_deck if level > 0 else on_ground).add(node)
                             at[node] = p
@@ -321,8 +334,12 @@ def held_ground(tile_of, i, j):
                         support = shapely.union_all(carriage)
                     # Assembly can move a bridge's landing partway along an edge.
                     # Hold the approach across every lane there, rather than keep
-                    # blending in LiDAR offsets from the old OSM endpoint.
-                    for (_, before), (distance, after) in zip(spans, spans[1:]):
+                    # blending in LiDAR offsets from the old OSM endpoint. Not a street
+                    # over an underpass's cutting (`overCutting`): its deck ends at the
+                    # street's height in the terrain model, and the city pass beside the
+                    # cutting's rim lay 0.35 m under both it and the LiDAR (5. května
+                    # northbound over Kongresová: held, a step a car jumped).
+                    for (_, before), (distance, after) in ([] if e.get("overCutting") else zip(spans, spans[1:])):
                         if (before > 0 and after == 0) or (before == 0 and after > 0):
                             span_landings.append(support.intersection(line.interpolate(distance).buffer(LANDING)))
     union = lambda parts: shapely.union_all(shapely.make_valid(np.array(parts, dtype=object))) if parts else None
@@ -331,6 +348,9 @@ def held_ground(tile_of, i, j):
     middles = [car_mid] if car_mid is not None else []
     if bridges and way_mid is not None:
         middles.append(shapely.intersection(way_mid, shapely.buffer(union(bridges), BRIDGE_NEAR)))
+    if mouths := [at[n] for n in in_tunnel & on_ground]:
+        bore_mid = shapely.buffer(union(ways + bores), MIDDLE, cap_style="flat")
+        middles.append(shapely.intersection(bore_mid, shapely.buffer(shapely.multipoints(mouths), MOUTH)))
     landings = None
     if way_mid is not None and (down := [at[n] for n in on_deck & on_ground]):
         landings = shapely.intersection(way_mid, shapely.buffer(shapely.multipoints(down), LANDING))

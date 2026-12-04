@@ -7,7 +7,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { ambrozovaGarden, customLandmark, hasCustomFloor, landmarkFloors, libenEntranceGarden, rangherkaGarden, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
+import { ambrozovaGarden, customLandmark, hasCustomFloor, hasFace, landmarkFloors, libenEntranceGarden, rangherkaGarden, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -46,7 +46,7 @@ import { DriveGraph, segDist } from './network.ts';
 import type { DriveEdge, WalkEdge, WalkGraph } from './network.ts';
 import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
-import type { LevelMask } from './ground.ts';
+import type { LevelMask, TunnelWay } from './ground.ts';
 import { turnArrows, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
 import type { Rim } from './physicalHandling.ts';
 import { isTileJSON } from './contracts.ts';
@@ -97,7 +97,7 @@ interface TileSource {
   // IPR's buildings as fetched, until a worker has taken them (then they're fetched again).
   withIpr: boolean; ipr: ArrayBuffer | null;
   extrude: (TileJSON['buildings'][number] & { base: number })[];
-  clipped: WorkerJobs['ground']['edges']; parkingZones: (string | null)[]; kerbPaint: { cat: string; pts: Point2[] }[];
+  clipped: WorkerJobs['ground']['edges']; tunnelWays: TunnelWay[]; parkingZones: (string | null)[]; kerbPaint: { cat: string; pts: Point2[] }[];
   arrows: Polygons; // the lanes' arrows (ground.ts turnArrows)
   standing: { rings: Point2[][] }[]; // the buildings that stand on the ground
   footprints: Footprint[]; // the same and those round the tile, not their parts, for the party walls
@@ -963,7 +963,7 @@ export class TileWorld {
     for (let i = 1; i <= steps; i++) {
       const x = ax + dx * i / steps, y = ay + dy * i / steps, z = this.levelAt(x, y, level);
       if (!Number.isFinite(z) || Math.abs(z - previous) > .75 || this.cellAt(x, y, level, z) ||
-          this.cellAt(x + nx, y + ny, level, z) || this.cellAt(x - nx, y - ny, level, z) || fences.blocks(x, y, .15, 0)) return false;
+          this.cellAt(x + nx, y + ny, level, z) || this.cellAt(x - nx, y - ny, level, z) || fences.blocks(x, y, .15, 0, z)) return false;
       previous = z;
     }
     return true;
@@ -1792,7 +1792,8 @@ export class TileWorld {
     // Fetch only the adjacent JSON, before any render resources/leases are created.
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
-    const marks = candidates.filter(l => this.landmarkResults.get(l.name));
+    // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
+    const marks = candidates.filter(l => this.landmarkResults.get(l.name) && (!l.face || hasFace(t.stepLines, l.face)));
     // Both Terminal 1 canopies are mapped as buildings with zero clearance.
     // Their replacements supply the roofs. Dropping these two shells also
     // keeps the passage renderer from enclosing the open waiting island.
@@ -2006,7 +2007,8 @@ export class TileWorld {
     const bounds: Bounds = [geo.minX, geo.minY, geo.maxX, geo.maxY];
     const source: TileSource = {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
-      withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones, kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
+      withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
+      tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
       arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box) : [], standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
@@ -2229,7 +2231,7 @@ export class TileWorld {
       w.run('ground', {
         d: { areas: withPatches(t), roads: t.roads, rails: t.rails, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks, station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
-        paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, ground: s.ground, levels: s.levels,
+        paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, ground: s.ground, levels: s.levels,
       }),
       buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide: s.hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
       !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,

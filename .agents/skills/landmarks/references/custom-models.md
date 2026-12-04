@@ -99,3 +99,16 @@ and shrinking the atlas from 4096² to 1024². To measure frame cost, use
 `scripts/bench.mjs --ab` with a switch that alternates the old and new models
 at the same camera after both have warmed up. Report the renderer, device and
 variation across runs. See the [performance skill](../../performance/SKILL.md).
+
+## Tunnel portals
+
+A model standing against the ground, not a building (Žižkovský tunel's north portal,
+`assets/zizkov-portal`), meets the tiles' coarse depth (`depthOnlyGround` in
+`src/tiles.ts`): the lattice without its steps, depth only, drawn before the landmarks
+in a tile with a tunnel. It slopes across a face, and the headwall behind the slope
+vanished as a triangle of sky from above and in third person (first person hides the
+coarse depth). The loader draws the front first (`splitTube`, `FRONT_FIRST`) and leaves
+the tube in the hill in the usual order, so the coarse depth still hides it from above.
+Such a model also needs the map to have its ground: `hasFace` keeps it off maps
+without the face it stands on. It has no footprint and no `solid`: the face's wall
+already stops you, and its doorway lets you through.

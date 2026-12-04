@@ -2062,6 +2062,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   repository root. It reads the cached Prague theatre survey from
   `pipeline/.cache/landmarks/praha/divadlo.mesh.glb`, produced by
   `uv run landmarks.py praha divadlo` in `pipeline/`.
+  Žižkovský tunel's north portal is a custom model too, built from code (no photographs
+  on it): `uv run --project pipeline python assets/zizkov-portal/build.py` writes
+  `public/zizkov-portal.glb`. Scenario `zizkov-portal`.
   The Jan Hus Memorial uses a custom model in all views. The bronze groups, stepped
   granite base and carved inscriptions share one texture atlas. The model follows
   the existing solid footprint in both Prague maps. The lawn between the steps and
@@ -2487,19 +2490,54 @@ record the measurements, merge decisions and pending landmark asset activation.
   (`src/map/tunnelInterior.ts`, `src/map/tunnelEarth.ts`). A tunnel's outer walls stop
   half a metre under the ground over them, so an underpass only 5 m under its street
   doesn't show their tops in it (`tunnelLayers` in `src/ground.ts`).
+  Where two tunnel levels overlap at about one height (Žižkovský tunel's shelter
+  galleries, level -1 beside the main passage on -2), the smaller level's walls are left
+  out within a metre of the larger one's floor, which keeps its walls whole: the
+  galleries' walls stood across the passage, and with both levels' walls left out the
+  corners of each opening were posts (`sharedBore`). Smaller by reach in the tile (its
+  outline's diagonal), not by area: a passage runs on, a gallery complex is compact, and
+  in the junction's tile the galleries once had 16 m² more floor than the passage. The lining leaves out a wall across
+  the way only within 6 m of the way's ends (`WAY_OUT`, the way out at a portal), not at
+  the notches in a floor's outline where a gallery joins.
   Where a wall at a step in the ground stands across a tunnel's way with the tunnel's
   floor at its foot, it is the tunnel's portal: the wall is open to 4.4 m over the
   floor and only the lintel above is drawn (`tunnelDoors`, `DOOR_H`). Such a wall comes
-  from a floor listed in `pipeline/terrain_floors.json` (Divadelní under Národní); a
-  tunnel's mouth in a hillside has none, and the ground there still runs up over it.
+  from a floor listed in `pipeline/terrain_floors.json` (Divadelní under Národní), or
+  from the face the pipeline puts across a tunnel's way where it goes into a hillside
+  (`_faces` in `pipeline/dtm_heights.py`). Žižkovský tunel's north portal at the end
+  of Thámova has a model of its own in front of that face (`assets/zizkov-portal`,
+  `src/customLandmark.ts`): the rendered headwall, the granite arch, the funnel of side
+  walls out to two piers, ivy over the rest of the face (its outline taken from the map)
+  with rubble walling under it beyond the piers, the railing along the top, the 2.7 m
+  height limit and the pedestrian zone and tunnel name signs, and a tube that darkens
+  inwards and ends black 40 m in. From street level the black end is left out and the
+  tunnel's lit lining shows past the tube; from inside the tunnel the whole tube is (its
+  walls stood in the lining, and its end was a wall you walked through); from above,
+  where the lining isn't drawn, both are there (`landmarkTube` in `src/surface.ts`).
+  The game draws it only where the map has the face, a level
+  forecourt at its foot (`hasFace`). Its front is drawn before the tiles' coarse depth,
+  which slopes across the face and cut a triangle of sky out of the headwall.
   Seen from above, the tunnel isn't drawn behind the opening (the tiles' coarse depth
   hides it), so the opening is filled with the tunnel's dark there (`DOOR_DARK`, a
   layer with `aboveOnly`); from street level that coarse depth and the fill are hidden
   (`tunnelEarthView` in `src/surface.ts`), the ground's own depth does its work, and
   you see into the lined tunnel. A tunnel's level reaches 12 m out of each portal at
   the portal's height (`PORTAL` in `pipeline/structures.py`), but only 4 m out of an end
-  on a listed floor (`FLOOR_PORTAL`): the floor has the street's own height up to the
-  mouth, and the 12 m left a step of 0.26 m across the road where the level ended.
+  on a listed floor, less where the floor climbs away (`FLOOR_PORTAL`, `floor_reach`: 4 m
+  flat over the ramp out of Žižkovský tunel left a step of 0.5 m) (a tunnel's outline is its way's width and 1.5 m of
+  walkway either side, or for a way for walking or cycling with its width mapped that
+  width alone, `own_width`: Žižkovský tunel's was 7.5 m wide, past its headwall and its
+  ramp's walls, with gaps either side of both mouths from inside): the floor has the
+  street's own height up to the mouth, and the 12 m left a step of 0.26 m across the road
+  where the level ended (4 m, a step of 0.5 m on the ramp out of Žižkovský tunel). Out
+  of a face the outline ends `FACE_PAST` in front of it all along it, even where the way
+  meets the face at an angle. From inside a tunnel the walls' backs and the ground's depth
+  are drawn in the tunnel's dark (`earthView` in `src/surface.ts`): drawn in depth alone,
+  they let the sky through past a mouth's edges. The lining stops where the ground over
+  it runs out, and its ceiling keeps its height to there (`clip` in
+  `src/map/tunnelInterior.ts`): it came down to the floor as a curtain in both of
+  Žižkovský tunel's mouths. A portal model's front is drawn from both sides from inside,
+  so the mouth has the arch's shape.
   A road can change levels partway along an edge. Traffic, buses and the developer
   tool that puts a car back on the road use the level at that point along the lane.
   A named deck or tunnel is used where the loaded tile has its surface and height.
@@ -3074,7 +3112,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   goes through a fence at more than about 5 km/h, and the section it hits lies down
   the way it was going (and stays down); a hedge takes 18 km/h, slower than that a car
   bounces off. On foot you can't walk through either, but you can jump a fence lower than
-  about 1.6 m. Unlike the walls, they aren't in the tile's collision grid (the people
+  about 1.6 m. A fence on ground more than 2.5 m above or below what you stand on is on
+  another level and doesn't stop you, as it doesn't stop a car (`LEVELS`): a handrail on
+  the hillside over Žižkovský tunel stopped walkers in the tunnel under it. Unlike the walls, they aren't in the tile's collision grid (the people
   and traffic of the city ignore them). Older tiles have none: rebuild the `ground`
   layer (`uv run build_tiles.py <area> --layers ground`).
   A hedge's shape is rounded and a little uneven: a narrower foot, bellied sides, round
@@ -3142,10 +3182,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   and any group within 4 m of such a one that is short too), it is a chain hung between
   cast-iron bollards 0.76 m tall, as round the Hus memorial. On most zebras over a trunk
   to tertiary road a railing stands 0.45 m behind each kerb on both sides, from 2.1 m off
-  the zebra's middle for up to 7 m, as far as the pavement goes. The colours, and that
+  the zebra's middle for up to 7 m, as far as the pavement goes, and not across a mapped
+  path that comes to the kerb (half its width, 1 m at least, either side of its middle):
+  one beside the zebra over Hartigova railed off the ramp up from Žižkovský tunel. The colours, and that
   those railings stand there, are made up. Fences in the core are iron bars. Done in the
   tile worker from the tile's data, so older maps get them without a rebuild. A car
-  knocks a section over like a fence.
+  knocks a section over like a fence. A railing stands on the higher ground a little either
+  side of its line (`ON_TOP`): the survey draws it on a wall's line, the step itself, and
+  along the ramp out of Žižkovský tunel it stood at the foot of the walls.
 - **Crash barriers** are a third kind of the same sections (`kind: "guard_rail"` in a
   tile's `fences`): a steel beam 0.75 m high on a post every 2 m. They come from OSM's
   `barrier=guard_rail` where it is mapped (not those on a bridge or with a `layer` above
@@ -3716,6 +3760,12 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   up to the bridge's outline (without that, its last metres before a bridge over a
   cutting kept the cutting's heights and sagged).
   `ipr_terrain.py --no-level` builds without it, to compare.
+  Under a bridge no survey or scan sees the street, and over a cutting the terrain
+  model fills it in between the banks: under footbridges the sweep of December 2026
+  found humps of 1.5–4 m in car streets (Kbelská 3.3 m). A car street's stretch under
+  bridges, up to `HUMP_SPAN` long, is now no higher than the line between its own
+  heights `HUMP_CLEAR` clear of them either side (`_lower_humps`); a dip stays (a
+  street going down under a railway). `--set HUMP=1000` in `window.py` turns it off.
   The street's last metres before a bridge are flat at the bridge's height out to where
   the ground comes within a metre of it (`abutment` in `pipeline/structures.py`).
   Where a dual carriageway's two bridges end side by side, the flat ground before them
@@ -3730,9 +3780,16 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   (`structures.cuttings`): a tunnel cars use, under 80 m, crossed by a car street whose
   terrain dips over 2 m under it while the street is about level from side to side. The
   underpass goes on the ground in its cutting, and the street over it onto a short
-  bridge (a way marked `cut`, without the flat terraces of `pads`). The street keeps its
+  bridge (a way marked `cut`, without the flat terraces of `pads`). Each end of that bridge
+  has the street's height past it, the highest out to `CUT_END` (6 m): the ground under
+  the end is the model's slope into the cutting, and 5. května's northbound deck over
+  Kongresová came down 0.5 m under the street it runs on into, a jump for a car. The street keeps its
   edge on the ground, with the deck's stretch as a level (`OnLevels.over_cutting`), and
-  the game paints that stretch on the deck (`onDeck` in `src/ground.ts`). Under such a
+  the game paints that stretch on the deck (`onDeck` in `src/ground.ts`). Such an edge
+  is marked `overCutting`, and the ground mesh isn't held to the lattice where it comes
+  off the deck, as it is at a landing `bridge_joins` moved along an edge (`tin_tiles.py`):
+  beside the cutting's rim the lattice lay 0.35 m under the deck and the LiDAR, and the
+  step was back at Kongresová. Under such a
   bridge the ground is the terrain model's cutting. The build log lists each one
   (`cutting: …`). See `docs/road-surface-findings.md`.
   An underpass that tram tracks cross stays a tunnel: a street with trams is wider than
@@ -3824,7 +3881,11 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   degrees and why): the LiDAR's street level inside, a terrace of its own with the
   carriageway in it, and the highest ground out from its edge for the lattice points on
   top beside it, except at its open end (`FLOOR_SCAN` and its neighbours in
-  `pipeline/dtm_heights.py`). It needs the terrain built with `--survey-scan`; without
+  `pipeline/dtm_heights.py`). A floor keeps to a straight line along its length fitted
+  to its points (`_floor_fit`), so it can be a ramp: Žižkovský tunel's out of its south
+  mouth rises 2.2 m. A tunnel whose end is on a floor takes the floor's height there,
+  the lowest corner round it (`structures.floor_portal`): a floor narrower than a cell
+  has few lattice points, and the portal's usual reading took the ground over its walls. It needs the terrain built with `--survey-scan`; without
   the scan a floor takes the terrain model's height where that is lower.
   [Places fixed by hand](hand-fixes.md) lists every such place.
   Rendered tile edges also share a world-aligned 2 m height profile and perimeter

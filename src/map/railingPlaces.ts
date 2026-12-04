@@ -17,8 +17,9 @@ import type { FenceTile } from './fences.ts';
 // over a main road (trunk to tertiary), on most of them, a railing stands 0.45 m behind
 // the kerb on each side of it, from a little past the zebra's edge for up to 7 m, or as
 // far as the pavement goes (not over a road, parking, tram bed, water or a building, nor
-// into another crossing). Where they stand comes from the map; that they stand there is
-// made up.
+// into another crossing, nor across a mapped path that comes to the kerb there: the one
+// up the ramp from Žižkovský tunel to Hartigova was railed off). Where they stand comes
+// from the map; that they stand there is made up.
 
 type Line = NonNullable<FenceTile['fences']>[number];
 const SPAN = [1, 2.8]; // m: a chain's span between two bollards
@@ -28,8 +29,21 @@ const BEHIND = 0.45; // m behind the kerb
 const FROM = 2.1; // m from the zebra's middle line, along the kerb
 const REACH = 7; // m of railing at most, each side
 const SHORTEST = 2.5;
+const PATH_GAP = 1; // m: the least a railing stops short of the middle of a path across it (else half its width)
+const PATH_ACROSS = 0.7; // |cos| between a path and the kerb under which it comes across it
 const STRETCH = 40; // m: railings within one square of this size are painted the same
 const IRON_BARS = 2; // the fences' texture row (map/fences.ts)
+
+// The distance from a point to a polyline.
+function near([x, y]: Point2, line: Point2[]) {
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(ax + dx * u - x, ay + dy * u - y));
+  }
+  return best;
+}
 
 function hash(x: number, y: number, salt = 0) {
   const h = Math.sin(x * 127.1 + y * 311.7 + salt * 74.7) * 43758.5453;
@@ -49,6 +63,7 @@ export interface RailingInputs {
   buildings: { rings: Point2[][] }[];
   crossings: Point2[][];
   roadEdges: GroundRoadEdge[];
+  walk?: { pts: Point2[]; width?: number | null }[];
   box: Bounds; // the tile's
 }
 
@@ -110,6 +125,10 @@ function zebraRailings(d: RailingInputs, inCore: (x: number, y: number) => boole
   zebras(d.crossings, d.roadEdges, road, d.box, ends);
   if (!ends.length) return [];
   const blocked = onPolygons([...road, ...(d.areas.parking ?? []), ...(d.roads.trambed ?? []), ...(d.areas.water ?? []), ...d.buildings.map((b) => b.rings)]);
+  // The paths that come to the kerb (not the zebras themselves, which the walk graph has too).
+  const onZebra = (p: Point2) => d.crossings.some((c) => near(p, c) < 1);
+  const paths = (d.walk ?? []).flatMap((e) => e.pts.slice(1).map((q, i) => ({ a: e.pts[i], b: q, gap: Math.max(PATH_GAP, (e.width ?? 0) / 2) })))
+    .filter(({ a, b }) => !(onZebra(a) && onZebra(b)));
   const [x0, y0, x1, y1] = d.box;
   const inBox = (x: number, y: number) => x > x0 + 0.5 && x < x1 - 0.5 && y > y0 + 0.5 && y < y1 - 0.5;
   const out: Line[] = [];
@@ -126,7 +145,12 @@ function zebraRailings(d: RailingInputs, inCore: (x: number, y: number) => boole
       const p = at(b, s);
       return inBox(...p) && !blocked(...at(b - 0.25, s)) && !blocked(...p) && !blocked(...at(b + 0.3, s))
         // (Not into the mouth of another zebra.)
-        && ends.every((e) => e === end || Math.hypot(e.at[0] - p[0], e.at[1] - p[1]) > FROM + 0.5);
+        && ends.every((e) => e === end || Math.hypot(e.at[0] - p[0], e.at[1] - p[1]) > FROM + 0.5)
+        // (Nor across a path that comes to the kerb.)
+        && paths.every(({ a, b, gap }) => {
+          const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+          return Math.abs((dx * rx + dy * ry) / l) >= PATH_ACROSS || near(p, [a, b]) > gap;
+        });
     };
     for (const side of [-1, 1]) {
       let s = FROM;

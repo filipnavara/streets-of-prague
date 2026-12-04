@@ -296,6 +296,28 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   put a hump in the junction over the underpass at Hlávkův most.
 - "Raise a mapped street to the surveyed one next to it" only over the map's water:
   on land the next street may be another street, a level up.
+- A tunnel's mouth needs a step across its way, or the terrain model's ramp over the
+  portal buries it: Blanka's lanes by Trojský most ran up the face with their markings
+  on. The game opens a step's wall over a tunnel's floor (`tunnelDoors` in
+  `src/ground.ts`), so since December 2026 each tunnel end on the ground gets a face
+  (`FACE_RISE` in `dtm_heights.py`): where the ground along the way starts to rise to
+  3 m over the road, at least `FACE_IN` inside OSM's portal (a car street up to the
+  portal takes the heights off a step across it), as wide as the hill behind stands
+  over the road up to the next carriageway. The outline starts `structures.FACE_PAST`
+  in front of it. A tunnel's own carriageway no longer counts as a street crossing a
+  step (`step_lines.crossing`). At Žižkovský tunel three more things stood in the way:
+  the ground mesh (`tin_tiles.py`) took the LiDAR's walls and plants beside the
+  forecourt and ramped the paving up to the face (now the city pass is held round a
+  tunnel's mouth, `MOUTH`); the shelter's passages beside the tunnel, dead ends inside
+  Vítkov, counted as portals on the hillside and pulled the floor up 56 % (a dead end
+  is a portal now only where its tunnels meet the ground nowhere else,
+  `structures.merge_ways`); and the game opened doors for car tunnels alone
+  (`tunnelWays` in `src/ground.ts`).
+  The face's terrace was on the hill's side, 8 m deep: at Žižkov it reached across the
+  railway on the embankment, and where the face's ends cut into the slope, its sides
+  stood across the tracks as walls with parapets, a bridge over the railway from above.
+  A footway's face has its terrace on the forecourt now (`WALKS`); a road tunnel's
+  stays on the hill's side (on the road's side, Blanka's cutting broke into pieces).
 - Stairs on a bridge (Železniční most at Výtoň, folded back beside the deck they come
   down from) are steeper and narrower than the lattice can hold: in the deck's level
   they pulled its last points 1.8 m down, and on a level of their own (tried 6 October
