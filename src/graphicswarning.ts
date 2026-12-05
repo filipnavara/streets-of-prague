@@ -85,36 +85,48 @@ export function graphicsWarning(parent: HTMLElement, cls: string) {
 // In the game, once per device: the game is still slow on Lowest (Auto has gone all the way
 // down, or the player chose it), or slow on a level the player chose. A card under the corner
 // buttons that stays until it's closed. On Lowest it says what may help, for a phone or
-// tablet or for a computer; on a chosen level, that Auto would lower the settings. Without
-// the graphics card it repeats that warning instead, as the one thing likely to help.
+// tablet or for a computer; on a chosen level, that Auto would lower the settings, with a
+// button that switches to it (`toAuto`, graphics.ts). Without the graphics card it repeats
+// that warning instead, as the one thing likely to help.
 export type Slow = 'lowest' | 'level';
 const SLOW_KEYS: Record<Slow, string> = { lowest: 'slow-hint', level: 'slow-hint-level' };
 const SLOW_TEXT = {
   computer: 'The game is running slowly even at the lowest graphics settings. It draws a whole city in 3D, so it needs a fairly recent computer. It can help to plug in a laptop, close other tabs and apps, or make the window smaller.',
   phone: 'The game is running slowly even at the lowest graphics settings. It draws a whole city in 3D, so it needs a fairly recent phone or tablet. It can help to close other apps, turn off battery saver, and let the device cool down if it\'s warm.',
-  level: 'The game is running slowly at these graphics settings. Choose Auto in the settings and the game will lower them until it runs smoothly.',
+  level: 'The game is running slowly at these graphics settings. Auto lowers them until the game runs smoothly.',
 };
 const shown = new Set<Slow>();
 
-export function slowHint(kind: Slow = 'lowest') {
+export function slowHint(kind: Slow = 'lowest', toAuto?: () => void) {
   if (shown.has(kind)) return;
   shown.add(kind);
   try { if (localStorage.getItem(SLOW_KEYS[kind]) === 'seen') return; localStorage.setItem(SLOW_KEYS[kind], 'seen'); } catch { /* storage blocked: once per visit */ }
   const touch = matchMedia('(pointer: coarse)').matches;
+  const offer = kind === 'level' && trouble !== 'software' && !!toAuto;
   const card = document.createElement('div');
   card.className = 'panel slow-hint';
   card.setAttribute('role', 'status');
   const text = document.createElement('p');
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.className = 'news-go';
-  card.append(text, ok);
+  const buttons = document.createElement('div');
+  buttons.className = 'slow-hint-buttons';
+  const button = (cls: string) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    buttons.appendChild(b);
+    return b;
+  };
+  const keep = button(offer ? 'news-go quiet' : 'news-go');
+  const auto = offer ? button('news-go') : null;
+  card.append(text, buttons);
   const label = () => {
     text.textContent = t(trouble === 'software' ? TEXT.software : kind === 'level' ? SLOW_TEXT.level : touch ? SLOW_TEXT.phone : SLOW_TEXT.computer);
-    ok.textContent = t('Got it');
+    keep.textContent = t(offer ? 'Keep these settings' : 'Got it');
+    if (auto) auto.textContent = t('Switch to Auto');
   };
   onLang(label);
-  ok.addEventListener('click', () => card.remove());
+  keep.addEventListener('click', () => card.remove());
+  auto?.addEventListener('click', () => { card.remove(); toAuto?.(); });
   document.querySelector('.slow-hint')?.remove();
   document.body.appendChild(card);
 }

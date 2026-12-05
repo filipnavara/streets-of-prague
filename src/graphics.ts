@@ -570,7 +570,11 @@ export class Graphics {
     this.auto.target(this.renderer.xr.isPresenting ? 1000 / (session?.frameRate || 60) : TARGET_MS, now);
     if (busy) return;
     if (this.choice !== 'auto') {
-      if (!this.renderer.xr.isPresenting && this.watch.record(ms, now)) slowHint(this.tier === 'lowest' ? 'lowest' : 'level');
+      if (!this.renderer.xr.isPresenting && this.watch.record(ms, now)) slowHint(this.tier === 'lowest' ? 'lowest' : 'level', () => {
+        this.set('auto');
+        telemetry.setting('Graphics', 'auto');
+        telemetry.did('switched to Auto from the slow-game card');
+      });
       return;
     }
     const capped = this.auto.capped;

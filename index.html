@@ -487,6 +487,9 @@
       .ls-test button.new::after { content: ''; display: inline-block; width: 0.45em; height: 0.45em; margin: 0 0 0.15em 0.4em; border-radius: 50%; background: #e2342b; vertical-align: middle; }
       .slow-hint { top: calc(max(12px, env(safe-area-inset-top)) + 52px); right: max(12px, env(safe-area-inset-right)); z-index: 6; width: min(460px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; padding: 14px 16px; font: 15px/1.4 Inter, system-ui, sans-serif; color: var(--ink); }
       .slow-hint p { margin: 0; align-self: stretch; }
+      .slow-hint-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+      .slow-hint .news-go.quiet { background: transparent; box-shadow: none; outline: 1px solid var(--edge); outline-offset: -1px; }
+      .slow-hint .news-go.quiet:hover { background: rgba(0, 0, 0, 0.08); }
       button.ls-news { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; cursor: pointer; }
       button.ls-news:hover, .ls-news.done { opacity: 1; }
       /* The game's code on GitHub: a second quiet link, beside the news one. */

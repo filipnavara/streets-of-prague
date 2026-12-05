@@ -385,8 +385,8 @@ half the time stays at its tier.
 When the game stays slow on Lowest (Auto has gone all the way down, or the player chose
 Lowest), a card says so once per device, with tips for a phone or tablet (close other
 apps, battery saver off, let it cool down) or for a computer. On a level the player chose
-above Lowest, five windows in a row under 25 frames a second bring a card that suggests
-Auto instead (`SlowWatch` in `src/graphics.ts`, `slowHint` in `src/graphicswarning.ts`).
+above Lowest, five windows in a row under 25 frames a second bring a card with a button
+that switches to Auto (`SlowWatch` in `src/graphics.ts`, `slowHint` in `src/graphicswarning.ts`).
 The start screen warns when the game will be slow before it begins: without the graphics
 card, on the WebGL fallback (naming the reason where it is known: Chrome keeps WebGPU off
 on Samsung's Xclipse phones, Firefox on some systems, Safari and iOS before 26), or on a
