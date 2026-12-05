@@ -22,6 +22,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
 const { roadPaint } = await import('../src/ground.ts');
+const { carriagewayWidth } = await import('../src/laneMiddle.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
 const { loadKit } = await import('../src/figures.ts');
@@ -81,6 +82,28 @@ for (const [what, over] of [
 {
   const s = street({ kerb: [6.86, 2.24], park: ['parallel', null] });
   near(s.east.middle, (6.86 - 2 - 2.24) / 2, 1e-9, 'a parking lane on the south side');
+}
+
+// TSK's parking bays along both kerbs (as at Na Petynce: the north bay reaches past OSM's
+// line). The carriageway is the street between them, wherever the tiles cut the bays.
+{
+  const strip = (x0, x1, y0, y1) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
+  const bays = [strip(0, 60, -0.4, 2.3), strip(60, LENGTH, -0.4, 2.3), strip(0, LENGTH, -7, -5)]; // cut at x = 60
+  const kerb = Object.assign([6.86, 2.24], { back: [2.26, 6.75] });
+  const g = new DriveGraph(), reach = new Map();
+  const raw = street({ kerb }).raw;
+  const [east, west] = g.add(raw, bays, reach);
+  near(east.bays[0], 5, 0.01, 'the south bays 5 m south of the line');
+  near(east.bays[1], -0.4, 0.01, 'the north bays 0.4 m south of it');
+  near(east.middle, 2.7, 0.06, 'the middle between the bays');
+  near(-west.middle, east.middle, 1e-9, 'both directions share it');
+  const { dashed } = roadPaint(raw.map((e, n) => ({ ...e, bays: [east, west][n].bays })), []);
+  for (const [, py] of dashed[0]) near(py, -east.middle, 1e-9, 'the centre line between the bays');
+  assert.equal(reach.size, 2, 'each edge measured once');
+  // Bays only along the start of a side don't line it.
+  const short = new DriveGraph().add(raw, [strip(0, 40, -7, -5)]);
+  assert.equal(short[0].bays, undefined, 'bays along a third of the street count for nothing');
+  console.log(`Bays at Na Petynce: middle ${east.middle.toFixed(2)} m south of OSM's line, ${carriagewayWidth({ ...raw[0], bays: east.bays }).toFixed(2)} m between them`);
 }
 
 // A one-way street of several lanes keeps them against the right kerb (Sokolská).
