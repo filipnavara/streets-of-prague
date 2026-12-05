@@ -456,8 +456,11 @@ def build_chunk(job):
                 layer[f"{i}_{j}"] = t
         # Bridges and tunnels, with where they meet the streets on the ground, for
         # ipr_terrain.py to work out their heights (structures.py).
-        found = structures.structure_ways(pickle.loads(source), tf, x["ground_ways"]) if source else []
-        out["streets"] = {"tiles": layer, "names": names, "structures": found}
+        data = pickle.loads(source) if source else None
+        found = structures.structure_ways(data, tf, x["ground_ways"]) if data else []
+        # (And the bridges' outlines over others, with their layers: structures.raised_outlines.)
+        raised = structures.raised_outlines(data, tf) if data else []
+        out["streets"] = {"tiles": layer, "names": names, "structures": found, "raised": raised}
         lap["streets"] = time.perf_counter() - t0
 
     if "parking" in wanted:

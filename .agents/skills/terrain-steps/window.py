@@ -118,6 +118,7 @@ def main():
 
     # As ipr_terrain.main from here on, for the window's tiles.
     tiles, boxes, outlines, roads, ways, water, by_water, driven = {}, {}, [], [], [], [], [], []
+    raised = []  # (the bridges' outlines over others: structures.layered_outlines)
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
     ground_edges = {}
     tram_rails = []
@@ -166,7 +167,9 @@ def main():
     for ci, cj in sorted({(a + da, b + db) for a, b in chunks for da in (-1, 0, 1) for db in (-1, 0, 1)}):
         if not layers.chunk_path(area, "streets", ci, cj).exists():
             continue
-        for way in layers.read_chunk(area, "streets", ci, cj).get("structures", []):
+        chunk = layers.read_chunk(area, "streets", ci, cj)
+        raised += chunk.get("raised", [])
+        for way in chunk.get("structures", []):
             key = json.dumps(way, sort_keys=True)
             if key not in seen and len(way["pts"]) > 1 and LineString(way["pts"]).intersects(window):
                 seen.add(key)
@@ -226,11 +229,10 @@ def main():
     print(f"  survey: {surveyed}")
     found, steep = {}, {}
     if not args.no_bridges:
-        merged = unary_union(outlines) if outlines else None
-        found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads,
+        found = structures.build(ways, structures.layered_outlines(outlines, raised), roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=[], ramps_out=steep, streets=[line for line, _ in streets.values()],
-                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines)
+                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, trams=tram_rails)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))):
             bx0, by0, bx1, by1 = pad.bounds

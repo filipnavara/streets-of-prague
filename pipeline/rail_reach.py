@@ -49,7 +49,7 @@ class RailReach(TileHeights):
             pieces = [{"kind": "rail", "pts": list(g.coords)} for o in (self.tree.query(clip) if self.tree else [])
                       for g in getattr(self.lines[o].intersection(clip), "geoms", [self.lines[o].intersection(clip)])
                       if g.geom_type == "LineString" and len(g.coords) > 1]
-            stretches = self.on_levels.rails(k, pieces, kind="rail") if self.on_levels and pieces else []
+            stretches = self.on_levels.rails(k, pieces, kind="rail", heights=self) if self.on_levels and pieces else []
             self._decks[k] = [(s["level"], LineString(s["pts"])) for s in stretches if len(s["pts"]) > 1]
         p = shapely.Point(x, y)
         for level, line in self._decks[k]:
