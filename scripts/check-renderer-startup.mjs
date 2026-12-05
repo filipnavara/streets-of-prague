@@ -16,7 +16,7 @@ for (const [specifier, loader] of [['three/webgpu', 'loadLibrary'], ['./webgpu.t
   source = source.replace(token, `${loader}()`);
 }
 const load = new Function('THREE', 'telemetry', 'navigator', 'document', 'performance', 'requestAnimationFrame',
-  'setTimeout', 'clearTimeout', 'initialView', 'sessionStorage', 'isSoftware', 'reportTrouble', 'whyWebGL', 'gpuMemoryReport', 'trackGpuMemory', 'loadLibrary', 'loadPorts', 'console', `${source}\nreturn createGameRenderer;`);
+  'setTimeout', 'clearTimeout', 'initialView', 'sessionStorage', 'isSoftware', 'reportTrouble', 'whyWebGL', 'gpuMemoryReport', 'trackGpuMemory', 'setAdapter', 'loadLibrary', 'loadPorts', 'console', `${source}\nreturn createGameRenderer;`);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -55,7 +55,7 @@ function fixture(options = {}) {
     document,
     { now: () => now }, fn => { frames.set(++frameId, fn); return frameId; },
     (fn, ms) => { timers.set(++next, { fn, ms }); return next; }, id => timers.delete(id),
-    () => 'overhead', { getItem: () => null }, () => false, () => {}, () => {}, () => '', () => {},
+    () => 'overhead', { getItem: () => null }, () => false, () => {}, () => {}, () => '', () => {}, () => {},
     () => { count.modules++; return options.module?.promise ?? Promise.resolve(library); },
     () => { count.ports++; return options.ports?.promise ?? Promise.resolve(ports); },
     { info() {}, warn() {} });
