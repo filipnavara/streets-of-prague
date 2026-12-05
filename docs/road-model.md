@@ -20,7 +20,7 @@ findings. Places within 40 m are one place. It blocks (exit 1) when:
 - a deck end hangs off its street, or a tunnel is too steep or off its line, on a car
   street (on a footway it is only listed);
 - the checks walk fewer streets than the baseline did;
-- a reported place gets worse, even under the limit.
+- a reported place gets worse by more than a quarter of a limit, even under it.
 
 `deploy-cloudflare-beta.sh` and `upload-data.sh` run it before anything is uploaded.
 `ROAD_GATE_ACCEPT="why"` lets one map through (logged in `deploy/road-gate-accepted.tsv`);
