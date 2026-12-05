@@ -517,6 +517,25 @@ it runs in the street `IN_STREET` (15 m) or more on end: a footway or a track on
 that only crosses under a deck covers a few metres of it, and the tram ramp up to
 Barrandov had 4–7 m of both its tracks laid 20–29 m down at each one
 (`scripts/check-rails.mjs` finds such gaps).
+A deck is paved as one with streets (`deckLayers`) wherever it carries a car road, in
+every tile it's in: a tile has only the streets clipped to it, and a corner of a deck with
+none of them was dark asphalt between two paved tiles (the tram ramp up to Barrandov,
+on one level with K Barrandovu). `layers.DeckRoads` marks a tile's piece of a level
+`roads` when a car road's bridge way of that level runs on the same deck, its outlines in
+the tiles round it joined up.
+Those rules still put a tram's track on a deck it only crosses under at an angle (Těšnov,
+7 m up for a few metres) and under a deck it runs on where the street there is paved as a
+street (Hlávkův most over Štvanice, 7 m down). Heights settle it (`structures.settle_levels`,
+with the tiles' heights from `tile_heights.py`): a run on one level that makes a step of
+more than 1 m with the runs either side takes their level, shortest first, if that level is
+there all along it (inside its outline), meets them within 1 m and runs on without a step
+of its own (so a tram doesn't go down into a dip under a real bridge). Runs of up to 80 m;
+one out to the tile's edge only up to 30 m and after the rest, as it goes on beyond (the foot
+of the ramp up to Barrandov had a 53 m deck run there that went down onto the ground); a
+track's ends are held by the tracks that meet it, at their ends or partway along them.
+In praha: tram steps over 0.5 m 142 → 43. What's left are mostly the bridges' own heights
+against the ground at their ends (Branické nádraží, 2–3 m; the Barrandov ramp's foot) and an
+outline at Libeň with no ways on it, flat at 223.5 m over a tram on the ground 25 m below.
 
 ## Check which game you're photographing
 

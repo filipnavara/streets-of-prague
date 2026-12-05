@@ -2223,11 +2223,12 @@ class OnLevels:
                 own.add(level)
         return sorted(own & set(levels)), sorted((near - own) & set(levels))
 
-    def rails(self, key, rails, roads=None, kind="tram"):
+    def rails(self, key, rails, roads=None, kind="tram", heights=None):
         """The stretches of a tile's tracks of `kind` on a bridge: [{level, pts}].
         A stretch over two decks at once (one bridge crossing another) is on the one it
         runs along, and one that only crosses a bridge's outline, or lies in a street on
-        the ground, is under it."""
+        the ground, is under it. With `heights` (tile_heights.TileHeights), a tram's track
+        is then settled where that left a step in it (settle_levels)."""
         shapes = self.shapes(key)
         out = []
         if not shapes:
@@ -2238,6 +2239,7 @@ class OnLevels:
         if roads:
             polys = lambda kinds: unary_union([Polygon(r[0], r[1:]).buffer(0) for k in kinds for r in roads.get(k, [])])  # noqa: E731
             on_street, on_bridge = polys([k for k in roads if k != "bridge"]), polys(["bridge"])
+        tracks = []  # [(pieces, the level of each)]
         for r in rails:
             if r["kind"] != kind or len(r["pts"]) < 2:
                 continue
@@ -2260,7 +2262,7 @@ class OnLevels:
                 if 0 < k and end < len(pieces) and sum(math.dist(pieces[n][0], pieces[n][1]) for n in range(k, end)) < IN_STREET:
                     in_street[k:end] = [False] * (end - k)
                 k = end
-            cur, cur_level = None, 0
+            chosen = []
             for (a, b, m), street in zip(pieces, in_street):
                 length = math.dist(a, b)
                 on = [lv for lv, shape in shapes if shape.contains(m)]
@@ -2286,6 +2288,26 @@ class OnLevels:
                     best = max(on, key=lambda lv: (score[lv], -lv))
                     if score[best] >= ALONG:
                         level = best
+                chosen.append(level)
+            tracks.append((pieces, chosen))
+        if heights is not None and kind == "tram" and tracks:
+            # (A deck's heights reach a few metres past its outline: only inside it, within
+            # 0.4 m, as the game lays a track on a level.)
+            outline = {lv: shape.buffer(0.4) for lv, shape in shapes}
+            for shape in outline.values():
+                shapely.prepare(shape)
+
+            def height(level, x, y):
+                if level == 0:
+                    return heights.ground(x, y)
+                if level not in outline or not outline[level].contains(shapely.Point(x, y)):
+                    return math.nan
+                h = heights.level_height(key, level, x, y)
+                return math.nan if h is None else h
+            settle_tracks(tracks, height)
+        for pieces, chosen in tracks:
+            cur, cur_level = None, 0
+            for (a, b, _), level in zip(pieces, chosen):
                 if level != cur_level:
                     if cur and cur_level:
                         out.append({"level": cur_level, "pts": cur})
@@ -2295,6 +2317,134 @@ class OnLevels:
             if cur and cur_level:
                 out.append({"level": cur_level, "pts": cur})
         return out
+
+
+# m: where a track's runs on two levels (a deck, the ground) meet, they may differ in height
+# this much; more is a step no tram climbs.
+SETTLE_STEP = 1.0
+# m: the longest run that may take its neighbours' level for it, and one out to a loose end.
+SETTLE_RUN = 80.0
+SETTLE_LOOSE = 30.0
+SETTLE_GRADE = 0.1  # and a run is no steeper than this on its new level, between two samples
+
+
+def settle_tracks(tracks, height, rounds=4):
+    """settle_levels for a tile's tracks [(pieces, levels)], in place, each track's ends held
+    by the levels of the tracks that meet it there (at a junction, at a switch partway along
+    another, where the map's next way begins): settled alone, a track ran on onto a deck up
+    to where it met one on the ground, and the step was only moved there."""
+    def key(p):
+        return (round(p[0], 1), round(p[1], 1))
+    at = defaultdict(list)  # a point: the pieces of tracks that start or end there
+    for n, (pieces, _) in enumerate(tracks):
+        for i, (a, b, *_) in enumerate(pieces):
+            at[key(a)].append((n, i))
+            at[key(b)].append((n, i))
+    for _ in range(rounds):
+        moved = False
+        for n, (pieces, levels) in enumerate(tracks):
+            if not pieces:
+                continue
+            def meet(p, n=n):
+                return sorted({tracks[m][1][i] for m, i in at[key(p)] if m != n}) or None
+            new = settle_levels([(a, b) for a, b, *_ in pieces], levels, height, meet(pieces[0][0]), meet(pieces[-1][1]))
+            if new != levels:
+                levels[:] = new
+                moved = True
+        if not moved:
+            return
+
+
+def settle_levels(pieces, levels, height, before=None, after=None):
+    """A track's levels (one a piece, `pieces` [(a, b)] end to end, 0 the ground) without
+    steps where they change: where a run on one level makes a step of more than SETTLE_STEP
+    with the runs either side, it takes their level, if that level is there all along it,
+    joins them within SETTLE_STEP and runs on without a step of its own.
+    `height(level, x, y)` in m, NaN where the level isn't. `before`, `after`: the levels of
+    the tracks the first piece's start and the last one's end meet, or None (the tile's edge,
+    a track's end).
+
+    Which level a stretch of track is on comes from the map's outlines, the ways on them and
+    the streets round it, and in places they say what can't be. A tram crossing under a
+    flyover at an angle was laid on it for its few metres there (Těšnov, 7 m up), and one
+    running in a street on a deck was put under it, on the ground 7 m down (on Štvanice,
+    where the street on Hlávkův most is paved as a street). Heights settle it: a track runs
+    on, so the shorter run is wrong. Shortest first, until nothing changes."""
+    levels = list(levels)
+    n = len(levels)
+    if n < 2:
+        return levels
+    lengths = [math.dist(a, b) for a, b in pieces]
+
+    def at(level, i, back):
+        """The height of `level` where piece i starts (i == n: where the last ends), or, where
+        the level's outline stops just short of it, a piece back (`back`) or on."""
+        p = pieces[i][0] if i < n else pieces[-1][1]
+        h = height(level, *p)
+        if math.isnan(h):
+            q = (pieces[i - 1][0] if back else pieces[i][1]) if (0 < i if back else i < n) else None
+            h = height(level, *q) if q is not None else h
+        return h
+
+    def gap(h0, h1):
+        return abs(h0 - h1) if not (math.isnan(h0) or math.isnan(h1)) else 0.0
+
+    def step(i, l0, l1):  # at the start of piece i (i == n: the end of the last)
+        if 0 < i < n:
+            return gap(at(l0, i, True), at(l1, i, False))
+        # (Against the tracks met there: the nearest of them.)
+        if i == 0:
+            return min(gap(at(m, 0, True), at(l1, 0, False)) for m in before) if before else 0.0
+        return min(gap(at(l0, n, True), at(m, n, False)) for m in after) if after else 0.0
+
+    def fits(s, e, level):
+        pts = [pieces[s][0]] + [b for _, b in pieces[s:e]]
+        hs = [height(level, x, y) for x, y in pts]
+        if any(math.isnan(h) for h in hs):
+            return False
+        return all(abs(hs[k + 1] - hs[k]) <= SETTLE_STEP + SETTLE_GRADE * lengths[s + k] for k in range(len(hs) - 1))
+
+    while True:
+        runs, s = [], 0
+        for i in range(1, n + 1):
+            if i == n or levels[i] != levels[s]:
+                runs.append((s, i))
+                s = i
+        # (And decks of two levels end to end, which can go down onto the ground only as one:
+        # under Barrandovský most's ramps a tram had a piece on one and 60 m on the other.)
+        decks, k = [], 0
+        while k < len(runs):
+            m = k
+            while m + 1 < len(runs) and levels[runs[k][0]] and levels[runs[m + 1][0]]:
+                m += 1
+            if m > k:
+                decks.append((runs[k][0], runs[m][1]))
+            k = m + 1
+        best = None
+        for s, e in runs + decks:
+            run = sum(lengths[s:e])
+            # (A run out to a loose end, the tile's edge most often, goes on beyond, and how far
+            # isn't known here: only a short one, and only once the runs inside are settled. At
+            # the foot of the tram ramp up to Barrandov a deck run of 53 m out to the edge was
+            # the shorter, and went down onto the ground; a tram crossing under a flyover at
+            # Strašnice, on the edge, stayed on it.)
+            loose = (s == 0 and not before) or (e == n and not after)
+            rank = (loose, run)
+            if run > (SETTLE_LOOSE if loose else SETTLE_RUN) or (best and rank >= best[0]):
+                continue
+            prev, nxt = levels[s - 1] if s else None, levels[e] if e < n else None
+            now = step(s, prev, levels[s]) + step(e, levels[e - 1], nxt)
+            if now <= SETTLE_STEP:
+                continue
+            options = {prev, nxt} | set(before or [] if s == 0 else []) | set(after or [] if e == n else [])
+            for level in options - {None} - set(levels[s:e]):
+                ends = [step(s, prev, level), step(e, level, nxt)]
+                if max(ends) <= SETTLE_STEP and sum(ends) < now and fits(s, e, level):
+                    best = (rank, s, e, level)
+        if best is None:
+            return levels
+        _, s, e, level = best
+        levels[s:e] = [level] * (e - s)
 
 
 def cut_ramps(all_pieces):
