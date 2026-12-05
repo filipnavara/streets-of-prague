@@ -48,7 +48,7 @@ function createLegacy(why: string, asked: boolean) {
   const name = names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) : '';
   if (names) telemetry.setGpu(name);
   if (isSoftware(name)) reportTrouble('software');
-  else if (!asked) reportTrouble('webgl');
+  else if (!asked) reportTrouble('webgl', name);
   return r;
 }
 

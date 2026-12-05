@@ -382,6 +382,15 @@ High, and choosing Ultra still turns it on anywhere. On WebGPU it doesn't step d
 when frames are slow only because they wait: when the browser or the screen holds the
 game at 30 frames a second (Chrome's Energy Saver does), a frame whose work fits in
 half the time stays at its tier.
+When the game stays slow on Lowest (Auto has gone all the way down, or the player chose
+Lowest), a card says so once per device, with tips for a phone or tablet (close other
+apps, battery saver off, let it cool down) or for a computer. On a level the player chose
+above Lowest, five windows in a row under 25 frames a second bring a card that suggests
+Auto instead (`SlowWatch` in `src/graphics.ts`, `slowHint` in `src/graphicswarning.ts`).
+The start screen warns when the game will be slow before it begins: without the graphics
+card, on the WebGL fallback (naming the reason where it is known: Chrome keeps WebGPU off
+on Samsung's Xclipse phones, Firefox on some systems, Safari and iOS before 26), or on a
+chip whose players mostly end up on Lowest (`AUTO_START`).
 In VR, Auto aims for the headset's refresh rate (60 FPS when the browser does not
 report one). It reduces street detail while you play. Headset resolution changes
 on the next VR entry; changing the page's pixel ratio cannot resize an active XR

@@ -15,7 +15,7 @@ import { MIRROR_ON } from './mirror.ts';
 import { STREAKS_ON } from './streaks.ts';
 import type { Sky } from './sky.ts';
 import { t } from './i18n.ts';
-import { slowHint } from './graphicswarning.ts';
+import { reportTrouble, slowHint } from './graphicswarning.ts';
 import * as telemetry from './telemetry.ts';
 import { startRetry } from './renderer.ts';
 import { STREET_QUALITY, STREET_TIERS } from './streetQuality.ts';
@@ -78,7 +78,8 @@ import { setAnisotropy } from './textureQuality.ts';
 // of drawing instead, the drawing counted twice: under a 30 cap there even Low read as
 // busy, and Auto still went down to Low.
 // Still too slow on Lowest for STUCK windows in a row, it tells the player once
-// (graphicswarning.ts: the game needs a better computer, and what may help).
+// (graphicswarning.ts: the game needs a better computer or phone, and what may help).
+// A level the player picked is watched the same way (SlowWatch), with a lower bar.
 // The choice is remembered; ?graphics=auto|ultra|high|medium|low|lowest overrides it for
 // one visit. ?dpr fixes only the pixel ratio, leaving the other tier settings intact.
 // WebGL keeps its startup MSAA: it cannot change that without a new renderer.
@@ -206,6 +207,48 @@ export function savedChoice(params: URLSearchParams): Choice {
   return pick(params.get('graphics')) ?? pick(saved) ?? 'auto';
 }
 
+// With a level the player chose (not Auto), nothing steps down, so this only watches: the
+// same windows of 60 frames as Auto, slow under SLOW_FPS by their trimmed mean or choppy,
+// and STUCK of them in a row tell the player once (slowHint). Frames that mostly waited
+// (a browser or screen capping the rate, WebGPU only) aren't slow.
+const SLOW_FPS = 25;
+export class SlowWatch {
+  private samples: number[] = [];
+  private worked: number[] = [];
+  private spent = 0;
+  private stalled = 0;
+  private holdUntil = 0;
+  slow = 0; // windows in a row
+
+  hold(now: number, ms: number) {
+    this.holdUntil = Math.max(this.holdUntil, now + ms);
+    this.samples.length = this.worked.length = 0;
+    this.spent = this.stalled = this.slow = 0;
+  }
+  work(ms: number, now: number) {
+    if (now >= this.holdUntil && this.worked.length < SAMPLES * 2) this.worked.push(ms);
+  }
+  // One frame's time; true once the game has been slow long enough to say so.
+  record(ms: number, now: number) {
+    if (ms > PAUSE || now < this.holdUntil) return false;
+    const limit = 1000 / SLOW_FPS;
+    this.spent += ms;
+    if (ms > limit * 2) this.stalled += ms;
+    if (ms > LONGEST) return false;
+    this.samples.push(ms);
+    if (this.samples.length < SAMPLES) return false;
+    const sorted = [...this.samples].sort((a, b) => a - b);
+    const trim = sorted.slice(SAMPLES / 10, -SAMPLES / 10);
+    const mean = trim.reduce((a, b) => a + b, 0) / trim.length;
+    const waiting = this.worked.length >= SAMPLES / 2 && [...this.worked].sort((a, b) => a - b)[this.worked.length >> 1] < sorted[sorted.length >> 1] * WAITING;
+    const slow = (mean > limit || this.stalled > this.spent * CHOPPY) && !waiting;
+    this.slow = slow ? this.slow + 1 : 0;
+    this.samples.length = this.worked.length = 0;
+    this.spent = this.stalled = 0;
+    return this.slow >= STUCK;
+  }
+}
+
 export class AutoTier {
   tier: Tier;
   private targetMs = TARGET_MS;
@@ -301,6 +344,7 @@ export class Graphics {
   reflections: Reflections = 'lights';
   private clutter: boolean | null = null; // ?clutter=on|off
   private auto: AutoTier;
+  private watch = new SlowWatch();
   private renderer: THREE.WebGLRenderer;
   private sky: Sky;
   private fixedRatio: number | null;
@@ -334,14 +378,16 @@ export class Graphics {
     this.tier = this.choice === 'auto' ? this.auto.tier : this.choice === 'custom' ? 'ultra' : this.choice;
     if (this.choice === 'custom' && !this.custom) this.custom = customFrom('ultra');
     this.apply();
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.auto.hold(performance.now(), WARMUP); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { this.auto.hold(performance.now(), WARMUP); this.watch.hold(performance.now(), WARMUP); } });
+    // A chip whose players mostly ended up on Lowest: said on the start screen.
+    if (autoStart(gpu, touch) === 'lowest') reportTrouble('weak');
   }
 
   // The level Auto is at (or would start at, with another setting chosen).
   get autoTier() { return this.auto.tier; }
 
   // The game has loaded: start judging frames after a few seconds.
-  started(now: number) { this.auto.hold(now, WARMUP); }
+  started(now: number) { this.auto.hold(now, WARMUP); this.watch.hold(now, WARMUP); }
 
   private ratio(t: Tier) { return this.fixedRatio ?? Math.min(devicePixelRatio, this.settings(t).maxRatio); }
   // What is drawn: the tier's settings, or the player's own on Custom.
@@ -493,6 +539,7 @@ export class Graphics {
       if (!this.custom) this.custom = customFrom(this.tier);
       this.tier = 'ultra';
     } else this.tier = choice;
+    this.watch.hold(performance.now(), SETTLE);
     this.apply();
   }
 
@@ -521,12 +568,16 @@ export class Graphics {
     }
     const session = this.renderer.xr.isPresenting ? this.renderer.xr.getSession() as (XRSession & { frameRate?: number }) | null : null;
     this.auto.target(this.renderer.xr.isPresenting ? 1000 / (session?.frameRate || 60) : TARGET_MS, now);
-    if (this.choice !== 'auto' || busy) return;
+    if (busy) return;
+    if (this.choice !== 'auto') {
+      if (!this.renderer.xr.isPresenting && this.watch.record(ms, now)) slowHint(this.tier === 'lowest' ? 'lowest' : 'level');
+      return;
+    }
     const capped = this.auto.capped;
     const next = this.auto.record(ms, now);
     if (this.auto.capped !== capped) telemetry.count('cappedWindows');
     if (next) { this.tier = next; this.apply(); }
-    if (this.auto.stuck >= STUCK) slowHint();
+    if (this.auto.stuck >= STUCK) slowHint('lowest');
   }
 
   // The frame that began at `began` has been handed to the GPU: on WebGPU, its work is the
@@ -536,9 +587,9 @@ export class Graphics {
     if (!device) return;
     const sent = performance.now(), auto = this.choice === 'auto';
     device.queue.onSubmittedWorkDone().then(() => {
-      const now = performance.now();
+      const now = performance.now(), work = Math.max(sent - began, now - sent);
       gpu?.(now - sent);
-      if (auto) this.auto.work(Math.max(sent - began, now - sent), now);
+      if (auto) this.auto.work(work, now); else this.watch.work(work, now);
     }, () => {});
   }
 
