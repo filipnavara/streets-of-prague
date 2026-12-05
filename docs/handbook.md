@@ -2492,6 +2492,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   with its ends known IPR's top doesn't make it one height. A bridge outline mapped over
   another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
   bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
+  A tram track running off a deck over a notch in the ground (the bridge drawn short of its
+  abutment) gets a pad at the deck's height, as a street does (`structures.track_pads`):
+  at Malešice a tram track came off its bridge onto the floor of the railway cutting it
+  crosses, 6 m down.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro

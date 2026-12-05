@@ -1556,6 +1556,143 @@ def pads(ways, streets=(), clear=None, ground=None):
     return twin_pads(out, keep_off, runs, ground)
 
 
+TRACK_PAD = 1.6  # m either side of a track that its pad reaches
+TRACK_NOTCH = 16.0  # m: the longest notch in the ground past a deck's end a track's pad fills
+TRACK_LOOK = 20.0  # m on past the deck's end where the ground is read for it
+
+
+def _onward(lines, tree, line, s0, way, length, step=0.5, forks=None):
+    """Points along a track from `s0` on `line`, `way` (+1 on along it, -1 back), every
+    `step` m out to `length`: on past the line's end onto the track that runs on from it
+    straightest (lines join up only between junctions: past a switch it's another line).
+    `forks`: a list that gets, at each switch passed, (how many points in, the line taken
+    off it and whether from its start) for each other track leaving it."""
+    out, s, d = [], s0, 0.0
+    while d < length:
+        d += step
+        s += way * step
+        if 0 <= s <= line.length:
+            out.append(line.interpolate(s).coords[0])
+            continue
+        tip = shapely.Point(line.coords[-1] if s > line.length else line.coords[0])
+        heading = np.subtract(tip.coords[0], line.interpolate(line.length - 1 if s > line.length else 1).coords[0])
+        heading = heading / (np.hypot(*heading) or 1)
+        on = []
+        for k in tree.query(tip.buffer(0.05)):
+            other = lines[k]
+            if other is line:
+                continue
+            for at_start in (True, False):
+                end = shapely.Point(other.coords[0] if at_start else other.coords[-1])
+                if end.distance(tip) > 0.05:
+                    continue
+                q = other.interpolate(1 if at_start else other.length - 1).coords[0]
+                go = np.subtract(q, tip.coords[0])
+                on.append((float(go @ heading) / (np.hypot(*go) or 1), other, at_start))
+        on.sort(key=lambda o: -o[0])
+        if not on or on[0][0] < 0.7:
+            break
+        if forks is not None:
+            forks += [(len(out), other, at_start) for cos, other, at_start in on[1:] if cos > 0]
+        _, line, at_start = on[0]
+        way, s = (1, 0.0) if at_start else (-1, line.length)
+        d -= step
+    return np.array(out).reshape(-1, 2)
+
+
+def _to_deck(lines, tree, line, s0, way, h, ground, budget, start=None):
+    """The track from `s0` on `line` (`way` on) out to where the ground along it meets the
+    deck's height `h` and stays with it 2 m on, within `budget` m, as points (from `start`,
+    if given), with those of each branch leaving it before there that meets the deck too
+    (a list of paths), or None where the ground doesn't meet it."""
+    forks = []
+    pts = _onward(lines, tree, line, s0, way, budget + 2.0, forks=forks)
+    if len(pts) < 4:
+        return None
+    hs = np.asarray(ground(pts[:, 0], pts[:, 1]), float)
+    if np.isnan(hs).any():
+        return None
+    near = np.abs(hs - h) <= STEP
+    met = [i for i in range(len(near) - 3) if near[i:i + 4].all() and 0.5 * (i + 1) <= budget]
+    if not met:
+        return None
+    paths = [[*([start] if start is not None else []), *pts[:met[0] + 2]]]
+    # (Each branch off a switch on the way: at Letná one leaves the track a few metres off
+    # the deck, and where it left the pad it dropped 2.5 m to the ground beside.)
+    for n, other, at_start in forks:
+        if n > met[0]:
+            continue
+        branch = _to_deck(lines, tree, other, 0.0 if at_start else other.length, 1 if at_start else -1, h, ground,
+                          budget - 0.5 * n, start=pts[n - 1] if n else start)
+        if branch:
+            paths += branch
+    return paths
+
+
+def track_pads(pieces, lines, ground, streets=()):
+    """Where a tram track runs off a bridge's deck onto ground that's off the
+    deck's height for a few metres only (a notch: the bridge drawn short of its abutment,
+    the terrain model's slope down into the cutting it crosses running on past it): the
+    ground along the track brought to the deck, [(polygon, height)], as pads() does for a
+    street. At Malešice only one of the two tram tracks over the railway cutting is a bridge
+    in the map; the other comes off the deck over the cutting's floor, 6 m down, and runs
+    8 m on it before the ground rises to the deck. Elsewhere the ground at a deck's end is
+    low for a metre (Výtoň, Letná, Smíchov), and a tram running off it took the drop.
+
+    `lines`: the tracks; `ground(xs, ys)`; `streets`: the car streets on the ground, (line,
+    half width): a tram in one takes the street's carriageway with it, as wide as it is (a
+    strip under the tracks alone stood 4 m over the rest of the road at Letná, where the
+    tram comes off its bridge a few degrees off the link road's line and its pad). Only where the
+    ground past the end comes back within STEP of the deck within TRACK_NOTCH: a track
+    that runs on under the deck, or down off a viaduct onto lower ground, has no notch.
+    The railway gets none (ipr_terrain): its ground mostly ramps up to the deck already,
+    and a pad there put a step at each of the pad's ends."""
+    decks = [p for p in pieces if p.kind == "bridge" and p.level > 0]
+    if not decks or not lines:
+        return []
+    tree, lines_tree = STRtree([p.shape for p in decks]), STRtree(lines)
+    street_tree = STRtree([line for line, _ in streets]) if len(streets) else None
+    out = []
+    for line in lines:
+        for k in tree.query(line, predicate="intersects"):
+            deck = decks[k]
+            inside = line.intersection(deck.shape)
+            for part in shapely.get_parts(inside):
+                if part.geom_type != "LineString" or part.length < 2:
+                    continue
+                for end in (shapely.Point(part.coords[0]), shapely.Point(part.coords[-1])):
+                    if deck.shape.exterior.distance(end) > 0.5:
+                        continue  # (the track ends on the deck)
+                    s0 = line.project(end)
+                    way = 1 if line.project(part.interpolate(0.5, normalized=True)) < s0 else -1
+                    back = line.interpolate(s0 - way * 1.0)
+                    h = float(deck.height(np.array([back.x]), np.array([back.y]))[0])
+                    if not np.isfinite(h):
+                        continue
+                    first = _onward(lines, lines_tree, line, s0, way, 0.5)
+                    if not len(first) or abs(float(ground(first[:, 0], first[:, 1])[0]) - h) <= STEP:
+                        continue
+                    # (Out to where the ground meets the deck and stays with it 2 m on: not a
+                    # sliver of the other track's pad, with the cutting's floor carrying on past
+                    # it. On past a switch, and along the branches leaving it.)
+                    paths = _to_deck(lines, lines_tree, line, s0, way, h, ground, TRACK_NOTCH, start=end.coords[0])
+                    if not paths:
+                        continue
+                    # (And PAD_INTO back under the deck.)
+                    under = _onward(lines, lines_tree, line, s0, -way, PAD_INTO)
+                    paths[0] = [*under[::-1], *paths[0]]
+                    ribbons = [LineString(p) for p in paths if len(p) >= 2]
+                    strip = unary_union([r.buffer(TRACK_PAD, cap_style="flat") for r in ribbons])
+                    if street_tree is not None:
+                        for n in street_tree.query(strip, predicate="intersects"):
+                            line_n, half = streets[n]
+                            if line_n.buffer(half).intersects(strip):
+                                strip = unary_union([strip, *(r.buffer(half + 1.0, cap_style="flat") for r in ribbons)])
+                    if not strip.is_empty and strip.area > 1:
+                        out.append((strip, h))
+    return out
+
+
 def pit(area, height, ground, step=2.0):
     """Whether the ground in `area` lies TWIN_PIT or more under `height` anywhere, on a
     `step` m grid (or at a point inside it, if it's too small for one)."""
@@ -2551,7 +2688,7 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
-def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, trams=()):
+def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, trams=(), pieces_out=None):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -2564,6 +2701,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     `tracks`: the railway lines (see own_profile). `tracks_out`: an optional list that
     gets the stretches of them along railway bridges, {level, pts} (for OnLevels.rails).
     `trams`: the tram lines (own_profile: the ends of a bridge of their own).
+    `pieces_out`: an optional list that gets the pieces, with their levels (see track_pads).
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
@@ -2596,6 +2734,8 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
         tracks_out.extend({"level": p.level, "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]}
                           for p in all_pieces if p.level > 0 for line in p.tracks)
     print(f"  {len(all_pieces)} bridge and tunnel pieces on up to {deepest} levels either way")
+    if pieces_out is not None:
+        pieces_out.extend(all_pieces)
     heights = rasterise(all_pieces, tiles, N, T, step, gx0, gy0)
     if companions:
         # A whole-level union can change ring ordering and simplification far

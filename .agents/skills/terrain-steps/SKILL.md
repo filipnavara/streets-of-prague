@@ -370,6 +370,29 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   (layer 2) over Záběhlická's (layer 1) was one deck at the street's height, and the
   railway was laid on it, 8.3 m under the track coming onto it. Adding a field to the
   streets layer needs it rebuilt: `build_tiles.py praha --layers streets`.
+- A tram track running off a deck gets a pad of its own, as a street does
+  (`structures.track_pads`, applied before the streets' pads): where the ground past the
+  deck's end is more than `STEP` off the deck and comes back to it, for 2 m on end, within
+  `TRACK_NOTCH` (16 m), a strip `TRACK_PAD` either side of the track at the deck's height,
+  from `PAD_INTO` under the deck to there. Followed on past a switch onto the track running
+  on straightest, and along each branch leaving it on the way that meets the deck too. A
+  tram in a car street takes the street's width with it: at Letná (50.0938, 14.4164) the
+  tram comes off Čechův most's approach a few degrees off the link road's line and its
+  pad, and kept off the street, the step stayed 2.5 m; a strip under the tracks alone would
+  have stood 4 m over the rest of the road. At Malešice only one of the two tram tracks
+  over the railway cutting is a bridge in the map: the other came off the deck onto the
+  cutting's floor, 6 m down, for 8 m (all four steps there went). On windows: Letná's
+  worst step 3.9 → 1.6 m, the streets round them no rougher (`check-road-flatness.mjs`).
+  Not the railway's tracks (`ipr_terrain.py` passes the trams only). At most of its deck
+  ends the ground ramps up to the deck over a metre or two and then stays a few tenths
+  under it: the pad flattened the ramp and left a step of 0.5–1.5 m at its ends, inside
+  the pad or within a metre of its edge, where the ramp had none. City-wide that was
+  railway breaks over 0.5 m 73 → 173 for 11 joins fewer. A 0.3 m or 0.5 m meet, or
+  asking for the ground to stay over `STEP` off for the first 2 m, each left Vršovice
+  (50.0683, 14.4367) worse than no pads and gave back most of the 14 joins the pads took
+  near Hostivař (50.0530, 14.5354), where the deck lies under the ground beside it and the
+  pad lowers it. What tells those two apart is the deck level's lattice at its edge, not
+  the ground's profile.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in
