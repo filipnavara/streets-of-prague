@@ -93,6 +93,9 @@ export function dressLoading(root: HTMLElement) {
   addEventListener('resize', place);
   el('div', 'ls-stripe', root);
   el('div', 'ls-band', root);
+  // The wedge again, in front of the stripe and band, as far down as the menu reaches
+  // (--menu-end, startscreen.ts), so the menu's lines are never printed over them.
+  el('div', 'ls-wedge', el('div', 'ls-cover', root));
   const title = el('div', 'ls-title', root);
   title.innerHTML = '<span data-t>Streets</span><span data-t>of Prague</span>';
   const status = root.querySelector('#loading-text');

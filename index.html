@@ -315,6 +315,8 @@
       .ls-face img { height: 100%; width: auto; clip-path: polygon(0 -50%, 100% -50%, 100% 22%, 94% 100%, 6% 100%, 0 22%); }
       .ls-stripe { position: absolute; left: 0; right: 0; bottom: 21vh; height: 1.4vh; background: var(--poster-paper); transform-origin: left; transform: rotate(-4deg) scaleX(1.2); }
       .ls-band { position: absolute; left: -5%; right: -5%; bottom: -14vh; height: 36vh; background: var(--poster-red); transform: rotate(-4deg); box-shadow: 0 -2vh 0 var(--poster-black); }
+      .ls-cover { position: absolute; inset: 0; clip-path: polygon(0 0, 100% 0, 100% calc(var(--menu-end, 0px) - 100vw * 0.07), 0 var(--menu-end, 0px)); }
+      #loading.menu-low #loading-text { color: var(--poster-paper); }
       .ls-title { position: absolute; left: 5vw; top: calc(6 * var(--u) + 0.25 * var(--slack)); display: flex; flex-direction: column; font: calc(13 * var(--u))/0.82 'Bebas Neue', sans-serif; letter-spacing: 0.01em; color: var(--poster-paper); text-shadow: calc(0.6 * var(--u)) calc(0.6 * var(--u)) 0 var(--poster-red); }
       .ls-title span + span { color: var(--poster-red); text-shadow: calc(0.6 * var(--u)) calc(0.6 * var(--u)) 0 var(--poster-black); }
       #loading-text { position: absolute; left: 5vw; bottom: 5vh; font: 5vh/1 'Bebas Neue', sans-serif; color: var(--poster-black); transform: rotate(-4deg); transform-origin: left; }
@@ -343,9 +345,9 @@
       @keyframes ls-fade { from { opacity: 0; } }
       @media (prefers-reduced-motion: reduce) { #loading, #loading * { animation: none !important; } }
       /* The start screen's choices (src/startscreen.ts), over the wedge at the left. */
-      .ls-start { position: absolute; z-index: 2; left: 5vw; top: calc(31 * var(--u) + 0.25 * var(--slack)); width: calc(57 * var(--u)); display: flex; flex-direction: column; gap: var(--u); font: max(calc(2.2 * var(--u)), 11px)/1.1 'Bebas Neue', sans-serif; color: var(--poster-paper);
+      .ls-start { position: absolute; z-index: 2; left: 5vw; --top: calc(31 * var(--u) + 0.25 * var(--slack)); top: var(--top); width: calc(57 * var(--u)); display: flex; flex-direction: column; gap: var(--u); font: max(calc(2.2 * var(--u)), 11px)/1.1 'Bebas Neue', sans-serif; color: var(--poster-paper);
         /* Runs down to the bottom of the screen and scrolls when the menu is taller than that. The padding keeps the shadows, outlines and the news link's offset from being cut off. */
-        bottom: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0.5em 1em 1em; margin: -0.5em 0 0 -1em; }
+        max-height: calc(100% - var(--top) - 1em); overflow-y: auto; overscroll-behavior: contain; padding: 0.5em 1em 1em; margin: -0.5em 0 0 -1em; }
       /* Each choice is one line, its name and what is picked, so the menu stays short and on
          the dark wedge. Pressing the line opens its buttons under it. */
       .ls-row { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); align-items: center; column-gap: var(--u); }
@@ -557,7 +559,7 @@
       @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
         .ls-wedge { clip-path: polygon(0 0, 64% 0, 56% 100%, 0 100%); }
         .ls-title { top: 5vh; }
-        .ls-start { top: 28vh; width: 52vw; gap: 3px; font-size: 10px; }
+        .ls-start { --top: 28vh; width: 52vw; gap: 3px; font-size: 10px; }
         .ls-go { font-size: 15px; margin-top: 2px; }
         .ls-row { grid-template-columns: 52px minmax(0, 1fr); column-gap: 8px; }
         .ls-face:nth-child(1) { display: none; }
@@ -568,10 +570,14 @@
       @media (max-aspect-ratio: 4/5) {
         #loading { --u: 1svh; --slack: 0px; }
         .ls-title { top: 5svh; font-size: 17vw; line-height: 0.9; }
-        .ls-start { width: 90vw; top: calc(8svh + 31vw); bottom: calc(100% - 100svh); font-size: min(2.2svh, 4vw); }
+        .ls-start { width: 90vw; --top: calc(8svh + 31vw); max-height: calc(100svh - var(--top) - 1em); font-size: min(2.2svh, 4vw); }
         /* An open row's choices get the full width, so most fit on one line. */
         .ls-chips { grid-column: 1 / -1; }
         .ls-wedge { clip-path: polygon(0 0, 100% 0, 100% 60%, 0 76%); }
+        /* Here the wedge ends above the stripe, so its front copy is the full width, and only
+           from the stripe down, which leaves the figure in view. */
+        .ls-cover .ls-wedge { clip-path: none; }
+        .ls-cover { clip-path: polygon(0 77vh, 100% calc(77vh - 100vw * 0.07), 100% calc(max(77vh, var(--menu-end, 0px)) - 100vw * 0.07), 0 max(77vh, var(--menu-end, 0px))); }
         .ls-cast { right: -6vw; height: 28svh; }
         .ls-sun { display: none; } /* the wedge covers its sky; it would only show through as a grey disc */
         .ls-face:nth-child(1), .ls-face:nth-child(3) { display: none; }
