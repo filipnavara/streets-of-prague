@@ -22,7 +22,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
 const { roadPaint } = await import('../src/ground.ts');
-const { carriagewayWidth } = await import('../src/laneMiddle.ts');
+const { measureStreets } = await import('../src/laneMiddle.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
 const { loadKit } = await import('../src/figures.ts');
@@ -84,26 +84,48 @@ for (const [what, over] of [
   near(s.east.middle, (6.86 - 2 - 2.24) / 2, 1e-9, 'a parking lane on the south side');
 }
 
-// TSK's parking bays along both kerbs (as at Na Petynce: the north bay reaches past OSM's
-// line). The carriageway is the street between them, wherever the tiles cut the bays.
+// Where the technical map has the carriageway, the middle is measured across the street
+// all along it: here the surveyed street drifts 3 m south of OSM's line from one end to
+// the other (as Na Petynce does), cut at x = 60 as a tile's edge cuts it, with TSK's bays
+// along both kerbs, the north ones drawn half a metre off. The lanes and the centre line
+// follow the street's middle less a parallel bay's depth (2.1 m) either side.
 {
-  const strip = (x0, x1, y0, y1) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
-  const bays = [strip(0, 60, -0.4, 2.3), strip(60, LENGTH, -0.4, 2.3), strip(0, LENGTH, -7, -5)]; // cut at x = 60
-  const kerb = Object.assign([6.86, 2.24], { back: [2.26, 6.75] });
-  const g = new DriveGraph(), reach = new Map();
-  const raw = street({ kerb }).raw;
-  const [east, west] = g.add(raw, bays, reach);
-  near(east.bays[0], 5, 0.01, 'the south bays 5 m south of the line');
-  near(east.bays[1], -0.4, 0.01, 'the north bays 0.4 m south of it');
-  near(east.middle, 2.7, 0.06, 'the middle between the bays');
-  near(-west.middle, east.middle, 1e-9, 'both directions share it');
-  const { dashed } = roadPaint(raw.map((e, n) => ({ ...e, bays: [east, west][n].bays })), []);
-  for (const [, py] of dashed[0]) near(py, -east.middle, 1e-9, 'the centre line between the bays');
-  assert.equal(reach.size, 2, 'each edge measured once');
-  // Bays only along the start of a side don't line it.
-  const short = new DriveGraph().add(raw, [strip(0, 40, -7, -5)]);
-  assert.equal(short[0].bays, undefined, 'bays along a third of the street count for nothing');
-  console.log(`Bays at Na Petynce: middle ${east.middle.toFixed(2)} m south of OSM's line, ${carriagewayWidth({ ...raw[0], bays: east.bays }).toFixed(2)} m between them`);
+  const quad = (x0, x1, y0a, y1a, y0b, y1b) => [[[x0, y0a], [x1, y0b], [x1, y1b], [x0, y1a]]];
+  const at = (x, y0, y1) => y0 + (y1 - y0) * x / LENGTH;
+  const road = (x0, x1) => quad(x0, x1, at(x0, -9, -6), at(x0, 1.5, 4.5), at(x1, -9, -6), at(x1, 1.5, 4.5));
+  const roads = [road(0, 60), road(60, LENGTH)];
+  // South bays 2 m deep along the kerb; north ones drawn 0.5 m into the pavement, 2.2 m across.
+  const bays = [quad(0, LENGTH, at(0, -9, -6), at(0, -7, -4), at(LENGTH, -9, -6), at(LENGTH, -7, -4)),
+    quad(0, LENGTH, at(0, -0.2, 2.8), at(0, 2, 5), at(LENGTH, -0.2, 2.8), at(LENGTH, 2, 5))];
+  const measured = new Map(), g = new DriveGraph(), box = [-100, -100, LENGTH + 100, 100];
+  const raw = street({ kerb: [7, 3] }).raw;
+  measureStreets(raw, { roads, bays, box }, measured);
+  const [east, west] = g.add(raw, measured);
+  assert(east.carriageway && west.carriageway, 'the street is measured');
+  near(east.carriageway.width, 6.3, 0.05, 'the width between the bays (10.5 m less 2.1 m each side)');
+  // Halfway between the bays' standard depths at each point: from 3.25 m south to 0.25 m south.
+  for (const x of [20, 60, 100]) {
+    const want = (at(x, -9, -6) + 2 + at(x, 1.5, 4.5) - 2) / 2;
+    const c = east.carriageway.pts.reduce((b, p) => (Math.abs(p[0] - x) < Math.abs(b[0] - x) ? p : b));
+    near(c[1], want, 0.15, `the middle at x = ${x}`);
+    const lane = east.path.at(x).y, back = west.path.at(LENGTH - x).y;
+    near((lane + back) / 2, want, 0.15, `the lanes either side of it at x = ${x}`);
+  }
+  near(west.middle, -east.middle, 1e-9, 'both directions share it');
+  assert.equal(measured.size, 2, 'each street measured once');
+  // The paint draws its centre line along the measured middle.
+  const piece = (e, r) => ({ ...r, carriageway: { width: e.carriageway.width, middle: 0 }, centre: [e.carriageway.pts] });
+  const { dashed } = roadPaint([piece(east, raw[0]), piece(west, raw[1])], []);
+  assert.equal(dashed.length, 1, 'one centre line');
+  assert.deepEqual(dashed[0], east.u < east.v ? east.carriageway.pts : west.carriageway.pts, 'the centre line on the middle');
+  // Without the survey under most of the line, or with the street reaching to the edge of
+  // the tiles surveyed, the kerbs' rule.
+  for (const [what, survey] of [['a survey under a third of the street', { roads: [road(0, 40)], bays, box }],
+    ['a street reaching the edge of the survey', { roads, bays, box: [-10, -100, LENGTH + 100, 100] }]]) {
+    const m = new Map(), off = new DriveGraph().add((measureStreets(raw, survey, m), raw), m);
+    assert.equal(off[0].carriageway, undefined, `${what}: OSM's line and the kerbs`);
+  }
+  console.log(`Surveyed street: middle ${east.carriageway.pts[3][1].toFixed(2)} m at x = ${east.carriageway.pts[3][0].toFixed(0)}, ${east.carriageway.pts.at(-4)[1].toFixed(2)} m at x = ${east.carriageway.pts.at(-4)[0].toFixed(0)}, ${east.carriageway.width.toFixed(2)} m wide`);
 }
 
 // A one-way street of several lanes keeps them against the right kerb (Sokolská).
