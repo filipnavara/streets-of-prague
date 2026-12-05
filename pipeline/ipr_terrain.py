@@ -764,10 +764,10 @@ def main() -> None:
         print(f"  survey: {surveyed}")
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
-    way_levels, rail_levels, steep = [], [], {}
+    way_levels, rail_levels, steep, bridge_pieces = [], [], {}, []
     found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
-                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails)
+                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails, pieces_out=bridge_pieces)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -779,7 +779,19 @@ def main() -> None:
         # mostly, so the lattice alone couldn't say it).
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         lifted = 0
-        for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=sampler(tiles, N, T, step, gx0, gy0, labels))):
+        street_pads = structures.pads(ways, list(streets.values()), ground=sampler(tiles, N, T, step, gx0, gy0, labels))
+        # And the tracks' last metres where they run off a deck over a notch in the ground
+        # (structures.track_pads): first, so a street's own pad has the last word on the
+        # lattice; a tram's in a car street takes the street's width with it. Trams only:
+        # at a railway's deck ends the ground mostly ramps up to the deck over a metre or
+        # two and stays a few tenths under it, and a pad there left a step at each of its
+        # ends where the ramp had none (railway breaks over 0.5 m: 73 → 173 city-wide, for
+        # 11 joins fewer).
+        merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None
+        track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
+        on_tracks = structures.track_pads(bridge_pieces, track_lines, sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()))
+        print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
+        for n_pad, (pad, height) in enumerate(on_tracks + street_pads):
             bx0, by0, bx1, by1 = pad.bounds
             for i in range(math.floor((bx0 - gx0) / T), math.floor((bx1 - gx0) / T) + 1):
                 for j in range(math.floor((by0 - gy0) / T), math.floor((by1 - gy0) / T) + 1):
