@@ -27,15 +27,19 @@ Per tile, over the tile and its margin, on a grid of CELL m:
    lifted onto its deck doesn't leave a cliff at its kerb.
 
 Then, on the ground as the tile pass builds it (`accept`, from `tin_tiles.surface`): each
-patch of change is kept only if no car street through it, or within REACH m, rides worse
-at any place on its line by more than WORSE of a limit: its change of grade over 3 m, its
-dip over 12 m, its lean edge to edge, as the road check measures them. Else the ground
-without the road model is put back there. Each tile decides over its square and margin, so a
-patch that runs into a neighbour can be kept on one side and put back on the other.
+patch of change is kept only if no car street rides worse for it: at any place on its line
+worse by more than WORSE of a limit in any of the road check's measures, charged to every
+patch that measure reads there. Checked again after each round of putting patches back,
+until no street is worse; and a patch that moves the ground at a car street's deck end
+is put back (the deck's end stays where the tile pass pinned it). Each tile decides over
+its square and margin; with `--road-refused`, a tile that kept a patch its neighbour put
+back is built again with it put back, so a patch that runs over a seam is kept or put
+back on both sides.
 
 Not solved: the ground under the map's decks (`under`: bridge outlines and the ways on
-decks). Both scans can see the deck there (the LiDAR keeps a short deck over a cutting as
-ground: 5. května over Kongresová), and the solve took the road under it up to the deck.
+decks, an edge's stretches on a deck included). Both scans can see the deck there (the
+LiDAR keeps a short deck over a cutting as ground: 5. května over Kongresová), and the
+solve took the road under it up to the deck. Nor is any change carried in under a deck.
 
 Cells nobody saw and the scans don't agree on get no measurement and follow the surface:
 a hole in the scan, under trees, is smoothed over from the road round it."""
@@ -44,7 +48,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
-from scipy.ndimage import binary_dilation, distance_transform_edt, grey_dilation, label, map_coordinates, maximum_filter, minimum_filter, zoom
+from scipy.ndimage import binary_dilation, distance_transform_edt, label, map_coordinates, maximum_filter, minimum_filter
 
 CELL = 2          # samples of the 0.5 m target per cell: the solve's grid is 1 m
 PAVEMENT = 5.0    # m past the carriageway that paved ground is solved with it
@@ -64,10 +68,7 @@ DOWN = 2.0        # m: the most the road is lowered (more is a road under a roof
 BIG = 2.0         # m: moves this large are listed in the stats, to look at
 PATCH = 0.15      # m: a change this large is a patch, judged by itself (`accept`)
 BEND = 0.03       # /m: the change of grade over 3 m that a ride feels (the ride scenarios' limit)
-DIP = 1.5         # m: a dip or crest over 12 m (the road check's limit)
-LEAN = 0.15       # leaning across, kerb to kerb (the road check's limit)
 WORSE = 0.25      # of a limit: a patch making a street this much worse is put back (the gate's)
-REACH = 8.0       # m past a patch that its streets are measured (the cliff where it ends)
 INSET = 0.75      # m in from a kerb that the lean is taken (the road check's)
 END = 4.0         # m from a street's ends left unmeasured (or its width: a junction)
 
@@ -188,10 +189,20 @@ def fit(road, lidar, dsm, city, land, cut, under=None):
     return z, which
 
 
+# What the road check (scripts/check-road-flatness.mjs) measures along a car street, each
+# with its limit there, and how far along the street (m either side) it reads the ground.
+LIMITS = dict(bend=BEND, step=1.0, bump=0.5, lean=15.0, crown=1.0, twist=12.0, wave2=0.3, wave5=0.6, wave12=1.5)
+JOIN = 1.0  # m: a step at a deck's end (the deck check's limit)
+READS = dict(bend=3, step=2, bump=3, lean=2, crown=0, twist=6, wave2=2, wave5=5, wave12=12)
+
+
 def _samples(lines, frame):
-    """The car streets' lines sampled every metre: for each line, (rows, cols) on the grid
-    `frame` = (x0, y0, dx, dy) of its middle and of its two edges, the width between the
-    edges, and which samples are clear of its ends."""
+    """The car streets' lines sampled every metre, as the road check samples them: for each
+    line, the (rows, cols) on the grid `frame` = (x0, y0, dx, dy) of lines a metre apart
+    across it from edge to edge (its edges INSET in from the kerbs, or half the width; the
+    middle is row `mid`), the width edge to edge and the left edge's distance from the
+    middle, and which samples are clear of its ends (END m, or the width: at a junction the
+    edges lie across the other street)."""
     x0, y0, dx, dy = frame
     out = []
     for pts, kl, kr, width in lines or []:
@@ -204,7 +215,7 @@ def _samples(lines, frame):
         pts = np.vstack([pts[:1], pts[1:][keep]])
         seg, ln = seg[keep], ln[keep]
         cum = np.concatenate([[0], np.cumsum(ln)])
-        if cum[-1] < 13:
+        if cum[-1] < 2 * max(END, width) + 3:
             continue
         t = np.arange(0, cum[-1], 1.0)
         k = np.clip(np.searchsorted(cum, t, side="right") - 1, 0, len(seg) - 1)
@@ -212,93 +223,190 @@ def _samples(lines, frame):
         p = pts[k] + seg[k] * f[:, None]
         u = seg[k] / ln[k][:, None]
         n = np.c_[-u[:, 1], u[:, 0]]  # to the left
-        at = lambda q: ((q[:, 1] - y0) / dy, (q[:, 0] - x0) / dx)
-        # As the road check: the edges INSET in from the kerbs (or half the width), and
-        # nothing within END m (or the width) of the street's ends: at a junction the
-        # edges lie across the other street.
         half = max(1.0, width / 2)
         l, r = max(0.5, min(kl, half) - INSET), max(0.5, min(kr, half) - INSET)
+        offs = np.unique(np.r_[-r, np.arange(-np.floor(r), np.floor(l) + 1), l])
+        q = p[None, :, :] + offs[:, None, None] * n[None, :, :]
+        rows, cols = (q[..., 1] - y0) / dy, (q[..., 0] - x0) / dx
         inner = (t >= max(END, width)) & (t <= cum[-1] - max(END, width))
-        out.append((at(p), at(p + n * l), at(p - n * r), l + r, inner))
+        out.append(dict(rows=rows, cols=cols, mid=int(np.flatnonzero(offs == 0)[0]), width=l + r, left=l,
+                        inner=inner, x=p[:, 0], y=p[:, 1]))
     return out
 
 
-def _scores(z, samples):
-    """How each sample rides on surface `z`: its change of grade over 3 m, its dip over
-    12 m and its lean, each over its limit (1 is at the limit), as three arrays."""
-    out = []
-    for mid, left, right, width, inner in samples:
-        h = map_coordinates(z, mid, order=1, mode="constant", cval=np.nan)
-        hl = map_coordinates(z, left, order=1, mode="constant", cval=np.nan)
-        hr = map_coordinates(z, right, order=1, mode="constant", cval=np.nan)
-        across = np.abs(hl - hr) / width / LEAN
-        lean = np.full(h.shape, np.nan)  # the middle value over 5 m, as the road check's
-        if len(h) >= 5:
-            lean[2:-2] = np.median(np.lib.stride_tricks.sliding_window_view(across, 5), axis=1)
-        h = np.where(inner, h, np.nan)
-        bend = np.full(h.shape, np.nan)
-        bend[3:-3] = np.abs(h[6:] - 2 * h[3:-3] + h[:-6]) / 9 / BEND
-        dip = np.full(h.shape, np.nan)
-        dip[6:-6] = np.abs(h[6:-6] - (h[12:] + h[:-12]) / 2) / DIP
-        out.append((bend, dip, np.where(inner, lean, np.nan)))
-    return out
+def _heights(z, sm):
+    """Surface `z` at line `sm`'s points (one of `_samples`')."""
+    return map_coordinates(z, [sm["rows"].ravel(), sm["cols"].ravel()], order=1, mode="constant", cval=np.nan).reshape(sm["rows"].shape)
 
 
-def accept(before, after, lines, frame):
+def _scores(h, sm):
+    """How line `sm` rides on heights `h` at its points (`_heights`): each of LIMITS'
+    measures at each sample, over its limit (1 is at the limit; NaN where it isn't
+    measured)."""
+    inner = sm["inner"]
+    n = h.shape[1]
+    nan = lambda: np.full(n, np.nan)
+    across = (h[-1] - h[0]) / sm["width"] * 100  # left edge minus right edge
+    lean = nan()
+    if n >= 5:
+        lean[2:-2] = np.median(np.lib.stride_tricks.sliding_window_view(across, 5), axis=1)
+    h = np.where(inner[None, :], h, np.nan)
+    mid, L, R = h[sm["mid"]], h[-1], h[0]
+    out = {}
+    with np.errstate(invalid="ignore"):
+        b = nan()
+        b[3:-3] = np.abs(mid[6:] - 2 * mid[3:-3] + mid[:-6]) / 9
+        out["bend"] = b
+        st = nan()
+        for x in (mid, L, R):
+            d = np.abs(np.diff(x))  # d[k-1] = x[k] - x[k-1]
+            beside = np.fmax(np.r_[np.nan, d[:-1]], np.r_[d[1:], np.nan])
+            v = np.r_[np.nan, d - np.fmin(d, np.nan_to_num(beside))]
+            st = np.fmax(st, v)
+        out["step"] = st
+        bu = nan()
+        bu[3:-3] = np.abs(mid[3:-3] - (mid[:-6] + mid[6:]) / 2)
+        out["bump"] = bu
+        le = np.where(inner, lean, np.nan)
+        out["lean"] = np.abs(le)
+        out["crown"] = np.abs(mid - (L + (R - L) * sm["left"] / sm["width"]))
+        tw = nan()
+        tw[4:] = np.abs(le[4:] - le[:-4])
+        out["twist"] = tw
+        for w in (2, 5, 12):
+            v = np.full(h.shape, np.nan)
+            if n > 2 * w:
+                v[:, w:-w] = np.abs(h[:, w:-w] - (h[:, :-2 * w] + h[:, 2 * w:]) / 2)
+            out[f"wave{w}"] = np.fmax.reduce(v, axis=0)
+    return {k: v / LIMITS[k] for k, v in out.items()}
+
+
+def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     """`after` (the ground with the road model) with each patch of change put back to
-    `before` (the ground without it) where a car street through it, or within REACH m of
-    it, rides worse: any one place on its line worse by WORSE of a limit in its change of
-    grade, its dip or its lean. Measured on the ground as it is built, after the blends
+    `before` (the ground without it) where a car street rides worse for it: any one place
+    on its line worse by WORSE of a limit in any of the road check's measures (LIMITS).
+    The place is charged to the patches it reads (READS m along, edge to edge across) that
+    taking back would mend it (by half of how much worse it is, or WORSE), or to all of
+    them if no one alone would. Measured on the ground as it is built, after the blends
     near walls and outlines (where a road lifted onto a deck the map doesn't have meets
-    the ground the blend put back, in a cliff). `frame` = (x0, y0, dx, dy) of the grid.
-    Returns (ground, refused, back): `refused` a row per patch put back (cells, how much
-    worse in limits, where (x, y), the measure, its value before and after over its limit,
-    the patch's worst before and after), `back` how much of `before` the ground takes (1 in
-    a patch put back, fading over CARRY m round it)."""
+    the ground the blend put back, in a cliff), and again after each round of putting
+    back, until no street is worse for a patch still kept. A patch is the change over
+    PATCH m and 2 m round it, put back whole, so it leaves no step. `forced`: cells whose
+    patches are put back anyway (a neighbouring tile's refusals, so both sides of a seam
+    agree). `joins`: where a car street comes off a deck onto the ground, (x, y): a patch
+    that moves the ground there by more than WORSE of the deck join's limit (JOIN) opens a
+    step at the deck's end, which stays where it was, and is put back. `info`, a dict, is
+    given "kept": the patches kept. `frame` = (x0, y0, dx, dy) of the grid. Returns
+    (ground, refused, back):
+    `refused` a row per patch put back (cells, how much worse in limits, where (x, y), the
+    measure, its value before and after over its limit), `back` 1 where `before` was put
+    back."""
     cell = abs(frame[2])
     change = np.nan_to_num(after - before)
     moved = np.abs(change) > PATCH
-    if not moved.any() or not lines:
-        return after, [], np.zeros(after.shape)
+    none = (after, [], np.zeros(after.shape))
+    if info is not None:
+        info["kept"] = None
+    if not moved.any():
+        return none
     grow = max(1, int(round(2 / cell)))
     patches, n = label(binary_dilation(moved, iterations=grow), structure=np.ones((3, 3)))
-    near = grey_dilation(patches, size=2 * int(round(REACH / cell)) + 1)
-    samples = _samples(lines, frame)
     worst = np.zeros(n + 1)
-    top_b, top_a = np.zeros(n + 1), np.zeros(n + 1)
-    where = {}
+    why = {}
+    if forced is not None and forced.any():
+        for pid in np.unique(patches[forced & (patches > 0)]):
+            worst[pid], why[pid] = np.inf, [None, None, "seam", None, None]
+    # A deck's end: its height is the ground's as the tile pass had it, so the ground there
+    # mustn't move (the deck doesn't move with it). Read the change within a metre round.
     x0, y0, dx, dy = frame
-    for (mid, *_), sb, sa in zip(samples, _scores(before, samples), _scores(after, samples)):
-        r, c = np.round(mid[0]).astype(int), np.round(mid[1]).astype(int)
-        ok = (r >= 0) & (r < after.shape[0]) & (c >= 0) & (c < after.shape[1])
-        pid = np.zeros(r.shape, int)
-        pid[ok] = near[r[ok], c[ok]]
-        with np.errstate(invalid="ignore"):
-            each = np.vstack([np.where(np.isfinite(a) & np.isfinite(b), a - b, -np.inf) for a, b in zip(sa, sb)])
-        d, kind = each.max(axis=0), each.argmax(axis=0)
-        on = pid > 0
-        np.maximum.at(top_b, pid[on], np.nan_to_num(np.fmax.reduce(np.vstack(sb)), nan=0)[on])
-        np.maximum.at(top_a, pid[on], np.nan_to_num(np.fmax.reduce(np.vstack(sa)), nan=0)[on])
-        for k in np.flatnonzero((pid > 0) & (d > WORSE)):
-            if d[k] > worst[pid[k]]:
-                worst[pid[k]] = d[k]
-                where[pid[k]] = [round(float(x0 + mid[1][k] * dx), 1), round(float(y0 + mid[0][k] * dy), 1), "bend dip lean".split()[kind[k]],
-                                 round(float(sb[kind[k]][k]), 2), round(float(sa[kind[k]][k]), 2)]
-    bad = np.flatnonzero(worst > WORSE)
-    bad = bad[bad > 0]
-    if not len(bad):
-        return after, [], np.zeros(after.shape)
+    for jx, jy in joins or []:
+        r, c = (jy - y0) / dy, (jx - x0) / dx
+        k = int(round(1 / cell))
+        r0, r1, c0, c1 = int(round(r)) - k, int(round(r)) + k + 1, int(round(c)) - k, int(round(c)) + k + 1
+        if r1 <= 0 or c1 <= 0 or r0 >= after.shape[0] or c0 >= after.shape[1]:
+            continue
+        r0, c0 = max(r0, 0), max(c0, 0)
+        ch, lab = np.abs(change[r0:r1, c0:c1]), patches[r0:r1, c0:c1]
+        d = ch.max() / JOIN
+        if d > WORSE:
+            for pid in np.unique(lab[lab > 0]):
+                if d > worst[pid]:
+                    worst[pid], why[pid] = float(d), [round(float(jx), 1), round(float(jy), 1), "deckJoin", 0.0, round(float(d), 2)]
+    # Per line: the heights before, the change outside every patch, and each patch's own
+    # change at its points (interpolation is linear, so any mix of patches adds up).
+    lines_ = []
+    for sm in _samples(lines, frame):
+        r, c = sm["rows"], sm["cols"]
+        if r.max() < -1 or c.max() < -1 or r.min() > after.shape[0] or c.min() > after.shape[1]:
+            continue
+        r0, r1 = max(int(np.floor(r.min())) - 1, 0), min(int(np.ceil(r.max())) + 2, after.shape[0])
+        c0, c1 = max(int(np.floor(c.min())) - 1, 0), min(int(np.ceil(c.max())) + 2, after.shape[1])
+        lab = patches[r0:r1, c0:c1]
+        ids = np.unique(lab[lab > 0])
+        if not len(ids):
+            continue
+        crop = dict(sm, rows=r - r0, cols=c - c0)
+        ch = change[r0:r1, c0:c1]
+        hb = _heights(before[r0:r1, c0:c1], crop)
+        mine = {pid: np.nan_to_num(_heights(np.where(lab == pid, ch, 0.0), crop)) for pid in ids}
+        cols = {pid: (np.abs(v) > 1e-6).any(axis=0) for pid, v in mine.items()}
+        rest = np.nan_to_num(_heights(np.where(lab == 0, ch, 0.0), crop))
+        lines_.append((sm, hb, _scores(hb, sm), mine, cols, rest))
+    for _ in range(6):
+        done = worst > WORSE  # put back already
+        for sm, hb, sb, mine, cols, rest in lines_:
+            ho = hb + rest + sum(v for pid, v in mine.items() if not done[pid])
+            sa = _scores(ho, sm)
+            live = [pid for pid in mine if not done[pid]]
+            without = {}
+            for k in LIMITS:
+                with np.errstate(invalid="ignore"):
+                    d = sa[k] - sb[k]
+                    bad = np.isfinite(d) & (d > WORSE)
+                if not bad.any():
+                    continue
+                near = {pid: bad & (maximum_filter(cols[pid].astype(np.uint8), size=2 * READS[k] + 1).astype(bool) if READS[k] else cols[pid])
+                        for pid in live}
+                blamed = np.zeros(bad.shape, bool)
+                mend = {}
+                for pid in live:
+                    if not near[pid].any():
+                        continue
+                    if pid not in without:
+                        without[pid] = _scores(ho - mine[pid], sm)
+                    with np.errstate(invalid="ignore"):
+                        gain = sa[k] - without[pid][k]
+                        m = near[pid] & ((gain >= np.fmin(d / 2, WORSE)))
+                    mend[pid] = m
+                    blamed |= m
+                for pid in live:
+                    if not near[pid].any():
+                        continue
+                    hit = mend.get(pid, np.zeros(bad.shape, bool)) | (near[pid] & ~blamed)
+                    if hit.any():
+                        i = int(np.argmax(np.where(hit, d, -np.inf)))
+                        if d[i] > worst[pid]:
+                            worst[pid] = float(d[i])
+                            why[pid] = [round(float(sm["x"][i]), 1), round(float(sm["y"][i]), 1), k,
+                                        round(float(sb[k][i]), 2), round(float(sa[k][i]), 2)]
+        if not ((worst > WORSE) & ~done).any():
+            break
+    ids = np.flatnonzero(worst > WORSE)
+    back = np.isin(patches, ids)
+    if info is not None:
+        info["kept"] = (patches > 0) & ~back
+    if not len(ids):
+        return none
     size = np.bincount(patches.ravel(), minlength=n + 1)
-    refused = [[int(size[b]), round(float(worst[b]), 2)] + where[b] + [round(float(top_b[b]), 2), round(float(top_a[b]), 2)] for b in bad]
-    back = np.isin(patches, bad)
-    w = np.clip(1 - distance_transform_edt(~back) * cell / CARRY, 0, 1)
-    return after * (1 - w) + before * w, refused, w
+    refused = [[int(size[b]), round(float(min(worst[b], 99)), 2)] + why[b] for b in ids]
+    return np.where(back, before, after), refused, back.astype(float)
 
 
-def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_mask, land, g, under=None):
+def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_mask, land, g, under=None, core=None):
     """The road model over a padded tile (`tin_tiles.surface`): `street` the surface the
     rules made, `h_p` the city pass, `sp_lidar` the LiDAR, `dsm_at(xs, ys)` the surface
-    model, all on the padded 0.5 m grid. Returns the new surface and a stats dict."""
+    model, all on the padded 0.5 m grid; `core` the tile's own square (x0, y0, x1, y1), for
+    the stats. Returns the new surface and a stats dict."""
     road = carriage & ~water
     if not road.any():
         return street, dict(road_cells=0)
@@ -328,6 +436,7 @@ def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_m
     # spread a cell past the solved cells (so the upsampling has values at the road's
     # edge) and interpolated.
     delta = np.where(have, z - street[s], np.where(kept, 0.0, np.nan))
+    raw = delta.copy()
     # Lowered by more than DOWN, the road is under something the scans see as its top and
     # the map has no room for (the passage through Vyšehrad's walls, 14 m down): only DOWN.
     with np.errstate(invalid="ignore"):
@@ -336,28 +445,32 @@ def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_m
     have = have | kept
     idx = distance_transform_edt(~have, return_distances=False, return_indices=True)
     filled = delta[idx[0], idx[1]]
-    up = zoom(filled, CELL, order=1, grid_mode=False)[: street.shape[0], : street.shape[1]]
-    if up.shape != street.shape:
-        pad = [(0, street.shape[0] - up.shape[0]), (0, street.shape[1] - up.shape[1])]
-        up = np.pad(up, pad, mode="edge")
-    solved_fine = zoom(have.astype(float), CELL, order=0)[: street.shape[0], : street.shape[1]] > 0.5
-    if solved_fine.shape != street.shape:
-        solved_fine = np.pad(solved_fine, [(0, street.shape[0] - solved_fine.shape[0]), (0, street.shape[1] - solved_fine.shape[1])])
-    inside = solved_fine & solve
-    # Beside the road: the nearest solved change, fading over CARRY m.
+    # The 1 m grid's cell (r, c) is the 0.5 m grid's (r * CELL, c * CELL): interpolated at
+    # exactly that, so the change lies where it was solved (scipy's zoom stretched it by
+    # up to half a metre, and two tiles' changes met at their seam in a step).
+    fr, fc = np.mgrid[0: street.shape[0], 0: street.shape[1]] / CELL
+    up = map_coordinates(filled, [fr, fc], order=1, mode="nearest")
+    solved_fine = map_coordinates(have.astype(float), [fr, fc], order=0, mode="nearest") > 0.5
+    under_fine = under if under is not None else np.zeros(street.shape, bool)
+    inside = solved_fine & solve & ~under_fine
+    # Beside the road: the nearest solved change, fading over CARRY m; none under a deck
+    # (it lifted the street under 5. května up to the deck) or over water or a wall.
     d, (iy, ix) = distance_transform_edt(~inside, return_indices=True)
     d = d * g
     carry = up[iy, ix] * np.clip(1 - d / CARRY, 0, 1)
-    change = np.where(inside, up, np.where(water | walls_mask, 0.0, carry))
+    change = np.where(inside, up, np.where(water | walls_mask | under_fine, 0.0, carry))
     out = street + np.nan_to_num(change)
     stats = dict(road_cells=int(have.sum()), from_lidar=int((which == 1).sum()), from_dsm=int((which == 2).sum()),
                  unmeasured=int(((which == 0) & have).sum()), landings=int((which == 3).sum()), kept=int(kept.sum()), deep=int(deep.sum()),
                  moved=float(np.nanmedian(np.abs(delta[have]))), moved_max=float(np.nanmax(np.abs(delta[have]))))
-    # Where it moved by more than BIG (local x, y, the largest change, cells), to look at.
-    big, nb = label(have & (np.abs(np.nan_to_num(delta)) > BIG), structure=np.ones((3, 3)))
+    # Where it would move by more than BIG, raised or lowered (before the DOWN limit), in
+    # this tile's own square (local x, y, the largest change, cells), to look at.
+    own = np.ones(cx.shape, bool) if core is None else (cx >= core[0]) & (cx < core[2]) & (cy >= core[1]) & (cy < core[3])
+    rawz = np.nan_to_num(raw)
+    big, nb = label(have & own & (np.abs(rawz) > BIG), structure=np.ones((3, 3)))
     stats["big"] = []
     for b in range(1, nb + 1):
         m = big == b
-        at = np.argmax(np.where(m, np.abs(np.nan_to_num(delta)), -1))
-        stats["big"].append([round(float(cx.flat[at]), 1), round(float(cy.flat[at]), 1), round(float(delta.flat[at]), 2), int(m.sum())])
+        at = np.argmax(np.where(m, np.abs(rawz), -1))
+        stats["big"].append([round(float(cx.flat[at]), 1), round(float(cy.flat[at]), 1), round(float(rawz.flat[at]), 2), int(m.sum())])
     return out, stats

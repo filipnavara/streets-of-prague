@@ -40,10 +40,49 @@ class Accept(unittest.TestCase):
     def test_a_lean_is_put_back(self):
         x, y = grid()
         before = np.zeros((N, N))
-        after = np.where(np.abs(x - 50) < 10, (y - 50) * 0.3, 0.0)  # leaning 30 % across
+        after = np.where(np.abs(x - 50) < 45, (y - 50) * 0.3, 0.0)  # leaning 30 % across, end to end
         out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
         self.assertEqual(len(refused), 1)
         self.assertEqual(refused[0][4], "lean")
+
+    def test_a_step_at_the_kerb_of_a_wide_road_is_put_back(self):
+        """A 30 m road: the step is at its kerb, 13 m from its middle (the council's case)."""
+        x, y = grid()
+        before = np.zeros((N, N))
+        after = np.where((np.abs(x - 50) < 8) & (y > 61) & (y < 70), 6.0, 0.0)
+        wide = [(np.array([[2.0, 50.0], [98.0, 50.0]]), 15.0, 15.0, 30.0)]
+        out, refused, _ = road_model.accept(before, after, wide, (0.0, 0.0, G, G))
+        self.assertEqual(len(refused), 1)
+        np.testing.assert_allclose(out, before)
+
+    def test_only_the_patch_that_harms_is_put_back(self):
+        """Two patches 10 m apart on one street: a filled pit is kept, a hump beside it isn't."""
+        x, y = grid()
+        before = np.where(np.abs(x - 30) < 4, -3.0, 0.0)
+        after = np.where(np.abs(x - 60) < 3, 2.0, 0.0)  # the pit filled, a 2 m hump made
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
+        self.assertEqual(len(refused), 1)
+        np.testing.assert_allclose(out[:, x[0] < 45], after[:, x[0] < 45])
+        np.testing.assert_allclose(out[:, x[0] > 50], before[:, x[0] > 50])
+
+    def test_a_neighbours_refusal_is_put_back(self):
+        x, y = grid()
+        before = np.where(np.abs(x - 50) < 8, -4.0, 0.0)
+        after = np.zeros((N, N))
+        forced = np.zeros((N, N), bool)
+        forced[100, 100] = True
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G), forced=forced)
+        self.assertEqual(refused[0][4], "seam")
+        np.testing.assert_allclose(out, before)
+
+    def test_a_change_at_a_decks_end_is_put_back(self):
+        """The deck's end stays at the ground's old height: lifting the ground under it opens a step."""
+        x, y = grid()
+        before = np.zeros((N, N))
+        after = np.where(np.abs(x - 80) < 15, 1.0, 0.0) * np.clip((x - 65) / 15, 0, 1)  # a 1 m ramp up
+        out, refused, _ = road_model.accept(before, after, [], (0.0, 0.0, G, G), joins=[(80.0, 50.0)])
+        self.assertEqual(refused[0][4], "deckJoin")
+        np.testing.assert_allclose(out, before)
 
     def test_a_change_off_the_streets_is_kept(self):
         x, y = grid()

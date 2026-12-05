@@ -281,6 +281,21 @@ def padded(targets, meta, field, pad):
     return out
 
 
+def level_parts(line, spans, deck):
+    """An edge's line cut into its stretches at each level: `spans` its `levels` (the
+    distance along it where each starts, and the level), as [(line, level)]. A deck with no
+    `levels` is all at its level."""
+    if len(spans) < 2:
+        return [(line, spans[0][1] if spans else int(deck))]
+    from shapely.ops import substring
+    out = []
+    for (start, level), (end, _) in zip(spans, list(spans[1:]) + [[line.length, None]]):
+        start, end = max(0.0, float(start)), min(line.length, float(end))
+        if end - start > 0.01:
+            out.append((substring(line, start, end), level))
+    return out
+
+
 def held_ground(tile_of, i, j):
     """Where the city pass is held (`surface`), round tile (i, j), as prepared shapely
     geometries (each None where there is none). `tile_of(key)` gives a tile's JSON or None.
@@ -299,10 +314,15 @@ def held_ground(tile_of, i, j):
     - "decks": what lies over a street under one: the map's bridges' outlines, and the
       ways on decks (streets, paths and tracks with `bridge` or a level) out to DECK_EDGE
       past their width, for a flyover with no outline (the Barrandov bridge's slip roads);
-    - "car_lines" (not a geometry): the car streets on the ground, as (points, kerb left,
+    - "road_carriage": the same, without the stretches of an edge on a deck (its `levels`),
+      for the road model;
+    - "joins" (not a geometry): where a car street comes off a deck onto the ground, as
+      (x, y), for the road model to keep its decks' ends meeting the ground;
+    - "car_lines" (not a geometry): the car streets' stretches on the ground, as (points, kerb left,
       kerb right, width), for the road model to measure its changes along."""
     bridges, tunnels, cars, ways, sides, span_landings, bores = [], [], [], [], [], [], []
-    overs, car_lines = [], []
+    overs, car_lines, road_sides, joins = [], [], [], []
+    car_deck, car_ground = set(), set()
     on_deck, on_ground, at = set(), set(), {}
     in_tunnel = set()
     for a in (-1, 0, 1):
@@ -330,23 +350,35 @@ def held_ground(tile_of, i, j):
                     line = shapely.LineString(e["pts"])
                     ways.append(line)
                     deck = bool(e.get("bridge") or e.get("level"))
-                    if deck:
-                        overs.append(line.buffer((e.get("width") or 6.0) / 2 + DECK_EDGE, cap_style="flat"))
                     spans = e.get("levels") or [[0, e.get("level") or int(bool(e.get("bridge")))]]
+                    # Each stretch on its own: an edge that rises onto a deck partway
+                    # (5. května over Kongresová, `levels` [[0, 0], [279, 1]]) is a deck
+                    # from there on, not a street on the ground all along.
+                    parts = level_parts(line, spans, deck)
+                    for part, level in parts:
+                        if level > 0:
+                            overs.append(part.buffer((e.get("width") or 6.0) / 2 + DECK_EDGE, cap_style="flat"))
                     for node, p, level in ((e.get("u"), e["pts"][0], spans[0][1]), (e.get("v"), e["pts"][-1], spans[-1][1])):
                         if node is not None and not e.get("tunnel"):
                             if level >= 0:
                                 (on_deck if level > 0 else on_ground).add(node)
+                                if kind == "drive":
+                                    (car_deck if level > 0 else car_ground).add(node)
                             at[node] = p
                     support = line.buffer(MIDDLE, cap_style="flat")
+                    w = e.get("width") or 6.0
+                    kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
                     if kind == "drive" and not deck:
                         cars.append(line)
-                        w = e.get("width") or 6.0
-                        kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
                         carriage = [shapely.buffer(line, kl, single_sided=True), shapely.buffer(line, -kr, single_sided=True)]
                         sides += carriage
-                        car_lines.append((np.asarray(e["pts"], float), kl, kr, w))
                         support = shapely.union_all(carriage)
+                    if kind == "drive":
+                        # The road model takes only the stretches on the ground.
+                        for p, level in parts:
+                            if level == 0:
+                                road_sides += [shapely.buffer(p, kl, single_sided=True), shapely.buffer(p, -kr, single_sided=True)]
+                                car_lines.append((np.asarray(p.coords, float), kl, kr, w))
                     # Assembly can move a bridge's landing partway along an edge.
                     # Hold the approach across every lane there, rather than keep
                     # blending in LiDAR offsets from the old OSM endpoint. Not a street
@@ -357,6 +389,9 @@ def held_ground(tile_of, i, j):
                     for (_, before), (distance, after) in ([] if e.get("overCutting") else zip(spans, spans[1:])):
                         if (before > 0 and after == 0) or (before == 0 and after > 0):
                             span_landings.append(support.intersection(line.interpolate(distance).buffer(LANDING)))
+                            if kind == "drive":
+                                q = line.interpolate(distance)
+                                joins.append((q.x, q.y))
     union = lambda parts: shapely.union_all(shapely.make_valid(np.array(parts, dtype=object))) if parts else None
     car_mid = shapely.buffer(union(cars), MIDDLE, cap_style="flat") if cars else None
     way_mid = shapely.buffer(union(ways), MIDDLE, cap_style="flat") if ways else None
@@ -375,12 +410,14 @@ def held_ground(tile_of, i, j):
     if car_mid is not None and tunnels:
         aloft = shapely.difference(car_mid, shapely.buffer(union(tunnels), TUNNEL_NEAR))
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
+               road_carriage=union(road_sides),
                structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
                decks=union(bridges + overs) if bridges or overs else None)
     for g in out.values():
         if g is not None:
             shapely.prepare(g)
     out["car_lines"] = car_lines
+    out["joins"] = joins + [tuple(at[n]) for n in car_deck & car_ground]
     return out
 
 
@@ -451,7 +488,7 @@ def scanned_road_dips(base, scan, road, grid):
     return road * np.clip((9 - distance) / 4, 0, 1)
 
 
-def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
+def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
     road model (road_model.py, `--road-model`); without it the rules alone."""
@@ -601,7 +638,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
         # Allow the same 18 cm variation as the scan-to-grade check above.
         street += dip * np.maximum(np.nan_to_num(sp - street), -.18)
         road_stats = {}
-        if dsm_at is not None and geo.get("carriage") is not None:
+        if dsm_at is not None and geo.get("road_carriage") is not None:
             # The road model: the carriageways (and the pavements beside them) solved as one
             # surface over what the scans say the road is (road_model.py).
             side_p = padded(targets, meta, "side", PAD)
@@ -612,8 +649,8 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
             else:
                 walls_mask = np.zeros(PX.shape, bool)
             street0 = street
-            street, road_stats = road_model.apply(street, h_p, sp, dsm_at, PX, PY, inside("carriage"), paved_p, water,
-                                                  walls_mask, land, g, under=inside("decks"))
+            street, road_stats = road_model.apply(street, h_p, sp, dsm_at, PX, PY, inside("road_carriage"), paved_p, water,
+                                                  walls_mask, land, g, under=inside("decks"), core=(x0, y0, x1, y1))
             if road_stats.get("road_cells"):
                 # Each patch it changed, kept only where no car street rides worse for it,
                 # judged on the ground as built below (the blends back to the city pass near
@@ -629,11 +666,15 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
                 far_pp = np.where(np.isfinite(far_p), far_p, h_p)
                 far_pp = far_pp * (1 - hold_p) + h_p * hold_p
                 ground_p = lambda s: h_p * (1 - ws_p) + (np.where(np.isfinite(s), s, h_p) * (1 - wp_p) + far_pp * wp_p) * ws_p
+                info = {}
                 _, refused, back = road_model.accept(ground_p(street0), ground_p(street), (held_at or {}).get("car_lines"),
-                                                     (x0 - PAD * g, y0 - PAD * g, g, g))
+                                                     (x0 - PAD * g, y0 - PAD * g, g, g), forced=forced,
+                                                     joins=(held_at or {}).get("joins"), info=info)
                 street = street * (1 - back) + street0 * back
                 road_stats.update(refused=len(refused), refused_cells=sum(r[0] for r in refused),
-                                  refused_worst=sorted(refused, key=lambda r: -r[0])[:5])
+                                  refused_seam=sum(r[4] == "seam" for r in refused),
+                                  refused_worst=sorted(refused, key=lambda r: -r[0])[:5], _back=back > 0.5,
+                                  _kept=info.get("kept"))
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
@@ -660,7 +701,8 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
         kerb_rows.append(np.c_[p, hk, hk, np.full(len(p), s), np.full(len(p), s)])
     if scan_at is None:
         road_stats = {}
-    stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
+    back, kept = road_stats.pop("_back", None), road_stats.pop("_kept", None)
+    stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _back=back, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
                  kerbs=len(runs), kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
@@ -697,12 +739,61 @@ def blocks(keys, jobs):
     return [[f"{i}_{j}" for i, j in sorted(b, key=lambda t: (t[1], t[0]))] for _, b in sorted(out.items())]
 
 
+def _on_grid(folder, i, j, meta, key, tiles):
+    """`key` ("back": the patches put back, "kept": those kept) of tiles `tiles` (offsets
+    round (i, j)) from `folder`, on tile (i, j)'s grid and margin."""
+    g, (x0, y0) = meta["grid"], meta["box"][:2]
+    shape = (meta["ny"] + 2 * PAD, meta["nx"] + 2 * PAD)
+    out = np.zeros(shape, bool)
+    for a, b in tiles:
+        f = folder / f"{i + a}_{j + b}.npz"
+        if not f.exists():
+            continue
+        d = np.load(f)
+        m = d[key]
+        dr = int(round((float(d["y0"]) - (y0 - PAD * g)) / g))
+        dc = int(round((float(d["x0"]) - (x0 - PAD * g)) / g))
+        r0, c0 = max(dr, 0), max(dc, 0)
+        r1, c1 = min(dr + m.shape[0], shape[0]), min(dc + m.shape[1], shape[1])
+        if r1 > r0 and c1 > c0:
+            out[r0:r1, c0:c1] |= m[r0 - dr:r1 - dr, c0 - dc:c1 - dc]
+    return out
+
+
+ROUND = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+
+
+def refused_round(folder, i, j, meta):
+    """The road model's refusals by tile (i, j) and its neighbours, as `--road-refused`
+    left them (`folder`/<tile>.npz: the patches put back, over each tile and its margin), on
+    tile (i, j)'s grid and margin; None if there are none."""
+    out = _on_grid(folder, i, j, meta, "back", ROUND)
+    return out if out.any() else None
+
+
+def at_odds(folder, k):
+    """Does tile k keep a patch that one of its neighbours put back (`--road-refused`)?"""
+    i, j = map(int, k.split("_"))
+    f = folder / f"{k}.npz"
+    if not f.exists():
+        return False
+    d = np.load(f)
+    kept = d["kept"]
+    if not kept.any():
+        return False
+    g = float(d["g"])
+    meta = dict(grid=g, box=[float(d["x0"]) + PAD * g, float(d["y0"]) + PAD * g], ny=kept.shape[0] - 2 * PAD, nx=kept.shape[1] - 2 * PAD)
+    theirs = _on_grid(folder, i, j, meta, "back", [o for o in ROUND if o != (0, 0)])
+    return bool((theirs & kept).any())
+
+
 class Pass:
     """One process's share of the tile pass: what it reads, and the targets and tiles it
     keeps while it needs them (a city's don't fit in memory)."""
 
-    def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False):
+    def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
+        self.refused = Path(refused) if refused else None  # (the road model's refusals, shared at seams)
         self.tol, self.loose = tol, loose
         self.dsm_at = None
         if road and not no_lidar:
@@ -744,8 +835,25 @@ class Pass:
         tj = self.tile_of(k)
         pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x}
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
+        forced = refused_round(self.refused, i, j, t["meta"]) if self.refused else None
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
-                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at)
+                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced)
+        if self.refused:
+            back, kept = stats.pop("_back", None), stats.pop("_kept", None)
+            f = self.refused / f"{k}.npz"
+            if (back is not None and back.any()) or (kept is not None and kept.any()):
+                m = t["meta"]
+                shape = (m["ny"] + 2 * PAD, m["nx"] + 2 * PAD)
+                tmp = f.with_suffix(f".{os.getpid()}.tmp")
+                with open(tmp, "wb") as fh:
+                    np.savez_compressed(fh, back=back if back is not None else np.zeros(shape, bool),
+                                        kept=kept if kept is not None else np.zeros(shape, bool),
+                                        x0=m["box"][0] - PAD * m["grid"], y0=m["box"][1] - PAD * m["grid"], g=m["grid"])
+                tmp.replace(f)  # (whole, for a neighbour reading it now)
+            elif f.exists():
+                f.unlink()
+        stats.pop("_back", None)
+        stats.pop("_kept", None)
         write_surface(self.surf, t, new, lines, kerb_rows)
         t2 = time.time()
         res = tin.build(self.surf, k, self.tol, self.loose)
@@ -794,6 +902,9 @@ def main():
     ap.add_argument("--keep-target", action="store_true", help="reuse the last tin-target.mjs output")
     ap.add_argument("--road-model", action="store_true",
                     help="car streets' carriageways solved as one surface over the scans (road_model.py)")
+    ap.add_argument("--road-refused", action="store_true",
+                    help="with --road-model: tiles put back what their neighbours' road model put back at their "
+                         "seam, in rounds until none changes (the refusals go in the work folder's road-refused/)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="processes side by side")
     ap.add_argument("--work", type=Path, help="where the target, the surface and the report go (default "
                     ".cache/tin/<map>, or <data>/tin-<map> for a map outside public/data, so window builds "
@@ -853,17 +964,35 @@ def main():
         shutil.rmtree(surf)
     surf.mkdir(parents=True)
     tiles_dir = folder / "tiles"
-    setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model)
-    rows, total = [], dict(points=0, extra=0, breaklines=0, bytes=0, seconds=0.0)
+    refdir = None
+    if a.road_model and a.road_refused:
+        refdir = work / "road-refused"
+        refdir.mkdir(parents=True, exist_ok=True)
+        for kk in keys:
+            (refdir / f"{kk}.npz").unlink(missing_ok=True)
+    setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model, str(refdir) if refdir else None)
+    by_key, total = {}, dict(points=0, extra=0, breaklines=0, bytes=0, seconds=0.0)
     t1 = time.time()
-    for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(keys, jobs)], jobs):
-        for row in got:
-            rows.append(row)
-            for f in ("points", "extra", "breaklines", "bytes"):
-                total[f] += row[f]
-            total["seconds"] += row["surface_s"] + row["fit_s"]
-            print(json.dumps(row), flush=True)
-    rows.sort(key=lambda r: tuple(map(int, r["k"].split("_"))))
+    todo = keys
+    for rnd in range(1, 5 if refdir else 2):
+        # (Round 1 builds every tile; then, with --road-refused, again each tile that keeps a
+        # patch a neighbour put back, until none does.)
+        for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(todo, jobs)], jobs):
+            for row in got:
+                row["round"] = rnd
+                by_key[row["k"]] = row
+                total["seconds"] += row["surface_s"] + row["fit_s"]
+                print(json.dumps(row), flush=True)
+        if not refdir:
+            break
+        todo = [kk for kk in keys if kk in by_key and at_odds(refdir, kk)]
+        print(f"road model, round {rnd}: {len(todo)} tiles to build again for their neighbours' refusals", flush=True)
+        if not todo:
+            break
+    rows = sorted(by_key.values(), key=lambda r: tuple(map(int, r["k"].split("_"))))
+    for row in rows:
+        for f in ("points", "extra", "breaklines", "bytes"):
+            total[f] += row[f]
     total["wall"] = time.time() - t1
     # What each new mesh was made from (tin_record.py), and the meshes that still fit listed.
     record = tin_record.read(work)
