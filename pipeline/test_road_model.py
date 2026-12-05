@@ -25,7 +25,7 @@ class Accept(unittest.TestCase):
         x, y = grid()
         before = np.where(np.abs(x - 50) < 8, -4.0, 0.0)  # a 4 m pit 16 m long
         after = np.zeros((N, N))
-        out, refused = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
         self.assertEqual(refused, [])
         np.testing.assert_allclose(out, after)
 
@@ -33,7 +33,7 @@ class Accept(unittest.TestCase):
         x, y = grid()
         before = np.zeros((N, N))
         after = np.where((np.abs(x - 50) < 10) & (np.abs(y - 50) < 15), 6.0, 0.0)  # lifted 6 m
-        out, refused = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
         self.assertEqual(len(refused), 1)
         np.testing.assert_allclose(out, before)
 
@@ -41,7 +41,7 @@ class Accept(unittest.TestCase):
         x, y = grid()
         before = np.zeros((N, N))
         after = np.where(np.abs(x - 50) < 10, (y - 50) * 0.3, 0.0)  # leaning 30 % across
-        out, refused = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
         self.assertEqual(len(refused), 1)
         self.assertEqual(refused[0][4], "lean")
 
@@ -49,7 +49,7 @@ class Accept(unittest.TestCase):
         x, y = grid()
         before = np.zeros((N, N))
         after = np.where((np.abs(x - 50) < 5) & (y > 80), 3.0, 0.0)  # 30 m from the street
-        out, refused = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
         self.assertEqual(refused, [])
 
 

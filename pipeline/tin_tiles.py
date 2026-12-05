@@ -614,7 +614,26 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
             street0 = street
             street, road_stats = road_model.apply(street, h_p, sp, dsm_at, PX, PY, inside("carriage"), paved_p, water,
                                                   walls_mask, land, g, under=inside("decks"))
-            street0 = np.where(np.isfinite(street0[PAD:-PAD, PAD:-PAD]), street0[PAD:-PAD, PAD:-PAD], h)
+            if road_stats.get("road_cells"):
+                # Each patch it changed, kept only where no car street rides worse for it,
+                # judged on the ground as built below (the blends back to the city pass near
+                # walls and outlines included), over the tile and its margin: a patch at a
+                # tile's corner has its cliff in the neighbours.
+                rp = int(np.ceil((NEAR + BLEND) / g)) + 2
+                d_paved_p = distance_transform_edt(~padded(targets, meta, "paved", PAD + rp))[rp:-rp, rp:-rp] * g
+                d_wall_p = (cKDTree(walls[:, :2]).query(np.c_[PX.ravel(), PY.ravel()], distance_upper_bound=NEAR + BLEND + 1)[0].reshape(PX.shape)
+                            if len(walls) else np.full(PX.shape, np.inf))
+                wp_p = np.clip((d_paved_p - NEAR) / BLEND, 0, 1)
+                ws_p = np.clip((d_wall_p - NEAR) / BLEND, 0, 1) * (side_p != WATER) * ~np.isin(side_p, list(pads))
+                hold_p = soften(hold)
+                far_pp = np.where(np.isfinite(far_p), far_p, h_p)
+                far_pp = far_pp * (1 - hold_p) + h_p * hold_p
+                ground_p = lambda s: h_p * (1 - ws_p) + (np.where(np.isfinite(s), s, h_p) * (1 - wp_p) + far_pp * wp_p) * ws_p
+                _, refused, back = road_model.accept(ground_p(street0), ground_p(street), (held_at or {}).get("car_lines"),
+                                                     (x0 - PAD * g, y0 - PAD * g, g, g))
+                street = street * (1 - back) + street0 * back
+                road_stats.update(refused=len(refused), refused_cells=sum(r[0] for r in refused),
+                                  refused_worst=sorted(refused, key=lambda r: -r[0])[:5])
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
@@ -625,13 +644,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
         street = h
     wp = np.clip((d_paved - NEAR) / BLEND, 0, 1)
     ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
-    ground = lambda street: h * (1 - ws) + (street * (1 - wp) + far * wp) * ws
-    new = ground(street)
-    if road_stats.get("road_cells"):
-        # Each patch the road model changed, kept only where no car street rides worse for it.
-        new, refused = road_model.accept(ground(street0), new, (held_at or {}).get("car_lines"), (x0, y0, g, g))
-        road_stats.update(refused=len(refused), refused_cells=sum(r[0] for r in refused),
-                          refused_worst=[r for r in sorted(refused, key=lambda r: -r[0])[:5]])
+    new = h * (1 - ws) + (street * (1 - wp) + far * wp) * ws
     # An outline that is no wall takes the new ground's height on both sides: with the
     # lattice's it pinned a crease along the lattice's zigzag.
     lines = lines.copy()

@@ -30,7 +30,7 @@ Then, on the ground as the tile pass builds it (`accept`, from `tin_tiles.surfac
 patch of change is kept only if no car street through it, or within REACH m, rides worse
 at any place on its line by more than WORSE of a limit: its change of grade over 3 m, its
 dip over 12 m, its lean edge to edge, as the road check measures them. Else the ground
-without the road model is put back there. Each tile decides for its own square only, so a
+without the road model is put back there. Each tile decides over its square and margin, so a
 patch that runs into a neighbour can be kept on one side and put back on the other.
 
 Not solved: the ground under the map's decks (`under`: bridge outlines and the ways on
@@ -251,12 +251,15 @@ def accept(before, after, lines, frame):
     grade, its dip or its lean. Measured on the ground as it is built, after the blends
     near walls and outlines (where a road lifted onto a deck the map doesn't have meets
     the ground the blend put back, in a cliff). `frame` = (x0, y0, dx, dy) of the grid.
-    Returns (ground, refused: [cells, worst change in a limit] per patch put back)."""
+    Returns (ground, refused, back): `refused` a row per patch put back (cells, how much
+    worse in limits, where (x, y), the measure, its value before and after over its limit,
+    the patch's worst before and after), `back` how much of `before` the ground takes (1 in
+    a patch put back, fading over CARRY m round it)."""
     cell = abs(frame[2])
     change = np.nan_to_num(after - before)
     moved = np.abs(change) > PATCH
     if not moved.any() or not lines:
-        return after, []
+        return after, [], np.zeros(after.shape)
     grow = max(1, int(round(2 / cell)))
     patches, n = label(binary_dilation(moved, iterations=grow), structure=np.ones((3, 3)))
     near = grey_dilation(patches, size=2 * int(round(REACH / cell)) + 1)
@@ -284,12 +287,12 @@ def accept(before, after, lines, frame):
     bad = np.flatnonzero(worst > WORSE)
     bad = bad[bad > 0]
     if not len(bad):
-        return after, []
+        return after, [], np.zeros(after.shape)
     size = np.bincount(patches.ravel(), minlength=n + 1)
     refused = [[int(size[b]), round(float(worst[b]), 2)] + where[b] + [round(float(top_b[b]), 2), round(float(top_a[b]), 2)] for b in bad]
     back = np.isin(patches, bad)
     w = np.clip(1 - distance_transform_edt(~back) * cell / CARRY, 0, 1)
-    return after * (1 - w) + before * w, refused
+    return after * (1 - w) + before * w, refused, w
 
 
 def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_mask, land, g, under=None):
