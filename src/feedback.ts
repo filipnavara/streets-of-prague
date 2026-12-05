@@ -4,6 +4,8 @@ import { privacyLink } from './credits.ts';
 import { el, sheet, trapField, postForm, humanCheck } from './newsletter.ts';
 import { graphicsReport } from './graphicswarning.ts';
 import { TEST_VERSION } from './testversion.ts';
+import { frameReport } from './framelog.ts';
+import { deviceReport, watchDevice } from './devicereport.ts';
 
 declare const __APP_VERSION__: string; // set by vite.config.js
 declare const __APP_BUILT__: string;
@@ -32,6 +34,7 @@ if (URL_) {
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+  watchDevice();
   const keep = (what: unknown) => {
     const at = Math.round(performance.now() / 1000);
     errors.push(`${at} s: ${String(what).slice(0, 300)}`);
@@ -63,7 +66,8 @@ const PROBLEMS: Record<string, string> = {
 };
 const FAILED = 'Sending didn\'t work this time. Please try again later.';
 
-function context(extra: () => string) {
+// `frames` and `device`: taken when the form opened (look()).
+function context(extra: () => string, frames: string[], device: string[]) {
   const lines = [
     `Version ${__APP_VERSION__} · ${__APP_BUILT__} · map data ${__DATA_VERSION__ || 'local'}${TEST_VERSION ? ' · test version (beta)' : ''}`,
     `Page: ${location.origin}${location.pathname} · language ${getLang()}`,
@@ -72,11 +76,12 @@ function context(extra: () => string) {
   ];
   // Each of the rest may not be there (the start screen, a browser that won't say) and
   // must never stop a message.
+  lines.push(...device.slice(0, -1));
   try { lines.push(`Graphics card: ${card()}`); } catch {}
   try { lines.push(extra()); } catch {}
   const drawing = graphicsReport();
   if (drawing) lines.push(drawing);
-  lines.push(`Running at ${fps} frames a second · page open for ${duration(performance.now() / 1000)}`);
+  lines.push(`Running at ${fps} frames a second · page open for ${duration(performance.now() / 1000)}`, ...frames, ...device.slice(-1));
   const tally = document.getElementById('tally')?.textContent;
   if (tally) lines.push(`Tally: ${tally}`);
   lines.push(errors.length ? `Errors (seconds since the page opened):\n${errors.map((e) => `  ${e}`).join('\n')}` : 'No errors seen');
@@ -85,10 +90,12 @@ function context(extra: () => string) {
 
 // What the player was looking at when they opened the form: a picture of the game, and the
 // situation as a scenario that replays it (testkit.ts's snapshot).
+// With them, how smoothly it had been running (framelog.ts) and the device (devicereport.ts).
 function look() {
-  let scenario = '';
+  let scenario = '', frames: string[] = [];
   try { scenario = window.__test?.snapshot() ?? ''; } catch {}
-  return { picture: screenshot().catch(() => null), scenario };
+  try { frames = frameReport(); } catch {}
+  return { picture: screenshot().catch(() => null), scenario, frames, device: deviceReport().catch(() => ['Graphics never lost']) };
 }
 
 function build(extra: () => string, seen: () => ReturnType<typeof look>) {
@@ -152,10 +159,10 @@ function build(extra: () => string, seen: () => ReturnType<typeof look>) {
     sending = true; note = '';
     label();
     try {
-      const { picture, scenario } = seen();
+      const { picture, scenario, frames, device } = seen();
       const wants = NEWSLETTER && tick.checked;
       const token = wants ? await check.token() : '';
-      const answer = await postForm(URL_, { token, message: message.value, email: email.value, newsletter: wants, website: trap.value, lang: getLang(), context: context(extra), scenario, screenshot: await picture });
+      const answer = await postForm(URL_, { token, message: message.value, email: email.value, newsletter: wants, website: trap.value, lang: getLang(), context: context(extra, frames, await device), scenario, screenshot: await picture });
       done = answer.ok;
       if (done) telemetry.did('sent feedback');
       note = done ? (wants && answer.status === 202 ? 'Thank you. Your message is on its way. We couldn\'t confirm that a person is signing up, so the newsletter signup didn\'t go through. You can sign up from the settings.' : wants ? 'Thank you. Your message is on its way. Open the email we sent you to confirm the newsletter.' : 'Thank you. Your message is on its way.') : PROBLEMS[answer.error ?? ''] ?? FAILED;

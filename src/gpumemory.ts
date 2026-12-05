@@ -67,8 +67,8 @@ export function trackGpuMemory(device: Device) {
   };
 }
 
-// One line for a report.
-export function gpuMemoryReport() {
+// One line for a report. `short`: what the game holds only, without the device and screen.
+export function gpuMemoryReport(short = false) {
   const mb = (n: number) => `${(n / MB).toFixed(1)} MB`;
   const memory = (navigator as { deviceMemory?: number }).deviceMemory;
   return [
@@ -76,7 +76,7 @@ export function gpuMemoryReport() {
     `textures ${textures}, about ${mb(textureBytes)}, biggest ${mb(biggestTexture)}${biggestTextureLabel ? ` (${biggestTextureLabel.slice(0, 60)})` : ''}`,
     failed && `failed buffer ${failed}`,
     maxBufferSize && `max buffer ${mb(maxBufferSize)}`,
-    memory && `device memory ${memory} GB`,
-    `screen ${screen.width}x${screen.height}@${devicePixelRatio}`,
+    !short && memory && `device memory ${memory} GB`,
+    !short && `screen ${screen.width}x${screen.height}@${devicePixelRatio}`,
   ].filter(Boolean).join('; ');
 }

@@ -221,7 +221,8 @@ assert.match(mail[0].text, /From: no address given/);
 
 // Long messages are cut, not refused.
 await say({ message: 'x'.repeat(9000), context: 'y'.repeat(9000) });
-assert.ok(mail[0].text.length < 9100);
+assert.ok(mail[0].text.length < 13100);
+assert.equal(mail[0].text.match(/y+/)[0].length, 8000); // the game's details, frame times included
 assert.ok(mail[0].subject.length < 85);
 
 assert.equal((await say({ message: '   ' })).status, 400);

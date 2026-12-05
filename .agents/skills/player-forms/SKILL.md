@@ -191,6 +191,15 @@ and pedestrians are random and can't be replayed. The Worker keeps the JPEG as
 ignores it), puts its key in the message's JSON as `screenshot`, and mentions the
 scenario in the email. Without the archive binding there is no picture kept.
 
+Also taken when the form opens, for reports of a slow or stuttering game: the frame
+times of the last minute of play and of the session, the main thread's and the GPU's work
+per frame, the latest stutters with their causes and where Auto moved the graphics level
+(`src/framelog.ts`, fed by the game loop and `src/hitches.ts`; frames while paused aren't
+play), and the device (`src/devicereport.ts`): client hints for the real system, model
+and browser version in Chromium, memory, cores, the WebGPU adapter, Chrome's processor
+load (Compute Pressure), JavaScript memory, the graphics memory the game asked for, and
+any graphics loss with its reason. The Worker keeps up to 8000 characters of context.
+
 ### Reading the feedback
 
 Besides the email, the Worker keeps each message as `feedback/<date>/<time>-<id>.json`

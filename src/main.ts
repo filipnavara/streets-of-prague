@@ -101,6 +101,7 @@ import type { LitterGround } from './streetLitter.ts';
 import { setupDev, watchTransitWhileWaiting } from './dev.ts';
 import { setupSettings } from './settings.ts';
 import { setScreenshot } from './feedback.ts';
+import { graphicsLost, usingWebGPU } from './devicereport.ts';
 import { readSave, writeSave, clearSave, listSaves, newSlot, unreadable, describe } from './save.ts';
 import type { Slot, SaveData } from './save.ts';
 import { dressLoading, Dialog } from './portraits.ts';
@@ -175,6 +176,7 @@ import { FarmersMarkets } from './farmersMarkets.ts';
 import { Terraces } from './terraces.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { Hitches } from './hitches.ts';
+import { frameBegan, frameEnded, frameGpu, level as frameLevel } from './framelog.ts';
 import { benchPause } from './benchpause.ts';
 import type { Testkit } from './testkit.ts';
 
@@ -379,8 +381,12 @@ async function main() {
   $('app').appendChild(renderer.domElement);
   // The graphics card giving up mid-game, for the statistics (src/telemetry.ts).
   const gpuBackend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean; device?: { lost?: Promise<{ reason?: string; message?: string }> } } }).backend;
-  void gpuBackend?.device?.lost?.then((info) => telemetry.error('graphics lost', info.message || info.reason || 'WebGPU device lost'));
-  renderer.domElement.addEventListener('webglcontextlost', () => telemetry.error('graphics lost', 'WebGL context lost'));
+  usingWebGPU(gpuBackend?.isWebGPUBackend === true);
+  void gpuBackend?.device?.lost?.then((info) => {
+    telemetry.error('graphics lost', info.message || info.reason || 'WebGPU device lost');
+    graphicsLost(`WebGPU device lost${info.reason ? ` (${info.reason})` : ''}${info.message ? `: ${info.message}` : ''}`);
+  });
+  renderer.domElement.addEventListener('webglcontextlost', () => { telemetry.error('graphics lost', 'WebGL context lost'); graphicsLost('WebGL context lost'); });
 
   const scene = new THREE.Scene();
   // First person: life-size people near you (lifesize.ts, rocketbox.ts), loaded the first time it's on.
@@ -3315,6 +3321,7 @@ async function main() {
     const began = performance.now();
     hitches.begin(now - last);
     const paused = settingsPanel.open || mapOpen();
+    frameBegan(now - last, !paused);
     let dt = paused ? 0 : Math.min(0.05, (now - last) / 1000); // the settings and the map pause the game
     // (Filming, a frame's worth of the game's time and no more: see Testkit.frameDt.)
     if (testkit && testkit.frameDt !== undefined) { dt = testkit.frameDt; testkit.frameDt = 0; }
@@ -3329,6 +3336,7 @@ async function main() {
     }
     if (paused !== soundHeld) sound.hold((soundHeld = paused)); // and the sound with it
     graphics.frame(now - last, now, world.busy);
+    frameLevel(graphics.tier);
     const viewing = !testkit?.cam && testkit?.eyes;
     telemetry.tick(now - last, dt, playingAs(), px(), py(), graphics.choice, graphics.tier, vr?.active ? 'vr' : viewing ? (viewing.third ? 'third' : 'first') : 'overhead');
     telemetry.most('maxStars', police.stars);
@@ -4225,8 +4233,8 @@ async function main() {
       });
     });
     startup.playable();
-    const timed = hitches.end();
-    graphics.rendered(began, (ms) => hitches.gpu(timed, ms));
+    const timed = hitches.end(), logged = frameEnded(performance.now() - began);
+    graphics.rendered(began, (ms) => { hitches.gpu(timed, ms); frameGpu(logged, ms); });
     // A picture of the frame just drawn, asked for by the feedback form: the canvas can only
     // be read in the task that drew it.
     if (pictures.requested) pictures.drawn(captureFrame(renderer.domElement));

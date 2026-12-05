@@ -4226,7 +4226,13 @@ Cloudflare's email sending, with the player's address (if they gave one) as the 
 reply goes to. The game adds its version, the browser and graphics card, the graphics
 level and renderer, the frame rate, how long the page has been open, the HUD's tally,
 the last few errors the page saw, and where the player was, in the form the scenarios
-use, so the spot can be replayed (the scene-testing skill).
+use, so the spot can be replayed (the scene-testing skill). For performance reports it
+adds the frame times of the last minute of play and of the whole session (median, 95th
+and 99th percentile, stutters over 100 ms and 250 ms, the main thread's and the GPU's
+work per frame), the latest stutters with their causes, where Auto moved the graphics
+level (`src/framelog.ts`), and from `src/devicereport.ts` the real system version,
+phone model and browser version where Chromium gives them, memory and cores, the WebGPU
+adapter, Chrome's processor load, and when the graphics device was lost and why.
 
 Setting each part up (Brevo, the domain's mail records, Turnstile, email sending), the
 settings in `deploy/newsletter` and `deploy/feedback`, checking a change without sending
