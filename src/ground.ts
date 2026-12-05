@@ -53,6 +53,7 @@ export interface GroundRoadEdge {
   level?: number; // on a bridge or in a tunnel: its level, where the map says (see groundLayers)
   kerb?: [number | null, number | null]; // the kerbs' distance from the centre line, [right, left]
   park?: [string | null, string | null]; // how OSM says cars park on the [right, left]
+  bays?: [number | null, number | null]; // the inner edge of TSK's parking bays, [right, left] (laneMiddle.ts)
   deck?: [number, number, number, number][]; // on a bridge: [x, y, right kerb, left kerb] at its two ends (deckSides)
 }
 // A way in a tunnel, for the openings in the walls across its mouths (tunnelDoors).
@@ -1714,7 +1715,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
 // street's width), and on a longer street TURN_AT2 m further back; on setts none.
 // Polygons for the paint, the arrows whose tip is in `box`.
 const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5, SHAFT = 0.16, HEAD = 0.62, HEAD_LONG = 1.3;
-type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'bridge' | 'tunnel'> & { surface?: string | null };
+type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'bays' | 'bridge' | 'tunnel'> & { surface?: string | null };
 export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds): Polygons {
   const out: Polygons = [];
   const mouth = new Map<string, number>(), twin = twinsOf(edges);

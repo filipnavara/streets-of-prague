@@ -70,9 +70,14 @@ function strokeLine(cells, w, h, px, line, width, value) {
   }
 }
 
+// TSK's parking bays in these tiles: each tile has its own piece of a section's bays (as
+// TileWorld passes them to the graph, from a tile and its neighbours).
+const bayRings = (tiles) => tiles.flatMap((t) => (t?.sections ?? []).flatMap((s) => s.bays ?? []));
+
 export class City {
   constructor(area) {
     this.area = area;
+    this.bayReach = new Map(); // what TSK's bays measured for each edge id (DriveGraph.add)
     this.dir = new URL(`../public/data/${area}_now/`, import.meta.url);
     this.index = JSON.parse(readFileSync(new URL('index.json', this.dir), 'utf8'));
     this.T = this.index.tile;
@@ -109,7 +114,7 @@ export class City {
   // The street graph of a set of tiles (all of them by default), as the game joins it.
   graph(keys = this.keys()) {
     const g = new DriveGraph();
-    for (const k of keys) g.add(this.tile(k)?.drive || []);
+    for (const k of keys) g.add(this.tile(k)?.drive || [], bayRings(this.halo(k)), this.bayReach);
     return g;
   }
 
@@ -158,8 +163,8 @@ export class City {
     if (!t) return null;
     const around = this.halo(k);
     const halo = new DriveGraph();
-    halo.add(around.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)));
-    const own = new DriveGraph(), edges = own.add(t.drive || []);
+    halo.add(around.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), bayRings(around), this.bayReach);
+    const own = new DriveGraph(), edges = own.add(t.drive || [], bayRings(around), this.bayReach);
     const [x0, y0, x1, y1] = t.box;
     const inside = (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1;
     const grid = this.grid(t);

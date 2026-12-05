@@ -1,9 +1,9 @@
 // Street graphs from pipeline/build_tiles.py: a directed car network with lanes
 // offset to the right, and an undirected pedestrian network.
 
-import type { Point2 } from './map/geo.ts';
+import type { Point2, Polygons } from './map/geo.ts';
 import { laneLevels } from './roadLevels.ts';
-import { carriagewayMiddle, carriagewayWidth } from './laneMiddle.ts';
+import { type BayIndex, bayIndex, bayReach, carriagewayMiddle, carriagewayWidth } from './laneMiddle.ts';
 
 export interface RawStreetEdge {
   id: string;
@@ -26,6 +26,9 @@ export interface RawStreetEdge {
   surface?: string;
   park?: [ParkingOrientation | null, ParkingOrientation | null];
   kerb?: [number | null, number | null];
+  // Where TSK's paid-parking bays line most of a side: their inner edge's distance from
+  // the line, [right, left] (laneMiddle.ts, bayReach; measured as the edge joins the graph).
+  bays?: [number | null, number | null];
   // On a bridge as wide as the streets it carries on from: [x, y, right kerb, left kerb]
   // at its two ends (pipeline/kerbs.py, bridge_ends; ground.ts draws it). Mostly absent.
   deck?: [number, number, number, number][];
@@ -200,8 +203,10 @@ export class DriveGraph {
     this.edges = [];
   }
 
-  // Adds raw edges; returns the graph's own edge objects (new or already known).
-  add(list: RawStreetEdge[]): DriveEdge[] {
+  // Adds raw edges; returns the graph's own edge objects (new or already known). `bays`:
+  // TSK's parking bays round them (one ring each), which narrow the carriageway; `reach`
+  // keeps what they measured for each edge id, for the next graph the edge joins.
+  add(list: RawStreetEdge[], bays: Polygons = [], reach = new Map<string, [number | null, number | null]>()): DriveEdge[] {
     const fresh: DriveEdge[] = [];
     const out = list.map((raw) => {
       const known = this.byId.get(raw.id);
@@ -220,6 +225,13 @@ export class DriveGraph {
     });
     // The lanes, once each new edge has met its twin (they come in the same tile).
     const added = new Set(fresh);
+    let index: BayIndex | undefined;
+    if (bays.length) for (const e of fresh) {
+      if (e.kerb?.[0] == null) continue;
+      let r = reach.get(e.id);
+      if (!r) reach.set(e.id, r = bayReach(e, index ??= bayIndex(bays)));
+      if (r[0] != null || r[1] != null) e.bays = r;
+    }
     for (const e of fresh) {
       const twin = e.twin;
       e.middle = twin && !added.has(twin) && !twin.oneway && !e.oneway ? -twin.middle : carriagewayMiddle(e, twin);

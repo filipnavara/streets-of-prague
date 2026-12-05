@@ -578,6 +578,9 @@ function inPassage(passages: TilePassage[], x: number, y: number, pad = 0) {
 interface PassageRoom { cancel: () => void; mesh?: THREE.Mesh; retryAt?: number }
 interface TileSky { shapes: Shadower[]; texture: THREE.DataTexture | null; tileBox: Bounds; ground: { hm: Float32Array; box: Bounds; n: number; step: number } | null; refresh: SkyRefresh<Uint8Array> | null }
 
+// The bays of the sections in these tiles: every tile's own piece of each section's bays.
+const baysOf = (tiles: TileJSON[]) => tiles.flatMap((tile) => (tile.sections ?? []).flatMap((s) => s.bays ?? []));
+
 export class TileWorld {
   osmBuildings: boolean;
   // Prototype (ground_cover.py): `ortho`, the painted
@@ -699,6 +702,9 @@ export class TileWorld {
   last: { i: number; j: number; tile: Tile | undefined };
   pending: Map<string, Promise<TileFiles>>;
   jsons: Map<string, Promise<TileJSON>>;
+  // How far TSK's bays reach into each street (laneMiddle.ts, bayReach), by edge id: measured
+  // once, for the street graph and the parked cars' graphs alike.
+  bayReach = new Map<string, [number | null, number | null]>();
   jsonRange: { i: number; j: number; reach: number } | null;
   // Each loaded tile's buildings as shadow casters, and its sky-view texture (see map/skyView.ts).
   sky: Map<number, TileSky>;
@@ -1452,8 +1458,17 @@ export class TileWorld {
     }
     const tiles = await Promise.all(keys.map((key) => this.fetchJSON(key)));
     const graph = new DriveGraph();
-    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)));
+    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), baysOf(tiles), this.bayReach);
     return graph.edges;
+  }
+
+  // TSK's parking bays in a tile and its neighbours, for the lane rule (laneMiddle.ts,
+  // bayReach). Each tile has its sections' bays cut at its edge, so a street's bays come
+  // whole only with the tiles round it.
+  async nearBays(t: TileJSON) {
+    const keys: string[] = [];
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (this.has(t.i + di, t.j + dj)) keys.push(`${t.i + di}_${t.j + dj}`);
+    return baysOf(await Promise.all(keys.map((key) => this.fetchJSON(key))));
   }
 
   // The buildings in a tile and its neighbours that people park for, from the same tiles
@@ -1792,6 +1807,7 @@ export class TileWorld {
     // Fetch only the adjacent JSON, before any render resources/leases are created.
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
+    const bays = base ? baysOf([t]) : await this.nearBays(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
     const marks = candidates.filter(l => this.landmarkResults.get(l.name) && (!l.face || hasFace(t.stepLines, l.face)));
     // Both Terminal 1 canopies are mapped as buildings with zero clearance.
@@ -1827,7 +1843,7 @@ export class TileWorld {
       this.builtUp.set(k, t.buildings.reduce((sum, b) => sum + (b.own ? ring(b.rings[0]) : 0), 0) / (this.T * this.T));
     }
     if (t.drive && !this.driveBy.has(k)) {
-      this.driveBy.set(k, this.drive.add(t.drive));
+      this.driveBy.set(k, this.drive.add(t.drive, bays, this.bayReach));
       this.walkBy.set(k, this.walk.add(t.walk ?? []));
       this.onEdges(this.driveBy.get(k)!, this.walk.fresh, t.buildings.filter(grounded).map((b) => b.rings[0]), k, this.walkBy.get(k)!,
         t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts));
@@ -1921,7 +1937,7 @@ export class TileWorld {
     const edges = this.driveBy.get(k) || [];
     // (An edge that changes level along itself is painted stretch by stretch.)
     const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts) => (
-      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck }))));
+      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, bays: e.bays, deck: e.deck }))));
     // Paid-parking colour of each parking area's bay lines.
     // (And the line along each kerbside row in a paid zone: kerbPaint, at the job below.)
     const parkingZones = (t.areas.parking || []).map((rs) => {
