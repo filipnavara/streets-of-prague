@@ -47,8 +47,24 @@ has the steps; in short, on a 1 m grid per tile:
 
 Guards: a sheet under 100 m² or with almost nothing seen keeps the rules' surface; the
 road is never lowered by more than 2 m (the passage through Vyšehrad's walls would
-otherwise become a 14 m trench). Each tile's report lists moves over 2 m (`road_big`:
-local x, y, change, cells) to look at.
+otherwise become a 14 m trench). The ground under the map's decks isn't solved: under a
+bridge's outline or a way on a deck (a street, path or track with `bridge` or a level, out
+to a metre past its width), both scans can see the deck, and the first full build lifted
+Kongresová under 5. května and the Barrandov bridge's slip roads up to it.
+
+Last, on the finished ground of each tile (after the blends back to the city pass near
+walls and outlines), `road_model.accept` keeps a patch of change only if no car street
+through it, or within 8 m of it, gets worse anywhere on its line by more than a quarter of
+a limit: the change of grade over 3 m, the dip over 12 m and the lean edge to edge, taken
+as the road check takes them. Otherwise the ground without the road model is put back
+there. This is the gate's own rule, applied per patch, so a fix in one place can't buy a
+break in another. Mozartova's ramps are a case: their patch smooths the rides but leans
+the link more, and is put back.
+
+Each tile's report lists moves over 2 m (`road_big`: local x, y, change, cells) and the
+patches put back (`road_refused`, `road_refused_cells`, and the five largest in
+`road_refused_worst`: cells, how much worse in limits, local x, y, the measure, its value
+before and after over its limit, the patch's worst before and after) to look at.
 
 The ride scenario `reported-road-rides` drives the reported streets and two healthy
 ones and checks `bend`, the sharpest change of grade over 3 m driven (healthy streets
@@ -57,4 +73,9 @@ about 0.01 /m, limit 0.03).
 What it doesn't do yet: the Mozartova ramps' deck ends still hang over their streets
 (`structures.py`), the slabs and cliffs beside the road at Mozartova are outside the
 road's 5 m, and seams between tiles aren't solved together (each tile solves its margin
-too, so they mostly agree).
+too, so they mostly agree). Each tile also judges its patches alone: a patch that runs
+into a neighbour can be put back on one side and kept on the other (the Barrandov slip
+road, 50.0387, 14.4054). A road the map has on the ground under another road it also has
+on the ground (no deck tagged, no outline) can't be told apart from a deck the map has as
+ground (Sekaninova) by the scans alone; `accept` keeps the lower road where lifting it
+would break a street.

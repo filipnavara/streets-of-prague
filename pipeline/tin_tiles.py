@@ -115,6 +115,8 @@ ALOFT = 3.0  # m: the city pass this far over the LiDAR on a car street's middle
 TUNNEL_NEAR = 15.0  # m round a tunnel where it is not: the ramp down to the portal, in its cutting
 ALOFT_REACH = 60.0  # m from such a middle that its patch reaches: the slip roads coming down off it
 LANDING = 6.0  # m round where a bridge's way comes down onto a way on the ground: the city pass, to meet the deck
+DECK_EDGE = 1.0  # m past a deck way's width that it still lies over the ground (its parapets and edges)
+RAIL_DECK = 5.0  # m: a track's deck, where the map gives no width
 MOUTH = 20.0  # m round where a tunnel's way meets a way on the ground: a face in the LiDAR across a way's middle there holds the city pass
 MIDDLE = 1.0  # m either side of a street's line: a face there crosses it (one further out runs beside it)
 KERB = "010000030402"  # the survey's kerb (DTM ZPS, set 3)
@@ -294,8 +296,13 @@ def held_ground(tile_of, i, j):
       one over an underpass's cutting);
     - "carriage": the car streets' carriageways on the ground, kerb to kerb (the survey's
       kerbs where the map measured them, else half the width either side);
-    - "decks": the map's bridges' outlines (what lies over a street under one)."""
+    - "decks": what lies over a street under one: the map's bridges' outlines, and the
+      ways on decks (streets, paths and tracks with `bridge` or a level) out to DECK_EDGE
+      past their width, for a flyover with no outline (the Barrandov bridge's slip roads);
+    - "car_lines" (not a geometry): the car streets on the ground, as (points, kerb left,
+      kerb right, width), for the road model to measure its changes along."""
     bridges, tunnels, cars, ways, sides, span_landings, bores = [], [], [], [], [], [], []
+    overs, car_lines = [], []
     on_deck, on_ground, at = set(), set(), {}
     in_tunnel = set()
     for a in (-1, 0, 1):
@@ -303,6 +310,9 @@ def held_ground(tile_of, i, j):
             tj = tile_of(f"{i + a}_{j + b}")
             if not tj:
                 continue
+            for r in (tj.get("deckRails") or []) + (tj.get("bridgeTracks") or []):
+                if len(r.get("pts") or []) >= 2:
+                    overs.append(shapely.LineString(r["pts"]).buffer(RAIL_DECK / 2 + DECK_EDGE, cap_style="flat"))
             for s in tj.get("structures") or []:
                 if s.get("kind") in ("bridge", "tunnel"):
                     polys = [shapely.Polygon(p[0], p[1:]) for p in s["polys"] if len(p[0]) >= 3]
@@ -320,6 +330,8 @@ def held_ground(tile_of, i, j):
                     line = shapely.LineString(e["pts"])
                     ways.append(line)
                     deck = bool(e.get("bridge") or e.get("level"))
+                    if deck:
+                        overs.append(line.buffer((e.get("width") or 6.0) / 2 + DECK_EDGE, cap_style="flat"))
                     spans = e.get("levels") or [[0, e.get("level") or int(bool(e.get("bridge")))]]
                     for node, p, level in ((e.get("u"), e["pts"][0], spans[0][1]), (e.get("v"), e["pts"][-1], spans[-1][1])):
                         if node is not None and not e.get("tunnel"):
@@ -333,6 +345,7 @@ def held_ground(tile_of, i, j):
                         kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
                         carriage = [shapely.buffer(line, kl, single_sided=True), shapely.buffer(line, -kr, single_sided=True)]
                         sides += carriage
+                        car_lines.append((np.asarray(e["pts"], float), kl, kr, w))
                         support = shapely.union_all(carriage)
                     # Assembly can move a bridge's landing partway along an edge.
                     # Hold the approach across every lane there, rather than keep
@@ -363,10 +376,11 @@ def held_ground(tile_of, i, j):
         aloft = shapely.difference(car_mid, shapely.buffer(union(tunnels), TUNNEL_NEAR))
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
                structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
-               decks=union(bridges) if bridges else None)
+               decks=union(bridges + overs) if bridges or overs else None)
     for g in out.values():
         if g is not None:
             shapely.prepare(g)
+    out["car_lines"] = car_lines
     return out
 
 
@@ -460,6 +474,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
     have = np.isfinite(far)
     far = np.where(have, far, h)
     held = np.zeros((ny, nx))
+    road_stats = {}
     if scan_at is not None:
         # (All of it with PAD samples round the tile, so neighbours come out alike at their seam.)
         px = x0 + (np.arange(nx + 2 * PAD) - PAD) * g
@@ -596,8 +611,10 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
                 walls_mask = np.isfinite(d_w).reshape(PX.shape)
             else:
                 walls_mask = np.zeros(PX.shape, bool)
+            street0 = street
             street, road_stats = road_model.apply(street, h_p, sp, dsm_at, PX, PY, inside("carriage"), paved_p, water,
                                                   walls_mask, land, g, under=inside("decks"))
+            street0 = np.where(np.isfinite(street0[PAD:-PAD, PAD:-PAD]), street0[PAD:-PAD, PAD:-PAD], h)
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
@@ -607,9 +624,14 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
     else:
         street = h
     wp = np.clip((d_paved - NEAR) / BLEND, 0, 1)
-    away = street * (1 - wp) + far * wp
     ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
-    new = h * (1 - ws) + away * ws
+    ground = lambda street: h * (1 - ws) + (street * (1 - wp) + far * wp) * ws
+    new = ground(street)
+    if road_stats.get("road_cells"):
+        # Each patch the road model changed, kept only where no car street rides worse for it.
+        new, refused = road_model.accept(ground(street0), new, (held_at or {}).get("car_lines"), (x0, y0, g, g))
+        road_stats.update(refused=len(refused), refused_cells=sum(r[0] for r in refused),
+                          refused_worst=[r for r in sorted(refused, key=lambda r: -r[0])[:5]])
     # An outline that is no wall takes the new ground's height on both sides: with the
     # lattice's it pinned a crease along the lattice's zigzag.
     lines = lines.copy()
