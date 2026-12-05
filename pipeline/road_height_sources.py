@@ -160,6 +160,8 @@ def dsm_sampler(to_krovak):
         cols, rows = np.asarray(E) + 757499.5, -1034000.5 - np.asarray(N)
         c0, c1 = max(int(cols.min()) - 2, 0), min(int(cols.max()) + 3, W)
         r0, r1 = max(int(rows.min()) - 2, 0), min(int(rows.max()) + 3, H)
+        if r1 <= r0 or c1 <= c0:  # wholly outside the model (Prague's edge)
+            return np.full(xs.shape, np.nan)
         win = np.full((r1 - r0, c1 - c0), np.nan, np.float32)
         per_row = -(-W // tw)
         for ty in range(r0 // th, (r1 - 1) // th + 1):
