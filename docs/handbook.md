@@ -2388,6 +2388,24 @@ record the measurements, merge decisions and pending landmark asset activation.
   more where one OSM way ends inside a lift or two tiles decide differently); 354 km of
   tram track with 205 steps over 1 m, nearly all deck/ground: gaps of a few metres in a
   deck's `deckRails` (the tram ramp up to Barrandov), laid on the ground 20–29 m below.
+  A railway carried over a dip (`carriedRails` in `src/ground.ts`) now runs on from where it
+  rises RAIL_LIFT over the ground to where it's back within 0.15 m of it, and ends on the
+  ground; a tile's pieces of track are joined end to end first; at a switch the branches
+  are worked out again from the highest one's height there; a track's end against a bridge
+  starts at the deck's height (the deck it runs along, not one crossing over it); and each
+  tile gets the railway beyond its edge, 400 m of it with the ground's heights and the deck's
+  where it runs onto a bridge (`railReach`, `pipeline/rail_reach.py`), so two tiles work a
+  track out alike where they meet. Against the same map: breaks over 0.5 m 183 → 73, steps
+  where stretches meet 1,137 → 143 (over 1 m 749 → 111). Where the ground under a track
+  falls far steeper than a railway can (12 % at 50.1300, 14.2581: the map's track beside its
+  embankment, or a hollow the terrain model has), the track is still carried up to 20 m clear.
+  A tram's track is settled by height where its levels from the map left a step in it
+  (`structures.settle_levels`): it was laid on flyovers it only crosses under at an angle
+  (Těšnov, Strašnice, Nusle) and under decks it runs on where the street there is paved as
+  a street (Hlávkův most over Štvanice, Libeň, the ramp up to Barrandov). A short run that
+  steps more than 1 m at both ends takes the level of the runs either side when that level
+  is there all along it and the track then runs on without a step. Tram steps over 0.5 m
+  142 → 43, breaks along a stretch 124 → 115.
 - **Crossing widths.** At junctions where road surfaces merge, zebra bars are limited
   to the crossed street's width plus 2 m on each side, adjusted for the crossing angle.
 - **Terrain.** IPR's bare-earth model on a 4 m grid per tile: the ground, buildings,

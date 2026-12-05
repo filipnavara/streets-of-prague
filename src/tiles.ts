@@ -2229,7 +2229,8 @@ export class TileWorld {
     const station = this.stationTracks ? (await this.stationTracks)?.[k] : undefined;
     return Promise.all([
       w.run('ground', {
-        d: { areas: withPatches(t), roads: t.roads, rails: t.rails, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks, station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
+        d: { areas: withPatches(t), roads: t.roads, rails: t.rails, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
+          railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, ground: s.ground, levels: s.levels,
       }),
