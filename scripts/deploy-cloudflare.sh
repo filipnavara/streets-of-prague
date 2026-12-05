@@ -27,6 +27,14 @@ DATA_URL=https://data.streetsofprague.com/$VERSION/
 # The map must be there and in the format this code reads.
 node scripts/check-data-format.mjs "$DATA_URL"
 node scripts/check-data-versions.mjs
+# The map passed the road gate when it was uploaded (scripts/upload-data.sh wrote the road
+# baseline from it), or was uploaded past it with a reason (deploy/road-gate-accepted.tsv).
+BASELINE=deploy/road-baseline-praha.json
+if grep -q '"version":' "$BASELINE" && ! grep -qF "\"version\":\"$VERSION\"" "$BASELINE" \
+  && ! cut -f2 deploy/road-gate-accepted.tsv 2>/dev/null | grep -qxF "$VERSION"; then
+  echo "Map $VERSION neither passed the road gate on upload ($BASELINE is another map's) nor was let past it (deploy/road-gate-accepted.tsv)." >&2
+  exit 1
+fi
 npm run typecheck
 node scripts/check-worker.mjs
 # The newsletter and feedback (deploy/newsletter, deploy/feedback): the game shows each
