@@ -7,7 +7,7 @@
 //        [--baseline deploy/road-baseline-praha.json | off] [--save report.json] [--md report.md]
 //        [--road road.json] [--bridges bridges.json]   reuse saved reports instead of running the checks
 //        [--allow scripts/road-gate-allow.json] [--top 50] [--warn] [--scan off | <LiDAR dir>]
-//        [--write-baseline deploy/road-baseline-praha.json]
+//        [--write-baseline deploy/road-baseline-praha.json [--version <data version>]]
 //
 // A finding is one measure of one street over its hard limit (the check's LIMIT), at the
 // place the check names: a step, a bump, a lean, a ridge, a twist or a wave on a street,
@@ -53,6 +53,9 @@ const WHAT = { step: 'step along the street', bump: 'bump', lean: 'leaning acros
   scan: 'off the LiDAR', deckBreak: 'break along a deck', deckJoin: 'join at a deck end', tunnelGrade: 'tunnel grade',
   tunnelOff: 'tunnel off its level' };
 const ROAD_KINDS = ['step', 'bump', 'lean', 'crown', 'twist', 'off', 'wave2', 'wave5', 'wave12', 'scan'];
+// A car street: the drive network's edges; a walk: edge (a pavement, or the walk network's
+// copy of a street) is not one, whatever its highway tag.
+const isCar = (r) => r.id.startsWith('drive') || (!r.id.startsWith('walk') && CAR.has(r.hw));
 const CAR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street',
   'service', 'busway', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
 
@@ -88,17 +91,17 @@ for (const r of road.rows) {
     const v = r[k];
     if (typeof v !== 'number' || !r[`${k}At`]) continue;
     if (Math.abs(v) < LIMIT[k] * 0.5) continue; // half the limit and up is kept, to compare with later
-    add({ measure: k, value: v, at: r[`${k}At`].map(num), id: r.id, name: r.name, hw: r.hw, car: CAR.has(r.hw) || r.id.startsWith('drive') });
+    add({ measure: k, value: v, at: r[`${k}At`].map(num), id: r.id, name: r.name, hw: r.hw, car: isCar(r), level: r.level ?? 0 });
   }
 }
 for (const r of bridges.rows) {
-  const car = r.id.startsWith('drive:') || CAR.has(r.hw);
-  if (r.break >= 0.5 && r.hw !== 'steps') add({ measure: 'deckBreak', value: r.break, at: r.breakPlace.map(num), id: r.id, name: r.name, hw: r.hw, car });
-  r.joins.forEach((j, e) => { if (Math.abs(j) >= 0.5) add({ measure: 'deckJoin', value: j, at: r.ends[e].map(num), id: r.id, name: r.name, hw: r.hw, car }); });
+  const car = isCar(r), level = r.level ?? 1;
+  if (r.break >= 0.5 && r.hw !== 'steps') add({ measure: 'deckBreak', value: r.break, at: r.breakPlace.map(num), id: r.id, name: r.name, hw: r.hw, car, level });
+  r.joins.forEach((j, e) => { if (Math.abs(j) >= 0.5) add({ measure: 'deckJoin', value: j, at: r.ends[e].map(num), id: r.id, name: r.name, hw: r.hw, car, level }); });
 }
 for (const r of bridges.tunnels || []) {
-  if (r.grade >= LIMIT.tunnelGrade * 0.5) add({ measure: 'tunnelGrade', value: r.grade, at: r.gradePlace.map(num), id: r.id, name: r.name, hw: r.hw, car: true });
-  if (r.off >= LIMIT.tunnelOff * 0.5) add({ measure: 'tunnelOff', value: r.off, at: r.gradePlace.map(num), id: r.id, name: r.name, hw: r.hw, car: true });
+  if (r.grade >= LIMIT.tunnelGrade * 0.5) add({ measure: 'tunnelGrade', value: r.grade, at: r.gradePlace.map(num), id: r.id, name: r.name, hw: r.hw, car: true, level: -1 });
+  if (r.off >= LIMIT.tunnelOff * 0.5) add({ measure: 'tunnelOff', value: r.off, at: r.gradePlace.map(num), id: r.id, name: r.name, hw: r.hw, car: true, level: -1 });
 }
 
 // Places: findings within PLACE metres, grouped through a grid (single linkage).
@@ -141,20 +144,27 @@ const allow = existsSync(allowFile) ? JSON.parse(readFileSync(allowFile, 'utf8')
 const allowed = (f) => allow.find((a) => a.measure === f.measure && dist(a.at, f.at) <= (a.radius || PLACE) && Math.abs(f.value) <= a.max);
 
 const coverage = { streets: road.rows.length, deckWays: bridges.rows.length, tunnels: (bridges.tunnels || []).length,
-  lineKm: road.lines?.km ?? null };
+  lineKm: road.lines?.waves?.wave2?.km ?? null };
+// How much less may be walked than in the baseline: a map's streets change a little from
+// build to build, but no more than this (a check that walks less finds less).
+const SLACK = { streets: (v) => v * 0.001, deckWays: (v) => v * 0.002, tunnels: () => 0, lineKm: (v) => v * 0.002 };
 const blocking = [], notes = [];
 if (baseline) {
   // Fewer things walked: the check lost part of the map.
   for (const [k, v] of Object.entries(baseline.coverage)) {
-    if (typeof v === 'number' && typeof coverage[k] === 'number' && coverage[k] < v * 0.99) {
+    if (typeof v === 'number' && typeof coverage[k] === 'number' && coverage[k] < v - (SLACK[k] || ((x) => x * 0.001))(v)) {
       blocking.push({ kind: 'coverage', text: `${k}: ${coverage[k]} walked, ${v} in the baseline` });
     }
   }
-  const before = baseline.findings.map(([measure, value, lat, lon]) => ({ measure, value, at: [lat, lon] }));
+  // (A baseline finding is the same one if it's the same measure on the same kind of way,
+  // car street or not, at the same level: a footbridge's join over a street, or a deck's
+  // over a street under it, doesn't excuse the street. Older baselines say neither.)
+  const before = baseline.findings.map(([measure, value, lat, lon, car, level]) => ({ measure, value, at: [lat, lon], car, level }));
   const near = grid(before);
+  const same = (f, b) => b.measure === f.measure && (b.car === undefined || b.car === f.car) && (b.level === undefined || b.level === f.level);
   for (const f of findings) {
     if (f.ratio < 1) continue;
-    const was = near(f.at).filter((b) => b.measure === f.measure).reduce((m, b) => Math.max(m, Math.abs(b.value) / LIMIT[f.measure]), 0);
+    const was = near(f.at).filter((b) => same(f, b)).reduce((m, b) => Math.max(m, Math.abs(b.value) / LIMIT[f.measure]), 0);
     if (f.ratio <= was + WORSE) continue;
     const a = allowed(f);
     if (a) { notes.push({ kind: 'allowed', f, reason: a.reason }); continue; }
@@ -245,11 +255,12 @@ if (args.md) writeFileSync(args.md, text + '\n');
 if (args.save) writeFileSync(args.save, JSON.stringify({ ...report, queue: queue.map((p) => ({ at: p.at, worst: p.worst, measures: [...new Set(p.findings.map((f) => f.measure))] })), blockingItems: blocking }));
 if (args['write-baseline']) {
   writeFileSync(args['write-baseline'], JSON.stringify({
-    area, built: road.built, pipeline: road.pipeline, coverage, summary, placeCount: all.length, carPlaces: all.filter((p) => p.car).length,
+    area, ...(args.version ? { version: String(args.version) } : {}), built: road.built, pipeline: road.pipeline, coverage, summary,
+    placeCount: all.length, carPlaces: all.filter((p) => p.car).length,
     // The reported places' values, so a later map can be held to them.
     reported: road.places,
-    // Every finding over half its limit, compactly: [measure, value, lat, lon].
-    findings: findings.map((f) => [f.measure, Math.round(f.value * 100) / 100, f.at[0], f.at[1]]),
+    // Every finding over half its limit, compactly: [measure, value, lat, lon, car, level].
+    findings: findings.map((f) => [f.measure, Math.round(f.value * 100) / 100, f.at[0], f.at[1], f.car, f.level]),
   }) + '\n');
   console.log(`\nBaseline written to ${args['write-baseline']} (${findings.length} findings).`);
 }

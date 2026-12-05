@@ -102,3 +102,15 @@ test('--warn reports but passes, and the allow list lets a reviewed place throug
   const r = gate('allowed', bad);
   assert.equal(r.status, 0, r.stdout);
 }));
+
+test('a footbridge\'s join is no excuse for a car street\'s at the same place', () => withBaseline(
+  reports({ decks: [deck('walk:40>41>0', [['50.07145', '14.39772'], ['50.07180', '14.39800']], [-3, 0], { hw: 'footway' })] }), (gate) => {
+    const r = gate('car', reports({ decks: [deck('drive:42>43>0', [['50.07146', '14.39772'], ['50.07180', '14.39800']], [-3, 0])] }));
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /NEW join at a deck end 3\.00 m/);
+  }));
+
+test('a walk: edge with a street\'s highway tag is not a car street', () => withBaseline(known, (gate) => {
+  const r = gate('walk', reports({ rows: [...known.road.rows.slice(2), pit('walk:50>51>0', ['50.06568', '14.42331'])] }));
+  assert.equal(r.status, 0, r.stdout);
+}));

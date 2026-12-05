@@ -10,7 +10,10 @@ export function meshGround(dir, index, args) {
   // The lattice sampler `base` for tile k, with the mesh in front of it where there is one.
   return (k, box, base, ref) => {
     const path = join(dir, 'tiles', `${k}.tin.bin.gz`);
-    if (!listed?.has(k) || !existsSync(path)) return base;
+    if (!listed?.has(k)) return base;
+    // (A tile the index lists with no mesh file is a broken map, not the lattice's to stand
+    // in for: the game would find no mesh either.)
+    if (!existsSync(path)) throw new Error(`${k}: index.json lists a ground mesh, but ${path} is missing`);
     const raw = gunzipSync(readFileSync(path));
     const mesh = buildTin(decodeTin(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), box));
     return tinSampler(mesh, ref, base).sample;

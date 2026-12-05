@@ -368,7 +368,8 @@ const waveTotal = Object.fromEntries(WAVES.map((h) => [`wave${h}`, { n: 0, flag:
 for (const e of edges.values()) {
   const prof = walk(e);
   const length = prof.length ? prof[prof.length - 1].s : 0;
-  const end = Math.max(END, e.width || 0), inner = (p) => p.s >= end && p.s <= length - end;
+  // (--end given: exactly that, junctions in with --end 0; else END or the width.)
+  const end = args.end !== undefined ? END : Math.max(END, e.width || 0), inner = (p) => p.s >= end && p.s <= length - end;
   const worst = { step: [0, null], bump: [0, null], lean: [0, null], crown: [0, null], twist: [0, null], off: [0, null],
     ...Object.fromEntries(WAVES.map((h) => [`wave${h}`, [0, null]])) };
   const places = placesNear(e);
