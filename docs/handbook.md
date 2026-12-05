@@ -3364,13 +3364,23 @@ record the measurements, merge decisions and pending landmark asset activation.
   lanes or more, edge lines on the main roads. The paint and the traffic share one
   rule for where a street's middle is (`src/laneMiddle.ts`), since OSM's line is
   often off it (2.3 m at Na Petynce, where the cars had their wheels on the
-  pavement): halfway between the surveyed kerbs, less any parking OSM tags along
-  them, the same for both directions. Where TSK's survey of the paid zones has
-  parking bays along most of a side, the carriageway ends at the bays' inner edge
-  instead (at Na Petynce they line both kerbs, with some 5 m of street between them).
-  A street's bays are measured once, as it joins the street graph, from the bays of
-  its tile and the tiles round it, since each tile has its own piece of them
-  (`bayReach`). A one-way street of several lanes has them laid out from its surveyed
+  pavement), and the gap changes along a street: Na Petynce's carriageway lies 3.2 m
+  south of the line at its west end and on it at its east end. Where the technical
+  map has the carriageway under most of a street, the middle is measured across it
+  every 4 m, between the surveyed edges of the asphalt, less a standard depth of
+  parking along either side: 2.1 m for parallel bays, 4.5 m for angled ones and 5 m
+  for perpendicular ones. The parking comes from OSM's tags or from TSK's survey of
+  the paid zones where its bays run along that edge; the survey only says which kind
+  of bay lines the kerb, not how deep it is, since its polygons are drawn a few
+  decimetres either way. Jumps at side streets and driveways are left out and the
+  line is smoothed, so it drifts no faster than 10 cm a metre. The lanes and the
+  centre line follow that measured line, the same for both directions, and parked
+  cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
+  street as its tile loads, from the survey of the tile and the tiles round it, so
+  every tile agrees). Elsewhere (bridges, tunnels, short pieces, the edge of the
+  loaded map, a survey that doesn't cover the street) the middle is halfway between
+  the kerbs measured once for the whole street, less any parking OSM tags along
+  them. A one-way street of several lanes has them laid out from its surveyed
   right kerb instead, so where OSM splits a street as it gains a turning lane the
   other lines run on and the new one starts on the left. Without both kerbs (the
   right one on such a one-way street), where the middle would be more than 2.5 m from
