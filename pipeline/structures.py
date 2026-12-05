@@ -479,13 +479,44 @@ class Net:
                 self.h[i] = fixed[b[0][1]]
 
 
-def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=()):
+# A car street's deck end the terrain sank: where the bare-earth LiDAR and IPR's surface
+# model agree on the street just past the end (`scan_end`) and the ground is further than
+# SUNK_END from it, the end is pinned to the scans (ipr_terrain.py --scan-deck-ends). The
+# Barrandov bridge's ramp came down to ground 4-9 m under the street there, and its deck
+# with it; the road model then lifted the street to the scans and left the deck hanging.
+SUNK_END = 1.0  # m
+SCAN_REACH = 8.0  # m on along the street past the end that the scans are read
+SCAN_FIT = 0.3  # m: the scans' readings along it this close to a straight line
+CAR_HW = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
+          "service", "busway", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"}
+
+
+def scan_end(scan, at, ahead):
+    """The street's height at a deck's end `at` by the scans (`scan(xs, ys)`: where the
+    LiDAR and the surface model agree, else NaN), on along it (`ahead`, pointing off the
+    deck) from 1 to SCAN_REACH m and carried back to the end along a straight line; None
+    where the scans see too little of it or don't read as one straight street."""
+    d = np.asarray(ahead, float) / (np.hypot(*ahead) or 1)
+    far = np.arange(1.0, SCAN_REACH + 0.01, 1.0)
+    on = np.asarray(at, float)[None, :] + d[None, :] * far[:, None]
+    h = np.asarray(scan(on[:, 0], on[:, 1]), float)
+    ok = np.isfinite(h)
+    if ok.sum() < len(far) // 2 + 1:
+        return None
+    a, b = np.polyfit(far[ok], h[ok], 1)
+    if np.abs(h[ok] - (a * far[ok] + b)).max() > SCAN_FIT:
+        return None
+    return float(b)
+
+
+def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=None):
     """Heights along every structure way (metres above sea level), as a profile per
     way: (cumulative distance along it, heights) at its points. `ground(xs, ys)`: bare
     terrain; `decks`: IPR's bridges (ipr_decks); `soft`: the ids of the ways that are
     stairs (see stairs): between a deck and the ground it's they that take up the
     difference in height, not the deck's last metres; `streets`: the car streets on the
-    ground, as lines (see ipr_ends); `floors`: the listed floors (floor_portal)."""
+    ground, as lines (see ipr_ends); `floors`: the listed floors (floor_portal); `scan`:
+    where the LiDAR and the surface model agree (see SUNK_END), or None."""
     net = Net(ways, soft)
     on_floor = shapely.union_all(list(floors)).buffer(1.0) if floors else None
     streets = (STRtree(streets), streets) if len(streets) else None
@@ -528,6 +559,11 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=()):
                         pad = LineString([net.xy[i], net.xy[i] + d * (back + 0.5)]).buffer(w["w"] / 2 + 1.0, cap_style="flat")
                         if crossed(pad, d, streets):
                             fixed[i], back = T[i], 0.0
+                    if scan is not None and not back and w.get("hw") in CAR_HW:
+                        h = scan_end(scan, net.xy[i], ahead)
+                        if h is not None and abs(h - fixed[i]) > SUNK_END:
+                            w.setdefault("scan_ends", {})[0 if k == 0 else -1] = (round(fixed[i], 2), round(h, 2))
+                            fixed[i] = h
                     if back:
                         w.setdefault("raised", {})[0 if k == 0 else -1] = (back + 0.5, fixed[i])
                 elif on_floor is not None and on_floor.contains(shapely.Point(net.xy[i])):
@@ -2335,7 +2371,7 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
-def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None):
+def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -2347,17 +2383,19 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     streets' floors at underpasses' mouths, `faces` the walls across tunnels' mouths (see pieces).
     `tracks`: the railway lines (see own_profile). `tracks_out`: an optional list that
     gets the stretches of them along railway bridges, {level, pts} (for OnLevels.rails).
+    `scan`: where the LiDAR and the surface model agree, for car streets' sunk deck ends
+    (SUNK_END), or None.
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
     if companions:
         ways = [w for w in ways if not w.get("survey_sources")]
     decks = ipr_decks(local, source_manifest)
-    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors)
+    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors, scan=scan)
     # Again with the stairs known (the first run's profiles say which ways are stairs).
     soft = frozenset(ways[k]["id"] for k in stairs(ways, profiles))
     if soft:
-        net, profiles = solve(ways, ground, decks, soft, streets, floors)
+        net, profiles = solve(ways, ground, decks, soft, streets, floors, scan)
     ways, profiles = drop_shallow(ways, net, profiles, ground)
     # These spans already have ground contacts at both ends. Keep their profiles
     # out of the graph for existing bridges and tunnels.

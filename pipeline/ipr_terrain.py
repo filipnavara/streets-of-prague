@@ -418,6 +418,21 @@ def read_sheet(job):
     return name, grid
 
 
+def agreed_scans(local, within=0.25):
+    """Where IPR's 2023 bare-earth LiDAR and its surface model (DSM) agree within `within`
+    m: (xs, ys) in local metres → their mean there, else NaN (a deck, a car, a tree)."""
+    from road_height_sources import dsm_sampler
+    from tin_tiles import LocalToKrovak
+    lidar = ipr_lidar.sampler(ipr_lidar.CACHE, local)[0]
+    dsm = dsm_sampler(LocalToKrovak(local).transform)
+
+    def at(xs, ys):
+        a, b = np.asarray(lidar(xs, ys), float), np.asarray(dsm(xs, ys), float)
+        with np.errstate(invalid="ignore"):
+            return np.where(np.abs(a - b) <= within, (a + b) / 2, np.nan)
+    return at
+
+
 def sampler(tiles, N, T, step, gx0, gy0, labels=None):
     """Bare terrain height (m a.s.l.) at points, bilinear between lattice points, read
     from each tile's corner as the game reads it; NaN outside the tiles. With `labels`
@@ -558,6 +573,9 @@ def main() -> None:
     ap.add_argument("--tin", action="store_true",
                     help="the city pass for the mesh (tin_tiles.py): the step lines, the walls' tops straight and the ground behind "
                          "raised to them, with --survey-scan their crowns from the LiDAR")
+    ap.add_argument("--scan-deck-ends", action="store_true",
+                    help="trial (with tin_tiles.py --road-model): a car street's deck end pinned to where IPR's 2023 LiDAR and "
+                         "surface model agree on the street past it, where the terrain sank it more than a metre (structures.SUNK_END)")
     ap.add_argument("--resume", action="store_true", help="reuse completed terrain output if its inputs and binary files match")
     ap.add_argument("--no-assemble", action="store_true", help="leave output staged; assemble the complete generation separately")
     args = ap.parse_args()
@@ -593,6 +611,8 @@ def main() -> None:
         options["step"] = args.step
     if args.lidar_ground:
         options["lidar_ground"] = True
+    if args.scan_deck_ends:
+        options["scan_deck_ends"] = True
     if args.lidar_window > 1:
         options["lidar_window"] = args.lidar_window
     if args.tin:
@@ -765,7 +785,8 @@ def main() -> None:
     way_levels, rail_levels, steep = [], [], {}
     found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
-                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels)
+                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
+                             scan=agreed_scans(local) if options.get("scan_deck_ends") else None)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,

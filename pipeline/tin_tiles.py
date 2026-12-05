@@ -794,6 +794,9 @@ class Pass:
     def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
         self.refused = Path(refused) if refused else None  # (the road model's refusals, shared at seams)
+        index = json.loads((Path(folder) / "index.json").read_text(encoding="utf-8"))
+        self.lattice = (index["terrain"]["n"], index["terrain"]["step"], index["tile"], index["origin"])
+        self.levels: dict[str, np.ndarray | None] = {}
         self.tol, self.loose = tol, loose
         self.dsm_at = None
         if road and not no_lidar:
@@ -816,6 +819,37 @@ class Pass:
             self.tile_json[key] = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
         return self.tile_json[key]
 
+    def decks_at(self, x, y):
+        """The heights (m a.s.l.) of the map's levels (bridges and tunnels, from the tile's
+        .levels.bin) at local (x, y): one per level there, read off the lattice points
+        round it that are on the level."""
+        n, step, T, (ox, oy) = self.lattice
+        k = f"{int((x + ox) // T)}_{int((y + oy) // T)}"
+        if k not in self.levels:
+            f, tj = self.tiles_dir / f"{k}.levels.bin.gz", self.tile_of(k)
+            count = len((tj or {}).get("structures") or [])
+            self.levels[k] = (np.frombuffer(gzip.decompress(f.read_bytes()), "<u2").reshape(count, n, n)
+                              if count and f.exists() else None)
+        lv, tj = self.levels[k], self.tile_of(k)
+        if lv is None:
+            return []
+        bx, by = tj["box"][:2]
+        u, v = (x - bx) / step, (y - by) / step
+        i, j = int(np.floor(u)), int(np.floor(v))
+        out = []
+        for grid in lv:
+            ws, hs = [], []
+            for jj in range(j - 1, j + 3):
+                for ii in range(i - 1, i + 3):
+                    if 0 <= ii < n and 0 <= jj < n and grid[jj, ii]:
+                        d = np.hypot(ii - u, jj - v)
+                        if d <= 1.5:
+                            ws.append(1 / (d + 0.05))
+                            hs.append(grid[jj, ii] / 100 + 100)
+            if ws:
+                out.append(float(np.average(hs, weights=ws)))
+        return out
+
     def keep(self, i0, j0, i1, j1):
         """Forget the targets and tiles outside columns i0–i1 and rows j0–j1."""
         def out(i, j):
@@ -835,6 +869,8 @@ class Pass:
         tj = self.tile_of(k)
         pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x}
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
+        if held_at and held_at.get("joins"):
+            held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
         forced = refused_round(self.refused, i, j, t["meta"]) if self.refused else None
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
                                                self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced)

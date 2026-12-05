@@ -84,6 +84,14 @@ class Accept(unittest.TestCase):
         self.assertEqual(refused[0][4], "deckJoin")
         np.testing.assert_allclose(out, before)
 
+    def test_a_street_lifted_to_its_decks_end_is_kept(self):
+        """The deck's end is 1 m over the ground (sunk ground): lifting the street to it closes the join."""
+        x, y = grid()
+        before = np.zeros((N, N))
+        after = np.where(np.abs(x - 80) < 15, 1.0, 0.0) * np.clip((x - 65) / 15, 0, 1)
+        out, refused, _ = road_model.accept(before, after, [], (0.0, 0.0, G, G), joins=[(80.0, 50.0, [1.0, 9.0])])
+        self.assertEqual(refused, [])
+
     def test_a_change_off_the_streets_is_kept(self):
         x, y = grid()
         before = np.zeros((N, N))

@@ -293,9 +293,10 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     back, until no street is worse for a patch still kept. A patch is the change over
     PATCH m and 2 m round it, put back whole, so it leaves no step. `forced`: cells whose
     patches are put back anyway (a neighbouring tile's refusals, so both sides of a seam
-    agree). `joins`: where a car street comes off a deck onto the ground, (x, y): a patch
-    that moves the ground there by more than WORSE of the deck join's limit (JOIN) opens a
-    step at the deck's end, which stays where it was, and is put back. `info`, a dict, is
+    agree). `joins`: where a car street comes off a deck onto the ground, (x, y, [the
+    heights of the map's levels there]): a patch that moves the ground there further from
+    the deck's end by more than WORSE of the deck join's limit (JOIN) opens a step at it
+    (the deck doesn't move), and is put back. `info`, a dict, is
     given "kept": the patches kept. `frame` = (x0, y0, dx, dy) of the grid. Returns
     (ground, refused, back):
     `refused` a row per patch put back (cells, how much worse in limits, where (x, y), the
@@ -316,22 +317,29 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     if forced is not None and forced.any():
         for pid in np.unique(patches[forced & (patches > 0)]):
             worst[pid], why[pid] = np.inf, [None, None, "seam", None, None]
-    # A deck's end: its height is the ground's as the tile pass had it, so the ground there
-    # mustn't move (the deck doesn't move with it). Read the change within a metre round.
+    # A deck's end: the ground there mustn't move away from it (the deck doesn't move with
+    # it). Its height is the map's level there, the one nearest the ground before or after;
+    # with none known, the ground as it was (where structures.py pinned the end).
     x0, y0, dx, dy = frame
-    for jx, jy in joins or []:
+    for jx, jy, *hs in joins or []:
+        hs = hs[0] if hs else []
         r, c = (jy - y0) / dy, (jx - x0) / dx
         k = int(round(1 / cell))
         r0, r1, c0, c1 = int(round(r)) - k, int(round(r)) + k + 1, int(round(c)) - k, int(round(c)) + k + 1
         if r1 <= 0 or c1 <= 0 or r0 >= after.shape[0] or c0 >= after.shape[1]:
             continue
         r0, c0 = max(r0, 0), max(c0, 0)
-        ch, lab = np.abs(change[r0:r1, c0:c1]), patches[r0:r1, c0:c1]
-        d = ch.max() / JOIN
+        hb, ha, lab = before[r0:r1, c0:c1], after[r0:r1, c0:c1], patches[r0:r1, c0:c1]
+        if hs:
+            b, a = float(np.nanmedian(hb)), float(np.nanmedian(ha))
+            deck = min(hs, key=lambda h: min(abs(h - b), abs(h - a)))
+            d = float(np.nanmax(np.abs(ha - deck) - np.abs(hb - deck))) / JOIN
+        else:
+            d = float(np.nanmax(np.abs(ha - hb))) / JOIN
         if d > WORSE:
             for pid in np.unique(lab[lab > 0]):
                 if d > worst[pid]:
-                    worst[pid], why[pid] = float(d), [round(float(jx), 1), round(float(jy), 1), "deckJoin", 0.0, round(float(d), 2)]
+                    worst[pid], why[pid] = d, [round(float(jx), 1), round(float(jy), 1), "deckJoin", 0.0, round(d, 2)]
     # Per line: the heights before, the change outside every patch, and each patch's own
     # change at its points (interpolation is linear, so any mix of patches adds up).
     lines_ = []
