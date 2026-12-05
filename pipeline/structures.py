@@ -209,6 +209,51 @@ def structure_ways(data, tf, ground=frozenset()):
     return out
 
 
+def raised_outlines(data, tf):
+    """The man_made=bridge outlines the map puts over others, layer 2 and up, from a chunk's
+    OSM data: [{layer, pts}]. The tiles keep every bridge's outline in one area with no
+    layers (osm_area.py), and the terrain joined them into one shape: at Michle the main
+    line's bridge (layer 2) over Záběhlická's (layer 1) became one deck at the street's
+    height, and the railway was laid on it, 8 m under the track coming onto it."""
+    els = data["elements"]
+    where = {el["id"]: (el["lon"], el["lat"]) for el in els if el["type"] == "node"}
+    out = []
+    for el in els:
+        tags = el.get("tags", {})
+        if el["type"] != "way" or tags.get("man_made") != "bridge":
+            continue
+        try:
+            layer = int(float(tags.get("layer", "")))
+        except ValueError:
+            continue
+        nodes = [n for n in el["nodes"] if n in where]
+        if layer < 2 or len(nodes) < 4 or nodes[0] != nodes[-1]:
+            continue
+        xs, ys = tf.transform([where[n][0] for n in nodes], [where[n][1] for n in nodes])
+        out.append({"id": el["id"], "layer": layer, "pts": [[round(x, 2), round(y, 2)] for x, y in zip(xs, ys)]})
+    return out
+
+
+def layered_outlines(outlines, raised):
+    """The bridge outlines for build(): `outlines` (the tiles' bridge areas) joined up, with
+    each one the map puts over others (`raised`, raised_outlines: the same outline may come
+    from several chunks) apart from what's under it."""
+    merged = unary_union(outlines) if outlines else None
+    if merged is None or not raised:
+        return [g for g in getattr(merged, "geoms", [merged]) if g is not None]
+    by_layer = defaultdict(list)
+    for r in {o["id"]: o for o in raised}.values():
+        by_layer[r["layer"]].append(Polygon(r["pts"]).buffer(0.05))
+    out, above = [], None
+    for layer in sorted(by_layer, reverse=True):
+        here = unary_union(by_layer[layer])
+        part = here.difference(above) if above is not None else here
+        out += [g for g in getattr(part, "geoms", [part]) if g.geom_type == "Polygon" and g.area > 1]
+        above = here if above is None else unary_union([above, here])
+    rest = merged.difference(above)
+    return [g for g in getattr(rest, "geoms", [rest]) if g.geom_type == "Polygon" and g.area > 1] + out
+
+
 # ---- IPR's bridges ------------------------------------------------------------------
 
 def bridge_shapefile(download=False):
@@ -1104,7 +1149,7 @@ class Piece:
         self.tracks = []
 
 
-def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None):
+def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None):
     """The pieces: every way on its own (its width wide), and every man_made=bridge
     outline (`outlines`), at the height of the ways on it or, with none, from its ends.
     Returns pieces and groups (lists of pieces that must share a level: an outline and
@@ -1314,7 +1359,7 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             for p in g:
                 group_of[id(p)] = g
         else:
-            piece = Piece("bridge", poly, own_profile(poly, ground, decks, road_tree, tracks))
+            piece = Piece("bridge", poly, own_profile(poly, ground, decks, road_tree, tracks, trams))
             piece.tracks = on_track if is_rail else []
             out.append(piece)
             groups.append([piece])
@@ -1723,6 +1768,9 @@ def reach(w, by):
 TRACK_ALONG = 0.9  # |cos| between a track and a bridge outline's long axis for it to run along it
 TRACK_SPAN = 0.6  # of the outline's length a track must run over for it to be the bridge's
 TRACK_OUT = (3.0, 12.0)  # m beyond the outline along a track where its embankment's ground is read
+# of the outline's length at either end where a track comes off it through that end; one
+# leaving through its side further in (a branch) comes off down the bridge's middle
+TRACK_END = 0.2
 
 
 def track_ends(poly, axis, c, ground, tracks, parts=None):
@@ -1739,6 +1787,8 @@ def track_ends(poly, axis, c, ground, tracks, parts=None):
     rect = poly.minimum_rotated_rectangle
     span = max(math.dist(*rect.exterior.coords[k:k + 2]) for k in range(2))
     edge = poly.exterior
+    along = (np.asarray(edge.coords) - c) @ axis
+    first, last = along.min(), along.max()
     covered, sides = [], {-1: [], 1: []}
     for k in tree.query(poly, predicate="intersects"):
         line = lines[k]
@@ -1762,6 +1812,12 @@ def track_ends(poly, axis, c, ground, tracks, parts=None):
                 pts = pts[~shapely.contains_xy(poly, pts[:, 0], pts[:, 1])] if len(pts) else pts
                 hs = ground(pts[:, 0], pts[:, 1]) if len(pts) else np.array([])
                 ok = ~np.isnan(hs)
+                # (Only through the outline's ends: at Vysočany branches leave the bridge's
+                # side over the valley, 206 m, and outvoted the main tracks' embankment at its
+                # end, 213.6 m. The deck lay 7.5 m under the track coming onto it.)
+                at = float(((end.x - c[0]) * axis[0] + (end.y - c[1]) * axis[1]))
+                if first + TRACK_END * (last - first) < at < last - TRACK_END * (last - first):
+                    continue
                 if ok.sum():
                     t = float(np.mean((pts[ok] - c) @ axis))
                     sides[1 if t > 0 else -1].append((t, float(np.median(hs[ok]))))
@@ -1784,11 +1840,11 @@ def _long_axis(poly):
     return axis / (np.hypot(*axis) or 1), np.array(poly.centroid.coords[0])
 
 
-def own_profile(poly, ground, decks, road_tree, tracks=None):
+def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None):
     """A bridge outline with no street on it (a railway bridge, say): level between
     the heights of its two ends (where it meets streets and paths, or where a railway
-    along it comes off it onto its embankments), along its long axis, and on IPR's deck
-    where IPR has one."""
+    or tram tracks along it come off it onto the ground), along its long axis, and on
+    IPR's deck where IPR has one. `trams`: the tram lines, as `tracks`."""
     axis, c = _long_axis(poly)
     ring = poly.exterior.buffer(3).exterior
     pts = np.array([ring.interpolate(d).coords[0] for d in np.arange(0, ring.length, 2.0)])
@@ -1815,6 +1871,16 @@ def own_profile(poly, ground, decks, road_tree, tracks=None):
     on_track = track_ends(poly, axis, c, ground, tracks)
     if on_track is not None:
         ends_t, ends_h = on_track
+    # A tram's bridge the same: where its tracks come off it onto the street. And with
+    # either, not IPR's top over all of it, which is one height for the whole deck (the
+    # railway bridge at Vysočany, falling 7 m, lay at its lower end's height): the tram viaduct over
+    # Krejcárek, 240 m long and climbing, came out flat at 223.5 m (IPR's faces there take
+    # in the road bridge crossing over it), 10-25 m over the streets the tracks run on into
+    # at either end. IPR's faces still give its height point by point, near the line
+    # between its ends.
+    by_trams = on_track is None and (on_tram := track_ends(poly, axis, c, ground, trams)) is not None
+    if by_trams:
+        ends_t, ends_h = on_tram
 
     # Where IPR has the bridge itself (a face over most of the outline), its height is
     # IPR's top, whatever the ends say: a railway bridge's ends are embankments, not
@@ -1825,7 +1891,7 @@ def own_profile(poly, ground, decks, road_tree, tracks=None):
     inside = shapely.contains_xy(poly, gx, gy)
     tops = [decks.get((int(round(x)), int(round(y)))) for x, y in zip(gx[inside], gy[inside])]
     have = [float(t.max()) for t in tops if t is not None]
-    if len(have) >= 10 and len(have) > 0.5 * len(tops):
+    if len(have) >= 10 and len(have) > 0.5 * len(tops) and on_track is None and not by_trams:
         ends_t, ends_h = np.array([0.0]), np.array([float(np.median(have))])
 
     def height(xs, ys):
@@ -2227,8 +2293,8 @@ class OnLevels:
         """The stretches of a tile's tracks of `kind` on a bridge: [{level, pts}].
         A stretch over two decks at once (one bridge crossing another) is on the one it
         runs along, and one that only crosses a bridge's outline, or lies in a street on
-        the ground, is under it. With `heights` (tile_heights.TileHeights), a tram's track
-        is then settled where that left a step in it (settle_levels)."""
+        the ground, is under it. With `heights` (tile_heights.TileHeights), the tracks are
+        then settled where that left a step in them (settle_levels)."""
         shapes = self.shapes(key)
         out = []
         if not shapes:
@@ -2290,7 +2356,7 @@ class OnLevels:
                         level = best
                 chosen.append(level)
             tracks.append((pieces, chosen))
-        if heights is not None and kind == "tram" and tracks:
+        if heights is not None and tracks:
             # (A deck's heights reach a few metres past its outline: only inside it, within
             # 0.4 m, as the game lays a track on a level.)
             outline = {lv: shape.buffer(0.4) for lv, shape in shapes}
@@ -2485,7 +2551,7 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
-def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None):
+def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, trams=()):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -2497,6 +2563,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     streets' floors at underpasses' mouths, `faces` the walls across tunnels' mouths (see pieces).
     `tracks`: the railway lines (see own_profile). `tracks_out`: an optional list that
     gets the stretches of them along railway bridges, {level, pts} (for OnLevels.rails).
+    `trams`: the tram lines (own_profile: the ends of a bridge of their own).
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
@@ -2515,9 +2582,11 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     profiles += [companion_profile(w, ground) for w in companions]
     road_tree = STRtree(roads) if roads else None
     # (Each tile has its own piece of a track: joined up, so its embankment past a tile's edge counts.)
-    merged = shapely.line_merge(unary_union(list(tracks))) if len(tracks) else None
-    lines = [g for g in getattr(merged, "geoms", [merged]) if g is not None and g.geom_type == "LineString"] if merged is not None else []
-    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, (lines, STRtree(lines) if lines else None))
+    def joined(parts):
+        merged = shapely.line_merge(unary_union(list(parts))) if len(parts) else None
+        lines = [g for g in getattr(merged, "geoms", [merged]) if g is not None and g.geom_type == "LineString"] if merged is not None else []
+        return lines, STRtree(lines) if lines else None
+    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, joined(tracks), joined(trams))
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)

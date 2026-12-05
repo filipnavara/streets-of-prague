@@ -632,7 +632,7 @@ def put_together(area: str, strict=False) -> dict:
             if length > names.get(name, (0,))[0]:
                 names[name] = (length, x, y)
     # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py),
-    # and the tiles' heights, for the levels of a tram's track (structures.settle_levels).
+    # and the tiles' heights, for the levels of the tracks (structures.settle_levels).
     reach = None
     if terrain:
         from rail_reach import RailReach
@@ -727,9 +727,9 @@ def put_together(area: str, strict=False) -> dict:
             if beyond:
                 t["railReach"] = beyond
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
-                # (With the tiles' heights: a tram's track settled where its levels left a step in it.)
+                # (With the tiles' heights: the tracks settled where their levels left a step in them.)
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"], heights=reach)
-                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail")
+                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach)
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]

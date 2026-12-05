@@ -2460,6 +2460,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   line in the valley under the same viaduct). A way that runs along the track the
   outline's length is on its deck whatever its own profile says: Branický most's footway,
   at its ends' height, put the railway bridge 5 m over the Vltava.
+  A bridge with only tram tracks on it gets its ends the same way, where the tracks come
+  off it onto the street: the tram viaduct over Krejcárek in Libeň lay flat at IPR's top,
+  223.5 m, 10–25 m over the streets at either end.
+  A railway bridge's track gives its ends only where it leaves through the outline's ends,
+  not where branches leave its side (Vysočany's deck lay 7.5 m under the main line), and
+  with its ends known IPR's top doesn't make it one height. A bridge outline mapped over
+  another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
+  bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro
