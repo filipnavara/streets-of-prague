@@ -3,6 +3,7 @@ import type { BusLine } from './buses.ts';
 import { COURIER_BOXES, Car, randomType } from './car.ts';
 import { courierLook, randomLook } from './figures.ts';
 import { MAIN_ROADS, Route, clamp, roadWeight } from './network.ts';
+import { carriagewayWidth } from './laneMiddle.ts';
 import type { DriveEdge, DriveGraph } from './network.ts';
 import { levelOnLane, roadHint } from './roadLevels.ts';
 import type { Signals } from './signals.ts';
@@ -409,9 +410,14 @@ export class Traffic {
       // one after a wait (`ignore`), it edges by at a crawl and nudges it aside.
       let nudge = Infinity;
       // How far it may pull out of its lane, left and right: never far, and within the
-      // street (on a street it knows).
-      const left = Math.min(SWERVE, edge ? edge.laneOffset - edge.middle + edge.width / 2 - W / 2 : SWERVE);
-      const right = Math.min(SWERVE, edge ? Math.max(0, edge.width / 2 - edge.laneOffset + edge.middle - W / 2) : 0.5);
+      // street (on a street it knows), between the parked cars where they line it.
+      const cw = edge ? carriagewayWidth(edge) : 0, rel = edge ? edge.laneOffset - edge.middle : 0;
+      const roomL = edge ? rel + cw / 2 - W / 2 : SWERVE, roomR = edge ? cw / 2 - rel - W / 2 : 0.5;
+      const left = Math.min(SWERVE, roomL), right = Math.min(SWERVE, Math.max(0, roomR));
+      // Where it keeps across its lane: in the middle of it, unless it is too wide for it
+      // (a bus on a narrow street), when it keeps over towards the middle of the street,
+      // or in the middle where it fills the street.
+      const nominal = roomR >= 0 ? 0 : roomL + roomR >= 0 ? roomR : (roomR - roomL) / 2;
       const sides = a.passSide ??= new Map(), seen = this.seenSides;
       seen.clear();
       const found = near(c.x, c.y, reach + 8);
@@ -556,8 +562,8 @@ export class Traffic {
       // in it, within `left` and `right`. Pulling out towards the other side of the
       // street waits for oncoming traffic.
       if (sides.size) for (const k of sides.keys()) if (!seen.has(k)) sides.delete(k);
-      let want = clamp(0, lo, hi);
-      const room = lo <= hi && want >= -left && want <= right;
+      let want = clamp(nominal, lo, hi);
+      const room = lo <= hi && want >= Math.min(-left, nominal) && want <= Math.max(right, nominal);
       if (!room || a.kerb || (want < a.off - 0.05 && a.off > -0.3 && oncoming)) want = a.kerb ? 0 : a.off;
       // Emergency vehicles with the siren going, yours included. A driver takes a moment
       // to notice one, then: with it coming up behind, moves over (right, or left on a
@@ -605,7 +611,7 @@ export class Traffic {
         if (room && !a.kerb) want = clamp(toLeft ? -left : right, lo, hi);
         // Whether it would get by: the street to the other side of this car (on a
         // street this car knows), against the width of a fire engine and a little room.
-        const by = !edge ? Infinity : toLeft ? edge.width / 2 - (edge.laneOffset - edge.middle) - want - W / 2 : edge.width / 2 + (edge.laneOffset - edge.middle) + want - W / 2;
+        const by = !edge ? Infinity : toLeft ? cw / 2 - rel - want - W / 2 : cw / 2 + rel + want - W / 2;
         if (room && !a.kerb && by > 2.8) {
           const over = Math.abs(want - a.off) < 0.35;
           target = Math.min(target, behind < 30 ? (over ? 0 : 1.5) : 5);

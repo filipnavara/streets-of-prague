@@ -46,11 +46,13 @@ export default {
           const dx = o.car.x - c.x, dy = o.car.y - c.y, f = dx * Math.cos(c.h) + dy * Math.sin(c.h);
           return f > 0 && Math.abs(dx * Math.sin(c.h) - dy * Math.cos(c.h)) < 2 ? f : Infinity;
         }));
-        const where = `street ${e?.width} m wide, lane ${e ? (e.laneOffset - e.middle).toFixed(2) : "?"} m right of its middle, next car ahead ${ahead.toFixed(0)} m`;
+        // (The room it has is between the parked cars where they line the street, as measured.)
+        const wide = e ? e.carriageway?.width ?? e.width : 0;
+        const where = `street ${wide.toFixed(1)} m wide, lane ${e ? (e.laneOffset - e.middle).toFixed(2) : "?"} m right of its middle, next car ahead ${ahead.toFixed(0)} m`;
         if (siren) {
           // (As far as the parked cars beside it let it; on a narrow street there's no
           // room, and it stops where it is, with room for you on its left.)
-          const room = e ? e.width / 2 - (e.laneOffset - e.middle) - c.spec.W / 2 : 1;
+          const room = e ? wide / 2 - (e.laneOffset - e.middle) - c.spec.W / 2 : 1;
           t.check('siren on: it moves over to the right where there is room', room < 0.3 || maxOff > 0.15, `off ${maxOff.toFixed(2)} m; ${where}`);
           t.check('siren on: it stops for you', minSpeed < 0.3, `${(minSpeed * 3.6).toFixed(1)} km/h, ${gone.toFixed(0)} m away`);
           await t.shot('siren-yield');

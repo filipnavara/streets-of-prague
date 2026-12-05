@@ -157,10 +157,13 @@ export function streetShare(edges: Iterable<{ hw: string; pts: Point2[] }>, x: n
 // streets, the middle (or right of middle) lane on one-way ones, round the middle of the
 // carriageway as the paint has it (laneMiddle.ts).
 // Under this a two-way street is one lane wide: cars keep to their right as far as a
-// car's width allows and pass each other slowly, instead of the lane offset pushing
-// them out over the verge.
+// car's width allows, instead of the lane offset pushing them out over the verge, and
+// drive slower the narrower it is (narrowSpeed). Whether two cars can pass each other
+// on it is decided for each pair (narrowRuns.ts).
 export const SINGLE_LANE = 4.6;
-const SINGLE_LANE_SPEED = 5;
+// m/s: 18 km/h with 3 m or less to drive in, up to 30 km/h at SINGLE_LANE. Parked cars
+// narrow a street as much as kerbs do, so this goes by the room between them.
+export const narrowSpeed = (width: number) => clamp(5 + (width - 3) * 2.1, 5, 8.33);
 const CAR_ROOM = 1.15; // m: half a car and a quarter of a metre
 const narrow = (e: RawStreetEdge & { carriageway?: Carriageway }) => !e.oneway && carriagewayWidth(e) < SINGLE_LANE;
 
@@ -170,7 +173,9 @@ function laneOffset(e: RawStreetEdge & { carriageway?: Carriageway }, middle: nu
   // in a lane keeps a quarter of a metre off them.)
   const side = e.carriageway ? W / 2 - CAR_ROOM : W / 2 - 1;
   let off;
-  if (narrow(e)) off = Math.max(0.5, e.carriageway ? side : W / 2 - 0.95);
+  // (Measured, a car alone on a street narrower than two keeps to its middle rather
+  // than brushing past the parked cars on its right.)
+  if (narrow(e)) off = e.carriageway ? Math.max(0, side) : Math.max(0.5, W / 2 - 0.95);
   else if (e.oneway) {
     const lanes = Math.max(1, n || 1), lw = W / lanes;
     off = W / 2 - lw * (Math.floor((lanes - 1) / 2) + 0.5);
@@ -242,7 +247,7 @@ export class DriveGraph {
     }
     for (const e of fresh) {
       const twin = e.twin;
-      if (narrow(e)) e.speed = Math.min(e.speed, SINGLE_LANE_SPEED);
+      if (narrow(e)) e.speed = Math.min(e.speed, narrowSpeed(carriagewayWidth(e)));
       e.middle = twin && !added.has(twin) && !twin.oneway && !e.oneway ? -twin.middle : carriagewayMiddle(e, twin);
       e.laneOffset = laneOffset(e, e.middle);
       e.path = new Polyline(e.carriageway?.pts ? offsetLine(e.carriageway.pts, e.laneOffset - e.middle) : offsetLine(e.pts, e.laneOffset));
