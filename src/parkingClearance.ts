@@ -96,7 +96,10 @@ export function* clearanceSteps(edges: DriveEdge[], box?: Bounds): Generator<voi
     let list = out.get(e.u);
     if (!list) out.set(e.u, list = []);
     list.push(e);
-    for (let i = 1; i < e.path.pts.length; i++) add(e.path.pts[i - 1], e.path.pts[i]);
+    // (A lane keeps a bus's width clear, or on a street measured along it no more than
+    // reaches to the parked cars' side of it: laneMiddle.ts.)
+    const lane = e.carriageway ? Math.max(0.95, Math.min(1.25, e.carriageway.width / 2 - Math.abs(e.laneOffset - e.middle) - 0.1)) : 1.25;
+    for (let i = 1; i < e.path.pts.length; i++) add(e.path.pts[i - 1], e.path.pts[i], lane);
     // A sharp bend inside a street has the same body overhang as a junction.
     // Cover the pickup's collision circles while its heading catches up.
     const radius = TYPES.pickup.W / 2 + 0.02, end = TYPES.pickup.L / 2 - radius;

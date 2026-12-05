@@ -44,6 +44,7 @@ import type { Shadower } from './map/skyView.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import { DriveGraph, segDist } from './network.ts';
 import type { DriveEdge, WalkEdge, WalkGraph } from './network.ts';
+import { type Carriageway, measureStreets } from './laneMiddle.ts';
 import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
 import type { LevelMask, TunnelWay } from './ground.ts';
@@ -578,8 +579,15 @@ function inPassage(passages: TilePassage[], x: number, y: number, pad = 0) {
 interface PassageRoom { cancel: () => void; mesh?: THREE.Mesh; retryAt?: number }
 interface TileSky { shapes: Shadower[]; texture: THREE.DataTexture | null; tileBox: Bounds; ground: { hm: Float32Array; box: Bounds; n: number; step: number } | null; refresh: SkyRefresh<Uint8Array> | null }
 
-// The bays of the sections in these tiles: every tile's own piece of each section's bays.
-const baysOf = (tiles: TileJSON[]) => tiles.flatMap((tile) => (tile.sections ?? []).flatMap((s) => s.bays ?? []));
+// What these tiles survey of their streets, for measuring across them (laneMiddle.ts):
+// the carriageway (asphalt and setts) and the bays of the parking sections, each tile's
+// own piece of them.
+const surveyOf = (tiles: TileJSON[]) => ({
+  roads: tiles.flatMap((tile) => [...(tile.roads.road ?? []), ...(tile.roads.sett ?? [])]),
+  bays: tiles.flatMap((tile) => (tile.sections ?? []).flatMap((s) => s.bays ?? [])),
+  box: [Math.min(...tiles.map((t) => t.box[0])), Math.min(...tiles.map((t) => t.box[1])),
+    Math.max(...tiles.map((t) => t.box[2])), Math.max(...tiles.map((t) => t.box[3]))] as [number, number, number, number],
+});
 
 export class TileWorld {
   osmBuildings: boolean;
@@ -702,9 +710,9 @@ export class TileWorld {
   last: { i: number; j: number; tile: Tile | undefined };
   pending: Map<string, Promise<TileFiles>>;
   jsons: Map<string, Promise<TileJSON>>;
-  // How far TSK's bays reach into each street (laneMiddle.ts, bayReach), by edge id: measured
+  // Each street's carriageway as surveyed along it (laneMiddle.ts), by edge id: measured
   // once, for the street graph and the parked cars' graphs alike.
-  bayReach = new Map<string, [number | null, number | null]>();
+  measured = new Map<string, Carriageway | null>();
   jsonRange: { i: number; j: number; reach: number } | null;
   // Each loaded tile's buildings as shadow casters, and its sky-view texture (see map/skyView.ts).
   sky: Map<number, TileSky>;
@@ -1458,17 +1466,17 @@ export class TileWorld {
     }
     const tiles = await Promise.all(keys.map((key) => this.fetchJSON(key)));
     const graph = new DriveGraph();
-    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), baysOf(tiles), this.bayReach);
+    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), this.measured);
     return graph.edges;
   }
 
-  // TSK's parking bays in a tile and its neighbours, for the lane rule (laneMiddle.ts,
-  // bayReach). Each tile has its sections' bays cut at its edge, so a street's bays come
-  // whole only with the tiles round it.
-  async nearBays(t: TileJSON) {
+  // The surveyed carriageway and parking bays in a tile and its neighbours, for the lane
+  // rule (laneMiddle.ts). Each tile has them cut at its edge, so a street's come whole
+  // only with the tiles round it.
+  async nearSurvey(t: TileJSON) {
     const keys: string[] = [];
     for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (this.has(t.i + di, t.j + dj)) keys.push(`${t.i + di}_${t.j + dj}`);
-    return baysOf(await Promise.all(keys.map((key) => this.fetchJSON(key))));
+    return surveyOf(await Promise.all(keys.map((key) => this.fetchJSON(key))));
   }
 
   // The buildings in a tile and its neighbours that people park for, from the same tiles
@@ -1805,9 +1813,11 @@ export class TileWorld {
     t = bridgeSurfaceTile(t, k, preview);
     ({ height, levels } = bridgeSurfaceBuffers(t, k, this.index.terrain?.n, height, levels, preview));
     // Fetch only the adjacent JSON, before any render resources/leases are created.
+    // Each street measured once, from the survey round the tile it first comes in, for
+    // the street graph and the parked cars' graphs alike.
+    if (t.drive) measureStreets(t.drive, base ? surveyOf([t]) : await this.nearSurvey(t), this.measured);
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
-    const bays = base ? baysOf([t]) : await this.nearBays(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
     const marks = candidates.filter(l => this.landmarkResults.get(l.name) && (!l.face || hasFace(t.stepLines, l.face)));
     // Both Terminal 1 canopies are mapped as buildings with zero clearance.
@@ -1843,7 +1853,7 @@ export class TileWorld {
       this.builtUp.set(k, t.buildings.reduce((sum, b) => sum + (b.own ? ring(b.rings[0]) : 0), 0) / (this.T * this.T));
     }
     if (t.drive && !this.driveBy.has(k)) {
-      this.driveBy.set(k, this.drive.add(t.drive, bays, this.bayReach));
+      this.driveBy.set(k, this.drive.add(t.drive, this.measured));
       this.walkBy.set(k, this.walk.add(t.walk ?? []));
       this.onEdges(this.driveBy.get(k)!, this.walk.fresh, t.buildings.filter(grounded).map((b) => b.rings[0]), k, this.walkBy.get(k)!,
         t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts));
@@ -1936,8 +1946,11 @@ export class TileWorld {
     const withIpr = !!(!base && t.ipr && !this.osmBuildings && ipr);
     const edges = this.driveBy.get(k) || [];
     // (An edge that changes level along itself is painted stretch by stretch.)
-    const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts) => (
-      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, bays: e.bays, deck: e.deck }))));
+    // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
+    // edge's first piece.)
+    const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts, n) => (
+      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
+        ...(e.carriageway?.pts ? { carriageway: { width: e.carriageway.width, middle: 0 }, centre: n ? [] : clipLine(e.carriageway.pts, t.box) } : {}) }))));
     // Paid-parking colour of each parking area's bay lines.
     // (And the line along each kerbside row in a paid zone: kerbPaint, at the job below.)
     const parkingZones = (t.areas.parking || []).map((rs) => {

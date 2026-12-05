@@ -3,7 +3,7 @@
 
 import type { Point2, Polygons } from './map/geo.ts';
 import { laneLevels } from './roadLevels.ts';
-import { type BayIndex, bayIndex, bayReach, carriagewayMiddle, carriagewayWidth } from './laneMiddle.ts';
+import { type Carriageway, carriagewayMiddle, carriagewayWidth, reversed } from './laneMiddle.ts';
 
 export interface RawStreetEdge {
   id: string;
@@ -26,9 +26,6 @@ export interface RawStreetEdge {
   surface?: string;
   park?: [ParkingOrientation | null, ParkingOrientation | null];
   kerb?: [number | null, number | null];
-  // Where TSK's paid-parking bays line most of a side: their inner edge's distance from
-  // the line, [right, left] (laneMiddle.ts, bayReach; measured as the edge joins the graph).
-  bays?: [number | null, number | null];
   // On a bridge as wide as the streets it carries on from: [x, y, right kerb, left kerb]
   // at its two ends (pipeline/kerbs.py, bridge_ends; ground.ts draws it). Mostly absent.
   deck?: [number, number, number, number][];
@@ -39,8 +36,11 @@ export type ParkingOrientation = 'parallel' | 'diagonal' | 'perpendicular' | 'no
 export interface DriveEdge extends RawStreetEdge {
   laneOffset: number;
   // The middle of the carriageway, right of the OSM line (laneMiddle.ts): the street
-  // reaches width / 2 either side of it.
+  // reaches width / 2 either side of it. Where the survey has the street, `carriageway`
+  // follows its middle along it, the lane lies laneOffset - middle right of that line,
+  // and `middle` is the usual offset.
   middle: number;
+  carriageway?: Carriageway;
   laneLevels?: [number, number][]; // map level changes expressed along the offset lane
   path: Polyline;
   speed: number;
@@ -161,22 +161,27 @@ export function streetShare(edges: Iterable<{ hw: string; pts: Point2[] }>, x: n
 // them out over the verge.
 export const SINGLE_LANE = 4.6;
 const SINGLE_LANE_SPEED = 5;
-const narrow = (e: RawStreetEdge) => !e.oneway && carriagewayWidth(e) < SINGLE_LANE;
+const CAR_ROOM = 1.15; // m: half a car and a quarter of a metre
+const narrow = (e: RawStreetEdge & { carriageway?: Carriageway }) => !e.oneway && carriagewayWidth(e) < SINGLE_LANE;
 
-function laneOffset(e: RawStreetEdge, middle: number) {
+function laneOffset(e: RawStreetEdge & { carriageway?: Carriageway }, middle: number) {
   const n = e.lanes || 0, W = carriagewayWidth(e);
+  // (Measured along the street, the width is what's left between the parked cars: a car
+  // in a lane keeps a quarter of a metre off them.)
+  const side = e.carriageway ? W / 2 - CAR_ROOM : W / 2 - 1;
   let off;
-  if (narrow(e)) off = Math.max(0.5, W / 2 - 0.95);
+  if (narrow(e)) off = Math.max(0.5, e.carriageway ? side : W / 2 - 0.95);
   else if (e.oneway) {
     const lanes = Math.max(1, n || 1), lw = W / lanes;
     off = W / 2 - lw * (Math.floor((lanes - 1) / 2) + 0.5);
   } else {
     const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
-    off = clamp(lw * (per - 0.5), 1.6, W / 2 - 1);
+    off = e.carriageway ? clamp(lw * (per - 0.5), 0.5, side) : clamp(lw * (per - 0.5), 1.6, side);
   }
   off += middle;
-  // A car's side stays off the kerb on the right, wherever the middle is.
-  return e.kerb?.[0] != null ? Math.min(off, Math.max(0.5, e.kerb[0] - 1)) : off;
+  // A car's side stays off the kerb on the right, wherever the middle is (measured along
+  // the street where the survey has it).
+  return e.kerb?.[0] != null && !e.carriageway ? Math.min(off, Math.max(0.5, e.kerb[0] - 1)) : off;
 }
 
 // Takes the edges in `gone` out of `edges` where it stands (others hold the array), in order.
@@ -203,10 +208,10 @@ export class DriveGraph {
     this.edges = [];
   }
 
-  // Adds raw edges; returns the graph's own edge objects (new or already known). `bays`:
-  // TSK's parking bays round them (one ring each), which narrow the carriageway; `reach`
-  // keeps what they measured for each edge id, for the next graph the edge joins.
-  add(list: RawStreetEdge[], bays: Polygons = [], reach = new Map<string, [number | null, number | null]>()): DriveEdge[] {
+  // Adds raw edges; returns the graph's own edge objects (new or already known).
+  // `measured`: each street's carriageway as the survey has it along it, by edge id
+  // (laneMiddle.ts, measureStreets).
+  add(list: RawStreetEdge[], measured?: Map<string, Carriageway | null>): DriveEdge[] {
     const fresh: DriveEdge[] = [];
     const out = list.map((raw) => {
       const known = this.byId.get(raw.id);
@@ -214,7 +219,6 @@ export class DriveGraph {
       const e = { ...raw, refs: 1, n: ++this.count } as DriveEdge;
       fresh.push(e);
       e.speed = e.maxspeed ? Math.min(e.maxspeed / 3.6, CLASS_SPEED[e.hw] || 9) : CLASS_SPEED[e.hw] || 9;
-      if (narrow(e)) e.speed = Math.min(e.speed, SINGLE_LANE_SPEED);
       this.byId.set(e.id, e);
       this.edges.push(e);
       if (!this.out.has(e.u)) this.out.set(e.u, []);
@@ -225,18 +229,23 @@ export class DriveGraph {
     });
     // The lanes, once each new edge has met its twin (they come in the same tile).
     const added = new Set(fresh);
-    let index: BayIndex | undefined;
-    if (bays.length) for (const e of fresh) {
-      if (e.kerb?.[0] == null) continue;
-      let r = reach.get(e.id);
-      if (!r) reach.set(e.id, r = bayReach(e, index ??= bayIndex(bays)));
-      if (r[0] != null || r[1] != null) e.bays = r;
+    // (Both directions of a two-way street take one measurement, the one the street
+    // already had if one of them was in the graph before.)
+    for (const e of fresh) {
+      const twin = !e.oneway && e.twin && !e.twin.oneway ? e.twin : null;
+      if (twin && !added.has(twin)) {
+        if (twin.carriageway) e.carriageway = reversed(twin.carriageway);
+        continue;
+      }
+      const c = measured?.get(e.id);
+      if (c) e.carriageway = c;
     }
     for (const e of fresh) {
       const twin = e.twin;
+      if (narrow(e)) e.speed = Math.min(e.speed, SINGLE_LANE_SPEED);
       e.middle = twin && !added.has(twin) && !twin.oneway && !e.oneway ? -twin.middle : carriagewayMiddle(e, twin);
       e.laneOffset = laneOffset(e, e.middle);
-      e.path = new Polyline(offsetLine(e.pts, e.laneOffset));
+      e.path = new Polyline(e.carriageway?.pts ? offsetLine(e.carriageway.pts, e.laneOffset - e.middle) : offsetLine(e.pts, e.laneOffset));
       if (e.levels?.length) e.laneLevels = laneLevels(e, e.path);
     }
     return out;
