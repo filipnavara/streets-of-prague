@@ -673,8 +673,11 @@ def main() -> None:
         if here or t["roads"].get("bridge"):
             for kind in ("road", "sett", "path", "dirt"):
                 roads += [Polygon(r[0], r[1:]) for r in t["roads"].get(kind, [])]
+    raised = []  # (the bridges' outlines over others, with their layers: structures.layered_outlines)
     for ci, cj in layers.chunks(meta):
-        ways += layers.read_chunk(area, "streets", ci, cj).get("structures", [])
+        chunk = layers.read_chunk(area, "streets", ci, cj)
+        ways += chunk.get("structures", [])
+        raised += chunk.get("raised", [])
     timings.lap("prepare_layers")
     started = time.perf_counter()
     lo, hi = math.inf, -math.inf
@@ -761,11 +764,10 @@ def main() -> None:
         print(f"  survey: {surveyed}")
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
-    merged = unary_union(outlines) if outlines else None
     way_levels, rail_levels, steep = [], [], {}
-    found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads, sampler(tiles, N, T, step, gx0, gy0, labels),
+    found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
-                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels)
+                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,

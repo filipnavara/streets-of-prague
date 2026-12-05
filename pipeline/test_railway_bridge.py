@@ -105,5 +105,38 @@ class RailsOnTheirViaductTests(unittest.TestCase):
         self.assertEqual({r["level"] for r in along}, {2})
 
 
+class BranchTests(unittest.TestCase):
+    def test_a_branch_leaving_through_the_side_is_not_an_end(self):
+        # (Vysočany: branches leave the bridge's side over the valley, 206 m, and outvoted
+        # the main tracks' embankment at its end, 213.6 m.)
+        outline = box(0, -5, 100, 5)
+        main = [LineString([(-40, 0), (140, 0)]), LineString([(-40, 2), (140, 2)])]
+        branches = [LineString([(30, 1), (40, 5), (60, 30)]), LineString([(35, -1), (45, -5), (60, -30)]),
+                    LineString([(40, 0), (50, 5), (70, 30)])]
+        tracks = main + branches
+
+        def ground(xs, ys):
+            xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+            return np.where(xs < 0, 213.6, np.where(xs > 100, 207.0, 206.0))
+        axis, c = structures._long_axis(outline)
+        ends = structures.track_ends(outline, axis, c, ground, (tracks, STRtree(tracks)))
+        self.assertEqual(sorted(np.round(ends[1], 1)), [207.0, 213.6])
+
+
+class RaisedOutlineTests(unittest.TestCase):
+    def test_a_bridge_over_another_keeps_its_own_outline(self):
+        # (Michle: the main line's bridge, layer 2, over Záběhlická's, layer 1.)
+        road = box(0, 0, 200, 20)
+        rail = [[90, -20], [110, -20], [110, 40], [90, 40], [90, -20]]
+        out = structures.layered_outlines([road, box(90, -20, 110, 40)], [{"id": 1, "layer": 2, "pts": rail}, {"id": 1, "layer": 2, "pts": rail}])
+        self.assertEqual(len(out), 3)  # (the road's deck either side, the railway's)
+        self.assertTrue(any(abs(o.area - 1200) < 20 for o in out))
+        self.assertAlmostEqual(sum(o.area for o in out), 200 * 20 + 20 * 40, delta=30)
+
+    def test_without_raised_outlines_they_join_up(self):
+        out = structures.layered_outlines([box(0, 0, 10, 10), box(10, 0, 20, 10)], [])
+        self.assertEqual(len(out), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

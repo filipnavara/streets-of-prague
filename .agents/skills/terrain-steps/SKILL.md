@@ -350,6 +350,26 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   A railway near the track and not along it crosses under (the line in the valley there,
   laid on the deck at first). A way along the track the outline's length is on the deck at
   the track's height: Branický most's footway put the railway bridge 5 m over the Vltava.
+- A tram's bridge the same: the map's tram tracks aren't structure ways (only highways
+  are), so an outline carrying nothing but trams had no ends of its own and took IPR's
+  top over all of it, one height: the tram viaduct over Krejcárek in Libeň, 465 m long
+  and falling 22 m, lay flat at 223.5 m (IPR's faces there take in the road bridge over
+  it), 10–25 m over the streets the trams run on into. Where tram tracks run along an
+  outline and no railway does, its ends are where they come off it (`track_ends` on the
+  tram lines, `trams` in `structures.build`), and IPR's faces give its height only point
+  by point, near the line between them (`deck_at`), not as one height for the deck.
+  The same goes for a railway's outline: with its track's ends known, IPR's top over it
+  all no longer makes it one height (Vysočany's bridge, falling 7 m, lay at its lower end).
+  Only tracks leaving through the outline's two ends count (`TRACK_END`, a fifth of its
+  length at either end): at Vysočany branches leave its side over the valley at 206 m and
+  outvoted the main tracks' embankment at its end, 213.6 m, a step of 7.5 m onto the deck.
+- The tiles keep every bridge's outline in one area with no layers, and the terrain joins
+  them up across tiles. An outline the map puts over others (`layer` 2 and up) comes from
+  the streets layer apart (`raised` in each chunk, `structures.raised_outlines`) and stays
+  apart from what's under it (`layered_outlines`): at Michle the main line's bridge
+  (layer 2) over Záběhlická's (layer 1) was one deck at the street's height, and the
+  railway was laid on it, 8.3 m under the track coming onto it. Adding a field to the
+  streets layer needs it rebuilt: `build_tiles.py praha --layers streets`.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in
