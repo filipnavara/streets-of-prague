@@ -293,7 +293,8 @@ def held_ground(tile_of, i, j):
       onto a way on the ground, across all lanes at a transition inside an edge (not
       one over an underpass's cutting);
     - "carriage": the car streets' carriageways on the ground, kerb to kerb (the survey's
-      kerbs where the map measured them, else half the width either side)."""
+      kerbs where the map measured them, else half the width either side);
+    - "decks": the map's bridges' outlines (what lies over a street under one)."""
     bridges, tunnels, cars, ways, sides, span_landings, bores = [], [], [], [], [], [], []
     on_deck, on_ground, at = set(), set(), {}
     in_tunnel = set()
@@ -361,7 +362,8 @@ def held_ground(tile_of, i, j):
     if car_mid is not None and tunnels:
         aloft = shapely.difference(car_mid, shapely.buffer(union(tunnels), TUNNEL_NEAR))
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
-               structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None)
+               structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
+               decks=union(bridges) if bridges else None)
     for g in out.values():
         if g is not None:
             shapely.prepare(g)
@@ -595,7 +597,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None):
             else:
                 walls_mask = np.zeros(PX.shape, bool)
             street, road_stats = road_model.apply(street, h_p, sp, dsm_at, PX, PY, inside("carriage"), paved_p, water,
-                                                  walls_mask, land, g)
+                                                  walls_mask, land, g, under=inside("decks"))
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would

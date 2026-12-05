@@ -103,22 +103,26 @@ def _solve(D, obs, w, prior, wp):
     return spla.spsolve(A, b)
 
 
-def associate(first, lidar, dsm):
+def associate(first, lidar, dsm, under=None):
     """Each cell's measurement against the first surface: the LiDAR if it lies within
-    MATCH of it, else the surface model if that does, else NaN. And which it was
-    (0 none, 1 LiDAR, 2 surface model)."""
+    MATCH of it, else the surface model if that does (not `under` one of the map's
+    decks: there it sees the deck), else NaN. And which it was (0 none, 1 LiDAR,
+    2 surface model)."""
     with np.errstate(invalid="ignore"):
         use_l = np.abs(lidar - first) <= MATCH
         use_d = ~use_l & (np.abs(dsm - first) <= MATCH)
+    if under is not None:
+        use_d &= ~under
     obs = np.where(use_l, lidar, np.where(use_d, dsm, np.nan))
     which = np.where(use_l, 1, np.where(use_d, 2, 0)).astype(np.uint8)
     return obs, which
 
 
-def fit(road, lidar, dsm, city, land, cut):
+def fit(road, lidar, dsm, city, land, cut, under=None):
     """The road's surface on one grid (all arrays the same shape, CELL apart):
     `road` the cells to solve, `lidar`/`dsm`/`city` the heights (NaN where none), `land`
-    the cells held to the city pass, `cut` the cells kept out (walls). Returns (z, which):
+    the cells held to the city pass, `cut` the cells kept out (walls), `under` the cells
+    under one of the map's decks. Returns (z, which):
     z NaN off the road and where the rules' surface stays; which as `associate`'s, 3 for a
     landing, 4 where the rules' surface stays (a blind or small sheet)."""
     road = road & ~cut & np.isfinite(city)
@@ -130,9 +134,13 @@ def fit(road, lidar, dsm, city, land, cut):
     D, index = _plate(road)
     m = int(road.sum())
     L, S, P = lidar[road], dsm[road], city[road]
-    hold = land[road]
+    U = under[road] if under is not None else np.zeros(m, bool)
     with np.errstate(invalid="ignore"):
-        seen = np.isfinite(L) & np.isfinite(S) & (np.abs(L - S) <= SEEN)
+        seen = np.isfinite(L) & np.isfinite(S) & (np.abs(L - S) <= SEEN) & ~U
+        # A landing holds the city pass only where a scan bears it out: a deck the bridge
+        # pass left hanging 14 m over its street (the Mozartova ramps) mustn't pull the
+        # street up to it, or lean it.
+        hold = land[road] & ((np.abs(P - L) <= MATCH) | (np.abs(P - S) <= MATCH))
     # The first surface: the plainly seen road, the landings on the city pass.
     w = np.where(seen, 1.0, 0.0) + np.where(hold, LAND, 0.0)
     obs = np.where(hold, P, np.where(seen, L, 0.0))
@@ -145,7 +153,7 @@ def fit(road, lidar, dsm, city, land, cut):
     blind = (seen_in[sid] < 3) | (size[sid] < SHEET)
     wp = np.where(blind, 1.0, PRIOR)
     first = _solve(D, obs, w, P, wp)
-    meas, how = associate(first, L, S)
+    meas, how = associate(first, L, S, U)
     have = np.isfinite(meas)
     zz = first
     for _ in range(ITER):
@@ -161,7 +169,7 @@ def fit(road, lidar, dsm, city, land, cut):
     return z, which
 
 
-def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_mask, land, g):
+def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_mask, land, g, under=None):
     """The road model over a padded tile (`tin_tiles.surface`): `street` the surface the
     rules made, `h_p` the city pass, `sp_lidar` the LiDAR, `dsm_at(xs, ys)` the surface
     model, all on the padded 0.5 m grid. Returns the new surface and a stats dict."""
@@ -183,7 +191,7 @@ def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_m
     with np.errstate(invalid="ignore"):
         faces = (rise(lidar) > STEEP) & (rise(dsm) > STEEP)
     cut = walls_mask[s] | faces
-    z, which = fit(solve[s], lidar, dsm, city, land[s], cut)
+    z, which = fit(solve[s], lidar, dsm, city, land[s], cut, None if under is None else under[s])
     have = np.isfinite(z)
     kept = which == 4
     if not have.any():
