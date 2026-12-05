@@ -1807,7 +1807,7 @@ async function main() {
   const surfaceUnder = (x: number, y: number): Surface => {
     let best: DriveEdge | null = null, bestD = Infinity;
     for (const e of edgesNear(x, y, 20)) {
-      const d = project(e.path, x, y).d - e.width / 2 - Math.abs(e.laneOffset);
+      const d = project(e.path, x, y).d - e.width / 2 - Math.abs(e.laneOffset - e.middle);
       if (d < bestD) { bestD = d; best = e; }
     }
     return best && bestD < 1 ? surfaceOf(best.surface) : 'pavement';

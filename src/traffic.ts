@@ -410,8 +410,8 @@ export class Traffic {
       let nudge = Infinity;
       // How far it may pull out of its lane, left and right: never far, and within the
       // street (on a street it knows).
-      const left = Math.min(SWERVE, edge ? edge.laneOffset + edge.width / 2 - W / 2 : SWERVE);
-      const right = Math.min(SWERVE, edge ? Math.max(0, edge.width / 2 - edge.laneOffset - W / 2) : 0.5);
+      const left = Math.min(SWERVE, edge ? edge.laneOffset - edge.middle + edge.width / 2 - W / 2 : SWERVE);
+      const right = Math.min(SWERVE, edge ? Math.max(0, edge.width / 2 - edge.laneOffset + edge.middle - W / 2) : 0.5);
       const sides = a.passSide ??= new Map(), seen = this.seenSides;
       seen.clear();
       const found = near(c.x, c.y, reach + 8);
@@ -605,7 +605,7 @@ export class Traffic {
         if (room && !a.kerb) want = clamp(toLeft ? -left : right, lo, hi);
         // Whether it would get by: the street to the other side of this car (on a
         // street this car knows), against the width of a fire engine and a little room.
-        const by = !edge ? Infinity : toLeft ? edge.width / 2 - edge.laneOffset - want - W / 2 : edge.width / 2 + edge.laneOffset + want - W / 2;
+        const by = !edge ? Infinity : toLeft ? edge.width / 2 - (edge.laneOffset - edge.middle) - want - W / 2 : edge.width / 2 + (edge.laneOffset - edge.middle) + want - W / 2;
         if (room && !a.kerb && by > 2.8) {
           const over = Math.abs(want - a.off) < 0.35;
           target = Math.min(target, behind < 30 ? (over ? 0 : 1.5) : 5);
