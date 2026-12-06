@@ -1176,13 +1176,32 @@ def tunnel_portals(ways):
     return out
 
 
+FACE_OWN = 0.9  # |cos| (25°) between a carriageway and a road tunnel at its mouth for it to be the tunnel's own
+
+
+def own_lane(lane, line, own, u, walking):
+    """Whether a car street's carriageway (`lane`, round its centre line `line`) is the
+    tunnel's own road out of its mouth, which a face crosses: one at the mouth (`own`,
+    round the face's middle) running on along the tunnel (`u`). A way for walking has
+    none: at Kralupská a footway's tunnel passes under the street, 2 m from the face's
+    middle, and the face ran across its carriageway as a wall 6 m high (December 2026)."""
+    if walking or not lane.intersects(own):
+        return False
+    s = line.project(own.centroid)
+    a = shapely.get_coordinates(line.interpolate(max(0.0, s - 1.0)))[0]
+    b = shapely.get_coordinates(line.interpolate(min(line.length, s + 1.0)))[0]
+    d = b - a
+    return abs(float(np.dot(d, u))) >= FACE_OWN * (float(np.hypot(*d)) or 1.0)
+
+
 def _faces(portals, at, floors=(), streets=()):
     """The walls across the tunnels' mouths (see FACE_RISE): [(line, low, True)], as
     _drawn's, the road on the lower side. `portals`: (line, width), each line running
     into its tunnel from where it comes out on the ground, local metres; `streets`: the
     car streets as (line, half width), where a face stops."""
     floors = [f for f in floors if not f.is_empty]
-    lanes = [line.buffer(half, cap_style="flat") for line, half in streets if half > 0 and line.length > 0]
+    kept = [(line, half) for line, half in streets if half > 0 and line.length > 0]
+    lanes = [line.buffer(half, cap_style="flat") for line, half in kept]
     lane_tree = STRtree(lanes) if lanes else None
     out = []
     for line, width, *walk in portals:
@@ -1216,11 +1235,24 @@ def _faces(portals, at, floors=(), streets=()):
                 pts = shapely.points(q)
                 hit, which = lane_tree.query(pts, predicate="within")
                 for k, o in zip(hit, which):
-                    if not lanes[o].intersects(own):  # (not the tunnel's own road)
+                    if not own_lane(lanes[o], kept[o][0], own, u, bool(walk and walk[0])):
                         ok[k] = False
             stop = np.flatnonzero(~ok)
             reach.append(float(r[stop[0]] - 1.0) if len(stop) else half + FACE_WIDE)
-        out.append((shapely.LineString([p - d * reach[0], p + d * reach[1]]), 1, not (walk and walk[0])))
+        face = shapely.LineString([p - d * reach[0], p + d * reach[1]])
+        if lane_tree is not None:
+            # (Its middle, the tunnel's width and FACE_SIDE either side, too.)
+            stops = [lanes[o] for o in lane_tree.query(face, predicate="intersects")
+                     if not own_lane(lanes[o], kept[o][0], own, u, bool(walk and walk[0]))]
+            if stops:
+                stops = shapely.union_all(stops)
+                if stops.contains(shapely.Point(p)):
+                    continue
+                parts = [g for g in shapely.get_parts(face.difference(stops)) if g.length > 0]
+                if not parts:
+                    continue
+                face = min(parts, key=lambda g: g.distance(shapely.Point(p)))
+        out.append((face, 1, not (walk and walk[0])))
     return out
 
 

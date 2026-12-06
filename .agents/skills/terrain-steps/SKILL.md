@@ -318,6 +318,17 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   stood across the tracks as walls with parapets, a bridge over the railway from above.
   A footway's face has its terrace on the forecourt now (`WALKS`); a road tunnel's
   stays on the hill's side (on the road's side, Blanka's cutting broke into pieces).
+  Three ways the faces broke tunnels, found in the 5 Dec rebuild against live (December
+  2026): a face counts for a tunnel end only in the way's half on that end's side
+  (`structures.face_hit`), or a tunnel with a face at one mouth was cut back to it from
+  both ends (Prvomájová's 34 m underpass kept a sliver, and its street ran over the
+  railway's embankment); an outline starts back inside an OSM portal only over ground
+  within `OPEN_LEVEL` of the road (`open_reach`: over the lattice's slope up a mouth it
+  started 13 m in at Rohanské nábřeží, and the street, still in the tunnel, was put on the
+  ground up to 2.4 m over its floor); and a face stops at every carriageway but its own
+  tunnel's, one running on along it within 25° (`dtm_heights.own_lane`, `FACE_OWN`), and
+  is cut back off one its middle reaches (a footway's tunnel under Kralupská counted the
+  street as its own, and the face stood across it as a wall 6 m high).
 - Stairs on a bridge (Železniční most at Výtoň, folded back beside the deck they come
   down from) are steeper and narrower than the lattice can hold: in the deck's level
   they pulled its last points 1.8 m down, and on a level of their own (tried 6 October

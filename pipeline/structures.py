@@ -1677,11 +1677,16 @@ def _past_face(w, end, face, past, half):
 
 
 def face_hit(w, end, faces):
-    """face_at's distance and the face (a line), or None."""
+    """face_at's distance and the face (a line), or None. A face is this end's only in the
+    way's half on its side: in a short tunnel the wall across the other mouth was taken for
+    this one's, 30 m in, and the outline cut back to it from both ends, so Prvomájová's
+    34 m underpass and the footway beside it kept slivers and their streets ran over the
+    railway's embankment on the ground (December 2026)."""
     pts = w["pts"] if end == 0 else w["pts"][::-1]
     a, b = np.asarray(pts[0], float), np.asarray(pts[1], float)
     u = (a - b) / (np.linalg.norm(a - b) or 1)
     line = LineString([tuple(a + u * FACE_LOOK), *map(tuple, pts)])
+    half = (line.length - FACE_LOOK) / 2
     best = None
     which = None
     for face in faces:
@@ -1691,7 +1696,7 @@ def face_hit(w, end, faces):
             if p.geom_type != "Point":
                 continue
             s = line.project(p) - FACE_LOOK
-            if best is None or s < best:
+            if s <= half and (best is None or s < best):
                 best, which = s, face
     return None if best is None else (best, which)
 
@@ -1700,6 +1705,11 @@ OPEN_ABOVE = 2.5  # m over a portal's road that the ground must stand for a tunn
 
 
 OPEN_BACK = 15.0  # m at most that a tunnel's outline starts back inside an OSM portal in the open
+# The ground within this of a portal's road is open (the street running on at its height): the
+# outline starts back inside only over that. With OPEN_ABOVE instead, the 4 m lattice's slope
+# up a mouth's face counted as open for 13 m at Rohanské nábřeží's underpass, and its street,
+# still in the tunnel, was put on the ground there, up to 2.4 m over its floor (December 2026).
+OPEN_LEVEL = 0.5  # m
 
 
 def open_reach(w, end, h, far, ground, prof=None):
@@ -1727,7 +1737,7 @@ def open_reach(w, end, h, far, ground, prof=None):
     s = np.arange(1.0, min(OPEN_BACK, line.length / 3) + 0.5, 1.0)
     along = s if end == 0 else line.length - s
     xy = shapely.get_coordinates(line.interpolate(along))
-    covered = np.nonzero(ground(xy[:, 0], xy[:, 1]) - np.interp(along, *prof) >= OPEN_ABOVE)[0]
+    covered = np.nonzero(ground(xy[:, 0], xy[:, 1]) - np.interp(along, *prof) > OPEN_LEVEL)[0]
     return -float(s[covered[0]]) if len(covered) else 0.0
 
 

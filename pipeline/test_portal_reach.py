@@ -50,6 +50,13 @@ class PortalReach(unittest.TestCase):
         out, _ = structures.pieces([w], [prof], [], flat, {}, None)
         self.assertAlmostEqual(out[0].shape.bounds[0], 0.0)
 
+    def test_no_start_back_inside_up_the_slope_over_a_mouth(self):
+        # Rohanské nábřeží: the lattice's ground rises 0.2 m a metre from the portal, over
+        # 2.5 m only 13 m in. The outline starts back only where the ground is the road's.
+        slope = lambda xs, ys: 180.2 + 0.2 * np.clip(np.asarray(xs, float), 0, None)  # noqa: E731
+        w, prof = tunnel(100.0)
+        self.assertEqual(structures.open_reach(w, 0, 180.0, structures.PORTAL, slope, prof), -2.0)
+
     def test_unknown_ground_keeps_the_reach(self):
         w, _ = tunnel(100.0)
         nan = lambda xs, ys: np.full(len(np.asarray(xs)), np.nan)  # noqa: E731
