@@ -40,7 +40,7 @@ from scipy.sparse.linalg import spsolve
 import shapely
 import shapely.ops
 from shapely import STRtree
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
 from ipr_buildings import CACHE, krovak_to_local
@@ -1228,6 +1228,17 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             ways[k]["scrap"] = True
     ramps(ways, lines, profiles, out)
 
+    kept = [poly for poly in outlines if poly.area >= 30]
+    kept_tree = STRtree(kept) if kept else None
+
+    def elsewhere(pts, poly):
+        """Which of `pts` lie on a bridge outline other than `poly` (track_ends)."""
+        hit = np.zeros(len(pts), bool)
+        for k in kept_tree.query(shapely.multipoints(pts).envelope, predicate="intersects"):
+            if kept[k] is not poly:
+                hit |= shapely.contains_xy(kept[k], pts[:, 0], pts[:, 1])
+        return hit
+
     for poly in outlines:
         if poly.area < 30:
             continue
@@ -1311,7 +1322,7 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
         axis, c = _long_axis(poly)
         on_track = []
         is_rail = track_ends(poly, axis, c, ground, tracks, on_track) is not None
-        rail = own_profile(poly, ground, decks, road_tree, tracks) if is_rail and on else None
+        rail = own_profile(poly, ground, decks, road_tree, tracks, elsewhere=elsewhere) if is_rail and on else None
         off = []
         if rail is not None:
             span = max(math.dist(*poly.minimum_rotated_rectangle.exterior.coords[k:k + 2]) for k in range(2))
@@ -1359,7 +1370,7 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             for p in g:
                 group_of[id(p)] = g
         else:
-            piece = Piece("bridge", poly, own_profile(poly, ground, decks, road_tree, tracks, trams))
+            piece = Piece("bridge", poly, own_profile(poly, ground, decks, road_tree, tracks, trams, elsewhere))
             piece.tracks = on_track if is_rail else []
             out.append(piece)
             groups.append([piece])
@@ -1908,16 +1919,21 @@ TRACK_OUT = (3.0, 12.0)  # m beyond the outline along a track where its embankme
 # of the outline's length at either end where a track comes off it through that end; one
 # leaving through its side further in (a branch) comes off down the bridge's middle
 TRACK_END = 0.2
+# m IPR's deck over both ends a track along an outline gives it for the track to run under it
+TRACK_UNDER = 3.0
 
 
-def track_ends(poly, axis, c, ground, tracks, parts=None):
+def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None):
     """Where a railway runs along a bridge outline (`tracks`: (lines, tree)), the heights
     of its embankments at the outline's two ends: (along the axis from `c`, height) at
     each, or None. The ground under the track TRACK_OUT beyond the outline, where the
     track comes off the bridge onto the embankment. (A track may be in pieces along the
     outline: lines join up only between junctions, and on the Semmering's lower viaduct
     another track meets it half way along.) `parts`: a list that gets the stretches of
-    track along the outline."""
+    track along the outline. `elsewhere(pts, poly)`: which of the points are on another
+    bridge's outline: there the track runs on onto that bridge, and the ground under it
+    isn't its embankment (at Florenc a railway bridge's end read the street under the
+    viaduct it runs on onto, 188 m, 7.8 m under IPR's deck and the track's other end)."""
     if not tracks or tracks[1] is None:
         return None
     lines, tree = tracks
@@ -1947,6 +1963,8 @@ def track_ends(poly, axis, c, ground, tracks, parts=None):
                 at = [s0 + way * o for o in np.arange(TRACK_OUT[0], TRACK_OUT[1] + 0.1, 1.0) if 0 <= s0 + way * o <= line.length]
                 pts = np.array([line.interpolate(v).coords[0] for v in at]).reshape(-1, 2)
                 pts = pts[~shapely.contains_xy(poly, pts[:, 0], pts[:, 1])] if len(pts) else pts
+                if elsewhere is not None and len(pts):
+                    pts = pts[~elsewhere(pts, poly)]
                 hs = ground(pts[:, 0], pts[:, 1]) if len(pts) else np.array([])
                 ok = ~np.isnan(hs)
                 # (Only through the outline's ends: at Vysočany branches leave the bridge's
@@ -1977,11 +1995,12 @@ def _long_axis(poly):
     return axis / (np.hypot(*axis) or 1), np.array(poly.centroid.coords[0])
 
 
-def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None):
+def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhere=None):
     """A bridge outline with no street on it (a railway bridge, say): level between
     the heights of its two ends (where it meets streets and paths, or where a railway
     or tram tracks along it come off it onto the ground), along its long axis, and on
-    IPR's deck where IPR has one. `trams`: the tram lines, as `tracks`."""
+    IPR's deck where IPR has one. `trams`: the tram lines, as `tracks`; `elsewhere`: as
+    track_ends."""
     axis, c = _long_axis(poly)
     ring = poly.exterior.buffer(3).exterior
     pts = np.array([ring.interpolate(d).coords[0] for d in np.arange(0, ring.length, 2.0)])
@@ -2005,7 +2024,7 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None):
     # A railway along it: its ends are where the track comes off it, not where streets
     # pass near (those may run under it: the Semmering's lower viaduct over Hlubočepy
     # was laid at the valley's floor, 22 m under the track at either end).
-    on_track = track_ends(poly, axis, c, ground, tracks)
+    on_track = track_ends(poly, axis, c, ground, tracks, elsewhere=elsewhere)
     if on_track is not None:
         ends_t, ends_h = on_track
     # A tram's bridge the same: where its tracks come off it onto the street. And with
@@ -2015,7 +2034,7 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None):
     # in the road bridge crossing over it), 10-25 m over the streets the tracks run on into
     # at either end. IPR's faces still give its height point by point, near the line
     # between its ends.
-    by_trams = on_track is None and (on_tram := track_ends(poly, axis, c, ground, trams)) is not None
+    by_trams = on_track is None and (on_tram := track_ends(poly, axis, c, ground, trams, elsewhere=elsewhere)) is not None
     if by_trams:
         ends_t, ends_h = on_tram
 
@@ -2028,7 +2047,14 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None):
     inside = shapely.contains_xy(poly, gx, gy)
     tops = [decks.get((int(round(x)), int(round(y)))) for x, y in zip(gx[inside], gy[inside])]
     have = [float(t.max()) for t in tops if t is not None]
-    if len(have) >= 10 and len(have) > 0.5 * len(tops) and on_track is None and not by_trams:
+    ipr_has = len(have) >= 10 and len(have) > 0.5 * len(tops)
+    # (Tracks along the outline under IPR's deck, TRACK_UNDER over both their ends, run
+    # under the bridge, not on it: the railway bridge over Argentinská at Holešovice took a
+    # tram's ends in the street below, 184 m, under IPR's 191.8 m, and a road bridge at
+    # Karlín the railway's under it, 7 m down.)
+    if ipr_has and (on_track is not None or by_trams) and np.median(have) > ends_h.max() + TRACK_UNDER:
+        on_track, by_trams = None, False
+    if ipr_has and on_track is None and not by_trams:
         ends_t, ends_h = np.array([0.0]), np.array([float(np.median(have))])
 
     def height(xs, ys):
@@ -2271,6 +2297,8 @@ def merge_ways(ways):
 ON_WAY = 0.3  # m: a street's edge this close to a structure way is that way (they're the same line in the map; another way may run a metre beside it, under it or over it)
 ALONG = 0.5  # a track at more than 60° to a bridge's ways isn't on that bridge: it crosses under or over it
 OUTLINE = 60.0  # m: as far as a bridge's outline reaches from its ways
+CAR_ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
+             "service", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"}
 ON_TRACK = 1.0  # m: a railway this close to a railway bridge's track is that track
 BY_WAY = 12.0  # m: a tram track this close to a bridge's way runs along it, or crosses it
 # m: a track is in a street on the ground (and so under a deck over it, not on it) where it
@@ -2407,6 +2435,12 @@ class OnLevels:
         far = mine(OUTLINE)
         return score(max(far, key=lambda o: self.lines[o].length)) if far else 0.6
 
+    def car_deck(self, level, p):
+        """Whether a bridge of `level` carries a car road within OUTLINE of `p`."""
+        return self.tree is not None and any(
+            self.ways[o]["kind"] == "bridge" and self.ways[o]["level"] == level and self.ways[o].get("hw") in CAR_ROADS
+            for o in self.tree.query(p, predicate="dwithin", distance=OUTLINE))
+
     def own_track(self, levels, p, d):
         """Of `levels`, those with a railway bridge whose own track runs within ON_TRACK of
         `p` along `d` (a unit vector), and those with one within BY_WAY that doesn't (a
@@ -2431,11 +2465,35 @@ class OnLevels:
         A stretch over two decks at once (one bridge crossing another) is on the one it
         runs along, and one that only crosses a bridge's outline, or lies in a street on
         the ground, is under it. With `heights` (tile_heights.TileHeights), the tracks are
-        then settled where that left a step in them (settle_levels)."""
+        then settled where that left a step in them (settle_levels). With heights that know
+        the whole railway (rail_reach.RailReach: `lines`, `tree`), the railway is settled
+        with SETTLE_BEYOND of it past the tile's edges, on the decks there, and only the
+        tile's own part kept: settled a tile at a time, a run out to the edge was a loose end,
+        and two tiles laid one track differently. At Malešice a track on a deck 12 m over
+        the ground ran 48 m to the edge in one tile and stayed up, and 11 m on in the next,
+        which brought it down: a step of 9.5 m at the seam."""
         shapes = self.shapes(key)
         out = []
         if not shapes:
             return out
+        own_box = None
+        if heights is not None and kind == "rail" and getattr(heights, "tree", None) is not None:
+            own_box = box(*heights.box(key))
+            wide = box(*own_box.buffer(SETTLE_BEYOND, join_style="mitre").bounds)
+            rails = [{"kind": "rail", "pts": list(g.coords)} for o in heights.tree.query(wide)
+                     for g in shapely.get_parts(heights.lines[o].intersection(wide))
+                     if g.geom_type == "LineString" and len(g.coords) > 1]
+            x0, y0, x1, y1 = wide.bounds
+            keys = {heights.key(x, y) for x in np.arange(x0, x1 + 1, 50.0) for y in np.arange(y0, y1 + 1, 50.0)}
+            by_level = defaultdict(list)
+            for k in keys:
+                for lv, shape in self.shapes(k):
+                    by_level[lv].append(shape)
+            shapes = []
+            for lv, parts in by_level.items():
+                shape = unary_union(parts)
+                shapely.prepare(shape)
+                shapes.append((lv, shape))
         # A track in a street on the ground is on the ground, whatever is over it (it may
         # run along under a viaduct). `roads`: the tile's street polygons by kind.
         on_street = on_bridge = None
@@ -2481,6 +2539,11 @@ class OnLevels:
                 # it: the line in the valley under the Semmering's lower viaduct, at an angle,
                 # was laid on the deck (an outline with no ways on it took every track).
                 on = [lv for lv in on if lv not in crossed or lv in own]
+                # A railway isn't on a car road's deck, only on a railway bridge's own track or
+                # along a deck's footway: it ran along under the Štěrboholská radiála's flyover
+                # over the yard at Malešice, and was laid on it, 12 m up.
+                if kind == "rail" and not own:
+                    on = [lv for lv in on if not self.car_deck(lv, m)]
                 if own:
                     level = max(own)
                 elif on:
@@ -2505,7 +2568,7 @@ class OnLevels:
                     return heights.ground(x, y)
                 if level not in outline or not outline[level].contains(shapely.Point(x, y)):
                     return math.nan
-                h = heights.level_height(key, level, x, y)
+                h = heights.level_height(key if own_box is None else heights.key(x, y), level, x, y)
                 return math.nan if h is None else h
             settle_tracks(tracks, height)
         for pieces, chosen in tracks:
@@ -2519,6 +2582,13 @@ class OnLevels:
                     cur.append([round(b[0], 2), round(b[1], 2)])
             if cur and cur_level:
                 out.append({"level": cur_level, "pts": cur})
+        if own_box is not None:  # (only the tile's own part of the railway settled beyond it)
+            mine = []
+            for s in out:
+                for g in shapely.get_parts(LineString(s["pts"]).intersection(own_box)):
+                    if g.geom_type == "LineString" and g.length > 0.01:
+                        mine.append({"level": s["level"], "pts": [[round(x, 2), round(y, 2)] for x, y in g.coords]})
+            out = mine
         return out
 
 
@@ -2528,6 +2598,7 @@ SETTLE_STEP = 1.0
 # m: the longest run that may take its neighbours' level for it, and one out to a loose end.
 SETTLE_RUN = 80.0
 SETTLE_LOOSE = 30.0
+SETTLE_BEYOND = 150.0  # m of the railway past a tile's edges it is settled with (OnLevels.rails)
 SETTLE_GRADE = 0.1  # and a run is no steeper than this on its new level, between two samples
 
 
@@ -2728,7 +2799,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)
-        way_levels.extend({"kind": w["kind"], "level": p.level, "pts": w["pts"],
+        way_levels.extend({"kind": w["kind"], "level": p.level, "pts": w["pts"], "hw": w.get("hw"),
                            **{k: w[k] for k in ("cut", "survey_sources") if w.get(k)}} for w, p in zip(ways, all_pieces))
     if tracks_out is not None:
         tracks_out.extend({"level": p.level, "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]}

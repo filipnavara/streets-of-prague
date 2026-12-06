@@ -2489,7 +2489,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   223.5 m, 10–25 m over the streets at either end.
   A railway bridge's track gives its ends only where it leaves through the outline's ends,
   not where branches leave its side (Vysočany's deck lay 7.5 m under the main line), and
-  with its ends known IPR's top doesn't make it one height. A bridge outline mapped over
+  with its ends known IPR's top doesn't make it one height. Unless the tracks pass under
+  it: where IPR's deck is more than 3 m over both ends it keeps IPR's top (the railway
+  bridge over Argentinská took a tram's street under it, 7.8 m down). A track's end on
+  another bridge's outline isn't an embankment, as it reads the street under that bridge.
+  A railway with no railway bridge's own track isn't on a deck carrying a car road (the
+  yard at Malešice under the Štěrboholská radiála, laid 12 m up). Each tile settles its
+  railway together with 150 m of it beyond its edges, so neighbouring tiles agree where
+  they meet. A bridge outline mapped over
   another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
   bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
   A tram track running off a deck over a notch in the ground (the bridge drawn short of its
