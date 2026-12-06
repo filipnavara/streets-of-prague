@@ -26,7 +26,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
 const { measureStreets } = await import('../src/laneMiddle.ts');
-const { narrowAt, placeRoom, placeWidth, MEET_GAP } = await import('../src/narrowRuns.ts');
+const { narrowAt, runAhead, placeRoom, placeWidth, MEET_GAP } = await import('../src/narrowRuns.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
 const { loadKit } = await import('../src/figures.ts');
@@ -197,4 +197,22 @@ for (const room of [3.4, 4.8]) {
   console.log(`Starting cars, ${room} m between the parked cars: ${on} of ${all} on the narrow street`);
   assert(all > 200 && on === 0, `${room} m: ${on} of ${all} cars started on the narrow street`);
 }
+// Nor right at the end of a wide street, already moving, where it rolls into the narrow
+// street beyond before it could stop to wait for it: it comes to the narrow street with
+// room to brake.
+{
+  const g = street(3.4, 120), traffic = new Traffic(g, new Scene(), rng(9), 0);
+  let late = 0, all = 0;
+  for (let i = 0; i < 600; i++) {
+    const a = traffic.spawn(null);
+    if (!a) continue;
+    all++;
+    const run = runAhead(a.route, a.car.spec.L);
+    if (run && run.wait - a.car.spec.L / 2 - 1 < a.speed * a.speed / 6 + 2) late++;
+    traffic.agents.length = 0;
+  }
+  console.log(`Starting cars: ${late} of ${all} too near the narrow street to stop before it`);
+  assert(all > 400 && late === 0, `${late} of ${all} cars started too near the narrow street to stop`);
+}
+
 console.log(`Narrow meeting checks passed (${rows} meetings)`);

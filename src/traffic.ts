@@ -1,6 +1,6 @@
 import { BusRun, busAt, busStart, busType } from './buses.ts';
 import type { BusLine } from './buses.ts';
-import { COURIER_BOXES, Car, randomType } from './car.ts';
+import { COURIER_BOXES, Car, TYPES, randomType } from './car.ts';
 import { courierLook, randomLook } from './figures.ts';
 import { MAIN_ROADS, Route, clamp, relAt, roadWeight, stretchAt, stretchesOf } from './network.ts';
 import { MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoomAt, narrowAt, narrowOf, placeWidth, runAhead } from './narrowRuns.ts';
@@ -256,6 +256,11 @@ export class Traffic {
       // stood face to face where two narrow streets join, each holding the street the
       // other wanted (docs/narrow-streets.md). They come in from its ends instead.
       if (narrowAt(edge, s)) continue;
+      // Nor so near one that, already moving, it would roll in before it could stop to wait
+      // for it (a car put in the last few metres of a street is in the turn already).
+      const route = new Route(this.g, edge, s, r, bus, lorry ? (_e, opts) => { const ok = opts.filter(lorryRoad); return ok.length ? ok[Math.floor(r() * ok.length)] : null; } : undefined, ordinary && !lorry);
+      const run = runAhead(route, TYPES[kind].L), speed = edge.speed * 0.6;
+      if (run && run.wait - TYPES[kind].L / 2 - 1 < speed * speed / 6 + 4) continue;
       // Some of the ordinary bikes and mopeds are delivery couriers, with a box on their back.
       const box = ordinary && !lorry && (kind === 'bike' ? r() < 0.5 : kind === 'moto' && r() < 0.35) ? COURIER_BOXES[Math.floor(r() * COURIER_BOXES.length)] : undefined;
       const car = new Car(kind, r, p.x, p.y, p.ang, undefined, box);
@@ -263,7 +268,7 @@ export class Traffic {
       // On a bridge, in a tunnel or on the ground under or over one (TileWorld.track).
       car.hint = roadHint(edge, s);
       if (car.two) car.rider = box ? courierLook(r, box) : randomLook(r);
-      const agent = { car, route: new Route(this.g, edge, s, r, bus, lorry ? (_e, opts) => { const ok = opts.filter(lorryRoad); return ok.length ? ok[Math.floor(r() * ok.length)] : null; } : undefined, ordinary && !lorry), speed: edge.speed * 0.6, stuck: 0, jam: 0, ignore: 0, cruise: 0.95 + r() * 0.25, off: 0 };
+      const agent = { car, route, speed, stuck: 0, jam: 0, ignore: 0, cruise: 0.95 + r() * 0.25, off: 0 };
       this.agents.push(agent);
       return agent;
     }
