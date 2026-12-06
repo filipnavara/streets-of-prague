@@ -332,7 +332,10 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   sides a face reaches on only where the ground in front lies `FACE_DROP` or more below
   the ground behind: Brusnický tunel's faces ran 15 m on across Patočkova's junction, as
   high in front as behind, as wooden walls on the street, and their foot lowered points
-  over the tunnel to the road (a 5.7 m wave on the trunk link at 50.0889, 14.3819).
+  over the tunnel to the road (a 5.7 m wave on the trunk link at 50.0889, 14.3819). The cut in front of a face
+  (`structures._past_face`) spares the tunnel's own course past its mouth: Simbirská's
+  tunnel turns 90° 3 m inside its mouth and runs on just behind the face, and the cut took
+  the front half of its outline for 46 m (a 6 m step where its street fell to the plaza).
 - Stairs on a bridge (Železniční most at Výtoň, folded back beside the deck they come
   down from) are steeper and narrower than the lattice can hold: in the deck's level
   they pulled its last points 1.8 m down, and on a level of their own (tried 6 October

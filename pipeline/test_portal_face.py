@@ -200,6 +200,19 @@ class OutlineAtTheFace(unittest.TestCase):
             self.assertTrue(shape.contains(shapely.Point(x_face - 1.0, y)), y)
             self.assertFalse(shape.contains(shapely.Point(x_face - structures.FACE_PAST / np.cos(np.radians(30)) - 0.3, y)), y)
 
+    def test_the_cut_in_front_of_a_face_spares_the_ways_own_course(self):
+        # Simbirská: out of its mouth (south) the tunnel turns 90° 3 m in and runs on west
+        # just behind the face; the cut in front of the face took the front half of its
+        # outline along it, and its street lay on the plaza over its floor.
+        w = dict(self.w, pts=[(0.0, 0.0), (0.0, 3.0), (-60.0, 0.5)], layer=-1, mapped_layer=-1, hw="residential", w=8.0, nodes=[10, 11, 12])
+        prof = (np.array([0.0, 63.0]), np.array([180.0, 180.0]))
+        hill = lambda xs, ys: np.full(len(np.asarray(xs)), 190.0)  # noqa: E731
+        face = shapely.LineString([(8, -1), (-30, -1)])
+        out, _ = structures.pieces([w], [prof], [], hill, {}, None, faces=[face])
+        shape = out[0].shape
+        self.assertTrue(shape.contains(shapely.Point(-40.0, -3.0)))  # (its outline's front half, 40 m along)
+        self.assertFalse(shape.contains(shapely.Point(0.0, -1.0 - structures.FACE_PAST - 0.5)))  # (cut at the mouth)
+
     def test_a_footways_tunnel_is_its_own_width(self):
         prof = (np.array([0.0, 100.0]), np.array([180.0, 180.0]))
         flat = lambda xs, ys: np.full(len(np.asarray(xs)), 180.2)  # noqa: E731

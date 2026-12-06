@@ -1166,7 +1166,7 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             # angle, and a square end FACE_PAST out along the way stopped short of it on
             # one side (1.7 m at Žižkovský tunel's north portal, with the sky in the gap).
             s, face = hit
-            return FACE_PAST - s + half, _past_face(w, end, face, FACE_PAST, half)
+            return FACE_PAST - s + half, _past_face(w, end, face, FACE_PAST, half, reach=max(s, 0.0) + 2 * half)
         return open_reach(w, end, float(prof[1][end]), PORTAL, ground, prof), None
 
     for w, line, prof in zip(ways, lines, profiles):
@@ -1661,9 +1661,13 @@ def _end_frame(w, end):
     return a, (a - b) / (np.linalg.norm(a - b) or 1)
 
 
-def _past_face(w, end, face, past, half):
+def _past_face(w, end, face, past, half, reach=None):
     """The ground more than `past` m in front of the face (a line) over a tunnel's end,
-    near it: what the tunnel's outline is cut back to there."""
+    near it: what the tunnel's outline is cut back to there. Not the way's own course past
+    `reach` m in from this end (with its width round it): Simbirská's tunnel turns 90°
+    3 m inside its mouth and runs on just behind the face, and the cut took the half of
+    its outline in front, 46 m of it, so its street lay on the plaza 6 m over its floor
+    (December 2026)."""
     a, u = _end_frame(w, end)
     c = shapely.get_coordinates(face)
     d = c[-1] - c[0]
@@ -1673,7 +1677,12 @@ def _past_face(w, end, face, past, half):
         n = -n  # (out of the tunnel)
     foot = np.asarray(shapely.get_coordinates(face.interpolate(face.project(shapely.Point(a))))[0])
     far = 4 * half + 30.0
-    return shapely.Polygon([foot + n * past - d * far, foot + n * past + d * far, foot + n * far + d * far, foot + n * far - d * far])
+    cut = shapely.Polygon([foot + n * past - d * far, foot + n * past + d * far, foot + n * far + d * far, foot + n * far - d * far])
+    if reach is not None:
+        line = LineString(w["pts"] if end == 0 else w["pts"][::-1])
+        if line.length > reach:
+            cut = cut.difference(shapely.ops.substring(line, reach, line.length).buffer(half + 0.5, cap_style="flat"))
+    return cut
 
 
 def face_hit(w, end, faces):
