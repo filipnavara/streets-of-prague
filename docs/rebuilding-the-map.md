@@ -221,6 +221,18 @@ surface; `osm_area._Cells` now cuts that surface into 100 m squares once, which 
 When IPR's server doesn't answer a request for the list of the technical map's packages
 within 30 s, the build goes on with the packages it has (it used to wait 5 minutes).
 
+On 7 December 2026 two more of a chunk's steps stopped working on all of the chunk at
+once: the openings cut into the survey's walls and fences widen the streets only where
+those lines run (`dtm_walls._widened_near`), and the gardens join the mapped barriers
+block by block and cut the mapped land to the houses' surroundings before joining it.
+Chunks 7,6, 9,6 and 10,8, each built with the old and the new code in turn on a busy
+machine (a load of 6–7), took 367 s together instead of 474 s; on 7,6 the gardens took
+5–10 s instead of 15–18 s and the ground layer 8–15 s instead of 20–23 s. The walls
+and fences move by up to 1.4 cm in a few tiles a chunk, and a few gardens by up to the
+15 cm their outlines are straightened by. The rest of a heavy chunk's time is spread
+over many steps of a few seconds each (`osm_area.extract`'s timings in the progress
+lines name them).
+
 ## Checking the result
 
     node scripts/check-data-format.mjs public/data
