@@ -97,6 +97,7 @@ GRID = 0.01  # metres, for overlaying the survey's surface
 HOLE_STEP = 2.0   # m: a surveyed street is checked for holes in the survey's surface this often
 HOLE_BARE = 0.5   # share of a step's width the survey must cover, or the step is a hole
 HOLE_MIN = 4.0    # m: shorter holes are left (a crossing, a gap between two carriageways)
+SURFACE_CELL = 100.0  # m: the survey's surface is cut into squares this size to find what lies near a street
 SPARSE_OTHER = 0.04  # of a block's area: a few shops or sheds in a mostly empty block don't make it commercial
 DECK_ALONG = 8.0  # m of a street on the ground inside a raised carriageway for it to count as the street's (_deck)
 DECK_NEAR = 15.0  # m: how much of a raised carriageway round a street gives its direction (_along)
@@ -527,6 +528,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     ends = bridge_ends(lines, kerbs, [w[1] for w in car_ways], decks, [d and s < SURVEYED for d, s in zip(decks, shares)])
     timer.lap("kerb_measure")
     surveyed, sett_near = [], []  # (centre line, cobbled?) of streets drawn from the survey
+    cells = None  # the survey's surface in squares, for _survey_holes (made when first needed)
     overhead = []  # the carriageways of car ways not in a tunnel, which hide what lies under them
     for k, ((ls, est, cls, street), (left, right), share) in enumerate(zip(car_ways, measured, shares)):
         # Each side out to its kerb, and round ends so streets join up at crossroads.
@@ -550,7 +552,8 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             if cls == "sett":
                 sett_near.append(ls.buffer(max(left, right) + SETT_REACH))
             if not est["tunnel"]:
-                holes = _survey_holes(ls, left, right, surface)
+                cells = cells or _Cells(surface)
+                holes = _survey_holes(ls, left, right, cells)
                 if holes:
                     road_lines.setdefault(cls, []).extend(holes)
             continue
@@ -1327,20 +1330,47 @@ def _nearest(lines, surface):
     return _areas(shapely.make_valid(union))
 
 
-def _survey_holes(ls, left, right, surface):
+class _Cells:
+    """A chunk's surveyed street surface cut once into SURFACE_CELL m squares and indexed.
+    What of it lies near a street is taken from the squares there: overlaying the whole
+    surface for each street (in Jižní Město 425,000 vertices, for 857 streets) took over
+    two hours of a chunk's build. The squares don't overlap, so areas measured on them
+    add up to the areas on the whole surface."""
+
+    def __init__(self, surface, cell=SURFACE_CELL):
+        pieces = []
+        if not surface.is_empty:
+            x0, y0, x1, y1 = surface.bounds
+            pieces = [shapely.clip_by_rect(surface, x, y, x + cell, y + cell)
+                      for x in np.arange(x0, x1, cell) for y in np.arange(y0, y1, cell)]
+            pieces = [p for p in pieces if not p.is_empty]
+        self.pieces = np.array(pieces, dtype=object)
+        self.tree = STRtree(self.pieces) if len(pieces) else None
+
+    def near(self, g):
+        """The surface's pieces within `g`, cut to it (an array, maybe empty)."""
+        if self.tree is None:
+            return np.array([], dtype=object)
+        hit = self.tree.query(g, predicate="intersects")
+        cut = shapely.intersection(self.pieces[hit], g)
+        return cut[~shapely.is_empty(cut)]
+
+
+def _survey_holes(ls, left, right, cells):
     """The stretches of a street the survey has but whose surface it lacks (Legerova at
     Vrchlického sady: 20 m of carriageway missing from the survey, which a roadside verge
     then filled with grass). Each is drawn from OSM's width, like a street the survey
-    doesn't have; None where there is none."""
-    if surface.is_empty or ls.length < HOLE_MIN:
+    doesn't have; None where there is none. `cells`: the survey's surface (_Cells)."""
+    if cells.tree is None or ls.length < HOLE_MIN:
         return None
-    near = surface.intersection(ls.buffer(max(left, right) + 1))
+    near = cells.near(ls.buffer(max(left, right) + 1))
     half = min(left, right)
     runs, run = [], []
     for a in np.arange(0, ls.length, HOLE_STEP):
         b = min(a + HOLE_STEP, ls.length)
         strip = shapely.ops.substring(ls, a, b).buffer(half, cap_style="flat")
-        bare = strip.area > 0 and near.intersection(strip).area < HOLE_BARE * strip.area
+        covered = shapely.area(shapely.intersection(near, strip)).sum() if len(near) else 0.0
+        bare = strip.area > 0 and covered < HOLE_BARE * strip.area
         if bare:
             run.append((a, b))
         if (not bare or b >= ls.length) and run:
