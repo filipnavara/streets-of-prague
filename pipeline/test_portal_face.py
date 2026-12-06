@@ -52,6 +52,17 @@ class PortalFace(unittest.TestCase):
         (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0))
         self.assertAlmostEqual(line.length, 8.0 + 2 * (dtm.FACE_SIDE + dtm.FACE_WIDE))
 
+    def test_face_stops_where_the_ground_in_front_is_as_high(self):
+        # Brusnický tunel by Patočkova: the trench's road at 180, the junction over the
+        # mouth at 190 behind the face and, past 9 m either side, in front of it too.
+        def at(xy):
+            xy = np.asarray(xy)
+            return np.where((xy[:, 0] < 5.0) & (np.abs(xy[:, 1]) < 9.0), 180.0, 190.0)
+        (line, _, _), = dtm._faces([(self.line, 8.0)], at)
+        ys = sorted(y for _, y in line.coords)
+        self.assertAlmostEqual(ys[0], -8.0)  # (the last metre-step still over the trench)
+        self.assertAlmostEqual(ys[1], 8.0)
+
     def test_face_stops_at_another_carriageway_not_at_its_own(self):
         own = (self.line, 4.0)
         beside = (shapely.LineString([(-50, 12), (50, 12)]), 3.0)  # a slip road beside the mouth

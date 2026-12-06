@@ -329,6 +329,11 @@ CUT_RISE, CUT_OUT, CUT_RUN = 2.5, 1.0, 40.0  # m
 FACE_IN = 2.0  # m
 FACE_FOOT, FACE_RISE, FACE_BACK, FACE_UP, FACE_SIDE = 1.0, 3.0, 6.0, 10.0, 2.0  # m
 FACE_WIDE, FACE_PROBE = 12.0, 6.0  # m
+# Past the tunnel's sides a face reaches on only where the ground in front, FACE_PROBE out
+# of the tunnel, lies FACE_DROP or more below the ground behind: a step, the slope beside
+# the mouth. Brusnický tunel's faces ran on 15 m across Patočkova's flat junction, 6 m over
+# the road on both sides, as walls standing on it.
+FACE_DROP = 1.5  # m
 FACE_LOOK = (-12.0, 30.0)  # m
 # The face's terrace (_drawn's `top`): a road tunnel's on the hill's side, as a drawn
 # wall's: the road in front is its cutting's carriageway, which the cuttings and the car
@@ -1230,7 +1235,8 @@ def _faces(portals, at, floors=(), streets=()):
             q = p + sign * d * r[:, None]
             with np.errstate(invalid="ignore"), warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
-                ok = at(q + u * FACE_PROBE) - road >= FACE_RISE
+                behind = at(q + u * FACE_PROBE)
+                ok = (behind - road >= FACE_RISE) & (behind - at(q - u * FACE_PROBE) >= FACE_DROP)
             if lane_tree is not None:
                 pts = shapely.points(q)
                 hit, which = lane_tree.query(pts, predicate="within")
