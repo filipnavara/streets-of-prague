@@ -328,7 +328,11 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   ground up to 2.4 m over its floor); and a face stops at every carriageway but its own
   tunnel's, one running on along it within 25° (`dtm_heights.own_lane`, `FACE_OWN`), and
   is cut back off one its middle reaches (a footway's tunnel under Kralupská counted the
-  street as its own, and the face stood across it as a wall 6 m high).
+  street as its own, and the face stood across it as a wall 6 m high). Past the tunnel's
+  sides a face reaches on only where the ground in front lies `FACE_DROP` or more below
+  the ground behind: Brusnický tunel's faces ran 15 m on across Patočkova's junction, as
+  high in front as behind, as wooden walls on the street, and their foot lowered points
+  over the tunnel to the road (a 5.7 m wave on the trunk link at 50.0889, 14.3819).
 - Stairs on a bridge (Železniční most at Výtoň, folded back beside the deck they come
   down from) are steeper and narrower than the lattice can hold: in the deck's level
   they pulled its last points 1.8 m down, and on a level of their own (tried 6 October
