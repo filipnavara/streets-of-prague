@@ -682,7 +682,7 @@ def main() -> None:
         raised += chunk.get("raised", [])
     # The railway's tunnels (rail_tunnels.py): their mouths get faces, as the streets' do, and
     # their tracks run on their floors.
-    rail_ways = rail_tunnels.load(local, AREAS[area])
+    rail_ways, rail_bridges = rail_tunnels.load(local, AREAS[area], bridges=True)
     timings.lap("prepare_layers")
     started = time.perf_counter()
     lo, hi = math.inf, -math.inf
@@ -753,7 +753,7 @@ def main() -> None:
     # The railway's tunnels carried out of their portals over the terrain model's slope to the
     # cutting's floor (rail_tunnels.extend), before their mouths get faces.
     if rail_ways:
-        longer = rail_tunnels.extend(rail_ways, rail_lines, sampler(tiles, N, T, step, gx0, gy0), outlines)
+        longer = rail_tunnels.extend(rail_ways, rail_lines, sampler(tiles, N, T, step, gx0, gy0), rail_bridges)
         print(f"  {len(rail_ways)} railway tunnel ways, {sum(len(w.get('carried_out', {})) for w in rail_ways)} ends carried out to the cutting's floor, {longer:.0f} m")
     # Streets and water from the survey on the ground (dtm_heights.py).
     labels, terraces, ids, soft, faces = {}, {}, {}, {}, []

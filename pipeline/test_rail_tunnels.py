@@ -48,6 +48,11 @@ class ParseTests(unittest.TestCase):
         nodes, ways = rail_tunnels.parse(self.OPL)
         self.assertEqual(rail_tunnels.tunnel_ways(nodes, ways, lambda lon, lat: (lon, lat), bbox=(0, 0, 1, 1)), [])
 
+    def test_the_railway_s_bridges(self):
+        nodes, ways = rail_tunnels.parse(self.OPL + "\nw14 Trailway=rail,bridge=yes Nn1,n4")
+        (line,) = rail_tunnels.bridge_lines(nodes, ways, lambda lon, lat: (lon * 0, (lat - 50.1) * 111000))
+        self.assertAlmostEqual(line.length, 333.0, delta=0.5)
+
 
 class ExtendTests(unittest.TestCase):
     def test_carried_out_over_the_slope_to_the_cutting_s_floor(self):
@@ -89,9 +94,16 @@ class ExtendTests(unittest.TestCase):
     def test_not_onto_a_bridge(self):
         # The south portal at Vysočany is at the end of a deck over a street 2-7 m down.
         w = way(1, [(0, 0), (0, 100)])
-        deck = box(-5, 101, 5, 160)
+        deck = LineString([(0, 101), (0, 160)])
         rail_tunnels.extend([w], [LineString([(0, 100), (0, 200)])], lambda xs, ys: np.where(np.asarray(ys) < 101, 212.0, 200.0), [deck])
         self.assertEqual(len(w["pts"]), 2)
+
+    def test_under_a_road_bridge_crossing_the_cutting(self):
+        # (Hlavní nádraží's throat, under the magistrála: only the railway's own bridges stop it.)
+        w = way(1, [(0, 0), (0, 100)])
+        across = LineString([(-50, 125), (50, 125)])  # (a railway bridge crossing over, not this track's)
+        rail_tunnels.extend([w], [LineString([(0, 100), (0, 200)])], embankment, [across])
+        self.assertAlmostEqual(w["pts"][-1][1], 118.0, delta=1.0)
 
 
 class EndHeightTests(unittest.TestCase):

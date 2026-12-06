@@ -180,7 +180,7 @@ def main():
 
     # The railway's tunnels round the window (rail_tunnels.py), as ipr_terrain.
     # (Whole tunnels: a tunnel way's far portal may be on another way, out of the window.)
-    every = rail_tunnels.load(local, AREAS[area])
+    every, rail_bridges = rail_tunnels.load(local, AREAS[area], bridges=True)
     kept_nodes = {n for way in every if LineString(way["pts"]).intersects(window) for n in way["nodes"]}
     grown = True
     while grown:
@@ -220,7 +220,7 @@ def main():
         ways = [way for way in ways if way["id"] not in dropped] + cut_bridges
 
     if rail_ways:  # (as ipr_terrain)
-        longer = rail_tunnels.extend(rail_ways, rail_lines, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0), outlines)
+        longer = rail_tunnels.extend(rail_ways, rail_lines, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0), rail_bridges)
         print(f"  {len(rail_ways)} railway tunnel ways, {sum(len(w.get('carried_out', {})) for w in rail_ways)} ends carried out to the cutting's floor, {longer:.0f} m")
     piece = survey_piece(area, f"{ti}_{tj}-{args.tiles}", to_krovak, x0, y0, x1, y1)
     dtm_heights.survey = lambda area_, bbox: piece

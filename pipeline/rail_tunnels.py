@@ -109,14 +109,36 @@ def tunnel_ways(nodes, ways, to_local, bbox=None, moves=None):
     return out
 
 
-def load(crs, bbox=None):
-    """tunnel_ways from di_tracks' extract, in the local metres of `crs`; [] without it."""
+def bridge_lines(nodes, ways, to_local, bbox=None, moves=None):
+    """The railway's own bridges (railway=rail ways tagged bridge=*), as LineStrings in the
+    area's metres: where a track out of a portal runs onto a deck (extend)."""
+    import di_tracks
+    moves = moves or {}
+    out = []
+    for _, tags, nds in ways:
+        if tags.get("bridge") in (None, "no") or is_tunnel(tags):
+            continue
+        lonlat = [moves.get(di_tracks.key(*nodes[n]), nodes[n]) for n in nds if n in nodes]
+        if len(lonlat) < 2:
+            continue
+        if bbox is not None and not any(bbox[0] <= lo <= bbox[2] and bbox[1] <= la <= bbox[3] for lo, la in lonlat):
+            continue
+        xs, ys = to_local(*np.array(lonlat).T)
+        out.append(LineString(np.column_stack([xs, ys])))
+    return out
+
+
+def load(crs, bbox=None, bridges=False):
+    """tunnel_ways from di_tracks' extract, in the local metres of `crs`; [] without it.
+    With `bridges`, (tunnel ways, bridge_lines)."""
     import di_tracks
     if not di_tracks.SOURCE.exists():
-        return []
+        return ([], []) if bridges else []
     nodes, ways = parse(_opl(di_tracks.SOURCE))
     to_local = Transformer.from_crs(4326, crs, always_xy=True).transform
-    return tunnel_ways(nodes, ways, to_local, bbox, di_tracks.moved())
+    moves = di_tracks.moved()
+    tunnels = tunnel_ways(nodes, ways, to_local, bbox, moves)
+    return (tunnels, bridge_lines(nodes, ways, to_local, bbox, moves)) if bridges else tunnels
 
 
 def source_paths():
@@ -146,17 +168,20 @@ def outward(lines, tree, x, y):
     return None if best is None else best[1]
 
 
-def extend(ways, lines, ground, outlines=()):
+def extend(ways, lines, ground, bridges=()):
     """Each railway tunnel way carried out of its portals over the terrain model's slope, in
     place (the rule: DEEP), with `out` ({0, -1: the open track on out of that end, as
     coordinates}) for end_height. `lines`: the railway's open lines; `ground(xs, ys)`: the
-    terrain; `outlines`: the bridges' outlines, where a track out of a portal is on a deck."""
+    terrain; `bridges`: the railway's bridges (bridge_lines), where a track out of a portal
+    is on a deck. Not any bridge's outline: the magistrála's viaduct over Hlavní nádraží's
+    throat stopped the tunnels there at their portals, with the hill over their mouths
+    reaching 10 m out, and the station's tracks were carried 12 m up to it."""
     import shapely.ops
     lines = [LineString(g) if not isinstance(g, LineString) else g for g in lines]
     merged = shapely.line_merge(shapely.union_all(lines)) if lines else None
     lines = [g for g in shapely.get_parts(merged) if g.geom_type == "LineString"] if merged is not None else []
     tree = STRtree(lines) if lines else None
-    decks = [o for o in outlines if not o.is_empty]
+    decks = [b.buffer(ON_DECK) for b in bridges if not b.is_empty]
     deck_tree = STRtree(decks) if decks else None
     longer = 0.0
     for w in ways:
