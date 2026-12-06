@@ -1,7 +1,7 @@
 // Download the public game's map of one area into public/data, to work on the game
 // without building a map. The pipeline can't rebuild part of a downloaded map (it works
 // from its own caches in pipeline/.cache): to change how the map is made, build it with
-// pipeline/build_map.sh instead.
+// uv run pipeline/build_map.py instead.
 //
 //   node scripts/download-map.mjs                  centrum (67 MB), the default
 //   node scripts/download-map.mjs ujezd            a few streets under Petřín (4 MB)

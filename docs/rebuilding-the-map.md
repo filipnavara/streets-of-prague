@@ -3,7 +3,7 @@
 <!-- read_when: rebuilding praha, centrum or ujezd after pipeline changes; swapping a new map in; going back to the previous map -->
 
 For rebuilding a map that is already in use: keeping the previous one, the order of
-the layer steps, timings and checks. For a first build, `pipeline/build_map.sh <area>`
+the layer steps, timings and checks. For a first build, `uv run pipeline/build_map.py <area>`
 runs the same steps (and the area's other files) in one go; see "Your first build" in
 the handbook (`docs/handbook.md`), which also has the background.
 

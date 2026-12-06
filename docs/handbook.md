@@ -3508,14 +3508,17 @@ map, as it works from its own caches in `pipeline/.cache`. To change the map, bu
 You need [uv](https://docs.astral.sh/uv/) (it brings Python and the pipeline's packages),
 Node.js, [osmium](https://osmcode.org/osmium-tool/) (`brew install osmium-tool` or
 `apt install osmium-tool`) and, for the landmarks, [Blender](https://www.blender.org/)
-on the PATH (or `$BLENDER`). Then, from the repository's root:
+on the PATH (or `$BLENDER`). The script checks for osmium and Blender before it starts
+(`--quick` doesn't need Blender). On Windows, osmium comes from conda-forge
+(`conda install -c conda-forge osmium-tool`) or from WSL. Then, from the repository's root,
+in any shell:
 
 ```bash
-pipeline/build_map.sh ujezd      # a few streets under Petřín
-npm run dev                      # then http://localhost:5191/?area=ujezd
+uv run pipeline/build_map.py ujezd   # a few streets under Petřín
+npm run dev                          # then http://localhost:5191/?area=ujezd
 ```
 
-`build_map.sh` runs every step below in order for one area (`ujezd`, `centrum` or
+`build_map.py` runs every step below in order for one area (`ujezd`, `centrum` or
 `praha`) and makes the same map as the public game, apart from the month of the data
 it downloads. It starts with `pipeline/fetch_sources.py`, which fetches what the
 steps don't download on their own:
@@ -3633,7 +3636,7 @@ through the [deployment workflow](#deploying).
 
 ### The steps
 
-What `build_map.sh` runs, for `centrum`:
+What `build_map.py` runs, for `centrum`:
 
 ```bash
 cd pipeline
@@ -3658,11 +3661,12 @@ uv run build_footfall.py centrum   # how busy the streets are → footfall.png
 uv run build_lamps.py centrum      # street lamps from IPR's utility map → lamps.bin.gz
 uv run build_bikes.py centrum      # shared bikes' stations from GBFS feeds → bikes.json
 uv run build_terraces.py centrum   # cafés, restaurants and pubs with tables outside (OSM) → terraces.json
-uv run build_shops.py centrum      # ground-floor shops, cafés and pubs (OSM) for the shopfronts → shops.json
-uv run build_addresses.py centrum  # house numbers (RÚIAN via OSM) for the plates by the doors → addresses.json, addresses/
-uv run build_street_furniture.py centrum  # benches, bins, bike stands, bollards, cabinets, plaques … (OSM) → street-furniture.json
+uv run --with osmium build_shops.py centrum      # ground-floor shops, cafés and pubs (OSM) for the shopfronts → shops.json
+uv run --with osmium build_addresses.py centrum  # house numbers (RÚIAN via OSM) for the plates by the doors → addresses.json, addresses/
+uv run --with osmium build_street_furniture.py centrum  # benches, bins, bike stands, bollards, cabinets, plaques … (OSM) → street-furniture.json
 uv run --with osmium build_traffic_signs.py centrum  # traffic signs and lane arrows from OSM's rules → traffic-signs.json
 uv run build_districts.py centrum  # parts of town from OSM's cadastral areas → districts.json
+uv run build_power.py centrum      # transmission towers and overhead lines (OSM); skipped without .cache/osm/centrum.osm.pbf
 uv run landmarks.py centrum        # landmarks from IPR's photorealistic mesh → landmarks/
 ```
 
