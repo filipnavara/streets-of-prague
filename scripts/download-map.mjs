@@ -95,11 +95,13 @@ const index = JSON.parse(await get(url(`${area}_now/index.json`)));
 const gz = index.gzip ? '.gz' : '';
 const structures = new Set(index.terrain?.structures || []);
 const bare = new Set(index.terrain?.bare || []);
+const meshed = new Set(index.tin?.tiles || []);
 const landmarks = JSON.parse((await get(url(`${area}_now/landmarks.json`), { optional: true })) || '[]');
 
 // What the game reads (src/tiles.ts): every tile's JSON and heights, IPR's buildings
-// where the index says the tile has them, the levels of bridges and tunnels, and the
-// bare ground's heights where there are any.
+// where the index says the tile has them, the levels of bridges and tunnels, the bare
+// ground's heights where there are any, and the ground's mesh where the index has one
+// (index.tin.tiles; the road checks need them too).
 const buses = JSON.parse((await get(url(`${area}_now/buses.json`), { optional: true })) || '{}');
 const files = [...AREA_FILES.map((f) => [f, true]), ...landmarks.map((l) => [l.file, false]),
   ...(buses.timetables ?? []).map((shard) => [`bus-timetable-${shard}.json`, false])];
@@ -110,6 +112,7 @@ for (const [i, j, , ipr] of index.tiles) {
   if (ipr) files.push([`tiles/${k}.ipr.bin${gz}`, false]);
   if (structures.has(k)) files.push([`tiles/${k}.levels.bin${gz}`, false]);
   if (bare.has(k)) files.push([`tiles/${k}.bare.bin${gz}`, false]);
+  if (meshed.has(k)) files.push([`tiles/${k}.tin.bin${gz}`, false]);
 }
 await all(files.map(([path, optional]) => () => save(temp, path, url(`${area}_now/${path}`), { optional })), `${area}_now`);
 // (The paid-parking sections the pipeline read: beside the area, for build_tiles.py.)
