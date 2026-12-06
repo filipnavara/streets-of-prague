@@ -63,6 +63,7 @@ OPEN = 0.3  # m kept clear either side of a street's or a path's surface
 WAY_MIN = 1.0  # m: the least half width left open across a path
 GATE = 1.6  # m each side of a plot's gate (as plots.py leaves in its own fences)
 BY_HOUSE = 0.8  # m from a building: no wall there (a door opens onto it; the house is the wall)
+REACH = 1.0  # m past a tile's box that replace() reads the openings
 ALONG = 1.2  # m: a hedge or fence this close to a surveyed line is the same one
 SAME_WALL = 2.0  # m: OSM's wall this close to a surveyed wall is that wall
 TOWN_WALLS = ("city_wall", "castle_wall", "city_gate")
@@ -135,26 +136,49 @@ def survey(bbox, transform):
 
 
 def openings(x):
-    """Where a chunk's surveyed lines are cut: `x`, the chunk's extract (osm_area.py)."""
-    parts = [g for g in x["roads"].values() if not g.is_empty]
-    parts = [shapely.union_all(parts).buffer(OPEN)] if parts else []
+    """Where a chunk's surveyed lines are cut: `x`, the chunk's extract (osm_area.py).
+    Returns `at(box)`: the openings within REACH of a tile's box, as replace() reads them.
+    Made tile by tile: the roads cut to the tile first, then widened. A chunk's roads
+    joined are a few shapes of 400,000 points, and widening those as one took 160 s of a
+    chunk's 320 (Prague centre, chunk 10,8); a tile's piece of them takes a fraction of a
+    second, and inside the tile it's the same shape."""
+    roads = np.array([g for g in x["roads"].values() if not g.is_empty], dtype=object)
     ways = x.get("ways") or []
-    if ways:
-        parts.append(shapely.union_all(shapely.buffer(np.array([ls for ls, _ in ways], dtype=object),
-                                                      np.array([max(WAY_MIN, half + OPEN) for _, half in ways]), cap_style="flat")))
-    passages = [LineString(p["pts"]).buffer(p["w"] / 2 + 0.5) for p in x.get("passages", []) if len(p["pts"]) > 1]
-    gates = [shapely.Point(p["gate"][:2]).buffer(GATE) for p in x.get("plots", []) if p.get("gate")]
-    houses = [shapely.Polygon(b["rings"][0], b["rings"][1:]) for b in x.get("buildings", [])]
-    if houses:
-        parts.append(shapely.union_all(shapely.buffer(shapely.make_valid(np.array(houses, dtype=object)), BY_HOUSE)))
-    parts += passages + gates
-    return shapely.union_all(parts) if parts else None
+    lines = np.array([ls for ls, _ in ways], dtype=object)
+    widths = np.array([max(WAY_MIN, half + OPEN) for _, half in ways])
+    way_tree = STRtree(lines) if len(lines) else None
+    houses = np.array([shapely.Polygon(b["rings"][0], b["rings"][1:]) for b in x.get("buildings", [])], dtype=object)
+    house_tree = STRtree(houses) if len(houses) else None
+    others = [LineString(p["pts"]).buffer(p["w"] / 2 + 0.5) for p in x.get("passages", []) if len(p["pts"]) > 1]
+    others += [shapely.Point(p["gate"][:2]).buffer(GATE) for p in x.get("plots", []) if p.get("gate")]
+    other_tree = STRtree(others) if others else None
+
+    def at(box):
+        x0, y0, x1, y1 = box.bounds
+        reach = REACH + max(OPEN, max(widths, default=0), BY_HOUSE) + 0.5
+        near = shapely.box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
+        parts = []
+        if len(roads):
+            r = REACH + OPEN + 0.5
+            parts.append(shapely.union_all(shapely.clip_by_rect(roads, x0 - r, y0 - r, x1 + r, y1 + r)).buffer(OPEN))
+        if way_tree is not None:
+            k = way_tree.query(near)
+            if len(k):
+                parts.append(shapely.union_all(shapely.buffer(lines[k], widths[k], cap_style="flat")))
+        if house_tree is not None:
+            k = house_tree.query(near)
+            if len(k):
+                parts.append(shapely.union_all(shapely.buffer(shapely.make_valid(houses[k]), BY_HOUSE)))
+        if other_tree is not None:
+            parts += [others[k] for k in other_tree.query(near)]
+        return shapely.union_all(parts) if parts else None
+    return at
 
 
 def replace(tile, box, surveyed, tree, open_ground):
     """Put the survey's walls and fences in a tile's ground layer (`tile`: its "walls"
     and "fences", already cut to `box`) in place of OSM's, if the survey covers it.
-    `surveyed`: survey()'s lines with their STRtree `tree`; `open_ground`: openings(),
+    `surveyed`: survey()'s lines with their STRtree `tree`; `open_ground`: openings()'s at(box),
     which no surveyed line may cross. Returns the metres of
     (surveyed walls, surveyed fences, OSM's walls and fences taken out)."""
     hits = sorted(tree.query(box)) if surveyed else []
@@ -166,7 +190,7 @@ def replace(tile, box, surveyed, tree, open_ground):
     if sum(ln.length for _, _, ln in got) < COVERED:
         return 0.0, 0.0, 0.0
     town = [LineString(wl["pts"]) for wl in tile["walls"] if wl.get("kind") in TOWN_WALLS and len(wl["pts"]) > 1]
-    clear = [open_ground.intersection(box.buffer(1.0))] if open_ground is not None and not open_ground.is_empty else []
+    clear = [open_ground.intersection(box.buffer(REACH))] if open_ground is not None and not open_ground.is_empty else []
     if town:
         clear.append(shapely.union_all(town).buffer(NEAR_TOWN_WALL))
     clear = shapely.union_all(clear) if clear else None
