@@ -102,13 +102,27 @@ built with `ipr_terrain.py --scan-deck-ends`: measured against the deck's height
 patch, so a fix in one place can't buy a break in another. Mozartova's
 ramps are a case: their patch smooths the rides but leans the link more, and is put back.
 
-With `--road-refused`, tiles agree at their seams: each writes the patches it put back and
-those it kept (over its margin too) to `road-refused/r<round>/` in the work folder, and
-every tile that kept a patch a neighbour put back is built again with the neighbour's put
-back as well, in rounds until none is left (usually two more rounds, for a few tiles).
-Each round reads only the last round's folder, which nothing writes while it runs, so a
-tile's result doesn't depend on which neighbour finished first; tiles still at odds after
-four rounds are printed.
+With `--road-refused`, tiles agree at their seams: each writes the patches it put back
+(`whole`), the small change it put back (`gone`) and the patches it kept (`kept`), over its
+margin too, to `road-refused/r<round>/` in the work folder, and every tile that kept a
+patch a neighbour put back is built again with the neighbour's put back as well, in rounds
+until none is left (usually one or two more rounds, for a few tiles). A neighbour's
+patches go back whole; its small change goes back only where it lies, and takes no patch
+with it. Each round reads only the last round's folder, which nothing writes while it
+runs, so a tile's result doesn't depend on which neighbour finished first. Tiles still at
+odds after eight rounds fail the build (exit 3, once everything is written).
+
+(Until 6 December the snapshot held what was put back with the fade round the small
+change, `back > 0.5`. Read back as put back, it grew by a cell and a half every round and
+into the neighbours' patches, so the rounds never settled: 33 tiles still at odds after
+four in the full build of 5 December. Council topic 11.)
+
+A run over some tiles (`--tiles`, `--stale`) keeps the other tiles' snapshots from the
+last run as round 0: what they kept and put back is in their meshes, and the tiles built
+now have to agree with it. A tile next to them that turns out at odds is built again too,
+if the work folder's target has it. Such a run's work folder must hold the record of the
+whole map (`tin_record`): a fresh work folder knows only the tiles built in it, and the
+map's index then lists only those as meshed.
 
 Each tile's report lists moves over 2 m in its own square, raised or lowered, before the
 2 m limit on lowering (`road_big`: local x, y, change, cells), and the patches put back

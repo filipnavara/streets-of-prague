@@ -123,6 +123,36 @@ class Accept(unittest.TestCase):
         out, _, back = road_model.accept(before, after, street(), (0.0, 0.0, G, G), forced=forced)
         np.testing.assert_allclose(out[:, 90:110], 0.0)
 
+    def test_a_neighbours_small_change_put_back_takes_no_patch(self):
+        """`forced_small` puts back the small change there only: a patch it touches stays."""
+        x, y = grid()
+        before = np.where(np.abs(x - 50) < 8, -4.0, 0.0)  # the pit a patch fills
+        after = np.zeros((N, N))
+        forced = np.zeros((N, N), bool)
+        forced[100, 100] = True
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G), forced_small=forced)
+        self.assertEqual(refused, [])
+        np.testing.assert_allclose(out, after)
+
+    def test_its_own_refusals_again_change_nothing(self):
+        """A tile given back what it put back last round puts back the same, no more: the
+        seam rounds settle (with the fade round the small change read as put back, they grew
+        a cell and a half a round; council #11)."""
+        x, y = grid()
+        before = np.zeros((N, N))
+        ripple = np.where(np.abs(x - 25) < 6, 0.14 * np.cos(2 * np.pi * x / 4), 0.0)
+        plateau = np.where(np.abs(x - 70) < 6, 2.0, 0.0)  # a cliff each side: refused
+        after = before + ripple + plateau
+        info = {}
+        out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G), info=info)
+        self.assertTrue(info["whole"].any() and info["gone"].any())
+        again = {}
+        out2, _, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G), info=again,
+                                       forced=info["whole"], forced_small=info["gone"])
+        np.testing.assert_array_equal(again["whole"], info["whole"])
+        np.testing.assert_array_equal(again["gone"], info["gone"])
+        np.testing.assert_allclose(out2, out)
+
 
 class Seen(unittest.TestCase):
     def test_change_fades_far_from_what_was_measured(self):

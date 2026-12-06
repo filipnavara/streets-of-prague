@@ -285,7 +285,7 @@ def _scores(h, sm):
     return {k: v / LIMITS[k] for k, v in out.items()}
 
 
-def accept(before, after, lines, frame, forced=None, joins=None, info=None):
+def accept(before, after, lines, frame, forced=None, joins=None, info=None, forced_small=None):
     """`after` (the ground with the road model) with each patch of change put back to
     `before` (the ground without it) where a car street rides worse for it: any one place
     on its line worse by WORSE of a limit in any of the road check's measures (LIMITS).
@@ -299,13 +299,16 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     outside the patches (over EPS) is judged too: where taking it back would mend a place
     (or no patch is near), it is put back there, READS m round the place and fading in
     again over RESTORE m (it is too small to leave a step). `forced`: cells put back anyway
-    (a neighbouring tile's refusals, so both sides of a seam agree): their patches whole,
-    the small change there. `joins`: where a car street comes off a deck onto the ground,
+    (a neighbouring tile's refused patches, so both sides of a seam agree): their patches
+    whole, the small change there; `forced_small`: the small change put back there only (a
+    neighbour's small change put back: no patch of this tile goes for it. Taken as all
+    that was put back, the fade round it grew into a patch and back, round after round). `joins`: where a car street comes off a deck onto the ground,
     (x, y) or (x, y, [the heights of the map's levels there]): a patch that moves the
     ground there by more than WORSE of the deck join's limit (JOIN), or with the heights,
     further from the deck's end by that much, opens a step at it (the deck doesn't move),
-    and is put back. `info`, a dict, is given "kept": the patches kept, and "rest_back":
-    the cells of small change put back. `frame` = (x0, y0, dx, dy) of the grid. Returns
+    and is put back. `info`, a dict, is given "kept": the patches kept, "whole": the
+    patches put back, "gone": the cells of small change put back (without the fade round
+    them), and "rest_back": how many cells of small change were put back. `frame` = (x0, y0, dx, dy) of the grid. Returns
     (ground, refused, back): `refused` a row per patch put back (cells, how much worse in
     limits, where (x, y), the measure, its value before and after over its limit), `back`
     how much of `before` was put back (1 whole, 0 none)."""
@@ -314,7 +317,7 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     moved = np.abs(change) > PATCH
     none = (after, [], np.zeros(after.shape))
     if info is not None:
-        info["kept"], info["rest_back"] = None, 0
+        info["kept"], info["whole"], info["gone"], info["rest_back"] = None, None, None, 0
     grow = max(1, int(round(2 / cell)))
     patches, n = label(binary_dilation(moved, iterations=grow), structure=np.ones((3, 3))) if moved.any() else (np.zeros(after.shape, int), 0)
     small = (np.abs(change) > EPS) & (patches == 0)
@@ -328,6 +331,8 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
         for pid in np.unique(patches[forced & (patches > 0)]):
             worst[pid], why[pid] = np.inf, [None, None, "seam", None, None]
         gone |= forced & small
+    if forced_small is not None:
+        gone |= forced_small & small
     def keep_rest():
         if not gone.any():
             return np.ones(after.shape)
@@ -452,6 +457,7 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     back = np.where(np.abs(change) > 0, back, 0.0)
     if info is not None:
         info["kept"] = (patches > 0) & ~whole
+        info["whole"], info["gone"] = whole & (np.abs(change) > 0), gone.copy()
         info["rest_back"] = int((small & (kr < 1)).sum())
     if not back.any():
         return none

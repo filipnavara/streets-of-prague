@@ -668,13 +668,18 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
                 ground_p = lambda s: h_p * (1 - ws_p) + (np.where(np.isfinite(s), s, h_p) * (1 - wp_p) + far_pp * wp_p) * ws_p
                 info = {}
                 _, refused, back = road_model.accept(ground_p(street0), ground_p(street), (held_at or {}).get("car_lines"),
-                                                     (x0 - PAD * g, y0 - PAD * g, g, g), forced=forced,
+                                                     (x0 - PAD * g, y0 - PAD * g, g, g), forced=forced[0] if forced else None,
+                                                     forced_small=forced[1] if forced else None,
                                                      joins=(held_at or {}).get("joins"), info=info)
                 street = street * (1 - back) + street0 * back
                 road_stats.update(refused=len(refused), refused_cells=sum(r[0] for r in refused),
                                   refused_seam=sum(r[4] == "seam" for r in refused),
-                                  refused_worst=sorted(refused, key=lambda r: -r[0])[:5], _back=back > 0.5,
-                                  rest_back=info.get("rest_back", 0), _kept=info.get("kept"))
+                                  refused_worst=sorted(refused, key=lambda r: -r[0])[:5],
+                                  rest_back=info.get("rest_back", 0), _kept=info.get("kept"),
+                                  # (What was put back, whole: not `back`, whose fade round
+                                  # the small change put back, read as put back by the next
+                                  # round, grew a cell and a half a round; council #11.)
+                                  _whole=info.get("whole"), _gone=info.get("gone"))
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
@@ -701,8 +706,8 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         kerb_rows.append(np.c_[p, hk, hk, np.full(len(p), s), np.full(len(p), s)])
     if scan_at is None:
         road_stats = {}
-    back, kept = road_stats.pop("_back", None), road_stats.pop("_kept", None)
-    stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _back=back, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
+    whole, gone, kept = road_stats.pop("_whole", None), road_stats.pop("_gone", None), road_stats.pop("_kept", None)
+    stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _whole=whole, _gone=gone, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
                  kerbs=len(runs), kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
@@ -740,8 +745,11 @@ def blocks(keys, jobs):
 
 
 def _on_grid(folder, i, j, meta, key, tiles):
-    """`key` ("back": the patches put back, "kept": those kept) of tiles `tiles` (offsets
-    round (i, j)) from `folder`, on tile (i, j)'s grid and margin."""
+    """`key` ("whole": the patches put back, "gone": the small change put back, "kept": the
+    patches kept) of tiles `tiles` (offsets round (i, j)) from `folder`, on tile (i, j)'s
+    grid and margin. (A file from before 6 December has "back", the patches and the small
+    change put back with the fade round it, in place of "whole" and "gone": it is read as
+    "whole".)"""
     g, (x0, y0) = meta["grid"], meta["box"][:2]
     shape = (meta["ny"] + 2 * PAD, meta["nx"] + 2 * PAD)
     out = np.zeros(shape, bool)
@@ -750,7 +758,12 @@ def _on_grid(folder, i, j, meta, key, tiles):
         if not f.exists():
             continue
         d = np.load(f)
-        m = d[key]
+        if key in d:
+            m = d[key]
+        elif key == "whole" and "back" in d:
+            m = d["back"]
+        else:
+            continue
         dr = int(round((float(d["y0"]) - (y0 - PAD * g)) / g))
         dc = int(round((float(d["x0"]) - (x0 - PAD * g)) / g))
         r0, c0 = max(dr, 0), max(dc, 0)
@@ -761,14 +774,15 @@ def _on_grid(folder, i, j, meta, key, tiles):
 
 
 ROUND = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+ROUNDS = 8  # of --road-refused at most; tiles still at odds after them fail the build
 
 
 def refused_round(folder, i, j, meta):
     """The road model's refusals by tile (i, j) and its neighbours, as `--road-refused`
     left them (`folder`/<tile>.npz: the patches put back, over each tile and its margin), on
     tile (i, j)'s grid and margin; None if there are none."""
-    out = _on_grid(folder, i, j, meta, "back", ROUND)
-    return out if out.any() else None
+    whole, gone = _on_grid(folder, i, j, meta, "whole", ROUND), _on_grid(folder, i, j, meta, "gone", ROUND)
+    return (whole, gone) if whole.any() or gone.any() else None
 
 
 def at_odds(folder, k):
@@ -783,7 +797,7 @@ def at_odds(folder, k):
         return False
     g = float(d["g"])
     meta = dict(grid=g, box=[float(d["x0"]) + PAD * g, float(d["y0"]) + PAD * g], ny=kept.shape[0] - 2 * PAD, nx=kept.shape[1] - 2 * PAD)
-    theirs = _on_grid(folder, i, j, meta, "back", [o for o in ROUND if o != (0, 0)])
+    theirs = _on_grid(folder, i, j, meta, "whole", [o for o in ROUND if o != (0, 0)])
     return bool((theirs & kept).any())
 
 
@@ -880,21 +894,20 @@ class Pass:
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
                                                self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced)
         if self.refused:
-            back, kept = stats.pop("_back", None), stats.pop("_kept", None)
+            masks = {key: stats.pop(f"_{key}", None) for key in ("whole", "gone", "kept")}
             f = self.refused / f"{k}.npz"
-            if (back is not None and back.any()) or (kept is not None and kept.any()):
+            if any(v is not None and v.any() for v in masks.values()):
                 m = t["meta"]
                 shape = (m["ny"] + 2 * PAD, m["nx"] + 2 * PAD)
                 tmp = f.with_suffix(f".{os.getpid()}.tmp")
                 with open(tmp, "wb") as fh:
-                    np.savez_compressed(fh, back=back if back is not None else np.zeros(shape, bool),
-                                        kept=kept if kept is not None else np.zeros(shape, bool),
+                    np.savez_compressed(fh, **{key: v if v is not None else np.zeros(shape, bool) for key, v in masks.items()},
                                         x0=m["box"][0] - PAD * m["grid"], y0=m["box"][1] - PAD * m["grid"], g=m["grid"])
                 tmp.replace(f)  # (whole, for a neighbour reading it now)
             elif f.exists():
                 f.unlink()
-        stats.pop("_back", None)
-        stats.pop("_kept", None)
+        for key in ("whole", "gone", "kept"):
+            stats.pop(f"_{key}", None)
         write_surface(self.surf, t, new, lines, kerb_rows)
         t2 = time.time()
         res = tin.build(self.surf, k, self.tol, self.loose)
@@ -1011,20 +1024,32 @@ def main():
     refdir = None
     if a.road_model and a.road_refused:
         refdir = work / "road-refused"
+        # (On a run over some tiles, the others' refusals from the last run stay: what those
+        # tiles kept and put back is in their meshes still, and the tiles built now must
+        # agree with it at their seams. They start as round 0; the tiles built now lose
+        # theirs, which this run makes again.)
+        last = max(refdir.glob("r*"), key=lambda d: int(d.name[1:]), default=None) if refdir.exists() and a.tiles else None
+        keep = {f.name: f.read_bytes() for f in last.glob("*.npz") if f.stem not in set(a.tiles.split(","))} if last else {}
         if refdir.exists():
             shutil.rmtree(refdir)
         refdir.mkdir(parents=True)
+        if keep:
+            (refdir / "r0").mkdir()
+            for name, raw in keep.items():
+                (refdir / "r0" / name).write_bytes(raw)
+            print(f"road model: {len(keep)} untouched tiles' refusals kept from the last run", flush=True)
     by_key, total = {}, dict(points=0, extra=0, breaklines=0, bytes=0, seconds=0.0)
     t1 = time.time()
     todo = keys
-    for rnd in range(1, 5 if refdir else 2):
+    for rnd in range(1, ROUNDS + 1 if refdir else 2):
         # (Round 1 builds every tile; then, with --road-refused, again each tile that keeps a
         # patch a neighbour put back, until none does. Each round reads the last round's
         # refusals and writes its own beside them, starting from a copy of the last's: what a
         # tile sees doesn't hang on which neighbour happened to finish first.)
         write = read = None
         if refdir:
-            write, read = refdir / f"r{rnd}", (refdir / f"r{rnd - 1}" if rnd > 1 else None)
+            write, read = refdir / f"r{rnd}", refdir / f"r{rnd - 1}"
+            read = read if read.exists() else None
             write.mkdir()
             for f in read.glob("*.npz") if read else []:
                 shutil.copyfile(f, write / f.name)
@@ -1038,12 +1063,17 @@ def main():
                 print(json.dumps(row), flush=True)
         if not refdir:
             break
-        todo = [kk for kk in keys if kk in by_key and at_odds(write, kk)]
+        # (A tile not built this run that keeps a patch a rebuilt one put back is built too,
+        # if the target has it.)
+        ring = {f"{int(kk.split('_')[0]) + a_}_{int(kk.split('_')[1]) + b_}" for kk in by_key for a_, b_ in ROUND}
+        ring = {kk for kk in ring - set(by_key) if (target / f"{kk}.json").exists()}
+        todo = [kk for kk in [*keys, *sorted(ring)] if (kk in by_key or kk in ring) and at_odds(write, kk)]
         print(f"road model, round {rnd}: {len(todo)} tiles to build again for their neighbours' refusals", flush=True)
         if not todo:
             break
     if refdir and todo:
-        print(f"road model: {len(todo)} tiles still keep a patch a neighbour put back: {','.join(todo)}", flush=True)
+        # (Fails at the end, once all that was built is written: their seams don't agree.)
+        print(f"road model: after {ROUNDS} rounds {len(todo)} tiles still keep a patch a neighbour put back: {','.join(todo)}", flush=True)
     rows = sorted(by_key.values(), key=lambda r: tuple(map(int, r["k"].split("_"))))
     for row in rows:
         for f in ("points", "extra", "breaklines", "bytes"):
@@ -1065,6 +1095,8 @@ def main():
     out_index.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     (work / ("report-nolidar.json" if a.no_lidar else "report.json")).write_text(json.dumps(dict(rows=rows, total=total), indent=1), encoding="utf-8")
     print(json.dumps(dict(map=a.map, tiles=len(rows), **{f: round(v, 1) for f, v in total.items()})))
+    if refdir and todo:
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":
