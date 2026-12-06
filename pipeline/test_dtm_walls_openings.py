@@ -65,6 +65,20 @@ class OpeningsTest(unittest.TestCase):
                 diff = old.intersection(near).symmetric_difference(new.intersection(near)).area
                 self.assertLess(diff, 0.05, (i, j, diff))
 
+    def test_along_lines_matches_tile(self):
+        """Asked along some lines, the openings cut those lines as the tile's whole openings do."""
+        x = chunk()
+        at = dtm_walls.openings(x)
+        box = shapely.box(0, 0, 250, 250)
+        lines = [LineString([(5, 115), (245, 240)]), LineString([(244, 5), (247, 249)]),
+                 LineString([(100, 100), (180, 30), (230, 200)]), LineString([(20, 200), (21, 249.5)])]
+        whole_tile = at(box)
+        along = at(box, shapely.GeometryCollection(lines))
+        for ln in lines:
+            a, b = ln.difference(whole_tile), ln.difference(along)
+            self.assertAlmostEqual(a.length, b.length, delta=0.02)
+            self.assertLess(shapely.hausdorff_distance(a, b), 0.02)
+
     def test_empty(self):
         at = dtm_walls.openings({"roads": {"d": Polygon()}})
         self.assertIsNone(at(shapely.box(0, 0, 250, 250)))

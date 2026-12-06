@@ -411,7 +411,7 @@ def build_chunk(job):
                 t[key] = [{**x[key][k], "pts": _coords(ls)} for k in sorted(trees[key].query(bx))
                           for ls in _lines(lines[key][k].intersection(bx))]
             if surveyed:
-                for n, m in enumerate(dtm_walls.replace(t, bx, surveyed, survey_tree, open_ground(bx))):
+                for n, m in enumerate(dtm_walls.replace(t, bx, surveyed, survey_tree, open_ground)):
                     survey_m[n] += m
             t["weirs"] = [_coords(ls) for k in sorted(trees["weirs"].query(bx)) for ls in _lines(lines["weirs"][k].intersection(bx))]
             t["crossings"] = [_coords(ls) for k in sorted(trees["crossings"].query(bx)) for ls in _lines(lines["crossings"][k].intersection(bx))]
