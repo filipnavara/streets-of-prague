@@ -205,10 +205,14 @@ chunk worked out again (a pipeline change and the survey reach recomputed):
 for everything.
 
 The long steps (`build_tiles.py`, `ground_cover.py`, `young_woods.py`, `tree_sizes.py`)
-end their progress lines with the time left and when they should be done. In
-`build_tiles.py` it runs low for the first half: the chunks go column by column, from
-the light edge to the dense middle. On 5 November it said 11:42 at the start and 12:42
-halfway, and the step finished at 12:21; from chunk 200 of 252 on it was within a minute.
+end their progress lines with the time left and when they should be done. Since 7 December
+2026 `build_tiles.py` builds the heaviest chunks first, by the size of each chunk's OSM
+data from the last build, so the run ends on quick chunks rather than on the centre's
+with the other workers idle, and it works out the time left from the share of that data
+done. (Before, the chunks went column by column, from the light edge to the dense
+middle, and the time left ran low for the first half: on 5 November it said 11:42 at the
+start and 12:42 halfway, and the step finished at 12:21.) A first build has no sizes yet
+and goes column by column, with the time left counted in chunks.
 
 On 6 December 2026, on a quiet machine, `build_tiles.py`'s chunk 10,4 (Jižní Město, the
 heaviest housing estate) took 61 s. Until then about 10 minutes more went to checking its

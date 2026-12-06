@@ -337,22 +337,26 @@ class Eta:
     Items finish at uneven rates (a dense city chunk takes minutes, a field seconds, and a
     pool hands back several at once), so the rate is the average of the whole run so far
     and of the latest stretch (the last tenth of the items, at least 20): the first keeps
-    one slow item from swinging it, the second follows a run that speeds up or slows down."""
+    one slow item from swinging it, the second follows a run that speeds up or slows down.
+    Where the items' sizes are known roughly, `work` is their total and `eta(done, worked)`
+    is told how much of it is done: the rate is then of work, not of items."""
 
-    def __init__(self, total):
+    def __init__(self, total, work=None):
         self.total, self.started, self.seen = total, time.monotonic(), []
+        self.work = work if work else None
 
-    def __call__(self, done):
+    def __call__(self, done, worked=None):
         now = time.monotonic()
-        self.seen.append((done, now))
-        elapsed, left = now - self.started, self.total - done
-        if done < 3 or elapsed < 10 or left <= 0:
+        worked, total = (done, self.total) if self.work is None or worked is None else (worked, self.work)
+        self.seen.append((done, worked, now))
+        elapsed, left = now - self.started, total - worked
+        if done < 3 or elapsed < 10 or left <= 0 or worked <= 0:
             return ""
-        rate = done / elapsed
+        rate = worked / elapsed
         window = max(20, self.total // 10)
         recent = [p for p in self.seen if p[0] >= done - window]
-        if len(recent) >= 10 and now > recent[0][1]:
-            rate = (rate + (done - recent[0][0]) / (now - recent[0][1])) / 2
+        if len(recent) >= 10 and now > recent[0][2] and worked > recent[0][1]:
+            rate = (rate + (worked - recent[0][1]) / (now - recent[0][2])) / 2
         self.seen = self.seen[-window - 1:]
         seconds = left / rate
         finish = time.strftime("%H:%M", time.localtime(time.time() + seconds))

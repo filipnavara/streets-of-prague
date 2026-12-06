@@ -90,6 +90,13 @@ def cut(bbox, out, source=None, stats=None):
     return out
 
 
+def chunk_osm(area, T, C, ci, cj):
+    """Where a chunk's OSM data is cut to. Chunks of the default size keep their old names;
+    other sizes get their own."""
+    grid = "" if (T, C) == (250.0, 8) else f"_{T:g}x{C}"
+    return PBF.parent / f"{area}{grid}_{ci}_{cj}.osm"
+
+
 def network_filter(network):
     """osmnx's Overpass filter for a network type, as a test on a way's tags."""
     parts = re.findall(r'\["([^"]+)"(?:(!?~)"([^"]*)")?\]', ox._overpass._get_network_filter(network))
@@ -334,8 +341,7 @@ def build_chunk(job):
         source = features = None
         if area_pbf:
             # Chunks of the default size keep their old names; other sizes get their own.
-            grid = "" if (T, C) == (250.0, 8) else f"_{T:g}x{C}"
-            osm = cut(bbox, PBF.parent / f"{area}{grid}_{ci}_{cj}.osm", Path(area_pbf), stats)
+            osm = cut(bbox, chunk_osm(area, T, C, ci, cj), Path(area_pbf), stats)
             source, features = read_osm(osm, stats)
         lap["read"] = time.perf_counter() - t0
         t0 = time.perf_counter()
@@ -605,15 +611,24 @@ def main() -> None:
         reused += len(wanted) - len(needed)
         if needed:
             jobs.append((area, meta, ci, cj, needed, area_pbf, keys))
+    # The heaviest chunks first, so the last ones to finish are quick ones, not the
+    # centre's minutes-long chunks with the other workers idle; and the time left is
+    # worked out from the share of the data done. A chunk's weight is the size of its OSM
+    # data from the last build (none on a first build: in order then, by count).
+    sizes = {(job[2], job[3]): chunk_osm(area, T, C, job[2], job[3]) for job in jobs}
+    sizes = {k: p.stat().st_size if p.exists() else 0 for k, p in sizes.items()}
+    jobs.sort(key=lambda job: -sizes[job[2], job[3]])
     prepared = time.perf_counter() - command_started
     started = time.perf_counter()
     print(f"{area}: {x1 - x0:.0f} x {y1 - y0:.0f} m, {len(todo)} chunks, layers {', '.join(sorted(wanted))}, {args.jobs} at a time; "
           f"{len(jobs)} chunks to build, {reused} layer outputs reused", flush=True)
 
-    eta = build_cache.Eta(len(jobs))
+    eta = build_cache.Eta(len(jobs), work=sum(sizes.values()))
+    worked = 0
     for number, (ci, cj, lap) in enumerate(chunk_results(jobs, args.jobs), 1):
+        worked += sizes[ci, cj]
         steps = ", ".join(f"{k} {v:.1f}" for k, v in lap.items() if k not in ("total", "extract", "stats"))
-        print(f"chunk {number}/{len(jobs)} ({ci},{cj}) {lap['total']:.1f} s ({steps}){eta(number)}", flush=True)
+        print(f"chunk {number}/{len(jobs)} ({ci},{cj}) {lap['total']:.1f} s ({steps}){eta(number, worked)}", flush=True)
         build_cache.report_times(f"  extract {ci},{cj}", lap["extract"])
         print(f"  counts/cache {ci},{cj}: {json.dumps(lap['stats'], sort_keys=True)}", flush=True)
     if chunk_cache.inputs(area, meta, wanted, area_pbf, settings) != keys:
