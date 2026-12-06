@@ -653,6 +653,21 @@ class StreetOverATunnelTests(unittest.TestCase):
         np.testing.assert_allclose(tiles[0, 0][1:16, 10:12], 203.0, atol=0.01)  # x = 40, 44
         self.assertGreater(out['terrace_off_streets_m2'], 0)  # (and it isn't in the terrace on top)
 
+    def test_a_street_over_the_tunnels_own_keeps_its_ground(self):
+        # Komořanská over the Komořany tunnel: the tunnel's own road runs on under it, and
+        # where the two overlap the terrace on top took the crossing street too, leaning
+        # it 32 % (December 2026).
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        tiles = {(0, 0): np.where(xs >= 36, 205.0, 200.0).astype(np.float32)}
+        kerbs = [[(x, y, 203) for y in range(0, 65, 8)] for x in (38, 46)]
+        with patch.object(dh, 'survey', return_value=([box(38, 0, 46, 64)], [np.array(c, float) for c in kerbs], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(42, -10), (42, 74)]), 4.0), (LineString([(0, 32), (64, 32)]), 2.5)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 5.0, False)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        self.assertEqual(out['portal_faces'], 1)
+        np.testing.assert_allclose(tiles[0, 0][1:16, 10:12], 203.0, atol=0.01)  # x = 40, 44
+
 
 if __name__ == '__main__':
     unittest.main()

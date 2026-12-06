@@ -1263,7 +1263,16 @@ def _faces(portals, at, floors=(), streets=()):
         walking = bool(walk and walk[0])
         mine = [lanes[o] for o in lane_tree.query(own, predicate="intersects")
                 if own_lane(lanes[o], kept[o][0], own, u, walking)] if lane_tree is not None else []
-        out.append((face, 1, not walking, shapely.union_all(mine) if mine else None))
+        mine = shapely.union_all(mine) if mine else None
+        if mine is not None:
+            # (Less any other car street over it: one crossing the mouth's top, as
+            # Komořanská over the Komořany tunnel, keeps its ground.)
+            others = [lanes[o] for o in lane_tree.query(mine, predicate="intersects")
+                      if not own_lane(lanes[o], kept[o][0], own, u, walking)]
+            if others:
+                mine = mine.difference(shapely.union_all(others))
+                mine = None if mine.is_empty else mine
+        out.append((face, 1, not walking, mine))
     return out
 
 
