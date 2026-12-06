@@ -1199,7 +1199,7 @@ def tunnel_portals(ways):
             continue
         for end, pts in ((0, w["pts"]), (-1, w["pts"][::-1])):
             if w.get("grade") and w["grade"][end]:
-                out.append((shapely.LineString(pts), w["w"], w.get("hw") in WALKS))
+                out.append((shapely.LineString(pts), w["w"], w.get("hw") in WALKS, bool(w.get("rail"))))
     return out
 
 
@@ -1212,7 +1212,8 @@ def _faces(portals, at, floors=(), streets=()):
     lanes = [line.buffer(half, cap_style="flat") for line, half in streets if half > 0 and line.length > 0]
     lane_tree = STRtree(lanes) if lanes else None
     out = []
-    for line, width, *walk in portals:
+    for line, width, *kind in portals:
+        walk, rail = (kind + [False, False])[:2]
         if line.length < 2 or any(f.distance(shapely.Point(line.coords[0])) < FACE_FLOOR for f in floors):
             continue
         face = portal_face(line, at)
@@ -1234,6 +1235,12 @@ def _faces(portals, at, floors=(), streets=()):
         own = shapely.Point(p).buffer(width / 2 + 0.5)
         reach = []
         for sign in (-1, 1):
+            if rail:
+                # A railway's face is as wide as its bore: its mouth often opens beside other
+                # tracks on their embankment, and run on across them, the face put the main
+                # line's bridge north of Vysočany's tunnels 4.5 m down, its end on the cutting.
+                reach.append(half)
+                continue
             r = np.arange(half + 1.0, half + FACE_WIDE + 0.5, 1.0)
             q = p + sign * d * r[:, None]
             with np.errstate(invalid="ignore"), warnings.catch_warnings():
@@ -1247,7 +1254,7 @@ def _faces(portals, at, floors=(), streets=()):
                         ok[k] = False
             stop = np.flatnonzero(~ok)
             reach.append(float(r[stop[0]] - 1.0) if len(stop) else half + FACE_WIDE)
-        out.append((shapely.LineString([p - d * reach[0], p + d * reach[1]]), 1, not (walk and walk[0])))
+        out.append((shapely.LineString([p - d * reach[0], p + d * reach[1]]), 1, not walk))
     return out
 
 

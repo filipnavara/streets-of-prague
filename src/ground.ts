@@ -743,9 +743,11 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   }
   // Use the mapped railway stretches on each deck. A bridge with no car road can
   // also be a footbridge over the railway. Older maps without assigned tracks keep
-  // their rails on the ground, except where the survey overlay supplies them.
+  // their rails on the ground, except where the survey overlay supplies them. A railway
+  // tunnel's track (a level below 0: pipeline/rail_tunnels.py) lies on its floor, and the
+  // open track's last metres along it out of a portal there too, not on the ground.
   const bridgeTracks = (d.station?.bridgeTracks ?? d.bridgeTracks ?? [])
-    .filter((r) => levels.some((l) => l.kind === 'bridge' && l.level === r.level));
+    .filter((r) => levels.some((l) => l.kind === (r.level > 0 ? 'bridge' : 'tunnel') && l.level === r.level));
   const onGround = splitByLevel(railLines(d), (x, y, a, b) => {
     const raised = bridgeTracks.some(({ pts }) => pts.some((p, i) => {
       const q = pts[i + 1];
@@ -790,7 +792,9 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     }
     return NaN;
   };
-  doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays]) : null;
+  // (A railway tunnel's mouth opens over its track, as a street's over its carriageway.)
+  const railTunnels = bridgeTracks.filter((r) => r.level < 0).map((r) => ({ pts: r.pts, tunnel: true, level: r.level }));
+  doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels]) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];
   try {
@@ -864,7 +868,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
-        upper.push(...tunnelLayers(l.polys, box, masks[k], H, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H)));
+        upper.push(...tunnelLayers(l.polys, box, masks[k], H, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H), railway.get(l.level)));
       }
     });
   } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; }
@@ -1417,15 +1421,18 @@ function carriageway(e: GroundRoadEdge, trams: Point2[][]) {
 // `shared`: where another tunnel level runs at this one's height, with no wall between.
 const SHARED_BORE = 1.5; // m
 const SHARED_REACH = 1; // m
+// `railway`: a railway tunnel's tracks on this level (pipeline/rail_tunnels.py): ballast on
+// its floor, the track on it.
 function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt, T: HeightAt, edges: GroundRoadEdge[], level: number,
-  shared?: (x: number, y: number) => boolean): GroundLayer[] {
+  shared?: (x: number, y: number) => boolean, railway: Point2[][] = []): GroundLayer[] {
   const out: GroundLayer[] = [];
   const add = (order: number, geometry: GroundGeometry, color: string, pattern = 'flat') => {
     if (geometry.index.length) out.push({ order, geometry, color, pattern, blend: null, tunnel: true, level });
   };
   const floor = polygons(polys);
-  add(-700, floor, COLORS.tunnel, 'asphalt');
-  const shell = tunnelInterior(polys, floor, edges.map(e => e.pts), box, T, H, shared);
+  const rails = railway.length > 0 && !edges.some((e) => e.pts.length > 1);
+  add(-700, floor, rails ? COLORS.ballast : COLORS.tunnel, rails ? 'gravel' : 'asphalt');
+  const shell = tunnelInterior(polys, floor, [...edges.map(e => e.pts), ...railway], box, T, H, shared);
   for (const [geometry, finish] of [[shell.roof, 'soffit'], [shell.walls, 'wall']] as const) {
     if (geometry.index.length) out.push({ order: -695, geometry, tunnel: true, level, tunnelFinish: finish });
   }
@@ -1460,6 +1467,8 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
     const { dashed, solid } = roadPaint(edges, []);
     add(-698, strips(dashed, 0.13, [3, 6], true), COLORS.paint, 'paint');
     add(-697, strips(solid, 0.13, null, true), COLORS.paint, 'paint');
+    let order = -696.9;
+    if (railway.length) railwayLayers(railway, (g, color, pattern) => add(order += 0.1, g, color, pattern));
   } finally { groundHeight = inner; }
   return out;
 }

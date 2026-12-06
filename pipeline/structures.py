@@ -2404,8 +2404,10 @@ class OnLevels:
         self.ways = ways
         self.lines = [LineString(w["pts"]) for w in ways]
         self.tree = STRtree(self.lines) if ways else None
-        # The railway bridges' own tracks, {level, pts} (structures.build's tracks_out).
-        self.tracks = list(tracks)
+        # The railway bridges' own tracks, {level, pts} (structures.build's tracks_out); a
+        # railway tunnel's (level below 0) and one's track on the ground (0) apart.
+        self.tracks = [t for t in tracks if t["level"] > 0]
+        self.tunnel_tracks = [t for t in tracks if t["level"] <= 0]
         self.track_lines = [LineString(t["pts"]) for t in self.tracks]
         self.track_tree = STRtree(self.track_lines) if self.tracks else None
         self.tiles = tiles
@@ -2845,7 +2847,143 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
-def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, trams=(), pieces_out=None):
+RAIL_KEEP = 0.1  # m: a railway tunnel's track shorter than this past its outline is nothing
+
+
+def rail_tunnel_pieces(rail_ways, bridges, ground, floors=(), faces=(), tracks=None):
+    """The railway's tunnels as pieces (rail_tunnels.py has the rule): (pieces, groups,
+    stretches of track on the ground), each piece with its stretches of track (`tracks`:
+    the tunnel's own, and the open track's from its portal out to where its outline ends).
+    `rail_ways`: rail_tunnels.load's; `bridges`: the bridge pieces so far, whose decks a
+    portal's track may run onto (those with tracks); `tracks`: the railway's lines joined
+    up, with their STRtree (build's `joined`). A tunnel never SHALLOW under the ground is
+    track on the ground (a short way under a road bridge, mapped as a tunnel). A railway
+    tunnel's outline covers its whole way (not back inside a portal, open_reach)."""
+    import rail_tunnels
+    if not rail_ways:
+        return [], [], []
+    lines, tree = tracks if tracks is not None else ([], None)
+    on = [(LineString(t).buffer(rail_tunnels.ON_DECK), p) for p in bridges if p.kind == "bridge" for t in p.tracks]
+    on_tree = STRtree([z for z, _ in on]) if on else None
+
+    def deck_at(xs, ys):
+        out = np.full(len(xs), np.nan)
+        if on_tree is None:
+            return out
+        pts = shapely.points(xs, ys)
+        for k, o in zip(*on_tree.query(pts, predicate="within")):
+            if np.isnan(out[k]):
+                out[k] = on[o][1].height(np.array([xs[k]]), np.array([ys[k]]))[0]
+        return out
+
+    fixed, ext, how, at = {}, {}, defaultdict(int), {}
+    for w in rail_ways:
+        for end in (0, -1):
+            if not w["grade"][end]:
+                continue
+            x, y = w["pts"][end]
+            at[w["nodes"][end]] = (x, y)
+            # (The open track on out of the portal: rail_tunnels.extend found it, carrying the
+            # tunnel out over the slope in front.)
+            if "out" in w:
+                track = LineString(w["out"][end]) if len(w["out"].get(end, [])) > 1 else None
+            else:
+                track = rail_tunnels.outward(lines, tree, x, y)
+            h, got = rail_tunnels.end_height(track, ground, deck_at)
+            if h is not None:
+                fixed[w["nodes"][end]] = (h, got)
+                how[got] += 1
+            if track is not None:
+                ext[(w["id"], end)] = track
+    fixed = rail_tunnels.one_mouth(fixed, at)
+    profs = rail_tunnels.profiles(rail_ways, fixed)
+    kept = [(w, p) for w, p in zip(rail_ways, profs) if p is not None]
+    if len(kept) < len(rail_ways):
+        print(f"  {len(rail_ways) - len(kept)} railway tunnel ways with no portal's height: left out")
+    # The tunnels that never go SHALLOW under the ground, judged with the tunnel ways they meet.
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for w, _ in kept:
+        for n in w["nodes"][1:]:
+            parent[find(n)] = find(w["nodes"][0])
+    deepest = defaultdict(lambda: -math.inf)
+    for w, (s, h) in kept:
+        line = LineString(w["pts"])
+        d = np.arange(0.0, line.length + 0.1, DENSE)
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, d))
+        depth = np.asarray(ground(xy[:, 0], xy[:, 1]), dtype=float) - np.interp(d, s, h)
+        if np.isfinite(depth).any():
+            c = find(w["nodes"][0])
+            deepest[c] = max(deepest[c], float(np.nanmax(depth)))
+    on_ground = [LineString(w["pts"]) for w, _ in kept if deepest[find(w["nodes"][0])] < SHALLOW]
+    kept = [(w, p) for w, p in kept if deepest[find(w["nodes"][0])] >= SHALLOW]
+    if not kept:
+        return [], [], on_ground
+    ways = [w for w, _ in kept]
+    # (A bore is rail_tunnels.WIDTH wide: pieces gives a tunnel a walkway either side, so its
+    # way goes in that much narrower. Not a rule in pieces: the streets layer's code key
+    # reaches it, and a change there would rebuild every chunk's streets.)
+    narrow = [{**w, "w": max(0.5, w["w"] - 2 * TUNNEL_WALKWAY)} for w in ways]
+    out, groups = pieces(narrow, [p for _, p in kept], [], ground, None, None, floors, faces)
+    # Each railway tunnel (its ways joined end to end, and the tracks out of one mouth) on a
+    # level of its own wherever it runs near another tunnel, whatever their heights: the
+    # Vítkov tunnels' two bores come within a few metres of each other 2 m apart in height,
+    # less than SAME, and on one level the 4 m lattice laid each track in a saw-tooth between
+    # them (assign_levels keeps pieces of distinct mapped layers apart).
+    bore = {w["id"]: w["id"] for w in ways}
+
+    def root(a):
+        while bore[a] != a:
+            bore[a] = bore[bore[a]]
+            a = bore[a]
+        return a
+    by_node, mouths = {}, []
+    for w in ways:
+        for n in w["nodes"]:
+            if n in by_node:
+                bore[root(w["id"])] = root(by_node[n])
+            by_node.setdefault(n, w["id"])
+        mouths += [(w["id"], w["pts"][end]) for end in (0, -1) if w["grade"][end]]
+    for i, (a, pa) in enumerate(mouths):
+        for b, pb in mouths[i + 1:]:
+            if math.dist(pa, pb) <= rail_tunnels.MOUTH:
+                bore[root(a)] = root(b)
+    for w, piece in zip(ways, out):
+        piece.mapped_layer = f"rail {root(w['id'])}"
+    for w, piece in zip(ways, out):
+        line = LineString(w["pts"])
+        # (The whole way, whatever open_reach says: where the ground at a portal is already open
+        # the outline started back inside it, and the track's last metres there lay on the
+        # ground up the slope over the mouth; the open track beyond was carried up to them, at
+        # Hlavní nádraží 11 m over the station's tracks.)
+        piece.shape = piece.shape.union(line.buffer(w["w"] / 2, cap_style="flat"))
+        coords = list(line.coords)
+        for end in (0, -1):
+            track = ext.get((w["id"], end))
+            if track is None:
+                continue
+            far = shapely.ops.substring(track, 0.0, min(track.length, FACE_LOOK + FACE_PAST + w["w"]))
+            if end == 0:
+                coords = list(far.coords)[::-1][:-1] + coords
+            else:
+                coords = coords + list(far.coords)[1:]
+        full = LineString(coords)
+        inside = full.intersection(piece.shape.buffer(0.3))
+        piece.tracks = [g for g in shapely.get_parts(shapely.line_merge(inside) if inside.geom_type == "MultiLineString" else inside)
+                        if g.geom_type == "LineString" and g.length > RAIL_KEEP]
+    named = sorted({w["name"] for w in ways if w.get("name")})
+    print(f"  {len(out)} railway tunnel ways, {sum(LineString(w['pts']).length for w in ways):.0f} m "
+          f"({', '.join(f'{v} portals on the {k}' for k, v in sorted(how.items()))}); {len(on_ground)} stretches of their track on the ground"
+          + (f"; {', '.join(named[:8])}{' …' if len(named) > 8 else ''}" if named else ""))
+    return out, groups, on_ground
+
+
+def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, trams=(), pieces_out=None, rail_tunnels=()):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -2881,15 +3019,23 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
         merged = shapely.line_merge(unary_union(list(parts))) if len(parts) else None
         lines = [g for g in getattr(merged, "geoms", [merged]) if g is not None and g.geom_type == "LineString"] if merged is not None else []
         return lines, STRtree(lines) if lines else None
-    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, joined(tracks), joined(trams))
+    rail_lines = joined(tracks)
+    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, rail_lines, joined(trams))
+    # The railway's tunnels, with their portals on the decks just worked out (rail_tunnels.py).
+    rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines)
+    all_pieces += rail_pieces
+    groups += rail_groups
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)
         way_levels.extend({"kind": w["kind"], "level": p.level, "pts": w["pts"], "hw": w.get("hw"),
                            **{k: w[k] for k in ("cut", "survey_sources") if w.get(k)}} for w, p in zip(ways, all_pieces))
     if tracks_out is not None:
+        # (A tunnel's track on its level below the ground, and a railway tunnel's track on the
+        # ground at level 0: the tiles have neither in their rails, osm_area.py.)
         tracks_out.extend({"level": p.level, "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]}
-                          for p in all_pieces if p.level > 0 for line in p.tracks)
+                          for p in all_pieces if p.level != 0 for line in p.tracks)
+        tracks_out.extend({"level": 0, "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]} for line in rail_ground)
     print(f"  {len(all_pieces)} bridge and tunnel pieces on up to {deepest} levels either way")
     if pieces_out is not None:
         pieces_out.extend(all_pieces)

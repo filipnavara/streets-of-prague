@@ -70,12 +70,22 @@ class PortalFace(unittest.TestCase):
 
     def test_portals_are_the_tunnel_ends_on_the_ground(self):
         w = {"kind": "tunnel", "w": 7.0, "pts": [(0, 0), (50, 0), (100, 0)], "grade": [True, False, False]}
-        (line, width, walk), = dtm.tunnel_portals([w, dict(w, kind="bridge")])
-        self.assertEqual((list(line.coords)[0], width, walk), ((0.0, 0.0), 7.0, False))
+        (line, width, walk, rail), = dtm.tunnel_portals([w, dict(w, kind="bridge")])
+        self.assertEqual((list(line.coords)[0], width, walk, rail), ((0.0, 0.0), 7.0, False, False))
         both = dtm.tunnel_portals([dict(w, grade=[True, False, True])])
-        self.assertEqual([list(line.coords)[0] for line, _, _ in both], [(0.0, 0.0), (100.0, 0.0)])
-        (_, _, walk), = dtm.tunnel_portals([dict(w, hw="footway")])
+        self.assertEqual([list(line.coords)[0] for line, *_ in both], [(0.0, 0.0), (100.0, 0.0)])
+        (_, _, walk, _), = dtm.tunnel_portals([dict(w, hw="footway")])
         self.assertTrue(walk)
+        (*_, rail), = dtm.tunnel_portals([dict(w, hw="rail", rail=True)])
+        self.assertTrue(rail)
+
+    def test_a_railway_s_face_is_as_wide_as_its_bore(self):
+        # North of Vysočany the face across a railway tunnel's mouth ran on across the main
+        # line's embankment beside it, and put its bridge's end on the cutting, 4.5 m down.
+        (road, *_), = dtm._faces([(self.line, 4.0, False)], hill(5.0, wide=30.0))
+        (rail, *_), = dtm._faces([(self.line, 4.0, False, True)], hill(5.0, wide=30.0))
+        self.assertAlmostEqual(rail.length, 4.0 + 2 * dtm.FACE_SIDE)
+        self.assertGreater(road.length, rail.length + 10)
 
     def test_a_footways_terrace_is_its_forecourt(self):
         # Žižkovský tunel: on the hill's side, the face's terrace ran across the railway

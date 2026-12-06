@@ -52,6 +52,7 @@ import dtm_heights
 import ipr_lidar
 import step_lines
 import structures
+import rail_tunnels
 from osm_area import AREAS, OUT
 from ipr_buildings import CACHE, krovak_to_local, search, sheet_names
 
@@ -488,6 +489,7 @@ def drawn_floors(local):
 def source_paths(area, options):
     paths = [CACHE / CATALOGUE, *structures.bridge_files()]
     paths.extend(sheet_path(f"TER_{name}") for name in sheet_names(area))
+    paths.extend(rail_tunnels.source_paths())
     if not options.get("no_survey"):
         paths.extend(dtm_heights.survey_packages())
     if options.get("dmr5g"):
@@ -678,6 +680,9 @@ def main() -> None:
         chunk = layers.read_chunk(area, "streets", ci, cj)
         ways += chunk.get("structures", [])
         raised += chunk.get("raised", [])
+    # The railway's tunnels (rail_tunnels.py): their mouths get faces, as the streets' do, and
+    # their tracks run on their floors.
+    rail_ways = rail_tunnels.load(local, AREAS[area])
     timings.lap("prepare_layers")
     started = time.perf_counter()
     lo, hi = math.inf, -math.inf
@@ -745,11 +750,16 @@ def main() -> None:
     if dropped:
         ways = [w for w in ways if w["id"] not in dropped] + cut_bridges
         print(f"  {len(dropped)} underpasses in an open cutting: on the ground, {len(cut_bridges)} streets over them on bridges")
+    # The railway's tunnels carried out of their portals over the terrain model's slope to the
+    # cutting's floor (rail_tunnels.extend), before their mouths get faces.
+    if rail_ways:
+        longer = rail_tunnels.extend(rail_ways, rail_lines, sampler(tiles, N, T, step, gx0, gy0), outlines)
+        print(f"  {len(rail_ways)} railway tunnel ways, {sum(len(w.get('carried_out', {})) for w in rail_ways)} ends carried out to the cutting's floor, {longer:.0f} m")
     # Streets and water from the survey on the ground (dtm_heights.py).
     labels, terraces, ids, soft, faces = {}, {}, {}, {}, []
     if not args.no_survey:
         surveyed = dtm_heights.apply(area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
-                                      [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
+                                      [(LineString(w["pts"]), w["w"]) for w in ways + rail_ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
                                       bridges=[LineString(w["pts"]).buffer(w["w"] / 2) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1] + list(outlines),
                                       bridge_ends=dtm_heights.bridge_ends([LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]),
                                       bridge_ways=[] if args.no_cuttings else [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1],
@@ -758,7 +768,7 @@ def main() -> None:
                                       scan=ipr_lidar.range_sampler(options["survey_scan"])[0] if options.get("survey_scan") else None,
                                       sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
                                       street_sides=[] if args.walls_on_streets else list(kerbs.values()), scan_streets=not args.no_scan_streets,
-                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)))
+                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)) + dtm_heights.tunnel_portals(rail_ways))
         labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
         faces = surveyed.pop("faces")
         print(f"  survey: {surveyed}")
@@ -767,7 +777,7 @@ def main() -> None:
     way_levels, rail_levels, steep, bridge_pieces = [], [], {}, []
     found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
-                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails, pieces_out=bridge_pieces)
+                             streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails, pieces_out=bridge_pieces, rail_tunnels=rail_ways)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,

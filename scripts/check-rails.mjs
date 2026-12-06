@@ -2,7 +2,8 @@
 // Do the railway's and the trams' tracks run on without steps? Reads a built map's tiles as
 // the game reads them (src/terrain.ts, the tiles' meshes), with no browser, and lays every
 // track as src/ground.ts does: the stretches the map puts on a bridge (`bridgeTracks` for
-// the railway, `deckRails` for the trams) on that bridge's level, the rest on the ground,
+// the railway, `deckRails` for the trams) on that bridge's level, a railway tunnel's track
+// (`bridgeTracks` below level 0) on the tunnel's floor, the rest on the ground,
 // and a railway over a dip the map has no bridge for at its own grade (carriedRails). Each
 // stretch is walked a metre at a time.
 //
@@ -12,7 +13,7 @@
 //
 // A "break" is a jump between two samples a metre apart along one stretch, beyond the 5 %
 // a track may climb in a metre; a "join" the step where two stretches meet: a deck and the
-// ground (deck/ground), the ground and a carried stretch (carried/ground), two decks, or the
+// ground (deck/ground), a tunnel's floor and the ground (ground/tunnel), the ground and a carried stretch (carried/ground), two decks, or the
 // same track in two tiles laid differently (seam, `seam carried/ground`: carriedRails is
 // worked out a tile at a time). "Off its deck": metres of a track the map puts on a bridge
 // where that bridge's level isn't there (drawn nowhere, or on the ground).
@@ -103,7 +104,7 @@ const segDist = (x, y, [ax, ay], [bx, by]) => {
   const f = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
   return Math.hypot(ax + dx * f - x, ay + dy * f - y);
 };
-// The level of the stretch on a deck that a track's piece a→b lies along, or -1.
+// The level of the stretch on a deck (or in a railway tunnel) that a track's piece a→b lies along, or null.
 function deckLevel(stretches, tol, x, y, a, b) {
   for (const { level, pts } of stretches) {
     for (let i = 0; i < pts.length - 1; i++) {
@@ -113,7 +114,7 @@ function deckLevel(stretches, tol, x, y, a, b) {
       if (Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1])) return level;
     }
   }
-  return -1;
+  return null;
 }
 
 // Every stretch as the game lays it: { kind, how ('ground' | 'carried' | 'deck'), level, tile, pts: [x, y, h][] }.
@@ -134,22 +135,28 @@ for (const [i, j] of index.tiles) {
   const tile = tileOf(i, j);
   if (!tile) continue;
   const { t, levels } = tile, bridges = new Set(levels.filter((l) => l.kind === 'bridge').map((l) => l.level));
+  const tunnels = new Set(levels.filter((l) => l.kind === 'tunnel').map((l) => l.level));
   const ground = (x, y) => tile.ground(x, y);
   for (const kind of ['rail', 'tram']) {
     const lines = (t.rails || []).filter((r) => r.kind === kind && r.pts.length > 1).map((r) => r.pts);
-    if (!lines.length) continue;
+    if (!lines.length && !(kind === 'rail' && (t.bridgeTracks ?? []).some((r) => r.level < 0))) continue;
     const onDecks = (kind === 'rail' ? t.bridgeTracks : t.deckRails) ?? [];
-    const decks = onDecks.filter((r) => bridges.has(r.level));
+    // (A railway tunnel's track is on its level, and the tiles' rails have none in it: the
+    // stretch is the map's own line, and the open track's metres along it out of a portal,
+    // as the game lays them, are on it too.)
+    const decks = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
     const split = splitByLevel(lines, (x, y, a, b) => {
-      const level = decks.length ? deckLevel(decks, MATCH[kind], x, y, a, b) : -1;
-      return level < 0 ? 0 : 1000 + level;
+      const level = decks.length ? deckLevel(decks, MATCH[kind], x, y, a, b) : null;
+      return level === null ? 0 : 1000 + level;
     });
     const add = (how, level, pts, h) => {
       const samples = metre(pts).map(([x, y, s]) => [x, y, h(x, y, s)]);
       for (let n = 1; n < samples.length; n++) walked[kind] += Math.hypot(samples[n][0] - samples[n - 1][0], samples[n][1] - samples[n - 1][1]);
       stretches.push({ kind, how, level, tile: tile.k, pts: samples });
     };
+    if (kind === 'rail') for (const { level, pts } of decks) if (level < 0) add('tunnel', level, pts, (x, y) => levelAt(x, y, level));
     for (const [key, parts] of split) {
+      if (key - 1000 < 0 && key !== 0) continue; // (in a tunnel: its own stretch, above)
       if (key === 0) {
         // The railway over a dip: carried at its grade (carriedRails); a tram lies on the street.
         // (As builtGround's railDecks: a deck the track runs along, not one crossing over it.)
@@ -187,7 +194,7 @@ for (const s of stretches) {
   let worst = 0, where = null;
   for (let n = 1; n < s.pts.length; n++) {
     const [ax, ay, ah] = s.pts[n - 1], [bx, by, bh] = s.pts[n];
-    if (s.how === 'deck' && Number.isNaN(bh)) offDeck[s.kind] += Math.hypot(bx - ax, by - ay);
+    if ((s.how === 'deck' || s.how === 'tunnel') && Number.isNaN(bh)) offDeck[s.kind] += Math.hypot(bx - ax, by - ay);
     if (Number.isNaN(ah) || Number.isNaN(bh)) continue;
     const jump = Math.abs(bh - ah) - GRADE * Math.hypot(bx - ax, by - ay);
     if (jump > worst) { worst = jump; where = [bx, by]; }
