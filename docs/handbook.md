@@ -2609,7 +2609,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   in turns as a whole, as narrow as its narrowest stretch. A car about to drive along
   narrow streets claims them, as far as the next street it could wait on or 150 m, and
   one coming the other way that couldn't pass it waits at the end of the street before
-  until it is through. Taking turns stretch by stretch, with cars waiting partway along
+  until it is through. No car starts on a narrow street; they come in from its ends.
+  Taking turns stretch by stretch, with cars waiting partway along
   a street, locked cars in a grid of narrow streets; how that was measured and why the
   game does it this way is in [Narrow streets along their length](narrow-streets.md). Once a
   car waits for an oncoming one, no more go in behind the first. A car that has
@@ -2622,7 +2623,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   or in a moving queue) goes in anyway after 20 s, and `Traffic.narrowEscapes` counts
   how often. This came from the AI council (topic 9);
   `node scripts/check-narrow-meeting.mjs` drives two vehicles at each other on streets
-  from 2.9 to 5.4 m, on a wide street with a 40 m pinch, and two into a dead end.
+  from 2.9 to 5.4 m, on a wide street with a 40 m pinch, and two into a dead end, and
+  checks that no car starts on a narrow street.
   Swerving round something keeps within the surveyed kerbs, empty bays included, and a
   car ahead of a siren pulls over only where the room between the parked cars lets it
   by, both rather than OSM's width tag.
@@ -3528,9 +3530,9 @@ that two versions of the roof builder can be compared.
   along, so a car waits at the end of a long street for a short pinch in it. A narrow
   place shorter than 12 m (a bollard, a bay of two cars) doesn't count, and a narrow
   stretch is as narrow as its narrowest point, so cars sometimes take turns where they
-  could just about pass. In a grid of narrow streets two cars can end up facing each
-  other where two narrow streets join, each holding the street the other wants, until
-  one squeezes past after 20 s ([Narrow streets along their length](narrow-streets.md)).
+  could just about pass. In a grid of narrow streets two cars now and then end up
+  facing each other where two narrow streets join, each holding the street the other
+  wants, until one squeezes past after 20 s ([Narrow streets along their length](narrow-streets.md)).
   Buses on streets with under 5 m between
   the parked cars stop at each car and edge past it, as they did before.
 - **Crowded narrow pavements jam.** Where many people come both ways along a pavement too

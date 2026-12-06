@@ -96,18 +96,23 @@ over the runs, with the total for cars giving up:
 | **Košíře** | | | | | |
 | One width per street (fcb83d42) | 6 | 18.5 | 12 | 662 | 60 s |
 | Everything by stretch | 2 | 27 | 13 | 1,311 | 159 s |
-| Lanes by stretch, turns by street (now) | 6 | 30.5 | 29 | 788 | 81 s |
+| Lanes by stretch, turns by street (a37348b3) | 12 | 24 | 54 | 789 | 81 s |
 | The same, claims 400 m ahead | 6 | 9.5 | 19 | 979 | 82 s |
+| The same, no turning down another street | 6 | 38.5 | 33 | 1,427 | 136 s |
+| a37348b3, no car starts on a narrow street (now) | 12 | 9 | 28 | 572 | 144 s |
 | **Braník** | | | | | |
 | One width per street (fcb83d42) | 5 | 12 | 4 | 151 | 58 s |
 | Everything by stretch | 1 | 38 | 2 | 727 | 57 s |
-| Lanes by stretch, turns by street (now) | 5 | 4 | 4 | 478 | 54 s |
+| Lanes by stretch, turns by street (a37348b3) | 9 | 4 | 8 | 468 | 54 s |
 | The same, claims 400 m ahead | 3 | 3 | 2 | 501 | 45 s |
+| The same, no turning down another street | 4 | 2 | 11 | 845 | 46 s |
+| a37348b3, no car starts on a narrow street (now) | 8 | 3.5 | 2 | 393 | 54 s |
 
 Runs differ a lot from one to the next: one width per street gave 2 to 38 overlaps in
 Košíře, and one run of the 400 m version had 184, nearly all from two cars facing each
-other on U Vojanky. A single run of each, as first compared, made one width per street
-look perfect (no overlaps, no one giving up).
+other on U Vojanky. The code the game has now gave 9 and 19 cars giving up in two
+batches of six runs in Košíře. A single run of each, as first compared, made one width
+per street look perfect (no overlaps, no one giving up).
 
 ## What the game does now
 
@@ -121,6 +126,9 @@ A mix, chosen in December 2026:
   12 m or more) is taken in turns as a whole, as narrow as its narrowest stretch. Cars
   wait only at a street's end, where the claims, the dead-end rule and turning down
   another street were built for (AI council topic 9).
+- **No car starts on a narrow street.** New cars appear only on streets wide all along
+  (`Traffic.spawn`), and come into the narrow ones from their ends, claiming them
+  first. Narrow streets fill up from their ends rather than at once.
 
 Lanes and speed by stretch are a clear gain: from above and in first person, cars keep
 by the kerb where there is room and come together only where the street narrows.
@@ -133,12 +141,25 @@ Taking turns by street, rated by the narrowest stretch, is a trade rather than a
   oncoming car to clear a 40 m pinch in it. Waiting in Braník tripled (151 to 478
   car-seconds).
 - In a grid of narrow streets (Košíře) the chains of streets taken in turns grow longer,
-  and cars give up waiting more often (12 to 29 in six runs), mostly where two narrow
-  streets meet head-on. A car claims at most 150 m ahead (`RUN_AHEAD`), so it can end up
-  waiting at the junction between two narrow streets, while a car that started on the
-  next street (a claim marked `on`) waits for the first one's street. Each holds what
-  the other needs, and after 20 s one squeezes past. Claiming 400 m ahead helps a little
-  with that but makes waiting longer, so it stays at 150 m.
+  and cars gave up waiting more often (12 to 29 in six runs), mostly where two narrow
+  streets meet head-on. A car claims at most 150 m ahead (`RUN_AHEAD`), and a car that
+  started partway along a narrow street (a claim marked `on`) held it without having
+  claimed anything beyond. Two such cars could stand face to face where two narrow
+  streets join, each holding the street the other wanted, until one squeezed past after
+  20 s. Since no car starts on a narrow street, that happens about half as often (54 to
+  28 cars giving up in twelve runs), cars overlap less (a median of 24 samples to 9) and
+  wait less (789 to 572 car-seconds), and in Braník only 2 cars gave up in eight runs.
+  It still happens now and then where a car has turned down a narrow street to get out
+  of the way and then waits at its end.
+
+Tried and dropped:
+
+- Claiming 400 m ahead instead of 150 m: fewer cars gave up, but waiting grew longer.
+- Not turning down another street to get out of the way: everything got worse.
+- Keeping new cars off only the streets where two cars must take turns, and letting
+  them start on streets where two cars squeeze past each other slowly: 19 gave up in
+  five runs in Košíře, and Braník had more overlaps. A car that a bus or a lorry
+  couldn't pass held such a street as well.
 
 Everything by stretch was worse on all three counts, so it isn't used.
 
@@ -146,7 +167,8 @@ Everything by stretch was worse on all three counts, so it isn't used.
 
 - `node scripts/check-narrow-meeting.mjs`: two vehicles meeting on streets from 2.9 to
   5.4 m, a 200 m street with a 40 m pinch (the second car waits before the street,
-  the first keeps its speed outside the pinch), and a dead end.
+  the first keeps its speed outside the pinch), a dead end, and 300 new cars on a
+  street map with a narrow street, none of which may start on it.
 - `node scripts/check-lane-middle.mjs` and `node scripts/check-narrow-lanes.mjs`: the
   lanes keep inside the carriageway.
 - A soak like the ones above runs in the game through `node scripts/scene.mjs eval
@@ -162,8 +184,9 @@ Not tried yet:
 
 - Letting two cars locked head-on at a junction sort it out at once: the one with a
   street to turn into, or else the one that came second, reverses out of the way.
-- Not putting a new car on a narrow street at all, nor in the junction at either end, so
-  cars only come into narrow streets from their ends and claim them first.
+- Turning down another street to get out of the way only where the car could then go
+  on without waiting while it holds that street.
+
 For taking turns stretch by stretch:
 
 - Waiting partway along a street only where nothing can queue back into a narrow place:
