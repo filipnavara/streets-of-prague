@@ -45,6 +45,7 @@ from shapely import STRtree
 CACHE = Path(__file__).parent / ".cache" / "dtm" / "DI"
 LIST = "https://geoportalpraha.cz/api/get-dtm-download-metadata?code=07"
 FILE = "https://isdtmk.dtm-praha-sck.cz/api/istem/vydej/download/path/"
+LIST_TIMEOUT = 30  # s, as dtm.py's: when the server hangs, a build goes on with the map it has
 AXES = CACHE / "axes.pkl"
 MOVES = CACHE / "moves.pkl"
 SOURCE = Path(__file__).parent / ".cache" / "osm" / "di_tracks.osm.pbf"  # OSM's tracks, cut from the extract
@@ -71,7 +72,7 @@ def key(lon, lat):
 def download():
     """The DI zips of every district, fetched when the month's map is new; their paths."""
     CACHE.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(LIST, timeout=60) as r:
+    with urllib.request.urlopen(LIST, timeout=LIST_TIMEOUT) as r:
         listing = json.load(r)
     paths = []
     for district in listing:

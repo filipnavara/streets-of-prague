@@ -210,6 +210,13 @@ end their progress lines with the time left and when they should be done. In
 the light edge to the dense middle. On 5 November it said 11:42 at the start and 12:42
 halfway, and the step finished at 12:21; from chunk 200 of 252 on it was within a minute.
 
+On 6 December 2026, on a quiet machine, `build_tiles.py`'s chunk 10,4 (Jižní Město, the
+heaviest housing estate) took 61 s. Until then about 10 minutes more went to checking its
+857 surveyed streets for gaps in the survey's surface, each against the whole chunk's
+surface; `osm_area._Cells` now cuts that surface into 100 m squares once, which takes 3 s.
+When IPR's server doesn't answer a request for the list of the technical map's packages
+within 30 s, the build goes on with the packages it has (it used to wait 5 minutes).
+
 ## Checking the result
 
     node scripts/check-data-format.mjs public/data
