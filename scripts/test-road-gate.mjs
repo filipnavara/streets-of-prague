@@ -114,3 +114,33 @@ test('a walk: edge with a street\'s highway tag is not a car street', () => with
   const r = gate('walk', reports({ rows: [...known.road.rows.slice(2), pit('walk:50>51>0', ['50.06568', '14.42331'])] }));
   assert.equal(r.status, 0, r.stdout);
 }));
+
+test('a twin carriageway\'s finding nearby doesn\'t excuse a street\'s own new one', () => {
+  // Průmyslová: the one carriageway's tunnel was 96.7 % in the baseline, the other's 14.7 %;
+  // the other going to 95.5 % blocks, though the twin's lies 26 m away.
+  const tunnel = (id, grade, place) => ({ id, name: 'Průmyslová', hw: 'secondary', level: -1, length: 60, grade, gradeAt: 5, gradePlace: place, off: 0 });
+  const a = ['50.08000', '14.38000'], b = ['50.08020', '14.38025'];
+  const base = reports({ tunnels: [tunnel('drive:40>41>0', 96.7, a), tunnel('drive:42>43>0', 14.7, b)] });
+  withBaseline(base, (gate) => {
+    const r = gate('twin', reports({ tunnels: [tunnel('drive:40>41>0', 96.7, a), tunnel('drive:42>43>0', 95.5, b)] }));
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /WORSE tunnel grade 95\.5% \(was 14\.7%\)/);
+  });
+});
+
+test('a street the baseline didn\'t walk is matched by place', () => withBaseline(known, (gate) => {
+  // (drive:5>6>0 split and renumbered: the same pit, a new id.)
+  const r = gate('split', reports({ rows: [pit('drive:5>66>0', ['50.06000', '14.42000'])] }));
+  assert.equal(r.status, 0, r.stdout);
+}));
+
+test('a coverage count the check no longer gives blocks', () => withBaseline(known, (gate) => {
+  const r = reports({ rows: known.road.rows.slice(2) });
+  r.road.lines = undefined;
+  const base = { ...known, road: { ...known.road, lines: { waves: { wave2: { km: 10 } } } } };
+  withBaseline(base, (gate2) => {
+    const out = gate2('nolines', reports({ rows: [pit('drive:5>6>0', ['50.06000', '14.42000'])] }));
+    assert.equal(out.status, 1, out.stdout);
+    assert.match(out.stdout, /lineKm: not counted/);
+  });
+}));

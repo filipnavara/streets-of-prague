@@ -20,12 +20,16 @@ findings. Places within 40 m are one place. It blocks (exit 1) when:
 - a deck end hangs off its street, or a tunnel is too steep or off its line, on a car
   street (on a footway it is only listed);
 - the checks walk fewer streets, decks, tunnels or line kilometres than the baseline did
-  (more than 0.1 % fewer streets, 0.2 % fewer decks or kilometres, any tunnel);
+  (more than 0.1 % fewer streets, 0.2 % fewer decks or kilometres, any tunnel), or no
+  longer count one of them;
 - a reported place gets worse by more than a quarter of a limit, even under it.
 
 A baseline finding excuses only the same measure on the same kind of way at the same
-level: a footbridge's join, or a deck's break over a street, doesn't excuse a car street
-under it. A `walk:` edge is never a car street, whatever its highway tag. A baseline
+level, on the same street within 120 m: a footbridge's join, or a deck's break over a
+street, doesn't excuse a car street under it, and a twin carriageway's steep tunnel 26 m
+away didn't excuse Průmyslová's other one going from 15 % to 95 %. Only a street the
+baseline didn't walk (split or renumbered; the baseline keeps a hash of every street it
+walked) is matched by place, by any finding within 40 m. A `walk:` edge is never a car street, whatever its highway tag. A baseline
 written by an older gate, without those, is refused: write it again with
 `--write-baseline` (the committed `deploy/road-baseline-praha.json` is one, from before
 5 December, and needs writing again from the live map before the next deploy).

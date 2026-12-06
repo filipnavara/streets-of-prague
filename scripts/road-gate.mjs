@@ -13,9 +13,11 @@
 // place the check names: a step, a bump, a lean, a ridge, a twist or a wave on a street,
 // a break along a deck or a join at a deck's end over 1 m, a tunnel's street steeper than
 // 15 % or more than 4 m off its level. Findings within PLACE metres of each other are one
-// place. A car street's finding blocks when no finding of the same measure lay within
-// PLACE metres in the baseline, or the baseline's was smaller by more than WORSE of the
-// hard limit; a footway's or a path's is listed only. Reported places
+// place. A car street's finding blocks when its own street had no finding of the same
+// measure in the baseline, or the baseline's was smaller by more than WORSE of the hard
+// limit; a footway's or a path's is listed only. A street the baseline didn't walk (its
+// way was split or renumbered) is matched by place instead: any finding of the same
+// measure within PLACE metres. Reported places
 // (scripts/road-places.json) block when any of their measures gets worse by WORSE, even
 // under the limit. Fewer streets, decks or tunnels walked than in the baseline blocks too
 // (a check that walks less finds less). --warn reports all of it and exits 0.
@@ -43,6 +45,7 @@ const area = pos[0] || 'praha';
 const data = args.data || join(root, 'public/data');
 const TOP = Number(args.top || 50);
 const PLACE = 40;   // m: findings this close are one place
+const ALONG = 120;  // m: a finding on the same street this far from the baseline's is the same one
 const WORSE = 0.25; // of the hard limit: how much worse a place may get before it blocks
 // The road check's hard limits (scripts/check-road-flatness.mjs LIMIT), and the decks'.
 const LIMIT = { step: 1, bump: 0.5, lean: 15, crown: 1, twist: 12, off: 10, wave2: 0.3, wave5: 0.6, wave12: 1.5, scan: 2,
@@ -81,6 +84,17 @@ try {
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
+
+// ---------- street ids ----------
+// (A street's id as 32 bits, FNV-1a; a list of them sorted, as base64. 57 000 streets in
+// 300 kB, where their ids would take 1.5 MB.)
+function idHash(id) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193) >>> 0;
+  return h;
+}
+const packIds = (hs) => Buffer.from(new Uint32Array([...new Set(hs)].sort((a, b) => a - b)).buffer).toString('base64');
+const unpackIds = (b64) => { const b = Buffer.from(b64, 'base64'); return [...new Uint32Array(b.buffer, b.byteOffset, b.length / 4)]; };
 
 // ---------- findings ----------
 const num = (s) => Number(s);
@@ -161,20 +175,30 @@ const SLACK = { streets: (v) => v * 0.001, deckWays: (v) => v * 0.002, tunnels: 
 const blocking = [], notes = [];
 if (baseline) {
   // Fewer things walked: the check lost part of the map.
+  // (A count the check no longer gives fails too: it can't be compared.)
   for (const [k, v] of Object.entries(baseline.coverage)) {
-    if (typeof v === 'number' && typeof coverage[k] === 'number' && coverage[k] < v - (SLACK[k] || ((x) => x * 0.001))(v)) {
+    if (typeof v !== 'number') continue;
+    if (typeof coverage[k] !== 'number' || !Number.isFinite(coverage[k])) blocking.push({ kind: 'coverage', text: `${k}: not counted, ${v} in the baseline` });
+    else if (coverage[k] < v - (SLACK[k] || ((x) => x * 0.001))(v)) {
       blocking.push({ kind: 'coverage', text: `${k}: ${coverage[k]} walked, ${v} in the baseline` });
     }
   }
   // (A baseline finding is the same one if it's the same measure on the same kind of way,
   // car street or not, at the same level: a footbridge's join over a street, or a deck's
   // over a street under it, doesn't excuse the street. Older baselines say neither.)
-  const before = baseline.findings.map(([measure, value, lat, lon, car, level]) => ({ measure, value, at: [lat, lon], car, level }));
-  const near = grid(before);
+  // (By its own street first: matched by place alone, Průmyslová's tunnel went from 14.7 %
+  // to 95.5 % unseen, its twin carriageway 26 m away having 96.7 %; December 2026.)
+  const before = baseline.findings.map(([measure, value, lat, lon, car, level, id]) => ({ measure, value, at: [lat, lon], car, level, id }));
+  const near = grid(before), byId = new Map();
+  for (const b of before) if (b.id) (byId.get(b.id) ?? byId.set(b.id, []).get(b.id)).push(b);
+  const walked = baseline.walked ? new Set(unpackIds(baseline.walked)) : null;
   const same = (f, b) => b.measure === f.measure && (b.car === undefined || b.car === f.car) && (b.level === undefined || b.level === f.level);
+  const known = (id) => byId.has(id) || (walked ? walked.has(idHash(id)) : false);
   for (const f of findings) {
     if (f.ratio < 1) continue;
-    const was = near(f.at).filter((b) => same(f, b)).reduce((m, b) => Math.max(m, Math.abs(b.value) / LIMIT[f.measure]), 0);
+    // (Along its own street, within ALONG: a long street's old bump at one end doesn't excuse a new one at the other.)
+    const candidates = known(f.id) ? (byId.get(f.id) || []).filter((b) => dist(b.at, f.at) <= ALONG) : near(f.at);
+    const was = candidates.filter((b) => same(f, b)).reduce((m, b) => Math.max(m, Math.abs(b.value) / LIMIT[f.measure]), 0);
     if (f.ratio <= was + WORSE) continue;
     const a = allowed(f);
     if (a) { notes.push({ kind: 'allowed', f, reason: a.reason }); continue; }
@@ -269,8 +293,10 @@ if (args['write-baseline']) {
     placeCount: all.length, carPlaces: all.filter((p) => p.car).length,
     // The reported places' values, so a later map can be held to them.
     reported: road.places,
-    // Every finding over half its limit, compactly: [measure, value, lat, lon, car, level].
-    findings: findings.map((f) => [f.measure, Math.round(f.value * 100) / 100, f.at[0], f.at[1], f.car, f.level]),
+    // Every finding over half its limit, compactly: [measure, value, lat, lon, car, level, id].
+    findings: findings.map((f) => [f.measure, Math.round(f.value * 100) / 100, f.at[0], f.at[1], f.car, f.level, f.id]),
+    // Every street, deck way and tunnel walked, as hashes (see idHash).
+    walked: packIds([...road.rows, ...bridges.rows, ...(bridges.tunnels || [])].map((r) => idHash(r.id))),
   }) + '\n');
   console.log(`\nBaseline written to ${args['write-baseline']} (${findings.length} findings).`);
 }
