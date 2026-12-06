@@ -1369,6 +1369,14 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             groups.append(g)
             for p in g:
                 group_of[id(p)] = g
+        elif is_rail and (split := track_decks(poly, on_track, decks)):
+            print(f"    railway bridge: one outline, tracks at {', '.join(f'{h(*np.array(sub.representative_point().coords).T)[0]:.1f}' for sub, _, h in split)} m on IPR's decks")
+            for sub, parts, h in split:
+                piece = Piece("bridge", sub, h)
+                piece.tracks = parts
+                out.append(piece)
+                groups.append([piece])
+                group_of[id(piece)] = groups[-1]
         else:
             piece = Piece("bridge", poly, own_profile(poly, ground, decks, road_tree, tracks, trams, elsewhere))
             piece.tracks = on_track if is_rail else []
@@ -1985,6 +1993,84 @@ def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None):
         return None
     ends = [(np.mean([t for t, _ in sides[k]]), np.median([h for _, h in sides[k]])) for k in (-1, 1)]
     return np.array([e[0] for e in ends]), np.array([e[1] for e in ends])
+
+
+TRACK_IPR = 0.6  # of a track's metres on an outline that IPR's faces must cover for them to give its deck
+
+
+def track_decks(poly, parts, decks):
+    """One railway bridge outline over tracks at heights more than SAME apart on IPR's
+    deck: [(the part of the outline, its tracks, a height there)], one per height, or None.
+    Each point of the outline goes with its nearest track. (At Vysočany one outline holds
+    the main line on IPR's deck at 213.5 m and branches crossing under it at 206 m. As one
+    piece its height was a slope between the tracks' ends, IPR's faces only where they were
+    within a few metres of it: the branches went from 206 m to the slope and back, steps of
+    up to 4 m, and the main line's end sank 5 m under its deck.)"""
+    if len(parts) < 2:
+        return None
+    tops = []
+    for part in parts:
+        at = [part.interpolate(d) for d in np.arange(0.5, part.length, 2.0)]
+        hs = [decks.get((int(round(q.x)), int(round(q.y)))) for q in at]
+        got = [float(h.max()) for h in hs if h is not None]
+        if len(got) < TRACK_IPR * len(at):
+            return None
+        tops.append(float(np.median(got)))
+    order = np.argsort(tops)
+    clusters, last = [], None
+    for k in order:
+        if last is None or tops[k] - last > SAME:
+            clusters.append([])
+        clusters[-1].append(k)
+        last = tops[k]
+    if len(clusters) < 2:
+        return None
+    pts, label = [], []
+    for n, members in enumerate(clusters):
+        for k in members:
+            for d in np.arange(0.0, parts[k].length + 0.1, 2.0):
+                q = parts[k].interpolate(d)
+                pts.append((round(q.x, 2), round(q.y, 2)))
+                label.append(n)
+    seen = {}
+    for p, n in zip(pts, label):
+        seen.setdefault(p, n)
+    pts, label = list(seen), list(seen.values())
+    cells = shapely.get_parts(shapely.voronoi_polygons(shapely.MultiPoint(pts), extend_to=poly.buffer(10), ordered=True))
+    out = []
+    for n, members in enumerate(clusters):
+        sub = unary_union([cells[i] for i in range(len(pts)) if label[i] == n]).intersection(poly)
+        sub = unary_union([g for g in getattr(sub, "geoms", [sub]) if g.geom_type == "Polygon" and g.area >= 20])
+        if sub.is_empty:
+            return None
+        lines = [parts[k] for k in members]
+        out.append((sub, lines, deck_profile(sub, lines, decks)))
+    return out
+
+
+def deck_profile(poly, lines, decks):
+    """A height over `poly` from IPR's faces along the tracks `lines` on it: a slope along
+    its long axis between the faces' heights near either end, and the face itself point by
+    point where IPR has one within a few metres of that."""
+    axis, c = _long_axis(poly)
+    xy = np.array([line.interpolate(d).coords[0] for line in lines for d in np.arange(0.5, line.length, 2.0)])
+    hs = np.array([float(h.max()) if (h := decks.get((int(round(x)), int(round(y))))) is not None else np.nan for x, y in xy])
+    ok = ~np.isnan(hs)
+    t, h = (xy[ok] - c) @ axis, hs[ok]
+    lo, hi = t <= np.percentile(t, 25), t >= np.percentile(t, 75)
+    if t[hi].mean() - t[lo].mean() > 5:
+        ends_t = np.array([np.median(t[lo]), np.median(t[hi])])
+        ends_h = np.array([np.median(h[lo]), np.median(h[hi])])
+    else:
+        ends_t, ends_h = np.array([0.0, 1.0]), np.array([np.median(h)] * 2)
+
+    def height(xs, ys):
+        tt = (xs - c[0]) * axis[0] + (ys - c[1]) * axis[1]
+        f = np.clip((tt - ends_t[0]) / (ends_t[1] - ends_t[0]), 0, 1)
+        g = ends_h[0] + (ends_h[1] - ends_h[0]) * f
+        ipr = np.array([deck_at(decks, x, y, v, below=1.5, above=1.5) for x, y, v in zip(xs, ys, g)])
+        return np.where(np.isnan(ipr), g, ipr)
+    return height
 
 
 def _long_axis(poly):

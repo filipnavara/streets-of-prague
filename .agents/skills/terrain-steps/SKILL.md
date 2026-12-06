@@ -384,6 +384,16 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
     ways' `hw` kept with the terrain), only along a footway. And a tile's railway settles
     together with `SETTLE_BEYOND` (150 m) of it past its edges, on the decks there, and
     keeps its own part, so two tiles settle a track across their seam alike.
+  - One outline can hold two bridges. At Vysočany (50.1039, 14.4809) the main line runs on
+    IPR's deck at 213.5 m and three branches cross under it on their own at 206 m, all
+    inside one man_made=bridge. As one piece its height was the slope between the main
+    line's ends with IPR's faces only where they came within 4 m of it: the branches went
+    from 206 m to the slope and back (breaks of 0.6–1.1 m), and the main line's north end
+    sank 5 m under its deck. Where IPR's faces along the tracks on an outline (over
+    `TRACK_IPR` of each) are more than `SAME` apart, the outline is cut between them
+    (`track_decks`), each point going with its nearest track, and each part is a piece of
+    its own at IPR's height along its tracks (`deck_profile`), which `assign_levels` puts
+    on levels of their own.
   Sections built with `window.py` don't settle the levels (the assembly does), and their
   "off its deck" follows the built map's levels: Michle showed 126 m there and 0 m in the
   built map. Compare their breaks and joins, not that.
