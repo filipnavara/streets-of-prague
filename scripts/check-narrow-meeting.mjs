@@ -2,8 +2,11 @@
 // Two vehicles meeting on a narrow two-way street lined with parked cars (src/narrowRuns.ts,
 // Traffic.update): where they fit past each other they both drive on, slowly; where they
 // don't, the second to come waits at the end of the wide street before until the first is
-// through. Either way they never drive through each other or the parked cars. Before this
-// (AI council topic #9) two cars with 3.4 m between the parked cars passed through each other.
+// through. Either way they never drive through each other or the parked cars. A street
+// narrow for a stretch only is taken in turns as a whole (docs/narrow-streets.md), and
+// its lane keeps to the middle and slows only along that stretch.
+// Before this (AI council topic #9) two cars with 3.4 m between the parked cars passed
+// through each other.
 // node scripts/check-narrow-meeting.mjs
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -23,7 +26,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
 const { measureStreets } = await import('../src/laneMiddle.ts');
-const { meetRoom, MEET_GAP } = await import('../src/narrowRuns.ts');
+const { narrowAt, placeRoom, placeWidth, MEET_GAP } = await import('../src/narrowRuns.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
 const { loadKit } = await import('../src/figures.ts');
@@ -34,14 +37,15 @@ await loadCars(model('cars.glb'));
 useKit(await loadKit(model('figures.glb')));
 
 // A wide street (8 m), a narrow one N metres long with bays 2.1 m deep along both kerbs
-// (from 8 m in, as no one parks in the mouth of a junction) and `room` metres between
-// them, and another wide street, all along y = 0.
-const N = 120, WIDE = 80;
+// (from 8 m in, as no one parks in the mouth of a junction, or only along `pinch`, where
+// the street is narrow for a stretch only) and `room` metres between them, and another
+// wide street, all along y = 0.
+const WIDE = 80;
 const quad = (x0, x1, y0, y1) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
-function street(room) {
-  const half = room / 2 + 2.1;
+function street(room, N, pinch) {
+  const half = room / 2 + 2.1, [p0, p1] = pinch ?? [8, N - 8];
   const roads = [quad(-WIDE - 40, 0, -4, 4), quad(0, N, -half, half), quad(N, N + WIDE + 40, -4, 4)];
-  const bays = [quad(8, N - 8, -half, -half + 2.1), quad(8, N - 8, half - 2.1, half)];
+  const bays = [quad(p0, p1, -half, -half + 2.1), quad(p0, p1, half - 2.1, half)];
   const nodes = [['a', -WIDE], ['b', 0], ['c', N], ['d', N + WIDE]];
   const raw = [];
   for (let i = 0; i < 3; i++) {
@@ -54,12 +58,14 @@ function street(room) {
   return g;
 }
 
-function meet(room, kinds, stagger = 0) {
-  const g = street(room), narrow = g.byId.get('bc');
-  assert(narrow.carriageway && Math.abs(narrow.carriageway.width - room) < 0.15, `${room} m: the narrow street measured ${narrow.carriageway?.width.toFixed(2)} m`);
+function meet(room, kinds, stagger = 0, N = 120, pinch = null) {
+  const g = street(room, N, pinch), narrow = g.byId.get('bc'), [p0, p1] = pinch ?? [8, N - 8];
+  const tight = narrowAt(narrow, (p0 + p1) / 2);
+  assert(tight && Math.abs(placeWidth(tight) - room) < 0.15, `${room} m: the narrow stretch measured ${tight && placeWidth(tight).toFixed(2)} m`);
+  if (!pinch) assert(Math.abs(narrow.carriageway.width - room) < 0.15, `${room} m: the narrow street measured ${narrow.carriageway?.width.toFixed(2)} m`);
   const traffic = new Traffic(g, new Scene(), rng(4), 0);
   const parked = [];
-  for (let x = 11; x < N - 10; x += 5.5) for (const s of [-1, 1]) {
+  for (let x = p0 + 3; x < p1 - 2; x += 5.5) for (const s of [-1, 1]) {
     const c = new Car('hatch', rng(x), x, s * (room / 2 + 1.05), 0);
     c.mode = 'parked';
     parked.push(c);
@@ -75,9 +81,9 @@ function meet(room, kinds, stagger = 0) {
   const all = [...cars, ...parked];
   const near = (x, y, r) => all.flatMap((c) => c.circles().map(([cx, cy]) => ({ x: cx, y: cy, r: c.r, vx: c.vx ?? 0, vy: c.vy ?? 0, kind: 'car', car: c })))
     .filter((o) => Math.hypot(o.x - x, o.y - y) < r + o.r);
-  // The narrow street's lane ends, for telling whether a car is on it.
-  const inside = (c) => c.x > -1 && c.x < N + 1;
-  let gap = Infinity, parkedGap = Infinity, both = 0, waited = 0, frames = 0;
+  // The narrow street's ends, for telling whether a car is on it.
+  const inside = (c) => c.x > tight.a - 1 && c.x < tight.b + 1;
+  let gap = Infinity, parkedGap = Infinity, both = 0, waited = 0, frames = 0, waitAt = [], fast = 0;
   // (Each leaves once through, rather than turning round at the dead end and coming back.)
   const through = [false, false], done = () => through[0] && through[1];
   while (frames++ < 60 * 120 && !done()) {
@@ -92,9 +98,12 @@ function meet(room, kinds, stagger = 0) {
     for (const c of cars) if (inside(c)) for (const [x, y] of c.circles()) for (const p of parked) if (Math.abs(p.x - x) < 7) for (const [px, py] of p.circles()) parkedGap = Math.min(parkedGap, Math.hypot(px - x, py - y) - c.r - p.r);
     if (inside(a) && inside(b)) both++;
     if (traffic.agents.some((t) => t.runWait)) waited++;
+    for (const t of traffic.agents) if (t.runWait && t.speed < 0.3) waitAt.push(t.car.x);
+    // (How fast either drives along the wide part of the street.)
+    for (const c of cars) if (c.x > 10 && c.x < N - 10 && (c.x < p0 - 10 || c.x > p1 + 10)) fast = Math.max(fast, Math.hypot(c.vx ?? 0, c.vy ?? 0));
   }
-  const fits = meetRoom(narrow, cars[0].spec.W, cars[1].spec.W) >= MEET_GAP;
-  return { passed: done(), seconds: frames / 60, gap, parkedGap, together: both / 60, waited: waited / 60, fits, escapes: traffic.narrowEscapes };
+  const fits = placeRoom(tight, cars[0].spec.W, cars[1].spec.W) >= MEET_GAP;
+  return { passed: done(), seconds: frames / 60, gap, parkedGap, together: both / 60, waited: waited / 60, fits, escapes: traffic.narrowEscapes, waitAt, fast };
 }
 
 let rows = 0;
@@ -118,6 +127,18 @@ for (const kinds of [['hatch', 'hatch'], ['suv', 'suv'], ['bus', 'hatch']]) {
 for (const stagger of [15, -15]) {
   const r = meet(3.4, ['hatch', 'hatch'], stagger);
   assert(r.passed && r.gap >= 0 && r.together < 0.5, `arriving ${stagger} m apart: one waits (${r.together.toFixed(1)} s together, ${r.gap.toFixed(2)} m)`);
+}
+// A street narrow for 40 m only, in the middle of 200: they take turns on the street, the
+// second waiting before it, and drive its wide parts at the street's usual speed.
+for (const stagger of [0, 15, -15]) {
+  const N = 200, pinch = [80, 120], r = meet(3.4, ['hatch', 'hatch'], stagger, N, pinch);
+  const what = `pinch, arriving ${stagger} m apart`, waits = r.waitAt.length ? [Math.min(...r.waitAt), Math.max(...r.waitAt)] : null;
+  console.log(`${what}: through in ${r.seconds.toFixed(0)} s, ${r.together.toFixed(1)} s both on the street, waited ${r.waited.toFixed(1)} s at x ${waits?.map((x) => x.toFixed(0)).join('–')}, nearest ${r.gap.toFixed(2)} m apart, ${r.parkedGap.toFixed(2)} m from the parked cars, ${(r.fast * 3.6).toFixed(0)} km/h on the wide part`);
+  assert(r.passed && r.gap >= 0 && r.parkedGap >= 0 && r.escapes === 0, `${what}: both through, clear of each other and the parked cars`);
+  assert(r.together < 0.5 && waits, `${what}: one waits while the other is on the street (${r.together.toFixed(1)} s together)`);
+  assert(r.waitAt.every((x) => x < 0 || x > N), `${what}: it waits before the street (x ${waits.join(', ')})`);
+  assert(r.fast > 7, `${what}: the wide part at its usual speed (${(r.fast * 3.6).toFixed(0)} km/h)`);
+  rows++;
 }
 // A narrow dead end: of two cars driving in one behind the other, the second waits at its
 // mouth until the first has turned round and come back out (Nad obcí II, 405 m long).

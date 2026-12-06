@@ -2,9 +2,8 @@ import { BusRun, busAt, busStart, busType } from './buses.ts';
 import type { BusLine } from './buses.ts';
 import { COURIER_BOXES, Car, randomType } from './car.ts';
 import { courierLook, randomLook } from './figures.ts';
-import { MAIN_ROADS, Route, clamp, meets, roadWeight } from './network.ts';
-import { carriagewayWidth } from './laneMiddle.ts';
-import { MEET_GAP, MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoom, runAhead, streetKey } from './narrowRuns.ts';
+import { MAIN_ROADS, Route, clamp, relAt, roadWeight, stretchAt, stretchesOf } from './network.ts';
+import { MEET_GAP, MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoomAt, narrowAt, narrowOf, placeRoom, placeWidth, runAhead, streetKey } from './narrowRuns.ts';
 import type { Run, RunEdge, Turn } from './narrowRuns.ts';
 import type { DriveEdge, DriveGraph } from './network.ts';
 import { levelOnLane, roadHint } from './roadLevels.ts';
@@ -56,7 +55,7 @@ export interface TrafficAgent {
   // into, since when (Traffic.tick), and how long whoever it waits for has stood still
   // for no reason it can see (not at a light, a bus stop or behind something moving).
   // (`how` it was taken, for the checks: free, on it already, siren, after waiting.)
-  claim?: { id: string; key: string; out?: number; how?: string; tick?: number }[];
+  claim?: { id: string; key: string; edge: string; b: number; out?: number; how?: string; tick?: number }[];
   runWait?: { ids: string[]; keys: string[]; since: number; still: number; why?: string; by?: TrafficAgent };
   odo?: number;
   // This frame: held at a light, and the car of the queue it is stopped behind.
@@ -255,9 +254,10 @@ export class Traffic {
       // Not on a narrow street with a car on it, or holding it, that it couldn't pass
       // (narrowRuns.ts): going either way, as one going the same way may be about to turn
       // round at a dead end.
-      if (meets(edge)) {
+      const nar = narrowAt(edge, s);
+      if (nar) {
         const key = streetKey(edge), w = bus || lorry ? 2.55 : 1.9;
-        if (this.agents.some((a) => meetRoom(edge, w, a.car.spec.W) < MEET_GAP && (a.claim?.some((h) => h.key === key) || streetKey(a.route.head) === key))) continue;
+        if (this.agents.some((a) => placeRoom(nar, w, a.car.spec.W) < MEET_GAP && (a.claim?.some((h) => h.key === nar.key) || streetKey(a.route.head) === key))) continue;
       }
       // Some of the ordinary bikes and mopeds are delivery couriers, with a box on their back.
       const box = ordinary && !lorry && (kind === 'bike' ? r() < 0.5 : kind === 'moto' && r() < 0.35) ? COURIER_BOXES[Math.floor(r() * COURIER_BOXES.length)] : undefined;
@@ -357,17 +357,17 @@ export class Traffic {
   private turnAside(a: TrafficAgent, next: DriveEdge, w: number, holders: Map<string, (Turn & { by: TrafficAgent })[]>, waiters: Map<string, (Turn & { by: TrafficAgent; since: number })[]>) {
     const r = a.route, on = r.leg.edge;
     if (!on || a.bus || a.stop || a.hired || r.plan || r.pick || r.legs[2]?.edge !== next) return false;
-    const opts = (this.g.out.get(on.v) || []).filter((f) => f !== on.twin && f !== next 
-      && (!meets(f) || !mayEnter({ edges: [{ id: f.id, key: streetKey(f), edge: f, at: 1 }], wait: 1 }, w, a, Infinity, holders, waiters)));
+    const opts = (this.g.out.get(on.v) || []).filter((f) => { const run = narrowOf(f); return f !== on.twin && f !== next
+      && (!run || !mayEnter(run, w, a, Infinity, holders, waiters)); });
     if (!opts.length) return false;
     const f = opts[Math.floor(this.r() * opts.length)];
     r.follow([f]);
     r.plan = null;
     r.extend();
     // (Holding the street it turns into at once: none may take it while it gets there.)
-    if (meets(f)) {
-      (a.claim ??= []).push({ id: f.id, key: streetKey(f), how: 'aside', tick: this.tick });
-      push(holders, streetKey(f), { id: f.id, w, by: a });
+    for (const t of narrowOf(f)?.edges ?? []) {
+      (a.claim ??= []).push({ id: t.id, key: t.key, edge: f.id, b: t.b, how: 'aside', tick: this.tick });
+      push(holders, t.key, { id: t.id, w, by: a });
     }
     return true;
   }
@@ -378,11 +378,11 @@ export class Traffic {
     const key = run.edges[0].id;
     if (a.seen && a.seen.run === key && this.tick - a.seen.tick < 10) return a.seen.blocked;
     let blocked = false;
-    for (const { edge } of run.edges) {
+    for (const r of run.edges) {
       if (blocked) break;
-      const cw = carriagewayWidth(edge), rel = edge.laneOffset - edge.middle, path = edge.path;
-      for (let s = 0; s <= path.length && !blocked; s += 8) {
-        const p = path.at(Math.min(s, path.length)), hx = Math.cos(p.ang), hy = Math.sin(p.ang), found = near(p.x, p.y, cw / 2 + 4);
+      const { edge, a: from, b: to } = r, cw = placeWidth(r), path = edge.path;
+      for (let s = from; s <= to + 4 && !blocked; s += 8) {
+        const p = path.at(Math.min(s, to)), rel = relAt(edge, Math.min(s, to)), hx = Math.cos(p.ang), hy = Math.sin(p.ang), found = near(p.x, p.y, cw / 2 + 4);
         for (let i = 0; i < found.length; i++) {
           const o = found[i];
           if (o.z !== undefined && a.car.gz !== undefined && Math.abs(o.z - a.car.gz) > 3) continue;
@@ -473,7 +473,7 @@ export class Traffic {
       if (a.claim) {
         const odo = a.odo ?? 0, legs = a.route.legs;
         a.claim = a.claim.filter((h) => {
-          if (legs.some((l) => l.edge?.id === h.id)) { h.out = undefined; return true; }
+          if (legs.some((l, i) => l.edge?.id === h.edge && (i > 0 || a.route.s <= h.b))) { h.out = undefined; return true; }
           h.out ??= odo;
           return odo - h.out < a.car.spec.L + 2;
         });
@@ -519,7 +519,7 @@ export class Traffic {
       let nudge = Infinity;
       // How far it may pull out of its lane, left and right: never far, and within the
       // street (on a street it knows), up to the kerbs where the survey has them.
-      const cw = edge ? carriagewayWidth(edge) : 0, rel = edge ? edge.laneOffset - edge.middle : 0;
+      const cw = edge ? stretchAt(edge, a.route.s).width : 0, rel = edge ? relAt(edge, a.route.s) : 0;
       const roomL = edge ? rel + cw / 2 - W / 2 : SWERVE, roomR = edge ? cw / 2 - rel - W / 2 : 0.5;
       // (Swerving, it may use an empty parking bay: the parked cars are in its way anyway.)
       const kerbs = edge?.carriageway?.kerbs;
@@ -529,7 +529,7 @@ export class Traffic {
       // or in the middle where it fills the street.
       const nominal = roomR >= 0 ? 0 : roomL + roomR >= 0 ? roomR : (roomR - roomL) / 2;
       // Passing an oncoming vehicle with little room on a narrow street (narrowRuns.ts).
-      const narrowHere = !!edge && meets(edge), claimed = !!a.claim;
+      const narrowHere = !!edge && !!narrowAt(edge, a.route.s), claimed = !!a.claim;
       let meetSlow = false;
       const sides = a.passSide ??= new Map(), seen = this.seenSides;
       seen.clear();
@@ -638,7 +638,7 @@ export class Traffic {
         // (On a one-way street, what comes the other way is on another carriageway.)
         if (o.kind === 'car' && ov > 1 && (o.vx * fx + o.vy * fy) / ov < -0.5 && lat < 0.5 && lat > -6 && !a.route.head.oneway) oncoming = true;
         if (o.car?.mode === 'traffic' && Math.cos(o.car.h - c.h) < -0.5) {
-          if (edge && narrowHere && ahead < 25 && Math.abs(side) < 4 && meetRoom(edge, W, o.car.spec.W) < MEET_SLOW) meetSlow = true;
+          if (edge && narrowHere && ahead < 25 && Math.abs(side) < 4 && meetRoomAt(edge, a.route.s, W, o.car.spec.W) < MEET_SLOW) meetSlow = true;
           // Coming out of a narrow street it holds, past a car waiting in its own lane to go in.
           if (claimed && ov < 0.3 && Math.abs(side) > 0.8) continue;
         }
@@ -791,7 +791,7 @@ export class Traffic {
         // Those it is on or turning into it holds whatever (too late to wait); the rest,
         // from the first it doesn't hold yet, it goes into when it may.
         const mine = a.claim, holds = (r: RunEdge) => !!mine?.some((h) => h.id === r.id);
-        const take = (list: RunEdge[], how: string) => { for (const r of list) { (a.claim ??= []).push({ id: r.id, key: r.key, how, tick: this.tick }); push(holders, r.key, { id: r.id, w: W, by: a }); } };
+        const take = (list: RunEdge[], how: string) => { for (const r of list) { (a.claim ??= []).push({ id: r.id, key: r.key, edge: r.edge.id, b: r.b, how, tick: this.tick }); push(holders, r.key, { id: r.id, w: W, by: a }); } };
         take(narrowRun.edges.filter((r) => r.at === 0 && !holds(r)), 'on');
         const k = narrowRun.edges.findIndex((r) => r.at > 0 && !holds(r));
         const fresh = k < 0 ? [] : narrowRun.edges.slice(k).filter((r) => !holds(r));
