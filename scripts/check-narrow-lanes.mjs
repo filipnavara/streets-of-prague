@@ -18,7 +18,7 @@ globalThis.location = { search: '' };
 globalThis.self = globalThis;
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem: () => {} }, configurable: true });
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
-const { DriveGraph, Route, SINGLE_LANE } = await import('../src/network.ts');
+const { DriveGraph, Route, SINGLE_LANE, narrowSpeed } = await import('../src/network.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
 const { loadKit } = await import('../src/figures.ts');
@@ -62,7 +62,7 @@ for (const width of [3.75, 4.0, 4.5]) {
   assert.ok(r.crossed, `two hatchbacks pass on a ${width} m street (${r.frames} frames)`);
   assert.ok(r.worstOut <= 0.05, `a car stays inside a ${width} m street: ${r.worstOut.toFixed(2)} m past its edge`);
   assert.ok(r.closest >= -0.01, `cars do not touch on a ${width} m street: ${r.closest.toFixed(2)} m`);
-  assert.ok(r.speed <= 5, 'single-lane streets are slow');
+  assert.ok(Math.abs(r.speed - narrowSpeed(width)) < 1e-6 && r.speed < 8.34, `single-lane streets are slow, by their width: ${(r.speed * 3.6).toFixed(0)} km/h`);
   reports.push(`${width} m: lane offset ${r.offset.toFixed(2)}, passed in ${(r.frames / 60).toFixed(1)} s, ${r.worstOut.toFixed(2)} m past the edge, ${r.closest.toFixed(2)} m between bodies`);
 }
 const wide = meet(8, 'hatch');
