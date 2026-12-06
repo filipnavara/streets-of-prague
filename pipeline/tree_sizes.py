@@ -39,6 +39,7 @@ per tile into .cache/cover/ (dsm_1m_wide is shared with young_woods.py).
 """
 
 import argparse
+import functools
 import json
 import time
 
@@ -86,7 +87,11 @@ def processing():
     return layers.treesize_processing()
 
 
+@functools.lru_cache(maxsize=32)
 def placed_tile(area, i, j):
+    """The assembled tile as the game gets it ({} where there is none). A tile and its
+    neighbours are read for its canopy and again for its trees, and the next tile a worker
+    takes shares most of them: kept for a while rather than parsed again. Read only."""
     p = gc.OUT / f"{area}_now" / "tiles" / f"{i}_{j}.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
 
