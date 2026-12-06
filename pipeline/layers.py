@@ -634,8 +634,17 @@ def put_together(area: str, strict=False) -> dict:
     # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py),
     # and the tiles' heights, for the levels of the tracks (structures.settle_levels).
     reach = None
+    buried = []
     if terrain:
+        # (First without the track's last metres under the ground over a tunnel's mouth, rail_portals.py.)
+        import rail_portals
         from rail_reach import RailReach
+        from tile_heights import TileHeights
+        if any(r.get("kind") == "rail" for r in rails):
+            buried = rail_portals.buried(rails, rail_portals.portals(meta["crs"]), TileHeights(meta, terrain, out_dir / "tiles").ground, terrain.get("tracks", []))
+        if buried:
+            rails = rail_portals.trim(rails, buried)
+            print(f"  {len(buried)} railway tracks cut back to their tunnels' mouths, {sum(b.length for b in buried):.0f} m under the ground")
         reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels)
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
@@ -645,6 +654,8 @@ def put_together(area: str, strict=False) -> dict:
     for i, j, t in tiles(area, meta):
         k = f"{i}_{j}"
         add_moravkova_frontage(t)
+        if buried:
+            t["rails"] = rail_portals.trim(t["rails"], buried)
         merged_green = False
         # Where its woods are young, if made for the woods and heights as they are now.
         if young and k in young["inputs"]:

@@ -394,6 +394,18 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
     (`track_decks`), each point going with its nearest track, and each part is a piece of
     its own at IPR's height along its tracks (`deck_profile`), which `assign_levels` puts
     on levels of their own.
+  - Nothing in the map says where a railway goes into a tunnel: `osm_area.py` leaves the
+    tunnel's ways out of the tiles' rails, and the terrain never sees them. North of that
+    deck (50.1052, 14.4801) two tracks come out of tunnels under the 210–212 m embankments
+    into a cutting at 205.5 m and run 30 m onto a bridge at 206 m. The terrain model's
+    slope from the cutting's floor up the embankment reaches 18 m out of the portals, so
+    the tracks' ends lay on it, `carriedRails` carried them over the cutting at 209–211 m,
+    and they met the bridge 3.5 and 4.4 m up. `rail_portals.py` reads the railway tunnels'
+    ends from the track extract `di_tracks` keeps, and `layers.py` cuts each track back from
+    its portal to where the ground comes within `FLOOR` of the lowest it is within `LOOK`,
+    when the portal's ground is `DEEP` over that, and not past where the track goes onto a
+    bridge: the track goes into the slope at the cutting's end. 31 places in praha, 268 m.
+    It runs in the assembly, so `layers.py` alone shows it; `window.py` doesn't.
   Sections built with `window.py` don't settle the levels (the assembly does), and their
   "off its deck" follows the built map's levels: Michle showed 126 m there and 0 m in the
   built map. Compare their breaks and joins, not that.
