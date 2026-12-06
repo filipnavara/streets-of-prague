@@ -602,5 +602,36 @@ class FloorTests(unittest.TestCase):
         self.assertAlmostEqual(float(after[1, 8]), 200.0, delta=0.01)
 
 
+class PortalFaceTerraceTests(unittest.TestCase):
+    """A way coming east out of a hill (205 m from x = 36, 200 m below it) onto a car
+    street running north-south at x = 28, 8 m wide: the wall across its mouth has its
+    terrace on the street's side."""
+
+    def build(self, walk):
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        tiles = {(0, 0): np.where(xs >= 36, 205.0, 200.0).astype(np.float32)}
+        kerbs = [[(x, y, 200) for y in range(0, 65, 8)] for x in (24, 32)]
+        with patch.object(dh, 'survey', return_value=([box(24, 0, 32, 64)], [np.array(c, float) for c in kerbs], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(28, -10), (28, 74)]), 4.0)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 3.0, walk)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        return tiles[0, 0], out
+
+    def test_a_footways_forecourt_leaves_the_street_out(self):
+        # Mezi Vodami: an underpass's forecourt took in the carriageway beside it and bent
+        # it 2 m.
+        after, out = self.build(True)
+        self.assertEqual(out['portal_faces'], 1)
+        self.assertGreater(out['terrace_off_streets_m2'], 0)
+        self.assertEqual(out['wall_tops'], 0)  # (no strip on top, like a road tunnel's)
+        np.testing.assert_allclose(after[:, 6:9], 200.0, atol=0.01)  # x = 24 … 32
+
+    def test_a_road_tunnels_takes_in_the_street_running_out_of_it(self):
+        _, out = self.build(False)
+        self.assertEqual(out['portal_faces'], 1)
+        self.assertEqual(out['terrace_off_streets_m2'], 0)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -2085,9 +2085,12 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     tops = []  # the strips on the retaining walls' tops (TOP_STRIP), marked after every foot's
     # (line, low, top, lifts): `top`, the terrace on the wall's top; `lifts`, the streets
     # beside it take its heights (a drawn wall's: the survey has the line along its top);
-    # "top" for a tunnel's face, whose streets behind it are the round ends of the ones that
-    # stop at the portal: they take the top's heights and are in its terrace.
-    for line, low, top, lifts in [(shapely.LineString(run), low, False, False) for run, low in _retaining(walls, at, dry)] + [(*w, True) for w in _drawn(drawn, at)] + [(*w, False) for w in cuttings] + [(*w, "top") for w in faces]:
+    # "top" for a road tunnel's face, whose streets behind it are the round ends of the ones
+    # that stop at the portal: they take the top's heights and are in its terrace. "walk"
+    # for a footway's: its terrace is the forecourt on the road's side, and the car streets
+    # there stay as they are (with them in it, Mezi Vodami's carriageway beside an
+    # underpass's mouth was bent 2 m, December 2026); like a road tunnel's, no strip on top.
+    for line, low, top, lifts in [(shapely.LineString(run), low, False, False) for run, low in _retaining(walls, at, dry)] + [(*w, True) for w in _drawn(drawn, at)] + [(*w, False) for w in cuttings] + [(*w, "top" if w[2] else "walk") for w in faces]:
         wall_lines.append(line)
         bx0, by0, bx1, by1 = line.bounds
         ia, ib = max(0, int(np.floor((bx0 - ramp.reach - x_of(0)) / step))), min(grid.shape[1] - 1, int(np.ceil((bx1 + ramp.reach - x_of(0)) / step)))
@@ -2101,7 +2104,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         d, u = shapely.distance(line, pt), shapely.line_locate_point(line, pt)
         # Beside the wall, not past its ends. (A drawn wall's street too: the survey bounds
         # it with the line along the wall's top, so it came up to the top's height.)
-        on = (d <= ramp.reach) & (d > 1e-6) & (u > 1e-6) & (u < line.length - 1e-6) & ~wet[gj, gi] & (bool(lifts) | ~street[gj, gi]) & ~np.isnan(grid[gj, gi])
+        on = (d <= ramp.reach) & (d > 1e-6) & (u > 1e-6) & (u < line.length - 1e-6) & ~wet[gj, gi] & ((lifts in (True, "top")) | ~street[gj, gi]) & ~np.isnan(grid[gj, gi])
         gi, gj, p, d, u = gi[on], gj[on], p[on], d[on], u[on]
         if len(gi):
             foot = shapely.get_coordinates(shapely.line_interpolate_point(line, u))
