@@ -2522,7 +2522,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   whatever their heights (the two Vítkov bores come within a few metres of each other).
   Where the terrain model's slope over a mouth reaches out past OSM's portal (the ground
   at the portal 2 m or more over the cutting's floor), the tunnel is carried out along the
-  track to the floor (`rail_tunnels.extend`; 32 ends, 305 m in praha), and its mouth gets
+  track to the floor (`rail_tunnels.extend`; 32 ends, 284 m in praha), and its mouth gets
   a face there as a street tunnel's does, as wide as the bore (run on sideways across the
   main line's embankment beside Vysočany's tunnels, it put that bridge's end 4.5 m down).
   Until then the track was cut back to the floor (`rail_portals.py`, 31 places, 268 m),
