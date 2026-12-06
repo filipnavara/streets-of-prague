@@ -274,6 +274,16 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   bridge's end takes the ground's height at its last node, and without the deck's
   kerbs there Malovanka's slip road met its street 7 m up. Where a lattice point's
   nearest kerbs are on two levels, the scan picks the one it agrees with.
+  A surface with no kerb on the ground counted as a viaduct the map calls ground, all of
+  it, even when most of its kerbs were on the map's bridges: under the railway bridges
+  at Michle the survey has the decks' edges along Na Botiči, 12–18 m over the street, and
+  9 m of them fall between two of OSM's outlines. Those were carried, and the street a
+  ridge 13 m high. An aloft kerb with its surface's kerbs on a bridge within `DECK_GAP`
+  (10 m) on both sides, and within `LEVELS` of the line between them, is now that deck's
+  too (`_carried`). Both sides: the first version took any within 10 m, and Jižní
+  spojka's viaduct where it runs on past its bridge's end over the Michle tram lost its
+  kerbs, and the busway under it got a 3.4 m step. The line, not the nearest: the deck
+  falls 3.6 m across the 9 m gap.
 - Since 10 November 2026 a car street on the ground takes the LiDAR's road between its
   kerbs (`_scan_streets`, `--no-scan-streets` to compare): the scan's middle value
   across the carriageway every metre, smoothed along the street, level kerb to kerb,

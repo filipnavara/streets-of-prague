@@ -348,6 +348,36 @@ class DeckKerbTests(unittest.TestCase):
                 tiles[0, 0] = np.full((17, 17), 200.0, dtype=np.float32)
         self.assertAlmostEqual(float(tiles[0, 0][8, 8]), 200.0, delta=0.3)
 
+    def test_a_deck_between_two_bridge_outlines_is_still_a_deck(self):
+        # Na Botiči under the railway at Michle: the decks' edges surveyed along the street,
+        # 9 m over its kerbs, and OSM's two outlines with a gap between them. With no kerb
+        # of the deck's surface on the ground, those in the gap were carried, and the
+        # street under them a ridge.
+        tiles = {(0, 0): np.full((17, 17), 200.0, dtype=np.float32)}
+        lines = [[(2, y, 200), (62, y, 200)] for y in (10, 54)] + [[(2, y, 209), (62, y, 209)] for y in (24, 40)]
+        polys = [box(2, 10, 62, 54), box(2, 24, 62, 40)]
+        bridges = [box(0, 20, 22, 44), box(42, 20, 64, 44)]
+        flat = lambda xs, ys, reach: (np.full(len(xs), 200.0, dtype=np.float32), np.full(len(xs), 200.0, dtype=np.float32))  # noqa: E731
+        with patch.object(dh, 'survey', return_value=(polys, [np.array(c, float) for c in lines], [])), \
+                patch.object(dh, 'SURVEY_REACH', 1e9), patch.object(dh, 'SURVEY_GONE', 2e9):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           bridges=bridges, scan=flat, streets=[(LineString([(0, 32), (64, 32)]), 22.0)])
+        self.assertGreater(out['over_kerbs'], 0)
+        self.assertAlmostEqual(float(tiles[0, 0][8, 8]), 200.0, delta=0.3)  # (32, 32)
+
+    def test_a_viaduct_running_on_from_a_bridge_s_end_keeps_its_kerbs(self):
+        # Jižní spojka over the tram and busway at Michle: the deck's edges run on past the
+        # outline's end, and those kerbs have the deck on one side only.
+        xs = np.arange(0.0, 31.0, 2.0)
+        points = np.array([(x, y, 209.0) for y in (0.0, 14.0) for x in xs])
+        deck = points[:, 0] <= 20
+        up = ~deck
+        self.assertTrue(dh._carried(points, up, np.zeros(len(points), bool), deck)[up].all())
+        # (With a second outline from x = 30 on, those between the two are the deck's.)
+        gap = (points[:, 0] > 20) & (points[:, 0] < 30)
+        deck = ~gap
+        self.assertFalse(dh._carried(points, gap, np.zeros(len(points), bool), deck)[gap].any())
+
     def test_a_street_climbing_onto_a_viaduct_the_map_does_not_draw_keeps_its_kerbs(self):
         # Its kerbs rise from 200 m to 206 m, 10 %, and leave the scan (200 m) at x = 32.
         tiles = {(0, 0): np.full((17, 17), 200.0, dtype=np.float32)}
