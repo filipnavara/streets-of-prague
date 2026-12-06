@@ -42,6 +42,34 @@ class UnderTheDeckTests(unittest.TestCase):
         self.assertIsNone(structures.track_ends(outline, axis, c, ground, (tracks, STRtree(tracks)), elsewhere=elsewhere))
 
 
+class TwoDecksTests(unittest.TestCase):
+    def test_one_outline_over_tracks_at_two_heights_is_two_decks(self):
+        # (Vysočany: the main line on IPR's deck at 213.5 m and branches crossing under it at
+        # 206 m, one outline. As one piece it was a slope with IPR's faces in patches, steps
+        # of up to 4 m along the branches.)
+        outline = box(0, 0, 60, 100)
+        main = [LineString([(10, -5), (10, 105)]), LineString([(14, -5), (14, 105)])]
+        branch = [LineString([(50, -5), (30, 105)])]
+        decks = {}
+        for x in range(0, 61):
+            for y in range(0, 101):
+                decks[(x, y)] = np.array([213.5 if x < 22 else 206.0], dtype=np.float32)
+        parts = [line.intersection(outline) for line in main + branch]
+        split = structures.track_decks(outline, parts, decks)
+        self.assertEqual(len(split), 2)
+        (low, low_lines, low_h), (high, high_lines, high_h) = split
+        self.assertEqual((len(low_lines), len(high_lines)), (1, 2))
+        np.testing.assert_allclose(low_h(np.array([40.0, 35.0]), np.array([10.0, 90.0])), 206.0, atol=0.01)
+        np.testing.assert_allclose(high_h(np.array([12.0, 12.0]), np.array([5.0, 95.0])), 213.5, atol=0.01)
+        self.assertAlmostEqual(low.area + high.area, outline.area, delta=1)
+
+    def test_tracks_at_one_height_are_one_deck(self):
+        outline = box(0, 0, 60, 100)
+        parts = [LineString([(10, 0), (10, 100)]), LineString([(40, 0), (40, 100)])]
+        decks = {(x, y): np.array([210.0 + y / 100], dtype=np.float32) for x in range(0, 61) for y in range(0, 101)}
+        self.assertIsNone(structures.track_decks(outline, parts, decks))
+
+
 class RoadDeckTests(unittest.TestCase):
     def on(self, hw):
         tiles = {"0_0": [{"kind": "bridge", "level": 1, "polys": [[list(box(0, -15, 200, 15).exterior.coords)]]}]}

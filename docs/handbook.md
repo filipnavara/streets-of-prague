@@ -2496,7 +2496,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   A railway with no railway bridge's own track isn't on a deck carrying a car road (the
   yard at Malešice under the Štěrboholská radiála, laid 12 m up). Each tile settles its
   railway together with 150 m of it beyond its edges, so neighbouring tiles agree where
-  they meet. A bridge outline mapped over
+  they meet. One railway outline holding tracks on IPR's decks more than 3 m apart is cut
+  between them into a piece per height: at Vysočany the main line at 213.5 m and branches
+  crossing under it at 206 m were one deck, a slope patched with IPR's faces, with steps
+  along the branches and the main line's end 5 m under its deck. A bridge outline mapped over
   another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
   bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
   A tram track running off a deck over a notch in the ground (the bridge drawn short of its
