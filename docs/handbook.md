@@ -2499,7 +2499,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   they meet. One railway outline holding tracks on IPR's decks more than 3 m apart is cut
   between them into a piece per height: at Vysočany the main line at 213.5 m and branches
   crossing under it at 206 m were one deck, a slope patched with IPR's faces, with steps
-  along the branches and the main line's end 5 m under its deck. A bridge outline mapped over
+  along the branches and the main line's end 5 m under its deck. Where a railway goes into
+  a tunnel the map lays no track, and the terrain model's slope over the mouth reaches out
+  past the portal: the track is cut back to the cutting's floor in front
+  (`pipeline/rail_portals.py`), so it goes into the slope rather than riding over it (north
+  of Vysočany two tracks were carried up the embankment and met their bridge 4.4 m up). A bridge outline mapped over
   another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
   bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
   A tram track running off a deck over a notch in the ground (the bridge drawn short of its
