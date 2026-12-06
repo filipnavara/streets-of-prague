@@ -84,6 +84,13 @@ export function narrowOf(e: DriveEdge): Run | null {
   return edges.length ? { edges, wait: 1 } : null;
 }
 
+// Whether a car `len` long could wait on street `e` to go into a narrow one after it: `e`
+// is no narrow street itself, and has room for the car between the turns at its ends
+// (taken as the widest an ordinary car's turn can be, Route.extend).
+export function waitsOn(e: DriveEdge, len: number) {
+  return !narrowOf(e) && e.path.length - 2 * Math.min(7, e.path.length / 3) >= len + 4;
+}
+
 // m: how far along a run a car claims at a time. In a grid of narrow streets a run could
 // go on for a kilometre, and a car would hold streets it reaches minutes later; it claims
 // this much, and the next part when it comes to the end of it (waiting there if need be).

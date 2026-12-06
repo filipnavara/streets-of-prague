@@ -3,7 +3,7 @@ import type { BusLine } from './buses.ts';
 import { COURIER_BOXES, Car, TYPES, randomType } from './car.ts';
 import { courierLook, randomLook } from './figures.ts';
 import { MAIN_ROADS, Route, clamp, relAt, roadWeight, stretchAt, stretchesOf } from './network.ts';
-import { MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoomAt, narrowAt, narrowOf, placeWidth, runAhead } from './narrowRuns.ts';
+import { MEET_SLOW, MEET_SPEED, PATIENCE, RUN_AHEAD, mayEnter, meetRoomAt, narrowAt, narrowOf, placeWidth, runAhead, waitsOn } from './narrowRuns.ts';
 import type { Run, RunEdge, Turn } from './narrowRuns.ts';
 import type { DriveEdge, DriveGraph } from './network.ts';
 import { levelOnLane, roadHint } from './roadLevels.ts';
@@ -353,25 +353,50 @@ export class Traffic {
   }
 
   // A car that has waited a few seconds to go into narrow street `next` from the street
-  // it is on takes another street there instead, one it may go into now, if it is going
-  // nowhere in particular (not a bus on its line, a taxi on a job, a lorry). In a grid of
-  // narrow streets two cars may each be waiting for the street the other holds.
-  private turnAside(a: TrafficAgent, next: DriveEdge, w: number, holders: Map<string, (Turn & { by: TrafficAgent })[]>, waiters: Map<string, (Turn & { by: TrafficAgent; since: number })[]>) {
+  // it is on goes another way instead, if it is going nowhere in particular (not a bus on
+  // its line, a taxi on a job, a lorry). In a grid of narrow streets two cars may each be
+  // waiting for the street the other holds. It takes the fewest streets from that junction
+  // to one it could wait on (waitsOn), none of them a dead end, whose narrow streets (at
+  // most RUN_AHEAD of them) it may go into now, and holds all of those at once. (Holding
+  // only the first, it often stood at that street's far end waiting for the next, held by
+  // an oncoming car that waited for the street it held: AI council topic #14.) With no
+  // such way it stays where it is.
+  private turnAside(a: TrafficAgent, next: DriveEdge, w: number, holders: Map<string, (Turn & { by: TrafficAgent })[]>,
+    waiters: Map<string, (Turn & { by: TrafficAgent; since: number })[]>, near: (x: number, y: number, radius: number) => ArrayLike<Obstacle>) {
     const r = a.route, on = r.leg.edge;
     if (!on || a.bus || a.stop || a.hired || r.plan || r.pick || r.legs[2]?.edge !== next) return false;
-    const opts = (this.g.out.get(on.v) || []).filter((f) => { const run = narrowOf(f); return f !== on.twin && f !== next
-      && (!run || !mayEnter(run, w, a, Infinity, holders, waiters)); });
-    if (!opts.length) return false;
-    const f = opts[Math.floor(this.r() * opts.length)];
-    r.follow([f]);
-    r.plan = null;
-    r.extend();
-    // (Holding the street it turns into at once: none may take it while it gets there.)
-    for (const t of narrowOf(f)?.edges ?? []) {
-      (a.claim ??= []).push({ id: t.id, key: t.key, edge: f.id, b: t.b, how: 'aside', tick: this.tick });
-      push(holders, t.key, { id: t.id, w, by: a });
+    const L = a.car.spec.L, onward = (e: DriveEdge) => (this.g.out.get(e.v) || []).filter((f) => f !== e.twin && f !== on && f !== on.twin);
+    // Breadth first: a street to wait on straight off the junction before a way through
+    // narrow ones. (A few streets at most: the narrow ones end within RUN_AHEAD.)
+    let ways = onward(on).filter((f) => f !== next).map((f) => ({ path: [f], narrow: 0 })), looked = 0;
+    while (ways.length && looked < 40) {
+      const found: DriveEdge[][] = [], more: typeof ways = [];
+      for (const { path, narrow } of ways) {
+        looked++;
+        const e = path[path.length - 1], then = onward(e).filter((f) => !path.includes(f) && !path.includes(f.twin!));
+        // (A dead end leads back to this junction.)
+        if (!then.length) continue;
+        const run = narrowOf(e);
+        if (!run && waitsOn(e, L)) { found.push(path); continue; }
+        const far = narrow + (run ? e.path.length : 0);
+        if (run && (far > RUN_AHEAD || mayEnter(run, w, a, Infinity, holders, waiters))) continue;
+        for (const f of then) more.push({ path: [...path, f], narrow: far });
+      }
+      while (found.length) {
+        const path = found.splice(Math.floor(this.r() * found.length), 1)[0];
+        const claims = path.flatMap((e) => narrowOf(e)?.edges ?? []);
+        if (claims.length && this.occupied(a, { edges: claims, wait: 1 }, near)) continue;
+        r.take(path);
+        // (Holding them at once: none may take them while it gets there.)
+        for (const t of claims) {
+          (a.claim ??= []).push({ id: t.id, key: t.key, edge: t.edge.id, b: t.b, how: 'aside', tick: this.tick });
+          push(holders, t.key, { id: t.id, w, by: a });
+        }
+        return true;
+      }
+      ways = more;
     }
-    return true;
+    return false;
   }
 
   // Whether your car (standing, or coming the other way) or a wrecked one stands in the narrow
@@ -809,7 +834,7 @@ export class Traffic {
           if (no?.wait === 'holder' && !this.explained(no.by)) still += dt;
           if (!no && !occupied) take(fresh, siren ? 'siren' : 'free');
           else if (no && still >= PATIENCE) { take(fresh, 'patience'); this.narrowEscapes++; }
-          else if (this.tick - since > 180 && this.turnAside(a, fresh[0].edge, W, holders, waiters)) { /* goes another way */ }
+          else if (this.tick - since > 180 && (this.tick - since) % 15 === 0 && this.turnAside(a, fresh[0].edge, W, holders, waiters, near)) { /* goes another way */ }
           else {
             runWait = { ids: fresh.map((r) => r.id), keys: fresh.map((r) => r.key), since, still, why: no?.wait ?? 'occupied', by: no?.by };
             for (const r of fresh) push(waiters, r.key, { id: r.id, w: W, by: a, since });

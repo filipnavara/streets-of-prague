@@ -424,16 +424,22 @@ export class Route {
       if (!e) return;
       const f = this.plan ? this.plan.shift() ?? null : this.pick?.(e, (this.g.out.get(e.v) || []).filter((o) => o !== e.twin)) || nextEdge(this.g, e, this.r, this.main, this.lean);
       if (!f) { if (!this.plan) this.dead = true; return; }
-      // (A bus starts its turns further back, so they're wider and its back doesn't
-      // swing over the kerb.)
-      const trim = junctionTrim(e, f, this.main);
-      last.s1 = Math.max(last.s0, e.path.length - trim);
-      const a = e.path.at(last.s1), b = f.path.at(trim);
-      const turn = Math.abs(Math.atan2(Math.sin(b.ang - a.ang), Math.cos(b.ang - a.ang)));
-      const conn = junctionCurve(a, b);
-      this.legs.push({ path: conn, s0: 0, s1: conn.length, edge: null, turn, speed: Math.min(e.speed, f.speed) });
-      this.legs.push({ path: f.path, s0: trim, s1: f.path.length, edge: f });
+      this.add(f);
     }
+  }
+
+  // Street `f` (leading on from the last one) next, with the turn into it.
+  private add(f: DriveEdge) {
+    const last = this.legs[this.legs.length - 1], e = last.edge!;
+    // (A bus starts its turns further back, so they're wider and its back doesn't
+    // swing over the kerb.)
+    const trim = junctionTrim(e, f, this.main);
+    last.s1 = Math.max(last.s0, e.path.length - trim);
+    const a = e.path.at(last.s1), b = f.path.at(trim);
+    const turn = Math.abs(Math.atan2(Math.sin(b.ang - a.ang), Math.cos(b.ang - a.ang)));
+    const conn = junctionCurve(a, b);
+    this.legs.push({ path: conn, s0: 0, s1: conn.length, edge: null, turn, speed: Math.min(e.speed, f.speed) });
+    this.legs.push({ path: f.path, s0: trim, s1: f.path.length, edge: f });
   }
 
   // Whether the route ends on a street two vehicles may not pass each other on, or on
@@ -465,6 +471,18 @@ export class Route {
     this.legs[i].s1 = this.head.path.length;
     this.plan = plan;
     this.dead = false;
+    this.extend();
+  }
+
+  // Take `path` (streets leading on from `head`, in order) next, all of it, then random
+  // turns again.
+  take(path: DriveEdge[]) {
+    const i = this.legs.findIndex((l) => l.edge);
+    this.legs.length = i + 1;
+    this.legs[i].s1 = this.head.path.length;
+    this.plan = null;
+    this.dead = false;
+    for (const f of path) this.add(f);
     this.extend();
   }
 

@@ -26,7 +26,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
 const { measureStreets } = await import('../src/laneMiddle.ts');
-const { narrowAt, runAhead, placeRoom, placeWidth, MEET_GAP } = await import('../src/narrowRuns.ts');
+const { narrowAt, narrowOf, mayEnter, runAhead, placeRoom, placeWidth, MEET_GAP } = await import('../src/narrowRuns.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
 const { loadKit } = await import('../src/figures.ts');
@@ -215,4 +215,72 @@ for (const room of [3.4, 4.8]) {
   assert(all > 400 && late === 0, `${late} of ${all} cars started too near the narrow street to stop`);
 }
 
+// Turning down another street to get out of the way (Traffic.turnAside, AI council topic
+// #14). A car waiting at junction j to go east into a narrow street takes the fewest
+// streets from j to a wide street it could wait on, none of them a dead end, and claims
+// every narrow street on the way at once; or, with no such way, stays put. (Claiming only
+// the first street, it stood at that street's far end waiting for the next one, held by
+// an oncoming car that waited for the street it held.) Streets: [from, to, from point,
+// to point, room between the parked cars or null for a wide street], straight, along x or y.
+function grid(list) {
+  const roads = [], bays = [], raw = [];
+  for (const [u, v, a, b, room] of list) {
+    const half = room ? room / 2 + 2.1 : 4, horiz = a[1] === b[1], ext = room ? 0 : 4;
+    const [lo, hi] = horiz ? [Math.min(a[0], b[0]), Math.max(a[0], b[0])] : [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+    const box = (l0, l1, c0, c1) => horiz ? quad(l0, l1, a[1] + c0, a[1] + c1) : quad(a[0] + c0, a[0] + c1, l0, l1);
+    roads.push(box(lo - ext, hi + ext, -half, half));
+    if (room) bays.push(box(lo + 8, hi - 8, -half, -half + 2.1), box(lo + 8, hi - 8, half - 2.1, half));
+    const common = { hw: 'residential', width: 8, lanes: 2, oneway: false };
+    raw.push({ id: `${u}${v}`, u, v, pts: [a, b], ...common }, { id: `${v}${u}`, u: v, v: u, pts: [b, a], ...common });
+  }
+  const measured = new Map(), g = new DriveGraph();
+  measureStreets(raw, { roads, bays, box: [-600, -600, 600, 600] }, measured);
+  g.add(raw, measured);
+  return g;
+}
+const BASE = [['w', 'j', [-100, 0], [0, 0], null], ['j', 'e', [0, 0], [100, 0], 3.4], ['e', 'f', [100, 0], [220, 0], null]];
+const NORTH = (beyond) => [['j', 'n', [0, 0], [0, 60], 3.4], ['n', 'm', [0, 60], [0, 120], beyond], ['m', 'o', [0, 120], [0, 240], null], ['o', 'p', [0, 240], [120, 240], null]];
+const SOUTH = (on) => [['j', 's', [0, 0], [0, -80], null], ...(on ? [['s', 't', [0, -80], [0, -200], null]] : [])];
+function aside(list, held = []) {
+  const g = grid([...BASE, ...list]), traffic = new Traffic(g, new Scene(), rng(3), 0);
+  const on = g.byId.get('wj'), next = g.byId.get('je');
+  assert(narrowOf(next) && !narrowOf(on), 'the street east is narrow, the one it is on wide');
+  const route = new Route(g, on, 85, rng(5), false);
+  route.follow([next]); route.plan = null; route.extend();
+  const car = new Car('hatch', rng(1), -15, 0, 0);
+  car.mode = 'traffic';
+  const a = { car, route, speed: 0, stuck: 0, jam: 0, ignore: 0, cruise: 1, off: 0 };
+  traffic.agents.push(a);
+  const holders = new Map(), waiters = new Map(), other = {};
+  for (const id of held) for (const r of narrowOf(g.byId.get(id)).edges) holders.set(r.key, [{ id: r.id, w: 1.8, by: other }]);
+  const before = route.legs.flatMap((l) => l.edge ? [l.edge.id] : []);
+  const ok = traffic.turnAside(a, next, car.spec.W, holders, waiters, () => []);
+  const edges = route.legs.flatMap((l) => l.edge ? [l.edge.id] : []);
+  // (And whether a car coming down from the north could now go into the second street.)
+  const second = g.byId.get('mn') && narrowOf(g.byId.get('mn'));
+  const blocks = second ? !!mayEnter(second, 1.8, other, Infinity, holders, waiters) : null;
+  return { ok, edges, before, claims: (a.claim ?? []).map((h) => `${h.how}:${h.edge}`), blocks };
+}
+{
+  // The way north runs into a second narrow street an oncoming car holds: it stays.
+  let r = aside(NORTH(3.4), ['mn']);
+  assert(!r.ok && r.edges.join() === r.before.join() && !r.claims.length, `blocked beyond: stays put (${JSON.stringify(r)})`);
+  // Clear: it takes both narrow streets and the wide one after, and holds both narrow ones.
+  r = aside(NORTH(3.4));
+  assert(r.ok && r.edges.slice(1, 4).join() === 'jn,nm,mo', `clear way north: ${r.edges.join()}`);
+  assert(r.claims.join() === 'aside:jn,aside:nm' && r.blocks, `clear way north: holds both narrow streets (${r.claims.join()})`);
+  // The narrow street north leads straight to a wide one: only it is held.
+  r = aside(NORTH(null));
+  assert(r.ok && r.edges.slice(1, 3).join() === 'jn,nm' && r.claims.join() === 'aside:jn', `narrow then wide: ${r.edges.join()}, ${r.claims.join()}`);
+  // A wide dead end isn't a way out (it would come back to the same junction).
+  r = aside(SOUTH(false));
+  assert(!r.ok && r.edges.join() === r.before.join(), `wide dead end: stays put (${r.edges.join()})`);
+  // A wide street on: it goes that way, holding nothing.
+  r = aside(SOUTH(true));
+  assert(r.ok && r.edges[1] === 'js' && !r.claims.length, `wide way south: ${r.edges.join()}, ${r.claims.join()}`);
+  // Both: the wide street first.
+  r = aside([...NORTH(3.4), ...SOUTH(true)]);
+  assert(r.ok && r.edges[1] === 'js' && !r.claims.length, `wide way first: ${r.edges.join()}`);
+  console.log('Turning aside: stays put when the way on is held or a dead end, else holds the whole way to a wide street');
+}
 console.log(`Narrow meeting checks passed (${rows} meetings)`);
