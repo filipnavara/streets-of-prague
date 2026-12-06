@@ -3402,6 +3402,17 @@ async function main() {
       ctl.run ||= mag > 0.9;
       ctl.aim = null;
     }
+    // Seen from behind a vehicle (first and third person, or the map turning with the car),
+    // up on the screen is wherever it points, not north, so the stick is a steering wheel:
+    // across steers (touch.ts sets the gas for "Stick only"). Driving a tram, it picks the
+    // way at the next junction relative to the tram's nose.
+    const wheel = !!eyes || (headingUpOn() && !testkit?.cam);
+    if (wheel && ctl.aim && (inCar || inHeli)) {
+      ctl.turn = -Math.cos(ctl.aim.h) * ctl.aim.mag;
+      ctl.aim = null;
+    } else if (wheel && ctl.aim && ride.driving && ride.v) {
+      ctl.aim = { h: ride.v.parts[0].ang + ctl.aim.h - Math.PI / 2, mag: ctl.aim.mag };
+    }
     // On a tram, Shift speeds up the ride: the whole world runs faster, in steps short
     // enough for the physics.
     // At a tram stop, hold Space to wait: the same speed-up, until a tram is close.
@@ -4114,7 +4125,7 @@ async function main() {
     }
     const stealLabel = busRide.on ? 'Take over the bus' : 'Take over the tram', stealBtn = $('t-steal');
     if (stealBtn.dataset.t !== stealLabel) { stealBtn.dataset.t = stealLabel; stealBtn.textContent = t(stealLabel); }
-    touch.update({ car: inCar || inHeli, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? (station.train ? 'Train' : 'Metro') : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
+    touch.update({ car: inCar || inHeli, wheel, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? (station.train ? 'Train' : 'Metro') : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
     // (Nothing to count yet: no line.)
     show('tally', [stats.wrecked ? tn(stats.wrecked, '{n} car wrecked|{n} cars wrecked') : '', stats.busted ? t('busted {n}×', { n: stats.busted }) : '', stats.wasted ? t('wasted {n}×', { n: stats.wasted }) : ''].filter(Boolean).join(' · '));
     // Wanted stars: they blink while the police have lost sight of you.

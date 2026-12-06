@@ -995,7 +995,11 @@ The metro ride uses its overhead cutaway camera.
 - **On a phone or tablet** on-screen controls appear (add `?touch` to get them on a
   desktop). The left thumb has a round stick: on foot, push it the way you want to go
   and you walk there (a full push runs); in the car, point it the way you want to
-  drive on screen and the car steers round to it (reversing, the back follows it). Put
+  drive on screen and the car steers round to it (reversing, the back follows it). In
+  first and third person, where the camera turns with the car, the stick is a steering
+  wheel instead: push across to steer, and with "Stick only", up drives on and down brakes,
+  then backs up; driving a tram, it picks the way at the next junction relative to the
+  tram's nose. Put
   your thumb down away from the stick and the stick moves under it. In the car, lane
   assist is a toggle above the stick, showing the speed limit it keeps to while it's
   on; the right thumb has the gas and brake (roll from one to the other without
@@ -1385,7 +1389,8 @@ The metro ride uses its overhead cutaway camera.
   out of a car blends from one camera to the other. These cameras ease with critically
   damped springs, so they move the same at any frame rate (`src/followCamera.ts`). On foot it plays like a
   first-person game: the mouse turns you, W/S walk the way you look and A/D step sideways (`t.eyes = { yaw, pitch }` in
-  scripts). The left stick walks forward, back or sideways relative to the view. On a
+  scripts). The left stick walks forward, back or sideways relative to the view, and in a
+  car or helicopter it steers like a wheel (on the map it points the way to go). On a
   controller the right stick looks around. On a touchscreen, drag the street with your
   free thumb. In open space the third-person camera shows your feet at its neutral
   pitch. Next to a wall, the lens lowers toward your shoulder as it moves in.
