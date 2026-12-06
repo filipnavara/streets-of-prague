@@ -338,7 +338,12 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   the front half of its outline for 46 m (a 6 m step where its street fell to the plaza). A
   road tunnel's face has the streets running out of it in its terrace; a footway's
   doesn't, since its terrace is the forecourt on the road's side: Mezi Vodami runs past an
-  underpass's mouth there, and with it in the terrace its carriageway was bent 2 m.
+  underpass's mouth there, and with it in the terrace its carriageway was bent 2 m. A face's
+  ramp and terrace move no car street (the surveyed ones or the map's carriageways) but,
+  behind a road tunnel's face, its own (`own_lane`): a primary link crossing over a
+  service road's tunnel at Florenc was lifted where it came within `REACH` of the face and
+  stepped 3-4 m where it left, and a trunk link over Brusnický tunel without surveyed
+  kerbs was pulled 4 m down at the face's foot.
 - Stairs on a bridge (Železniční most at Výtoň, folded back beside the deck they come
   down from) are steeper and narrower than the lattice can hold: in the deck's level
   they pulled its last points 1.8 m down, and on a level of their own (tried 6 October

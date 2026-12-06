@@ -35,7 +35,7 @@ class PortalFace(unittest.TestCase):
         self.assertIsNone(dtm.portal_face(self.line, slope))
 
     def test_wall_across_the_way_low_side_out_of_the_tunnel(self):
-        (line, low, top), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=9.0))
+        (line, low, top, _), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=9.0))
         self.assertEqual((low, top), (1, True))
         (x0, y0), (x1, y1) = line.coords
         self.assertAlmostEqual(x0, 5.0)
@@ -47,9 +47,9 @@ class PortalFace(unittest.TestCase):
         self.assertLess(left[0], 0)
 
     def test_at_least_the_tunnels_width_and_at_most_face_wide_past_it(self):
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=1.0))
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=1.0))
         self.assertAlmostEqual(line.length, 8.0 + 2 * dtm.FACE_SIDE)
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0))
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0))
         self.assertAlmostEqual(line.length, 8.0 + 2 * (dtm.FACE_SIDE + dtm.FACE_WIDE))
 
     def test_face_stops_where_the_ground_in_front_is_as_high(self):
@@ -58,7 +58,7 @@ class PortalFace(unittest.TestCase):
         def at(xy):
             xy = np.asarray(xy)
             return np.where((xy[:, 0] < 5.0) & (np.abs(xy[:, 1]) < 9.0), 180.0, 190.0)
-        (line, _, _), = dtm._faces([(self.line, 8.0)], at)
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], at)
         ys = sorted(y for _, y in line.coords)
         self.assertAlmostEqual(ys[0], -8.0)  # (the last metre-step still over the trench)
         self.assertAlmostEqual(ys[1], 8.0)
@@ -66,7 +66,7 @@ class PortalFace(unittest.TestCase):
     def test_face_stops_at_another_carriageway_not_at_its_own(self):
         own = (self.line, 4.0)
         beside = (shapely.LineString([(-50, 12), (50, 12)]), 3.0)  # a slip road beside the mouth
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0), streets=[own, beside])
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0), streets=[own, beside])
         ys = sorted(y for _, y in line.coords)
         self.assertAlmostEqual(ys[1], 9.0)  # (up to the slip road's lane, from y = 9)
         self.assertAlmostEqual(ys[0], -(4.0 + dtm.FACE_SIDE + dtm.FACE_WIDE))
@@ -76,7 +76,7 @@ class PortalFace(unittest.TestCase):
         # from the face's middle: not the tunnel's own road, so the face stops at it.
         across = (shapely.LineString([(-20, 30), (30, -20)]), 3.0)
         for walking in (False, True):
-            (line, _, _), = dtm._faces([(self.line, 3.0, walking)], hill(5.0), streets=[across])
+            (line, _, _, _), = dtm._faces([(self.line, 3.0, walking)], hill(5.0), streets=[across])
             self.assertLess(line.intersection(across[0].buffer(across[1], cap_style="flat")).length, 1e-6, walking)
             self.assertGreater(line.length, 1.0, walking)
 
@@ -86,11 +86,11 @@ class PortalFace(unittest.TestCase):
         along = (self.line, 4.0)
         self.assertEqual(dtm._faces([(self.line, 3.0, True)], hill(5.0), streets=[along]), [])
         beside = (shapely.LineString([(-50, 9), (50, 9)]), 4.0)
-        (line, _, _), = dtm._faces([(self.line, 3.0, True)], hill(5.0), streets=[beside])
+        (line, _, _, _), = dtm._faces([(self.line, 3.0, True)], hill(5.0), streets=[beside])
         self.assertLess(line.intersection(beside[0].buffer(4.0, cap_style="flat")).length, 1e-6)
 
     def test_face_kept_inside_osms_portal_off_the_street_up_to_it(self):
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(-4.0))
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(-4.0))
         self.assertAlmostEqual(line.coords[0][0], dtm.FACE_IN)
 
     def test_no_face_by_a_drawn_floor(self):
@@ -109,7 +109,7 @@ class PortalFace(unittest.TestCase):
     def test_a_footways_terrace_is_its_forecourt(self):
         # Žižkovský tunel: on the hill's side, the face's terrace ran across the railway
         # on the embankment over the tunnel.
-        (_, low, top), = dtm._faces([(self.line, 4.0, True)], hill(5.0, wide=9.0))
+        (_, low, top, _), = dtm._faces([(self.line, 4.0, True)], hill(5.0, wide=9.0))
         self.assertEqual((low, top), (1, False))
 
 

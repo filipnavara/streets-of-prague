@@ -1200,8 +1200,10 @@ def own_lane(lane, line, own, u, walking):
 
 
 def _faces(portals, at, floors=(), streets=()):
-    """The walls across the tunnels' mouths (see FACE_RISE): [(line, low, True)], as
-    _drawn's, the road on the lower side. `portals`: (line, width), each line running
+    """The walls across the tunnels' mouths (see FACE_RISE): [(line, low, road, own)], as
+    _drawn's, the road on the lower side; `road`: a road tunnel's, not a footway's; `own`:
+    its own carriageway out of the mouth (`own_lane`), the only street whose points behind
+    the face take the top's heights, or None. `portals`: (line, width), each line running
     into its tunnel from where it comes out on the ground, local metres; `streets`: the
     car streets as (line, half width), where a face stops."""
     floors = [f for f in floors if not f.is_empty]
@@ -1258,7 +1260,10 @@ def _faces(portals, at, floors=(), streets=()):
                 if not parts:
                     continue
                 face = min(parts, key=lambda g: g.distance(shapely.Point(p)))
-        out.append((face, 1, not (walk and walk[0])))
+        walking = bool(walk and walk[0])
+        mine = [lanes[o] for o in lane_tree.query(own, predicate="intersects")
+                if own_lane(lanes[o], kept[o][0], own, u, walking)] if lane_tree is not None else []
+        out.append((face, 1, not walking, shapely.union_all(mine) if mine else None))
     return out
 
 
@@ -2021,16 +2026,18 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     cuttings = _cuttings(bridge_ways, streets, at)
     faces = _faces(portals, at, list(floors), streets)
 
-    def mark(strip, leave=None, least=4.0, streets_too=False):
+    def mark(strip, leave=None, least=4.0, streets_too=False, own=None):
         """A wall's strip as the next terrace, off the car streets, the water and the
         terraces so far; whether anything of it was left. `leave(gi, gj)`: the lattice
         points inside it not to mark; `least`: m², smaller pieces are dropped;
-        `streets_too`: the car streets in it stay (a floor: see terrain_floors.json)."""
+        `streets_too`: the car streets in it stay (a floor: see terrain_floors.json); `own`:
+        the one that stays (a road tunnel's own street behind its face)."""
         nonlocal off_streets
         hits = lane_tree.query(strip, predicate="intersects") if lane_tree is not None and not streets_too else []
         if len(hits):
             was = strip.area
-            strip = strip.difference(shapely.union_all(lanes[hits]))
+            cut = shapely.union_all(lanes[hits])
+            strip = strip.difference(cut if own is None else cut.difference(own))
             off_streets += was - strip.area
         if water is not None and water.intersects(strip):
             strip = strip.difference(water)
@@ -2090,7 +2097,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     # for a footway's: its terrace is the forecourt on the road's side, and the car streets
     # there stay as they are (with them in it, Mezi Vodami's carriageway beside an
     # underpass's mouth was bent 2 m, December 2026); like a road tunnel's, no strip on top.
-    for line, low, top, lifts in [(shapely.LineString(run), low, False, False) for run, low in _retaining(walls, at, dry)] + [(*w, True) for w in _drawn(drawn, at)] + [(*w, False) for w in cuttings] + [(*w, "top" if w[2] else "walk") for w in faces]:
+    for line, low, top, lifts, own in [(shapely.LineString(run), low, False, False, None) for run, low in _retaining(walls, at, dry)] + [(*w, True, None) for w in _drawn(drawn, at)] + [(*w, False, None) for w in cuttings] + [(line, low, road, "top" if road else "walk", own) for line, low, road, own in faces]:
         wall_lines.append(line)
         bx0, by0, bx1, by1 = line.bounds
         ia, ib = max(0, int(np.floor((bx0 - ramp.reach - x_of(0)) / step))), min(grid.shape[1] - 1, int(np.ceil((bx1 + ramp.reach - x_of(0)) / step)))
@@ -2127,13 +2134,22 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
             # came last, points at the foot stood at the height of the top (400 spikes,
             # most of them round Vyšehrad).
             ok = ~np.isnan(h) & (below | ~lowered[gj, gi])
-            if lifts == "top":
-                ok &= ~below | ~street[gj, gi]
+            if lifts in ("top", "walk"):
+                # A mouth's face moves no car street but, behind it, the tunnel's own: one
+                # crossing over the tunnel was lifted where it came within REACH and
+                # stepped where it left (primary_link at Florenc over a service road's
+                # tunnel, 3-4 m), and one without surveyed kerbs (so off `street`) was
+                # pulled 4 m down at the face's foot (a trunk link over Brusnický tunel).
+                lane = street[gj, gi].copy()
+                if lane_tree is not None:
+                    lane[lane_tree.query(shapely.points(p), predicate="within")[0]] = True
+                mine = shapely.contains_xy(own, p[:, 0], p[:, 1]) if own is not None else np.zeros(len(gi), dtype=bool)
+                ok &= ~lane | (~below & mine)
             grid[gj[ok], gi[ok]] = h[ok]
             lowered[gj[ok & below], gi[ok & below]] = True
             wall_points += int(ok.sum())
         # (A drawn wall's terrace is on top: the street at its foot isn't stepped.)
-        foot = mark(line.buffer(ramp.strip * (-low if top else low), single_sided=True).buffer(0), streets_too=lifts == "top")
+        foot = mark(line.buffer(ramp.strip * (-low if top else low), single_sided=True).buffer(0), own=own if lifts == "top" else None)
         if foot:
             wall_length += line.length
         if TOP_STRIP and not top and not lifts:
@@ -2331,4 +2347,4 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
             "kept_by_hand": kept, "cut_streets": cuts, "retaining_walls": len(strips) - cuts - wall_tops, "wall_tops": wall_tops, "street_cells": freed, "retaining_metres": round(wall_length), "cuttings": len(cuttings), "portal_faces": len(faces), "terrace_off_streets_m2": round(off_streets), "wall_points": wall_points, "floor_points": floor_points, "floor_rim": floor_rim, "lone_points": lone_points,
             "changed": int(changed.sum()), "mean_change": float(np.abs(grid - bare)[changed].mean()) if changed.any() else 0.0,
             "labels": labels, "terraces": outlines, "terrace_ids": ids, "soft_edges": soft_edges,
-            "faces": [line for line, _, _ in faces]}
+            "faces": [line for line, *_ in faces]}
