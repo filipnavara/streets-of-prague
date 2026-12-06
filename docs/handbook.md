@@ -2592,6 +2592,28 @@ record the measurements, merge decisions and pending landmark asset activation.
   street's spawn weight once for that pass (`src/spawn.ts`). Cars still check the
   current traffic before each placement, and pavement-driving cars are gathered
   before each pedestrian-obstacle step.
+- **Narrow streets.** Where a two-way street has under 4.6 m to drive in, between the
+  kerbs or between the parked cars, the traffic keeps to the middle and slows with the
+  width, from 30 km/h at 4.6 m to 18 km/h at 3 m (`narrowSpeed` in `src/network.ts`).
+  Two vehicles meeting on such a street pass each other at 12 km/h where there is room
+  for both, 20 cm or more between them. Where there isn't (two cars with about 4.3 m
+  between the parked cars, a bus and a car with 5 m), they take turns
+  (`src/narrowRuns.ts`). A car about to drive along narrow streets claims them, as far
+  as the next street it could wait on or 150 m, and one coming the other way that
+  couldn't pass it waits at the end of the street before until it is through. Once a
+  car waits for an oncoming one, no more go in behind the first. A car that has
+  waited a few seconds turns down another street instead if it is going nowhere in
+  particular (not a bus, a taxi on a job, a lorry), which also keeps two cars in a grid of narrow
+  streets from each waiting for the street the other holds. Only one car at a time
+  goes into a narrow dead end, as it has to come back out. Your car standing in the
+  street, or coming the other way, and a wrecked car are waited for too. Someone stuck
+  behind a car that stands still for no reason it can see (not at a light, a bus stop
+  or in a moving queue) goes in anyway after 20 s, and `Traffic.narrowEscapes` counts
+  how often. This came from the AI council (topic 9);
+  `node scripts/check-narrow-meeting.mjs` drives two vehicles at each other on streets
+  from 2.9 to 5.4 m and two into a dead end. Swerving round something keeps within the
+  surveyed kerbs, empty bays included, and a car ahead of a siren pulls over only where
+  the room between the parked cars lets it by, both rather than OSM's width tag.
 - **Crowds.** The busier the streets around you, the more people: 500 to 600 round the
   Old Town Square and on Charles Bridge, a couple of hundred in Vinohrady or on a
   housing estate, a few dozen on the edge of town. They come and go out of sight as
@@ -3488,6 +3510,11 @@ that two versions of the roof builder can be compared.
   flashing amber at night.
 - **Traffic** without lights only gives way to the right and steers around others.
   The lane assist sometimes clips a corner.
+- **Narrow streets.** Cars take turns only at the ends of a narrow stretch; they never
+  pull into a gap between parked cars or a driveway to let someone by, and a car that
+  has gone in can't back out. A street keeps one width along its length, so a pinch
+  part of the way along doesn't count. Buses on streets with under 5 m between
+  the parked cars stop at each car and edge past it, as they did before.
 - **Crowded narrow pavements jam.** Where many people come both ways along a pavement too
   narrow to pass (the south side of Karlova at midday), they can stand blocking each other
   for minutes instead of stepping into the empty street. A tour group caught in such a jam

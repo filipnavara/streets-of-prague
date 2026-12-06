@@ -2,8 +2,10 @@ import { BusRun, busAt, busStart, busType } from './buses.ts';
 import type { BusLine } from './buses.ts';
 import { COURIER_BOXES, Car, randomType } from './car.ts';
 import { courierLook, randomLook } from './figures.ts';
-import { MAIN_ROADS, Route, clamp, roadWeight } from './network.ts';
+import { MAIN_ROADS, Route, clamp, meets, roadWeight } from './network.ts';
 import { carriagewayWidth } from './laneMiddle.ts';
+import { MEET_GAP, MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoom, runAhead, streetKey } from './narrowRuns.ts';
+import type { Run, RunEdge, Turn } from './narrowRuns.ts';
 import type { DriveEdge, DriveGraph } from './network.ts';
 import { levelOnLane, roadHint } from './roadLevels.ts';
 import type { Signals } from './signals.ts';
@@ -48,6 +50,20 @@ export interface TrafficAgent {
   // How long it has heard a siren near (s), and how long this driver takes to notice one.
   heard?: number;
   notice?: number;
+  // Taking turns on narrow streets (narrowRuns.ts). The streets it has claimed to drive
+  // along, by edge id, with the street's key and, once it has left one, how far it had
+  // driven then (`odo`: its rear is clear a car's length on). The run it is waiting to go
+  // into, since when (Traffic.tick), and how long whoever it waits for has stood still
+  // for no reason it can see (not at a light, a bus stop or behind something moving).
+  // (`how` it was taken, for the checks: free, on it already, siren, after waiting.)
+  claim?: { id: string; key: string; out?: number; how?: string; tick?: number }[];
+  runWait?: { ids: string[]; keys: string[]; since: number; still: number; why?: string; by?: TrafficAgent };
+  odo?: number;
+  // This frame: held at a light, and the car of the queue it is stopped behind.
+  heldNow?: boolean;
+  behindOf?: TrafficAgent;
+  // Whether you or a wreck stood in the run it waits for when it last looked (Traffic.tick).
+  seen?: { tick: number; run: string; blocked: boolean };
 }
 
 // How busy the main roads are at each hour (0 = free-flowing, 1 = the slowest hour of
@@ -185,6 +201,12 @@ export class Traffic {
   // Emergency vehicles with their sirens on (main.ts sets them each frame): cars in front
   // of one move over to let it by.
   emergency: { x: number; y: number; h: number; vx: number; vy: number; gz?: number }[] = [];
+  // Frames run (for who has waited longest at a narrow street), and how often a car
+  // waiting at one has given up on a holder that stood still and gone in anyway.
+  tick = 0;
+  narrowEscapes = 0;
+  private holders = new Map<string, (Turn & { by: TrafficAgent })[]>();
+  private waiters = new Map<string, (Turn & { by: TrafficAgent; since: number })[]>();
   // A driver sounding the horn at you; `long` after a few short ones.
   onHonk?: (car: Car, long: boolean) => void;
   private kerbAgents: TrafficAgent[] = [];
@@ -230,6 +252,13 @@ export class Traffic {
       const p = edge.path.at(s);
       if (avoid && !avoid(p.x, p.y, edge, s)) continue;
       if (this.agents.some((a) => Math.hypot(a.car.x - p.x, a.car.y - p.y) < (bus ? 20 : lorry ? 24 : 12))) continue;
+      // Not on a narrow street with a car on it, or holding it, that it couldn't pass
+      // (narrowRuns.ts): going either way, as one going the same way may be about to turn
+      // round at a dead end.
+      if (meets(edge)) {
+        const key = streetKey(edge), w = bus || lorry ? 2.55 : 1.9;
+        if (this.agents.some((a) => meetRoom(edge, w, a.car.spec.W) < MEET_GAP && (a.claim?.some((h) => h.key === key) || streetKey(a.route.head) === key))) continue;
+      }
       // Some of the ordinary bikes and mopeds are delivery couriers, with a box on their back.
       const box = ordinary && !lorry && (kind === 'bike' ? r() < 0.5 : kind === 'moto' && r() < 0.35) ? COURIER_BOXES[Math.floor(r() * COURIER_BOXES.length)] : undefined;
       const car = new Car(kind, r, p.x, p.y, p.ang, undefined, box);
@@ -312,6 +341,66 @@ export class Traffic {
     return this.kerbAgents.some((a) => Math.abs(a.car.x - x) < d && Math.abs(a.car.y - y) < d);
   }
 
+  // Whether `b`, holding a narrow street, stands still for a reason: it moves, waits at a
+  // light, stands at a bus stop or a taxi's stop, or is in a queue behind one that does.
+  private explained(b: TrafficAgent) {
+    for (let i = 0, x: TrafficAgent | undefined = b; x && i < 8; i++, x = x.behindOf) {
+      if (x.speed > 0.3 || x.heldNow || (x.bus?.dwell ?? 0) > 0 || x.stop) return true;
+    }
+    return false;
+  }
+
+  // A car that has waited a few seconds to go into narrow street `next` from the street
+  // it is on takes another street there instead, one it may go into now, if it is going
+  // nowhere in particular (not a bus on its line, a taxi on a job, a lorry). In a grid of
+  // narrow streets two cars may each be waiting for the street the other holds.
+  private turnAside(a: TrafficAgent, next: DriveEdge, w: number, holders: Map<string, (Turn & { by: TrafficAgent })[]>, waiters: Map<string, (Turn & { by: TrafficAgent; since: number })[]>) {
+    const r = a.route, on = r.leg.edge;
+    if (!on || a.bus || a.stop || a.hired || r.plan || r.pick || r.legs[2]?.edge !== next) return false;
+    const opts = (this.g.out.get(on.v) || []).filter((f) => f !== on.twin && f !== next 
+      && (!meets(f) || !mayEnter({ edges: [{ id: f.id, key: streetKey(f), edge: f, at: 1 }], wait: 1 }, w, a, Infinity, holders, waiters)));
+    if (!opts.length) return false;
+    const f = opts[Math.floor(this.r() * opts.length)];
+    r.follow([f]);
+    r.plan = null;
+    r.extend();
+    // (Holding the street it turns into at once: none may take it while it gets there.)
+    if (meets(f)) {
+      (a.claim ??= []).push({ id: f.id, key: streetKey(f), how: 'aside', tick: this.tick });
+      push(holders, streetKey(f), { id: f.id, w, by: a });
+    }
+    return true;
+  }
+
+  // Whether your car (standing, or coming the other way) or a wrecked one stands in the narrow
+  // run `a` is about to go into; looked at every few frames.
+  private occupied(a: TrafficAgent, run: Run, near: (x: number, y: number, radius: number) => ArrayLike<Obstacle>) {
+    const key = run.edges[0].id;
+    if (a.seen && a.seen.run === key && this.tick - a.seen.tick < 10) return a.seen.blocked;
+    let blocked = false;
+    for (const { edge } of run.edges) {
+      if (blocked) break;
+      const cw = carriagewayWidth(edge), rel = edge.laneOffset - edge.middle, path = edge.path;
+      for (let s = 0; s <= path.length && !blocked; s += 8) {
+        const p = path.at(Math.min(s, path.length)), hx = Math.cos(p.ang), hy = Math.sin(p.ang), found = near(p.x, p.y, cw / 2 + 4);
+        for (let i = 0; i < found.length; i++) {
+          const o = found[i];
+          if (o.z !== undefined && a.car.gz !== undefined && Math.abs(o.z - a.car.gz) > 3) continue;
+          // Across the street from its middle.
+          const across = (o.x - p.x) * hy - (o.y - p.y) * hx + rel, along = Math.hypot(o.x - p.x, o.y - p.y);
+          if (along > 6 || Math.abs(across) > cw / 2) continue;
+          const v = Math.hypot(o.vx, o.vy), toward = (o.vx * hx + o.vy * hy) < -1;
+          // (Your car: on foot you are walked round as before.)
+          if (o.kind === 'player' && o.car && (v < 0.3 || toward)) blocked = true;
+          else if (o.kind === 'car' && o.car?.mode === 'loose' && v < 0.3 && Math.abs(across) < cw / 2 - 0.3) blocked = true;
+          if (blocked) break;
+        }
+      }
+    }
+    a.seen = { tick: this.tick, run: key, blocked };
+    return blocked;
+  }
+
   release(agent: TrafficAgent, crashed = false) {
     // Leaving the lane simulation does not remove a seated driver. Riders are thrown off separately.
     if (crashed && !agent.car.two) agent.car.entryDriver = true;
@@ -375,6 +464,25 @@ export class Traffic {
       if (Math.abs(a.off) > 0.3) out.add(a.car);
       this.mergeAgents.set(a.car, a); this.mergeOrder.set(a.car, i);
     }
+    // Who holds and who waits for which narrow streets, this frame. A claim on a street
+    // ends a car's length after the car has left it.
+    this.tick++;
+    const holders = this.holders, waiters = this.waiters;
+    holders.clear(); waiters.clear();
+    for (const a of this.agents) {
+      if (a.claim) {
+        const odo = a.odo ?? 0, legs = a.route.legs;
+        a.claim = a.claim.filter((h) => {
+          if (legs.some((l) => l.edge?.id === h.id)) { h.out = undefined; return true; }
+          h.out ??= odo;
+          return odo - h.out < a.car.spec.L + 2;
+        });
+        if (!a.claim.length) a.claim = undefined;
+        else for (const h of a.claim) push(holders, h.key, { id: h.id, w: a.car.spec.W, by: a });
+      }
+      const q = a.runWait;
+      if (q) for (let i = 0; i < q.keys.length; i++) push(waiters, q.keys[i], { id: q.ids[i], w: a.car.spec.W, by: a, since: q.since });
+    }
     for (const a of this.agents) {
       this.mergeMemo.clear();
       const c = a.car, L = c.spec.L, W = c.spec.W;
@@ -410,14 +518,19 @@ export class Traffic {
       // one after a wait (`ignore`), it edges by at a crawl and nudges it aside.
       let nudge = Infinity;
       // How far it may pull out of its lane, left and right: never far, and within the
-      // street (on a street it knows), between the parked cars where they line it.
+      // street (on a street it knows), up to the kerbs where the survey has them.
       const cw = edge ? carriagewayWidth(edge) : 0, rel = edge ? edge.laneOffset - edge.middle : 0;
       const roomL = edge ? rel + cw / 2 - W / 2 : SWERVE, roomR = edge ? cw / 2 - rel - W / 2 : 0.5;
-      const left = Math.min(SWERVE, roomL), right = Math.min(SWERVE, Math.max(0, roomR));
+      // (Swerving, it may use an empty parking bay: the parked cars are in its way anyway.)
+      const kerbs = edge?.carriageway?.kerbs;
+      const left = Math.min(SWERVE, kerbs ? rel + kerbs[1] - W / 2 : roomL), right = Math.min(SWERVE, Math.max(0, kerbs ? kerbs[0] - rel - W / 2 : roomR));
       // Where it keeps across its lane: in the middle of it, unless it is too wide for it
       // (a bus on a narrow street), when it keeps over towards the middle of the street,
       // or in the middle where it fills the street.
       const nominal = roomR >= 0 ? 0 : roomL + roomR >= 0 ? roomR : (roomR - roomL) / 2;
+      // Passing an oncoming vehicle with little room on a narrow street (narrowRuns.ts).
+      const narrowHere = !!edge && meets(edge), claimed = !!a.claim;
+      let meetSlow = false;
       const sides = a.passSide ??= new Map(), seen = this.seenSides;
       seen.clear();
       const found = near(c.x, c.y, reach + 8);
@@ -524,6 +637,11 @@ export class Traffic {
         const inPath = Math.abs(side) < W / 2 + o.r + 0.25;
         // (On a one-way street, what comes the other way is on another carriageway.)
         if (o.kind === 'car' && ov > 1 && (o.vx * fx + o.vy * fy) / ov < -0.5 && lat < 0.5 && lat > -6 && !a.route.head.oneway) oncoming = true;
+        if (o.car?.mode === 'traffic' && Math.cos(o.car.h - c.h) < -0.5) {
+          if (edge && narrowHere && ahead < 25 && Math.abs(side) < 4 && meetRoom(edge, W, o.car.spec.W) < MEET_SLOW) meetSlow = true;
+          // Coming out of a narrow street it holds, past a car waiting in its own lane to go in.
+          if (claimed && ov < 0.3 && Math.abs(side) > 0.8) continue;
+        }
         // Out of its lane, it goes on past a car coming the other way that has stopped
         // for it, so long as they don't touch.
         if (out.has(c) && o.car?.mode === 'traffic' && Math.cos(o.car.h - c.h) < -0.5 && Math.abs(side) > W / 2 + o.r) continue;
@@ -540,7 +658,8 @@ export class Traffic {
             // past it would put both cars in the same place when their lanes meet.
             const driver = o.car?.mode === 'traffic' ? this.agents.find((b) => b.car === o.car) : undefined;
             const on = driver?.route.leg.edge, current = a.route.leg.edge;
-            const next = a.route.legs.find((l) => l.edge && l.edge.id !== current?.id)?.edge;
+            // (Not the way back at a dead end, where it turns round.)
+            const next = a.route.legs.find((l) => l.edge && l.edge.id !== current?.id && l.edge !== current?.twin)?.edge;
             // A streamed-out lane can still be in a route when a new copy loads.
             if ((!on || (on.id !== current?.id && on.id !== next?.id)) && !(merge > 0)) continue;
           }
@@ -655,12 +774,50 @@ export class Traffic {
         }
       }
       // Stopping at a red light (and at amber, if it can do so easily).
-      let held = false;
+      let held = false, lightAt = Infinity;
       if (this.signals) {
-        const light = this.signals.ahead(a.route, L / 2, a.speed, a.reckless);
+        const light = lightAt = this.signals.ahead(a.route, L / 2, a.speed, a.reckless);
         held = this.signals.held;
         if (light < Infinity) target = Math.min(target, Math.sqrt(2 * 3 * Math.max(0, light - 0.3)));
       }
+      a.heldNow = held;
+      // Taking turns on narrow streets (narrowRuns.ts): before one it couldn't pass an
+      // oncoming vehicle on, it waits at the end of the street before until that one is
+      // through; going in, it claims the whole run. Past one with a little room, slowly.
+      a.odo = (a.odo ?? 0) + a.speed * dt;
+      let runWait: TrafficAgent['runWait'];
+      const narrowRun = runAhead(a.route, L);
+      if (narrowRun) {
+        // Those it is on or turning into it holds whatever (too late to wait); the rest,
+        // from the first it doesn't hold yet, it goes into when it may.
+        const mine = a.claim, holds = (r: RunEdge) => !!mine?.some((h) => h.id === r.id);
+        const take = (list: RunEdge[], how: string) => { for (const r of list) { (a.claim ??= []).push({ id: r.id, key: r.key, how, tick: this.tick }); push(holders, r.key, { id: r.id, w: W, by: a }); } };
+        take(narrowRun.edges.filter((r) => r.at === 0 && !holds(r)), 'on');
+        const k = narrowRun.edges.findIndex((r) => r.at > 0 && !holds(r));
+        const fresh = k < 0 ? [] : narrowRun.edges.slice(k).filter((r) => !holds(r));
+        // (Its front, a bus's a little ahead of where it is on its lane.)
+        const front = fresh.length ? fresh[0].at - L / 2 - (c.spec.heavy ? (c.spec.wheelbase ?? 6) * 0.42 : 0) - 1 : Infinity;
+        if (fresh.length && front < a.speed * a.speed / 6 + 10 && !(lightAt < front + 2)) {
+          const part = { edges: fresh, wait: fresh[0].at };
+          const since = a.runWait?.since ?? this.tick;
+          const siren = hearing && behind < Infinity;
+          const no = siren ? null : mayEnter(part, W, a, since, holders, waiters);
+          const occupied = !siren && !no && this.occupied(a, part, near);
+          let still = a.runWait?.still ?? 0;
+          if (no?.wait === 'holder' && !this.explained(no.by)) still += dt;
+          if (!no && !occupied) take(fresh, siren ? 'siren' : 'free');
+          else if (no && still >= PATIENCE) { take(fresh, 'patience'); this.narrowEscapes++; }
+          else if (this.tick - since > 180 && this.turnAside(a, fresh[0].edge, W, holders, waiters)) { /* goes another way */ }
+          else {
+            runWait = { ids: fresh.map((r) => r.id), keys: fresh.map((r) => r.key), since, still, why: no?.wait ?? 'occupied', by: no?.by };
+            for (const r of fresh) push(waiters, r.key, { id: r.id, w: W, by: a, since });
+            target = Math.min(target, Math.sqrt(2 * 3 * Math.max(0, front - 0.3)));
+            held = true;
+          }
+        }
+      }
+      a.runWait = runWait;
+      if (meetSlow) target = Math.min(target, MEET_SPEED);
       if (a.crawl !== undefined) target = Math.min(target, a.crawl);
       // Braking in time for where it has to stop.
       if (a.stop) target = Math.min(target, Math.sqrt(2 * 3 * Math.max(0, a.route.to(a.stop.edge, a.stop.s) - 0.3)));
@@ -673,12 +830,14 @@ export class Traffic {
       if (a.stuck > (a.reckless ? 1.5 : 3.5)) { a.ignore = 1.5; a.stuck = 0; }
       // How long it's been standing in a queue that doesn't move (see main.ts); not
       // one waiting for the lights to change.
-      a.jam = target < 0.3 && blocker && !held ? a.jam + dt : 0;
+      // (And one standing at a narrow street it waits to go into: out of sight after a while, it goes.)
+      a.jam = target < 0.3 && ((blocker && !held) || (!!a.runWait && a.speed < 0.3)) ? a.jam + dt : 0;
       a.ignore = Math.max(0, a.ignore - dt);
       // Held up by you standing in the road (or by your car), or in the queue behind
       // someone who is: a toot after a few seconds, then again and again, longer and
       // longer, until you move. Further back, later and less often, and not everyone.
       const front = blocker?.car?.mode === 'traffic' ? this.mergeAgents.get(blocker.car) : undefined;
+      a.behindOf = front;
       const first = blocker?.kind === 'player';
       if (target < 0.3 && a.speed < 0.3 && (first || !!front?.wait) && !held && !hearing) {
         a.wait = (a.wait ?? 0) + dt;
@@ -787,4 +946,10 @@ export class Traffic {
     // Cars whose street runs off the loaded map just disappear.
     this.agents = this.agents.filter((a) => !a.gone);
   }
+}
+
+function push<V>(m: Map<string, V[]>, k: string, v: V) {
+  const l = m.get(k);
+  if (l) l.push(v);
+  else m.set(k, [v]);
 }

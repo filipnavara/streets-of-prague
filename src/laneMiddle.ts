@@ -32,7 +32,9 @@ const WIDER = 2 * LANE_SHIFT; // m: kerbs at most this much further apart than t
 // A street's carriageway as surveyed along it: its middle line (`pts`, from the edge's
 // start to its end; absent on a piece clipped for paint whose own line is that already),
 // its usual width and how far its middle usually lies right of OSM's line (medians).
-export interface Carriageway { pts?: Point2[]; width: number; middle: number }
+// (`kerbs`: how far the surveyed asphalt reaches from the measured middle, right and
+// left, parking bays included: room to swerve into where a bay stands empty.)
+export interface Carriageway { pts?: Point2[]; width: number; middle: number; kerbs?: [number, number] }
 
 export interface CarriagewayEdge {
   width: number;
@@ -114,7 +116,7 @@ export function measureStreets(list: Measurable[], survey: { roads: Polygons; ba
 
 // The same carriageway seen from the edge the other way.
 export function reversed(c: Carriageway): Carriageway {
-  return { pts: c.pts && [...c.pts].reverse(), width: c.width, middle: -c.middle };
+  return { pts: c.pts && [...c.pts].reverse(), width: c.width, middle: -c.middle, kerbs: c.kerbs && [c.kerbs[1], c.kerbs[0]] };
 }
 
 // The surveyed surfaces round some streets, for measuring across them: the carriageway
@@ -213,10 +215,10 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
   const oneway = !!e.oneway && (e.lanes ?? 1) >= 2, reach = e.width / 2 + WIDER + PARKED.perpendicular;
   const parked = [PARKED[e.park?.[0] ?? ''] ?? 0, PARKED[e.park?.[1] ?? ''] ?? 0];
   // Each side's edge at each point (less its parking), and the surface's width there.
-  const rights: (number | null)[] = [], lefts: (number | null)[] = [], whole: (number | null)[] = [], hits: [number, number, number][] = [];
+  const rights: (number | null)[] = [], lefts: (number | null)[] = [], whole: (number | null)[] = [], his: (number | null)[] = [], los: (number | null)[] = [], hits: [number, number, number][] = [];
   let inner = 0;
   for (const p of at) {
-    rights.push(null); lefts.push(null); whole.push(null);
+    rights.push(null); lefts.push(null); whole.push(null); his.push(null); los.push(null);
     if (p.s < END || p.s > length - END) continue;
     inner++;
     // The surface under the line: where it begins and ends across the street.
@@ -237,11 +239,12 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
       else if (a <= lo + 1 && b > lo) left = Math.min(left, -lo - bayDepth(b - a));
     }
     rights[rights.length - 1] = right; lefts[lefts.length - 1] = left; whole[whole.length - 1] = hi - lo;
+    his[his.length - 1] = hi; los[los.length - 1] = -lo;
   }
   // Where a side road, a driveway or a car park opens off one side, that side's edge
   // jumps out for a few metres: it keeps to what the edge does round it instead.
-  const R = steady(rights), Lf = steady(lefts);
-  const mids: (number | null)[] = [], widths: (number | null)[] = [];
+  const R = steady(rights), Lf = steady(lefts), H = steady(his), Lo = steady(los);
+  const mids: (number | null)[] = [], widths: (number | null)[] = [], kerbR: number[] = [], kerbL: number[] = [];
   let found = 0;
   for (let i = 0; i < at.length; i++) {
     mids.push(null); widths.push(null);
@@ -252,6 +255,7 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
     if (width < 2.5 || (!oneway && width > e.width + WIDER) || Math.abs(middle) > SHIFT) continue;
     mids[i] = middle;
     widths[i] = oneway ? W : width;
+    if (H[i] != null && Lo[i] != null) { kerbR.push(H[i]! - middle); kerbL.push(Lo[i]! + middle); }
     found++;
   }
   if (!inner || found * 2 < inner) return null;
@@ -261,6 +265,7 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
     pts: at.map((p, i) => [p.x + p.rx * mid[i], p.y + p.ry * mid[i]] as Point2),
     width: median(wide),
     middle: median(mid),
+    ...(kerbR.length ? { kerbs: [median(kerbR), median(kerbL)] as [number, number] } : {}),
   };
 }
 

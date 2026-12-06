@@ -164,6 +164,14 @@ export const SINGLE_LANE = 4.6;
 // m/s: 18 km/h with 3 m or less to drive in, up to 30 km/h at SINGLE_LANE. Parked cars
 // narrow a street as much as kerbs do, so this goes by the room between them.
 export const narrowSpeed = (width: number) => clamp(5 + (width - 3) * 2.1, 5, 8.33);
+// Two-way streets on which two vehicles may be too wide to pass each other (a bus and
+// a car up to this width between the parked cars): traffic takes turns along them
+// where they are (narrowRuns.ts).
+export const MEET_WIDTH = 5.6;
+export const meets = (e: DriveEdge) => !e.oneway && !!e.twin && !e.twin.oneway && carriagewayWidth(e) < MEET_WIDTH;
+// How many streets a route looks ahead, and how many while it runs along such streets:
+// far enough to see where they end, so a car waits for an oncoming one before them.
+const AHEAD = 4, AHEAD_NARROW = 16;
 const CAR_ROOM = 1.15; // m: half a car and a quarter of a metre
 const narrow = (e: RawStreetEdge & { carriageway?: Carriageway }) => !e.oneway && carriagewayWidth(e) < SINGLE_LANE;
 
@@ -333,7 +341,9 @@ export class Route {
   get leg() { return this.legs[0]; }
 
   extend() {
-    while (!this.dead && this.legs.filter((l) => l.edge).length < 4) {
+    while (!this.dead) {
+      const n = this.legs.filter((l) => l.edge).length;
+      if (n >= AHEAD_NARROW || (n >= AHEAD && !this.narrowAtEnd())) break;
       const last = this.legs[this.legs.length - 1];
       const e = last.edge;
       if (!e) return;
@@ -349,6 +359,20 @@ export class Route {
       this.legs.push({ path: conn, s0: 0, s1: conn.length, edge: null, turn, speed: Math.min(e.speed, f.speed) });
       this.legs.push({ path: f.path, s0: trim, s1: f.path.length, edge: f });
     }
+  }
+
+  // Whether the route ends on a street two vehicles may not pass each other on, or on
+  // a piece too short to wait on just after one.
+  private narrowAtEnd() {
+    let short = false;
+    for (let i = this.legs.length - 1; i >= 0; i--) {
+      const e = this.legs[i].edge;
+      if (!e) continue;
+      if (meets(e)) return true;
+      if (short || e.path.length >= 12) return false;
+      short = true;
+    }
+    return false;
   }
 
   // The edge being driven along, or the next one while crossing a junction.
