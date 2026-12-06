@@ -5,8 +5,8 @@
 // through. Either way they never drive through each other or the parked cars. A street
 // narrow for a stretch only is taken in turns as a whole (docs/narrow-streets.md), and
 // its lane keeps to the middle and slows only along that stretch.
-// Before this (AI council topic #9) two cars with 3.4 m between the parked cars passed
-// through each other.
+// No car starts on a narrow street. Before this (AI council topic #9)
+// two cars with 3.4 m between the parked cars passed through each other.
 // node scripts/check-narrow-meeting.mjs
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -180,5 +180,21 @@ for (const stagger of [0, 15, -15]) {
   console.log(`Dead end: both back out in ${(frames / 60).toFixed(0)} s, ${(both / 60).toFixed(1)} s both in it, nearest ${gap.toFixed(2)} m apart`);
   assert(back[0] && back[1], 'dead end: both cars come back out');
   assert(gap >= 0 && both === 0, `dead end: one at a time (${(both / 60).toFixed(1)} s together, ${gap.toFixed(2)} m)`);
+}
+// No car starts on a narrow street: one put there held it without the streets ahead, and
+// in a grid of narrow streets two cars then stood face to face where two narrow streets
+// join, each holding the other's street. They start on the wide streets either side.
+for (const room of [3.4, 4.8]) {
+  const g = street(room, 120), traffic = new Traffic(g, new Scene(), rng(7), 0);
+  let on = 0, all = 0;
+  for (let i = 0; i < 300; i++) {
+    const a = traffic.spawn(null);
+    if (!a) continue;
+    all++;
+    if (['bc', 'cb'].includes(a.route.leg.edge.id)) on++;
+    traffic.agents.length = 0;
+  }
+  console.log(`Starting cars, ${room} m between the parked cars: ${on} of ${all} on the narrow street`);
+  assert(all > 200 && on === 0, `${room} m: ${on} of ${all} cars started on the narrow street`);
 }
 console.log(`Narrow meeting checks passed (${rows} meetings)`);

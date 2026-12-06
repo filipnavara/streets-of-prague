@@ -3,7 +3,7 @@ import type { BusLine } from './buses.ts';
 import { COURIER_BOXES, Car, randomType } from './car.ts';
 import { courierLook, randomLook } from './figures.ts';
 import { MAIN_ROADS, Route, clamp, relAt, roadWeight, stretchAt, stretchesOf } from './network.ts';
-import { MEET_GAP, MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoomAt, narrowAt, narrowOf, placeRoom, placeWidth, runAhead, streetKey } from './narrowRuns.ts';
+import { MEET_SLOW, MEET_SPEED, PATIENCE, mayEnter, meetRoomAt, narrowAt, narrowOf, placeWidth, runAhead } from './narrowRuns.ts';
 import type { Run, RunEdge, Turn } from './narrowRuns.ts';
 import type { DriveEdge, DriveGraph } from './network.ts';
 import { levelOnLane, roadHint } from './roadLevels.ts';
@@ -251,14 +251,11 @@ export class Traffic {
       const p = edge.path.at(s);
       if (avoid && !avoid(p.x, p.y, edge, s)) continue;
       if (this.agents.some((a) => Math.hypot(a.car.x - p.x, a.car.y - p.y) < (bus ? 20 : lorry ? 24 : 12))) continue;
-      // Not on a narrow street with a car on it, or holding it, that it couldn't pass
-      // (narrowRuns.ts): going either way, as one going the same way may be about to turn
-      // round at a dead end.
-      const nar = narrowAt(edge, s);
-      if (nar) {
-        const key = streetKey(edge), w = bus || lorry ? 2.55 : 1.9;
-        if (this.agents.some((a) => placeRoom(nar, w, a.car.spec.W) < MEET_GAP && (a.claim?.some((h) => h.key === nar.key) || streetKey(a.route.head) === key))) continue;
-      }
+      // Not on a narrow street (narrowRuns.ts): a car put there would hold it without
+      // having claimed the streets ahead, and in a grid of narrow streets two cars then
+      // stood face to face where two narrow streets join, each holding the street the
+      // other wanted (docs/narrow-streets.md). They come in from its ends instead.
+      if (narrowAt(edge, s)) continue;
       // Some of the ordinary bikes and mopeds are delivery couriers, with a box on their back.
       const box = ordinary && !lorry && (kind === 'bike' ? r() < 0.5 : kind === 'moto' && r() < 0.35) ? COURIER_BOXES[Math.floor(r() * COURIER_BOXES.length)] : undefined;
       const car = new Car(kind, r, p.x, p.y, p.ang, undefined, box);

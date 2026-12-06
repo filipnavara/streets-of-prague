@@ -21,8 +21,6 @@ export const MEET_SPEED = 3.25;
 // a light, a bus stop or behind something moving) before it squeezes past anyway.
 export const PATIENCE = 20;
 
-// A street and its other direction share one key.
-export const streetKey = (e: DriveEdge) => (e.twin && e.twin.id < e.id ? e.twin.id : e.id);
 
 export const narrowStretch = (e: DriveEdge, t: EdgeStretch) => twoWay(e) && t.width < MEET_WIDTH;
 
