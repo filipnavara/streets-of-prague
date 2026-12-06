@@ -1090,7 +1090,11 @@ def _gardens(homes, buildings, streets, clip, barriers=(), unmapped=None, ways=(
             if isinstance(unmapped, list):
                 pieces = [g for g in shapely.get_parts(np.asarray(unmapped, dtype=object)) if g.area > 0] if unmapped and not implied.is_empty else []
                 hits = STRtree(pieces).query(implied, predicate="intersects") if pieces else []
-                unmapped = unary_union([pieces[k] for k in sorted(hits)]) if len(hits) else Polygon()
+                # Each piece cut to what is left first: the pieces are large (a chunk's
+                # 1,900 that touch it had 540,000 points) and joined whole took seconds.
+                near = shapely.intersection(np.asarray(pieces, dtype=object)[np.sort(hits)], implied) if len(hits) else []
+                near = [g for g in near if not g.is_empty]
+                unmapped = shapely.union_all(near) if near else Polygon()
             implied = implied.difference(unmapped)
             implied = implied.buffer(-3).buffer(3)  # not the slivers between things
     if region.is_empty and implied.is_empty:
@@ -1108,7 +1112,10 @@ def _gardens(homes, buildings, streets, clip, barriers=(), unmapped=None, ways=(
     # block's plots would be laid against again.)
     street_parts = [g for g in streets if not g.is_empty]
     street_tree = STRtree(street_parts) if street_parts else None
-    mapped = unary_union([b.buffer(1.0) for b in barriers]) if len(barriers) else Polygon()
+    # The mapped barriers, grown, joined block by block: lines laid against all of a
+    # chunk's barriers as one shape cost seconds a chunk.
+    grown = np.array([b.buffer(1.0) for b in barriers], dtype=object)
+    grown_tree = STRtree(grown) if len(grown) else None
     for block, fenced in blocks:
         if block.area < 100:
             continue
@@ -1133,6 +1140,9 @@ def _gardens(homes, buildings, streets, clip, barriers=(), unmapped=None, ways=(
             through = unary_union([ways[k].intersection(block) for k in way_tree.query(block, predicate="intersects")]) if way_tree is not None else Polygon()
             beside = sorted(street_tree.query(block.buffer(STREET_NEAR), predicate="intersects")) if street_tree is not None else []
             street_edge = unary_union([street_parts[k] for k in beside]).buffer(1.5) if len(beside) else Polygon()
+            x0, y0, x1, y1 = block.bounds  # (the fences stay within 0.3 m of the block)
+            barriers_near = grown_tree.query(shapely.box(x0 - 1, y0 - 1, x1 + 1, y1 + 1)) if grown_tree is not None else []
+            mapped = unary_union(grown[np.sort(barriers_near)]) if len(barriers_near) else Polygon()
             got = garden_plots.furnish(_plots(block, homes_here), homes_here, [(buildings[k]["kind"], shapes[k]) for k in near],
                                        green, street_edge, mapped, through)
             fences.extend(got["fences"])
