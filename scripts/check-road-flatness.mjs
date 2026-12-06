@@ -92,6 +92,7 @@ const UNDER = 2;    // m: a level this far over the street is a bridge, which th
 // What counts as a finding, and (--strict) what fails.
 const FLAG = { step: 0.25, bump: 0.15, lean: 8, crown: 0.3, twist: 5, off: OFF_MIN, wave2: 0.1, wave5: 0.2, wave12: 0.5, scan: SCAN_NEAR };
 const LIMIT = { step: 1, bump: 0.5, lean: 15, crown: 1, twist: 12, off: 10, wave2: 0.3, wave5: 0.6, wave12: 1.5, scan: 2 };
+const PEAKS = 40; // m: places of one measure on one street further apart than this are listed each (the gate's PLACE)
 // The streets a car is meant to drive on: these are checked off the road too (a service
 // way or a track may well cross a yard or grass).
 const MAIN = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential',
@@ -373,8 +374,20 @@ for (const e of edges.values()) {
   const worst = { step: [0, null], bump: [0, null], lean: [0, null], crown: [0, null], twist: [0, null], off: [0, null],
     ...Object.fromEntries(WAVES.map((h) => [`wave${h}`, [0, null]])) };
   const places = placesNear(e);
+  // Every place over half a limit, PEAKS m apart, not only the worst: mending a street's
+  // worst place mustn't read as making it worse where its next one was all along.
+  const peaks = {};
+  const notePeak = (k, v, x, y) => {
+    if (!(Math.abs(v) >= LIMIT[k] * 0.5)) return;
+    const list = peaks[k] ??= [];
+    for (const q of list) {
+      if (Math.hypot(q[1] - x, q[2] - y) <= PEAKS) { if (Math.abs(v) > Math.abs(q[0])) { q[0] = v; q[1] = x; q[2] = y; } return; }
+    }
+    list.push([v, x, y]);
+  };
   const note = (k, v, p) => {
     if (places.length) notePlace(places, k, v, p.x, p.y, e);
+    notePeak(k, v, p.x, p.y);
     if (Math.abs(v) > Math.abs(worst[k][0])) worst[k] = [v, p];
   };
   // Waves: each line against its chord, within one level and on the carriageway.
@@ -392,6 +405,7 @@ for (const e of edges.values()) {
         if (Math.abs(v) > LIMIT[k]) tot.limit++;
         const x = p.x - p.uy * o, y = p.y + p.ux * o;
         if (places.length) notePlace(places, k, v, x, y, e);
+        notePeak(k, v, x, y);
         if (Math.abs(v) > Math.abs(worst[k][0])) worst[k] = [v, { x, y, line: o }];
       }
     }
@@ -458,6 +472,8 @@ for (const e of edges.values()) {
     : [[st.prev.rx, st.prev.ry], [st.rx, st.ry]]).map(([x, y]) => [+x.toFixed(2), +y.toFixed(2), sideAt(x, y)]) : null;
   const r = { id: e.id, why, stepPair, name: e.name || '', hw: e.hw, level: e.level, length: Math.round(length) };
   for (const k of Object.keys(worst)) { r[k] = +worst[k][0].toFixed(k === 'lean' || k === 'twist' ? 1 : 2); r[`${k}At`] = worst[k][1] ? toWgs(worst[k][1].x, worst[k][1].y) : null; }
+  const many = Object.entries(peaks).filter(([, l]) => l.length > 1);
+  if (many.length) r.peaks = Object.fromEntries(many.map(([k, l]) => [k, l.map(([v, x, y]) => [+v.toFixed(k === 'lean' || k === 'twist' ? 1 : 2), ...toWgs(x, y)])]));
   r.profile = args.profile && `${e.id} ${e.name || ''}`.includes(args.profile) ? prof : undefined;
   if (scanMap.n > scanFrom) scanRows.push([rows.length, scanFrom, scanMap.n, places, e]);
   rows.push(touchesPatch(e) ? { ...r, ...surfaceCheck(prof) } : r);

@@ -90,8 +90,12 @@ for (const r of road.rows) {
   for (const k of ROAD_KINDS) {
     const v = r[k];
     if (typeof v !== 'number' || !r[`${k}At`]) continue;
-    if (Math.abs(v) < LIMIT[k] * 0.5) continue; // half the limit and up is kept, to compare with later
-    add({ measure: k, value: v, at: r[`${k}At`].map(num), id: r.id, name: r.name, hw: r.hw, car: isCar(r), level: r.level ?? 0 });
+    // (Each place on the street, where the check lists more than its worst.)
+    const each = r.peaks?.[k]?.length ? r.peaks[k].map(([pv, lat, lon]) => [pv, [lat, lon]]) : [[v, r[`${k}At`]]];
+    for (const [pv, at] of each) {
+      if (Math.abs(pv) < LIMIT[k] * 0.5) continue; // half the limit and up is kept, to compare with later
+      add({ measure: k, value: pv, at: at.map(num), id: r.id, name: r.name, hw: r.hw, car: isCar(r), level: r.level ?? 0 });
+    }
   }
 }
 for (const r of bridges.rows) {
@@ -135,6 +139,12 @@ function places(list) {
 // ---------- baseline, allow list, reported places ----------
 const baselineFile = args.baseline === undefined ? join(root, `deploy/road-baseline-${area}.json`) : args.baseline;
 const baseline = baselineFile !== 'off' && existsSync(baselineFile) ? JSON.parse(readFileSync(baselineFile, 'utf8')) : null;
+// (A baseline without each finding's kind of way and level can't be matched fairly: it
+// excuses a car street's finding with a footway's, or a deck's with the street under it.)
+if (baseline && baseline.findings.some((f) => f.length < 6)) {
+  console.error(`The baseline ${baselineFile} is from an older gate (findings without car and level): write it again with --write-baseline.`);
+  process.exit(2);
+}
 if (baselineFile !== 'off' && !baseline && !args['write-baseline']) {
   console.error(`No baseline at ${baselineFile}: write one from the live map with --write-baseline, or pass --baseline off.`);
   process.exit(2);

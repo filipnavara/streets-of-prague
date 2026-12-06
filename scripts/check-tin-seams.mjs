@@ -138,7 +138,8 @@ const was = (q, p) => {
   return bd <= STEP ? best.d : null;
 };
 for (const f of found) f.was = was(f.worst, f.seam);
-const isNew = (f) => other && (f.was === null || Math.abs(f.worst.d) > Math.abs(f.was) + LIMIT);
+// New: over the limit where it wasn't, or grown where it was already.
+const isNew = (f) => other && (f.was === null || Math.abs(f.was) <= LIMIT || Math.abs(f.worst.d) > Math.abs(f.was) + 0.01);
 const car = found.filter((f) => f.car);
 console.log(`${now.size} seams, ${samples} points (${carSamples} on car streets): ${found.length} places over ${LIMIT} m, ${car.length} on car streets`
   + (other ? `; ${found.filter(isNew).length} new or worse than in ${args.vs} (${car.filter(isNew).length} on car streets)` : ''));
@@ -149,4 +150,4 @@ for (const f of found.slice(0, list)) {
     + (other ? `  (was ${f.was === null ? '–' : f.was.toFixed(2)})${isNew(f) ? ' NEW' : ''}` : ''));
 }
 if (args.save) writeFileSync(args.save, JSON.stringify({ limit: LIMIT, seams: now.size, samples, carSamples,
-  places: found.map((f) => ({ seam: f.seam, at: toWgs(f.worst.x, f.worst.y), d: +f.worst.d.toFixed(3), m: f.n * STEP, car: f.car, was: f.was })) }));
+  places: found.map((f) => ({ seam: f.seam, at: toWgs(f.worst.x, f.worst.y), d: f.worst.d, m: f.n * STEP, car: f.car, was: f.was, new: !!isNew(f) })) }));
