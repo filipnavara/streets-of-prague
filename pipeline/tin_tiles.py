@@ -674,7 +674,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
                 road_stats.update(refused=len(refused), refused_cells=sum(r[0] for r in refused),
                                   refused_seam=sum(r[4] == "seam" for r in refused),
                                   refused_worst=sorted(refused, key=lambda r: -r[0])[:5], _back=back > 0.5,
-                                  _kept=info.get("kept"))
+                                  rest_back=info.get("rest_back", 0), _kept=info.get("kept"))
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
@@ -791,9 +791,14 @@ class Pass:
     """One process's share of the tile pass: what it reads, and the targets and tiles it
     keeps while it needs them (a city's don't fit in memory)."""
 
-    def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None):
+    def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None, refused_from=None,
+                 deck_joins=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
-        self.refused = Path(refused) if refused else None  # (the road model's refusals, shared at seams)
+        # (The road model's refusals, shared at seams: written to `refused`, the neighbours'
+        # read from `refused_from`, the last round's, which nothing writes while this one runs.)
+        self.refused = Path(refused) if refused else None
+        self.refused_from = Path(refused_from) if refused_from else None
+        self.deck_joins = deck_joins
         index = json.loads((Path(folder) / "index.json").read_text(encoding="utf-8"))
         self.lattice = (index["terrain"]["n"], index["terrain"]["step"], index["tile"], index["origin"])
         self.levels: dict[str, np.ndarray | None] = {}
@@ -869,9 +874,9 @@ class Pass:
         tj = self.tile_of(k)
         pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x}
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
-        if held_at and held_at.get("joins"):
+        if held_at and held_at.get("joins") and self.deck_joins:
             held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
-        forced = refused_round(self.refused, i, j, t["meta"]) if self.refused else None
+        forced = refused_round(self.refused_from, i, j, t["meta"]) if self.refused_from else None
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
                                                self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced)
         if self.refused:
@@ -938,6 +943,9 @@ def main():
     ap.add_argument("--keep-target", action="store_true", help="reuse the last tin-target.mjs output")
     ap.add_argument("--road-model", action="store_true",
                     help="car streets' carriageways solved as one surface over the scans (road_model.py)")
+    ap.add_argument("--deck-joins", action="store_true",
+                    help="trial (with --road-model): a change at a deck's end is judged against the deck's height in "
+                         ".levels.bin, not against the ground as it was (for terrain built with ipr_terrain.py --scan-deck-ends)")
     ap.add_argument("--road-refused", action="store_true",
                     help="with --road-model: tiles put back what their neighbours' road model put back at their "
                          "seam, in rounds until none changes (the refusals go in the work folder's road-refused/)")
@@ -1003,16 +1011,25 @@ def main():
     refdir = None
     if a.road_model and a.road_refused:
         refdir = work / "road-refused"
-        refdir.mkdir(parents=True, exist_ok=True)
-        for kk in keys:
-            (refdir / f"{kk}.npz").unlink(missing_ok=True)
-    setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model, str(refdir) if refdir else None)
+        if refdir.exists():
+            shutil.rmtree(refdir)
+        refdir.mkdir(parents=True)
     by_key, total = {}, dict(points=0, extra=0, breaklines=0, bytes=0, seconds=0.0)
     t1 = time.time()
     todo = keys
     for rnd in range(1, 5 if refdir else 2):
         # (Round 1 builds every tile; then, with --road-refused, again each tile that keeps a
-        # patch a neighbour put back, until none does.)
+        # patch a neighbour put back, until none does. Each round reads the last round's
+        # refusals and writes its own beside them, starting from a copy of the last's: what a
+        # tile sees doesn't hang on which neighbour happened to finish first.)
+        write = read = None
+        if refdir:
+            write, read = refdir / f"r{rnd}", (refdir / f"r{rnd - 1}" if rnd > 1 else None)
+            write.mkdir()
+            for f in read.glob("*.npz") if read else []:
+                shutil.copyfile(f, write / f.name)
+        setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model,
+                 str(write) if write else None, str(read) if read else None, a.deck_joins)
         for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(todo, jobs)], jobs):
             for row in got:
                 row["round"] = rnd
@@ -1021,10 +1038,12 @@ def main():
                 print(json.dumps(row), flush=True)
         if not refdir:
             break
-        todo = [kk for kk in keys if kk in by_key and at_odds(refdir, kk)]
+        todo = [kk for kk in keys if kk in by_key and at_odds(write, kk)]
         print(f"road model, round {rnd}: {len(todo)} tiles to build again for their neighbours' refusals", flush=True)
         if not todo:
             break
+    if refdir and todo:
+        print(f"road model: {len(todo)} tiles still keep a patch a neighbour put back: {','.join(todo)}", flush=True)
     rows = sorted(by_key.values(), key=lambda r: tuple(map(int, r["k"].split("_"))))
     for row in rows:
         for f in ("points", "extra", "breaklines", "bytes"):

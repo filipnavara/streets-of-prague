@@ -67,6 +67,10 @@ SHEET = 100       # cells (m²): a piece of road cut off smaller than this keeps
 DOWN = 2.0        # m: the most the road is lowered (more is a road under a roof: Vyšehrad's gates)
 BIG = 2.0         # m: moves this large are listed in the stats, to look at
 PATCH = 0.15      # m: a change this large is a patch, judged by itself (`accept`)
+EPS = 0.005       # m: a smaller change is none (`accept`); larger, outside a patch, is still judged
+RESTORE = 3.0     # m over which a small change put back near a place (`accept`) fades in again
+SEEN_NEAR = 5.0   # m from a measured cell that the change is whole (`apply`)...
+SEEN_FADE = 15.0  # m ...and over which it then fades out: SEEN_NEAR + SEEN_FADE within the tiles' margin
 BEND = 0.03       # /m: the change of grade over 3 m that a ride feels (the ride scenarios' limit)
 WORSE = 0.25      # of a limit: a patch making a street this much worse is put back (the gate's)
 INSET = 0.75      # m in from a kerb that the lean is taken (the road check's)
@@ -291,35 +295,46 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
     near walls and outlines (where a road lifted onto a deck the map doesn't have meets
     the ground the blend put back, in a cliff), and again after each round of putting
     back, until no street is worse for a patch still kept. A patch is the change over
-    PATCH m and 2 m round it, put back whole, so it leaves no step. `forced`: cells whose
-    patches are put back anyway (a neighbouring tile's refusals, so both sides of a seam
-    agree). `joins`: where a car street comes off a deck onto the ground, (x, y, [the
-    heights of the map's levels there]): a patch that moves the ground there further from
-    the deck's end by more than WORSE of the deck join's limit (JOIN) opens a step at it
-    (the deck doesn't move), and is put back. `info`, a dict, is
-    given "kept": the patches kept. `frame` = (x0, y0, dx, dy) of the grid. Returns
-    (ground, refused, back):
-    `refused` a row per patch put back (cells, how much worse in limits, where (x, y), the
-    measure, its value before and after over its limit), `back` 1 where `before` was put
-    back."""
+    PATCH m and 2 m round it, put back whole, so it leaves no step. The smaller change
+    outside the patches (over EPS) is judged too: where taking it back would mend a place
+    (or no patch is near), it is put back there, READS m round the place and fading in
+    again over RESTORE m (it is too small to leave a step). `forced`: cells put back anyway
+    (a neighbouring tile's refusals, so both sides of a seam agree): their patches whole,
+    the small change there. `joins`: where a car street comes off a deck onto the ground,
+    (x, y) or (x, y, [the heights of the map's levels there]): a patch that moves the
+    ground there by more than WORSE of the deck join's limit (JOIN), or with the heights,
+    further from the deck's end by that much, opens a step at it (the deck doesn't move),
+    and is put back. `info`, a dict, is given "kept": the patches kept, and "rest_back":
+    the cells of small change put back. `frame` = (x0, y0, dx, dy) of the grid. Returns
+    (ground, refused, back): `refused` a row per patch put back (cells, how much worse in
+    limits, where (x, y), the measure, its value before and after over its limit), `back`
+    how much of `before` was put back (1 whole, 0 none)."""
     cell = abs(frame[2])
     change = np.nan_to_num(after - before)
     moved = np.abs(change) > PATCH
     none = (after, [], np.zeros(after.shape))
     if info is not None:
-        info["kept"] = None
-    if not moved.any():
-        return none
+        info["kept"], info["rest_back"] = None, 0
     grow = max(1, int(round(2 / cell)))
-    patches, n = label(binary_dilation(moved, iterations=grow), structure=np.ones((3, 3)))
+    patches, n = label(binary_dilation(moved, iterations=grow), structure=np.ones((3, 3))) if moved.any() else (np.zeros(after.shape, int), 0)
+    small = (np.abs(change) > EPS) & (patches == 0)
+    if not moved.any() and not small.any():
+        return none
     worst = np.zeros(n + 1)
     why = {}
+    # The small change kept (1) or put back (0) round the places it harms.
+    gone = np.zeros(after.shape, bool)
     if forced is not None and forced.any():
         for pid in np.unique(patches[forced & (patches > 0)]):
             worst[pid], why[pid] = np.inf, [None, None, "seam", None, None]
+        gone |= forced & small
+    def keep_rest():
+        if not gone.any():
+            return np.ones(after.shape)
+        return np.clip(distance_transform_edt(~gone) * cell / RESTORE, 0, 1)
     # A deck's end: the ground there mustn't move away from it (the deck doesn't move with
-    # it). Its height is the map's level there, the one nearest the ground before or after;
-    # with none known, the ground as it was (where structures.py pinned the end).
+    # it). With the map's levels there, its height is the one nearest the ground before or
+    # after; without, the ground as it was.
     x0, y0, dx, dy = frame
     for jx, jy, *hs in joins or []:
         hs = hs[0] if hs else []
@@ -340,8 +355,9 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
             for pid in np.unique(lab[lab > 0]):
                 if d > worst[pid]:
                     worst[pid], why[pid] = d, [round(float(jx), 1), round(float(jy), 1), "deckJoin", 0.0, round(d, 2)]
-    # Per line: the heights before, the change outside every patch, and each patch's own
-    # change at its points (interpolation is linear, so any mix of patches adds up).
+            gone[r0:r1, c0:c1] |= small[r0:r1, c0:c1]
+    # Per line: the heights before, and each patch's own change at its points
+    # (interpolation is linear, so any mix of patches and the small change adds up).
     lines_ = []
     for sm in _samples(lines, frame):
         r, c = sm["rows"], sm["cols"]
@@ -351,22 +367,28 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
         c0, c1 = max(int(np.floor(c.min())) - 1, 0), min(int(np.ceil(c.max())) + 2, after.shape[1])
         lab = patches[r0:r1, c0:c1]
         ids = np.unique(lab[lab > 0])
-        if not len(ids):
+        if not len(ids) and not small[r0:r1, c0:c1].any():
             continue
         crop = dict(sm, rows=r - r0, cols=c - c0)
         ch = change[r0:r1, c0:c1]
         hb = _heights(before[r0:r1, c0:c1], crop)
         mine = {pid: np.nan_to_num(_heights(np.where(lab == pid, ch, 0.0), crop)) for pid in ids}
         cols = {pid: (np.abs(v) > 1e-6).any(axis=0) for pid, v in mine.items()}
-        rest = np.nan_to_num(_heights(np.where(lab == 0, ch, 0.0), crop))
-        lines_.append((sm, hb, _scores(hb, sm), mine, cols, rest))
-    for _ in range(6):
+        lines_.append(dict(sm=sm, hb=hb, sb=_scores(hb, sm), mine=mine, cols=cols, box=(r0, r1, c0, c1), crop=crop))
+    kr = None
+    for _ in range(8):
         done = worst > WORSE  # put back already
-        for sm, hb, sb, mine, cols, rest in lines_:
+        kr = keep_rest()
+        more = False
+        for L in lines_:
+            sm, hb, sb, mine, cols = L["sm"], L["hb"], L["sb"], L["mine"], L["cols"]
+            r0, r1, c0, c1 = L["box"]
+            rest = np.nan_to_num(_heights(np.where(patches[r0:r1, c0:c1] == 0, change[r0:r1, c0:c1] * kr[r0:r1, c0:c1], 0.0), L["crop"]))
             ho = hb + rest + sum(v for pid, v in mine.items() if not done[pid])
             sa = _scores(ho, sm)
             live = [pid for pid in mine if not done[pid]]
             without = {}
+            no_rest = None
             for k in LIMITS:
                 with np.errstate(invalid="ignore"):
                     d = sa[k] - sb[k]
@@ -387,6 +409,30 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
                         m = near[pid] & ((gain >= np.fmin(d / 2, WORSE)))
                     mend[pid] = m
                     blamed |= m
+                # The small change: put back where taking it back mends the place, or where
+                # no patch reads it (nothing else can have made it worse).
+                if np.abs(rest).max() > 1e-6:
+                    if no_rest is None:
+                        no_rest = _scores(ho - rest, sm)
+                    with np.errstate(invalid="ignore"):
+                        gain = sa[k] - no_rest[k]
+                        mine_r = bad & (gain >= np.fmin(d / 2, WORSE))
+                    anyone = np.zeros(bad.shape, bool)
+                    for pid in live:
+                        anyone |= near[pid]
+                    hit_r = mine_r | (bad & ~anyone)
+                    if hit_r.any():
+                        blamed |= mine_r
+                        reach = READS[k] + 1
+                        for i in np.flatnonzero(hit_r):
+                            lo, hi = max(i - reach, 0), min(i + reach + 1, sm["rows"].shape[1])
+                            rr, cc = sm["rows"][:, lo:hi], sm["cols"][:, lo:hi]
+                            a0, a1 = max(int(np.floor(rr.min())) - 1, 0), min(int(np.ceil(rr.max())) + 2, after.shape[0])
+                            b0, b1 = max(int(np.floor(cc.min())) - 1, 0), min(int(np.ceil(cc.max())) + 2, after.shape[1])
+                            m = small[a0:a1, b0:b1] & ~gone[a0:a1, b0:b1]
+                            if m.any():
+                                gone[a0:a1, b0:b1] |= m
+                                more = True
                 for pid in live:
                     if not near[pid].any():
                         continue
@@ -397,17 +443,34 @@ def accept(before, after, lines, frame, forced=None, joins=None, info=None):
                             worst[pid] = float(d[i])
                             why[pid] = [round(float(sm["x"][i]), 1), round(float(sm["y"][i]), 1), k,
                                         round(float(sb[k][i]), 2), round(float(sa[k][i]), 2)]
-        if not ((worst > WORSE) & ~done).any():
+        if not ((worst > WORSE) & ~done).any() and not more:
             break
+    kr = keep_rest()
     ids = np.flatnonzero(worst > WORSE)
-    back = np.isin(patches, ids)
+    whole = np.isin(patches, ids)
+    back = np.where(whole, 1.0, np.where(patches == 0, 1.0 - kr, 0.0))
+    back = np.where(np.abs(change) > 0, back, 0.0)
     if info is not None:
-        info["kept"] = (patches > 0) & ~back
-    if not len(ids):
+        info["kept"] = (patches > 0) & ~whole
+        info["rest_back"] = int((small & (kr < 1)).sum())
+    if not back.any():
         return none
     size = np.bincount(patches.ravel(), minlength=n + 1)
     refused = [[int(size[b]), round(float(min(worst[b], 99)), 2)] + why[b] for b in ids]
-    return np.where(back, before, after), refused, back.astype(float)
+    return after * (1 - back) + before * back, refused, back
+
+
+def fade(which):
+    """How much of the change to keep at each cell of the 1 m grid, by its distance to the
+    nearest cell something measured (`which` 1, 2 or 3): whole within SEEN_NEAR m, fading
+    out over SEEN_FADE m. A stretch the scans don't see is held only by the bending, and
+    a tile's solve there depends on what lies in its margin: faded, two tiles agree at
+    their seam (the measurements within SEEN_NEAR + SEEN_FADE m of it are in both)."""
+    seen = (which >= 1) & (which <= 3)
+    if not seen.any():
+        return np.zeros(which.shape)
+    d = distance_transform_edt(~seen) * CELL * 0.5
+    return np.clip(1 - (d - SEEN_NEAR) / SEEN_FADE, 0, 1)
 
 
 def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_mask, land, g, under=None, core=None):
@@ -443,7 +506,7 @@ def apply(street, h_p, sp_lidar, dsm_at, PX, PY, carriage, paved, water, walls_m
     # Back to the 0.5 m grid: the change from the rules' surface (none where it stays),
     # spread a cell past the solved cells (so the upsampling has values at the road's
     # edge) and interpolated.
-    delta = np.where(have, z - street[s], np.where(kept, 0.0, np.nan))
+    delta = np.where(have, (z - street[s]) * fade(which), np.where(kept, 0.0, np.nan))
     raw = delta.copy()
     # Lowered by more than DOWN, the road is under something the scans see as its top and
     # the map has no room for (the passage through Vyšehrad's walls, 14 m down): only DOWN.

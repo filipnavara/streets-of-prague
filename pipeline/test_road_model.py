@@ -99,6 +99,41 @@ class Accept(unittest.TestCase):
         out, refused, _ = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
         self.assertEqual(refused, [])
 
+    def test_a_small_ripple_is_put_back_where_it_harms(self):
+        """Changes under PATCH are judged too: a 4 m ripple of 0.049 m and one of 0.14 m
+        each make a street wave; the ripple is put back there, and a smooth small rise
+        40 m away on the same street is kept."""
+        x, y = grid()
+        for amp in (0.049, 0.14):
+            before = np.zeros((N, N))
+            ripple = np.where(np.abs(x - 25) < 6, amp * np.cos(2 * np.pi * x / 4), 0.0)
+            rise = np.where(np.abs(x - 75) < 15, 0.1 * np.cos(np.pi * (x - 75) / 30) ** 2, 0.0)
+            after = before + ripple + rise
+            out, refused, back = road_model.accept(before, after, street(), (0.0, 0.0, G, G))
+            self.assertEqual(refused, [])
+            self.assertLess(np.abs(out - before)[96:105, 30:70].max(), 0.01, amp)  # the ripple on the carriageway: back
+            np.testing.assert_allclose(out[90:110, 140:160], after[90:110, 140:160])  # the rise: kept
+
+    def test_a_neighbours_refusal_puts_back_small_change(self):
+        x, y = grid()
+        before = np.zeros((N, N))
+        after = np.where(np.abs(x - 50) < 20, 0.1, 0.0)
+        forced = np.zeros((N, N), bool)
+        forced[:, 90:110] = True
+        out, _, back = road_model.accept(before, after, street(), (0.0, 0.0, G, G), forced=forced)
+        np.testing.assert_allclose(out[:, 90:110], 0.0)
+
+
+class Seen(unittest.TestCase):
+    def test_change_fades_far_from_what_was_measured(self):
+        """`fade`: whole within SEEN_NEAR of a measured cell, none past SEEN_NEAR + SEEN_FADE."""
+        which = np.zeros((60, 60), np.uint8)
+        which[:, :5] = 1
+        f = road_model.fade(which)
+        self.assertEqual(f[30, 8], 1.0)
+        self.assertEqual(f[30, 40], 0.0)
+        self.assertTrue(0 < f[30, 16] < 1)
+
 
 if __name__ == "__main__":
     unittest.main()
