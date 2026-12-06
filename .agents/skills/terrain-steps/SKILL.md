@@ -363,6 +363,30 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   Only tracks leaving through the outline's two ends count (`TRACK_END`, a fifth of its
   length at either end): at Vysočany branches leave its side over the valley at 206 m and
   outvoted the main tracks' embankment at its end, 213.6 m, a step of 7.5 m onto the deck.
+  That made three new steps of 7–8 m where the ends were wrong, all fixed by going back to
+  IPR's top there:
+  - Tracks running along *under* an outline give it their street's height. Where IPR's
+    deck is more than `TRACK_UNDER` (3 m) over both ends, they pass under it and IPR's top
+    counts: the railway bridge over Argentinská at Holešovice (50.1105, 14.4370) took a
+    tram's ends in the street, 184 m, under IPR's 191.8 m. A road bridge in Karlín
+    (50.0905, 14.4425) took the railway's under it, 7.8 m down.
+  - A track running on off the outline onto another bridge has no embankment there: the
+    ground under it is the street under that bridge. `track_ends` skips ground samples on
+    another outline (`elsewhere`): near Florenc (50.0893, 14.4443) one end read 188 m, the
+    street under the viaduct the track runs on onto, against 195.3 m at the other end and
+    IPR's 195.7 m.
+  - Settling the railway's levels (`settle_levels`, as for trams) moved a stretch at a tile
+    edge in one tile and not in the next: the yard's tracks at Malešice (50.0614, 14.5101)
+    run along under the Štěrboholská radiála's flyover, 12 m up, and were laid on it. One
+    tile left 48 m out to its edge on the deck, a loose end; the next brought its 11 m on
+    down, a step of 9.5 m at the seam. Two rules fix it. A railway without a railway
+    bridge's own track isn't on a deck carrying a car road (`OnLevels.car_deck`, from the
+    ways' `hw` kept with the terrain), only along a footway. And a tile's railway settles
+    together with `SETTLE_BEYOND` (150 m) of it past its edges, on the decks there, and
+    keeps its own part, so two tiles settle a track across their seam alike.
+  Sections built with `window.py` don't settle the levels (the assembly does), and their
+  "off its deck" follows the built map's levels: Michle showed 126 m there and 0 m in the
+  built map. Compare their breaks and joins, not that.
 - The tiles keep every bridge's outline in one area with no layers, and the terrain joins
   them up across tiles. An outline the map puts over others (`layer` 2 and up) comes from
   the streets layer apart (`raised` in each chunk, `structures.raised_outlines`) and stays
