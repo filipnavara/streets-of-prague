@@ -2874,7 +2874,7 @@ def rail_deck_ends(all_pieces, ground, tracks):
     shape_tree = STRtree(shapes) if shapes else None
     carried = 0
     for p in bridges:
-        edge, grown = p.shape.exterior, []
+        edge, grown = p.shape.boundary, []  # (a piece may be a MultiPolygon)
         own = list(p.tracks)
         # (The tracks crossing its outline, on along their lines, where it has none of its own.)
         crossing = own or [g for k in tree.query(p.shape, predicate="intersects")
@@ -2920,7 +2920,7 @@ def rail_deck_ends(all_pieces, ground, tracks):
             clusters = shapely.get_parts(unary_union([g.buffer(RAIL_DECK_HALF) for g in grown]))
             ends = [unary_union([g for g in grown if g.intersects(c)]).convex_hull for c in clusters]
             shape = unary_union([p.shape, *ends])
-            if shape.geom_type == "Polygon":
+            if shape.geom_type == "Polygon" or shape.geom_type == p.shape.geom_type:
                 p.shape = shape
                 if own:
                     p.tracks = parts

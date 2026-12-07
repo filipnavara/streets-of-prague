@@ -57,6 +57,12 @@ class RailDeckEndTests(unittest.TestCase):
         deck, next_one = Deck(box(0, -10, 20, 10), 28.0), Deck(box(22, -10, 40, 10), 28.0)
         self.assertEqual(structures.rail_deck_ends([deck, next_one], slope(26), lines(LineString([(-30, 0), (60, 0)]))), 0)
 
+    def test_a_deck_in_two_parts(self):
+        # (Pieces may be MultiPolygons: praha's build stopped on one.)
+        deck = Deck(shapely.MultiPolygon([box(0, -10, 20, 10), box(-40, -10, -35, 10)]), 28.0)
+        self.assertEqual(structures.rail_deck_ends([deck], slope(26), lines(LineString([(-30, 0), (60, 0)]))), 1)
+        self.assertTrue(deck.shape.contains(Point(25, 0)))
+
 
 if __name__ == "__main__":
     unittest.main()
