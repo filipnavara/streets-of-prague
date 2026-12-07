@@ -23,6 +23,8 @@
 // server, 5191 or a git worktree's own port, scripts/worktree-setup.mjs)] [--out dir
 // for screenshots (default $TMPDIR/scene)] [--place staromak] [--time 14:00]
 // [--weather clear] [--graphics high]
+// [--draw (draw every frame; without it the game is drawn only for its pictures (shot,
+// t.shot, t.look, t.film) and for scenarios that say `draws: true`: half the GPU)]
 // [--date 10-20 (or spring, summer, autumn, winter; today's date otherwise)]
 // [--extra "&area=centrum" (more of the game's URL parameters)] [--size 1920x1080 (the
 // window; t.film saves footage frame by frame at that size)] [--jpeg (screenshots as JPEG)]
@@ -31,6 +33,8 @@
 // With a server running, each command takes a second or two instead of the 10–60 s of
 // loading the map. --fresh always opens a new browser (just for the command) so URL
 // options apply.
+// Between commands the server's game stands still (testkit.ts rest()), so a server
+// waiting for its next command costs next to nothing.
 // The server follows the dev server's reloads: a command waits for the game to load
 // again. A command waits while another session benchmarks (game-lock.mjs). Exits 1 if
 // a scenario fails or the page throws. Needs the dev server
@@ -50,7 +54,7 @@ import { gpuFlags } from './gpu-flags.mjs';
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const args = {}, pos = [];
 // (Flags that take no value, so that `eval --once "…"` keeps its script.)
-const FLAGS = new Set(['show', 'fresh', 'jpeg', 'stdin', 'once', 'all']);
+const FLAGS = new Set(['show', 'fresh', 'jpeg', 'stdin', 'once', 'all', 'draw']);
 for (let i = 0; i < rest.length; i++) {
   const key = rest[i].slice(2);
   if (rest[i].startsWith('--')) args[key] = !FLAGS.has(key) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true;
@@ -70,7 +74,7 @@ const OUT = args.out || join(tmpdir(), 'scene');
 const LOAD_TIMEOUT = Number(process.env.SOP_LOAD_TIMEOUT || 180) * 1000;
 const ROOT = new URL('..', import.meta.url).pathname;
 // The options a server keeps from its start (passed on when a command starts one).
-const SERVER_OPTS = ['url', 'out', 'place', 'time', 'weather', 'graphics', 'date', 'extra', 'size', 'jpeg', 'map', 'browser', 'show', 'idle'];
+const SERVER_OPTS = ['url', 'out', 'place', 'time', 'weather', 'graphics', 'draw', 'date', 'extra', 'size', 'jpeg', 'map', 'browser', 'show', 'idle'];
 // Each scene server running on the machine: a file per process (`servers`, `stop --all`).
 const SERVERS = join(process.env.SOP_LOCK_DIR ? join(process.env.SOP_LOCK_DIR, '..') : join(homedir(), '.cache', 'streets-of-prague'), 'scene-servers');
 const living = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -198,7 +202,7 @@ async function openGame({ show = false } = {}) {
     return path;
   });
   const place = args.place || 'staromak';
-  const q = `?place=${place}&go&day=wed&time=${args.time || '14:00'}&weather=${args.weather || 'clear'}&graphics=${args.graphics || 'high'}&dpr=1${args.date ? `&date=${args.date}` : ''}${args.extra || ''}`;
+  const q = `?place=${place}&go&day=wed&time=${args.time || '14:00'}&weather=${args.weather || 'clear'}&graphics=${args.graphics || 'high'}${args.draw ? '' : '&nodraw'}&dpr=1${args.date ? `&date=${args.date}` : ''}${args.extra || ''}`;
   const t0 = Date.now();
   await page.goto(URL_BASE + q, { timeout: LOAD_TIMEOUT });
   const ready = async () => {
@@ -214,14 +218,18 @@ async function openGame({ show = false } = {}) {
     await takeTurn();
     await ready();
     await page.evaluate(() => window.__benchPause?.check()); // moving again at once after a benchmark
+    await page.evaluate(() => window.__test.wake?.());
     errors = [];
     shots.length = 0;
     let value, error;
     try { value = await fn(); } catch (e) { error = e.message; }
+    // (Standing still until the next command; a page that reloaded meanwhile has no kit yet.)
+    await page.evaluate(() => window.__test?.rest?.()).catch(() => {});
     return { value, error, errors: [...errors], shots: [...shots] };
   };
   return {
     close: () => browser.close(),
+    rest: () => page.evaluate(() => window.__test?.rest?.()).catch(() => {}),
     scenarios: () => run(() => page.evaluate(() => window.__test.scenarios)),
     scenario: (name) => run(() => page.evaluate((n) => window.__test.run(n), name)),
     eval: (code) => run(() => page.evaluate(async (code) => {
@@ -293,6 +301,7 @@ if (cmd === 'serve') {
   if (await alive()) { console.error(`A scene server is already running on port ${PORT}`); process.exit(1); }
   if (!URL_BASE) throw noDevServer();
   const game = await openGame({ show: !!args.show });
+  await game.rest();
   slot.rest();
   // When to go: after IDLE without a command, once the Claude Code session that started
   // it has ended (its process, CLAUDE_PID), or when the dev server has stopped answering.
@@ -316,6 +325,7 @@ if (cmd === 'serve') {
   };
   setInterval(async () => {
     if (busy) return;
+    await game.rest(); // (again after the page reloaded for a change in the source)
     if (IDLE && Date.now() - last > IDLE) return quit(`no command for ${IDLE / 60_000} min`);
     if (OWNER && !living(OWNER)) return quit(`the session that started it (process ${OWNER}) has ended`);
     devMisses = (await devUp()) ? 0 : devMisses + 1;

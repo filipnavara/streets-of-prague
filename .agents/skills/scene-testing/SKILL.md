@@ -18,7 +18,13 @@ command shows a change from every side.
    (the game loaded in headless Chrome, 10–40 s) and leaves it running; the next ones
    take a second or two. Pass the window and situation on that first command, since
    the server keeps them: `--size 1816x1117`, `--place`, `--time`, `--weather`,
-   `--date` (`10-20` or a season), `--graphics`, `--extra "&tps"`.
+   `--date` (`10-20` or a season), `--graphics`, `--extra "&tps"`. The game runs
+   without being drawn, and only pictures (`shot`, `t.shot`, `t.look`, `t.film`) are
+   drawn, once the tiles in view have loaded. `--draw` draws every frame, for what is
+   only made while drawing (a frame time, the culling, a mirror); a scenario that needs
+   that says `draws: true`. Keep `--graphics` at High (the default) for checks of how
+   things behave: Lowest has a quarter of the crowd, half the traffic and less street
+   detail, and scenarios about those fail there.
 3. Anything longer than a line goes in through `--stdin`, not files patched between runs:
 
    ```bash
@@ -122,8 +128,8 @@ the running server didn't start with.
 
 A command waits while another session runs a benchmark ("Waiting for the benchmark
 from …" on stderr), and at most three sessions run scenes at once; the rest queue
-(`scripts/game-lock.mjs`). Leave it waiting. Between commands a scene server's page
-stands still under a benchmark. Other options: `--show` (a visible window), `--out`
+(`scripts/game-lock.mjs`). Leave it waiting. Between commands a scene server's game
+stands still (`t.rest()`; the next command wakes it), and under a benchmark. Other options: `--show` (a visible window), `--out`
 (where screenshots go).
 
 ## The API (`src/testkit.ts`)

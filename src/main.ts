@@ -3318,6 +3318,7 @@ async function main() {
     // would run the whole game again inside each headset frame, over and over.
     if (vr?.active && !xrFrame) return;
     if (benchPause.paused) { last = now; return; } // a benchmark elsewhere on this machine (dev only)
+    if (testkit?.idle) { last = now; return; } // a scene server between commands (testkit.ts rest())
     const began = performance.now();
     hitches.begin(now - last);
     const paused = settingsPanel.open || mapOpen();
@@ -4178,7 +4179,8 @@ async function main() {
     bags.wornByAvatar(lifeSize.wearing);
     if (!vr?.active) culler?.update(camera, !!eyes && !underway && !metro.active);
     lifeSize.culled();
-    hitches.render(() => {
+    // (Tests with ?nodraw draw only for their pictures: testkit.ts draws().)
+    if (!testkit || testkit.draws()) hitches.render(() => {
       if (vr?.active) {
         RIVER_MIRROR.active.value = 0;
         // Your eyes: on foot where you stand, in a car from the driver's seat (on the left),

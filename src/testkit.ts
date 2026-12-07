@@ -76,7 +76,9 @@ export interface FreeCam { x: number; y: number; height: number; tilt: number; h
 
 export interface Check { name: string; pass: boolean; detail?: string }
 export interface Result { name: string; title: string; pass: boolean; checks: Check[]; ms: number; error?: string }
-export interface Scenario { title: string; run: (t: Testkit) => Promise<void> }
+// `draws`: the scenario needs the game drawn all along (what it checks is made while
+// drawing), also where tests run without drawing (?nodraw, scripts/scene.mjs's default).
+export interface Scenario { title: string; draws?: boolean; run: (t: Testkit) => Promise<void> }
 
 interface Game {
   toLocal: (lon: number, lat: number) => Point2;
@@ -161,6 +163,11 @@ const rad = (deg: number) => ((90 - deg) * Math.PI) / 180;
 const deg = (h: number) => ((((90 - (h * 180) / Math.PI) % 360) + 360) % 360);
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const round = (x: number, n = 1) => Math.round(x * 10 ** n) / 10 ** n;
+// Tests without drawing (scripts/scene.mjs passes ?nodraw), and the frames drawn before
+// a picture when drawing was off: the shaders new to the view compile and the shadows and
+// the sky catch up.
+const NODRAW = new URLSearchParams(location.search).has('nodraw');
+const WARM_FRAMES = 12;
 
 export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Scenario }>('../scenarios/*.ts')) {
   const names = Object.keys(scenarios).map((p) => p.replace(/^.*\/(.*)\.ts$/, '$1')).sort();
@@ -225,6 +232,13 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // true while the developer panel runs a scenario: waits play out in real time so
     // you can watch; headless, they run as fast as they can.
     watch: false,
+    // With ?nodraw the world runs without being drawn, except while something counted
+    // here wants it (a picture, a scenario that `draws`): what a test checks is the
+    // world, and drawing it took half the GPU the test used.
+    drawing: 0,
+    draws: () => !NODRAW || kit.drawing > 0,
+    // The game stands still: a scene server between commands (rest() and wake()).
+    idle: false,
     checks: [] as Check[],
     // Set: the camera stays here instead of following you (the world still streams in
     // round it).
@@ -1389,18 +1403,20 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // the sheet's path and each view's camera (`t.cam = views[i].cam`). src/lookSheet.ts.
     async look(subject?: LookSubject, opt: LookOptions = {}) {
       const { lookSheet } = await import('./lookSheet.ts');
-      return lookSheet(kit, g, subject, opt);
+      return kit.picture(() => lookSheet(kit, g, subject, opt));
     },
     // A screenshot (headless only: scripts/scene.mjs saves it; in the panel it's skipped).
     async shot(name: string) {
-      await frame();
-      await frame();
       const save = (window as { __shot?: (n: string) => Promise<void> }).__shot;
       if (!save) return;
-      // Without the car's name and the district's across the middle.
-      const hide = ['banner', 'district'].map((id) => document.getElementById(id)).filter((el) => el !== null);
-      for (const el of hide) el.style.visibility = 'hidden';
-      try { await save(name); } finally { for (const el of hide) el.style.visibility = ''; }
+      await kit.picture(async () => {
+        await frame();
+        await frame();
+        // Without the car's name and the district's across the middle.
+        const hide = ['banner', 'district'].map((id) => document.getElementById(id)).filter((el) => el !== null);
+        for (const el of hide) el.style.visibility = 'hidden';
+        try { await save(name); } finally { for (const el of hide) el.style.visibility = ''; }
+      });
     },
 
     // Footage: `seconds` of the world at `fps` frames a second, each saved as a screenshot
@@ -1413,23 +1429,25 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       if (!save) return;
       const canvas = g.canvas;
       const hide = hud ? [] : [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== canvas && !el.contains(canvas));
-      const was = kit.paused, shown = hide.map((el) => el.style.visibility);
-      kit.paused = true;
-      for (const el of hide) el.style.visibility = 'hidden';
-      try {
-        for (let i = 0, n = Math.round(seconds * fps); i < n; i++) {
-          if (each) await each(i, n);
-          for (let k = 0; k < Math.round(60 / fps); k++) g.simulate(1 / 60, ctl);
-          kit.frameDt = 1 / fps;
-          await frame();
-          await frame();
-          await save(`${name}-${String(i + 1).padStart(4, '0')}`);
+      await kit.picture(async () => {
+        const was = kit.paused, shown = hide.map((el) => el.style.visibility);
+        kit.paused = true;
+        for (const el of hide) el.style.visibility = 'hidden';
+        try {
+          for (let i = 0, n = Math.round(seconds * fps); i < n; i++) {
+            if (each) await each(i, n);
+            for (let k = 0; k < Math.round(60 / fps); k++) g.simulate(1 / 60, ctl);
+            kit.frameDt = 1 / fps;
+            await frame();
+            await frame();
+            await save(`${name}-${String(i + 1).padStart(4, '0')}`);
+          }
+        } finally {
+          kit.frameDt = undefined;
+          kit.paused = was;
+          hide.forEach((el, i) => { el.style.visibility = shown[i]; });
         }
-      } finally {
-        kit.frameDt = undefined;
-        kit.paused = was;
-        hide.forEach((el, i) => { el.style.visibility = shown[i]; });
-      }
+      });
     },
 
     // What's going on, as numbers.
@@ -1537,6 +1555,24 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       if (zoom > 0) { kit.eyes = null; g.view(zoom); }
     },
 
+    // Draw for `fn`, which takes a picture: if drawing was off, with the tiles in view
+    // loaded and a few frames drawn first, so the picture is whole.
+    async picture<T>(fn: () => Promise<T>, at?: { x: number; y: number }): Promise<T> {
+      const cold = !kit.draws();
+      kit.drawing++;
+      try {
+        if (cold) {
+          const p = at ?? kit.cam ?? g.me();
+          await g.loaded(p.x, p.y);
+          for (let i = 0; i < WARM_FRAMES; i++) await frame();
+        }
+        return await fn();
+      } finally { kit.drawing--; }
+    },
+    // Between scripts/scene.mjs commands the game stands still.
+    rest() { kit.idle = true; },
+    wake() { kit.idle = false; },
+
     scenarios: names,
     async run(name: string): Promise<Result> {
       const load = scenarios[`../scenarios/${name}.ts`];
@@ -1545,6 +1581,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       kit.checks = [];
       const t0 = performance.now(), priorUnhurt = kit.unhurt;
       let error: string | undefined;
+      if (s.draws) kit.drawing++;
       // Each scenario starts unwanted, with no police about and no arrest under way, and
       // can't be arrested unless it asks to be: what the one before left must not reach in.
       const calm = () => { g.police.heat = 0; g.police.reset(); };
@@ -1564,6 +1601,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
       } finally {
+        if (s.draws) kit.drawing--;
         calm();
         kit.unarrested = false;
         kit.unhurt = priorUnhurt;

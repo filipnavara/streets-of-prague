@@ -59,6 +59,16 @@ server's reloads. A server stops itself after 10 minutes without a command (`--i
 when the Claude Code session that started it ends, or when its dev server stops
 answering; `servers` lists the running ones, `stop` stops this session's and `stop --all`
 every one. `--once` loads the game just for the command.
+To spare the machine when several sessions test at once, the game in a scene server
+isn't drawn: the world runs, the tiles load and the checks read them, but a frame is
+drawn only for a picture (`shot`, `t.shot`, `t.look`, `t.film`), after the tiles in view
+have loaded. A scenario whose checks need the game drawn says `draws: true` (photo mode,
+the river's reflections, the bins spilling); `--draw` draws every frame, as tests did
+before 7 December 2026. Between commands the game stands still. Measured that day, all
+173 scenarios took 1,100 s and 2,990 CPU seconds instead of 1,315 s and 4,130, the GPU
+was 30 % busy during a test instead of 44 %, and a waiting scene server went from 1.5
+cores and 43 % of the GPU to almost nothing. Keep the default High for tests: Lowest has a quarter
+of the crowd, half the traffic and less street detail, and scenarios about those fail.
 Scenario runs restore the previous player damage setting when they finish, including after a failed check.
 Screenshots go to `$TMPDIR/scene`. The same scenarios run in the developer panel
 ("Run and watch" plays one in real time), and "Copy this situation" there copies where

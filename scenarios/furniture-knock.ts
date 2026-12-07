@@ -24,6 +24,9 @@ const PLACES = ['vodickova', 'karlak', 'mustek', 'staromak', 'ujezd', 'malostran
 
 export default {
   title: 'A car at 40–50 km/h knocks street furniture loose, and bins and glass bells spill',
+  // (Without drawing the bins came out unspilled in all three runs on 7 December 2026,
+  // and spilled with it; the cause isn't traced yet.)
+  draws: true,
   async run(t) {
     t.time('14:00');
     t.weather('clear');

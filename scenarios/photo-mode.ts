@@ -6,6 +6,8 @@ const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', 
 
 export default {
   title: 'Photo mode frees the camera, and leaving it puts the clock back',
+  // (It checks the frame photo mode draws and saves.)
+  draws: true,
   async run(t) {
     await t.go('staromak');
     t.time('14:00');
