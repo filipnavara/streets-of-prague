@@ -2301,7 +2301,10 @@ class OnLevels:
                 n = max(1, math.ceil(math.dist(a, b) / 4))
                 ps += [[a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n] for k in range(1, n + 1)]
             pieces = [(a, b, shapely.Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) for a, b in zip(ps, ps[1:]) if math.dist(a, b) > 1e-6]
-            in_street = [on_street is not None and on_street.contains(m) and not on_bridge.contains(m) for _, _, m in pieces]
+            # (Not one OSM tags as on a bridge: the tram over Mezi Vodami lies over the street
+            # and the footways under it, which took its whole span to the ground.)
+            in_street = [on_street is not None and not r.get("bridge") and on_street.contains(m) and not on_bridge.contains(m)
+                         for _, _, m in pieces]
             # (Only a run of IN_STREET or more: a path crossing under the deck isn't the street it
             # lies in. A run that reaches the track's end here goes on in the next tile.)
             k = 0

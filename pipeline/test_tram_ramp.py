@@ -39,6 +39,15 @@ class TramsOnTheirRampTests(unittest.TestCase):
         out = self.stretches({"road": [street], "bridge": []})
         self.assertGreater(min(r["pts"][0][0] for r in out), 6)
 
+    def test_a_track_tagged_as_on_a_bridge_stays_on_it_over_the_streets_under_it(self):
+        # The tram over Mezi Vodami: the street and its footways under the deck cover the
+        # track along its whole span, and the street on the ground had taken it down.
+        under = [list(box(-10, -20, 210, 20).exterior.coords)]
+        out = self.levels().rails("0_0", [{"kind": "tram", "pts": [[0.0, 0.0], [200.0, 0.0]], "bridge": True}],
+                                  {"road": [under], "pavement": [under], "bridge": []})
+        self.assertEqual([r["level"] for r in out], [1])
+        self.assertEqual(self.stretches({"road": [under], "bridge": []}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

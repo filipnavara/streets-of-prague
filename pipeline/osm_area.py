@@ -359,7 +359,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             street_bridges.append(g)
         if rw in ("tram", "funicular", "rail") and isinstance(g, (LineString, MultiLineString)) and col(row, "tunnel") != "yes":
             for ls in _lines(g.intersection(clip)):
-                rails.append({"kind": rw, "pts": _coords(ls)})
+                rails.append({"kind": rw, "pts": _coords(ls), **({"bridge": True} if on_bridge else {})})
             if on_bridge and not col(row, "highway"):
                 track_bridges.append(g)
             if (rw == "tram" and col(row, "bridge") in (None, "no")

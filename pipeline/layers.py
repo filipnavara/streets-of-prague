@@ -570,7 +570,7 @@ def put_together(area: str, strict=False) -> dict:
     join_shapes, join_spans = {}, {}
     bounds = lambda i, j: tile_box(meta, i, j)
     for ci, cj in chunks(meta):
-        rails += read_chunk(area, "ground", ci, cj)["rails"]
+        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in read_chunk(area, "ground", ci, cj)["rails"]]
         streets_chunk = read_chunk(area, "streets", ci, cj)
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
@@ -666,6 +666,8 @@ def put_together(area: str, strict=False) -> dict:
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"])
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail")
+            # (The game doesn't read a track's bridge tag: only deckRails above need it.)
+            t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]
