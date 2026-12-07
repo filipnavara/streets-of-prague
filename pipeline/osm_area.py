@@ -259,6 +259,8 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     streets = []  # car roads other than service roads, which cut residential areas into blocks
     car_ways = []  # (line, what its tags say, class, a street?), sized after the loop
     mapped_rails = []  # crash barriers as OSM maps them
+    track_bridges = []  # railway and tram tracks on a bridge, for the bridges OSM has no outline of
+    street_bridges = []  # streets and paths on a bridge, which carry their own decks
     sidewalks = []  # footways and paths with their half widths, which may run along a street
     drivable = []  # every car way as the road it covers, to keep inferred parking off it
     below = []  # (outline, orientation) of car parks under the streets (layer < 0)
@@ -352,9 +354,14 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
         # Track first: a tram lane that is also a street or a bus lane (Lidická, Anděl's
         # busways: OSM maps both on one way) carries its rails too.
         rw = col(row, "railway")
+        on_bridge = col(row, "bridge") not in (None, "no") and isinstance(g, (LineString, MultiLineString))
+        if on_bridge and col(row, "highway"):
+            street_bridges.append(g)
         if rw in ("tram", "funicular", "rail") and isinstance(g, (LineString, MultiLineString)) and col(row, "tunnel") != "yes":
             for ls in _lines(g.intersection(clip)):
                 rails.append({"kind": rw, "pts": _coords(ls)})
+            if on_bridge and not col(row, "highway"):
+                track_bridges.append(g)
             if (rw == "tram" and col(row, "bridge") in (None, "no")
                     and _ground_level(col(row, "layer")) and _ground_level(col(row, "level"))):
                 trams.append(g)
@@ -670,6 +677,11 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                                lots, buildings, drivable, natural, [w[0] for w in car_ways], clip))
     timer.lap("inferred_lots")
     road_polys = {k: unary_union(v) for k, v in road_lines.items()}
+    own_decks = track_decks(track_bridges, areas.get("bridge", []), street_bridges)
+    if own_decks:
+        areas.setdefault("bridge", []).extend(own_decks)
+    if stats is not None:
+        stats["track_decks"] = len(own_decks)
     area_polys = {k: unary_union(v).intersection(clip) for k, v in areas.items()}
     # The paths' ribbons tidied (plan 018), before they are cut to the chunk.
     keep_off = [*(road_polys[k] for k in ("road", "sett") if k in road_polys), area_polys.get("water", Polygon()),
@@ -1348,6 +1360,33 @@ def _survey_holes(ls, left, right, surface):
             run = []
     holes = [shapely.ops.substring(ls, a, b).buffer(half, cap_style="flat") for a, b in runs if b - a >= HOLE_MIN]
     return holes or None
+
+
+TRACK_DECK = 2.5  # m either side of a track on a bridge OSM has no outline of: a track bed's width
+TRACK_COVERED = 0.5  # share of a track's bridge under a mapped outline or a street's bridge for it to be that one
+
+
+def track_decks(tracks, outlines, streets):
+    """The decks of the railway and tram bridges OSM maps only as tracks tagged bridge, with no
+    man_made=bridge outline (`outlines`) and no street's bridge (`streets`, lines) over
+    most of them: each track's bed, TRACK_DECK either side, the tracks side by side joined.
+    Without one there was no bridge at all, and the ground under it was a gap in the
+    embankment open to the sky (the tram over Mezi Vodami, IPR's bridge 1000087,
+    December 2026)."""
+    if not tracks:
+        return []
+    cover = unary_union([*(o.buffer(0) for o in outlines), *(s.buffer(TRACK_DECK + 1.0) for s in streets)])
+    beds = []
+    for g in tracks:
+        for ls in _lines(g):
+            if ls.length < 1:
+                continue
+            if not cover.is_empty and ls.intersection(cover).length >= TRACK_COVERED * ls.length:
+                continue
+            beds.append(ls.buffer(TRACK_DECK, cap_style="flat"))
+    if not beds:
+        return []
+    return [p for p in _polys(unary_union(beds)) if p.area >= 4]
 
 
 def _areas(g):

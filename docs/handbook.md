@@ -2436,7 +2436,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   that covers most of it did: Wilsonova's viaduct falls 10 m to Bulhar, where its two
   carriageways got a level of their own and the outline stood as a slab 6 m over
   them, the trams laid on its top; `OUTLINE_ALONG = 0` brings it back to compare.)
-  A railway viaduct's outline is at its track's height, from the embankments where the
+  A railway or tram bridge that OSM maps only as its tracks tagged bridge, with no
+  outline and no street's bridge over it, gets one from the tracks: each track's bed,
+  2.5 m either side, the tracks side by side joined (`track_decks` in `osm_area.py`).
+  Without it there was no bridge at all, only a gap in the embankment open to the sky
+  (the tram over Mezi Vodami). A railway viaduct's outline is at its track's height, from the embankments where the
   track comes off it (`track_ends` in `structures.py`), and a way under it that the
   outline covers in plan isn't its deck: the Semmering's lower viaduct in Hlubočepy was
   laid at the valley's floor, at the height of a footbridge over the stream beneath it.
