@@ -1596,9 +1596,13 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         to_krovak = Transformer.from_crs("EPSG:4326", "EPSG:5514", always_xy=True)
         cx, cy = to_krovak.transform([bbox[0], bbox[0], bbox[2], bbox[2]], [bbox[1], bbox[3], bbox[1], bbox[3]])
         extra = dense_walls.walls((min(cx) - 60, min(cy) - 60, max(cx) + 60, max(cy) + 60), walls)
+        extra = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in extra]
+        walls = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in walls]
+        extra = dense_walls.off_streets(extra, streets)
         counts["dense_walls"] = len(extra)
-        walls = list(walls) + extra
-    walls = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in walls]
+        walls = walls + extra
+    else:
+        walls = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in walls]
     polys = shapely.transform(np.array(polys, dtype=object), lambda c: np.column_stack(to_local.transform(c[:, 0], c[:, 1])))
 
     # One array over the area; neighbouring tiles share their edge points.

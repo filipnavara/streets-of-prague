@@ -49,6 +49,18 @@ class DenseWallTests(unittest.TestCase):
             self.assertEqual(len(lines), 1)
             self.assertTrue(np.allclose(lines[0][:, 1], 0.0))
 
+    def test_a_line_on_a_carriageway_goes_and_one_beside_it_stays(self):
+        from shapely.geometry import LineString
+        street = [(LineString([(0, 0), (100, 0)]), 4.0)]  # a carriageway 8 m wide along y = 0
+        bank = np.array([[10.0, 1.0], [60.0, 1.0]])  # along the carriageway
+        wall = np.array([[10.0, 6.0], [60.0, 6.0]])  # beside it, 2 m past the kerb
+        across = np.array([[50.0, -40.0], [50.0, 40.0]])  # crossing it
+        kept = dense_walls.off_streets([bank, wall, across], street)
+        self.assertEqual(len(kept), 3, "the wall, and the crossing line either side of the street")
+        self.assertTrue(np.allclose(kept[0][:, 1], 6.0))
+        for part in kept[1:]:
+            self.assertTrue((np.abs(part[:, 1]) >= 4.0 + dense_walls.STREET - 1e-6).all())
+
 
 if __name__ == "__main__":
     unittest.main()
