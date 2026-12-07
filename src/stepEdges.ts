@@ -162,6 +162,24 @@ export function stampEdges(edges: StepEdge[], cells: Uint8Array, w: number, h: n
   }
 }
 
+// A bridge's deck over a step too low for anyone to stand on the step under it: the step's
+// edge has no parapet there. Under the railway's deck at Vysočany the top of its
+// abutment ran across the tracks under the deck's end, and its parapet stood 0.6 m up
+// through the deck, across them. (Under a deck high enough to stand beneath, the parapet
+// stays: a retaining wall under a viaduct.) `decks`: each bridge level's outline and its
+// height.
+export const DECK_ROOM = 2.5; // m between a step's top and a deck over it to stand there
+export function underDecks(edges: StepEdge[], decks: { on: (x: number, y: number) => boolean; at: (x: number, y: number) => number }[]) {
+  if (!decks.length) return edges;
+  for (const e of edges) {
+    if (!e.parapet) continue;
+    const mx = (e.a[0] + e.b[0]) / 2, my = (e.a[1] + e.b[1]) / 2, top = Math.max(e.ha, e.hb);
+    // (Not a deck below the step's top: one in a cutting runs under the ground there.)
+    if (decks.some((d) => { const h = d.at(mx, my); return d.on(mx, my) && h > top - 0.3 && h - top < DECK_ROOM; })) e.parapet = false;
+  }
+  return edges;
+}
+
 // The parapets as the walls are drawn (wallArrays in map/buildings.ts): the outer face
 // flush with the step's wall.
 export function parapetArrays(edges: StepEdge[]) {
