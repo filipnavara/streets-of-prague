@@ -85,6 +85,12 @@ or `--mesh-colours off` can only be reused with the same settings. Missing,
 damaged or interrupted output is rebuilt. The previous completion records miss
 once after upgrading. Omit `--resume` to rebuild the requested layers.
 
+For the OSM chunk layers (buildings, ground, streets, parking), the code is compared
+without its comments, docstrings and line layout, so tidying the notes in
+`osm_area.py` or `build_tiles.py` doesn't rebuild every chunk. Any change to the code
+itself still does: a whole file such as `osm_area.py` counts as one piece. The IPR,
+terrain and cover layers still count every byte of their code.
+
 The terrain options must be the map's own: without `--survey-scan` the terrain loses
 the 2023 LiDAR and `road-fit.json`, without `--tin` and `--step-lines` the walls the
 ground mesh is made from. `index.json`'s `terrainOptions` says which the map has.

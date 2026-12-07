@@ -99,6 +99,10 @@ OSM = {"build_tiles.py": (), "osm_area.py": (), "roofs.py": (), "sports.py": (),
 SURVEY = {"dtm.py": (), "di_tracks.py": (), "survey_skip.json": (), "kerbs.py": (), "lanes.py": (), "worn_paths.py": ()}
 IPR_OUTPUT = {"layers.py": ("FORMAT", "tiles", "write_layer", "begin_layer", "write_bin", "remove_bin")}
 PROJECTION = ("krovak_to_local",)
+# The layers whose code is keyed without comments, docstrings and layout (code_key; with
+# plain=True in reach_key). Only the chunk layers so far: switching a layer over changes
+# its key once, and the others would then be rebuilt for nothing.
+PLAIN = {"buildings", "ground", "streets", "parking"}
 CODE = {
     "buildings": OSM,
     "ground": {**OSM, **SURVEY, "wilsonova.py": ("upper_road", "LOWER_WAYS"), "dtm_walls.py": (), "dtm_stairs.py": (), "ipr_trees.py": (), "ipr_open.py": (),
@@ -136,23 +140,52 @@ def processing(layer):
                                                "source_data", "source_records", "parallel_map")}
     if layer in ("buildings", "ground", "streets", "parking"):
         files["chunk_cache.py"] = ()
-    code = {name: reach_key(PIPELINE / name, roots, imports=True) if roots else digest((PIPELINE / name).read_bytes())
-            for name, roots in files.items()}
+    plain = layer in PLAIN
+
+    def stamp(name, roots):
+        if roots:
+            return reach_key(PIPELINE / name, roots, imports=True, plain=plain)
+        if plain and name.endswith(".py"):
+            return code_key(PIPELINE / name)
+        return digest((PIPELINE / name).read_bytes())
+
+    code = {name: stamp(name, roots) for name, roots in files.items()}
     return [key(code), runtime_key(PACKAGES[layer])]
+
+
+def _without_docstrings(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            body = node.body
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                    and isinstance(body[0].value.value, str):
+                node.body = body[1:] or [ast.Pass()]
+    return tree
+
+
+def code_key(path):
+    """A key of a Python file's code, without its comments, docstrings and layout: editing
+    only those leaves it as it was, as they can't change what the code makes."""
+    tree = _without_docstrings(ast.parse(Path(path).read_text(encoding="utf-8")))
+    return digest(ast.dump(tree).encode())
 
 
 def function_key(function):
     return digest(inspect.getsource(function).encode())
 
 
-def reach_key(path, roots, *, imports=False):
+def reach_key(path, roots, *, imports=False, plain=False):
     """A key of the functions `roots` in the file at `path` and of everything in that file
     they lead to (the functions they call and the constants they read, and so on down):
     a change to anything else in the file leaves it as it was. Read from the source, so
-    the file's own imports aren't needed."""
+    the file's own imports aren't needed. `plain`: without comments, docstrings and
+    layout (code_key)."""
     source = Path(path).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    if plain:
+        tree = _without_docstrings(tree)
     defined = {}
-    for node in ast.parse(source).body:
+    for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
             names = [node.name]
         elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
@@ -171,7 +204,7 @@ def reach_key(path, roots, *, imports=False):
             continue
         if name not in defined:
             raise KeyError(f"{path}: no {name}")
-        reached[name] = [ast.get_source_segment(source, node) for node in defined[name]]
+        reached[name] = [ast.dump(node) if plain else ast.get_source_segment(source, node) for node in defined[name]]
         todo += {n.id for node in defined[name] for n in ast.walk(node)
                  if isinstance(n, ast.Name) and n.id in defined}
     return key(dict(sorted(reached.items())))
