@@ -854,13 +854,18 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       .some(([dx, dy]) => o.on(x + dx * SHARED_REACH, y + dy * SHARED_REACH));
     return larger.length ? (x: number, y: number) => larger.some((o) => near(o, x, y) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
   };
+  // Each level's floor, for a deck to tell where another carries it on.
+  const floors = levels.map((l) => ({ on: onPolygons(l.polys), height: l.height }));
   try {
     levels.forEach((l, k) => {
       const H = (x: number, y: number) => { const h = l.height(x, y); return Number.isNaN(h) ? T(x, y) : h; };
       if (l.kind === 'bridge') {
         groundHeight = H;
         const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
-        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface));
+        // Another level's floor at the deck's height (the next of a railway's decks, or
+        // its tunnel).
+        const carriedOn = (x: number, y: number, h: number) => floors.some((o, m) => m !== k && o.on(x, y) && Math.abs(o.height(x, y) - h) < CARRIED_ON);
+        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface, carriedOn, !!railway.get(l.level)?.length));
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other.
         groundHeight = (x: number, y: number) => H(x, y) + 0.12;
@@ -959,6 +964,8 @@ export const FASCIA = 1.2; // m: the deck's edge below its surface
 export const PARAPET = 1.0; // m: the parapet above it
 export const PARAPET_W = 0.35;
 const TUNNEL_H = 5.5; // m: a tunnel's walls
+// m: another level's floor this near a deck's height past its side carries the deck on.
+const CARRIED_ON = 0.5;
 
 // Along every open side of a level's outline (not where it meets the ground or
 // carries on as another part of the level, nor along the tile's border, where it
@@ -1040,7 +1047,8 @@ const RAIL_W = 0.42, PLINTH = 0.2, RAIL = 0.8, BALUSTER = 0.3, PILLAR = 3.2, BAL
 
 // A bridge level as a solid slab: its surface, the edge below it and a parapet along
 // every open side (a balustrade, with `stone`).
-function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface): GroundLayer[] {
+function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface,
+  carriedOn?: (x: number, y: number, h: number) => boolean, railway = false): GroundLayer[] {
   const q = quads(true);
   const steel = quads(true);
   const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement]);
@@ -1064,6 +1072,18 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
   let run = 0; // how far along the parapet, for the pillars
   openSides(polys, box, mask, D, T, (a, b, ha, hb, ox, oy) => {
     const out = [ox, 0, -oy], inn = [-ox, 0, oy];
+    // Just past the side, another level's floor at the deck's height carries it on, with
+    // no parapet across it (only the deck's edge, down to where the ground meets it);
+    // past a railway's deck, so does the ground (its embankment) within 6 m.
+    // The terrain under the deck's end still falls to the street beneath it, so it's the
+    // ground further out that tells: past the yard's deck at Balabenka a metre lower 2 m
+    // out, at the deck's height 6 m out.
+    const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, h = (ha + hb) / 2;
+    if (carriedOn?.(cx + ox * 0.8, cy + oy * 0.8, h)
+      || (railway && Array.from({ length: 5 }, (_, i) => 0.8 + 1.3 * i).some((d) => Math.abs(T(cx + ox * d, cy + oy * d) - h) < CARRIED_ON))) {
+      q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], out);
+      return;
+    }
     if (!stone) {
       const rail = fitted?.((a[0]+b[0])/2-.18*ox, (a[1]+b[1])/2-.18*oy);
       const cap = rail ? .16 : PARAPET;
