@@ -469,6 +469,22 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   near Hostivař (50.0530, 14.5354), where the deck lies under the ground beside it and the
   pad lowers it. What tells those two apart is the deck level's lattice at its edge, not
   the ground's profile.
+- A railway's deck is carried on instead (`structures.rail_deck_ends`, in `build` after
+  the pieces): where a track leaves a bridge's outline over ground more than
+  `RAIL_DECK_MEET` (0.3 m) off the deck that meets it, and stays with it 2 m on, within
+  `RAIL_DECK_OUT` (8 m), the outline grows along the track out to there and a metre on,
+  `RAIL_DECK_HALF` either side, each end's strips as their hull (strips alone left the
+  slope between tracks under the deck's sides, and their parapets across the yard). Every
+  bridge a railway crosses the edge of, not only those with tracks of their own (the
+  yard's outline west of Balabenka, 50.1022, 14.4855, has none); not onto another bridge.
+  There OSM's outline ends over the slope down to Sokolovská: the ground was 0.9 m under
+  the deck 2 m on and level with it 6 m on, so every track stepped and the deck's parapet
+  stood across them. A flat pad would put the step at its far end; the deck reaching the
+  embankment has none. On windows (Balabenka, Vysočany, Hlavní nádraží, Vítkov,
+  Vršovice, Hostivař) railway breaks and joins are as they were or one fewer.
+  `window.py` lays the bridges' tracks again on its own decks (`OnLevels.rails`, not
+  settled), so a deck carried on takes its tracks with it there too, and builds the
+  middle tiles' meshes before looking (`tin_tiles.py`): the parapet test reads them.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in

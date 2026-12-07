@@ -2847,6 +2847,87 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
+RAIL_DECK_OUT = 8.0  # m at most a railway deck's end is carried on along its tracks to where its ground meets it
+RAIL_DECK_MEET = 0.3  # m: the ground this near the deck's height meets it
+RAIL_DECK_HALF = 2.5  # m either side of a track that the deck carried on reaches (tracks 4.5 m apart: one deck)
+
+
+def rail_deck_ends(all_pieces, ground, tracks):
+    """Carry a railway bridge's deck on along its tracks past where its outline ends, out
+    to where the ground along them meets the deck's height (RAIL_DECK_MEET) and stays with it
+    2 m on, within RAIL_DECK_OUT: the outline, and its own stretches of track, in place;
+    the number of ends carried on.
+    OSM ends a bridge's outline short of its abutment, and the lattice point under its
+    last metres is at the street under it: the ground between that and the embankment's
+    next point sagged past the deck's end. West of Balabenka the yard's deck ends at 27.9 m
+    over a ground 0.9 m lower 2 m on, back at the deck's height 6 m on: a step in every
+    track, and the deck's parapet stood across them. Every bridge the railway runs off,
+    not only those with tracks of their own (that yard's outline has none: OnLevels puts
+    its rails on it). A track that only passes under a bridge never meets its deck in
+    reach, nor does one running down off a viaduct. Not onto another bridge (the track
+    runs on onto that). `tracks`: the railway lines, (lines, tree)."""
+    lines, tree = tracks
+    if tree is None:
+        return 0
+    bridges = [p for p in all_pieces if p.kind == "bridge"]
+    shapes = [p.shape for p in bridges]
+    shape_tree = STRtree(shapes) if shapes else None
+    carried = 0
+    for p in bridges:
+        edge, grown = p.shape.exterior, []
+        own = list(p.tracks)
+        # (The tracks crossing its outline, on along their lines, where it has none of its own.)
+        crossing = own or [g for k in tree.query(p.shape, predicate="intersects")
+                           for g in shapely.get_parts(lines[k].intersection(p.shape))
+                           if g.geom_type == "LineString" and g.length >= 3]
+        parts = []
+        for part in crossing:
+            coords = list(part.coords)
+            for at_start in (True, False):
+                end = shapely.Point(coords[0] if at_start else coords[-1])
+                if edge.distance(end) > 1.5:
+                    continue
+                k = min(tree.query(end.buffer(1.0)), key=lambda k: lines[k].distance(end), default=None)
+                if k is None or lines[k].distance(end) > 1.0:
+                    continue
+                line = lines[k]
+                s0 = line.project(end)
+                inner = line.project(shapely.Point(coords[1] if at_start else coords[-2]))
+                way = 1 if inner < s0 else -1
+                back = line.interpolate(s0 - way * 1.0)
+                h = float(p.height(np.array([back.x]), np.array([back.y]))[0])
+                pts = _onward(lines, tree, line, s0, way, RAIL_DECK_OUT + 2.0)
+                if not np.isfinite(h) or len(pts) < 5:
+                    continue
+                off = np.abs(np.asarray(ground(pts[:, 0], pts[:, 1]), float) - h)
+                if not np.isfinite(off[0]) or off[0] <= RAIL_DECK_MEET:
+                    continue  # (meets it at its end already)
+                # (Out to the first point from which the ground stays with the deck 2 m on.)
+                meet = next((n for n in range(len(pts) - 4) if np.all(off[n:n + 5] <= RAIL_DECK_MEET)), None)
+                if meet is None or (meet + 1) * 0.5 > RAIL_DECK_OUT:
+                    continue
+                run = [tuple(q) for q in pts[:meet + 2]]  # (a metre onto the ground that meets it)
+                if any(shapes[o] is not p.shape and shapes[o].contains(shapely.Point(*q))
+                       for q in run for o in shape_tree.query(shapely.Point(*q))):
+                    continue
+                coords = [*run[::-1], *coords] if at_start else [*coords, *run]
+                grown.append(LineString([end.coords[0], *run]).buffer(RAIL_DECK_HALF, cap_style="flat"))
+            parts.append(LineString(coords))
+        if grown:
+            # (One end, not a tongue per track: each end's tongues as their hull. Between
+            # tongues the slope under the end still fell away, and the deck's sides along
+            # each tongue stood parapets across the yard.)
+            clusters = shapely.get_parts(unary_union([g.buffer(RAIL_DECK_HALF) for g in grown]))
+            ends = [unary_union([g for g in grown if g.intersects(c)]).convex_hull for c in clusters]
+            shape = unary_union([p.shape, *ends])
+            if shape.geom_type == "Polygon":
+                p.shape = shape
+                if own:
+                    p.tracks = parts
+                carried += len(grown)
+    return carried
+
+
 RAIL_KEEP = 0.1  # m: a railway tunnel's track shorter than this past its outline is nothing
 
 
@@ -3025,6 +3106,10 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines)
     all_pieces += rail_pieces
     groups += rail_groups
+    # (And the railway's decks on to where their embankments meet them.)
+    carried = rail_deck_ends(all_pieces, ground, rail_lines)
+    if carried:
+        print(f"  {carried} railway decks' ends carried on along their tracks to their embankments")
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)
@@ -3059,3 +3144,4 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
         if levels:
             out[k] = [(lv, "bridge" if lv > 0 else "tunnel", heights[k][lv], polys[k][lv]) for lv in levels]
     return out
+

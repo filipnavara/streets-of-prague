@@ -2537,6 +2537,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   abutment) gets a pad at the deck's height, as a street does (`structures.track_pads`):
   at Malešice a tram track came off its bridge onto the floor of the railway cutting it
   crosses, 6 m down.
+  A railway's deck instead runs on along its tracks to where the embankment meets it, up
+  to 8 m past OSM's outline (`structures.rail_deck_ends`): west of Balabenka the yard's
+  deck ended over the slope down to the street under it, and every track stepped under a
+  parapet across it.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro

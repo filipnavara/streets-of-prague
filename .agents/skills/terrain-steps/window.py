@@ -341,6 +341,10 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
         lattice = (tiles, labels, N, T, step, gx0, gy0) if step_lines.STRAIGHT_FILL else None
         walls, metres, raised = step_lines.straight_tops(lines_at, ids or {}, {k: boxes[k].bounds for k in lines_at}, lattice, driven, crown_at)
         print(f"  straight tops: {walls} stretches of wall, {metres:.0f} m moved, {raised} lattice points raised")
+    # (The bridges' tracks laid again on the decks built here, as the assembly does, without
+    # settling them: a deck carried on past its outline takes its tracks with it.)
+    on_levels = structures.OnLevels([], {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in found[(i, j)]]
+                                         for (i, j) in found}, rail_levels or [])
     for i in range(ti - reach - 1, ti + reach + 2):
         for j in range(tj - reach - 1, tj + reach + 2):
             k = f"{i}_{j}"
@@ -370,8 +374,8 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                 t["rails"] = list((ground_rails or {}).get((i, j), [r for r in t.get("rails", []) if not r.get("tunnel")]))
                 below, down = layers.tunnel_tracks(rail_levels, boxes[(i, j)])
                 t["rails"] += down
-                if t.get("bridgeTracks") is not None or below:
-                    t["bridgeTracks"] = [r for r in t.get("bridgeTracks", []) if r["level"] > 0] + below
+                ground = list((ground_rails or {}).get((i, j), []))
+                t["bridgeTracks"] = on_levels.rails(k, ground, kind="rail") + below
             if terraces.get((i, j)):
                 t["terraces"] = terraces[(i, j)]
                 if lines_at.get((i, j)):
