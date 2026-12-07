@@ -668,6 +668,23 @@ class StreetOverATunnelTests(unittest.TestCase):
         self.assertEqual(out['portal_faces'], 1)
         np.testing.assert_allclose(tiles[0, 0][1:16, 10:12], 203.0, atol=0.01)  # x = 40, 44
 
+    def test_a_street_over_the_mouth_comes_up_to_its_own_level(self):
+        # Komořanská over the Komořany tunnel: the terrain model's cells on its
+        # carriageway beside the face read part of the mouth's cutting, 2 m low, and with
+        # no face lifting a crossing street they stayed as dips across it (December 2026).
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        grid = np.where(xs >= 36, 205.0, 200.0).astype(np.float32)
+        grid[7:10, 10] = 203.0  # x = 40, y = 28-36: the cutting's edge on the street
+        tiles = {(0, 0): grid}
+        with patch.object(dh, 'survey', return_value=([], [], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(42, -10), (42, 74)]), 4.0)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 5.0, False)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        self.assertEqual(out['portal_faces'], 1)
+        np.testing.assert_allclose(tiles[0, 0][7:10, 10], 205.0, atol=0.05)
+        self.assertLessEqual(tiles[0, 0][:, 10:12].max(), 205.01)  # and no higher
+
 
 if __name__ == '__main__':
     unittest.main()

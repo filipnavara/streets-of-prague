@@ -1276,6 +1276,61 @@ def _faces(portals, at, floors=(), streets=()):
     return out
 
 
+CROSS_PAST = 12.0  # m: how far past a mouth wall's reach a street crossing over it is read for its level
+CROSS_NEAR = 3.0  # m: a point on a carriageway this near a street's is that street's
+
+
+def _crossing_level(line, low, p, below, mine, lane_tree, lane_lines, at, reach):
+    """For the points beside a road tunnel's face (`p`): the level of the car street
+    crossing over the tunnel that each lies on, on the top's side (not `below`, not the
+    tunnel's own, `mine`; `below` also marks the points off the car streets), from its heights now (`at`) along its centre line between `reach`
+    and `reach` + CROSS_PAST from the face, on the top's side or past its ends: a straight
+    line fitted to them,
+    read where the point is along the street (a street climbing away from the mouth isn't
+    flattened), and no higher than their median. NaN elsewhere, and where the street has too little of it there."""
+    level = np.full(len(p), np.nan)
+    pick = ~below & ~mine
+    if not pick.any():
+        return level
+    # (Within a few metres of its middle line's carriageway: the surveyed kerbs are often
+    # wider than the map's width for it.)
+    k, o = lane_tree.query(shapely.points(p[pick]), predicate="dwithin", distance=CROSS_NEAR)
+    where = np.flatnonzero(pick)
+    fits = {}
+    for kk, oo in zip(k, o):
+        if oo not in fits:
+            fits[oo] = None
+            ls = lane_lines[oo]
+            t = np.linspace(0, ls.length, max(2, int(ls.length) + 1))
+            q = shapely.get_coordinates(shapely.line_interpolate_point(ls, t))
+            qp = shapely.points(q)
+            d, u = shapely.distance(line, qp), shapely.line_locate_point(line, qp)
+            foot = shapely.get_coordinates(shapely.line_interpolate_point(line, u))
+            ahead = shapely.get_coordinates(shapely.line_interpolate_point(line, np.minimum(u + 0.1, line.length))) \
+                - shapely.get_coordinates(shapely.line_interpolate_point(line, np.maximum(u - 0.1, 0)))
+            side = np.sign(ahead[:, 0] * (q - foot)[:, 1] - ahead[:, 1] * (q - foot)[:, 0])
+            # (Past the face's ends either side, too: a street over the tunnel runs along
+            # its face as often as away from it.)
+            beside = (u > 1e-6) & (u < line.length - 1e-6)
+            far = (d > reach) & (d <= reach + CROSS_PAST) & (~beside | (side == -low))
+            if far.sum() >= 3:
+                with np.errstate(invalid="ignore"), warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    hf = at(q[far])
+                good = ~np.isnan(hf)
+                if good.sum() >= 3:
+                    fits[oo] = (ls, np.polyfit(t[far][good], hf[good], 1), float(np.median(hf[good])))
+        if fits[oo] is not None:
+            ls, c, mid = fits[oo]
+            i = where[kk]
+            # (No higher than its middle height there: a line through a few odd heights,
+            # where the street meets another, tilts.)
+            v = min(float(np.polyval(c, ls.project(shapely.Point(p[i])))), mid)
+            # (Where two streets meet, the lower: the tunnel's own reads the top past the face.)
+            level[i] = v if np.isnan(level[i]) else min(level[i], v)
+    return level
+
+
 def _floor_fit(floor, xs, ys, hs):
     """A listed floor's height as a straight line along its longest side, fitted to its
     lattice points' heights `hs` (their middle value where too few or too short to fit):
@@ -2030,6 +2085,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
 
     lowered = np.zeros(grid.shape, dtype=bool)  # the points a wall has put at its foot
     lanes = np.array([ls.buffer(half) for ls, half in streets if half > 0], dtype=object)
+    lane_lines = [ls for ls, half in streets if half > 0]
     lane_tree = STRtree(lanes) if len(lanes) else None
     off_streets = 0.0  # m² of terrace taken off the car streets
     cuttings = _cuttings(bridge_ways, streets, at)
@@ -2154,6 +2210,20 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
                     lane[lane_tree.query(shapely.points(p), predicate="within")[0]] = True
                 mine = shapely.contains_xy(own, p[:, 0], p[:, 1]) if own is not None else np.zeros(len(gi), dtype=bool)
                 ok &= ~lane | (~below & mine)
+                if lifts == "top" and lane_tree is not None:
+                    # A car street crossing over the tunnel, on the top's side, comes up to
+                    # its own level and no further: the face lifts no lower than its street
+                    # reads past the wall's reach. The terrain model's 4 m cells there read
+                    # part of the mouth's cutting, and Komořanská over the Komořany tunnel
+                    # had dips 2 m deep across its carriageway once nothing lifted them
+                    # (December 2026); lifted to the top's height, Florenc's link had a hump.
+                    level = _crossing_level(line, low, p, below | ~lane, mine, lane_tree, lane_lines,
+                                            lambda q: _bilinear(grid, (q[:, 0] - x_of(0)) / step, (q[:, 1] - y_of(0)) / step), ramp.reach)
+                    with np.errstate(invalid="ignore"):
+                        lift = np.fmin(h, level)
+                        up = ~np.isnan(level) & ~np.isnan(h) & (lift > grid[gj, gi]) & ~lowered[gj, gi]
+                    h = np.where(up, lift, h)
+                    ok |= up
             grid[gj[ok], gi[ok]] = h[ok]
             lowered[gj[ok & below], gi[ok & below]] = True
             wall_points += int(ok.sum())
