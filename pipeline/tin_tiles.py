@@ -44,7 +44,10 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
      tunnels (a deck the map calls ground; its patch out to ALOFT_REACH m, the slip roads
      coming down off it), and within LANDING m of where a bridge's way
      comes down onto a way on the ground (the decks are the city pass's); a held patch is
-     the city pass off paved ground too. And a car street's carriageway (from kerb to
+     the city pass off paved ground too, but only on the ways themselves (their paved
+     footprint) or where the LiDAR and the dense model disagree: off the ways, where the
+     two agree, the lattice's 4 m was all that was wrong (the tram's walled ramp by Mezi
+     Vodami came out as a mound held from the paths beside and under it). And a car street's carriageway (from kerb to
      kerb, not under decks or in tunnels) is the city pass plus the LiDAR's small offsets
      from it, smoothed over ROAD_SMOOTH m along the road; where the LiDAR is more than
      AGREE m off and IPR's dense model bears it out, the LiDAR (the city pass wrong, Pod
@@ -119,6 +122,7 @@ DECK_EDGE = 1.0  # m past a deck way's width that it still lies over the ground 
 RAIL_DECK = 5.0  # m: a track's deck, where the map gives no width
 MOUTH = 20.0  # m round where a tunnel's way meets a way on the ground: a face in the LiDAR across a way's middle there holds the city pass
 MIDDLE = 1.0  # m either side of a street's line: a face there crosses it (one further out runs beside it)
+FOOT_EDGE = 1.0  # m past a car street's kerbs (a path's MIDDLE) that a held patch still holds where both models agree
 KERB = "010000030402"  # the survey's kerb (DTM ZPS, set 3)
 KERB_EVERY = 0.5  # m between the points taken along a kerb
 KERB_CLEAR = 0.5  # m: a kerb this near a step's outline is the outline's
@@ -311,6 +315,9 @@ def held_ground(tile_of, i, j):
       one over an underpass's cutting);
     - "carriage": the car streets' carriageways on the ground, kerb to kerb (the survey's
       kerbs where the map measured them, else half the width either side);
+    - "footprint": what the ways on the ground are, FOOT_EDGE m past a car street's kerbs
+      and a path's MIDDLE (a path's width in the map is often its pavement's, walls and
+      banks beside it included); not tunnels: the ground over one isn't the way;
     - "decks": what lies over a street under one: the map's bridges' outlines, and the
       ways on decks (streets, paths and tracks with `bridge` or a level) out to DECK_EDGE
       past their width, for a flyover with no outline (the Barrandov bridge's slip roads);
@@ -320,7 +327,7 @@ def held_ground(tile_of, i, j):
       (x, y), for the road model to keep its decks' ends meeting the ground;
     - "car_lines" (not a geometry): the car streets' stretches on the ground, as (points, kerb left,
       kerb right, width), for the road model to measure its changes along."""
-    bridges, tunnels, cars, ways, sides, span_landings, bores = [], [], [], [], [], [], []
+    bridges, tunnels, cars, ways, sides, span_landings, bores, feet = [], [], [], [], [], [], [], []
     overs, car_lines, road_sides, joins = [], [], [], []
     car_deck, car_ground = set(), set()
     on_deck, on_ground, at = set(), set(), {}
@@ -368,6 +375,8 @@ def held_ground(tile_of, i, j):
                     support = line.buffer(MIDDLE, cap_style="flat")
                     w = e.get("width") or 6.0
                     kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
+                    if not e.get("tunnel"):
+                        feet += [p.buffer((max(kl, kr) if kind == "drive" else MIDDLE) + FOOT_EDGE) for p, level in parts if level == 0]
                     if kind == "drive" and not deck:
                         cars.append(line)
                         carriage = [shapely.buffer(line, kl, single_sided=True), shapely.buffer(line, -kr, single_sided=True)]
@@ -410,7 +419,7 @@ def held_ground(tile_of, i, j):
     if car_mid is not None and tunnels:
         aloft = shapely.difference(car_mid, shapely.buffer(union(tunnels), TUNNEL_NEAR))
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
-               road_carriage=union(road_sides),
+               road_carriage=union(road_sides), footprint=union(feet),
                structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
                decks=union(bridges + overs) if bridges or overs else None)
     for g in out.values():
@@ -630,6 +639,26 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
                 if s.any():
                     reach |= distance_transform_edt(~s) * g <= r
             mine = np.isin(patches, hit[hit > 0]) & reach
+            # Not off the ways, where the LiDAR and IPR's dense model agree (under a deck too:
+            # the ground there is theirs): there the city pass is only the lattice's coarse 4 m, and the patch
+            # had spread from a path's face over everything that disagreed with it (the
+            # tram's walled ramp by Mezi Vodami, a flat top with vertical sides in both
+            # models, held as the lattice's mound from the footpath under it and one by its
+            # bridge, December 2026). The motorways the map has as ground keep their verges.
+            # (At a face, the dense model within the LiDAR's range round it: the two place a
+            # wall a sample or two apart.)
+            lo = minimum_filter(np.where(ok, sp, np.inf), size=5)
+            hi = maximum_filter(np.where(ok, sp, -np.inf), size=5)
+            with np.errstate(invalid="ignore"):
+                agree = have_p & ok & (far_p >= lo - AGREE) & (far_p <= hi + AGREE)
+            # A way's own ground is its paved part within its footprint; and a face only
+            # beside a way, not across its middle, is the models' (a street's width in the
+            # map reaches up the ramp's wall beside it).
+            way = inside("footprint") & paved_p & ~((d_face <= STEEP_NEAR) & ~near)
+            free = agree & ~way
+            if seed_aloft.any():
+                free &= distance_transform_edt(~seed_aloft) * g > ALOFT_REACH
+            mine &= ~free
             hold = np.clip((off - AGREE) / AGREE, 0, 1) * mine
             part = np.maximum(part, hold)
         part = soften(part)
