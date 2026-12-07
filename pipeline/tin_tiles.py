@@ -84,6 +84,7 @@ import shutil
 import subprocess
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import warnings
@@ -928,7 +929,7 @@ def write_surface(out: Path, t, new, lines, kerb_rows):
 
 
 BLOCK = (4, 16)  # tiles a process takes at a time, columns by rows: its neighbours and IPR's sheets read once for it
-TARGET_RUN = 32  # tiles in a row of the target that one process makes before the next takes over
+TARGET_RUN = 16  # tiles of the target one process makes (a fresh process for each run)
 
 
 def blocks(keys, jobs):
@@ -1205,12 +1206,12 @@ def main():
             have &= want
         order = sorted(have, key=lambda kk: tuple(map(int, kk.split("_"))))
         cmd = ["node", str(ROOT / "scripts" / "tin-target.mjs"), a.map, "--data", str(a.data.resolve()), "--out", str(work)]
-        # (Runs of TARGET_RUN tiles dealt out in turn, so each process has some of the dense
-        # centre: with one slice each, the four that had it ran 40 minutes past the rest.)
+        # (Runs of TARGET_RUN tiles, each in a process of its own, `jobs` at a time: a
+        # process gets slower the more tiles it has made, 1.6 times over 150 tiles, and a
+        # queue keeps every process busy while the dense centre's runs take longer.)
         runs = [order[n:n + TARGET_RUN] for n in range(0, len(order), TARGET_RUN)]
-        shares = [[k for r in runs[m::jobs] for k in r] for m in range(min(jobs, len(runs)))]
-        procs = [subprocess.Popen(cmd + ["--tiles", ",".join(s)]) for s in shares]
-        codes = [p.wait() for p in procs]  # (every one waited for, failed or not)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            codes = list(pool.map(lambda r: subprocess.run(cmd + ["--tiles", ",".join(r)], stdout=subprocess.DEVNULL).returncode, runs))
         if any(codes):
             raise SystemExit("tin-target.mjs failed")
         (work / a.map).rename(target)
