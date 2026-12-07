@@ -94,6 +94,10 @@ The marks are what lets the game make a step of a wall. Each lattice point has a
 point from the corners with that point's own label alone (src/terrain.ts), cuts the
 ground along the outlines and puts a wall there (src/ground.ts).
 
+Walls the survey hasn't (the tram's ramp by Mezi Vodami, a flat top 6.5 m over the street
+between vertical walls) come from IPR's dense terrain model (dense_walls.py, DENSE_WALLS):
+they join the survey's before the step test, which decides for them as for its own.
+
 Source: DTM kraje – ZPS, datový podklad © IPR Praha (CC BY 4.0).
 """
 
@@ -135,6 +139,8 @@ SURFACES = {
 ON_GROUND = {"010000030402": "kerb", "010000032302": "inner"}
 # Walls, for where they are (a bank with one is a step, not a slope), not for their heights.
 WALLS = {"010000030202": "wall edge", "010000016802": "wall"}
+# And the walls it hasn't, from IPR's dense model (dense_walls.py), put through the same test.
+DENSE_WALLS = True
 VERSION = 4  # keep original 3D lines: validate vertices before densifying them
 SPACING = 1.5  # m between the points taken along a surveyed line
 SURVEY_OFFSET = 30.0  # m from the bare terrain: gross errors, not the few metres of a quay's ramp
@@ -1580,9 +1586,18 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     the lattice is a laser scan's, which has the streets right; the survey only says
     where the streets, walls and water are, and gives no street its heights."""
     ramp = Reach(sharp)
+    counts = {}
     if sharp:
         level_across, no_feather = False, True
     polys, lines, walls = survey(area, bbox)
+    if DENSE_WALLS and bbox is not None:  # (not in the tests' made-up ground)
+        # (And the walls the survey hasn't, from IPR's dense model: dense_walls.py.)
+        import dense_walls  # (here: it reads the sheets through ipr_terrain, which imports this)
+        to_krovak = Transformer.from_crs("EPSG:4326", "EPSG:5514", always_xy=True)
+        cx, cy = to_krovak.transform([bbox[0], bbox[0], bbox[2], bbox[2]], [bbox[1], bbox[3], bbox[1], bbox[3]])
+        extra = dense_walls.walls((min(cx) - 60, min(cy) - 60, max(cx) + 60, max(cy) + 60), walls)
+        counts["dense_walls"] = len(extra)
+        walls = list(walls) + extra
     walls = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in walls]
     polys = shapely.transform(np.array(polys, dtype=object), lambda c: np.column_stack(to_local.transform(c[:, 0], c[:, 1])))
 
@@ -1605,7 +1620,6 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         out = np.full(len(p), np.nan)
         out[inside] = lowest[gj[inside].astype(int), gi[inside].astype(int)]
         return out
-    counts = {}
     shelter = [shape.buffer(UNDER_BRIDGE) for shape in bridges] + [line.buffer(w / 2 + UNDER_SIDE) for line, w in tunnels]
     shelter_tree = STRtree(shelter) if shelter else None
 

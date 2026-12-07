@@ -3902,7 +3902,11 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   terrain model alone (seen in the game), list it in `pipeline/terrain_keep.json` (a box
   in degrees and why) and it stays as the terrain model has it. A wall the survey doesn't
   have as one (it came out as a slope) goes in `pipeline/terrain_walls.json` (a line in
-  degrees and why): the plaza over Divadelní's cutting by the National Theatre.
+  degrees and why): the plaza over Divadelní's cutting by the National Theatre. Most
+  such walls need no line by hand: `pipeline/dense_walls.py` finds them in IPR's dense
+  terrain model (the top edges of its steep triangles), and they go through the same
+  step test as the survey's (the tram's ramp by Mezi Vodami).
+  [How the mesh uses them](terrain-tin-plan.md).
   A street's last metres before an underpass that stays a tunnel, raised to the street
   above as if they were inside it, go in `pipeline/terrain_floors.json` (an outline in
   degrees and why): the LiDAR's street level inside, a terrace of its own with the
