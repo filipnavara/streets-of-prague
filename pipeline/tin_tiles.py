@@ -61,9 +61,13 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
      bank of it. Where that reading doesn't bear the wall out (a side whose label isn't
      the outline's there, a terrace narrower than PUSH, water, a flat terrace, a step
      the other way or none), the city pass within NEAR m of the wall, blending over
-     BLEND m, as before;
+     BLEND m, as before. Never on paved ground, whose height is the road model's and
+     the LiDAR's, and fading out within EDGE m of the tile's edge: the sides' labels are
+     each tile's own, so two tiles judged the same wall apart and broke the ground at
+     their seam by metres (December 2026);
 3. The breaklines: the walls' outlines with each side's height (those of step 2's
-   reading where it bore the wall out, else the lattice's); an outline whose sides
+   reading where it bore the wall out, away from paved ground and the tile's edge as
+   there, else the lattice's); an outline whose sides
    are less than STEP_REAL m apart (a terrace's edge along a kerb, not a wall) takes the
    surface's height on both; the survey's kerbs with the surface's height on both sides
    (raised kerbs wait for a gameplay pass).
@@ -119,6 +123,7 @@ OUTLINE_EVERY = 0.25  # m between an outline's points (tin-target.mjs's LINE)
 LEVEL = 0.5  # m between a side's two outer reads, at most: further out the ground is level, a wall's top or foot, not a bank's slope (`wall_sides`)
 STRAY = (1.0, 0.5)  # a wall side's read this far off the lattice's, in m or as a share of its step, whichever is more, is wrong (`wall_sides`)
 SMEAR = (0.2, 0.5)  # m off a wall side's height, near the wall: the ground there gives way to it, wholly from the second
+EDGE = (6.0, 10.0)  # m from the tile's edge: `wall_sides` changes nothing nearer than the first, wholly from the second
 STEP_REAL = 0.3  # m between an outline's two sides: less, and it is no wall
 PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some), so neighbours come out alike
 STEEP = 1.0  # m: the LiDAR rising this much within a metre is a wall's face (one the city pass has no outline for)
@@ -877,7 +882,9 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         # goes on round the end of a terrace.)
         square = along <= np.maximum(0.75, np.abs(across))
         own = np.where(left & (side == walls[q, 4]), tops[q, 0], np.where(~left & (side == walls[q, 5]), tops[q, 1], np.nan))
-        borne = np.isfinite(d) & oks[q] & np.isfinite(own) & square & (side != WATER) & ~np.isin(side, list(pads))
+        # (Not on paved ground, the road model's and the LiDAR's: a dense line along a
+        # street's bank gave the carriageway the bank's top, Radlická.)
+        borne = np.isfinite(d) & oks[q] & np.isfinite(own) & square & (side != WATER) & ~np.isin(side, list(pads)) & ~paved
         # The ground, where it is the side's own (a street sloping along the wall stays
         # sloping); where it strays off it, the wall's smear, the side's height.
         w = np.clip((np.abs(ground - np.where(borne, own, ground)) - SMEAR[0]) / (SMEAR[1] - SMEAR[0]), 0, 1)
@@ -890,11 +897,20 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         # (Within PUSH[0] m of the outline, where the LiDAR has a face, the face itself,
         # which it smears too: the side's height.)
         w = np.where(borne & (d < PUSH[0]) & (face_c <= PUSH[0] + 0.5), 1.0, w)
-        new = np.where(borne, ground * (1 - w) + np.nan_to_num(own) * w, new)
-        use = borne & (w > 0)
+        # (Fading out towards the tile's edge: the sides' labels are each tile's own, so
+        # the two tiles at a seam can judge the same wall apart, and broke the ground
+        # there by metres. Near the seam both keep the ground as it was.)
+        edge = np.minimum(np.minimum(X - x0, x1 - X), np.minimum(Y - y0, y1 - Y))
+        fade = np.clip((edge - EDGE[0]) / (EDGE[1] - EDGE[0]), 0, 1)
+        new = np.where(borne, (ground * (1 - w) + np.nan_to_num(own) * w) * fade + new * (1 - fade), new)
+        use = borne & (w * fade > 0)
         sided = float(use.mean())
         hs, ok, _ = wall_sides(lines, meta.get("lengths"), ground_p, side_p, origin, g, pads, lidar_p)
-        lines[ok, 2:4] = hs[ok]
+        # (The outline the same, and not beside paved ground, whose height is the street's.)
+        f = np.clip((np.minimum(np.minimum(lines[:, 0] - x0, x1 - lines[:, 0]), np.minimum(lines[:, 1] - y0, y1 - lines[:, 1])) - EDGE[0]) / (EDGE[1] - EDGE[0]), 0, 1)
+        near_paved = map_coordinates(d_paved, [(lines[:, 1] - y0) / g, (lines[:, 0] - x0) / g], order=1, mode="nearest") < PUSH[0]
+        f = np.where(ok & ~near_paved, f, 0.0)[:, None]
+        lines[:, 2:4] = np.where(f > 0, lines[:, 2:4] * (1 - f) + np.nan_to_num(hs) * f, lines[:, 2:4])
     # An outline that is no wall takes the new ground's height on both sides: with the
     # lattice's it pinned a crease along the lattice's zigzag.
     flat = np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL

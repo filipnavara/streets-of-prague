@@ -72,6 +72,15 @@ class WallSidesTests(unittest.TestCase):
         self.assertAlmostEqual(float(lines[mid, 3]), FOOT, delta=0.01, msg="the outline's foot is the lattice's")
         self.assertAlmostEqual(at(20.5, 20.0), FOOT, delta=0.3, msg="the foot by the wall is the lattice's")
 
+    def test_nothing_changes_near_the_tiles_edge(self):
+        # The sides' labels are each tile's own: near a seam the two tiles would judge the
+        # wall apart, so neither moves anything there.
+        smear = lambda X: FOOT + (TOP - FOOT) * np.clip((WALL + 4 - X) / 8, 0, 1)  # noqa: E731
+        at, lines = run(target(199.5, 198.0, smear), Dense())
+        self.assertAlmostEqual(at(21.0, 2.0), float(smear(21.0)), delta=0.05, msg="2 m from the edge: as it was")
+        self.assertAlmostEqual(at(21.0, 20.0), FOOT, delta=0.3, msg="in the middle: the foot")
+        self.assertAlmostEqual(float(lines[4, 3]), 198.0, delta=0.01, msg="the outline 1 m from the edge: as it was")
+
 
 if __name__ == "__main__":
     unittest.main()
