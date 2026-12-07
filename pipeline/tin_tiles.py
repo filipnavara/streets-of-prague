@@ -54,9 +54,16 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
      Stárkou), and where the dense model doesn't, the road round it (a bank or a ramp
      beside the road inside OSM's width); a stretch more than ROAD_FAR m off along the
      road is left to the rules above;
-   - within NEAR m of a wall the city pass, blending over BLEND m: the walls' foot and
-     top still come from the lattice (step 4 of the plan moves them to points).
-3. The breaklines: the walls' outlines with each side's height; an outline whose sides
+   - within PUSH m of a wall, on each side, what the rules above give PUSH m out on that
+     side, square to the wall: its top and its foot level up to it, and its face is the
+     breakline's (`wall_sides`). The lattice smeared a wall over its 4 m: the foot of the
+     tram's ramp by Mezi Vodami stood 2–3 m up the face, and the mesh made a wavy grass
+     bank of it. Where that reading doesn't bear the wall out (a side whose label isn't
+     the outline's there, a terrace narrower than PUSH, water, a flat terrace, a step
+     the other way or none), the city pass within NEAR m of the wall, blending over
+     BLEND m, as before;
+3. The breaklines: the walls' outlines with each side's height (those of step 2's
+   reading where it bore the wall out, else the lattice's); an outline whose sides
    are less than STEP_REAL m apart (a terrace's edge along a kerb, not a wall) takes the
    surface's height on both; the survey's kerbs with the surface's height on both sides
    (raised kerbs wait for a gameplay pass).
@@ -79,12 +86,14 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+import warnings
+
 import numpy as np
 import shapely
 from pyproj import Transformer
 from pyproj.aoi import AreaOfInterest
 from pyproj.enums import TransformDirection
-from scipy.ndimage import distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, minimum_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, median_filter, minimum_filter
 from scipy.spatial import cKDTree
 
 import build_cache
@@ -103,6 +112,12 @@ WATER = 1
 NEAR = 2.0  # m: from paved ground (the LiDAR) and from a wall (the city pass)
 BLEND = 2.0  # m over which each gives way to what is further out
 SMOOTH = 1.5  # m: the Gaussian over the LiDAR on unpaved ground
+PUSH = (2.0, 3.0, 4.0, 5.0, 6.0)  # m out from a wall's outline, either side: where its top's and its foot's heights are read, the top's highest and the foot's lowest (`wall_sides`)
+FILL_RUN = 2.0  # m along an outline: its wall's heights are a median over this, and gaps this long are filled (`wall_sides`)
+OUTLINE_EVERY = 0.25  # m between an outline's points (tin-target.mjs's LINE)
+LEVEL = 0.5  # m between a side's two outer reads, at most: further out the ground is level, a wall's top or foot, not a bank's slope (`wall_sides`)
+STRAY = (1.0, 0.5)  # a wall side's read this far off the lattice's, in m or as a share of its step, whichever is more, is wrong (`wall_sides`)
+SMEAR = (0.2, 0.5)  # m off a wall side's height, near the wall: the ground there gives way to it, wholly from the second
 STEP_REAL = 0.3  # m between an outline's two sides: less, and it is no wall
 PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some), so neighbours come out alike
 STEEP = 1.0  # m: the LiDAR rising this much within a metre is a wall's face (one the city pass has no outline for)
@@ -497,6 +512,110 @@ def scanned_road_dips(base, scan, road, grid):
     return road * np.clip((9 - distance) / 4, 0, 1)
 
 
+def wall_sides(lines, lengths, ground_p, side_p, origin, g, pads, lidar_p=None):
+    """Each point of a tile's outlines ((n, 6): x, y, left height, right height, left and
+    right label, a run of `lengths` points at a time, the left side the left of its run)
+    with the heights the ground `ground_p` has PUSH m out on either side, square to it
+    (and each point's left normal)
+    (the higher side's highest, the lower side's lowest: a read nearer the face can be on
+    it, where the LiDAR gives way to IPR's dense model), and whether they bear a wall
+    out: the ground level further out on both sides (LEVEL; a bank's slope round the end
+    of a terrace came out as its top, flattened over its foot), read on its own side's label, neither side water or a flat terrace, and a step
+    of at least STEP_REAL the way the lattice has it.
+    `ground_p`, `side_p`: padded grids from `origin` (their (0, 0) sample's x, y).
+    `lidar_p` (the same grid): the LiDAR, read the same way, which a side's read has to
+    agree with to within STRAY[0] m where it has one; where it hasn't, the lattice's step
+    has to stand (STRAY)."""
+    n = len(lines)
+    out = lines[:, 2:4].copy()
+    ok = np.zeros(n, bool)
+    if not n:
+        return out, ok, np.zeros((0, 2))
+    tx, ty = np.zeros(n), np.zeros(n)
+    at = 0
+    for m in (lengths or [n]):
+        m = int(m)
+        if m > 1:
+            tx[at:at + m] = np.gradient(lines[at:at + m, 0])
+            ty[at:at + m] = np.gradient(lines[at:at + m, 1])
+        at += m
+    norm = np.hypot(tx, ty)
+    good = norm > 1e-6
+    nx_, ny_ = np.where(good, -ty / np.maximum(norm, 1e-9), 0), np.where(good, tx / np.maximum(norm, 1e-9), 0)
+    l, r = lines[:, 4], lines[:, 5]
+    was = lines[:, 2] - lines[:, 3]
+    reads = []
+    for sgn, label, other, mine, theirs, high in ((1, l, r, lines[:, 2], lines[:, 3], was > 0), (-1, r, l, lines[:, 3], lines[:, 2], was < 0)):
+        got, scan = [], []
+        for d in PUSH:
+            px, py = lines[:, 0] + sgn * nx_ * d, lines[:, 1] + sgn * ny_ * d
+            rc = [(py - origin[1]) / g, (px - origin[0]) / g]
+            hgt = map_coordinates(ground_p, rc, order=1, mode="nearest")
+            lab = map_coordinates(side_p.astype(float), rc, order=0, mode="nearest")
+            # (Its own label, or another one at its own level: the foot of a wall can be a
+            # strip of a terrace narrower than PUSH, the street under a ramp's end.)
+            own = (lab == label) | ((lab != other) & (np.abs(hgt - mine) < np.abs(hgt - theirs)))
+            if d == PUSH[1]:
+                first = map_coordinates(lidar_p, rc, order=1, mode="nearest") if lidar_p is not None else np.full(n, np.nan)
+            got.append(np.where(own, hgt, np.nan))
+            scan.append(np.where(own, map_coordinates(lidar_p, rc, order=1, mode="nearest"), np.nan) if lidar_p is not None
+                        else np.full(n, np.nan))
+        got, scan = np.array(got), np.array(scan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            pick = lambda a: np.where(high, np.nanmax(a, 0), np.nanmin(a, 0))  # noqa: E731
+            # (The two outermost reads on this side: on a narrow terrace the outer ones are
+            # over its other edge.)
+            fin = np.isfinite(got)
+            last = len(PUSH) - 1 - np.argmax(fin[::-1], 0)
+            prev = np.where(fin[:-1], np.arange(len(PUSH) - 1)[:, None], -1)
+            prev = np.max(np.where(prev < last, prev, -1), 0)
+            cols = np.arange(n)
+            level = (fin.sum(0) >= 2) & (np.abs(got[last, cols] - got[np.maximum(prev, 0), cols]) <= LEVEL) & (prev >= 0)
+            reads.append((pick(got), np.isfinite(got).sum(0) * level, pick(scan), first))
+    (hl, nl, sl_, fl), (hr, nr, sr_, fr) = reads
+    # The LiDAR PUSH[1] m out on each side already on that side's level: the face is at
+    # the outline (one 3–5 m inside the wall made a wall in the wrong place, the top's
+    # edge cut off).
+    with np.errstate(invalid="ignore"):
+        near = (np.abs(fl - hl) < np.abs(fl - hr)) & (np.abs(fr - hr) < np.abs(fr - hl))
+    near |= ~(np.isfinite(fl) & np.isfinite(fr))
+    step = hl - hr
+    ok = (good & near & (nl >= 2) & (nr >= 2) & np.isfinite(hl) & np.isfinite(hr)
+          & (l != WATER) & (r != WATER) & ~np.isin(l, list(pads)) & ~np.isin(r, list(pads))
+          & (np.abs(step) >= STEP_REAL) & (np.sign(step) == np.sign(was))
+          # (Nor where a side's read is off the LiDAR's, or, without the LiDAR, where they
+          # lose half the lattice's step or a side strays from it by more than STRAY: a pit
+          # 6 m deep in a hillside that IPR's dense model hasn't, whose floor the LiDAR and
+          # the lattice had, came out 4 m up. The lattice alone is no judge: at the tram's
+          # ramp by Mezi Vodami it had a 5 m wall as a 1 m step.)
+          & np.where(np.isfinite(sl_) & np.isfinite(sr_),
+                     (np.abs(hl - sl_) <= STRAY[0]) & (np.abs(hr - sr_) <= STRAY[0]),
+                     (np.abs(step) >= np.abs(was) / 2)
+                     & (np.abs(hl - lines[:, 2]) <= np.maximum(STRAY[0], STRAY[1] * np.abs(was)))
+                     & (np.abs(hr - lines[:, 3]) <= np.maximum(STRAY[0], STRAY[1] * np.abs(was)))))
+    # Along each run, the reads' median over FILL_RUN m, and gaps of up to FILL_RUN m
+    # between reads that bear the wall out filled from them: a wall's top alternating
+    # between them and the lattice's was a sawtooth.
+    k = max(1, int(round(FILL_RUN / OUTLINE_EVERY)))
+    at = 0
+    for m in (lengths or [n]):
+        m = int(m)
+        sl = slice(at, at + m)
+        at += m
+        idx = np.flatnonzero(ok[sl])
+        if not len(idx):
+            continue
+        for c, v in ((0, hl), (1, hr)):
+            vals = median_filter(v[sl][idx], size=min(2 * k + 1, len(idx) | 1), mode="nearest")
+            full = np.interp(np.arange(m), idx, vals)
+            out[sl, c] = np.where(ok[sl], full, out[sl, c])
+            reach = distance_transform_edt(~ok[sl]) <= k
+            out[sl, c] = np.where(reach & ~ok[sl], full, out[sl, c])
+        ok[sl] |= distance_transform_edt(~ok[sl]) <= k
+    return out, ok & good, np.c_[nx_, ny_]
+
+
 def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
@@ -511,8 +630,9 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     # How far each sample is from paved ground and from a wall, the neighbours' too.
     reach = int(np.ceil((NEAR + BLEND) / g)) + 2
     d_paved = distance_transform_edt(~padded(targets, meta, "paved", reach))[reach:-reach, reach:-reach] * g
-    walls = [w for a in (-1, 0, 1) for b in (-1, 0, 1) if (n := targets(i + a, j + b)) is not None
-             for w in [n["lines"][np.abs(n["lines"][:, 2] - n["lines"][:, 3]) >= STEP_REAL]] if len(w)]
+    outlines = [(n["lines"], n["meta"].get("lengths")) for a in (-1, 0, 1) for b in (-1, 0, 1) if (n := targets(i + a, j + b)) is not None]
+    walls = [w[np.abs(w[:, 2] - w[:, 3]) >= STEP_REAL] for w, _ in outlines]
+    walls = [w for w in walls if len(w)]
     walls = np.concatenate(walls) if walls else np.zeros((0, 6))
     d_wall = cKDTree(walls[:, :2]).query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=NEAR + BLEND + 1)[0].reshape(ny, nx) if len(walls) else np.full((ny, nx), np.inf)
     far_p = dense.heights((x0 - PAD * g, y0 - PAD * g, x1 + PAD * g, y1 + PAD * g), nx + 2 * PAD, ny + 2 * PAD, g)
@@ -709,20 +829,73 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
                                   # the small change put back, read as put back by the next
                                   # round, grew a cell and a half a round; council #11.)
                                   _whole=info.get("whole"), _gone=info.get("gone"))
+        # The ground as below (step 2's blends, the held patches' too), over the margin as
+        # well, for the walls' sides (`wall_sides`): a neighbour's wall reads it the same.
+        hold_p = soften(hold)
+        rp = int(np.ceil((NEAR + BLEND) / g)) + 2
+        wp_p = np.clip((distance_transform_edt(~padded(targets, meta, "paved", PAD + rp))[rp:-rp, rp:-rp] * g - NEAR) / BLEND, 0, 1)
+        far_pp = np.where(have_p, far_p, h_p)
+        far_pp = far_pp * (1 - hold_p) + h_p * hold_p
+        ground_p = np.where(np.isfinite(street), street, h_p) * (1 - wp_p) + far_pp * wp_p
+        lidar_p, face_p = sp, d_face
         street, held = street[PAD:-PAD, PAD:-PAD], (part * off)[PAD:-PAD, PAD:-PAD]  # (held: how far it moved)
         street = np.where(np.isfinite(street), street, h)
         # (A held patch is the city pass off paved ground too, where the dense model would
         # come in: that motorway's verges fell 8 m beside its held carriageways.)
-        hold = soften(hold)[PAD:-PAD, PAD:-PAD]
+        hold = hold_p[PAD:-PAD, PAD:-PAD]
         far = far * (1 - hold) + h * hold
     else:
-        street = h
+        street, ground_p, lidar_p, face_p = h, None, None, None
     wp = np.clip((d_paved - NEAR) / BLEND, 0, 1)
     ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
-    new = h * (1 - ws) + (street * (1 - wp) + far * wp) * ws
+    ground = street * (1 - wp) + far * wp
+    new = h * (1 - ws) + ground * ws
+    lines = lines.copy()
+    sided = 0
+    if ground_p is not None and len(walls):
+        # Near a wall each side's ground PUSH m out, where that bears the wall out (the
+        # module's docstring, step 2), and the outline's heights the same.
+        origin = (x0 - PAD * g, y0 - PAD * g)
+        side_p = padded(targets, meta, "side", PAD)
+        side_p = np.where(np.isnan(side_p), -1, side_p) if side_p.dtype.kind == "f" else side_p
+        tops, oks, norms = [], [], []
+        for w, lengths in outlines:
+            hs, ok, nrm = wall_sides(w, lengths, ground_p, side_p, origin, g, pads, lidar_p)
+            keep = np.abs(w[:, 2] - w[:, 3]) >= STEP_REAL
+            tops.append(hs[keep]), oks.append(ok[keep]), norms.append(nrm[keep])
+        tops, oks, norms = np.concatenate(tops), np.concatenate(oks), np.concatenate(norms)
+        d, idx = cKDTree(walls[:, :2]).query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=NEAR + BLEND + 1)
+        d, idx = d.reshape(ny, nx), idx.reshape(ny, nx)
+        q = np.where(np.isfinite(d), idx, 0)
+        # (Its side of the outline by where it lies as well as by its label: round the end
+        # of a terrace the plain ground is on both, the high side and the low.)
+        across = (X - walls[q, 0]) * norms[q, 0] + (Y - walls[q, 1]) * norms[q, 1]
+        along = np.abs((X - walls[q, 0]) * norms[q, 1] - (Y - walls[q, 1]) * norms[q, 0])
+        left = across >= 0
+        # (And square to it, not on past the end of an outline, where the high ground
+        # goes on round the end of a terrace.)
+        square = along <= np.maximum(0.75, np.abs(across))
+        own = np.where(left & (side == walls[q, 4]), tops[q, 0], np.where(~left & (side == walls[q, 5]), tops[q, 1], np.nan))
+        borne = np.isfinite(d) & oks[q] & np.isfinite(own) & square & (side != WATER) & ~np.isin(side, list(pads))
+        # The ground, where it is the side's own (a street sloping along the wall stays
+        # sloping); where it strays off it, the wall's smear, the side's height.
+        w = np.clip((np.abs(ground - np.where(borne, own, ground)) - SMEAR[0]) / (SMEAR[1] - SMEAR[0]), 0, 1)
+        # (Further out only where the LiDAR there is nearer the side's height than the
+        # ground is: a smear. Level ground beside a ditch that the side's reads ran down
+        # kept its own.)
+        scan, face_c = lidar_p[PAD:-PAD, PAD:-PAD], face_p[PAD:-PAD, PAD:-PAD]
+        with np.errstate(invalid="ignore"):
+            w *= ~np.isfinite(scan) | (np.abs(scan - np.nan_to_num(own)) + SMEAR[0] < np.abs(ground - np.nan_to_num(own)))
+        # (Within PUSH[0] m of the outline, where the LiDAR has a face, the face itself,
+        # which it smears too: the side's height.)
+        w = np.where(borne & (d < PUSH[0]) & (face_c <= PUSH[0] + 0.5), 1.0, w)
+        new = np.where(borne, ground * (1 - w) + np.nan_to_num(own) * w, new)
+        use = borne & (w > 0)
+        sided = float(use.mean())
+        hs, ok, _ = wall_sides(lines, meta.get("lengths"), ground_p, side_p, origin, g, pads, lidar_p)
+        lines[ok, 2:4] = hs[ok]
     # An outline that is no wall takes the new ground's height on both sides: with the
     # lattice's it pinned a crease along the lattice's zigzag.
-    lines = lines.copy()
     flat = np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL
     if flat.any():
         at = map_coordinates(new, [(lines[flat, 1] - y0) / g, (lines[flat, 0] - x0) / g], order=1, mode="nearest")
@@ -738,7 +911,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     whole, gone, kept = road_stats.pop("_whole", None), road_stats.pop("_gone", None), road_stats.pop("_kept", None)
     stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _whole=whole, _gone=gone, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
-                 kerbs=len(runs), kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
+                 kerbs=len(runs), wall_sided=sided, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
     return new.astype(np.float32), lines, kerb_rows, stats
 
