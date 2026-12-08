@@ -31,5 +31,37 @@
    [14.441625, 50.053029]
   ],
   "why": "as the west side: the embankment's top edge (265 m) along the far side of the low ground under the bridges, carried on north-east along the lattice's step"
+ },
+ {
+  "name": "The tram's ramp up to the bridge at Mezi Vodami, its northern walls",
+  "line": [
+   [14.402505, 50.010478],
+   [14.40235, 50.010804],
+   [14.402233, 50.011049],
+   [14.402145, 50.011262],
+   [14.402016, 50.011596],
+   [14.401924, 50.011913],
+   [14.401892, 50.012078],
+   [14.401856, 50.012238]
+  ],
+  "why": "the tram's ramp stands between the two carriageways of Modřanská as a flat top with vertical walls in both the LiDAR and IPR's dense model; the survey lacks the walls, and the 4 m lattice drew the ramp as a mound. The line is the top edge of the dense model's steep triangles (dense_walls.py), taken here by hand since the dense walls are off citywide (council #16)"
+ },
+ {
+  "name": "The tram's ramp up to the bridge at Mezi Vodami, its southern end",
+  "line": [
+   [14.402971, 50.009565],
+   [14.402883, 50.009873],
+   [14.402755, 50.010237],
+   [14.40262, 50.010217],
+   [14.402677, 50.010065],
+   [14.402791, 50.009733],
+   [14.402887, 50.00936],
+   [14.402949, 50.009086],
+   [14.402927, 50.009082],
+   [14.403004, 50.008754],
+   [14.403073, 50.008446],
+   [14.403102, 50.008249]
+  ],
+  "why": "as its northern walls: the rest of the ramp's outline from the dense model"
  }
 ]

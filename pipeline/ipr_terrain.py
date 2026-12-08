@@ -545,6 +545,9 @@ def main() -> None:
                       help="with --ipr-lidar, don't also check the survey against it (to compare)")
     ap.add_argument("--coarse", dest="dense", action="store_false", help="IPR's terrain model from its thinned sheets (CityGML), not the dense Shapefile ones (the default since 16 November 2026)")
     ap.add_argument("--dense", dest="dense", action="store_true", default=True, help=argparse.SUPPRESS)  # (the default now)
+    ap.add_argument("--dense-walls", action="store_true",
+                    help="trial: walls the survey hasn't, from IPR's dense terrain model (dense_walls.py), put through the step test "
+                         "with the survey's. Off since council #16: they doubled the city's walls and broke more streets than they mended")
     ap.add_argument("--no-feather", action="store_true", help="the ground beside surveyed streets as the terrain model has it (to compare)")
     raster = ap.add_mutually_exclusive_group()
     raster.add_argument("--dmr5g", action="store_true", help="prototype: ČÚZK's DMR 5G as the terrain in dmr5g.BOXES")
@@ -602,6 +605,9 @@ def main() -> None:
         options["ipr_lidar"] = str(args.ipr_lidar.resolve())
     if args.survey_companion_decks:
         options["survey_companion_decks"] = True
+    if args.dense_walls:
+        options["dense_walls"] = True
+    dtm_heights.DENSE_WALLS = args.dense_walls
     try:
         if scan_dir := survey_scan(args):
             options["survey_scan"] = str(scan_dir)

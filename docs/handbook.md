@@ -3902,14 +3902,15 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   terrain model alone (seen in the game), list it in `pipeline/terrain_keep.json` (a box
   in degrees and why) and it stays as the terrain model has it. A wall the survey doesn't
   have as one (it came out as a slope) goes in `pipeline/terrain_walls.json` (a line in
-  degrees and why): the plaza over Divadelní's cutting by the National Theatre. Most
-  such walls need no line by hand: `pipeline/dense_walls.py` finds them in IPR's dense
-  terrain model (the top edges of its steep triangles), and they go through the same
-  step test as the survey's (the tram's ramp by Mezi Vodami). Not on a car street's
-  carriageway, though: there such a line is a cutting's edge under the street as OSM
-  draws it, and the street broke into steps (Radlická). A line that lies mostly on a
-  carriageway goes whole, since its leftover pieces can pass the test where the line
-  didn't (Legerova).
+  degrees and why): the plaza over Divadelní's cutting by the National Theatre, and the
+  tram's ramp by Mezi Vodami (its lines taken from IPR's dense terrain model).
+  `pipeline/dense_walls.py` can find such walls citywide, the top edges of the dense
+  model's steep triangles put through the same step test as the survey's, but only as a
+  trial (`ipr_terrain.py --dense-walls`): in December 2026 they doubled the city's walls
+  and broke more streets, tile seams and tunnels than they mended (council #16). In the
+  trial a line on a car street's carriageway is cut off it, a cutting's edge under the
+  street as OSM draws it (Radlická), and one mostly on a carriageway goes whole, since
+  its leftover pieces can pass the test where the line didn't (Legerova).
   [How the mesh uses them](terrain-tin-plan.md).
   A street's last metres before an underpass that stays a tunnel, raised to the street
   above as if they were inside it, go in `pipeline/terrain_floors.json` (an outline in

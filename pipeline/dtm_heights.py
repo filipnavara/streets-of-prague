@@ -95,8 +95,12 @@ point from the corners with that point's own label alone (src/terrain.ts), cuts 
 ground along the outlines and puts a wall there (src/ground.ts).
 
 Walls the survey hasn't (the tram's ramp by Mezi Vodami, a flat top 6.5 m over the street
-between vertical walls) come from IPR's dense terrain model (dense_walls.py, DENSE_WALLS):
-they join the survey's before the step test, which decides for them as for its own.
+between vertical walls) are drawn by hand (terrain_walls.json). As a trial they can come
+from IPR's dense terrain model (dense_walls.py, DENSE_WALLS, ipr_terrain.py --dense-walls):
+they join the survey's in the step test, which decides for them as for its own, but not
+the water's banks or the streets' fences. Off by default since council #16: they doubled
+the city's walls (41,852 step lines to 85,937), and broke more streets, seams and tunnels
+than they mended.
 
 Source: DTM kraje – ZPS, datový podklad © IPR Praha (CC BY 4.0).
 """
@@ -139,8 +143,9 @@ SURFACES = {
 ON_GROUND = {"010000030402": "kerb", "010000032302": "inner"}
 # Walls, for where they are (a bank with one is a step, not a slope), not for their heights.
 WALLS = {"010000030202": "wall edge", "010000016802": "wall"}
-# And the walls it hasn't, from IPR's dense model (dense_walls.py), put through the same test.
-DENSE_WALLS = True
+# And the walls it hasn't, from IPR's dense model (dense_walls.py), put through the same test:
+# a trial, off unless asked (ipr_terrain.py --dense-walls).
+DENSE_WALLS = False
 VERSION = 4  # keep original 3D lines: validate vertices before densifying them
 SPACING = 1.5  # m between the points taken along a surveyed line
 SURVEY_OFFSET = 30.0  # m from the bare terrain: gross errors, not the few metres of a quay's ramp
@@ -1600,9 +1605,9 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         walls = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in walls]
         extra = dense_walls.off_streets(extra, streets)
         counts["dense_walls"] = len(extra)
-        walls = walls + extra
     else:
         walls = [np.column_stack(to_local.transform(w[:, 0], w[:, 1])) for w in walls]
+        extra = []
     polys = shapely.transform(np.array(polys, dtype=object), lambda c: np.column_stack(to_local.transform(c[:, 0], c[:, 1])))
 
     # One array over the area; neighbouring tiles share their edge points.
@@ -2180,7 +2185,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     # for a footway's: its terrace is the forecourt on the road's side, and the car streets
     # there stay as they are (with them in it, Mezi Vodami's carriageway beside an
     # underpass's mouth was bent 2 m, December 2026); like a road tunnel's, no strip on top.
-    for line, low, top, lifts, own in [(shapely.LineString(run), low, False, False, None) for run, low in _retaining(walls, at, dry)] + [(*w, True, None) for w in _drawn(drawn, at)] + [(*w, False, None) for w in cuttings] + [(line, low, road, "top" if road else "walk", own) for line, low, road, own in faces]:
+    for line, low, top, lifts, own in [(shapely.LineString(run), low, False, False, None) for run, low in _retaining(walls + extra, at, dry)] + [(*w, True, None) for w in _drawn(drawn, at)] + [(*w, False, None) for w in cuttings] + [(line, low, road, "top" if road else "walk", own) for line, low, road, own in faces]:
         wall_lines.append(line)
         bx0, by0, bx1, by1 = line.bounds
         ia, ib = max(0, int(np.floor((bx0 - ramp.reach - x_of(0)) / step))), min(grid.shape[1] - 1, int(np.ceil((bx1 + ramp.reach - x_of(0)) / step)))
