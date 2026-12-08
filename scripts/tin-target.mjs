@@ -18,7 +18,7 @@ import { decodeHeights, pointLabels, heightSampler, terraceAt, flatTerraces, ste
 import { stepSides } from '../src/stepEdges.ts';
 import { clipLine, onPolygons } from '../src/map/geo.ts';
 
-const GRID = 0.5, LINE = 0.25, ASIDE = 0.05;
+const GRID = 0.5, LINE = 0.25, ASIDE = 0.05, CORNER = 0.1, NODE = 0.02;
 const PAVED_ROADS = ['road', 'sett', 'pavement', 'pavement_asphalt', 'path', 'dirt'], PAVED_AREAS = ['parking'];
 const options = {}, positional = [];
 const args = process.argv.slice(2);
@@ -65,8 +65,33 @@ for (const f of selected ? selected.map((k) => `${k}.json`) : readdirSync(`${dir
   // water, share theirs), clipped to the tile.
   const seen = new Set(), pieces = [];
   const key = (p) => `${p[0].toFixed(3)},${p[1].toFixed(3)}`;
+  // Each segment split where another outline's corner lies on it (within NODE): two
+  // terraces side by side along a stretch with corners of their own put both outlines
+  // there, a point every few centimetres between them (the tram's ramp by Mezi Vodami and
+  // the foot beside it), which the mesh couldn't keep as edges.
+  const corners = new Map(), cell = (x, y) => `${Math.floor(x)},${Math.floor(y)}`;
+  for (const rings of sides?.outlines ?? []) for (const ring of rings) for (const p of ring) {
+    const c = cell(p[0], p[1]);
+    if (!corners.has(c)) corners.set(c, []);
+    corners.get(c).push(p);
+  }
+  const noded = (a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy, on = [];
+    if (L2 < 1e-12) return [a, b];
+    for (let cx = Math.floor(Math.min(a[0], b[0]) - NODE); cx <= Math.floor(Math.max(a[0], b[0]) + NODE); cx++)
+      for (let cy = Math.floor(Math.min(a[1], b[1]) - NODE); cy <= Math.floor(Math.max(a[1], b[1]) + NODE); cy++)
+        for (const v of corners.get(`${cx},${cy}`) ?? []) {
+          const u = ((v[0] - a[0]) * dx + (v[1] - a[1]) * dy) / L2;
+          if (u <= 1e-6 || u >= 1 - 1e-6) continue;
+          if (Math.abs((v[0] - a[0]) * dy - (v[1] - a[1]) * dx) / Math.sqrt(L2) < NODE) on.push([u, v]);
+        }
+    on.sort((p, q) => p[0] - q[0]);
+    return [a, ...on.map((o) => o[1]), b].filter((p, k, all) => k === 0 || key(p) !== key(all[k - 1]));
+  };
   for (const rings of sides?.outlines ?? []) for (const ring of rings) {
-    const closed = ring.length && key(ring[0]) !== key(ring[ring.length - 1]) ? [...ring, ring[0]] : ring;
+    const closed0 = ring.length && key(ring[0]) !== key(ring[ring.length - 1]) ? [...ring, ring[0]] : ring;
+    const closed = closed0.length ? [closed0[0]] : [];
+    for (let i = 0; i < closed0.length - 1; i++) closed.push(...noded(closed0[i], closed0[i + 1]).slice(1));
     let run = [];
     const flush = () => { if (run.length > 1) pieces.push(...clipLine(run, t.box)); run = []; };
     for (let i = 0; i < closed.length - 1; i++) {
@@ -92,7 +117,12 @@ for (const f of selected ? selected.map((k) => `${k}.json`) : readdirSync(`${dir
       const nxl = -dy / len, nyl = dx / len, steps = Math.max(1, Math.ceil(len / LINE));
       for (let s = 0; s < steps + (i === pts.length - 2 ? 1 : 0); s++) {
         const x = a[0] + (dx * s) / steps, y = a[1] + (dy * s) / steps;
-        const l = sideAt(x + nxl * ASIDE, y + nyl * ASIDE), r = sideAt(x - nxl * ASIDE, y - nyl * ASIDE);
+        // (Its sides read a little along the segment from a corner: square off a corner, a
+        // side lands outside the terrace on both sides, and the outline broke there, which
+        // left the tram's ramp by Mezi Vodami a crack 7.7 m high at its end.)
+        const u = s === 0 ? Math.min(CORNER, len / 2) : s === steps ? -Math.min(CORNER, len / 2) : 0;
+        const sx = x + (dx / len) * u, sy = y + (dy / len) * u;
+        const l = sideAt(sx + nxl * ASIDE, sy + nyl * ASIDE), r = sideAt(sx - nxl * ASIDE, sy - nyl * ASIDE);
         lines.push(x, y, height(x, y, l), height(x, y, r), l, r);
         m++;
       }
