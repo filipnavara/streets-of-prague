@@ -31,6 +31,11 @@ export interface GroundTileData {
   deckRails?: { level: number; pts: Point2[] }[];
   // Railway stretches assigned to bridge levels by OnLevels or the survey overlay.
   bridgeTracks?: { level: number; pts: Point2[] }[];
+  // The railway beyond the tile's edge, where a track leaves it on the ground (pipeline/
+  // rail_reach.py): points with the ground's height there, the last at a deck's height where
+  // it runs onto a bridge (`deck`), for carriedRails. Heights as the game's (the tile's map
+  // has them above sea level; tiles.ts takes off the reference). Not in older maps.
+  railReach?: RailReach[];
   station?: StationTracks;
   weirs?: Point2[][];
   crossings?: Point2[][];
@@ -60,7 +65,7 @@ export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number }
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
 export interface DeckSurface { road: Polygons; pavement: Polygons }
-export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface }
+export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface; roads?: boolean }
 type GroundGeometry = GroundLayer['geometry'];
 
 // The present-day ground as real geometry: one mesh per surface kind, triangulated
@@ -769,11 +774,31 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]);
     })) ? -1 : 0
     : (x, y) => levels.some((l, i) => l.kind === 'bridge' && on(i, x, y)) ? -1 : 0).get(0) ?? [];
+  // A deck's height where the railway runs onto it, for the track carried up to it.
+  const railDecks = (x: number, y: number, dx: number, dy: number) => {
+    for (const { level, pts } of bridgeTracks) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (segDist(x, y, pts[i], pts[i + 1]) > 0.5) continue;
+        const ex = pts[i + 1][0] - pts[i][0], ey = pts[i + 1][1] - pts[i][1];
+        if (Math.abs(dx * ex + dy * ey) < 0.9 * Math.hypot(dx, dy) * Math.hypot(ex, ey)) continue;
+        const l = levels.find((v) => v.level === level);
+        if (!l) continue;
+        // (Right at the deck's end its outline may have no height: a little way onto it, as the
+        // map beyond the tile's edge reads it, pipeline/rail_reach.py.)
+        const len = Math.hypot(ex, ey) || 1, inward = Math.sign(dx * ex + dy * ey) || 1;
+        for (const k of [0, 0.5, 1, 2]) {
+          const h = l.height(x + (ex / len) * k * inward, y + (ey / len) * k * inward);
+          if (Number.isFinite(h)) return h;
+        }
+      }
+    }
+    return NaN;
+  };
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays]) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];
   try {
-    lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown }));
+    lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks }));
     if (doorFill?.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
       lower.push({ order, geometry: joined(polygons([]), doorFill), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
@@ -839,7 +864,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other.
         groundHeight = (x: number, y: number) => H(x, y) + 0.12;
-        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface));
+        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
@@ -1095,7 +1120,10 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
 // pavements are, from parapet to parapet, with the carriageway over it between granite
 // kerbs (the survey has no pavements on the bridges); one that carries none stays plain,
 // or with a railway on it (a railway bridge), ballast with the track on it.
-function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface): GroundLayer[] {
+// `roads`: a car road runs on this deck in another tile (TileStructure.roads), so a piece of it
+// with none of its streets in this tile is paved like the rest (a corner of the tram ramp up to
+// Barrandov, beside K Barrandovu on the same level, was dark asphalt between paved tiles).
+function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false): GroundLayer[] {
   const out: GroundLayer[] = [];
   let order = -599;
   const add = (geometry: GroundGeometry, color: string, pattern = 'flat', topOnly = false) => {
@@ -1112,7 +1140,8 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
     add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
-  } else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
+  } else if (roads) add(polygons(polys), COLORS.path, 'mosaic');
+  else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
   else add(polygons(polys), COLORS.bridge, 'asphalt');
   // Finish the surveyed span right up to its approaches before painting its lanes.
   if (surveyed) {
@@ -1137,37 +1166,144 @@ const railLines = (d: GroundTileData) => d.rails.filter((r) => r.kind === 'rail'
 // (RailProfile in metro.ts), the track's height there is the highest the ground round
 // it allows, climbing no steeper than RAIL_GRADE: those stretches, with their heights,
 // are `carried`; the rest lies on the ground.
-const RAIL_GRADE = 0.035, RAIL_REACH = 60, RAIL_SAMPLE = 2, RAIL_LIFT = 1.2;
+// A stretch is carried where the track is RAIL_LIFT over the ground, and on either way from
+// there to where it has come down within RAIL_EASE of it, where it ends on the ground: it
+// started 1.2 m up, a step at each end (scripts/check-rails.mjs, 717 of them in praha in
+// December 2026). And the tile's pieces of track are joined end to end first: one OSM way
+// ending in the middle of a lift left the next one to start on the ground.
+// With the railway beyond the tile's edge (`reach`, GroundTileData.railReach), a track is worked
+// out over it too, and only the tile's own stretch laid: each tile saw only its own, and two
+// tiles laid one track differently where they meet (117 steps in praha). A bridge's end lifts
+// the track no further than RAIL_ANCHOR (the railway beyond the edge reaches that far).
+const RAIL_GRADE = 0.035, RAIL_REACH = 60, RAIL_SAMPLE = 2, RAIL_LIFT = 1.2, RAIL_EASE = 0.15, RAIL_ANCHOR = 400, RAIL_FADE = 0.1;
 interface CarriedRail { pts: Point2[]; h: number[] }
-export function carriedRails(lines: Point2[][], height: ((x: number, y: number) => number) | null) {
+export interface RailReach { pts: [number, number, number][]; deck?: boolean }
+// `deckAt`: a bridge deck's height where a track runs onto one (NaN elsewhere). A track's end
+// there is that high, and the carried stretch runs onto the deck at its height (81 steps
+// between a carried stretch and a deck in praha).
+export function carriedRails(lines: Point2[][], height: ((x: number, y: number) => number) | null, deckAt?: (x: number, y: number, dx: number, dy: number) => number,
+  reach: RailReach[] = []) {
   if (!height) return { onGround: lines, carried: [] as CarriedRail[] };
   const onGround: Point2[][] = [], carried: CarriedRail[] = [];
-  for (const line of lines) {
-    const pts = [...along(line, RAIL_SAMPLE), line[line.length - 1]];
+  const beyond = (p: Point2) => reach.find((r) => Math.hypot(r.pts[0][0] - p[0], r.pts[0][1] - p[1]) < 0.05);
+  const work = (line: Point2[], at0?: number, at1?: number) => {
+    const own = [...along(line, RAIL_SAMPLE), line[line.length - 1]];
+    const before = beyond(line[0]), after = beyond(line[line.length - 1]);
+    const pre = before ? before.pts.slice(1).reverse() : [], post = after ? after.pts.slice(1) : [];
+    const all: Point2[] = [...pre.map(([x, y]): Point2 => [x, y]), ...own, ...post.map(([x, y]): Point2 => [x, y])];
+    const i0 = pre.length, i1 = pre.length + own.length - 1, m = all.length;
     const d = [0];
-    for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    const z = pts.map(([x, y]) => height(x, y)), top = z.map(() => -Infinity);
-    for (let i = 0; i < pts.length; i++) {
-      for (let j = i; j >= 0 && d[i] - d[j] <= RAIL_REACH; j--) top[i] = Math.max(top[i], z[j] - RAIL_GRADE * (d[i] - d[j]));
-      for (let j = i + 1; j < pts.length && d[j] - d[i] <= RAIL_REACH; j++) top[i] = Math.max(top[i], z[j] - RAIL_GRADE * (d[j] - d[i]));
+    for (let i = 1; i < m; i++) d.push(d[i - 1] + Math.hypot(all[i][0] - all[i - 1][0], all[i][1] - all[i - 1][1]));
+    // (Inside the tile its own ground; beyond its edge what the map gives.)
+    const z = [...pre.map((p) => p[2]), ...own.map(([x, y]) => height(x, y)), ...post.map((p) => p[2])];
+    const top = z.map(() => -Infinity), from = [...z], anchored = new Set<number>();
+    // (A deck's height at a track's end only if the track runs along it: not a viaduct crossing over.)
+    const endDeck = (k: number, o: number) => deckAt?.(all[k][0], all[k][1], all[k][0] - all[o][0], all[k][1] - all[o][1]) ?? NaN;
+    if (before?.deck) anchored.add(0);
+    else if (!before && m > 1) { const deck = endDeck(0, 1); if (deck - z[0] > RAIL_EASE) { from[0] = deck; anchored.add(0); } }
+    if (after?.deck) anchored.add(m - 1);
+    else if (!after && m > 1) { const deck = endDeck(m - 1, m - 2); if (deck - z[m - 1] > RAIL_EASE) { from[m - 1] = deck; anchored.add(m - 1); } }
+    // (At a switch, as high as the highest track that meets it there: see below.)
+    for (const [i, h] of [[i0, at0], [i1, at1]] as [number, number | undefined][]) {
+      if (h !== undefined && h - z[i] > RAIL_EASE && h > from[i]) { from[i] = h; anchored.add(i); }
     }
-    // A stretch is carried where it's RAIL_LIFT over the ground, and a sample further on
-    // each side, so the deck reaches back onto the ground.
-    const up = top.map((t, i) => t - z[i] > RAIL_LIFT);
-    const lifted = up.map((_, i) => up[i] || !!up[i - 1] || !!up[i + 1]);
+    for (let i = 0; i < m; i++) {
+      for (let j = i; j >= 0 && d[i] - d[j] <= RAIL_REACH; j--) top[i] = Math.max(top[i], from[j] - RAIL_GRADE * (d[i] - d[j]));
+      for (let j = i + 1; j < m && d[j] - d[i] <= RAIL_REACH; j++) top[i] = Math.max(top[i], from[j] - RAIL_GRADE * (d[j] - d[i]));
+    }
+    // (A deck's height falls away at the grade within RAIL_REACH and at RAIL_FADE past it, not
+    // cut off there: a deck 10 m up left a step of several metres along the track 60 m out. And
+    // not as far as the grade alone would take it: a bridge's end hundreds of metres off lifted
+    // one branch of a switch by the main station 8 m, and not the other.)
+    for (const k of anchored) for (let i = 0; i < m; i++) {
+      const far = Math.abs(d[i] - d[k]);
+      if (far <= RAIL_ANCHOR) top[i] = Math.max(top[i], from[k] - RAIL_GRADE * Math.min(far, RAIL_REACH) - RAIL_FADE * Math.max(0, far - RAIL_REACH));
+    }
+    const upAll = top.map((t, i) => t - z[i] > RAIL_LIFT || anchored.has(i)), liftedAll = [...upAll];
+    for (let i = 0; i < m; i++) {
+      if (!upAll[i]) continue;
+      for (let j = i - 1; j >= 0 && !liftedAll[j] && top[j] - z[j] > RAIL_EASE; j--) liftedAll[j] = true;
+      for (let j = i + 1; j < m && !upAll[j] && top[j] - z[j] > RAIL_EASE; j++) liftedAll[j] = true;
+    }
+    return { own, i0, i1, z, top, liftedAll };
+  };
+  // Each track worked out on its own; then at a switch, where three or more meet, the lower
+  // ones again, from the highest one's height there: one branch of a switch by the main
+  // station was carried 8 m up and the other lay on the ground.
+  const joined = joinLines(lines), key = (p: Point2) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`;
+  let profiles = joined.map((line) => work(line));
+  const meet = new Map<string, { count: number; high: number }>();
+  joined.forEach((line, k) => {
+    const p = profiles[k];
+    for (const [end, i] of [[line[0], p.i0], [line[line.length - 1], p.i1]] as [Point2, number][]) {
+      const h = p.liftedAll[i] ? p.top[i] : p.z[i], at = meet.get(key(end));
+      if (at) { at.count++; at.high = Math.max(at.high, h); } else meet.set(key(end), { count: 1, high: h });
+    }
+  });
+  const switchAt = (p: Point2) => { const at = meet.get(key(p)); return at && at.count >= 3 ? at.high : undefined; };
+  profiles = joined.map((line, k) => {
+    const a = switchAt(line[0]), b = switchAt(line[line.length - 1]);
+    return a === undefined && b === undefined ? profiles[k] : work(line, a, b);
+  });
+  for (const { own, i0, i1, z, top, liftedAll } of profiles) {
+    // Only the tile's own stretch is laid; where it's carried at the tile's edge, at the height
+    // worked out over the railway beyond (as the tile next door has it).
+    const pts = own, n = own.length, lifted = liftedAll.slice(i0, i1 + 1);
+    const zs = z.slice(i0, i1 + 1), tops = top.slice(i0, i1 + 1);
+    // Each stretch shares its end points with its neighbours, so the track has no gap: a
+    // carried one takes in the ground sample either side, at the ground's height.
     let start = 0;
-    for (let i = 1; i <= pts.length; i++) {
-      if (i < pts.length && lifted[i] === lifted[start]) continue;
-      // Each stretch shares its end point with the next, so the track has no gap.
-      const end = Math.min(i, pts.length - 1), stretch = pts.slice(start, end + 1);
-      if (stretch.length > 1) {
-        if (lifted[start]) carried.push({ pts: stretch, h: top.slice(start, end + 1) });
-        else onGround.push(stretch);
+    for (let i = 1; i <= n; i++) {
+      if (i < n && lifted[i] === lifted[start]) continue;
+      if (lifted[start]) {
+        const a = Math.max(0, start - 1), b = Math.min(i, n - 1), h = tops.slice(a, b + 1);
+        if (a < start) h[0] = zs[a];
+        if (b === i) h[h.length - 1] = zs[b];
+        if (b > a) carried.push({ pts: pts.slice(a, b + 1), h });
+      } else {
+        const stretch = pts.slice(start, i < n ? i : n);
+        if (stretch.length > 1) onGround.push(stretch);
       }
       start = i;
     }
   }
   return { onGround, carried };
+}
+
+// A tile's pieces of track joined end to end where two (and only two) of them meet.
+function joinLines(lines: Point2[][]): Point2[][] {
+  const key = (p: Point2) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)}`;
+  const ends = new Map<string, number[]>();
+  lines.forEach((l, i) => {
+    for (const p of [l[0], l[l.length - 1]]) {
+      const k = key(p), list = ends.get(k);
+      if (list) list.push(i); else ends.set(k, [i]);
+    }
+  });
+  const used = new Set<number>(), out: Point2[][] = [];
+  const next = (p: Point2) => {
+    const list = ends.get(key(p));
+    if (!list || list.length !== 2 || list[0] === list[1]) return -1;
+    const o = used.has(list[0]) ? list[1] : list[0];
+    return used.has(o) ? -1 : o;
+  };
+  lines.forEach((first, i) => {
+    if (used.has(i)) return;
+    used.add(i);
+    let line = [...first];
+    for (let o = next(line[line.length - 1]); o >= 0; o = next(line[line.length - 1])) {
+      used.add(o);
+      const l = lines[o], forward = key(l[0]) === key(line[line.length - 1]);
+      line = [...line, ...(forward ? l : [...l].reverse()).slice(1)];
+    }
+    for (let o = next(line[0]); o >= 0; o = next(line[0])) {
+      used.add(o);
+      const l = lines[o], backward = key(l[l.length - 1]) === key(line[0]);
+      line = [...(backward ? l : [...l].reverse()).slice(0, -1), ...line];
+    }
+    out.push(line);
+  });
+  return out;
 }
 
 // Carried track (carriedRails) at its own heights: a concrete deck 4.4 m wide with its
@@ -1334,11 +1470,12 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
 
 // `railways`: the railway's tracks on the ground (all of them, without levels).
 // `trams`: the tram tracks on the ground (all of them, without levels).
+// `railDecks`: the decks' heights where the railway runs onto them heading dx, dy (carriedRails).
 function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPaint = [], arrows = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
-  trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts) }: {
+  trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), railDecks }: {
   box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons;
   parkingZones: (string | null)[]; kerbPaint?: { cat: string; pts: Point2[] }[]; bridges?: boolean; rasterRoads?: boolean;
-  railways?: Point2[][]; trams?: Point2[][];
+  railways?: Point2[][]; trams?: Point2[][]; railDecks?: (x: number, y: number, dx: number, dy: number) => number;
 }): GroundLayer[] {
   const out: GroundLayer[] = [];
   const A = d.areas, R = d.roads;
@@ -1573,7 +1710,7 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     // The railway's tracks on the ground: ballast, sleepers and rails (in the station's
     // preview, its own tracks instead); over a dip the map has no bridge for, on a deck
     // of their own at the track's grade (see carriedRails).
-    const { onGround: railsDown, carried } = carriedRails(d.station ? [] : railways, groundHeight);
+    const { onGround: railsDown, carried } = carriedRails(d.station ? [] : railways, groundHeight, railDecks, d.railReach);
     railwayLayers(railsDown, add);
     liftedRailway(carried, add);
 

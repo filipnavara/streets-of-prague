@@ -2421,10 +2421,28 @@ record the measurements, merge decisions and pending landmark asset activation.
   more where one OSM way ends inside a lift or two tiles decide differently); 354 km of
   tram track with 205 steps over 1 m, nearly all deck/ground: gaps of a few metres in a
   deck's `deckRails` (the tram ramp up to Barrandov), laid on the ground 20–29 m below.
+  A railway carried over a dip (`carriedRails` in `src/ground.ts`) now runs on from where it
+  rises RAIL_LIFT over the ground to where it's back within 0.15 m of it, and ends on the
+  ground; a tile's pieces of track are joined end to end first; at a switch the branches
+  are worked out again from the highest one's height there; a track's end against a bridge
+  starts at the deck's height (the deck it runs along, not one crossing over it); and each
+  tile gets the railway beyond its edge, 400 m of it with the ground's heights and the deck's
+  where it runs onto a bridge (`railReach`, `pipeline/rail_reach.py`), so two tiles work a
+  track out alike where they meet. Against the same map: breaks over 0.5 m 183 → 73, steps
+  where stretches meet 1,137 → 143 (over 1 m 749 → 111). Where the ground under a track
+  falls far steeper than a railway can (12 % at 50.1300, 14.2581: the map's track beside its
+  embankment, or a hollow the terrain model has), the track is still carried up to 20 m clear.
+  A tram's track is settled by height where its levels from the map left a step in it
+  (`structures.settle_levels`): it was laid on flyovers it only crosses under at an angle
+  (Těšnov, Strašnice, Nusle) and under decks it runs on where the street there is paved as
+  a street (Hlávkův most over Štvanice, Libeň, the ramp up to Barrandov). A short run that
+  steps more than 1 m at both ends takes the level of the runs either side when that level
+  is there all along it and the track then runs on without a step. Tram steps over 0.5 m
+  142 → 43, breaks along a stretch 124 → 115.
   A tram that comes into view takes the level `deckRails` gives its track there
   (`railLevelAt` in `src/tiles.ts`), so one already up on a high deck isn't put on the
   street under it; from there it moves on and off decks as anything else does.
-  A bridge outline with no street on it (a tram's deck from `track_decks`) or a railway's
+  A bridge outline with no street or track on it (a tram's deck from `osm_area.track_decks`)
   that the map ends short of the wall it comes off is carried on to that wall
   (`to_wall` in `pipeline/structures.py`): the tram's bridge by Mezi Vodami ended 1.5 m in
   front of its ramp, with the street 6.5 m down between them.
@@ -2486,6 +2504,32 @@ record the measurements, merge decisions and pending landmark asset activation.
   line in the valley under the same viaduct). A way that runs along the track the
   outline's length is on its deck whatever its own profile says: Branický most's footway,
   at its ends' height, put the railway bridge 5 m over the Vltava.
+  A bridge with only tram tracks on it gets its ends the same way, where the tracks come
+  off it onto the street: the tram viaduct over Krejcárek in Libeň lay flat at IPR's top,
+  223.5 m, 10–25 m over the streets at either end.
+  A railway bridge's track gives its ends only where it leaves through the outline's ends,
+  not where branches leave its side (Vysočany's deck lay 7.5 m under the main line), and
+  with its ends known IPR's top doesn't make it one height. Unless the tracks pass under
+  it: where IPR's deck is more than 3 m over both ends it keeps IPR's top (the railway
+  bridge over Argentinská took a tram's street under it, 7.8 m down). A track's end on
+  another bridge's outline isn't an embankment, as it reads the street under that bridge.
+  A railway with no railway bridge's own track isn't on a deck carrying a car road (the
+  yard at Malešice under the Štěrboholská radiála, laid 12 m up). Each tile settles its
+  railway together with 150 m of it beyond its edges, so neighbouring tiles agree where
+  they meet. One railway outline holding tracks on IPR's decks more than 3 m apart is cut
+  between them into a piece per height: at Vysočany the main line at 213.5 m and branches
+  crossing under it at 206 m were one deck, a slope patched with IPR's faces, with steps
+  along the branches and the main line's end 5 m under its deck. Where a railway goes into
+  a tunnel the map lays no track, and the terrain model's slope over the mouth reaches out
+  past the portal: the track is cut back to the cutting's floor in front
+  (`pipeline/rail_portals.py`), so it goes into the slope rather than riding over it (north
+  of Vysočany two tracks were carried up the embankment and met their bridge 4.4 m up). A bridge outline mapped over
+  another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
+  bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
+  A tram track running off a deck over a notch in the ground (the bridge drawn short of its
+  abutment) gets a pad at the deck's height, as a street does (`structures.track_pads`):
+  at Malešice a tram track came off its bridge onto the floor of the railway cutting it
+  crosses, 6 m down.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro

@@ -255,7 +255,7 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   `outline along:`. A flyover crossing the outline is far off the deck where it passes
   over it and stays out.
 - Where pieces of one level lie over each other, the higher one counts (`rasterise`).
-- A bridge outline with no street on it, or a railway's, that ends short of the wall it
+- A bridge outline with no street or railway on it that ends short of the wall it
   comes off (the ground under its end 0.3 m or more below the deck, a terrace within 8 m
   ahead whose top is within 1 m of the deck) is carried on to the wall (`to_wall`): the
   tram's bridge by Mezi Vodami stopped 1.5 m short of its ramp.
@@ -308,6 +308,16 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   bridge's end takes the ground's height at its last node, and without the deck's
   kerbs there Malovanka's slip road met its street 7 m up. Where a lattice point's
   nearest kerbs are on two levels, the scan picks the one it agrees with.
+  A surface with no kerb on the ground counted as a viaduct the map calls ground, all of
+  it, even when most of its kerbs were on the map's bridges: under the railway bridges
+  at Michle the survey has the decks' edges along Na Botiči, 12–18 m over the street, and
+  9 m of them fall between two of OSM's outlines. Those were carried, and the street a
+  ridge 13 m high. An aloft kerb with its surface's kerbs on a bridge within `DECK_GAP`
+  (10 m) on both sides, and within `LEVELS` of the line between them, is now that deck's
+  too (`_carried`). Both sides: the first version took any within 10 m, and Jižní
+  spojka's viaduct where it runs on past its bridge's end over the Michle tram lost its
+  kerbs, and the busway under it got a 3.4 m step. The line, not the nearest: the deck
+  falls 3.6 m across the 9 m gap.
 - Since 10 November 2026 a car street on the ground takes the LiDAR's road between its
   kerbs (`_scan_streets`, `--no-scan-streets` to compare): the scan's middle value
   across the carriageway every metre, smoothed along the street, level kerb to kerb,
@@ -410,6 +420,95 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   A railway near the track and not along it crosses under (the line in the valley there,
   laid on the deck at first). A way along the track the outline's length is on the deck at
   the track's height: Branický most's footway put the railway bridge 5 m over the Vltava.
+- A tram's bridge the same: the map's tram tracks aren't structure ways (only highways
+  are), so an outline carrying nothing but trams had no ends of its own and took IPR's
+  top over all of it, one height: the tram viaduct over Krejcárek in Libeň, 465 m long
+  and falling 22 m, lay flat at 223.5 m (IPR's faces there take in the road bridge over
+  it), 10–25 m over the streets the trams run on into. Where tram tracks run along an
+  outline and no railway does, its ends are where they come off it (`track_ends` on the
+  tram lines, `trams` in `structures.build`), and IPR's faces give its height only point
+  by point, near the line between them (`deck_at`), not as one height for the deck.
+  The same goes for a railway's outline: with its track's ends known, IPR's top over it
+  all no longer makes it one height (Vysočany's bridge, falling 7 m, lay at its lower end).
+  Only tracks leaving through the outline's two ends count (`TRACK_END`, a fifth of its
+  length at either end): at Vysočany branches leave its side over the valley at 206 m and
+  outvoted the main tracks' embankment at its end, 213.6 m, a step of 7.5 m onto the deck.
+  That made three new steps of 7–8 m where the ends were wrong, all fixed by going back to
+  IPR's top there:
+  - Tracks running along *under* an outline give it their street's height. Where IPR's
+    deck is more than `TRACK_UNDER` (3 m) over both ends, they pass under it and IPR's top
+    counts: the railway bridge over Argentinská at Holešovice (50.1105, 14.4370) took a
+    tram's ends in the street, 184 m, under IPR's 191.8 m. A road bridge in Karlín
+    (50.0905, 14.4425) took the railway's under it, 7.8 m down.
+  - A track running on off the outline onto another bridge has no embankment there: the
+    ground under it is the street under that bridge. `track_ends` skips ground samples on
+    another outline (`elsewhere`): near Florenc (50.0893, 14.4443) one end read 188 m, the
+    street under the viaduct the track runs on onto, against 195.3 m at the other end and
+    IPR's 195.7 m.
+  - Settling the railway's levels (`settle_levels`, as for trams) moved a stretch at a tile
+    edge in one tile and not in the next: the yard's tracks at Malešice (50.0614, 14.5101)
+    run along under the Štěrboholská radiála's flyover, 12 m up, and were laid on it. One
+    tile left 48 m out to its edge on the deck, a loose end; the next brought its 11 m on
+    down, a step of 9.5 m at the seam. Two rules fix it. A railway without a railway
+    bridge's own track isn't on a deck carrying a car road (`OnLevels.car_deck`, from the
+    ways' `hw` kept with the terrain), only along a footway. And a tile's railway settles
+    together with `SETTLE_BEYOND` (150 m) of it past its edges, on the decks there, and
+    keeps its own part, so two tiles settle a track across their seam alike.
+  - One outline can hold two bridges. At Vysočany (50.1039, 14.4809) the main line runs on
+    IPR's deck at 213.5 m and three branches cross under it on their own at 206 m, all
+    inside one man_made=bridge. As one piece its height was the slope between the main
+    line's ends with IPR's faces only where they came within 4 m of it: the branches went
+    from 206 m to the slope and back (breaks of 0.6–1.1 m), and the main line's north end
+    sank 5 m under its deck. Where IPR's faces along the tracks on an outline (over
+    `TRACK_IPR` of each) are more than `SAME` apart, the outline is cut between them
+    (`track_decks`), each point going with its nearest track, and each part is a piece of
+    its own at IPR's height along its tracks (`deck_profile`), which `assign_levels` puts
+    on levels of their own.
+  - Nothing in the map says where a railway goes into a tunnel: `osm_area.py` leaves the
+    tunnel's ways out of the tiles' rails, and the terrain never sees them. North of that
+    deck (50.1052, 14.4801) two tracks come out of tunnels under the 210–212 m embankments
+    into a cutting at 205.5 m and run 30 m onto a bridge at 206 m. The terrain model's
+    slope from the cutting's floor up the embankment reaches 18 m out of the portals, so
+    the tracks' ends lay on it, `carriedRails` carried them over the cutting at 209–211 m,
+    and they met the bridge 3.5 and 4.4 m up. `rail_portals.py` reads the railway tunnels'
+    ends from the track extract `di_tracks` keeps, and `layers.py` cuts each track back from
+    its portal to where the ground comes within `FLOOR` of the lowest it is within `LOOK`,
+    when the portal's ground is `DEEP` over that, and not past where the track goes onto a
+    bridge: the track goes into the slope at the cutting's end. 31 places in praha, 268 m.
+    It runs in the assembly, so `layers.py` alone shows it; `window.py` doesn't.
+  Sections built with `window.py` don't settle the levels (the assembly does), and their
+  "off its deck" follows the built map's levels: Michle showed 126 m there and 0 m in the
+  built map. Compare their breaks and joins, not that.
+- The tiles keep every bridge's outline in one area with no layers, and the terrain joins
+  them up across tiles. An outline the map puts over others (`layer` 2 and up) comes from
+  the streets layer apart (`raised` in each chunk, `structures.raised_outlines`) and stays
+  apart from what's under it (`layered_outlines`): at Michle the main line's bridge
+  (layer 2) over Záběhlická's (layer 1) was one deck at the street's height, and the
+  railway was laid on it, 8.3 m under the track coming onto it. Adding a field to the
+  streets layer needs it rebuilt: `build_tiles.py praha --layers streets`.
+- A tram track running off a deck gets a pad of its own, as a street does
+  (`structures.track_pads`, applied before the streets' pads): where the ground past the
+  deck's end is more than `STEP` off the deck and comes back to it, for 2 m on end, within
+  `TRACK_NOTCH` (16 m), a strip `TRACK_PAD` either side of the track at the deck's height,
+  from `PAD_INTO` under the deck to there. Followed on past a switch onto the track running
+  on straightest, and along each branch leaving it on the way that meets the deck too. A
+  tram in a car street takes the street's width with it: at Letná (50.0938, 14.4164) the
+  tram comes off Čechův most's approach a few degrees off the link road's line and its
+  pad, and kept off the street, the step stayed 2.5 m; a strip under the tracks alone would
+  have stood 4 m over the rest of the road. At Malešice only one of the two tram tracks
+  over the railway cutting is a bridge in the map: the other came off the deck onto the
+  cutting's floor, 6 m down, for 8 m (all four steps there went). On windows: Letná's
+  worst step 3.9 → 1.6 m, the streets round them no rougher (`check-road-flatness.mjs`).
+  Not the railway's tracks (`ipr_terrain.py` passes the trams only). At most of its deck
+  ends the ground ramps up to the deck over a metre or two and then stays a few tenths
+  under it: the pad flattened the ramp and left a step of 0.5–1.5 m at its ends, inside
+  the pad or within a metre of its edge, where the ramp had none. City-wide that was
+  railway breaks over 0.5 m 73 → 173 for 11 joins fewer. A 0.3 m or 0.5 m meet, or
+  asking for the ground to stay over `STEP` off for the first 2 m, each left Vršovice
+  (50.0683, 14.4367) worse than no pads and gave back most of the 14 joins the pads took
+  near Hostivař (50.0530, 14.5354), where the deck lies under the ground beside it and the
+  pad lowers it. What tells those two apart is the deck level's lattice at its edge, not
+  the ground's profile.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in
@@ -577,6 +676,25 @@ it runs in the street `IN_STREET` (15 m) or more on end: a footway or a track on
 that only crosses under a deck covers a few metres of it, and the tram ramp up to
 Barrandov had 4–7 m of both its tracks laid 20–29 m down at each one
 (`scripts/check-rails.mjs` finds such gaps).
+A deck is paved as one with streets (`deckLayers`) wherever it carries a car road, in
+every tile it's in: a tile has only the streets clipped to it, and a corner of a deck with
+none of them was dark asphalt between two paved tiles (the tram ramp up to Barrandov,
+on one level with K Barrandovu). `layers.DeckRoads` marks a tile's piece of a level
+`roads` when a car road's bridge way of that level runs on the same deck, its outlines in
+the tiles round it joined up.
+Those rules still put a tram's track on a deck it only crosses under at an angle (Těšnov,
+7 m up for a few metres) and under a deck it runs on where the street there is paved as a
+street (Hlávkův most over Štvanice, 7 m down). Heights settle it (`structures.settle_levels`,
+with the tiles' heights from `tile_heights.py`): a run on one level that makes a step of
+more than 1 m with the runs either side takes their level, shortest first, if that level is
+there all along it (inside its outline), meets them within 1 m and runs on without a step
+of its own (so a tram doesn't go down into a dip under a real bridge). Runs of up to 80 m;
+one out to the tile's edge only up to 30 m and after the rest, as it goes on beyond (the foot
+of the ramp up to Barrandov had a 53 m deck run there that went down onto the ground); a
+track's ends are held by the tracks that meet it, at their ends or partway along them.
+In praha: tram steps over 0.5 m 142 → 43. What's left are mostly the bridges' own heights
+against the ground at their ends (Branické nádraží, 2–3 m; the Barrandov ramp's foot) and an
+outline at Libeň with no ways on it, flat at 223.5 m over a tram on the ground 25 m below.
 
 ## Check which game you're photographing
 

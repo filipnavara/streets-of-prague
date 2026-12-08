@@ -118,6 +118,7 @@ def main():
 
     # As ipr_terrain.main from here on, for the window's tiles.
     tiles, boxes, outlines, roads, ways, water, by_water, driven = {}, {}, [], [], [], [], [], []
+    raised = []  # (the bridges' outlines over others: structures.layered_outlines)
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
     ground_edges = {}
     tram_rails = []
@@ -166,7 +167,9 @@ def main():
     for ci, cj in sorted({(a + da, b + db) for a, b in chunks for da in (-1, 0, 1) for db in (-1, 0, 1)}):
         if not layers.chunk_path(area, "streets", ci, cj).exists():
             continue
-        for way in layers.read_chunk(area, "streets", ci, cj).get("structures", []):
+        chunk = layers.read_chunk(area, "streets", ci, cj)
+        raised += chunk.get("raised", [])
+        for way in chunk.get("structures", []):
             key = json.dumps(way, sort_keys=True)
             if key not in seen and len(way["pts"]) > 1 and LineString(way["pts"]).intersects(window):
                 seen.add(key)
@@ -226,13 +229,19 @@ def main():
     print(f"  survey: {surveyed}")
     found, steep = {}, {}
     if not args.no_bridges:
-        merged = unary_union(outlines) if outlines else None
-        found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads,
+        bridge_pieces = []
+        found = structures.build(ways, structures.layered_outlines(outlines, raised), roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=[], ramps_out=steep, streets=[line for line, _ in streets.values()],
-                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, tops=structures.terrace_polygons(terraces))
+                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, trams=tram_rails, pieces_out=bridge_pieces,
+                                 tops=structures.terrace_polygons(terraces))
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
-        for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))):
+        street_pads = structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))
+        merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None  # (trams only, as ipr_terrain)
+        track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
+        on_tracks = structures.track_pads(bridge_pieces, track_lines, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()))
+        print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
+        for n_pad, (pad, height) in enumerate(on_tracks + street_pads):
             bx0, by0, bx1, by1 = pad.bounds
             for i in range(math.floor((bx0 - gx0) / T), math.floor((bx1 - gx0) / T) + 1):
                 for j in range(math.floor((by0 - gy0) / T), math.floor((by1 - gy0) / T) + 1):

@@ -152,7 +152,21 @@ for (const [i, j] of index.tiles) {
     for (const [key, parts] of split) {
       if (key === 0) {
         // The railway over a dip: carried at its grade (carriedRails); a tram lies on the street.
-        const { onGround, carried } = kind === 'rail' ? carriedRails(parts, ground) : { onGround: parts, carried: [] };
+        // (As builtGround's railDecks: a deck the track runs along, not one crossing over it.)
+        const deckAt = (x, y, dx, dy) => {
+          for (const { level, pts } of decks) for (let n = 0; n < pts.length - 1; n++) {
+            if (segDist(x, y, pts[n], pts[n + 1]) > 0.5) continue;
+            const ex = pts[n + 1][0] - pts[n][0], ey = pts[n + 1][1] - pts[n][1];
+            if (Math.abs(dx * ex + dy * ey) < 0.9 * Math.hypot(dx, dy) * Math.hypot(ex, ey)) continue;
+            const len = Math.hypot(ex, ey) || 1, inward = Math.sign(dx * ex + dy * ey) || 1;
+            for (const k of [0, 0.5, 1, 2]) {
+              const h = levelAt(x + (ex / len) * k * inward, y + (ey / len) * k * inward, level);
+              if (Number.isFinite(h)) return h;
+            }
+          }
+          return NaN;
+        };
+        const { onGround, carried } = kind === 'rail' ? carriedRails(parts, ground, deckAt, (t.railReach ?? []).map((r) => ({ ...r, pts: r.pts.map(([x, y, z]) => [x, y, z - REF]) }))) : { onGround: parts, carried: [] };
         for (const pts of onGround) add('ground', 0, pts, (x, y) => ground(x, y));
         for (const { pts, h } of carried) add('carried', 0, pts, (x, y, s) => {
           const n = Math.min(Math.floor(s), h.length - 2), f = s - n;

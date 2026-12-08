@@ -261,10 +261,17 @@ ALOFT_FROM, ALOFT_TO = 2.0, 3.0  # m
 # surface's lattice points don't take it: the railway over Čuprova, 18 m over the
 # street's kerbs 8 m away, was a hump 8 m high (and the surveyed pieces of the street
 # under it are small: where fewer than six of their kerbs are left, the farthest of them
-# counts again).
+# counts again). Nor is one with its surface's kerbs on the map's bridges within DECK_GAP
+# on both sides of it, within LEVELS of the line between them: it's the same deck, where
+# OSM draws two outlines with a gap between them. Under the railway bridges over Na
+# Botiči at Michle the survey has the decks' edges along the street, 12-18 m over its
+# kerbs, and 9 m of them between two outlines; with no kerb of that surface on the
+# ground, they were carried, and the street under them a ridge 13 m high.
 DECK_SIDE = 2.0  # m
 END_CLEAR = 6.0  # m
 CARRIED_GRADE, CARRIED_LEAST = 0.15, 1.0  # (m per m, m)
+DECK_GAP = 10.0  # m
+BOTH_SIDES = -0.5  # cosine: deck kerbs this far round from each other are on both sides
 SCAN_AGREE = 1.5  # m
 # Below a wall from the survey. A surveyed surface can reach over a retaining wall: OSM
 # and the technical map draw the street above it a few metres past the wall's line, or a
@@ -697,18 +704,38 @@ def _on_decks(points, bridges, scan_here, ends=()):
     return aloft, decked, at_end
 
 
-def _carried(points, up, ground):
+def _carried(points, up, ground, deck=None):
     """Which of `points` (x, y, z: one surface's kerbs) are carried on a viaduct: the
     ones `up` within CARRIED_GRADE (see there) of the nearest of the `ground` ones, or all
-    `up` with no `ground` to go by."""
+    `up` with no `ground` to go by; but not those with `deck` ones (on one of the map's
+    bridges) within DECK_GAP on both sides and within LEVELS of the line between them: the
+    same deck, between two outlines."""
     out = np.zeros(len(points), dtype=bool)
     if not up.any():
         return out
     if not ground.any():
         out[up] = True
-        return out
-    d, j = cKDTree(points[ground, :2]).query(points[up, :2])
-    out[up] = np.abs(points[up, 2] - points[ground, 2][j]) <= np.maximum(CARRIED_LEAST, CARRIED_GRADE * d)
+    else:
+        d, j = cKDTree(points[ground, :2]).query(points[up, :2])
+        out[up] = np.abs(points[up, 2] - points[ground, 2][j]) <= np.maximum(CARRIED_LEAST, CARRIED_GRADE * d)
+    if deck is not None and deck.any() and out.any():
+        dk = points[deck]
+        tree = cKDTree(dk[:, :2])
+        for k in np.flatnonzero(out):
+            near = tree.query_ball_point(points[k, :2], DECK_GAP)
+            if len(near) < 2:
+                continue
+            v = dk[near, :2] - points[k, :2]
+            d = np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6)
+            # (Deck on both sides, not only on one: a viaduct the map calls ground runs on
+            # from a bridge's end, and its kerbs there are its own: Jižní spojka over the
+            # tram and busway at Michle lost them, and the busway a step of 3.4 m. And on
+            # the line between them: the deck may climb across the gap, 3.6 m over 11 m.)
+            a, b = np.nonzero((v / d[:, None]) @ (v / d[:, None]).T < BOTH_SIDES)
+            z = dk[near, 2]
+            across = z[a] + (z[b] - z[a]) * d[a] / (d[a] + d[b])
+            if len(a) and np.abs(points[k, 2] - across).min() <= LEVELS:
+                out[k] = False
     return out
 
 
@@ -1714,7 +1741,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         # kerbs are its own.)
         inside = tunnelled[gj, gi]
         up = (aloft & ~(sunk | decked | at_end))[own]
-        over = up & ~_carried(points[own], up, ~(aloft | sunk)[own])
+        over = up & ~_carried(points[own], up, ~(aloft | sunk)[own], decked[own])
         over_any[own[over]] = True
         carried_any[own[up & ~over]] = True
         for here, others in ((~inside, ~(sunk | decked)[own] & ~over), (inside, ~decked[own] & ~over)):

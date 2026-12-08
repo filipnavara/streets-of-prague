@@ -712,8 +712,11 @@ def main() -> None:
         if here or t["roads"].get("bridge"):
             for kind in ("road", "sett", "path", "dirt"):
                 roads += [Polygon(r[0], r[1:]) for r in t["roads"].get(kind, [])]
+    raised = []  # (the bridges' outlines over others, with their layers: structures.layered_outlines)
     for ci, cj in layers.chunks(meta):
-        ways += layers.read_chunk(area, "streets", ci, cj).get("structures", [])
+        chunk = layers.read_chunk(area, "streets", ci, cj)
+        ways += chunk.get("structures", [])
+        raised += chunk.get("raised", [])
     timings.lap("prepare_layers")
     started = time.perf_counter()
     lo, hi = math.inf, -math.inf
@@ -800,13 +803,13 @@ def main() -> None:
         print(f"  survey: {surveyed}")
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
-    merged = unary_union(outlines) if outlines else None
-    way_levels, rail_levels, steep, shallow_out = [], [], {}, []
-    found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads, sampler(tiles, N, T, step, gx0, gy0, labels),
+    way_levels, rail_levels, steep, shallow_out, bridge_pieces = [], [], {}, [], []
+    found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
                              scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
-                             shallow=shallow, shallow_out=shallow_out, tops=structures.terrace_polygons(terraces))
+                             shallow=shallow, shallow_out=shallow_out, trams=tram_rails, pieces_out=bridge_pieces,
+                             tops=structures.terrace_polygons(terraces))
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -818,7 +821,19 @@ def main() -> None:
         # mostly, so the lattice alone couldn't say it).
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         lifted = 0
-        for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=sampler(tiles, N, T, step, gx0, gy0, labels))):
+        street_pads = structures.pads(ways, list(streets.values()), ground=sampler(tiles, N, T, step, gx0, gy0, labels))
+        # And the tracks' last metres where they run off a deck over a notch in the ground
+        # (structures.track_pads): first, so a street's own pad has the last word on the
+        # lattice; a tram's in a car street takes the street's width with it. Trams only:
+        # at a railway's deck ends the ground mostly ramps up to the deck over a metre or
+        # two and stays a few tenths under it, and a pad there left a step at each of its
+        # ends where the ramp had none (railway breaks over 0.5 m: 73 → 173 city-wide, for
+        # 11 joins fewer).
+        merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None
+        track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
+        on_tracks = structures.track_pads(bridge_pieces, track_lines, sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()))
+        print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
+        for n_pad, (pad, height) in enumerate(on_tracks + street_pads):
             bx0, by0, bx1, by1 = pad.bounds
             for i in range(math.floor((bx0 - gx0) / T), math.floor((bx1 - gx0) / T) + 1):
                 for j in range(math.floor((by0 - gy0) / T), math.floor((by1 - gy0) / T) + 1):
@@ -870,9 +885,9 @@ def main() -> None:
         if step_lines.STRAIGHT_TOPS:  # (a trial, off by default: step_lines.straight_tops)
             by_key = {tuple(map(int, k.split("_"))): v for k, v in lines_by_tile.items()}
             lattice = (tiles, labels, N, T, step, gx0, gy0) if step_lines.STRAIGHT_FILL else None
-            walls, metres, raised = step_lines.straight_tops(by_key, ids, {k: boxes[k].bounds for k in by_key}, lattice, driven,
+            walls, metres, lifted = step_lines.straight_tops(by_key, ids, {k: boxes[k].bounds for k in by_key}, lattice, driven,
                                                           ipr_lidar.sampler(options["survey_scan"], local)[0] if step_lines.STRAIGHT_CROWN and options.get("survey_scan") else None)
-            print(f"  straight tops: {walls} stretches of wall, {metres:.0f} m moved, {raised} lattice points raised")
+            print(f"  straight tops: {walls} stretches of wall, {metres:.0f} m moved, {lifted} lattice points raised")
         print(f"  {sum(len(v) for v in lines_by_tile.values())} step lines, {sum(len(l['pts']) for v in lines_by_tile.values() for l in v)} points")
         timings.lap("step_lines")
     # The heights, then each point's label as a byte (dtm_heights.py): 0 the plain ground,
