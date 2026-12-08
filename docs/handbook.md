@@ -286,6 +286,10 @@ one build gives both sides of the comparison.
 [Walls as lines](road-surface-findings.md#walls-as-lines),
 [on praha](road-surface-findings.md#walls-as-lines-on-praha).
 
+`scripts/check-ground-cracks.mjs` looks for holes in the ground's mesh: where two sides of
+a step meet with no wall between them, or a step has no outline to draw its wall on. With
+`--against` an earlier run's `--save`, it fails when a build has more of them.
+
 Before map data goes out, `scripts/road-gate.mjs` compares the road and deck checks with
 the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 --road-model` (a trial) solves the carriageways as one smooth surface over the scans.
@@ -2393,6 +2397,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   more where one OSM way ends inside a lift or two tiles decide differently); 354 km of
   tram track with 205 steps over 1 m, nearly all deck/ground: gaps of a few metres in a
   deck's `deckRails` (the tram ramp up to Barrandov), laid on the ground 20–29 m below.
+  A tram that comes into view takes the level `deckRails` gives its track there
+  (`railLevelAt` in `src/tiles.ts`), so one already up on a high deck isn't put on the
+  street under it; from there it moves on and off decks as anything else does.
+  A bridge outline with no street on it (a tram's deck from `track_decks`) or a railway's
+  that the map ends short of the wall it comes off is carried on to that wall
+  (`to_wall` in `pipeline/structures.py`): the tram's bridge by Mezi Vodami ended 1.5 m in
+  front of its ramp, with the street 6.5 m down between them.
 - **Crossing widths.** At junctions where road surfaces merge, zebra bars are limited
   to the crossed street's width plus 2 m on each side, adjusted for the crossing angle.
 - **Terrain.** IPR's bare-earth model on a 4 m grid per tile: the ground, buildings,
@@ -3838,6 +3849,8 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   outline is in the tile's `terraces`), stored after the heights in `<tile>.height.bin`.
   A wall has a terrace on both sides (`STRIP`, `TOP_STRIP` in `pipeline/dtm_heights.py`),
   so the street past the foot's strip and the wall's top never share a label in a cell;
+  plain ground narrower than 1 m between two terraces goes to the newer one (`SLIVER`), so
+  no thread of ground at another height runs between them;
   an edge two terraces share is drawn once, from the higher label (`shared` in
   `src/stepEdges.ts`). The top's strip ends square where its wall ends; those ends
   aren't walls, and the step lines there run level (`soft_edges`), so no wall stands
@@ -3846,7 +3859,8 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   in a grid cell differ, the game reads the height at a point from the corners with that
   point's own label (`heightSampler` in `src/terrain.ts`), cuts the ground's layers
   along the actual outlines (`src/terrain-cut.ts`, including enclosed terraces and
-  holes) and puts a wall there (`src/ground.ts`). Cuts on the same level are merged
+  holes) and puts a wall there (`src/ground.ts`): quay slabs where one side is water,
+  plain concrete elsewhere, its pattern laid along the face. Cuts on the same level are merged
   before triangulation so temporary line extensions cannot introduce tile-edge
   cracks. Map format 2. It works
   on arrays over the whole area (a few GB and about a quarter of an hour for `praha`).

@@ -119,7 +119,12 @@ worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
        node scripts/check-bridge-decks.mjs praha --save now.json --against before.json
        node scripts/check-bridge-decks.mjs praha --near 50.0672,14.4130,400 --profile 355002644
 
-   It walks every street and path on a bridge a metre at a time on its own level (the
+   Holes in the ground itself, where the sky shows through (a crack between a terrace and
+   the ground beside it with no wall, a step the mesh lost), offline the same way:
+
+       node scripts/check-ground-cracks.mjs praha --save now.json --against before.json
+
+   The bridge check walks every street and path on a bridge a metre at a time on its own level (the
    map gives each edge its `level` since October 2026) and each named bridge's own way:
    the worst break along a deck, the worst join at an end, and a list of the worst
    places in the city. It fails when a named bridge is over `--max-break` or
@@ -250,6 +255,10 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   `outline along:`. A flyover crossing the outline is far off the deck where it passes
   over it and stays out.
 - Where pieces of one level lie over each other, the higher one counts (`rasterise`).
+- A bridge outline with no street on it, or a railway's, that ends short of the wall it
+  comes off (the ground under its end 0.3 m or more below the deck, a terrace within 8 m
+  ahead whose top is within 1 m of the deck) is carried on to the wall (`to_wall`): the
+  tram's bridge by Mezi Vodami stopped 1.5 m short of its ramp.
 - Two structures side by side, anywhere more than 3 m apart in height, can't share a
   level: a level's heights are on the lattice and reach 6 m past each piece, so the
   lower one pulls the deck's edge down (`BESIDE` in `assign_levels`).
@@ -644,5 +653,7 @@ rule here will fix that.
 - `quick_meshes.py`: the meshes of the tiles round a list of places made again with
   other code, on a clone of a built map, and the road gate on the result (see "The loop").
 - `scripts/check-bridge-decks.mjs` (in the repo's scripts): the decks checked offline.
+- `scripts/check-ground-cracks.mjs`: holes in the ground's mesh (lost steps, cracks between
+  two sides with no wall, steps no outline runs along), the whole city in half a minute.
 - `scripts/check-rails.mjs`: the railway's and the trams' tracks checked offline.
 - `pairs.py`: two runs' screenshots side by side.
