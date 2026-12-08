@@ -2,7 +2,7 @@
 #16): what the terrain stage changed should be what the code change meant to change, and
 the meshes take two hours to find out otherwise.
 
-    .venv/bin/python check_build.py terrain NEW_DATA BASE_DATA [--log NEW_LOG --base-log BASE_LOG]
+    .venv/bin/python check_build.py terrain NEW_DATA BASE_DATA [--log NEW_LOG --base-log BASE_LOG] [--tiles a_b,c_d]
                                     [--layer NEW_TERRAIN_JSON --base-layer BASE_TERRAIN_JSON]
     .venv/bin/python check_build.py targets NEW_TARGETS [--base BASE_TARGETS] [--tiles a_b,c_d]
 
@@ -113,11 +113,11 @@ class Map:
         return [(s.get("kind"), int(s.get("level", 0)), np.where(r > 0, r / 100 + 100, np.nan)) for s, r in zip(st, raw)]
 
 
-def seams(m: Map) -> dict:
+def seams(m: Map, only=None) -> dict:
     """{(a, b): (max height apart, points whose plain ground or terrace differs)} at every
-    seam where two tiles' lattices disagree."""
-    out, keys = {}, set(m.keys)
-    for k in m.keys:
+    seam where two tiles' lattices disagree (with `only`, between two of those tiles)."""
+    out, keys = {}, set(m.keys) & (only or set(m.keys))
+    for k in sorted(keys):
         i, j = map(int, k.split("_"))
         here = None
         for nk, mine, theirs in ((f"{i + 1}_{j}", (slice(None), -1), (slice(None), 0)), (f"{i}_{j + 1}", (-1, slice(None)), (0, slice(None)))):
@@ -134,14 +134,14 @@ def seams(m: Map) -> dict:
     return out
 
 
-def level_changes(new: Map, base: Map):
+def level_changes(new: Map, base: Map, only=None):
     """Tiles whose kinds of level (bridge or tunnel, over or under) differ, those of them
     that only gained a railway's bridge (more `bridgeTracks` than before: the map's
     railway bridges as decks, osm_area.track_decks, November 2026), and levels both have
     whose heights moved more than SHIFT: three lists of (tile, what)."""
     kinds, rails, moved = [], [], []
     name = lambda c: ", ".join(f"{n} {kind} {'over' if sg > 0 else 'under'}" for (kind, sg), n in sorted(c.items())) or "none"  # noqa: E731
-    for k in sorted(new.with_levels | base.with_levels):
+    for k in sorted((new.with_levels | base.with_levels) & (only or new.with_levels | base.with_levels)):
         a = new.levels(k) if k in new.with_levels else []
         b = base.levels(k) if k in base.with_levels else []
         ca = Counter((kind, int(np.sign(lv))) for kind, lv, _ in a)
@@ -153,15 +153,22 @@ def level_changes(new: Map, base: Map):
                        and len(new.tile(k).get("bridgeTracks") or []) > len(base.tile(k).get("bridgeTracks") or []))
             (rails if railway else kinds).append(what)
         for kind, lv, h in a:
+            # Its match: the level of the same number, else of the same kind and side that
+            # shares the most points with it, the nearest in height of those (tunnels under
+            # one another share them all: 76_38).
             best = None
             for kind2, lv2, h2 in b:
                 if kind2 != kind or np.sign(lv2) != np.sign(lv):
                     continue
                 both = np.isfinite(h) & np.isfinite(h2)
-                if both.sum() and (best is None or both.sum() > best[0]):
-                    best = (both.sum(), float(np.max(np.abs(h[both] - h2[both]))))
-            if best and best[1] > SHIFT:
-                moved.append((k, f"{kind} level {lv}: {best[1]:.2f} m over {best[0]} points"))
+                if not both.sum():
+                    continue
+                d = np.abs(h[both] - h2[both])
+                score = (lv2 == lv, int(both.sum()), -float(np.median(d)))
+                if best is None or score > best[0]:
+                    best = (score, int(both.sum()), float(np.max(d)))
+            if best and best[2] > SHIFT:
+                moved.append((k, f"{kind} level {lv}: {best[2]:.2f} m over {best[1]} points"))
     return kinds, rails, moved
 
 
@@ -192,13 +199,14 @@ def check_terrain(args) -> bool:
         print("\n".join(bad))
         ok &= not bad
     new, base = Map(args.new), Map(args.base)
-    sn, sb = seams(new), seams(base)
+    only = set(args.tiles.split(",")) if args.tiles else None
+    sn, sb = seams(new, only), seams(base, only)
     worse = {p: v for p, v in sn.items() if p not in sb or v[0] > sb[p][0] + EDGE or v[1] > sb[p][1]}
     print(f"Seams where the two tiles' lattices disagree: {len(sn)} (before {len(sb)}), new or worse {len(worse)}")
     for p, v in sorted(worse.items(), key=lambda kv: -kv[1][0])[:args.list]:
         print(f"  {p[0]} / {p[1]}: {v[0]} m apart, {v[1]} points plain on one side and a terrace on the other (was {sb.get(p, '-')})")
     ok &= not worse
-    kinds, rails, moved = level_changes(new, base)
+    kinds, rails, moved = level_changes(new, base, only)
     print(f"Tiles whose bridges and tunnels changed kind: {len(kinds)} (and {len(rails)} that only gained a railway's bridge); "
           f"levels whose heights moved over {SHIFT} m: {len(moved)}")
     for k, what in (kinds + moved)[:args.list]:
@@ -260,6 +268,7 @@ def main():
     t.add_argument("--base-log", type=Path)
     t.add_argument("--layer", type=Path)
     t.add_argument("--base-layer", type=Path)
+    t.add_argument("--tiles", help="only these tiles (and the seams between two of them): a window's")
     g = sub.add_parser("targets")
     g.add_argument("new", type=Path)
     g.add_argument("--base", type=Path)
