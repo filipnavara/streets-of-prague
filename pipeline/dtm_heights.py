@@ -109,6 +109,7 @@ import pickle
 import warnings
 import sqlite3
 import struct
+import zlib
 import tempfile
 import zipfile
 
@@ -505,7 +506,12 @@ def survey(area, bbox, margin=60.0):
     cx, cy = to_krovak.transform([w, w, e, e], [s, n, s, n])
     box = (min(cx) - margin, min(cy) - margin, max(cx) + margin, max(cy) + margin)
     packages = survey_packages()
-    cache = CACHE / "heights" / f"{area}.pkl"
+    from osm_area import AREAS  # (here: it pulls in osmnx)
+    # The area's own box under the area's name, which window.py reads the survey from; any
+    # other box under a name of its own. A check's few streets once took the area's place
+    # and every window after it had no survey (8 December 2026).
+    own = [float(v) for v in bbox] == [float(v) for v in AREAS.get(area, ())]
+    cache = CACHE / "heights" / (f"{area}.pkl" if own else f"{area}-{zlib.crc32(repr([float(v) for v in bbox]).encode()):08x}.pkl")
     key = [VERSION, [build_cache.identity(p) for p in packages], list(bbox), SURFACES, ON_GROUND, WALLS, SPACING,
            [build_cache.function_key(f) for f in (survey, _tables, _inside, _along, _wkb)], build_cache.runtime_key()]
     got = build_cache.load_pickle(cache, key)
