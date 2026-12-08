@@ -368,6 +368,7 @@ STRIP = 8.0  # m: the width of the terrace marked at a wall's foot (two lattice 
 # metre either side of each surveyed wall: the top sagging over 1 m 623 → 481 m of 9,600,
 # the step under half its usual height 418 → 359 m; the streets' checks no worse.
 TOP_STRIP = 8.0  # m
+SLIVER = 1.0  # m: plain ground narrower than this between a wall's terrace and one beside it goes to the newer one (mark)
 # A listed floor (terrain_floors.json): its lattice points take the LiDAR's lowest within
 # FLOOR_SCAN (beside a wall the scan's cell has its top too), none more than FLOOR_SLOPE
 # over a straight line along the floor fitted to them (_floor_fit). The points out to FLOOR_RIM beside it (a cell and a half)
@@ -2128,6 +2129,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         the one that stays (a road tunnel's own street behind its face)."""
         nonlocal off_streets
         hits = lane_tree.query(strip, predicate="intersects") if lane_tree is not None and not streets_too else []
+        cut = None
         if len(hits):
             was = strip.area
             cut = shapely.union_all(lanes[hits])
@@ -2137,9 +2139,28 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
             strip = strip.difference(water)
         if strip.is_empty:
             return False
-        for k in sorted({k for sq in squares(strip) for k in nearby.get(sq, ())}):
-            if strips[k].intersects(strip):
-                strip = strip.difference(strips[k])
+        near = [strips[k] for k in sorted({k for sq in squares(strip.buffer(SLIVER)) for k in nearby.get(sq, ())})
+                if strips[k].distance(strip) < SLIVER]
+        if near:
+            them = shapely.union_all(near)
+            strip = strip.difference(them)
+            # No ground narrower than SLIVER left between it and the terraces beside it: it
+            # takes that. The foot of a footway's face beside the tram's ramp by Mezi Vodami
+            # left a wedge of plain ground 0–0.7 m wide against the ramp's top, its outline
+            # pieces a few centimetres long; the mesh couldn't keep them all, and the ramp
+            # had a hole in its side, 6.7 m high.
+            both = strip.union(them)
+            closed = both.buffer(SLIVER / 2, join_style="mitre", mitre_limit=2.0).buffer(-SLIVER / 2, join_style="mitre", mitre_limit=2.0)
+            gap = closed.difference(both)
+            if cut is not None:
+                gap = gap.difference(cut if own is None else cut.difference(own))
+            if water is not None and water.intersects(gap):
+                gap = gap.difference(water)
+            fill = [g for g in shapely.get_parts(gap) if g.geom_type == "Polygon" and g.distance(strip) < 1e-6 and g.distance(them) < 1e-6]
+            if fill:
+                strip = shapely.union_all([strip, *fill]).difference(them)
+                # (Less the zero-width spikes the difference leaves along the shared edges.)
+                strip = strip.buffer(-0.01, join_style="mitre", mitre_limit=2.0).buffer(0.01, join_style="mitre", mitre_limit=2.0)
         parts = [g for g in shapely.get_parts(strip) if g.geom_type == "Polygon" and g.area >= least]
         if not parts:
             return False
