@@ -96,7 +96,7 @@ def technical_map():
     folder = dtm.CACHE / "ZPS_KR"  # where dtm_heights.py and dtm_walls.py read set 3
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        listing = json.loads(dtm._get(LINES_LIST))
+        listing = json.loads(dtm._get(LINES_LIST, dtm.LIST_TIMEOUT))
     except OSError as e:
         have = len(list(folder.glob("*.zip")))
         print(f"dtm: couldn't reach IPR for set 3 ({e}); {have} districts here")

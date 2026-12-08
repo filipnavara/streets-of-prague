@@ -153,7 +153,7 @@ async function feedback(body, env, origin, ip, here) {
   if (news && env.TURNSTILE_SECRET_KEY && !await human(text(body.token, 2048), env, ip)) { news = false; dropped = true; }
 
   // What the game adds by itself: its version, the browser, where the player was.
-  const context = text(body.context, 4000);
+  const context = text(body.context, 8000);
   const first = message.split('\n')[0];
   // The beta's messages say so, in the subject and the archive.
   const site = origin === here || !origin ? '' : new URL(origin).hostname;

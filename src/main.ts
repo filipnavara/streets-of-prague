@@ -101,6 +101,7 @@ import type { LitterGround } from './streetLitter.ts';
 import { setupDev, watchTransitWhileWaiting } from './dev.ts';
 import { setupSettings } from './settings.ts';
 import { setScreenshot } from './feedback.ts';
+import { graphicsLost, usingWebGPU } from './devicereport.ts';
 import { readSave, writeSave, clearSave, listSaves, newSlot, unreadable, describe } from './save.ts';
 import type { Slot, SaveData } from './save.ts';
 import { dressLoading, Dialog } from './portraits.ts';
@@ -175,6 +176,7 @@ import { FarmersMarkets } from './farmersMarkets.ts';
 import { Terraces } from './terraces.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { Hitches } from './hitches.ts';
+import { frameBegan, frameEnded, frameGpu, level as frameLevel } from './framelog.ts';
 import { benchPause } from './benchpause.ts';
 import type { Testkit } from './testkit.ts';
 
@@ -379,8 +381,12 @@ async function main() {
   $('app').appendChild(renderer.domElement);
   // The graphics card giving up mid-game, for the statistics (src/telemetry.ts).
   const gpuBackend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean; device?: { lost?: Promise<{ reason?: string; message?: string }> } } }).backend;
-  void gpuBackend?.device?.lost?.then((info) => telemetry.error('graphics lost', info.message || info.reason || 'WebGPU device lost'));
-  renderer.domElement.addEventListener('webglcontextlost', () => telemetry.error('graphics lost', 'WebGL context lost'));
+  usingWebGPU(gpuBackend?.isWebGPUBackend === true);
+  void gpuBackend?.device?.lost?.then((info) => {
+    telemetry.error('graphics lost', info.message || info.reason || 'WebGPU device lost');
+    graphicsLost(`WebGPU device lost${info.reason ? ` (${info.reason})` : ''}${info.message ? `: ${info.message}` : ''}`);
+  });
+  renderer.domElement.addEventListener('webglcontextlost', () => { telemetry.error('graphics lost', 'WebGL context lost'); graphicsLost('WebGL context lost'); });
 
   const scene = new THREE.Scene();
   // First person: life-size people near you (lifesize.ts, rocketbox.ts), loaded the first time it's on.
@@ -3318,9 +3324,11 @@ async function main() {
     // would run the whole game again inside each headset frame, over and over.
     if (vr?.active && !xrFrame) return;
     if (benchPause.paused) { last = now; return; } // a benchmark elsewhere on this machine (dev only)
+    if (testkit?.idle) { last = now; return; } // a scene server between commands (testkit.ts rest())
     const began = performance.now();
     hitches.begin(now - last);
     const paused = settingsPanel.open || mapOpen();
+    frameBegan(now - last, !paused);
     let dt = paused ? 0 : Math.min(0.05, (now - last) / 1000); // the settings and the map pause the game
     // (Filming, a frame's worth of the game's time and no more: see Testkit.frameDt.)
     if (testkit && testkit.frameDt !== undefined) { dt = testkit.frameDt; testkit.frameDt = 0; }
@@ -3335,6 +3343,7 @@ async function main() {
     }
     if (paused !== soundHeld) sound.hold((soundHeld = paused)); // and the sound with it
     graphics.frame(now - last, now, world.busy);
+    frameLevel(graphics.tier);
     const viewing = !testkit?.cam && testkit?.eyes;
     telemetry.tick(now - last, dt, playingAs(), px(), py(), graphics.choice, graphics.tier, vr?.active ? 'vr' : viewing ? (viewing.third ? 'third' : 'first') : 'overhead');
     telemetry.most('maxStars', police.stars);
@@ -3399,6 +3408,17 @@ async function main() {
       ctl.turn = -Math.cos(h) * mag;
       ctl.run ||= mag > 0.9;
       ctl.aim = null;
+    }
+    // Seen from behind a vehicle (first and third person, or the map turning with the car),
+    // up on the screen is wherever it points, not north, so the stick is a steering wheel:
+    // across steers (touch.ts sets the gas for "Stick only"). Driving a tram, it picks the
+    // way at the next junction relative to the tram's nose.
+    const wheel = !!eyes || (headingUpOn() && !testkit?.cam);
+    if (wheel && ctl.aim && (inCar || inHeli)) {
+      ctl.turn = -Math.cos(ctl.aim.h) * ctl.aim.mag;
+      ctl.aim = null;
+    } else if (wheel && ctl.aim && ride.driving && ride.v) {
+      ctl.aim = { h: ride.v.parts[0].ang + ctl.aim.h - Math.PI / 2, mag: ctl.aim.mag };
     }
     // On a tram, Shift speeds up the ride: the whole world runs faster, in steps short
     // enough for the physics.
@@ -4112,7 +4132,7 @@ async function main() {
     }
     const stealLabel = busRide.on ? 'Take over the bus' : 'Take over the tram', stealBtn = $('t-steal');
     if (stealBtn.dataset.t !== stealLabel) { stealBtn.dataset.t = stealLabel; stealBtn.textContent = t(stealLabel); }
-    touch.update({ car: inCar || inHeli, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? (station.train ? 'Train' : 'Metro') : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
+    touch.update({ car: inCar || inHeli, wheel, engine: inCar?.type === 'fire', beacon: emergency, doors: busAtStop(inCar), driving: ride.driving, tram: (ride.on && !ride.driving) || passenger() || (!!funicular.me || !!ferries.me), steal: (ride.on && !ride.driving) || busRide.on, wait: !!board.shown || taxi.state === 'coming', label: inHeli?.canBailOut ? 'Jump out' : handoff || cab || label || (station ? (station.train ? 'Train' : 'Metro') : null), canEnter: !!handoff || !!cab || canEnter || !!canBoard || !!station || !!cabin || !!ferryHere?.open || funicular.me?.stop != null || ferries.me?.stop != null, limit: assisted ? assist.limit : null });
     // (Nothing to count yet: no line.)
     show('tally', [stats.wrecked ? tn(stats.wrecked, '{n} car wrecked|{n} cars wrecked') : '', stats.busted ? t('busted {n}×', { n: stats.busted }) : '', stats.wasted ? t('wasted {n}×', { n: stats.wasted }) : ''].filter(Boolean).join(' · '));
     // Wanted stars: they blink while the police have lost sight of you.
@@ -4165,7 +4185,8 @@ async function main() {
     bags.wornByAvatar(lifeSize.wearing);
     if (!vr?.active) culler?.update(camera, !!eyes && !underway && !metro.active);
     lifeSize.culled();
-    hitches.render(() => {
+    // (Tests with ?nodraw draw only for their pictures: testkit.ts draws().)
+    if (!testkit || testkit.draws()) hitches.render(() => {
       if (vr?.active) {
         RIVER_MIRROR.active.value = 0;
         // Your eyes: on foot where you stand, in a car from the driver's seat (on the left),
@@ -4231,8 +4252,8 @@ async function main() {
       });
     });
     startup.playable();
-    const timed = hitches.end();
-    graphics.rendered(began, (ms) => hitches.gpu(timed, ms));
+    const timed = hitches.end(), logged = frameEnded(performance.now() - began);
+    graphics.rendered(began, (ms) => { hitches.gpu(timed, ms); frameGpu(logged, ms); });
     // A picture of the frame just drawn, asked for by the feedback form: the canvas can only
     // be read in the task that drew it.
     if (pictures.requested) pictures.drawn(captureFrame(renderer.domElement));

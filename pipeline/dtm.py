@@ -41,6 +41,7 @@ SKIP = Path(__file__).parent / "survey_skip.json"
 BOXES = CACHE / "boxes"  # streets(), land() and parking() of a box, kept until the map or this code changes
 LIST = "https://geoportalpraha.cz/api/get-dtm-download-metadata?code=02"
 FILE = "https://isdtmk.dtm-praha-sck.cz/api/istem/vydej/download/path/"
+LIST_TIMEOUT = 30  # s: a listing is small; when IPR's server hangs, a build goes on with the map it has
 
 # The DTM's object types the pipeline uses, by their code (the start of each table's
 # last name part, e.g. "010000000503_Provozní_plocha_pozemní_komunikace"). Pavements,
@@ -114,7 +115,7 @@ def download():
     """Fetch the districts' packages that aren't here yet (a new month's have new names),
     removing the ones they replace."""
     global _index, _land_index, _parking_index, _walk_index, _raised_index
-    listing = json.loads(_get(LIST))
+    listing = json.loads(_get(LIST, LIST_TIMEOUT))
     _index = _land_index = _parking_index = _walk_index = _raised_index = None
     PACKAGES.mkdir(parents=True, exist_ok=True)
     keep = set()
@@ -396,9 +397,9 @@ def _wkb(blob):
     return blob[8 + envelope:]
 
 
-def _get(url):
+def _get(url, timeout=300):
     req = urllib.request.Request(url, headers={"User-Agent": "streets-of-prague pipeline"})
-    with urllib.request.urlopen(req, timeout=300) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 

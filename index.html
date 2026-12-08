@@ -315,6 +315,8 @@
       .ls-face img { height: 100%; width: auto; clip-path: polygon(0 -50%, 100% -50%, 100% 22%, 94% 100%, 6% 100%, 0 22%); }
       .ls-stripe { position: absolute; left: 0; right: 0; bottom: 21vh; height: 1.4vh; background: var(--poster-paper); transform-origin: left; transform: rotate(-4deg) scaleX(1.2); }
       .ls-band { position: absolute; left: -5%; right: -5%; bottom: -14vh; height: 36vh; background: var(--poster-red); transform: rotate(-4deg); box-shadow: 0 -2vh 0 var(--poster-black); }
+      .ls-cover { position: absolute; inset: 0; clip-path: polygon(0 0, 100% 0, 100% calc(var(--menu-end, 0px) - 100vw * 0.07), 0 var(--menu-end, 0px)); }
+      #loading.menu-low #loading-text { color: var(--poster-paper); }
       .ls-title { position: absolute; left: 5vw; top: calc(6 * var(--u) + 0.25 * var(--slack)); display: flex; flex-direction: column; font: calc(13 * var(--u))/0.82 'Bebas Neue', sans-serif; letter-spacing: 0.01em; color: var(--poster-paper); text-shadow: calc(0.6 * var(--u)) calc(0.6 * var(--u)) 0 var(--poster-red); }
       .ls-title span + span { color: var(--poster-red); text-shadow: calc(0.6 * var(--u)) calc(0.6 * var(--u)) 0 var(--poster-black); }
       #loading-text { position: absolute; left: 5vw; bottom: 5vh; font: 5vh/1 'Bebas Neue', sans-serif; color: var(--poster-black); transform: rotate(-4deg); transform-origin: left; }
@@ -343,9 +345,9 @@
       @keyframes ls-fade { from { opacity: 0; } }
       @media (prefers-reduced-motion: reduce) { #loading, #loading * { animation: none !important; } }
       /* The start screen's choices (src/startscreen.ts), over the wedge at the left. */
-      .ls-start { position: absolute; z-index: 2; left: 5vw; top: calc(31 * var(--u) + 0.25 * var(--slack)); width: calc(57 * var(--u)); display: flex; flex-direction: column; gap: var(--u); font: max(calc(2.2 * var(--u)), 11px)/1.1 'Bebas Neue', sans-serif; color: var(--poster-paper);
+      .ls-start { position: absolute; z-index: 2; left: 5vw; --top: calc(31 * var(--u) + 0.25 * var(--slack)); top: var(--top); width: calc(57 * var(--u)); display: flex; flex-direction: column; gap: var(--u); font: max(calc(2.2 * var(--u)), 11px)/1.1 'Bebas Neue', sans-serif; color: var(--poster-paper);
         /* Runs down to the bottom of the screen and scrolls when the menu is taller than that. The padding keeps the shadows, outlines and the news link's offset from being cut off. */
-        bottom: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0.5em 1em 1em; margin: -0.5em 0 0 -1em; }
+        max-height: calc(100% - var(--top) - 1em); overflow-y: auto; overscroll-behavior: contain; padding: 0.5em 1em 1em; margin: -0.5em 0 0 -1em; }
       /* Each choice is one line, its name and what is picked, so the menu stays short and on
          the dark wedge. Pressing the line opens its buttons under it. */
       .ls-row { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); align-items: center; column-gap: var(--u); }
@@ -485,6 +487,9 @@
       .ls-test button.new::after { content: ''; display: inline-block; width: 0.45em; height: 0.45em; margin: 0 0 0.15em 0.4em; border-radius: 50%; background: #e2342b; vertical-align: middle; }
       .slow-hint { top: calc(max(12px, env(safe-area-inset-top)) + 52px); right: max(12px, env(safe-area-inset-right)); z-index: 6; width: min(460px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; padding: 14px 16px; font: 15px/1.4 Inter, system-ui, sans-serif; color: var(--ink); }
       .slow-hint p { margin: 0; align-self: stretch; }
+      .slow-hint-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+      .slow-hint .news-go.quiet { background: transparent; box-shadow: none; outline: 1px solid var(--edge); outline-offset: -1px; }
+      .slow-hint .news-go.quiet:hover { background: rgba(0, 0, 0, 0.08); }
       button.ls-news { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; cursor: pointer; }
       button.ls-news:hover, .ls-news.done { opacity: 1; }
       /* The game's code on GitHub: a second quiet link, beside the news one. */
@@ -557,7 +562,7 @@
       @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
         .ls-wedge { clip-path: polygon(0 0, 64% 0, 56% 100%, 0 100%); }
         .ls-title { top: 5vh; }
-        .ls-start { top: 28vh; width: 52vw; gap: 3px; font-size: 10px; }
+        .ls-start { --top: 28vh; width: 52vw; gap: 3px; font-size: 10px; }
         .ls-go { font-size: 15px; margin-top: 2px; }
         .ls-row { grid-template-columns: 52px minmax(0, 1fr); column-gap: 8px; }
         .ls-face:nth-child(1) { display: none; }
@@ -568,10 +573,14 @@
       @media (max-aspect-ratio: 4/5) {
         #loading { --u: 1svh; --slack: 0px; }
         .ls-title { top: 5svh; font-size: 17vw; line-height: 0.9; }
-        .ls-start { width: 90vw; top: calc(8svh + 31vw); bottom: calc(100% - 100svh); font-size: min(2.2svh, 4vw); }
+        .ls-start { width: 90vw; --top: calc(8svh + 31vw); max-height: calc(100svh - var(--top) - 1em); font-size: min(2.2svh, 4vw); }
         /* An open row's choices get the full width, so most fit on one line. */
         .ls-chips { grid-column: 1 / -1; }
         .ls-wedge { clip-path: polygon(0 0, 100% 0, 100% 60%, 0 76%); }
+        /* Here the wedge ends above the stripe, so its front copy is the full width, and only
+           from the stripe down, which leaves the figure in view. */
+        .ls-cover .ls-wedge { clip-path: none; }
+        .ls-cover { clip-path: polygon(0 77vh, 100% calc(77vh - 100vw * 0.07), 100% calc(max(77vh, var(--menu-end, 0px)) - 100vw * 0.07), 0 max(77vh, var(--menu-end, 0px))); }
         .ls-cast { right: -6vw; height: 28svh; }
         .ls-sun { display: none; } /* the wedge covers its sky; it would only show through as a grey disc */
         .ls-face:nth-child(1), .ls-face:nth-child(3) { display: none; }
@@ -995,7 +1004,7 @@
       <p data-t="privacy.servers">The game is sent to you by Cloudflare, which sees your IP address when it does, as any website would. Three other services are asked for something as you play and see your IP address too: Google Fonts for the lettering, Open-Meteo for today's weather in Prague, and a radio station while it plays in a car.</p>
       <p data-t="privacy.stats">Unless you switch off Anonymous statistics in the settings, the game reports how well it runs for you, which errors come up and what gets played: your browser, system and graphics card, frame rates, which settings get changed, what you do in the game (riding a tram, being arrested, what your money goes on) and how far into a game you first do it, and totals such as time played and distance driven. Nothing in it identifies you: there is no cookie or lasting identifier, your IP address is not kept (only the country it is in), and where you are on the map is not sent. Cloudflare keeps the reports for three months.</p>
       <p data-t="privacy.news">If you sign up for news about the game or the author's other projects, your email address and the language you picked for the emails are kept by Brevo, the service that sends them, until you unsubscribe with the link in any of them. Cloudflare Turnstile checks that a person is signing up.</p>
-      <p data-t="privacy.feedback">Feedback you send reaches the author by email, with your address if you gave one, the game's version, your browser and graphics card, and where you were in the game. It is used only to fix the game and to answer you.</p>
+      <p data-t="privacy.feedback">Feedback you send reaches the author by email, with your address if you gave one, the game's version, your browser, device model and graphics card, how smoothly the game was running, and where you were in the game. It is used only to fix the game and to answer you.</p>
       <p data-t="privacy.contact">The game is made by Jonáš Jančařík. To ask what is kept about you, or to have it deleted, write to <a href="mailto:jonas@streetsofprague.com">jonas@streetsofprague.com</a>.</p>
       <form method="dialog"><button autofocus data-t>Close</button></form>
     </dialog>

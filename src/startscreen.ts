@@ -105,6 +105,21 @@ interface StartOptions {
 
 export function startScreen(root: HTMLElement, opts: StartOptions) {
   const panel = el('div', 'ls-start', root);
+  // How far down the menu reaches, for the dark ground behind it (index.html). The ground's
+  // lower edge rises 4° to the right, like the band, and still clears the menu's right end.
+  const reach = () => {
+    const end = panel.offsetTop + panel.offsetHeight, right = panel.offsetLeft + panel.offsetWidth;
+    root.style.setProperty('--menu-end', `${Math.round(end + right * 0.07)}px`);
+    // The status line is printed black on the band; on the dark ground it turns to paper.
+    const status = root.querySelector<HTMLElement>('#loading-text');
+    root.classList.toggle('menu-low', !!status && status.offsetTop < end + (right - status.offsetLeft) * 0.07);
+  };
+  // (No ResizeObserver where scripts/check-start-seasons.mjs runs the screen without a browser.)
+  if (typeof ResizeObserver === 'function') {
+    const reached = new ResizeObserver(reach);
+    reached.observe(panel);
+    reached.observe(root);
+  }
   // Clear unless the URL asked for another: the real weather is offered beside it, and the
   // game's own weather changes by itself only once the game is under way.
   let time: string = 'now', weather: Kind = opts.weatherFixed ? opts.weather : 'clear', sound = opts.sound;

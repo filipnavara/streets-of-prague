@@ -8,7 +8,7 @@ import type { Chopper } from './helicopter.ts';
 export interface TouchState {
   active: boolean; move: number; turn: number; aim: { h: number; mag: number } | null;
   brake: boolean; run: boolean; fast: boolean;
-  update(options: { car: Car | Chopper | null; engine?: boolean; beacon?: boolean; doors?: boolean; driving?: boolean; tram?: boolean; steal?: boolean; wait?: boolean; label?: string | null; canEnter: boolean; limit?: number | null }): void;
+  update(options: { car: Car | Chopper | null; wheel?: boolean; engine?: boolean; beacon?: boolean; doors?: boolean; driving?: boolean; tram?: boolean; steal?: boolean; wait?: boolean; label?: string | null; canEnter: boolean; limit?: number | null }): void;
 }
 
 // On-screen controls for phones and tablets. They appear on touch screens (or with
@@ -17,6 +17,8 @@ export interface TouchState {
 //
 // The stick points where you want to go on screen: on foot you turn and walk that
 // way (a full push runs); in the car you steer that way while the pedals set the speed.
+// In first and third person the camera turns with the car, so there the stick is a
+// steering wheel instead: across steers (main.ts, `wheel`).
 // Put a thumb down away from the stick and the stick moves under it. Lane assist
 // sits above the stick, since with it on the stick picks the next turn instead. The
 // pedals are one surface, so a thumb can roll from gas to brake without lifting.
@@ -297,7 +299,7 @@ export function setupTouch({ action, backOnRoad, zoomBy, eyes, horn, steal, cann
   // taken over; `wait`: at a stop; `label`: what the main button does, when it isn't
   // getting in or out of a car; `limit`: the speed lane assist is keeping to; `doors`: in a
   // bus by a stop's sign, whose doors open.
-  state.update = ({ car, engine = false, beacon: lights = false, doors: busDoors = false, driving = false, tram = false, steal = false, wait = false, label = null, canEnter, limit = null }) => {
+  state.update = ({ car, wheel = false, engine = false, beacon: lights = false, doors: busDoors = false, driving = false, tram = false, steal = false, wait = false, label = null, canEnter, limit = null }) => {
     if (!state.active) return;
     if (car !== inCar) {
       // Lane assist starts off in every car you take.
@@ -310,6 +312,9 @@ export function setupTouch({ action, backOnRoad, zoomBy, eyes, horn, steal, cann
     state.run = !!inCar && assistOn;
     if (inCar && drive === 'stick') {
       if (!state.aim) state.move = 0;
+      // Seen from behind (`wheel`), the stick is a steering wheel (main.ts): up drives on,
+      // down brakes and then backs up.
+      else if (wheel) state.move = Math.sin(state.aim.h) * state.aim.mag;
       else if (!('forwardSpeed' in inCar)) state.move = state.aim.mag; // the helicopter flies the way it's pointed
       else Object.assign(state, stickOnly(inCar, state.aim));
     }

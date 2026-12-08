@@ -3,6 +3,7 @@ import type { WebGPURenderer as GPU } from 'three/webgpu';
 import * as telemetry from './telemetry.ts';
 import { isSoftware, reportTrouble, whyWebGL } from './graphicswarning.ts';
 import { gpuMemoryReport, trackGpuMemory } from './gpumemory.ts';
+import { setAdapter } from './devicereport.ts';
 import { initialView } from './streetView.ts';
 
 // A browser/driver can leave requestAdapter or requestDevice pending indefinitely.
@@ -47,7 +48,7 @@ function createLegacy(why: string, asked: boolean) {
   const name = names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) : '';
   if (names) telemetry.setGpu(name);
   if (isSoftware(name)) reportTrouble('software');
-  else if (!asked) reportTrouble('webgl');
+  else if (!asked) reportTrouble('webgl', name);
   return r;
 }
 
@@ -104,7 +105,7 @@ export async function createGameRenderer(params: URLSearchParams): Promise<THREE
   let renderer: GPU | undefined;
   const watch = startupWatch();
   try {
-    const gpu = (navigator as { gpu?: { requestAdapter(): Promise<{ isFallbackAdapter?: boolean; info?: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean } } | null> } }).gpu;
+    const gpu = (navigator as { gpu?: { requestAdapter(): Promise<{ isFallbackAdapter?: boolean; info?: { vendor?: string; architecture?: string; device?: string; description?: string; isFallbackAdapter?: boolean } } | null> } }).gpu;
     const adapter = gl2 ? null : gpu && await within(gpu.requestAdapter(), 5000, 'WebGPU adapter request timed out');
     if (gl2) { /* no WebGPU adapter wanted */ } else if (!gpu) why = 'the browser has no WebGPU';
     else if (!adapter) why = 'the browser offered no WebGPU adapter';
@@ -112,6 +113,7 @@ export async function createGameRenderer(params: URLSearchParams): Promise<THREE
       const info = adapter?.info;
       const name = info ? info.description || [info.vendor, info.architecture].filter(Boolean).join(' ') : '';
       if (info) telemetry.setGpu(name);
+      setAdapter(info);
       watch.gpu(name);
       if (adapter?.isFallbackAdapter || info?.isFallbackAdapter || isSoftware(name)) reportTrouble('software');
       // This library import creates no renderer or game material factories if it arrives late.

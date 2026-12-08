@@ -15,7 +15,7 @@ const check = `(async () => {
   const { LAMP_SHADOWS, LIGHT_FX } = await import(loaded('/src/lamps.ts'));
   const { POST, postTarget } = await import(loaded('/src/post.ts'));
   const { CANOPY_LEAVES } = await import(loaded('/src/trees.ts'));
-  const { AutoTier } = await import(loaded('/src/graphics.ts'));
+  const { AutoTier, SlowWatch } = await import(loaded('/src/graphics.ts'));
   const { PEOPLE_SHADOWS } = await import(loaded('/src/figures.ts'));
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   for (const [tier, size, samples, look, cars, crowd, blur] of [
@@ -81,6 +81,14 @@ const check = `(async () => {
   const slowest = new AutoTier('high', () => false);
   for (let i = 0; i < 60; i++) next = slowest.record(70, 1000 + i * 70);
   assert(next === 'low', 'Auto drops two tiers when far too slow');
+  // A level the player chose is only watched (SlowWatch): five windows in a row under
+  // 25 frames a second say so; 30 a second doesn't, nor does a rate capped by the browser.
+  const watch = new SlowWatch();
+  const windows = (w, ms, work, t0 = 1000) => { let said = false; for (let k = 0; k < w; k++) for (let i = 0; i < 60; i++) { const t = t0 + (k * 60 + i) * ms; if (work) watch.work(work, t); said = watch.record(ms, t) || said; } return said; };
+  assert(!windows(4, 50) && windows(1, 50, 0, 20000), 'A chosen level slow for five windows is said');
+  watch.hold(0, 0);
+  assert(!windows(8, 33), 'A chosen level at 30 frames a second is not slow');
+  assert(!windows(8, 50, 10, 60000), 'A chosen level capped by the browser is not slow');
   // Where Auto starts, by the graphics chip (graphics.ts, AUTO_START).
   const { autoStart } = await import('/src/graphics.ts');
   assert(autoStart('intel gen-12lp', false) === 'lowest' && autoStart('qualcomm adreno-6xx', true) === 'lowest', 'Auto starts low chips on Lowest');

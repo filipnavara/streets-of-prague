@@ -59,6 +59,16 @@ server's reloads. A server stops itself after 10 minutes without a command (`--i
 when the Claude Code session that started it ends, or when its dev server stops
 answering; `servers` lists the running ones, `stop` stops this session's and `stop --all`
 every one. `--once` loads the game just for the command.
+To spare the machine when several sessions test at once, the game in a scene server
+isn't drawn: the world runs, the tiles load and the checks read them, but a frame is
+drawn only for a picture (`shot`, `t.shot`, `t.look`, `t.film`), after the tiles in view
+have loaded. A scenario whose checks need the game drawn says `draws: true` (photo mode,
+the river's reflections, the bins spilling); `--draw` draws every frame, as tests did
+before 7 December 2026. Between commands the game stands still. Measured that day, all
+173 scenarios took 1,100 s and 2,990 CPU seconds instead of 1,315 s and 4,130, the GPU
+was 30 % busy during a test instead of 44 %, and a waiting scene server went from 1.5
+cores and 43 % of the GPU to almost nothing. Keep the default High for tests: Lowest has a quarter
+of the crowd, half the traffic and less street detail, and scenarios about those fail.
 Scenario runs restore the previous player damage setting when they finish, including after a failed check.
 Screenshots go to `$TMPDIR/scene`. The same scenarios run in the developer panel
 ("Run and watch" plays one in real time), and "Copy this situation" there copies where
@@ -391,6 +401,15 @@ High, and choosing Ultra still turns it on anywhere. On WebGPU it doesn't step d
 when frames are slow only because they wait: when the browser or the screen holds the
 game at 30 frames a second (Chrome's Energy Saver does), a frame whose work fits in
 half the time stays at its tier.
+When the game stays slow on Lowest (Auto has gone all the way down, or the player chose
+Lowest), a card says so once per device, with tips for a phone or tablet (close other
+apps, battery saver off, let it cool down) or for a computer. On a level the player chose
+above Lowest, five windows in a row under 25 frames a second bring a card with a button
+that switches to Auto (`SlowWatch` in `src/graphics.ts`, `slowHint` in `src/graphicswarning.ts`).
+The start screen warns when the game will be slow before it begins: without the graphics
+card, on the WebGL fallback (naming the reason where it is known: Chrome keeps WebGPU off
+on Samsung's Xclipse phones, Firefox on some systems, Safari and iOS before 26), or on a
+chip whose players mostly end up on Lowest (`AUTO_START`).
 In VR, Auto aims for the headset's refresh rate (60 FPS when the browser does not
 report one). It reduces street detail while you play. Headset resolution changes
 on the next VR entry; changing the page's pixel ratio cannot resize an active XR
@@ -995,7 +1014,11 @@ The metro ride uses its overhead cutaway camera.
 - **On a phone or tablet** on-screen controls appear (add `?touch` to get them on a
   desktop). The left thumb has a round stick: on foot, push it the way you want to go
   and you walk there (a full push runs); in the car, point it the way you want to
-  drive on screen and the car steers round to it (reversing, the back follows it). Put
+  drive on screen and the car steers round to it (reversing, the back follows it). In
+  first and third person, where the camera turns with the car, the stick is a steering
+  wheel instead: push across to steer, and with "Stick only", up drives on and down brakes,
+  then backs up; driving a tram, it picks the way at the next junction relative to the
+  tram's nose. Put
   your thumb down away from the stick and the stick moves under it. In the car, lane
   assist is a toggle above the stick, showing the speed limit it keeps to while it's
   on; the right thumb has the gas and brake (roll from one to the other without
@@ -1385,7 +1408,8 @@ The metro ride uses its overhead cutaway camera.
   out of a car blends from one camera to the other. These cameras ease with critically
   damped springs, so they move the same at any frame rate (`src/followCamera.ts`). On foot it plays like a
   first-person game: the mouse turns you, W/S walk the way you look and A/D step sideways (`t.eyes = { yaw, pitch }` in
-  scripts). The left stick walks forward, back or sideways relative to the view. On a
+  scripts). The left stick walks forward, back or sideways relative to the view, and in a
+  car or helicopter it steers like a wheel (on the map it points the way to go). On a
   controller the right stick looks around. On a touchscreen, drag the street with your
   free thumb. In open space the third-person camera shows your feet at its neutral
   pitch. Next to a wall, the lens lowers toward your shoulder as it moves in.
@@ -3514,14 +3538,17 @@ map, as it works from its own caches in `pipeline/.cache`. To change the map, bu
 You need [uv](https://docs.astral.sh/uv/) (it brings Python and the pipeline's packages),
 Node.js, [osmium](https://osmcode.org/osmium-tool/) (`brew install osmium-tool` or
 `apt install osmium-tool`) and, for the landmarks, [Blender](https://www.blender.org/)
-on the PATH (or `$BLENDER`). Then, from the repository's root:
+on the PATH (or `$BLENDER`). The script checks for osmium and Blender before it starts
+(`--quick` doesn't need Blender). On Windows, osmium comes from conda-forge
+(`conda install -c conda-forge osmium-tool`) or from WSL. Then, from the repository's root,
+in any shell:
 
 ```bash
-pipeline/build_map.sh ujezd      # a few streets under Petřín
-npm run dev                      # then http://localhost:5191/?area=ujezd
+uv run pipeline/build_map.py ujezd   # a few streets under Petřín
+npm run dev                          # then http://localhost:5191/?area=ujezd
 ```
 
-`build_map.sh` runs every step below in order for one area (`ujezd`, `centrum` or
+`build_map.py` runs every step below in order for one area (`ujezd`, `centrum` or
 `praha`) and makes the same map as the public game, apart from the month of the data
 it downloads. It starts with `pipeline/fetch_sources.py`, which fetches what the
 steps don't download on their own:
@@ -3639,7 +3666,7 @@ through the [deployment workflow](#deploying).
 
 ### The steps
 
-What `build_map.sh` runs, for `centrum`:
+What `build_map.py` runs, for `centrum`:
 
 ```bash
 cd pipeline
@@ -3664,11 +3691,12 @@ uv run build_footfall.py centrum   # how busy the streets are → footfall.png
 uv run build_lamps.py centrum      # street lamps from IPR's utility map → lamps.bin.gz
 uv run build_bikes.py centrum      # shared bikes' stations from GBFS feeds → bikes.json
 uv run build_terraces.py centrum   # cafés, restaurants and pubs with tables outside (OSM) → terraces.json
-uv run build_shops.py centrum      # ground-floor shops, cafés and pubs (OSM) for the shopfronts → shops.json
-uv run build_addresses.py centrum  # house numbers (RÚIAN via OSM) for the plates by the doors → addresses.json, addresses/
-uv run build_street_furniture.py centrum  # benches, bins, bike stands, bollards, cabinets, plaques … (OSM) → street-furniture.json
+uv run --with osmium build_shops.py centrum      # ground-floor shops, cafés and pubs (OSM) for the shopfronts → shops.json
+uv run --with osmium build_addresses.py centrum  # house numbers (RÚIAN via OSM) for the plates by the doors → addresses.json, addresses/
+uv run --with osmium build_street_furniture.py centrum  # benches, bins, bike stands, bollards, cabinets, plaques … (OSM) → street-furniture.json
 uv run --with osmium build_traffic_signs.py centrum  # traffic signs and lane arrows from OSM's rules → traffic-signs.json
 uv run build_districts.py centrum  # parts of town from OSM's cadastral areas → districts.json
+uv run build_power.py centrum      # transmission towers and overhead lines (OSM); skipped without .cache/osm/centrum.osm.pbf
 uv run landmarks.py centrum        # landmarks from IPR's photorealistic mesh → landmarks/
 ```
 
@@ -4258,7 +4286,13 @@ Cloudflare's email sending, with the player's address (if they gave one) as the 
 reply goes to. The game adds its version, the browser and graphics card, the graphics
 level and renderer, the frame rate, how long the page has been open, the HUD's tally,
 the last few errors the page saw, and where the player was, in the form the scenarios
-use, so the spot can be replayed (the scene-testing skill).
+use, so the spot can be replayed (the scene-testing skill). For performance reports it
+adds the frame times of the last minute of play and of the whole session (median, 95th
+and 99th percentile, stutters over 100 ms and 250 ms, the main thread's and the GPU's
+work per frame), the latest stutters with their causes, where Auto moved the graphics
+level (`src/framelog.ts`), and from `src/devicereport.ts` the real system version,
+phone model and browser version where Chromium gives them, memory and cores, the WebGPU
+adapter, Chrome's processor load, and when the graphics device was lost and why.
 
 Setting each part up (Brevo, the domain's mail records, Turnstile, email sending), the
 settings in `deploy/newsletter` and `deploy/feedback`, checking a change without sending

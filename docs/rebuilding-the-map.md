@@ -3,7 +3,7 @@
 <!-- read_when: rebuilding praha, centrum or ujezd after pipeline changes; swapping a new map in; going back to the previous map -->
 
 For rebuilding a map that is already in use: keeping the previous one, the order of
-the layer steps, timings and checks. For a first build, `pipeline/build_map.sh <area>`
+the layer steps, timings and checks. For a first build, `uv run pipeline/build_map.py <area>`
 runs the same steps (and the area's other files) in one go; see "Your first build" in
 the handbook (`docs/handbook.md`), which also has the background.
 
@@ -205,10 +205,33 @@ chunk worked out again (a pipeline change and the survey reach recomputed):
 for everything.
 
 The long steps (`build_tiles.py`, `ground_cover.py`, `young_woods.py`, `tree_sizes.py`)
-end their progress lines with the time left and when they should be done. In
-`build_tiles.py` it runs low for the first half: the chunks go column by column, from
-the light edge to the dense middle. On 5 November it said 11:42 at the start and 12:42
-halfway, and the step finished at 12:21; from chunk 200 of 252 on it was within a minute.
+end their progress lines with the time left and when they should be done. Since 7 December
+2026 `build_tiles.py` builds the heaviest chunks first, by the size of each chunk's OSM
+data from the last build, so the run ends on quick chunks rather than on the centre's
+with the other workers idle, and it works out the time left from the share of that data
+done. (Before, the chunks went column by column, from the light edge to the dense
+middle, and the time left ran low for the first half: on 5 November it said 11:42 at the
+start and 12:42 halfway, and the step finished at 12:21.) A first build has no sizes yet
+and goes column by column, with the time left counted in chunks.
+
+On 6 December 2026, on a quiet machine, `build_tiles.py`'s chunk 10,4 (Jižní Město, the
+heaviest housing estate) took 61 s. Until then about 10 minutes more went to checking its
+857 surveyed streets for gaps in the survey's surface, each against the whole chunk's
+surface; `osm_area._Cells` now cuts that surface into 100 m squares once, which takes 3 s.
+When IPR's server doesn't answer a request for the list of the technical map's packages
+within 30 s, the build goes on with the packages it has (it used to wait 5 minutes).
+
+On 7 December 2026 two more of a chunk's steps stopped working on all of the chunk at
+once: the openings cut into the survey's walls and fences widen the streets only where
+those lines run (`dtm_walls._widened_near`), and the gardens join the mapped barriers
+block by block and cut the mapped land to the houses' surroundings before joining it.
+Chunks 7,6, 9,6 and 10,8, each built with the old and the new code in turn on a busy
+machine (a load of 6–7), took 367 s together instead of 474 s; on 7,6 the gardens took
+5–10 s instead of 15–18 s and the ground layer 8–15 s instead of 20–23 s. The walls
+and fences move by up to 1.4 cm in a few tiles a chunk, and a few gardens by up to the
+15 cm their outlines are straightened by. The rest of a heavy chunk's time is spread
+over many steps of a few seconds each (`osm_area.extract`'s timings in the progress
+lines name them).
 
 ## Checking the result
 

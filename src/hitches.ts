@@ -17,6 +17,7 @@
 // with the parts above.) Long animation frames are reported a little after the frame they
 // describe, so each hitch is decided SETTLE ms later.
 import * as telemetry from './telemetry.ts';
+import { stutter } from './framelog.ts';
 
 const HITCH = 100;  // as telemetry.ts
 const PAUSE = 2000; // longer is the tab coming back, not a frame
@@ -111,6 +112,7 @@ export class Hitches {
       const p: Record<string, number> = { ...parts(h.before, between), gpu: h.before.gpu };
       for (const k in p) p[k] = Math.round(p[k]);
       this.recent.push({ at: Math.round(h.to), ms: Math.round(h.ms), cause, parts: p });
+      stutter(h.to, Math.round(h.ms), cause);
       if (this.recent.length > 40) this.recent.shift();
     }
     const keep = this.waiting.length ? this.waiting[0].from : t - SETTLE;

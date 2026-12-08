@@ -5,6 +5,8 @@ import { RIVER_MIRROR } from '../src/mirror.ts';
 
 export default {
   title: 'Banks and moving vessels reflect at water level and retire overhead',
+  // (The reflections are made while the view is drawn.)
+  draws: true,
   async run(t) {
     const game = window.__drive as {
       graphics: { water: boolean; tier: string; reflections: string }; renderer: THREE.WebGLRenderer & { backend?: { isWebGPUBackend?: boolean } };
