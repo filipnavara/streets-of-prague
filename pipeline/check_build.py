@@ -228,22 +228,27 @@ def check_targets(args) -> bool:
     cache = {}
 
     def target(d, k):
+        # (Only a tile's edges are kept: the whole city's targets, twice, ran a Mac out of
+        # memory and its disk out of room for the swap, 8 December 2026.)
         if (d, k) not in cache:
-            cache[(d, k)] = tin_tiles.read_target(d, k)
+            t = tin_tiles.read_target(d, k)
+            cache[(d, k)] = None if t is None else {"h": t["h"][[0, -1], :].copy(), "cols": t["h"][:, [0, -1]].copy(), "shape": t["h"].shape}
         return cache[(d, k)]
 
     def edges(d, ks):
         out = {}
         for k in ks:
             i, j = map(int, k.split("_"))
-            for nk, mine, theirs in ((f"{i + 1}_{j}", (slice(None), -1), (slice(None), 0)), (f"{i}_{j + 1}", (-1, slice(None)), (0, slice(None)))):
+            for nk, mine, theirs in ((f"{i + 1}_{j}", ("cols", 1), ("cols", 0)), (f"{i}_{j + 1}", ("h", 1), ("h", 0))):
                 if want is not None and k not in want and nk not in want:
                     continue
                 a, b = target(d, k), target(d, nk)
-                if a is None or b is None or a["h"].shape != b["h"].shape:
+                if a is None or b is None or a["shape"] != b["shape"]:
                     continue
                 with np.errstate(invalid="ignore"):
-                    diff = np.abs(a["h"][mine] - b["h"][theirs])
+                    ea = a[mine[0]][:, mine[1]] if mine[0] == "cols" else a[mine[0]][mine[1]]
+                    eb = b[theirs[0]][:, theirs[1]] if theirs[0] == "cols" else b[theirs[0]][theirs[1]]
+                    diff = np.abs(ea - eb)
                 d_max = float(np.nanmax(diff)) if np.isfinite(diff).any() else 0.0
                 if d_max > TARGET_EDGE:
                     out[(k, nk)] = round(d_max, 2)
