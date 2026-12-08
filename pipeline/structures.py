@@ -903,11 +903,19 @@ def companion_profile(way, ground):
     return s, np.interp(s, s[[0, -1]], ground(*pts[[0, -1]].T))
 
 
-def drop_shallow(ways, net, profiles, ground):
+def drop_shallow(ways, net, profiles, ground, shallow=None):
     """Without the tunnels that never go under the ground: a short way tagged as a tunnel
     (an underpass, say) has both ends on the ground, so it dips only a metre or so. As a
     level it would sit at the street's own height and swallow whoever walked past it.
-    A tunnel is judged with the ways joined to it, so a real tunnel's ends stay."""
+    A tunnel is judged with the ways joined to it, so a real tunnel's ends stay.
+    `shallow`: the ids of the tunnel ways to leave on the ground, decided by another
+    build (a trial's ground mustn't add or take away a tunnel: council #16), or None to
+    judge them here."""
+    if shallow is not None:
+        keep = [w["kind"] != "tunnel" or w["id"] not in shallow for w in ways]
+        if not all(keep):
+            print(f"  {len(keep) - sum(keep)} tunnel ways left on the ground, as the given build decided")
+        return [w for w, k in zip(ways, keep) if k], [p for p, k in zip(profiles, keep) if k]
     depth = ground(net.xy[:, 0], net.xy[:, 1]) - net.h
     comp = components(net)
     deepest = defaultdict(float)
@@ -2393,7 +2401,8 @@ def ramps_per_tile(all_pieces, tile_boxes):
     return out
 
 
-def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None):
+def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None,
+          shallow=None, shallow_out=None):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -2406,7 +2415,9 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     `tracks`: the railway lines (see own_profile). `tracks_out`: an optional list that
     gets the stretches of them along railway bridges, {level, pts} (for OnLevels.rails).
     `scan`: where the LiDAR and the surface model agree, for car streets' sunk deck ends
-    (SUNK_END), or None.
+    (SUNK_END), or None. `shallow`: the tunnel ways to leave on the ground, by id, as
+    another build decided them (drop_shallow), or None; `shallow_out`: an optional list
+    that gets the ids of those this build leaves there.
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
@@ -2418,7 +2429,10 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     soft = frozenset(ways[k]["id"] for k in stairs(ways, profiles))
     if soft:
         net, profiles = solve(ways, ground, decks, soft, streets, floors, scan)
-    ways, profiles = drop_shallow(ways, net, profiles, ground)
+    tunnels = {w["id"] for w in ways if w["kind"] == "tunnel"}
+    ways, profiles = drop_shallow(ways, net, profiles, ground, shallow)
+    if shallow_out is not None:
+        shallow_out.extend(sorted(tunnels - {w["id"] for w in ways}, key=str))
     # These spans already have ground contacts at both ends. Keep their profiles
     # out of the graph for existing bridges and tunnels.
     ways += companions
@@ -2431,7 +2445,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)
-        way_levels.extend({"kind": w["kind"], "level": p.level, "pts": w["pts"],
+        way_levels.extend({"id": w["id"], "kind": w["kind"], "level": p.level, "pts": w["pts"],
                            **{k: w[k] for k in ("cut", "survey_sources") if w.get(k)}} for w, p in zip(ways, all_pieces))
     if tracks_out is not None:
         tracks_out.extend({"level": p.level, "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]}

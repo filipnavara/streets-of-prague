@@ -42,11 +42,28 @@ class TunnelRegressionTests(unittest.TestCase):
         p=next(p for p in c['probes'] if p['fraction']==.8);d,h=profiles[i]
         self.assertAlmostEqual(float(np.interp(line.project(Point(p['x'],p['y'])),d,h)),199.39969577434655,6)
 
+    def test_tunnels_decided_by_another_build_stay_whatever_this_ground_says(self):
+        # A trial's ground (dense walls, council #16) mustn't add or take away a tunnel:
+        # with another build's decisions, the ground isn't asked.
+        c,_,_,decks,ground = fixture(); ways=copy.deepcopy(c['ways'])
+        net,profiles=structures.solve(ways,ground,decks)
+        low=lambda x,y,**k: np.asarray(ground(x,y),float)-100  # noqa: E731 (every tunnel shallow here)
+        tunnel=next(w['id'] for w in ways if w['kind']=='tunnel')
+        judged,_=structures.drop_shallow(ways,net,profiles,low)
+        self.assertNotIn(tunnel,{w['id'] for w in judged})
+        kept,_=structures.drop_shallow(ways,net,profiles,low,shallow=set())
+        self.assertEqual({w['id'] for w in kept},{w['id'] for w in ways})
+        left,_=structures.drop_shallow(ways,net,profiles,ground,shallow={tunnel})
+        self.assertEqual({w['id'] for w in ways}-{w['id'] for w in left},{tunnel})
+
     def test_exported_tunnel_and_bridge_grids_preserve_runtime_support(self):
         c,tiles,boxes,decks,ground=fixture()
         with patch.object(structures,'ipr_decks',return_value=decks):
+            levels,shallow=[],[]
             result=structures.build(copy.deepcopy(c['ways']),[],[],ground,c['meta']['crs'],tiles,c['N'],
-                                    c['meta']['tile'],c['step'],c['gx0'],c['gy0'],boxes)
+                                    c['meta']['tile'],c['step'],c['gx0'],c['gy0'],boxes,way_levels=levels,shallow_out=shallow)
+        self.assertEqual(shallow,[])
+        self.assertTrue(all('id' in w for w in levels), "each way's level says which way it is")
         for fraction,kind,want in [(.8,'tunnel',199.4),(.95,'bridge',204.06058465)]:
             p=next(p for p in c['probes'] if p['fraction']==fraction);x,y=p['x'],p['y']
             i=int(np.floor((x-c['gx0'])/c['meta']['tile']));j=int(np.floor((y-c['gy0'])/c['meta']['tile']))
@@ -64,8 +81,11 @@ if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='--runtime-payload':
         c,tiles,boxes,decks,ground=fixture()
         with patch.object(structures,'ipr_decks',return_value=decks):
+            levels,shallow=[],[]
             result=structures.build(copy.deepcopy(c['ways']),[],[],ground,c['meta']['crs'],tiles,c['N'],
-                                    c['meta']['tile'],c['step'],c['gx0'],c['gy0'],boxes)
+                                    c['meta']['tile'],c['step'],c['gx0'],c['gy0'],boxes,way_levels=levels,shallow_out=shallow)
+        self.assertEqual(shallow,[])
+        self.assertTrue(all('id' in w for w in levels), "each way's level says which way it is")
         rows=[]
         for key,levels in result.items():
             raw=b''.join(np.clip(np.round((np.nan_to_num(h,nan=100)-100)*100),0,65535).astype('<u2').tobytes()

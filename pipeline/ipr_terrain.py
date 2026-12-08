@@ -548,6 +548,9 @@ def main() -> None:
     ap.add_argument("--dense-walls", action="store_true",
                     help="trial: walls the survey hasn't, from IPR's dense terrain model (dense_walls.py), put through the step test "
                          "with the survey's. Off since council #16: they doubled the city's walls and broke more streets than they mended")
+    ap.add_argument("--tunnels-from", type=Path, metavar="TERRAIN_LAYER",
+                    help="leave on the ground the tunnels that this terrain layer (another build's) left there, "
+                         "instead of judging them on this build's ground; --dense-walls needs it")
     ap.add_argument("--no-feather", action="store_true", help="the ground beside surveyed streets as the terrain model has it (to compare)")
     raster = ap.add_mutually_exclusive_group()
     raster.add_argument("--dmr5g", action="store_true", help="prototype: ČÚZK's DMR 5G as the terrain in dmr5g.BOXES")
@@ -607,7 +610,17 @@ def main() -> None:
         options["survey_companion_decks"] = True
     if args.dense_walls:
         options["dense_walls"] = True
+        if not args.tunnels_from:
+            raise SystemExit("--dense-walls needs --tunnels-from: the terrain layer of a build without them, "
+                             "whose tunnels this one keeps (a trial's ground mustn't add or take away a tunnel)")
     dtm_heights.DENSE_WALLS = args.dense_walls
+    shallow = None
+    if args.tunnels_from:
+        record = json.loads(args.tunnels_from.read_text(encoding="utf-8"))
+        if "shallow" not in record:
+            raise SystemExit(f"{args.tunnels_from}: no record of the tunnels it left on the ground (built before December 2026)")
+        shallow = set(record["shallow"])
+        options["tunnels_from"] = sorted(map(str, shallow))
     try:
         if scan_dir := survey_scan(args):
             options["survey_scan"] = str(scan_dir)
@@ -788,11 +801,12 @@ def main() -> None:
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
     merged = unary_union(outlines) if outlines else None
-    way_levels, rail_levels, steep = [], [], {}
+    way_levels, rail_levels, steep, shallow_out = [], [], {}, []
     found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
-                             scan=agreed_scans(local) if options.get("scan_deck_ends") else None)
+                             scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
+                             shallow=shallow, shallow_out=shallow_out)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -903,6 +917,9 @@ def main() -> None:
                                          **({"steplines": lines_by_tile} if lines_by_tile else {}),
                                          # Each bridge or tunnel way's level, for the streets and tram tracks on them (structures.OnLevels).
                                          "ways": way_levels,
+                                         # The tunnel ways left on the ground (structures.drop_shallow), by id: for
+                                         # --tunnels-from and the check of what changed between two builds.
+                                         "shallow": shallow_out,
                                          # The railway bridges' own tracks and their levels, for the rails on them.
                                          "tracks": rail_levels,
                                          **inputs, "payloads": payloads, "index": terrain_index})
