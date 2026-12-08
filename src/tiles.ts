@@ -148,6 +148,8 @@ interface Tile {
   water: { rings: Point2[][]; box: Bounds }[];
   weirs: Point2[][];
   base?: { files: TileFiles; marks: Landmark[]; ready: boolean };
+  // Which bridge level the tram track at a point is on (deckRailLevel), on a map that says.
+  railLevel?: (x: number, y: number) => number;
 }
 export interface Tracked {
   x: number; y: number; _tx?: number; _ty?: number; level?: number; gz?: number;
@@ -1112,6 +1114,10 @@ export class TileWorld {
 
   heightAt(x: number, y: number) { return this.surfaceAt(x, y); }
 
+  // The bridge level the tram track at a point is on, as the map lists its stretches over
+  // decks (0: the ground; undefined on a map that doesn't say, or off the loaded tiles).
+  railLevelAt(x: number, y: number) { return this.tileAt(x, y)?.railLevel?.(x, y); }
+
   // What something in the air at height z has under it and over it at a point: the
   // bridge deck or the ground it would come down on (`level`, `h`), and the lowest
   // deck above it (`roof`, Infinity under the open sky).
@@ -2070,7 +2076,7 @@ export class TileWorld {
         const xs = rings[0].map((p) => p[0]), ys = rings[0].map((p) => p[1]);
         return { rings, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as Bounds };
       }),
-      weirs: t.weirs || [], base,
+      weirs: t.weirs || [], base, railLevel: t.deckRails ? deckRailLevel(t.deckRails) : undefined,
     };
     const key = t.i * 65536 + t.j;
     if (!land) {

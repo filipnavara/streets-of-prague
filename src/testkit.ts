@@ -668,6 +668,17 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     tramRunClear() { const v = g.tram.ride.v; return !!v && g.tram.clearRun(v as TramVehicle); },
     // The tram you stepped out of while it moved: its speed (km/h), until it stands.
     rolling() { return { speed: round(Math.max(0, ...g.tram.ride.rolling.map((d) => d.v.speed)) * 3.6), n: g.tram.ride.rolling.length }; },
+    // The trams within `r` m of a place, as drawn: for each third of a tram, where it is, the
+    // level it's on (0: the ground, 1 and up: a bridge deck) and the height it stands at.
+    // Only trams near the view keep track of their level (null until then).
+    tramsAt(w: Where, r = 60) {
+      const [x, y] = kit.toLocal(w);
+      return g.tram.list().filter(v => Math.hypot(v.parts[1].x - x, v.parts[1].y - y) < r).map(v => ({
+        id: v.id, line: v.line.ref, speed: round(v.speed * 3.6),
+        parts: (v.levels ?? []).map((p) => { const l = p as { x: number; y: number; gz?: number; level?: number };
+          return { x: round(l.x), y: round(l.y), level: l.level ?? null, gz: l.gz === undefined ? null : round(l.gz, 2) }; }),
+      }));
+    },
     // How many trams each line has out, across the city.
     tramsOut() {
       const out: Record<string, number> = {};

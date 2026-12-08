@@ -532,6 +532,12 @@ async function main() {
   // Height of the ground at a point; with `who` (a car, a person), of whatever they're
   // on there: the ground, or a bridge deck (see TileWorld.track).
   const ground = (x: number, y: number, who?: Tracked | null) => (who ? world.groundFor(who, x, y) : world.heightAt(x, y));
+  // A tram's: one that first comes into view takes the level the map gives its track there,
+  // so a tram already on a high deck isn't put on the street under it; then as anyone else.
+  const tramGround = (x: number, y: number, who: Tracked) => {
+    if (who.level === undefined) who.hint = world.railLevelAt(who.x, who.y);
+    return world.groundFor(who, x, y);
+  };
   const mistGround = (x: number, z: number) => world.terrainAt(x, -z);
   const rainSurface = (x: number, z: number) => Math.max(world.rooftopAt(x, -z), world.below(x, -z, Infinity).h);
   const mistWater = (x: number, z: number) => world.waterAt(x, -z) ? world.terrainAt(x, -z, true) : null;
@@ -3481,7 +3487,7 @@ async function main() {
     const sinHalf = Math.sin(coneHalf), cosHalf = Math.cos(coneHalf);
     const shadowSlope = Math.hypot(sky.offset.x, sky.offset.z) / Math.max(1, sky.offset.y);
     const peopleMargin = Math.max(45, 11 * shadowSlope), actorReach = eyeReach + peopleMargin;
-    trams.sync(camPos.x, -camPos.z, viewRadius() + 150, ground, fromStreet, dt, ride.passengers?.doors ? ride.v : null);
+    trams.sync(camPos.x, -camPos.z, viewRadius() + 150, tramGround, fromStreet, dt, ride.passengers?.doors ? ride.v : null);
     metro.update(dt);
     metro.sync(camPos.x, -camPos.z, viewRadius() + 60, ground, fromStreet);
     tramStops.sync(camPos.x, -camPos.z, viewRadius() + 60, ground, fromStreet);
