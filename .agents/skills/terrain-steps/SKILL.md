@@ -1,6 +1,6 @@
 ---
 name: terrain-steps
-description: How Streets of Prague's terrain gets its quay walls, retaining walls and bridge heads (the steps in the ground, from the technical map's survey), and how to find and fix a place where the ground looks broken. Use when the ground is ragged, pitted or spiked somewhere, when a bridge dips, kinks or doesn't meet its street, when water climbs a bank or a wall has a hole in it, when working on pipeline/dtm_heights.py, pipeline/structures.py, pipeline/ipr_terrain.py, pipeline/terrain_keep.json, pipeline/terrain_walls.json, the labels in src/terrain.ts or the cutting and walls in src/ground.ts, when rebuilding the terrain, or when preparing a targeted railway metadata update.
+description: How Streets of Prague's terrain gets its quay walls, retaining walls and bridge heads (the steps in the ground, from the technical map's survey), and how to find and fix a place where the ground looks broken. Use when the ground is ragged, pitted or spiked somewhere, when a bridge dips, kinks or doesn't meet its street, when water climbs a bank or a wall has a hole in it, when working on pipeline/dtm_heights.py, pipeline/structures.py, pipeline/ipr_terrain.py, pipeline/terrain_keep.json, pipeline/terrain_walls.json, the labels in src/terrain.ts or the cutting and walls in src/ground.ts, when rebuilding the terrain or the ground and road meshes, when testing a change to them without a full rebuild, or when preparing a targeted railway metadata update.
 ---
 
 # Steps in the ground
@@ -76,6 +76,31 @@ worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
    or delete the window's `*.tin.bin.gz` to compare the lattices alone. `t.follow`'s `kink` is the
    drive's measure of a step or a dip. Don't put a copy of the map under `public/`:
    51,000 new files there stalled the shared dev server for many minutes.
+
+   **Or the meshes of many places at once** (`quick_meshes.py`, about 5 minutes for
+   ~350 tiles): to see what a change to the meshing (`tin_tiles.py`, `road_model.py`)
+   does at a list of places, such as everything a road gate blocked. It clones a built
+   map and the tin work folder its meshes came from, meshes again only the tiles round
+   the places with the pipeline of `--code`, and runs the whole city's road and deck
+   checks and the gate, against the built map and against `--baseline`:
+
+       python3 .agents/skills/terrain-steps/quick_meshes.py --code /scratch/src-variant \
+           --from <build>/public/data --tin <build>/pipeline/.cache/tin/praha \
+           --gate <gate-vs-x.json> --baseline <stages/x/baseline.json> --out /scratch/qm/variant
+
+   Run it first with the code the map was built with: it must give the built map's
+   numbers back exactly. On 8 December 2026 that control reproduced a full build's 62
+   blocked places and 1135 car places to the last value, in 5½ minutes against 1 h 20
+   for the city's meshes; three variants (held patches, wall sides, outlines beside
+   paved ground) then took 17 minutes together. It can't see places outside the tiles it
+   meshed, and it builds no terrain or targets: for a terrain change, build those for the
+   same tiles first (`window.py`, `tin-target.mjs --tiles`). One full build before the
+   change goes in.
+
+   **Never run a full build only to test something.** If neither of these fits the
+   question, work out a smaller build that does (fewer tiles, one stage, the parts of a
+   stage the change touches), check it once against a full build's numbers, and add it
+   here.
 2. **Then `praha`**: 17–35 minutes. Don't edit anything in `pipeline/` while it
    runs: the build checks its own code at the end and refuses its output if a file
    changed. Write the next change somewhere else meanwhile.
@@ -616,6 +641,8 @@ rule here will fix that.
 - `terrain_at.py`: the lattice round a place.
 - `window.py`, `window_diff.py`: the terrain build for a few tiles, and its tables and
   diffs against the LiDAR (see "The loop").
+- `quick_meshes.py`: the meshes of the tiles round a list of places made again with
+  other code, on a clone of a built map, and the road gate on the result (see "The loop").
 - `scripts/check-bridge-decks.mjs` (in the repo's scripts): the decks checked offline.
 - `scripts/check-rails.mjs`: the railway's and the trams' tracks checked offline.
 - `pairs.py`: two runs' screenshots side by side.
