@@ -1148,14 +1148,15 @@ class Piece:
         self.tracks = []
 
 
-def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None):
+def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, tops=None):
     """The pieces: every way on its own (its width wide), and every man_made=bridge
     outline (`outlines`), at the height of the ways on it or, with none, from its ends.
     Returns pieces and groups (lists of pieces that must share a level: an outline and
     the ways on it). `floors`: the streets' floors at underpasses' mouths
     (terrain_floors.json), where a tunnel reaches only FLOOR_PORTAL out of its end;
     `faces`: the walls across the tunnels' mouths (dtm_heights.FACE_RISE), as lines, where
-    a tunnel coming out under one starts FACE_PAST in front of it."""
+    a tunnel coming out under one starts FACE_PAST in front of it; `tops`: the walls'
+    terraces, (polygons, STRtree), that an outline's end is carried on to (to_wall)."""
     out = []
     lines = [LineString(w["pts"]) for w in ways]
     every_floor = shapely.union_all(list(floors)) if floors else None
@@ -1347,6 +1348,8 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             if off:
                 height = rail
             declared = {ways[k]["mapped_layer"] for k in on if ways[k].get("mapped_layer") is not None}
+            if is_rail:
+                poly = to_wall(poly, height, ground, axis, tops)
             piece = Piece("bridge", poly, height, mapped_layer=next(iter(declared)) if len(declared) == 1 else None)
             piece.tracks = on_track if is_rail else []
             out.append(piece)
@@ -1358,7 +1361,9 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
             for p in g:
                 group_of[id(p)] = g
         else:
-            piece = Piece("bridge", poly, own_profile(poly, ground, decks, road_tree, tracks))
+            height = own_profile(poly, ground, decks, road_tree, tracks)
+            poly = to_wall(poly, height, ground, axis, tops)
+            piece = Piece("bridge", poly, height)
             piece.tracks = on_track if is_rail else []
             out.append(piece)
             groups.append([piece])
@@ -1781,6 +1786,84 @@ def reach(w, by):
     if back0 or back1:
         line = shapely.ops.substring(line, back0, line.length - back1)
     return line
+
+
+def terrace_polygons(terraces):
+    """The terraces dtm_heights.apply gives per tile ({(i, j): [{label, polys}]}), as polygons:
+    to_wall's `tops`."""
+    return [Polygon(r[0], r[1:]).buffer(0) for listed in terraces.values() for t in listed for r in t["polys"] if len(r[0]) >= 3]
+
+
+WALL_REACH = 8.0  # m past the end of a bridge outline with no street on it, along it, where the wall it comes off is looked for
+WALL_MEET = 1.0  # m: that wall's top this near the deck's height (the 4 m lattice reads it 0.5–0.8 m low at Mezi Vodami)
+WALL_TOP = 8.0  # m round where an end meets a terrace: its top's height there (the lattice smears its edge over a cell)
+
+
+def to_wall(poly, height, ground, axis, tops):
+    """A bridge outline with no street on it, or a railway's (`height` its deck's), carried on
+    along its long axis to the wall it comes off, where the map ends it short of that: the
+    tram's bridge by Mezi Vodami ended 1.5–3.6 m in front of its ramp's end, with the street
+    6.5 m down between them, and its trams ran down into the gap (December 2026). `tops`:
+    (polygons, STRtree), the terraces at the walls (dtm_heights), whose edges are exact where
+    the 4 m lattice smears them. At each end, across its width: from where the ground under
+    the end lies STEP or more below the deck, on to the first terrace within WALL_REACH whose
+    top (round where the end meets it) is within WALL_MEET of the deck."""
+    if not tops or tops[1] is None:
+        return poly
+    polys, tree = tops
+    c = np.array(poly.centroid.coords[0])
+    across = np.array([-axis[1], axis[0]])
+    ring = shapely.get_coordinates(poly.exterior)
+    t, s = (ring - c) @ axis, (ring - c) @ across
+    if s.max() - s.min() < 1.0:
+        return poly
+    offs = np.linspace(s.min() + 0.05, s.max() - 0.05, 7)
+    out, level = [poly], {}
+
+    def top_of(k, at):
+        """A terrace's top near `at`: the upper quartile of its ground within WALL_TOP m."""
+        if (k, round(at[0]), round(at[1])) not in level:
+            area = polys[k].intersection(shapely.Point(at).buffer(WALL_TOP))
+            x0, y0, x1, y1 = area.bounds if not area.is_empty else (0, 0, 0, 0)
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 0.01, 1.0), np.arange(y0, y1 + 0.01, 1.0))
+            ok = shapely.contains_xy(area, gx, gy) if not area.is_empty else np.zeros(gx.shape, bool)
+            hs = ground(gx[ok], gy[ok]) if ok.any() else np.array([np.nan])
+            level[(k, round(at[0]), round(at[1]))] = float(np.nanpercentile(hs, 75)) if np.isfinite(hs).any() else np.nan
+        return level[(k, round(at[0]), round(at[1]))]
+
+    for sgn in (1.0, -1.0):
+        tips, reach = [], []
+        for o in offs:
+            base = c + across * o
+            pts = shapely.get_coordinates(LineString([base - axis * (t.max() - t.min() + 10), base + axis * (t.max() - t.min() + 10)]).intersection(poly))
+            if not len(pts):
+                continue
+            tip = pts[np.argmax(sgn * ((pts - c) @ axis))]
+            h = float(height(np.array([tip[0]]), np.array([tip[1]]))[0])
+            g0 = float(ground(np.array([tip[0]]), np.array([tip[1]]))[0])
+            r = None
+            if np.isfinite(h) and np.isfinite(g0) and h - g0 >= STEP:
+                ray = LineString([tip, tip + sgn * axis * WALL_REACH])
+                for k in tree.query(ray, predicate="intersects"):
+                    if polys[k].contains(shapely.Point(tip)):
+                        continue
+                    d = min(ray.project(shapely.Point(q)) for q in shapely.get_coordinates(ray.intersection(polys[k])))
+                    if abs(top_of(k, tip + sgn * axis * d) - h) <= WALL_MEET and (r is None or d < r):
+                        r = float(d)
+            tips.append(tip)
+            reach.append(r)
+        # (Only where two or more of its width find the wall: the rest of the end stays.)
+        if sum(r is not None for r in reach) < 2:
+            continue
+        ends = [tip + sgn * axis * ((r + 0.25) if r is not None else 0.0) for tip, r in zip(tips, reach)]  # (a little onto the wall's top)
+        out.append(shapely.Polygon([*map(tuple, tips), *map(tuple, ends[::-1])]).buffer(0))
+    if len(out) == 1:
+        return poly
+    # (Without the slivers of holes the union leaves where the new end meets a notched one.)
+    joined = shapely.union_all(out)
+    holes = [shapely.Polygon(r) for r in poly.interiors]
+    return shapely.union_all([shapely.Polygon(q.exterior) for q in shapely.get_parts(joined) if q.geom_type == "Polygon"]).difference(
+        shapely.union_all(holes)) if holes else shapely.union_all([shapely.Polygon(q.exterior) for q in shapely.get_parts(joined) if q.geom_type == "Polygon"])
 
 
 TRACK_ALONG = 0.9  # |cos| between a track and a bridge outline's long axis for it to run along it
@@ -2402,7 +2485,7 @@ def ramps_per_tile(all_pieces, tile_boxes):
 
 
 def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None,
-          shallow=None, shallow_out=None):
+          shallow=None, shallow_out=None, tops=()):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -2417,7 +2500,8 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     `scan`: where the LiDAR and the surface model agree, for car streets' sunk deck ends
     (SUNK_END), or None. `shallow`: the tunnel ways to leave on the ground, by id, as
     another build decided them (drop_shallow), or None; `shallow_out`: an optional list
-    that gets the ids of those this build leaves there.
+    that gets the ids of those this build leaves there. `tops`: the terraces at the walls
+    (dtm_heights), as polygons, that a bridge outline's end is carried on to (to_wall).
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
@@ -2441,7 +2525,8 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     # (Each tile has its own piece of a track: joined up, so its embankment past a tile's edge counts.)
     merged = shapely.line_merge(unary_union(list(tracks))) if len(tracks) else None
     lines = [g for g in getattr(merged, "geoms", [merged]) if g is not None and g.geom_type == "LineString"] if merged is not None else []
-    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, (lines, STRtree(lines) if lines else None))
+    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, (lines, STRtree(lines) if lines else None),
+                               (list(tops), STRtree(list(tops))) if tops else None)
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)

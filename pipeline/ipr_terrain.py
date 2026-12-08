@@ -806,7 +806,7 @@ def main() -> None:
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
                              scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
-                             shallow=shallow, shallow_out=shallow_out)
+                             shallow=shallow, shallow_out=shallow_out, tops=structures.terrace_polygons(terraces))
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,

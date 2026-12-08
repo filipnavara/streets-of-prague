@@ -230,7 +230,7 @@ def main():
         found = structures.build(ways, list(getattr(merged, "geoms", [merged])) if merged else [], roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=[], ramps_out=steep, streets=[line for line, _ in streets.values()],
-                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines)
+                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, tops=structures.terrace_polygons(terraces))
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         for n_pad, (pad, height) in enumerate(structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))):
             bx0, by0, bx1, by1 = pad.bounds
