@@ -89,7 +89,7 @@ export const COLORS = {
   water: '#4d7680', pool: '#62aec2', asphalt: '#626264', sett: '#8a847a', parking: '#6a6968',
   bed: '#6f5b43', shrubBed: '#5d6b3c', iron: '#3f3d3b',
   bridge: '#6d6c6a', steel: '#3a3b3d', paint: '#efede4', tactile: '#8e4a3e', kerb: '#aba79e', granite: '#9a9893',
-  quay: '#7c776c', funicular: '#6e6a62', slab: '#8e8b84', stairStone: '#aca596', stairNose: '#bdb6a8', tunnel: '#46484c', tunnelWall: '#a59f93',
+  quay: '#7c776c', retainingWall: '#9d988c', funicular: '#6e6a62', slab: '#8e8b84', stairStone: '#aca596', stairNose: '#bdb6a8', tunnel: '#46484c', tunnelWall: '#a59f93',
 };
 // Paint of parking bays by paid-parking zone: [zone, colour, dashes].
 const BAY_PAINT: [string | null, string, Point2 | null][] = [
@@ -581,10 +581,12 @@ function cutAtSteps(pos: number[], idx: number[], extra: number[] | null, at: (x
 
 // The walls at the steps: along the outlines of the water and the terraces, between the
 // heights of the ground on either side (a quay wall, a retaining wall; a natural bank is
-// hardly a step), facing the lower side.
-function stepWalls(lines: Point2[][], owners: number[]): GroundGeometry {
-  const q = quads(), H = groundHeight, at = sideOf;
-  if (!H || !at) return polygons([]);
+// hardly a step), facing the lower side. `quay`: those at the water, in the quays' stone
+// slabs; `dry`: those on land, in concrete (the quays' slabs on a tram's 6 m ramp by
+// Mezi Vodami ran up the face in dark stripes).
+function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry; dry: GroundGeometry } {
+  const wet = quads(), dry = quads(), H = groundHeight, at = sideOf;
+  if (!H || !at) return { quay: polygons([]), dry: polygons([]) };
   for (const [o, pts] of lines.entries()) {
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
@@ -620,11 +622,12 @@ function stepWalls(lines: Point2[][], owners: number[]): GroundGeometry {
         // Facing the lower side: the wall is drawn from there only.
         const out = pl + rl < pr + rr ? 1 : -1;
         const normal = [nx * out, 0, -ny * out];
+        const q = left === WATER || right === WATER ? wet : dry;
         if (out > 0) q.quad(R0, P0, P1, R1, normal); else q.quad(P0, R0, R1, P1, normal);
       }
     }
   }
-  return joined(polygons([]), q);
+  return { quay: joined(polygons([]), wet), dry: joined(polygons([]), dry) };
 }
 
 function finish(pos: number[], idx: number[], extra: number[] | null = null, raster: RoadRaster | null = null): GroundGeometry {
@@ -680,7 +683,8 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
 export function groundLayers(d: GroundTileData, options: Parameters<typeof builtGround>[1]): GroundResult {
   const result = builtGround(d, options);
   for (const l of result.layers) {
-    if (l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
+    // (A wall's pattern runs along its face, with no laying of its own: see patterned's `upright`.)
+    if (l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = l.wall ? new Float32Array(l.geometry.position.length / 3) : layingAngles(l.geometry.position, l.geometry.index, options.box);
   }
   return result;
 }
@@ -1507,8 +1511,10 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     add(strips(outlines(A.water || []), 0.9), COLORS.quay, 'slabs');
     const wallLines: Point2[][] = [], wallOwners: number[] = [];
     terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceOwners[o]); } });
-    add(stepWalls(wallLines, wallOwners), COLORS.quay, 'slabs');
-    if (out[out.length - 1].order === order - 1) out[out.length - 1].wall = true;
+    const walls = stepWalls(wallLines, wallOwners), before = out.length;
+    add(walls.quay, COLORS.quay, 'slabs');
+    add(walls.dry, COLORS.retainingWall, 'concrete');
+    for (let k = before; k < out.length; k++) out[k].wall = true;
     add(strips(d.weirs || [], 2.4), '#9a978d', 'concrete');
     add(strips((d.weirs || []).map((w) => offsetLine(w, -1.6)), 2.2), '#dfe6e2');
 

@@ -1065,8 +1065,9 @@ export function patterned(
   sheltered = false, // in a tunnel: no rain or snow
   seasonal = true, // false only for the original-summer cost comparison
   raster: RasterGroundInput | null = null,
+  upright = false, // a wall at a step: the pattern laid along its face and up it, not in plan
 ): THREE.MeshLambertMaterial {
-  if (patternedBy) return patternedBy(material, id, time, relief, deck, dig, photo, sheltered, seasonal, raster);
+  if (patternedBy) return patternedBy(material, id, time, relief, deck, dig, photo, sheltered, seasonal, raster, upright);
   material.userData.flatten = () => patterned(material.clone(), 0, time, relief, deck, dig, photo, sheltered);
   if (id === 18) id = PATTERN.flat;
   if (id === 21) id = PATTERN.concrete;
@@ -1109,16 +1110,18 @@ export function patterned(
       sh.uniforms.uDeckBox = { value: deck.box };
     }
     // Setts, mosaic, slabs and concrete: in the axes they are laid along (laying.ts).
-    const laid = [2, 3, 4, 9, 16, 23, 24].includes(id);
+    // (On a wall the pattern runs along the face and up it: laid in plan, each of its
+    // texels ran straight down the face, in stripes.)
+    const laid = !upright && [2, 3, 4, 9, 16, 23, 24].includes(id);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nattribute float lay;\nvarying float vLay;' : ''}`)
-      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;${laid ? '\n  vLay = lay;' : ''}`);
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nattribute float lay;\nvarying float vLay;' : ''}${upright ? '\nvarying vec3 vUp;' : ''}`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n  vWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;${laid ? '\n  vLay = lay;' : ''}${upright ? '\n  vUp = mat3(modelMatrix) * objectNormal;' : ''}`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nvarying float vLay;' : ''}\nuniform sampler2D uRelief; uniform vec4 uReliefBox; uniform float uReliefOn;\nuniform sampler2D uSky; uniform vec4 uSkyBox; uniform float uSkyOn;\n${photo ? 'uniform sampler2D uPhoto; uniform vec4 uPhotoBox;\n' : ''}${deck ? 'uniform vec4 uCut; uniform sampler2D uDeck; uniform vec4 uDeckBox;\n' : ''}${dig ? 'uniform vec4 uDig;\n' : ''}${NOISE_GLSL}\n${PATTERNS_GLSL}\n${WEATHER_GLSL}${mirror ? MIRROR_GLSL : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWorld;${laid ? '\nvarying float vLay;' : ''}${upright ? '\nvarying vec3 vUp;' : ''}\nuniform sampler2D uRelief; uniform vec4 uReliefBox; uniform float uReliefOn;\nuniform sampler2D uSky; uniform vec4 uSkyBox; uniform float uSkyOn;\n${photo ? 'uniform sampler2D uPhoto; uniform vec4 uPhotoBox;\n' : ''}${deck ? 'uniform vec4 uCut; uniform sampler2D uDeck; uniform vec4 uDeckBox;\n' : ''}${dig ? 'uniform vec4 uDig;\n' : ''}${NOISE_GLSL}\n${PATTERNS_GLSL}\n${WEATHER_GLSL}${mirror ? MIRROR_GLSL : ''}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
   vec2 wp = vec2(vWorld.x, -vWorld.z);
 ${deck ? `  if (vWorld.y > uCut.y && distance(vWorld.xz, uCut.xz) < uCut.w) discard;
-${deck.mask ? '  if (texture2D(uDeck, (wp - uDeckBox.xy) / (uDeckBox.zw - uDeckBox.xy)).r < .5) discard;\n' : ''}` : ''}  diffuseColor.rgb = ${photo ? 'texture2D(uPhoto, (wp - uPhotoBox.xy) / (uPhotoBox.zw - uPhotoBox.xy)).rgb' : `pattern(${id}, diffuseColor.rgb, ${laid ? 'mat2(cos(vLay), -sin(vLay), sin(vLay), cos(vLay)) * wp' : 'wp'})`};
+${deck.mask ? '  if (texture2D(uDeck, (wp - uDeckBox.xy) / (uDeckBox.zw - uDeckBox.xy)).r < .5) discard;\n' : ''}` : ''}  diffuseColor.rgb = ${photo ? 'texture2D(uPhoto, (wp - uPhotoBox.xy) / (uPhotoBox.zw - uPhotoBox.xy)).rgb' : `pattern(${id}, diffuseColor.rgb, ${laid ? 'mat2(cos(vLay), -sin(vLay), sin(vLay), cos(vLay)) * wp' : upright ? 'vec2(dot(vWorld.xz, normalize(vec2(-vUp.z, vUp.x) + 1e-6)), vWorld.y)' : 'wp'})`};
   // Hill shading and the broad variation (broad), baked together for a tile.
   if (uReliefOn > .5) diffuseColor.rgb *= texture2D(uRelief, (wp - uReliefBox.xy) / (uReliefBox.zw - uReliefBox.xy)).r;
   else diffuseColor.rgb *= .93 + .14 * fbm(wp * .004);
@@ -1129,6 +1132,6 @@ ${sheltered ? '' : `  diffuseColor.rgb = weathered(${id}, diffuseColor.rgb, wp, 
     // Wet ground mirrors the sky and the lamps, and on Ultra what stands over it (mirror.ts).
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n  vec3 lampOn = lampLightOn(vWorld, normal);\n  reflectedLight.directDiffuse += shine * (${mirror ? '(shine > .001 ? mirrorOf(vWorld, wp) : uSkyRef)' : 'uSkyRef'} + lampOn * .85 * smoothstep(${LAMP_MIRROR[0].toFixed(2)}, ${LAMP_MIRROR[1].toFixed(2)}, dot(lampOn, vec3(.3, .59, .11))));\n  // Courtyards and lanes see less of the sky: less ambient light, never less sun or lamplight.\n  if (uSkyOn > .5) reflectedLight.indirectDiffuse *= mix(${SKY_LEAST.toFixed(2)}, 1., texture2D(uSky, (wp - uSkyBox.xy) / (uSkyBox.zw - uSkyBox.xy)).r);`);
   };
-  material.customProgramCacheKey = () => `pattern-${id}-${relief ? 1 : 0}${relief?.sky ? 's' : ''}-${deck ? (deck.mask ? 'mask' : 'cut') : ''}-${dig ? 'dig' : ''}${photo ? '-photo' : ''}${sheltered ? '-in' : ''}${seasonal ? '' : '-summer'}`;
+  material.customProgramCacheKey = () => `pattern-${id}-${relief ? 1 : 0}${relief?.sky ? 's' : ''}-${deck ? (deck.mask ? 'mask' : 'cut') : ''}-${dig ? 'dig' : ''}${photo ? '-photo' : ''}${sheltered ? '-in' : ''}${seasonal ? '' : '-summer'}${upright ? '-up' : ''}`;
   return material;
 }
