@@ -45,9 +45,12 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
      coming down off it), and within LANDING m of where a bridge's way
      comes down onto a way on the ground (the decks are the city pass's); a held patch is
      the city pass off paved ground too, but only on the ways themselves (their paved
-     footprint) or where the LiDAR and the dense model disagree: off the ways, where the
-     two agree, the lattice's 4 m was all that was wrong (the tram's walled ramp by Mezi
-     Vodami came out as a mound held from the paths beside and under it). And a car street's carriageway (from kerb to
+     footprint, and a car street's whole carriageway) or where the LiDAR and the dense
+     model disagree: off the ways, where the two agree, the lattice's 4 m was all that was
+     wrong (the tram's walled ramp by Mezi Vodami came out as a mound held from the paths
+     beside and under it). A patch reaches only so far from its seed, along the ground
+     where the two part, and a tile near a deck the map calls ground reads that far round
+     itself, so neighbours hold the same at their seam (`held_patches`). And a car street's carriageway (from kerb to
      kerb, not under decks or in tunnels) is the city pass plus the LiDAR's small offsets
      from it, smoothed over ROAD_SMOOTH m along the road; where the LiDAR is more than
      AGREE m off and IPR's dense model bears it out, the LiDAR (the city pass wrong, Pod
@@ -90,6 +93,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import warnings
 
@@ -98,7 +102,8 @@ import shapely
 from pyproj import Transformer
 from pyproj.aoi import AreaOfInterest
 from pyproj.enums import TransformDirection
-from scipy.ndimage import distance_transform_edt, gaussian_filter, label, map_coordinates, maximum_filter, median_filter, minimum_filter
+from scipy.ndimage import (binary_dilation, distance_transform_edt, gaussian_filter, generate_binary_structure,
+                           map_coordinates, maximum_filter, median_filter, minimum_filter)
 from scipy.spatial import cKDTree
 
 import build_cache
@@ -125,7 +130,7 @@ STRAY = (1.0, 0.5)  # a wall side's read this far off the lattice's, in m or as 
 SMEAR = (0.2, 0.5)  # m off a wall side's height, near the wall: the ground there gives way to it, wholly from the second
 EDGE = (6.0, 10.0)  # m from the tile's edge: `wall_sides` changes nothing nearer than the first, wholly from the second
 STEP_REAL = 0.3  # m between an outline's two sides: less, and it is no wall
-PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some), so neighbours come out alike
+PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some; ALOFT_REACH more where one may reach, `aloft_wide`), so neighbours come out alike
 STEEP = 1.0  # m: the LiDAR rising this much within a metre is a wall's face (one the city pass has no outline for)
 STEEP_NEAR = 1.5  # m round such a face where IPR's dense model takes over from the LiDAR
 AGREE = 0.5  # m: the LiDAR further than this from the city pass (and IPR's dense model) gives way, wholly from twice it
@@ -622,6 +627,113 @@ def wall_sides(lines, lengths, ground_p, side_p, origin, g, pads, lidar_p=None):
     return out, ok & good, np.c_[nx_, ny_]
 
 
+def grown(seed, within, reach, g):
+    """`seed` grown through `within` (where the LiDAR and the city pass part) no further
+    than `reach` m from it, along `within` and as the crow flies: what it holds depends only
+    on the ground that near, so two tiles that both read that much round their seam hold the
+    same there. (Before, a whole connected patch was held: it could run out of one tile's
+    read and back, and neighbours held the ground by their seam apart.)"""
+    out = np.zeros(seed.shape, bool)
+    if not seed.any():
+        return out
+    n = int(np.ceil(reach / g))
+    rows, cols = np.nonzero(seed)
+    r0, r1 = max(rows.min() - n - 1, 0), min(rows.max() + n + 2, seed.shape[0])
+    c0, c1 = max(cols.min() - n - 1, 0), min(cols.max() + n + 2, seed.shape[1])
+    s = seed[r0:r1, c0:c1]
+    allowed = within[r0:r1, c0:c1] & (distance_transform_edt(~s) * g <= reach)
+    cur = s & allowed
+    # (Steps of a square and a cross by turns: an octagon, near enough a circle.)
+    steps = (generate_binary_structure(2, 1), np.ones((3, 3), bool))
+    for k in range(n):
+        nxt = binary_dilation(cur, steps[k % 2], mask=allowed)
+        if np.array_equal(nxt, cur):
+            break
+        cur = nxt
+    out[r0:r1, c0:c1] = cur
+    return out
+
+
+def held_patches(r, geo, g):
+    """Where the city pass holds (`surface`'s held patches) on `read`'s ground `r` (before
+    the carriageway's rule), as a mask over its read.
+
+    Every patch where the LiDAR parts from the city pass that reaches a face in the LiDAR
+    (a rise of STEEP within a metre) across the middle of a car street, or of any street or
+    path near a bridge (`held_ground`), out to HELD_REACH from it, even where the dense
+    model bears the LiDAR out: a street drawn across a wall both models have, the ground
+    under a deck where OSM ends a bridge short of its abutment (both models are bare
+    earth). A patch with no such face is the city pass's own mistake and takes the LiDAR:
+    at Národní, inside Most Legií's outline, a pit 2 m deep on a flat street. Two more
+    seeds hold a patch the same way, faces or not:
+    - on a car street's middle, the city pass more than ALOFT over the LiDAR, out to
+      ALOFT_REACH: a deck the map calls ground (a motorway at the city's north-east edge,
+      50.1336, 14.6361, and Pražský okruh at 50.0476, 14.2727: both models have flat
+      ground 5–8 m under them). Not within TUNNEL_NEAR of a tunnel: the link road down to
+      Bubenečský tunel at 50.1136, 14.4327 is in a cutting 6 m deep that both models have,
+      and the city pass has it level at the top;
+    - within LANDING of where a bridge's way comes down onto a way on the ground: the
+      decks are the city pass's, and the ground has to meet them.
+
+    Not off the ways where the LiDAR and IPR's dense model agree (under a deck too: the
+    ground there is theirs): there the city pass is only the lattice's coarse 4 m, and a
+    patch had spread from a path's face over everything that disagreed with it (the tram's
+    walled ramp by Mezi Vodami, a flat top with vertical sides in both models, held as the
+    lattice's mound, December 2026). A way's own ground is its paved part within its
+    footprint, and every car street's carriageway, kerb to kerb (Legerova, a wide street
+    by the faces of its underpass: freed beside its middle, it broke into a cliff, council
+    #16); a face only beside a way, not across its middle, is the models' (a street's
+    width in the map reaches up the ramp's wall beside it). The motorways the map has as
+    ground keep their verges."""
+    inside = lambda key: (shapely.contains_xy(geo[key], r.PX, r.PY) if geo.get(key) is not None  # noqa: E731
+                          else np.zeros(r.PX.shape, bool))
+    near, high, land = inside("middles"), inside("aloft"), inside("landings")
+    with np.errstate(invalid="ignore"):
+        off = np.nan_to_num(np.abs(r.street - r.h_p))
+        above = np.nan_to_num(r.h_p - r.street) > ALOFT
+    apart = off > AGREE
+    seed_aloft = apart & high & above
+    seed = apart & ((near & (r.d_face <= g)) | land)
+    mine = grown(seed, apart, HELD_REACH, g) | grown(seed_aloft, apart, ALOFT_REACH, g)
+    if not mine.any():
+        return mine
+    # (At a face, the dense model within the LiDAR's range round it: the two place a wall
+    # a sample or two apart.)
+    lo = minimum_filter(np.where(r.ok, r.sp, np.inf), size=5)
+    hi = maximum_filter(np.where(r.ok, r.sp, -np.inf), size=5)
+    with np.errstate(invalid="ignore"):
+        agree = r.have_p & r.ok & (r.far_p >= lo - AGREE) & (r.far_p <= hi + AGREE)
+    way = (inside("footprint") & r.paved_p & ~((r.d_face <= STEEP_NEAR) & ~near)) | inside("road_carriage")
+    free = agree & ~way
+    if seed_aloft.any():
+        free &= distance_transform_edt(~seed_aloft) * g > ALOFT_REACH
+    return mine & ~free
+
+
+def aloft_wide(geo, targets, meta, scan_at):
+    """How many samples more than PAD `surface` reads round the tile for its held patches:
+    enough for ALOFT_REACH where a deck the map calls ground may lie that near the tile's
+    read (on a car street's middle, "aloft", the city pass more than ALOFT less half a metre
+    over the LiDAR, looked for on a metre's grid), else none."""
+    g = meta["grid"]
+    wide = int(np.ceil((ALOFT_REACH + 2 * HELD_GROW) / g))
+    if scan_at is None or geo.get("aloft") is None or geo["aloft"].is_empty:
+        return 0
+    x0, y0, x1, y1 = meta["box"]
+    m = (PAD + wide) * g
+    X, Y = np.meshgrid(np.arange(x0 - m, x1 + m, 1.0), np.arange(y0 - m, y1 + m, 1.0))
+    on = shapely.contains_xy(geo["aloft"], X, Y)
+    if not on.any():
+        return 0
+    xs, ys = X[on], Y[on]
+    hw = padded(targets, meta, "h", PAD + wide)
+    c = np.clip(np.round((xs - (x0 - m)) / g).astype(int), 0, hw.shape[1] - 1)
+    rr = np.clip(np.round((ys - (y0 - m)) / g).astype(int), 0, hw.shape[0] - 1)
+    with np.errstate(invalid="ignore"):
+        over = hw[rr, c] - np.asarray(scan_at(xs, ys), float)
+    return wide if np.nan_to_num(over).max(initial=0) > ALOFT - 0.5 else 0
+
+
 def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
@@ -641,7 +753,38 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     walls = [w for w in walls if len(w)]
     walls = np.concatenate(walls) if walls else np.zeros((0, 6))
     d_wall = cKDTree(walls[:, :2]).query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=NEAR + BLEND + 1)[0].reshape(ny, nx) if len(walls) else np.full((ny, nx), np.inf)
-    far_p = dense.heights((x0 - PAD * g, y0 - PAD * g, x1 + PAD * g, y1 + PAD * g), nx + 2 * PAD, ny + 2 * PAD, g)
+    def read(pad):
+        """The ground before the held patches and the carriageway's rule, `pad` samples
+        round the tile: IPR's dense model, and with the scan the LiDAR, the city pass and
+        their blend near the LiDAR's faces."""
+        r = SimpleNamespace(pad=pad)
+        r.far_p = dense.heights((x0 - pad * g, y0 - pad * g, x1 + pad * g, y1 + pad * g), nx + 2 * pad, ny + 2 * pad, g)
+        if scan_at is None:
+            return r
+        px = x0 + (np.arange(nx + 2 * pad) - pad) * g
+        py = y0 + (np.arange(ny + 2 * pad) - pad) * g
+        r.PX, r.PY = np.meshgrid(px, py)
+        r.sp = sp = np.asarray(scan_at(r.PX.ravel(), r.PY.ravel()), float).reshape(r.PY.shape)
+        r.ok = ok = np.isfinite(sp)
+        num = gaussian_filter(np.where(ok, sp, 0.0), SMOOTH / g, mode="nearest")
+        den = gaussian_filter(ok.astype(float), SMOOTH / g, mode="nearest")
+        with np.errstate(invalid="ignore", divide="ignore"):
+            soft = np.where(den > 0.2, num / den, np.nan)
+        h_p = padded(targets, meta, "h", pad)
+        r.h_p = np.where(np.isfinite(h_p), h_p, sp)
+        r.paved_p = padded(targets, meta, "paved", pad)
+        street = np.where(r.paved_p, sp, soft)
+        r.lidar = street = np.where(np.isfinite(street), street, r.h_p)
+        # (A face in the LiDAR: its rise within a metre, 3 × 3 samples.)
+        rise = maximum_filter(np.where(ok, sp, -np.inf), size=3) - minimum_filter(np.where(ok, sp, np.inf), size=3)
+        r.d_face = distance_transform_edt(~(np.isfinite(rise) & (rise > STEEP))) * g
+        r.have_p = np.isfinite(r.far_p)
+        wf = np.clip(STEEP_NEAR + 1 - r.d_face, 0, 1) * r.have_p
+        r.street = street * (1 - wf) + np.where(r.have_p, r.far_p, 0.0) * wf
+        return r
+
+    rd = read(PAD)
+    far_p = rd.far_p
     far = far_p[PAD:-PAD, PAD:-PAD]
     have = np.isfinite(far)
     far = np.where(have, far, h)
@@ -649,51 +792,12 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     road_stats = {}
     if scan_at is not None:
         # (All of it with PAD samples round the tile, so neighbours come out alike at their seam.)
-        px = x0 + (np.arange(nx + 2 * PAD) - PAD) * g
-        py = y0 + (np.arange(ny + 2 * PAD) - PAD) * g
-        PX, PY = np.meshgrid(px, py)
-        sp = np.asarray(scan_at(PX.ravel(), PY.ravel()), float).reshape(PY.shape)
-        ok = np.isfinite(sp)
-        num = gaussian_filter(np.where(ok, sp, 0.0), SMOOTH / g, mode="nearest")
-        den = gaussian_filter(ok.astype(float), SMOOTH / g, mode="nearest")
-        with np.errstate(invalid="ignore", divide="ignore"):
-            soft = np.where(den > 0.2, num / den, np.nan)
-        h_p = padded(targets, meta, "h", PAD)
-        h_p = np.where(np.isfinite(h_p), h_p, sp)
-        paved_p = padded(targets, meta, "paved", PAD)
-        street = np.where(paved_p, sp, soft)
-        street = np.where(np.isfinite(street), street, h_p)
-        lidar = street
-        # (A face in the LiDAR: its rise within a metre, 3 × 3 samples.)
-        rise = maximum_filter(np.where(ok, sp, -np.inf), size=3) - minimum_filter(np.where(ok, sp, np.inf), size=3)
-        d_face = distance_transform_edt(~(np.isfinite(rise) & (rise > STEEP))) * g
-        have_p = np.isfinite(far_p)
-        wf = np.clip(STEEP_NEAR + 1 - d_face, 0, 1) * have_p
-        street = street * (1 - wf) + np.where(have_p, far_p, 0.0) * wf
+        PX, PY, sp, ok, h_p, paved_p = rd.PX, rd.PY, rd.sp, rd.ok, rd.h_p, rd.paved_p
+        street, lidar, d_face, have_p = rd.street, rd.lidar, rd.d_face, rd.have_p
         # Where the LiDAR parts from the city pass, the city pass, unless IPR's dense model
-        # bears the LiDAR out: a hole in the scan. And every patch where the two part that
-        # reaches a face in the LiDAR (a rise of STEEP within a metre) across the middle of
-        # a car street, or of any street or path near a bridge (`held_ground`), out to
-        # HELD_REACH from it, even where the dense model bears the LiDAR out: a street
-        # drawn across a wall both models have, the ground under a deck where OSM ends a
-        # bridge short of its abutment (both models are bare earth). A patch with no such
-        # face is the city pass's own mistake and takes the LiDAR: at Národní, inside Most
-        # Legií's outline, a pit 2 m deep on a flat street. (Beside it Divadelní, down the
-        # cutting to the car park under the theatre, has no face across it, but the dense
-        # model lacks the cutting too, so the first part takes the city pass there: the
-        # LiDAR's road down to the underpass, since dtm_heights._scan_streets reaches it.)
+        # bears the LiDAR out: a hole in the scan. And the held patches (`held_patches`),
+        # the city pass whatever the models say.
         #
-        # Three more seeds hold a patch the same way, faces or not:
-        # - on a car street's middle, the city pass more than ALOFT over the LiDAR: a deck
-        #   the map calls ground (a motorway at the city's north-east edge, 50.1336,
-        #   14.6361, and Pražský okruh at 50.0476, 14.2727: both models have flat ground
-        #   5–8 m under them). Not within TUNNEL_NEAR of a tunnel: the link road down to
-        #   Bubenečský tunel at 50.1136, 14.4327 is in a cutting 6 m deep that both
-        #   models have, and the city pass has it level at the top;
-        # - within LANDING of where a bridge's way comes down onto a way on the ground: the
-        #   decks are the city pass's, and the ground has to meet them (on the lattice the
-        #   street's last metres came down a metre to one of Jižní spojka's decks, which
-        #   the mesh left a metre over it).
         # And a car street's carriageway, kerb to kerb, has its own rule (below): the
         # city pass's streets are the LiDAR's own, level kerb to kerb
         # (`dtm_heights._scan_streets`), so the road keeps them and takes of the LiDAR
@@ -702,13 +806,19 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         # between them were most of the steps the mesh had and the lattice hadn't.
         geo = held_at or {}
         inside = lambda key: shapely.contains_xy(geo[key], PX, PY) if geo.get(key) is not None else np.zeros(PX.shape, bool)
-        near, cars, high, land = inside("middles"), inside("cars"), inside("aloft"), inside("landings")
+        cars, land = inside("cars"), inside("landings")
         with np.errstate(invalid="ignore"):
             off = np.nan_to_num(np.abs(street - h_p))
             alt = np.where(have_p, np.abs(street - far_p), np.inf)
             part = np.nan_to_num(np.clip((np.minimum(off, alt) - AGREE) / AGREE, 0, 1))
-            above = np.nan_to_num(h_p - street) > ALOFT
-        apart = off > AGREE
+        # The held patches, decided on the ground before the carriageway's rule (below).
+        wide = aloft_wide(geo, targets, meta, scan_at)
+        if wide:
+            # A deck the map calls ground within its patch's reach of the tile: that much
+            # read round it, so the neighbours hold the same at their seam.
+            holds = held_patches(read(PAD + wide), geo, g)[wide:-wide, wide:-wide]
+        else:
+            holds = held_patches(rd, geo, g)
         dip = 0.
         if cars.any():
             # The carriageway: the city pass, and of the LiDAR only how far it is off the
@@ -752,41 +862,10 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
             street = np.where(np.isfinite(h_p), street * (1 - trust) + mine * trust, street)
             off = np.where(road, np.nan_to_num(np.abs(street - h_p)), off)
             part = part * (1 - trust)
-        seed_aloft = apart & high & above
-        seed = apart & ((near & (d_face <= g)) | land)
         grow = int(round(HELD_GROW / g))
         soften = lambda w: gaussian_filter(maximum_filter(w, size=2 * grow + 1), grow / 2)
-        hold = np.zeros(PX.shape)
-        if seed.any() or seed_aloft.any():
-            patches, _ = label(apart, structure=np.ones((3, 3)))
-            hit = np.unique(patches[seed | seed_aloft])
-            reach = np.zeros(PX.shape, bool)
-            for s, r in ((seed, HELD_REACH), (seed_aloft, ALOFT_REACH)):
-                if s.any():
-                    reach |= distance_transform_edt(~s) * g <= r
-            mine = np.isin(patches, hit[hit > 0]) & reach
-            # Not off the ways, where the LiDAR and IPR's dense model agree (under a deck too:
-            # the ground there is theirs): there the city pass is only the lattice's coarse 4 m, and the patch
-            # had spread from a path's face over everything that disagreed with it (the
-            # tram's walled ramp by Mezi Vodami, a flat top with vertical sides in both
-            # models, held as the lattice's mound from the footpath under it and one by its
-            # bridge, December 2026). The motorways the map has as ground keep their verges.
-            # (At a face, the dense model within the LiDAR's range round it: the two place a
-            # wall a sample or two apart.)
-            lo = minimum_filter(np.where(ok, sp, np.inf), size=5)
-            hi = maximum_filter(np.where(ok, sp, -np.inf), size=5)
-            with np.errstate(invalid="ignore"):
-                agree = have_p & ok & (far_p >= lo - AGREE) & (far_p <= hi + AGREE)
-            # A way's own ground is its paved part within its footprint; and a face only
-            # beside a way, not across its middle, is the models' (a street's width in the
-            # map reaches up the ramp's wall beside it).
-            way = inside("footprint") & paved_p & ~((d_face <= STEEP_NEAR) & ~near)
-            free = agree & ~way
-            if seed_aloft.any():
-                free &= distance_transform_edt(~seed_aloft) * g > ALOFT_REACH
-            mine &= ~free
-            hold = np.clip((off - AGREE) / AGREE, 0, 1) * mine
-            part = np.maximum(part, hold)
+        hold = np.clip((off - AGREE) / AGREE, 0, 1) * holds
+        part = np.maximum(part, hold)
         part = soften(part)
         street = np.where(np.isfinite(h_p), street * (1 - part) + np.nan_to_num(h_p) * part, street)
         # At the shoulders a few high samples otherwise leave a lip around the fill.
