@@ -81,6 +81,47 @@ class WallSidesTests(unittest.TestCase):
         self.assertAlmostEqual(at(21.0, 20.0), FOOT, delta=0.3, msg="in the middle: the foot")
         self.assertAlmostEqual(float(lines[4, 3]), 198.0, delta=0.01, msg="the outline 1 m from the edge: as it was")
 
+    def test_an_outline_that_is_no_wall_in_the_target_stays_flat(self):
+        # Where a ramp's corner meets two terraces, a flat outline beside it (4 cm between its
+        # sides) read the ramp's top on one side: a wall 4 m high, Mezi Vodami (December 2026).
+        smear = lambda X: FOOT + (TOP - FOOT) * np.clip((WALL + 4 - X) / 8, 0, 1)  # noqa: E731
+        t = target(198.52, 198.48, smear)
+        X, _ = np.meshgrid(np.arange(N) * G, np.arange(N) * G)
+        hs, ok, _ = tin_tiles.wall_sides(t["lines"], t["meta"]["lengths"], Dense().heights(BOX, N, N, G), t["side"],
+                                         (0.0, 0.0), G, set(), step(X))
+        self.assertFalse(ok.any(), "the reads bear no wall out")
+        self.assertTrue(np.array_equal(hs, t["lines"][:, 2:4]), "the outline's heights as they were")
+
+
+class LoneJumpsTests(unittest.TestCase):
+    @staticmethod
+    def outline(right, labels=None):
+        n = len(right)
+        return np.c_[np.zeros(n), np.arange(n) * tin_tiles.OUTLINE_EVERY, np.full(n, FOOT), right,
+                     np.zeros(n), np.full(n, 7) if labels is None else labels]
+
+    def test_one_point_off_its_neighbours_takes_theirs(self):
+        # A ramp's top at its corner: one point kept the lattice's, 1.3 m under the rest.
+        right = np.full(40, 201.3)
+        right[20] = 200.0
+        out = tin_tiles.lone_jumps(self.outline(right), [40])
+        self.assertAlmostEqual(float(out[20, 1]), 201.3, places=3)
+        self.assertTrue(np.all(out[:, 0] == FOOT), "the other side as it was")
+
+    def test_a_wall_that_ends_keeps_its_end(self):
+        right = np.r_[np.full(20, 201.3), np.full(20, FOOT)]
+        out = tin_tiles.lone_jumps(self.outline(right), [40])
+        self.assertTrue(np.array_equal(out[:, 1], right))
+
+    def test_another_label_is_no_neighbour(self):
+        # A side that changes terrace: its own heights, whatever its neighbours' are.
+        right = np.full(40, 201.3)
+        right[20] = 195.0
+        labels = np.full(40, 7)
+        labels[20] = 9
+        out = tin_tiles.lone_jumps(self.outline(right, labels), [40])
+        self.assertAlmostEqual(float(out[20, 1]), 195.0, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

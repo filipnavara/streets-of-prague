@@ -73,10 +73,16 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
      their seam by metres (December 2026);
 3. The breaklines: the walls' outlines with each side's height (those of step 2's
    reading where it bore the wall out, on the sides away from a street and from the
-   tile's edge as there, else the lattice's); an outline whose sides
-   are less than STEP_REAL m apart (a terrace's edge along a kerb, not a wall) takes the
-   surface's height on both; the survey's kerbs with the surface's height on both sides
-   (raised kerbs wait for a gameplay pass).
+   tile's edge as there, else the lattice's). Step 2's reading bears out a wall the
+   lattice has and never makes one: an outline flat in the target stays flat. A street
+   side keeps its height unless the lattice smeared it more than STREET_SMEAR m up the
+   face, where it takes the street's STREET_OUT m out. A point whose side stands more
+   than STREET_SMEAR m off its neighbours' along the outline (FILL_RUN m either way, the
+   same label) takes theirs (`lone_jumps`). An outline whose sides are less than
+   STEP_REAL m apart (a terrace's edge along a kerb, not a wall), or were in the target,
+   takes the surface's height on both, or at a corner it shares with a wall the wall's
+   height on the side they share; the survey's kerbs with the surface's height on both
+   sides (raised kerbs wait for a gameplay pass).
 4. `tin.build` fits the mesh, TOL m on paved ground and LOOSE m elsewhere, and
    `tin.write` writes the tile's file (its format is there).
 
@@ -106,7 +112,8 @@ from pyproj import Transformer
 from pyproj.aoi import AreaOfInterest
 from pyproj.enums import TransformDirection
 from scipy.ndimage import (binary_dilation, distance_transform_edt, gaussian_filter, generate_binary_structure,
-                           map_coordinates, maximum_filter, median_filter, minimum_filter)
+                           map_coordinates, maximum_filter, maximum_filter1d, median_filter, minimum_filter,
+                           minimum_filter1d)
 from scipy.spatial import cKDTree
 
 import build_cache
@@ -133,6 +140,7 @@ STRAY = (1.0, 0.5)  # a wall side's read this far off the lattice's, in m or as 
 SMEAR = (0.2, 0.5)  # m off a wall side's height, near the wall: the ground there gives way to it, wholly from the second
 EDGE = (6.0, 10.0)  # m from the tile's edge: `wall_sides` changes nothing nearer than the first, wholly from the second
 STEP_REAL = 0.3  # m between an outline's two sides: less, and it is no wall
+STREET_OUT, STREET_SMEAR = 0.75, 1.0  # m: a street side's outline takes the ground this far out where it is this far off it
 PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some; ALOFT_REACH more where one may reach, `aloft_wide`), so neighbours come out alike
 STEEP = 1.0  # m: the LiDAR rising this much within a metre is a wall's face (one the city pass has no outline for)
 STEEP_NEAR = 1.5  # m round such a face where IPR's dense model takes over from the LiDAR
@@ -597,7 +605,7 @@ def wall_sides(lines, lengths, ground_p, side_p, origin, g, pads, lidar_p=None):
     step = hl - hr
     ok = (good & near & (nl >= 2) & (nr >= 2) & np.isfinite(hl) & np.isfinite(hr)
           & (l != WATER) & (r != WATER) & ~np.isin(l, list(pads)) & ~np.isin(r, list(pads))
-          & (np.abs(step) >= STEP_REAL) & (np.sign(step) == np.sign(was))
+          & (np.abs(step) >= STEP_REAL) & (np.abs(was) >= STEP_REAL) & (np.sign(step) == np.sign(was))
           # (Nor where a side's read is off the LiDAR's, or, without the LiDAR, where they
           # lose half the lattice's step or a side strays from it by more than STRAY: a pit
           # 6 m deep in a hillside that IPR's dense model hasn't, whose floor the LiDAR and
@@ -628,6 +636,32 @@ def wall_sides(lines, lengths, ground_p, side_p, origin, g, pads, lidar_p=None):
             out[sl, c] = np.where(reach & ~ok[sl], full, out[sl, c])
         ok[sl] |= distance_transform_edt(~ok[sl]) <= k
     return out, ok & good, np.c_[nx_, ny_]
+
+
+def lone_jumps(lines, lengths):
+    """The outline's side heights ((n, 6) as wall_sides has them), with a point that stands
+    over STREET_SMEAR m off the median of its run's points within FILL_RUN m, all of the same
+    label on that side, given that median: one point's read that failed (or that the street
+    side kept) between neighbours that took theirs. At the corner of the tram's ramp by Mezi
+    Vodami a point on the paving kept the lattice's top 1.3 m under its neighbours', a dent
+    in the ramp's edge with the sky through the wall below it; 8 December 2026."""
+    out = lines[:, 2:4].copy()
+    k = max(1, int(round(FILL_RUN / OUTLINE_EVERY)))
+    at = 0
+    for m in (lengths or [len(lines)]):
+        m = int(m)
+        sl = slice(at, at + m)
+        at += m
+        if m < 3:
+            continue
+        for c in (0, 1):
+            v, lab = out[sl, c], lines[sl, 4 + c]
+            size = min(2 * k + 1, m | 1)
+            med = median_filter(v, size=size, mode="nearest")
+            same = minimum_filter1d(lab, size, mode="nearest") == maximum_filter1d(lab, size, mode="nearest")
+            jump = same & (np.abs(v - med) > STREET_SMEAR)
+            out[sl, c] = np.where(jump, med, v)
+    return out
 
 
 def grown(seed, within, reach, g):
@@ -953,6 +987,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     ground = street * (1 - wp) + far * wp
     new = h * (1 - ws) + ground * ws
     lines = lines.copy()
+    was_flat = np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL
     sided = 0
     if ground_p is not None and len(walls):
         # Near a wall each side's ground PUSH m out, where that bears the wall out (the
@@ -1010,13 +1045,37 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         # (The outline the same, and not on its street side, whose height is the street's: a
         # wall's top beside a street at its foot still takes its read, and the ground behind it.)
         f = np.clip((np.minimum(np.minimum(lines[:, 0] - x0, x1 - lines[:, 0]), np.minimum(lines[:, 1] - y0, y1 - lines[:, 1])) - EDGE[0]) / (EDGE[1] - EDGE[0]), 0, 1)
-        f = np.where(ok, f, 0.0)[:, None] * ~street_side(lines[:, :2], nrl)
+        street_l = street_side(lines[:, :2], nrl)
+        f = np.where(ok, f, 0.0)[:, None] * ~street_l
         lines[:, 2:4] = np.where(f > 0, lines[:, 2:4] * (1 - f) + np.nan_to_num(hs) * f, lines[:, 2:4])
+        # A street side's height is the street's, not one the lattice smeared up the wall: where
+        # the ground just out on that side, on its own label (the street, which no wall moves),
+        # is more than STREET_SMEAR m off it, the ground's. At the north end of the tram's ramp
+        # by Mezi Vodami the outline's foot stood 5.6 m up the face over a street at 195 m, a
+        # spike of ground up the wall.
+        for c, sgn, lab in ((0, 1.0, lines[:, 4]), (1, -1.0, lines[:, 5])):
+            rc = [(lines[:, 1] + sgn * nrl[:, 1] * STREET_OUT - y0) / g, (lines[:, 0] + sgn * nrl[:, 0] * STREET_OUT - x0) / g]
+            hg = map_coordinates(new, rc, order=1, mode="nearest")
+            lg = map_coordinates(side.astype(float), rc, order=0, mode="nearest")
+            fix = street_l[:, c] & (lg == lab) & (np.abs(hg - lines[:, 2 + c]) > STREET_SMEAR)
+            lines[fix, 2 + c] = hg[fix]
+        lines[:, 2:4] = lone_jumps(lines, meta.get("lengths"))
     # An outline that is no wall takes the new ground's height on both sides: with the
-    # lattice's it pinned a crease along the lattice's zigzag.
-    flat = np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL
+    # lattice's it pinned a crease along the lattice's zigzag. (No wall in the target is none
+    # here either: where a terrace's corner meets two others, a flat outline took the ramp's
+    # top on one side, a wall 4 m high, Mezi Vodami.)
+    flat = was_flat | (np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL)
     if flat.any():
         at = map_coordinates(new, [(lines[flat, 1] - y0) / g, (lines[flat, 0] - x0) / g], order=1, mode="nearest")
+        if (~flat).any():
+            # (At a corner it shares with a wall, the wall's height on the side they share: the
+            # ground's there is read off the wall's face, between its top and its foot.)
+            wall = lines[~flat]
+            d, q = cKDTree(wall[:, :2]).query(lines[flat, :2], distance_upper_bound=0.02)
+            w = wall[np.where(np.isfinite(d), q, 0)]
+            for c in (4, 5):
+                lab = lines[flat, c]
+                at = np.where(np.isfinite(d) & (w[:, 4] == lab), w[:, 2], np.where(np.isfinite(d) & (w[:, 5] == lab), w[:, 3], at))
         lines[flat, 2] = at
         lines[flat, 3] = at
     runs = kerbs_in(kerbs, meta["box"], lines, side, g)
