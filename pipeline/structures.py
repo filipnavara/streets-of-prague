@@ -1696,7 +1696,7 @@ def _to_deck(lines, tree, line, s0, way, h, ground, budget, start=None):
     return paths
 
 
-def track_pads(pieces, lines, ground, streets=()):
+def track_pads(pieces, lines, ground, streets=(), tops=None):
     """Where a tram track runs off a bridge's deck onto ground that's off the
     deck's height for a few metres only (a notch: the bridge drawn short of its abutment,
     the terrain model's slope down into the cutting it crosses running on past it): the
@@ -1713,7 +1713,10 @@ def track_pads(pieces, lines, ground, streets=()):
     ground past the end comes back within STEP of the deck within TRACK_NOTCH: a track
     that runs on under the deck, or down off a viaduct onto lower ground, has no notch.
     The railway gets none (ipr_terrain): its ground mostly ramps up to the deck already,
-    and a pad there put a step at each of the pad's ends."""
+    and a pad there put a step at each of the pad's ends. Nor an end on a wall's top at the
+    deck's height (`tops`, as to_wall has them): the lattice reads that top low by its
+    edge, and a pad at the tram's ramp by Mezi Vodami cut across the ramp's end wall and
+    the ground under the deck, with no walls of its own (29 cracks up to 6.9 m)."""
     decks = [p for p in pieces if p.kind == "bridge" and p.level > 0]
     if not decks or not lines:
         return []
@@ -1738,6 +1741,8 @@ def track_pads(pieces, lines, ground, streets=()):
                         continue
                     first = _onward(lines, lines_tree, line, s0, way, 0.5)
                     if not len(first) or abs(float(ground(first[:, 0], first[:, 1])[0]) - h) <= STEP:
+                        continue
+                    if on_wall_top(first[0], h, tops, ground):
                         continue
                     # (Out to where the ground meets the deck and stays with it 2 m on: not a
                     # sliver of the other track's pad, with the cutting's floor carrying on past
@@ -1994,9 +1999,41 @@ def terrace_polygons(terraces):
     return [Polygon(r[0], r[1:]).buffer(0) for listed in terraces.values() for t in listed for r in t["polys"] if len(r[0]) >= 3]
 
 
+def terrace_tree(terraces):
+    """terrace_polygons as (polygons, STRtree), as to_wall and track_pads take them."""
+    polys = terrace_polygons(terraces)
+    return (polys, STRtree(polys)) if polys else None
+
+
 WALL_REACH = 8.0  # m past the end of a bridge outline with no street on it, along it, where the wall it comes off is looked for
 WALL_MEET = 1.0  # m: that wall's top this near the deck's height (the 4 m lattice reads it 0.5–0.8 m low at Mezi Vodami)
 WALL_TOP = 8.0  # m round where an end meets a terrace: its top's height there (the lattice smears its edge over a cell)
+
+
+def terrace_top(poly, at, ground):
+    """A terrace's top near `at`: the upper quartile of its ground within WALL_TOP m (the
+    lattice smears its edge over a cell, so the points by the edge read low)."""
+    area = poly.intersection(shapely.Point(at).buffer(WALL_TOP))
+    if area.is_empty:
+        return np.nan
+    x0, y0, x1, y1 = area.bounds
+    gx, gy = np.meshgrid(np.arange(x0, x1 + 0.01, 1.0), np.arange(y0, y1 + 0.01, 1.0))
+    ok = shapely.contains_xy(area, gx, gy)
+    hs = ground(gx[ok], gy[ok]) if ok.any() else np.array([np.nan])
+    return float(np.nanpercentile(hs, 75)) if np.isfinite(hs).any() else np.nan
+
+
+def on_wall_top(at, h, tops, ground):
+    """Whether the point `at` lies on a terrace of `tops` ((polygons, STRtree)) whose top is
+    no more than WALL_MEET under `h`: a deck's end on the wall it comes off, however low the
+    lattice reads that wall's top by its edge. (Or over it: the lattice put the top of the
+    ramp at the deck's north end by Mezi Vodami 1.1 m over the deck, and a pad at the deck's
+    height cut into it.)"""
+    if not tops or tops[1] is None:
+        return False
+    p = shapely.Point(at)
+    return any(tops[0][k].distance(p) < 0.3 and terrace_top(tops[0][k], at, ground) >= h - WALL_MEET
+               for k in tops[1].query(p.buffer(0.3)))
 
 
 def to_wall(poly, height, ground, axis, tops):
@@ -2022,14 +2059,8 @@ def to_wall(poly, height, ground, axis, tops):
     out, level = [poly], {}
 
     def top_of(k, at):
-        """A terrace's top near `at`: the upper quartile of its ground within WALL_TOP m."""
         if (k, round(at[0]), round(at[1])) not in level:
-            area = polys[k].intersection(shapely.Point(at).buffer(WALL_TOP))
-            x0, y0, x1, y1 = area.bounds if not area.is_empty else (0, 0, 0, 0)
-            gx, gy = np.meshgrid(np.arange(x0, x1 + 0.01, 1.0), np.arange(y0, y1 + 0.01, 1.0))
-            ok = shapely.contains_xy(area, gx, gy) if not area.is_empty else np.zeros(gx.shape, bool)
-            hs = ground(gx[ok], gy[ok]) if ok.any() else np.array([np.nan])
-            level[(k, round(at[0]), round(at[1]))] = float(np.nanpercentile(hs, 75)) if np.isfinite(hs).any() else np.nan
+            level[(k, round(at[0]), round(at[1]))] = terrace_top(polys[k], at, ground)
         return level[(k, round(at[0]), round(at[1]))]
 
     for sgn in (1.0, -1.0):

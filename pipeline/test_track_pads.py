@@ -54,6 +54,35 @@ class TrackPadTests(unittest.TestCase):
         pads = structures.track_pads([self.deck], track, cutting(18), [street])
         self.assertTrue(any(poly.contains(Point(14, 5.5)) for poly, _ in pads))
 
+    def test_none_where_the_deck_ends_on_its_wall_s_top(self):
+        # Mezi Vodami: the deck runs onto its ramp's top (a terrace at the deck's height),
+        # which the lattice reads 1.5 m low by its edge. A pad there cut across the ramp's
+        # end wall with no walls of its own.
+        ramp = box(10, -10, 60, 10)
+
+        def ground(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where(xs < 10, 256.0, np.where(xs < 13, 260.5, 262.0))
+        track = [LineString([(-30, 0), (50, 0)])]
+        self.assertTrue(structures.track_pads([self.deck], track, ground), "without the terraces, a notch")
+        self.assertEqual(structures.track_pads([self.deck], track, ground, (), ([ramp], structures.STRtree([ramp]))), [])
+
+    def test_none_where_the_deck_ends_on_a_top_over_its_height(self):
+        # The ramp at the deck's other end: its top read 1.1 m over the deck.
+        ramp = box(10, -10, 60, 10)
+
+        def ground(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where(xs < 10, 256.0, np.where(xs < 13, 263.2, 262.3))
+        track = [LineString([(-30, 0), (50, 0)])]
+        self.assertTrue(structures.track_pads([self.deck], track, ground), "without the terraces, a pad")
+        self.assertEqual(structures.track_pads([self.deck], track, ground, (), ([ramp], structures.STRtree([ramp]))), [])
+
+    def test_the_cutting_s_floor_still_gets_one_with_terraces_about(self):
+        far = box(100, -10, 150, 10)
+        pads = structures.track_pads([self.deck], [LineString([(-30, 0), (50, 0)])], cutting(18), (), ([far], structures.STRtree([far])))
+        self.assertEqual(self.pad_at(pads, 14), [262.0])
+
 
 if __name__ == "__main__":
     unittest.main()
