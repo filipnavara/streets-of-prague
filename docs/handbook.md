@@ -3907,7 +3907,9 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   terrain model (the top edges of its steep triangles), and they go through the same
   step test as the survey's (the tram's ramp by Mezi Vodami). Not on a car street's
   carriageway, though: there such a line is a cutting's edge under the street as OSM
-  draws it, and the street broke into steps (Radlická).
+  draws it, and the street broke into steps (Radlická). A line that lies mostly on a
+  carriageway goes whole, since its leftover pieces can pass the test where the line
+  didn't (Legerova).
   [How the mesh uses them](terrain-tin-plan.md).
   A street's last metres before an underpass that stays a tunnel, raised to the street
   above as if they were inside it, go in `pipeline/terrain_floors.json` (an outline in

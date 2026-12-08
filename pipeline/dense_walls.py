@@ -93,6 +93,7 @@ def walls(box, surveyed=()):
     return [shapely.get_coordinates(g) for g in lines]
 
 
+ON_STREET = 0.25  # of a dense line's length on carriageways: the whole line goes
 STREET = 0.5  # m past a car street's kerb (OSM's width): a dense line this near its middle is on the carriageway, not a wall beside it
 
 
@@ -101,8 +102,10 @@ def off_streets(lines, streets):
     carriageway (`streets`: (line, half width between the kerbs), local metres). A dense
     line along a carriageway is the edge of a cutting or a bank under the street as OSM
     draws it: made a step, the street's own points took a terrace's top or foot (Radlická,
-    a line 1.3 m high along the street's middle, December 2026). Walls beside a street stay:
-    the tram's walled ramp by Mezi Vodami stands between two carriageways."""
+    a line 1.3 m high along the street's middle, December 2026). A line mostly on a
+    carriageway goes whole: its leftover pieces passed the step test on their own, where
+    the whole line hadn't, and lowered Legerova over its underpass by a metre. Walls beside
+    a street stay: the tram's walled ramp by Mezi Vodami stands between two carriageways."""
     lanes = [line.buffer(half + STREET) for line, half in streets if half > 0 and not line.is_empty]
     if not lines or not lanes:
         return list(lines)
@@ -111,6 +114,9 @@ def off_streets(lines, streets):
     for w in lines:
         line = shapely.linestrings(w)
         hit = tree.query(line, predicate="intersects")
-        parts = shapely.get_parts(shapely.difference(line, shapely.union_all([lanes[i] for i in hit]))) if len(hit) else [line]
+        rest = shapely.difference(line, shapely.union_all([lanes[i] for i in hit])) if len(hit) else line
+        if shapely.length(rest) < (1 - ON_STREET) * shapely.length(line):
+            continue
+        parts = shapely.get_parts(rest)
         out += [shapely.get_coordinates(g) for g in parts if shapely.get_type_id(g) == 1 and shapely.length(g) >= MIN_LENGTH]
     return out

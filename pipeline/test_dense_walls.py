@@ -55,7 +55,8 @@ class DenseWallTests(unittest.TestCase):
         bank = np.array([[10.0, 1.0], [60.0, 1.0]])  # along the carriageway
         wall = np.array([[10.0, 6.0], [60.0, 6.0]])  # beside it, 2 m past the kerb
         across = np.array([[50.0, -40.0], [50.0, 40.0]])  # crossing it
-        kept = dense_walls.off_streets([bank, wall, across], street)
+        mostly = np.array([[90.0, 1.0], [110.0, 1.0], [110.0, 8.0]])  # 10 of 27 m on it: goes whole
+        kept = dense_walls.off_streets([bank, wall, across, mostly], street)
         self.assertEqual(len(kept), 3, "the wall, and the crossing line either side of the street")
         self.assertTrue(np.allclose(kept[0][:, 1], 6.0))
         for part in kept[1:]:
