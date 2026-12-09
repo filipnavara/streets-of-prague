@@ -117,6 +117,21 @@ class SurveyVertexTests(unittest.TestCase):
         self.assertEqual(points[0, 2], 194.2)
         self.assertEqual(points[-1, 2], 191.0)
 
+    def test_between_vertices_under_the_scan_moved_up(self):
+        # Lidická at Palackého most: a line from a vertex on the street (195.8 m) straight
+        # to one on the ground under the bridge (190.8 m) 68 m on, both on the scan; the
+        # street between is at 197 m, and the line's points there cut 4 m under it.
+        def scan(xs, ys, reach):
+            lo = np.where(xs < 60, 196.9, 190.8)
+            return lo, lo + 0.2
+        counts = {}
+        points, _ = dh._survey_points([np.array([(0, 0, 196.9), (68, 0, 190.8)], dtype=float)],
+                                      Identity(), lambda p: np.full(len(p), 196.0), None, scan, counts)
+        street = points[points[:, 0] < 59]
+        self.assertGreater(street[:, 2].min(), 196.9 - dh.OFF_SCAN - 1e-6)
+        self.assertAlmostEqual(points[-1, 2], 190.8)
+        self.assertGreater(counts.get("off_scan_between", 0), 0)
+
     def test_over_the_scan_kept(self):
         # An elevated road surveyed as ground: left as it was (its bridge's joins need it).
         scan = lambda xs, ys, reach: (np.full(len(xs), 200.0), np.full(len(xs), 200.4))  # noqa: E731

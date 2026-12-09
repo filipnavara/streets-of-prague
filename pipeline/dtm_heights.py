@@ -599,7 +599,8 @@ def _survey_points(lines, to_local, at, lowest=None, scan=None, counts=None, spa
     more than SUNK below it is rejected too (see SUNK). `scan`, if given, is the LiDAR's
     `(xs, ys, reach) -> (lowest, highest)` in the survey's coordinates: a vertex more than
     OFF_SCAN below the lowest is moved up to it (see OFF_SCAN), and counted in
-    `counts["off_scan"]`, unless `spared(local xy)` says it's by a bridge or in a tunnel.
+    `counts["off_scan"]`, unless `spared(local xy)` says it's by a bridge or in a tunnel;
+    so are the points sampled between the vertices (`counts["off_scan_between"]`).
     Transform and sample in one batch so this also scales to the city's survey.
     """
     if not lines:
@@ -642,7 +643,22 @@ def _survey_points(lines, to_local, at, lowest=None, scan=None, counts=None, spa
         for a, b in zip(edges[::2], edges[1::2]):
             points.append(_along(local[start + a:start + b]))
         start = end
-    return np.concatenate(points) if points else np.zeros((0, 3)), int((~valid).sum())
+    points = np.concatenate(points) if points else np.zeros((0, 3))
+    if scan is not None and len(points):
+        # The points between the vertices too: a line drawn straight from a vertex on a
+        # street to the next one 68 m on, on the ground under a bridge, cut 4 m under
+        # the street between them (Lidická at Palackého most's end: a pit on the tram
+        # tracks), with both vertices on the scan.
+        lo, _ = _scan_local(scan, to_local)(points[:, :2], SCAN_REACH)
+        with np.errstate(invalid="ignore"):
+            off = points[:, 2] < lo - OFF_SCAN
+        if spared is not None and off.any():
+            k = np.flatnonzero(off)
+            off[k[spared(points[k, :2])]] = False
+        points[off, 2] = lo[off]
+        if counts is not None:
+            counts["off_scan_between"] = int(off.sum())
+    return points, int((~valid).sum())
 
 
 def _scan_local(scan, to_local):
@@ -2499,7 +2515,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         if listed:
             outlines[(i, j)] = listed
     changed = ~np.isnan(bare) & (np.abs(grid - bare) > 0.05)
-    return {"survey_rejected_vertices": rejected, "off_scan": counts.get("off_scan", 0), "sunk_kerbs": int(sunk.sum()), "aloft": int(aloft.sum()), "deck_kerbs": int(decked.sum()), "over_kerbs": int(over_kerbs.sum()), "end_kerbs": int(at_end.sum()), "kerbs_skipped": counts.get("kerbs_skipped", 0), "scan_lower": counts.get("scan_lower", 0), "scan_upper": counts.get("scan_upper", 0), **({"kept_aloft": counts["kept_aloft"]} if "kept_aloft" in counts else {}), "surfaces": surfaces, "street_points": street_points, "far_from_survey": counts.get("far_from_survey", 0), "below_wall": counts.get("below_wall", 0), "scan_held": scan_held, "levelled_across": levelled_points, "streets_from_scan": scanned, "two_levels": two_levels, "under_points": under, "under_deck_humps": counts.get("under_deck_humps", 0), "feathered": feathered, "overhang_points": overhang, "water_points": int(wet.sum()), "water_levelled": levelled, "valley_points": valley, "bank_points": bank_points,
+    return {"survey_rejected_vertices": rejected, "off_scan": counts.get("off_scan", 0), "off_scan_between": counts.get("off_scan_between", 0), "sunk_kerbs": int(sunk.sum()), "aloft": int(aloft.sum()), "deck_kerbs": int(decked.sum()), "over_kerbs": int(over_kerbs.sum()), "end_kerbs": int(at_end.sum()), "kerbs_skipped": counts.get("kerbs_skipped", 0), "scan_lower": counts.get("scan_lower", 0), "scan_upper": counts.get("scan_upper", 0), **({"kept_aloft": counts["kept_aloft"]} if "kept_aloft" in counts else {}), "surfaces": surfaces, "street_points": street_points, "far_from_survey": counts.get("far_from_survey", 0), "below_wall": counts.get("below_wall", 0), "scan_held": scan_held, "levelled_across": levelled_points, "streets_from_scan": scanned, "two_levels": two_levels, "under_points": under, "under_deck_humps": counts.get("under_deck_humps", 0), "feathered": feathered, "overhang_points": overhang, "water_points": int(wet.sum()), "water_levelled": levelled, "valley_points": valley, "bank_points": bank_points,
             "kept_by_hand": kept, "cut_streets": cuts, "retaining_walls": len(strips) - cuts - wall_tops, "wall_tops": wall_tops, "street_cells": freed, "retaining_metres": round(wall_length), "cuttings": len(cuttings), "portal_faces": len(faces), "terrace_off_streets_m2": round(off_streets), "wall_points": wall_points, "floor_points": floor_points, "floor_rim": floor_rim, "lone_points": lone_points,
             "changed": int(changed.sum()), "mean_change": float(np.abs(grid - bare)[changed].mean()) if changed.any() else 0.0,
             "labels": labels, "terraces": outlines, "terrace_ids": ids, "soft_edges": soft_edges,
