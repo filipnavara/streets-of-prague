@@ -38,6 +38,10 @@ HUBER = 0.15      # m: a reading further off the profile than this counts for le
 ROUNDS = 6        # of reweighting
 HALF = 1.4        # m either side of a track's line that is its bed
 FADE = 1.0        # m further out over which the bed fades back to the surface
+# m round a track's own deck over a footway's cutting (structures.cuttings) that gets no
+# ribbon: that deck is drawn from where the ground is back at the track's height, which
+# is the LiDAR's there, so the bed runs on up to it.
+CUT_CLEAR = 0.5
 APPROACH = 30.0   # m round a track's stretch on a deck that gets no ribbon: the map draws bridges short, and the LiDAR there is the ground under the deck's end
 REACH = 80.0      # m round the tile that a track is fitted over (neighbours fit alike at their seam)
 LEAST = 4.0       # m: shorter pieces on the ground are left as they are
@@ -51,7 +55,7 @@ BED_AGREE = (0.5, 1.0)  # m between the LiDAR and the bed: wholly the LiDAR's up
 
 def ground_tracks(tile_of, i, j):
     """The tram tracks on the ground round tile (i, j): LineStrings, merged across tiles."""
-    rails, decks, tile = [], [], tile_of(f"{i}_{j}")
+    rails, decks, cuts, tile = [], [], [], tile_of(f"{i}_{j}")
     if not tile:
         return []
     for a in (-1, 0, 1):
@@ -60,12 +64,15 @@ def ground_tracks(tile_of, i, j):
             if not t:
                 continue
             rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
-            decks += [LineString(r["pts"]) for r in t.get("deckRails") or [] if len(r["pts"]) > 1]
+            decks += [LineString(r["pts"]) for r in t.get("deckRails") or [] if len(r["pts"]) > 1 and not r.get("cut")]
+            cuts += [LineString(r["pts"]) for r in t.get("deckRails") or [] if len(r["pts"]) > 1 and r.get("cut")]
     if not rails:
         return []
     merged = shapely.line_merge(unary_union(rails))
     if decks:
         merged = merged.difference(unary_union(decks).buffer(APPROACH))
+    if cuts:
+        merged = merged.difference(unary_union(cuts).buffer(CUT_CLEAR))
     near = box(*tile["box"]).buffer(REACH)
     out = []
     for g in shapely.get_parts(merged):

@@ -124,5 +124,15 @@ class TrackTests(unittest.TestCase):
         self.assertTrue(tracks)
 
 
+    def test_up_to_its_own_deck_over_a_footway(self):
+        # (Mezi Vodami: the track's deck over the footway's cutting is drawn from where the
+        # ground is back at the track's height, the LiDAR's: the bed runs on up to it.)
+        tile = {"box": [0, 0, 250, 250], "rails": [{"kind": "tram", "pts": [[0, 100], [250, 100]]}],
+                "deckRails": [{"pts": [[100, 100], [115, 100]], "cut": True}]}
+        tracks = tr.ground_tracks(lambda k: tile if k == "1_1" else None, 1, 1)
+        deck = tr.LineString([(100, 100), (115, 100)])
+        self.assertTrue(all(t.distance(deck) >= tr.CUT_CLEAR - 1e-6 for t in tracks))
+        self.assertLess(min(t.distance(deck) for t in tracks), 1.0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -580,7 +580,10 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
             if g and k in (0, len(w["nodes"]) - 1):
                 i = net.key[("n", n)]
                 ahead = np.subtract(w["pts"][0], w["pts"][1]) if k == 0 else np.subtract(w["pts"][-1], w["pts"][-2])
-                if w.get("cut"):
+                if w.get("ends_h"):
+                    # (A tram's deck over a footway's cutting: the track's height on past it.)
+                    fixed[i] = w["ends_h"][0 if k == 0 else 1]
+                elif w.get("cut"):
                     # A street's bridge over a cutting (cuttings) ends on the cutting's slope,
                     # and the ground under its end is the terrain model's, left as it was
                     # under the deck: 5. května's northbound deck over Kongresová came down
@@ -805,7 +808,7 @@ def cuttings(ways, streets, ground, deck_survey=None, rails=()):
     tunnels = [w for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1 and w["hw"] not in ON_FOOT | STATION_FOOT | {"cycleway", "bridleway"}]
     edges = [e for e in streets.values() if len(e["pts"]) > 1 and not e.get("tunnel")]
     if not tunnels or not edges:
-        return set(), []
+        tunnels = []
     lines = [LineString(e["pts"]) for e in edges]
     tree = STRtree(lines)
     ends = defaultdict(list)
@@ -863,22 +866,11 @@ def cuttings(ways, streets, ground, deck_survey=None, rails=()):
                 sc = chain.project(at)
             if sc < CUT_LOOK or chain.length - sc < CUT_LOOK:
                 continue
-            ds = np.arange(0.0, CUT_LOOK + 0.5, 1.0)
-            sides = []
-            for sign in (-1, 1):
-                pts = [chain.interpolate(sc + sign * d).coords[0] for d in ds]
-                h = ground(np.array([p[0] for p in pts]), np.array([p[1] for p in pts]))
-                if np.isnan(h).any():
-                    break
-                level = float(np.median(h[ds >= CUT_LOOK - 10]))
-                reached = np.nonzero(h >= level - 0.5)[0]
-                sides.append((level, float(ds[reached[0]]) + 2.0, float(h.min())))
-            if len(sides) < 2:
+            sides = _cut_sides(chain, sc, ground)
+            if sides is None:
                 continue
             (h0, d0, low0), (h1, d1, low1) = sides
             span = d0 + d1
-            if min(h0, h1) - min(low0, low1) < CUT_DIP or abs(h1 - h0) > CUT_GRADE * span:
-                continue
             a, b = sc - d0, sc + d1
             span_line = shapely.ops.substring(chain, a, b)
             if any(LineString(f["pts"]).hausdorff_distance(span_line) < 2.0 for f in found):
@@ -894,6 +886,96 @@ def cuttings(ways, streets, ground, deck_survey=None, rails=()):
                 found.append(cut_way(edge, span, sources))
                 print(f"    survey companion: {edge['id']} on bridge {sources['bridge']['ID']}, "
                       f"carriageway {sources['road']['ID']}, {span.length:.1f} m")
+        if found:
+            dropped.add(w["id"])
+            out += found
+    if rails:
+        tram_dropped, tram_decks = _tram_cuttings(ways, rails, ground, serial)
+        dropped |= tram_dropped
+        out += tram_decks
+    return dropped, out
+
+
+def _cut_sides(chain, sc, ground, measured=False):
+    """Either side of the point `sc` m along a street or a track (`chain`) over an
+    underpass: (its height there, metres out to where the ground is back at it, the lowest
+    ground on the way), or None when the ground doesn't dip CUT_DIP under it in between or
+    the two sides are more than CUT_GRADE apart (a slope, not a cutting): over the span
+    between where the ground is back, or with `measured`, between where each side's height
+    was read (a track on an embankment climbing 2 %: 1.1 m between its sides, read 50 m
+    apart, over a span of 13 m)."""
+    ds = np.arange(0.0, CUT_LOOK + 0.5, 1.0)
+    sides = []
+    for sign in (-1, 1):
+        pts = [chain.interpolate(sc + sign * d).coords[0] for d in ds]
+        h = ground(np.array([p[0] for p in pts]), np.array([p[1] for p in pts]))
+        if np.isnan(h).any():
+            return None
+        level = float(np.median(h[ds >= CUT_LOOK - 10]))
+        reached = np.nonzero(h >= level - 0.5)[0]
+        sides.append((level, float(ds[reached[0]]) + 2.0, float(h.min())))
+    (h0, d0, low0), (h1, d1, low1) = sides
+    over = 2 * (CUT_LOOK - 5) if measured else d0 + d1
+    if min(h0, h1) - min(low0, low1) < CUT_DIP or abs(h1 - h0) > CUT_GRADE * over:
+        return None
+    return sides
+
+
+TRAM_CUT_LONGEST = 40.0  # m: a footway's underpass longer than this under tram tracks is a subway
+TRAM_DECK = 3.5  # m: the width of the deck a tram track gets over a footway's cutting
+
+
+def _tram_cuttings(ways, rails, ground, serial):
+    """A footway's or a cycleway's short underpass through a tram embankment that the
+    terrain model shows open (the footway under the tracks by Mezi Vodami: the scan has its
+    floor 6 m under the tracks, and the embankment cut through, the tracks in the air): on
+    the ground, in its cutting, as cuttings() does a street's, and each track over it on a
+    short deck of its own (`cut`, hw "tram"), from where the ground is back at the track's
+    height on one side to the other. A subway under a street with trams in it stays: the
+    terrain model has the street over it, no dip. Returns the ids of the underpasses on the
+    ground and the decks."""
+    merged = shapely.ops.linemerge(rails)
+    chains = [g for g in getattr(merged, "geoms", [merged]) if not g.is_empty and g.geom_type == "LineString"]
+    if not chains:
+        return set(), []
+    tree = STRtree(chains)
+    dropped, out = set(), []
+    for w in ways:
+        if w["kind"] != "tunnel" or len(w["pts"]) < 2 or w["hw"] not in ON_FOOT | {"cycleway", "bridleway"}:
+            continue
+        line = LineString(w["pts"])
+        if line.length > TRAM_CUT_LONGEST:
+            continue
+        found = []
+        for k in tree.query(line, predicate="intersects"):
+            chain = chains[k]
+            for at in shapely.get_parts(chain.intersection(line)):
+                at = at if at.geom_type == "Point" else at.centroid
+                if min(line.project(at), line.length - line.project(at)) < w["w"] / 2:
+                    continue  # (meeting it at a portal, not crossing under it)
+                sc = chain.project(at)
+                if sc < CUT_LOOK or chain.length - sc < CUT_LOOK:
+                    continue
+                sides = _cut_sides(chain, sc, ground, measured=True)
+                if sides is None:
+                    continue
+                (h0, d0, low0), (h1, d1, low1) = sides
+                span = shapely.ops.substring(chain, sc - d0, sc + d1)
+                # Its ends at the track's height on past them, in the terrain model (the
+                # scan's, here; the survey's streets and walls round the underpass had the
+                # track 1.2 m over it south of the footway, and the deck took that).
+                past = np.arange(0.0, CUT_END - 1.0, 1.0)
+                ends_h = []
+                for at_s in (sc - d0 - past, sc + d1 + past):
+                    q = shapely.get_coordinates(shapely.line_interpolate_point(chain, np.clip(at_s, 0, chain.length)))
+                    ends_h.append(round(float(np.nanmedian(ground(q[:, 0], q[:, 1]))), 2))
+                print(f"    cutting: {w['hw']} way {w['id']} under a tram track at ({at.x:.0f}, {at.y:.0f}): "
+                      f"{min(h0, h1) - min(low0, low1):.1f} m down, {d0 + d1:.0f} m across, sides {h0:.1f}/{h1:.1f}")
+                pts = [[round(v, 2) for v in p] for p in shapely.get_coordinates(span)]
+                ends = [i in (0, len(pts) - 1) for i in range(len(pts))]
+                found.append({"id": next(serial), "kind": "bridge", "layer": 1, "mapped_layer": None, "cut": True,
+                              "hw": "tram", "w": TRAM_DECK, "pts": pts, "nodes": [next(serial) for _ in pts],
+                              "grade": ends, "on_ground": ends.copy(), "ends_h": ends_h})
         if found:
             dropped.add(w["id"])
             out += found
@@ -2774,6 +2856,14 @@ class OnLevels:
         far = mine(OUTLINE)
         return score(max(far, key=lambda o: self.lines[o].length)) if far else 0.6
 
+    def tram_cut(self, levels, p):
+        """Of `levels`, those of a deck cuttings() gave a tram track (a way marked `cut`,
+        hw "tram") within ON_TRACK of `p`: the track there is on it, tagged or not."""
+        if self.tree is None:
+            return []
+        return sorted({self.ways[o]["level"] for o in self.tree.query(p, predicate="dwithin", distance=ON_TRACK)
+                       if self.ways[o].get("cut") and self.ways[o].get("hw") == "tram" and self.ways[o]["level"] in levels})
+
     def car_deck(self, level, p):
         """Whether a bridge of `level` carries a car road within OUTLINE of `p`."""
         return self.tree is not None and any(
@@ -2874,7 +2964,9 @@ class OnLevels:
                 on = [lv for lv, shape in shapes if shape.contains(m)]
                 level = 0
                 if on and (street or untagged_tram):
-                    on = []
+                    # (But the deck cuttings() put the track itself on, over a footway's cutting,
+                    # in its bed: the map's trambed counts as a street.)
+                    on = self.tram_cut(on, m) if untagged_tram else []
                 # A railway on a railway bridge's own track is on that bridge, whatever
                 # else runs along under it: a footbridge parallel to the Semmering's lower
                 # viaduct in the valley under it took a stretch of its track 23 m down.
@@ -2916,17 +3008,20 @@ class OnLevels:
                 h = heights.level_height(key if own_box is None else heights.key(x, y), level, x, y)
                 return math.nan if h is None else h
             settle_tracks(tracks, height)
-        for pieces, chosen in tracks:
+        for (pieces, chosen), r in zip(tracks, [r for r in rails if r["kind"] == kind and len(r["pts"]) >= 2]):
+            # (A tram OSM doesn't tag as on a bridge is on a deck only of cuttings()'
+            # over a footway: marked, for tram_ribbons, whose bed runs up to its ends.)
+            cut = {"cut": True} if kind == "tram" and not r.get("bridge") else {}
             cur, cur_level = None, 0
             for (a, b, _), level in zip(pieces, chosen):
                 if level != cur_level:
                     if cur and cur_level:
-                        out.append({"level": cur_level, "pts": cur})
+                        out.append({"level": cur_level, "pts": cur, **cut})
                     cur, cur_level = [[round(a[0], 2), round(a[1], 2)]], level
                 if cur is not None:
                     cur.append([round(b[0], 2), round(b[1], 2)])
             if cur and cur_level:
-                out.append({"level": cur_level, "pts": cur})
+                out.append({"level": cur_level, "pts": cur, **cut})
         if own_box is not None:  # (only the tile's own part of the railway settled beyond it)
             mine = []
             for s in out:

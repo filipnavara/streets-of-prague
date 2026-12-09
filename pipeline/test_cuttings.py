@@ -48,6 +48,46 @@ class Cuttings(unittest.TestCase):
         self.assertIsNotNone(on.over_cutting(streets["a"]))
         self.assertIsNone(on.over_cutting(streets["slip"]))
 
+    def test_footway_through_a_tram_embankment_gets_the_tracks_a_deck(self):
+        # Mezi Vodami: a footway's underpass 10 m long through the embankment, both tracks
+        # over it, and the embankment climbing 1 m over the 50 m its sides are read across.
+        def bank(xs, ys):  # (the footway along y = 0, the tracks along x = ±2, climbing north)
+            ys = np.asarray(ys, float)
+            return 194.0 + ys / 50 - 3.5 * (np.abs(ys) < 4)
+        foot = {"id": 7, "kind": "tunnel", "hw": "footway", "w": 3.0, "pts": [[-5, 0], [5, 0]]}
+        rails = [LineString([(-2, -80), (-2, 80)]), LineString([(2, -80), (2, 80)])]
+        dropped, decks = structures.cuttings([foot], {}, bank, rails=rails)
+        self.assertEqual(dropped, {7})
+        self.assertEqual(len(decks), 2)
+        for deck in decks:
+            self.assertEqual((deck["hw"], deck["cut"], deck["kind"]), ("tram", True, "bridge"))
+            # Its ends at the embankment's height on past them, not over the cutting.
+            for (x, y), h in zip((deck["pts"][0], deck["pts"][-1]), deck["ends_h"]):
+                self.assertAlmostEqual(h, 194.0 + y / 50, delta=0.15)
+            ys = [p[1] for p in deck["pts"]]
+            self.assertLess(min(ys), -4)
+            self.assertGreater(max(ys), 4)
+            self.assertLess(max(ys) - min(ys), 20)
+        on = structures.OnLevels([dict(d, level=1) for d in decks],
+                                 {"0_0": [{"kind": "bridge", "level": 1, "polys": [[list(box(-4, -8, 4, 8).exterior.coords)]]}]})
+        got = on.rails("0_0", [{"kind": "tram", "pts": [[-2.0, -80.0], [-2.0, 80.0]]}])
+        self.assertEqual({r["level"] for r in got}, {1})
+        self.assertTrue(all(r.get("cut") for r in got))  # (for tram_ribbons)
+        # (In its own bed, which the map draws as a street.)
+        bed = {"trambed": [[list(box(-4, -80, 4, 80).exterior.coords)]], "bridge": []}
+        got = on.rails("0_0", [{"kind": "tram", "pts": [[-2.0, -80.0], [-2.0, 80.0]]}], bed)
+        self.assertEqual({r["level"] for r in got}, {1})
+        # (An untagged tram under another deck is still on the ground.)
+        other = structures.OnLevels([{"kind": "bridge", "level": 1, "hw": "primary", "pts": [[-40.0, 0.0], [40.0, 0.0]]}],
+                                    {"0_0": [{"kind": "bridge", "level": 1, "polys": [[list(box(-40, -8, 40, 8).exterior.coords)]]}]})
+        self.assertEqual(other.rails("0_0", [{"kind": "tram", "pts": [[-2.0, -80.0], [-2.0, 80.0]]}]), [])
+
+    def test_footway_subway_under_a_level_street_with_trams_stays(self):
+        foot = {"id": 7, "kind": "tunnel", "hw": "footway", "w": 3.0, "pts": [[-5, 0], [5, 0]]}
+        dropped, decks = structures.cuttings([foot], {}, lambda xs, ys: np.full(len(xs), 240.0),
+                                             rails=[LineString([(0, -80), (0, 80)])])
+        self.assertEqual((dropped, decks), (set(), []))
+
     def test_tunnel_under_the_ground_stays(self):
         dropped, bridges = structures.cuttings([tunnel(1, [[-20, 0], [20, 0]])], {"a": street("a", [[0, -60], [0, 60]])}, trench(0.5))
         self.assertEqual((dropped, bridges), (set(), []))
