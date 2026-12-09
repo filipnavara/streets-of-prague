@@ -770,7 +770,8 @@ def main() -> None:
                                       scan=ipr_lidar.range_sampler(options["survey_scan"])[0] if options.get("survey_scan") else None,
                                       sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
                                       street_sides=[] if args.walls_on_streets else list(kerbs.values()), scan_streets=not args.no_scan_streets,
-                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)) + dtm_heights.tunnel_portals(rail_ways))
+                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)) + dtm_heights.tunnel_portals(rail_ways),
+            rail_tracks=rail_lines, rail_decks=rail_bridges)
         labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
         faces = surveyed.pop("faces")
         print(f"  survey: {surveyed}")

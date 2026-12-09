@@ -39,6 +39,8 @@ BACK = 1.0  # m: ground coming back up to this near the portal's after the lowes
 GRADE = 0.035  # the steepest a railway climbs: a portal is within this of a deck further on
 AT = 1.5  # m: a railway's end this close to a portal runs on out of it
 ON_DECK = 1.0  # m: a point this close to a stretch of track on a bridge is on it
+DECK_JOIN = 10.0  # m: a tunnel carried out to this near a deck runs on to the deck (extend)
+DECK_ALONG = 4.0  # m: on a deck this far along is on it, not passing under a bridge
 DECK_NEAR = 6.0  # m: a deck this near the portal along the track is what the tunnel comes out onto
 MOUTH = 8.0  # m: portals this close are one mouth, at one height (one_mouth)
 LOOK = 40.0  # m out of a portal that the cutting's floor is looked for (extend)
@@ -199,6 +201,20 @@ def extend(ways, lines, ground, bridges=()):
                 if len(deck_tree.query(near, predicate="within")[0]):
                     w.setdefault("deck_end", {})[end] = True
             cut = buried(track, ground, deck_tree)
+            # Onto a deck a few metres on: the tunnel runs to the deck. Libeň's longer
+            # bore, carried out 20 m to its cutting, stopped 8 m short of its bridge over Na Žertvách, the
+            # next line's abutment 7 m over the track beside it: the lattice has no room
+            # for an open track that short, and it ran through the bank to the deck.
+            # (A deck the track stays on, not a bridge crossing over it.)
+            if deck_tree is not None and cut > 0:
+                fine = np.arange(0.0, min(cut + DECK_JOIN + DECK_ALONG, track.length) + 0.1, 0.25)
+                on = np.zeros(len(fine), dtype=bool)
+                on[deck_tree.query(shapely.line_interpolate_point(track, fine), predicate="within")[0]] = True
+                first = int(np.argmax(on)) if on.any() else None
+                if first is not None and cut <= fine[first] <= cut + DECK_JOIN and on[first:first + int(DECK_ALONG / 0.25)].all() \
+                        and len(on) >= first + int(DECK_ALONG / 0.25):
+                    cut = float(fine[first])
+                    w.setdefault("deck_end", {})[end] = True
             if cut > 0:
                 part = shapely.ops.substring(track, 0.0, cut)
                 new = [[round(x, 2), round(y, 2)] for x, y in list(part.coords)[1:]]

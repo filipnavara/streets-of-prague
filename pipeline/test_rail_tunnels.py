@@ -98,6 +98,14 @@ class ExtendTests(unittest.TestCase):
         rail_tunnels.extend([w], [LineString([(0, 100), (0, 200)])], lambda xs, ys: np.where(np.asarray(ys) < 101, 212.0, 200.0), [deck])
         self.assertEqual(len(w["pts"]), 2)
 
+    def test_carried_out_to_a_few_metres_short_of_its_bridge_it_runs_to_the_bridge(self):
+        # (Libeň's longer bore: the cutting's floor 8 m before the deck over Na Žertvách.)
+        w = way(1, [(0, 0), (0, 100)])
+        deck = LineString([(0, 126), (0, 200)])
+        rail_tunnels.extend([w], [LineString([(0, 100), (0, 200)])], embankment, [deck])
+        self.assertAlmostEqual(w["pts"][-1][1], 125.0, delta=0.5)
+        self.assertTrue(w["deck_end"][-1])
+
     def test_under_a_road_bridge_crossing_the_cutting(self):
         # (Hlavní nádraží's throat, under the magistrála: only the railway's own bridges stop it.)
         w = way(1, [(0, 0), (0, 100)])

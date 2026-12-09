@@ -16,6 +16,7 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
    step, the side, whether it is paved, and the steps' outlines with each side's height.
 2. The surface (`surface`):
    - water flat at its level, and pads (the flat terraces at bridge ends) flat at theirs;
+     the ground over a railway tunnel's mouth (a terrace with "cover") the city pass's;
    - paved ground the 2023 LiDAR as it is; within NEAR m of it on unpaved ground the
      LiDAR smoothed over SMOOTH m (as it is, the grass and hedges beside a street came
      out in scribbles). Without the LiDAR (`--no-lidar`) the city pass's streets;
@@ -684,7 +685,8 @@ class Pass:
         if t is None:
             return None
         tj = self.tile_of(k)
-        pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x}
+        # (And the ground over a railway tunnel's mouth: dtm_heights' `covers`.)
+        pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x or x.get("cover")}
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
                                                self.kerbs.near(t["meta"]["box"]), held_at)

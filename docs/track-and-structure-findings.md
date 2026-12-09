@@ -223,6 +223,37 @@ and 50.10705,14.47971), where tracks 2–3 m apart in height run side by side cl
 the lattice can hold; the cutting's ragged sides at the mouths; the low fascia band left
 at some deck ends. The city hasn't been rebuilt with either rule.
 
+### Libeň's mouths against the aerial photograph (10 December)
+
+The photograph of the north mouths shows a trench with vertical walls: two tracks wide
+at its north end, the east track into its bore at a jog in the east wall, the west
+track on 19 m more to its own. The mouths were in the right places (the longer bore
+carried out 20 m from OSM's portal); four things round them weren't:
+
+- The mesh had pits in the hill over both bores. The lattice's ground over a mouth is
+  dtm_heights' (the LiDAR has the cutting running on under OSM's portal), and
+  `tin_tiles.py` took the LiDAR there. A mouth's terrace is listed with `cover` and its
+  mesh keeps the lattice's ground.
+- The strip over a bore stood at the highest ground in 30 m, not at the hill it comes
+  out of: the shorter bore runs 20 m under a bank 2 m lower than the embankment, and a
+  wall 1.5 m high stood along it. It is the first ground 3 m up that stays level for
+  6 m (`MOUTH_FLAT`), and the plain ground a lattice step beside the strip, within
+  2.5 m of its height, takes it (`MOUTH_BESIDE`).
+- The longer bore stopped 8 m short of its bridge over Na Žertvách, the next line's
+  abutment over the track between. A tunnel carried out to within 10 m of a deck its
+  track stays on runs to the deck (`rail_tunnels.DECK_JOIN`).
+- The trench's sides were the terrain model's ramps. Along each side of the open track
+  out of a mouth, 3 m from its middle, a wall stands for as long as the ground 4 m
+  further out is 2.5 m or more over the track, to the first bridge, and not on the side
+  of another track or of a mouth's own strip (`dtm_heights._rail_cuttings`).
+
+At six other tunnels (Chuchle, Vinohrady, Vítkov east and west, Holešovice, Malešice),
+windows with and without these: breaks, joins and bridges the same or fewer (Vítkov
+west: track breaks over 0.5 m 7 → 3, wave over 0.15 m 2.1 → 0.9 %), cutting walls found
+at five. Still wrong at Libeň: a mound of ground in the shorter bore's mouth, parapet
+stubs at the walls' ends, and the strips over the bores are ballast where the hill
+round them is grass.
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?
