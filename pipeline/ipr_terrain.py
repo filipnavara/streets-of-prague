@@ -52,6 +52,7 @@ import dtm_heights
 import ipr_lidar
 import step_lines
 import structures
+import rail_grade
 import rail_tunnels
 from osm_area import AREAS, OUT
 from ipr_buildings import CACHE, krovak_to_local, search, sheet_names
@@ -544,6 +545,7 @@ def main() -> None:
     ap.add_argument("--no-sunk-kerbs", action="store_true", help="streets over an underpass from the kerbs below too (to compare)")
     ap.add_argument("--no-scan-levels", action="store_true",
                     help="bridges' decks surveyed as ground in the ground under them, and two levels decided without the LiDAR (to compare)")
+    ap.add_argument("--no-rail-grade", action="store_true", help="leave the ground under the railway's tracks as the terrain has it (to compare)")
     ap.add_argument("--no-scan-streets", action="store_true", help="car streets from the survey's kerbs alone, not from the LiDAR's road between them (to compare)")
     ap.add_argument("--no-level", action="store_true", help="car streets from their nearest kerb points, leaning and all, not level across (to compare)")
     ap.add_argument("--survey-companion-decks", action="store_true",
@@ -579,7 +581,7 @@ def main() -> None:
     ox, oy = meta["origin"]
     local = f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m"
     options = {name: getattr(args, name) for name in (
-        "dense", "no_survey", "no_feather", "dmr5g", "shoulder", "walls_on_streets", "valley_nearest", "cut_streets", "no_level", "no_sunk_kerbs", "no_scan_levels", "no_cuttings", "no_scan_streets")}
+        "dense", "no_survey", "no_feather", "dmr5g", "shoulder", "walls_on_streets", "valley_nearest", "cut_streets", "no_level", "no_sunk_kerbs", "no_scan_levels", "no_cuttings", "no_rail_grade", "no_scan_streets")}
     global DENSE_TIN
     DENSE_TIN = args.dense
     if args.ipr_lidar:
@@ -773,6 +775,11 @@ def main() -> None:
         faces = surveyed.pop("faces")
         print(f"  survey: {surveyed}")
         timings.lap("survey")
+    # The ground under the railway's tracks follows them (rail_grade.py): before the
+    # bridges, whose ends read their embankments off it.
+    if rail_lines and not args.no_rail_grade:
+        print(f"  railway formation: {rail_grade.formation(tiles, N, step, gx0, gy0, rail_lines, labels, rail_bridges, outlines, rail_ways, list(streets.values()))}")
+        timings.lap("rail grade")
     # Bridges and tunnels, above and below the bare ground (structures.py).
     way_levels, rail_levels, steep, bridge_pieces = [], [], {}, []
     found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),

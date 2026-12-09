@@ -50,6 +50,7 @@ import ipr_terrain  # noqa: E402
 import layers  # noqa: E402
 import step_lines  # noqa: E402
 import structures  # noqa: E402
+import rail_grade  # noqa: E402
 import rail_tunnels  # noqa: E402
 from ipr_buildings import krovak_to_local, sheet, sheet_name  # noqa: E402
 from osm_area import AREAS, OUT  # noqa: E402
@@ -85,6 +86,7 @@ def main():
     ap.add_argument("--npz", type=Path)
     ap.add_argument("--data", type=Path, help="a map folder for the offline checks (see above)")
     ap.add_argument("--tiles", type=int, default=2, help="tiles either side of the place's own")
+    ap.add_argument("--no-rail-grade", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=value")
     ap.add_argument("--walls", type=Path, help="another terrain_walls.json to try")
     for name in ("cuttings", "level", "feather", "sunk-kerbs", "scan-levels", "scan-streets", "bridges"):
@@ -244,6 +246,8 @@ def main():
     labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
     faces = surveyed.pop("faces")
     print(f"  survey: {surveyed}")
+    if rail_lines and not args.no_rail_grade:
+        print(f"  railway formation: {rail_grade.formation(tiles, N, step, gx0, gy0, rail_lines, labels, rail_bridges, outlines, rail_ways, list(streets.values()))}")
     found, steep, rail_levels = {}, {}, []
     if not args.no_bridges:
         bridge_pieces = []

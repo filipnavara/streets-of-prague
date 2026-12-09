@@ -192,6 +192,37 @@ from the profile and the hill; road and foot tunnels are untouched (Blanka's and
 Žižkov's rules are as they were); the face's top is the highest ground along the way,
 not the hill clear of the mouth to its sides. The city hasn't been rebuilt with it.
 
+### The formation is graded (10 December)
+
+`pipeline/rail_grade.py`, after the survey's rules and before the bridges: each track
+between two junctions gets a smooth line through what the ground says along it (fitted
+to the absolute error, so a pit or a hump is an outlier), and the lattice within 3 m of
+the track takes that height, less and less out to 6 m. The corners of every cell a
+track runs through are the formation's whatever they had: the track in front of Libeň's
+west bore runs in a cutting one lattice column wide, and rode 1 m up its side. Tracks
+side by side share a height only when their lines are within 0.6 m; a ramp beside the
+main line keeps its own. Left alone: stretches whose ground is more than 1.2 m off the
+line (carried there), bridges, tunnels' own tracks, car streets, water, terraces and
+the ground over a bore. `--no-rail-grade` builds without it.
+
+Windows built with and without it (lattice alone, 250–300 m round each place):
+
+| | wave over 0.15 m | grade over 3 % | beside-track over 0.3 m |
+|---|---|---|---|
+| Libeň | 9.2 → 1.6 % | 1.0 → 0.9 % | 4.9 → 3.2 % |
+| Michle yard | 5.9 → 1.4 % | 14.1 → 13.6 % | 2.9 → 2.7 % |
+| Hlubočepy | 11.0 → 1.7 % | 15.6 → 13.5 % | 6.1 → 5.0 % |
+| Hlavní nádraží | 6.7 → 0.5 % | 2.8 → 2.2 % | 3.1 → 1.4 % |
+
+Breaks and joins in `check-rails` and `check-bridge-decks` are the same at all four
+(Libeň: none; "off its deck" 4 → 1 m). The grade figures at Michle and Hlubočepy are
+the carried stretches and seams, which this doesn't touch.
+
+Still wrong round Libeň: two waves of 0.7–0.8 m north of Na Žertvách (50.10641,14.47994
+and 50.10705,14.47971), where tracks 2–3 m apart in height run side by side closer than
+the lattice can hold; the cutting's ragged sides at the mouths; the low fascia band left
+at some deck ends. The city hasn't been rebuilt with either rule.
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?
