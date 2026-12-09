@@ -33,6 +33,37 @@ mkdirSync(out, { recursive: true });
 const index = JSON.parse(readFileSync(`${dir}index.json`, 'utf8')), { n, step, unit } = index.terrain;
 const selected = options['--tiles']?.split(',');
 
+// Where the segments of the outlines ([rings][]) cross each other inside both: the points.
+// (Segments sharing an end, or touching end to segment, are left to `noded`.)
+function crossings(outlines, size = 4) {
+  const segs = [], grid = new Map(), out = [];
+  for (const rings of outlines) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    if (a[0] !== b[0] || a[1] !== b[1]) segs.push([a, b]);
+  }
+  segs.forEach(([a, b], s) => {
+    for (let cx = Math.floor(Math.min(a[0], b[0]) / size); cx <= Math.floor(Math.max(a[0], b[0]) / size); cx++)
+      for (let cy = Math.floor(Math.min(a[1], b[1]) / size); cy <= Math.floor(Math.max(a[1], b[1]) / size); cy++) {
+        const c = `${cx},${cy}`;
+        if (!grid.has(c)) grid.set(c, []);
+        grid.get(c).push(s);
+      }
+  });
+  const done = new Set();
+  for (const list of grid.values()) for (let p = 0; p < list.length; p++) for (let q = p + 1; q < list.length; q++) {
+    const s = Math.min(list[p], list[q]), u = Math.max(list[p], list[q]), id = `${s}|${u}`;
+    if (s === u || done.has(id)) continue;
+    done.add(id);
+    const [a, b] = segs[s], [c, d] = segs[u];
+    const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1], den = rx * sy - ry * sx;
+    if (Math.abs(den) < 1e-12) continue;
+    const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den, v = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+    const lenA = Math.hypot(rx, ry), lenB = Math.hypot(sx, sy), m = 1e-3;
+    if (t * lenA > m && (1 - t) * lenA > m && v * lenB > m && (1 - v) * lenB > m) out.push([a[0] + rx * t, a[1] + ry * t]);
+  }
+  return out;
+}
+
 let count = 0;
 for (const f of selected ? selected.map((k) => `${k}.json`) : readdirSync(`${dir}tiles`)) {
   if (!/^\d+_\d+\.json$/.test(f)) continue;
@@ -70,11 +101,16 @@ for (const f of selected ? selected.map((k) => `${k}.json`) : readdirSync(`${dir
   // there, a point every few centimetres between them (the tram's ramp by Mezi Vodami and
   // the foot beside it), which the mesh couldn't keep as edges.
   const corners = new Map(), cell = (x, y) => `${Math.floor(x)},${Math.floor(y)}`;
-  for (const rings of sides?.outlines ?? []) for (const ring of rings) for (const p of ring) {
+  const corner = (p) => {
     const c = cell(p[0], p[1]);
     if (!corners.has(c)) corners.set(c, []);
     corners.get(c).push(p);
-  }
+  };
+  for (const rings of sides?.outlines ?? []) for (const ring of rings) for (const p of ring) corner(p);
+  // And where two outlines cross between corners, a corner of both: a bridge's pad laid
+  // over a terrace's edge crossed it mid-segment, neither line had a point there, and the
+  // mesh left slits up to 10 m high where the three sides met (Palackého most's ends).
+  for (const p of crossings(sides?.outlines ?? [])) corner(p);
   const noded = (a, b) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy, on = [];
     if (L2 < 1e-12) return [a, b];
