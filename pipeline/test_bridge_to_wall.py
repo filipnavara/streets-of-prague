@@ -45,6 +45,20 @@ class ToWall(unittest.TestCase):
         far = box(-2, 30 + structures.WALL_REACH + 1, 10, 60)
         self.assertTrue(carried(201.2, far).equals(box(0, 0, 8, 30)))
 
+    def test_the_scans_give_the_walls_top_where_the_lattice_reads_it_low(self):
+        # The lattice put the ramp's top by its end at 195.8 m, the scans at 200.7 m.
+        def scan(xs, ys):
+            ys = np.asarray(ys, float)
+            return np.where(ys >= 31.5, 201.2, np.nan)
+        poly = box(0, 0, 8, 30)
+        low = structures.to_wall(poly, deck, ground(196.0), np.array([0.0, 1.0]), ([RAMP], STRtree([RAMP])))
+        self.assertTrue(low.equals(poly), "(the lattice alone)")
+        out = structures.to_wall(poly, deck, ground(196.0), np.array([0.0, 1.0]), ([RAMP], STRtree([RAMP])), scan)
+        self.assertTrue(out.contains(Point(4.0, 31.0)))
+        blind = structures.to_wall(poly, deck, ground(196.0), np.array([0.0, 1.0]), ([RAMP], STRtree([RAMP])),
+                                   lambda xs, ys: np.full(np.shape(xs), np.nan))
+        self.assertTrue(blind.equals(poly), "too little seen: the lattice")
+
     def test_without_terraces_nothing_changes(self):
         poly = box(0, 0, 8, 30)
         self.assertIs(structures.to_wall(poly, deck, ground(201.2), np.array([0.0, 1.0]), None), poly)

@@ -1275,7 +1275,7 @@ class Piece:
         self.tracks = []
 
 
-def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None, tops=None):
+def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None, tops=None, track_scan=None):
     """The pieces: every way on its own (its width wide), and every man_made=bridge
     outline (`outlines`), at the height of the ways on it or, with none, from its ends.
     Returns pieces and groups (lists of pieces that must share a level: an outline and
@@ -1449,7 +1449,7 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
         axis, c = _long_axis(poly)
         on_track = []
         is_rail = track_ends(poly, axis, c, ground, tracks, on_track) is not None
-        rail = own_profile(poly, ground, decks, road_tree, tracks, elsewhere=elsewhere) if is_rail and on else None
+        rail = own_profile(poly, ground, decks, road_tree, tracks, elsewhere=elsewhere, scan=track_scan) if is_rail and on else None
         off = []
         if rail is not None:
             span = max(math.dist(*poly.minimum_rotated_rectangle.exterior.coords[k:k + 2]) for k in range(2))
@@ -1505,9 +1505,9 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
                 groups.append([piece])
                 group_of[id(piece)] = groups[-1]
         else:
-            height = own_profile(poly, ground, decks, road_tree, tracks, trams, elsewhere)
+            height = own_profile(poly, ground, decks, road_tree, tracks, trams, elsewhere, track_scan)
             if not is_rail:  # (a railway's deck is carried on along its tracks instead: own_profile, track_ends)
-                poly = to_wall(poly, height, ground, axis, tops)
+                poly = to_wall(poly, height, ground, axis, tops, track_scan)
             piece = Piece("bridge", poly, height)
             piece.tracks = on_track if is_rail else []
             out.append(piece)
@@ -1780,7 +1780,7 @@ def _to_deck(lines, tree, line, s0, way, h, ground, budget, start=None):
     return paths
 
 
-def track_pads(pieces, lines, ground, streets=(), tops=None, on_bridge=None):
+def track_pads(pieces, lines, ground, streets=(), tops=None, on_bridge=None, scan=None):
     """Where a tram track runs off a bridge's deck onto ground that's off the
     deck's height for a few metres only (a notch: the bridge drawn short of its abutment,
     the terrain model's slope down into the cutting it crosses running on past it): the
@@ -1800,7 +1800,8 @@ def track_pads(pieces, lines, ground, streets=(), tops=None, on_bridge=None):
     and a pad there put a step at each of the pad's ends. Nor an end on a wall's top at the
     deck's height (`tops`, as to_wall has them): the lattice reads that top low by its
     edge, and a pad at the tram's ramp by Mezi Vodami cut across the ramp's end wall and
-    the ground under the deck, with no walls of its own (29 cracks up to 6.9 m). Nor over a
+    the ground under the deck, with no walls of its own (29 cracks up to 6.9 m); `scan`: as
+    terrace_top, for that top. Nor over a
     car street passing under the deck's end (_passes_under), which keeps PAD_CLEAR clear as
     pads() keeps it. Overlapping pads at about one height are joined into one (joined_pads),
     and ipr_terrain cuts the streets' own pads out of them (off_streets). With `on_bridge`
@@ -1834,7 +1835,7 @@ def track_pads(pieces, lines, ground, streets=(), tops=None, on_bridge=None):
                     first = _onward(lines, lines_tree, line, s0, way, 0.5)
                     if not len(first) or abs(float(ground(first[:, 0], first[:, 1])[0]) - h) <= STEP:
                         continue
-                    if on_wall_top(first[0], h, tops, ground):
+                    if on_wall_top(first[0], h, tops, ground, scan):
                         continue
                     # (Out to where the ground meets the deck and stays with it 2 m on: not a
                     # sliver of the other track's pad, with the cutting's floor carrying on past
@@ -2165,36 +2166,44 @@ def terrace_tree(terraces):
 
 WALL_REACH = 8.0  # m past the end of a bridge outline with no street on it, along it, where the wall it comes off is looked for
 WALL_MEET = 1.0  # m: that wall's top this near the deck's height (the 4 m lattice reads it 0.5–0.8 m low at Mezi Vodami)
+WALL_SCAN = 10  # points (1 m apart) of a terrace's top the scans must read for terrace_top to take theirs
 WALL_TOP = 8.0  # m round where an end meets a terrace: its top's height there (the lattice smears its edge over a cell)
 
 
-def terrace_top(poly, at, ground):
+def terrace_top(poly, at, ground, scan=None):
     """A terrace's top near `at`: the upper quartile of its ground within WALL_TOP m (the
-    lattice smears its edge over a cell, so the points by the edge read low)."""
+    lattice smears its edge over a cell, so the points by the edge read low). `scan(xs,
+    ys)`: the ground where the LiDAR and the surface model agree, else NaN; where it reads
+    WALL_SCAN of the points, theirs. (The lattice put the top of the tram's ramp by Mezi
+    Vodami at 195.8 m there, the scans at 200.7 m.)"""
     area = poly.intersection(shapely.Point(at).buffer(WALL_TOP))
     if area.is_empty:
         return np.nan
     x0, y0, x1, y1 = area.bounds
     gx, gy = np.meshgrid(np.arange(x0, x1 + 0.01, 1.0), np.arange(y0, y1 + 0.01, 1.0))
     ok = shapely.contains_xy(area, gx, gy)
+    if scan is not None and ok.any():
+        seen = np.asarray(scan(gx[ok], gy[ok]), float)
+        if np.isfinite(seen).sum() >= WALL_SCAN:
+            return float(np.nanpercentile(seen, 75))
     hs = ground(gx[ok], gy[ok]) if ok.any() else np.array([np.nan])
     return float(np.nanpercentile(hs, 75)) if np.isfinite(hs).any() else np.nan
 
 
-def on_wall_top(at, h, tops, ground):
+def on_wall_top(at, h, tops, ground, scan=None):
     """Whether the point `at` lies on a terrace of `tops` ((polygons, STRtree)) whose top is
     no more than WALL_MEET under `h`: a deck's end on the wall it comes off, however low the
     lattice reads that wall's top by its edge. (Or over it: the lattice put the top of the
     ramp at the deck's north end by Mezi Vodami 1.1 m over the deck, and a pad at the deck's
-    height cut into it.)"""
+    height cut into it.) `scan`: as terrace_top."""
     if not tops or tops[1] is None:
         return False
     p = shapely.Point(at)
-    return any(tops[0][k].distance(p) < 0.3 and terrace_top(tops[0][k], at, ground) >= h - WALL_MEET
+    return any(tops[0][k].distance(p) < 0.3 and terrace_top(tops[0][k], at, ground, scan) >= h - WALL_MEET
                for k in tops[1].query(p.buffer(0.3)))
 
 
-def to_wall(poly, height, ground, axis, tops):
+def to_wall(poly, height, ground, axis, tops, scan=None):
     """A bridge outline with no street or railway on it (`height` its deck's), carried on
     along its long axis to the wall it comes off, where the map ends it short of that: the
     tram's bridge by Mezi Vodami ended 1.5–3.6 m in front of its ramp's end, with the street
@@ -2203,7 +2212,7 @@ def to_wall(poly, height, ground, axis, tops):
     the 4 m lattice smears them. At each end, across its width: from where the ground under
     the end lies STEP or more below the deck, on to the first terrace within WALL_REACH whose
     top (round where the end meets it) is within WALL_MEET of the deck. (A railway's deck is
-    carried on along its tracks instead: own_profile and track_ends.)"""
+    carried on along its tracks instead: own_profile and track_ends.) `scan`: as terrace_top."""
     if not tops or tops[1] is None:
         return poly
     polys, tree = tops
@@ -2218,7 +2227,7 @@ def to_wall(poly, height, ground, axis, tops):
 
     def top_of(k, at):
         if (k, round(at[0]), round(at[1])) not in level:
-            level[(k, round(at[0]), round(at[1]))] = terrace_top(polys[k], at, ground)
+            level[(k, round(at[0]), round(at[1]))] = terrace_top(polys[k], at, ground, scan)
         return level[(k, round(at[0]), round(at[1]))]
 
     for sgn in (1.0, -1.0):
@@ -2258,6 +2267,7 @@ def to_wall(poly, height, ground, axis, tops):
 
 TRACK_ALONG = 0.9  # |cos| between a track and a bridge outline's long axis for it to run along it
 TRACK_SPAN = 0.6  # of the outline's length a track must run over for it to be the bridge's
+TRACK_SCAN = 3  # points of a track's embankment the scans must read for track_ends to take theirs
 TRACK_OUT = (3.0, 12.0)  # m beyond the outline along a track where its embankment's ground is read
 # of the outline's length at either end where a track comes off it through that end; one
 # leaving through its side further in (a branch) comes off down the bridge's middle
@@ -2266,7 +2276,7 @@ TRACK_END = 0.2
 TRACK_UNDER = 3.0
 
 
-def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None):
+def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None, scan=None):
     """Where a railway runs along a bridge outline (`tracks`: (lines, tree)), the heights
     of its embankments at the outline's two ends: (along the axis from `c`, height) at
     each, or None. The ground under the track TRACK_OUT beyond the outline, where the
@@ -2276,7 +2286,14 @@ def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None):
     track along the outline. `elsewhere(pts, poly)`: which of the points are on another
     bridge's outline: there the track runs on onto that bridge, and the ground under it
     isn't its embankment (at Florenc a railway bridge's end read the street under the
-    viaduct it runs on onto, 188 m, 7.8 m under IPR's deck and the track's other end)."""
+    viaduct it runs on onto, 188 m, 7.8 m under IPR's deck and the track's other end).
+    `scan(xs, ys)`: the ground where the LiDAR and the surface model agree, else NaN (a
+    deck, a car, a tree: ipr_terrain.agreed_scans); where it reads TRACK_SCAN points or
+    more of the embankment, its heights alone. The lattice's 4 m smear a narrow walled
+    ramp's top down to the street beside it, and where the map draws the bridge short of
+    the ramp the track crosses the street under the deck's end first: the tram's bridge by
+    Mezi Vodami came off the ramp at 195.7 m, its top 200.7 m, and its trams sank 4.6 m
+    into the deck."""
     if not tracks or tracks[1] is None:
         return None
     lines, tree = tracks
@@ -2309,6 +2326,10 @@ def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None):
                 if elsewhere is not None and len(pts):
                     pts = pts[~elsewhere(pts, poly)]
                 hs = ground(pts[:, 0], pts[:, 1]) if len(pts) else np.array([])
+                if len(pts) and scan is not None:
+                    seen = np.asarray(scan(pts[:, 0], pts[:, 1]), float)
+                    if np.isfinite(seen).sum() >= TRACK_SCAN:
+                        hs = seen
                 ok = ~np.isnan(hs)
                 # (Only through the outline's ends: at Vysočany branches leave the bridge's
                 # side over the valley, 206 m, and outvoted the main tracks' embankment at its
@@ -2416,12 +2437,12 @@ def _long_axis(poly):
     return axis / (np.hypot(*axis) or 1), np.array(poly.centroid.coords[0])
 
 
-def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhere=None):
+def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhere=None, scan=None):
     """A bridge outline with no street on it (a railway bridge, say): level between
     the heights of its two ends (where it meets streets and paths, or where a railway
     or tram tracks along it come off it onto the ground), along its long axis, and on
     IPR's deck where IPR has one. `trams`: the tram lines, as `tracks`; `elsewhere`: as
-    track_ends."""
+    track_ends, as `scan`."""
     axis, c = _long_axis(poly)
     ring = poly.exterior.buffer(3).exterior
     pts = np.array([ring.interpolate(d).coords[0] for d in np.arange(0, ring.length, 2.0)])
@@ -2445,7 +2466,7 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhe
     # A railway along it: its ends are where the track comes off it, not where streets
     # pass near (those may run under it: the Semmering's lower viaduct over Hlubočepy
     # was laid at the valley's floor, 22 m under the track at either end).
-    on_track = track_ends(poly, axis, c, ground, tracks, elsewhere=elsewhere)
+    on_track = track_ends(poly, axis, c, ground, tracks, elsewhere=elsewhere, scan=scan)
     if on_track is not None:
         ends_t, ends_h = on_track
     # A tram's bridge the same: where its tracks come off it onto the street. And with
@@ -2455,7 +2476,7 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhe
     # in the road bridge crossing over it), 10-25 m over the streets the tracks run on into
     # at either end. IPR's faces still give its height point by point, near the line
     # between its ends.
-    by_trams = on_track is None and (on_tram := track_ends(poly, axis, c, ground, trams, elsewhere=elsewhere)) is not None
+    by_trams = on_track is None and (on_tram := track_ends(poly, axis, c, ground, trams, elsewhere=elsewhere, scan=scan)) is not None
     if by_trams:
         ends_t, ends_h = on_tram
 
@@ -3200,7 +3221,7 @@ def ramps_per_tile(all_pieces, tile_boxes):
 
 
 def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None,
-          shallow=None, shallow_out=None, trams=(), pieces_out=None, tops=()):
+          shallow=None, shallow_out=None, trams=(), pieces_out=None, tops=(), track_scan=None):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -3219,6 +3240,8 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     (dtm_heights), as polygons, that a bridge outline's end is carried on to (to_wall).
     `trams`: the tram lines (own_profile: the ends of a bridge of their own).
     `pieces_out`: an optional list that gets the pieces, with their levels (see track_pads).
+    `track_scan(xs, ys)`: the ground where the LiDAR and the surface model agree (else NaN),
+    for the embankments at a railway's or a tram's bridge's ends (track_ends).
     """
     ways = merge_ways(ways)
     companions = [w for w in ways if w.get("survey_sources")]
@@ -3245,7 +3268,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
         lines = [g for g in getattr(merged, "geoms", [merged]) if g is not None and g.geom_type == "LineString"] if merged is not None else []
         return lines, STRtree(lines) if lines else None
     all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, joined(tracks), joined(trams),
-                                (list(tops), STRtree(list(tops))) if tops else None)
+                                (list(tops), STRtree(list(tops))) if tops else None, track_scan)
     survey_ids = {w["id"] for w in companions}
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)

@@ -806,12 +806,13 @@ def main() -> None:
         timings.lap("survey")
     # Bridges and tunnels, above and below the bare ground (structures.py).
     way_levels, rail_levels, steep, shallow_out, bridge_pieces = [], [], {}, [], []
+    track_scan = agreed_scans(local) if options.get("survey_scan") else None  # (the ends of tram and railway decks: track_ends, to_wall)
     found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
                              scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
                              shallow=shallow, shallow_out=shallow_out, trams=tram_rails, pieces_out=bridge_pieces,
-                             tops=structures.terrace_polygons(terraces))
+                             tops=structures.terrace_polygons(terraces), track_scan=track_scan)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -834,7 +835,7 @@ def main() -> None:
         merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None
         track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
         on_tracks = structures.track_pads(bridge_pieces, track_lines, sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()),
-                                               structures.terrace_tree(terraces), unary_union(tram_bridges))
+                                               structures.terrace_tree(terraces), unary_union(tram_bridges), track_scan)
         on_tracks = structures.off_streets(on_tracks, street_pads)
         print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
         for n_pad, (pad, height) in enumerate(on_tracks + street_pads):

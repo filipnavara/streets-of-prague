@@ -234,17 +234,19 @@ def main():
     found, steep, way_levels = {}, {}, []
     if not args.no_bridges:
         bridge_pieces = []
+        track_scan = ipr_terrain.agreed_scans(local) if args.survey_scan else None  # (as ipr_terrain)
         found = structures.build(ways, structures.layered_outlines(outlines, raised), roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=way_levels, ramps_out=steep, streets=[line for line, _ in streets.values()],
                                  floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, trams=tram_rails, pieces_out=bridge_pieces,
-                                 tops=structures.terrace_polygons(terraces))
+                                 tops=structures.terrace_polygons(terraces),
+                                 track_scan=track_scan)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         street_pads = structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))
         merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None  # (trams only, as ipr_terrain)
         track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
         on_tracks = structures.track_pads(bridge_pieces, track_lines, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()),
-                                               structures.terrace_tree(terraces), unary_union(tram_bridges))
+                                               structures.terrace_tree(terraces), unary_union(tram_bridges), track_scan)
         on_tracks = structures.off_streets(on_tracks, street_pads)
         print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
         for n_pad, (pad, height) in enumerate(on_tracks + street_pads):
