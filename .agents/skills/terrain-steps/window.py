@@ -249,7 +249,8 @@ def main():
                                                structures.terrace_tree(terraces), unary_union(tram_bridges), track_scan)
         on_tracks = structures.off_streets(on_tracks, street_pads)
         print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
-        for n_pad, (pad, height) in enumerate(on_tracks + street_pads):
+        # (Together, where they meet at a deck's end at about one height: structures.joined_pads.)
+        for n_pad, (pad, height) in enumerate(structures.joined_pads(on_tracks + street_pads, gap=structures.PAD_GAP)):
             bx0, by0, bx1, by1 = pad.bounds
             for i in range(math.floor((bx0 - gx0) / T), math.floor((bx1 - gx0) / T) + 1):
                 for j in range(math.floor((by0 - gy0) / T), math.floor((by1 - gy0) / T) + 1):

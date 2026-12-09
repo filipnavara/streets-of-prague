@@ -131,6 +131,31 @@ class JoinedTests(unittest.TestCase):
     def test_pads_far_apart_in_height_stay_apart(self):
         self.assertEqual(len(structures.joined_pads([(box(0, 0, 4, 2), 197.0), (box(2, 0, 6, 2), 199.0)])), 2)
 
+    def test_pads_side_by_side_at_one_height_are_one_with_the_gap_closed(self):
+        # Palackého most's west end: pads side by side over the drop to the embankment road
+        # under the deck, one pair 1.4 m apart (a notch 4 m deep between them), each meeting
+        # the next along an edge with slits in the mesh where three met.
+        pads = [(box(0, 0, 5, 6), 197.36), (box(0, 7.4, 4, 12), 197.48), (box(4, 7.4, 6, 10), 197.35), (box(20, 0, 24, 2), 197.4)]
+        out = structures.joined_pads(pads, gap=structures.PAD_GAP)
+        self.assertEqual(len(out), 2)
+        one = out[0][0]
+        self.assertTrue(one.contains(Point(2, 6.7)), "the notch between them filled")
+        self.assertTrue(one.contains(Point(5.5, 8)))
+        self.assertAlmostEqual(one.bounds[0], 0.0, places=6, msg="square corners, no further than the pads")
+        self.assertEqual(tuple(round(v, 6) for v in one.bounds), (0.0, 0.0, 6.0, 12.0), "no further than the pads")
+        self.assertAlmostEqual(out[0][1], (197.36 * 30 + 197.48 * 18.4 + 197.35 * 5.2) / 53.6, places=2)
+        self.assertEqual(len(structures.joined_pads(pads[:2])), 2, "(without a gap: only those that overlap)")
+
+    def test_a_joined_pad_s_narrow_bays_are_filled_and_wide_ones_kept(self):
+        # A notch 2.5 m across between the street's pad and the tracks' (Palackého most),
+        # and a bay 6 m across that a lattice cell can hold (a path down beside the end).
+        street, tracks = box(0, 6, 5, 12), box(2.5, 0, 5, 6)
+        out = structures.joined_pads([(street, 197.36), (tracks, 197.4)], gap=structures.PAD_GAP)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0][0].contains(Point(2.0, 4.0)), "the notch")
+        wide = structures.joined_pads([(box(0, 8, 10, 12), 197.36), (box(8, 0, 10, 8), 197.4)], gap=structures.PAD_GAP)
+        self.assertFalse(wide[0][0].contains(Point(3, 3)), "the wide bay")
+
     def test_the_street_s_own_pad_is_cut_out(self):
         out = structures.off_streets([(box(0, 0, 10, 2), 197.48)], [(box(6, -1, 12, 3), 197.36)])
         self.assertEqual(len(out), 1)

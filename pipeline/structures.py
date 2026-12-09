@@ -1707,6 +1707,8 @@ def pads(ways, streets=(), clear=None, ground=None):
 
 PASS_ANGLE = 30.0  # degrees between a car street and a track off a deck's end that make it one passing under (see _passes_under)
 PAD_LEVEL = 0.3  # m between two track pads' heights that overlap and are joined into one (see joined_pads)
+PAD_GAP = 2.0  # m (half a lattice cell) between two pads at about one height that are joined into one, the gap closed (see joined_pads)
+PAD_BAY = 2.0  # m: a joined pad's bays narrower than a lattice cell (the widest circle in them under this radius) are filled (see joined_pads)
 TRACK_PAD = 1.6  # m either side of a track that its pad reaches
 TRACK_NOTCH = 16.0  # m: the longest notch in the ground past a deck's end a track's pad fills
 TRACK_LOOK = 20.0  # m on past the deck's end where the ground is read for it
@@ -1900,12 +1902,19 @@ def off_streets(track, street):
     return out
 
 
-def joined_pads(pads, level=PAD_LEVEL):
+def joined_pads(pads, level=PAD_LEVEL, gap=0.0):
     """[(polygon, height)] with the pads that overlap and lie within `level` of each other's
     height joined into one, at their mean height weighted by area: the tracks off a deck's
     end past a switch each had their own, and five strips over each other at Palackého
     most's end left their edges over the drop under the deck without walls (82 cracks,
-    up to 6.5 m)."""
+    up to 6.5 m). With `gap`, those up to `gap` m apart too, the gap between them closed:
+    ipr_terrain joins the streets' pads and the tracks' this way (PAD_GAP). At Palackého
+    most's west end, four of them side by side over the 6 m drop to the embankment road
+    under the deck, 0.14 m apart in height and one pair 1.4 m apart, left slits where their
+    edges met (41 cracks, up to 6.4 m) and a notch by the tracks 4 m deep. And then the
+    bays in its outline narrower than a lattice cell (PAD_BAY) filled: the lattice can't
+    hold them, and a cell across the drop smeared it into the street beside the pad (the
+    notch, 2.5 m across between the street's pad and the tracks')."""
     pads = list(pads)
     joined = True
     while joined and len(pads) > 1:
@@ -1913,15 +1922,28 @@ def joined_pads(pads, level=PAD_LEVEL):
         for a in range(len(pads)):
             for b in range(a + 1, len(pads)):
                 (pa, ha), (pb, hb) = pads[a], pads[b]
-                if abs(ha - hb) <= level and pa.intersects(pb):
+                if abs(ha - hb) <= level and (pa.intersects(pb) or (gap > 0 and pa.distance(pb) <= gap)):
                     h = (ha * pa.area + hb * pb.area) / (pa.area + pb.area)
-                    pads[a] = (unary_union([pa, pb]), h)
+                    both = unary_union([pa, pb])
+                    if gap > 0:  # (closed: grown and shrunk back, square-cornered)
+                        both = both.union(both.buffer(gap / 2, join_style="mitre").buffer(-gap / 2, join_style="mitre"))
+                    pads[a] = (both, h)
                     del pads[b]
                     joined = True
                     break
             if joined:
                 break
+    if gap > 0:
+        pads = [(filled_bays(poly), h) for poly, h in pads]
     return pads
+
+
+def filled_bays(poly, radius=PAD_BAY):
+    """`poly` with the bays in its outline (what its convex hull has more) filled where the
+    widest circle in one has a radius under `radius`."""
+    bays = [g for g in shapely.get_parts(poly.convex_hull.difference(poly))
+            if g.geom_type == "Polygon" and g.area > 0.01 and shapely.maximum_inscribed_circle(g).length < radius]
+    return unary_union([poly, *bays]) if bays else poly
 
 
 def pit(area, height, ground, step=2.0):
