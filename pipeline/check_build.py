@@ -17,7 +17,11 @@ the meshes take two hours to find out otherwise.
   with both terrain layers (pipeline/.cache/layers/<area>/terrain.json, December 2026 on),
   the tunnel ways left on the ground by id, and the ways whose level changed sides.
 
-`targets` (after tin-target.mjs): the targets' heights where two of them share an edge.
+`targets` (after tin-target.mjs): the targets' heights where two of them share an edge, but
+not within TARGET_WALL of a wall's line in either target: a wall crossing the edge at a slant
+falls in neighbouring cells of the two targets' grids, and the gap there is the wall's whole
+height though the meshes, which follow the line itself, meet (51_44 / 52_44, 4.75 m, December
+2026). check-tin-seams.mjs leaves out its points by a wall's line the same way.
 
 Prints what it found; exits 1 where something moved that the build didn't mean to move
 (unless --waive), 0 otherwise.
@@ -40,6 +44,7 @@ COUNTS = ("retaining_walls", "wall_tops", "retaining_metres", "wall_points", "ba
 EDGE = 0.05  # m: two tiles' heights at a shared edge point further apart than this
 SHIFT = 0.5  # m: a bridge's or tunnel's height moved further than this
 TARGET_EDGE = 0.1  # m: the same for the targets
+TARGET_WALL = 0.75  # m from a wall's line: a target's edge cell left out (WALL_NEAR in check-tin-seams.mjs)
 
 
 def terrain_counts(log: Path) -> dict:
@@ -220,6 +225,45 @@ def check_terrain(args) -> bool:
     return ok
 
 
+def wall_segments(lines, lengths) -> np.ndarray:
+    """A target's walls as segments (x0, y0, x1, y1): the pieces of its outlines (tin_tiles'
+    `lines`, x, y and the two sides' heights a point, `lengths` points a line) with a wall
+    (a rise of STEP_REAL or more) at either end."""
+    import tin_tiles
+    if not len(lines):
+        return np.zeros((0, 4))
+    wall = np.abs(lines[:, 2] - lines[:, 3]) >= tin_tiles.STEP_REAL
+    cut = np.cumsum(lengths)[:-1] if lengths else []
+    out = []
+    for pts, w in zip(np.split(lines[:, :2], cut), np.split(wall, cut)):
+        if len(pts) == 1 and w[0]:
+            out.append(np.c_[pts, pts])
+        elif len(pts) > 1:
+            on = w[:-1] | w[1:]
+            out.append(np.c_[pts[:-1][on], pts[1:][on]])
+    return np.concatenate(out) if out else np.zeros((0, 4))
+
+
+def near_wall(pts, segs, d=TARGET_WALL) -> np.ndarray:
+    """Which of the points lie within `d` of one of the segments."""
+    out = np.zeros(len(pts), bool)
+    if not len(segs) or not len(pts):
+        return out
+    lo, hi = pts.min(0) - d, pts.max(0) + d
+    segs = segs[(np.maximum(segs[:, 0], segs[:, 2]) >= lo[0]) & (np.minimum(segs[:, 0], segs[:, 2]) <= hi[0])
+                & (np.maximum(segs[:, 1], segs[:, 3]) >= lo[1]) & (np.minimum(segs[:, 1], segs[:, 3]) <= hi[1])]
+    for s in np.array_split(segs, max(1, len(segs) // 256)):
+        if not len(s):
+            continue
+        a, ab = s[:, :2], s[:, 2:] - s[:, :2]
+        ll = np.maximum((ab * ab).sum(1), 1e-12)
+        ap = pts[:, None, :] - a[None]
+        t = np.clip((ap * ab[None]).sum(2) / ll[None], 0, 1)
+        dd = ((ap - t[..., None] * ab[None]) ** 2).sum(2)
+        out |= (dd <= d * d).any(1)
+    return out
+
+
 def check_targets(args) -> bool:
     import tin_tiles
     tdir = args.new
@@ -232,7 +276,17 @@ def check_targets(args) -> bool:
         # memory and its disk out of room for the swap, 8 December 2026.)
         if (d, k) not in cache:
             t = tin_tiles.read_target(d, k)
-            cache[(d, k)] = None if t is None else {"h": t["h"][[0, -1], :].copy(), "cols": t["h"][:, [0, -1]].copy(), "shape": t["h"].shape}
+            if t is None:
+                cache[(d, k)] = None
+            else:
+                ny, nx = t["h"].shape
+                g, (x0, y0) = t["meta"]["grid"], t["meta"]["box"][:2]
+                xs, ys = x0 + np.arange(nx) * g, y0 + np.arange(ny) * g
+                segs = wall_segments(t["lines"], t["meta"].get("lengths"))
+                near_h = np.array([near_wall(np.c_[xs, np.full(nx, y)], segs) for y in (ys[0], ys[-1])])
+                near_c = np.array([near_wall(np.c_[np.full(ny, x), ys], segs) for x in (xs[0], xs[-1])]).T
+                cache[(d, k)] = {"h": t["h"][[0, -1], :].copy(), "cols": t["h"][:, [0, -1]].copy(), "shape": t["h"].shape,
+                                 "near_h": near_h, "near_cols": near_c}
         return cache[(d, k)]
 
     def edges(d, ks):
@@ -249,6 +303,10 @@ def check_targets(args) -> bool:
                     ea = a[mine[0]][:, mine[1]] if mine[0] == "cols" else a[mine[0]][mine[1]]
                     eb = b[theirs[0]][:, theirs[1]] if theirs[0] == "cols" else b[theirs[0]][theirs[1]]
                     diff = np.abs(ea - eb)
+                    near = "near_" + mine[0]
+                    wa = a[near][:, mine[1]] if mine[0] == "cols" else a[near][mine[1]]
+                    wb = b[near][:, theirs[1]] if theirs[0] == "cols" else b[near][theirs[1]]
+                    diff[wa | wb] = np.nan
                 d_max = float(np.nanmax(diff)) if np.isfinite(diff).any() else 0.0
                 if d_max > TARGET_EDGE:
                     out[(k, nk)] = round(d_max, 2)
