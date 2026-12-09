@@ -41,10 +41,10 @@ class OnLevelsTests(unittest.TestCase):
         self.assertIsNone(on.stretches({"bridge": True, "pts": [[0, 0], [50, 0]]}))
 
     def test_track_is_on_the_deck_it_runs_along_through_the_crossing(self):
-        low = self.on.rails("0_0", [{"kind": "tram", "pts": [[-48, 1], [48, 1]]}])
+        low = self.on.rails("0_0", [{"kind": "tram", "pts": [[-48, 1], [48, 1]], "bridge": True}])
         self.assertEqual([r["level"] for r in low], [1])
         self.assertAlmostEqual(LineString(low[0]["pts"]).length, 96, delta=0.5)
-        high = self.on.rails("0_0", [{"kind": "tram", "pts": [[1, -48], [1, 48]]}])
+        high = self.on.rails("0_0", [{"kind": "tram", "pts": [[1, -48], [1, 48]], "bridge": True}])
         self.assertEqual([r["level"] for r in high], [2])
 
     def test_track_off_the_bridges_and_other_rails_are_left_out(self):
@@ -63,10 +63,10 @@ class OnLevelsTests(unittest.TestCase):
         self.assertEqual(self.on.rails("0_0", rails, street), [])
         # (the bridge's own carriageway is a street too, of the kind "bridge")
         deck = {"bridge": [[[[-60, -4], [60, -4], [60, 4], [-60, 4]]]], "road": []}
-        self.assertEqual([r["level"] for r in self.on.rails("0_0", rails, deck)], [1])
+        self.assertEqual([r["level"] for r in self.on.rails("0_0", [dict(rails[0], bridge=True)], deck)], [1])
 
     def test_track_running_onto_a_bridge_is_cut_where_the_deck_begins(self):
-        got = self.on.rails("0_0", [{"kind": "tram", "pts": [[-80, 0], [-20, 0]]}])
+        got = self.on.rails("0_0", [{"kind": "tram", "pts": [[-80, 0], [-20, 0]], "bridge": True}])
         self.assertEqual(len(got), 1)
         xs = [p[0] for p in got[0]["pts"]]
         self.assertTrue(-54.1 <= min(xs) <= -46 and max(xs) == -20)

@@ -86,7 +86,7 @@ class RoadDeckTests(unittest.TestCase):
     def test_trams_still_run_on_a_road_s_deck(self):
         tiles = {"0_0": [{"kind": "bridge", "level": 1, "polys": [[list(box(0, -15, 200, 15).exterior.coords)]]}]}
         ways = [{"kind": "bridge", "level": 1, "hw": "primary", "pts": [[0.0, 0.0], [200.0, 0.0]]}]
-        got = structures.OnLevels(ways, tiles).rails("0_0", [{"kind": "tram", "pts": [[-20.0, 0.0], [220.0, 0.0]]}])
+        got = structures.OnLevels(ways, tiles).rails("0_0", [{"kind": "tram", "pts": [[-20.0, 0.0], [220.0, 0.0]], "bridge": True}])
         self.assertEqual({r["level"] for r in got}, {1})
 
 
