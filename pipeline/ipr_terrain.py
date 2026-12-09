@@ -682,6 +682,7 @@ def main() -> None:
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
     ground_edges = {}  # the drive and walk edges not on a bridge (deck_ends)
     tram_rails = []  # (an underpass under them stays a tunnel: structures.cuttings)
+    tram_bridges = []  # (the trams OSM tags as on a bridge: structures.track_pads)
     rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
     for i, j, t in layers.tiles(area, meta):
         tiles[(i, j)] = np.full((N + 1, N + 1), np.nan, dtype=np.float32)
@@ -690,6 +691,7 @@ def main() -> None:
         water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
         weirs += t.get("weirs") or []
         tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
+        tram_bridges += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and r.get("bridge") and len(r["pts"]) > 1]
         rail_lines += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
         # The car streets on the ground, kerb to kerb (a tile lists each edge that touches it).
         for e in t.get("drive") or []:
@@ -832,7 +834,7 @@ def main() -> None:
         merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None
         track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
         on_tracks = structures.track_pads(bridge_pieces, track_lines, sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()),
-                                               structures.terrace_tree(terraces))
+                                               structures.terrace_tree(terraces), unary_union(tram_bridges))
         on_tracks = structures.off_streets(on_tracks, street_pads)
         print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
         for n_pad, (pad, height) in enumerate(on_tracks + street_pads):

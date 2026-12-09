@@ -109,6 +109,17 @@ class TrackPadTests(unittest.TestCase):
         pads = structures.track_pads([self.deck], [LineString([(-30, 0), (50, 0)])], cutting(18), [street])
         self.assertTrue(any(poly.contains(Point(14, 0)) for poly, _ in pads))
 
+    def test_none_for_a_track_under_the_deck_rather_than_on_it(self):
+        # Nádraží Hostivař: the trams pass under Průmyslová's bridge, between walls, and
+        # the lattice there reads up towards the deck: a track's pad stood 2.5-5 m over
+        # the floor. Only the trams the map puts on a bridge are on a deck.
+        track = [LineString([(-30, 0), (50, 0)])]
+        self.assertTrue(structures.track_pads([self.deck], track, cutting(18)), "without the tagged tracks, a pad")
+        elsewhere = LineString([(-30, 40), (50, 40)])
+        self.assertEqual(structures.track_pads([self.deck], track, cutting(18), (), None, elsewhere), [])
+        on = structures.track_pads([self.deck], track, cutting(18), (), None, LineString([(-5, 0), (15, 0)]))
+        self.assertEqual(self.pad_at(on, 14), [262.0])
+
 
 class JoinedTests(unittest.TestCase):
     def test_overlapping_pads_at_one_height_are_one(self):

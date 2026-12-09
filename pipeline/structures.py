@@ -1698,7 +1698,7 @@ def _to_deck(lines, tree, line, s0, way, h, ground, budget, start=None):
     return paths
 
 
-def track_pads(pieces, lines, ground, streets=(), tops=None):
+def track_pads(pieces, lines, ground, streets=(), tops=None, on_bridge=None):
     """Where a tram track runs off a bridge's deck onto ground that's off the
     deck's height for a few metres only (a notch: the bridge drawn short of its abutment,
     the terrain model's slope down into the cutting it crosses running on past it): the
@@ -1721,7 +1721,10 @@ def track_pads(pieces, lines, ground, streets=(), tops=None):
     the ground under the deck, with no walls of its own (29 cracks up to 6.9 m). Nor over a
     car street passing under the deck's end (_passes_under), which keeps PAD_CLEAR clear as
     pads() keeps it. Overlapping pads at about one height are joined into one (joined_pads),
-    and ipr_terrain cuts the streets' own pads out of them (off_streets)."""
+    and ipr_terrain cuts the streets' own pads out of them (off_streets). With `on_bridge`
+    (the tracks OSM tags as on a bridge), only a deck a tagged track runs along: at Nádraží
+    Hostivař the trams pass under Průmyslová's bridge on the ground, and a pad at its
+    deck's height lifted them 6 m into a walled trough."""
     decks = [p for p in pieces if p.kind == "bridge" and p.level > 0]
     if not decks or not lines:
         return []
@@ -1735,6 +1738,8 @@ def track_pads(pieces, lines, ground, streets=(), tops=None):
             for part in shapely.get_parts(inside):
                 if part.geom_type != "LineString" or part.length < 2:
                     continue
+                if on_bridge is not None and part.difference(on_bridge.buffer(1.0)).length > 0.5 * part.length:
+                    continue  # (a track under the deck, not on it)
                 for end in (shapely.Point(part.coords[0]), shapely.Point(part.coords[-1])):
                     if deck.shape.exterior.distance(end) > 0.5:
                         continue  # (the track ends on the deck)
@@ -2860,12 +2865,15 @@ class OnLevels:
                 if 0 < k and end < len(pieces) and sum(math.dist(pieces[n][0], pieces[n][1]) for n in range(k, end)) < IN_STREET:
                     in_street[k:end] = [False] * (end - k)
                 k = end
+            # (A tram OSM doesn't tag as on a bridge is on the ground: at Nádraží Hostivař the
+            # trams pass under Průmyslová's bridge, along its outline, and were laid on its deck.)
+            untagged_tram = kind == "tram" and not r.get("bridge")
             chosen = []
             for (a, b, m), street in zip(pieces, in_street):
                 length = math.dist(a, b)
                 on = [lv for lv, shape in shapes if shape.contains(m)]
                 level = 0
-                if on and street:
+                if on and (street or untagged_tram):
                     on = []
                 # A railway on a railway bridge's own track is on that bridge, whatever
                 # else runs along under it: a footbridge parallel to the Semmering's lower
