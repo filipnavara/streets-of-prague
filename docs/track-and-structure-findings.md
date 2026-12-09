@@ -83,7 +83,7 @@ Each cause below was checked against OpenStreetMap's tags at the spot.
 | Michle, by Jižní spojka at 50.05236, 14.47925 | Tram tracks wave 4 m, the busway leans 80 % | A `man_made=bridge` outline covers the tracks, but the tram's own way has no bridge tag. The tracks are laid on the ground under the outline |
 | Balabenka, Krejcárek tram bridge at 50.09818, 14.47401 | A 2.5 m hump over 15 m on the deck | Two bridge ways and an outline: pieces of one level with different heights |
 | Balabenka, Spojovací at 50.10404, 14.48191 | Deck 4–5 m under the ground, street leaning 58 % | Bridge ways, a way on the ground and an outline within 5 m of each other at an end. The ground beside the deck is the other carriageway's |
-| Balabenka, railway at 50.10426, 14.48052 | A tunnel level whose floor is 6.5 m above the ground | OSM tags the line under the viaduct `tunnel=yes`, layer −1. It is a line passing under a bridge, in the open |
+| Libeň, railway at 50.10426, 14.48052 | Both mouths of a 100 m railway tunnel are torn open (see "Tunnel mouths" below) | A real tunnel through the embankment of the line above, with a bridge straight off each mouth. The face over each mouth takes its foot and its top from the terrain, and the abutments' terraces cut through the bore |
 | Hlubočepy, Modřanská at 50.03955, 14.40939 | A footway tunnel with 1.0–2.9 m of cover | The floor comes from the ground at the mouths, not from the street above |
 | Hlubočepy, Barrandov tram bridge at 50.03655, 14.39839 | `check-rails` reports a 23 m join at a tile seam | A 3-sample scrap of track at the tile's edge is laid on the ground under the deck. Not looked at in the game: it may be the check alone |
 | All four, railway | 7–15 % of track metres wavier than 0.15 m; tracks 0.4–0.7 m off the track beside them in Michle's yard | The track takes the lattice's height under it, one point at a time |
@@ -94,11 +94,62 @@ Three things repeat:
    the stream bed, the cutting, the other carriageway. A track on it inherits all of
    them. Only the railway over a dip is carried at its own grade (`carriedRails`), and
    only where the dip passes a test.
-2. **Tags decide what is a structure.** A culvert under a street makes no bridge, a
-   line under a viaduct makes a tunnel, a track inside a bridge's outline stays on the
-   ground. Each of these has been met with a rule for its place.
+2. **Tags decide what is a structure.** A culvert under a street makes no bridge, and
+   a track inside a bridge's outline stays on the ground. Each of these has been met with a rule for its place.
 3. **Each way is solved near its own structure.** Nothing says "these two ways cross
    and one must clear the other", or "these tracks run side by side".
+
+## Tunnel mouths: Libeň, Blanka, Žižkov
+
+The same fault three times, each met its own way:
+
+| Mouth | What was wrong | What was done |
+|---|---|---|
+| Blanka by Trojský most | The terrain model's ramp from road to hill ran over the mouth; the lanes climbed it | A wall across the way where the ground starts to rise (`FACE_RISE` in `dtm_heights.py`), found by walking the terrain along the way |
+| Žižkovský tunel, Thámova | Thámova's paving covered the mouth; the railway's embankment is 11 m over it | The same face, made as wide as the street, its terrace moved to the road's side, and a modelled portal (`assets/zizkov-portal`) |
+| Libeň railway tunnel | Both mouths torn open | Nothing yet |
+
+Libeň, on the 7 December map. The tunnel's floor is level at 106.0–106.2 m; the line
+above runs on an embankment at 112.7 m; each mouth is the end of a bridge. Looked at
+in the game from track level, both mouths are a hole with slabs of the hill hanging
+over it, strips of wall at odd angles, and the street beyond showing through.
+
+At the south mouth the tile has this within 14 m:
+
+- The face's line runs across the track with its foot at 99.6–106.0 m. The low end is
+  the street under the bridge: the face was found by walking the terrain along the
+  way, and before this mouth the terrain along the way is 6.5 m under the track.
+- Its top is a terrace at 108.4 m, the abutment's bench. That is 2.4 m over the floor,
+  so it cuts through the bore. The hill only reaches 112 m some 20 m further in.
+- Three more terraces meet there (105.7 m, the track beside; 109 m and 110–112 m, the
+  embankment's walls), each cut along its own line by the retaining-wall rules.
+
+So three rules each did what they do, on the same 15 m of ground, and none knows a
+tunnel comes out there. The build does know the case: it reports "4 portals on the
+deck" among the railway tunnels' 47.
+
+What the three share, and what a rule for mouths needs:
+
+- **Where the mouth is** comes from the profile and the hill, not from the terrain
+  along the way. Walking out from inside along the tunnel's profile, the mouth is
+  where the hill clear of the mouth (to the sides, and further in) no longer covers a
+  clear height and a roof. The terrain in front of a mouth may be a street 6 m down
+  (Libeň), a ramp (Blanka) or paving over the hole (Žižkov).
+- **The face** is one upright wall across the way at the mouth, square to the track.
+  Its foot is the floor. Its top is the hill's height behind it, never less than the
+  bore's crown. It is as wide as the bore plus what the hill needs either side, and
+  its opening is the bore's shape.
+- **The ground behind the face**, over the bore, is the hill's surface carried forward
+  to the face from where it is clear of the mouth. The LiDAR and the survey there
+  have the portal's own face and wing walls as slopes and ledges.
+- **The zone is the tunnel's.** From a few metres outside the mouth to where the cover
+  is whole, and a bore's width either side, no retaining wall, terrace, step line or
+  street rule cuts the ground. Walls the survey has there are the portal's own.
+- **In front**, the track's formation is at the profile: a deck where the map has one,
+  else a cutting with walls along it where the ground beside stands over the track.
+- **A custom model** replaces the face where a portal is worth one (Žižkov). The zone
+  and the ground behind it are the same either way, so the model only has to fit the
+  opening.
 
 ## The experiment: a track as one smooth line
 
@@ -150,16 +201,12 @@ In order of what they rest on. None is built.
 3. **A crossing is a constraint.** Two ways that cross without a shared node are apart
    by a clear height (about 2.5 m over a footway, 4.5 m over a street, 6 m over a
    railway). Layers say which is on top; the profiles say the heights; the solve keeps
-   the gap. A "tunnel" with no cover under a bridge is a passage under that bridge: no
-   tunnel level, no portals (Balabenka).
-4. **A portal is where the profile goes under the ground, not where the LiDAR dips.**
-   Walking out along the profile from inside, the mouth is the first point where the
-   cover falls under a clear height plus a roof. Inside it the ground is the hill's,
-   carried over from the covered side. Outside it the ground is a cutting at the
-   profile's height with walls. The LiDAR within some metres of a mouth is not used:
-   it has the portal's face, its wing walls and the trees over it as a ramp. An
-   underpass's floor comes from the street above (street minus clear height minus
-   slab), so a short underpass can't end up with a metre of cover (Modřanská).
+   the gap.
+4. **A mouth belongs to its tunnel.** See "Tunnel mouths" below: the mouth's place,
+   its face and the ground round it come from the tunnel's profile and the hill clear
+   of the mouth, and no other rule works inside that zone. An underpass's floor comes
+   from the street above (street minus clear height minus slab), so a short underpass
+   can't end up with a metre of cover (Modřanská).
 5. **A deck is one surface and is never under the ground.** Its height comes from the
    profiles of the ways on it. Where the terrain is above a deck, the terrain is wrong
    there (the other carriageway, an abutment) and goes down, or the piece isn't a
@@ -184,9 +231,9 @@ The rules can't be judged without these, and they are cheap:
 
 ## Not known
 
-- Whether the portals at these four places look wrong for the reason rule 4 gives.
-  The cover figures say where tunnels are too shallow; no portal was looked at in the
-  game for this note.
+- How many of the city's 412 portal faces look like Libeň's. Only Libeň's two mouths
+  were looked at in the game for this note. The 45 tunnel pieces with floor above the
+  ground are where to look first.
 - The same fit for car streets. The flatness check already measures their waves; the
   count of runs where the ground must move was not made for them.
 - How rule 1 meets the steps in the ground (walls, terraces) and the TIN. The pilots'
