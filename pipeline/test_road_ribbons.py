@@ -87,6 +87,17 @@ class Fit(unittest.TestCase):
         r = rr.fit_network([street([[0, 0], [60, 0]])], lidar, dsm, under_at=under)[0]
         self.assertLess(np.abs(r["z"] - 200).max(), 0.05)
 
+    def test_under_a_deck_the_lidar_alone_is_the_street_even_between_higher_streets(self):
+        # Two streets 3 m up meet this one's ends; under the deck in its middle the LiDAR
+        # alone sees it, at 200, and the surface model sees the deck, at 204.
+        def lidar(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where((xs < 10) | (xs > 50), 203.0, 200.0)
+        dsm = lambda xs, ys: np.where((np.asarray(xs, float) < 10) | (np.asarray(xs, float) > 50), 203.0, 204.0)  # noqa: E731
+        under = lambda xs, ys: (np.asarray(xs, float) >= 10) & (np.asarray(xs, float) <= 50)  # noqa: E731
+        r = rr.fit_network([street([[0, 0], [60, 0]])], lidar, dsm, under_at=under)[0]
+        self.assertLess(abs(float(r["z"][30]) - 200.0), 0.1)
+
 
 class Network(unittest.TestCase):
     def test_both_directions_once_and_the_deck_left_out(self):
@@ -168,6 +179,29 @@ class Apply(unittest.TestCase):
         self.assertLess(np.abs(got[Y < -6.5] - 192.0).max(), rr.AGREE)
         self.assertLess(np.abs(got[np.abs(Y) <= 4] - 200.0).max(), 0.01)
         self.assertGreater(got[(Y > -5.6) & (Y < -4.4)].min(), 199.85, "the pavement beside it comes up with it")
+
+    def test_a_terrace_inside_the_surveys_kerb_is_left_alone(self):
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        scan = np.where(Y > 3, 206.0, 200.0)  # (6 m up from 3 m left of the line; the kerb says 7)
+        new = np.where(Y > 3, 206.0, 200.6)
+        xy = np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)]
+        rib = dict(xy=xy, u=np.tile([1.0, 0.0], (61, 1)), n=np.tile([0.0, 1.0], (61, 1)),
+                   z=np.full(61, 200.0), c=np.zeros(61), kl=7.0, kr=4.0)
+        carriage = (Y <= 7) & (Y >= -4)
+        got, _, _ = rr.apply(new, np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, scan, scan)
+        self.assertLess(np.abs(got - new)[Y > 3.4].max(), rr.AGREE)
+        self.assertLess(np.abs(got[(Y >= -4) & (Y <= 2.5)] - 200.0).max(), 0.01)
+
+    def test_overlapping_ribbons_far_apart_are_not_blended(self):
+        # A bridge's approach at 206 beside the quay street at 200, their kerbs overlapping.
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        line = lambda y, z: dict(xy=np.c_[np.arange(-30, 30.01, 1.0), np.full(61, y)], u=np.tile([1.0, 0.0], (61, 1)),  # noqa: E731
+                                 n=np.tile([0.0, 1.0], (61, 1)), z=np.full(61, z), c=np.zeros(61), kl=4.0, kr=4.0)
+        scan = np.where(Y > 3.5, 206.0, 200.0)
+        h, _ = rr.surface_at([line(0.0, 200.0), line(7.0, 206.0)], X, Y, np.abs(Y - 3.5) <= 7.5, scan)
+        self.assertLess(np.nanmax(np.abs(h - scan)[np.abs(Y - 3.5) <= 7.5]), 1e-6)
 
 
 if __name__ == "__main__":

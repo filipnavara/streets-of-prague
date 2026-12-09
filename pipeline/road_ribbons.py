@@ -14,7 +14,7 @@ each station has a height `z` on its line and a crossfall `c` (m a metre, to the
 and a sample at `t` m to the left is z + c t.
 - Measurements: the LiDAR, where it lies within MATCH of a first surface fitted to the
   samples both scans plainly see (the LiDAR and IPR's surface model within SEEN of each
-  other); else the surface model, where that does (not under a deck, which it sees); else
+  other, or the LiDAR alone under a deck); else the surface model, where that does (not under a deck, which it sees); else
   none. So a street over an underpass, whose floor the bare-earth LiDAR has (Jeremiášova,
   3 m under the street), takes the surface model there, and a hole is bridged. Robustly
   and lopsided, as the road model (road_model.py): a reading above the surface (a parked
@@ -69,6 +69,7 @@ CORRIDOR = 6.0    # m beside the carriageway that the change is carried, ramped 
 KEEP = 1.0        # m of it next to the kerb that take the whole change (the pavement's edge stays a kerb)
 SLOPE = 0.5       # m a metre: the steepest that carried change may be between neighbours
 BARRIER = 0.5     # m round a wall's line beside a street: its own cells, which the change doesn't cross
+OFF = 1.0         # m: a carriageway cell whose scans both lie this far off its ribbon is something else (a terrace the survey's kerb reaches onto)
 OVERHEAD = 1.5    # m past a bridge's kerbs (its deck's edge) that the surface model under it is not read (it sees the deck)
 WALL_FACE = 0.5   # m: a step line with a face this high in the LiDAR beside it is a wall
 AGREE = 0.3       # m: ground beside the street takes the change only where it ends no further than this more off the LiDAR
@@ -180,10 +181,13 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
     qxy, qk, qt = np.concatenate(rows_xy), np.concatenate(rows_k), np.concatenate(rows_t)
     L = np.asarray(lidar_at(qxy[:, 0], qxy[:, 1]), float)
     D = np.asarray(dsm_at(qxy[:, 0], qxy[:, 1]), float) if dsm_at is not None else np.full(len(qxy), np.nan)
-    if under_at is not None:
-        D = np.where(under_at(qxy[:, 0], qxy[:, 1]), np.nan, D)
+    beneath = under_at(qxy[:, 0], qxy[:, 1]) if under_at is not None else np.zeros(len(qxy), bool)
+    D = np.where(beneath, np.nan, D)
     with np.errstate(invalid="ignore"):
-        plain = np.isfinite(L) & np.isfinite(D) & (np.abs(L - D) <= SEEN)
+        # (Under a deck the LiDAR alone: the surface model there is the deck. With nothing
+        # read there the street under the Mozartova flyover was bridged across from the
+        # streets 3 m up beside it.)
+        plain = np.isfinite(L) & ((np.isfinite(D) & (np.abs(L - D) <= SEEN)) | beneath)
     if dsm_at is None:
         plain = np.isfinite(L)
     # The smoothing and the joins: rows of a sparse matrix, each with its weight.
@@ -318,21 +322,25 @@ def overhead(tile_of, i, j):
     return over
 
 
-def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None):
+def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, with_under=False):
     """The fitted ribbons round tile (i, j) (`fit_network`'s, the Nones left out), the
     surface model not read under the map's decks (`under_at`) nor under what is on one
-    (`overhead`)."""
+    (`overhead`). With `with_under`, (ribbons, that test of where it isn't read)."""
     pieces = network(tile_of, i, j)
     over = overhead(tile_of, i, j)
     if over is not None:
         inner = under_at
         under_at = lambda xs, ys: shapely.contains_xy(over, xs, ys) | (inner(xs, ys) if inner is not None else False)  # noqa: E731
-    return [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at) if r is not None]
+    ribs = [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at) if r is not None]
+    return (ribs, under_at) if with_under else ribs
 
 
-def surface_at(ribs, X, Y, mask=None):
+def surface_at(ribs, X, Y, mask=None, ref=None):
     """The ribbons' height at each cell of the grid X, Y (NaN off them, and off `mask`)
-    and, per cell, how far inside its ribbon's kerb it lies (m; negative outside)."""
+    and, per cell, how far inside its ribbon's kerb it lies (m; negative outside). Where
+    ribbons that overlap lie OFF m or more apart (a bridge's approach over the quay street
+    beside it, Palackého: 6 m), the one nearest `ref` there (the scans), and those within
+    OFF of it: a blend of the two was neither."""
     hz, best = np.full(X.shape, np.nan), np.full(X.shape, -np.inf)
     if not ribs or (mask is not None and not mask.any()):
         return hz, best
@@ -376,6 +384,18 @@ def surface_at(ribs, X, Y, mask=None):
     h = Z[idx] + C[idx] * np.clip(t, -KR[idx], KL[idx])
     # Blended towards the ribbon whose line is nearest (in its own half widths).
     w = np.where(ok, np.clip((inside + FADE) / FADE, 0, 1) / (0.2 + np.abs(t) / np.maximum(kerb, 0.5)) ** 2, 0.0)
+    if ref is not None:
+        r = ref[cells][:, None]
+        with np.errstate(invalid="ignore"):
+            gap = np.where(ok, np.abs(h - r), np.inf)
+        pick = np.argmin(gap, axis=1)
+        known = np.isfinite(gap[np.arange(len(gap)), pick])
+        # (Without a reading, the ribbon weighed most.)
+        pick = np.where(known, pick, np.argmax(w, axis=1))
+        hp = h[np.arange(len(h)), pick][:, None]
+        keep = np.abs(h - hp) < OFF
+        w = np.where(keep, w, 0.0)
+        ok &= keep
     sw = w.sum(axis=1)
     out = np.where(sw > 0, (w * np.nan_to_num(h)).sum(axis=1) / np.maximum(sw, 1e-12), np.nan)
     hz[cells] = out
@@ -383,17 +403,27 @@ def surface_at(ribs, X, Y, mask=None):
     return hz, best
 
 
-def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None):
+def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, dsm=None):
     """The ribbons on the surface `new` (grid X, Y): the carriageway cells (`carriage`: a
     street under a bridge too, whose ground is the street) take their height, the ground
     CORRIDOR m beside them the change (whole for KEEP m) ramped back, and the step lines on the carriageway
-    levelled. (new, lines, cells changed)."""
+    levelled. (new, lines, cells changed). With `lidar` and `dsm` (the surface model, NaN
+    where it isn't read), not where both scans lie OFF m or more from the ribbon: a kerb
+    in the survey 7 m out reached onto a terrace 6 m up (Palackého, Mezi Vodami)."""
     if not ribs or carriage is None or not carriage.any():
         return new, lines, 0
     import tram_ribbons
     g = X[0, 1] - X[0, 0]
-    rib, inside = surface_at(ribs, X, Y, carriage)
+    ref = None
+    if lidar is not None:
+        ref = np.where(np.isfinite(lidar), lidar, dsm) if dsm is not None else lidar
+    rib, inside = surface_at(ribs, X, Y, carriage, ref)
     bed = carriage & np.isfinite(rib) & (inside >= 0)
+    if lidar is not None:
+        with np.errstate(invalid="ignore"):
+            near = lambda a: np.isfinite(a) & (np.abs(a - rib) < OFF)  # noqa: E731
+            read = np.isfinite(lidar) | (np.isfinite(dsm) if dsm is not None else False)
+            bed &= ~read | near(lidar) | (near(dsm) if dsm is not None else False)
     if water is not None:
         bed &= ~water
     if not bed.any():

@@ -134,6 +134,37 @@ The ride scenario `reported-road-rides` drives the reported streets and two heal
 ones and checks `bend`, the sharpest change of grade over 3 m driven (healthy streets
 about 0.01 /m, limit 0.03).
 
+## Road ribbons
+
+`uv run tin_tiles.py praha --road-model --road-ribbons` (a trial, `road_ribbons.py`) fits
+each car street on the ground along its own line instead of patch by patch. A street is a
+ribbon: at every metre along it, a height and a crossfall, read kerb to kerb (the
+survey's kerbs) from the LiDAR, or from IPR's surface model where the LiDAR is off the
+street, as over a footway underpass whose floor the bare-earth scan has. Readings above
+the surface (parked cars) count for less. All the streets round a tile, 80 m past it,
+are solved together in one fit, so a junction is one surface, two stretches meeting at a
+node meet at one height, and neighbouring tiles fit their seam alike. A stretch's end at
+a deck is pinned to the deck's level when that lies within 1.5 m of the fit.
+
+The ribbons are applied last, after the ground rules and the road model's patches, so
+they are the final word on the carriageways. What else they change:
+
+- the ground 6 m beside a street moves with it (fully for the first metre), ramped back
+  at 0.5 m a metre at most, but not where that takes it further from the LiDAR: the
+  floor of a cutting beside the street stays down;
+- a wall beside the street stops that change;
+- an outline across the carriageway is levelled.
+
+A cell inside the kerbs keeps its ground where both scans lie a metre or more off the
+ribbon: there the survey's kerb reaches onto a terrace (Palackého, Mezi Vodami).
+
+The surface model isn't read under the map's decks, nor under anything on a deck, out to
+its surveyed kerbs and 1.5 m more. Under the Mozartova flyover it sees the deck, and
+lifted the street 3.5 m. There, the LiDAR alone stands for the street.
+
+Window builds of December 2026 (road check near each place, hard-limit findings without
+and with ribbons) are in `docs/evidence/road-builds/ribbons.md` (local).
+
 What it doesn't do yet: the Mozartova ramps' deck ends still hang over their streets
 (`structures.py`: each ramp's bridge, levels 2 and 3, runs into the Mrázovka tunnel
 through a piece of street 1.1–1.2 m long the map has on the ground, 8041773714→2197207

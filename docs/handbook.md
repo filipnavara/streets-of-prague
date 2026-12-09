@@ -302,7 +302,8 @@ a step meet with no wall between them, or a step has no outline to draw its wall
 
 Before map data goes out, `scripts/road-gate.mjs` compares the road and deck checks with
 the live map's and stops a map with new breaks on car streets; `tin_tiles.py
---road-model` (a trial) solves the carriageways as one smooth surface over the scans.
+--road-model` (a trial) solves the carriageways as one smooth surface over the scans, and
+`--road-ribbons` (a trial too) fits each car street along its own line on top of that.
 [The road model and the road gate](road-model.md).
 
 Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from

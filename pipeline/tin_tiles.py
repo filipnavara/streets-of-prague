@@ -1091,11 +1091,17 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     # here either: where a terrace's corner meets two others, a flat outline took the ramp's
     # top on one side, a wall 4 m high, Mezi Vodami.)
     rib_cells = road_cells = 0
-    if roads:
+    if roads and roads[0]:
         geo = held_at or {}
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
         lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
-        new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, roads, carriage, side == WATER, walls, lid)
+        ribs, under = roads
+        dsm = None
+        if dsm_at is not None and carriage is not None and carriage.any():
+            dsm = np.full(X.shape, np.nan)
+            at = carriage & ~(under(X, Y) if under is not None else False)
+            dsm[at] = dsm_at(X[at], Y[at])
+        new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, ribs, carriage, side == WATER, walls, lid, dsm)
     if ribbons:
         geo = held_at or {}
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
@@ -1401,7 +1407,7 @@ class Pass:
         if self.road_ribbons and self.scan_at is not None:
             decks = (held_at or {}).get("decks")
             under = (lambda xs, ys: shapely.contains_xy(decks, xs, ys)) if decks is not None else None
-            roads = road_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.dsm_at, under, self.decks_at)
+            roads = road_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.dsm_at, under, self.decks_at, with_under=True)
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
                                                self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons, roads)
         if self.refused:
