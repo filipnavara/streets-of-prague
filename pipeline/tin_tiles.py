@@ -124,6 +124,7 @@ import dtm_heights
 import ipr_lidar
 import ipr_terrain
 import road_model
+import road_ribbons
 import tram_ribbons
 import tin
 from ipr_buildings import krovak_to_local, sheet, sheet_name
@@ -794,11 +795,12 @@ def aloft_wide(geo, targets, meta, scan_at):
     return wide if np.nan_to_num(over).max(initial=0) > ALOFT - 0.5 else 0
 
 
-def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None):
+def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
     road model (road_model.py, `--road-model`); without it the rules alone. `ribbons`: the
-    tram tracks' beds on the ground (tram_ribbons.py, `--tram-ribbons`)."""
+    tram tracks' beds on the ground (tram_ribbons.py, `--tram-ribbons`); `roads`: the car
+    streets' (road_ribbons.py, `--road-ribbons`), the last word on their carriageways."""
     meta, h, side, paved, lines = t["meta"], t["h"], t["side"], t["paved"], t["lines"]
     nx, ny, g = meta["nx"], meta["ny"], meta["grid"]
     x0, y0, x1, y1 = meta["box"]
@@ -1088,7 +1090,12 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     # lattice's it pinned a crease along the lattice's zigzag. (No wall in the target is none
     # here either: where a terrace's corner meets two others, a flat outline took the ramp's
     # top on one side, a wall 4 m high, Mezi Vodami.)
-    rib_cells = 0
+    rib_cells = road_cells = 0
+    if roads:
+        geo = held_at or {}
+        carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
+        lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
+        new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, roads, carriage, side == WATER, walls, lid)
     if ribbons:
         geo = held_at or {}
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
@@ -1122,7 +1129,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     whole, gone, kept = road_stats.pop("_whole", None), road_stats.pop("_gone", None), road_stats.pop("_kept", None)
     stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _whole=whole, _gone=gone, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
-                 kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
+                 kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, road_ribbon_cells=road_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
     return new.astype(np.float32), lines, kerb_rows, stats
 
@@ -1302,7 +1309,7 @@ class Pass:
     keeps while it needs them (a city's don't fit in memory)."""
 
     def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None, refused_from=None,
-                 deck_joins=False, ribbons=False):
+                 deck_joins=False, ribbons=False, road_ribbons=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
         # (The road model's refusals, shared at seams: written to `refused`, the neighbours'
         # read from `refused_from`, the last round's, which nothing writes while this one runs.)
@@ -1310,6 +1317,7 @@ class Pass:
         self.refused_from = Path(refused_from) if refused_from else None
         self.deck_joins = deck_joins
         self.ribbons = ribbons
+        self.road_ribbons = road_ribbons
         index = json.loads((Path(folder) / "index.json").read_text(encoding="utf-8"))
         self.lattice = (index["terrain"]["n"], index["terrain"]["step"], index["tile"], index["origin"])
         self.levels: dict[str, np.ndarray | None] = {}
@@ -1389,8 +1397,13 @@ class Pass:
             held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
         forced = refused_round(self.refused_from, i, j, t["meta"]) if self.refused_from else None
         ribbons = tram_ribbons.ribbons(self.tile_of, i, j, self.scan_at) if self.ribbons and self.scan_at is not None else None
+        roads = None
+        if self.road_ribbons and self.scan_at is not None:
+            decks = (held_at or {}).get("decks")
+            under = (lambda xs, ys: shapely.contains_xy(decks, xs, ys)) if decks is not None else None
+            roads = road_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.dsm_at, under, self.decks_at)
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
-                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons)
+                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons, roads)
         if self.refused:
             masks = {key: stats.pop(f"_{key}", None) for key in ("whole", "gone", "kept")}
             f = self.refused / f"{k}.npz"
@@ -1462,6 +1475,9 @@ def main():
                          "seam, in rounds until none changes (the refusals go in the work folder's road-refused/)")
     ap.add_argument("--tram-ribbons", action="store_true",
                     help="the tram tracks on the ground get their beds from a profile fitted along them (tram_ribbons.py; a trial)")
+    ap.add_argument("--road-ribbons", action="store_true",
+                    help="the car streets on the ground get their carriageways from profiles fitted along them, "
+                         "junctions solved together (road_ribbons.py; a trial, with --road-model for the scans)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="processes side by side")
     ap.add_argument("--work", type=Path, help="where the target, the surface and the report go (default "
                     ".cache/tin/<map>, or <data>/tin-<map> for a map outside public/data, so window builds "
@@ -1554,7 +1570,7 @@ def main():
             for f in read.glob("*.npz") if read else []:
                 shutil.copyfile(f, write / f.name)
         setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model,
-                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons)
+                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons)
         for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(todo, jobs)], jobs):
             for row in got:
                 row["round"] = rnd

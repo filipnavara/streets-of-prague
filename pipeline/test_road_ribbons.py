@@ -1,0 +1,174 @@
+import unittest
+
+import numpy as np
+import shapely
+
+import road_ribbons as rr
+
+
+def street(pts, half=4.0, ends=(False, False)):
+    return dict(pts=np.asarray(pts, float), kl=half, kr=half, ends=ends)
+
+
+def plane(a=0.0, b=0.0, h=200.0):
+    return lambda xs, ys: h + a * np.asarray(xs, float) + b * np.asarray(ys, float)
+
+
+class Fit(unittest.TestCase):
+    def test_a_street_over_an_underpass_takes_the_surface_model_over_the_scans_trench(self):
+        # Jeremiášova: the bare-earth LiDAR has the underpass's floor across the street, 3 m
+        # under it, 4 m wide; IPR's surface model has the street.
+        road = plane(0.02)
+
+        def lidar(xs, ys):
+            xs = np.asarray(xs, float)
+            return road(xs, ys) - np.where(np.abs(xs - 50) < 2, 3.0, 0.0)
+        r = rr.fit_network([street([[0, 0], [100, 0]])], lidar, road)[0]
+        want = road(r["xy"][:, 0], r["xy"][:, 1])
+        self.assertLess(np.abs(r["z"] - want).max(), 0.05)
+
+    def test_a_parked_car_counts_for_little(self):
+        road = plane(0.0, 0.0)
+
+        def scan(xs, ys):
+            xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+            return road(xs, ys) + np.where((np.abs(xs - 40) < 2.5) & (ys < -1.5), 1.5, 0.0)
+        r = rr.fit_network([street([[0, 0], [80, 0]])], scan, scan)[0]
+        self.assertLess(np.abs(r["z"] - 200).max(), 0.1)
+        self.assertLess(np.abs(r["c"]).max(), 0.03, "nor leans it")
+
+    def test_crossfall_is_read_across(self):
+        lean = plane(0.01, 0.03)  # (3 % to the left of a street running east)
+        r = rr.fit_network([street([[0, 0], [60, 0]])], lean, lean)[0]
+        self.assertAlmostEqual(float(np.median(r["c"])), 0.03, delta=0.005)
+
+    def test_two_streets_crossing_meet_at_one_height(self):
+        # Each scan has its own small offset under each street, so alone they'd differ.
+        def scan(xs, ys):
+            xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+            return 200 + 0.03 * xs + np.where(np.abs(ys) < 4, 0.25, 0.0)
+        a = street([[-50, 0], [50, 0]])
+        b = street([[0, -50], [0, 50]])
+        ra, rb = rr.fit_network([a, b], scan, scan)
+        za = np.interp(0, ra["xy"][:, 0], ra["z"])
+        zb = np.interp(0, rb["xy"][:, 1], rb["z"])
+        self.assertLess(abs(za - zb), 0.05)
+
+    def test_pieces_meeting_at_a_node_meet(self):
+        scan = plane(0.05)
+        ra, rb = rr.fit_network([street([[0, 0], [40, 0]]), street([[40, 0], [80, 10]])], scan, scan)
+        self.assertLess(abs(ra["z"][-1] - rb["z"][0]), 0.03)
+
+    def test_an_end_at_a_deck_is_pinned_to_the_deck(self):
+        scan = plane()
+        decks = lambda x, y: [201.0] if x > 59 else []  # noqa: E731
+        r = rr.fit_network([street([[0, 0], [60, 0]], ends=(False, True))], scan, scan, decks_at=decks)[0]
+        self.assertAlmostEqual(float(r["z"][-1]), 201.0, delta=0.15)
+        self.assertAlmostEqual(float(r["z"][0]), 200.0, delta=0.1)
+
+    def test_a_bridge_overhead_at_an_end_is_no_pin(self):
+        scan = plane()
+        decks = lambda x, y: [205.0] if x > 59 else []  # noqa: E731
+        r = rr.fit_network([street([[0, 0], [60, 0]], ends=(False, True))], scan, scan, decks_at=decks)[0]
+        self.assertLess(np.abs(r["z"] - 200.0).max(), 0.05)
+
+    def test_under_a_deck_the_surface_model_is_not_read(self):
+        # The surface model sees the bridge over the street, 6 m up.
+        road = plane()
+
+        def dsm(xs, ys):
+            xs = np.asarray(xs, float)
+            return road(xs, ys) + np.where(np.abs(xs - 30) < 6, 6.0, 0.0)
+
+        def lidar(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where(np.abs(xs - 30) < 6, np.nan, road(xs, ys))
+        under = lambda xs, ys: np.abs(np.asarray(xs, float) - 30) < 6  # noqa: E731
+        r = rr.fit_network([street([[0, 0], [60, 0]])], lidar, dsm, under_at=under)[0]
+        self.assertLess(np.abs(r["z"] - 200).max(), 0.05)
+
+
+class Network(unittest.TestCase):
+    def test_both_directions_once_and_the_deck_left_out(self):
+        tile = dict(box=[0, 0, 250, 250], drive=[
+            dict(u="a", v="b", pts=[[0, 10], [100, 10]], width=8),
+            dict(u="b", v="a", pts=[[100, 10], [0, 10]], width=8),
+            dict(u="b", v="c", pts=[[100, 10], [160, 10]], width=8, bridge=True, level=1),
+            dict(u="c", v="d", pts=[[160, 10], [200, 10], [240, 10]], width=8, levels=[[0, 0], [40, -1]]),
+        ])
+        pieces = rr.network(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertEqual(len(pieces), 2)
+        first = [p for p in pieces if p["pts"][:, 0].min() < 1][0]
+        self.assertEqual(first["ends"], (False, True), "it ends at the deck")
+        other = [p for p in pieces if p is not first][0]
+        self.assertEqual(other["ends"], (True, True), "between the deck and the tunnel")
+        self.assertAlmostEqual(float(other["pts"][:, 0].max()), 200.0)
+
+    def test_under_a_bridge_wider_than_its_way_the_surface_model_is_not_read(self):
+        bridge = dict(u="p", v="q", pts=[[-20, 5], [80, 5]], width=4.0, kerb=[5.0, 5.0], bridge=True, level=1)
+        tile = dict(box=[0, -125, 250, 125], drive=[dict(u="a", v="b", pts=[[0, 0], [60, 0]], width=8), bridge])
+        tile_of = lambda k: tile if k == "0_0" else None  # noqa: E731
+        over = rr.overhead(tile_of, 0, 0)
+        self.assertTrue(over.contains(shapely.Point(30, -1.0)), "the deck reaches past the way's own width")
+        seen = {}
+        fit = rr.fit_network
+        try:
+            rr.fit_network = lambda pieces, lidar_at, dsm_at, under_at, *rest: seen.setdefault("under", under_at) and []  # noqa: E731
+            rr.ribbons(tile_of, 0, 0, None, None)
+        finally:
+            rr.fit_network = fit
+        self.assertTrue(seen["under"](np.array([30.0, 30.0]), np.array([-1.0, -4.0])).tolist() == [True, False])
+
+
+class Apply(unittest.TestCase):
+    def test_the_carriageway_takes_the_ribbon_and_the_ground_beside_it_follows(self):
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        new = np.where(np.abs(X) < 2, 197.0, 200.0)  # (a trench across the street)
+        new = np.where(np.abs(Y) > 12, 201.0, new)
+        xy = np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)]
+        rib = dict(xy=xy, u=np.tile([1.0, 0.0], (61, 1)), n=np.tile([0.0, 1.0], (61, 1)),
+                   z=np.full(61, 200.0), c=np.zeros(61), kl=4.0, kr=4.0)
+        carriage = np.abs(Y) <= 4
+        # A step line across the street (the lattice's outline of the trench), and a wall beside it.
+        across = np.c_[np.full(17, -2.0), np.arange(-4, 4.01, 0.5), np.full(17, 197.0), np.full(17, 200.0), np.zeros(17), np.zeros(17)]
+        lines = across
+        got, lines, n = rr.apply(new, lines, X, Y, [rib], carriage, np.zeros(X.shape, bool), None, None)
+        self.assertLess(np.abs(got[carriage] - 200.0).max(), 0.01)
+        self.assertGreater(n, 0)
+        inner = np.abs(lines[:, 1]) < 3
+        self.assertTrue(np.allclose(lines[inner, 2], lines[inner, 3]), "the outline across it levelled")
+        # Beside it the trench is carried up, ramped back further out.
+        self.assertGreater(got[(np.abs(X) < 1) & (np.abs(Y - 4.5) < 0.3)].min(), 199.5)
+        self.assertLess(got[(np.abs(X) < 1) & (np.abs(Y - 11.5) < 0.3)].max(), 197.1)
+
+    def test_a_wall_away_from_the_street_is_left_alone(self):
+        gx = gy = np.arange(-30.0, 30.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        new = np.where(Y > 20, 210.0, 200.5)  # (a terrace 16 m off the street, its wall at y = 20)
+        xy = np.c_[np.arange(-40, 40.01, 1.0), np.zeros(81)]
+        rib = dict(xy=xy, u=np.tile([1.0, 0.0], (81, 1)), n=np.tile([0.0, 1.0], (81, 1)),
+                   z=np.full(81, 200.0), c=np.zeros(81), kl=4.0, kr=4.0)
+        wx = np.arange(-30, 30.01, 0.5)
+        walls = np.c_[wx, np.full(len(wx), 20.0), np.full(len(wx), 210.0), np.full(len(wx), 200.5), np.ones(len(wx)), np.zeros(len(wx))]
+        lidar = np.where(Y > 20, 210.0, 200.5)
+        got, _, _ = rr.apply(new, np.zeros((0, 6)), X, Y, [rib], np.abs(Y) <= 4, np.zeros(X.shape, bool), walls, lidar)
+        self.assertLess(np.abs(got - new)[Y > 12].max(), 1e-6)
+        self.assertLess(np.abs(got[np.abs(Y) <= 4] - 200.0).max(), 0.01)
+
+    def test_the_floor_of_a_cutting_beside_the_street_stays_down(self):
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        lidar = np.where(Y < -6, 192.0, 200.0)  # (the cutting's floor 8 m down, 2 m out from the kerb)
+        new = np.where(Y < -6, 192.0, 199.0)  # (the street a metre low before)
+        xy = np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)]
+        rib = dict(xy=xy, u=np.tile([1.0, 0.0], (61, 1)), n=np.tile([0.0, 1.0], (61, 1)),
+                   z=np.full(61, 200.0), c=np.zeros(61), kl=4.0, kr=4.0)
+        got, _, _ = rr.apply(new, np.zeros((0, 6)), X, Y, [rib], np.abs(Y) <= 4, np.zeros(X.shape, bool), None, lidar)
+        self.assertLess(np.abs(got[Y < -6.5] - 192.0).max(), rr.AGREE)
+        self.assertLess(np.abs(got[np.abs(Y) <= 4] - 200.0).max(), 0.01)
+        self.assertGreater(got[(Y > -5.6) & (Y < -4.4)].min(), 199.85, "the pavement beside it comes up with it")
+
+
+if __name__ == "__main__":
+    unittest.main()

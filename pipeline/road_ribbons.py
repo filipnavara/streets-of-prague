@@ -1,0 +1,456 @@
+"""Road ribbons (`tin_tiles.py --road-ribbons`): each car street on the ground gets its
+carriageway from a profile fitted along the street itself, and that is the last word on
+the carriageway, after every rule of the ground pass (the road model's held patches and
+the blends back to the city pass near walls and outlines included).
+
+The street network round a tile (`network`): the map's car streets, their stretches on
+decks and in tunnels left out, a two-way street's two edges taken once. Each stretch on
+the ground is a piece, sampled every STATION m along its line and, at each station, at
+ACROSS of its half width either side, kerb to kerb (the survey's kerbs where the map has
+them).
+
+The fit (`fit_network`), one sparse least-squares solve for all the pieces together:
+each station has a height `z` on its line and a crossfall `c` (m a metre, to the left),
+and a sample at `t` m to the left is z + c t.
+- Measurements: the LiDAR, where it lies within MATCH of a first surface fitted to the
+  samples both scans plainly see (the LiDAR and IPR's surface model within SEEN of each
+  other); else the surface model, where that does (not under a deck, which it sees); else
+  none. So a street over an underpass, whose floor the bare-earth LiDAR has (Jeremiášova,
+  3 m under the street), takes the surface model there, and a hole is bridged. Robustly
+  and lopsided, as the road model (road_model.py): a reading above the surface (a parked
+  car) counts for less from ABOVE, one below from HOLE.
+- Smooth: BEND weighs the profile's curvature (a pit, a crest), TWIST the crossfall's
+  change along the street; LEAN pulls the crossfall a little towards level.
+- Joined: where a station of one piece lies on another's carriageway, its height is the
+  other's surface there (CROSSING): a junction is solved as one, and two pieces meeting
+  at a node meet at one height.
+- Pinned: a piece's end at a deck or a tunnel (a bridge's way, or the edge's own `levels`)
+  takes that level's height there (`decks_at`, the nearest to the first surface), PIN.
+
+On the tile's surface (`apply`): each carriageway cell takes the ribbons' height there,
+z + c t of the nearest station of each ribbon it lies on, blended at junctions towards
+the ribbon whose line is nearest. The ground beside it, CORRIDOR m out, short of the
+walls beside the street and of water, takes the change with it, ramped back to the
+ground at SLOPE at most (tram_ribbons.ramped), so a kerb stays a kerb. A step line on
+the carriageway (the lattice's outline across a street) is levelled to the new ground;
+a wall beside it keeps its top, and its foot comes to the street.
+
+Not on decks or in tunnels (their levels are the bridge pass's), nor where no scan saw
+the street (a piece with fewer than FEW stations seen keeps the ground as it is)."""
+from __future__ import annotations
+
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spla
+import shapely
+from scipy.ndimage import distance_transform_edt, map_coordinates
+from scipy.spatial import cKDTree
+from shapely.geometry import LineString, box
+
+STATION = 1.0     # m between stations along a street
+ACROSS = (-0.8, -0.4, 0.0, 0.4, 0.8)  # of the half width (each side its own), where a station is read across
+BEND = 400.0      # weight of the profile's curvature (second differences of z at STATION m)
+TWIST = 300.0     # weight of the crossfall's change from one station to the next
+LEAN = 1.0        # weight pulling the crossfall towards level
+CROSSING = 20.0   # weight of a station on another piece's carriageway agreeing with its surface there
+PIN = 200.0       # weight of a piece's end at a deck or a tunnel on that level's height
+PIN_NEAR = 1.5    # m: only a level this near the street's own fit there (one further is another level: a bridge overhead)
+SEEN = 0.25       # m: the LiDAR and the surface model this close, the street is plainly seen
+MATCH = 0.6       # m: a reading this close to the first surface is the street's
+ABOVE = 0.15      # m: a reading above the surface counts for less from this (a parked car)
+HOLE = 0.5        # m: one below it, from this
+ROUNDS = 6        # of reweighting
+FEW = 3           # stations seen: fewer, and the piece keeps the ground as it is
+REACH = 80.0      # m round the tile that the streets are fitted over (neighbours fit alike at their seam)
+LEAST = 3.0       # m: a shorter piece is left out
+INSET = 0.3       # m in from a kerb that a ribbon's surface is trusted to (a kerb's own step lies there)
+FADE = 0.75       # m past a kerb over which a ribbon's height still counts in a blend
+CORRIDOR = 6.0    # m beside the carriageway that the change is carried, ramped back to the ground (2.5 m of change at SLOPE)
+KEEP = 1.0        # m of it next to the kerb that take the whole change (the pavement's edge stays a kerb)
+SLOPE = 0.5       # m a metre: the steepest that carried change may be between neighbours
+BARRIER = 0.5     # m round a wall's line beside a street: its own cells, which the change doesn't cross
+OVERHEAD = 1.5    # m past a bridge's kerbs (its deck's edge) that the surface model under it is not read (it sees the deck)
+WALL_FACE = 0.5   # m: a step line with a face this high in the LiDAR beside it is a wall
+AGREE = 0.3       # m: ground beside the street takes the change only where it ends no further than this more off the LiDAR
+
+
+def _key(e):
+    """One key for a street's two directions (the drive graph has both, reversed)."""
+    u, v = str(e.get("u")), str(e.get("v"))
+    return (min(u, v), max(u, v), round(LineString(e["pts"]).length, 1))
+
+
+def network(tile_of, i, j, reach=REACH):
+    """The car streets on the ground round tile (i, j): a list of pieces, each a dict with
+    `pts` (n, 2) its line, `kl`/`kr` its half widths left and right, and `ends`: for each
+    end (first, last), True where it meets a deck or a tunnel (a level other than the
+    ground's) and is pinned there."""
+    from tin_tiles import level_parts
+    tile = tile_of(f"{i}_{j}")
+    if not tile:
+        return []
+    near = box(*tile["box"]).buffer(reach)
+    edges, seen = [], set()
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            t = tile_of(f"{i + a}_{j + b}")
+            for e in (t or {}).get("drive") or []:
+                if len(e["pts"]) < 2:
+                    continue
+                k = _key(e)
+                if k in seen:
+                    continue
+                seen.add(k)
+                edges.append(e)
+    # The nodes where a street meets a level: an edge on a deck or in a tunnel ends there.
+    off_ground = set()
+    for e in edges:
+        spans = e.get("levels") or [[0, e.get("level") or (-1 if e.get("tunnel") else int(bool(e.get("bridge"))))]]
+        if spans[0][1] != 0:
+            off_ground.add(str(e.get("u")))
+        if spans[-1][1] != 0:
+            off_ground.add(str(e.get("v")))
+    out = []
+    for e in edges:
+        line = LineString(e["pts"])
+        if not line.intersects(near):
+            continue
+        deck = bool(e.get("bridge") or e.get("level"))
+        if e.get("tunnel") and not e.get("levels"):
+            continue
+        spans = e.get("levels") or [[0, e.get("level") or int(deck)]]
+        parts = level_parts(line, spans, deck)
+        w = float(e.get("width") or 6.0)
+        kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
+        kl, kr = min(kl, w), min(kr, w)
+        for n, (part, level) in enumerate(parts):
+            if level != 0 or part.length < LEAST:
+                continue
+            first = (n > 0 and parts[n - 1][1] != 0) or (n == 0 and str(e.get("u")) in off_ground)
+            last = (n < len(parts) - 1 and parts[n + 1][1] != 0) or (n == len(parts) - 1 and str(e.get("v")) in off_ground)
+            clip = part.intersection(near)
+            for p in shapely.get_parts(shapely.line_merge(clip) if clip.geom_type == "MultiLineString" else clip):
+                if p.geom_type != "LineString" or p.length < LEAST:
+                    continue
+                a0, a1 = shapely.Point(p.coords[0]), shapely.Point(p.coords[-1])
+                out.append(dict(pts=np.asarray(p.coords, float)[:, :2], kl=kl, kr=kr,
+                                ends=(first and a0.distance(shapely.Point(part.coords[0])) < 0.01,
+                                      last and a1.distance(shapely.Point(part.coords[-1])) < 0.01)))
+    return out
+
+
+def stations(piece):
+    """Station points along a piece, STATION m apart (ends included), their unit
+    directions and the unit normals to their left."""
+    p = piece["pts"]
+    seg = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+    n = max(2, int(round(seg[-1] / STATION)) + 1)
+    s = np.linspace(0, seg[-1], n)
+    xy = np.c_[np.interp(s, seg, p[:, 0]), np.interp(s, seg, p[:, 1])]
+    d = np.zeros_like(xy)
+    d[1:-1] = xy[2:] - xy[:-2]
+    d[0], d[-1] = xy[1] - xy[0], xy[-1] - xy[-2]
+    u = d / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+    return xy, u, np.c_[-u[:, 1], u[:, 0]]
+
+
+def _offsets(piece):
+    """The offsets across (to the left) a piece is read at."""
+    return np.array([f * (piece["kl"] if f > 0 else piece["kr"]) for f in ACROSS])
+
+
+def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None):
+    """Each piece's profile: a list, per piece, of dict(xy, u, n, z, c, seen) or None
+    (too little seen). `lidar_at`, `dsm_at`, `city_at`: (xs, ys) -> heights (NaN none);
+    `under_at(xs, ys)`: True under one of the map's decks; `decks_at(x, y)`: the heights
+    of the map's levels there."""
+    if not pieces:
+        return []
+    geo = [stations(p) for p in pieces]
+    sizes = np.array([len(g[0]) for g in geo])
+    base = np.r_[0, np.cumsum(sizes)]
+    N = int(base[-1])  # stations; unknowns: z (0..N-1), c (N..2N-1)
+    rows_xy, rows_k, rows_t = [], [], []
+    for pi, (xy, u, nrm) in enumerate(geo):
+        offs = _offsets(pieces[pi])
+        for t in offs:
+            rows_xy.append(xy + nrm * t)
+            rows_k.append(base[pi] + np.arange(len(xy)))
+            rows_t.append(np.full(len(xy), t))
+    qxy, qk, qt = np.concatenate(rows_xy), np.concatenate(rows_k), np.concatenate(rows_t)
+    L = np.asarray(lidar_at(qxy[:, 0], qxy[:, 1]), float)
+    D = np.asarray(dsm_at(qxy[:, 0], qxy[:, 1]), float) if dsm_at is not None else np.full(len(qxy), np.nan)
+    if under_at is not None:
+        D = np.where(under_at(qxy[:, 0], qxy[:, 1]), np.nan, D)
+    with np.errstate(invalid="ignore"):
+        plain = np.isfinite(L) & np.isfinite(D) & (np.abs(L - D) <= SEEN)
+    if dsm_at is None:
+        plain = np.isfinite(L)
+    # The smoothing and the joins: rows of a sparse matrix, each with its weight.
+    reg_r, reg_c, reg_v, reg_w = [], [], [], []
+    nreg = 0
+
+    def add(cols, vals, w, rhs=0.0):
+        nonlocal nreg
+        reg_r.extend([nreg] * len(cols))
+        reg_c.extend(cols)
+        reg_v.extend(vals)
+        reg_w.append((w, rhs))
+        nreg += 1
+    for pi in range(len(pieces)):
+        k0, n = base[pi], sizes[pi]
+        for k in range(1, n - 1):
+            add([k0 + k - 1, k0 + k, k0 + k + 1], [1.0, -2.0, 1.0], BEND)
+        for k in range(1, n):
+            add([N + k0 + k - 1, N + k0 + k], [-1.0, 1.0], TWIST)
+        for k in range(n):
+            add([N + k0 + k], [1.0], LEAN)
+    # Joined: a station on another piece's carriageway takes its surface there.
+    allxy = np.concatenate([g[0] for g in geo])
+    allu = np.concatenate([g[1] for g in geo])
+    alln = np.concatenate([g[2] for g in geo])
+    owner = np.repeat(np.arange(len(pieces)), sizes)
+    kl = np.array([pieces[o]["kl"] for o in owner])
+    kr = np.array([pieces[o]["kr"] for o in owner])
+    tree = cKDTree(allxy)
+    reach = max(max(p["kl"], p["kr"]) for p in pieces) + STATION
+    for a, near in enumerate(tree.query_ball_point(allxy, reach)):
+        for m in near:
+            if owner[m] == owner[a]:
+                continue
+            d = allxy[a] - allxy[m]
+            along, t = float(d @ allu[m]), float(d @ alln[m])
+            if abs(along) > STATION / 2 + 1e-6:
+                continue
+            if not (-(kr[m] - INSET) <= t <= kl[m] - INSET) and abs(t) > 1e-6:
+                continue
+            add([a, m, N + m], [1.0, -1.0, -t], CROSSING)
+    # The first surface: the plainly seen samples alone.
+    obs_z = np.where(plain, L, np.nan)
+
+    def solve(obs, wobs, pins):
+        A = sp.coo_matrix((np.ones(len(qk)), (np.arange(len(qk)), qk)), shape=(len(qk), 2 * N)).tocsr() \
+            + sp.coo_matrix((qt, (np.arange(len(qk)), N + qk)), shape=(len(qk), 2 * N)).tocsr()
+        R = sp.coo_matrix((reg_v, (reg_r, reg_c)), shape=(nreg, 2 * N)).tocsr()
+        rw = np.array([w for w, _ in reg_w])
+        rhs = np.array([r for _, r in reg_w])
+        Wd = sp.diags(np.where(np.isfinite(obs), wobs, 0.0))
+        M = A.T @ Wd @ A + R.T @ sp.diags(rw) @ R
+        b = A.T @ (np.where(np.isfinite(obs), wobs, 0.0) * np.nan_to_num(obs)) + R.T @ (rw * rhs)
+        if pins:
+            k, h = np.array([p[0] for p in pins]), np.array([p[1] for p in pins])
+            M = M + sp.coo_matrix((np.full(len(k), PIN), (k, k)), shape=(2 * N, 2 * N))
+            b = b + np.bincount(k, weights=PIN * h, minlength=2 * N)
+        M = M + sp.eye(2 * N) * 1e-6
+        return spla.spsolve(M.tocsc(), b)
+    # (Where a piece has nothing plainly seen, anything the LiDAR has, robustly: better than nothing.)
+    seen_per = np.bincount(owner[qk], weights=np.isfinite(obs_z).astype(float), minlength=len(pieces))
+    for pi in np.flatnonzero(seen_per < FEW * len(ACROSS)):
+        mine = owner[qk] == pi
+        obs_z[mine] = L[mine]
+    if city_at is not None:
+        # (And a weak pull to the ground as it is, so a piece nothing saw keeps it.)
+        C = np.asarray(city_at(allxy[:, 0], allxy[:, 1]), float)
+        for k in np.flatnonzero(np.isfinite(C)):
+            add([k], [1.0], 1e-3, float(C[k]))
+    w0 = np.ones(len(qk))
+    x = solve(obs_z, w0, [])
+    for _ in range(2):
+        r = np.where(np.isfinite(obs_z), obs_z - (x[qk] + qt * x[N + qk]), 0.0)
+        w0 = 1.0 / (1.0 + (r / 0.15) ** 2)
+        x = solve(obs_z, w0, [])
+    first = x[qk] + qt * x[N + qk]
+    # The pins: each end at a level, that level's height nearest the first surface.
+    pins = []
+    if decks_at is not None:
+        for pi, p in enumerate(pieces):
+            for end, k in ((0, base[pi]), (1, base[pi] + sizes[pi] - 1)):
+                if p["ends"][end]:
+                    hs = [h for h in decks_at(*allxy[k]) if abs(h - x[k]) <= PIN_NEAR]
+                    if hs:
+                        pins.append((k, min(hs, key=lambda h: abs(h - x[k]))))
+    # Each reading against the first surface: the LiDAR's, else the surface model's.
+    with np.errstate(invalid="ignore"):
+        use_l = np.abs(L - first) <= MATCH
+        use_d = ~use_l & (np.abs(D - first) <= MATCH)
+    meas = np.where(use_l, L, np.where(use_d, D, np.nan))
+    w = np.ones(len(qk))
+    for _ in range(ROUNDS):
+        x = solve(meas, w, pins)
+        r = np.where(np.isfinite(meas), meas - (x[qk] + qt * x[N + qk]), 0.0)
+        scale = np.where(r > 0, ABOVE, HOLE)
+        w = 1.0 / (1.0 + (r / scale) ** 2)
+    seen_k = np.bincount(qk, weights=np.isfinite(meas).astype(float), minlength=N) > 0
+    out = []
+    for pi, (xy, u, nrm) in enumerate(geo):
+        sl = slice(base[pi], base[pi + 1])
+        if seen_k[sl].sum() < FEW:
+            out.append(None)
+            continue
+        out.append(dict(xy=xy, u=u, n=nrm, z=x[sl], c=x[N:][sl], seen=seen_k[sl], kl=pieces[pi]["kl"], kr=pieces[pi]["kr"]))
+    return out
+
+
+def overhead(tile_of, i, j):
+    """What the map has on a deck round tile (i, j), streets and paths, as far as their
+    kerbs (the survey's, for a street) and OVERHEAD m on: the surface model sees it from
+    above, over the street under it. (The map's own deck outlines, `held_ground`'s
+    "decks", are half the way's width: under the flyover at Mozartova the surface model
+    took the street under it 3.5 m up to the deck.)"""
+    from tin_tiles import level_parts
+    parts = []
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            t = tile_of(f"{i + a}_{j + b}")
+            for kind in ("drive", "walk"):
+                for e in (t or {}).get(kind) or []:
+                    if len(e["pts"]) < 2 or not (e.get("bridge") or (e.get("level") or 0) > 0 or e.get("levels")):
+                        continue
+                    deck = bool(e.get("bridge") or e.get("level"))
+                    spans = e.get("levels") or [[0, e.get("level") or int(deck)]]
+                    w = float(e.get("width") or (6.0 if kind == "drive" else 2.0))
+                    reach = max([float(x) for x in (e.get("kerb") or []) if x] + [w / 2]) + OVERHEAD
+                    parts += [p.buffer(reach) for p, level in level_parts(LineString(e["pts"]), spans, deck) if level > 0]
+    if not parts:
+        return None
+    over = shapely.union_all(parts)
+    shapely.prepare(over)
+    return over
+
+
+def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None):
+    """The fitted ribbons round tile (i, j) (`fit_network`'s, the Nones left out), the
+    surface model not read under the map's decks (`under_at`) nor under what is on one
+    (`overhead`)."""
+    pieces = network(tile_of, i, j)
+    over = overhead(tile_of, i, j)
+    if over is not None:
+        inner = under_at
+        under_at = lambda xs, ys: shapely.contains_xy(over, xs, ys) | (inner(xs, ys) if inner is not None else False)  # noqa: E731
+    return [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at) if r is not None]
+
+
+def surface_at(ribs, X, Y, mask=None):
+    """The ribbons' height at each cell of the grid X, Y (NaN off them, and off `mask`)
+    and, per cell, how far inside its ribbon's kerb it lies (m; negative outside)."""
+    hz, best = np.full(X.shape, np.nan), np.full(X.shape, -np.inf)
+    if not ribs or (mask is not None and not mask.any()):
+        return hz, best
+    # (Each ribbon densified to a quarter metre between its stations.)
+    P, Z, C, U, Nn, KL, KR, RID = [], [], [], [], [], [], [], []
+    for rid, r in enumerate(ribs):
+        xy = r["xy"]
+        seg = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+        s = np.arange(0, seg[-1] + 1e-9, 0.25)
+        P.append(np.c_[np.interp(s, seg, xy[:, 0]), np.interp(s, seg, xy[:, 1])])
+        Z.append(np.interp(s, seg, r["z"]))
+        C.append(np.interp(s, seg, r["c"]))
+        k = np.clip(np.searchsorted(seg, s, side="right") - 1, 0, len(xy) - 1)
+        U.append(r["u"][k])
+        Nn.append(r["n"][k])
+        KL.append(np.full(len(s), r["kl"]))
+        KR.append(np.full(len(s), r["kr"]))
+        RID.append(np.full(len(s), rid))
+    P, Z, C, U, Nn = np.concatenate(P), np.concatenate(Z), np.concatenate(C), np.concatenate(U), np.concatenate(Nn)
+    KL, KR, RID = np.concatenate(KL), np.concatenate(KR), np.concatenate(RID)
+    tree = cKDTree(P)
+    cells = np.ones(X.shape, bool) if mask is None else mask
+    q = np.c_[X[cells], Y[cells]]
+    reach = float(max(KL.max(), KR.max())) + FADE
+    K = 16
+    d, idx = tree.query(q, k=K, distance_upper_bound=reach)
+    ok = np.isfinite(d)
+    idx = np.where(ok, idx, 0)
+    # (Each ribbon once per cell: its nearest point, the first in the list.)
+    rid = np.where(ok, RID[idx], -1)
+    first = np.ones(rid.shape, bool)
+    for a in range(1, K):
+        first[:, a] = ~(rid[:, :a] == rid[:, a:a + 1]).any(axis=1)
+    ok &= first
+    dx, dy = q[:, :1] - P[idx][..., 0], q[:, 1:] - P[idx][..., 1]
+    t = dx * Nn[idx][..., 0] + dy * Nn[idx][..., 1]
+    along = dx * U[idx][..., 0] + dy * U[idx][..., 1]
+    kerb = np.where(t >= 0, KL[idx], KR[idx])
+    inside = kerb - np.abs(t)
+    ok &= (np.abs(along) <= 0.3) & (inside >= -FADE)
+    h = Z[idx] + C[idx] * np.clip(t, -KR[idx], KL[idx])
+    # Blended towards the ribbon whose line is nearest (in its own half widths).
+    w = np.where(ok, np.clip((inside + FADE) / FADE, 0, 1) / (0.2 + np.abs(t) / np.maximum(kerb, 0.5)) ** 2, 0.0)
+    sw = w.sum(axis=1)
+    out = np.where(sw > 0, (w * np.nan_to_num(h)).sum(axis=1) / np.maximum(sw, 1e-12), np.nan)
+    hz[cells] = out
+    best[cells] = np.where(ok, inside, -np.inf).max(axis=1)
+    return hz, best
+
+
+def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None):
+    """The ribbons on the surface `new` (grid X, Y): the carriageway cells (`carriage`: a
+    street under a bridge too, whose ground is the street) take their height, the ground
+    CORRIDOR m beside them the change (whole for KEEP m) ramped back, and the step lines on the carriageway
+    levelled. (new, lines, cells changed)."""
+    if not ribs or carriage is None or not carriage.any():
+        return new, lines, 0
+    import tram_ribbons
+    g = X[0, 1] - X[0, 0]
+    rib, inside = surface_at(ribs, X, Y, carriage)
+    bed = carriage & np.isfinite(rib) & (inside >= 0)
+    if water is not None:
+        bed &= ~water
+    if not bed.any():
+        return new, lines, 0
+    before = new
+    want = np.where(bed, rib - before, 0.0)
+    # The corridor: CORRIDOR m beside the carriageway, short of walls beside the street.
+    d_bed, (ri, ci) = distance_transform_edt(~bed, return_indices=True)
+    d_bed = d_bed * g
+    region = (d_bed > 0) & (d_bed <= CORRIDOR)
+    held = (d_bed > CORRIDOR) & (d_bed <= CORRIDOR + 1.0)
+    barrier = np.zeros(X.shape, bool)
+    if walls is not None and len(walls) > 1:
+        wxy = walls[:, :2]
+        step = np.abs(walls[:, 2] - walls[:, 3])
+        cr = np.clip(np.round((wxy[:, 1] - Y[0, 0]) / g).astype(int), 0, X.shape[0] - 1)
+        cc = np.clip(np.round((wxy[:, 0] - X[0, 0]) / g).astype(int), 0, X.shape[1] - 1)
+        # (A wall beside the street, not one on its carriageway: the lattice's outline across it.)
+        beside = ~bed[cr, cc] & tram_ribbons.faced(wxy, step, lidar, X, Y) & (step >= WALL_FACE)
+        if beside.any():
+            db = cKDTree(wxy[beside]).query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=BARRIER)[0].reshape(X.shape)
+            barrier = np.isfinite(db) & ~bed & (d_bed <= CORRIDOR + 1.0)
+            # Behind a wall, out of the street's sight: held.
+            from scipy.ndimage import label
+            free = (region | bed) & ~barrier
+            parts, _ = label(free)
+            keep = np.unique(parts[bed & ~barrier])
+            behind = region & ~np.isin(parts, keep)
+            held |= behind
+            region &= ~behind & ~barrier
+    if water is not None:
+        region &= ~water
+        held |= water & (d_bed <= CORRIDOR + 1.0)
+    carried = want[ri, ci] * np.clip((CORRIDOR - d_bed) / (CORRIDOR - KEEP), 0, 1)
+    if lidar is not None:
+        # Not where it takes the ground off the LiDAR: below a cutting's edge beside the
+        # street, the floor of the cutting (Mozartova, the ramps down to Mrázovka: the
+        # floor 8 m under the street beside it rose to it).
+        with np.errstate(invalid="ignore"):
+            off = np.isfinite(lidar) & (np.abs(before + carried - lidar) > np.abs(before - lidar) + AGREE)
+        # (Neither held: the step between them is the LiDAR's own, the cutting's face.)
+        region &= ~off
+    want = np.where(bed, want, np.where(region, carried, 0.0))
+    change, _ = tram_ribbons.ramped(want, bed, region | bed, held & ~bed, g, before, lidar)
+    # (A wall's own cells keep their ground: the change stops short of them.)
+    change = np.where(barrier, 0.0, change)
+    new = before + change
+    changed = int((np.abs(change) > 0.05).sum())
+    if len(lines):
+        lines = tram_ribbons.sides_to_ground(lines, before, new, X, Y)
+        lr = np.clip(np.round((lines[:, 1] - Y[0, 0]) / g).astype(int), 0, X.shape[0] - 1)
+        lc = np.clip(np.round((lines[:, 0] - X[0, 0]) / g).astype(int), 0, X.shape[1] - 1)
+        # (On the carriageway, more than INSET in from its edge: no wall stands there.)
+        deep = bed & (distance_transform_edt(bed) * g > INSET + 0.25)
+        on = deep[lr, lc]
+        if on.any():
+            z = map_coordinates(new, [(lines[on, 1] - Y[0, 0]) / g, (lines[on, 0] - X[0, 0]) / g], order=1, mode="nearest")
+            lines[on, 2] = z
+            lines[on, 3] = z
+    return new, lines, changed
