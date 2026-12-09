@@ -122,6 +122,7 @@ def main():
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
     ground_edges = {}
     tram_rails = []
+    tile_rails = {}  # (each tile's tracks with OSM's bridge tags, and its roads: for deckRails)
     tram_bridges = []  # (the trams OSM tags as on a bridge: structures.track_pads)
     rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
     for ci, cj in chunks:
@@ -137,6 +138,7 @@ def main():
             tiles[(i, j)] = np.full((N + 1, N + 1), np.nan, dtype=np.float32)
             boxes[(i, j)] = box(*layers.tile_box(meta, i, j))
             tile_water[(i, j)] = t["areas"].get("water", [])
+            tile_rails[(i, j)] = (t.get("rails") or [], t["roads"])
             water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
             weirs += t.get("weirs") or []
             tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
@@ -229,12 +231,12 @@ def main():
     labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
     faces = surveyed.pop("faces")
     print(f"  survey: {surveyed}")
-    found, steep = {}, {}
+    found, steep, way_levels = {}, {}, []
     if not args.no_bridges:
         bridge_pieces = []
         found = structures.build(ways, structures.layered_outlines(outlines, raised), roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
-                                 way_levels=[], ramps_out=steep, streets=[line for line, _ in streets.values()],
+                                 way_levels=way_levels, ramps_out=steep, streets=[line for line, _ in streets.values()],
                                  floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, trams=tram_rails, pieces_out=bridge_pieces,
                                  tops=structures.terrace_polygons(terraces))
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
@@ -293,11 +295,13 @@ def main():
                   [LineString(way["pts"]).buffer(way["w"] / 2) for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1],
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.step_lines_scan or args.wall_walk else None,
                   args.wall_walk, ids, soft,
-                  ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if step_lines.STRAIGHT_CROWN else None)
+                  ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if step_lines.STRAIGHT_CROWN else None,
+                  way_levels, tile_rails)
     print(f"{len(tiles)} tiles round {ti}_{tj} in {time.perf_counter() - started:.0f} s")
 
 
-def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None):
+def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None,
+              way_levels=(), tile_rails=None):
     """A map folder for the offline checks: the window's tiles as built here (their
     heights and labels, bridge and tunnel levels, terraces and step lines, as
     ipr_terrain.main and layers.assemble write them), and a ring of tiles round them and
@@ -316,6 +320,12 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
     if scan_at is not None:
         own = step_lines.walk_reader(own, scan_at, decks) if wall_walk else step_lines.scan_reader(own, scan_at, decks)
     driven = step_lines.crossing(list(streets.values()), decks)
+    # A tile with a deck cuttings() gave a tram track: its deckRails as layers.assemble
+    # makes them, from these levels (the built map's know nothing of the deck; the rest
+    # of the tile's are then not settled, see OnLevels.rails).
+    tram_cuts = [LineString(w["pts"]) for w in way_levels if w.get("cut") and w.get("hw") == "tram"]
+    on_levels = structures.OnLevels(list(way_levels), {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in got]
+                                                         for (i, j), got in found.items()}) if tram_cuts else None
     lines_at = {}
     for key in tiles:
         if terraces.get(key):
@@ -352,11 +362,29 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                                    for lv, kind, _, polys in found[(i, j)]]
             if [(lv["level"], lv["kind"]) for lv in t.get("structures", [])] != was:
                 print(f"  note: tile {k} has other bridge and tunnel levels here than in the built map ({was}); its streets' levels are the built map's")
+            if on_levels is not None and tile_rails and (i, j) in tile_rails and any(boxes[(i, j)].intersects(c) for c in tram_cuts):
+                rails, roads = tile_rails[(i, j)]
+                t["deckRails"] = on_levels.rails(k, rails, roads)
+                print(f"  tile {k}: deckRails from this build's levels (a tram's deck over a cutting)")
             if terraces.get((i, j)):
                 t["terraces"] = terraces[(i, j)]
                 if lines_at.get((i, j)):
                     t["stepLines"] = lines_at[(i, j)]
             (out / "tiles" / f"{k}.json").write_text(layers.dumps(t))
+    # The game loads a tile's level heights only where the index lists it as having
+    # levels: a tile that has them here and not in the built map gets its own index
+    # (a tram's deck over a footway's cutting had none, and the trams sank to the floor).
+    listed = set(index["terrain"].get("structures") or [])
+    here = {f"{i}_{j}" for (i, j) in inner if found.get((i, j))}
+    gone = {f"{i}_{j}" for (i, j) in inner} - here
+    if not own_grid and (here - listed or gone & listed):
+        index["terrain"] = {**index["terrain"], "structures": sorted((listed - gone) | here)}
+        if (out / "index.json").is_symlink() or (out / "index.json").exists():
+            (out / "index.json").unlink()  # (a link to the built map's: not written through)
+        (out / "index.json").write_text(json.dumps(index))
+        print(f"  own index: levels listed for {sorted(here - listed)}, none for {sorted(gone & listed)}")
+    elif not own_grid and (out / "index.json").exists() and not (out / "index.json").is_symlink():
+        (out / "index.json").unlink()  # (an earlier run's own index: the built map's again)
     for name in ("index.json", "road-profile.json"):
         if (built / name).exists() and not (out / name).exists():
             (out / name).symlink_to(built / name)
