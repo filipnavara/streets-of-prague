@@ -1902,7 +1902,7 @@ def off_streets(track, street):
     return out
 
 
-def joined_pads(pads, level=PAD_LEVEL, gap=0.0):
+def joined_pads(pads, level=PAD_LEVEL, gap=0.0, streets=(), ground=None):
     """[(polygon, height)] with the pads that overlap and lie within `level` of each other's
     height joined into one, at their mean height weighted by area: the tracks off a deck's
     end past a switch each had their own, and five strips over each other at Palackého
@@ -1918,7 +1918,10 @@ def joined_pads(pads, level=PAD_LEVEL, gap=0.0):
     leaves the deck up to 0.1 m over the ground at one end of it; the deck's edge hangs down
     where it meets the ground, src/ground.ts deckSlab, so nothing shows through. Each pad at
     its own height, its share of the gaps filled, left a hole in the face down to the
-    embankment road instead.)"""
+    embankment road instead.) `streets`, (line, half width), and `ground(xs, ys)`: no gap
+    closed and no bay filled over a car street on the ground that lies PAD_UNDER or more
+    under the pads (_buries): by the main station a slip road 5 m down ran through a gap
+    4 m wide between two pads at a deck's end, and the joined pad buried it."""
     pads = list(pads)
     joined = True
     while joined and len(pads) > 1:
@@ -1930,7 +1933,10 @@ def joined_pads(pads, level=PAD_LEVEL, gap=0.0):
                     h = (ha * pa.area + hb * pb.area) / (pa.area + pb.area)
                     both = unary_union([pa, pb])
                     if gap > 0:  # (closed: grown and shrunk back, square-cornered)
-                        both = both.union(both.buffer(gap / 2, join_style="mitre").buffer(-gap / 2, join_style="mitre"))
+                        closed = both.union(both.buffer(gap / 2, join_style="mitre").buffer(-gap / 2, join_style="mitre"))
+                        if not pa.intersects(pb) and _buries(closed.difference(both), h, streets, ground):
+                            continue
+                        both = closed
                     pads[a] = (both, h)
                     del pads[b]
                     joined = True
@@ -1938,16 +1944,40 @@ def joined_pads(pads, level=PAD_LEVEL, gap=0.0):
             if joined:
                 break
     if gap > 0:
-        pads = [(filled_bays(poly), h) for poly, h in pads]
+        pads = [(filled_bays(poly, keep=lambda g, h=h: not _buries(g, h, streets, ground)), h) for poly, h in pads]
     return pads
 
 
-def filled_bays(poly, radius=PAD_BAY):
+def filled_bays(poly, radius=PAD_BAY, keep=None):
     """`poly` with the bays in its outline (what its convex hull has more) filled where the
-    widest circle in one has a radius under `radius`."""
+    widest circle in one has a radius under `radius` (and `keep(bay)`, if given, says so)."""
     bays = [g for g in shapely.get_parts(poly.convex_hull.difference(poly))
-            if g.geom_type == "Polygon" and g.area > 0.01 and shapely.maximum_inscribed_circle(g).length < radius]
+            if g.geom_type == "Polygon" and g.area > 0.01 and shapely.maximum_inscribed_circle(g).length < radius
+            and (keep is None or keep(g))]
     return unary_union([poly, *bays]) if bays else poly
+
+
+def _buries(region, h, streets, ground):
+    """Whether `region` (what joining pads at height `h` would add) lies over a car street
+    on the ground PAD_UNDER or more under `h`: its lowest by `ground` within 6 m of the
+    region, along it (the lattice under a deck's end runs up to the deck)."""
+    if region.is_empty or not streets or ground is None:
+        return False
+    for line, half in streets:
+        if not line.buffer(half).intersects(region):
+            continue
+        near = line.intersection(region.buffer(6.0))
+        if near.is_empty:
+            continue
+        q = shapely.get_coordinates(shapely.line_interpolate_point(near, np.arange(0.0, near.length + 0.01, 1.0))) \
+            if near.geom_type == "LineString" else np.vstack([shapely.get_coordinates(shapely.line_interpolate_point(g, np.arange(0.0, g.length + 0.01, 1.0)))
+                                                               for g in shapely.get_parts(near) if g.geom_type == "LineString"] or [np.zeros((0, 2))])
+        if not len(q):
+            continue
+        g = np.asarray(ground(q[:, 0], q[:, 1]), float)
+        if np.isfinite(g).any() and h - np.nanmin(g) >= PAD_UNDER:
+            return True
+    return False
 
 
 def pit(area, height, ground, step=2.0):

@@ -156,6 +156,24 @@ class JoinedTests(unittest.TestCase):
         wide = structures.joined_pads([(box(0, 8, 10, 12), 197.36), (box(8, 0, 10, 8), 197.4)], gap=structures.PAD_GAP)
         self.assertFalse(wide[0][0].contains(Point(3, 3)), "the wide bay")
 
+    def test_no_gap_closed_or_bay_filled_over_a_street_well_under_the_pads(self):
+        # By the main station: a slip road 5 m down runs through the 4 m between two pads.
+        pads = [(box(0, 0, 4, 4), 199.7), (box(5.5, 0, 9.5, 4), 199.7)]
+        road = [(LineString([(4.75, -20), (4.75, 20)]), 0.6)]
+        low = lambda xs, ys: np.full(len(xs), 194.3)  # noqa: E731
+        apart = structures.joined_pads(pads, gap=structures.PAD_GAP, streets=road, ground=low)
+        self.assertEqual(len(apart), 2, "the gap over the road stays open")
+        self.assertFalse(any(p.contains(Point(4.75, 2)) for p, _ in apart))
+        level = lambda xs, ys: np.full(len(xs), 199.5)  # noqa: E731
+        self.assertEqual(len(structures.joined_pads(pads, gap=structures.PAD_GAP, streets=road, ground=level)), 1,
+                         "a street at the pads' height doesn't keep them apart")
+        # A bay over it the same.
+        l_shape = box(0, 0, 5, 2).union(box(0, 2, 2, 5))
+        self.assertTrue(structures.joined_pads([(l_shape, 199.7)], gap=structures.PAD_GAP)[0][0].contains(Point(2.5, 2.5)))
+        road = [(LineString([(-5, 3), (15, 3)]), 0.5)]
+        out = structures.joined_pads([(l_shape, 199.7)], gap=structures.PAD_GAP, streets=road, ground=low)
+        self.assertFalse(out[0][0].contains(Point(2.5, 2.5)), "the bay over the road stays open")
+
     def test_the_street_s_own_pad_is_cut_out(self):
         out = structures.off_streets([(box(0, 0, 10, 2), 197.48)], [(box(6, -1, 12, 3), 197.36)])
         self.assertEqual(len(out), 1)
