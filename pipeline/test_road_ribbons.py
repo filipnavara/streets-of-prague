@@ -203,6 +203,17 @@ class Apply(unittest.TestCase):
         h, _ = rr.surface_at([line(0.0, 200.0), line(7.0, 206.0)], X, Y, np.abs(Y - 3.5) <= 7.5, scan)
         self.assertLess(np.nanmax(np.abs(h - scan)[np.abs(Y - 3.5) <= 7.5]), 1e-6)
 
+    def test_under_a_deck_the_lidar_alone_doesnt_take_the_street_away(self):
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        scan = np.full(X.shape, 202.5)  # (the abutment's slope, 2.5 m up)
+        dsm = np.full(X.shape, np.nan)  # (under the deck: not read)
+        rib = dict(xy=np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)], u=np.tile([1.0, 0.0], (61, 1)),
+                   n=np.tile([0.0, 1.0], (61, 1)), z=np.full(61, 200.0), c=np.zeros(61), kl=4.0, kr=4.0)
+        carriage = np.abs(Y) <= 4
+        got, _, _ = rr.apply(np.full(X.shape, 201.0), np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, scan, dsm)
+        self.assertLess(np.abs(got[carriage] - 200.0).max(), 0.01)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -420,10 +420,13 @@ def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, 
     rib, inside = surface_at(ribs, X, Y, carriage, ref)
     bed = carriage & np.isfinite(rib) & (inside >= 0)
     if lidar is not None:
+        # (Both read and both off: under a deck, where the surface model isn't read, the
+        # LiDAR alone is no say. Beside Palackého's abutment it read Hořejší nábřeží under
+        # the bridge 2.5 m up the abutment's slope, and the bridge's approach ran down
+        # over the street.)
         with np.errstate(invalid="ignore"):
-            near = lambda a: np.isfinite(a) & (np.abs(a - rib) < OFF)  # noqa: E731
-            read = np.isfinite(lidar) | (np.isfinite(dsm) if dsm is not None else False)
-            bed &= ~read | near(lidar) | (near(dsm) if dsm is not None else False)
+            far = lambda a: np.isfinite(a) & (np.abs(a - rib) >= OFF)  # noqa: E731
+            bed &= ~(far(lidar) & (far(dsm) if dsm is not None else True))
     if water is not None:
         bed &= ~water
     if not bed.any():
