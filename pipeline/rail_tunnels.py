@@ -192,6 +192,12 @@ def extend(ways, lines, ground, bridges=()):
             track = outward(lines, tree, *w["pts"][end])
             if track is None:
                 continue
+            # (Straight onto a deck: dtm_heights' face there can't read the track's height
+            # off the ground in front, which is the street under the bridge.)
+            if deck_tree is not None:
+                near = shapely.line_interpolate_point(track, np.arange(0.0, min(DECK_NEAR, track.length) + 0.25, 1.0))
+                if len(deck_tree.query(near, predicate="within")[0]):
+                    w.setdefault("deck_end", {})[end] = True
             cut = buried(track, ground, deck_tree)
             if cut > 0:
                 part = shapely.ops.substring(track, 0.0, cut)

@@ -107,7 +107,7 @@ The same fault three times, each met its own way:
 |---|---|---|
 | Blanka by Trojský most | The terrain model's ramp from road to hill ran over the mouth; the lanes climbed it | A wall across the way where the ground starts to rise (`FACE_RISE` in `dtm_heights.py`), found by walking the terrain along the way |
 | Žižkovský tunel, Thámova | Thámova's paving covered the mouth; the railway's embankment is 11 m over it | The same face, made as wide as the street, its terrace moved to the road's side, and a modelled portal (`assets/zizkov-portal`) |
-| Libeň railway tunnel | Both mouths torn open | Nothing yet |
+| Libeň railway tunnel | Both mouths torn open | A zone of its own for a railway's mouth (`MOUTH_COVER`), see "What was built" below |
 
 Libeň, on the 7 December map. The tunnel's floor is level at 106.0–106.2 m; the line
 above runs on an embankment at 112.7 m; each mouth is the end of a bridge. Looked at
@@ -150,6 +150,47 @@ What the three share, and what a rule for mouths needs:
 - **A custom model** replaces the face where a portal is worth one (Žižkov). The zone
   and the ground behind it are the same either way, so the model only has to fit the
   opening.
+
+### What was built (9 December)
+
+The part of this that a railway's mouths need, tried on Libeň in a window build
+(`window.py praha 50.10426 14.48052 --survey-scan`):
+
+- **The zone** (`mouth_zone` in `dtm_heights.py`): the bore's strip from the face in to
+  where the ground along the way reaches its highest within 30 m, a metre wider than
+  the bore either side. Its lattice points stand at that height at least, no other
+  wall's rule moves them, and it is part of the face's terrace. Mouths within 2 m of
+  each other share one terrace. At Libeň the ground over the bores went from 108.4 m
+  to 112.6–113.1 m at both ends (35 lattice points).
+- **A mouth on a bridge** (`deck_end`, set in `rail_tunnels.extend`): where the track
+  out of a portal is on a railway bridge within a few metres, the face stands at OSM's
+  portal. No face is looked for along the terrain in front, which is the street under
+  the bridge.
+- **The opening over an abutment** (`doorSill` in `src/ground.ts`): the game opened a
+  wall over a tunnel only where the tunnel's floor was at the wall's foot. Libeň's south
+  face has the street at its foot, 6.5 m under the track, so it was a blank wall across
+  both tracks. For a railway tunnel the wall is now drawn under the floor (the abutment)
+  and over the opening (the lintel).
+- **The ground over a bore isn't an embankment** (`BORE_OVER` in `structures.py`): with
+  the hill restored over the north mouth, the bridge 5 m beyond it read that hill as
+  its embankment and its deck's end rose 0.6 m. A deck's end no longer reads ground
+  within 3 m of a railway tunnel's way.
+
+In the game both south bores now open in one wall over the bridge, and the north mouths
+keep their portals with the hill whole behind them. `check-rails` and
+`check-bridge-decks` give the same figures round Libeň before and after.
+
+Three other railway mouths, old code against new in window builds and in the game:
+Chuchelský tunel's south mouth, Vítkov's east mouths and the Vinohrady tunnels' at
+Nusle. 26–263 lattice points move in the mouth's tile at each, the railway's figures
+in `check-rails` are the same, and each looks the same or a little better (twin bores
+in one wall, fewer slits beside a face). They were ragged before and still are: the
+cutting's sides in front of them are the terrain model's ramps, which this doesn't touch.
+
+Not done: the mouth's place still comes from OSM's portal or the terrain in front, not
+from the profile and the hill; road and foot tunnels are untouched (Blanka's and
+Žižkov's rules are as they were); the face's top is the highest ground along the way,
+not the hill clear of the mouth to its sides. The city hasn't been rebuilt with it.
 
 ## The experiment: a track as one smooth line
 

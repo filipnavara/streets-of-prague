@@ -70,14 +70,17 @@ class PortalFace(unittest.TestCase):
 
     def test_portals_are_the_tunnel_ends_on_the_ground(self):
         w = {"kind": "tunnel", "w": 7.0, "pts": [(0, 0), (50, 0), (100, 0)], "grade": [True, False, False]}
-        (line, width, walk, rail), = dtm.tunnel_portals([w, dict(w, kind="bridge")])
+        (line, width, walk, rail, deck), = dtm.tunnel_portals([w, dict(w, kind="bridge")])
         self.assertEqual((list(line.coords)[0], width, walk, rail), ((0.0, 0.0), 7.0, False, False))
         both = dtm.tunnel_portals([dict(w, grade=[True, False, True])])
         self.assertEqual([list(line.coords)[0] for line, *_ in both], [(0.0, 0.0), (100.0, 0.0)])
-        (_, _, walk, _), = dtm.tunnel_portals([dict(w, hw="footway")])
+        (_, _, walk, _, _), = dtm.tunnel_portals([dict(w, hw="footway")])
         self.assertTrue(walk)
-        (*_, rail), = dtm.tunnel_portals([dict(w, hw="rail", rail=True)])
-        self.assertTrue(rail)
+        (*_, rail, deck), = dtm.tunnel_portals([dict(w, hw="rail", rail=True)])
+        self.assertEqual((rail, deck), (True, False))
+        # (rail_tunnels.extend says which ends come out straight onto a bridge.)
+        (*_, deck), = dtm.tunnel_portals([dict(w, hw="rail", rail=True, deck_end={0: True})])
+        self.assertTrue(deck)
 
     def test_a_railway_s_face_is_as_wide_as_its_bore(self):
         # North of Vysočany the face across a railway tunnel's mouth ran on across the main
@@ -200,3 +203,43 @@ class DeadEnds(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RailwayMouth(unittest.TestCase):
+    """A railway tunnel's mouth as ground of its own (dtm_heights.MOUTH_COVER): Libeň's bores
+    come out of an embankment straight onto a bridge, the terrain model ramps up to the
+    embankment over 25 m behind the portal, and the face stood 2.4 m over the track with
+    three retaining walls' terraces meeting over the bore."""
+    line = shapely.LineString([(0, 0), (100, 0)])
+
+    @staticmethod
+    def ramp(xy):
+        # The abutment's bench at 108 for 8 m, up to the embankment's 113 over 12 m more.
+        x = np.asarray(xy)[:, 0]
+        return np.where(x < 8, 108.0, np.minimum(113.0, 108.0 + (x - 8) * 5 / 12))
+
+    def test_the_bore_from_the_face_in_to_where_the_hill_covers_it(self):
+        strip, top = dtm.mouth_zone(self.line, 0.0, 4.0, self.ramp)
+        self.assertEqual(top, 113.0)
+        x0, y0, x1, y1 = strip.bounds
+        self.assertEqual((x0, y0, y1), (0.0, -4.0, 4.0))
+        self.assertTrue(18 <= x1 <= 20, x1)
+
+    def test_no_zone_where_the_hill_is_there_from_the_face(self):
+        self.assertIsNone(dtm.mouth_zone(self.line, 0.0, 4.0, lambda xy: np.full(len(xy), 113.0)))
+
+    def test_no_higher_than_mouth_cover_over_the_track(self):
+        steep = lambda xy: 106.0 + 2.0 * np.asarray(xy)[:, 0]  # noqa: E731
+        self.assertEqual(dtm.mouth_zone(self.line, 0.0, 4.0, steep, floor=106.0)[1], 106.0 + dtm.MOUTH_COVER)
+
+    def test_a_mouth_on_a_bridge_has_its_face_at_the_portal(self):
+        # The ground in front is the street under the bridge: no face is looked for there.
+        zones = []
+        (line, low, top), = dtm._faces([(self.line, 8.0, False, True, True)], self.ramp, zones=zones)
+        self.assertAlmostEqual(line.centroid.x, dtm.FACE_IN, places=3)
+        self.assertEqual(zones[0][1], 113.0)
+
+    def test_only_the_railways_mouths(self):
+        zones = []
+        dtm._faces([(self.line, 8.0)], hill(5.0, wide=9.0), zones=zones)
+        self.assertEqual(zones, [None])

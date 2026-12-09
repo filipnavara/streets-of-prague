@@ -60,7 +60,7 @@ export interface GroundRoadEdge {
   deck?: [number, number, number, number][]; // on a bridge: [x, y, right kerb, left kerb] at its two ends (deckSides)
 }
 // A way in a tunnel, for the openings in the walls across its mouths (tunnelDoors).
-export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number }
+export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number; rail?: boolean }
 // side: at a step in the ground, which side's height (terrain.ts, heightSampler).
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
@@ -528,6 +528,11 @@ const WALL_MIN = 0.03; // m: a step lower than this gets no wall
 // out through it.
 const DOOR_H = 4.4, DOOR_FOOT = 1.5, DOOR_ACROSS = 0.42; // m, m, cosine
 let doorAt: ((x: number, y: number, ux: number, uy: number) => number) | null = null;
+// A railway tunnel may come out onto a bridge (Libeň's, straight onto the bridge over
+// the street): its floor is then DOOR_FOOT and more over the wall's foot, the street's
+// ground under the bridge. The wall stands under the floor as the abutment and over the
+// opening as the lintel. Only for the railway's: `doorSill` says the last doorAt was one.
+let doorSill = false;
 // The openings themselves, as the tunnel's dark (DOOR_DARK), for the views from above
 // (`aboveOnly`): there the tunnel isn't drawn behind them and they showed the sky.
 const DOOR_DARK = '#1e1f21';
@@ -537,6 +542,7 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
   const tunnels = levels.filter((l) => l.kind === 'tunnel').map((l) => ({
     on: onPolygons(l.polys), height: l.height,
     ways: edges.filter((e) => e.tunnel && (e.level === undefined || e.level === l.level)).map((e) => e.pts),
+    rail: edges.some((e) => e.tunnel && e.rail && e.level === l.level),
   })).filter((t) => t.ways.length);
   if (!tunnels.length) return null;
   return (x, y, ux, uy) => {
@@ -555,7 +561,7 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
           if (d < best) { best = d; const len = Math.sqrt(len2); wx = dx / len; wy = dy / len; }
         }
       }
-      if (best < Infinity && Math.abs(ux * wx + uy * wy) < DOOR_ACROSS) return floor;
+      if (best < Infinity && Math.abs(ux * wx + uy * wy) < DOOR_ACROSS) { doorSill = t.rail; return floor; }
     }
     return NaN;
   };
@@ -609,6 +615,12 @@ function stepWalls(lines: Point2[][], owners: number[]): GroundGeometry {
         let p0 = Math.min(pl, pr), r0 = Math.min(rl, rr);
         const p1 = Math.max(pl, pr), r1 = Math.max(rl, rr);
         const floor = doorAt ? doorAt((p[0] + r[0]) / 2, (p[1] + r[1]) / 2, dx / len, dy / len) : NaN;
+        if (doorSill && floor - (p0 + r0) / 2 >= DOOR_FOOT && floor < (p1 + r1) / 2 - DOOR_FOOT) {
+          const out = pl + rl < pr + rr ? 1 : -1, normal = [nx * out, 0, -ny * out];
+          const A0 = [p[0], p0, -p[1]], A1 = [p[0], floor, -p[1]], B0 = [r[0], r0, -r[1]], B1 = [r[0], floor, -r[1]];
+          if (out > 0) q.quad(B0, A0, A1, B1, normal); else q.quad(A0, B0, B1, A1, normal);
+          p0 = r0 = floor;
+        }
         if (Math.abs(floor - (p0 + r0) / 2) < DOOR_FOOT) {
           const pd = p0, rd = r0;
           p0 = Math.min(p1, Math.max(p0, floor + DOOR_H));
@@ -793,7 +805,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     return NaN;
   };
   // (A railway tunnel's mouth opens over its track, as a street's over its carriageway.)
-  const railTunnels = bridgeTracks.filter((r) => r.level < 0).map((r) => ({ pts: r.pts, tunnel: true, level: r.level }));
+  const railTunnels = bridgeTracks.filter((r) => r.level < 0).map((r) => ({ pts: r.pts, tunnel: true, level: r.level, rail: true }));
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels]) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];

@@ -1149,16 +1149,20 @@ class Piece:
         self.tracks = []
 
 
-def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None):
+def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None, bores=()):
     """The pieces: every way on its own (its width wide), and every man_made=bridge
     outline (`outlines`), at the height of the ways on it or, with none, from its ends.
     Returns pieces and groups (lists of pieces that must share a level: an outline and
     the ways on it). `floors`: the streets' floors at underpasses' mouths
     (terrain_floors.json), where a tunnel reaches only FLOOR_PORTAL out of its end;
     `faces`: the walls across the tunnels' mouths (dtm_heights.FACE_RISE), as lines, where
-    a tunnel coming out under one starts FACE_PAST in front of it."""
+    a tunnel coming out under one starts FACE_PAST in front of it. `bores`: the railway's
+    tunnels, as their ways' lines: the ground over one isn't a deck's embankment (a tunnel
+    carried out along its track, rail_tunnels.extend, has the open track's line in it, and
+    the bridge 5 m out of Libeň's north mouth read the hill over the bore, 0.6 m up)."""
     out = []
     lines = [LineString(w["pts"]) for w in ways]
+    bore = shapely.union_all([b.buffer(BORE_OVER) for b in bores]) if len(bores) else None
     every_floor = shapely.union_all(list(floors)) if floors else None
     on_floor = every_floor.buffer(1.0) if every_floor is not None else None
 
@@ -1237,6 +1241,8 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
         for k in kept_tree.query(shapely.multipoints(pts).envelope, predicate="intersects"):
             if kept[k] is not poly:
                 hit |= shapely.contains_xy(kept[k], pts[:, 0], pts[:, 1])
+        if bore is not None:
+            hit |= shapely.contains_xy(bore, pts[:, 0], pts[:, 1])
         return hit
 
     for poly in outlines:
@@ -1794,6 +1800,7 @@ def twin_pads(pads, keep_off=None, runs=None, ground=None):
     return out
 
 
+BORE_OVER = 3.0  # m either side of a railway tunnel's way: the ground there is over its bore (pieces' `bores`)
 FACE_PAST = 1.5  # m a tunnel's outline reaches in front of the wall across its mouth, so the game opens the wall over its floor
 FACE_LOOK = 12.0  # m out of OSM's portal that a face may stand
 
@@ -3101,7 +3108,8 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
         lines = [g for g in getattr(merged, "geoms", [merged]) if g is not None and g.geom_type == "LineString"] if merged is not None else []
         return lines, STRtree(lines) if lines else None
     rail_lines = joined(tracks)
-    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, rail_lines, joined(trams))
+    all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, rail_lines, joined(trams),
+                                bores=[LineString(w["pts"]) for w in rail_tunnels if len(w["pts"]) > 1])
     # The railway's tunnels, with their portals on the decks just worked out (rail_tunnels.py).
     rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines)
     all_pieces += rail_pieces
