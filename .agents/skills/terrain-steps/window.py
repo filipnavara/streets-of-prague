@@ -241,6 +241,7 @@ def main():
         track_lines = [g for g in getattr(merged_tracks, "geoms", [merged_tracks]) if g is not None and g.geom_type == "LineString"]
         on_tracks = structures.track_pads(bridge_pieces, track_lines, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), list(streets.values()),
                                                structures.terrace_tree(terraces))
+        on_tracks = structures.off_streets(on_tracks, street_pads)
         print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
         for n_pad, (pad, height) in enumerate(on_tracks + street_pads):
             bx0, by0, bx1, by1 = pad.bounds

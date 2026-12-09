@@ -83,6 +83,49 @@ class TrackPadTests(unittest.TestCase):
         pads = structures.track_pads([self.deck], [LineString([(-30, 0), (50, 0)])], cutting(18), (), ([far], structures.STRtree([far])))
         self.assertEqual(self.pad_at(pads, 14), [262.0])
 
+    def test_none_over_a_street_passing_under_the_deck_s_end(self):
+        # Palackého most: Hořejší nábřeží passes under the deck's west end, 6.5 m down,
+        # and a track's pad buried it.
+        def ground(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where((xs > 10) & (xs < 18), 256.0, 262.0)
+        track = [LineString([(-30, 0), (50, 0)])]
+        self.assertTrue(structures.track_pads([self.deck], track, ground), "without the street, a pad")
+        street = (LineString([(14, -40), (14, 40)]), 3.0)
+        pads = structures.track_pads([self.deck], track, ground, [street])
+        self.assertFalse(any(poly.contains(Point(14, 0)) for poly, _ in pads), "the street keeps its height")
+        # Its line short of the strip, its carriageway on it: still clear of it. (Down off the
+        # track's line; the lattice by the track runs up to the deck.)
+        def ground_by(xs, ys):
+            xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+            return np.where(((xs > 10) & (xs < 18)) | ((xs > 17) & (xs < 23) & (np.abs(ys) > 2.5)), 256.0, 262.0)
+        near = (LineString([(20, -40), (20, 40)]), 3.0)
+        self.assertTrue(any(poly.contains(Point(17, 0)) for poly, _ in structures.track_pads([self.deck], track, ground_by)))
+        pads = structures.track_pads([self.deck], track, ground_by, [near])
+        self.assertFalse(any(poly.contains(Point(17, 0)) for poly, _ in pads), "its kerb clear too")
+
+    def test_a_street_along_the_track_still_takes_the_pad(self):
+        street = (LineString([(-30, 1), (50, 1)]), 5.0)
+        pads = structures.track_pads([self.deck], [LineString([(-30, 0), (50, 0)])], cutting(18), [street])
+        self.assertTrue(any(poly.contains(Point(14, 0)) for poly, _ in pads))
+
+
+class JoinedTests(unittest.TestCase):
+    def test_overlapping_pads_at_one_height_are_one(self):
+        out = structures.joined_pads([(box(0, 0, 4, 2), 197.48), (box(2, 0, 6, 2), 197.49), (box(20, 0, 24, 2), 197.48)])
+        self.assertEqual(len(out), 2)
+        self.assertAlmostEqual(out[0][1], 197.485, places=3)
+        self.assertTrue(out[0][0].contains(Point(5, 1)))
+
+    def test_pads_far_apart_in_height_stay_apart(self):
+        self.assertEqual(len(structures.joined_pads([(box(0, 0, 4, 2), 197.0), (box(2, 0, 6, 2), 199.0)])), 2)
+
+    def test_the_street_s_own_pad_is_cut_out(self):
+        out = structures.off_streets([(box(0, 0, 10, 2), 197.48)], [(box(6, -1, 12, 3), 197.36)])
+        self.assertEqual(len(out), 1)
+        self.assertFalse(out[0][0].contains(Point(8, 1)))
+        self.assertTrue(out[0][0].contains(Point(3, 1)))
+
 
 if __name__ == "__main__":
     unittest.main()

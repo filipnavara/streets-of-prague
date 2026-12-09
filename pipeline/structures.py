@@ -1623,6 +1623,8 @@ def pads(ways, streets=(), clear=None, ground=None):
     return twin_pads(out, keep_off, runs, ground)
 
 
+PASS_ANGLE = 30.0  # degrees between a car street and a track off a deck's end that make it one passing under (see _passes_under)
+PAD_LEVEL = 0.3  # m between two track pads' heights that overlap and are joined into one (see joined_pads)
 TRACK_PAD = 1.6  # m either side of a track that its pad reaches
 TRACK_NOTCH = 16.0  # m: the longest notch in the ground past a deck's end a track's pad fills
 TRACK_LOOK = 20.0  # m on past the deck's end where the ground is read for it
@@ -1716,7 +1718,10 @@ def track_pads(pieces, lines, ground, streets=(), tops=None):
     and a pad there put a step at each of the pad's ends. Nor an end on a wall's top at the
     deck's height (`tops`, as to_wall has them): the lattice reads that top low by its
     edge, and a pad at the tram's ramp by Mezi Vodami cut across the ramp's end wall and
-    the ground under the deck, with no walls of its own (29 cracks up to 6.9 m)."""
+    the ground under the deck, with no walls of its own (29 cracks up to 6.9 m). Nor over a
+    car street passing under the deck's end (_passes_under), which keeps PAD_CLEAR clear as
+    pads() keeps it. Overlapping pads at about one height are joined into one (joined_pads),
+    and ipr_terrain cuts the streets' own pads out of them (off_streets)."""
     decks = [p for p in pieces if p.kind == "bridge" and p.level > 0]
     if not decks or not lines:
         return []
@@ -1756,13 +1761,79 @@ def track_pads(pieces, lines, ground, streets=(), tops=None):
                     ribbons = [LineString(p) for p in paths if len(p) >= 2]
                     strip = unary_union([r.buffer(TRACK_PAD, cap_style="flat") for r in ribbons])
                     if street_tree is not None:
+                        # (Those passing under within PAD_CLEAR of their kerbs, as pads() has
+                        # them: Hořejší nábřeží's line under Palackého most stops short of the
+                        # strip, its carriageway doesn't.)
+                        under = [n for n in street_tree.query(strip.buffer(PAD_CLEAR))
+                                 if streets[n][0].buffer(streets[n][1] + PAD_CLEAR).intersects(strip)
+                                 and _passes_under(streets[n][0], line, s0, end, h, ground)]
                         for n in street_tree.query(strip, predicate="intersects"):
                             line_n, half = streets[n]
-                            if line_n.buffer(half).intersects(strip):
+                            if n not in under and line_n.buffer(half).intersects(strip):
                                 strip = unary_union([strip, *(r.buffer(half + 1.0, cap_style="flat") for r in ribbons)])
+                        if under:
+                            strip = strip.difference(unary_union([streets[n][0].buffer(streets[n][1] + PAD_CLEAR) for n in under]))
                     if not strip.is_empty and strip.area > 1:
                         out.append((strip, h))
+    return joined_pads(out)
+
+
+def _passes_under(street, track, s0, end, h, ground):
+    """Whether the car street `street` crosses the track `track` (at `s0` along it, the deck's
+    `end`) at PASS_ANGLE or more and lies PAD_UNDER or more under the deck's height `h`, by
+    `ground`: a street passing under the deck's end, as Hořejší nábřeží under Palackého
+    most, 6.5 m down, which a track's pad buried (and was made wider for)."""
+    p = shapely.get_coordinates(shapely.shortest_line(street, end))[0]
+    s = street.project(shapely.Point(p))
+    a, b = street.interpolate(max(0.0, s - 1.0)), street.interpolate(min(street.length, s + 1.0))
+    t0, t1 = track.interpolate(max(0.0, s0 - 1.0)), track.interpolate(min(track.length, s0 + 1.0))
+    turn = abs(math.degrees(math.atan2(b.y - a.y, b.x - a.x) - math.atan2(t1.y - t0.y, t1.x - t0.x))) % 180
+    if min(turn, 180 - turn) < PASS_ANGLE:
+        return False
+    # (Its lowest within 6 m along it: the lattice under a deck's end runs up to the deck.)
+    at = [street.interpolate(min(street.length, max(0.0, s + d))) for d in np.arange(-6.0, 6.01, 1.5)]
+    g = np.asarray(ground(np.array([q.x for q in at]), np.array([q.y for q in at])), float)
+    return bool(np.isfinite(g).any() and h - np.nanmin(g) >= PAD_UNDER)
+
+
+def off_streets(track, street):
+    """The track pads `track` [(polygon, height)] less the streets' own pads `street` (pads()),
+    which have the last word on the lattice anyway: where the two lay over each other at
+    Palackého most's end, the mesh had both outlines to keep, a few centimetres apart in
+    height, and 30 cracks more (up to 6 m) round them."""
+    if not street:
+        return list(track)
+    theirs = unary_union([poly for poly, *_ in street])
+    out = []
+    for poly, h in track:
+        rest = poly.difference(theirs)
+        if not rest.is_empty and rest.area > 1:
+            out.append((rest, h))
     return out
+
+
+def joined_pads(pads, level=PAD_LEVEL):
+    """[(polygon, height)] with the pads that overlap and lie within `level` of each other's
+    height joined into one, at their mean height weighted by area: the tracks off a deck's
+    end past a switch each had their own, and five strips over each other at Palackého
+    most's end left their edges over the drop under the deck without walls (82 cracks,
+    up to 6.5 m)."""
+    pads = list(pads)
+    joined = True
+    while joined and len(pads) > 1:
+        joined = False
+        for a in range(len(pads)):
+            for b in range(a + 1, len(pads)):
+                (pa, ha), (pb, hb) = pads[a], pads[b]
+                if abs(ha - hb) <= level and pa.intersects(pb):
+                    h = (ha * pa.area + hb * pb.area) / (pa.area + pb.area)
+                    pads[a] = (unary_union([pa, pb]), h)
+                    del pads[b]
+                    joined = True
+                    break
+            if joined:
+                break
+    return pads
 
 
 def pit(area, height, ground, step=2.0):
