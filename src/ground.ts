@@ -5,7 +5,7 @@ import { onPolygons, signedArea } from './map/geo.ts';
 import { WATER } from './terrain.ts';
 import { roadProfileBounds } from './roadProfiles.ts';
 import type { RoadProfile } from './roadProfiles.ts';
-import { shared, stepSides } from './stepEdges.ts';
+import { shared, stepSides, RAIL_GAP } from './stepEdges.ts';
 import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
 import type { Terrace } from './terrain.ts';
@@ -830,6 +830,8 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     });
   }
   const upper: GroundLayer[] = [];
+  // The railway's tracks on the ground and on the decks, for the decks' sides they cross.
+  const crossing = [...railLines(d), ...bridgeTracks.filter((r) => r.level >= 0 && r.pts.length > 1).map((r) => r.pts)];
   const bores: ReturnType<typeof tunnelPrisms> = [];
   const railway = new Map<number, Point2[][]>();
   for (const track of bridgeTracks) {
@@ -872,7 +874,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       if (l.kind === 'bridge') {
         groundHeight = H;
         const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
-        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface));
+        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface, crossing));
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other.
         groundHeight = (x: number, y: number) => H(x, y) + 0.12;
@@ -1052,7 +1054,29 @@ const RAIL_W = 0.42, PLINTH = 0.2, RAIL = 0.8, BALUSTER = 0.3, PILLAR = 3.2, BAL
 
 // A bridge level as a solid slab: its surface, the edge below it and a parapet along
 // every open side (a balustrade, with `stone`).
-function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface): GroundLayer[] {
+// (No parapet across a railway track, `tracks`: the line runs on off the deck's end onto
+// its embankment or the next deck, and the outline's end is a side like any other. At
+// Libeň every deck's end had a wall a metre high across its tracks. The deck's edge below
+// its surface stays.)
+function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface, tracks: Point2[][] = []): GroundLayer[] {
+  const crossed = (a: Point2, b: Point2) => {
+    const sx = b[0] - a[0], sy = b[1] - a[1], sl = Math.hypot(sx, sy);
+    if (sl < 1e-6) return false;
+    // The side's piece, RAIL_GAP longer either way; the track's, a metre (it may stop at the side).
+    const g = RAIL_GAP / sl, ax = a[0] - sx * g, ay = a[1] - sy * g, px = sx * (1 + 2 * g), py = sy * (1 + 2 * g);
+    for (const pts of tracks) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        let [cx, cy] = pts[i]; let wx = pts[i + 1][0] - cx, wy = pts[i + 1][1] - cy; const wl = Math.hypot(wx, wy);
+        if (wl < 1e-6) continue;
+        cx -= wx / wl; cy -= wy / wl; wx *= 1 + 2 / wl; wy *= 1 + 2 / wl;
+        const den = wx * py - wy * px;
+        if (Math.abs(den) < 0.5 * (wl + 2) * sl * (1 + 2 * g)) continue;
+        const t = ((ax - cx) * py - (ay - cy) * px) / den, u = ((ax - cx) * wy - (ay - cy) * wx) / den;
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return true;
+      }
+    }
+    return false;
+  };
   const q = quads(true);
   const steel = quads(true);
   const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement]);
@@ -1076,6 +1100,10 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
   let run = 0; // how far along the parapet, for the pillars
   openSides(polys, box, mask, D, T, (a, b, ha, hb, ox, oy) => {
     const out = [ox, 0, -oy], inn = [-ox, 0, oy];
+    if (tracks.length && crossed(a, b)) {
+      q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], out);
+      return;
+    }
     if (!stone) {
       const rail = fitted?.((a[0]+b[0])/2-.18*ox, (a[1]+b[1])/2-.18*oy);
       const cap = rail ? .16 : PARAPET;

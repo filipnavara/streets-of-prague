@@ -61,7 +61,7 @@ import { signFalls } from './signFalls.ts';
 import { treeFalls } from './treeFalls.ts';
 import { shelterGlass } from './shelterGlass.ts';
 import { fences, type FenceSection } from './fences.ts';
-import { stepEdges, shortenInto, INTO_TUNNEL, type Crosser, type StepEdge } from './stepEdges.ts';
+import { stepEdges, shortenInto, INTO_TUNNEL, RAIL_GAP, type Crosser, type StepEdge } from './stepEdges.ts';
 import { byLevel, bridgeApproaches } from './roadLevels.ts';
 import type { RoadHint } from './roadLevels.ts';
 import { fenceCamera, fenceMeshes } from './map/fences.ts';
@@ -1956,10 +1956,17 @@ export class TileWorld {
     const walks = this.walkBy.get(k) || [];
     const tunnelEnds = [...clipped, ...walks].filter((e) => e.tunnel && e.pts.length > 1).flatMap((e) => [e.pts[0], e.pts[e.pts.length - 1]]);
     const short = (pts: Point2[]) => tunnelEnds.length ? shortenInto(pts, tunnelEnds, INTO_TUNNEL) : [pts];
+    const railMouths = (t.bridgeTracks ?? []).filter((r) => r.level < 0 && r.pts.length > 1).flatMap((r) => [r.pts[0], r.pts[r.pts.length - 1]]);
     const crossers = [
       ...clipped.filter((e) => !e.bridge && !e.tunnel).flatMap((e) => short(e.pts).map((pts) => ({ pts, half: e.width / 2 + 2.5, hw: 'drive' }))),
       ...edges.flatMap((e) => bridgeApproaches(e).map((pts) => ({ pts, half: e.width / 2 + 2.5, hw: 'drive' }))),
       ...walks.filter((e) => !e.bridge && !e.tunnel).flatMap((e) => clipLine(e.pts, t.box).flatMap(short).map((pts) => ({ pts, half: Math.max(1.5, e.width / 2 + 0.5), hw: e.hw }))),
+      // The railway's tracks, on the ground and on its decks: a line runs on across a
+      // step (the end of a deck's embankment, a wall's terrace under the formation), and
+      // at Libeň parapets stood across the tracks in half a dozen places. Not into its
+      // tunnels: the parapet over a mouth stays.
+      ...[...t.rails.filter((r) => r.kind === 'rail'), ...(t.bridgeTracks ?? []).filter((r) => r.level >= 0)].filter((r) => r.pts.length > 1)
+        .flatMap((r) => (railMouths.length ? shortenInto(r.pts, railMouths, INTO_TUNNEL) : [r.pts]).map((pts) => ({ pts, half: RAIL_GAP, hw: 'rail' }))),
     ];
     // What stands in the way: the houses as drawn. With IPR's, the ground they stand on
     // (TileJSON.solid) and the OSM buildings IPR doesn't have; else OSM's footprints. (A

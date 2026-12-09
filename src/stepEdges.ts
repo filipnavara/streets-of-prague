@@ -46,6 +46,7 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
 
 // m of a way before it goes on into a tunnel that crosses no step (see tiles.ts, crossers).
 export const INTO_TUNNEL = 4;
+export const RAIL_GAP = 2.2; // m either side of a railway track crossing a step or a deck's side: no parapet there
 
 // A way's line without its last `cut` m at each end that lies on one of `ends` (a
 // tunnel's ends): the pieces left, none if nothing is.
