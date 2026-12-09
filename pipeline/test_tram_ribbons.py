@@ -41,12 +41,25 @@ class ApplyTests(unittest.TestCase):
         x = np.arange(-20, 20.01, 0.25)
         return np.c_[x, np.full(len(x), y), np.full(len(x), top), np.full(len(x), foot), np.zeros(len(x)), np.zeros(len(x))]
 
-    def test_the_bed_and_the_floor_beside_it(self):
-        new, _, n = tr.apply(self.new, np.zeros((0, 6)), self.X, self.Y, self.ribbons, lidar=self.lidar)
+    def test_the_bed_and_the_floor_between_the_cutting_s_walls(self):
+        lines = np.r_[self.wall(4.0), self.wall(-4.0)[::-1]]  # (each run with its top on its left)
+        new, out, n = tr.apply(self.new, lines, self.X, self.Y, self.ribbons, walls=lines, lidar=self.lidar)
         self.assertGreater(n, 0)
         self.assertAlmostEqual(self.at(new, 0, 0), 242.0)
         self.assertAlmostEqual(self.at(new, 0, 3), 242.0)  # (the LiDAR, at the bed's height)
-        self.assertAlmostEqual(self.at(new, 0, 6), 246.0)  # (the LiDAR's bank, off the bed's height)
+        self.assertAlmostEqual(self.at(new, 0, 5), 246.0)  # (over the wall)
+        inner = np.abs(out[:, 0]) < 15  # (not where the track and the walls end, at the grid's edge)
+        self.assertTrue(np.all(np.abs(out[inner, 2] - out[inner, 3]) >= 3.5), "still walls")
+
+    def test_no_cliff_where_the_corridor_ends(self):
+        # (No wall: the change comes back to the ground round it in a bank. At Mezi Vodami
+        # the corridor lifted half a grass strip 7 m beside the pavement.)
+        lidar = np.where(np.abs(self.Y) < 4, 245.0, 246.0)
+        ribbons = [(self.ribbons[0][0], np.full(41, 245.0))]
+        new, _, _ = tr.apply(self.new, np.zeros((0, 6)), self.X, self.Y, ribbons, lidar=lidar)
+        self.assertAlmostEqual(self.at(new, 0, 0), 245.0)
+        self.assertLessEqual(np.abs(np.diff(new, axis=0)).max(), tr.SLOPE * 0.5 + 1e-6)
+        self.assertAlmostEqual(self.at(new, 0, 8), 246.0)
 
     def test_stops_at_a_wall_beside_the_track_and_keeps_its_top(self):
         # (The survey's wall 2 m inside the floor the LiDAR has: it stands where the survey says.)
@@ -66,10 +79,31 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(np.allclose(out[on, 3], 242.0, atol=0.05))
 
     def test_not_on_a_carriageway(self):
+        # (The street the track runs in is the road model's.)
         carriage = self.X > 10
-        new, _, _ = tr.apply(self.new, np.zeros((0, 6)), self.X, self.Y, self.ribbons, carriage=carriage, lidar=self.lidar)
-        self.assertAlmostEqual(self.at(new, 15, 0), 246.0)
+        ground = np.where(carriage, 242.4, self.new)
+        new, _, _ = tr.apply(ground, np.zeros((0, 6)), self.X, self.Y, self.ribbons, carriage=carriage, lidar=self.lidar)
+        self.assertAlmostEqual(self.at(new, 15, 0), 242.4)
         self.assertAlmostEqual(self.at(new, 5, 0), 242.0)
+
+    def test_over_a_carriageway_on_its_way_up_to_a_deck(self):
+        # (Průmyslová over the trams at Nádraží Hostivař: its bridge drawn short, the
+        # street on the ground in the map 6 m over the track, where the LiDAR has the floor.)
+        carriage = (self.X > 0) & (self.X < 8)
+        new, _, _ = tr.apply(self.new, np.zeros((0, 6)), self.X, self.Y, self.ribbons, carriage=carriage, lidar=self.lidar)
+        self.assertAlmostEqual(self.at(new, 4, 0), 242.0)
+
+
+class TrackTests(unittest.TestCase):
+    def test_none_near_its_own_deck(self):
+        # (Palackého most, Mezi Vodami: the map draws a bridge short, and the LiDAR along
+        # the track there is the ground under the deck's end.)
+        tile = {"box": [0, 0, 250, 250], "rails": [{"kind": "tram", "pts": [[0, 100], [250, 100]]}],
+                "deckRails": [{"pts": [[100, 100], [150, 100]]}]}
+        tracks = tr.ground_tracks(lambda k: tile if k == "1_1" else None, 1, 1)
+        for t in tracks:
+            self.assertGreaterEqual(t.distance(tr.LineString([(100, 100), (150, 100)])), tr.APPROACH - 1e-6)
+        self.assertTrue(tracks)
 
 
 if __name__ == "__main__":
