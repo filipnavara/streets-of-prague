@@ -1,0 +1,193 @@
+---
+read_when:
+  - Starting work on railway or tram tracks that dip, wave or break
+  - Deciding how a bridge, a tunnel or its portal gets its heights
+  - Adding a rule to pipeline/structures.py for one place
+  - Changing check-rails.mjs or check-bridge-decks.mjs
+---
+
+# Tracks, bridges and tunnels: what four places say about the rules
+
+Written 9 December 2026 on the map built 7 December (pipeline d3390f39, dense, survey
+scan, TIN, step lines). Four places that each got several one-place fixes and are still
+wrong were measured again, and the measures were then run over the city:
+
+| Place | Where |
+|---|---|
+| Michle, rail yard and bridges | 50.056158, 14.478144 |
+| Balabenka, bridges | 50.104214, 14.480625 |
+| Davídkova and Liberecká | 50.117919, 14.469005 |
+| Hlubočepy | 50.041301, 14.404261 |
+
+This is research. No rule was changed. It extends [the road plan](road-plan.md) to
+tracks and structures; the plan's step 2 ("decide the levels where two meet") is the
+same problem seen from the road.
+
+## The checks pass these places
+
+Within 500 m of each place, the three offline checks report little:
+
+| | check-rails | check-bridge-decks | check-road-flatness |
+|---|---|---|---|
+| Michle | no railway break or join; 4 tram breaks, worst 1.1 m | no join over 1 m | worst bump 1.6 m |
+| Balabenka | 1 railway join (1.1 m), 4 tram breaks | footway joins to 4.3 m, car streets fine | worst bump 1.2 m |
+| Davídkova | nothing | nothing over 1 m | worst bump 0.6 m |
+| Hlubočepy | 3 tram joins, two of 23 m at a tile seam | 2 joins over 1 m | worst bump 1.6 m |
+
+No street here has a bump of tens of metres in this build. If players still see one,
+it is on a map built otherwise (the public map is built without the LiDAR rules).
+
+The checks pass because of what they measure. `check-rails` counts a jump between two
+samples a metre apart beyond a 5 % grade: a tram track that falls 6 m in 18 m is a
+33 % ramp, and each metre of it is a "break" of 0.3 m, under the limit. No check asks
+whether a track is as flat as a track is, whether two tracks side by side are level
+with each other, or whether a deck is above the ground and a tunnel under it.
+
+## Three measures that find them
+
+Scratch scripts, kept in `docs/evidence/profile-research/` (not committed). They lay
+every track as `check-rails` does and add:
+
+- **Grade over 20 m**: over 3 % for the railway, 9 % for trams.
+- **Wave**: a sample's height against the straight line through the samples 12 m
+  either side; over 0.15 m for the railway, 0.25 m for trams.
+- **Beside**: the height against the nearest other track 1.2–7 m to the side (not one
+  more than 3 m off, which is a line on another level); over 0.3 m.
+
+And for every bridge and tunnel level, per tile, on a 2 m grid: the clearance under a
+deck (deck minus ground) and the cover over a tunnel's floor (ground minus floor).
+
+| City, 7 December map | Railway (813 km) | Trams (366 km) |
+|---|---|---|
+| Steeper than the limit over 20 m | 32.8 km (4.0 %) | 1.2 km (0.3 %) |
+| Wavier than the limit | 92.8 km (11.4 %) | 6.0 km (1.7 %) |
+| Off the track beside it | 54.6 km (6.7 %) | 8.3 km (2.3 %) |
+
+| City | Pieces (level × tile) | What is wrong |
+|---|---|---|
+| Bridges | 1,779 | 93 have deck more than 1 m under the ground somewhere; 19 % of deck area has under 0.5 m of clearance |
+| Tunnels | 476 | 45 have floor above the ground somewhere; 3.3 % of tunnel area has under 2.5 m of cover |
+
+Low clearance near a deck's ends is right (a deck lands on its abutment), so the 19 %
+is an upper bound, not a count of faults. A deck under the ground and a tunnel's floor
+over it are always faults.
+
+## What is wrong at the four places, and why
+
+Each cause below was checked against OpenStreetMap's tags at the spot.
+
+| Place | What the game has | Cause |
+|---|---|---|
+| Michle, Chodovská at 50.05488, 14.47229 | Both tram tracks fall 6 m and climb back within 20 m; the street beside them has a 1.6 m dip | The Botič runs under the street in a culvert (`tunnel=culvert`, layer −1). Nothing is tagged a bridge, so the tracks lie on the ground, and the ground has the stream's bed |
+| Balabenka, Zenklova at 50.10679, 14.47254 | Tram tracks fall 5 m | The same: the Rokytka in a tunnel under the street |
+| Michle, by Jižní spojka at 50.05236, 14.47925 | Tram tracks wave 4 m, the busway leans 80 % | A `man_made=bridge` outline covers the tracks, but the tram's own way has no bridge tag. The tracks are laid on the ground under the outline |
+| Balabenka, Krejcárek tram bridge at 50.09818, 14.47401 | A 2.5 m hump over 15 m on the deck | Two bridge ways and an outline: pieces of one level with different heights |
+| Balabenka, Spojovací at 50.10404, 14.48191 | Deck 4–5 m under the ground, street leaning 58 % | Bridge ways, a way on the ground and an outline within 5 m of each other at an end. The ground beside the deck is the other carriageway's |
+| Balabenka, railway at 50.10426, 14.48052 | A tunnel level whose floor is 6.5 m above the ground | OSM tags the line under the viaduct `tunnel=yes`, layer −1. It is a line passing under a bridge, in the open |
+| Hlubočepy, Modřanská at 50.03955, 14.40939 | A footway tunnel with 1.0–2.9 m of cover | The floor comes from the ground at the mouths, not from the street above |
+| Hlubočepy, Barrandov tram bridge at 50.03655, 14.39839 | `check-rails` reports a 23 m join at a tile seam | A 3-sample scrap of track at the tile's edge is laid on the ground under the deck. Not looked at in the game: it may be the check alone |
+| All four, railway | 7–15 % of track metres wavier than 0.15 m; tracks 0.4–0.7 m off the track beside them in Michle's yard | The track takes the lattice's height under it, one point at a time |
+
+Three things repeat:
+
+1. **A way's height is read off the ground, and the ground is a mix.** The terrain has
+   the stream bed, the cutting, the other carriageway. A track on it inherits all of
+   them. Only the railway over a dip is carried at its own grade (`carriedRails`), and
+   only where the dip passes a test.
+2. **Tags decide what is a structure.** A culvert under a street makes no bridge, a
+   line under a viaduct makes a tunnel, a track inside a bridge's outline stays on the
+   ground. Each of these has been met with a rule for its place.
+3. **Each way is solved near its own structure.** Nothing says "these two ways cross
+   and one must clear the other", or "these tracks run side by side".
+
+## The experiment: a track as one smooth line
+
+If a track is a smooth line, how often does the ground have to move to meet it?
+
+For every stretch of track of 40 m or more, a line was fitted to the heights the game
+lays today: least absolute deviation, so a pit is an outlier and not a target, with a
+penalty on bending strong enough for a railway's or a tramway's vertical curves
+(`fit.py`). No other data was used.
+
+| City | Wavier than the limit, before → after | Steeper, before → after | Ground more than 0.5 m off the line |
+|---|---|---|---|
+| Railway, 771 km fitted | 92.6 km → 0.6 km | 31.6 km → 21.1 km | 3.4 km, in 666 runs, worst 5.6 m |
+| Trams, 332 km fitted | 5.6 km → 0.5 km | 1.1 km → 0.2 km | 1.4 km, in 250 runs, worst 6.3 m |
+
+At the four places the runs are the faults in the table above and little else: at
+Michle 13 tram runs (116 m) and 2 railway runs (7 m) in 39 km of track.
+
+So for 99.6 % of track the ground is already within 0.5 m of a smooth line, and the
+waves are lattice noise the line removes. The rest is about 900 runs in the city. Each
+is a place where something has to be decided: a culvert, a deck, a cutting, a fill.
+That is a list short enough to classify by rule and to review.
+
+The fit has limits. It ran per tile stretch, not per line from junction to junction,
+so a fault at a tile's edge is cut in two. It used the game's heights, not the LiDAR.
+The railway's 21 km still steeper than 3 % were not looked at: some are real (Pražský
+Semmering), some are a line laid across two levels. And nobody has seen it in the game.
+
+## Rules this points to
+
+In order of what they rest on. None is built.
+
+1. **The profile comes first, the ground follows.** Every railway line, tram track
+   and car street gets one vertical profile from junction to junction: a robust smooth
+   fit to all the heights along it, within its class's limits on grade and bending.
+   The ground across its width then takes the profile, and feathers into the terrain
+   outside it. Today it is the other way round. The road plan's step 4 says the same
+   for streets; the road profile pilots did it for single streets as overlays.
+2. **Every place the ground leaves the profile is classified, by what is there.** A
+   run where the ground is more than about 0.5 m off the profile is one of:
+   - under it, with water in a culvert or tunnel crossing: fill over a culvert, no
+     bridge (Chodovská, Zenklova);
+   - under it, inside a mapped bridge or its outline: on the deck, whatever the way's
+     own tags say (the tram by Jižní spojka);
+   - under it, with another way crossing below: a bridge the map doesn't have;
+   - over it: a cutting, with walls where the slope is steeper than the terrain holds,
+     or a tunnel when the cover is more than a clear height and a roof;
+   - none of these: reported by the build and left as the terrain has it.
+3. **A crossing is a constraint.** Two ways that cross without a shared node are apart
+   by a clear height (about 2.5 m over a footway, 4.5 m over a street, 6 m over a
+   railway). Layers say which is on top; the profiles say the heights; the solve keeps
+   the gap. A "tunnel" with no cover under a bridge is a passage under that bridge: no
+   tunnel level, no portals (Balabenka).
+4. **A portal is where the profile goes under the ground, not where the LiDAR dips.**
+   Walking out along the profile from inside, the mouth is the first point where the
+   cover falls under a clear height plus a roof. Inside it the ground is the hill's,
+   carried over from the covered side. Outside it the ground is a cutting at the
+   profile's height with walls. The LiDAR within some metres of a mouth is not used:
+   it has the portal's face, its wing walls and the trees over it as a ramp. An
+   underpass's floor comes from the street above (street minus clear height minus
+   slab), so a short underpass can't end up with a metre of cover (Modřanská).
+5. **A deck is one surface and is never under the ground.** Its height comes from the
+   profiles of the ways on it. Where the terrain is above a deck, the terrain is wrong
+   there (the other carriageway, an abutment) and goes down, or the piece isn't a
+   bridge.
+6. **Tracks side by side are level with each other.** Tracks within a few metres at
+   nearly one height are solved as a group and share a cross-level, unless a wall or a
+   mapped level separates them. A yard is a plane, not 30 lines.
+7. **A way is laid whole.** Which level a stretch is on is decided for the way, not
+   for each tile's scrap of it.
+
+## Checks to add first
+
+The rules can't be judged without these, and they are cheap:
+
+- `check-rails`: grade over 20 m, wave over 12 m and the height against the track
+  beside it, with `--against`, as in the scratch script.
+- `check-bridge-decks`: per structure, deck area under the ground and tunnel area with
+  floor above the ground or under 2.5 m of cover, leaving out a deck's last metres.
+- A list of the runs where the ground is more than 0.5 m off a track's fitted line,
+  each with what crosses there. It is the worklist for rule 2.
+- The four places in `scripts/road-places.json`, so every report lists them.
+
+## Not known
+
+- Whether the portals at these four places look wrong for the reason rule 4 gives.
+  The cover figures say where tunnels are too shallow; no portal was looked at in the
+  game for this note.
+- The same fit for car streets. The flatness check already measures their waves; the
+  count of runs where the ground must move was not made for them.
+- How rule 1 meets the steps in the ground (walls, terraces) and the TIN. The pilots'
+  trouble was beside banks and under decks.
