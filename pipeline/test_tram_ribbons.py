@@ -54,12 +54,30 @@ class ApplyTests(unittest.TestCase):
     def test_no_cliff_where_the_corridor_ends(self):
         # (No wall: the change comes back to the ground round it in a bank. At Mezi Vodami
         # the corridor lifted half a grass strip 7 m beside the pavement.)
-        lidar = np.where(np.abs(self.Y) < 4, 245.0, 246.0)
+        # (The LiDAR has the floor wider than the corridor: no face of its own to keep.)
+        lidar = np.where(np.abs(self.Y) < 10, 245.0, 246.0)
         ribbons = [(self.ribbons[0][0], np.full(41, 245.0))]
         new, _, _ = tr.apply(self.new, np.zeros((0, 6)), self.X, self.Y, ribbons, lidar=lidar)
         self.assertAlmostEqual(self.at(new, 0, 0), 245.0)
-        self.assertLessEqual(np.abs(np.diff(new, axis=0)).max(), tr.SLOPE * 0.5 + 1e-6)
+        self.assertLessEqual(np.abs(np.diff(new, axis=0)).max(), tr.SLOPE * 0.5 + 0.01)  # (a bank, give or take the relaxation)
         self.assertAlmostEqual(self.at(new, 0, 8), 246.0)
+
+    def test_a_bump_between_two_beds_comes_down(self):
+        # (Hostivař: a survey line between the two pairs of tracks kept the lattice's
+        # 1.3 m bump while its change had to match its neighbours', none.)
+        ground = self.lidar.copy()
+        ground[(np.abs(self.Y - 2.5) < 0.6) & (np.abs(self.X) < 3)] += 1.3
+        new, _, _ = tr.apply(ground, np.zeros((0, 6)), self.X, self.Y, self.ribbons, lidar=self.lidar)
+        bump = (np.abs(self.Y - 2.5) < 0.6) & (np.abs(self.X) < 3)
+        self.assertLess(np.abs(new - self.lidar)[bump].max(), 0.3)
+
+    def test_a_cell_already_on_the_floor_stays_there(self):
+        # (Hostivař: beside a cell coming 6 m down off the bulge, one already on the floor
+        # sank 4 m under it when the change, not the height, was smoothed.)
+        ground = self.new.copy()
+        ground[np.abs(self.Y - 3) < 0.6] = 242.0
+        new, _, _ = tr.apply(ground, np.zeros((0, 6)), self.X, self.Y, self.ribbons, lidar=self.lidar)
+        self.assertGreaterEqual(new[np.abs(self.Y) < 4].min(), 242.0 - 1e-6)
 
     def test_stops_at_a_wall_beside_the_track_and_keeps_its_top(self):
         # (The survey's wall 2 m inside the floor the LiDAR has: it stands where the survey says.)

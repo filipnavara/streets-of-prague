@@ -178,28 +178,56 @@ def faced(pts, step, lidar, X, Y):
     return face >= np.maximum(0.5 * step, 0.3)
 
 
-def ramped(want, bed, region, held, g):
+def ramped(want, bed, region, held, g, before=None, lidar=None):
     """The change each cell takes: `want` on the bed, nothing on `held`, and between them
     as near `want` as SLOPE allows (no step between neighbours steeper than that), so the
     corridor meets the ground round it in a bank rather than a cliff (at Mezi Vodami it
     lifted half a grass strip 7 m, to the embankment's height, beside the pavement).
-    Walls beside the track are neither: the change stops at them, and the wall's line
-    keeps the step. (change, cells where bed and held ground are too near for SLOPE.)"""
+    Against held ground a cell may also keep the step the surface `before` had there:
+    under Průmyslová the floor beside a wall's top the survey has no line for rose in a
+    bank of shards towards it. Two cells that both take the LiDAR keep its shape between
+    them, in heights: a bump of the lattice's 1.3 m on the floor between two beds stayed
+    when its change had to match theirs, none. Walls beside the track are neither: the
+    change stops at them, and the wall's line keeps the step. (change, cells where bed
+    and held ground are too near for SLOPE.)"""
     f = np.where(bed | region, want, 0.0)
     free = region & ~bed
     through = region | held
     steps = [(a, b, g * np.hypot(a, b)) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
+
+    def shifted(x, a, b, fill):
+        p = np.pad(x, 1, constant_values=fill)
+        return p[1 + a:p.shape[0] - 1 + a, 1 + b:p.shape[1] - 1 + b]
+    # (By a held neighbour, in heights: the change that keeps within `allow` of it.)
+    by_held = []
+    for a, b, dist in steps:
+        hn = shifted(held, a, b, False)
+        d_b = shifted(before, a, b, np.nan) - before if before is not None else np.zeros(f.shape)
+        d_b = np.where(hn, np.nan_to_num(d_b), 0.0)
+        allow = np.maximum(SLOPE * dist, np.abs(d_b))
+        by_held.append((hn, d_b - allow, d_b + allow))
+    # (Two cells on the LiDAR: in heights, as steep as it is between them.)
+    on = (bed | region) & (np.abs(before + want - lidar) < 0.3) if before is not None and lidar is not None else np.zeros(f.shape, bool)
+    on &= np.isfinite(lidar) if lidar is not None else False
+    by_scan = []
+    for a, b, dist in steps:
+        both = on & shifted(on, a, b, False)
+        d_b = np.where(both, shifted(before, a, b, 0.0) - before, 0.0) if before is not None else np.zeros(f.shape)
+        allow = np.where(both, np.maximum(SLOPE * dist, np.abs(np.nan_to_num(shifted(lidar, a, b, np.nan) - lidar))), 0.0) if lidar is not None else np.zeros(f.shape)
+        by_scan.append((both, d_b, allow))
     n = int(2 * (CORRIDOR + RIM) / g) + 4
     lo = hi = None
     for _ in range(n):
         p = np.pad(np.where(through, f, np.nan), 1, constant_values=np.nan)
         hi = np.full(f.shape, np.inf)
         lo = np.full(f.shape, -np.inf)
-        for a, b, dist in steps:
+        for (a, b, dist), (hn, lo_h, hi_h), (both, d_b, allow) in zip(steps, by_held, by_scan):
             nb = p[1 + a:p.shape[0] - 1 + a, 1 + b:p.shape[1] - 1 + b]
-            ok = np.isfinite(nb)
-            hi = np.where(ok, np.minimum(hi, nb + SLOPE * dist), hi)
-            lo = np.where(ok, np.maximum(lo, nb - SLOPE * dist), lo)
+            ok = np.isfinite(nb) & ~hn
+            up = np.where(both, nb + d_b + allow, nb + SLOPE * dist)
+            down = np.where(both, nb + d_b - allow, nb - SLOPE * dist)
+            hi = np.where(ok, np.minimum(hi, up), np.where(hn, np.minimum(hi, hi_h), hi))
+            lo = np.where(ok, np.maximum(lo, down), np.where(hn, np.maximum(lo, lo_h), lo))
         with np.errstate(invalid="ignore"):
             clipped = np.where(lo <= hi, np.clip(f, lo, hi), 0.5 * (lo + hi))
         f2 = np.where(free, clipped, f)
@@ -208,6 +236,10 @@ def ramped(want, bed, region, held, g):
             break
         f = f2
     torn = int((free & (lo > hi + 1e-6)).sum()) if lo is not None else 0
+    # No cell goes past its own `want` or the other way: smoothing the change sank a cell
+    # already on the floor 4 m under it, beside cells coming 6 m down off the lattice's
+    # bulge (Hostivař, under Průmyslová); its height belongs to the ground, not the change.
+    f = np.clip(f, np.minimum(want, 0.0), np.maximum(want, 0.0))
     return np.where(through, f, 0.0) * (bed | region), torn
 
 
@@ -290,14 +322,15 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
     want = w * (hz - before) + (1 - w) * wl * (np.nan_to_num(lidar) - before if lidar is not None else 0.0)
     want = np.where(region, want, 0.0)
     bed = region & (d <= HALF)
-    change, torn = ramped(want, bed, region, held, X[0, 1] - X[0, 0])
+    change, torn = ramped(want, bed, region, held, X[0, 1] - X[0, 0], before, lidar)
     if barrier.any():
-        # A wall's own cells take the change of the nearest ground on their side (the
+        # A wall's own cells take the height of the nearest ground on their side (the
         # floor's at its foot, none at its top), so neither side keeps a strip of the old.
         from scipy.ndimage import distance_transform_edt
         _, (ri, ci) = distance_transform_edt(~(region | held), return_indices=True)
+        # (Its height, not its change: a wall's cell had the wall's face, between the two.)
         near = barrier & reach
-        change = np.where(near, change[ri, ci], change)
+        change = np.where(near, (before + change)[ri, ci] - before, change)
     new = before + change
     changed = int((np.abs(change) > 0.05).sum())
     # A step across a bed (the lattice's bulge against the floor) is gone: both its sides
@@ -311,7 +344,7 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
         g_, x0_, y0_ = X[0, 1] - X[0, 0], X[0, 0], Y[0, 0]
         cc = np.clip(np.round((lines[:, 0] - x0_) / g_).astype(int), 0, X.shape[1] - 1)
         rr = np.clip(np.round((lines[:, 1] - y0_) / g_).astype(int), 0, X.shape[0] - 1)
-        across &= np.abs(change[rr, cc]) > 0.05
+        across &= (region | bed)[rr, cc] | (np.abs(change[rr, cc]) > 0.05)
         if across.any():
             from scipy.ndimage import map_coordinates
             g, x0, y0 = X[0, 1] - X[0, 0], X[0, 0], Y[0, 0]
