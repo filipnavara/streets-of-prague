@@ -1914,7 +1914,11 @@ def joined_pads(pads, level=PAD_LEVEL, gap=0.0):
     edges met (41 cracks, up to 6.4 m) and a notch by the tracks 4 m deep. And then the
     bays in its outline narrower than a lattice cell (PAD_BAY) filled: the lattice can't
     hold them, and a cell across the drop smeared it into the street beside the pad (the
-    notch, 2.5 m across between the street's pad and the tracks')."""
+    notch, 2.5 m across between the street's pad and the tracks'). (One height for them all
+    leaves the deck up to 0.1 m over the ground at one end of it; the deck's edge hangs down
+    where it meets the ground, src/ground.ts deckSlab, so nothing shows through. Each pad at
+    its own height, its share of the gaps filled, left a hole in the face down to the
+    embankment road instead.)"""
     pads = list(pads)
     joined = True
     while joined and len(pads) > 1:

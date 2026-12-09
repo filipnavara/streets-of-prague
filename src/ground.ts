@@ -956,6 +956,7 @@ export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a:
 }
 
 export const FASCIA = 1.2; // m: the deck's edge below its surface
+const END_FASCIA = 0.6; // m: the same where the deck meets the ground (deckSlab)
 export const PARAPET = 1.0; // m: the parapet above it
 export const PARAPET_W = 0.35;
 const TUNNEL_H = 5.5; // m: a tunnel's walls
@@ -963,10 +964,11 @@ const TUNNEL_H = 5.5; // m: a tunnel's walls
 // Along every open side of a level's outline (not where it meets the ground or
 // carries on as another part of the level, nor along the tile's border, where it
 // carries on in the next tile), `wall(a, b, ha, hb, out)` with the side's ends, their
-// heights and the way out of the level.
+// heights and the way out of the level. `meet`: the same where it meets the ground.
 function openSides(polys: Polygons, [x0, y0, x1, y1]: Bounds, mask: LevelMask, H: HeightAt, T: HeightAt,
   wall: (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) => void,
-  fitted?: (x: number, y: number) => boolean) {
+  fitted?: (x: number, y: number) => boolean,
+  meet?: (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) => void) {
   const cut = (a: Point2, b: Point2) => ([[0, x0], [0, x1], [1, y0], [1, y1]] as [0 | 1, number][]).some(([k, v]) => Math.abs(a[k] - v) < 0.05 && Math.abs(b[k] - v) < 0.05);
   for (const rings of polys) {
     for (const ring of rings) {
@@ -995,7 +997,10 @@ function openSides(polys: Polygons, [x0, y0, x1, y1]: Bounds, mask: LevelMask, H
           const left = onMask(mask, mx - uy * 0.8, my + ux * 0.8), right = onMask(mask, mx + uy * 0.8, my - ux * 0.8);
           if (left === right) continue;
           // Where the level runs at the height of the ground there's no side to see.
-          if (Math.abs(H(mx, my) - T(mx, my)) < 1.2) continue;
+          if (Math.abs(H(mx, my) - T(mx, my)) < 1.2) {
+            meet?.(a, b, H(a[0], a[1]), H(b[0], b[1]), left ? uy : -uy, left ? -ux : ux);
+            continue;
+          }
           wall(a, b, H(a[0], a[1]), H(b[0], b[1]), left ? uy : -uy, left ? -ux : ux);
         }
       }
@@ -1106,7 +1111,14 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
       }
     }
     run += len;
-  }, fitted);
+  }, fitted, (a, b, ha, hb, ox, oy) => {
+    // Where it meets the ground, its edge too, under its surface (no parapet): the ground
+    // there stops at the deck's end, or a few centimetres under it, and where the ground
+    // falls away past it (Palackého most's west end, 6 m down to the embankment road under
+    // the deck), the river showed through the slit between them. Under ground that's level
+    // with the deck, it's out of sight.
+    q.quad([a[0], ha - END_FASCIA, -a[1]], [b[0], hb - END_FASCIA, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], [ox, 0, -oy]);
+  });
   const top = polygons(polys), geometry = joined(top, q);
   const layers: GroundLayer[] = geometry.index.length ? [{ order: -600, geometry, color: COLORS.slab, pattern: 'concrete', blend: null, slab: true, level,
     parapetStart: stone ? undefined : top.position.length / 3 }] : [];
