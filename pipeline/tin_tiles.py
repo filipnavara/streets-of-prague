@@ -82,7 +82,9 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
    STEP_REAL m apart (a terrace's edge along a kerb, not a wall), or were in the target,
    takes the surface's height on both, or at a corner it shares with a wall the wall's
    height on the side they share; the survey's kerbs with the surface's height on both
-   sides (raised kerbs wait for a gameplay pass).
+   sides (raised kerbs wait for a gameplay pass). A footway's cutting under a tram's own
+   deck (structures.cuttings) has its floor from the LiDAR and a line along the top and
+   the foot of each face, as kerbs (`path_cuttings`).
 4. `tin.build` fits the mesh, TOL m on paved ground and LOOSE m elsewhere, and
    `tin.write` writes the tile's file (its format is there).
 
@@ -366,6 +368,7 @@ def held_ground(tile_of, i, j):
     - "car_lines" (not a geometry): the car streets' stretches on the ground, as (points, kerb left,
       kerb right, width), for the road model to measure its changes along."""
     bridges, tunnels, cars, ways, sides, span_landings, bores, feet = [], [], [], [], [], [], [], []
+    cut_decks, cut_rails, paths = [], [], []  # a track's own deck over a footway's cutting (structures.cuttings)
     overs, car_lines, road_sides, joins = [], [], [], []
     car_deck, car_ground = set(), set()
     on_deck, on_ground, at = set(), set(), {}
@@ -378,6 +381,9 @@ def held_ground(tile_of, i, j):
             for r in (tj.get("deckRails") or []) + (tj.get("bridgeTracks") or []):
                 if len(r.get("pts") or []) >= 2:
                     overs.append(shapely.LineString(r["pts"]).buffer(RAIL_DECK / 2 + DECK_EDGE, cap_style="flat"))
+                    if r.get("cut"):
+                        cut_decks.append(shapely.LineString(r["pts"]).buffer(RAIL_DECK / 2 + DECK_EDGE))
+                        cut_rails.append(shapely.LineString(r["pts"]))
             for s in tj.get("structures") or []:
                 if s.get("kind") in ("bridge", "tunnel"):
                     polys = [shapely.Polygon(p[0], p[1:]) for p in s["polys"] if len(p[0]) >= 3]
@@ -394,6 +400,8 @@ def held_ground(tile_of, i, j):
                         continue
                     line = shapely.LineString(e["pts"])
                     ways.append(line)
+                    if kind == "walk" and not e.get("bridge") and not e.get("level"):
+                        paths.append((line, e.get("width") or 3.0))
                     deck = bool(e.get("bridge") or e.get("level"))
                     spans = e.get("levels") or [[0, e.get("level") or int(bool(e.get("bridge")))]]
                     # Each stretch on its own: an edge that rises onto a deck partway
@@ -440,6 +448,13 @@ def held_ground(tile_of, i, j):
                                 q = line.interpolate(distance)
                                 joins.append((q.x, q.y))
     union = lambda parts: shapely.union_all(shapely.make_valid(np.array(parts, dtype=object))) if parts else None
+    if bridges and cut_decks:
+        # Not a track's deck over a footway's cutting: it was drawn from where the ground
+        # is back at the track's height, so nothing of the ground round it is short of an
+        # abutment, and the faces near it are real (by Mezi Vodami, the walled ramp down
+        # beside the embankment: held, the lattice filled it 2 m up).
+        cut = union(cut_decks)
+        bridges = [g for g in shapely.get_parts(shapely.difference(union(bridges), cut)) if g.area > 1.0]
     car_mid = shapely.buffer(union(cars), MIDDLE, cap_style="flat") if cars else None
     way_mid = shapely.buffer(union(ways), MIDDLE, cap_style="flat") if ways else None
     middles = [car_mid] if car_mid is not None else []
@@ -456,6 +471,12 @@ def held_ground(tile_of, i, j):
     aloft = car_mid
     if car_mid is not None and tunnels:
         aloft = shapely.difference(car_mid, shapely.buffer(union(tunnels), TUNNEL_NEAR))
+    seen, under = set(), []
+    for line, w in paths if cut_rails else ():
+        key = tuple(np.round(np.asarray(line.coords), 1).ravel())
+        if key not in seen and any(line.distance(r) < 0.5 for r in cut_rails):
+            seen.add(key)
+            under.append((np.asarray(line.coords, float), w))
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
                road_carriage=union(road_sides), footprint=union(feet),
                structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
@@ -463,6 +484,7 @@ def held_ground(tile_of, i, j):
     for g in out.values():
         if g is not None:
             shapely.prepare(g)
+    out["cut_paths"] = under
     out["car_lines"] = car_lines
     out["joins"] = joins + [tuple(at[n]) for n in car_deck & car_ground]
     return out
@@ -1072,6 +1094,9 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
         lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
         new, lines, rib_cells = tram_ribbons.apply(new, lines, X, Y, ribbons, carriage, side == WATER, walls, lid)
+    cut_rows = []
+    if held_at and held_at.get("cut_paths"):
+        new, cut_rows = path_cuttings(new, gx, gy, held_at["cut_paths"], rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None, side, lines)
     flat = was_flat | (np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL)
     if flat.any():
         at = map_coordinates(new, [(lines[flat, 1] - y0) / g, (lines[flat, 0] - x0) / g], order=1, mode="nearest")
@@ -1091,6 +1116,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     for p, s in runs:
         hk = map_coordinates(new, [(p[:, 1] - y0) / g, (p[:, 0] - x0) / g], order=1, mode="nearest")
         kerb_rows.append(np.c_[p, hk, hk, np.full(len(p), s), np.full(len(p), s)])
+    kerb_rows += cut_rows
     if scan_at is None:
         road_stats = {}
     whole, gone, kept = road_stats.pop("_whole", None), road_stats.pop("_gone", None), road_stats.pop("_kept", None)
@@ -1099,6 +1125,89 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
                  kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
     return new.astype(np.float32), lines, kerb_rows, stats
+
+
+CUT_FACE = 1.5  # m: a footway's cutting under a track's deck has a face where its sides stand this much over it
+CUT_SEARCH = (0.0, 3.5)  # m past a footway's half width where its cutting's face is looked for
+CUT_EDGE = 0.25  # m either side of the face: the lines along its top and its foot
+CUT_CLEAR = 0.75  # m from an outline that a footway's cutting's face takes no lines of its own
+CUT_PAST = 1.0  # m on past the underpass's ends that its cutting is looked for (beyond, the paths along the embankment's foot)
+
+
+def path_cuttings(new, gx, gy, paths, scan, side, lines=None):
+    """A footway's cutting under a track's own deck (structures.cuttings, `cut_paths` in
+    `held_ground`: [(points, width)]): its floor the LiDAR's (the scan's model of the ground
+    runs on through the underpass; the surface had a hump 1.6 m high on it between the two
+    tracks by Mezi Vodami), and each face a line along its top and one along its foot,
+    CUT_EDGE m either side, as kerbs (one height each: the side labels are the same plain
+    ground either side, so an outline with two heights would be no step). Without them the
+    mesh made a sawtooth of each 3.9 m face. Not where the face is already an outline's
+    (`lines`, within CUT_CLEAR m) or its two sides have two labels (a terrace's edge, which
+    has one): beside one, the mesh made slivers of two heights, 42 cracks. The face is where the surface steps most,
+    CUT_SEARCH off the footway's edge, at each point along it (the terrain model's cutting is
+    narrower under the tracks than at its ends), and runs as far as it is CUT_FACE high, no
+    further: it ends where the embankment does. The new surface and the lines, as
+    kerbs_in's rows."""
+    g = gx[1] - gx[0]
+    at = lambda grid, q: map_coordinates(grid, [(q[:, 1] - gy[0]) / g, (q[:, 0] - gx[0]) / g], order=1, mode="nearest")  # noqa: E731
+    box = shapely.box(gx[0], gy[0], gx[-1], gy[-1])
+    new, rows = new.copy(), []
+    outline = cKDTree(lines[:, :2]) if lines is not None and len(lines) else None
+    label = lambda q: map_coordinates(side.astype(float), [(q[:, 1] - gy[0]) / g, (q[:, 0] - gx[0]) / g], order=0, mode="nearest")  # noqa: E731
+    for pts, width in paths:
+        a, b = pts[0] - pts[1], pts[-1] - pts[-2]
+        a, b = a / (np.hypot(*a) or 1), b / (np.hypot(*b) or 1)
+        line = shapely.LineString(np.vstack([pts[0] + a * CUT_PAST, pts, pts[-1] + b * CUT_PAST]))
+        us = np.arange(0.0, line.length + 1e-6, KERB_EVERY)
+        c = shapely.get_coordinates(shapely.line_interpolate_point(line, us))
+        d = shapely.get_coordinates(shapely.line_interpolate_point(line, np.minimum(us + 0.5, line.length))) \
+            - shapely.get_coordinates(shapely.line_interpolate_point(line, np.maximum(us - 0.5, 0)))
+        n = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+        offs = np.arange(width / 2 + CUT_SEARCH[0], width / 2 + CUT_SEARCH[1] + 1e-6, 0.25)
+        faces = []
+        for sgn in (1.0, -1.0):
+            # (Where it steps most over half a metre, how high over a metre.)
+            jumps = np.array([at(new, c + n * sgn * (o + 0.25)) - at(new, c + n * sgn * (o - 0.25)) for o in offs])
+            o = median_filter(offs[np.argmax(jumps, axis=0)], size=5, mode="nearest")
+            jump = at(new, c + n * sgn * (o[:, None] + 0.5)) - at(new, c + n * sgn * (o[:, None] - 0.5))
+            face = jump >= CUT_FACE
+            mine = face & (label(c + n * sgn * (o[:, None] + 0.5)) == label(c + n * sgn * (o[:, None] - 0.5)))
+            if outline is not None:
+                mine &= outline.query(c + n * sgn * o[:, None])[0] > CUT_CLEAR
+            faces.append((sgn, o, face, mine))
+        on = faces[0][2] | faces[1][2]  # (the floor: where either face stands, outlined or not)
+        if not on.any():
+            continue
+        # The floor between the faces, where either stands: the scan's, where it is lower.
+        if scan is not None:
+            lo = np.minimum(faces[0][1], faces[1][1]) - CUT_EDGE
+            cells = shapely.points(np.c_[np.tile(gx, len(gy)), np.repeat(gy, len(gx))])
+            u, near = shapely.line_locate_point(line, cells), shapely.distance(line, cells)
+            k = np.clip(np.round(u / KERB_EVERY).astype(int), 0, len(us) - 1)
+            floor = ((near <= lo[k]) & on[k] & (u > 0) & (u < line.length)).reshape(new.shape) & np.isfinite(scan)
+            new = np.where(floor & (scan < new), scan, new)
+        for sgn, o, _, face in faces:
+            r = 0
+            while r < len(face):
+                if not face[r]:
+                    r += 1
+                    continue
+                q = r
+                while q + 1 < len(face) and face[q + 1]:
+                    q += 1
+                if q - r >= 2:
+                    seg = slice(r, q + 1)
+                    out = n[seg] * sgn
+                    oo = o[seg][:, None]
+                    for p, hp in ((c[seg] + out * (oo + CUT_EDGE), at(new, c[seg] + out * (oo + CUT_EDGE + 0.5))),
+                                  (c[seg] + out * (oo - CUT_EDGE), at(new, c[seg] + out * (oo - CUT_EDGE - 0.5)))):
+                        inside = shapely.contains_xy(box, p[:, 0], p[:, 1])
+                        if inside.sum() >= 2:
+                            p, hp = p[inside], hp[inside]
+                            s = label(p)
+                            rows.append(np.c_[p, hp, hp, s, s])
+                r = q + 1
+    return new, rows
 
 
 def write_surface(out: Path, t, new, lines, kerb_rows):
