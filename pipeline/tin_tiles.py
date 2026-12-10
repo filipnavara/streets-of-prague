@@ -1225,15 +1225,28 @@ def path_cuttings(new, gx, gy, paths, scan, side, lines=None):
     return new, rows
 
 
+def write_same(path: Path, data: bytes):
+    """Write `data` to `path` unless the file already holds exactly that. A tile that
+    comes out as before keeps its file, and with it the disk blocks it shares with
+    copies of the map (APFS clones of a build: a full re-mesh rewrote every tile's 1.4 MB
+    surface, 21 GB, even where nothing had changed)."""
+    try:
+        if path.stat().st_size == len(data) and path.read_bytes() == data:
+            return
+    except FileNotFoundError:
+        pass
+    path.write_bytes(data)
+
+
 def write_surface(out: Path, t, new, lines, kerb_rows):
     nx, ny = t["meta"]["nx"], t["meta"]["ny"]
     k = t["meta"]["k"]
-    (out / f"{k}.grid.bin").write_bytes(new.tobytes() + t["raw"][4 * nx * ny:])
-    (out / f"{k}.lines.bin").write_bytes(lines.astype(np.float32).tobytes())
+    write_same(out / f"{k}.grid.bin", new.tobytes() + t["raw"][4 * nx * ny:])
+    write_same(out / f"{k}.lines.bin", lines.astype(np.float32).tobytes())
     kr = np.concatenate(kerb_rows) if kerb_rows else np.zeros((0, 6))
-    (out / f"{k}.kerbs.bin").write_bytes(kr.astype(np.float32).tobytes())
+    write_same(out / f"{k}.kerbs.bin", kr.astype(np.float32).tobytes())
     meta = dict(t["meta"], kerbs=[len(r) for r in kerb_rows])
-    (out / f"{k}.json").write_text(json.dumps(meta), encoding="utf-8")
+    write_same(out / f"{k}.json", json.dumps(meta).encode("utf-8"))
 
 
 BLOCK = (4, 16)  # tiles a process takes at a time, columns by rows: its neighbours and IPR's sheets read once for it
@@ -1430,8 +1443,8 @@ class Pass:
         write_surface(self.surf, t, new, lines, kerb_rows)
         t2 = time.time()
         res = tin.build(self.surf, k, self.tol, self.loose)
-        body = gzip.compress(tin.write(res), 9)
-        (self.tiles_dir / f"{k}.tin.bin.gz").write_bytes(body)
+        body = gzip.compress(tin.write(res), 9, mtime=0)  # (no time in it: the same mesh, the same file)
+        write_same(self.tiles_dir / f"{k}.tin.bin.gz", body)
         check = tin.label_check(res)
         return dict(k=k, points=len(res["P"].xy), extra=sum(len(x) - 1 for x in res["P"].h), breaklines=len(res["steps"]),
                     bytes=len(body), err=round(res["err"], 3), err_paved=round(res["err_paved"], 3),
