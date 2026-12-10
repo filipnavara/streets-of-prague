@@ -277,5 +277,20 @@ class Apply(unittest.TestCase):
         self.assertFalse(shapely.contains_xy(over, 63.0, 0.0), "the street past the end is in the open")
         self.assertTrue(shapely.contains_xy(over, 30.0, 10.0), "a kerb and more to the side")
 
+    def test_an_end_the_surface_model_sees_on_its_deck_is_pinned_there(self):
+        # Císařská louka: the LiDAR under the bridge's end has the bank, falling away to
+        # the deck's end; the surface model sees the deck at its end, at the map's height.
+        def lidar(xs, ys):
+            xs = np.asarray(xs, float)
+            return 205.0 - np.clip(10 - xs, 0, None) * 0.5
+
+        def dsm(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where(xs < 1.0, 205.0, lidar(xs, ys))
+        decks = lambda x, y: [205.0] if abs(x) < 0.5 else []  # noqa: E731
+        under = lambda xs, ys: np.asarray(xs, float) < 1.0  # noqa: E731 (the deck's outline over the end)
+        r = rr.fit_network([street([[0, 0], [60, 0]], ends=(True, False))], lidar, dsm, under_at=under, decks_at=decks)[0]
+        self.assertLess(abs(r["z"][0] - 205.0), 0.3, "the end meets the deck")
+
 if __name__ == "__main__":
     unittest.main()

@@ -183,6 +183,7 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
     L = np.asarray(lidar_at(qxy[:, 0], qxy[:, 1]), float)
     D = np.asarray(dsm_at(qxy[:, 0], qxy[:, 1]), float) if dsm_at is not None else np.full(len(qxy), np.nan)
     beneath = under_at(qxy[:, 0], qxy[:, 1]) if under_at is not None else np.zeros(len(qxy), bool)
+    D_all = D  # (under the decks too: at a piece's end on its deck, the deck)
     D = np.where(beneath, np.nan, D)
     with np.errstate(invalid="ignore"):
         # (Under a deck the LiDAR alone: the surface model there is the deck. With nothing
@@ -264,16 +265,32 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
         r = np.where(np.isfinite(obs_z), obs_z - (x[qk] + qt * x[N + qk]), 0.0)
         w0 = 1.0 / (1.0 + (r / 0.15) ** 2)
         x = solve(obs_z, w0, [])
-    first = x[qk] + qt * x[N + qk]
-    # The pins: each end at a level, that level's height nearest the first surface.
+    # The pins: each end at a level, that level's height nearest the first surface; else,
+    # if the surface model at the end sees one, that one, read under the deck's outline
+    # too: there it is the deck. (Císařská louka: the bare-earth LiDAR under the bridge's
+    # end has the harbour's bank, the fit followed it 4 m down, and the surface model there
+    # has the deck: 194.7 m, the map's 194.6 m.)
     pins = []
     if decks_at is not None:
+        with np.errstate(invalid="ignore"):
+            n_d = np.bincount(qk, weights=np.isfinite(D_all).astype(float), minlength=N)
+            seen_d = np.bincount(qk, weights=np.nan_to_num(D_all), minlength=N) / np.maximum(n_d, 1)
+            seen_d[n_d == 0] = np.nan
         for pi, p in enumerate(pieces):
             for end, k in ((0, base[pi]), (1, base[pi] + sizes[pi] - 1)):
                 if p["ends"][end]:
-                    hs = [h for h in decks_at(*allxy[k]) if abs(h - x[k]) <= PIN_NEAR]
+                    levels = decks_at(*allxy[k])
+                    hs = [h for h in levels if abs(h - x[k]) <= PIN_NEAR]
+                    ref = x[k]
+                    if not hs and np.isfinite(seen_d[k]):
+                        hs, ref = [h for h in levels if abs(h - seen_d[k]) <= PIN_NEAR], seen_d[k]
                     if hs:
-                        pins.append((k, min(hs, key=lambda h: abs(h - x[k]))))
+                        pins.append((k, min(hs, key=lambda h: abs(h - ref))))
+    if pins:
+        # (The first surface again, with them: what it reads near a pinned end is judged
+        # against the deck's height, not the bank's.)
+        x = solve(obs_z, w0, pins)
+    first = x[qk] + qt * x[N + qk]
     # Each reading against the first surface: the LiDAR's, else the surface model's.
     with np.errstate(invalid="ignore"):
         use_l = np.abs(L - first) <= MATCH
