@@ -487,7 +487,14 @@ class ProcessingKeyTests(unittest.TestCase):
             before = {layer: build_cache.processing(layer) for layer in self.LAYERS}
             for name, old, new, expected in (
                     ("build_audio.py", "", "\n# unrelated audio edit", set()),
-                    ("plots.py", "", "\n# changed garden helper", {"ground"}),
+                    ("plots.py", 'return zlib.crc32("|"', 'return zlib.crc32("/"', {"ground"}),
+                    # Comments, docstrings and layout don't change what the chunk layers' code
+                    # makes; the other layers still count every byte.
+                    ("osm_area.py", "LANE_WIDTH = 3.25", "LANE_WIDTH = 3.25  # a note\n\n", set()),
+                    ("osm_area.py", '"""Today\'s OpenStreetMap', '"""Today\'s fresh OpenStreetMap', set()),
+                    ("osm_area.py", "LANE_WIDTH = 3.25", "LANE_WIDTH = 3.3", {"buildings", "ground", "streets"}),
+                    ("build_tiles.py", "def build_chunk(job):\n", "def build_chunk(job):\n    # a note\n", set()),
+                    ("ipr_buildings.py", "", "\n# a note", {"ipr"}),
                     ("terrain_walls.json", "", " ", {"terrain"}),
                     ("mesh_colours.py", "c = np.asarray(rgb, np.float64).reshape(-1, 3) / 255",
                      "c = np.asarray(rgb, np.float64).reshape(-1, 3) / 256", {"ipr"}),
@@ -532,11 +539,18 @@ def report(x):
     return x * OTHER
 """
 
-    def key(self, source):
+    def key(self, source, plain=False):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "module.py"
             path.write_text(source, encoding="utf-8")
-            return build_cache.reach_key(path, ["made"])
+            return build_cache.reach_key(path, ["made"], plain=plain)
+
+    def test_plain_leaves_out_comments_docstrings_and_layout(self):
+        noted = self.SOURCE.replace("def made(x):\n", 'def made(x):\n    """Made."""\n    # one more\n\n') \
+                           .replace("LIMIT = 3", "LIMIT = (\n    3)  # metres")
+        self.assertEqual(self.key(noted, plain=True), self.key(self.SOURCE, plain=True))
+        self.assertNotEqual(self.key(noted), self.key(self.SOURCE))
+        self.assertNotEqual(self.key(self.SOURCE.replace("+ 1", "+ 2"), plain=True), self.key(self.SOURCE, plain=True))
 
     def test_only_what_the_function_leads_to_changes_the_key(self):
         key = self.key(self.SOURCE)

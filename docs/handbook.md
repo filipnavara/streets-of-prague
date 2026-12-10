@@ -1187,7 +1187,10 @@ The metro ride uses its overhead cutaway camera.
   nearby would); the cars wait for their doors to finish closing before driving or
   returning to patrol traffic. Police doors advance with simulation even off camera
   (`police-door`). Out of sight they simply go. When you're on foot they stay
-  on the road and stop at the kerb nearest you; then (or when you stop the car) an
+  on the road and make for the kerb where you'll be in a moment rather than where you
+  were; running off along their street, they go round you (at least 3 m to one side if
+  you're in the road) and on past you, then stop level with you or ahead. Near you and in
+  sight (24 m) they stop where they are. Then (or when you stop the car) an
   officer gets out (their door stays open till they're back; a car rammed or shot at
   while it's moving pulls up first, scenario `police-door`) and runs after you, to
   your door if you're in a car, round a building, wall or fence that's in the way
@@ -1196,10 +1199,17 @@ The metro ride uses its overhead cutaway camera.
   (about a second and a half on foot, two and a half at the door of a car you've
   stopped in) and then you're busted (the police keep the car). Walking off doesn't
   shake them (they keep pace beside you), and running gets you out of their hands, but
-  an officer close behind you sprints for a couple of seconds (then is winded for four)
-  and dives at your legs once they'd reach you: you go down, they kneel over you and
+  an officer runs to where they'd meet you rather than at you, and one close by sprints
+  for a couple of seconds (then is winded for four) and dives at your legs once they'd
+  reach you: you go down, they kneel over you and
   cuff you where you lie, and get you up onto your knees and your feet (scenario
-  `police-tackle`). With a few strides' start you get away. In a car, drive off before
+  `police-tackle`). With a few strides' start you get away. An officer you outrun (more
+  than 14 m behind and falling back for a second and a half) goes back to the car if it's
+  within 40 m, and the car comes after you again to let them out ahead of you; one who has
+  lost sight of you goes back after 14 s even if they never got to where they last saw
+  you (scenario `police-foot-chase`). Police cars that had given up nearby (after an
+  arrest, say) rejoin the chase when you're wanted again, before new ones are sent.
+  In a car, drive off before
   they open the door. The arrest is played out (`src/arrest.ts`): the officer opens
   your door and has you out of the car, your hands go up, they step behind you and
   put the handcuffs on, and you're turned round and walked to their car and put in the
@@ -1224,9 +1234,13 @@ The metro ride uses its overhead cutaway camera.
   much; heat below one star drains away by itself. Witnessed crashes still get at least
   one star (`ON_DUTY` in `src/police.ts`,
   `scenarios/emergency-duty.ts`). From three stars a helicopter
-  joins in and sees you over the rooftops, and the officers carry pistols: once they can
-  see you from close enough they stop and shoot instead of running you down, and from
-  four stars they shoot out of the cars too. Gunshots send people running. Stay out of
+  joins in and sees you over the rooftops, and the officers carry pistols: while you drive
+  and they can see you from close enough (5–24 m) they stop and shoot, and from four stars
+  they shoot out of the cars too. Stopped in a car, they come to your door instead. At
+  someone on foot without a gun they never shoot, at any number of stars: they run you
+  down and tackle you. Carrying the pistol (developer panel) from two stars, all but the
+  officer nearest you stand and shoot, with better aim, and a hit does twice the harm; the
+  nearest still comes in to take you (`firing` in `src/police.ts`, scenario `police-unarmed`). Gunshots send people running. Stay out of
   sight and the stars go one at a time; they blink while nobody can see you
   (`src/police.ts`, `src/helicopter.ts`).
 - **Your own helicopter.** Look for one in Zítkovy sady by Palackého náměstí,
