@@ -32,6 +32,45 @@ class Profile(unittest.TestCase):
         np.testing.assert_allclose(z, h, atol=0.01)
 
 
+class Eased(unittest.TestCase):
+    def test_all_of_the_line_where_the_whole_track_is_on_its_ground(self):
+        np.testing.assert_array_equal(rail_grade.eased(np.ones(100, bool), np.zeros(100, bool)), 1.0)
+
+    def test_less_and_less_towards_a_stretch_off_the_line(self):
+        ours = np.ones(100, bool)
+        ours[60:] = False
+        e = rail_grade.eased(ours, np.zeros(100, bool))
+        self.assertAlmostEqual(e[59], rail_grade.SPACING / rail_grade.EASE)
+        self.assertAlmostEqual(e[60 - int(rail_grade.EASE / 2)], 0.5)
+        self.assertEqual(e[10], 1.0)
+
+    def test_not_towards_a_pit_or_a_bridge(self):
+        ours = np.ones(100, bool)
+        ours[50:52] = False
+        np.testing.assert_array_equal(rail_grade.eased(ours, np.zeros(100, bool)), 1.0)
+        ours[50:70] = False
+        aloft = ~ours
+        np.testing.assert_array_equal(rail_grade.eased(ours, aloft)[ours], 1.0)
+
+
+class Crossed(unittest.TestCase):
+    def test_a_terrace_with_the_track_s_ground_at_both_ends(self):
+        ours, terrace = np.ones(100, bool), np.zeros(100, bool)
+        ours[40:60], terrace[40:60] = False, True
+        np.testing.assert_array_equal(rail_grade.crossed(ours, terrace), terrace)
+
+    def test_not_a_long_one_or_one_the_track_ends_on(self):
+        ours, terrace = np.ones(200, bool), np.zeros(200, bool)
+        ours[40:40 + int(rail_grade.CROSS) + 1], terrace[40:40 + int(rail_grade.CROSS) + 1] = False, True
+        ours[180:], terrace[180:] = False, True
+        self.assertFalse(rail_grade.crossed(ours, terrace).any())
+
+    def test_not_where_the_ground_beside_it_isnt_the_track_s(self):
+        ours, terrace = np.ones(100, bool), np.zeros(100, bool)
+        ours[35:60], terrace[40:60] = False, True
+        self.assertFalse(rail_grade.crossed(ours, terrace).any())
+
+
 class Formation(unittest.TestCase):
     track = shapely.LineString([(20, 118), (220, 118)])
 
@@ -72,6 +111,44 @@ class Formation(unittest.TestCase):
         self.assertEqual(left, 0)
         np.testing.assert_array_equal(grid[28:32, 28:33], before[28:32, 28:33])
         self.assertLess(np.abs(grid[29:31, 8:24] - 200.0).max(), 0.15)
+
+    def test_no_step_where_the_track_comes_off_its_ground(self):
+        # A dip 6 m deep whose sides fall at 20 %: from 6 m down them the ground is more
+        # than LIMIT under the line and left alone, and the formation eases back to the
+        # ground before that. Stopping short it left a step of 1.6 m between two points.
+        grid, step = lattice(lambda x, y: 200.0 - np.minimum(6.0, 0.2 * np.maximum(0.0, 44.0 - np.abs(x - 120.0))))
+        before = grid.copy()
+        moved, mean, graded, left = rail_grade.grade_grid(grid, 0.0, 0.0, step, [self.track])
+        self.assertGreater(left, 20)
+        self.assertLess(np.abs(np.diff(grid[29:31, 8:53].astype(float), axis=1)).max(), 0.2 * step + 0.1)
+        np.testing.assert_array_equal(grid[28:32, 28:33], before[28:32, 28:33])
+
+    def terrace(self, cols):
+        """A lattice with a wall's strip across the track, 1.3 m over the ground."""
+        grid, step = lattice(lambda x, y: np.full(np.shape(x), 200.0))
+        terraces = np.zeros(grid.shape, dtype=bool)
+        terraces[:, cols] = True
+        grid[terraces] = 201.3
+        return grid, step, ~terraces, terraces
+
+    def test_a_terrace_across_the_track_takes_the_line_under_it(self):
+        grid, step, ground, terraces = self.terrace(slice(28, 32))
+        rail_grade.grade_grid(grid, 0.0, 0.0, step, [self.track], ~terraces, None, ground, terraces)
+        self.assertLess(np.abs(grid[29:31, 8:53] - 200.0).max(), 0.06)
+        # (Away from the track the strip is the wall's still.)
+        self.assertEqual(float(grid[10, 30]), np.float32(201.3))
+
+    def test_a_terrace_along_the_track_stays(self):
+        grid, step, ground, terraces = self.terrace(slice(20, 40))
+        before = grid.copy()
+        rail_grade.grade_grid(grid, 0.0, 0.0, step, [self.track], ~terraces, None, ground, terraces)
+        np.testing.assert_array_equal(grid[terraces], before[terraces])
+
+    def test_a_terrace_stays_without_the_mask(self):
+        grid, step, ground, terraces = self.terrace(slice(28, 32))
+        before = grid.copy()
+        rail_grade.grade_grid(grid, 0.0, 0.0, step, [self.track], ~terraces, None, ground)
+        np.testing.assert_array_equal(grid[terraces], before[terraces])
 
     def test_points_that_arent_free_stay(self):
         grid, step = lattice(lambda x, y: 200.0 + 0.3 * np.sin(x / 5.0) * np.cos(y / 3.0))

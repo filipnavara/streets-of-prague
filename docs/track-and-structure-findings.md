@@ -288,6 +288,34 @@ The six other tunnels again, with and without: breaks, joins and bridges the sam
 Left at Libeň: a crease a few decimetres deep along the shorter bore's strip, and the
 hill over its mouth tilts from the bank up to the embankment across the face.
 
+### The city rebuilt: three more rules (10 December)
+
+The first city build with the formation and the mouths' rules had 102 railway breaks
+over 0.5 m where the build of 7 December had 75. Three causes, none of them a place's:
+
+- **A pit where four outlines meet.** At a corner where outlines join, the piece of an
+  outline between two labels' changes can be one point long, read with the sides across
+  the corner: a breakline 0.25 m long with heights from the wrong side, and the mesh a
+  pit 1.1 m deep under the track (tile 98_65: 227.64 m, 228.77 m without it). The hill's
+  own samples at an outline (`own_ground`) had made it show. `tin.runs` makes no run of
+  a single point that shares neither side with the one before it.
+- **The formation stopped dead.** Where a track's ground goes more than 1.2 m off its
+  line the formation ended, and where the ground had been sloping that left a step of
+  up to 1.2 m across the track. It eases back to the ground as it was over 20 m
+  (`rail_grade.eased`), not towards a pit under 4 m long or a bridge. On the lattice
+  alone, new places 49 → 16.
+- **A terrace across the tracks.** A wall's strip drawn over the line stands at the
+  wall's top, 1.3 m over the rails either side (Běchovice, 50.0841, 14.5852: 233.8 m,
+  the LiDAR 232.5). A terrace a track crosses within 40 m, with the track's own ground
+  at both ends, takes the line under the track (`rail_grade.crossed`); a longer one, or
+  one the track ends on, is a platform or a wall along the line and stays.
+
+The city with the first two (every mesh rebuilt): railway breaks over 0.5 m 102 → 91
+(75 on 7 December), over 1 m 21; joins 79 as before; off its deck 89 → 72 m; tram
+tracks 106 → 102 breaks. Bridges: the same four named ones over the limits. Of the
+91, 52 are at places that had none on 7 December and 35 of that day's are gone: the
+formation moves where a break falls as well as how many there are.
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?
