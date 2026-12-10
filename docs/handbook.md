@@ -304,6 +304,9 @@ Before map data goes out, `scripts/road-gate.mjs` compares the road and deck che
 the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 --road-model` (a trial) solves the carriageways as one smooth surface over the scans, and
 `--road-ribbons` (a trial too) fits each car street along its own line on top of that.
+`--rail-ribbons` (a trial, `rail_ribbons.py`) does the same for the railway's tracks on the
+ground, all the tracks round a tile in one solve: see
+[the railway's findings](track-and-structure-findings.md#rail-ribbons-10-december).
 [The road model and the road gate](road-model.md).
 
 Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from

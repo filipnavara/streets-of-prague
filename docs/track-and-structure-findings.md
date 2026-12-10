@@ -371,6 +371,44 @@ Balabenka):
 - **No cutting.** The ballast floor only out to a wall: where the ground runs on level
   past 3 m it stays as the map has it (a gravel pad on Karlín's lawn otherwise).
 
+### Rail ribbons (10 December)
+
+On the branch that joins this work with the road and tram ribbons, `tin_tiles.py
+--rail-ribbons` (a trial, `pipeline/rail_ribbons.py`) gives the railway's tracks on the
+ground their beds the way the car streets get their carriageways:
+
+- The network round a tile: the map's tracks, merged across tiles and cut where they meet,
+  less their stretches on decks and in tunnels. A track is on a level only where it runs
+  along one of the tile's `bridgeTracks`, not where it crosses one: north of Vysočany's
+  tunnels the main line runs over both bores at 23°, and cut where they pass under it,
+  its ends were pinned 7 m down to the tunnels' floor (a bed cut 6 m into the embankment).
+- One sparse solve for all the pieces: the LiDAR's ground at a station every metre, a
+  reading counting for less by the square of how far off the line it is; the line's
+  curvature penalised; pieces that meet at a switch at one height; a piece's end at a
+  deck or a tunnel on that level's height, with no reading taken for the last 12 m
+  before it (a third of a short piece), where the LiDAR has the street under the deck or
+  the hill over the mouth.
+- On the surface, the tram ribbons' way of laying a bed (`tram_ribbons.apply`, 1.6 m
+  either side, the ground beside it out to 4 m), over the tile and its 20 m margin, then
+  cut back to the tile. A flat pad and the ground over a tunnel's mouth are held, and
+  their outlines keep their heights: the LiDAR has no face at a mouth, and the face
+  beside the next track's bed was levelled as the lattice's own bulge, a hole in the wall
+  over Libeň's west mouth.
+
+On a window of 25 tiles round Libeň's tunnels (50.1030, 14.4825; `window.py --survey-scan`,
+then `tin_tiles.py --tiles` with and without the flag), 32.8 km of railway:
+
+| | without | with |
+| --- | --- | --- |
+| breaks over 0.5 m | 2 | 0 |
+| breaks over 0.2 m | 5 | 0 |
+| joins over 0.2 m | 3 | 2 |
+
+The main line north of the tunnels sagged at its bridge's end and now runs level onto
+the deck; the mouths look as they did. Not yet run on the city, and not yet together
+with `--road-ribbons` and `--tram-ribbons` (a level crossing is the street's: the
+carriageway is held). The lattice's formation (`rail_grade.py`) still runs before it.
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?

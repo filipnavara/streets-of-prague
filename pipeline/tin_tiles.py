@@ -125,6 +125,7 @@ import dtm_heights
 import ipr_lidar
 import ipr_terrain
 import road_model
+import rail_ribbons
 import road_ribbons
 import tram_ribbons
 import tin
@@ -1127,12 +1128,13 @@ def margin_ground(new, ground_p, h_p, walls, PX, PY, side_p, pads):
     return out
 
 
-def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None):
+def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None, rails=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
     road model (road_model.py, `--road-model`); without it the rules alone. `ribbons`: the
     tram tracks' beds on the ground (tram_ribbons.py, `--tram-ribbons`); `roads`: the car
-    streets' (road_ribbons.py, `--road-ribbons`), the last word on their carriageways. A target with
+    streets' (road_ribbons.py, `--road-ribbons`), the last word on their carriageways; `rails`: the
+    railway's tracks' (rail_ribbons.py, `--rail-ribbons`). A target with
     `cover` (the samples over the railway's mouths, COVER_NEAR) has its neighbours' too."""
     meta, h, side, paved, lines = t["meta"], t["h"], t["side"], t["paved"], t["lines"]
     nx, ny, g = meta["nx"], meta["ny"], meta["grid"]
@@ -1464,6 +1466,31 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
         lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
         new, lines, rib_cells = tram_ribbons.apply(new, lines, X, Y, ribbons, carriage, side == WATER, walls, lid)
+    rail_cells = 0
+    if rails:
+        # (Over the tile and its margin, as the car streets' above.)
+        geo = held_at or {}
+        if ground_p is not None:
+            QX, QY, side_q = PX, PY, padded(targets, meta, "side", PAD)
+            before_q = margin_ground(new, ground_p, rd.h_p, walls, PX, PY, side_q, pads)
+            lid = rd.sp
+        else:
+            QX, QY, side_q, before_q, lid = X, Y, side, new, (rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None)
+        carriage = shapely.contains_xy(geo["road_carriage"], QX, QY) if geo.get("road_carriage") is not None else None
+        # (Held as water is: a flat pad, and the ground over a railway tunnel's mouth, which
+        # a bed's end at the face would dent.)
+        kept = (side_q == WATER) | np.isin(side_q, list(pads))
+        was_sides = lines[:, 2:4].copy()
+        out, lines, _ = rail_ribbons.apply(before_q, lines, QX, QY, rails, carriage, kept, walls, lid)
+        # (And their outlines keep their heights: the LiDAR has no face at a tunnel's mouth,
+        # so the face beside the next track's bed counted as the lattice's bulge and was
+        # levelled, a hole in the wall over Libeň's west mouth.)
+        own = np.isin(lines[:, 4], list(pads)) | np.isin(lines[:, 5], list(pads))
+        lines[own, 2:4] = was_sides[own]
+        if QX is not X:
+            out = out[PAD:-PAD, PAD:-PAD]
+        rail_cells = int((np.abs(out - new) > 0.05).sum())
+        new = out
     cut_rows = []
     if held_at and held_at.get("cut_paths"):
         new, cut_rows = path_cuttings(new, gx, gy, held_at["cut_paths"], rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None, side, lines)
@@ -1492,7 +1519,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     whole, gone, kept = road_stats.pop("_whole", None), road_stats.pop("_gone", None), road_stats.pop("_kept", None)
     stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _whole=whole, _gone=gone, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
-                 kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, road_ribbon_cells=road_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
+                 kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, road_ribbon_cells=road_cells, rail_ribbon_cells=rail_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
     return new.astype(np.float32), lines, kerb_rows, stats
 
@@ -1685,7 +1712,7 @@ class Pass:
     keeps while it needs them (a city's don't fit in memory)."""
 
     def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None, refused_from=None,
-                 deck_joins=False, ribbons=False, road_ribbons=False):
+                 deck_joins=False, ribbons=False, road_ribbons=False, rail_ribbons=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
         # (The road model's refusals, shared at seams: written to `refused`, the neighbours'
         # read from `refused_from`, the last round's, which nothing writes while this one runs.)
@@ -1694,6 +1721,7 @@ class Pass:
         self.deck_joins = deck_joins
         self.ribbons = ribbons
         self.road_ribbons = road_ribbons
+        self.rail_ribbons = rail_ribbons
         index = json.loads((Path(folder) / "index.json").read_text(encoding="utf-8"))
         self.lattice = (index["terrain"]["n"], index["terrain"]["step"], index["tile"], index["origin"])
         self.levels: dict[str, np.ndarray | None] = {}
@@ -1780,13 +1808,14 @@ class Pass:
             held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
         forced = refused_round(self.refused_from, i, j, t["meta"]) if self.refused_from else None
         ribbons = tram_ribbons.ribbons(self.tile_of, i, j, self.scan_at) if self.ribbons and self.scan_at is not None else None
+        rails = rail_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.decks_at) if self.rail_ribbons and self.scan_at is not None else None
         roads = None
         if self.road_ribbons and self.scan_at is not None:
             decks = (held_at or {}).get("decks")
             under = (lambda xs, ys: shapely.contains_xy(decks, xs, ys)) if decks is not None else None
             roads = road_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.dsm_at, under, self.decks_at, with_under=True)
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
-                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons, roads)
+                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons, roads, rails)
         if self.refused:
             masks = {key: stats.pop(f"_{key}", None) for key in ("whole", "gone", "kept")}
             f = self.refused / f"{k}.npz"
@@ -1858,6 +1887,9 @@ def main():
                          "seam, in rounds until none changes (the refusals go in the work folder's road-refused/)")
     ap.add_argument("--tram-ribbons", action="store_true",
                     help="the tram tracks on the ground get their beds from a profile fitted along them (tram_ribbons.py; a trial)")
+    ap.add_argument("--rail-ribbons", action="store_true",
+                    help="the railway's tracks on the ground get their beds from profiles fitted along them, the tracks "
+                         "round a tile solved together and brought to their decks and tunnels (rail_ribbons.py; a trial)")
     ap.add_argument("--road-ribbons", action="store_true",
                     help="the car streets on the ground get their carriageways from profiles fitted along them, "
                          "junctions solved together (road_ribbons.py; a trial, with --road-model for the scans)")
@@ -1953,7 +1985,7 @@ def main():
             for f in read.glob("*.npz") if read else []:
                 shutil.copyfile(f, write / f.name)
         setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model,
-                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons)
+                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons, a.rail_ribbons)
         for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(todo, jobs)], jobs):
             for row in got:
                 row["round"] = rnd
