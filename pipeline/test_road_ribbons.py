@@ -27,6 +27,19 @@ class Fit(unittest.TestCase):
         want = road(r["xy"][:, 0], r["xy"][:, 1])
         self.assertLess(np.abs(r["z"] - want).max(), 0.05)
 
+    def test_a_street_out_of_the_scans_ends_where_they_do(self):
+        # By Řepy at the city's edge: the scans stop halfway along a street on a slope, and
+        # the fit carried the slope on, 3 m down a metre for 100 m.
+        road = plane(0.05)
+
+        def scan(xs, ys):
+            xs = np.asarray(xs, float)
+            return np.where(xs < 50, road(xs, ys), np.nan)
+        r = rr.fit_network([street([[0, 0], [150, 0]])], scan, scan)[0]
+        self.assertLessEqual(r["xy"][:, 0].max(), 51.0, "the ribbon stops at the last reading")
+        self.assertTrue(r["seen"][0] and r["seen"][-1])
+        self.assertLess(np.abs(r["z"] - road(r["xy"][:, 0], r["xy"][:, 1])).max(), 0.05)
+
     def test_a_parked_car_counts_for_little(self):
         road = plane(0.0, 0.0)
 

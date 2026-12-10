@@ -286,13 +286,24 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
         scale = np.where(r > 0, ABOVE, HOLE)
         w = 1.0 / (1.0 + (r / scale) ** 2)
     seen_k = np.bincount(qk, weights=np.isfinite(meas).astype(float), minlength=N) > 0
+    pinned = {k for k, _ in pins}
     out = []
     for pi, (xy, u, nrm) in enumerate(geo):
         sl = slice(base[pi], base[pi + 1])
         if seen_k[sl].sum() < FEW:
             out.append(None)
             continue
-        out.append(dict(xy=xy, u=u, n=nrm, z=x[sl], c=x[N:][sl], seen=seen_k[sl], kl=pieces[pi]["kl"], kr=pieces[pi]["kr"]))
+        # (Past its last reading a piece's fit only carries on its last slope: out of the
+        # scans at the city's edge, by Řepy, 3 m down a metre for 100 m, a pit to 178 m. So
+        # it ends at its first and last station seen, but where a level pins that end.)
+        idx = np.flatnonzero(seen_k[sl])
+        a = 0 if base[pi] in pinned else int(idx[0])
+        b = sizes[pi] if base[pi] + sizes[pi] - 1 in pinned else int(idx[-1]) + 1
+        if b - a < 2:
+            out.append(None)
+            continue
+        z, c = x[sl][a:b], x[N:][sl][a:b]
+        out.append(dict(xy=xy[a:b], u=u[a:b], n=nrm[a:b], z=z, c=c, seen=seen_k[sl][a:b], kl=pieces[pi]["kl"], kr=pieces[pi]["kr"]))
     return out
 
 
