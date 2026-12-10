@@ -50,6 +50,8 @@ import ipr_terrain  # noqa: E402
 import layers  # noqa: E402
 import step_lines  # noqa: E402
 import structures  # noqa: E402
+import rail_grade  # noqa: E402
+import rail_tunnels  # noqa: E402
 from ipr_buildings import krovak_to_local, sheet, sheet_name  # noqa: E402
 from osm_area import AREAS, OUT  # noqa: E402
 
@@ -84,6 +86,7 @@ def main():
     ap.add_argument("--npz", type=Path)
     ap.add_argument("--data", type=Path, help="a map folder for the offline checks (see above)")
     ap.add_argument("--tiles", type=int, default=2, help="tiles either side of the place's own")
+    ap.add_argument("--no-rail-grade", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=value")
     ap.add_argument("--walls", type=Path, help="another terrain_walls.json to try")
     for name in ("cuttings", "level", "feather", "sunk-kerbs", "scan-levels", "scan-streets", "bridges"):
@@ -126,6 +129,7 @@ def main():
     tile_rails = {}  # (each tile's tracks with OSM's bridge tags, and its roads: for deckRails)
     tram_bridges = []  # (the trams OSM tags as on a bridge: structures.track_pads)
     rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
+    ground_rails = {}  # (each tile's rails as the ground layer has them, before the assembly's changes)
     for ci, cj in chunks:
         parts = {layer: layers.read_chunk(area, layer, ci, cj)["tiles"] for layer in layers.CHUNKED}
         for i, j in layers.chunk_tiles(meta, ci, cj):
@@ -142,6 +146,7 @@ def main():
             tile_rails[(i, j)] = (t.get("rails") or [], t["roads"])
             water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
             weirs += t.get("weirs") or []
+            ground_rails[(i, j)] = t.get("rails") or []
             tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
             tram_bridges += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and r.get("bridge") and len(r["pts"]) > 1]
             rail_lines += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
@@ -180,6 +185,17 @@ def main():
                 seen.add(key)
                 ways.append(way)
 
+    # The railway's tunnels round the window (rail_tunnels.py), as ipr_terrain.
+    # (Whole tunnels: a tunnel way's far portal may be on another way, out of the window.)
+    every, rail_bridges = rail_tunnels.load(local, AREAS[area], bridges=True)
+    kept_nodes = {n for way in every if LineString(way["pts"]).intersects(window) for n in way["nodes"]}
+    grown = True
+    while grown:
+        more = {n for way in every if kept_nodes & set(way["nodes"]) for n in way["nodes"]} - kept_nodes
+        kept_nodes |= more
+        grown = bool(more)
+    rail_ways = [way for way in every if kept_nodes & set(way["nodes"])]
+
     # The terrain model's sheets over the window.
     to_krovak = Transformer.from_crs(local, "EPSG:5514", always_xy=True)
     corners = [sheet(*to_krovak.transform(x, y)) for x in (x0, x1) for y in (y0, y1)]
@@ -210,6 +226,9 @@ def main():
     if dropped:
         ways = [way for way in ways if way["id"] not in dropped] + cut_bridges
 
+    if rail_ways:  # (as ipr_terrain)
+        longer = rail_tunnels.extend(rail_ways, rail_lines, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0), rail_bridges)
+        print(f"  {len(rail_ways)} railway tunnel ways, {sum(len(w.get('carried_out', {})) for w in rail_ways)} ends carried out to the cutting's floor, {longer:.0f} m")
     piece = survey_piece(area, f"{ti}_{tj}-{args.tiles}", to_krovak, x0, y0, x1, y1)
     dtm_heights.survey = lambda area_, bbox: piece
     drawn = ipr_terrain.drawn_walls(local)
@@ -219,7 +238,7 @@ def main():
     bridge_lines = [(LineString(way["pts"]), way["w"]) for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1]
     surveyed = dtm_heights.apply(
         area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
-        [(LineString(way["pts"]), way["w"]) for way in ways if way["kind"] == "tunnel" and len(way["pts"]) > 1], ipr_terrain.kept_places(local), driven,
+        [(LineString(way["pts"]), way["w"]) for way in ways + rail_ways if way["kind"] == "tunnel" and len(way["pts"]) > 1], ipr_terrain.kept_places(local), driven,
         list(streets.values()), args.no_feather, True, False, weirs=weirs, unknown=unknown, valley_smooth=True,
         bridges=[line.buffer(width / 2) for line, width in bridge_lines] + list(outlines),
         bridge_ends=dtm_heights.bridge_ends([line for line, _ in bridge_lines]),
@@ -228,21 +247,24 @@ def main():
         cuts=[LineString(way["pts"]).buffer(way["w"] / 2) for way in ways if way.get("cut")], sharp=False,
         scan=ipr_lidar.range_sampler(ipr_lidar.CACHE)[0] if args.survey_scan else None, sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
         street_sides=list(kerbs.values()), scan_streets=not args.no_scan_streets,
-        portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)))
+        portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)) + dtm_heights.tunnel_portals(rail_ways),
+            rail_tracks=rail_lines, rail_decks=rail_bridges)
     labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
     faces = surveyed.pop("faces")
     print(f"  survey: {surveyed}")
-    found, steep, way_levels = {}, {}, []
+    if rail_lines and not args.no_rail_grade:
+        print(f"  railway formation: {rail_grade.formation(tiles, N, step, gx0, gy0, rail_lines, labels, rail_bridges, outlines, rail_ways, list(streets.values()))}")
+    found, steep, way_levels, rail_levels = {}, {}, [], []
     if not args.no_bridges:
         bridge_pieces = []
         track_scan = ipr_terrain.agreed_scans(local) if args.survey_scan else None  # (as ipr_terrain)
         found = structures.build(ways, structures.layered_outlines(outlines, raised), roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=way_levels, ramps_out=steep, streets=[line for line, _ in streets.values()],
-                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, trams=tram_rails, pieces_out=bridge_pieces,
+                                 floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails, pieces_out=bridge_pieces,
                                  tops=structures.terrace_polygons(terraces),
                                  scan=ipr_terrain.agreed_scans(local) if args.scan_deck_ends else None,
-                                 track_scan=track_scan)
+                                 track_scan=track_scan, rail_tunnels=rail_ways)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         street_pads = structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))
         merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None  # (trams only, as ipr_terrain)
@@ -302,12 +324,12 @@ def main():
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.step_lines_scan or args.wall_walk else None,
                   args.wall_walk, ids, soft,
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if step_lines.STRAIGHT_CROWN else None,
-                  way_levels, tile_rails)
+                  way_levels, tile_rails, rail_levels, ground_rails)
     print(f"{len(tiles)} tiles round {ti}_{tj} in {time.perf_counter() - started:.0f} s")
 
 
 def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None,
-              way_levels=(), tile_rails=None):
+              way_levels=(), tile_rails=None, rail_levels=None, ground_rails=None):
     """A map folder for the offline checks: the window's tiles as built here (their
     heights and labels, bridge and tunnel levels, terraces and step lines, as
     ipr_terrain.main and layers.assemble write them), and a ring of tiles round them and
@@ -344,6 +366,10 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
         lattice = (tiles, labels, N, T, step, gx0, gy0) if step_lines.STRAIGHT_FILL else None
         walls, metres, raised = step_lines.straight_tops(lines_at, ids or {}, {k: boxes[k].bounds for k in lines_at}, lattice, driven, crown_at)
         print(f"  straight tops: {walls} stretches of wall, {metres:.0f} m moved, {raised} lattice points raised")
+    # (The bridges' tracks laid again on the decks built here, as the assembly does, without
+    # settling them: a deck carried on past its outline takes its tracks with it.)
+    rail_on = structures.OnLevels([], {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in found[(i, j)]]
+                                         for (i, j) in found}, rail_levels or [])
     for i in range(ti - reach - 1, ti + reach + 2):
         for j in range(tj - reach - 1, tj + reach + 2):
             k = f"{i}_{j}"
@@ -372,6 +398,13 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                 rails, roads = tile_rails[(i, j)]
                 t["deckRails"] = on_levels.rails(k, rails, roads)
                 print(f"  tile {k}: deckRails from this build's levels (a tram's deck over a cutting)")
+            if rail_levels is not None:
+                # (The railway tunnels' tracks as built here, layers.tunnel_tracks; the bridges' stay the built map's.)
+                t["rails"] = list((ground_rails or {}).get((i, j), [r for r in t.get("rails", []) if not r.get("tunnel")]))
+                below, down = layers.tunnel_tracks(rail_levels, boxes[(i, j)])
+                t["rails"] += down
+                ground = list((ground_rails or {}).get((i, j), []))
+                t["bridgeTracks"] = rail_on.rails(k, ground, kind="rail") + below
             if terraces.get((i, j)):
                 t["terraces"] = terraces[(i, j)]
                 if lines_at.get((i, j)):
