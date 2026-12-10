@@ -539,7 +539,14 @@ def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, 
         # over the street.)
         with np.errstate(invalid="ignore"):
             far = lambda a: np.isfinite(a) & (np.abs(a - rib) >= OFF)  # noqa: E731
-            bed &= ~(far(lidar) & (far(dsm) if dsm is not None else True))
+            # (And agreeing with each other: a terrace is where both see it. Where they
+            # lie OFF and more apart, one over the street and one under it, they say
+            # nothing against it: by the Mrázovka tunnel's portal on the link from
+            # Mozartova to Radlická the surface model is 1.2 m over the ribbon and the
+            # LiDAR a trench 1.8 m under it, and the carriageway kept the trench, a dip
+            # of 1.7 m a car drove into.)
+            both = far(lidar) & (far(dsm) & (np.abs(lidar - dsm) < OFF) if dsm is not None else True)
+            bed &= ~both
     if water is not None:
         bed &= ~water
     if not bed.any():

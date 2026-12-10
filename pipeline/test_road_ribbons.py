@@ -250,6 +250,18 @@ class Apply(unittest.TestCase):
         self.assertLess(np.abs(got - new)[Y > 3.4].max(), rr.AGREE)
         self.assertLess(np.abs(got[(Y >= -4) & (Y <= 2.5)] - 200.0).max(), 0.01)
 
+    def test_scans_either_side_of_the_street_dont_keep_a_trench(self):
+        # The surface model 1.2 m over the ribbon, the LiDAR a trench 1.8 m under it, and
+        # the ground before on the trench: the carriageway takes the ribbon.
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        lidar, dsm = np.full(X.shape, 200.2), np.full(X.shape, 203.2)
+        rib = dict(xy=np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)], u=np.tile([1.0, 0.0], (61, 1)),
+                   n=np.tile([0.0, 1.0], (61, 1)), z=np.full(61, 202.0), c=np.zeros(61), kl=4.0, kr=4.0)
+        carriage = np.abs(Y) <= 4
+        got, _, _ = rr.apply(lidar.copy(), np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, lidar, dsm)
+        self.assertLess(np.abs(got[np.abs(Y) <= 3] - 202.0).max(), 0.01)
+
     def test_overlapping_ribbons_far_apart_are_not_blended(self):
         # A bridge's approach at 206 beside the quay street at 200, their kerbs overlapping.
         gx = gy = np.arange(-20.0, 20.01, 0.5)
