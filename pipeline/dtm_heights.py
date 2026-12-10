@@ -1396,6 +1396,19 @@ def _joined(a, b):
     return a.union(b).buffer(MOUTH_JOIN, join_style="mitre", mitre_limit=2).buffer(-MOUTH_JOIN, join_style="mitre", mitre_limit=2)
 
 
+def _stand(grid, terrace, tops):
+    """Each lattice point of a terrace in `tops` ({label: a height}) at that height at
+    least, in place: the points raised. `terrace`: the points' labels, 0 for none."""
+    of = np.full(int(terrace.max()) + 1 if terrace.size else 1, -np.inf)
+    for label, t in tops.items():
+        if label < len(of) and np.isfinite(t):
+            of[label] = t
+    with np.errstate(invalid="ignore"):
+        under = (terrace > 0) & (grid < of[terrace])
+    grid[under] = of[terrace][under]
+    return int(under.sum())
+
+
 def _off_tracks(zones, clear):
     """The mouths' own ground (`zones`, mouth_zone's) off the tracks that run out of the
     other mouths beside them (`clear`, see RAIL_CLEAR)."""
@@ -2341,7 +2354,8 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
                 mouth_tops[a] = min(mouth_tops[a], mouth_tops[b])
                 whole[a], whole[b] = shapely.union_all([both, *(g.buffer(0.01) for g in more)]), None
     mouths = [(*m[:4], m[4], g) for m, g in zip(mouths, whole)]
-    for line, low, top, lifts, *zone in mouths + [(shapely.LineString(run), low, False, False) for run, low in _retaining(walls, at, dry)] + [(*w, True) for w in _drawn(drawn, at)] + [(*w, False) for w in cuttings + rail_cuts] + [(*w, "top") for w, z in zip(faces, zones) if z is None]:
+    cover_top = {}  # each mouth's terrace (its label): the height its hill stands at
+    for n, (line, low, top, lifts, *zone) in enumerate(mouths + [(shapely.LineString(run), low, False, False) for run, low in _retaining(walls, at, dry)] + [(*w, True) for w in _drawn(drawn, at)] + [(*w, False) for w in cuttings + rail_cuts] + [(*w, "top") for w, z in zip(faces, zones) if z is None]):
         wall_lines.append(line)
         bx0, by0, bx1, by1 = line.bounds
         ia, ib = max(0, int(np.floor((bx0 - ramp.reach - x_of(0)) / step))), min(grid.shape[1] - 1, int(np.ceil((bx1 + ramp.reach - x_of(0)) / step)))
@@ -2391,6 +2405,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         foot = mark(zone[1] if zone else strip, streets_too=lifts == "top") if not zone or zone[1] is not None else True
         if zone:
             covers.update(range(n_strips, len(strips)))
+            cover_top.update({k + 1: mouth_tops[n] for k in range(n_strips, len(strips))})
         if foot:
             wall_length += line.length
         if TOP_STRIP and not top and not lifts:
@@ -2399,6 +2414,11 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     up = owned & ~np.isnan(grid) & (grid < least)
     grid[up] = least[up]
     mouth_points = int(up.sum())
+    # And all of the mouth's terrace at that height at least, not the bore's strip alone:
+    # the face is wider than the bore, and behind it either side the terrain model's slope
+    # down to the cutting was left in the terrace, a point 1.1 m under the bank round it
+    # behind Libeň's face, with a wall up to the next track's formation.
+    mouth_points += _stand(grid, terrace, cover_top)
     # Beside it the hill carries on at its height: the plain ground a lattice step from
     # the strip, where it is within MOUTH_BESIDE of the strip's (not the cutting in front
     # or beside, metres down), takes the strip's height there. The strip's sides are a

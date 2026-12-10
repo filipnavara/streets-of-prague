@@ -325,6 +325,35 @@ not looked at). The terrace rule took 13 breaks away and made one (50.05516, 14.
 0.73 m). Of the 80, 46 are at places that had none on 7 December and 43 of that day's
 are gone: the formation moves where a break falls as well as how many there are.
 
+### Three blemishes at Libeň's west mouth (10 December)
+
+- **Ballast twice, then none.** The map's tunnel starts in front of the wall across its
+  mouth (2 m and more), and the game laid its track on the tunnel's floor from there.
+  For the first metres that bed stood 5 cm over the ground's own track and hid its
+  sleepers and rails; for the last 1.5 m before the face nothing showed, the tunnel's
+  track being under the ground's slope up the face (the ground is drawn as depth over
+  what is under it). A tunnel's track is now the tunnel's from the face in, and the
+  ground's in front of it, where the ground is within 0.5 m of the floor
+  (`underCover` in `src/ground.ts`, and the same in `check-rails`). Not where the
+  ground in front is lower (a mouth onto a bridge) or higher (a slope the floor runs
+  under): counted as open up to 2 m over the floor, the city had 10 new joins of 1–1.9 m.
+  `scripts/test-rail-mouths.mjs`.
+- **Grass in the cutting's corner.** The map's green on the hill reaches a little past
+  the wall's line and lay on the cutting's floor. In front of a face the floor is
+  ballast, up to 3 m either side of the track and 1.5 m on past its end (a face isn't
+  square to its track), as far as the ground stays at the track's height
+  (`floorRows`). A plain strip 6 m wide lay on the hill beside the Vítkov tunnels'
+  north mouth, where the face is skew and the cutting narrower.
+- **A crease in the hill behind the face.** The face is wider than the bore, and behind
+  it beside the bore's strip a lattice point kept the terrain model's slope, 209.3 m
+  under a bank at 210.4 m: a wall up to the next track's formation. Every point of a
+  mouth's terrace stands at the mouth's height at least (`dtm_heights._stand`).
+
+The city rebuilt with all three: the railway's 80 breaks and 74 joins over 0.5 m and
+the trams' 102 and 27 as before, no new place in either list, 36 tiles' meshes refitted;
+the same four named bridges over the limits. A tunnel's door, lining and bore still go
+by the map's track: only the drawn track is cut at the face.
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?

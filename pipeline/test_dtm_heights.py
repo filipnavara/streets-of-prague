@@ -634,3 +634,20 @@ class FloorTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+class MouthTerraceTests(unittest.TestCase):
+    """A mouth's terrace stands at its hill's height at least (dtm_heights._stand): the
+    face is wider than the bore, and behind it beside the bore's strip the terrain model's
+    slope down to the cutting was left in the terrace."""
+
+    def test_a_terrace_s_low_points_come_up_and_nothing_else_moves(self):
+        grid = np.array([[206.0, 204.5, 207.0, 204.5, np.nan], [200.0, 203.0, 205.0, 209.0, 201.0]], dtype=np.float32)
+        terrace = np.array([[2, 2, 2, 0, 2], [0, 3, 3, 3, 4]], dtype=np.int32)
+        self.assertEqual(dh._stand(grid, terrace, {2: 206.0, 3: 205.0, 4: np.inf}), 2)
+        np.testing.assert_array_equal(grid, np.array([[206.0, 206.0, 207.0, 204.5, np.nan], [200.0, 205.0, 205.0, 209.0, 201.0]], dtype=np.float32))
+
+    def test_no_terraces(self):
+        grid = np.full((2, 2), 200.0, dtype=np.float32)
+        self.assertEqual(dh._stand(grid, np.zeros((2, 2), dtype=np.int32), {}), 0)

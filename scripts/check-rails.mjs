@@ -25,7 +25,7 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { splitByLevel, carriedRails } from '../src/ground.ts';
+import { splitByLevel, carriedRails, underCover } from '../src/ground.ts';
 import { meshGround } from './tin-ground.mjs';
 
 const args = {}, pos = [];
@@ -144,9 +144,12 @@ for (const [i, j] of index.tiles) {
     // (A railway tunnel's track is on its level, and the tiles' rails have none in it: the
     // stretch is the map's own line, and the open track's metres along it out of a portal,
     // as the game lays them, are on it too.)
-    const decks = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
+    // (A tunnel's track from where the ground stands over it, the ground's in front: underCover.
+    // The tile's rails are cut where the map's tunnel starts, as builtGround cuts them.)
+    const mapped = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
+    const { tracks: decks, open } = underCover(mapped, ground, (level, x, y) => levelAt(x, y, level));
     const split = splitByLevel(lines, (x, y, a, b) => {
-      const level = decks.length ? deckLevel(decks, MATCH[kind], x, y, a, b) : null;
+      const level = mapped.length ? deckLevel(mapped, MATCH[kind], x, y, a, b) : null;
       return level === null ? 0 : 1000 + level;
     });
     const add = (how, level, pts, h) => {
@@ -155,6 +158,11 @@ for (const [i, j] of index.tiles) {
       stretches.push({ kind, how, level, tile: tile.k, pts: samples });
     };
     if (kind === 'rail') for (const { level, pts } of decks) if (level < 0) add('tunnel', level, pts, (x, y) => levelAt(x, y, level));
+    if (open.length) {
+      const down = split.get(0) ?? [];
+      const laid = (x, y) => down.some((pts) => pts.some((p, n) => n + 1 < pts.length && segDist(x, y, p, pts[n + 1]) <= 0.25));
+      split.set(0, [...down, ...(splitByLevel(open, (x, y) => laid(x, y) ? -1 : 0).get(0) ?? [])]);
+    }
     for (const [key, parts] of split) {
       if (key - 1000 < 0 && key !== 0) continue; // (in a tunnel: its own stretch, above)
       if (key === 0) {
