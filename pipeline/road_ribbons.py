@@ -310,7 +310,7 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
 def overhead(tile_of, i, j):
     """What the map has on a deck round tile (i, j), streets and paths, as far as their
     kerbs (the survey's, for a street) and OVERHEAD m on: the surface model sees it from
-    above, over the street under it. (The map's own deck outlines, `held_ground`'s
+    above, over the street under it; not past the deck's ends. (The map's own deck outlines, `held_ground`'s
     "decks", are half the way's width: under the flyover at Mozartova the surface model
     took the street under it 3.5 m up to the deck.)"""
     from tin_tiles import level_parts
@@ -326,7 +326,10 @@ def overhead(tile_of, i, j):
                     spans = e.get("levels") or [[0, e.get("level") or int(deck)]]
                     w = float(e.get("width") or (6.0 if kind == "drive" else 2.0))
                     reach = max([float(x) for x in (e.get("kerb") or []) if x] + [w / 2]) + OVERHEAD
-                    parts += [p.buffer(reach) for p, level in level_parts(LineString(e["pts"]), spans, deck) if level > 0]
+                    # (Square at the deck's ends: round ones reached a kerb and more past a
+                    # flyover's end onto the street beyond, which then lost its surface model
+                    # and dived to the valley floor in the LiDAR, 5 m under the deck's end.)
+                    parts += [p.buffer(reach, cap_style="flat") for p, level in level_parts(LineString(e["pts"]), spans, deck) if level > 0]
     if not parts:
         return None
     over = shapely.union_all(parts)

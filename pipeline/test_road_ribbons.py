@@ -267,5 +267,15 @@ class Apply(unittest.TestCase):
         at = rhs.dsm_sampler(lambda x, y: (x, y))
         self.assertEqual(at(np.zeros(0), np.zeros(0)).shape, (0,), "a street all under a deck reads nothing")
 
+    def test_what_is_over_a_street_stops_at_the_decks_end(self):
+        # Pražský okruh by Slivenec: the street beyond a flyover's end lost its surface
+        # model to the deck's round-ended outline, 11 m onwards.
+        tile = {"drive": [dict(pts=[[0, 0], [60, 0]], bridge=True, level=1, width=12, kerb=[9.6, 6.7]),
+                          dict(pts=[[60, 0], [120, 0]], width=12)]}
+        over = rr.overhead(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertTrue(shapely.contains_xy(over, 55.0, 0.0))
+        self.assertFalse(shapely.contains_xy(over, 63.0, 0.0), "the street past the end is in the open")
+        self.assertTrue(shapely.contains_xy(over, 30.0, 10.0), "a kerb and more to the side")
+
 if __name__ == "__main__":
     unittest.main()
