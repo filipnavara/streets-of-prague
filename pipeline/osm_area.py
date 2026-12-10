@@ -99,6 +99,10 @@ HOLE_BARE = 0.5   # share of a step's width the survey must cover, or the step i
 HOLE_MIN = 4.0    # m: shorter holes are left (a crossing, a gap between two carriageways)
 SURFACE_CELL = 100.0  # m: the survey's surface is cut into squares this size to find what lies near a street
 SPARSE_OTHER = 0.04  # of a block's area: a few shops or sheds in a mostly empty block don't make it commercial
+ROOF_ALONG = 3.0  # m of a street on the ground inside a raised carriageway over a tunnel for it to be the tunnel's roof (_roofs)
+ROOF_GAP = 2.5  # m: a gap between a roof's carriageways up to twice this is a median on the roof too
+ROOF_REACH = 8.0  # m round a tunnel's way that a roof is taken (_roofs)
+SLIVER_AREA = 0.05  # m²: a walk's piece left smaller than this goes (_without)
 DECK_ALONG = 8.0  # m of a street on the ground inside a raised carriageway for it to count as the street's (_deck)
 DECK_NEAR = 15.0  # m: how much of a raised carriageway round a street gives its direction (_along)
 DECK_ALIGN = 0.8  # cosine: a street within some 37° of a raised carriageway's direction runs along it
@@ -267,6 +271,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     below = []  # (outline, orientation) of car parks under the streets (layer < 0)
     service = []  # those of them that aren't streets: they run through blocks of gardens
     maybe = []  # ways that are passages if they run through buildings (passage_tags)
+    tunnel_lines = []  # the ways in tunnels, which the map leaves out: what runs under a street's roof (_roofs)
     trams = []  # tram tracks at street level, open where they run through buildings (TRAM_PASSAGE)
     squares = []  # (polygon, own surface, named outline only); decide after all ways and land
     square_ways = []  # (line, mapped surface) on the ground, including untagged ways
@@ -384,6 +389,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             if passage:
                 add_passage(g, hw, width)
             elif col(row, "tunnel"):
+                tunnel_lines.extend(_lines(g))
                 continue
             add_way(row, g, hw, width)
             continue
@@ -487,6 +493,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                 if row["element"] == "way":
                     ground_ways.add(int(row["id"]))
             elif col(row, "tunnel"):
+                tunnel_lines.extend(_lines(g))
                 continue
             add_way(row, g, hw, width)
 
@@ -508,6 +515,14 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     met = _met(raised, on_ground)
     measure = _areas(shapely.union(_areas(surface), _areas(shapely.intersection(met, clip, grid_size=GRID)), grid_size=GRID)) \
         if not met.is_empty else surface
+    # A street on a tunnel's roof: the survey has its carriageway up on the roof and the
+    # underpass's pavement on the ground under it, which was drawn over the street, a pale
+    # band across Jeremiášova's carriageways by Stodůlky. The roof's carriageway is the
+    # street's surface (after the kerbs are measured: it can reach past them to the
+    # underpass's mouth), and the pavements under it go (below).
+    street_roofs = _roofs(raised, on_ground, tunnel_lines + [ls for ls, est, _, _ in car_ways if est["tunnel"]])
+    if not street_roofs.is_empty:
+        surface = _areas(shapely.union(_areas(surface), _areas(shapely.intersection(street_roofs, clip, grid_size=GRID)), grid_size=GRID))
     timer.lap("dtm_streets")
     kerbs = Kerbs(sidewalks, [LineString(r["pts"]) for r in rails if r["kind"] == "tram"], [w[0] for w in car_ways], measure)
     timer.lap("kerb_index")
@@ -614,6 +629,9 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                         for (g, *rest), (half, _) in zip(walking_surfaces, walking_widths)]
     # The pavements, islands and tram beds the technical map has surveyed (pavements.py).
     walks = {} if pavements.DERIVED_ONLY else dtm.walks((w, s, e, n), tf.transform)
+    if walks and not street_roofs.is_empty:
+        # (And not under the medians between a roof's carriageways.)
+        walks = _without(walks, street_roofs.buffer(ROOF_GAP).buffer(-ROOF_GAP))
     paved, walked = pavements.surveyed(
         walks, surface, paved_ways,
         unary_union([g for k, g in land.items() if k != "dtm_yard"]), clip, stats)
@@ -817,6 +835,33 @@ def _met(raised, lines):
     keep = [g for g in raised
             if sum(g.intersection(lines[k]).length for k in tree.query(g, predicate="intersects")) >= DECK_ALONG]
     return unary_union(keep) if keep else Polygon()
+
+
+def _roofs(raised, lines, tunnels):
+    """The surveyed carriageways above the ground (dtm.raised) that a street on the ground
+    runs through for ROOF_ALONG m or more and a way in a tunnel (`tunnels`) passes under:
+    the street on the tunnel's roof, as one shape. Only within ROOF_REACH m of the tunnel's
+    way: a bridge's whole carriageway can be one strip 600 m long (Nuselský most)."""
+    if not len(raised) or not lines or not tunnels:
+        return Polygon()
+    tree, under = STRtree(lines), STRtree(tunnels)
+    keep = []
+    for g in raised:
+        hits = under.query(g, predicate="intersects")
+        if len(hits) and sum(g.intersection(lines[k]).length for k in tree.query(g, predicate="intersects")) >= ROOF_ALONG:
+            keep.append(g.intersection(unary_union([tunnels[k].buffer(ROOF_REACH) for k in hits])))
+    return unary_union(keep) if keep else Polygon()
+
+
+def _without(walks, cut):
+    """The survey's walks ({kind: polygons}) less `cut`, the pieces left of each."""
+    out = {}
+    for kind, polys in walks.items():
+        left = shapely.get_parts(shapely.difference(polys, cut, grid_size=GRID))
+        left = left[np.isin(shapely.get_type_id(left), (3, 6)) & (shapely.area(left) > SLIVER_AREA)]
+        if len(left):
+            out[kind] = left
+    return out
 
 
 def _deck(raised, lines, bridges=()):

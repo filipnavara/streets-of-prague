@@ -1631,6 +1631,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   across estates and past the city limits. A named square's paving gives way to
   surveyed sidewalks that follow the kerb. The open plaza, mapped pedestrian areas
   and car parks keep their paving, and a block's gardens start behind the pavement.
+  Where a street runs over an underpass, the map has the street's carriageway on the
+  underpass's roof and the underpass's own pavement on the ground under it: there the
+  roof is the street's surface, and that pavement (with the median's, between two
+  carriageways) is left out, or it lay across the street as a pale band.
   Where the trams have a bed of their own beside the street it is ballast. `DERIVED_PAVEMENTS=1` builds the
   ground without any of this, to compare. Rebuild the `ground` layer for these changes; use
   `pipeline/beige_report.py` to measure the remaining unmapped ground in an area's tiles.
