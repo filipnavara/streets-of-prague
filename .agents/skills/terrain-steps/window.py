@@ -91,6 +91,7 @@ def main():
     ap.add_argument("--survey-scan", action="store_true", help="the survey checked against IPR's 2023 LiDAR, as ipr_terrain.py --survey-scan")
     ap.add_argument("--step", type=float, default=ipr_terrain.STEP, help="the lattice's step, roughly (as ipr_terrain.py --step); not 4 m: the window's map has no ring of built tiles")
     ap.add_argument("--step-lines-scan", action="store_true", help="the step lines read the LiDAR beside each step, as ipr_terrain.py --step-lines-scan")
+    ap.add_argument("--scan-deck-ends", action="store_true", help="a car street's deck end the terrain sank goes to the scans, as ipr_terrain.py --scan-deck-ends")
     ap.add_argument("--wall-walk", action="store_true", help="each side of a wall from where the LiDAR flattens out past it (step_lines.walk_reader)")
     args = ap.parse_args()
     if args.data and args.data.resolve() == OUT.resolve():
@@ -240,6 +241,7 @@ def main():
                                  way_levels=way_levels, ramps_out=steep, streets=[line for line, _ in streets.values()],
                                  floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, trams=tram_rails, pieces_out=bridge_pieces,
                                  tops=structures.terrace_polygons(terraces),
+                                 scan=ipr_terrain.agreed_scans(local) if args.scan_deck_ends else None,
                                  track_scan=track_scan)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         street_pads = structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))
