@@ -159,6 +159,20 @@ they are the final word on the carriageways. What else they change:
   it there too (the LiDAR there is the underpass's floor). The ground beside that takes
   only the carriageway's own change.
 
+Each metre of a street reads its own width: stepped out along it to the edge of the
+carriageway as the tiles draw it (the technical map's surveyed surface kerb to kerb, the
+lay-bys with it; the map's width where the survey has nothing), at most 4 m past the
+map's kerb. In a junction a street keeps the map's width, since the surface runs on along
+the crossing street there. Against one width per street it changed little (the edge
+samples on the pavement were a kerb's height off at worst): the streets sit a few
+millimetres closer to the LiDAR. `ribbons(..., survey=False)` keeps the map's widths.
+
+Each tile applies the ribbons over its margin too (20 m round it) and keeps its own
+cells: two tiles fitting a street the same way then also meet at their seam. Applied
+within the tile alone, the ground at its edge came from before the ribbons in one tile
+and after them in the next (seams over 0.1 m on car streets 600 → 115 in the December
+city builds).
+
 A cell inside the kerbs keeps its ground where both scans lie a metre or more off the
 ribbon: there the survey's kerb reaches onto a terrace (Palackého, Mezi Vodami).
 
