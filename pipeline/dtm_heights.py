@@ -291,6 +291,9 @@ SCAN_AGREE = 1.5  # m
 # the slope beside it), any lattice point where the scan is flat and more than LEVELS
 # off it, outside tunnels, the map's bridges' outlines, END_CLEAR round their ends and
 # the points that took a kerb aloft, takes the scan's height (`scan_held`, before the water, banks and walls).
+# Not a street crossing over a tunnel either: the bare-earth scan has the tunnel's floor
+# there, and Jeremiášova over the footway's underpass by Stodůlky went back down to it,
+# a trench 4 m deep across both carriageways (December 2026).
 # On 36 test places it moved 20–900 points each, nearly all from 3–4 m off the LiDAR to
 # within 0.5 m: torn ground at the main station's metro entrance, beside Wilsonova, the
 # Strahov exit.
@@ -765,12 +768,12 @@ def _under_decks(tree, xy):
 
 def _sunk_in_tunnels(points, tunnels, shape, x_of, y_of, step, aloft=None, streets=()):
     """(Which surveyed points are an underpass's kerbs, which lattice points are in one of
-    the map's tunnels): see SUNK_ROUND. `tunnels`: (line, width) in local metres; `aloft`:
+    the map's tunnels, which are on a street crossing over one): see SUNK_ROUND. `tunnels`: (line, width) in local metres; `aloft`:
     which points are up on something (`_on_decks`), none by default; `streets`: the car
     streets on the ground as (line, half width), those crossing over a tunnel not in it."""
-    sunk, tunnelled = np.zeros(len(points), dtype=bool), np.zeros(shape, dtype=bool)
+    sunk, tunnelled, over = np.zeros(len(points), dtype=bool), np.zeros(shape, dtype=bool), np.zeros(shape, dtype=bool)
     if not tunnels or not len(points):
-        return sunk, tunnelled
+        return sunk, tunnelled, over
     holes = [line.buffer(width / 2 + UNDER_SIDE, cap_style="flat") for line, width in tunnels]
     tunnel_line = {id(h): line for h, (line, _) in zip(holes, tunnels)}
     inside = np.unique(STRtree(holes).query(shapely.points(points[:, :2]), predicate="intersects")[0])
@@ -790,9 +793,11 @@ def _sunk_in_tunnels(points, tunnels, shape, x_of, y_of, step, aloft=None, stree
         # Not on a street crossing over it (a footway under Modřanská at Zlíchov: the
         # street's points took the footway's floor, pits 2–3 m deep in the carriageway).
         for line, half in _crossing(hole, tunnel_line[id(hole)], streets):
-            here &= ~shapely.contains_xy(line.buffer(half), x_of(bi), y_of(bj))
+            on = here & shapely.contains_xy(line.buffer(half), x_of(bi), y_of(bj))
+            over[bj[on], bi[on]] = True
+            here &= ~on
         tunnelled[bj, bi] |= here
-    return sunk, tunnelled
+    return sunk, tunnelled, over
 
 
 def _crossing(hole, line, streets):
@@ -1691,7 +1696,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     pts = points[:, :2]
     scan_here = _scan_local(scan, to_local) if scan_levels else None
     aloft, decked, at_end = _on_decks(points, bridges, scan_here, bridge_ends)
-    sunk, tunnelled = _sunk_in_tunnels(points, tunnels if sunk_kerbs else (), grid.shape, x_of, y_of, step, aloft, streets)
+    sunk, tunnelled, over_tunnel = _sunk_in_tunnels(points, tunnels if sunk_kerbs else (), grid.shape, x_of, y_of, step, aloft, streets)
     over_any, carried_any = np.zeros(len(points), dtype=bool), np.zeros(len(points), dtype=bool)
     deck_tree = STRtree(list(bridges)) if scan_here is not None and len(bridges) else None
     end_tree = cKDTree(np.asarray(bridge_ends, dtype=float)) if scan_here is not None and len(bridge_ends) else None
@@ -1950,7 +1955,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     # it, the scan's (see SCAN_AGREE).
     scan_held = 0
     if scan_here is not None:
-        cj, ci = np.nonzero(~np.isnan(grid) & ~tunnelled & ~beneath & ~lifted)
+        cj, ci = np.nonzero(~np.isnan(grid) & ~tunnelled & ~over_tunnel & ~beneath & ~lifted)
         cxy = np.column_stack([x_of(ci), y_of(cj)])
         lo, hi = scan_here(cxy, SCAN_REACH)
         with np.errstate(invalid="ignore"):

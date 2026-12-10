@@ -294,6 +294,19 @@ class UnderpassTests(unittest.TestCase):
         for j in (7, 8):  # (32, 28) and (32, 32): not 196.3, a pit
             self.assertAlmostEqual(float(tiles[0, 0][j, 8]), 200.0, delta=0.3)
 
+    def test_a_street_over_a_footway_tunnel_isnt_put_back_on_the_scans_floor(self):
+        # Jeremiášova by Stodůlky: the bare-earth LiDAR reads the underpass's floor under the
+        # street too, flat, and the street's points over it went back down to it after the
+        # street rules (scan_held, which leaves the tunnels alone): a trench 4 m deep across
+        # both carriageways. The points on a street crossing over a tunnel are marked apart.
+        x_of = lambda i: i * 4.0  # noqa: E731
+        points = np.array([[32.0, 10.0, 200.0]])
+        _, tunnelled, over = dh._sunk_in_tunnels(points, [(shapely.LineString([(2, 30), (62, 30)]), 4.0)], (17, 17), x_of, x_of, 4.0,
+                                                 streets=[(LineString([(32, 0), (32, 64)]), 4.0)])
+        self.assertTrue(over[7, 8] and over[8, 8])  # (32, 28), (32, 32): on the street over it
+        self.assertFalse(tunnelled[7, 8] or over[7, 2])  # (8, 28): in the tunnel's cutting beside the street
+        self.assertTrue(tunnelled[7, 2])
+
 
 class DeckKerbTests(unittest.TestCase):
     """A road in a cutting under an overpass, one surveyed surface (the D0 under Na
