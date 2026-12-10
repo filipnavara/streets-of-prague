@@ -2699,6 +2699,42 @@ record the measurements, merge decisions and pending landmark asset activation.
   street's spawn weight once for that pass (`src/spawn.ts`). Cars still check the
   current traffic before each placement, and pavement-driving cars are gathered
   before each pedestrian-obstacle step.
+- **Narrow streets.** Where a two-way street has under 4.6 m to drive in, between the
+  kerbs or between the parked cars, the traffic keeps to the middle and slows with the
+  width, from 30 km/h at 4.6 m to 18 km/h at 3 m (`narrowSpeed` in `src/network.ts`).
+  Lanes and speed go stretch by stretch: where the survey has a street narrowing part of
+  the way along (some 2,900 streets in Prague, often for 12 to 50 m where parking starts
+  on one side), only that stretch is narrow (`stretchesOf` in `src/laneMiddle.ts`). A
+  narrow place of 12 m or more, with gaps under 20 m in it, is cut into pieces whose
+  widths lie within 0.4 m of each other, each as wide as its narrowest point; the wide
+  parts keep their usual width and speed. The lane eases towards the middle before a
+  narrow stretch, 0.1 m sideways for each metre along, and back out after it.
+  Two vehicles meeting on such a street pass each other at 12 km/h where there is room
+  for both, 20 cm or more between them. Where there isn't (two cars with about 4.3 m
+  between the parked cars, a bus and a car with 5 m), they take turns
+  (`src/narrowRuns.ts`). Taking turns goes by street: a street narrow anywhere is taken
+  in turns as a whole, as narrow as its narrowest stretch. A car about to drive along
+  narrow streets claims them, as far as the next street it could wait on or 150 m, and
+  one coming the other way that couldn't pass it waits at the end of the street before
+  until it is through. No car starts on a narrow street; they come in from its ends.
+  Taking turns stretch by stretch, with cars waiting partway along
+  a street, locked cars in a grid of narrow streets; how that was measured and why the
+  game does it this way is in [Narrow streets along their length](narrow-streets.md). Once a
+  car waits for an oncoming one, no more go in behind the first. A car that has
+  waited a few seconds turns down another street instead if it is going nowhere in
+  particular (not a bus, a taxi on a job, a lorry), which also keeps two cars in a grid of narrow
+  streets from each waiting for the street the other holds. Only one car at a time
+  goes into a narrow dead end, as it has to come back out. Your car standing in the
+  street, or coming the other way, and a wrecked car are waited for too. Someone stuck
+  behind a car that stands still for no reason it can see (not at a light, a bus stop
+  or in a moving queue) goes in anyway after 20 s, and `Traffic.narrowEscapes` counts
+  how often. This came from the AI council (topic 9);
+  `node scripts/check-narrow-meeting.mjs` drives two vehicles at each other on streets
+  from 2.9 to 5.4 m, on a wide street with a 40 m pinch, and two into a dead end, and
+  checks that no car starts on a narrow street.
+  Swerving round something keeps within the surveyed kerbs, empty bays included, and a
+  car ahead of a siren pulls over only where the room between the parked cars lets it
+  by, both rather than OSM's width tag.
 - **Crowds.** The busier the streets around you, the more people: 500 to 600 round the
   Old Town Square and on Charles Bridge, a couple of hundred in Vinohrady or on a
   housing estate, a few dozen on the edge of town. They come and go out of sight as
@@ -3468,12 +3504,34 @@ record the measurements, merge decisions and pending landmark asset activation.
   view sets off along the pavement at walking pace before it bumps down into the
   street (`src/pavement.ts`).
 - **Roads** are marked from OSM `lanes`: dashed dividers, double centre lines on four
-  lanes or more, edge lines on the main roads. A one-way street's lanes are laid out
-  from its surveyed right kerb (less any parking OSM tags there), so where OSM splits a
-  street as it gains a turning lane the other lines run on and the new one starts on
-  the left; without a kerb, or one more than 2.5 m from half OSM's width, they are
-  centred on OSM's line (`roadPaint` in `src/ground.ts`). In Prague their shape comes from the
-  city's digital technical map (`pipeline/dtm.py`), which has every carriageway,
+  lanes or more, edge lines on the main roads. The paint and the traffic share one
+  rule for where a street's middle is (`src/laneMiddle.ts`), since OSM's line is
+  often off it (2.3 m at Na Petynce, where the cars had their wheels on the
+  pavement), and the gap changes along a street: Na Petynce's carriageway lies 3.2 m
+  south of the line at its west end and on it at its east end. Where the technical
+  map has the carriageway under most of a street, the middle is measured across it
+  every 4 m, between the surveyed edges of the asphalt, less a standard depth of
+  parking along either side: 2.1 m for parallel bays, 4.5 m for angled ones and 5 m
+  for perpendicular ones. The parking comes from OSM's tags or from TSK's survey of
+  the paid zones where its bays run along that edge; the survey only says which kind
+  of bay lines the kerb, not how deep it is, since its polygons are drawn a few
+  decimetres either way. Jumps at side streets and driveways are left out and the
+  line is smoothed, so it drifts no faster than 10 cm a metre. The lanes and the
+  centre line follow that measured line, the same for both directions, and parked
+  cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
+  street as its tile loads, from the survey of the tile and the tiles round it, so
+  every tile agrees). Elsewhere (bridges, tunnels, short pieces, the edge of the
+  loaded map, a survey that doesn't cover the street) the middle is halfway between
+  the kerbs measured once for the whole street, less any parking OSM tags along
+  them. A one-way street of several lanes has them laid out from its surveyed
+  right kerb instead, so where OSM splits a street as it gains a turning lane the
+  other lines run on and the new one starts on the left. Without both kerbs (the
+  right one on such a one-way street), where the middle would be more than 2.5 m from
+  OSM's line, or where the kerbs stand more than 5 m further apart than the street is
+  wide (a lay-by, a square beside it), OSM's line stays the middle (`roadPaint` in
+  `src/ground.ts`, `laneOffset` in `src/network.ts`;
+  `node scripts/check-lane-middle.mjs`, scenario `lane-middle`). In Prague their
+  shape comes from the city's digital technical map (`pipeline/dtm.py`), which has every carriageway,
   lay-by and parking bay as surveyed, so the asphalt ends where the real kerb does,
   rounded street corners and traffic islands included. The survey draws a corner's
   curve as a few straight pieces, so the corners are rounded off (up to 1.5 m along
@@ -3573,6 +3631,17 @@ that two versions of the roof builder can be compared.
   flashing amber at night.
 - **Traffic** without lights only gives way to the right and steers around others.
   The lane assist sometimes clips a corner.
+- **Narrow streets.** Cars take turns only at the ends of a street; they never pull
+  into a gap between parked cars or a driveway to let someone by, and a car that has
+  gone in can't back out. A street narrow for part of the way is taken in turns all
+  along, so a car waits at the end of a long street for a short pinch in it. A narrow
+  place shorter than 12 m (a bollard, a bay of two cars) doesn't count, and a narrow
+  stretch is as narrow as its narrowest point, so cars sometimes take turns where they
+  could just about pass. In a grid of narrow streets two cars now and then end up
+  facing each other where two narrow streets join, each holding the street the other
+  wants, until one squeezes past after 20 s ([Narrow streets along their length](narrow-streets.md)).
+  Buses on streets with under 5 m between
+  the parked cars stop at each car and edge past it, as they did before.
 - **Crowded narrow pavements jam.** Where many people come both ways along a pavement too
   narrow to pass (the south side of Karlova at midday), they can stand blocking each other
   for minutes instead of stepping into the empty street. A tour group caught in such a jam

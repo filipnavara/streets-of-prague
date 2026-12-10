@@ -21,6 +21,7 @@ import { KERB_HEIGHT, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, layingAngles } from './laying.ts';
+import { type Carriageway, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
   areas: Record<string, Polygons | undefined>;
@@ -57,6 +58,10 @@ export interface GroundRoadEdge {
   level?: number; // on a bridge or in a tunnel: its level, where the map says (see groundLayers)
   kerb?: [number | null, number | null]; // the kerbs' distance from the centre line, [right, left]
   park?: [string | null, string | null]; // how OSM says cars park on the [right, left]
+  // Where the survey has the street's middle along it (laneMiddle.ts): its width, with
+  // `centre` the middle line cut to the tile (on the edge's first piece; none on the others).
+  carriageway?: Carriageway;
+  centre?: Point2[][];
   deck?: [number, number, number, number][]; // on a bridge: [x, y, right kerb, left kerb] at its two ends (deckSides)
 }
 // A way in a tunnel, for the openings in the walls across its mouths (tunnelDoors).
@@ -1827,36 +1832,40 @@ const EDGE_LINES = new Set(['motorway', 'trunk', 'primary', 'motorway_link', 'tr
 const FAST = 70; // km/h: a one-way main road at least this fast is a carriageway, not a street
 const PAINT_STEP = 2; // m: an edge line is kept or dropped in pieces this long
 let paintRoads = true;
-function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
+export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
   if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][] };
   const near = (p: Point2) => trams.some((pts) => pts.some((q, i) => i > 0 && segDistPts(p, pts[i - 1], q) < 3));
-  const dashed: Point2[][] = [], solid: Point2[][] = [];
-  // (Offsets from the centre line, positive to the right.)
-  const edgeLines = (e: GroundRoadEdge, right: number, left: number) => {
-    for (const line of [offsetLine(e.pts, right - 0.4), offsetLine(e.pts, left + 0.4)]) solid.push(...offOtherRoads(line, e, edges));
+  const dashed: Point2[][] = [], solid: Point2[][] = [], twin = twinsOf(edges);
+  // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed
+  // middle line where it has one. The lanes lie round the carriageway's middle, as the
+  // traffic drives them: laneMiddle.ts.)
+  const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
+    for (const line of [offsetLine(pts, right - 0.4), offsetLine(pts, left + 0.4)]) solid.push(...offOtherRoads(line, e, edges));
   };
   for (const e of edges) {
     const n = e.lanes || 0;
     if (COBBLED.has(e.surface ?? '') || (!MAJOR.has(e.hw) && n < 2)) continue;
     if (!e.oneway && e.u > e.v) continue; // a two-way street has an edge each way: paint it once
-    const W = e.width, pts = e.pts;
-    if (e.oneway) {
-      // The lanes from the right kerb leftwards, as the survey has it, so a street that
-      // OSM splits where it gains a lane keeps its lines (Sokolská: three lanes, then four
-      // with a turning lane on the left, then three); centred on OSM's line otherwise.
-      const lanes = Math.max(1, n || 1), lw = W / lanes;
-      const right = laneEdge(e, W), left = Math.max(right - W, -(e.kerb?.[1] ?? Infinity));
-      for (let k = 1; k < lanes; k++) dashed.push(offsetLine(pts, right - k * lw));
-      if (EDGE_LINES.has(e.hw) || lanes > 1 || e.hw.endsWith('_link') || (MAJOR.has(e.hw) && ((e.maxspeed ?? 0) >= FAST || e.named === false))) edgeLines(e, right, left);
-      continue;
+    const W = carriagewayWidth(e), mid = e.carriageway ? 0 : carriagewayMiddle(e, twin(e));
+    for (const pts of e.centre ?? [e.pts]) {
+      if (pts.length < 2) continue;
+      if (e.oneway) {
+        // The lanes from the right edge leftwards (on a street of several lanes, the right
+        // kerb as the survey has it).
+        const lanes = Math.max(1, n || 1), lw = W / lanes;
+        const right = mid + W / 2, left = e.centre ? right - W : Math.max(right - W, -(e.kerb?.[1] ?? Infinity));
+        for (let k = 1; k < lanes; k++) dashed.push(offsetLine(pts, right - k * lw));
+        if (EDGE_LINES.has(e.hw) || lanes > 1 || e.hw.endsWith('_link') || (MAJOR.has(e.hw) && ((e.maxspeed ?? 0) >= FAST || e.named === false))) edgeLines(e, pts, right, left);
+        continue;
+      }
+      const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
+      if (![pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]].some(near)) {
+        if (per >= 2) solid.push(offsetLine(pts, mid + 0.15), offsetLine(pts, mid - 0.15));
+        else dashed.push(mid ? offsetLine(pts, mid) : pts);
+      }
+      for (let k = 1; k < per; k++) dashed.push(offsetLine(pts, mid + k * lw), offsetLine(pts, mid - k * lw));
+      if (EDGE_LINES.has(e.hw)) edgeLines(e, pts, mid + W / 2, mid - W / 2);
     }
-    const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
-    if (![pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]].some(near)) {
-      if (per >= 2) solid.push(offsetLine(pts, 0.15), offsetLine(pts, -0.15));
-      else dashed.push(pts);
-    }
-    for (let k = 1; k < per; k++) dashed.push(offsetLine(pts, k * lw), offsetLine(pts, -k * lw));
-    if (EDGE_LINES.has(e.hw)) edgeLines(e, W / 2, -W / 2);
   }
   return { dashed, solid };
 }
@@ -1868,26 +1877,26 @@ function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
 // street's width), and on a longer street TURN_AT2 m further back; on setts none.
 // Polygons for the paint, the arrows whose tip is in `box`.
 const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5, SHAFT = 0.16, HEAD = 0.62, HEAD_LONG = 1.3;
-type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'oneway' | 'kerb' | 'park' | 'bridge' | 'tunnel'> & { surface?: string | null };
+type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'carriageway' | 'bridge' | 'tunnel'> & { surface?: string | null };
 export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds): Polygons {
   const out: Polygons = [];
-  const mouth = new Map<string, number>();
+  const mouth = new Map<string, number>(), twin = twinsOf(edges);
   for (const e of edges) for (const node of [e.u, e.v]) mouth.set(node, Math.max(mouth.get(node) ?? 0, e.width / 2));
   for (const e of edges) {
-    const list = turns.get(e.v), pts = e.pts, n = pts.length;
+    const list = turns.get(e.v), { pts, middle: mid } = middleLine(e, twin(e)), n = pts.length;
     if (!list || n < 2 || COBBLED.has(e.surface ?? '') || e.bridge || e.tunnel) continue;
     const [ax, ay] = pts[n - 2], [bx, by] = pts[n - 1], heading = Math.atan2(by - ay, bx - ax);
     const hit = list.find(([h]) => Math.abs(((h - heading) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < 0.6);
     if (!hit) continue;
-    const lanes = hit[1].split('|'), m = lanes.length, W = e.width;
+    const lanes = hit[1].split('|'), m = lanes.length, W = carriagewayWidth(e);
     // Each lane's middle, left to right, from the centre line (positive to the right).
     let mids: number[];
     if (e.oneway) {
-      const right = laneEdge(e, W), left = Math.max(right - W, -(e.kerb?.[1] ?? Infinity)), lw = (right - left) / m;
+      const right = mid + W / 2, left = e.carriageway ? right - W : Math.max(right - W, -(e.kerb?.[1] ?? Infinity)), lw = (right - left) / m;
       mids = lanes.map((_, i) => left + (i + 0.5) * lw);
     } else {
       const lw = W / 2 / m;
-      mids = lanes.map((_, i) => (i + 0.5) * lw);
+      mids = lanes.map((_, i) => mid + (i + 0.5) * lw);
     }
     let length = 0;
     for (let i = 1; i < n; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
@@ -1923,18 +1932,6 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
     }
   }
   return out;
-}
-
-// Where a one-way street's right-hand lane ends, from its centre line: at the surveyed
-// kerb, less the cars OSM says park along it, unless that is far from OSM's own idea of
-// the street (half its width), as where the kerb is a lay-by's or the street's line is off.
-const PARKED = { parallel: 2, diagonal: 5, perpendicular: 5 } as Record<string, number>; // m (pipeline/kerbs.py)
-const LANE_SHIFT = 2.5; // m
-function laneEdge(e: Pick<GroundRoadEdge, 'kerb' | 'park'>, W: number) {
-  const kerb = e.kerb?.[0];
-  if (kerb == null) return W / 2;
-  const edge = kerb - (PARKED[e.park?.[0] ?? ''] ?? 0);
-  return Math.abs(edge - W / 2) <= LANE_SHIFT ? edge : W / 2;
 }
 
 // The parts of an edge line of road `own` that lie on no other road's lanes: off every

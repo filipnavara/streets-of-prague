@@ -12,6 +12,9 @@ export default {
     t.set({ stars: 0 });
     t.clearJobs();
     await t.drive('sedan');
+    // In the car, the same spot again puts it in its lane: t.drive leaves it on the
+    // pavement the walker stood on, where a car parked up on it can be in the way.
+    await t.go([50.08155, 14.41455], { heading: 90 });
     t.navTo(50.0768, 14.4193);
     // Standing, only the streets round the car are loaded: the way is partial until you
     // drive off and the view (and the tiles loaded with it) widens.

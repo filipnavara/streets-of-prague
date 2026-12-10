@@ -3,6 +3,7 @@ import { fences } from './fences.ts';
 import { clamp } from './network.ts';
 import { onPavement } from './parking.ts';
 import { posts } from './posts.ts';
+import { narrowAt } from './narrowRuns.ts';
 import { MERGE } from './traffic.ts';
 import type { Traffic } from './traffic.ts';
 
@@ -41,6 +42,9 @@ export class PavementDrivers {
       const run = Math.min(RUN[0] + this.r() * (RUN[1] - RUN[0]), edge.path.length - s - MERGE - 8);
       const p0 = edge.path.at(s);
       if (run < 6 || Math.cos(c.h - p0.ang) < 0.9) continue;
+      // Not on a narrow street (narrowRuns.ts): it would hold it without having waited its
+      // turn for it, as a car starting there would (Traffic.spawn).
+      if (narrowAt(edge, s)) continue;
       // Along the way it will go (see Traffic.adopt): beside the lane as far as it stands
       // off it now, then easing back in. Nothing on the pavement may be in the way: a lamp
       // post or a fence it would drive straight through, a wall, another car.

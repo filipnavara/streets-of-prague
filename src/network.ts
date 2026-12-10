@@ -1,8 +1,9 @@
 // Street graphs from pipeline/build_tiles.py: a directed car network with lanes
 // offset to the right, and an undirected pedestrian network.
 
-import type { Point2 } from './map/geo.ts';
+import type { Point2, Polygons } from './map/geo.ts';
 import { laneLevels } from './roadLevels.ts';
+import { type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, reversed } from './laneMiddle.ts';
 
 export interface RawStreetEdge {
   id: string;
@@ -34,6 +35,19 @@ export type ParkingOrientation = 'parallel' | 'diagonal' | 'perpendicular' | 'no
 
 export interface DriveEdge extends RawStreetEdge {
   laneOffset: number;
+  // The middle of the carriageway, right of the OSM line (laneMiddle.ts): the street
+  // reaches width / 2 either side of it. Where the survey has the street, `carriageway`
+  // follows its middle along it, the lane lies laneOffset - middle right of that line,
+  // and `middle` is the usual offset.
+  middle: number;
+  carriageway?: Carriageway;
+  // Its stretches along the lane (from a to b, metres along `path`), each with its width
+  // between the parked cars, where its lane lies right of the middle (`rel`) and its
+  // speed: one for the whole edge, unless the survey has it narrowing somewhere
+  // (laneMiddle.ts, stretchesOf). `rels`: the lane's offset at each point of `path`,
+  // easing from one stretch's into the next's.
+  stretches?: EdgeStretch[];
+  rels?: number[];
   laneLevels?: [number, number][]; // map level changes expressed along the offset lane
   path: Polyline;
   speed: number;
@@ -45,6 +59,8 @@ export interface DriveEdge extends RawStreetEdge {
   refs: number;
   n: number;
 }
+
+export interface EdgeStretch { a: number; b: number; width: number; rel: number; speed: number }
 
 export interface WalkEdge extends RawStreetEdge {
   path: Polyline;
@@ -95,12 +111,14 @@ export class Polyline {
 }
 
 // Shift a polyline sideways; positive d = to the right of the direction of travel.
-export function offsetLine(pts: Point2[], d: number): Point2[] {
+// (`d` may be one for each point.)
+export function offsetLine(pts: Point2[], d: number | number[]): Point2[] {
   if (!d) return pts;
   return pts.map((p, i) => {
+    const di = typeof d === 'number' ? d : d[i];
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    return [p[0] + ((b[1] - a[1]) / len) * d, p[1] - ((b[0] - a[0]) / len) * d];
+    return [p[0] + ((b[1] - a[1]) / len) * di, p[1] - ((b[0] - a[0]) / len) * di];
   });
 }
 
@@ -146,33 +164,109 @@ export function streetShare(edges: Iterable<{ hw: string; pts: Point2[] }>, x: n
   return Math.min(1, sum / CITY_STREETS);
 }
 
-// Where traffic drives, right of the street's centre line: the outer lane on two-way
-// streets, the middle (or right of middle) lane on one-way ones.
+// Where traffic drives, right of the street's OSM centre line: the outer lane on two-way
+// streets, the middle (or right of middle) lane on one-way ones, round the middle of the
+// carriageway as the paint has it (laneMiddle.ts).
 // Under this a two-way street is one lane wide: cars keep to their right as far as a
-// car's width allows and pass each other slowly, instead of the lane offset pushing
-// them out over the verge.
+// car's width allows, instead of the lane offset pushing them out over the verge, and
+// drive slower the narrower it is (narrowSpeed). Whether two cars can pass each other
+// on it is decided for each pair (narrowRuns.ts).
 export const SINGLE_LANE = 4.6;
-const SINGLE_LANE_SPEED = 5;
-// The driving width: OSM's, or less where the surveyed kerbs (kerbs.py) stand closer
-// together than that (Pod křížkem is mapped 8 m wide between kerbs 5 m apart).
-// Kerbs further apart than OSM's width take in a parking lane or a bay, so they don't widen it.
-const carriageway = (e: RawStreetEdge) =>
-  e.kerb?.[0] != null && e.kerb[1] != null ? Math.min(e.width, e.kerb[0] + e.kerb[1]) : e.width;
-const narrow = (e: RawStreetEdge) => !e.oneway && carriageway(e) < SINGLE_LANE;
+// m/s: 18 km/h with 3 m or less to drive in, up to 30 km/h at SINGLE_LANE. Parked cars
+// narrow a street as much as kerbs do, so this goes by the room between them.
+export const narrowSpeed = (width: number) => clamp(5 + (width - 3) * 2.1, 5, 8.33);
+// Two-way streets on which two vehicles may be too wide to pass each other somewhere (a
+// bus and a car up to MEET_WIDTH between the parked cars): traffic takes turns along
+// those stretches of them (narrowRuns.ts).
+export { MEET_WIDTH };
+export const stretchesOf = (e: DriveEdge): EdgeStretch[] => e.stretches ??= [{ a: 0, b: e.path.length, width: carriagewayWidth(e), rel: e.laneOffset - e.middle, speed: e.speed }];
+export const twoWay = (e: DriveEdge) => !e.oneway && !!e.twin && !e.twin.oneway;
+export const meets = (e: DriveEdge) => twoWay(e) && stretchesOf(e).some((t) => t.width < MEET_WIDTH);
+// The stretch `s` m along the edge is in.
+export function stretchAt(e: DriveEdge, s: number): EdgeStretch {
+  const st = stretchesOf(e);
+  for (let k = st.length - 1; k > 0; k--) if (s >= st[k].a) return st[k];
+  return st[0];
+}
+// Where its lane lies right of the street's middle `s` m along the edge.
+export function relAt(e: DriveEdge, s: number) {
+  const r = e.rels;
+  if (!r) return e.laneOffset - e.middle;
+  const cum = e.path.cum;
+  let lo = 1, hi = cum.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < s) lo = mid + 1; else hi = mid; }
+  const t = clamp((s - cum[lo - 1]) / (cum[lo] - cum[lo - 1] || 1), 0, 1);
+  return r[lo - 1] + (r[lo] - r[lo - 1]) * t;
+}
+// The lowest speed along the edge from a to b.
+function speedAlong(e: DriveEdge, a: number, b: number) {
+  const st = e.stretches;
+  if (!st || st.length < 2) return e.speed;
+  let v = Infinity;
+  for (const t of st) if (t.b > a && t.a < b) v = Math.min(v, t.speed);
+  return v === Infinity ? e.speed : v;
+}
+// How many streets a route looks ahead, and how many while it runs along such streets:
+// far enough to see where they end, so a car waits for an oncoming one before them.
+const AHEAD = 4, AHEAD_NARROW = 16;
+const CAR_ROOM = 1.15; // m: half a car and a quarter of a metre
+const narrow = (e: RawStreetEdge & { carriageway?: Carriageway }, W = carriagewayWidth(e)) => !e.oneway && W < SINGLE_LANE;
 
-function laneOffset(e: RawStreetEdge) {
-  const n = e.lanes || 0, W = carriageway(e);
+// (`W`: the width of one stretch of it, where it isn't one width all along.)
+function laneOffset(e: RawStreetEdge & { carriageway?: Carriageway }, middle: number, W = carriagewayWidth(e)) {
+  const n = e.lanes || 0;
+  // (Measured along the street, the width is what's left between the parked cars: a car
+  // in a lane keeps a quarter of a metre off them.)
+  const side = e.carriageway ? W / 2 - CAR_ROOM : W / 2 - 1;
   let off;
-  if (narrow(e)) off = Math.max(0.5, W / 2 - 0.95);
+  // (Measured, a car alone on a street narrower than two keeps to its middle rather
+  // than brushing past the parked cars on its right.)
+  if (narrow(e, W)) off = e.carriageway ? Math.max(0, side) : Math.max(0.5, W / 2 - 0.95);
   else if (e.oneway) {
     const lanes = Math.max(1, n || 1), lw = W / lanes;
     off = W / 2 - lw * (Math.floor((lanes - 1) / 2) + 0.5);
   } else {
     const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
-    off = clamp(lw * (per - 0.5), 1.6, W / 2 - 1);
+    off = e.carriageway ? clamp(lw * (per - 0.5), 0.5, side) : clamp(lw * (per - 0.5), 1.6, side);
   }
-  // A car's side stays off the kerb on the right, wherever OSM puts the street's middle.
-  return e.kerb?.[0] != null ? Math.min(off, Math.max(0.5, e.kerb[0] - 1)) : off;
+  off += middle;
+  // A car's side stays off the kerb on the right, wherever the middle is (measured along
+  // the street where the survey has it).
+  return e.kerb?.[0] != null && !e.carriageway ? Math.min(off, Math.max(0.5, e.kerb[0] - 1)) : off;
+}
+
+// The lane of a street whose width changes along it (laneMiddle.ts, stretchesOf): in each
+// stretch where that stretch's width puts it, easing across by at most SLANT m a metre and
+// always into a narrower stretch before it begins, never after; and each stretch's speed.
+// The edge's own speed is the average along it, for the satnav.
+const SLANT = 0.1;
+function stretchLanes(e: DriveEdge, pts: Point2[], list: { from: number; width: number }[], base: number) {
+  const n = pts.length, rel = list.map((t) => laneOffset(e, 0, t.width));
+  const own = new Array<number>(n).fill(Infinity), s = [0];
+  for (let i = 1; i < n; i++) s.push(s[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  list.forEach((t, k) => { const end = list[k + 1]?.from ?? n - 1; for (let i = t.from; i <= end; i++) own[i] = Math.min(own[i], rel[k]); });
+  const rels = own.map((_, i) => { let v = Infinity; for (let j = 0; j < n; j++) v = Math.min(v, own[j] + SLANT * Math.abs(s[i] - s[j])); return v; });
+  e.rels = rels;
+  e.path = new Polyline(offsetLine(pts, rels));
+  // (A narrow stretch takes in where the lane eases towards the middle for it, either
+  // side: the cars slow down for it there already.)
+  const from = list.map((t) => t.from);
+  for (let k = 1; k < list.length; k++) {
+    if (list[k].width < MEET_WIDTH && list[k - 1].width >= MEET_WIDTH) {
+      let j = from[k];
+      while (j > from[k - 1] && rels[j] < rel[k - 1] - 0.05) j--;
+      from[k] = j;
+    } else if (list[k].width >= MEET_WIDTH && list[k - 1].width < MEET_WIDTH) {
+      const end = from[k + 1] ?? n - 1;
+      let j = from[k];
+      while (j < end && rels[j] < rel[k] - 0.05) j++;
+      from[k] = j;
+    }
+  }
+  const cum = e.path.cum, two = !e.oneway;
+  e.stretches = list.map((t, k) => ({ a: cum[from[k]], b: cum[from[k + 1] ?? n - 1], width: t.width, rel: rel[k],
+    speed: two && t.width < SINGLE_LANE ? Math.min(base, narrowSpeed(t.width)) : base }));
+  e.speed = e.path.length / e.stretches.reduce((sum, t) => sum + (t.b - t.a) / t.speed, 0) || base;
 }
 
 // Takes the edges in `gone` out of `edges` where it stands (others hold the array), in order.
@@ -200,16 +294,16 @@ export class DriveGraph {
   }
 
   // Adds raw edges; returns the graph's own edge objects (new or already known).
-  add(list: RawStreetEdge[]): DriveEdge[] {
-    return list.map((raw) => {
+  // `measured`: each street's carriageway as the survey has it along it, by edge id
+  // (laneMiddle.ts, measureStreets).
+  add(list: RawStreetEdge[], measured?: Map<string, Carriageway | null>): DriveEdge[] {
+    const fresh: DriveEdge[] = [];
+    const out = list.map((raw) => {
       const known = this.byId.get(raw.id);
       if (known) { known.refs++; return known; }
       const e = { ...raw, refs: 1, n: ++this.count } as DriveEdge;
-      e.laneOffset = laneOffset(e);
-      e.path = new Polyline(offsetLine(e.pts, e.laneOffset));
-      if (e.levels?.length) e.laneLevels = laneLevels(e, e.path);
+      fresh.push(e);
       e.speed = e.maxspeed ? Math.min(e.maxspeed / 3.6, CLASS_SPEED[e.hw] || 9) : CLASS_SPEED[e.hw] || 9;
-      if (narrow(e)) e.speed = Math.min(e.speed, SINGLE_LANE_SPEED);
       this.byId.set(e.id, e);
       this.edges.push(e);
       if (!this.out.has(e.u)) this.out.set(e.u, []);
@@ -218,6 +312,31 @@ export class DriveGraph {
       if (e.twin && !e.twin.twin) e.twin.twin = e;
       return e;
     });
+    // The lanes, once each new edge has met its twin (they come in the same tile).
+    const added = new Set(fresh);
+    // (Both directions of a two-way street take one measurement, the one the street
+    // already had if one of them was in the graph before.)
+    for (const e of fresh) {
+      const twin = !e.oneway && e.twin && !e.twin.oneway ? e.twin : null;
+      if (twin && !added.has(twin)) {
+        if (twin.carriageway) e.carriageway = reversed(twin.carriageway);
+        continue;
+      }
+      const c = measured?.get(e.id);
+      if (c) e.carriageway = c;
+    }
+    for (const e of fresh) {
+      const twin = e.twin, c = e.carriageway, base = e.speed;
+      e.middle = twin && !added.has(twin) && !twin.oneway && !e.oneway ? -twin.middle : carriagewayMiddle(e, twin);
+      e.laneOffset = laneOffset(e, e.middle);
+      if (c?.pts && c.stretches) stretchLanes(e, c.pts, c.stretches, base);
+      else {
+        if (narrow(e)) e.speed = Math.min(e.speed, narrowSpeed(carriagewayWidth(e)));
+        e.path = new Polyline(c?.pts ? offsetLine(c.pts, e.laneOffset - e.middle) : offsetLine(e.pts, e.laneOffset));
+      }
+      if (e.levels?.length) e.laneLevels = laneLevels(e, e.path);
+    }
+    return out;
   }
 
   // A tile's edges (as add() returned them) when the tile is far behind: those no
@@ -297,22 +416,44 @@ export class Route {
   get leg() { return this.legs[0]; }
 
   extend() {
-    while (!this.dead && this.legs.filter((l) => l.edge).length < 4) {
+    while (!this.dead) {
+      const n = this.legs.filter((l) => l.edge).length;
+      if (n >= AHEAD_NARROW || (n >= AHEAD && !this.narrowAtEnd())) break;
       const last = this.legs[this.legs.length - 1];
       const e = last.edge;
       if (!e) return;
       const f = this.plan ? this.plan.shift() ?? null : this.pick?.(e, (this.g.out.get(e.v) || []).filter((o) => o !== e.twin)) || nextEdge(this.g, e, this.r, this.main, this.lean);
       if (!f) { if (!this.plan) this.dead = true; return; }
-      // (A bus starts its turns further back, so they're wider and its back doesn't
-      // swing over the kerb.)
-      const trim = junctionTrim(e, f, this.main);
-      last.s1 = Math.max(last.s0, e.path.length - trim);
-      const a = e.path.at(last.s1), b = f.path.at(trim);
-      const turn = Math.abs(Math.atan2(Math.sin(b.ang - a.ang), Math.cos(b.ang - a.ang)));
-      const conn = junctionCurve(a, b);
-      this.legs.push({ path: conn, s0: 0, s1: conn.length, edge: null, turn, speed: Math.min(e.speed, f.speed) });
-      this.legs.push({ path: f.path, s0: trim, s1: f.path.length, edge: f });
+      this.add(f);
     }
+  }
+
+  // Street `f` (leading on from the last one) next, with the turn into it.
+  private add(f: DriveEdge) {
+    const last = this.legs[this.legs.length - 1], e = last.edge!;
+    // (A bus starts its turns further back, so they're wider and its back doesn't
+    // swing over the kerb.)
+    const trim = junctionTrim(e, f, this.main);
+    last.s1 = Math.max(last.s0, e.path.length - trim);
+    const a = e.path.at(last.s1), b = f.path.at(trim);
+    const turn = Math.abs(Math.atan2(Math.sin(b.ang - a.ang), Math.cos(b.ang - a.ang)));
+    const conn = junctionCurve(a, b);
+    this.legs.push({ path: conn, s0: 0, s1: conn.length, edge: null, turn, speed: Math.min(e.speed, f.speed) });
+    this.legs.push({ path: f.path, s0: trim, s1: f.path.length, edge: f });
+  }
+
+  // Whether the route ends on a street two vehicles may not pass each other on, or on
+  // a piece too short to wait on just after one.
+  private narrowAtEnd() {
+    let short = false;
+    for (let i = this.legs.length - 1; i >= 0; i--) {
+      const e = this.legs[i].edge;
+      if (!e) continue;
+      if (meets(e)) return true;
+      if (short || e.path.length >= 12) return false;
+      short = true;
+    }
+    return false;
   }
 
   // The edge being driven along, or the next one while crossing a junction.
@@ -330,6 +471,18 @@ export class Route {
     this.legs[i].s1 = this.head.path.length;
     this.plan = plan;
     this.dead = false;
+    this.extend();
+  }
+
+  // Take `path` (streets leading on from `head`, in order) next, all of it, then random
+  // turns again.
+  take(path: DriveEdge[]) {
+    const i = this.legs.findIndex((l) => l.edge);
+    this.legs.length = i + 1;
+    this.legs[i].s1 = this.head.path.length;
+    this.plan = null;
+    this.dead = false;
+    for (const f of path) this.add(f);
     this.extend();
   }
 
@@ -394,7 +547,7 @@ export class Route {
   lookahead(d: number) {
     let s = this.s, limit = Infinity;
     for (const leg of this.legs) {
-      limit = Math.min(limit, leg.edge ? leg.edge.speed : leg.speed ?? Infinity, !leg.edge && (leg.turn ?? 0) > 1.1 ? 4.5 : !leg.edge && (leg.turn ?? 0) > 0.5 ? 7 : Infinity);
+      limit = Math.min(limit, leg.edge ? speedAlong(leg.edge, s, s + d) : leg.speed ?? Infinity, !leg.edge && (leg.turn ?? 0) > 1.1 ? 4.5 : !leg.edge && (leg.turn ?? 0) > 0.5 ? 7 : Infinity);
       if (s + d <= leg.s1) return { p: leg.path.at(s + d), limit };
       d -= leg.s1 - s;
       s = leg === this.legs[this.legs.length - 1] ? leg.s1 : this.legs[this.legs.indexOf(leg) + 1].s0;
