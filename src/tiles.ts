@@ -1820,8 +1820,10 @@ export class TileWorld {
     ({ height, levels } = bridgeSurfaceBuffers(t, k, this.index.terrain?.n, height, levels, preview));
     // Fetch only the adjacent JSON, before any render resources/leases are created.
     // Each street measured once, from the survey round the tile it first comes in, for
-    // the street graph and the parked cars' graphs alike.
-    if (t.drive) measureStreets(t.drive, base ? surveyOf([t]) : await this.nearSurvey(t), this.measured);
+    // the street graph and the parked cars' graphs alike. A landmark's placeholder too:
+    // measured from its own tile alone, the streets near its edge were kept unmeasured,
+    // and the street graph built with them stays when the tile is built again in full.
+    if (t.drive) measureStreets(t.drive, await this.nearSurvey(t), this.measured);
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
