@@ -247,5 +247,12 @@ class Apply(unittest.TestCase):
         self.assertTrue(at[0, 18] and not at[5, 2] and at[5, 10], "over the tunnel too, not under the deck")
         self.assertEqual(X[at].shape, (int(at.sum()),))
 
+    def test_the_surface_model_reads_no_points_as_none(self):
+        import road_height_sources as rhs
+        if not rhs.DSM.exists():
+            self.skipTest("no surface model here")
+        at = rhs.dsm_sampler(lambda x, y: (x, y))
+        self.assertEqual(at(np.zeros(0), np.zeros(0)).shape, (0,), "a street all under a deck reads nothing")
+
 if __name__ == "__main__":
     unittest.main()

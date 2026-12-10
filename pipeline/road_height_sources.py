@@ -156,6 +156,8 @@ def dsm_sampler(to_krovak):
 
     def at(xs, ys):
         xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+        if xs.size == 0:  # (a carriageway all under a deck: no cells to read)
+            return np.full(xs.shape, np.nan)
         E, N = to_krovak(xs.ravel(), ys.ravel())
         cols, rows = np.asarray(E) + 757499.5, -1034000.5 - np.asarray(N)
         c0, c1 = max(int(cols.min()) - 2, 0), min(int(cols.max()) + 3, W)
