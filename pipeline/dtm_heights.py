@@ -1388,6 +1388,14 @@ def _rail_clear(portals, tracks):
     return shapely.union_all([r.buffer(RAIL_CLEAR, cap_style="flat") for r in runs]) if runs else None
 
 
+def _joined(a, b):
+    """Two mouths' terraces as one (MOUTH_JOIN), the gap between them closed. With square
+    corners: closed round, the corner where a track's cutting meets the face over the
+    next bore was an arc of MOUTH_JOIN's radius, nearly the cutting's half width, and
+    half the mouth had the cutting's wall across it (Libeň)."""
+    return a.union(b).buffer(MOUTH_JOIN, join_style="mitre", mitre_limit=2).buffer(-MOUTH_JOIN, join_style="mitre", mitre_limit=2)
+
+
 def _off_tracks(zones, clear):
     """The mouths' own ground (`zones`, mouth_zone's) off the tracks that run out of the
     other mouths beside them (`clear`, see RAIL_CLEAR)."""
@@ -2326,7 +2334,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
                 # (Closed a lattice step wide: in the corner between two strips a sliver of
                 # plain ground read its height from the trench across the terrace.
                 # Not what that closes in front of a face or on the next track's way.)
-                both = whole[a].union(whole[b]).buffer(MOUTH_JOIN).buffer(-MOUTH_JOIN)
+                both = _joined(whole[a], whole[b])
                 more = [g for g in shapely.get_parts(both.buffer(step).buffer(-step).difference(both))
                         if g.geom_type == "Polygon" and (rail_clear is None or g.distance(rail_clear) > 1.0)
                         and g.intersection(fronts).area < 0.5 and up_there(g, min(mouth_tops[a], mouth_tops[b]))]

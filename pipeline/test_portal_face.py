@@ -294,6 +294,14 @@ class RailwayCutting(unittest.TestCase):
         self.assertEqual(top, 109.8)
         self.assertAlmostEqual(strip.bounds[2], 17.0, delta=1.0)
 
+    def test_joined_terraces_keep_a_cutting_s_square_corner(self):
+        # The hill over one bore with the next track's cutting cut out of it, and the next mouth's strip 1 m off.
+        hill = shapely.box(0, 0, 30, 20).difference(shapely.box(10, 8, 14.4, 20))
+        both = dtm._joined(hill, shapely.box(31, 0, 40, 20))
+        self.assertTrue(both.contains(shapely.Point(30.5, 10)))
+        for corner in ((10.2, 8.2), (14.2, 8.2)):
+            self.assertFalse(both.contains(shapely.Point(corner)))
+
     def test_off_the_track_out_of_the_next_mouth(self):
         # Two bores 4.5 m apart, the second's mouth 20 m further out: its strip keeps off the first's track.
         portals = [(shapely.LineString([(0, 0), (-50, 0)]), 6.0, False, True, False)]

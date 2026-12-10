@@ -272,6 +272,18 @@ at five. What was still wrong there after that, and why:
 - The strips are ballast where the hill beside them is grass: that is the map's own
   green (the technical map's), and the aerial photograph has gravel over the bores too.
 
+- The shorter bore's mouth was cut: half its opening had wall across it, at a slant.
+  Three causes, each a rule of its own. Joining the two mouths' terraces rounded the
+  corner where the cutting meets the face, by nearly the cutting's half width (square
+  corners now, `dtm_heights._joined`). The wall's foot along the face was smoothed
+  round the corner with the hill beside it, both plain ground on the low side, so the
+  face's first metres had their foot 1–3 m over the track and no opening
+  (`step_lines.CLIFF`: nothing is smoothed across a 2 m jump with steady ground either
+  side). And the mesh gave the outline between the hill and the cutting wall's strip,
+  which is no wall, the surface's height at its points, the cutting's floor among the
+  samples at its end: the hill's corner hung 3 m down into the cutting
+  (`tin_tiles.own_ground`: the samples on the outline's own sides only).
+
 The six other tunnels again, with and without: breaks, joins and bridges the same.
 Left at Libeň: a crease a few decimetres deep along the shorter bore's strip, and the
 hill over its mouth tilts from the bank up to the embankment across the face.

@@ -440,6 +440,24 @@ def scanned_road_dips(base, scan, road, grid):
     return road * np.clip((9 - distance) / 4, 0, 1)
 
 
+def own_ground(new, side, rows, x0, y0, g):
+    """The surface `new` at the points of outlines that are no wall (`rows`: x, y, each
+    side's height, each side), from the samples on the outline's own two sides only:
+    where such an outline ends at a wall, the ground at the wall's foot is among the
+    samples round its last points, and the corner of the hill over Libeň's railway mouth
+    came down 3 m into the cutting, a wedge of ground across the mouth. With no sample of
+    its own round a point, the heights it had."""
+    v, u = (rows[:, 1] - y0) / g, (rows[:, 0] - x0) / g
+    b, a = np.clip(np.floor(v).astype(int), 0, new.shape[0] - 2), np.clip(np.floor(u).astype(int), 0, new.shape[1] - 2)
+    fv, fu = np.clip(v - b, 0, 1), np.clip(u - a, 0, 1)
+    total, acc = np.zeros(len(u)), np.zeros(len(u))
+    for db, da, w in ((0, 0, (1 - fv) * (1 - fu)), (0, 1, (1 - fv) * fu), (1, 0, fv * (1 - fu)), (1, 1, fv * fu)):
+        own = (side[b + db, a + da] == rows[:, 4]) | (side[b + db, a + da] == rows[:, 5])
+        total += np.where(own, w, 0.0)
+        acc += np.where(own, w * new[b + db, a + da], 0.0)
+    return np.where(total > 1e-3, acc / np.maximum(total, 1e-9), (rows[:, 2] + rows[:, 3]) / 2)
+
+
 def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. A target with `cover` (the samples over
@@ -609,7 +627,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
     lines = lines.copy()
     flat = np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL
     if flat.any():
-        at = map_coordinates(new, [(lines[flat, 1] - y0) / g, (lines[flat, 0] - x0) / g], order=1, mode="nearest")
+        at = own_ground(new, side, lines[flat], x0, y0, g)
         lines[flat, 2] = at
         lines[flat, 3] = at
     runs = kerbs_in(kerbs, meta["box"], lines, side, g)
