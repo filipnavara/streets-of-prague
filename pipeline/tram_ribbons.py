@@ -250,13 +250,14 @@ def ramped(want, bed, region, held, g, before=None, lidar=None):
     return np.where(through, f, 0.0) * (bed | region), torn
 
 
-def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lidar=None):
+def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lidar=None, half=HALF, fade=FADE, corridor=CORRIDOR):
     """The beds on the surface `new` (on the grid X, Y) and the step lines across them;
     (new, lines, cells changed). With `lidar` (on the same grid), the corridor too: the
     ground round a bed, as far as CORRIDOR and short of the walls, takes the LiDAR where
     that lies at about the bed's height (under Průmyslová's bridge, beside the tracks,
     the ground rules kept the lattice's 2.5-5 m bulge towards the deck; an embankment's
-    slopes, well off the bed's height, are left alone)."""
+    slopes, well off the bed's height, are left alone). `half`, `fade`, `corridor`: HALF,
+    FADE and CORRIDOR for another kind of track (rail_ribbons.py)."""
     if not ribbons_:
         return new, lines, 0
     # (Each line densified to a quarter metre, its height between stations interpolated.)
@@ -269,10 +270,10 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
     tan = np.concatenate([tangents(q) for q in pts])
     pts, hs = np.concatenate(pts), np.concatenate(hs)
     tree = cKDTree(pts)
-    d, q = tree.query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=HALF + FADE)
+    d, q = tree.query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=half + fade)
     d, q = d.reshape(X.shape), q.reshape(X.shape)
     hz = hs[np.where(np.isfinite(d), q, 0)].reshape(X.shape)
-    w = np.clip((HALF + FADE - d) / FADE, 0, 1)
+    w = np.clip((half + fade - d) / fade, 0, 1)
     w = np.where(np.isfinite(d), w, 0.0)
     # The ground a bed reaches (`region`): within CORRIDOR of it, in sight of its track
     # across no wall beside the track (a step across it is the bulge the bed replaces),
@@ -280,7 +281,7 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
     # and the survey's walls stand up to 2 m inside the floor the LiDAR has: the floor
     # beyond one is left as it was, so the wall stands where the survey has it.) Just
     # past it, RIM m, in sight: ground that stays as it is.
-    dc, qc = tree.query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=CORRIDOR + RIM)
+    dc, qc = tree.query(np.c_[X.ravel(), Y.ravel()], distance_upper_bound=corridor + RIM)
     dc, qc = dc.reshape(X.shape), qc.reshape(X.shape)
     hc = hs[np.where(np.isfinite(dc), qc, 0)]
     reach = np.isfinite(dc)
@@ -288,7 +289,7 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
     barrier = np.zeros(X.shape, bool)
     if walls is not None and len(walls) > 1 and seen.any():
         wxy = walls[:, :2]
-        beside = ~crossing(wxy, tree, tan, HALF + FADE) & faced(wxy, np.abs(walls[:, 2] - walls[:, 3]), lidar, X, Y)
+        beside = ~crossing(wxy, tree, tan, half + fade) & faced(wxy, np.abs(walls[:, 2] - walls[:, 3]), lidar, X, Y)
         seg = beside[:-1] & beside[1:] & (np.hypot(*(wxy[1:] - wxy[:-1]).T) < 0.6)
         if seg.any():
             wall_lines = shapely.linestrings(np.stack([wxy[:-1][seg], wxy[1:][seg]], 1))
@@ -320,7 +321,7 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
     # Held (no change, and the corridor's change ramps back to them): just past its
     # reach, and out of sight of the track behind a wall (where a wall ends, the ground
     # out of its sight meets the ground in sight in a bank, not along a sight line).
-    held = reach & ((dc > CORRIDOR) | ~seen) & ~barrier
+    held = reach & ((dc > corridor) | ~seen) & ~barrier
     region = seen & ~held & ~barrier
     for m in (carriage, water):
         if m is not None:
@@ -328,7 +329,7 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
             held |= m
     want = w * (hz - before) + (1 - w) * wl * (np.nan_to_num(lidar) - before if lidar is not None else 0.0)
     want = np.where(region, want, 0.0)
-    bed = region & (d <= HALF)
+    bed = region & (d <= half)
     change, torn = ramped(want, bed, region, held, X[0, 1] - X[0, 0], before, lidar)
     if barrier.any():
         # A wall's own cells take the height of the nearest ground on their side (the
@@ -346,7 +347,7 @@ def apply(new, lines, X, Y, ribbons_, carriage=None, water=None, walls=None, lid
     if len(lines):
         lines = sides_to_ground(lines, before, new, X, Y)
         step = np.abs(lines[:, 2] - lines[:, 3])
-        across = (crossing(lines[:, :2], tree, tan, HALF) | ~faced(lines[:, :2], step, lidar, X, Y)) & (step >= 0.3)
+        across = (crossing(lines[:, :2], tree, tan, half) | ~faced(lines[:, :2], step, lidar, X, Y)) & (step >= 0.3)
         # (Only where the corridor reaches: elsewhere the lattice's outline is the ground's own.)
         g_, x0_, y0_ = X[0, 1] - X[0, 0], X[0, 0], Y[0, 0]
         cc = np.clip(np.round((lines[:, 0] - x0_) / g_).astype(int), 0, X.shape[1] - 1)
