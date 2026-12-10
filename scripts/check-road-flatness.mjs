@@ -244,7 +244,7 @@ function across(left, right) {
 // them), each on the street's level there.
 function walk(e) {
   const half = Math.max(1, (e.width || 6) / 2);
-  const [kl, kr] = e.kerb || [half, half];
+  const [kr, kl] = e.kerb || [half, half]; // (the map writes them [right, left], ground.ts)
   const left = Math.max(0.5, Math.min(kl, half) - INSET), right = Math.max(0.5, Math.min(kr, half) - INSET);
   const offs = across(left, right), M = offs.indexOf(0), L = offs.length - 1;
   const out = [], living = e.hw === 'living_street';

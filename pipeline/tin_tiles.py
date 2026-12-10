@@ -421,7 +421,7 @@ def held_ground(tile_of, i, j):
                             at[node] = p
                     support = line.buffer(MIDDLE, cap_style="flat")
                     w = e.get("width") or 6.0
-                    kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
+                    kr, kl = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]  # (the map writes them [right, left])
                     if not e.get("tunnel"):
                         feet += [p.buffer((max(kl, kr) if kind == "drive" else MIDDLE) + FOOT_EDGE) for p, level in parts if level == 0]
                     if kind == "drive" and not deck:

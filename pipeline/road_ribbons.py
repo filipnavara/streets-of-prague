@@ -126,7 +126,7 @@ def network(tile_of, i, j, reach=REACH):
         spans = e.get("levels") or [[0, e.get("level") or int(deck)]]
         parts = level_parts(line, spans, deck)
         w = float(e.get("width") or 6.0)
-        kl, kr = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]
+        kr, kl = [float(x) if x else w / 2 for x in (e.get("kerb") or [w / 2, w / 2])]  # (the map writes them [right, left])
         kl, kr = min(kl, w), min(kr, w)
         for n, (part, level) in enumerate(parts):
             if level != 0 or part.length < LEAST:

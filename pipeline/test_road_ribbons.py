@@ -172,6 +172,13 @@ class Network(unittest.TestCase):
         self.assertEqual(other["ends"], (True, True), "between the deck and the tunnel")
         self.assertAlmostEqual(float(other["pts"][:, 0].max()), 200.0)
 
+    def test_the_maps_kerbs_are_right_then_left(self):
+        # build_tiles writes "kerb" as [right, left] (ground.ts): here 2 m to the right of
+        # the way's direction and 5 m to its left.
+        tile = dict(box=[0, 0, 250, 250], drive=[dict(u="a", v="b", pts=[[0, 10], [100, 10]], width=10, kerb=[2.0, 5.0])])
+        piece, = rr.network(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertEqual((piece["kl"], piece["kr"]), (5.0, 2.0))
+
     def test_under_a_bridge_wider_than_its_way_the_surface_model_is_not_read(self):
         bridge = dict(u="p", v="q", pts=[[-20, 5], [80, 5]], width=4.0, kerb=[5.0, 5.0], bridge=True, level=1)
         tile = dict(box=[0, -125, 250, 125], drive=[dict(u="a", v="b", pts=[[0, 0], [60, 0]], width=8), bridge])

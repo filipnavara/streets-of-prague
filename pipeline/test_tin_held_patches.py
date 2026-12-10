@@ -75,3 +75,14 @@ class HeldPatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KerbSides(unittest.TestCase):
+    def test_the_carriageway_takes_the_maps_kerbs_right_then_left(self):
+        # "kerb" is [right, left] (build_tiles, ground.ts): 2 m right of the way's
+        # direction, 5 m left. Read the other way round, the mask lay 3 m off to one side.
+        import shapely
+        tile = dict(box=[0, 0, 250, 250], drive=[dict(u="a", v="b", pts=[[0, 10], [100, 10]], width=10, kerb=[2.0, 5.0])])
+        c = tin_tiles.held_ground(lambda k: tile if k == "0_0" else None, 0, 0)["carriage"]
+        self.assertTrue(shapely.contains_xy(c, 50, 14))
+        self.assertFalse(shapely.contains_xy(c, 50, 6))
