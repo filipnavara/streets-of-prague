@@ -1206,7 +1206,8 @@ async function main() {
       crowd.scare(from[0], from[1], 35);
       if (!hit) return;
       telemetry.did('shot by the police');
-      if (inCar) { inCar.damage += 6; hurt(inCar.two ? 10 : 3); } else { inHeli?.hit(6); hurt(inHeli ? 3 : 10); }
+      // Carrying a pistol on foot, they shoot to kill: a hit does twice the harm.
+      if (inCar) { inCar.damage += 6; hurt(inCar.two ? 10 : 3); } else { inHeli?.hit(6); hurt(inHeli ? 3 : gunOn() ? 22 : 10); }
       shake = Math.max(shake, 0.3);
     },
     // Officers on foot go round cars and trams (see obstacles below).
@@ -2686,7 +2687,7 @@ async function main() {
     }
     for (const c of movers) c.update(dt, null, grid);
     const me = inCar || inHeli || walker;
-    police.update(dt, { x: me.x, y: me.y, z: inHeli ? inHeli.z : ground(me.x, me.y, inCar || walker), level: inHeli ? 0 : world.track(inCar || walker), vx: me.vx, vy: me.vy, speed: Math.hypot(me.vx, me.vy), car: inCar, air: !!walker.flight || (!inHeli && walker.onRoof) || (!!inHeli && !inHeli.landed) || ride.on || passenger(), riding: ride.on || passenger(), duty: inCar?.type === 'fire' || inCar?.type === 'ambulance' });
+    police.update(dt, { x: me.x, y: me.y, z: inHeli ? inHeli.z : ground(me.x, me.y, inCar || walker), level: inHeli ? 0 : world.track(inCar || walker), vx: me.vx, vy: me.vy, speed: Math.hypot(me.vx, me.vy), car: inCar, air: !!walker.flight || (!inHeli && walker.onRoof) || (!!inHeli && !inHeli.landed) || ride.on || passenger(), riding: ride.on || passenger(), duty: inCar?.type === 'fire' || inCar?.type === 'ambulance', armed: gunOn() });
     inspector.update(dt, { x: me.x, y: me.y, h: inCar ? inCar.h : walker.h, onFoot: !inCar && !inHeli && !ride.on && !passenger() && !boats.me && !funicular.me && !ferries.me, inVehicle: !!inCar || !!inHeli || passenger() || !!boats.me });
     brigade.update(dt, me);
     ambulances.update(dt, me);

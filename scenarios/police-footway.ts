@@ -58,7 +58,7 @@ export default {
         lastD = d;
         if (stuck > 3) break;
       }
-      t.check('the officer gets round to you', closest < 3, { start: Math.round(start), closest: +closest.toFixed(1), stuck, way: round!.length, at: [Math.round(o.x - w.x), Math.round(o.y - w.y)] });
+      t.check('the officer gets round to you', closest < 3, { start: Math.round(start), closest: +closest.toFixed(1), stuck, way: round!.length, at: [Math.round(o.x - w.x), Math.round(o.y - w.y)], back: o.back, gone: !!o.gone, out: !!o.out && o.out > 0, seen: P.seen, stars: P.stars, outrun: +(o.outrun ?? 0).toFixed(1), lostFor: +(o.lostFor ?? 0).toFixed(1), looked: +(o.looked ?? 0).toFixed(1) });
     } finally {
       P.spawn = spawn;
       t.set({ stars: 0 });
