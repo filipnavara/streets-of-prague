@@ -234,5 +234,18 @@ class Apply(unittest.TestCase):
         self.assertLess(got[~tunnel & (Y > 4.4)].max(), 200.01, "nor the ground beside it lifted with the roof")
 
 
+    def test_the_surface_model_is_read_on_the_carriageway_cells_alone(self):
+        import tin_tiles
+        X, Y = np.meshgrid(np.arange(20.0), np.arange(10.0))
+        carriage = (Y > 3) & (Y < 7)
+        at = tin_tiles.dsm_cells(X, Y, carriage)
+        self.assertEqual(at.dtype, bool, "a mask, even with no deck near: ~False is -1")
+        self.assertEqual(int(at.sum()), int(carriage.sum()))
+        roof = X > 15
+        at = tin_tiles.dsm_cells(X, Y, carriage, roof, lambda xs, ys: xs < 5)
+        self.assertEqual(at.dtype, bool)
+        self.assertTrue(at[0, 18] and not at[5, 2] and at[5, 10], "over the tunnel too, not under the deck")
+        self.assertEqual(X[at].shape, (int(at.sum()),))
+
 if __name__ == "__main__":
     unittest.main()

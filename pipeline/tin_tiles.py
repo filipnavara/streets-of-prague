@@ -796,6 +796,17 @@ def aloft_wide(geo, targets, meta, scan_at):
     return wide if np.nan_to_num(over).max(initial=0) > ALOFT - 0.5 else 0
 
 
+def dsm_cells(X, Y, carriage, roof=None, under=None):
+    """The cells where the road ribbons read the surface model: the carriageway and the
+    ground over a tunnel (`roof`), not what is under a deck (`under`: (xs, ys) -> bool).
+    (A mask, never `~False`: that is -1, and the cells as numbers indexed the grid's rows,
+    125 million points for one tile with no deck near it.)"""
+    at = carriage | roof if roof is not None else carriage.copy()
+    if under is not None:
+        at &= ~np.asarray(under(X, Y), bool)
+    return at
+
+
 def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
@@ -1101,7 +1112,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         roof = shapely.contains_xy(geo["tunnels"], X, Y) if geo.get("tunnels") is not None else None
         if dsm_at is not None and carriage is not None and carriage.any():
             dsm = np.full(X.shape, np.nan)
-            at = (carriage | (roof if roof is not None else False)) & ~(under(X, Y) if under is not None else False)
+            at = dsm_cells(X, Y, carriage, roof, under)
             dsm[at] = dsm_at(X[at], Y[at])
         new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, ribs, carriage, side == WATER, walls, lid, dsm, roof)
     if ribbons:
