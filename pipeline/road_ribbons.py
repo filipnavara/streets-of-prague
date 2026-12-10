@@ -572,7 +572,10 @@ def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, 
             # Mozartova to Radlická the surface model is 1.2 m over the ribbon and the
             # LiDAR a trench 1.8 m under it, and the carriageway kept the trench, a dip
             # of 1.7 m a car drove into.)
-            both = far(lidar) & (far(dsm) & (np.abs(lidar - dsm) < OFF) if dsm is not None else True)
+            # (On the same side, not within OFF of each other: on a bank beside the street
+            # the surface model sees the trees over the LiDAR's ground, and Jeřabinová's
+            # carriageway was laid 4 m into the bank, a cliff at its edge.)
+            both = far(lidar) & (far(dsm) & (np.sign(lidar - rib) == np.sign(dsm - rib)) if dsm is not None else True)
             bed &= ~both
     if water is not None:
         bed &= ~water

@@ -283,6 +283,21 @@ class Apply(unittest.TestCase):
         got, _, _ = rr.apply(lidar.copy(), np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, lidar, dsm)
         self.assertLess(np.abs(got[np.abs(Y) <= 3] - 202.0).max(), 0.01)
 
+    def test_a_bank_with_trees_on_it_keeps_its_ground(self):
+        # Jeřabinová: the survey's kerb 4 m into a bank, the LiDAR 4 m over the street there
+        # and the surface model higher still (the trees): both over it, the bank stays.
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        lidar = np.where(Y > 3, 204.0, 200.0)
+        dsm = np.where(Y > 3, 210.0, 200.0)
+        new = np.where(Y > 3, 204.0, 200.6)
+        rib = dict(xy=np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)], u=np.tile([1.0, 0.0], (61, 1)),
+                   n=np.tile([0.0, 1.0], (61, 1)), z=np.full(61, 200.0), c=np.zeros(61), kl=7.0, kr=4.0)
+        carriage = (Y <= 7) & (Y >= -4)
+        got, _, _ = rr.apply(new, np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, lidar, dsm)
+        self.assertLess(np.abs(got - new)[Y > 3.4].max(), rr.AGREE)
+        self.assertLess(np.abs(got[(Y >= -4) & (Y <= 2.5)] - 200.0).max(), 0.01)
+
     def test_overlapping_ribbons_far_apart_are_not_blended(self):
         # A bridge's approach at 206 beside the quay street at 200, their kerbs overlapping.
         gx = gy = np.arange(-20.0, 20.01, 0.5)
