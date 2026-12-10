@@ -1134,7 +1134,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         # the edge on one side and not the other, steps of 0.1-0.3 m along the seams
         # (car streets' seams over 0.1 m: 86 → 600 in the first city build, 10 December).
         geo = held_at or {}
-        ribs, under = roads
+        ribs, under, outline = roads
         if ground_p is not None:
             QX, QY = PX, PY
             before_q = margin_ground(new, ground_p, rd.h_p, walls, PX, PY, padded(targets, meta, "side", PAD), pads)
@@ -1143,6 +1143,10 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         else:
             QX, QY, before_q, lid, water_q = X, Y, new, (rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None), side == WATER
         carriage = shapely.contains_xy(geo["road_carriage"], QX, QY) if geo.get("road_carriage") is not None else None
+        if outline is not None and carriage is not None:
+            # (And the carriageways as the tiles draw them, the survey's kerb to kerb, where
+            # a station's width reaches: `surface_at` keeps each ribbon inside its own.)
+            carriage = carriage | shapely.contains_xy(outline, QX, QY)
         dsm = None
         roof = shapely.contains_xy(geo["tunnels"], QX, QY) if geo.get("tunnels") is not None else None
         if dsm_at is not None and carriage is not None and carriage.any():

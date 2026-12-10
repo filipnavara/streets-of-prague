@@ -74,6 +74,9 @@ OVERHEAD = 1.5    # m past a bridge's kerbs (its deck's edge) that the surface m
 WALL_FACE = 0.5   # m: a step line with a face this high in the LiDAR beside it is a wall
 PARAPET = 2.0     # m: over a tunnel, the surface model up to this over the street is still its roof (the mouth's parapet, its railing)
 AGREE = 0.3       # m: ground beside the street takes the change only where it ends no further than this more off the LiDAR
+WIDTH_STEP = 0.25  # m: each station's width is stepped out across the carriageway's outline this finely
+WIDER = 4.0       # m: a station's width at most this past the map's kerb on that side: past it, a crossing street's carriageway or a car park beside it
+NARROWEST = 1.0   # m: a side no narrower than this
 
 
 def _key(e):
@@ -156,29 +159,101 @@ def stations(piece):
     return xy, u, np.c_[-u[:, 1], u[:, 0]]
 
 
-def _offsets(piece):
-    """The offsets across (to the left) a piece is read at."""
-    return np.array([f * (piece["kl"] if f > 0 else piece["kr"]) for f in ACROSS])
+def carriageway(tile_of, i, j, reach=REACH):
+    """The carriageways round tile (i, j) as the tiles draw them, their "road" and "sett"
+    polygons, one geometry (prepared), or None: the technical map's surveyed surfaces
+    where it has the street (kerb to kerb, the lay-bys and bays with them), the map's
+    width elsewhere."""
+    tile = tile_of(f"{i}_{j}")
+    if not tile:
+        return None
+    near = box(*tile["box"]).buffer(reach + 10.0)
+    polys = []
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            roads = ((tile_of(f"{i + a}_{j + b}") or {}).get("roads") or {})
+            for kind in ("road", "sett"):
+                for r in roads.get(kind) or []:
+                    if len(r) and len(r[0]) >= 3:
+                        polys.append(shapely.Polygon(r[0], [h for h in r[1:] if len(h) >= 3]))
+    if not polys:
+        return None
+    # (Each tile's own are cut at its edges: joined, so a width runs on across a seam.)
+    out = shapely.intersection(shapely.union_all(shapely.make_valid(np.array(polys, dtype=object)), grid_size=0.01), near)
+    if out.is_empty:
+        return None
+    shapely.prepare(out)
+    return out
 
 
-def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None):
+def station_widths(piece, xy, nrm, carriage=None):
+    """Each station's half widths (left, right) out to the carriageway's edge, stepped out
+    along its normal on `carriage` (`carriageway`), each side no more than WIDER past the
+    map's kerb there (the same in every tile: a cap from the piece's own stations differed
+    between two tiles cutting Sokolovská differently, 11 m against 7, a 1.4 m step at their
+    seam); the map's kerbs (`kl`, `kr`) where a station isn't on it or there
+    is none. (A street's line in the map runs a metre or two off the middle in places,
+    and its kerbs are one width for the whole way: at bends, junctions, bays and
+    narrowings the carriageway was somewhere else.)"""
+    n = len(xy)
+    own = (float(piece["kl"]), float(piece["kr"]))
+    if carriage is None:
+        return np.full(n, own[0]), np.full(n, own[1])
+    out = []
+    for sgn, mine in zip((1.0, -1.0), own):
+        ts = np.arange(0.0, max(own) + 2 * WIDER + 1e-9, WIDTH_STEP)
+        pts = xy[:, None, :] + sgn * nrm[:, None, :] * ts[None, :, None]
+        on = shapely.contains_xy(carriage, pts[..., 0].ravel(), pts[..., 1].ravel()).reshape(n, len(ts))
+        first_off = np.where(on.all(axis=1), len(ts), np.argmin(on, axis=1))
+        w = np.where(on[:, 0], np.minimum(ts[np.maximum(first_off - 1, 0)] + WIDTH_STEP / 2, mine + WIDER), mine)
+        if n >= 3:
+            from scipy.ndimage import median_filter
+            w = median_filter(w, size=3, mode="nearest")
+        out.append(np.maximum(w, NARROWEST))
+    return out[0], out[1]
+
+
+def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, carriage=None):
     """Each piece's profile: a list, per piece, of dict(xy, u, n, z, c, seen) or None
     (too little seen). `lidar_at`, `dsm_at`, `city_at`: (xs, ys) -> heights (NaN none);
     `under_at(xs, ys)`: True under one of the map's decks; `decks_at(x, y)`: the heights
-    of the map's levels there."""
+    of the map's levels there; `carriage`: the carriageways' outline (`carriageway`), which
+    each station's width is read off (`station_widths`)."""
     if not pieces:
         return []
     geo = [stations(p) for p in pieces]
+    widths = [station_widths(p, xy, nrm, carriage) for p, (xy, _, nrm) in zip(pieces, geo)]
+    if carriage is not None:
+        # (In a junction the carriageway runs on along the crossing street: there a station
+        # keeps the map's widths, the crossing street's own stations having the rest.)
+        mine = np.repeat(np.arange(len(pieces)), [len(g[0]) for g in geo])
+        pxy, pu, pn = (np.concatenate([g[a] for g in geo]) for a in range(3))
+        mkl = np.array([pieces[o]["kl"] for o in mine])
+        mkr = np.array([pieces[o]["kr"] for o in mine])
+        crossed = np.zeros(len(pxy), bool)
+        reach = float(max(mkl.max(), mkr.max())) + STATION
+        for a, near in enumerate(cKDTree(pxy).query_ball_point(pxy, reach)):
+            for m in near:
+                if mine[m] == mine[a]:
+                    continue
+                d = pxy[a] - pxy[m]
+                if abs(float(d @ pu[m])) <= STATION / 2 + 1e-6 and -mkr[m] <= float(d @ pn[m]) <= mkl[m]:
+                    crossed[a] = True
+                    break
+        at = np.r_[0, np.cumsum([len(g[0]) for g in geo])]
+        widths = [(np.where(crossed[at[k]:at[k + 1]], pieces[k]["kl"], wl), np.where(crossed[at[k]:at[k + 1]], pieces[k]["kr"], wr))
+                  for k, (wl, wr) in enumerate(widths)]
     sizes = np.array([len(g[0]) for g in geo])
     base = np.r_[0, np.cumsum(sizes)]
     N = int(base[-1])  # stations; unknowns: z (0..N-1), c (N..2N-1)
     rows_xy, rows_k, rows_t = [], [], []
     for pi, (xy, u, nrm) in enumerate(geo):
-        offs = _offsets(pieces[pi])
-        for t in offs:
-            rows_xy.append(xy + nrm * t)
+        wl, wr = widths[pi]
+        for f in ACROSS:
+            t = f * (wl if f > 0 else wr)
+            rows_xy.append(xy + nrm * t[:, None])
             rows_k.append(base[pi] + np.arange(len(xy)))
-            rows_t.append(np.full(len(xy), t))
+            rows_t.append(t)
     qxy, qk, qt = np.concatenate(rows_xy), np.concatenate(rows_k), np.concatenate(rows_t)
     L = np.asarray(lidar_at(qxy[:, 0], qxy[:, 1]), float)
     D = np.asarray(dsm_at(qxy[:, 0], qxy[:, 1]), float) if dsm_at is not None else np.full(len(qxy), np.nan)
@@ -216,10 +291,10 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
     allu = np.concatenate([g[1] for g in geo])
     alln = np.concatenate([g[2] for g in geo])
     owner = np.repeat(np.arange(len(pieces)), sizes)
-    kl = np.array([pieces[o]["kl"] for o in owner])
-    kr = np.array([pieces[o]["kr"] for o in owner])
+    kl = np.concatenate([w[0] for w in widths])
+    kr = np.concatenate([w[1] for w in widths])
     tree = cKDTree(allxy)
-    reach = max(max(p["kl"], p["kr"]) for p in pieces) + STATION
+    reach = float(max(kl.max(), kr.max())) + STATION
     for a, near in enumerate(tree.query_ball_point(allxy, reach)):
         for m in near:
             if owner[m] == owner[a]:
@@ -320,7 +395,7 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
             out.append(None)
             continue
         z, c = x[sl][a:b], x[N:][sl][a:b]
-        out.append(dict(xy=xy[a:b], u=u[a:b], n=nrm[a:b], z=z, c=c, seen=seen_k[sl][a:b], kl=pieces[pi]["kl"], kr=pieces[pi]["kr"]))
+        out.append(dict(xy=xy[a:b], u=u[a:b], n=nrm[a:b], z=z, c=c, seen=seen_k[sl][a:b], kl=widths[pi][0][a:b], kr=widths[pi][1][a:b]))
     return out
 
 
@@ -354,17 +429,19 @@ def overhead(tile_of, i, j):
     return over
 
 
-def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, with_under=False):
+def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, with_under=False, survey=True):
     """The fitted ribbons round tile (i, j) (`fit_network`'s, the Nones left out), the
     surface model not read under the map's decks (`under_at`) nor under what is on one
-    (`overhead`). With `with_under`, (ribbons, that test of where it isn't read)."""
+    (`overhead`). With `with_under`, (ribbons, that test of where it isn't read, the
+    carriageways' outline the widths were read off). `survey`: False for the map's kerbs alone."""
     pieces = network(tile_of, i, j)
     over = overhead(tile_of, i, j)
     if over is not None:
         inner = under_at
         under_at = lambda xs, ys: shapely.contains_xy(over, xs, ys) | (inner(xs, ys) if inner is not None else False)  # noqa: E731
-    ribs = [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at) if r is not None]
-    return (ribs, under_at) if with_under else ribs
+    carriage = carriageway(tile_of, i, j) if survey else None
+    ribs = [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at, carriage) if r is not None]
+    return (ribs, under_at, carriage) if with_under else ribs
 
 
 def surface_at(ribs, X, Y, mask=None, ref=None):
@@ -388,8 +465,8 @@ def surface_at(ribs, X, Y, mask=None, ref=None):
         k = np.clip(np.searchsorted(seg, s, side="right") - 1, 0, len(xy) - 1)
         U.append(r["u"][k])
         Nn.append(r["n"][k])
-        KL.append(np.full(len(s), r["kl"]))
-        KR.append(np.full(len(s), r["kr"]))
+        KL.append(np.interp(s, seg, np.broadcast_to(np.asarray(r["kl"], float), len(xy))))
+        KR.append(np.interp(s, seg, np.broadcast_to(np.asarray(r["kr"], float), len(xy))))
         RID.append(np.full(len(s), rid))
     P, Z, C, U, Nn = np.concatenate(P), np.concatenate(Z), np.concatenate(C), np.concatenate(U), np.concatenate(Nn)
     KL, KR, RID = np.concatenate(KL), np.concatenate(KR), np.concatenate(RID)

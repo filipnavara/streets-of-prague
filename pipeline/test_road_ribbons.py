@@ -112,6 +112,50 @@ class Fit(unittest.TestCase):
         self.assertLess(abs(float(r["z"][30]) - 200.0), 0.1)
 
 
+class Widths(unittest.TestCase):
+    def test_each_station_reads_the_surveyed_kerbs(self):
+        # The surveyed carriageway: y from -3 to 5 (the map's line 1 m off its middle),
+        # a lay-by to y = 7.5 for x in 20..30, a crossing street (x 50..60) running off
+        # far to the north, and a gap at x 80..85 where the survey has nothing.
+        carriage = shapely.union_all([shapely.box(0, -3, 80, 5), shapely.box(85, -3, 100, 5),
+                                      shapely.box(20, 5, 30, 7.5), shapely.box(50, -40, 60, 40)])
+        shapely.prepare(carriage)
+        piece = street([[0, 0], [100, 0]], half=3.5)
+        xy, u, nrm = rr.stations(piece)
+        kl, kr = rr.station_widths(piece, xy, nrm, carriage)
+        at = lambda x: int(np.argmin(np.abs(xy[:, 0] - x)))  # noqa: E731
+        self.assertAlmostEqual(kl[at(10)], 5.0, delta=0.15, msg="left to the kerb at 5 m, not the map's 3.5 m")
+        self.assertAlmostEqual(kr[at(10)], 3.0, delta=0.15)
+        self.assertAlmostEqual(kl[at(25)], 7.5, delta=0.15, msg="the lay-by")
+        self.assertLessEqual(kl[at(55)], 5.0 + rr.WIDER + 0.01, "a crossing street is not the street's own width")
+        self.assertAlmostEqual(kl[at(82)], 3.5, msg="where the survey has nothing, the map's kerbs")
+        flat_l, flat_r = rr.station_widths(piece, xy, nrm, None)
+        self.assertTrue(np.all(flat_l == 3.5) and np.all(flat_r == 3.5))
+
+    def test_in_a_junction_a_street_keeps_the_maps_widths(self):
+        # Two streets crossing at x = 50: the carriageway runs on 20 m along the crossing
+        # one, which isn't the first street's width.
+        carriage = shapely.union_all([shapely.box(0, -3.5, 100, 3.5), shapely.box(46.5, -40, 53.5, 40)])
+        shapely.prepare(carriage)
+        flat = lambda xs, ys: np.full(np.shape(xs), 200.0)  # noqa: E731
+        f, g = rr.fit_network([street([[0, 0], [100, 0]], half=3.5), street([[50, -40], [50, 40]], half=3.5)], flat, carriage=carriage)
+        at = int(np.argmin(np.abs(f["xy"][:, 0] - 50)))
+        self.assertAlmostEqual(f["kl"][at], 3.5)
+        self.assertAlmostEqual(f["kl"][int(np.argmin(np.abs(f["xy"][:, 0] - 10)))], 3.5, delta=0.15)
+
+    def test_the_fit_reads_across_the_surveyed_width(self):
+        # LiDAR: the road at 200 m from y = -3 to 5, the pavement 0.15 m up past each kerb.
+        lidar = lambda xs, ys: np.where((np.asarray(ys) >= -3) & (np.asarray(ys) <= 5), 200.0, 200.15)  # noqa: E731
+        carriage = shapely.box(-10, -3, 110, 5)
+        shapely.prepare(carriage)
+        f, = rr.fit_network([street([[0, 0], [100, 0]], half=6.0)], lidar, carriage=carriage)
+        self.assertLess(np.abs(f["z"] - 200.0).max(), 0.02, "no pavement read as road")
+        # (On the map's 6 m either side the right edge's samples were the pavement: the
+        # street leant 1.2 % that isn't there.)
+        self.assertLess(abs(float(np.median(f["c"]))), 0.003)
+        self.assertAlmostEqual(float(np.median(f["kl"])), 5.0, delta=0.15)
+
+
 class Network(unittest.TestCase):
     def test_both_directions_once_and_the_deck_left_out(self):
         tile = dict(box=[0, 0, 250, 250], drive=[
