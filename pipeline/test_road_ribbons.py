@@ -155,6 +155,20 @@ class Widths(unittest.TestCase):
         self.assertLess(abs(float(np.median(f["c"]))), 0.003)
         self.assertAlmostEqual(float(np.median(f["kl"])), 5.0, delta=0.15)
 
+    def test_a_width_stops_at_the_street_beside_it(self):
+        # Two streets side by side, their lines 8 m apart, the survey's surface running on
+        # from one to the other; the lower one 2 m down a ramp's wall. The upper one's width
+        # reaching over the lower one tied the two together.
+        carriage = shapely.box(-10, -3, 110, 11)
+        shapely.prepare(carriage)
+        lidar = lambda xs, ys: np.where(np.asarray(ys) > 4.5, 198.0, 200.0)  # noqa: E731
+        upper, lower = rr.fit_network([street([[0, 0], [100, 0]], half=3.0), street([[0, 8], [100, 8]], half=3.0)], lidar, carriage=carriage)
+        mid = slice(2, -2)  # (an end station lies on the edge of the other's outline)
+        self.assertLessEqual(float(upper["kl"][mid].max()), 5.0 + 0.15, "the upper one stops at the lower one's kerb")
+        self.assertLessEqual(float(lower["kr"][mid].max()), 5.0 + 0.15)
+        self.assertLess(np.abs(upper["z"] - 200.0).max(), 0.05)
+        self.assertLess(np.abs(lower["z"] - 198.0).max(), 0.05)
+
 
 class Network(unittest.TestCase):
     def test_both_directions_once_and_the_deck_left_out(self):

@@ -186,7 +186,7 @@ def carriageway(tile_of, i, j, reach=REACH):
     return out
 
 
-def station_widths(piece, xy, nrm, carriage=None):
+def station_widths(piece, xy, nrm, carriage=None, others=None):
     """Each station's half widths (left, right) out to the carriageway's edge, stepped out
     along its normal on `carriage` (`carriageway`), each side no more than WIDER past the
     map's kerb there (the same in every tile: a cap from the piece's own stations differed
@@ -194,7 +194,11 @@ def station_widths(piece, xy, nrm, carriage=None):
     seam); the map's kerbs (`kl`, `kr`) where a station isn't on it or there
     is none. (A street's line in the map runs a metre or two off the middle in places,
     and its kerbs are one width for the whole way: at bends, junctions, bays and
-    narrowings the carriageway was somewhere else.)"""
+    narrowings the carriageway was somewhere else.) Past the map's kerb a side stops where
+    `others` begins, the other streets' carriageways as the map has them: the survey's
+    surfaces run on from one street onto the next beside it, and by the Mrázovka tunnel's
+    portal a ramp 7.5 m wide over the link from Mozartova was tied to it and held it 2 m
+    over its road."""
     n = len(xy)
     own = (float(piece["kl"]), float(piece["kr"]))
     if carriage is None:
@@ -204,6 +208,10 @@ def station_widths(piece, xy, nrm, carriage=None):
         ts = np.arange(0.0, max(own) + 2 * WIDER + 1e-9, WIDTH_STEP)
         pts = xy[:, None, :] + sgn * nrm[:, None, :] * ts[None, :, None]
         on = shapely.contains_xy(carriage, pts[..., 0].ravel(), pts[..., 1].ravel()).reshape(n, len(ts))
+        if others is not None:
+            past = ts > mine
+            theirs = shapely.contains_xy(others, pts[:, past, 0].ravel(), pts[:, past, 1].ravel()).reshape(n, int(past.sum()))
+            on[:, past] &= ~theirs
         first_off = np.where(on.all(axis=1), len(ts), np.argmin(on, axis=1))
         w = np.where(on[:, 0], np.minimum(ts[np.maximum(first_off - 1, 0)] + WIDTH_STEP / 2, mine + WIDER), mine)
         if n >= 3:
@@ -211,6 +219,19 @@ def station_widths(piece, xy, nrm, carriage=None):
             w = median_filter(w, size=3, mode="nearest")
         out.append(np.maximum(w, NARROWEST))
     return out[0], out[1]
+
+
+def others(pieces, cws, tree, k):
+    """The carriageways of the pieces other than `k` near it, as the map has them (`cws`:
+    each piece's line, `kl` to its left and `kr` to its right; `tree`, their STRtree), one
+    prepared geometry or None."""
+    reach = LineString(pieces[k]["pts"]).buffer(max(pieces[k]["kl"], pieces[k]["kr"]) + WIDER + 1.0)
+    near = [cws[m] for m in tree.query(reach) if m != k]
+    if not near:
+        return None
+    out = shapely.union_all(near)
+    shapely.prepare(out)
+    return out
 
 
 def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, carriage=None):
@@ -222,7 +243,13 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
     if not pieces:
         return []
     geo = [stations(p) for p in pieces]
-    widths = [station_widths(p, xy, nrm, carriage) for p, (xy, _, nrm) in zip(pieces, geo)]
+    if carriage is not None:
+        lines = [LineString(p["pts"]) for p in pieces]
+        cws = [shapely.union_all([shapely.buffer(line, p["kl"], single_sided=True), shapely.buffer(line, -p["kr"], single_sided=True)])
+               for p, line in zip(pieces, lines)]
+        tree = shapely.STRtree(cws)
+    widths = [station_widths(p, xy, nrm, carriage, others(pieces, cws, tree, k) if carriage is not None else None)
+              for k, (p, (xy, _, nrm)) in enumerate(zip(pieces, geo))]
     if carriage is not None:
         # (In a junction the carriageway runs on along the crossing street: there a station
         # keeps the map's widths, the crossing street's own stations having the rest.)
