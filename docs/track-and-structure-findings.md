@@ -354,6 +354,23 @@ the trams' 102 and 27 as before, no new place in either list, 36 tiles' meshes r
 the same four named bridges over the limits. A tunnel's door, lining and bore still go
 by the map's track: only the drawn track is cut at the face.
 
+Other mouths then showed what Libeň's doesn't (the sheets of Hlavní nádraží, Karlín and
+Balabenka):
+
+- **A skew face.** The ground's track run to the face at its middle lay with a corner
+  of its bed on the pavement over Hlavní nádraží's tunnels (layers are cut along the
+  terrain's steps and each side takes its own height). Beside an open piece the
+  track's triangles off the floor are dropped (`onFloor`).
+- **A floor in the open.** Where the map's tunnel is longer than the hill, its floor
+  lies in front of the face too (16 m at Karlín's portal, 13 m at Balabenka), over the
+  ground's track wherever the mesh doesn't hide it: a gravel pad with no track, the
+  tunnel's own having been cut at the face. The tunnel's track is laid from where its
+  floor starts, over the ground's and in step with its sleepers, so whichever shows,
+  the track runs on. At Libeň the floor in front of the face is under the mesh and the
+  ground's track is the one seen.
+- **No cutting.** The ballast floor only out to a wall: where the ground runs on level
+  past 3 m it stays as the map has it (a gravel pad on Karlín's lawn otherwise).
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?

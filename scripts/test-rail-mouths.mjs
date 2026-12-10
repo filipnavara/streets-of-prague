@@ -11,7 +11,7 @@ const floor = () => 10;
 const hill = (x, y) => y < 3.2 ? 10.03 : 16;
 const track = { level: -1, pts: [[0, 0], [0, 30]] };
 {
-  const { tracks, open } = underCover([track], hill, floor);
+  const { tracks, open, drawn } = underCover([track], hill, floor);
   assert.equal(tracks.length, 1);
   assert.equal(open.length, 1);
   const first = tracks[0].pts[0], last = open[0][open[0].length - 1];
@@ -21,11 +21,34 @@ const track = { level: -1, pts: [[0, 0], [0, 30]] };
   assert.deepEqual(open[0][0], [0, 0]);
   assert.deepEqual(tracks[0].pts[tracks[0].pts.length - 1], [0, 30]);
   assert.equal(tracks[0].level, -1);
+  // Drawn from the face too, with no floor in the open.
+  assert.equal(drawn.length, 1);
+  assert.deepEqual(drawn[0].pts[0], first);
+  assert.deepEqual(drawn[0].pts[drawn[0].pts.length - 1], [0, 30]);
+}
+// The tunnel's floor in the open from y = 1.2: its track is drawn from the first whole
+// sleeper (0.85 m apart from the track's end) past the first metre found on the floor,
+// and the ground's still runs to the face.
+{
+  const { open, drawn } = underCover([track], hill, floor, (level, x, y) => y >= 1.2);
+  assert.ok(Math.abs(drawn[0].pts[0][1] - 2.55) < 1e-9, `${drawn[0].pts[0][1]}`);
+  assert.ok(open[0][open[0].length - 1][1] > 3.1);
+  assert.ok(drawn[0].pts.every((p, i, a) => !i || p[1] > a[i - 1][1]));
+}
+// The far end open: drawn from there.
+{
+  const { open, drawn } = underCover([track], (x, y) => y > 25.5 ? 10 : 16, floor, (level, x, y) => y <= 28);
+  assert.deepEqual(open[0][0], [0, 30]);
+  assert.ok(Math.abs(drawn[0].pts[0][1] - (30 - 2.55)) < 1e-9, `${drawn[0].pts[0][1]}`);
+  assert.deepEqual(drawn[0].pts[drawn[0].pts.length - 1], [0, 0]);
 }
 // Open at both ends.
 {
-  const { tracks, open } = underCover([track], (x, y) => y < 3.2 || y > 25.5 ? 10 : 16, floor);
+  const { tracks, open, drawn } = underCover([track], (x, y) => y < 3.2 || y > 25.5 ? 10 : 16, floor);
   assert.equal(open.length, 2);
+  assert.equal(drawn.length, 2);
+  assert.ok(drawn[0].pts[0][1] < 3.2 && drawn[1].pts[0][1] > 25.5);
+  assert.deepEqual(drawn[0].pts[drawn[0].pts.length - 1], drawn[1].pts[drawn[1].pts.length - 1]);
   assert.ok(tracks[0].pts.every(([, y]) => y > 3.1 && y < 25.6));
 }
 // Left as it is: covered from its end; over ground far below (a mouth onto a bridge); up a

@@ -761,9 +761,11 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // (A tunnel's from where the ground stands over it, underCover: the ground's in front.)
   const bridgeTracks = (d.station?.bridgeTracks ?? d.bridgeTracks ?? [])
     .filter((r) => levels.some((l) => l.kind === (r.level > 0 ? 'bridge' : 'tunnel') && l.level === r.level));
+  const floors = levels.filter((l) => l.kind === 'tunnel').map((l) => ({ level: l.level, on: onPolygons(l.polys) }));
   // (Only where the track is drawn: a tunnel's door, its lining and its bores go by the map's.)
-  const { tracks: coveredTracks, open: openTracks } = height
-    ? underCover(bridgeTracks, T, (level, x, y) => levels.find((l) => l.level === level)?.height(x, y) ?? NaN) : { tracks: bridgeTracks, open: [] };
+  const { open: openTracks, drawn: drawnTracks } = height
+    ? underCover(bridgeTracks, T, (level, x, y) => levels.find((l) => l.level === level)?.height(x, y) ?? NaN,
+      (level, x, y) => floors.some((f) => f.level === level && f.on(x, y))) : { open: [], drawn: bridgeTracks };
   // (The ground's own track is cut where the map's tunnel starts, as before: both are at
   // the floor there, and a cut at the face, every 4 m as splitByLevel walks, left the
   // ground's track on the hill over the mouth.)
@@ -849,9 +851,9 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     const lines = railway.get(track.level);
     if (lines) lines.push(track.pts); else railway.set(track.level, [track.pts]);
   }
-  // (Each tunnel's track as it is laid, from its face in: underCover.)
+  // (Each tunnel's track as it is laid: underCover's `drawn`.)
   const laidRailway = new Map<number, Point2[][]>();
-  for (const track of coveredTracks) if (track.level < 0) laidRailway.set(track.level, [...(laidRailway.get(track.level) ?? []), track.pts]);
+  for (const track of drawnTracks) if (track.level < 0) laidRailway.set(track.level, [...(laidRailway.get(track.level) ?? []), track.pts]);
   const lowerFine = groundMax;
   // Bridge decks and tunnel floors keep their original TIN precision even when
   // the ordinary ground uses fewer triangles on a lower graphics tier.
@@ -973,12 +975,21 @@ function mostlyOn(pts: Point2[], at: (x: number, y: number) => number[]) {
 // `floor(level, x, y)`: the heights. Gives the tracks with each tunnel's cut back from
 // its ends to where the ground isn't at its floor (within MOUTH_AT of it; MOUTH_LOOK at most: a
 // tunnel that long in the open is left as it is), and what was cut off (`open`).
+// `drawn`: the tunnels' tracks as the game lays them on their floors. `slab(level, x, y)`:
+// whether a tunnel's floor is drawn there. Where the map's tunnel is longer than the hill
+// its floor lies in the open (16 m of it in front of Karlín's portal), over the ground's
+// track wherever the terrain's mesh doesn't hide it: a gravel pad with no track. So the
+// tunnel's track is laid from where its floor starts, over the ground's and sleeper on
+// sleeper with it (each run from its open end, a whole number of sleepers in), and
+// whichever of the two shows, the track runs on.
+const RAIL_BED = 3.2; // m: the drawn track's ballast
+const SLEEPERS = 0.85; // m between them
 const MOUTH_AT = 0.5, MOUTH_LOOK = 40, MOUTH_FLOOR = 3; // m
 export function underCover<R extends { level: number; pts: Point2[] }>(tracks: R[], ground: (x: number, y: number) => number,
-  floor: (level: number, x: number, y: number) => number): { tracks: R[]; open: Point2[][] } {
-  const out: R[] = [], open: Point2[][] = [];
+  floor: (level: number, x: number, y: number) => number, slab?: (level: number, x: number, y: number) => boolean): { tracks: R[]; open: Point2[][]; drawn: R[] } {
+  const out: R[] = [], open: Point2[][] = [], drawn: R[] = [];
   for (const r of tracks) {
-    if (r.level >= 0 || r.pts.length < 2) { out.push(r); continue; }
+    if (r.level >= 0 || r.pts.length < 2) { out.push(r); drawn.push(r); continue; }
     const pts = [...along(r.pts, 1), r.pts[r.pts.length - 1]];
     // Open: the ground at the floor. (Lower, the track is carried there and the ground
     // isn't its: Hlavní nádraží's tunnels come out 13 m over the street under their bridge.
@@ -989,14 +1000,15 @@ export function underCover<R extends { level: number; pts: Point2[] }>(tracks: R
     // The first open point in front of the face, between a covered sample and an open one:
     // where the tunnel's track ends and the ground's begins (on the hill, the ground's
     // first point was 17 m up and its track carried down from there).
-    const mouth = (inside: Point2, outside: Point2): Point2 => {
+    const edge = (inside: Point2, outside: Point2, isIn: (p: Point2) => boolean): Point2 => {
       let a = inside, b = outside;
       for (let n = 0; n < 5; n++) {
         const m: Point2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-        if (isCovered(m)) a = m; else b = m;
+        if (isIn(m)) a = m; else b = m;
       }
       return b;
     };
+    const mouth = (inside: Point2, outside: Point2) => edge(inside, outside, isCovered);
     const reach = (from: number, step: number) => {
       let k = from, m = 0;
       for (; k >= 0 && k < pts.length && !covered[k]; k += step) {
@@ -1006,13 +1018,29 @@ export function underCover<R extends { level: number; pts: Point2[] }>(tracks: R
       return k < 0 || k >= pts.length ? from : k;
     };
     const a = reach(0, 1), b = reach(pts.length - 1, -1);
-    if (a === 0 && b === pts.length - 1) { out.push(r); continue; }
+    if (a === 0 && b === pts.length - 1) { out.push(r); drawn.push(r); continue; }
     const first = a > 0 ? mouth(pts[a], pts[a - 1]) : null, last = b < pts.length - 1 ? mouth(pts[b], pts[b + 1]) : null;
     if (first) open.push([...pts.slice(0, a), first]);
     if (last) open.push([...pts.slice(b + 1).reverse(), last]); // each towards its face
+    // A run from its open end (`seq`; `at`: its first covered point, `face`: the mouth).
+    const run = (seq: Point2[], at: number, face: Point2): Point2[] => {
+      let k = 0, s = 0;
+      while (k < at && !(slab && slab(r.level, seq[k][0], seq[k][1]))) k++;
+      for (let i = 1; i <= k && i < seq.length; i++) s += Math.hypot(seq[i][0] - seq[i - 1][0], seq[i][1] - seq[i - 1][1]);
+      let left = Math.ceil(s / SLEEPERS - 1e-9) * SLEEPERS - s;
+      for (; k < at; k++) {
+        const [p, q] = [seq[k], seq[k + 1]], len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (left <= len) return [[p[0] + (q[0] - p[0]) * left / (len || 1), p[1] + (q[1] - p[1]) * left / (len || 1)], ...seq.slice(k + 1)];
+        left -= len;
+      }
+      return [face, ...seq.slice(at)];
+    };
+    const mid = first && last ? (a + b) >> 1 : first ? pts.length - 1 : 0;
+    if (first) drawn.push({ ...r, pts: run(pts.slice(0, mid + 1), a, first) });
+    if (last) drawn.push({ ...r, pts: run(pts.slice(mid).reverse(), pts.length - 1 - b, last) });
     if (b >= a) out.push({ ...r, pts: [...(first ? [first] : []), ...pts.slice(a, b + 1), ...(last ? [last] : [])] });
   }
-  return { tracks: out, open };
+  return { tracks: out, open, drawn };
 }
 
 // The floor either side of an open piece of track (underCover: its last point at the face),
@@ -1044,12 +1072,39 @@ function floorRows(pts: Point2[], half: number, ground: HeightAt | null): Point2
       const is = o <= half + 1e-6 && floor(o);
       if (is && from === null) from = o;
       if (!is && from !== null) {
-        if (o - 0.1 - from > 0.05 && (past || (from <= 0 && o - 0.1 >= 0))) rows.push([at(from), at(o - 0.1)]);
+        // Out to a wall only: where the ground runs on level past `half` there is no
+        // cutting, and the strip was a gravel pad on the lawn beside Karlín's portal.
+        const lo = from <= -half + 0.05 ? Math.max(from, -RAIL_BED / 2) : from, hi = o - 0.1 >= half - 0.05 ? Math.min(o - 0.1, RAIL_BED / 2) : o - 0.1;
+        if (hi - lo > 0.05 && (past || (lo <= 0 && hi >= 0))) rows.push([at(lo), at(hi)]);
         from = null;
       }
     }
   }
   return rows;
+}
+
+// A track's geometry without what isn't on its floor beside the open pieces of track in
+// front of tunnels' faces (`open`, underCover): the triangles within the bed's width of
+// one whose ground is MOUTH_AT or more off the ground under the piece there. (Layers are
+// cut along the terrain's steps, so a triangle is on one side of a face.)
+function onFloor(g: GroundGeometry, open: Point2[][], ground: HeightAt | null): GroundGeometry {
+  if (!ground || !open.length) return g;
+  const P = g.position, keep: number[] = [];
+  let dropped = false;
+  for (let t = 0; t < g.index.length; t += 3) {
+    const [a, b, c] = [g.index[t] * 3, g.index[t + 1] * 3, g.index[t + 2] * 3];
+    const x = (P[a] + P[b] + P[c]) / 3, y = -(P[a + 2] + P[b + 2] + P[c + 2]) / 3;
+    let best = RAIL_BED / 2 + 0.1, hx = 0, hy = 0, near = false;
+    for (const pts of open) for (let i = 0; i < pts.length - 1; i++) {
+      const [p, q] = [pts[i], pts[i + 1]], dx = q[0] - p[0], dy = q[1] - p[1];
+      const u = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(x - p[0] - dx * u, y - p[1] - dy * u);
+      if (d < best) { best = d; hx = p[0] + dx * u; hy = p[1] + dy * u; near = true; }
+    }
+    if (near && !(Math.abs(ground(x, y) - ground(hx, hy)) < MOUTH_AT)) { dropped = true; continue; }
+    keep.push(g.index[t], g.index[t + 1], g.index[t + 2]);
+  }
+  return dropped ? { ...g, index: new Uint32Array(keep) } : g;
 }
 
 // Lines cut into the stretches on each level (`level(x, y)`: -1 for none).
@@ -1471,7 +1526,7 @@ function liftedRailway(carried: CarriedRail[], add: (g: GroundGeometry, color: s
       }
       ribbon(ballast, 3.2, 0, 0);
       for (const r of [-0.72, 0.72]) ribbon(rails, 0.16, r, 0.16);
-      for (; next < len; next += 0.85) {
+      for (; next < len; next += SLEEPERS) {
         const c: Point2 = [a[0] + ux * next, a[1] + uy * next], hc = h[i] + (h[i + 1] - h[i]) * next / len + 0.06;
         sleepers.quad(at([c[0] - ux * 0.13, c[1] - uy * 0.13], nx, ny, -1.2, hc), at([c[0] - ux * 0.13, c[1] - uy * 0.13], nx, ny, 1.2, hc),
           at([c[0] + ux * 0.13, c[1] + uy * 0.13], nx, ny, 1.2, hc), at([c[0] + ux * 0.13, c[1] + uy * 0.13], nx, ny, -1.2, hc), UP);
@@ -1503,7 +1558,7 @@ function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string
       next -= len;
     }
   }
-  add(strips(lines, 3.2), '#5d5750', 'gravel');
+  add(strips(lines, RAIL_BED), '#5d5750', 'gravel');
   add(strips(sleepers, 0.26), '#8b8175');
   // (The rails' own pattern: snow never lies on their heads.)
   add(strips(lines.flatMap(pts => [offsetLine(pts, 0.72), offsetLine(pts, -0.72)]), 0.16), '#c4beb1', 'railHead');
@@ -1565,7 +1620,7 @@ function carriageway(e: GroundRoadEdge, trams: Point2[][]) {
 const SHARED_BORE = 1.5; // m
 const SHARED_REACH = 1; // m
 // `railway`: a railway tunnel's tracks on this level (pipeline/rail_tunnels.py): ballast on
-// its floor, the track on it (`laid`: from the tunnel's face in, underCover).
+// its floor, the track on it (`laid`: as it is drawn, underCover's `drawn`).
 function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt, T: HeightAt, edges: GroundRoadEdge[], level: number,
   shared?: (x: number, y: number) => boolean, railway: Point2[][] = [], laid: Point2[][] = railway): GroundLayer[] {
   const out: GroundLayer[] = [];
@@ -1865,7 +1920,9 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     // Only where the ground is the floor's: across a face that isn't square to the track,
     // or a cutting narrower than that, the strip lay on the hill beside the mouth.
     add(strips(mouthFloors.flatMap((pts) => floorRows(pts, MOUTH_FLOOR, groundHeight)), 0.5), COLORS.ballast, 'gravel');
-    railwayLayers(railsDown, add);
+    // (Its track there only on the floor: a face isn't square to its track, and the bed's
+    // corner past a skew face lay on the pavement over Hlavní nádraží's tunnels.)
+    railwayLayers(railsDown, (g, color, pattern) => add(onFloor(g, mouthFloors, groundHeight), color, pattern));
     liftedRailway(carried, add);
 
     // Tram tracks: two rails at standard gauge, let into whatever the street is paved
