@@ -153,7 +153,11 @@ they are the final word on the carriageways. What else they change:
   at 0.5 m a metre at most, but not where that takes it further from the LiDAR: the
   floor of a cutting beside the street stays down;
 - a wall beside the street stops that change;
-- an outline across the carriageway is levelled.
+- an outline across the carriageway is levelled;
+- over a tunnel beside the street (a footway's underpass reaching past the kerb), the
+  ground is the street's height out to the tunnel's mouth, where IPR's surface model sees
+  it there too (the LiDAR there is the underpass's floor). The ground beside that takes
+  only the carriageway's own change.
 
 A cell inside the kerbs keeps its ground where both scans lie a metre or more off the
 ribbon: there the survey's kerb reaches onto a terrace (Palackého, Mezi Vodami).

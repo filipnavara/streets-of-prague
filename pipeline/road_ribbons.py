@@ -72,6 +72,7 @@ BARRIER = 0.5     # m round a wall's line beside a street: its own cells, which 
 OFF = 1.0         # m: a carriageway cell whose scans both lie this far off its ribbon is something else (a terrace the survey's kerb reaches onto)
 OVERHEAD = 1.5    # m past a bridge's kerbs (its deck's edge) that the surface model under it is not read (it sees the deck)
 WALL_FACE = 0.5   # m: a step line with a face this high in the LiDAR beside it is a wall
+PARAPET = 2.0     # m: over a tunnel, the surface model up to this over the street is still its roof (the mouth's parapet, its railing)
 AGREE = 0.3       # m: ground beside the street takes the change only where it ends no further than this more off the LiDAR
 
 
@@ -403,13 +404,17 @@ def surface_at(ribs, X, Y, mask=None, ref=None):
     return hz, best
 
 
-def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, dsm=None):
+def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, dsm=None, roof=None):
     """The ribbons on the surface `new` (grid X, Y): the carriageway cells (`carriage`: a
     street under a bridge too, whose ground is the street) take their height, the ground
     CORRIDOR m beside them the change (whole for KEEP m) ramped back, and the step lines on the carriageway
     levelled. (new, lines, cells changed). With `lidar` and `dsm` (the surface model, NaN
     where it isn't read), not where both scans lie OFF m or more from the ribbon: a kerb
-    in the survey 7 m out reached onto a terrace 6 m up (Palackého, Mezi Vodami)."""
+    in the survey 7 m out reached onto a terrace 6 m up (Palackého, Mezi Vodami). With
+    `roof` (the cells over a tunnel, where `dsm` is read too), the ground over the tunnel
+    beside the carriageway is the street's out to the tunnel's mouth, wherever the surface
+    model has it no more than OFF under the street (nor PARAPET over): the LiDAR there is
+    the tunnel's floor."""
     if not ribs or carriage is None or not carriage.any():
         return new, lines, 0
     import tram_ribbons
@@ -431,11 +436,35 @@ def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, 
         bed &= ~water
     if not bed.any():
         return new, lines, 0
+    street = bed
+    if roof is not None and dsm is not None and roof.any():
+        # Over a tunnel, out to its mouth: the street's height, the nearest carriageway
+        # cell's, where the surface model sees the street's level and the cells join the
+        # carriageway. (Jeremiášova by Stodůlky: the footway's underpass reaches 4 m past
+        # the kerb, and that ground stayed on the LiDAR's floor 4 m down, the underpass's
+        # lining standing in the open.)
+        d0, (r0, c0) = distance_transform_edt(~bed, return_indices=True)
+        near = rib[r0, c0]
+        with np.errstate(invalid="ignore"):
+            top = roof & ~bed & (d0 * g <= CORRIDOR) & np.isfinite(dsm) & (dsm - near > -OFF) & (dsm - near < PARAPET)
+        if water is not None:
+            top &= ~water
+        if top.any():
+            from scipy.ndimage import label
+            parts, _ = label(bed | top)
+            top &= np.isin(parts, np.unique(parts[bed]))
+            rib = np.where(top, near, rib)
+            bed = bed | top
     before = new
     want = np.where(bed, rib - before, 0.0)
     # The corridor: CORRIDOR m beside the carriageway, short of walls beside the street.
     d_bed, (ri, ci) = distance_transform_edt(~bed, return_indices=True)
     d_bed = d_bed * g
+    if street is not bed:
+        # (The change carried is the carriageway's: beside the ground over a tunnel the
+        # ground is the street's already, and its lift off the tunnel's floor raised a
+        # bump there.)
+        _, (ri, ci) = distance_transform_edt(~street, return_indices=True)
     region = (d_bed > 0) & (d_bed <= CORRIDOR)
     held = (d_bed > CORRIDOR) & (d_bed <= CORRIDOR + 1.0)
     barrier = np.zeros(X.shape, bool)

@@ -214,6 +214,25 @@ class Apply(unittest.TestCase):
         got, _, _ = rr.apply(np.full(X.shape, 201.0), np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, scan, dsm)
         self.assertLess(np.abs(got[carriage] - 200.0).max(), 0.01)
 
+    def test_the_ground_over_a_tunnel_beside_the_street_is_the_streets_out_to_its_mouth(self):
+        # A footway's underpass under the street along x = 0, reaching 4 m past the kerb (y 4 to 8)
+        # into its cutting; the LiDAR reads the underpass's floor 4 m down, the surface model the street.
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        tunnel = np.abs(X) <= 3
+        scan = np.where(tunnel | ((Y > 8) & (np.abs(X) <= 3)), 196.0, 200.0)
+        dsm = np.where(tunnel & (Y > 8), 196.0, 200.0)  # (the cutting past the mouth at y = 8)
+        dsm = np.where(tunnel & (Y > 7) & (Y <= 8), 201.2, dsm)  # (the parapet over the mouth)
+        roof = tunnel & (Y <= 8)
+        new = np.where(tunnel & (Y > 4), 196.0, np.where(Y > 4, 199.6, 200.0))  # (beside it a little under the LiDAR)
+        rib = dict(xy=np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)], u=np.tile([1.0, 0.0], (61, 1)),
+                   n=np.tile([0.0, 1.0], (61, 1)), z=np.full(61, 200.0), c=np.zeros(61), kl=4.0, kr=4.0)
+        carriage = np.abs(Y) <= 4
+        got, _, _ = rr.apply(new, np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, scan, dsm, roof)
+        self.assertLess(np.abs(got[roof] - 200.0).max(), 0.01, "over the tunnel, the street's height to its mouth")
+        self.assertLess(np.abs(got[tunnel & (Y > 8.6)] - 196.0).max(), rr.AGREE, "the cutting past the mouth stays down")
+        self.assertLess(got[~tunnel & (Y > 4.4)].max(), 200.01, "nor the ground beside it lifted with the roof")
+
 
 if __name__ == "__main__":
     unittest.main()

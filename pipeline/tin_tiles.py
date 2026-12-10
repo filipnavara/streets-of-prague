@@ -481,6 +481,7 @@ def held_ground(tile_of, i, j):
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
                road_carriage=union(road_sides), footprint=union(feet),
                structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
+               tunnels=union(tunnels) if tunnels else None,
                decks=union(bridges + overs) if bridges or overs else None)
     for g in out.values():
         if g is not None:
@@ -1097,11 +1098,12 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
         ribs, under = roads
         dsm = None
+        roof = shapely.contains_xy(geo["tunnels"], X, Y) if geo.get("tunnels") is not None else None
         if dsm_at is not None and carriage is not None and carriage.any():
             dsm = np.full(X.shape, np.nan)
-            at = carriage & ~(under(X, Y) if under is not None else False)
+            at = (carriage | (roof if roof is not None else False)) & ~(under(X, Y) if under is not None else False)
             dsm[at] = dsm_at(X[at], Y[at])
-        new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, ribs, carriage, side == WATER, walls, lid, dsm)
+        new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, ribs, carriage, side == WATER, walls, lid, dsm, roof)
     if ribbons:
         geo = held_at or {}
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
