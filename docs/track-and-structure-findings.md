@@ -250,9 +250,31 @@ carried out 20 m from OSM's portal); four things round them weren't:
 At six other tunnels (Chuchle, Vinohrady, Vítkov east and west, Holešovice, Malešice),
 windows with and without these: breaks, joins and bridges the same or fewer (Vítkov
 west: track breaks over 0.5 m 7 → 3, wave over 0.15 m 2.1 → 0.9 %), cutting walls found
-at five. Still wrong at Libeň: a mound of ground in the shorter bore's mouth, parapet
-stubs at the walls' ends, and the strips over the bores are ballast where the hill
-round them is grass.
+at five. What was still wrong there after that, and why:
+
+- A mound in the trench beside the longer bore, its hill's edge a slope: the bore comes
+  out 4.5 m from the shorter one's track, its strip and face reached over that track,
+  and lattice points on the track's floor were in its terrace. A mouth's ground keeps
+  2.2 m off the middle of a track that runs out of another mouth (`RAIL_CLEAR`), on
+  along the track the map cuts where its bridge starts.
+- A ramp in the corner between the shorter bore's face and the cutting's wall: the wall
+  began at OSM's portal, the face 2 m inside it. The wall begins at the face.
+- A pit 5 m deep with a wall round it on the hill between the two strips, and cracks
+  along their sides: beside a strip the mesh took the LiDAR again, and a sliver of plain
+  ground in the corner between the strips read the trench's floor across the terrace.
+  The mesh keeps the lattice's unpaved ground within 6 m of a mouth's terrace
+  (`tin_tiles.COVER_NEAR`), and mouths' terraces that join are closed a lattice step
+  wide where the terrain model has the hill (not at Vítkov's west mouths, where that
+  filled the cutting and stepped the track 0.7 m).
+- A wall 1.5 m high along the shorter bore's strip up on its bank: `MOUTH_FLAT` never
+  found the bank, which stands at the face already. It is looked for from the track's
+  height, and the strip stands at the bank's highest.
+- The strips are ballast where the hill beside them is grass: that is the map's own
+  green (the technical map's), and the aerial photograph has gravel over the bores too.
+
+The six other tunnels again, with and without: breaks, joins and bridges the same.
+Left at Libeň: a crease a few decimetres deep along the shorter bore's strip, and the
+hill over its mouth tilts from the bank up to the embankment across the face.
 
 ## The experiment: a track as one smooth line
 

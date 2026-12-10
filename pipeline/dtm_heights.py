@@ -359,7 +359,7 @@ WALKS = {"footway", "path", "cycleway", "pedestrian", "steps", "bridleway", "cor
 # middle.
 MOUTH_IN, MOUTH_NEAR, MOUTH_COVER, MOUTH_SIDE = 30.0, 0.5, 8.0, 1.0  # m
 MOUTH_JOIN = 2.0  # m: mouths' terraces nearer than this are one
-MOUTH_FLAT, MOUTH_LEVEL = 6, 0.2  # m along the way, m: the hill is level this far on
+MOUTH_FLAT, MOUTH_LEVEL = 6, 0.5  # m along the way, m: the hill is level this far on
 # The cutting a railway runs in out of a tunnel's mouth has walls. The terrain model has
 # its sides as ramps and the LiDAR as what stands there, and the track ran out of Libeň's
 # shorter bore between two ragged slopes where a retaining wall holds the next track up
@@ -368,6 +368,11 @@ MOUTH_FLAT, MOUTH_LEVEL = 6, 0.2  # m along the way, m: the hill is level this f
 # CUT_RISE or more over the track (RAIL_CUT_RUN at most, and to the first bridge), the
 # terrace on its top; not on the side another track runs on.
 RAIL_CUT_OUT, RAIL_CUT_PROBE, RAIL_CUT_RUN, RAIL_CUT_AT, RAIL_CUT_DECK = 3.0, 4.0, 60.0, 2.0, 2.0  # m
+# The mouth's ground keeps RAIL_CLEAR off the middle of a track that runs out of another
+# mouth beside it: Libeň's longer bore comes out 4.5 m from the shorter one's track, its
+# strip and its face reached over that track, and the lattice points on the track's floor
+# in its terrace made the hill's edge a slope down into the trench.
+RAIL_CLEAR = 2.2  # m
 MOUTH_BESIDE = 2.5  # m: ground beside a mouth's strip this near its height is the same hill
 FACE_FLOOR = 10.0  # m: no face this near a street's floor drawn by hand (terrain_floors.json)
 LONE =2.0  # m: a surveyed point this far above or below every point round it is a spike or a pit
@@ -1245,22 +1250,27 @@ def mouth_zone(line, s, half, at, floor=None):
         if not np.isfinite(h).any():
             return None
         top = float(np.nanmax(h))
-    # The hill is where the ground has come up FACE_RISE and stops climbing, not the
-    # highest ground further in: Libeň's shorter bore runs 20 m under a bank 5 m over its
-    # track before the embankment 2 m higher, and its strip stood at the embankment's
-    # height all the way, a wall 1.5 m high along it up on the bank.
-    low = np.fmin.accumulate(np.where(np.isfinite(h), h, np.inf))
-    for k in range(len(h) - 1):
-        ahead = h[k:k + MOUTH_FLAT + 1]
-        if np.isfinite(h[k]) and h[k] - low[k] >= FACE_RISE and np.nanmax(ahead) - h[k] <= MOUTH_LEVEL:
-            top = min(top, float(h[k]))
-            break
     if floor is not None and np.isfinite(floor):
         top = min(top, floor + MOUTH_COVER)
     there = np.flatnonzero(h >= top - MOUTH_NEAR)
     reach = float(d[there[0]] - s) if len(there) else float(d[-1] - s)
     if reach < 1.0:
         return None
+    # The strip stands where the ground has come up FACE_RISE over the track and stops
+    # climbing, not at the highest further in: Libeň's shorter bore runs 17 m under a bank
+    # 4 m over its track before the embankment 2 m higher, and its strip stood at the
+    # embankment's height all the way, a wall 1.5 m high along it up on the bank.
+    low = np.fmin.accumulate(np.where(np.isfinite(h), h, np.inf))
+    if floor is not None and np.isfinite(floor):
+        low = np.minimum(low, floor)
+    for k in range(len(h) - 1):
+        ahead = h[k:k + MOUTH_FLAT + 1]
+        if np.isfinite(h[k]) and h[k] - low[k] >= FACE_RISE and np.nanmax(ahead) - h[k] <= MOUTH_LEVEL:
+            # (The bank's highest, to where the ground climbs on: its hollows would step
+            # the strip down from the ground beside it.)
+            on = np.flatnonzero(h[k:] - h[k] > 2 * MOUTH_LEVEL)
+            top = min(top, float(np.nanmax(h[k:k + int(on[0])] if len(on) else h[k:])))
+            break
     strip = substring(line, s, s + reach).buffer(half, cap_style="flat")
     return (strip, top) if not strip.is_empty else None
 
@@ -1325,19 +1335,13 @@ def _faces(portals, at, floors=(), streets=(), zones=None):
     return out
 
 
-def _rail_cuttings(portals, tracks, decks, at, zones=()):
-    """Walls along the railway's cutting out of a tunnel's mouth (see RAIL_CUT):
-    [(line, low, True)], as _cuttings', the track on the lower side. `portals`:
-    tunnel_portals'; `tracks`: the railway's tracks, `decks`: its bridges, as lines; `zones`: the mouths'
-    own ground (mouth_zone), whose face is the wall where it stands beside a track."""
-    tracks = [t for t in tracks if t.length > 1]
-    if not tracks:
+def _mouth_tracks(portals, tracks, on=False):
+    """The railway's tracks out of its tunnels' mouths: [(the track's points a metre apart
+    from the mouth out, RAIL_CUT_RUN at most; the way out at each; the track's index in
+    `tracks`)]. `on`: past the track's end along the one that carries on from it. `portals`: tunnel_portals'; `tracks`: lines over a metre long."""
+    if not len(tracks):
         return []
     tree = STRtree(tracks)
-    deck = shapely.union_all([d.buffer(RAIL_CUT_DECK) for d in decks]) if len(decks) else None
-    if deck is not None:
-        shapely.prepare(deck)
-    own = shapely.union_all([z[0].buffer(0.5) for z in zones if z is not None]) if any(z is not None for z in zones) else None
     out = []
     for line, _, _, rail, *_ in portals:
         if not rail or line.length < 2:
@@ -1353,42 +1357,103 @@ def _rail_cuttings(portals, tracks, decks, at, zones=()):
                     continue
                 us = u0 + way * np.arange(0.0, RAIL_CUT_RUN + 1e-6, 1.0)
                 us = us[(us >= 0) & (us <= track.length)]
-                if len(us) < RUN_MIN:
+                if len(us) < 2:
                     continue
                 c = shapely.get_coordinates(shapely.line_interpolate_point(track, us))
-                if deck is not None:
-                    on = shapely.contains_xy(deck, c[:, 0], c[:, 1])
-                    if on.any():
-                        us, c = us[:int(np.argmax(on))], c[:int(np.argmax(on))]
-                if len(us) < RUN_MIN:
-                    continue
+                # (On along the track that carries on from this one's end: the map cuts
+                # a track where its bridge starts.)
+                at_k = k
+                while on and len(c) < RAIL_CUT_RUN:
+                    end = shapely.Point(tracks[at_k].coords[-1 if way == 1 else 0])
+                    more = [(q, w) for q in tree.query(end.buffer(0.3), predicate="intersects") if q != at_k
+                            for w, e in ((1, 0), (-1, -1)) if end.distance(shapely.Point(tracks[q].coords[e])) < 0.3]
+                    if len(more) != 1:
+                        break
+                    at_k, way = more[0]
+                    us = np.arange(1.0, RAIL_CUT_RUN - len(c) + 1e-6, 1.0)
+                    us = us[us <= tracks[at_k].length]
+                    if not len(us):
+                        break
+                    c = np.vstack([c, shapely.get_coordinates(shapely.line_interpolate_point(tracks[at_k], us if way == 1 else tracks[at_k].length - us))])
                 ahead = np.gradient(c, axis=0)  # (the way out, whichever way the track is drawn)
-                n = np.column_stack([-ahead[:, 1], ahead[:, 0]]) / np.maximum(np.hypot(ahead[:, 0], ahead[:, 1]), 1e-9)[:, None]
-                with np.errstate(invalid="ignore"), warnings.catch_warnings():
-                    warnings.simplefilter("ignore", RuntimeWarning)
-                    middle = at(c)
-                    for side in (1, -1):
-                        edge = c + n * side * RAIL_CUT_OUT
-                        good = at(edge + n * side * RAIL_CUT_PROBE) - middle >= CUT_RISE
-                        if own is not None:
-                            good &= ~shapely.contains_xy(own, edge[:, 0], edge[:, 1])
-                        # (Not between two tracks of one cutting.)
-                        near = tree.query(shapely.points(edge), predicate="dwithin", distance=RAIL_CUT_OUT - 0.5)
-                        for q, o in zip(*near):
-                            if o != k:
-                                good[q] = False
-                        stop = np.flatnonzero(~good)
-                        # From the mouth: the first run, starting within a few metres of it.
-                        first = int(np.argmax(good)) if good.any() else len(good)
-                        if first > RAIL_CUT_AT + 4:
-                            continue
-                        stop = stop[stop > first]
-                        last = int(stop[0]) if len(stop) else len(good)
-                        if last - first < RUN_MIN:
-                            continue
-                        wall = shapely.LineString(edge[first:last])
-                        if wall.is_valid and wall.length > 1:
-                            out.append((wall, -side, True))
+                out.append((c, ahead / np.maximum(np.hypot(ahead[:, 0], ahead[:, 1]), 1e-9)[:, None], int(k)))
+    return out
+
+
+def _rail_clear(portals, tracks):
+    """The ground RAIL_CLEAR either side of the tracks that run out of the railway's mouths,
+    or None."""
+    tracks = [t for t in tracks if t.length > 1]
+    runs = [shapely.LineString(c) for c, _, _ in _mouth_tracks(portals, tracks, on=True) if len(c) > 1]
+    return shapely.union_all([r.buffer(RAIL_CLEAR, cap_style="flat") for r in runs]) if runs else None
+
+
+def _off_tracks(zones, clear):
+    """The mouths' own ground (`zones`, mouth_zone's) off the tracks that run out of the
+    other mouths beside them (`clear`, see RAIL_CLEAR)."""
+    if clear is None:
+        return list(zones)
+    out = []
+    for z in zones:
+        if z is not None and z[0].intersects(clear):
+            parts = [g for g in shapely.get_parts(z[0].difference(clear)) if g.geom_type == "Polygon" and g.area >= 4.0]
+            z = (max(parts, key=lambda g: g.area), *z[1:]) if parts else None
+        out.append(z)
+    return out
+
+
+def _rail_cuttings(portals, tracks, decks, at, zones=()):
+    """Walls along the railway's cutting out of a tunnel's mouth (see RAIL_CUT):
+    [(line, low, True)], as _cuttings', the track on the lower side. `portals`:
+    tunnel_portals'; `tracks`: the railway's tracks, `decks`: its bridges, as lines; `zones`: the mouths'
+    own ground (mouth_zone), whose face is the wall where it stands beside a track."""
+    tracks = [t for t in tracks if t.length > 1]
+    if not tracks:
+        return []
+    tree = STRtree(tracks)
+    deck = shapely.union_all([d.buffer(RAIL_CUT_DECK) for d in decks]) if len(decks) else None
+    if deck is not None:
+        shapely.prepare(deck)
+    own = shapely.union_all([z[0].buffer(0.5) for z in zones if z is not None]) if any(z is not None for z in zones) else None
+    out = []
+    for c, ahead, k in _mouth_tracks(portals, tracks):
+        if deck is not None:
+            on = shapely.contains_xy(deck, c[:, 0], c[:, 1])
+            if on.any():
+                c, ahead = c[:int(np.argmax(on))], ahead[:int(np.argmax(on))]
+        if len(c) < RUN_MIN:
+            continue
+        n = np.column_stack([-ahead[:, 1], ahead[:, 0]])
+        with np.errstate(invalid="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            middle = at(c)
+            for side in (1, -1):
+                edge = c + n * side * RAIL_CUT_OUT
+                good = at(edge + n * side * RAIL_CUT_PROBE) - middle >= CUT_RISE
+                if own is not None:
+                    good &= ~shapely.contains_xy(own, edge[:, 0], edge[:, 1])
+                # (Not between two tracks of one cutting.)
+                near = tree.query(shapely.points(edge), predicate="dwithin", distance=RAIL_CUT_OUT - 0.5)
+                for q, o in zip(*near):
+                    if o != k:
+                        good[q] = False
+                stop = np.flatnonzero(~good)
+                # From the mouth: the first run, starting within a few metres of it.
+                first = int(np.argmax(good)) if good.any() else len(good)
+                if first > RAIL_CUT_AT + 4:
+                    continue
+                stop = stop[stop > first]
+                last = int(stop[0]) if len(stop) else len(good)
+                if last - first < RUN_MIN:
+                    continue
+                run = edge[first:last]
+                if first == 0:
+                    # (From the face, which stands FACE_IN inside the mouth: the corner
+                    # between the two was a ramp.)
+                    run = np.vstack([run[0] - ahead[0] * FACE_IN, run])
+                wall = shapely.LineString(run)
+                if wall.is_valid and wall.length > 1:
+                    out.append((wall, -side, True))
     return out
 
 
@@ -2151,6 +2216,8 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     cuttings = _cuttings(bridge_ways, streets, at)
     zones = []
     faces = _faces(portals, at, list(floors), streets, zones)
+    rail_clear = _rail_clear(portals, rail_tracks)
+    zones = _off_tracks(zones, rail_clear)
     rail_cuts = _rail_cuttings(portals, rail_tracks, rail_decks, at, zones)
     # (The railway's mouths: see MOUTH_COVER.)
     owned = np.zeros(grid.shape, dtype=bool)
@@ -2243,10 +2310,28 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     # Mouths side by side are one terrace: Libeň's two bores come out 5 m apart, and a
     # terrace each left a slit a metre wide between their faces, the sky through it.
     whole = [line.buffer(ramp.strip * -low, single_sided=True).buffer(0).union(z) for line, low, _, _, z in mouths]
+    if rail_clear is not None:
+        whole = [max(shapely.get_parts(g.difference(rail_clear)), key=lambda q: q.area, default=None) if g.intersects(rail_clear) else g for g in whole]
+    mouth_tops = [next((z[1] for z in zones if z is not None and z[0] is m[4]), np.inf) for m in mouths]
+
+    def up_there(g, top):
+        """Whether the terrain model has a piece of ground at a hill's height, not down in the cutting."""
+        h = at(np.array([g.representative_point().coords[0]]))[0]
+        return bool(np.isfinite(h) and h >= top - MOUTH_BESIDE)
+
+    fronts = shapely.union_all([line.buffer(2 * step * low, single_sided=True).buffer(0) for line, low, *_ in mouths])
     for a in range(len(whole)):
         for b in range(a + 1, len(whole)):
             if whole[a] is not None and whole[b] is not None and whole[a].distance(whole[b]) < MOUTH_JOIN:
-                whole[a], whole[b] = whole[a].union(whole[b]).buffer(MOUTH_JOIN).buffer(-MOUTH_JOIN), None
+                # (Closed a lattice step wide: in the corner between two strips a sliver of
+                # plain ground read its height from the trench across the terrace.
+                # Not what that closes in front of a face or on the next track's way.)
+                both = whole[a].union(whole[b]).buffer(MOUTH_JOIN).buffer(-MOUTH_JOIN)
+                more = [g for g in shapely.get_parts(both.buffer(step).buffer(-step).difference(both))
+                        if g.geom_type == "Polygon" and (rail_clear is None or g.distance(rail_clear) > 1.0)
+                        and g.intersection(fronts).area < 0.5 and up_there(g, min(mouth_tops[a], mouth_tops[b]))]
+                mouth_tops[a] = min(mouth_tops[a], mouth_tops[b])
+                whole[a], whole[b] = shapely.union_all([both, *(g.buffer(0.01) for g in more)]), None
     mouths = [(*m[:4], m[4], g) for m, g in zip(mouths, whole)]
     for line, low, top, lifts, *zone in mouths + [(shapely.LineString(run), low, False, False) for run, low in _retaining(walls, at, dry)] + [(*w, True) for w in _drawn(drawn, at)] + [(*w, False) for w in cuttings + rail_cuts] + [(*w, "top") for w, z in zip(faces, zones) if z is None]:
         wall_lines.append(line)

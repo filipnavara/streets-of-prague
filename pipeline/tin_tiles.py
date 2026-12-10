@@ -100,6 +100,11 @@ WATER = 1
 NEAR = 2.0  # m: from paved ground (the LiDAR) and from a wall (the city pass)
 BLEND = 2.0  # m over which each gives way to what is further out
 SMOOTH = 1.5  # m: the Gaussian over the LiDAR on unpaved ground
+# Beside the ground over a railway tunnel's mouth (a terrace with "cover", held at the city
+# pass's), the unpaved ground is the city pass's too, which has the hill carry on from it
+# (dtm_heights.MOUTH_BESIDE): the LiDAR's cutting between Libeň's two bores was a pit 5 m
+# deep with a wall round it, and its few decimetres off the strip a crack along its sides.
+COVER_NEAR = 6.0  # m
 STEP_REAL = 0.3  # m between an outline's two sides: less, and it is no wall
 PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some), so neighbours come out alike
 STEEP = 1.0  # m: the LiDAR rising this much within a metre is a wall's face (one the city pass has no outline for)
@@ -437,7 +442,8 @@ def scanned_road_dips(base, scan, road, grid):
 
 def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
-    `held_at`: `held_ground`'s streets' middles."""
+    `held_at`: `held_ground`'s streets' middles. A target with `cover` (the samples over
+    the railway's mouths, COVER_NEAR) has its neighbours' too."""
     meta, h, side, paved, lines = t["meta"], t["h"], t["side"], t["paved"], t["lines"]
     nx, ny, g = meta["nx"], meta["ny"], meta["grid"]
     x0, y0, x1, y1 = meta["box"]
@@ -593,6 +599,10 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None):
     wp = np.clip((d_paved - NEAR) / BLEND, 0, 1)
     away = street * (1 - wp) + far * wp
     ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
+    if "cover" in t:
+        rc = int(np.ceil((COVER_NEAR + BLEND) / g)) + 2
+        d_cover = distance_transform_edt(~padded(targets, meta, "cover", rc))[rc:-rc, rc:-rc] * g
+        ws = ws * np.where(paved, 1.0, np.clip((d_cover - COVER_NEAR) / BLEND, 0, 1))
     new = h * (1 - ws) + away * ws
     # An outline that is no wall takes the new ground's height on both sides: with the
     # lattice's it pinned a crease along the lattice's zigzag.
@@ -687,6 +697,12 @@ class Pass:
         tj = self.tile_of(k)
         # (And the ground over a railway tunnel's mouth: dtm_heights' `covers`.)
         pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x or x.get("cover")}
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                n = self.targets(i + a, j + b)
+                if n is not None and "cover" not in n:
+                    covers = [int(x["label"]) for x in (self.tile_of(f"{i + a}_{j + b}") or {}).get("terraces") or [] if x.get("cover")]
+                    n["cover"] = np.isin(n["side"], covers)
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
                                                self.kerbs.near(t["meta"]["box"]), held_at)
