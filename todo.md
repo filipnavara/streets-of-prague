@@ -422,6 +422,28 @@ before that day's frame-count fix may be doubled.
   quay. Jižní spojka over Ryšavého (50.0403, 14.4823) is drawn too short, its ends on
   Ryšavého under IPR's deck: a 5 m join that needs the bridge extended to IPR's deck's end. Lean and twist (some 4,000 streets
   over 15 %) are the lattice tilting hillside streets: the next big thing to fix.
+- **Road ribbons, left open (11 December 2026)** (`pipeline/road_ribbons.py`; the
+  working notes are local, `docs/evidence/road-builds/ribbons.md`). The tfix18 city build
+  against tfix17 had fewer waves, less lean and twist, and 1,113 → 920 places over a hard
+  limit, but steps over 1 m 13 → 21. The ground-keeping rule behind most of them is fixed;
+  still open:
+  - **Hořejší nábřeží** (50.07274, 14.41029): 0.16 → 2.07 m step at the foot of the 6 m
+    retaining wall under the street on top, since each station's width comes from the
+    survey (the survey's road outlines of the two streets touch along the wall). Stopping
+    a width where the LiDAR leaves the street changed nothing there.
+  - **Průmyslová** (50.09804, 14.53042): 1.06 → 1.58 m; no single change explains it.
+  - **Pýchavková** (50.01673, 14.58192): 1.49 m; the fit puts the street at 287.6 m
+    halfway up a bank between 289.2 and 285.7 m, the levels either side.
+  - **The link from Mozartova** (21312471>653434556, 50.07147, 14.39756): a 1.0 m step
+    where it meets the level-2 bridge 653434556>8041773715, whose end is at 201.9 m and
+    the LiDAR at 198.9 m: the deck end's height needs fixing.
+  - **Sokolovská by Rokytka** (50.10944, 14.49619): an unmapped bridge, 0.71 → 1.53 m.
+  - **The Barrandovský most ramp** (primary_link 31796301 onto deck 102415572): its join is
+    fixed (9.6 → 0.1 m), but the way still shows ~9.9 m between deck and ground 399 m along.
+  - **Levels:** tile 13_72 at Řepy (50.10498, 14.26933) moved further from IPR's surface
+    model (1.36 → 2.24 m off); the stacked Blanka tunnels round Letná split over levels
+    −2/−1 differently, and no scenario drives them. Small new tile seams on car streets
+    (≤ 0.25 m).
 - **Car streets crossing drops of 7–10 m on the ground** (`node
   scripts/check-step-edges.mjs praha`): terrain or map faults to look at.
 - **Spikes in the ground:** 233 lone points more than 2 m off their neighbours remain
