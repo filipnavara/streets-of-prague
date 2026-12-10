@@ -35,7 +35,7 @@ class PortalFace(unittest.TestCase):
         self.assertIsNone(dtm.portal_face(self.line, slope))
 
     def test_wall_across_the_way_low_side_out_of_the_tunnel(self):
-        (line, low, top), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=9.0))
+        (line, low, top, _), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=9.0))
         self.assertEqual((low, top), (1, True))
         (x0, y0), (x1, y1) = line.coords
         self.assertAlmostEqual(x0, 5.0)
@@ -47,21 +47,50 @@ class PortalFace(unittest.TestCase):
         self.assertLess(left[0], 0)
 
     def test_at_least_the_tunnels_width_and_at_most_face_wide_past_it(self):
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=1.0))
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0, wide=1.0))
         self.assertAlmostEqual(line.length, 8.0 + 2 * dtm.FACE_SIDE)
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0))
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0))
         self.assertAlmostEqual(line.length, 8.0 + 2 * (dtm.FACE_SIDE + dtm.FACE_WIDE))
+
+    def test_face_stops_where_the_ground_in_front_is_as_high(self):
+        # Brusnický tunel by Patočkova: the trench's road at 180, the junction over the
+        # mouth at 190 behind the face and, past 9 m either side, in front of it too.
+        def at(xy):
+            xy = np.asarray(xy)
+            return np.where((xy[:, 0] < 5.0) & (np.abs(xy[:, 1]) < 9.0), 180.0, 190.0)
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], at)
+        ys = sorted(y for _, y in line.coords)
+        self.assertAlmostEqual(ys[0], -8.0)  # (the last metre-step still over the trench)
+        self.assertAlmostEqual(ys[1], 8.0)
 
     def test_face_stops_at_another_carriageway_not_at_its_own(self):
         own = (self.line, 4.0)
         beside = (shapely.LineString([(-50, 12), (50, 12)]), 3.0)  # a slip road beside the mouth
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0), streets=[own, beside])
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(5.0), streets=[own, beside])
         ys = sorted(y for _, y in line.coords)
         self.assertAlmostEqual(ys[1], 9.0)  # (up to the slip road's lane, from y = 9)
         self.assertAlmostEqual(ys[0], -(4.0 + dtm.FACE_SIDE + dtm.FACE_WIDE))
 
+    def test_face_stops_at_a_street_crossing_the_mouth(self):
+        # Kralupská: the street crosses over the tunnel's mouth at an angle, its kerb 1.7 m
+        # from the face's middle: not the tunnel's own road, so the face stops at it.
+        across = (shapely.LineString([(-20, 30), (30, -20)]), 3.0)
+        for walking in (False, True):
+            (line, _, _, _), = dtm._faces([(self.line, 3.0, walking)], hill(5.0), streets=[across])
+            self.assertLess(line.intersection(across[0].buffer(across[1], cap_style="flat")).length, 1e-6, walking)
+            self.assertGreater(line.length, 1.0, walking)
+
+    def test_a_footways_face_crosses_no_carriageway(self):
+        # A footway's tunnel with a car street running on out of it along it: a way for
+        # walking has no carriageway of its own, so the face stops at the street's.
+        along = (self.line, 4.0)
+        self.assertEqual(dtm._faces([(self.line, 3.0, True)], hill(5.0), streets=[along]), [])
+        beside = (shapely.LineString([(-50, 9), (50, 9)]), 4.0)
+        (line, _, _, _), = dtm._faces([(self.line, 3.0, True)], hill(5.0), streets=[beside])
+        self.assertLess(line.intersection(beside[0].buffer(4.0, cap_style="flat")).length, 1e-6)
+
     def test_face_kept_inside_osms_portal_off_the_street_up_to_it(self):
-        (line, _, _), = dtm._faces([(self.line, 8.0)], hill(-4.0))
+        (line, _, _, _), = dtm._faces([(self.line, 8.0)], hill(-4.0))
         self.assertAlmostEqual(line.coords[0][0], dtm.FACE_IN)
 
     def test_no_face_by_a_drawn_floor(self):
@@ -80,7 +109,7 @@ class PortalFace(unittest.TestCase):
     def test_a_footways_terrace_is_its_forecourt(self):
         # Žižkovský tunel: on the hill's side, the face's terrace ran across the railway
         # on the embankment over the tunnel.
-        (_, low, top), = dtm._faces([(self.line, 4.0, True)], hill(5.0, wide=9.0))
+        (_, low, top, _), = dtm._faces([(self.line, 4.0, True)], hill(5.0, wide=9.0))
         self.assertEqual((low, top), (1, False))
 
 
@@ -132,6 +161,24 @@ class OutlineAtTheFace(unittest.TestCase):
         self.assertAlmostEqual(structures.face_at(self.w, -1, [shapely.LineString([(97, -6), (97, 6)])]), 3.0)
         self.assertIsNone(structures.face_at(self.w, 0, []))
 
+    def test_the_other_mouths_face_is_not_this_ends(self):
+        # A 34 m underpass with a face at one mouth only: from the other end that face
+        # stands 32 m in, past the way's middle, and isn't its own.
+        w = dict(self.w, pts=[(0.0, 0.0), (34.0, 0.0)])
+        face = shapely.LineString([(2, -6), (2, 6)])
+        self.assertAlmostEqual(structures.face_at(w, 0, [face]), 2.0)
+        self.assertIsNone(structures.face_at(w, -1, [face]))
+        self.assertAlmostEqual(structures.face_at(w, -1, [face, shapely.LineString([(30, -6), (30, 6)])]), 4.0)
+
+    def test_a_short_tunnel_with_one_face_keeps_its_outline(self):
+        w = dict(self.w, pts=[(0.0, 0.0), (34.0, 0.0)], layer=-1, mapped_layer=-1, hw="residential", w=6.0, nodes=[10, 11])
+        prof = (np.array([0.0, 34.0]), np.array([180.0, 180.0]))
+        hill = lambda xs, ys: np.full(len(np.asarray(xs)), 190.0)  # noqa: E731
+        out, _ = structures.pieces([w], [prof], [], hill, {}, None, faces=[shapely.LineString([(2, -6), (2, 6)])])
+        shape = out[0].shape
+        for x in (2.0, 17.0, 33.0):
+            self.assertTrue(shape.contains(shapely.Point(x, 0.0)), x)
+
     def test_outline_starts_face_past_in_front_of_it(self):
         w = dict(self.w, layer=-1, mapped_layer=-1, hw="trunk", w=8.0, nodes=[10, 11])
         prof = (np.array([0.0, 100.0]), np.array([180.0, 180.0]))
@@ -152,6 +199,19 @@ class OutlineAtTheFace(unittest.TestCase):
             x_face = 5 + y * np.tan(np.radians(30))
             self.assertTrue(shape.contains(shapely.Point(x_face - 1.0, y)), y)
             self.assertFalse(shape.contains(shapely.Point(x_face - structures.FACE_PAST / np.cos(np.radians(30)) - 0.3, y)), y)
+
+    def test_the_cut_in_front_of_a_face_spares_the_ways_own_course(self):
+        # Simbirská: out of its mouth (south) the tunnel turns 90° 3 m in and runs on west
+        # just behind the face; the cut in front of the face took the front half of its
+        # outline along it, and its street lay on the plaza over its floor.
+        w = dict(self.w, pts=[(0.0, 0.0), (0.0, 3.0), (-60.0, 0.5)], layer=-1, mapped_layer=-1, hw="residential", w=8.0, nodes=[10, 11, 12])
+        prof = (np.array([0.0, 63.0]), np.array([180.0, 180.0]))
+        hill = lambda xs, ys: np.full(len(np.asarray(xs)), 190.0)  # noqa: E731
+        face = shapely.LineString([(8, -1), (-30, -1)])
+        out, _ = structures.pieces([w], [prof], [], hill, {}, None, faces=[face])
+        shape = out[0].shape
+        self.assertTrue(shape.contains(shapely.Point(-40.0, -3.0)))  # (its outline's front half, 40 m along)
+        self.assertFalse(shape.contains(shapely.Point(0.0, -1.0 - structures.FACE_PAST - 0.5)))  # (cut at the mouth)
 
     def test_a_footways_tunnel_is_its_own_width(self):
         prof = (np.array([0.0, 100.0]), np.array([180.0, 180.0]))

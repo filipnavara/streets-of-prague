@@ -44,6 +44,7 @@ import type { Shadower } from './map/skyView.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import { DriveGraph, segDist } from './network.ts';
 import type { DriveEdge, WalkEdge, WalkGraph } from './network.ts';
+import { type Carriageway, measureStreets } from './laneMiddle.ts';
 import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
 import type { LevelMask, TunnelWay } from './ground.ts';
@@ -148,6 +149,8 @@ interface Tile {
   water: { rings: Point2[][]; box: Bounds }[];
   weirs: Point2[][];
   base?: { files: TileFiles; marks: Landmark[]; ready: boolean };
+  // Which bridge level the tram track at a point is on (deckRailLevel), on a map that says.
+  railLevel?: (x: number, y: number) => number;
 }
 export interface Tracked {
   x: number; y: number; _tx?: number; _ty?: number; level?: number; gz?: number;
@@ -578,6 +581,16 @@ function inPassage(passages: TilePassage[], x: number, y: number, pad = 0) {
 interface PassageRoom { cancel: () => void; mesh?: THREE.Mesh; retryAt?: number }
 interface TileSky { shapes: Shadower[]; texture: THREE.DataTexture | null; tileBox: Bounds; ground: { hm: Float32Array; box: Bounds; n: number; step: number } | null; refresh: SkyRefresh<Uint8Array> | null }
 
+// What these tiles survey of their streets, for measuring across them (laneMiddle.ts):
+// the carriageway (asphalt and setts) and the bays of the parking sections, each tile's
+// own piece of them.
+const surveyOf = (tiles: TileJSON[]) => ({
+  roads: tiles.flatMap((tile) => [...(tile.roads.road ?? []), ...(tile.roads.sett ?? [])]),
+  bays: tiles.flatMap((tile) => (tile.sections ?? []).flatMap((s) => s.bays ?? [])),
+  box: [Math.min(...tiles.map((t) => t.box[0])), Math.min(...tiles.map((t) => t.box[1])),
+    Math.max(...tiles.map((t) => t.box[2])), Math.max(...tiles.map((t) => t.box[3]))] as [number, number, number, number],
+});
+
 export class TileWorld {
   osmBuildings: boolean;
   // Prototype (ground_cover.py): `ortho`, the painted
@@ -699,6 +712,9 @@ export class TileWorld {
   last: { i: number; j: number; tile: Tile | undefined };
   pending: Map<string, Promise<TileFiles>>;
   jsons: Map<string, Promise<TileJSON>>;
+  // Each street's carriageway as surveyed along it (laneMiddle.ts), by edge id: measured
+  // once, for the street graph and the parked cars' graphs alike.
+  measured = new Map<string, Carriageway | null>();
   jsonRange: { i: number; j: number; reach: number } | null;
   // Each loaded tile's buildings as shadow casters, and its sky-view texture (see map/skyView.ts).
   sky: Map<number, TileSky>;
@@ -1112,6 +1128,10 @@ export class TileWorld {
 
   heightAt(x: number, y: number) { return this.surfaceAt(x, y); }
 
+  // The bridge level the tram track at a point is on, as the map lists its stretches over
+  // decks (0: the ground; undefined on a map that doesn't say, or off the loaded tiles).
+  railLevelAt(x: number, y: number) { return this.tileAt(x, y)?.railLevel?.(x, y); }
+
   // What something in the air at height z has under it and over it at a point: the
   // bridge deck or the ground it would come down on (`level`, `h`), and the lowest
   // deck above it (`roof`, Infinity under the open sky).
@@ -1452,8 +1472,17 @@ export class TileWorld {
     }
     const tiles = await Promise.all(keys.map((key) => this.fetchJSON(key)));
     const graph = new DriveGraph();
-    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)));
+    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), this.measured);
     return graph.edges;
+  }
+
+  // The surveyed carriageway and parking bays in a tile and its neighbours, for the lane
+  // rule (laneMiddle.ts). Each tile has them cut at its edge, so a street's come whole
+  // only with the tiles round it.
+  async nearSurvey(t: TileJSON) {
+    const keys: string[] = [];
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (this.has(t.i + di, t.j + dj)) keys.push(`${t.i + di}_${t.j + dj}`);
+    return surveyOf(await Promise.all(keys.map((key) => this.fetchJSON(key))));
   }
 
   // The buildings in a tile and its neighbours that people park for, from the same tiles
@@ -1790,6 +1819,11 @@ export class TileWorld {
     t = bridgeSurfaceTile(t, k, preview);
     ({ height, levels } = bridgeSurfaceBuffers(t, k, this.index.terrain?.n, height, levels, preview));
     // Fetch only the adjacent JSON, before any render resources/leases are created.
+    // Each street measured once, from the survey round the tile it first comes in, for
+    // the street graph and the parked cars' graphs alike. A landmark's placeholder too:
+    // measured from its own tile alone, the streets near its edge were kept unmeasured,
+    // and the street graph built with them stays when the tile is built again in full.
+    if (t.drive) measureStreets(t.drive, await this.nearSurvey(t), this.measured);
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
@@ -1827,7 +1861,7 @@ export class TileWorld {
       this.builtUp.set(k, t.buildings.reduce((sum, b) => sum + (b.own ? ring(b.rings[0]) : 0), 0) / (this.T * this.T));
     }
     if (t.drive && !this.driveBy.has(k)) {
-      this.driveBy.set(k, this.drive.add(t.drive));
+      this.driveBy.set(k, this.drive.add(t.drive, this.measured));
       this.walkBy.set(k, this.walk.add(t.walk ?? []));
       this.onEdges(this.driveBy.get(k)!, this.walk.fresh, t.buildings.filter(grounded).map((b) => b.rings[0]), k, this.walkBy.get(k)!,
         t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts));
@@ -1920,8 +1954,11 @@ export class TileWorld {
     const withIpr = !!(!base && t.ipr && !this.osmBuildings && ipr);
     const edges = this.driveBy.get(k) || [];
     // (An edge that changes level along itself is painted stretch by stretch.)
-    const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts) => (
-      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck }))));
+    // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
+    // edge's first piece.)
+    const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts, n) => (
+      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
+        ...(e.carriageway?.pts ? { carriageway: { width: e.carriageway.width, middle: 0 }, centre: n ? [] : clipLine(e.carriageway.pts, t.box) } : {}) }))));
     // Paid-parking colour of each parking area's bay lines.
     // (And the line along each kerbside row in a paid zone: kerbPaint, at the job below.)
     const parkingZones = (t.areas.parking || []).map((rs) => {
@@ -2070,7 +2107,7 @@ export class TileWorld {
         const xs = rings[0].map((p) => p[0]), ys = rings[0].map((p) => p[1]);
         return { rings, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as Bounds };
       }),
-      weirs: t.weirs || [], base,
+      weirs: t.weirs || [], base, railLevel: t.deckRails ? deckRailLevel(t.deckRails) : undefined,
     };
     const key = t.i * 65536 + t.j;
     if (!land) {
@@ -2229,7 +2266,8 @@ export class TileWorld {
     const station = this.stationTracks ? (await this.stationTracks)?.[k] : undefined;
     return Promise.all([
       w.run('ground', {
-        d: { areas: withPatches(t), roads: t.roads, rails: t.rails, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks, station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
+        d: { areas: withPatches(t), roads: t.roads, rails: t.rails, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
+          railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, ground: s.ground, levels: s.levels,
       }),

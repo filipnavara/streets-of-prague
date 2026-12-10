@@ -153,8 +153,10 @@ function walk(e) {
     const own = e.levels ? e.levels.reduce((lv, [from, l]) => (from <= s ? l : lv), e.levels[0][1]) : e.level;
     if (own !== undefined) h = levelAt(x, y, own);
     // (An edge can run on from its deck onto another level: stairs down from a bridge,
-    // mapped as bridge ways, are one edge with the footway they leave.)
-    if (Number.isNaN(h) && own !== 0) {
+    // mapped as bridge ways, are one edge with the footway they leave. Not a tunnel's: a
+    // tunnel with no level here took the deck of a bridge over it, its grade a 95 % jump
+    // up to it and its missing metres hidden; Průmyslová, December 2026.)
+    if (Number.isNaN(h) && (own === undefined || own > 0)) {
       // The level nearest in height to the last sample (to the ground, at the start).
       const ref = Number.isNaN(was) ? groundAt(x, y) : was;
       for (const l of bridgesAt(x, y)) {
@@ -281,15 +283,15 @@ const tprofs = new Map();
 for (const e of edges.values()) if (e.tunnel && e.net === 'drive' && e.level !== undefined) tprofs.set(e, walk(e));
 const tunnels = [];
 for (const [e, prof] of tprofs) {
-  let worst = 0, where = 0, off = 0;
-  for (let i = 2; i < prof.length - 2; i++) if (!prof[i][3]) off++;
+  let worst = 0, where = 0, off = 0, offEnds = 0;
+  for (let i = 0; i < prof.length; i++) if (!prof[i][3]) { if (i >= 2 && i < prof.length - 2) off++; else offEnds++; }
   for (let i = GRADE_RUN; i < prof.length; i++) {
     if (!prof[i][3] || !prof[i - GRADE_RUN][3]) continue;
     const g = Math.abs(prof[i][2] - prof[i - GRADE_RUN][2]) / GRADE_RUN;
     if (g > worst) { worst = g; where = i - GRADE_RUN / 2; }
   }
   tunnels.push({ id: `${e.net}:${e.id}`, name: e.name || '', hw: e.hw, level: e.level, length: prof.length - 1, grade: +(100 * worst).toFixed(1),
-    gradeAt: where, gradePlace: toWgs(prof[where][0], prof[where][1]), off });
+    gradeAt: where, gradePlace: toWgs(prof[where][0], prof[where][1]), off, offEnds });
 }
 
 const before = args.against ? JSON.parse(readFileSync(args.against, 'utf8')) : null;

@@ -394,6 +394,58 @@ def tiles(area: str, meta: dict | None = None):
             yield i, j, {"i": i, "j": j, "box": [round(v, 2) for v in tile_box(meta, i, j)], **{key: t[key] for key in ORDER}}
 
 
+class DeckRoads:
+    """Which bridge decks carry a car road, deck by deck rather than tile by tile. A tile has
+    only the streets clipped to it, and the game paints a deck that has none of them as one
+    without streets (dark asphalt): a corner of the tram ramp up to Barrandov, on one level
+    with K Barrandovu beside it, was asphalt between two paved tiles. Here a tile's piece of a
+    level is marked `roads` when a car road's bridge way of that level runs on the same deck,
+    the level's outlines in the tiles round it joined up. Not where the tile's carriageways
+    cover CARRIAGEWAY of the piece or more, nor where any of the tile's car streets runs over
+    it: that's a road's asphalt deck (the game paints a deck with none of the tile's streets
+    on its level asphalt, and a slip road's deck at 49.983, 14.394 came out paving)."""
+
+    CARRIAGEWAY = 0.2
+
+    def __init__(self, on_levels):
+        self.on_levels, self.lines = on_levels, {}
+
+    def collect(self, streets_chunk):
+        from osm_area import CAR_ROADS
+        from shapely.geometry import LineString
+        for w in streets_chunk.get("structures", []):
+            if w.get("kind") != "bridge" or w.get("hw") not in CAR_ROADS or len(w["pts"]) < 2:
+                continue
+            level = self.on_levels.edge({"bridge": True, "pts": w["pts"]})
+            if level is not None:
+                self.lines.setdefault(level, []).append(LineString(w["pts"]))
+
+    def mark(self, i, j, structures, tiles, roads=None, drive=()):
+        from shapely import STRtree
+        from shapely.geometry import Polygon
+        from shapely.ops import unary_union
+        if not hasattr(self, "trees"):
+            self.trees = {lv: STRtree(lines) for lv, lines in self.lines.items()}
+        shape = lambda polys, grow=0.0: unary_union([Polygon(p[0], p[1:]).buffer(grow) for p in polys])  # noqa: E731
+        for s in structures:
+            tree = self.trees.get(s["level"]) if s["kind"] == "bridge" else None
+            if tree is None:
+                continue
+            # (Each tile's outline is cut at its edge: grown a little, the pieces join up.)
+            near = [p for di in (-1, 0, 1) for dj in (-1, 0, 1) for o in tiles.get(f"{i + di}_{j + dj}", [])
+                    if o["kind"] == "bridge" and o["level"] == s["level"] for p in o["polys"]]
+            joined, own = shape(near, 0.05), shape(s["polys"])
+            from shapely.geometry import LineString
+            if any(len(e["pts"]) > 1 and own.intersects(LineString(e["pts"])) for e in drive):
+                continue
+            if roads and own.area:
+                lanes = shape([r for k in ("road", "sett") for r in roads.get(k, [])])
+                if own.intersection(lanes).area >= self.CARRIAGEWAY * own.area:
+                    continue
+            if any(len(tree.query(g, predicate="intersects")) for g in getattr(joined, "geoms", [joined]) if g.intersects(own)):
+                s["roads"] = True
+
+
 def tunnel_shapes(terrain):
     """The tunnel levels' outlines of every tile, as one shape (None without any)."""
     from shapely.geometry import Polygon
@@ -568,15 +620,32 @@ def put_together(area: str, strict=False) -> dict:
         on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}), terrain.get("tracks", []))
     import bridge_joins
     join_shapes, join_spans = {}, {}
+    deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
     for ci, cj in chunks(meta):
-        rails += read_chunk(area, "ground", ci, cj)["rails"]
+        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in read_chunk(area, "ground", ci, cj)["rails"]]
         streets_chunk = read_chunk(area, "streets", ci, cj)
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
+            deck_roads.collect(streets_chunk)
         for name, (length, x, y) in streets_chunk["names"].items():
             if length > names.get(name, (0,))[0]:
                 names[name] = (length, x, y)
+    # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py),
+    # and the tiles' heights, for the levels of the tracks (structures.settle_levels).
+    reach = None
+    buried = []
+    if terrain:
+        # (First without the track's last metres under the ground over a tunnel's mouth, rail_portals.py.)
+        import rail_portals
+        from rail_reach import RailReach
+        from tile_heights import TileHeights
+        if any(r.get("kind") == "rail" for r in rails):
+            buried = rail_portals.buried(rails, rail_portals.portals(meta["crs"]), TileHeights(meta, terrain, out_dir / "tiles").ground, terrain.get("tracks", []))
+        if buried:
+            rails = rail_portals.trim(rails, buried)
+            print(f"  {len(buried)} railway tracks cut back to their tunnels' mouths, {sum(b.length for b in buried):.0f} m under the ground")
+        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels)
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
     magistrala = tile_profiles(meta)
@@ -585,6 +654,8 @@ def put_together(area: str, strict=False) -> dict:
     for i, j, t in tiles(area, meta):
         k = f"{i}_{j}"
         add_moravkova_frontage(t)
+        if buried:
+            t["rails"] = rail_portals.trim(t["rails"], buried)
         merged_green = False
         # Where its woods are young, if made for the woods and heights as they are now.
         if young and k in young["inputs"]:
@@ -663,9 +734,15 @@ def put_together(area: str, strict=False) -> dict:
                             e["levels"] = along
             # A crash barrier along a bridge's or a tunnel's carriageway is on its level (barrier_levels.py).
             t["fences"] = barrier_levels.on_levels(t["fences"], t["drive"])
+            beyond = reach.tile(k) if reach else []
+            if beyond:
+                t["railReach"] = beyond
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
-                t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"])
-                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail")
+                # (With the tiles' heights: the tracks settled where their levels left a step in them.)
+                t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"], heights=reach)
+                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach)
+            # (The game doesn't read a track's bridge tag: only deckRails above need it.)
+            t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]
@@ -674,6 +751,8 @@ def put_together(area: str, strict=False) -> dict:
             t["stepLines"] = terrain["steplines"][k]
         if k in join_shapes:
             t["structures"] = join_shapes[k]
+        if deck_roads and t.get("structures"):
+            deck_roads.mark(i, j, t["structures"], terrain.get("tiles", {}), t["roads"], t["drive"])
         bridge_joins.apply_spans(t["drive"], join_spans)
         if station_crossing:
             station_crossing.fit(t)

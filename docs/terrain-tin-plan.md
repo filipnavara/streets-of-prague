@@ -270,8 +270,9 @@ two passes in `ipr_terrain.py`:
      reaches a face in the LiDAR across a car street's middle or a way near a bridge
      (bridge ends, which OSM draws short of their abutments, and walls a street is drawn
      across). The ten trial places, below, say why.
-   - Within 2 m of a wall: the city pass's heights. This is where the lattice still
-     reaches the map, until the wall rules move to points (step 4).
+   - Within 2 m of a wall: each side's height read off this surface 2–6 m out on that
+     side (`tin_tiles.wall_sides`), where the LiDAR bears it out; else the city pass's
+     heights, as before (step 4, begun 7 December 2026).
    - Pads: flat at their height.
    - Breaklines: the walls' outlines with each side's height read from this surface a
      little way out (the LiDAR's crown where it has one, the straight tops), the
@@ -1348,3 +1349,29 @@ time to triangulate a tile, before `praha`.
   plaza's top beside its wall read the street's height under it). `tin_tiles.py
   --stale` rebuilds only the meshes whose ground changed, so other tiles get both when
   their meshes are next built.
+
+- **7 December 2026: walls from the dense model, and each side's own height.** The
+  tram's walled ramp by Mezi Vodami (a flat top 6.5 m over the street between vertical
+  walls) has no wall in the survey, so the lattice drew it as a mound and the mesh as a
+  wavy grass bank. Two changes:
+  - `pipeline/dense_walls.py` takes the top edges of IPR's dense model's steep
+    triangles as wall lines (straight there, unlike the LiDAR's 1 m cells), and
+    `dtm_heights.apply` adds those the survey hasn't to its walls (`DENSE_WALLS`), so
+    `_retaining`'s step test decides as for the survey's. In the Mezi Vodami window it
+    found 28.9 km of lines over four sheets and took the retaining walls from 43 (1.5 km)
+    to 80 (3.1 km); most follow cuttings, embankments and walls, a few trace rock.
+  - Near a wall the mesh no longer takes the lattice's heights (smeared over 4 m: the
+    ramp's 5 m east wall was a 1.5 m step there). `tin_tiles.wall_sides` reads each side
+    2–6 m out, square to the outline (the top's highest, the foot's lowest), and keeps it
+    only where the LiDAR, read the same way, agrees within a metre, the ground further out
+    is level, and the LiDAR 3 m out is already on that side's level (the face is at the
+    outline). Cells within 2 m of such a wall, where the LiDAR has a face, take the
+    side's height; further out only where the LiDAR is nearer it than the ground is
+    (a smear, not a ditch the reads ran down). Every rule in that list came from a
+    place in the window that went wrong without it: a pit the dense model lacks, a bank
+    round a terrace's end, a ditch, an outline 3–5 m inside its wall.
+  Over the window (20 tiles) against the LiDAR, away from its faces: 15,100 cells moved
+  nearer it and 440 further (the worst patch 0.3 → 0.8 m); three patches south of the
+  ramp went from about 3 m off to 0.1 m. Tests: `test_dense_walls.py`,
+  `test_tin_wall_sides.py`. Pictures in `docs/evidence/road-builds/shots11` (local).
+

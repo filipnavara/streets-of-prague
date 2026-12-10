@@ -77,6 +77,27 @@ class DtmLandTests(unittest.TestCase):
         self.assertEqual(deck.bounds, (0, 40, 10, 70))
         self.assertTrue(osm_area._deck(raised, []).is_empty)
 
+    def test_a_streets_roof_over_an_underpass_takes_the_underpasss_pavement_away(self):
+        # Jeremiášova by Stodůlky: the survey has the carriageway over a footway's underpass
+        # up on its roof, and the underpass's pavement on the ground under it, which was
+        # drawn over the street.
+        import osm_area
+        from shapely.geometry import LineString
+
+        roof = box(0, -3, 8, 3)  # (one carriageway over the underpass, 6 m along the street)
+        street = [LineString([(4, -50), (4, 50)])]
+        under = [LineString([(-6, 0), (20, 0)])]
+        got = osm_area._roofs([roof], street, under)
+        self.assertAlmostEqual(got.area, roof.area)
+        self.assertTrue(osm_area._roofs([roof], street, []).is_empty)
+        # Not where no tunnel passes under, nor further than ROOF_REACH from one along a long deck.
+        self.assertTrue(osm_area._roofs([box(0, 20, 8, 26)], street, under).is_empty)
+        strip = box(0, -300, 8, 300)
+        self.assertLess(osm_area._roofs([strip], street, under).bounds[3], osm_area.ROOF_REACH + 0.01)
+        walks = {"pavement": np.array([box(-6, -3, 20, 3), box(-6, 10, 20, 13)], dtype=object)}
+        left = osm_area._without(walks, got)["pavement"]
+        self.assertAlmostEqual(sum(p.area for p in left), 26 * 6 - 8 * 6 + 26 * 3)
+
     def test_streets_under_a_bridge_dont_bring_its_deck_down(self):
         # Nuselský most: the survey has each carriageway as one strip 9.5 m wide and some
         # 600 m long. Five streets in the valley cross under it, each some 10 m inside the

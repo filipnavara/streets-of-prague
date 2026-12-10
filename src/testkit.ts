@@ -682,6 +682,17 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     tramRunClear() { const v = g.tram.ride.v; return !!v && g.tram.clearRun(v as TramVehicle); },
     // The tram you stepped out of while it moved: its speed (km/h), until it stands.
     rolling() { return { speed: round(Math.max(0, ...g.tram.ride.rolling.map((d) => d.v.speed)) * 3.6), n: g.tram.ride.rolling.length }; },
+    // The trams within `r` m of a place, as drawn: for each third of a tram, where it is, the
+    // level it's on (0: the ground, 1 and up: a bridge deck) and the height it stands at.
+    // Only trams near the view keep track of their level (null until then).
+    tramsAt(w: Where, r = 60) {
+      const [x, y] = kit.toLocal(w);
+      return g.tram.list().filter(v => Math.hypot(v.parts[1].x - x, v.parts[1].y - y) < r).map(v => ({
+        id: v.id, line: v.line.ref, speed: round(v.speed * 3.6),
+        parts: (v.levels ?? []).map((p) => { const l = p as { x: number; y: number; gz?: number; level?: number };
+          return { x: round(l.x), y: round(l.y), level: l.level ?? null, gz: l.gz === undefined ? null : round(l.gz, 2) }; }),
+      }));
+    },
     // How many trams each line has out, across the city.
     tramsOut() {
       const out: Record<string, number> = {};
@@ -1006,7 +1017,10 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // (`jump`, metres) and how far it strayed from the line (`strayed`, metres). `kink`
     // is how the car rides: the sharpest change in the height of the surface it drives on
     // (its own level, the deck on a bridge) over three samples a sixth of a second apart
-    // (metres; a steady climb is 0), and `kinkAt` where it was, [lat, lon].
+    // (metres; a steady climb is 0), and `kinkAt` where it was, [lat, lon]. `kink` grows with
+    // the speed; `bend` doesn't: the sharpest change of grade per metre driven (1/m, over
+    // stretches of at least 3 m, a car's wheelbase, from the fourth on, past the car settling
+    // on the road; healthy streets stay under about 0.02), with `bendAt`.
     async follow(line: Point2[], kmh = 40) {
       const c = g.car();
       if (!c) throw new Error('Not in a car');
@@ -1016,8 +1030,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       const was = kit.paused;
       kit.paused = true;
       let next = 1, jump = 0, strayed = 0, seconds = 0, last = g.ground(c.x, c.y);
-      let kink = 0, kinkAt: Point2 | null = null;
+      let kink = 0, kinkAt: Point2 | null = null, bend = 0, bendAt: Point2 | null = null;
       const rode: { z: number; x: number; y: number }[] = [];
+      const spaced: { z: number; x: number; y: number }[] = []; // 3 m or more apart
       try {
         for (const limit = (length / (kmh / 3.6)) * 3 + 20; next < pts.length && seconds < limit; seconds += 1 / 6) {
           // The point to steer for: the first one still more than a few car lengths ahead.
@@ -1033,6 +1048,15 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
             const [a, b, d] = rode.slice(-3), k = Math.abs(d.z - 2 * b.z + a.z);
             if (k > kink) { kink = k; const [lon, lat] = g.toLonLat(b.x, b.y); kinkAt = [round(lat, 5), round(lon, 5)]; }
           }
+          const p = rode[rode.length - 1], q = spaced[spaced.length - 1];
+          if (!q || Math.hypot(p.x - q.x, p.y - q.y) >= 3) {
+            spaced.push(p);
+            if (spaced.length >= 4) { // (not the first metres: the car settling on the road)
+              const [a, b, d] = spaced.slice(-3), s1 = Math.hypot(b.x - a.x, b.y - a.y), s2 = Math.hypot(d.x - b.x, d.y - b.y);
+              const k = Math.abs((d.z - b.z) / s2 - (b.z - a.z) / s1) / ((s1 + s2) / 2);
+              if (k > bend) { bend = k; const [lon, lat] = g.toLonLat(b.x, b.y); bendAt = [round(lat, 5), round(lon, 5)]; }
+            }
+          }
           let off = Infinity;
           for (let i = Math.max(0, next - 3); i < Math.min(pts.length - 1, next + 1); i++) off = Math.min(off, segDist(c.x, c.y, pts[i], pts[i + 1]));
           strayed = Math.max(strayed, off);
@@ -1045,7 +1069,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       }
       // Assertions compare the measured value, not a rounded display value: a
       // 0.146 m change must not become a failing 0.15 m at a 0.15 m limit.
-      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), kink, kinkAt };
+      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), kink, kinkAt, bend, bendAt };
     },
 
     // Your car (or c) going at this speed along the heading.

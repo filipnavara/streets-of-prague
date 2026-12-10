@@ -24,3 +24,52 @@ class TinLandings(unittest.TestCase):
         tile = dict(drive=[dict(u="a", v="b", pts=[[0, 0], [40, 0]], width=12, levels=[[0, 0], [6, 1], [30, 0]], overCutting=True)])
         result = held_ground(lambda k: tile if k == "0_0" else None, 0, 0)
         self.assertIsNone(result["landings"])
+
+    def test_a_tracks_deck_over_a_footways_cutting_holds_nothing_round_it(self):
+        # Mezi Vodami: the tram's deck over the footway's underpass, a path beside it.
+        deck = [[-2, -6], [-2, 6]]
+        tile = dict(structures=[dict(kind="bridge", level=1, polys=[[[[-4, -6], [0, -6], [0, 6], [-4, 6], [-4, -6]]]])],
+                    walk=[dict(u="a", v="b", pts=[[-6, -20], [-6, 20]], width=3)])
+        held = held_ground(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertTrue(held["middles"].contains(Point(-6, 0)), "a bridge holds the path beside it")
+        tile["deckRails"] = [dict(level=1, pts=deck, cut=True)]
+        held = held_ground(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertTrue(held["middles"] is None or not held["middles"].contains(Point(-6, 0)))
+        self.assertTrue(held["decks"].contains(Point(-2, 0)), "it is still a deck over the ground")
+
+class FootwayCutting(unittest.TestCase):
+    def test_faces_and_floor_of_a_footways_cutting_under_a_tracks_deck(self):
+        # Mezi Vodami: the footway along y = 0, 3 m wide, through an embankment 3.9 m high
+        # between x = -6 and 6, its cutting 5 m wide, a hump on its floor the scan hasn't.
+        import numpy as np
+        import tin_tiles
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        bank = (np.abs(X) <= 6) & (np.abs(Y) > 2.5)
+        new = np.where(bank, 194.2, 190.3) + np.where((np.abs(X) < 1) & (np.abs(Y) < 2.5), 1.3, 0)
+        scan = np.where(bank, 194.2, 190.2)
+        got, rows = tin_tiles.path_cuttings(new, gx, gy, [(np.array([[-5.0, 0.0], [5.0, 0.0]]), 3.0)], scan, np.zeros(new.shape, np.uint8))
+        self.assertLess(got[(np.abs(X) < 1) & (np.abs(Y) < 2)].max(), 190.31, "the floor the scan's")
+        self.assertEqual(len(rows), 4, "a top and a foot along each face")
+        for r in rows:
+            self.assertAlmostEqual(float(np.abs(r[:, 1]).mean()), 2.75, delta=0.3)  # (between the samples at 2.5 and 3)
+            self.assertLess(r[:, 0].min(), -5.0)
+            self.assertGreater(r[:, 0].max(), 5.0)
+            self.assertLess(r[:, 0].max() - r[:, 0].min(), 13.5, "no further than the embankment")
+            top = np.abs(r[:, 1]).mean() > 2.75
+            self.assertAlmostEqual(float(np.median(r[:, 2])), 194.2 if top else 190.2, delta=0.15)
+
+    def test_none_beside_a_terraces_outline(self):
+        # (The east end at Mezi Vodami: the floor a terrace of its own, its edge an outline.)
+        import numpy as np
+        import tin_tiles
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        bank = (np.abs(X) <= 6) & (np.abs(Y) > 2.5)
+        new = np.where(bank, 194.2, 190.3)
+        side = np.where(~bank & (X > 0), 7, 0).astype(np.uint8)
+        edge = np.c_[np.arange(0, 6.01, 0.5), np.full(13, 2.75), np.full(13, 190.3), np.full(13, 194.2), np.full(13, 7), np.zeros(13)]
+        _, rows = tin_tiles.path_cuttings(new, gx, gy, [(np.array([[-5.0, 0.0], [5.0, 0.0]]), 3.0)], None, side, edge)
+        north = [r for r in rows if r[:, 1].mean() > 0]
+        self.assertTrue(north)
+        self.assertTrue(all(r[:, 0].max() < 0 for r in north), "the face along the outline keeps the outline alone")

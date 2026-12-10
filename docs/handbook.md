@@ -296,6 +296,16 @@ one build gives both sides of the comparison.
 [Walls as lines](road-surface-findings.md#walls-as-lines),
 [on praha](road-surface-findings.md#walls-as-lines-on-praha).
 
+`scripts/check-ground-cracks.mjs` looks for holes in the ground's mesh: where two sides of
+a step meet with no wall between them, or a step has no outline to draw its wall on. With
+`--against` an earlier run's `--save`, it fails when a build has more of them.
+
+Before map data goes out, `scripts/road-gate.mjs` compares the road and deck checks with
+the live map's and stops a map with new breaks on car streets; `tin_tiles.py
+--road-model` (a trial) solves the carriageways as one smooth surface over the scans, and
+`--road-ribbons` (a trial too) fits each car street along its own line on top of that.
+[The road model and the road gate](road-model.md).
+
 Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from
 the matching `bridge-surfaces.json`.
 [Husitská and U Bulhara](road-surface-findings.md#the-railway-at-husitská-and-the-ramps-at-u-bulhara).
@@ -1635,6 +1645,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   across estates and past the city limits. A named square's paving gives way to
   surveyed sidewalks that follow the kerb. The open plaza, mapped pedestrian areas
   and car parks keep their paving, and a block's gardens start behind the pavement.
+  Where a street runs over an underpass, the map has the street's carriageway on the
+  underpass's roof and the underpass's own pavement on the ground under it: there the
+  roof is the street's surface, and that pavement (with the median's, between two
+  carriageways) is left out, or it lay across the street as a pale band.
   Where the trams have a bed of their own beside the street it is ballast. `DERIVED_PAVEMENTS=1` builds the
   ground without any of this, to compare. Rebuild the `ground` layer for these changes; use
   `pipeline/beige_report.py` to measure the remaining unmapped ground in an area's tiles.
@@ -2426,6 +2440,31 @@ record the measurements, merge decisions and pending landmark asset activation.
   more where one OSM way ends inside a lift or two tiles decide differently); 354 km of
   tram track with 205 steps over 1 m, nearly all deck/ground: gaps of a few metres in a
   deck's `deckRails` (the tram ramp up to Barrandov), laid on the ground 20–29 m below.
+  A railway carried over a dip (`carriedRails` in `src/ground.ts`) now runs on from where it
+  rises RAIL_LIFT over the ground to where it's back within 0.15 m of it, and ends on the
+  ground; a tile's pieces of track are joined end to end first; at a switch the branches
+  are worked out again from the highest one's height there; a track's end against a bridge
+  starts at the deck's height (the deck it runs along, not one crossing over it); and each
+  tile gets the railway beyond its edge, 400 m of it with the ground's heights and the deck's
+  where it runs onto a bridge (`railReach`, `pipeline/rail_reach.py`), so two tiles work a
+  track out alike where they meet. Against the same map: breaks over 0.5 m 183 → 73, steps
+  where stretches meet 1,137 → 143 (over 1 m 749 → 111). Where the ground under a track
+  falls far steeper than a railway can (12 % at 50.1300, 14.2581: the map's track beside its
+  embankment, or a hollow the terrain model has), the track is still carried up to 20 m clear.
+  A tram's track is settled by height where its levels from the map left a step in it
+  (`structures.settle_levels`): it was laid on flyovers it only crosses under at an angle
+  (Těšnov, Strašnice, Nusle) and under decks it runs on where the street there is paved as
+  a street (Hlávkův most over Štvanice, Libeň, the ramp up to Barrandov). A short run that
+  steps more than 1 m at both ends takes the level of the runs either side when that level
+  is there all along it and the track then runs on without a step. Tram steps over 0.5 m
+  142 → 43, breaks along a stretch 124 → 115.
+  A tram that comes into view takes the level `deckRails` gives its track there
+  (`railLevelAt` in `src/tiles.ts`), so one already up on a high deck isn't put on the
+  street under it; from there it moves on and off decks as anything else does.
+  A bridge outline with no street or track on it (a tram's deck from `osm_area.track_decks`)
+  that the map ends short of the wall it comes off is carried on to that wall
+  (`to_wall` in `pipeline/structures.py`): the tram's bridge by Mezi Vodami ended 1.5 m in
+  front of its ramp, with the street 6.5 m down between them.
 - **Crossing widths.** At junctions where road surfaces merge, zebra bars are limited
   to the crossed street's width plus 2 m on each side, adjusted for the crossing angle.
 - **Terrain.** IPR's bare-earth model on a 4 m grid per tile: the ground, buildings,
@@ -2469,7 +2508,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   that covers most of it did: Wilsonova's viaduct falls 10 m to Bulhar, where its two
   carriageways got a level of their own and the outline stood as a slab 6 m over
   them, the trams laid on its top; `OUTLINE_ALONG = 0` brings it back to compare.)
-  A railway viaduct's outline is at its track's height, from the embankments where the
+  A railway or tram bridge that OSM maps only as its tracks tagged bridge, with no
+  outline and no street's bridge over it, gets one from the tracks: each track's bed,
+  2.5 m either side, the tracks side by side joined (`track_decks` in `osm_area.py`).
+  Without it there was no bridge at all, only a gap in the embankment open to the sky
+  (the tram over Mezi Vodami). A railway viaduct's outline is at its track's height, from the embankments where the
   track comes off it (`track_ends` in `structures.py`), and a way under it that the
   outline covers in plan isn't its deck: the Semmering's lower viaduct in Hlubočepy was
   laid at the valley's floor, at the height of a footbridge over the stream beneath it.
@@ -2480,6 +2523,32 @@ record the measurements, merge decisions and pending landmark asset activation.
   line in the valley under the same viaduct). A way that runs along the track the
   outline's length is on its deck whatever its own profile says: Branický most's footway,
   at its ends' height, put the railway bridge 5 m over the Vltava.
+  A bridge with only tram tracks on it gets its ends the same way, where the tracks come
+  off it onto the street: the tram viaduct over Krejcárek in Libeň lay flat at IPR's top,
+  223.5 m, 10–25 m over the streets at either end.
+  A railway bridge's track gives its ends only where it leaves through the outline's ends,
+  not where branches leave its side (Vysočany's deck lay 7.5 m under the main line), and
+  with its ends known IPR's top doesn't make it one height. Unless the tracks pass under
+  it: where IPR's deck is more than 3 m over both ends it keeps IPR's top (the railway
+  bridge over Argentinská took a tram's street under it, 7.8 m down). A track's end on
+  another bridge's outline isn't an embankment, as it reads the street under that bridge.
+  A railway with no railway bridge's own track isn't on a deck carrying a car road (the
+  yard at Malešice under the Štěrboholská radiála, laid 12 m up). Each tile settles its
+  railway together with 150 m of it beyond its edges, so neighbouring tiles agree where
+  they meet. One railway outline holding tracks on IPR's decks more than 3 m apart is cut
+  between them into a piece per height: at Vysočany the main line at 213.5 m and branches
+  crossing under it at 206 m were one deck, a slope patched with IPR's faces, with steps
+  along the branches and the main line's end 5 m under its deck. Where a railway goes into
+  a tunnel the map lays no track, and the terrain model's slope over the mouth reaches out
+  past the portal: the track is cut back to the cutting's floor in front
+  (`pipeline/rail_portals.py`), so it goes into the slope rather than riding over it (north
+  of Vysočany two tracks were carried up the embankment and met their bridge 4.4 m up). A bridge outline mapped over
+  another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
+  bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
+  A tram track running off a deck over a notch in the ground (the bridge drawn short of its
+  abutment) gets a pad at the deck's height, as a street does (`structures.track_pads`):
+  at Malešice a tram track came off its bridge onto the floor of the railway cutting it
+  crosses, 6 m down.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro
@@ -2630,6 +2699,42 @@ record the measurements, merge decisions and pending landmark asset activation.
   street's spawn weight once for that pass (`src/spawn.ts`). Cars still check the
   current traffic before each placement, and pavement-driving cars are gathered
   before each pedestrian-obstacle step.
+- **Narrow streets.** Where a two-way street has under 4.6 m to drive in, between the
+  kerbs or between the parked cars, the traffic keeps to the middle and slows with the
+  width, from 30 km/h at 4.6 m to 18 km/h at 3 m (`narrowSpeed` in `src/network.ts`).
+  Lanes and speed go stretch by stretch: where the survey has a street narrowing part of
+  the way along (some 2,900 streets in Prague, often for 12 to 50 m where parking starts
+  on one side), only that stretch is narrow (`stretchesOf` in `src/laneMiddle.ts`). A
+  narrow place of 12 m or more, with gaps under 20 m in it, is cut into pieces whose
+  widths lie within 0.4 m of each other, each as wide as its narrowest point; the wide
+  parts keep their usual width and speed. The lane eases towards the middle before a
+  narrow stretch, 0.1 m sideways for each metre along, and back out after it.
+  Two vehicles meeting on such a street pass each other at 12 km/h where there is room
+  for both, 20 cm or more between them. Where there isn't (two cars with about 4.3 m
+  between the parked cars, a bus and a car with 5 m), they take turns
+  (`src/narrowRuns.ts`). Taking turns goes by street: a street narrow anywhere is taken
+  in turns as a whole, as narrow as its narrowest stretch. A car about to drive along
+  narrow streets claims them, as far as the next street it could wait on or 150 m, and
+  one coming the other way that couldn't pass it waits at the end of the street before
+  until it is through. No car starts on a narrow street; they come in from its ends.
+  Taking turns stretch by stretch, with cars waiting partway along
+  a street, locked cars in a grid of narrow streets; how that was measured and why the
+  game does it this way is in [Narrow streets along their length](narrow-streets.md). Once a
+  car waits for an oncoming one, no more go in behind the first. A car that has
+  waited a few seconds turns down another street instead if it is going nowhere in
+  particular (not a bus, a taxi on a job, a lorry), which also keeps two cars in a grid of narrow
+  streets from each waiting for the street the other holds. Only one car at a time
+  goes into a narrow dead end, as it has to come back out. Your car standing in the
+  street, or coming the other way, and a wrecked car are waited for too. Someone stuck
+  behind a car that stands still for no reason it can see (not at a light, a bus stop
+  or in a moving queue) goes in anyway after 20 s, and `Traffic.narrowEscapes` counts
+  how often. This came from the AI council (topic 9);
+  `node scripts/check-narrow-meeting.mjs` drives two vehicles at each other on streets
+  from 2.9 to 5.4 m, on a wide street with a 40 m pinch, and two into a dead end, and
+  checks that no car starts on a narrow street.
+  Swerving round something keeps within the surveyed kerbs, empty bays included, and a
+  car ahead of a siren pulls over only where the room between the parked cars lets it
+  by, both rather than OSM's width tag.
 - **Crowds.** The busier the streets around you, the more people: 500 to 600 round the
   Old Town Square and on Charles Bridge, a couple of hundred in Vinohrady or on a
   housing estate, a few dozen on the edge of town. They come and go out of sight as
@@ -3399,12 +3504,34 @@ record the measurements, merge decisions and pending landmark asset activation.
   view sets off along the pavement at walking pace before it bumps down into the
   street (`src/pavement.ts`).
 - **Roads** are marked from OSM `lanes`: dashed dividers, double centre lines on four
-  lanes or more, edge lines on the main roads. A one-way street's lanes are laid out
-  from its surveyed right kerb (less any parking OSM tags there), so where OSM splits a
-  street as it gains a turning lane the other lines run on and the new one starts on
-  the left; without a kerb, or one more than 2.5 m from half OSM's width, they are
-  centred on OSM's line (`roadPaint` in `src/ground.ts`). In Prague their shape comes from the
-  city's digital technical map (`pipeline/dtm.py`), which has every carriageway,
+  lanes or more, edge lines on the main roads. The paint and the traffic share one
+  rule for where a street's middle is (`src/laneMiddle.ts`), since OSM's line is
+  often off it (2.3 m at Na Petynce, where the cars had their wheels on the
+  pavement), and the gap changes along a street: Na Petynce's carriageway lies 3.2 m
+  south of the line at its west end and on it at its east end. Where the technical
+  map has the carriageway under most of a street, the middle is measured across it
+  every 4 m, between the surveyed edges of the asphalt, less a standard depth of
+  parking along either side: 2.1 m for parallel bays, 4.5 m for angled ones and 5 m
+  for perpendicular ones. The parking comes from OSM's tags or from TSK's survey of
+  the paid zones where its bays run along that edge; the survey only says which kind
+  of bay lines the kerb, not how deep it is, since its polygons are drawn a few
+  decimetres either way. Jumps at side streets and driveways are left out and the
+  line is smoothed, so it drifts no faster than 10 cm a metre. The lanes and the
+  centre line follow that measured line, the same for both directions, and parked
+  cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
+  street as its tile loads, from the survey of the tile and the tiles round it, so
+  every tile agrees). Elsewhere (bridges, tunnels, short pieces, the edge of the
+  loaded map, a survey that doesn't cover the street) the middle is halfway between
+  the kerbs measured once for the whole street, less any parking OSM tags along
+  them. A one-way street of several lanes has them laid out from its surveyed
+  right kerb instead, so where OSM splits a street as it gains a turning lane the
+  other lines run on and the new one starts on the left. Without both kerbs (the
+  right one on such a one-way street), where the middle would be more than 2.5 m from
+  OSM's line, or where the kerbs stand more than 5 m further apart than the street is
+  wide (a lay-by, a square beside it), OSM's line stays the middle (`roadPaint` in
+  `src/ground.ts`, `laneOffset` in `src/network.ts`;
+  `node scripts/check-lane-middle.mjs`, scenario `lane-middle`). In Prague their
+  shape comes from the city's digital technical map (`pipeline/dtm.py`), which has every carriageway,
   lay-by and parking bay as surveyed, so the asphalt ends where the real kerb does,
   rounded street corners and traffic islands included. The survey draws a corner's
   curve as a few straight pieces, so the corners are rounded off (up to 1.5 m along
@@ -3504,6 +3631,17 @@ that two versions of the roof builder can be compared.
   flashing amber at night.
 - **Traffic** without lights only gives way to the right and steers around others.
   The lane assist sometimes clips a corner.
+- **Narrow streets.** Cars take turns only at the ends of a street; they never pull
+  into a gap between parked cars or a driveway to let someone by, and a car that has
+  gone in can't back out. A street narrow for part of the way is taken in turns all
+  along, so a car waits at the end of a long street for a short pinch in it. A narrow
+  place shorter than 12 m (a bollard, a bay of two cars) doesn't count, and a narrow
+  stretch is as narrow as its narrowest point, so cars sometimes take turns where they
+  could just about pass. In a grid of narrow streets two cars now and then end up
+  facing each other where two narrow streets join, each holding the street the other
+  wants, until one squeezes past after 20 s ([Narrow streets along their length](narrow-streets.md)).
+  Buses on streets with under 5 m between
+  the parked cars stop at each car and edge past it, as they did before.
 - **Crowded narrow pavements jam.** Where many people come both ways along a pavement too
   narrow to pass (the south side of Karlova at midday), they can stand blocking each other
   for minutes instead of stepping into the empty street. A tour group caught in such a jam
@@ -3871,6 +4009,8 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   outline is in the tile's `terraces`), stored after the heights in `<tile>.height.bin`.
   A wall has a terrace on both sides (`STRIP`, `TOP_STRIP` in `pipeline/dtm_heights.py`),
   so the street past the foot's strip and the wall's top never share a label in a cell;
+  plain ground narrower than 1 m between two terraces goes to the newer one (`SLIVER`), so
+  no thread of ground at another height runs between them;
   an edge two terraces share is drawn once, from the higher label (`shared` in
   `src/stepEdges.ts`). The top's strip ends square where its wall ends; those ends
   aren't walls, and the step lines there run level (`soft_edges`), so no wall stands
@@ -3879,7 +4019,8 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   in a grid cell differ, the game reads the height at a point from the corners with that
   point's own label (`heightSampler` in `src/terrain.ts`), cuts the ground's layers
   along the actual outlines (`src/terrain-cut.ts`, including enclosed terraces and
-  holes) and puts a wall there (`src/ground.ts`). Cuts on the same level are merged
+  holes) and puts a wall there (`src/ground.ts`): quay slabs where one side is water,
+  plain concrete elsewhere, its pattern laid along the face. Cuts on the same level are merged
   before triangulation so temporary line extensions cannot introduce tile-edge
   cracks. Map format 2. It works
   on arrays over the whole area (a few GB and about a quarter of an hour for `praha`).
@@ -3935,7 +4076,16 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   terrain model alone (seen in the game), list it in `pipeline/terrain_keep.json` (a box
   in degrees and why) and it stays as the terrain model has it. A wall the survey doesn't
   have as one (it came out as a slope) goes in `pipeline/terrain_walls.json` (a line in
-  degrees and why): the plaza over Divadelní's cutting by the National Theatre.
+  degrees and why): the plaza over Divadelní's cutting by the National Theatre, and the
+  tram's ramp by Mezi Vodami (its lines taken from IPR's dense terrain model).
+  `pipeline/dense_walls.py` can find such walls citywide, the top edges of the dense
+  model's steep triangles put through the same step test as the survey's, but only as a
+  trial (`ipr_terrain.py --dense-walls`): in December 2026 they doubled the city's walls
+  and broke more streets, tile seams and tunnels than they mended (council #16). In the
+  trial a line on a car street's carriageway is cut off it, a cutting's edge under the
+  street as OSM draws it (Radlická), and one mostly on a carriageway goes whole, since
+  its leftover pieces can pass the test where the line didn't (Legerova).
+  [How the mesh uses them](terrain-tin-plan.md).
   A street's last metres before an underpass that stays a tunnel, raised to the street
   above as if they were inside it, go in `pipeline/terrain_floors.json` (an outline in
   degrees and why): the LiDAR's street level inside, a terrace of its own with the

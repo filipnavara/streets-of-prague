@@ -587,7 +587,7 @@ function groundMaterial(
   base: THREE.MeshLambertMaterial, id: number, time: { value: number },
   relief: GroundInputs['relief'] = null, deck: GroundInputs['deck'] = null,
   dig = false, photo: GroundInputs['photo'] = null, sheltered = false,
-  seasonal = true, raster: GroundInputs['raster'] = null,
+  seasonal = true, raster: GroundInputs['raster'] = null, upright = false,
 ) {
   // (The kerbs, stairs and rails can shine: closeRoughness.)
   const glossy = id === 18 || id === 20 || id === 21;
@@ -597,7 +597,7 @@ function groundMaterial(
   Object.assign(m, { side: base.side, depthWrite: base.depthWrite, depthTest: base.depthTest, transparent: base.transparent, opacity: base.opacity });
   const inputs = { relief, deck, photo, raster };
   const shade = (n: N, pattern: number, seasonal = true, day = false) => {
-    const g = groundGraph(pattern, time, inputs, dig, sheltered, seasonal, day);
+    const g = groundGraph(pattern, time, inputs, dig, sheltered, seasonal, day, upright);
     Object.assign(n, {
       colorNode: g.color, aoNode: g.ao, emissiveNode: g.emissive, normalNode: g.normal, ...(g.roughness ? { roughnessNode: g.roughness, metalnessNode: float(0) } : {}),
       maskNode: g.mask, rasterMap: raster?.texture, rasterBox: raster && boxOf(raster.box),
@@ -639,13 +639,13 @@ function heldMaterial(material: THREE.MeshLambertMaterial) {
   (material as unknown as MeshLambertNodeMaterial).positionNode = heldPosition;
   return material;
 }
-function groundGraph(id: number, time: { value: number }, { relief, deck, photo, raster }: GroundInputs, dig: boolean, sheltered: boolean, seasonal: boolean, day = false) {
-  const key = `${id} ${!!relief} ${!!relief?.sky} ${!!deck} ${!!deck?.mask} ${!!photo} ${!!raster} ${dig} ${sheltered} ${seasonal} ${day}`;
+function groundGraph(id: number, time: { value: number }, { relief, deck, photo, raster }: GroundInputs, dig: boolean, sheltered: boolean, seasonal: boolean, day = false, upright = false) {
+  const key = `${id} ${!!relief} ${!!relief?.sky} ${!!deck} ${!!deck?.mask} ${!!photo} ${!!raster} ${dig} ${sheltered} ${seasonal} ${day} ${upright}`;
   let byKey = groundGraphs.get(time);
   if (!byKey) groundGraphs.set(time, (byKey = new Map()));
   let graph = byKey.get(key);
   if (graph) return graph;
-  const g = groundColor(id, timeOf(time), !!relief, deck ? !!deck.mask : null, dig, !!photo, sheltered, seasonal).toVar();
+  const g = groundColor(id, timeOf(time), !!relief, deck ? !!deck.mask : null, dig, !!photo, sheltered, seasonal, upright).toVar();
   // Open water: its waves' slope, shared by the lighting and by what it mirrors.
   const wp = vec2(positionWorld.x, positionWorld.z.negate());
   const isWater = id === 10 || id === 17, quietWater = id === 17;
@@ -694,7 +694,8 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
   return graph;
 }
 // deck: null off the bridges and out of the tunnels, else whether its level has a mask.
-function groundColor(id: number, time: N, relief: boolean, deck: boolean | null, dig: boolean, photo: boolean, sheltered: boolean, seasonal: boolean) {
+// `upright`: a wall at a step, its pattern laid along the face and up it (patterned in shading.ts).
+function groundColor(id: number, time: N, relief: boolean, deck: boolean | null, dig: boolean, photo: boolean, sheltered: boolean, seasonal: boolean, upright = false) {
   return Fn(() => {
     const w = positionWorld.toVar();
     const wp = vec2(w.x, w.z.negate()).toVar();
@@ -702,7 +703,8 @@ function groundColor(id: number, time: N, relief: boolean, deck: boolean | null,
       If(w.y.greaterThan(uCut.y).and(distance(w.xz, uCut.xz).lessThan(uCut.w)), () => { Discard(); });
       if (deck) If(tileTexture('mask', wp).r.lessThan(0.5), () => { Discard(); });
     }
-    const c = vec3(photo ? tileTexture('photo', wp).rgb : pattern(id, vec3(materialColor), wp, time, seasonal)).toVar();
+    const at = upright ? vec2(dot(w.xz, normalize(vec2(normalWorldGeometry.z.negate(), normalWorldGeometry.x).add(1e-6))), w.y) : wp;
+    const c = vec3(photo ? tileTexture('photo', wp).rgb : pattern(id, vec3(materialColor), at, time, seasonal)).toVar();
     // Hill shading and the broad variation (broad), baked together for a tile.
     if (relief) c.mulAssign(tileTexture('relief', wp).r);
     else c.mulAssign(fbm(wp.mul(0.004)).mul(0.14).add(0.93));

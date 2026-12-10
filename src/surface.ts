@@ -325,7 +325,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
     });
   }
   const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: THREE.DoubleSide, depthWrite: false, depthTest: false }), PATTERN[l.pattern ?? 'flat'], time, relief, null, true, photo, false, true,
-    raster && l.raster ? { texture: raster, box: l.raster.box } : null);
+    raster && l.raster ? { texture: raster, box: l.raster.box } : null, !!l.wall);
   if (l.blend !== null && l.blend !== undefined) { mat.blending = THREE.CustomBlending; mat.opacity = l.blend; }
   // Seen from behind, a wall would be drawn over the ground above it.
   if (l.wall || l.oneSided) mat.side = THREE.FrontSide;
@@ -345,6 +345,8 @@ export function groundSamples(time: { value: number }) {
   const relief = { texture, box: [0, 0, 1, 1] };
   const layers: GroundLayer[] = Object.keys(PATTERN).map((pattern, order) => ({ order, geometry: plane(pattern), color: '#ffffff', pattern, blend: null }));
   layers.push({ order: layers.length, geometry: plane(), shade: 0.5 });
+  // The walls at the steps (ground.ts, stepWalls).
+  for (const pattern of ['slabs', 'concrete']) layers.push({ order: layers.length, geometry: plane(pattern), color: '#ffffff', pattern, blend: null, wall: true });
   if (roadRasterEnabled()) {
     const raster: RoadRaster = { box: [0, 1, 1, 0], w: 1, h: 1, cells: new Uint8Array([255]) };
     layers.push({ order: layers.length, geometry: plane(), color: '#ffffff', pattern: 'asphalt', raster });

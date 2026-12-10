@@ -1,0 +1,201 @@
+# The road model and the road gate
+
+read_when: changing how street surfaces are built (`pipeline/tin_tiles.py`,
+`pipeline/road_model.py`), deploying map data, or chasing a dip, pit or crease in a street.
+
+Written 5 December 2026, after the owner found three broken places on 4 December
+(Sekaninova over Na Slupi, Sokolská and Legerova over the underpass, the Mozartova ramps
+at the Mrázovka tunnel) and the AI council (topics 5 and 6) advised: a gate first, then a
+solver.
+
+## The road gate
+
+`node scripts/road-gate.mjs praha` runs the road check (`check-road-flatness.mjs`, with
+the reported places in `scripts/road-places.json`) and `check-bridge-decks.mjs`, and
+compares what they find with `deploy/road-baseline-praha.json`, the live map's own
+findings. Places within 40 m are one place. It blocks (exit 1) when:
+
+- a car street has a new place over a hard limit, or a known one is worse by more than a
+  quarter of the limit;
+- a deck end hangs off its street, or a tunnel is too steep or off its line, on a car
+  street (on a footway it is only listed);
+- the checks walk fewer streets, decks, tunnels or line kilometres than the baseline did
+  (more than 0.1 % fewer streets, 0.2 % fewer decks or kilometres, any tunnel), or no
+  longer count one of them;
+- a reported place gets worse by more than a quarter of a limit, even under it.
+
+A baseline finding excuses only the same measure on the same kind of way at the same
+level, on the same street within 120 m: a footbridge's join, or a deck's break over a
+street, doesn't excuse a car street under it, and a twin carriageway's steep tunnel 26 m
+away didn't excuse Průmyslová's other one going from 15 % to 95 %. Only a street the
+baseline didn't walk (split or renumbered; the baseline keeps a hash of every street it
+walked) is matched by place, by any finding within 40 m. A `walk:` edge is never a car street, whatever its highway tag. A baseline
+written by an older gate, without those, is refused: write it again with
+`--write-baseline` (the committed `deploy/road-baseline-praha.json` is one, from before
+5 December, and needs writing again from the live map before the next deploy).
+
+The road check lists every place over half a limit on a street, 40 m apart, not only its
+worst (`peaks` in its report), and the gate takes each as a finding: mending a street's
+worst place no longer shows up as the street getting worse where its next place was.
+
+`deploy-cloudflare-beta.sh` and `upload-data.sh` run it before anything is uploaded.
+`ROAD_GATE_ACCEPT="why"` lets one map through (logged in `deploy/road-gate-accepted.tsv`,
+by `upload-data.sh` once the upload is checked, and by the beta script);
+`scripts/road-gate-allow.json` lets a reviewed place through for good. After an upload
+that passed, the baseline is written again from that map, with its version; after one let
+through, the baseline stays as it was, so the next map is still held to the roads this one
+was let off. `deploy-cloudflare.sh` refuses a map version that neither wrote the baseline
+nor was let through. `--md` writes the report with a
+review queue (the worst 50 of each kind), `node --test scripts/test-road-gate.mjs` checks
+the gate on made-up reports.
+
+`node scripts/check-tin-seams.mjs praha --tiles … --vs <other data dir>` samples every seam
+between two tiles' ground meshes from both sides and lists where they differ by more than
+10 cm, on car streets or not, and which of those are new against another build: over
+10 cm where it was under, or grown by more than a centimetre.
+
+## The road model
+
+`uv run tin_tiles.py praha --road-model` solves the car streets' carriageways (and the
+paved ground within 5 m of them) as one smooth surface fitted to the scans, instead of
+the city pass held or let go patch by patch. The docstring of `pipeline/road_model.py`
+has the steps; in short, on a 1 m grid per tile:
+
+1. Walls (surveyed, or both scans rising a metre within a metre) cut the road into
+   sheets solved apart. Only an edge's stretches on the ground count: one that rises onto
+   a deck partway (its `levels`, 5. května over Kongresová) is a deck from there on.
+2. A first surface from where the bare-earth LiDAR and IPR's surface model (DSM) agree.
+3. Each cell measured by the LiDAR if it is near that surface, else by the DSM (a deck
+   the map has as ground, a road over an underpass), else not at all.
+4. A robust, lopsided thin-plate fit: things above the road (cars, hedges) count for
+   little, planes cost nothing, pits and crests do. Bridge landings hold the city pass.
+5. The change is whole within 5 m of a cell something measured and fades out over the
+   next 15 m: a stretch the scans don't see (under trees, past the DSM's edge) is held
+   only by the bending, and each tile's solve there depends on its margin, so two tiles
+   disagreed at their seam. 20 m is the tiles' margin, so both see the same measurements.
+6. The change, interpolated back onto the 0.5 m grid at exactly the solved cells, fades
+   out over 4 m on the ground beside the road; none of it is carried in under a deck.
+
+Guards: a sheet under 100 m² or with almost nothing seen keeps the rules' surface; the
+road is never lowered by more than 2 m (the passage through Vyšehrad's walls would
+otherwise become a 14 m trench). The ground under the map's decks isn't solved: under a
+bridge's outline or a way on a deck (a street, path or track with `bridge` or a level, out
+to a metre past its width), both scans can see the deck, and the first full build lifted
+Kongresová under 5. května and the Barrandov bridge's slip roads up to it.
+
+Last, on the finished ground of each tile and its margin (after the blends back to the
+city pass near walls and outlines), `road_model.accept` keeps a patch of change only if no
+car street gets worse anywhere on its line by more than a quarter of a limit in any of
+the road check's measures (step, bump, lean, ridge, twist, the three waves) or in the
+ride's bend over 3 m, taken as the road check takes them, on lines a metre apart from edge
+to edge. A place that got worse is charged to the patches it reads whose taking back
+would mend it (or to all of them, if none alone would), then the street is measured again
+with those put back, until nothing is worse for a patch still kept. A patch is the change
+over 15 cm and 2 m round it, put back whole, so it leaves no step. The smaller change
+outside the patches (over 5 mm) is judged too: where taking it back mends a place, or no
+patch is near the place, it is put back there (the measure's reach round the place,
+fading in again over 3 m). A patch that moves the
+ground at a car street's deck end by more than 25 cm is put back too: the deck's end was
+pinned to the ground as it was, and stays there. (`--deck-joins`, a trial for terrain
+built with `ipr_terrain.py --scan-deck-ends`: measured against the deck's height in
+`.levels.bin` instead.) This is the gate's own rule, applied per
+patch, so a fix in one place can't buy a break in another. Mozartova's
+ramps are a case: their patch smooths the rides but leans the link more, and is put back.
+
+With `--road-refused`, tiles agree at their seams: each writes the patches it put back
+(`whole`), the small change it put back (`gone`) and the patches it kept (`kept`), over its
+margin too, to `road-refused/r<round>/` in the work folder, and every tile that kept a
+patch a neighbour put back is built again with the neighbour's put back as well, in rounds
+until none is left (usually one or two more rounds, for a few tiles). A neighbour's
+patches go back whole; its small change goes back only where it lies, and takes no patch
+with it. Each round reads only the last round's folder, which nothing writes while it
+runs, so a tile's result doesn't depend on which neighbour finished first. Tiles still at
+odds after eight rounds fail the build (exit 3, once everything is written).
+
+(Until 6 December the snapshot held what was put back with the fade round the small
+change, `back > 0.5`. Read back as put back, it grew by a cell and a half every round and
+into the neighbours' patches, so the rounds never settled: 33 tiles still at odds after
+four in the full build of 5 December. Council topic 11.)
+
+A run over some tiles (`--tiles`, `--stale`) keeps the other tiles' snapshots from the
+last run as round 0: what they kept and put back is in their meshes, and the tiles built
+now have to agree with it. A tile next to them that turns out at odds is built again too,
+if the work folder's target has it. Such a run's work folder must hold the record of the
+whole map (`tin_record`): a fresh work folder knows only the tiles built in it, and the
+map's index then lists only those as meshed.
+
+Each tile's report lists moves over 2 m in its own square, raised or lowered, before the
+2 m limit on lowering (`road_big`: local x, y, change, cells), and the patches put back
+(`road_refused`, `road_refused_cells`, `road_refused_seam` for those put back for a
+neighbour, `road_rest_back` for the cells of small change put back, and the five largest in `road_refused_worst`: cells, how much worse in limits,
+local x, y, the measure, its value before and after over its limit) to look at.
+
+The ride scenario `reported-road-rides` drives the reported streets and two healthy
+ones and checks `bend`, the sharpest change of grade over 3 m driven (healthy streets
+about 0.01 /m, limit 0.03).
+
+## Road ribbons
+
+`uv run tin_tiles.py praha --road-model --road-ribbons` (a trial, `road_ribbons.py`) fits
+each car street on the ground along its own line instead of patch by patch. A street is a
+ribbon: at every metre along it, a height and a crossfall, read kerb to kerb (the
+survey's kerbs) from the LiDAR, or from IPR's surface model where the LiDAR is off the
+street, as over a footway underpass whose floor the bare-earth scan has. Readings above
+the surface (parked cars) count for less. All the streets round a tile, 80 m past it,
+are solved together in one fit, so a junction is one surface, two stretches meeting at a
+node meet at one height, and neighbouring tiles fit their seam alike. A stretch's end at
+a deck is pinned to the deck's level when that lies within 1.5 m of the fit.
+
+The ribbons are applied last, after the ground rules and the road model's patches, so
+they are the final word on the carriageways. What else they change:
+
+- the ground 6 m beside a street moves with it (fully for the first metre), ramped back
+  at 0.5 m a metre at most, but not where that takes it further from the LiDAR: the
+  floor of a cutting beside the street stays down;
+- a wall beside the street stops that change;
+- an outline across the carriageway is levelled;
+- over a tunnel beside the street (a footway's underpass reaching past the kerb), the
+  ground is the street's height out to the tunnel's mouth, where IPR's surface model sees
+  it there too (the LiDAR there is the underpass's floor). The ground beside that takes
+  only the carriageway's own change.
+
+Each metre of a street reads its own width: stepped out along it to the edge of the
+carriageway as the tiles draw it (the technical map's surveyed surface kerb to kerb, the
+lay-bys with it; the map's width where the survey has nothing), at most 4 m past the
+map's kerb. In a junction a street keeps the map's width, since the surface runs on along
+the crossing street there. Against one width per street it changed little (the edge
+samples on the pavement were a kerb's height off at worst): the streets sit a few
+millimetres closer to the LiDAR. `ribbons(..., survey=False)` keeps the map's widths.
+
+Each tile applies the ribbons over its margin too (20 m round it) and keeps its own
+cells: two tiles fitting a street the same way then also meet at their seam. Applied
+within the tile alone, the ground at its edge came from before the ribbons in one tile
+and after them in the next (seams over 0.1 m on car streets 600 → 115 in the December
+city builds).
+
+A cell inside the kerbs keeps its ground where both scans lie a metre or more off the
+ribbon: there the survey's kerb reaches onto a terrace (Palackého, Mezi Vodami).
+
+The surface model isn't read under the map's decks, nor under anything on a deck, out to
+its surveyed kerbs and 1.5 m more. Under the Mozartova flyover it sees the deck, and
+lifted the street 3.5 m. There, the LiDAR alone stands for the street.
+
+Window builds of December 2026 (road check near each place, hard-limit findings without
+and with ribbons) are in `docs/evidence/road-builds/ribbons.md` (local).
+
+What it doesn't do yet: the Mozartova ramps' deck ends still hang over their streets
+(`structures.py`: each ramp's bridge, levels 2 and 3, runs into the Mrázovka tunnel
+through a piece of street 1.1–1.2 m long the map has on the ground, 8041773714→2197207
+and 8041773715→7407667888, so its end is pinned to the ground 10–17 m away), the slabs and cliffs beside the road at Mozartova are outside the
+road's 5 m, and seams between tiles aren't solved together (each tile solves its margin
+too, so they mostly agree). Decks whose ends `structures.py` pinned to sunk ground (the
+Barrandov bridge's ramp, 5. května's end over Kongresová, Jižní spojka) stay sunk: the road
+model raises the road to what the scans and IPR's bridges agree on, and the patch is put
+back for the join it opens at the deck's end. They need the deck's end raised with it, in
+the terrain build. `ipr_terrain.py --scan-deck-ends` (a trial, off) pins such an end to
+where the LiDAR and the DSM agree past it; on its own it made deck joins worse (Barrandov
+10 m, Jižní spojka 4.9 m, 6 December), because the deck moved and the road onto it didn't:
+deck and approach have to move together (council topic 10). A road the map has on the ground under another road it also has
+on the ground (no deck tagged, no outline) can't be told apart from a deck the map has as
+ground (Sekaninova) by the scans alone; `accept` keeps the lower road where lifting it
+would break a street.

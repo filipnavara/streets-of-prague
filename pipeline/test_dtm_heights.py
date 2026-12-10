@@ -117,6 +117,21 @@ class SurveyVertexTests(unittest.TestCase):
         self.assertEqual(points[0, 2], 194.2)
         self.assertEqual(points[-1, 2], 191.0)
 
+    def test_between_vertices_under_the_scan_moved_up(self):
+        # Lidická at Palackého most: a line from a vertex on the street (195.8 m) straight
+        # to one on the ground under the bridge (190.8 m) 68 m on, both on the scan; the
+        # street between is at 197 m, and the line's points there cut 4 m under it.
+        def scan(xs, ys, reach):
+            lo = np.where(xs < 60, 196.9, 190.8)
+            return lo, lo + 0.2
+        counts = {}
+        points, _ = dh._survey_points([np.array([(0, 0, 196.9), (68, 0, 190.8)], dtype=float)],
+                                      Identity(), lambda p: np.full(len(p), 196.0), None, scan, counts)
+        street = points[points[:, 0] < 59]
+        self.assertGreater(street[:, 2].min(), 196.9 - dh.OFF_SCAN - 1e-6)
+        self.assertAlmostEqual(points[-1, 2], 190.8)
+        self.assertGreater(counts.get("off_scan_between", 0), 0)
+
     def test_over_the_scan_kept(self):
         # An elevated road surveyed as ground: left as it was (its bridge's joins need it).
         scan = lambda xs, ys, reach: (np.full(len(xs), 200.0), np.full(len(xs), 200.4))  # noqa: E731
@@ -279,6 +294,19 @@ class UnderpassTests(unittest.TestCase):
         for j in (7, 8):  # (32, 28) and (32, 32): not 196.3, a pit
             self.assertAlmostEqual(float(tiles[0, 0][j, 8]), 200.0, delta=0.3)
 
+    def test_a_street_over_a_footway_tunnel_isnt_put_back_on_the_scans_floor(self):
+        # Jeremiášova by Stodůlky: the bare-earth LiDAR reads the underpass's floor under the
+        # street too, flat, and the street's points over it went back down to it after the
+        # street rules (scan_held, which leaves the tunnels alone): a trench 4 m deep across
+        # both carriageways. The points on a street crossing over a tunnel are marked apart.
+        x_of = lambda i: i * 4.0  # noqa: E731
+        points = np.array([[32.0, 10.0, 200.0]])
+        _, tunnelled, over = dh._sunk_in_tunnels(points, [(shapely.LineString([(2, 30), (62, 30)]), 4.0)], (17, 17), x_of, x_of, 4.0,
+                                                 streets=[(LineString([(32, 0), (32, 64)]), 4.0)])
+        self.assertTrue(over[7, 8] and over[8, 8])  # (32, 28), (32, 32): on the street over it
+        self.assertFalse(tunnelled[7, 8] or over[7, 2])  # (8, 28): in the tunnel's cutting beside the street
+        self.assertTrue(tunnelled[7, 2])
+
 
 class DeckKerbTests(unittest.TestCase):
     """A road in a cutting under an overpass, one surveyed surface (the D0 under Na
@@ -347,6 +375,36 @@ class DeckKerbTests(unittest.TestCase):
                 self.assertGreater(float(tiles[0, 0][8, 8]), 207.0)  # (32, 32)
                 tiles[0, 0] = np.full((17, 17), 200.0, dtype=np.float32)
         self.assertAlmostEqual(float(tiles[0, 0][8, 8]), 200.0, delta=0.3)
+
+    def test_a_deck_between_two_bridge_outlines_is_still_a_deck(self):
+        # Na Botiči under the railway at Michle: the decks' edges surveyed along the street,
+        # 9 m over its kerbs, and OSM's two outlines with a gap between them. With no kerb
+        # of the deck's surface on the ground, those in the gap were carried, and the
+        # street under them a ridge.
+        tiles = {(0, 0): np.full((17, 17), 200.0, dtype=np.float32)}
+        lines = [[(2, y, 200), (62, y, 200)] for y in (10, 54)] + [[(2, y, 209), (62, y, 209)] for y in (24, 40)]
+        polys = [box(2, 10, 62, 54), box(2, 24, 62, 40)]
+        bridges = [box(0, 20, 22, 44), box(42, 20, 64, 44)]
+        flat = lambda xs, ys, reach: (np.full(len(xs), 200.0, dtype=np.float32), np.full(len(xs), 200.0, dtype=np.float32))  # noqa: E731
+        with patch.object(dh, 'survey', return_value=(polys, [np.array(c, float) for c in lines], [])), \
+                patch.object(dh, 'SURVEY_REACH', 1e9), patch.object(dh, 'SURVEY_GONE', 2e9):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           bridges=bridges, scan=flat, streets=[(LineString([(0, 32), (64, 32)]), 22.0)])
+        self.assertGreater(out['over_kerbs'], 0)
+        self.assertAlmostEqual(float(tiles[0, 0][8, 8]), 200.0, delta=0.3)  # (32, 32)
+
+    def test_a_viaduct_running_on_from_a_bridge_s_end_keeps_its_kerbs(self):
+        # Jižní spojka over the tram and busway at Michle: the deck's edges run on past the
+        # outline's end, and those kerbs have the deck on one side only.
+        xs = np.arange(0.0, 31.0, 2.0)
+        points = np.array([(x, y, 209.0) for y in (0.0, 14.0) for x in xs])
+        deck = points[:, 0] <= 20
+        up = ~deck
+        self.assertTrue(dh._carried(points, up, np.zeros(len(points), bool), deck)[up].all())
+        # (With a second outline from x = 30 on, those between the two are the deck's.)
+        gap = (points[:, 0] > 20) & (points[:, 0] < 30)
+        deck = ~gap
+        self.assertFalse(dh._carried(points, gap, np.zeros(len(points), bool), deck)[gap].any())
 
     def test_a_street_climbing_onto_a_viaduct_the_map_does_not_draw_keeps_its_kerbs(self):
         # Its kerbs rise from 200 m to 206 m, 10 %, and leave the scan (200 m) at x = 32.
@@ -600,6 +658,90 @@ class FloorTests(unittest.TestCase):
         self.assertAlmostEqual(float(after[1, 6]), 201.0, delta=0.01)
         self.assertAlmostEqual(float(after[1, 5]), 201.0, delta=0.01)
         self.assertAlmostEqual(float(after[1, 8]), 200.0, delta=0.01)
+
+
+class PortalFaceTerraceTests(unittest.TestCase):
+    """A way coming east out of a hill (205 m from x = 36, 200 m below it) onto a car
+    street running north-south at x = 28, 8 m wide: the wall across its mouth has its
+    terrace on the street's side."""
+
+    def build(self, walk):
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        tiles = {(0, 0): np.where(xs >= 36, 205.0, 200.0).astype(np.float32)}
+        kerbs = [[(x, y, 200) for y in range(0, 65, 8)] for x in (24, 32)]
+        with patch.object(dh, 'survey', return_value=([box(24, 0, 32, 64)], [np.array(c, float) for c in kerbs], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(28, -10), (28, 74)]), 4.0)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 3.0, walk)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        return tiles[0, 0], out
+
+    def test_a_footways_forecourt_leaves_the_street_out(self):
+        # Mezi Vodami: an underpass's forecourt took in the carriageway beside it and bent
+        # it 2 m.
+        after, out = self.build(True)
+        self.assertEqual(out['portal_faces'], 1)
+        self.assertGreater(out['terrace_off_streets_m2'], 0)
+        self.assertEqual(out['wall_tops'], 0)  # (no strip on top, like a road tunnel's)
+        np.testing.assert_allclose(after[:, 6:9], 200.0, atol=0.01)  # x = 24 … 32
+
+    def test_a_road_tunnels_terrace_is_behind_its_face_clear_of_the_street_in_front(self):
+        _, out = self.build(False)
+        self.assertEqual(out['portal_faces'], 1)
+        self.assertEqual(out['terrace_off_streets_m2'], 0)
+
+
+class StreetOverATunnelTests(unittest.TestCase):
+    """A road tunnel coming east out of a hill (205 m from x = 36, 200 m below it), and a
+    car street in a cutting at 203 m crossing over it 6 m behind its mouth, north-south
+    between x = 38 and x = 46."""
+
+    def test_only_the_tunnels_own_street_takes_the_tops_heights(self):
+        # Florenc: a primary link crossing over a service road's tunnel was lifted where it
+        # came within REACH of the mouth's wall and stepped 3-4 m where it left.
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        tiles = {(0, 0): np.where(xs >= 36, 205.0, 200.0).astype(np.float32)}
+        kerbs = [[(x, y, 203) for y in range(0, 65, 8)] for x in (38, 46)]
+        with patch.object(dh, 'survey', return_value=([box(38, 0, 46, 64)], [np.array(c, float) for c in kerbs], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(42, -10), (42, 74)]), 4.0)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 5.0, False)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        self.assertEqual(out['portal_faces'], 1)
+        np.testing.assert_allclose(tiles[0, 0][1:16, 10:12], 203.0, atol=0.01)  # x = 40, 44
+        self.assertGreater(out['terrace_off_streets_m2'], 0)  # (and it isn't in the terrace on top)
+
+    def test_a_street_over_the_tunnels_own_keeps_its_ground(self):
+        # Komořanská over the Komořany tunnel: the tunnel's own road runs on under it, and
+        # where the two overlap the terrace on top took the crossing street too, leaning
+        # it 32 % (December 2026).
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        tiles = {(0, 0): np.where(xs >= 36, 205.0, 200.0).astype(np.float32)}
+        kerbs = [[(x, y, 203) for y in range(0, 65, 8)] for x in (38, 46)]
+        with patch.object(dh, 'survey', return_value=([box(38, 0, 46, 64)], [np.array(c, float) for c in kerbs], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(42, -10), (42, 74)]), 4.0), (LineString([(0, 32), (64, 32)]), 2.5)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 5.0, False)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        self.assertEqual(out['portal_faces'], 1)
+        np.testing.assert_allclose(tiles[0, 0][1:16, 10:12], 203.0, atol=0.01)  # x = 40, 44
+
+    def test_a_street_over_the_mouth_comes_up_to_its_own_level(self):
+        # Komořanská over the Komořany tunnel: the terrain model's cells on its
+        # carriageway beside the face read part of the mouth's cutting, 2 m low, and with
+        # no face lifting a crossing street they stayed as dips across it (December 2026).
+        ys, xs = np.mgrid[0:17, 0:17] * 4.0
+        grid = np.where(xs >= 36, 205.0, 200.0).astype(np.float32)
+        grid[7:10, 10] = 203.0  # x = 40, y = 28-36: the cutting's edge on the street
+        tiles = {(0, 0): grid}
+        with patch.object(dh, 'survey', return_value=([], [], [])):
+            out = dh.apply('test', None, Identity(), tiles, 16, 4.0, 0, 0, None, {(0, 0): box(0, 0, 64, 64)},
+                           streets=[(LineString([(42, -10), (42, 74)]), 4.0)],
+                           portals=[(LineString([(33, 32), (64, 32)]), 5.0, False)],
+                           scan_levels=False, level_across=False, no_feather=True)
+        self.assertEqual(out['portal_faces'], 1)
+        np.testing.assert_allclose(tiles[0, 0][7:10, 10], 205.0, atol=0.05)
+        self.assertLessEqual(tiles[0, 0][:, 10:12].max(), 205.01)  # and no higher
 
 
 if __name__ == '__main__':

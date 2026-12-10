@@ -1,0 +1,393 @@
+// Where the cars drive across a street: how wide its carriageway is and where its middle
+// lies, in metres from the edge's OSM centre line (positive to the right, the way the edge
+// runs). One rule for the traffic lanes (network.ts, laneOffset) and the lane paint
+// (ground.ts, roadPaint and turnArrows), so the cars keep to the lanes painted for them.
+//
+// OSM's line is often not in the middle of the street: at Na Petynce it runs 2.3 m from
+// the middle, and the cars drove with their wheels on the pavement. Where the survey has
+// the kerbs (pipeline/kerbs.py, `kerb`: [right, left]), the carriageway lies between them,
+// less the room the cars OSM says park along them take (`park`). A one-way street of
+// several lanes keeps its lanes against the right kerb instead, so one that OSM splits
+// where it gains a lane on the left keeps its lines (Sokolská: three lanes, then four).
+//
+// The kerbs are one figure for the whole edge, and OSM's line drifts across many streets
+// (at Na Petynce from 3.2 m off the middle at one end to 0.1 m at the other). So where the
+// technical map's carriageway (the tiles' `road` and `sett` surfaces, which the ground is
+// drawn from) lies under the line, the middle is measured across the street every few
+// metres instead (surveyedCarriageway): the edge gets a `carriageway`, its middle line,
+// which the lanes and the paint follow. Parking comes off each side there at the usual
+// depth for its kind (PARKED): OSM's tags, or TSK's surveyed bays along the kerb, used
+// only for where they lie and how they stand, since they are drawn less exactly.
+//
+// A middle further than LANE_SHIFT from OSM's line, or kerbs much further apart than the
+// street is wide, are not this street's kerbs (a lay-by, a square or a car park beside it,
+// a service road measured against a main road's kerbs): there OSM's line stays the
+// middle, as it does where the survey is missing a kerb.
+import type { Point2, Polygons } from './map/geo.ts';
+
+export const PARKED: Record<string, number> = { parallel: 2, diagonal: 5, perpendicular: 5 }; // m (pipeline/kerbs.py)
+export const LANE_SHIFT = 2.5; // m
+const WIDER = 2 * LANE_SHIFT; // m: kerbs at most this much further apart than the street is wide
+
+// A street's carriageway as surveyed along it: its middle line (`pts`, from the edge's
+// start to its end; absent on a piece clipped for paint whose own line is that already),
+// its usual width and how far its middle usually lies right of OSM's line (medians).
+// (`kerbs`: how far the surveyed asphalt reaches from the measured middle, right and
+// left, parking bays included: room to swerve into where a bay stands empty.)
+// (`stretches`: where the street narrows or widens along itself enough to matter to two
+// vehicles meeting on it (stretchesOf): from which of the points of `pts` each begins, and
+// its width. Absent where the width stays wide enough all along.)
+export interface Carriageway { pts?: Point2[]; width: number; middle: number; kerbs?: [number, number]; stretches?: Stretch[] }
+export interface Stretch { from: number; width: number }
+
+// m: narrower than this between the parked cars, two vehicles meeting on a two-way street
+// may not get past each other (a bus and a car, at 5 m), or only slowly (narrowRuns.ts).
+export const MEET_WIDTH = 5.6;
+
+export interface CarriagewayEdge {
+  width: number;
+  lanes?: number | null;
+  oneway?: boolean;
+  kerb?: [number | null, number | null];
+  park?: [string | null, string | null];
+  carriageway?: Carriageway;
+}
+
+// The driving width: OSM's, or less where the surveyed kerbs stand closer together than
+// that (Pod křížkem is mapped 8 m wide between kerbs 5 m apart), or the surveyed width
+// where the street has one. Kerbs further apart than OSM's width take in a parking lane
+// or a bay, so they don't widen it.
+export function carriagewayWidth(e: CarriagewayEdge) {
+  return measure(e).width;
+}
+
+// The middle of the carriageway from OSM's line, positive to the right. Both directions
+// of a two-way street take the same one, from their kerbs together (`twin`: the edge the
+// other way): each has the kerbs measured along its own line, and they differ a little,
+// now and then by a metre or more.
+export function carriagewayMiddle(e: CarriagewayEdge, twin?: CarriagewayEdge | null) {
+  const own = middleOf(e);
+  return twin && !e.oneway && !twin.oneway ? (own - middleOf(twin)) / 2 : own;
+}
+
+// Each edge's twin among `edges`: the one from its end back to its start, on a two-way street.
+export function twinsOf<T extends CarriagewayEdge & { u: string; v: string }>(edges: T[]) {
+  const by = new Map<string, T>();
+  for (const e of edges) if (!e.oneway) by.set(`${e.u}>${e.v}`, e);
+  return (e: T) => (e.oneway ? null : by.get(`${e.v}>${e.u}`) ?? null);
+}
+
+const middleOf = (e: CarriagewayEdge) => measure(e).middle;
+
+function measure(e: CarriagewayEdge) {
+  if (e.carriageway) return e.carriageway;
+  const [k0, k1] = e.kerb ?? [null, null];
+  const W = k0 != null && k1 != null ? Math.min(e.width, k0 + k1) : e.width;
+  const plain = { width: W, middle: 0 };
+  if (k0 == null) return plain;
+  const right = k0 - (PARKED[e.park?.[0] ?? ''] ?? 0);
+  if (e.oneway && (e.lanes ?? 1) >= 2) {
+    if (Math.abs(right - W / 2) > LANE_SHIFT) return plain;
+    return { width: W, middle: right - W / 2 };
+  }
+  if (k1 == null) return plain;
+  const left = k1 - (PARKED[e.park?.[1] ?? ''] ?? 0), middle = (right - left) / 2;
+  if (Math.abs(middle) > LANE_SHIFT || right + left > W + WIDER) return plain;
+  return { width: W, middle };
+}
+
+// The lines and paint that follow a street's middle: its middle line with no offset where
+// the survey gives one, OSM's line and the middle's offset from it otherwise.
+export function middleLine(e: CarriagewayEdge & { pts: Point2[] }, twin?: CarriagewayEdge | null): { pts: Point2[]; middle: number } {
+  return e.carriageway ? { pts: e.carriageway.pts ?? e.pts, middle: 0 } : { pts: e.pts, middle: carriagewayMiddle(e, twin) };
+}
+
+// Measures the streets in `list` that `measured` doesn't have yet (by edge id: both
+// directions of a two-way street take one measurement), from the survey of the tiles
+// round them. A street not well inside `box`, the tiles the survey covers, isn't
+// measured (null): its surface may go on beyond them.
+const MARGIN = 20; // m
+type Measurable = Parameters<typeof surveyedCarriageway>[0] & { id: string; u: string; v: string };
+export function measureStreets(list: Measurable[], survey: { roads: Polygons; bays: Polygons; box: [number, number, number, number] },
+  measured: Map<string, Carriageway | null>) {
+  const by = new Map(list.map((e) => [`${e.u}>${e.v}`, e])), [x0, y0, x1, y1] = survey.box;
+  let sides: Survey | undefined;
+  for (const e of list) {
+    if (measured.has(e.id)) continue;
+    const twin = e.oneway ? null : by.get(`${e.v}>${e.u}`);
+    const inside = e.pts.every(([x, y]) => x > x0 + MARGIN && x < x1 - MARGIN && y > y0 + MARGIN && y < y1 - MARGIN);
+    const c = inside ? surveyedCarriageway(e, sides ??= new Survey(survey.roads, survey.bays)) : null;
+    measured.set(e.id, c);
+    if (twin && !twin.oneway && !measured.has(twin.id)) measured.set(twin.id, c && reversed(c));
+  }
+}
+
+// The same carriageway seen from the edge the other way.
+export function reversed(c: Carriageway): Carriageway {
+  const out: Carriageway = { pts: c.pts && [...c.pts].reverse(), width: c.width, middle: -c.middle, kerbs: c.kerbs && [c.kerbs[1], c.kerbs[0]] };
+  if (c.stretches && c.pts) {
+    const n = c.pts.length, st = c.stretches;
+    // (Each begins where the one after it ended, counted from the other end.)
+    out.stretches = st.map((_, k) => st[st.length - 1 - k]).map((x, k) => ({ from: k ? n - 1 - st[st.length - k].from : 0, width: x.width }));
+  }
+  return out;
+}
+
+// The stretches of a street (widths `w` at `s` m along it) that differ in width enough to
+// matter to two vehicles meeting there: where it is narrower than MEET_WIDTH for at least
+// NARROW_LEAST m (with the gaps between such places shorter than a car could wait in taken
+// in too, and a sample either side to be sure), cut into pieces whose widths lie within
+// NARROW_SPREAD of each other, each as wide as its narrowest point; and the wide stretches
+// between them, each at its usual (median) width. Null where it isn't narrow anywhere: the
+// street keeps one width. (The surveyed widths come every 4 m, smoothed: a bollard or a
+// bay of two cars doesn't make a stretch.)
+const NARROW_LEAST = 12, NARROW_GAP = 20, NARROW_SPREAD = 0.4; // m
+export function stretchesOf(w: number[], s: number[]): Stretch[] | null {
+  const n = w.length, runs: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    if (w[i] >= MEET_WIDTH) continue;
+    let j = i;
+    while (j + 1 < n && w[j + 1] < MEET_WIDTH) j++;
+    if (s[j] - s[i] + STEP >= NARROW_LEAST) {
+      const last = runs[runs.length - 1];
+      if (last && s[i] - s[last[1]] < NARROW_GAP) last[1] = j;
+      else runs.push([i, j]);
+    }
+    i = j;
+  }
+  if (!runs.length) return null;
+  const out: Stretch[] = [], median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
+  const wide = (a: number, b: number) => { if (b >= a) out.push({ from: a, width: median(w.slice(a, b + 1)) }); };
+  let at = 0;
+  for (const [i0, i1] of runs) {
+    const a = Math.max(at, i0 - 1), b = Math.min(n - 1, i1 + 1);
+    wide(at, a - 1);
+    // The narrow place in pieces of much the same width, none shorter than NARROW_LEAST.
+    const pieces: [number, number][] = [];
+    for (let i = a; i <= b;) {
+      let j = i, lo = w[i], hi = w[i];
+      while (j + 1 <= b && Math.max(hi, w[j + 1]) - Math.min(lo, w[j + 1]) <= NARROW_SPREAD) { j++; lo = Math.min(lo, w[j]); hi = Math.max(hi, w[j]); }
+      pieces.push([i, j]);
+      i = j + 1;
+    }
+    const short = (p: [number, number]) => s[p[1]] - s[p[0]] + STEP < NARROW_LEAST;
+    for (let k = 0; pieces.length > 1 && k < pieces.length;) {
+      if (!short(pieces[k])) { k++; continue; }
+      const lo = (p: [number, number]) => Math.min(...w.slice(p[0], p[1] + 1)), m = lo(pieces[k]);
+      const into = k === 0 ? 1 : k === pieces.length - 1 ? k - 1 : Math.abs(lo(pieces[k - 1]) - m) <= Math.abs(lo(pieces[k + 1]) - m) ? k - 1 : k + 1;
+      const [p, q] = [pieces[Math.min(k, into)], pieces[Math.max(k, into)]];
+      pieces.splice(Math.min(k, into), 2, [p[0], q[1]]);
+      k = Math.max(0, Math.min(k, into) - 1);
+    }
+    for (const [i, j] of pieces) out.push({ from: i, width: Math.min(...w.slice(i, j + 1)) });
+    at = b + 1;
+  }
+  wide(at, n - 1);
+  return out;
+}
+
+// The surveyed surfaces round some streets, for measuring across them: the carriageway
+// (polygons, holes and all) and TSK's parking bays (their outer rings), with every side
+// of each ring filed in a grid, so a line across a street meets only the sides near it.
+const CELL = 8; // m
+interface Side { ax: number; ay: number; ex: number; ey: number; sign: number; poly: number }
+class Sides {
+  cells = new Map<number, Side[]>();
+  constructor(polys: Point2[][][]) {
+    for (let poly = 0; poly < polys.length; poly++) for (let k = 0; k < polys[poly].length; k++) {
+      const ring = polys[poly][k];
+      if (ring.length < 3) continue;
+      let area = 0;
+      for (let j = 0, m = ring.length - 1; j < ring.length; m = j++) area += ring[m][0] * ring[j][1] - ring[j][0] * ring[m][1];
+      // Inside the polygon lies left of a side on an anticlockwise outer ring, right of it on a hole.
+      const turn = Math.sign(area) * (k ? -1 : 1);
+      for (let j = 0, m = ring.length - 1; j < ring.length; m = j++) {
+        const [ax, ay] = ring[m], ex = ring[j][0] - ax, ey = ring[j][1] - ay, side = { ax, ay, ex, ey, sign: turn, poly };
+        const i0 = Math.floor(Math.min(ax, ax + ex) / CELL), i1 = Math.floor(Math.max(ax, ax + ex) / CELL);
+        const j0 = Math.floor(Math.min(ay, ay + ey) / CELL), j1 = Math.floor(Math.max(ay, ay + ey) / CELL);
+        for (let i = i0; i <= i1; i++) for (let jj = j0; jj <= j1; jj++) {
+          const key = i * 100003 + jj, list = this.cells.get(key);
+          if (list) list.push(side); else this.cells.set(key, [side]);
+        }
+      }
+    }
+  }
+
+  // Where the line from (px, py) along (rx, ry), from `from` to `to` m, crosses the rings:
+  // [distance, +1 going in or -1 coming out, polygon], in order along it.
+  across(px: number, py: number, rx: number, ry: number, from: number, to: number, out: [number, number, number][]) {
+    out.length = 0;
+    const seen = new Set<Side>();
+    for (let d = from; d <= to + CELL / 2; d += CELL / 4) {
+      const t = Math.min(d, to), list = this.cells.get(Math.floor((px + rx * t) / CELL) * 100003 + Math.floor((py + ry * t) / CELL));
+      if (!list) continue;
+      for (const s of list) {
+        if (seen.has(s)) continue;
+        seen.add(s);
+        const den = rx * s.ey - ry * s.ex;
+        if (Math.abs(den) < 1e-9) continue;
+        const wx = s.ax - px, wy = s.ay - py, at = (wx * s.ey - wy * s.ex) / den, u = (wx * ry - wy * rx) / den;
+        if (u >= 0 && u < 1 && at >= from && at <= to) out.push([at, Math.sign(s.ex * ry - s.ey * rx) * s.sign, s.poly]);
+      }
+    }
+    // (At a seam between two pieces of one surface, cut at a tile's edge, going in first.)
+    return out.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  }
+}
+
+export class Survey {
+  roads: Sides;
+  bays: Sides;
+  constructor(roads: Polygons, bays: Polygons) {
+    this.roads = new Sides(roads);
+    this.bays = new Sides(bays.map((rings) => rings.slice(0, 1)));
+  }
+}
+
+// How deep the cars stand from the kerb in a bay this wide across the street: a parallel
+// one (TSK's are mostly 2.0-2.2 m, and the cars stand in them as drawn), an angled one or
+// one straight in.
+const bayDepth = (across: number) => (across < 3 ? 2.1 : across < 4.75 ? 4.5 : PARKED.perpendicular);
+
+const STEP = 4, END = 6; // m: across the street this often, clear of its ends where other streets join
+const SHIFT = 5; // m: the furthest the surveyed middle may lie from OSM's line
+const SMOOTH = 2; // samples either side, for the running median and then the mean
+
+// The carriageway under a street's line, measured straight across it every STEP m: from
+// the surveyed surface's edge on one side to its edge on the other, less the parking along
+// each (`park`, or bays whose outer edge runs along the surface's edge, within a metre on
+// the street side or on the pavement), smoothed along the street. Null where under half
+// the street has the survey, or a bridge, a tunnel or a street too short to tell.
+export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: number | null; oneway?: boolean; park?: [string | null, string | null];
+  bridge?: boolean; tunnel?: boolean; levels?: [number, number][] }, survey: Survey): Carriageway | null {
+  const pts = e.pts;
+  if (e.bridge || e.tunnel || (e.levels?.length ?? 0) > 1 || pts.length < 2) return null;
+  // The points to measure at: the line's corners, and every STEP m between them.
+  const at: { x: number; y: number; s: number; rx: number; ry: number }[] = [];
+  let length = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], seg = Math.hypot(bx - ax, by - ay);
+    if (seg < 1e-6) continue;
+    const dx = (bx - ax) / seg, dy = (by - ay) / seg, n = Math.max(1, Math.round(seg / STEP));
+    const corner = at[at.length - 1];
+    // (At a corner, straight across the bend: halfway between the two directions.)
+    if (corner) { const qx = corner.rx + dy, qy = corner.ry - dx, q = Math.hypot(qx, qy) || 1; corner.rx = qx / q; corner.ry = qy / q; }
+    for (let k = corner ? 1 : 0; k <= n; k++) {
+      const u = k / n;
+      at.push({ x: ax + (bx - ax) * u, y: ay + (by - ay) * u, s: length + seg * u, rx: dy, ry: -dx });
+    }
+    length += seg;
+  }
+  if (length < 2 * END + STEP) return null;
+  const oneway = !!e.oneway && (e.lanes ?? 1) >= 2, reach = e.width / 2 + WIDER + PARKED.perpendicular;
+  const parked = [PARKED[e.park?.[0] ?? ''] ?? 0, PARKED[e.park?.[1] ?? ''] ?? 0];
+  // Each side's edge at each point (less its parking), and the surface's width there.
+  const rights: (number | null)[] = [], lefts: (number | null)[] = [], whole: (number | null)[] = [], his: (number | null)[] = [], los: (number | null)[] = [], hits: [number, number, number][] = [];
+  let inner = 0;
+  for (const p of at) {
+    rights.push(null); lefts.push(null); whole.push(null); his.push(null); los.push(null);
+    if (p.s < END || p.s > length - END) continue;
+    inner++;
+    // The surface under the line: where it begins and ends across the street.
+    survey.roads.across(p.x, p.y, p.rx, p.ry, -reach, reach, hits);
+    let depth = 0, low = 0, k = 0;
+    for (const h of hits) low = Math.min(low, depth += h[1]);
+    depth = -low; // inside this many pieces at the line's start (none, or one)
+    let lo = -Infinity, hi = Infinity;
+    for (k = 0; k < hits.length && hits[k][0] <= 0; k++) { depth += hits[k][1]; if (depth <= 0) lo = -Infinity; else if (lo === -Infinity) lo = hits[k][0]; }
+    if (depth <= 0) continue; // not on the surface
+    for (; k < hits.length; k++) { depth += hits[k][1]; if (depth <= 0) { hi = hits[k][0]; break; } }
+    if (lo === -Infinity || hi === Infinity) continue;
+    // The bays along either edge.
+    let right = hi - parked[0], left = -lo - parked[1];
+    survey.bays.across(p.x, p.y, p.rx, p.ry, lo - 3, hi + 3, hits);
+    for (const [a, b] of spans(hits, lo - 3, hi + 3)) {
+      if (b >= hi - 1 && a < hi) right = Math.min(right, hi - bayDepth(b - a));
+      else if (a <= lo + 1 && b > lo) left = Math.min(left, -lo - bayDepth(b - a));
+    }
+    rights[rights.length - 1] = right; lefts[lefts.length - 1] = left; whole[whole.length - 1] = hi - lo;
+    his[his.length - 1] = hi; los[los.length - 1] = -lo;
+  }
+  // Where a side road, a driveway or a car park opens off one side, that side's edge
+  // jumps out for a few metres: it keeps to what the edge does round it instead.
+  const R = steady(rights), Lf = steady(lefts), H = steady(his), Lo = steady(los);
+  const mids: (number | null)[] = [], widths: (number | null)[] = [], kerbR: number[] = [], kerbL: number[] = [];
+  let found = 0;
+  for (let i = 0; i < at.length; i++) {
+    mids.push(null); widths.push(null);
+    const right = R[i], left = Lf[i];
+    if (right == null || left == null) continue;
+    const width = right + left, W = Math.min(e.width, whole[i]!);
+    const middle = oneway ? right - W / 2 : (right - left) / 2;
+    if (width < 2.5 || (!oneway && width > e.width + WIDER) || Math.abs(middle) > SHIFT) continue;
+    mids[i] = middle;
+    widths[i] = oneway ? W : width;
+    if (H[i] != null && Lo[i] != null) { kerbR.push(H[i]! - middle); kerbL.push(Lo[i]! + middle); }
+    found++;
+  }
+  if (!inner || found * 2 < inner) return null;
+  const mid = gentle(smooth(filled(mids)), at.map((p) => p.s)), wide = smooth(filled(widths));
+  const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
+  return {
+    pts: at.map((p, i) => [p.x + p.rx * mid[i], p.y + p.ry * mid[i]] as Point2),
+    width: median(wide),
+    middle: median(mid),
+    ...(!e.oneway ? { stretches: stretchesOf(wide, at.map((p) => p.s)) ?? undefined } : {}),
+    ...(kerbR.length ? { kerbs: [median(kerbR), median(kerbL)] as [number, number] } : {}),
+  };
+}
+
+// A side's edge along the street with its jumps taken out: a point further than JUMP from
+// the median of the points round it (STEADY either side) takes that median.
+const STEADY = 6, JUMP = 0.8; // samples, m
+function steady(v: (number | null)[]): (number | null)[] {
+  return v.map((x, i) => {
+    if (x == null) return null;
+    const round = v.slice(Math.max(0, i - STEADY), i + STEADY + 1).filter((y): y is number => y != null).sort((a, b) => a - b);
+    const med = round[round.length >> 1];
+    return Math.abs(x - med) > JUMP ? med : x;
+  });
+}
+
+// The middle eased so that it moves across the street at most SLANT m for each metre along it.
+const SLANT = 0.1;
+function gentle(mid: number[], s: number[]): number[] {
+  const out = [...mid];
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i - 1] - SLANT * (s[i] - s[i - 1]), Math.min(out[i - 1] + SLANT * (s[i] - s[i - 1]), out[i]));
+    for (let i = out.length - 2; i >= 0; i--) out[i] = Math.max(out[i + 1] - SLANT * (s[i + 1] - s[i]), Math.min(out[i + 1] + SLANT * (s[i + 1] - s[i]), out[i]));
+  }
+  return out;
+}
+
+// Each polygon's stretches of the line, [from, to], out of its crossings (one that begins
+// or ends inside a polygon, from `from` or to `to`).
+function spans(hits: [number, number, number][], from: number, to: number): [number, number][] {
+  const open = new Map<number, number>(), out: [number, number][] = [];
+  for (const [t, sign, poly] of hits) {
+    if (sign > 0) open.set(poly, t);
+    else { out.push([open.get(poly) ?? from, t]); open.delete(poly); }
+  }
+  for (const t of open.values()) out.push([t, to]);
+  return out;
+}
+
+// The gaps filled in from the nearest measurements, straight between them.
+function filled(v: (number | null)[]): number[] {
+  const known = v.flatMap((x, i) => (x == null ? [] : [i]));
+  return v.map((x, i) => {
+    if (x != null) return x;
+    const after = known.findIndex((k) => k > i);
+    if (after < 0) return v[known[known.length - 1]]!;
+    if (after === 0) return v[known[0]]!;
+    const a = known[after - 1], b = known[after], f = (i - a) / (b - a);
+    return v[a]! + (v[b]! - v[a]!) * f;
+  });
+}
+
+// A running median (a car park's mouth or a stray bay doesn't pull the line aside), then a mean.
+function smooth(v: number[]): number[] {
+  const win = (i: number) => v.slice(Math.max(0, i - SMOOTH), i + SMOOTH + 1);
+  const med = v.map((_, i) => { const w = win(i).sort((a, b) => a - b); return w[w.length >> 1]; });
+  return med.map((_, i) => { const w = med.slice(Math.max(0, i - SMOOTH), i + SMOOTH + 1); return w.reduce((a, b) => a + b, 0) / w.length; });
+}

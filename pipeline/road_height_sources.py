@@ -156,10 +156,14 @@ def dsm_sampler(to_krovak):
 
     def at(xs, ys):
         xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+        if xs.size == 0:  # (a carriageway all under a deck: no cells to read)
+            return np.full(xs.shape, np.nan)
         E, N = to_krovak(xs.ravel(), ys.ravel())
         cols, rows = np.asarray(E) + 757499.5, -1034000.5 - np.asarray(N)
         c0, c1 = max(int(cols.min()) - 2, 0), min(int(cols.max()) + 3, W)
         r0, r1 = max(int(rows.min()) - 2, 0), min(int(rows.max()) + 3, H)
+        if r1 <= r0 or c1 <= c0:  # wholly outside the model (Prague's edge)
+            return np.full(xs.shape, np.nan)
         win = np.full((r1 - r0, c1 - c0), np.nan, np.float32)
         per_row = -(-W // tw)
         for ty in range(r0 // th, (r1 - 1) // th + 1):
@@ -170,7 +174,9 @@ def dsm_sampler(to_krovak):
                 a0, a1, b0, b1 = max(y0, r0), min(y0 + th, r1), max(x0, c0), min(x0 + tw, c1)
                 win[a0 - r0:a1 - r0, b0 - c0:b1 - c0] = block[a0 - y0:a1 - y0, b0 - x0:b1 - x0]
         win[~(win > -1000)] = np.nan
-        out = ndimage.map_coordinates(np.nan_to_num(win, nan=-9999), [rows - r0, cols - c0], order=1, mode="nearest")
+        # (Constant outside the window: a point past the model's edge reads nothing, not the
+        # edge's value smeared outwards. A point beside a hole reads nothing too.)
+        out = ndimage.map_coordinates(np.nan_to_num(win, nan=-9999), [rows - r0, cols - c0], order=1, mode="constant", cval=-9999)
         return np.where(out < 0, np.nan, out).reshape(xs.shape)
     return at
 

@@ -538,6 +538,21 @@ async function main() {
   // Height of the ground at a point; with `who` (a car, a person), of whatever they're
   // on there: the ground, or a bridge deck (see TileWorld.track).
   const ground = (x: number, y: number, who?: Tracked | null) => (who ? world.groundFor(who, x, y) : world.heightAt(x, y));
+  // A tram's: one that comes into view takes the level the map gives its track there, so
+  // a tram already on a high deck isn't put on the street under it; then as anyone else.
+  // Coming into view again further on (each third of a tram keeps its own tracker, and
+  // it isn't moved while the tram is out of sight) or before its track's tile had come,
+  // it looks again: the trackers of Palackého most's trams had them on the quay 10 m
+  // under the deck, the front third on the deck and the rear two below.
+  const tramGround = (x: number, y: number, who: Tracked & { onRails?: boolean }) => {
+    const jumped = who._tx !== undefined && who._ty !== undefined && Math.abs(who.x - who._tx) + Math.abs(who.y - who._ty) > 12;
+    if (who.level === undefined || jumped || !who.onRails) {
+      const level = world.railLevelAt(who.x, who.y);
+      who.onRails = level !== undefined;
+      if (level !== undefined) who.hint = level;
+    }
+    return world.groundFor(who, x, y);
+  };
   const mistGround = (x: number, z: number) => world.terrainAt(x, -z);
   const rainSurface = (x: number, z: number) => Math.max(world.rooftopAt(x, -z), world.below(x, -z, Infinity).h);
   const mistWater = (x: number, z: number) => world.waterAt(x, -z) ? world.terrainAt(x, -z, true) : null;
@@ -1814,7 +1829,7 @@ async function main() {
   const surfaceUnder = (x: number, y: number): Surface => {
     let best: DriveEdge | null = null, bestD = Infinity;
     for (const e of edgesNear(x, y, 20)) {
-      const d = project(e.path, x, y).d - e.width / 2 - Math.abs(e.laneOffset);
+      const d = project(e.path, x, y).d - e.width / 2 - Math.abs(e.laneOffset - e.middle);
       if (d < bestD) { bestD = d; best = e; }
     }
     return best && bestD < 1 ? surfaceOf(best.surface) : 'pavement';
@@ -3502,7 +3517,7 @@ async function main() {
     const sinHalf = Math.sin(coneHalf), cosHalf = Math.cos(coneHalf);
     const shadowSlope = Math.hypot(sky.offset.x, sky.offset.z) / Math.max(1, sky.offset.y);
     const peopleMargin = Math.max(45, 11 * shadowSlope), actorReach = eyeReach + peopleMargin;
-    trams.sync(camPos.x, -camPos.z, viewRadius() + 150, ground, fromStreet, dt, ride.passengers?.doors ? ride.v : null);
+    trams.sync(camPos.x, -camPos.z, viewRadius() + 150, tramGround, fromStreet, dt, ride.passengers?.doors ? ride.v : null);
     metro.update(dt);
     metro.sync(camPos.x, -camPos.z, viewRadius() + 60, ground, fromStreet);
     tramStops.sync(camPos.x, -camPos.z, viewRadius() + 60, ground, fromStreet);
