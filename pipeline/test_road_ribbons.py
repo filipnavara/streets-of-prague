@@ -247,6 +247,39 @@ class Apply(unittest.TestCase):
         self.assertLess(got[~tunnel & (Y > 4.4)].max(), 200.01, "nor the ground beside it lifted with the roof")
 
 
+    def test_two_tiles_carry_a_street_past_their_seam_alike(self):
+        # Tile A south of y = 0, tile B north of it, a street along y = 6 in B (kerbs at
+        # 2 and 10), its ribbon 1 m over the ground: the ground beside it, on both sides
+        # of the seam, takes the change. Each tile applies it over itself and its margin.
+        import tin_tiles
+        g, pad = 0.5, 40
+        def grid(y0, y1):
+            gx = np.arange(-20.0 - pad * g, 20.0 + pad * g + 1e-9, g)
+            gy = np.arange(y0 - pad * g, y1 + pad * g + 1e-9, g)
+            return np.meshgrid(gx, gy)
+        xy = np.c_[np.arange(-60, 60.01, 1.0), np.full(121, 6.0)]
+        rib = dict(xy=xy, u=np.tile([1.0, 0.0], (121, 1)), n=np.tile([0.0, 1.0], (121, 1)),
+                   z=np.full(121, 201.0), c=np.zeros(121), kl=4.0, kr=4.0)
+        seam = {}
+        for name, (y0, y1) in (("A", (-20.0, 0.0)), ("B", (0.0, 20.0))):
+            PX, PY = grid(y0, y1)
+            core = (slice(pad, -pad), slice(pad, -pad))
+            own = np.full(PX[core].shape, 200.0)
+            ground_p = np.full(PX.shape, 200.0)
+            before = tin_tiles.margin_ground(own, ground_p, ground_p.copy(), np.zeros((0, 6)), PX, PY,
+                                             np.zeros(PX.shape), set())
+            got, _, _ = rr.apply(before, np.zeros((0, 6)), PX, PY, [rib], np.abs(PY - 6) <= 4,
+                                 np.zeros(PX.shape, bool), None, None)
+            row = got[core][0 if name == "B" else -1]
+            seam[name] = row
+            # (On the tile alone, as before 10 December: A saw no street and kept its ground.)
+            if name == "A":
+                alone, _, _ = rr.apply(own, np.zeros((0, 6)), PX[core], PY[core], [rib], np.abs(PY[core] - 6) <= 4,
+                                       np.zeros(own.shape, bool), None, None)
+                self.assertLess(np.abs(alone[-1] - 200.0).max(), 1e-6)
+        self.assertGreater(seam["B"].min(), 200.5, "the ground at the seam, 2 m from the kerb, takes the change")
+        self.assertLess(np.abs(seam["A"] - seam["B"]).max(), 0.01, "and both tiles have it alike")
+
     def test_the_surface_model_is_read_on_the_carriageway_cells_alone(self):
         import tin_tiles
         X, Y = np.meshgrid(np.arange(20.0), np.arange(10.0))

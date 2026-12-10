@@ -807,6 +807,30 @@ def dsm_cells(X, Y, carriage, roof=None, under=None):
     return at
 
 
+def margin_ground(new, ground_p, h_p, walls, PX, PY, side_p, pads):
+    """The ground before the road ribbons over the tile and its margin (`ground_p`'s grid,
+    the tile in the middle): the tile's own `new` on the tile, and past it what the
+    neighbour builds there, the blend of `ground_p` with the lattice near walls (as `new`
+    is made, without the walls' sides, which fade out towards a seam)."""
+    pad_r = (ground_p.shape[0] - new.shape[0]) // 2
+    pad_c = (ground_p.shape[1] - new.shape[1]) // 2
+    if len(walls):
+        d_wall = cKDTree(walls[:, :2]).query(np.c_[PX.ravel(), PY.ravel()], distance_upper_bound=NEAR + BLEND + 1)[0].reshape(PX.shape)
+    else:
+        d_wall = np.full(PX.shape, np.inf)
+    side = np.where(np.isnan(side_p), -1, side_p) if side_p.dtype.kind == "f" else side_p
+    ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
+    h = np.where(np.isfinite(h_p), h_p, ground_p)
+    out = h * (1 - ws) + ground_p * ws
+    out[pad_r:pad_r + new.shape[0], pad_c:pad_c + new.shape[1]] = new
+    bad = ~np.isfinite(out)
+    if bad.any() and not bad.all():
+        # (Past the map's edge: the nearest known height, so no change carried in is NaN.)
+        _, (r, c) = distance_transform_edt(bad, return_indices=True)
+        out = out[r, c]
+    return out
+
+
 def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
@@ -1104,17 +1128,32 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     # top on one side, a wall 4 m high, Mezi Vodami.)
     rib_cells = road_cells = 0
     if roads and roads[0]:
+        # Over the tile and its margin, then cut back to the tile: the ground beside a
+        # carriageway takes the street's change out to CORRIDOR m, and a carriageway just
+        # past the tile's edge is the neighbour's. On the tile alone the change stopped at
+        # the edge on one side and not the other, steps of 0.1-0.3 m along the seams
+        # (car streets' seams over 0.1 m: 86 → 600 in the first city build, 10 December).
         geo = held_at or {}
-        carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
-        lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
         ribs, under = roads
+        if ground_p is not None:
+            QX, QY = PX, PY
+            before_q = margin_ground(new, ground_p, rd.h_p, walls, PX, PY, padded(targets, meta, "side", PAD), pads)
+            lid = rd.sp
+            water_q = padded(targets, meta, "side", PAD) == WATER
+        else:
+            QX, QY, before_q, lid, water_q = X, Y, new, (rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None), side == WATER
+        carriage = shapely.contains_xy(geo["road_carriage"], QX, QY) if geo.get("road_carriage") is not None else None
         dsm = None
-        roof = shapely.contains_xy(geo["tunnels"], X, Y) if geo.get("tunnels") is not None else None
+        roof = shapely.contains_xy(geo["tunnels"], QX, QY) if geo.get("tunnels") is not None else None
         if dsm_at is not None and carriage is not None and carriage.any():
-            dsm = np.full(X.shape, np.nan)
-            at = dsm_cells(X, Y, carriage, roof, under)
-            dsm[at] = dsm_at(X[at], Y[at])
-        new, lines, road_cells = road_ribbons.apply(new, lines, X, Y, ribs, carriage, side == WATER, walls, lid, dsm, roof)
+            dsm = np.full(QX.shape, np.nan)
+            at = dsm_cells(QX, QY, carriage, roof, under)
+            dsm[at] = dsm_at(QX[at], QY[at])
+        out, lines, _ = road_ribbons.apply(before_q, lines, QX, QY, ribs, carriage, water_q, walls, lid, dsm, roof)
+        if QX is not X:
+            out = out[PAD:-PAD, PAD:-PAD]
+        road_cells = int((np.abs(out - new) > 0.05).sum())
+        new = out
     if ribbons:
         geo = held_at or {}
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
