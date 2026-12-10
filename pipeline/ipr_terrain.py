@@ -216,7 +216,8 @@ def under_decks(tiles, labels, terraces, found, ground_at, N, T, step, gx0, gy0,
         for _, kind, h, polys in levels:
             if kind != "bridge":
                 continue
-            outline = shapely.union_all([Polygon(p[0], p[1:]) for p in polys])
+            # (Each piece made valid first: one that crosses itself stops the union.)
+            outline = shapely.union_all([shapely.make_valid(Polygon(p[0], p[1:])) for p in polys])
             inside = shapely.contains_xy(outline, xs, ys) & np.isfinite(h)
             deck[inside] = np.fmin(deck[inside], h[inside])  # (the lowest deck over a point)
         under = np.isfinite(deck)
