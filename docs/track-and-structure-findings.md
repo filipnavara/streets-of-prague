@@ -310,11 +310,20 @@ over 0.5 m where the build of 7 December had 75. Three causes, none of them a pl
   at both ends, takes the line under the track (`rail_grade.crossed`); a longer one, or
   one the track ends on, is a platform or a wall along the line and stays.
 
-The city with the first two (every mesh rebuilt): railway breaks over 0.5 m 102 → 91
-(75 on 7 December), over 1 m 21; joins 79 as before; off its deck 89 → 72 m; tram
-tracks 106 → 102 breaks. Bridges: the same four named ones over the limits. Of the
-91, 52 are at places that had none on 7 December and 35 of that day's are gone: the
-formation moves where a break falls as well as how many there are.
+The city rebuilt, railway against the build of 7 December:
+
+| | 7 December | first build | pit and easing | and the terrace |
+|---|---|---|---|---|
+| breaks over 0.5 m | 75 | 102 | 91 | 80 |
+| over 1 m | | | 21 | 18 |
+| joins over 0.5 m | 79 | | 79 | 74 |
+| off its deck | 89 m | | 72 m | 70 m |
+
+Tram tracks 106 → 102 breaks, 31 → 27 joins, the same in every build since the first.
+Bridges: the same four named ones over the limits (Štefánikův's join 2.69 → 3.15 m,
+not looked at). The terrace rule took 13 breaks away and made one (50.05516, 14.46133,
+0.73 m). Of the 80, 46 are at places that had none on 7 December and 43 of that day's
+are gone: the formation moves where a break falls as well as how many there are.
 
 ## The experiment: a track as one smooth line
 
