@@ -558,11 +558,14 @@ async function main() {
   const mistWater = (x: number, z: number) => world.waterAt(x, -z) ? world.terrainAt(x, -z, true) : null;
   let crowd: Crowd | null = null;
   // The deck of a bridge at a point, or within a few metres of it (a lamp on the parapet is just off it).
+  // Not a railway's: a street lamp by a railway bridge lights the street under it (at 50.10566,
+  // 14.48000 the lamps along the street stood up on the tracks' decks).
   const deckAt = (x: number, y: number, within: number) => {
     for (let r = 0; r <= within; r += 2) {
       for (let a = 0; a < (r ? 8 : 1); a++) {
-        const b = world.lowestBridge(x + Math.cos(a * Math.PI / 4) * r, y + Math.sin(a * Math.PI / 4) * r);
-        if (b) return b.h;
+        const px = x + Math.cos(a * Math.PI / 4) * r, py = y + Math.sin(a * Math.PI / 4) * r;
+        const b = world.lowestBridge(px, py);
+        if (b && !world.railDeckAt(px, py, b.level)) return b.h;
       }
     }
     return null;
