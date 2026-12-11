@@ -38,6 +38,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -315,6 +316,17 @@ def utility_processing() -> list:
     return [build_cache.digest(Path(__file__).with_name("ipr_utility.py").read_bytes())]
 
 
+SKIPPED: list[str] = []  # what the last assembly left out (put_together lists it again at the end)
+
+
+def skipped(message: str):
+    """A layer or step the assembly goes on without (not --strict). Said as a warning, on
+    stderr, and listed again when the assembly ends: a single line in a long log went
+    unseen in December 2026, and two betas went out without the trees' canopy."""
+    SKIPPED.append(message)
+    print(f"WARNING: {message}", file=sys.stderr, flush=True)
+
+
 def surveyed_layer(area, name, processing, meta, command, strict):
     """An optional layer made from a survey (ipr_greenery.py, ipr_utility.py), or None if it
     isn't there or was made by other code, from other downloads or for other tiles."""
@@ -324,7 +336,7 @@ def surveyed_layer(area, name, processing, meta, command, strict):
         message = f"{area}: the {name} layer was made by other code or from other sources; run {command} build {area}"
         if strict:
             raise SystemExit(message)
-        print(message)
+        skipped(message)
         return None
     return layer
 
@@ -535,7 +547,11 @@ def assemble_parking(area: str) -> dict:
 def assemble(area: str, strict=False) -> dict:
     """Write the game's tiles, index.json and names.json from the layers, then the road
     fit over them (road_fit.after_assemble), which must carry the same build."""
+    SKIPPED.clear()
     index = put_together(area, strict)
+    if SKIPPED:
+        print(f"WARNING: {area} was assembled without {len(SKIPPED)} of its parts; the map lacks them:\n"
+              + "\n".join(f"  - {m}" for m in SKIPPED), file=sys.stderr, flush=True)
     import road_fit  # (it reads the map back through modules that import this one)
     road_fit.after_assemble(index, OUT / f"{area}_now", folder(area) / "road-fit")
     return index
@@ -559,7 +575,7 @@ def put_together(area: str, strict=False) -> dict:
         message = f"{area}: the ground cover was made by other code or from other sources; run ground_cover.py build {area}"
         if strict:
             raise SystemExit(message)
-        print(message)
+        skipped(message)
         cover = None
     young = read_layer(area, "young")
     if young and not (young.get("tile") == meta["tile"] and young.get("processing") == young_processing()
@@ -567,7 +583,7 @@ def put_together(area: str, strict=False) -> dict:
         message = f"{area}: the young woods were made by other code or from other sources; run young_woods.py build {area}"
         if strict:
             raise SystemExit(message)
-        print(message)
+        skipped(message)
         young = None
     greenery = surveyed_layer(area, "greenery", greenery_processing(), meta, "ipr_greenery.py", strict)
     utility = surveyed_layer(area, "utility", utility_processing(), meta, "ipr_utility.py", strict)
@@ -580,7 +596,7 @@ def put_together(area: str, strict=False) -> dict:
             if strict:
                 raise SystemExit(message)
             if layer:
-                print(message)
+                skipped(message)
     if strict:
         # Check coverage and payloads before the first assembled output is changed.
         keys = set()
@@ -798,7 +814,7 @@ def put_together(area: str, strict=False) -> dict:
             message = f"{len(keys - set(layer['made_for']))} tiles are new since {name}.py ran: run it again"
             if strict:
                 raise SystemExit(message)
-            print(message)
+            skipped(message)
     # The tiles' .bin files are gzipped (.bin.gz) since both IPR steps do it.
     gz = [bool(layer.get("gzip")) for layer in (ipr, terrain) if layer]
     if gz and all(gz):

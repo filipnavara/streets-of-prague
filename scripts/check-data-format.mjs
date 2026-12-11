@@ -35,5 +35,9 @@ for (const area of areas) {
   const format = index.format ?? 1;
   console.log(`${area}: format ${format}${index.built ? `, built ${index.built}` : ''}${index.pipeline ? ` from ${index.pipeline}` : ''}`);
   if (format !== game) problems.push(`${area}: the map has format ${format} but the game reads format ${game}`);
+  // (A Prague map built without <area>_parking.json has no paid-parking zones: white bay
+  // lines and no paid-parking signs. Two betas went out like that in December 2026.)
+  if (area === 'praha' && index.parkingInTiles === false)
+    problems.push(`${area}: the map has no paid-parking zones (build_tiles.py ran without public/data/${area}_parking.json); copy it there or run build_parking.py ${area}, then build_tiles.py ${area} --layers parking`);
 }
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }

@@ -34,6 +34,7 @@ import os
 import pickle
 import re
 import subprocess
+import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import islice
@@ -572,6 +573,15 @@ def main() -> None:
     if (wanted != set(layers.CHUNKED) or only) and (not old or layers.grid_key(old) != layers.grid_key(meta)):
         ap.error("the tiles or chunks aren't the ones already built: build all layers without --chunks first")
     meta["parking"] = bool(load_sections(area)) if "parking" in wanted else old["parking"]
+    # (Without <area>_parking.json the tiles get no paid-parking zones: white bay lines and
+    # no paid-parking signs. A worktree's public/data lacked it for a week in December 2026
+    # and two betas went out without zones, so say it at the start and again at the end.)
+    no_parking = "parking" in wanted and not meta["parking"]
+    parking_warning = (f"WARNING: no paid-parking zones: {OUT / f'{area}_parking.json'} is missing or empty, "
+                       f"so the tiles get white bay lines and no paid-parking signs. Copy it from the main "
+                       f"checkout's public/data or run build_parking.py {area}, then build_tiles.py {area} --layers parking.")
+    if no_parking:
+        print(parking_warning, file=sys.stderr, flush=True)
 
     setup()
     # Cut the area out of the country extract once; chunks are cut from that.
@@ -654,6 +664,8 @@ def main() -> None:
         later.append(f"ipr_terrain.py {area} (it works out the bridges and tunnels)")
     for step in later:
         print(f"now run {step}")
+    if no_parking:
+        print(parking_warning, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
