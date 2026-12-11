@@ -598,7 +598,8 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
                     # A bridge drawn from past the edge of its wall: the street's last metres,
                     # from the wall to where the bridge begins, are at the bridge's height
                     # (ipr_terrain.py lifts the ground there; see pads).
-                    fixed[i], back = abutment(ground, net.xy[i], ahead, T[i], ramp=w.get("hw") in CAR_HW)
+                    over = (lambda h, at=net.xy[i]: np.isfinite(deck_at(decks, at[0], at[1], h, RAMP_DECK, RAMP_DECK)))
+                    fixed[i], back = abutment(ground, net.xy[i], ahead, T[i], ramp=over if w.get("hw") in CAR_HW else None)
                     # Not over a car street that crosses it: the street's last metres
                     # lifted over another street wall it off (Ohrobecké údolí, a step of
                     # 6.7 m across it). The end is on the ground there, as before.
@@ -1104,9 +1105,10 @@ ABUTMENT = 8.0
 RAMP_REACH = 24.0  # m on from the bridge's end that the ramp is looked for
 RAMP_SPAN, RAMP_RISE = 10.0, 2.5  # the ground rising this much within this many metres is no street (25 %)
 RAMP_TOP = 0.08  # the grade under which the ground past the ramp is the street again
+RAMP_DECK = 1.5  # m: IPR's deck at the bridge's end is within this of the ramp's top
 
 
-def abutment_ramp(ground, at, d, here):
+def abutment_ramp(ground, at, d, here, deck):
     """abutment's answer where the wall a car street's bridge comes off is a ramp in the
     ground and not a step, or None. Where no wall is surveyed, the terrain model's points 10 m
     apart make one a ramp of 10 to 15 m, which the 2 m of a step don't see: Spojovací's
@@ -1114,7 +1116,10 @@ def abutment_ramp(ground, at, d, here):
     ground on along the street climbs from 199.2 m to 205.4 m in 14 m and is level from
     there, and the southbound deck ran down 6 m to its last node over its last 60 m (the
     northbound one's end had a step, and stayed up). The ground rising RAMP_RISE within
-    RAMP_SPAN, somewhere in RAMP_REACH: the street's height is where it stops climbing."""
+    RAMP_SPAN, somewhere in RAMP_REACH: the street's height is where it stops climbing.
+    Only where IPR's deck over the bridge's end is at that height (`here` is then the
+    ground under the deck): a small bridge on a street that climbs 30 % out of a stream's
+    valley has the same ground, and five of them stood 2 to 7 m over their streets."""
     far = np.arange(0.0, RAMP_REACH + RAMP_SPAN + 0.01, 1.0)
     on = np.asarray(at)[None, :] + d[None, :] * far[:, None]
     hs = np.asarray(ground(on[:, 0], on[:, 1]), float)
@@ -1130,18 +1135,19 @@ def abutment_ramp(ground, at, d, here):
     k = int(steep[np.argmax(rise[steep])]) + span // 2
     while k + 2 < len(hs) and hs[k + 2] - hs[k] > RAMP_TOP * 2:
         k += 1
-    if k + 2 >= len(hs) or hs[k] - here < RAMP_RISE:
+    if k + 2 >= len(hs) or hs[k] - here < RAMP_RISE or not deck(float(hs[k])):
         return None
     return float(hs[k]), float(far[k])
 
 
-def abutment(ground, at, ahead, here, ramp=False):
+def abutment(ground, at, ahead, here, ramp=None):
     """The height of a bridge's end and how far on the street it comes off begins: the
     ground there and 0, unless the map draws the bridge from a little past the edge of
     the wall it leaves (a quay, a retaining wall, which are steps in the ground since
     dtm_heights.py): then the street's height, on along the way (`ahead`) within
     ABUTMENT, and the distance to the wall's edge. `ramp`: a car street's, where that
-    wall is a ramp in the ground (abutment_ramp)."""
+    wall is a ramp in the ground (abutment_ramp), whether IPR's deck over the bridge's
+    end is at a height, or None."""
     d = np.asarray(ahead, float) / (np.hypot(*ahead) or 1)
     far = np.linspace(0, ABUTMENT, 9)
     on = np.asarray(at)[None, :] + d[None, :] * far[:, None]
@@ -1153,7 +1159,7 @@ def abutment(ground, at, ahead, here, ramp=False):
     # a ramp across one cell at most).
     rise = hs[2:] - hs[:-2]
     if rise.max() <= STEP:
-        return (abutment_ramp(ground, at, d, here) if ramp else None) or (here, 0.0)
+        return (abutment_ramp(ground, at, d, here, ramp) if ramp else None) or (here, 0.0)
     # (The terrain's ramp may run on past the step: the street's height is the highest
     # out to half as far again.)
     beyond = np.linspace(ABUTMENT, 1.5 * ABUTMENT, 5)
