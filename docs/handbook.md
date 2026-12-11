@@ -3134,6 +3134,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   The SUV has a panoramic roof with two panes between raised rails, cladding around
   the wheel arches and separate upper and lower headlights. Rebuild it with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/torra.py`.
+  The taxi shares the estate's front panels and lamp assemblies. Its shorter wheelbase
+  and sloping rear glass fit the liftback body. Both faces of the roof sign read TAXI,
+  and the lettering and checks on the two front doors swing out with them. Rebuild it
+  with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/liftback.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Arcade

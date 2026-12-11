@@ -41,7 +41,7 @@ def foot(x):
     return 0.168 + 0.043 * smooth((abs(x) - 1.65) / 0.38)
 
 
-def width(x, z):
+def width(x, z, *, axles=AXLES, radius=0.31, arch=R):
     # The reflected horizon runs along a narrow shoulder. Beneath it the skin
     # rolls gently in, then folds out into the rocker and the two wheel arches.
     w = curve(
@@ -64,8 +64,8 @@ def width(x, z):
     w += 0.009 * math.exp(-(((h - 0.81) / 0.042) ** 2))
     between = smooth((x + 0.93) / 0.30) * smooth((1.1 - x) / 0.32)
     w -= between * 0.020 * smooth((h - 0.135) / 0.084) * (1 - smooth((h - 0.245 + 0.038 * x) / 0.163))
-    distance = min(math.hypot(x - a, z - 0.31) for a in AXLES)
-    return w + 0.017 * math.exp(-(((distance - R - 0.028) / 0.069) ** 2))
+    distance = min(math.hypot(x - a, z - radius) for a in axles)
+    return w + 0.017 * math.exp(-(((distance - arch - 0.028) / 0.069) ** 2))
 
 
 def cap_top(k, q):

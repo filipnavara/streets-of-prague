@@ -97,15 +97,15 @@ def fascia(body, m, cap, crown, width):
 
             m.grid("Trim", steps(5), steps(6), wing, (0, s, 0))
 
-        def skid(u, v, proud=.011):
+        def skid(u, v, proud=0.011):
             q = (2 * u - 1) * (0.619 + 0.059 * v)
-            p = guard(q, lerp(.13,.74,v) if nose else lerp(.05,.313,v))
+            p = guard(q, lerp(0.13, 0.74, v) if nose else lerp(0.05, 0.313, v))
             return p + Vector((k * proud, 0, 0))
 
         m.patch("DarkChrome", 26, 4, skid, (k, 0, -0.3))
-        for end in (0,1):
-            m.patch("Trim",26,1,lambda u,t:skid(u,end,.011*t),(0,0,2*end-1))
-            m.patch("Trim",1,4,lambda t,v:skid(end,v,.011*t),(0,2*end-1,0))
+        for end in (0, 1):
+            m.patch("Trim", 26, 1, lambda u, t: skid(u, end, 0.011 * t), (0, 0, 2 * end - 1))
+            m.patch("Trim", 1, 4, lambda t, v: skid(end, v, 0.011 * t), (0, 2 * end - 1, 0))
         m.patch(
             "Chrome",
             26,

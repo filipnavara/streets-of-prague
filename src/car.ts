@@ -548,7 +548,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   const base = nodes[0];
   const layout = closeCar ? base.userData.cabinLayout as number[] | undefined : undefined;
   const coachwork = type === 'sedan' ? replacement?.shell : undefined;
-  const lacquer = !!replacement && (type === 'sedan' || type === 'estate' || type === 'hatch' || type === 'suv');
+  const lacquer = !!replacement && ['sedan', 'estate', 'hatch', 'suv', 'taxi'].includes(type);
   nodes[0] = replacement?.shell ?? base;
   const trim = replacement?.trim ?? (closeCar && !coachwork ? bodies.getObjectByName(type + '_street_trim') : undefined);
   if (trim) nodes.push(trim);

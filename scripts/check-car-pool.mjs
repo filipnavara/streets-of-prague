@@ -237,7 +237,7 @@ const checks = `(async () => {
       assert(detailed?.count === 1 && !fallback.visible && !page(c.key).visible, c.key + ' selects its sculpted shell');
       assert(detailed.geometry.groups.length === 2 && detailed.material[1].transparent && c.streetHeadlights?.forward > 1,
         c.key + ' has fitted glazing and lamp origins');
-      if (c.type === 'hatch' || c.type === 'estate' || c.type === 'suv') {
+      if (['hatch', 'estate', 'suv', 'taxi'].includes(c.type)) {
         assert(detailed.material[0] === hero.material[0] && detailed.material[1] === hero.material[1],
           c.key + ' shares the lacquer and glass finishes without a separate lens draw');
       }
