@@ -242,7 +242,7 @@ def screens(body, screen, rake=(1.52, 0.87)):
             )
 
 
-def side_windows(body, doors, s, spans, belt, width, roof, bow=0.016):
+def side_windows(body, doors, s, spans, belt, width, roof, bow=0.016, quarter=False):
     """Each span sets the lower and upper cuts of a window independently."""
     for i, (front, back, a, b) in enumerate(spans):
         m = doors[1 + (s < 0)] if i == 1 else doors[3 + (s < 0)] if i == 2 else body
@@ -281,7 +281,19 @@ def side_windows(body, doors, s, spans, belt, width, roof, bow=0.016):
                 0.005,
                 5,
             )
-        if i == 1:
+        if i == 1 and quarter:
+            # A nearly upright divider leaves a triangular pane ahead
+            # of the mirror on cars with a long, shallow windscreen.
+            m.patch(
+                "GlassSeal",
+                1,
+                7,
+                lambda u, v: (
+                    sidepane(0.267 + 0.027 * u - 0.209 * v, 0.046 + 0.309 * v) + Vector((0, s * 0.005, 0))
+                ),
+                out,
+            )
+        elif i == 1:
             m.patch(
                 "GlassSeal",
                 4,
@@ -293,6 +305,77 @@ def side_windows(body, doors, s, spans, belt, width, roof, bow=0.016):
             )
         if i in (1, 2):
             body.tube("Trim", [sidepane(1, t) - Vector((0, s * 0.062, 0)) for t in steps(5)], 0.043, 8)
+
+
+def panorama(body, roof):
+    # The two pieces of the panoramic roof actually replace the sheet metal.
+    # A narrow transverse beam divides the sliding and fixed glazing.
+    ts = [
+        0,
+        0.057,
+        0.086,
+        0.102,
+        0.127,
+        0.211,
+        0.309,
+        0.398,
+        0.462,
+        0.477,
+        0.548,
+        0.657,
+        0.731,
+        0.76,
+        0.778,
+        0.82,
+        0.87,
+        0.94,
+        1,
+    ]
+    qs = [
+        -1,
+        -0.98,
+        -0.944,
+        -0.887,
+        -0.792,
+        -0.737,
+        -0.702,
+        -0.56,
+        -0.39,
+        -0.2,
+        0,
+        0.2,
+        0.39,
+        0.56,
+        0.702,
+        0.737,
+        0.792,
+        0.887,
+        0.944,
+        0.98,
+        1,
+    ]
+    for a, b, material in [
+        (0, 0.086, "Paint"),
+        (0.086, 0.102, "GlassSeal"),
+        (0.102, 0.462, "RearWindow"),
+        (0.462, 0.477, "Trim"),
+        (0.477, 0.76, "RearWindow"),
+        (0.76, 0.778, "GlassSeal"),
+        (0.778, 1, "Paint"),
+    ]:
+        along = [t for t in ts if a <= t <= b]
+        if material == "Paint":
+            body.grid(material, along, qs, roof, (0, 0, 1))
+        else:
+            body.grid(material, along, [q for q in qs if abs(q) <= 0.702], roof, (0, 0, 1))
+            for s in (-1, 1):
+                body.grid("GlassSeal", along, [s * 0.702, s * 0.737], roof, (0, 0, 1))
+                body.grid("Paint", along, [s * q for q in qs if q >= 0.737], roof, (0, 0, 1))
+    # Headliner wraps the aperture, leaving the interior open to the glass.
+    for a, b, c, d in [(0, 0.102, -1, 1), (0.76, 1, -1, 1), (0.102, 0.76, -1, -0.695), (0.102, 0.76, 0.695, 1)]:
+        body.patch(
+            "Seat", 7, 5, lambda t, q: roof(lerp(a, b, t), lerp(c, d, q)) - Vector((0, 0, 0.032)), (0, 0, -1)
+        )
 
 
 def spoiler(body, roof, depth=0.155):

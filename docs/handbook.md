@@ -3102,7 +3102,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   Four more kinds stand and drive among the others. The city car (`mini`, the Schade Pico
   and its like) is 3.6 m long, with big lamps and a wheel at each corner. The people
   carrier (`mpv`) is a tall family car whose windscreen runs on from a short bonnet, with a
-  quarter light beside it and tall tail lamps. The small van (`smallvan`) is a panel van
+  quarter light beside it, a panoramic roof and a pair of folding seats visible through
+  the rear glass. Rebuild that body with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/prostor.py`.
+  The small van (`smallvan`) is a panel van
   on a car's floor, mostly white; some of the delivery vans on the pavements are these.
   The 1980s saloon (`classic`, the Schade 140 L) is rare: a three-box body with flat
   panels, rectangular lamps in bright frames, bright bumpers, a rubbing strip along the
