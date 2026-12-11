@@ -548,7 +548,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   const base = nodes[0];
   const layout = closeCar ? base.userData.cabinLayout as number[] | undefined : undefined;
   const coachwork = type === 'sedan' ? replacement?.shell : undefined;
-  const lacquer = coachwork || (type === 'estate' && replacement);
+  const lacquer = !!replacement && (type === 'sedan' || type === 'estate' || type === 'hatch');
   nodes[0] = replacement?.shell ?? base;
   const trim = replacement?.trim ?? (closeCar && !coachwork ? bodies.getObjectByName(type + '_street_trim') : undefined);
   if (trim) nodes.push(trim);
@@ -636,6 +636,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   }
   if (!glazing.length) return mergeGeometries(parts);
   const result = mergeGeometries(parts.concat(glazing, lampCovers));
+  result.userData.lacquer = lacquer;
   const solid = parts.reduce((sum, g) => sum + g.index!.count, 0);
   result.addGroup(0, solid, 0);
   const covers = lampCovers.reduce((sum, g) => sum + g.index!.count, 0);
@@ -2844,7 +2845,7 @@ export class CarPool {
       for (const g of body.groups) geometry.addGroup(g.start, g.count, g.materialIndex);
     }
     const wheelMaterials = body.groups.length ? passengerMaterials : streetWheelMaterial;
-    const finish = key === STREET_SEDAN || key === 'estate|formed|street-wheels' ? sedanMaterials : key === 'coupe|formed|street-wheels' ? coupeMaterials : wheels ? wheelMaterials : key === 'garbage' || key === 'garbage|burnt' ? dustcartMaterial : material;
+    const finish = body.userData.lacquer ? sedanMaterials : key === 'coupe|formed|street-wheels' ? coupeMaterials : wheels ? wheelMaterials : key === 'garbage' || key === 'garbage|burnt' ? dustcartMaterial : material;
     const fitted = key.endsWith('|fitted') && body.groups.length > 0;
     const materials = fitted ? [key === 'garbage|fitted' ? dustcartMaterial : material, passengerGlass] : street ? streetMaterials(key === STREET_FIRE ? 'fire-appliance.webp' : 'ambulance-livery.webp') : finish;
     const mesh = mirrored(new THREE.InstancedMesh(geometry, materials, CarPool.pageCapacity));

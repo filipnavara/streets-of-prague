@@ -3126,6 +3126,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   hinged doors, paint and glass materials and baked shading in `_CAVITY`. It shares
   the game's wheel and cabin layouts. Rebuild just that model with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/avanta.py`.
+  The five-door hatchback has a shorter bonnet, a quarter light in each rear door
+  and tall corner lamps on either side of the hatch. Its generator shares door
+  fittings, curved glass and the material export with the estate in
+  `assets/cars/coachwork.py`. Rebuild the hatchback with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/vima.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Arcade
