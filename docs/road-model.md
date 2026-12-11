@@ -199,3 +199,22 @@ deck and approach have to move together (council topic 10). A road the map has o
 on the ground (no deck tagged, no outline) can't be told apart from a deck the map has as
 ground (Sekaninova) by the scans alone; `accept` keeps the lower road where lifting it
 would break a street.
+
+## The ground beside the street
+
+The ribbons move a carriageway; the ground beside it follows only within its 6 m corridor
+where that keeps it on the LiDAR (`AGREE` in `road_ribbons.py`). Where the road went up
+onto a deck the map has as ground, its sides stay down: at Sekaninova over Na Slupi the
+road is 5 m over the scan on IPR's bridge and the ground 3 m from its kerb drops to Na
+Slupi. The AI council (topic 17, 11 December 2026) advised against a smoothing pass, which
+would blur the real banks and walls the map lacks, and set the order: a check of the
+ground beside the streets first, then decks from IPR's bridge layer, then sides that
+follow their road where the scans allow.
+
+`check-road-flatness.mjs --pavements` is that check (report only, not in the gate yet).
+On 11 December 2026, beta map against production's (places over a hard limit, one per
+40 m per measure): 9,756 against 9,380. The beta's new ones where the road is off the scan
+or on an IPR bridge are 106 places 60 m apart: 32 on an IPR bridge the map has as ground
+(production: 7 in all), 50 lifted, 55 sunk. Most places on either map have the road and
+its side on the scan: banks and walls that are there.
+

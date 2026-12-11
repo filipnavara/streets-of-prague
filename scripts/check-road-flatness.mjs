@@ -363,6 +363,152 @@ function touchesPatch(e) {
   return patchBounds.some(([a, b, c, d]) => x0 - half < c && x1 + half > a && y0 - half < d && y1 + half > b);
 }
 
+// --pavements: the ground beside the car streets on the ground, instead of the streets
+// (report only, council topic 17). Every EVERY m along a street, from each kerb outward
+// REACH m over whatever is there (pavement, verge, a yard), up to the next carriageway:
+// the step from the carriageway's edge onto it (kerb), the worst jump between two samples
+// on it (jump) and its slope across (slope, rising away from the street positive). (The
+// survey's pavement polygons alone miss most of it: at Sekaninova the broken ground beside
+// the street isn't pavement in the map.) A step where the terrain's terrace changes is a
+// mapped wall's and only counted; the rest is what nothing explains. Each place over the
+// flag is looked up in the LiDAR and IPR's bridge model: whether the road there is on a
+// deck the map has as ground (Sekaninova over Na Slupi), lifted off the scan without one,
+// or on it, and whether the pavement is on the scan.
+if (args.pavements) {
+  const EVERY = 2, DS = 0.5, REACH = 6, FIND = 1.5; // m along; m across; how far out from the kerb; how far past OSM's kerb the carriageway may still reach
+  const PFLAG = { kerb: 0.3, jump: 0.25, slope: 15 }, PLIMIT = { kerb: 1, jump: 1, slope: 40 };
+  const onLevel = (x, y) => (at(x, y)?.levels ?? []).some((l) => l.on(x, y));
+  const tot = { sections: 0, kerb: [0, 0], jump: [0, 0], slope: [0, 0], wall: 0 };
+  const finds = [];
+  for (const e of edges.values()) {
+    if (!MAIN.has(e.hw) || e.hw === 'living_street' || e.level !== undefined || e.levels) continue;
+    const half = Math.max(1, (e.width || 6) / 2), [kr, kl] = e.kerb || [half, half];
+    const places = placesNear(e), street = `${e.hw} ${e.name || ''}`.trim();
+    let total = 0;
+    for (let i = 0; i < e.pts.length - 1; i++) total += Math.hypot(e.pts[i + 1][0] - e.pts[i][0], e.pts[i + 1][1] - e.pts[i][1]);
+    const end = Math.max(END, e.width || 0);
+    let s = 0;
+    for (let i = 0; i < e.pts.length - 1; i++) {
+      const [ax, ay] = e.pts[i], [bx, by] = e.pts[i + 1], len = Math.hypot(bx - ax, by - ay);
+      if (len < 1e-6) continue;
+      const ux = (bx - ax) / len, uy = (by - ay) / len;
+      for (let a = (EVERY - (s % EVERY)) % EVERY; a < len; a += EVERY) {
+        const along = s + a;
+        if (along < end || along > total - end) continue;
+        const x = ax + ux * a, y = ay + uy * a;
+        if (!inMap(x, y)) continue;
+        for (const side of [1, -1]) {
+          const k = Math.min(side > 0 ? kl : kr, half);
+          const pt = (d) => [x - uy * d * side, y + ux * d * side];
+          const [rx, ry] = pt(k - 0.5), hr = groundAt(rx, ry);
+          if (!Number.isFinite(hr) || onLevel(rx, ry) || bridged(rx, ry, hr)) continue;
+          const got = [];
+          for (let d = k + 0.25; d <= k + REACH; d += DS) {
+            const [px, py] = pt(d), t = at(px, py);
+            if (!t || onLevel(px, py)) break;
+            // (Off the carriageway: still on it within FIND of the kerb where OSM's kerbs are
+            // narrow, and the next street's carriageway ends the side.)
+            const road = t.road(px, py);
+            if (!got.length && road) { if (d > k + FIND) break; continue; }
+            if (road) break;
+            const h = groundAt(px, py);
+            if (!Number.isFinite(h)) break;
+            got.push([d, h, sideAt(px, py), px, py]);
+          }
+          if (got.length < 2) continue;
+          tot.sections++;
+          const note = (kind, v, [, , , px, py], wall) => {
+            if (wall) { if (Math.abs(v) > PFLAG[kind]) tot.wall++; return; }
+            if (Math.abs(v) > PFLAG[kind]) tot[kind][0]++;
+            if (Math.abs(v) > PLIMIT[kind]) tot[kind][1]++;
+            if (places.length) notePlace(places, kind, v, px, py, e);
+            if (Math.abs(v) > PFLAG[kind]) finds.push({ kind, v: +v.toFixed(2), x: px, y: py, rx, ry, hr, hp: got[got.length - 1][1], fx: got[got.length - 1][3], fy: got[got.length - 1][4], street });
+          };
+          note('kerb', got[0][1] - hr, got[0], sideAt(rx, ry) !== got[0][2]);
+          let worst = null;
+          for (let q = 1; q < got.length; q++) {
+            const v = got[q][1] - got[q - 1][1], wall = got[q][2] !== got[q - 1][2];
+            if (!worst || (!wall && (worst.wall || Math.abs(v) > Math.abs(worst.v)))) worst = { v, q, wall };
+          }
+          note('jump', worst.v, got[worst.q], worst.wall);
+          const [d0, h0, l0] = got[0], [d1, h1, l1] = got[got.length - 1];
+          if (d1 - d0 >= 1.5) note('slope', 100 * (h1 - h0) / (d1 - d0), got[got.length - 1], l0 !== l1);
+        }
+      }
+      s += len;
+    }
+  }
+  // One place per PEAKS metres per measure: the worst there.
+  finds.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+  const kept = [], cell = new Map(), key = (x, y) => `${Math.floor(x / PEAKS)},${Math.floor(y / PEAKS)}`;
+  for (const f of finds) {
+    const cx = Math.floor(f.x / PEAKS), cy = Math.floor(f.y / PEAKS);
+    let near = false;
+    for (let dx = -1; dx <= 1 && !near; dx++) for (let dy = -1; dy <= 1 && !near; dy++)
+      near = (cell.get(`${cx + dx},${cy + dy}`) ?? []).some((g) => g.kind === f.kind && Math.hypot(g.x - f.x, g.y - f.y) <= PEAKS);
+    if (near) continue;
+    kept.push(f);
+    (cell.get(key(f.x, f.y)) ?? cell.set(key(f.x, f.y), []).get(key(f.x, f.y))).push(f);
+  }
+  // The road's edge and the pavement's far end against the LiDAR and IPR's decks.
+  if (scanOn && kept.length) {
+    const work = mkdtempSync(join(tmpdir(), 'pave-scan-')), pin = join(work, 'points.f32'), pout = join(work, 'heights.f32');
+    try {
+      const tri = new Float32Array(6 * kept.length);
+      kept.forEach((f, q) => tri.set([f.rx, f.ry, f.hr + REF, f.fx, f.fy, f.hp + REF], 6 * q));
+      writeFileSync(pin, tri);
+      const run = spawnSync('uv', ['run', 'python', 'scan_heights.py', index.area || area, pin, pout, '--lidar', SCAN],
+        { cwd: join(root, 'pipeline'), stdio: ['ignore', 'inherit', 'inherit'] });
+      if (run.status !== 0) throw new Error(`scan_heights.py failed (${run.status ?? run.error})`);
+      const raw = readFileSync(pout), got = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+      kept.forEach((f, q) => {
+        const road = f.hr + REF - got[4 * q], deck = got[4 * q + 1], pave = f.hp + REF - got[4 * q + 2];
+        f.roadOffScan = Number.isFinite(road) ? +road.toFixed(1) : null;
+        f.paveOffScan = Number.isFinite(pave) ? +pave.toFixed(1) : null;
+        f.why = Number.isFinite(deck) && Math.abs(f.hr + REF - deck) < 1 ? 'road on an IPR bridge the map has as ground'
+          : road > SCAN_FAR ? 'road lifted off the scan' : road < -SCAN_FAR ? 'road sunk below the scan'
+            : Math.abs(pave) > SCAN_FAR ? 'its side off the scan' : 'both on the scan';
+      });
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  }
+  const before = args.against ? JSON.parse(readFileSync(args.against, 'utf8')) : null;
+  const pc = (n) => (tot.sections ? (100 * n / tot.sections).toFixed(2) : '–');
+  console.log(`${area}: built ${index.built}, the ground ${REACH} m beside car streets on the ground${centre ? ` within ${centre[2]} m of ${near[0]}, ${near[1]}` : ''}: `
+    + `${tot.sections} cross-sections every ${EVERY} m (${(tot.sections * EVERY / 1000).toFixed(0)} km of kerb)`);
+  console.log('\nCross-sections over the flag / the hard limit, where no mapped wall explains it:');
+  for (const [k, title, unit] of [['kerb', 'Step from the road onto its side', 'm'], ['jump', 'Jump beside the road (0.5 m apart)', 'm'], ['slope', 'Slope across the side', '%']]) {
+    const b = before?.totals?.[k];
+    console.log(`  ${title.padEnd(42)} ${String(tot[k][0]).padStart(6)} (${pc(tot[k][0])} %) over ${PFLAG[k]} ${unit}, ${String(tot[k][1]).padStart(5)} (${pc(tot[k][1])} %) over ${PLIMIT[k]} ${unit}`
+      + (b ? `   (before: ${b[0]}, ${b[1]})` : ''));
+  }
+  console.log(`  (at a mapped wall's terrace, counted apart: ${tot.wall})`);
+  const big = kept.filter((f) => Math.abs(f.v) > PLIMIT[f.kind]);
+  if (scanOn) {
+    const by = {};
+    for (const f of big) by[f.why ?? '?'] = (by[f.why ?? '?'] || 0) + 1;
+    console.log(`\nPlaces over the hard limit (one per ${PEAKS} m per measure): ${big.length}, by what the road and pavement are against the scan:`);
+    for (const [w, n] of Object.entries(by).sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(5)}  ${w}`);
+  }
+  const worstN = Number(args.worst || 25);
+  console.log(`\nThe worst ${worstN} places:`);
+  for (const f of kept.slice(0, worstN)) {
+    const [lat, lon] = toWgs(f.x, f.y);
+    console.log(`  ${f.kind.padEnd(5)} ${String(f.v).padStart(7)}${f.kind === 'slope' ? ' %' : ' m'}  ${lat},${lon}  ${f.street}`
+      + (f.why ? `  [${f.why}; road ${f.roadOffScan ?? '?'} m, side ${f.paveOffScan ?? '?'} m off the scan]` : ''));
+  }
+  if (PLACES.length) {
+    console.log('\nThe reported places (worst within their radius):');
+    for (const p of PLACES) {
+      const w = Object.entries(p.worst).map(([k, [v]]) => `${k} ${v.toFixed(2)}${Math.abs(v) > PLIMIT[k] ? ' !!' : Math.abs(v) > PFLAG[k] ? ' !' : ''}`).join(', ');
+      console.log(`  ${p.name}: ${w || 'nothing beside a street on the ground'}`);
+    }
+  }
+  if (args.save) writeFileSync(args.save, JSON.stringify({ built: index.built, totals: tot,
+    places: kept.map(({ rx, ry, fx, fy, ...f }) => ({ ...f, at: toWgs(f.x, f.y), x: +f.x.toFixed(1), y: +f.y.toFixed(1), hr: +f.hr.toFixed(2), hp: +f.hp.toFixed(2) })),
+    reported: PLACES.map((p) => ({ name: p.name, worst: p.worst })) }));
+  process.exit(0);
+}
+
 const rows = [], scanRows = [];
 // (Over the whole network: how many line metres each wave was measured on, and how many were over.)
 const waveTotal = Object.fromEntries(WAVES.map((h) => [`wave${h}`, { n: 0, flag: 0, limit: 0 }]));

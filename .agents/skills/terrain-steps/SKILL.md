@@ -172,6 +172,16 @@ within 0.3 m of the LiDAR, which don't depend on how streets are cut into edges.
 gives the worst of each measure near each, against `--against`'s too. A few minutes for
 praha, seconds with `--near`.
 
+`--pavements` walks the ground beside the streets instead (report only, about a minute
+for praha): every 2 m along each car street on the ground, from each kerb 6 m out over
+whatever is there, up to the next carriageway. Per cross-section it measures the step
+from the road onto its side, the worst jump within it (samples 0.5 m apart) and its slope
+across, leaving out steps at a mapped wall's terrace. Each place over the hard limit is
+looked up in the LiDAR and IPR's bridge model: the road on a deck the map has as ground
+(Sekaninova over Na Slupi), lifted or sunk off the scan, the side off the scan, or both
+on it (mostly real banks the map has no wall for). `--save` keeps every place; compare
+two builds by place, not by the totals, which move with each build's verges.
+
 The two dips players found on 8 November (Na Veselí and náměstí Hrdinů, the survey's
 kerbs of the underpass below pulling the street down) had steps of only 0.36 m: no single
 metre jumps much. They are 2.9 m waves and 6 m off the LiDAR.
