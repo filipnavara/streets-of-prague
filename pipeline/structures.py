@@ -2953,6 +2953,9 @@ def _long_axis(poly):
     return axis / (np.hypot(*axis) or 1), np.array(poly.centroid.coords[0])
 
 
+FACE_BIN = 8.0  # m along a deck: IPR's faces' height over the ends' line, a middle value per stretch this long
+
+
 def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhere=None, scan=None, deck_tracks=None):
     """A bridge outline with no street on it (a railway bridge, say): level between
     the heights of its two ends (where it meets streets and paths, or where a railway
@@ -3015,15 +3018,41 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhe
     if ipr_has and on_track is None and not by_trams:
         ends_t, ends_h = np.array([0.0]), np.array([float(np.median(have))])
 
-    def height(xs, ys):
+    def line(xs, ys):
         if len(ends_t) == 1:
-            h = np.full(len(xs), ends_h[0])
-        else:
-            tt = (xs - c[0]) * axis[0] + (ys - c[1]) * axis[1]
-            f = np.clip((tt - ends_t[0]) / (ends_t[1] - ends_t[0]), 0, 1)
-            h = ends_h[0] + (ends_h[1] - ends_h[0]) * f
+            return np.full(len(xs), ends_h[0])
+        tt = (xs - c[0]) * axis[0] + (ys - c[1]) * axis[1]
+        f = np.clip((tt - ends_t[0]) / (ends_t[1] - ends_t[0]), 0, 1)
+        return ends_h[0] + (ends_h[1] - ends_h[0]) * f
+
+    # Where IPR has a face the deck is on it, and where it has none (past its footprint's
+    # edge, which the level's heights reach PAD beyond, and its last metres) the deck carries
+    # on from the faces at that place along it, not back on the line between the ends: the
+    # viaduct at Libeň (50.0923, 14.4650) is 213.3 m on IPR's faces (and in the scans), its
+    # ends' line 211.1 m, and the lattice's points beside the outline and at its east end
+    # took the line: the deck's edges sagged 2 m in the lattice's zigzag, walls along both.
+    # Only where IPR has the bridge itself: faces over less of the outline are something
+    # else's as often as the deck's (a railway bridge at Hostivař, 50.0615, 14.5165, has
+    # faces 2.2 m under its track over half of it, and a tram bridge at Modřany, 50.0021,
+    # 14.4071, faces up to 2.8 m over its tracks along a third: carried on, they took the
+    # rest of each deck off the scans by as much, and its ends off their tracks).
+    ix, iy = gx[inside], gy[inside]
+    base = line(ix, iy)
+    off = np.array([deck_at(decks, x, y, g) for x, y, g in zip(ix, iy, base)]) - base
+    seen = np.isfinite(off)
+    over_t, over = np.array([0.0]), np.array([0.0])
+    if ipr_has and seen.sum() >= 10:
+        t = (ix[seen] - c[0]) * axis[0] + (iy[seen] - c[1]) * axis[1]
+        bins = np.floor(t / FACE_BIN).astype(int)
+        keys = np.unique(bins)
+        over_t = (keys + 0.5) * FACE_BIN
+        over = np.array([np.median(off[seen][bins == k]) for k in keys])
+
+    def height(xs, ys):
+        h = line(xs, ys)
         ipr = np.array([deck_at(decks, x, y, g) for x, y, g in zip(xs, ys, h)])
-        return np.where(np.isnan(ipr), h, ipr)
+        on = h + np.interp((xs - c[0]) * axis[0] + (ys - c[1]) * axis[1], over_t, over)
+        return np.where(np.isnan(ipr), on, ipr)
     return height
 
 

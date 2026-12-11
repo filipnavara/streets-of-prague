@@ -95,6 +95,23 @@ class OverWaterTests(unittest.TestCase):
 
 
 class OutlineOnIprTests(unittest.TestCase):
+    def test_beside_iprs_faces_the_deck_carries_on_from_them(self):
+        # (Libeň's viaduct, 50.0923, 14.4650: IPR's deck falls along it, and the lattice's
+        # points just past its footprint took one height for the whole outline, 2 m under.)
+        poly = box(0, 0, 100, 10)
+        decks = {(x, y): np.array([214.0 - 0.03 * x], dtype=np.float32) for x in range(0, 101) for y in range(0, 11)}
+        height = structures.own_profile(poly, lambda xs, ys: np.full(len(xs), 201.0), decks, None)
+        beside = height(np.array([4.0, 50.0, 96.0]), np.array([14.0, -4.0, 14.0]))
+        np.testing.assert_allclose(beside, [213.9, 212.5, 211.1], atol=0.3)
+
+    def test_faces_over_less_than_half_the_outline_are_not_carried_on(self):
+        # (A railway bridge at Hostivař, 50.0615, 14.5165: IPR's faces over half of it are
+        # 2.2 m under the track, something else's, and the rest of the deck went down to them.)
+        poly = box(0, 0, 100, 10)
+        decks = {(x, y): np.array([199.0], dtype=np.float32) for x in range(0, 41) for y in range(0, 11)}
+        height = structures.own_profile(poly, lambda xs, ys: np.full(len(xs), 201.0), decks, None)
+        np.testing.assert_allclose(height(np.array([70.0, 70.0]), np.array([5.0, 14.0])), 201.0)
+
     def test_an_outline_with_no_street_takes_iprs_top_whatever_its_ends_say(self):
         poly = box(0, 0, 100, 10)
         decks = {(x, y): np.array([186.0, 194.0], dtype=np.float32) for x in range(0, 101) for y in range(0, 11)}
