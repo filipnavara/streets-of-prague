@@ -3086,13 +3086,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   faintly and out of focus than from above (`CAR_REFLECT.street` in `src/car.ts`): a
   sharp, bright street on every panel made smooth bodies look crumpled. The bonnet's profile and the van's waist come from `build.py`, so a
   change there needs both files rebuilt.
-  Each kind of car has a front and a back of its own (`assets/cars/street_faces.py`): slim
+  Each kind of car has a front and a back of its own: slim
   lamps with a daytime strip and a narrow grille on the hatchback, an upright grille in a
   bright frame on the estates and liftbacks, a deep grille over lamps in the bumper on the
   SUV, tall lamps and an unpainted bumper on the vans, a grille the size of a door on the
   pickup. A design is drawn on the body's own skin, each part placed by how far across the
-  car and how far up the bumper it is. The main proportions come from `STYLE` in
-  `assets/cars/street_shapes.py`. The three neighbouring `*_forms.py` files shape
+  car and how far up the bumper it is. The shared bodies use `street_faces.py` and the
+  proportions in `assets/cars/street_shapes.py`. The neighbouring `*_forms.py` files shape
   the model-specific panels. The estate's long roof ends over a low loading lip, while
   the liftback has a sloping rear window and a raised edge above the number plate.
   The full-size van has pressed steel rear doors. The compact van has asymmetric glazed
@@ -3131,6 +3131,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   fittings, curved glass and the material export with the estate in
   `assets/cars/coachwork.py`. Rebuild the hatchback with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/vima.py`.
+  The SUV has a panoramic roof with two panes between raised rails, cladding around
+  the wheel arches and separate upper and lower headlights. Rebuild it with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/torra.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Arcade

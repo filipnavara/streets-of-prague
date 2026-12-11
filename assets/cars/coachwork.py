@@ -46,15 +46,15 @@ class Skin(PatchMesh):
         self.grid(mat, path, [0, 1], lambda p, v: Vector(p) + Vector(width) * v, out)
 
 
-def side(mesh, s, start, end, door, *, axles, arch, belt, foot, width, lining):
+def side(mesh, s, start, end, door, *, axles, arch, belt, foot, width, lining, radius=0.31, cladding=0, lift=0):
     """Cut the metal at the actual axles. Use the same sections at each
     door jamb so the reflected horizon runs across the shut line."""
 
     def bottom(x):
         d = min(abs(x - a) for a in axles)
         if d <= arch:
-            return 0.31 + math.sqrt(max(0, arch * arch - d * d))
-        return lerp(0.31, foot(x), smooth((d - arch) / 0.019))
+            return radius + math.sqrt(max(0, arch * arch - d * d))
+        return lerp(radius, foot(x), smooth((d - arch) / 0.019))
 
     cuts = {start, start + 0.012, end - 0.012, end}
     # Above a wheel the arch already supplies a finer grid than the doors need.
@@ -104,16 +104,16 @@ def side(mesh, s, start, end, door, *, axles, arch, belt, foot, width, lining):
         if end > axle - arch and start < axle + arch:
 
             def arc(t, v):
-                r = arch + 0.031 * v
+                r = arch + (cladding or 0.031) * v
                 x = min(end, max(start, axle + r * math.cos(t)))
-                z = 0.31 + math.sqrt(max(0, r * r - (x - axle) ** 2))
+                z = radius + math.sqrt(max(0, r * r - (x - axle) ** 2))
                 return (x, s * (width(x, z) + 0.002 + 0.005 * math.sin(math.pi * v)), z)
 
             lo = math.acos(min(1, max(-1, (end - axle) / arch)))
             hi = math.acos(min(1, max(-1, (start - axle) / arch)))
             if hi > lo:
                 mesh.grid(
-                    "Paint",
+                    "RubStrip" if cladding else "Paint",
                     [lerp(lo, hi, t) for t in steps(math.ceil((hi - lo) * 11))],
                     [0, 0.22, 0.78, 1],
                     arc,
@@ -140,11 +140,13 @@ def side(mesh, s, start, end, door, *, axles, arch, belt, foot, width, lining):
             (0, s, 0),
         )
     mid = (start + end) / 2
-    mesh.ellipsoid("DoorTrim", (mid, s * (lining - 0.025), 0.62), (0.265, 0.051, 0.041), 14, 5)
-    mesh.ellipsoid("DoorBright", (end - 0.234, s * (lining - 0.019), 0.794), (0.062, 0.014, 0.013), 10, 4)
+    mesh.ellipsoid("DoorTrim", (mid, s * (lining - 0.025), 0.62 + lift), (0.265, 0.051, 0.041), 14, 5)
+    mesh.ellipsoid(
+        "DoorBright", (end - 0.234, s * (lining - 0.019), 0.794 + lift), (0.062, 0.014, 0.013), 10, 4
+    )
     mesh.ribbon(
         "DarkChrome",
-        [(x, s * (lining - 0.015), 0.731) for x in (start + 0.035, end - 0.035)],
+        [(x, s * (lining - 0.015), 0.731 + lift) for x in (start + 0.035, end - 0.035)],
         (0, 0, 0.013),
         (0, -s, 0),
     )
@@ -203,6 +205,123 @@ def glazing(mesh, surface, margins, out, materials, glass="Window", columns=14, 
         mesh.grid(mat, along, [-1, 0], rim, out)
         mesh.grid("GlassSeal", along, [0, 0.012], rim, out)
     mesh.grid(glass, us, vs, lambda u, v: pane(u, v, 0.012), out)
+
+
+def screens(body, screen, rake=(1.52, 0.87)):
+    for k in (1, -1):
+        direction = (k, 0, rake[0] if k > 0 else rake[1])
+        surf = lambda u, v: screen(k, 2 * u - 1, v)
+        glazing(
+            body,
+            surf,
+            (0.048, 0.048, 0.045, 0.045),
+            direction,
+            ("GlassSeal", "GlassSeal", "Paint", "Paint"),
+            "Window" if k > 0 else "RearWindow",
+            18,
+        )
+
+        def on(q, v, lift=0.001):
+            return screen(k, q, v) + Vector(direction).normalized() * lift
+
+        for start, end in [(0.772, -0.038), (-0.104, -0.813)] if k > 0 else [(0.03, 0.61)]:
+            body.tube("Trim", [on(lerp(start, end, t), 0.107 + 0.043 * t) for t in steps(9)], 0.009, 5)
+            body.tube(
+                "RubStrip",
+                [on(lerp(start, (start + end) / 2, t), 0.041 + 0.089 * t, 0.012) for t in steps(5)],
+                0.009,
+                5,
+            )
+        if k > 0:
+            body.patch(
+                "GlassSeal",
+                6,
+                2,
+                lambda u, v: on((u - 0.5) * (0.12 + 0.14 * v), 0.80 + 0.156 * v, -0.014),
+                direction,
+            )
+
+
+def side_windows(body, doors, s, spans, belt, width, roof, bow=0.016):
+    """Each span sets the lower and upper cuts of a window independently."""
+    for i, (front, back, a, b) in enumerate(spans):
+        m = doors[1 + (s < 0)] if i == 1 else doors[3 + (s < 0)] if i == 2 else body
+
+        def sidepane(u, v):
+            x = lerp(front, back, u)
+            p = Vector((x, s * width(x, belt(x)), belt(x)))
+            q = roof(lerp(a, b, u), s)
+            return p.lerp(q, v) + Vector((0, s * bow * math.sin(v * math.pi), 0))
+
+        out = (0, s, 0.36)
+        if i == 0:
+            m.patch("Paint", 3, 10, sidepane, out)
+            continue
+        margins = [
+            None,
+            (0.057, 0.05, 0.035, 0.078),
+            (0.044, 0.045, 0.034, 0.078),
+            (0.051, 0.131, 0.035, 0.078),
+        ][i]
+        mats = (
+            "GlassSeal",
+            "Paint",
+            "Paint" if i == 1 else "GlassSeal",
+            "Paint" if i == 3 else "GlassSeal",
+        )
+        glazing(m, sidepane, margins, out, mats, "Window" if i == 1 else "RearWindow", 10, i == 3)
+        for h in [0, 1]:
+            m.tube(
+                "Chrome",
+                [
+                    sidepane(t, 0.035 if not h else 0.922) + Vector((0, s * 0.005, 0))
+                    for t in steps(16)
+                    if i != 3 or t < (0.85 if not h else 0.69)
+                ],
+                0.005,
+                5,
+            )
+        if i == 1:
+            m.patch(
+                "GlassSeal",
+                4,
+                3,
+                lambda u, v: (
+                    sidepane(0.059 + 0.151 * u * (1 - v), 0.04 + 0.385 * v) + Vector((0, s * 0.004, 0))
+                ),
+                out,
+            )
+        if i in (1, 2):
+            body.tube("Trim", [sidepane(1, t) - Vector((0, s * 0.062, 0)) for t in steps(5)], 0.043, 8)
+
+
+def spoiler(body, roof, depth=0.155):
+    # A thin hollow spoiler over a black underside and a separate high stop light.
+    def lip(q, v):
+        return roof(1, q) + Vector((-depth * v * (1 - 0.65 * q**4), 0, -0.013 * v * v))
+
+    body.grid("Paint", [2 * t - 1 for t in steps(22)], steps(3), lip, (0, 0, 1))
+    body.grid(
+        "Trim",
+        [2 * t - 1 for t in steps(22)],
+        [0, 1],
+        lambda q, v: lip(q, v) - Vector((0, 0, 0.024)),
+        (0, 0, -1),
+    )
+    body.grid(
+        "Trim",
+        [2 * t - 1 for t in steps(22)],
+        [0, 1],
+        lambda q, v: lip(q, 1) - Vector((0, 0, 0.024 * v)),
+        (-1, 0, 0),
+    )
+    body.patch(
+        "RedLens",
+        8,
+        1,
+        lambda u, v: lip((u - 0.5) * 0.57, 1) - Vector((0.003, 0, 0.004 + 0.015 * v)),
+        (-1, 0, 0),
+    )
 
 
 def mirror(m, s, position=(0.786, 0.966, 1.008)):

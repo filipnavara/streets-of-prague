@@ -467,7 +467,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
-- The SUV, taxi, van, pickup and police shells (`cars/street_shapes.py`) are original Blender surfaces fitted to the game's wheel and door layouts. An ImageGen concept sheet informed the police estate, SUV and taxi proportions. The game uses the modelled geometry.
+- The taxi, van, pickup and police shells (`cars/street_shapes.py`) are original Blender surfaces fitted to the game's wheel and door layouts. An ImageGen concept sheet informed the police estate and taxi proportions. The game uses the modelled geometry.
+- The SUV (`cars/torra.py` and `cars/torra_ends.py`) is an original Blender model.
+  The [Škoda Kodiaq dimension drawing, page 4](https://cdn.skoda-storyboard.com/2021/06/TD_KODIAQ_en.pdf#page=4)
+  informed its stance, high bonnet, split lights and roof profile.
 - The five-door hatchback (`cars/vima.py` and `cars/vima_ends.py`) is an original Blender model.
   The [Škoda Fabia dimension drawing, page 4](https://cdn.skoda-storyboard.com/2019/12/TD-FABIA-petrol-en.pdf#page=4)
   informed the roofline, short rear overhang and proportions of the glass and lamps.

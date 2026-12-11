@@ -11,7 +11,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from sedan_surfaces import curve, lerp, smooth
-from coachwork import Skin, export, finish, glazing, mirror, side, steps
+from coachwork import Skin, export, finish, screens, mirror, side, side_windows, spoiler, steps
 
 # The game shares its axles, door pivots and seat positions with the overhead model.
 AXLES = (1.46, -1.29)
@@ -176,41 +176,9 @@ def screen(k, q, v):
 
 
 def greenhouse(body, doors):
-    for k in (1, -1):
-        direction = (k, 0, 1.52 if k > 0 else 0.87)
-        surf = lambda u, v: screen(k, 2 * u - 1, v)
-        glazing(
-            body,
-            surf,
-            (0.048, 0.048, 0.045, 0.045),
-            direction,
-            ("GlassSeal", "GlassSeal", "Paint", "Paint"),
-            "Window" if k > 0 else "RearWindow",
-            18,
-        )
-
-        def on(q, v, lift=0.001):
-            return screen(k, q, v) + Vector(direction).normalized() * lift
-
-        for start, end in [(0.772, -0.038), (-0.104, -0.813)] if k > 0 else [(0.03, 0.61)]:
-            body.tube("Trim", [on(lerp(start, end, t), 0.107 + 0.043 * t) for t in steps(9)], 0.009, 5)
-            body.tube(
-                "RubStrip",
-                [on(lerp(start, (start + end) / 2, t), 0.041 + 0.089 * t, 0.012) for t in steps(5)],
-                0.009,
-                5,
-            )
-        if k > 0:
-            body.patch(
-                "GlassSeal",
-                6,
-                2,
-                lambda u, v: on((u - 0.5) * (0.12 + 0.14 * v), 0.80 + 0.156 * v, -0.014),
-                direction,
-            )
+    screens(body, screen)
     body.patch("Paint", 20, 18, lambda t, v: roof(t, 2 * v - 1), (0, 0, 1))
     body.patch("Seat", 12, 6, lambda t, v: roof(t, 2 * v - 1) - Vector((0, 0, 0.033)), (0, 0, -1))
-    # Separate lower and upper station lists give slim, raked B and C posts.
     spans = [
         (COWL, HINGE, 0, 0.018),
         (HINGE, POST, 0.018, 0.209),
@@ -218,55 +186,7 @@ def greenhouse(body, doors):
         (LATCH, BACK, 0.676, 1),
     ]
     for s in (-1, 1):
-        for i, (front, back, a, b) in enumerate(spans):
-            m = doors[1 + (s < 0)] if i == 1 else doors[3 + (s < 0)] if i == 2 else body
-
-            def sidepane(u, v):
-                x = lerp(front, back, u)
-                p = Vector((x, s * width(x, belt(x)), belt(x)))
-                q = roof(lerp(a, b, u), s)
-                return p.lerp(q, v) + Vector((0, s * 0.016 * math.sin(v * math.pi), 0))
-
-            out = (0, s, 0.36)
-            if i == 0:
-                m.patch("Paint", 3, 10, sidepane, out)
-                continue
-            margins = [
-                None,
-                (0.057, 0.05, 0.035, 0.078),
-                (0.044, 0.045, 0.034, 0.078),
-                (0.051, 0.131, 0.035, 0.078),
-            ][i]
-            mats = (
-                "GlassSeal",
-                "Paint",
-                "Paint" if i == 1 else "GlassSeal",
-                "Paint" if i == 3 else "GlassSeal",
-            )
-            glazing(m, sidepane, margins, out, mats, "Window" if i == 1 else "RearWindow", 10, i == 3)
-            for h in [0, 1]:
-                m.tube(
-                    "Chrome",
-                    [
-                        sidepane(t, 0.035 if not h else 0.922) + Vector((0, s * 0.005, 0))
-                        for t in steps(16)
-                        if i != 3 or t < (0.85 if not h else 0.69)
-                    ],
-                    0.005,
-                    5,
-                )
-            if i == 1:
-                m.patch(
-                    "GlassSeal",
-                    4,
-                    3,
-                    lambda u, v: (
-                        sidepane(0.059 + 0.151 * u * (1 - v), 0.04 + 0.385 * v) + Vector((0, s * 0.004, 0))
-                    ),
-                    out,
-                )
-            if i in (1, 2):
-                body.tube("Trim", [sidepane(1, t) - Vector((0, s * 0.062, 0)) for t in steps(5)], 0.043, 8)
+        side_windows(body, doors, s, spans, belt, width, roof)
         body.box("DoorTrim", (POST, s * 0.757, 0.626), (0.094, 0.068, 0.758))
         # Flush brushed roof rails; both the rubber foot and the top follow the roof.
         for mat, w, z in [("Trim", 0.022, 0.008), ("Chrome", 0.016, 0.021)]:
@@ -284,32 +204,7 @@ def greenhouse(body, doors):
                 lambda t, v: (0, math.cos(v * math.tau), math.sin(v * math.tau)),
             )
 
-    # A thin hollow spoiler over a black underside and a separate high stop light.
-    def lip(q, v):
-        return roof(1, q) + Vector((-0.155 * v * (1 - 0.65 * q**4), 0, -0.013 * v * v))
-
-    body.grid("Paint", [2 * t - 1 for t in steps(22)], steps(3), lip, (0, 0, 1))
-    body.grid(
-        "Trim",
-        [2 * t - 1 for t in steps(22)],
-        [0, 1],
-        lambda q, v: lip(q, v) - Vector((0, 0, 0.024)),
-        (0, 0, -1),
-    )
-    body.grid(
-        "Trim",
-        [2 * t - 1 for t in steps(22)],
-        [0, 1],
-        lambda q, v: lip(q, 1) - Vector((0, 0, 0.024 * v)),
-        (-1, 0, 0),
-    )
-    body.patch(
-        "RedLens",
-        8,
-        1,
-        lambda u, v: lip((u - 0.5) * 0.57, 1) - Vector((0.003, 0, 0.004 + 0.015 * v)),
-        (-1, 0, 0),
-    )
+    spoiler(body, roof)
     body.ellipsoid("Trim", roof(0.828, 0), (0.09, 0.029, 0.041), 12, 5)
 
 
