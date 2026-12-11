@@ -523,6 +523,35 @@ City, against the build before the rule: Spojovací's join 0.35 → 0.05 m, join
 on all bridges 119 → 118, the named bridges as before; railway joins 22 → 22, breaks
 17 → 18 (0.51 m at 50.0772, 14.2278 on the western rim, not looked at).
 
+### A deck with two heights along its edges (11 December)
+
+Libeň's viaduct (50.0923, 14.4650) had walls in a zigzag along both edges of its deck.
+Its outline is smooth; the deck had two heights on the lattice. Inside IPR's footprint
+it was on IPR's faces, 213.3 m (the surface scan has 213.5 m), and at the lattice's points
+just past the footprint, which a level's heights reach `PAD` beyond, on the line between
+its track ends, 211.1 m. The game reads the deck's edge between those points, so both
+edges sagged 2 m in the lattice's staircase. Main's pipeline has the same deck with 211.9
+and 213.2 m; the ends' rules of this branch made the gap larger.
+
+`own_profile` now carries a deck on from IPR's faces where IPR has none: the middle
+offset of the faces from the ends' line, in every 8 m along the deck (`FACE_BIN`). On
+Libeň's tiles the edges and the east end are within 0.1 m of the scan.
+
+Only where IPR has the bridge itself (faces over most of the outline, `ipr_has`). The
+first city build, without that, moved two decks off the scans they had matched: a railway
+bridge at Hostivař (50.0615, 14.5165), where IPR's faces over half of it are 2.2 m under
+the track, went down to them, and a tram bridge at Modřany (50.0021, 14.4071), with faces
+up to 2.8 m over its tracks along a third, went up. Four railway joins of 2.1 m and four
+tram joins up to 3 m. Those faces are in both decks without the rule too, where IPR has
+them: not looked at.
+
+City, against the build before: railway breaks 18, joins 22; tram joins 33; bridges 300
+joins over 0.5 m, 118 over 1 m: all as they were. Tram breaks 99 → 94, which this build
+shares with main's commits since the last one, not told apart. One place is worse:
+Branický most's deck is 0.45 m higher past IPR's footprint (IPR's faces are 0.44 m over
+the ends' line all along it), and the join of the carried track with it at 50.0377,
+14.3986, 3.7 m before, is 4.2 m. That join is the hump under Branický most, still open.
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?

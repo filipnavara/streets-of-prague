@@ -646,6 +646,13 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   is at the ramp's top. Without that it lifted five small bridges on streets climbing
   30 % out of a valley 2 to 7 m over their streets (and fixed Řepy's 6 m join, where IPR
   has no deck at the end to confirm it).
+- A deck with no street on it (a railway's, a tram's) that IPR covers is on IPR's faces,
+  and past them (the lattice's points beside the outline, its last metres) carries on from
+  them, their middle offset from the ends' line every 8 m along it (`FACE_BIN` in
+  `own_profile`). On the ends' line there, Libeň's viaduct (50.0923, 14.4650) had both
+  edges 2 m under its deck in the lattice's zigzag, with walls along them. Only where
+  `ipr_has`: faces over less than half an outline are something else's (Hostivař's
+  railway bridge went 2.2 m down to them, a tram bridge at Modřany 2.8 m up).
 - A dual carriageway's two bridges each get their own pad at an end, and the ground
   between the pads kept its own height: in front of the D0's twin decks at Řepy it lay
   4 m under them, a pit with the pads' walls round it. Pads within `TWIN_GAP` (8 m) of
