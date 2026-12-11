@@ -2480,7 +2480,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   starts at the deck's height (the deck it runs along, not one crossing over it); and each
   tile gets the railway beyond its edge, 400 m of it with the ground's heights and the deck's
   where it runs onto a bridge (`railReach`, `pipeline/rail_reach.py`), so two tiles work a
-  track out alike where they meet. Against the same map: breaks over 0.5 m 183 → 73, steps
+  track out alike where they meet. Where the tile beyond has a ground mesh, the heights are
+  its mesh's along the track (kept by `tin_tiles.py`), so assemble again after new meshes. Against the same map: breaks over 0.5 m 183 → 73, steps
   where stretches meet 1,137 → 143 (over 1 m 749 → 111). Where the ground under a track
   falls far steeper than a railway can (12 % at 50.1300, 14.2581: the map's track beside its
   embankment, or a hollow the terrain model has), the track is still carried up to 20 m clear.
