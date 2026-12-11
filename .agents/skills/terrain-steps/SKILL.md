@@ -628,6 +628,13 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   deck. Screenshots hid it; driving over the bridge showed it at once: the scenario
   `repy-bridge-ride` follows each carriageway at 80 km/h and checks `kink`, the
   sharpest change of grade under the car.
+- Where no wall is surveyed the abutment is a ramp of 10 to 15 m in the ground, and
+  `abutment`'s step (1 m within 2 m) misses it: Spojovací's southbound flyover over
+  Čuprova (50.1042, 14.4817) ran down 6 m to its last node. `abutment_ramp` takes ground
+  rising 2.5 m within 10 m for the abutment, only where IPR's deck over the bridge's end
+  is at the ramp's top. Without that it lifted five small bridges on streets climbing
+  30 % out of a valley 2 to 7 m over their streets (and fixed Řepy's 6 m join, where IPR
+  has no deck at the end to confirm it).
 - A dual carriageway's two bridges each get their own pad at an end, and the ground
   between the pads kept its own height: in front of the D0's twin decks at Řepy it lay
   4 m under them, a pit with the pads' walls round it. Pads within `TWIN_GAP` (8 m) of

@@ -498,6 +498,31 @@ piece of level 2 in the terrain). The track either side is carried up to it, so 
 check sees no step and the game has a hump. The terrain's levels would have to keep
 the two apart.
 
+### A road bridge drawn short of a ramp (11 December)
+
+Spojovací's flyover over Čuprova (50.1042, 14.4817): the southbound deck ran down 6 m
+over its last 60 m to a node on the ground at 199 m, while the northbound one stayed at
+205 m. The map draws both about 15 m short of the south abutment. `abutment` lifts such
+an end where the ground on along the street steps up (1 m within 2 m, in 8 m); the
+northbound end has that step, the southbound one has no surveyed wall, and the terrain
+model makes its abutment a ramp, 199.2 m to 205.4 m in 14 m.
+
+`abutment_ramp` (`structures.py`): for a car street's bridge, ground rising 2.5 m
+within 10 m in the 24 m past the end is the abutment, the end takes the height where it
+levels off (under 8 %), and the street's metres in between come up as a pad, as with a
+step. Only where IPR's deck over the bridge's end is within 1.5 m of that height.
+
+Without IPR's deck the rule fired at 15 ends in the city. Five small bridges on streets
+that climb some 30 % out of a stream's valley stood 2 to 7 m over their streets
+(Motoristická 50.0783, 14.3869; Podmoráň; Jižní spojka at 50.0524, 14.4796; two service
+roads), and three got better (the Pražský okruh at Řepy's 6 m join, Na Cikánce 2.2 m).
+IPR has no deck at any of those ends, so with it the rule fires at Spojovací alone and
+the three stay as they were: confirming them needs another source.
+
+City, against the build before the rule: Spojovací's join 0.35 → 0.05 m, joins over 1 m
+on all bridges 119 → 118, the named bridges as before; railway joins 22 → 22, breaks
+17 → 18 (0.51 m at 50.0772, 14.2278 on the western rim, not looked at).
+
 ## The experiment: a track as one smooth line
 
 If a track is a smooth line, how often does the ground have to move to meet it?
