@@ -1,3 +1,4 @@
 2026-12-11T01:00:02Z	beta v0.14.0-163-g2690ee16	Road ribbons (PR #15) on the beta for testing: against the live map 934 car-street places over a limit instead of 1,367, waves and twists halved; 407 places new or worse, steps over 1 m 8 to 11, listed in todo.md
 2026-12-11T12:46:31Z	beta v0.14.0-167-g629629d9	Road-ribbon fix 629629d9: against the beta map (tfix19) 15 places worse, 335 better, places over a hard limit 934 to 859 on car streets; still more places than the live 2026-12-03 map in its new kinds, as on the last beta
 2026-12-11T16:33:08Z	beta v0.14.0-168-gd3cd0c45	Same road map as beta-6632cd10e394 (629629d9) with the paid-parking zones put back: the build worktree had no praha_parking.json since tfix17, so the road-model maps had no zones
+2026-12-11T18:14:49Z	beta v0.14.0-172-g0dcab6bc	Road-ribbon map (629629d9) with the parking zones, ground cover, young woods and tree canopy its assembly had dropped put back (tfix21): roads as on beta-a332d8447235
