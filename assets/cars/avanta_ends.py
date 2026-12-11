@@ -3,34 +3,7 @@
 import math
 from mathutils import Vector
 from sedan_surfaces import lerp
-
-
-def side_lamps(m, at, s, rows, layers, front):
-    """Columns run outwards along the car, with independent upper/lower cuts.
-    The optics are nested in the same curved housing as its dark perimeter."""
-
-    def sample(t, v, d):
-        f = min(len(rows) - 1.00001, t * (len(rows) - 1))
-        i = int(f)
-        q, low, high = [lerp(a, b, f - i) for a, b in zip(rows[i], rows[i + 1])]
-        return at(s * q, lerp(low, high, v), d)
-
-    out = (1 if front else -1, s * 0.52, 0.14)
-    n = (len(rows) - 1) * 3
-    for mat, a, b, c, d, depth in layers:
-        m.patch(
-            mat,
-            max(2, round(n * (b - a))),
-            max(1, round((d - c) * 4)),
-            lambda u, v: sample(lerp(a, b, u), lerp(c, d, v), depth),
-            out,
-        )
-    # Seal the edges of the lens back to the wing. A thin upper lip casts
-    # a shadow across the edge of the optic when the sun is overhead.
-    for edge in [0, 1]:
-        m.patch("Trim", n, 1, lambda u, v: sample(u, edge, 0.014 * v), (0, 0, edge * 2 - 1))
-        m.patch("Trim", 1, 3, lambda u, v: sample(edge, v, 0.014 * u), (0, s * (edge * 2 - 1), 0))
-    return sample
+from coachwork import side_lamps
 
 
 def finish_ends(body, m, cap, top, steps):
