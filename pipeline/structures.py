@@ -2339,7 +2339,52 @@ TRACK_END = 0.2
 TRACK_UNDER = 3.0
 
 
-def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None, scan=None):
+# A railway's deck ends past a dip the map has no bridge for (track_ends, past_dip), read as
+# the game carries a track over one (src/ground.ts, carriedRails: RAIL_GRADE, RAIL_REACH,
+# RAIL_LIFT, RAIL_EASE).
+DIP_LOOK = 100.0  # m along the track past the outline that the embankment is looked for
+DIP_GRADE = 0.035  # the steepest a railway climbs
+DIP_REACH = 60.0  # m either way that the ground holds a track up at that grade
+DIP_LIFT = 1.2  # m the track would be over the ground by the outline for that ground to be a dip
+DIP_EASE = 0.15  # m: where the track is within this of the ground, it has come down onto it
+DIP_RUN = 9.0  # m of the embankment from there that give its height
+
+
+def past_dip(line, s0, way, poly, ground, elsewhere, near):
+    """Where the ground under a railway by a bridge outline's end (`near`: its height, m)
+    is a dip the track is carried over, the height of the embankment the track comes down
+    onto past it, else None. `line`, `s0`, `way`: the track, where it leaves the outline,
+    and which way along it. The map's outline of a bridge often stops short of the real
+    one: by Holešovice's station the yard's bridge over the street is drawn 23 m long, the
+    bare earth stays at the street's 187 m for 12 m past its south end and 56 m past its
+    north one (under the station), and its deck lay 6 m under the tracks either side,
+    which stand on embankments at 193.7 m."""
+    ds = np.arange(TRACK_OUT[0], DIP_LOOK + 0.1, 2.0)
+    ds = ds[(s0 + way * ds >= 0) & (s0 + way * ds <= line.length)]
+    if len(ds) < 2:
+        return None
+    pts = np.array([line.interpolate(s0 + way * d).coords[0] for d in ds])
+    z = np.asarray(ground(pts[:, 0], pts[:, 1]), float).copy()
+    z[shapely.contains_xy(poly, pts[:, 0], pts[:, 1])] = np.nan
+    if elsewhere is not None:
+        z[elsewhere(pts, poly)] = np.nan  # (on another bridge: not this one's embankment)
+    if not np.isfinite(z).any():
+        return None
+    gap = np.abs(ds[:, None] - ds[None, :])
+    with np.errstate(invalid="ignore"):
+        top = np.nanmax(np.where((gap <= DIP_REACH) & np.isfinite(z)[None, :], z[None, :] - DIP_GRADE * gap, -np.inf), axis=1)
+    by = ds <= TRACK_OUT[1]
+    if not top[by].max() - near > DIP_LIFT:
+        return None
+    down = np.isfinite(z) & (top - z <= DIP_EASE) & ~by
+    if not down.any():
+        return None
+    first = ds[np.argmax(down)]
+    run = np.isfinite(z) & (ds >= first) & (ds <= first + DIP_RUN)
+    return float(np.median(z[run]))
+
+
+def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None, scan=None, dips=False):
     """Where a railway runs along a bridge outline (`tracks`: (lines, tree)), the heights
     of its embankments at the outline's two ends: (along the axis from `c`, height) at
     each, or None. The ground under the track TRACK_OUT beyond the outline, where the
@@ -2356,7 +2401,7 @@ def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None, scan=N
     ramp's top down to the street beside it, and where the map draws the bridge short of
     the ramp the track crosses the street under the deck's end first: the tram's bridge by
     Mezi Vodami came off the ramp at 195.7 m, its top 200.7 m, and its trams sank 4.6 m
-    into the deck."""
+    into the deck. `dips`: a railway's end over a dip takes the embankment past it (past_dip)."""
     if not tracks or tracks[1] is None:
         return None
     lines, tree = tracks
@@ -2401,7 +2446,9 @@ def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None, scan=N
                     continue
                 if ok.sum():
                     t = float(np.mean((pts[ok] - c) @ axis))
-                    sides[1 if t > 0 else -1].append((t, float(np.median(hs[ok]))))
+                    h = float(np.median(hs[ok]))
+                    past = past_dip(line, s0, way, poly, ground, elsewhere, h) if dips else None
+                    sides[1 if t > 0 else -1].append((t, h if past is None else max(h, past)))
     # How much of the outline's length the tracks along it cover, together.
     run, reach = 0.0, -math.inf
     for a, b in sorted(covered):
@@ -2579,7 +2626,7 @@ def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhe
     # A railway along it: its ends are where the track comes off it, not where streets
     # pass near (those may run under it: the Semmering's lower viaduct over Hlubočepy
     # was laid at the valley's floor, 22 m under the track at either end).
-    on_track = track_ends(poly, axis, c, ground, tracks, elsewhere=elsewhere, scan=scan)
+    on_track = track_ends(poly, axis, c, ground, tracks, elsewhere=elsewhere, scan=scan, dips=True)
     if on_track is not None:
         ends_t, ends_h = on_track
     # A tram's bridge the same: where its tracks come off it onto the street. And with
