@@ -69,6 +69,8 @@ CORRIDOR = 6.0    # m beside the carriageway that the change is carried, ramped 
 KEEP = 1.0        # m of it next to the kerb that take the whole change (the pavement's edge stays a kerb)
 SLOPE = 0.5       # m a metre: the steepest that carried change may be between neighbours
 BARRIER = 0.5     # m round a wall's line beside a street: its own cells, which the change doesn't cross
+LANE = 3.0        # m either side of a street's line that is always road: cars drive the map's line (Žatecká's line lies on the bank 3 m from the road)
+BANK = 2.0        # m: a strip of carriageway cells with both scans OFF off narrower than this is a wall's face blurred onto the road, not a bank
 OFF = 1.0         # m: a carriageway cell whose scans both lie this far off its ribbon is something else (a terrace the survey's kerb reaches onto)
 OVERHEAD = 1.5    # m past a bridge's kerbs (its deck's edge) that the surface model under it is not read (it sees the deck)
 WALL_FACE = 0.5   # m: a step line with a face this high in the LiDAR beside it is a wall
@@ -576,6 +578,22 @@ def apply(new, lines, X, Y, ribs, carriage, water=None, walls=None, lidar=None, 
             # the surface model sees the trees over the LiDAR's ground, and Jeřabinová's
             # carriageway was laid 4 m into the bank, a cliff at its edge.)
             both = far(lidar) & (far(dsm) & (np.sign(lidar - rib) == np.sign(dsm - rib)) if dsm is not None else True)
+            # (Only a patch BANK m wide somewhere, kept whole: the scans' 1-2 m grid blurs a wall at
+            # the kerb a metre onto the road, and V Borovičkách kept that strip, a 3 m
+            # climb in its last metre, a lean of 47 %.)
+            # (Past the grid's edge counts as bank: the tile's margin cuts strips across.)
+            from scipy.ndimage import binary_erosion
+            r = max(1, int(round(BANK / 2 / g)))
+            yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+            disk = xx * xx + yy * yy <= r * r
+            from scipy.ndimage import label
+            parts, _ = label(both)
+            core = binary_erosion(both, structure=disk, border_value=1)
+            both &= np.isin(parts, np.unique(parts[core & (parts > 0)]))
+            if both.any():
+                line = cKDTree(np.concatenate([r["xy"] for r in ribs]))
+                d, _ = line.query(np.c_[X[both], Y[both]])
+                both[both] = d >= LANE
             bed &= ~both
     if water is not None:
         bed &= ~water

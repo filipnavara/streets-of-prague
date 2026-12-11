@@ -298,6 +298,28 @@ class Apply(unittest.TestCase):
         self.assertLess(np.abs(got - new)[Y > 3.4].max(), rr.AGREE)
         self.assertLess(np.abs(got[(Y >= -4) & (Y <= 2.5)] - 200.0).max(), 0.01)
 
+    def _bank(self, lidar, dsm, kl, kr):
+        gx = gy = np.arange(-20.0, 20.01, 0.5)
+        X, Y = np.meshgrid(gx, gy)
+        rib = dict(xy=np.c_[np.arange(-30, 30.01, 1.0), np.zeros(61)], u=np.tile([1.0, 0.0], (61, 1)),
+                   n=np.tile([0.0, 1.0], (61, 1)), z=np.full(61, 200.0), c=np.zeros(61), kl=kl, kr=kr)
+        carriage = (Y <= kl) & (Y >= -kr)
+        L, D = lidar(Y), dsm(Y)
+        got, _, _ = rr.apply(L.copy(), np.zeros((0, 6)), X, Y, [rib], carriage, np.zeros(X.shape, bool), None, L, D)
+        return got, Y
+
+    def test_a_wall_blurred_onto_the_kerb_is_road(self):
+        # V Borovičkách: a garden wall at the kerb 3.5 m out, which the scans' grid smears a
+        # metre onto the road (trees over it): that strip is the street's.
+        got, Y = self._bank(lambda Y: np.where(Y > 2.5, 203.0, 200.0), lambda Y: np.where(Y > 2.5, 208.0, 200.0), 3.5, 3.5)
+        self.assertLess(np.abs(got[(Y >= -3.5) & (Y <= 3.5)] - 200.0).max(), 0.01)
+
+    def test_a_bank_over_the_streets_line_is_road(self):
+        # Žatecká: the map's line 3 m up the bank beside the road; cars drive the line, so
+        # the carriageway within LANE of it is laid at the street's height.
+        got, Y = self._bank(lambda Y: np.where(Y > -1, 202.5, 200.0), lambda Y: np.where(Y > -1, 207.0, 200.0), 2.75, 2.75)
+        self.assertLess(np.abs(got[(Y >= -2.75) & (Y <= 2.75)] - 200.0).max(), 0.01)
+
     def test_overlapping_ribbons_far_apart_are_not_blended(self):
         # A bridge's approach at 206 beside the quay street at 200, their kerbs overlapping.
         gx = gy = np.arange(-20.0, 20.01, 0.5)
