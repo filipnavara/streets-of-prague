@@ -512,6 +512,41 @@ def add_moravkova_frontage(tile):
                                  "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]})
 
 
+def put_treesize(t: dict, treesize: dict, k: str):
+    """Put the tree_sizes layer into tile k: its canopy, and each measured tree's top,
+    radius, outline and colour after [x, y, kind]. (Putting it twice gives the same tile.)"""
+    if k in treesize.get("canopy", {}):
+        t["canopy"] = treesize["canopy"][k]
+    else:
+        t.pop("canopy", None)
+    sizes = {(s[0], s[1]): s[2:] for s in treesize["tiles"].get(k) or []}
+    if sizes:
+        t["trees"] = [[p[0], p[1], p[2] if len(p) > 2 else 0, *sizes[p[0], p[1]]] if (p[0], p[1]) in sizes else p
+                      for p in t["trees"]]
+
+
+def assemble_treesize(area: str) -> dict:
+    """Put a rebuilt tree_sizes layer into the assembled tiles without reassembling the rest
+    (as assemble_parking does for the parking zones): the ground meshes and the road fit
+    built over the tiles stay theirs. In December 2026 a map's tiles had been assembled
+    while the layer was out of date and went without it."""
+    meta = read_meta(area)
+    treesize = surveyed_layer(area, "treesize", treesize_processing(), meta, "tree_sizes.py", True)
+    if not treesize:
+        raise SystemExit(f"{area}: no tree_sizes layer; run tree_sizes.py build {area} --no-assemble first")
+    out = OUT / f"{area}_now"
+    written = 0
+    for path in sorted((out / "tiles").glob("*_*.json")):
+        k = path.stem
+        tile = json.loads(path.read_text(encoding="utf-8"))
+        before = dumps(tile)
+        put_treesize(tile, treesize, k)
+        raw = dumps(tile)
+        if raw != before:
+            written += write(path, raw)
+    print(f"{area}: tree sizes and canopy put into {written} tiles; other layers preserved", flush=True)
+
+
 def assemble_parking(area: str) -> dict:
     """Update paid-parking sections without reassembling unrelated map layers.
 
@@ -699,12 +734,8 @@ def put_together(area: str, strict=False) -> dict:
         # [x, y, kind, top, radius].
         # What grows where, and how high (tree_sizes.py, canopy_cells): the game makes trees
         # up only where there are leaves, and fills the canopy no mapped crown covers.
-        if treesize and k in treesize.get("canopy", {}):
-            t["canopy"] = treesize["canopy"][k]
-        if treesize and treesize["tiles"].get(k):
-            sizes = {(s[0], s[1]): s[2:] for s in treesize["tiles"][k]}
-            t["trees"] = [[p[0], p[1], p[2] if len(p) > 2 else 0, *sizes[p[0], p[1]]] if (p[0], p[1]) in sizes else p
-                          for p in t["trees"]]
+        if treesize:
+            put_treesize(t, treesize, k)
         # What lies in and stands on its streets (ipr_utility.py): [x, y, kind].
         if utility and utility["tiles"].get(k):
             t["utility"] = utility["tiles"][k]
@@ -822,9 +853,9 @@ def put_together(area: str, strict=False) -> dict:
     elif any(gz):
         print("the IPR buildings and the terrain were built by different versions: run both again")
     if out_of_date:
-        print(f"{out_of_date} tiles changed since their ground cover was made, and have none: run ground_cover.py build {area}")
+        skipped(f"{out_of_date} tiles changed since their ground cover was made, and have none: run ground_cover.py build {area}")
     if young_out_of_date:
-        print(f"{young_out_of_date} tiles changed since their young woods were made, and have none: run young_woods.py build {area}")
+        skipped(f"{young_out_of_date} tiles changed since their young woods were made, and have none: run young_woods.py build {area}")
     write(out_dir / "index.json", dumps(index))
     write(out_dir / "names.json", dumps({k: v[1:] for k, v in sorted(names.items())}))
     write(out_dir / "leaving.json", dumps({graph: list(edges.values()) for graph, edges in outward.items()}))
@@ -869,5 +900,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Assemble the map from completed layers")
     ap.add_argument("area", nargs="?", default="centrum")
     ap.add_argument("--strict", action="store_true", help="reject incomplete chunks or stale IPR/terrain dependencies before publication")
+    ap.add_argument("--trees-only", action="store_true", help="only put the tree_sizes layer into the assembled tiles")
     args = ap.parse_args()
-    assemble(args.area, strict=args.strict)
+    if args.trees_only:
+        assemble_treesize(args.area)
+    else:
+        assemble(args.area, strict=args.strict)
