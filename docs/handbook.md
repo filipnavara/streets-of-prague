@@ -3100,7 +3100,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   forms a second step up to the load bed. The side windows' frames, seals and glass share their divisions along every
   edge: with different counts the corners opened into slits one could see through.
   Four more kinds stand and drive among the others. The city car (`mini`, the Schade Pico
-  and its like) is 3.6 m long, with big lamps and a wheel at each corner. The people
+  and its like) is 3.6 m long, with a wheel at each corner, a short curved bonnet
+  and upright rear lamps flanking the hatch. Its plate sits low in the bumper.
+  Rebuild it with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/pico.py`.
+  The people
   carrier (`mpv`) is a tall family car whose windscreen runs on from a short bonnet, with a
   quarter light beside it, a panoramic roof and a pair of folding seats visible through
   the rear glass. Rebuild that body with

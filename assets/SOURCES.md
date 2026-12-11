@@ -468,6 +468,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
 - The van, pickup and police shells (`cars/street_shapes.py`) are original Blender surfaces fitted to the game's wheel and door layouts. An ImageGen concept sheet informed the police estate proportions. The game uses the modelled geometry.
+- The city car (`cars/pico.py` and `cars/pico_ends.py`) is an original Blender model.
+  The [Škoda Citigo dimension drawing, page 4](https://cdn.skoda-storyboard.com/2019/11/TD-CITIGOe-iV-en.pdf#page=4)
+  informed its short bonnet, tall rear opening and bumper proportions.
 - The people carrier (`cars/prostor.py` and `cars/prostor_ends.py`) is an original Blender model.
   The [Volkswagen Touran drawing, brochure page 31](https://www.volkswagen.co.uk/idhub/content/dam/onehub_pkw/importers/gb/downloads/brochures/used-cars/touran/touran-nf/vw-touran-nf-brochure-june-2017.pdf#page=16)
   informed its windscreen rake, roof, overhangs and rear hatch.

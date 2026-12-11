@@ -216,7 +216,7 @@ const checks = `(async () => {
 
     // All close passenger bodies use the distant body's hinges. Wait for the
     // actual optional GLBs here so a missing variant cannot pass via fallback.
-    const formedCars = ['hatch','estate','suv','taxi','mpv','van','pickup'].map(type => new Car(type, () => .2));
+    const formedCars = ['hatch','estate','suv','taxi','mpv','mini','van','pickup'].map(type => new Car(type, () => .2));
     for (const roll of [.2,.9]) {
       formedCars.push(new Car('police', () => roll));
       const armoured = new Car('police', () => roll); armoured.armour(); formedCars.push(armoured);
@@ -237,7 +237,7 @@ const checks = `(async () => {
       assert(detailed?.count === 1 && !fallback.visible && !page(c.key).visible, c.key + ' selects its sculpted shell');
       assert(detailed.geometry.groups.length === 2 && detailed.material[1].transparent && c.streetHeadlights?.forward > 1,
         c.key + ' has fitted glazing and lamp origins');
-      if (['hatch', 'estate', 'suv', 'taxi', 'mpv'].includes(c.type)) {
+      if (['hatch', 'estate', 'suv', 'taxi', 'mpv', 'mini'].includes(c.type)) {
         assert(detailed.material[0] === hero.material[0] && detailed.material[1] === hero.material[1],
           c.key + ' shares the lacquer and glass finishes without a separate lens draw');
       }
