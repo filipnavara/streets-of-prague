@@ -78,7 +78,7 @@ HEADERS
 node scripts/write-version-json.mjs "$OUT" "$VERSION"
 # The override goes into its tracked record only now: written before the build, it made the
 # working tree dirty and every such beta called itself "-dirty". Commit the line afterwards.
-if [[ -n ${ROAD_GATE_ACCEPT:-} ]]; then
+if [[ -n ${ROAD_GATE_ACCEPT:-} && ${1:-} != --dry-run ]]; then
   printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "beta $(git describe --tags --always)" "$ROAD_GATE_ACCEPT" >> deploy/road-gate-accepted.tsv
 fi
 
