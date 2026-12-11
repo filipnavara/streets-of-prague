@@ -40,17 +40,20 @@ class Ramp(unittest.TestCase):
 
     def test_the_street_on_its_embankment_past_the_ramp(self):
         self.assertEqual(abutment(self.ground, (0.0, 0.0), (1.0, 0.0), 199.2), (199.2, 0.0))  # (no step in it)
-        height, far = abutment(self.ground, (0.0, 0.0), (1.0, 0.0), 199.2, ramp=True)
+        height, far = abutment(self.ground, (0.0, 0.0), (1.0, 0.0), 199.2, ramp=lambda h: True)
         self.assertAlmostEqual(height, 205.5, delta=0.3)
         self.assertTrue(12.0 <= far <= 18.0, far)
 
+    def test_no_deck_of_iprs_at_that_height_over_the_end(self):
+        self.assertEqual(abutment(self.ground, (0.0, 0.0), (1.0, 0.0), 199.2, ramp=lambda h: False), (199.2, 0.0))
+
     def test_a_steep_street_is_no_ramp(self):
         hill = lambda xs, ys: 200.0 + 0.12 * np.asarray(xs, float)  # noqa: E731
-        self.assertEqual(abutment(hill, (0.0, 0.0), (1.0, 0.0), 200.0, ramp=True), (200.0, 0.0))
+        self.assertEqual(abutment(hill, (0.0, 0.0), (1.0, 0.0), 200.0, ramp=lambda h: True), (200.0, 0.0))
 
     def test_a_ramp_that_never_levels_off_is_a_hillside(self):
         slope = lambda xs, ys: 200.0 + 0.3 * np.asarray(xs, float)  # noqa: E731
-        self.assertEqual(abutment(slope, (0.0, 0.0), (1.0, 0.0), 200.0, ramp=True), (200.0, 0.0))
+        self.assertEqual(abutment(slope, (0.0, 0.0), (1.0, 0.0), 200.0, ramp=lambda h: True), (200.0, 0.0))
 
 
 if __name__ == "__main__":
