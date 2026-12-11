@@ -86,7 +86,7 @@ def main():
     ap.add_argument("--tiles", type=int, default=2, help="tiles either side of the place's own")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=value")
     ap.add_argument("--walls", type=Path, help="another terrain_walls.json to try")
-    for name in ("cuttings", "level", "feather", "sunk-kerbs", "scan-levels", "scan-streets", "bridges"):
+    for name in ("cuttings", "level", "feather", "sunk-kerbs", "scan-levels", "scan-streets", "bridges", "ipr-bridges"):
         ap.add_argument(f"--no-{name}", action="store_true")
     ap.add_argument("--survey-scan", action="store_true", help="the survey checked against IPR's 2023 LiDAR, as ipr_terrain.py --survey-scan")
     ap.add_argument("--step", type=float, default=ipr_terrain.STEP, help="the lattice's step, roughly (as ipr_terrain.py --step); not 4 m: the window's map has no ring of built tiles")
@@ -209,6 +209,10 @@ def main():
     dropped, cut_bridges = structures.cuttings(ways, street_edges, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0), None, tram_rails)
     if dropped:
         ways = [way for way in ways if way["id"] not in dropped] + cut_bridges
+    if not args.no_ipr_bridges:
+        ways += structures.ipr_bridges(ways, street_edges, ipr_terrain.sampler(tiles, N, T, step, gx0, gy0), structures.ipr_decks(local), tram_rails,
+                                       [ed for ed in ground_edges.values() if ed["id"] not in street_edges],
+                                       ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.survey_scan else None)
 
     piece = survey_piece(area, f"{ti}_{tj}-{args.tiles}", to_krovak, x0, y0, x1, y1)
     dtm_heights.survey = lambda area_, bbox: piece
@@ -221,11 +225,12 @@ def main():
         area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
         [(LineString(way["pts"]), way["w"]) for way in ways if way["kind"] == "tunnel" and len(way["pts"]) > 1], ipr_terrain.kept_places(local), driven,
         list(streets.values()), args.no_feather, True, False, weirs=weirs, unknown=unknown, valley_smooth=True,
-        bridges=[line.buffer(width / 2) for line, width in bridge_lines] + list(outlines),
+        bridges=[LineString(way["pts"]).buffer(way["w"] / 2, cap_style="flat" if way.get("ipr") else "round")
+                 for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1] + list(outlines),
         bridge_ends=dtm_heights.bridge_ends([line for line, _ in bridge_lines]),
         bridge_ways=[] if args.no_cuttings else bridge_lines,
         drawn=drawn, floors=ipr_terrain.drawn_floors(local), level_across=not args.no_level,
-        cuts=[LineString(way["pts"]).buffer(way["w"] / 2) for way in ways if way.get("cut")], sharp=False,
+        cuts=[dtm_heights.cut_shape(way) for way in ways if way.get("cut")], sharp=False,
         scan=ipr_lidar.range_sampler(ipr_lidar.CACHE)[0] if args.survey_scan else None, sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
         street_sides=list(kerbs.values()), scan_streets=not args.no_scan_streets,
         portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)))
@@ -298,7 +303,7 @@ def main():
         write_map(args.data / f"{area}_now", OUT / f"{area}_now", tiles, labels, terraces, found, steep, tile_water, boxes,
                   {k: s for k, s in streets.items() if not street_edges[k].get("tunnel")},
                   N, T, step, gx0, gy0, ti, tj, args.tiles,
-                  [LineString(way["pts"]).buffer(way["w"] / 2) for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1],
+                  [LineString(way["pts"]).buffer(way["w"] / 2, cap_style="flat" if way.get("ipr") else "round") for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1],
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.step_lines_scan or args.wall_walk else None,
                   args.wall_walk, ids, soft,
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if step_lines.STRAIGHT_CROWN else None,
@@ -330,8 +335,11 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
     # makes them, from these levels (the built map's know nothing of the deck; the rest
     # of the tile's are then not settled, see OnLevels.rails).
     tram_cuts = [LineString(w["pts"]) for w in way_levels if w.get("cut") and w.get("hw") == "tram"]
+    # (And the streets on IPR's bridges the map has on the ground, structures.ipr_bridges:
+    # their levels as layers.assemble gives them, which the built map's can't know.)
+    ipr_ways = [LineString(w["pts"]) for w in way_levels if w.get("ipr")]
     on_levels = structures.OnLevels(list(way_levels), {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in got]
-                                                         for (i, j), got in found.items()}) if tram_cuts else None
+                                                         for (i, j), got in found.items()}) if tram_cuts or ipr_ways else None
     lines_at = {}
     for key in tiles:
         if terraces.get(key):
@@ -368,6 +376,25 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                                    for lv, kind, _, polys in found[(i, j)]]
             if [(lv["level"], lv["kind"]) for lv in t.get("structures", [])] != was:
                 print(f"  note: tile {k} has other bridge and tunnel levels here than in the built map ({was}); its streets' levels are the built map's")
+            # (Every tile with a copy of a street that runs onto one: a long edge is in each
+            # tile it crosses, and the ribbons read whichever copy comes first.)
+            if on_levels is not None and ipr_ways and any(len(e["pts"]) > 1 and LineString(e["pts"]).distance(c) < 5
+                                                          for edges in (t.get("drive") or [], t.get("walk") or []) for e in edges for c in ipr_ways):
+                moved = 0
+                for edges in (t.get("drive") or [], t.get("walk") or []):
+                    for e in edges:
+                        cut = on_levels.over_cutting(e)
+                        if cut:
+                            e.pop("level", None)
+                            e.pop("levels", None)
+                            if len(cut) > 1:
+                                e["levels"], e["overCutting"] = cut, True
+                            else:
+                                e["level"] = cut[0][1]
+                            moved += 1
+                print(f"  tile {k}: {moved} streets onto this build's decks on IPR's bridges")
+                if t.get("structures"):
+                    structures.ipr_deck_surfaces(t["structures"], t.get("roads"), way_levels)
             if on_levels is not None and tile_rails and (i, j) in tile_rails and any(boxes[(i, j)].intersects(c) for c in tram_cuts):
                 rails, roads = tile_rails[(i, j)]
                 t["deckRails"] = on_levels.rails(k, rails, roads)

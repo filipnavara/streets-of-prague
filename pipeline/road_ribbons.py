@@ -55,6 +55,9 @@ LEAN = 1.0        # weight pulling the crossfall towards level
 CROSSING = 20.0   # weight of a station on another piece's carriageway agreeing with its surface there
 PIN = 200.0       # weight of a piece's end at a deck or a tunnel on that level's height
 PIN_NEAR = 1.5    # m: only a level this near the street's own fit there (one further is another level: a bridge overhead)
+PIN_OWN = 6.0     # m: the same where the street's own edge runs on onto the deck (a bridge over a cutting, one of IPR's
+                  # the map has as ground): the bare-earth LiDAR under the deck's end pulled the fit 2.5 m down,
+                  # past PIN_NEAR, and Strakonická dipped 2 m just past its deck
 SEEN = 0.25       # m: the LiDAR and the surface model this close, the street is plainly seen
 MATCH = 0.6       # m: a reading this close to the first surface is the street's
 ABOVE = 0.15      # m: a reading above the surface counts for less from this (a parked car)
@@ -140,9 +143,12 @@ def network(tile_of, i, j, reach=REACH):
                 if p.geom_type != "LineString" or p.length < LEAST:
                     continue
                 a0, a1 = shapely.Point(p.coords[0]), shapely.Point(p.coords[-1])
+                at0, at1 = a0.distance(shapely.Point(part.coords[0])) < 0.01, a1.distance(shapely.Point(part.coords[-1])) < 0.01
                 out.append(dict(pts=np.asarray(p.coords, float)[:, :2], kl=kl, kr=kr,
-                                ends=(first and a0.distance(shapely.Point(part.coords[0])) < 0.01,
-                                      last and a1.distance(shapely.Point(part.coords[-1])) < 0.01)))
+                                ends=(first and at0, last and at1),
+                                # (Where the edge itself goes onto a deck: the street runs on
+                                # over it, so that end is pinned to it, see PIN_OWN.)
+                                own=(n > 0 and parts[n - 1][1] > 0 and at0, n < len(parts) - 1 and parts[n + 1][1] > 0 and at1)))
     return out
 
 
@@ -384,7 +390,7 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
             for end, k in ((0, base[pi]), (1, base[pi] + sizes[pi] - 1)):
                 if p["ends"][end]:
                     levels = decks_at(*allxy[k])
-                    hs = [h for h in levels if abs(h - x[k]) <= PIN_NEAR]
+                    hs = [h for h in levels if abs(h - x[k]) <= (PIN_OWN if p.get("own", (False, False))[end] else PIN_NEAR)]
                     ref = x[k]
                     if not hs and np.isfinite(seen_d[k]):
                         hs, ref = [h for h in levels if abs(h - seen_d[k]) <= PIN_NEAR], seen_d[k]
