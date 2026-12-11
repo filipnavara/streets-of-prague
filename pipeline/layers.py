@@ -758,6 +758,10 @@ def put_together(area: str, strict=False) -> dict:
         # Its bridges and tunnels (the heights are in its .levels.bin).
         if terrain and terrain.get("tiles", {}).get(k):
             t["structures"] = terrain["tiles"][k]
+            if on_levels:  # (the street's own surfaces on a deck of structures.ipr_bridges)
+                import structures
+                t["structures"] = [dict(st) for st in t["structures"]]
+                structures.ipr_deck_surfaces(t["structures"], t["roads"], terrain.get("ways", []))
         # Which level each street on a bridge or in a tunnel is on, and each stretch of
         # tram or railway track on a bridge: where bridges cross, outlines alone don't say.
         if on_levels:

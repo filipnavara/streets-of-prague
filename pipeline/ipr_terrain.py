@@ -560,6 +560,7 @@ def main() -> None:
     ap.add_argument("--valley-nearest", action="store_true", help="made-up land beside water from the nearest water alone, cliffs and all (to compare)")
     ap.add_argument("--cut-streets", action="store_true", help="trial: a surveyed street under or over a steep bank is a terrace, cut along its outline")
     ap.add_argument("--no-cuttings", action="store_true", help="no walls along a street in a cutting under a bridge (to compare)")
+    ap.add_argument("--no-ipr-bridges", action="store_true", help="no bridges for streets the map has on the ground over one of IPR's (structures.ipr_bridges; to compare)")
     ap.add_argument("--no-sunk-kerbs", action="store_true", help="streets over an underpass from the kerbs below too (to compare)")
     ap.add_argument("--no-scan-levels", action="store_true",
                     help="bridges' decks surveyed as ground in the ground under them, and two levels decided without the LiDAR (to compare)")
@@ -601,7 +602,7 @@ def main() -> None:
     ox, oy = meta["origin"]
     local = f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m"
     options = {name: getattr(args, name) for name in (
-        "dense", "no_survey", "no_feather", "dmr5g", "shoulder", "walls_on_streets", "valley_nearest", "cut_streets", "no_level", "no_sunk_kerbs", "no_scan_levels", "no_cuttings", "no_scan_streets")}
+        "dense", "no_survey", "no_feather", "dmr5g", "shoulder", "walls_on_streets", "valley_nearest", "cut_streets", "no_level", "no_sunk_kerbs", "no_scan_levels", "no_cuttings", "no_scan_streets", "no_ipr_bridges")}
     global DENSE_TIN
     DENSE_TIN = args.dense
     if args.ipr_lidar:
@@ -786,16 +787,23 @@ def main() -> None:
     if dropped:
         ways = [w for w in ways if w["id"] not in dropped] + cut_bridges
         print(f"  {len(dropped)} underpasses in an open cutting: on the ground, {len(cut_bridges)} streets over them on bridges")
+    # A street the map has on the ground over one of IPR's bridges: on a bridge of its own.
+    if not args.no_ipr_bridges:
+        on_ipr = structures.ipr_bridges(ways, street_edges, sampler(tiles, N, T, step, gx0, gy0), structures.ipr_decks(local), tram_rails,
+                                         [e for e in ground_edges.values() if e["id"] not in street_edges],
+                                         ipr_lidar.sampler(options["survey_scan"], local)[0] if options.get("survey_scan") else None)
+        ways += on_ipr
+        print(f"  {len(on_ipr)} streets on IPR's bridges that the map has on the ground")
     # Streets and water from the survey on the ground (dtm_heights.py).
     labels, terraces, ids, soft, faces = {}, {}, {}, {}, []
     if not args.no_survey:
         surveyed = dtm_heights.apply(area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
                                       [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
-                                      bridges=[LineString(w["pts"]).buffer(w["w"] / 2) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1] + list(outlines),
+                                      bridges=[LineString(w["pts"]).buffer(w["w"] / 2, cap_style="flat" if w.get("ipr") else "round") for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1] + list(outlines),
                                       bridge_ends=dtm_heights.bridge_ends([LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]),
                                       bridge_ways=[] if args.no_cuttings else [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1],
                                       drawn=drawn_walls(local), floors=drawn_floors(local), level_across=not args.no_level,
-                                      cuts=[LineString(w["pts"]).buffer(w["w"] / 2) for w in ways if w.get("cut")], sharp=args.lidar_ground,
+                                      cuts=[dtm_heights.cut_shape(w) for w in ways if w.get("cut")], sharp=args.lidar_ground,
                                       scan=ipr_lidar.range_sampler(options["survey_scan"])[0] if options.get("survey_scan") else None,
                                       sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
                                       street_sides=[] if args.walls_on_streets else list(kerbs.values()), scan_streets=not args.no_scan_streets,
@@ -874,7 +882,7 @@ def main() -> None:
     lines_by_tile = {}
     if args.step_lines and labels:
         own = step_lines.lattice_reader(tiles, labels, N, T, step, gx0, gy0, ids)
-        decks = [LineString(w["pts"]).buffer(w["w"] / 2) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]
+        decks = [LineString(w["pts"]).buffer(w["w"] / 2, cap_style="flat" if w.get("ipr") else "round") for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]
         read = (lambda xs, ys, label, away=None: own(xs, ys, label, away) if label == step_lines.WATER else lidar_at(xs, ys)) if args.lidar_ground else own
         if args.step_lines_scan and not args.lidar_ground:
             if not options.get("survey_scan"):

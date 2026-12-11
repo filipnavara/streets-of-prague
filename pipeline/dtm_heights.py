@@ -1624,6 +1624,15 @@ def weir_points(weirs, shape, x_of, y_of, step):
     return out
 
 
+def cut_shape(way):
+    """A cut bridge way (structures.cuttings, ipr_bridges) as apply's `cuts` takes it: its
+    deck, and for one of IPR's decks the pair with how far round it counts as under it."""
+    line = shapely.LineString(way["pts"])
+    if not way.get("ipr"):
+        return line.buffer(way["w"] / 2)
+    return line.buffer(way["w"] / 2, cap_style="flat"), line.buffer(way["w"] / 2 + UNDER_BRIDGE, cap_style="flat")
+
+
 def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=(), tunnels=(), keep=(), carriageways=(), streets=(), no_feather=False, no_shoulder=True, cut_streets=False, weirs=(), unknown=None, valley_smooth=True, bridges=(), drawn=(), floors=(), level_across=True, cuts=(), sharp=False, scan=None, sunk_kerbs=True, scan_levels=True, bridge_ends=(), bridge_ways=(), street_sides=None, scan_streets=True, portals=()):
     """Correct the tiles' lattices in place (see the top of the file). Works on arrays
     over the whole area (a few GB for `praha`). `tiles`: {(i, j):
@@ -1727,13 +1736,18 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
     cut = np.zeros(grid.shape, dtype=bool)
     cut_under = np.zeros(grid.shape, dtype=bool)
     for shape in cuts:
-        bx0, by0, bx1, by1 = shape.bounds
+        # (A pair: the deck and how far round it counts as under it. IPR's decks the map
+        # has as ground, structures.ipr_bridges, reach out to their sides only: past an
+        # end the street runs on on the ground, and the cutting's lower surface there was
+        # a dip 2 m deep in Strakonická just past its deck.)
+        shape, grown = shape if isinstance(shape, tuple) else (shape, shape.buffer(UNDER_BRIDGE))
+        bx0, by0, bx1, by1 = grown.bounds
         ia, ib = max(0, int(np.ceil((bx0 - x_of(0)) / step))), min(grid.shape[1] - 1, int(np.floor((bx1 - x_of(0)) / step)))
         ja, jb = max(0, int(np.ceil((by0 - y_of(0)) / step))), min(grid.shape[0] - 1, int(np.floor((by1 - y_of(0)) / step)))
         if ia > ib or ja > jb:
             continue
         bi, bj = np.meshgrid(np.arange(ia, ib + 1), np.arange(ja, jb + 1))
-        cut[bj, bi] |= shapely.contains_xy(shape.buffer(UNDER_BRIDGE), x_of(bi), y_of(bj))
+        cut[bj, bi] |= shapely.contains_xy(grown, x_of(bi), y_of(bj))
         cut_under[bj, bi] |= shapely.contains_xy(shape.buffer(1.0), x_of(bi), y_of(bj))
     street = np.zeros(grid.shape, dtype=bool)
     lifted = np.zeros(grid.shape, dtype=bool)  # took a kerb aloft (see SCAN_AGREE)

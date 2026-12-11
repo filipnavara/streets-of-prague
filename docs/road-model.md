@@ -218,3 +218,20 @@ or on an IPR bridge are 106 places 60 m apart: 32 on an IPR bridge the map has a
 (production: 7 in all), 50 lifted, 55 sunk. Most places on either map have the road and
 its side on the scan: banks and walls that are there.
 
+
+The decks: `structures.ipr_bridges` (`ipr_terrain.py --no-ipr-bridges` to compare) puts a
+car street the map has on the ground onto a bridge of its own where IPR's bridge faces run
+under it at least 2.5 m over the terrain model and its own ground just past both ends is
+within 1 m of the deck (a street passing under the deck fails that: its approaches are
+metres lower). The stretch ends where the bare-earth LiDAR comes up to the deck. Tram
+tracks running along it, and the junction's other streets and paths on the deck at its
+height, go up with it; each tile's copy of a street gets the deck (`OnLevels.over_cutting`),
+and the deck is painted with the survey's carriageway and pavements (`deckSurface`).
+Across the city it finds 36 stretches at about 22 places. On small builds on 12 December
+2026 (Sekaninova, Chodovská, Vršovická, Strakonická against the same build without it),
+the places with the road on an IPR bridge the map has as ground went from 3, 3, 5 and 3 to
+0, and the steps from the road to the ground beside it at Sekaninova from 1.15 m to 0.04 m.
+Kongresová (already a cut deck) and Mozartova (a cutting under a flyover) are unchanged.
+A street's ribbon past such a deck's end is pinned to the deck whatever the fit says
+(`PIN_OWN`): the LiDAR under the deck's end pulled Strakonická's fit 2 m down. Left: the
+street leans 21 % for a few metres where it runs onto Strakonická's southern deck.

@@ -40,7 +40,7 @@ from scipy.sparse.linalg import spsolve
 import shapely
 import shapely.ops
 from shapely import STRtree
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 from ipr_buildings import CACHE, krovak_to_local
@@ -919,6 +919,314 @@ def _cut_sides(chain, sc, ground, measured=False):
     if min(h0, h1) - min(low0, low1) < CUT_DIP or abs(h1 - h0) > CUT_GRADE * over:
         return None
     return sides
+
+
+IPR_ABOVE = 2.5  # m IPR's deck stands over the terrain model for a street on the ground to be on it
+IPR_MEET = 1.0  # m: the street's ground on past each end of the stretch this near the deck's height there
+IPR_LOOK = (4.0, 15.0)  # m on past each end where that ground is read
+IPR_SHORTEST = 6.0  # m of street on the deck
+IPR_LONGEST = 250.0
+IPR_GAP = 3  # samples (1 m) without a face that a stretch carries on over (IPR's faces have seams)
+IPR_STEEP = 0.15  # the steepest a deck runs along the street, metre to metre (a steeper face is another structure's)
+IPR_REACH = 8.0  # m the stretch's ends move out to where the ground comes within IPR_JOIN of the deck
+IPR_JOIN = 0.5  # m
+IPR_SIDE = 10.0  # m: the widest the deck reaches past the street's own width, read off IPR's faces
+
+
+def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
+    """A car street the map has on the ground that runs over one of IPR's bridges: on a
+    bridge of its own over that stretch, as cuttings() puts a street over an underpass.
+    Sekaninova over Na Slupi (December 2026): no bridge in OSM, the terrain model and the
+    LiDAR 5 m down at Na Slupi, IPR's deck at the street. On the ground, the street sank
+    into a pit; lifted to the deck by the road ribbons, its sides stayed down, a cliff at
+    each kerb.
+
+    A stretch counts where IPR's flat faces stand IPR_ABOVE or more over the terrain model
+    under the street, run on smoothly along it, and the street's own ground on past both
+    ends is within IPR_MEET of the deck's height there. The last condition keeps the
+    street underneath on the ground: IPR's deck over Na Slupi is 5 m over Na Slupi's
+    approaches too. The scans alone can't tell a deck the map lost from a street under
+    another (docs/road-model.md); IPR's bridges can.
+
+    `ways`: structure_ways (a street already on one of them is left alone); `streets`:
+    the car streets on the ground, {id: edge}; `ground(xs, ys)`: the terrain model;
+    `decks`: ipr_decks; `rails`: the tram tracks on the ground, as lines (those along the
+    stretch get deck ways of their own, hw "tram"); `paths`: the footways on the ground
+    (network edges), put on a deck found with the junction's other streets; `scan`: the
+    LiDAR's bare earth, `ground`'s signature, for where each end meets the ground (else
+    `ground`). Returns bridge ways marked `cut`
+    (their ends take the street's height on past them) and `ipr`."""
+    edges = [e for e in streets.values() if len(e["pts"]) > 1 and not e.get("tunnel") and e.get("hw") in CAR_HW]
+    if not edges or not decks:
+        return []
+    lines = [LineString(e["pts"]) for e in edges]
+    ends = defaultdict(list)
+    for k, ln in enumerate(lines):
+        for p in (ln.coords[0], ln.coords[-1]):
+            ends[_node_key(p)].append(k)
+    known = [LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]
+    known_tree = STRtree(known) if known else None
+    rails = list(rails)
+    rail_tree = STRtree(rails) if rails else None
+    serial = iter(range(-2 * 10**9 - 1, -3 * 10**9, -1))  # (own ids, apart from cuttings')
+    out, found, footprints, used = [], [], [], set()
+
+    def meet(xs, ys):
+        h = ground(xs, ys)
+        if scan is None:
+            return h
+        b = np.asarray(scan(np.asarray(xs, float), np.asarray(ys, float)), float)
+        return np.where(np.isfinite(b), b, h)
+
+    def faces(x, y):
+        hs = decks.get((int(round(x)), int(round(y))))
+        return hs if hs is not None else ()
+
+    for k, (edge, line) in enumerate(zip(edges, lines)):
+        n = int(line.length)
+        if n < IPR_SHORTEST:
+            continue
+        ss = np.arange(0.0, line.length, 1.0)
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, ss))
+        T = ground(xy[:, 0], xy[:, 1])
+        if not any(len(faces(x, y)) for x, y in xy):
+            continue
+        # The deck under each metre: the face over the ground nearest the last metre's.
+        z = np.full(len(ss), np.nan)
+        for i, ((x, y), t) in enumerate(zip(xy, T)):
+            hs = [h for h in faces(x, y) if np.isfinite(t) and t + IPR_ABOVE <= h <= t + 25.0]
+            if not hs:
+                continue
+            prev = next((z[j] for j in range(i - 1, max(-1, i - IPR_GAP - 2), -1) if np.isfinite(z[j])), None)
+            z[i] = min(hs, key=lambda h: abs(h - prev)) if prev is not None else max(hs)
+        # Stretches: metres on a deck, over gaps of up to IPR_GAP, the deck smooth along them.
+        on = np.flatnonzero(np.isfinite(z))
+        runs, start = [], None
+        for a, b in zip(on, list(on[1:]) + [None]):
+            start = a if start is None else start
+            if b is None or b - a > IPR_GAP + 1 or abs(z[b] - z[a]) > IPR_STEEP * (b - a) + 0.3:
+                runs.append((start, a))
+                start = None
+        chain = None
+        for a, b in runs:
+            if ss[b] - ss[a] < IPR_SHORTEST or ss[b] - ss[a] > IPR_LONGEST:
+                continue
+            idx = np.arange(a, b + 1)
+            ok = np.isfinite(z[idx])
+            zz = np.interp(idx, idx[ok], z[idx][ok])
+            if chain is None:
+                chain = _run_on(k, lines, ends, IPR_LOOK[1] + IPR_REACH)
+                c0 = chain.project(Point(line.coords[0]))
+            # The street's own ground on past each end, against the deck's height there.
+            meets, reach = [], []
+            for s_end, h_end, sign in ((ss[a], zz[0], -1), (ss[b], zz[-1], 1)):
+                d = np.arange(IPR_LOOK[0], IPR_LOOK[1] + 0.5, 1.0)
+                at = c0 + s_end + sign * d
+                inside = (at >= 0) & (at <= chain.length)
+                if inside.sum() < 4:
+                    meets.append(None)
+                    break
+                p = shapely.get_coordinates(shapely.line_interpolate_point(chain, at[inside]))
+                h = ground(p[:, 0], p[:, 1])
+                if not np.isfinite(h).any():
+                    meets.append(None)
+                    break
+                meets.append(float(np.nanmedian(h)) - h_end)
+                # Out to where the ground comes within IPR_JOIN of the deck.
+                d2 = np.arange(0.0, IPR_REACH + 0.5, 0.5)
+                at2 = np.clip(c0 + s_end + sign * d2, 0, chain.length)
+                p2 = shapely.get_coordinates(shapely.line_interpolate_point(chain, at2))
+                # (The bare-earth LiDAR where there is one: the terrain model may already
+                # have the street at the deck's height past where the deck really ends,
+                # and the ribbons fitted to the LiDAR dipped 2 m there, Strakonická.)
+                h2 = meet(p2[:, 0], p2[:, 1])
+                back = np.flatnonzero(h2 >= h_end - IPR_JOIN)
+                reach.append(float(d2[back[0]]) if len(back) else 0.0)
+            if len(meets) < 2 or any(m is None or abs(m) > IPR_MEET for m in meets):
+                if meets and all(m is not None for m in meets):
+                    print(f"    not on IPR's bridge: {edge.get('name') or edge.get('hw')} {ss[b] - ss[a]:.0f} m at ({xy[a][0]:.0f}, {xy[a][1]:.0f}), "
+                          f"its ground on past the ends {meets[0]:+.1f}/{meets[1]:+.1f} m off the deck")
+                continue
+            lo, hi = c0 + ss[a] - reach[0], c0 + ss[b] + reach[1]
+            span = shapely.ops.substring(chain, max(0.0, lo), min(chain.length, hi))
+            if span.length < IPR_SHORTEST:
+                continue
+            if known_tree is not None and any(span.buffer(2.0).intersection(known[j]).length > 0.3 * span.length
+                                              for j in known_tree.query(span.buffer(2.0))):
+                continue  # already on one of the map's bridges
+            half = edge["width"] / 2
+            if any(f.hausdorff_distance(span) < 2.0 for f in found):
+                continue  # (the other way of a two-way street)
+            # The deck's width off IPR's faces across the street, the middle value along it.
+            widths = []
+            for i in idx[len(idx) // 4: max(len(idx) // 4 + 1, 3 * len(idx) // 4): 2]:
+                (x, y), h = xy[i], z[i] if np.isfinite(z[i]) else zz[i - a]
+                tx, ty = (xy[min(i + 1, len(xy) - 1)] - xy[max(i - 1, 0)])
+                nn = math.hypot(tx, ty) or 1.0
+                nx, ny = -ty / nn, tx / nn
+                both = []
+                for sign in (1, -1):
+                    o = 0.0
+                    while o < half + IPR_SIDE and any(abs(f - h) < 0.7 for f in faces(x + sign * nx * (o + 0.5), y + sign * ny * (o + 0.5))):
+                        o += 0.5
+                    both.append(o)
+                widths.append(sum(both))
+            width = float(np.clip(np.median(widths) if widths else edge["width"], edge["width"], edge["width"] + IPR_SIDE))
+            found.append(span)
+            used.add(edge["id"])
+            footprints.append((span.buffer(width / 2, cap_style="flat"), float(np.nanmedian(zz))))
+            pts = [[round(v, 2) for v in p] for p in shapely.get_coordinates(span)]
+            flags = [i in (0, len(pts) - 1) for i in range(len(pts))]
+            out.append({"id": next(serial), "kind": "bridge", "layer": 1, "mapped_layer": None, "cut": True, "ipr": True,
+                        "hw": edge.get("hw", "primary"), "w": round(width, 1), "pts": pts,
+                        "nodes": [next(serial) for _ in pts], "grade": flags, "on_ground": flags.copy()})
+            # Trams along it go up with it, each track on a deck way of its own over the same
+            # stretch (OnLevels.rails puts a track OSM doesn't tag as on a bridge only on such
+            # a way, tram_cut). Sekaninova's trams run over Na Slupi on IPR's deck. (Unlike a
+            # cutting's narrow decks, this deck is as wide as IPR's, tracks and all.)
+            for j in (rail_tree.query(span.buffer(half)) if rail_tree is not None else ()):
+                rail = rails[j]
+                if _along(span, [rail], half) < min(5.0, 0.5 * span.length):
+                    continue
+                ra, rb = sorted((rail.project(Point(span.coords[0])), rail.project(Point(span.coords[-1]))))
+                track = shapely.ops.substring(rail, ra, rb)
+                if track.length < IPR_SHORTEST or any(f.hausdorff_distance(track) < 1.0 for f in found):
+                    continue
+                found.append(track)
+                tp = [[round(v, 2) for v in q] for q in shapely.get_coordinates(track)]
+                tf = [i in (0, len(tp) - 1) for i in range(len(tp))]
+                out.append({"id": next(serial), "kind": "bridge", "layer": 1, "mapped_layer": None, "cut": True, "ipr": True,
+                            "hw": "tram", "w": TRAM_DECK, "pts": tp, "nodes": [next(serial) for _ in tp], "grade": tf, "on_ground": tf.copy()})
+                print(f"    on IPR's bridge with it: a tram track, {track.length:.0f} m")
+            print(f"    on IPR's bridge: {edge.get('name') or edge.get('hw')} ({edge['id']}) at ({xy[a][0]:.0f}, {xy[a][1]:.0f}), {span.length:.0f} m, "
+                  f"{float(np.nanmax(zz - T[idx])):.1f} m over the ground, {width:.0f} m wide")
+    # The rest of the junction on the deck: every other car street, and every path, over
+    # a deck found above where IPR's faces there are at its height, however short its
+    # stretch (the link roads and crossings at Sekaninova's junction lay in the hollow under
+    # the deck's edge, and a car drove into it). Each end on the deck takes IPR's height
+    # there; an end off it, the ground's, out to where it meets the deck's height.
+    if footprints:
+        zone = unary_union([f for f, _ in footprints])
+        ztree = STRtree([f for f, _ in footprints])
+        others = [e for e in edges if e["id"] not in used]
+        others += [e for e in paths if len(e["pts"]) > 1 and not e.get("bridge") and not e.get("tunnel")]
+        for e in others:
+            line = LineString(e["pts"])
+            if not line.intersects(zone):
+                continue
+            # (Its part on the deck already along a stretch found: the street's other
+            # direction, which the network has as an edge of its own.)
+            part = line.intersection(zone)
+            if part.length > 0 and part.intersection(unary_union(found).buffer(1.0)).length > 0.7 * part.length:
+                continue
+            ss = np.arange(0.0, line.length + 0.25, 0.5)
+            xy = shapely.get_coordinates(shapely.line_interpolate_point(line, ss))
+            zs = np.full(len(ss), np.nan)
+            for i, (x, y) in enumerate(xy):
+                p = Point(x, y)
+                for k in ztree.query(p, predicate="intersects"):
+                    near = [h for h in faces(x, y) if abs(h - footprints[k][1]) < 1.5]
+                    if near:
+                        zs[i] = max(near)
+                        break
+            on = np.flatnonzero(np.isfinite(zs))
+            if len(on) < 2:
+                continue
+            a, b = int(on[0]), int(on[-1])
+            # Out from each end that leaves the deck to where the ground is back at its height.
+            T = meet(xy[:, 0], xy[:, 1])
+            while a > 0 and not (np.isfinite(T[a - 1]) and T[a - 1] >= zs[on[0]] - IPR_JOIN) and ss[on[0]] - ss[a - 1] <= IPR_REACH:
+                a -= 1
+            while b < len(ss) - 1 and not (np.isfinite(T[b + 1]) and T[b + 1] >= zs[on[-1]] - IPR_JOIN) and ss[b + 1] - ss[on[-1]] <= IPR_REACH:
+                b += 1
+            # (An end that leaves the deck and never meets its height is a way under it: the
+            # path down in the hollow, or the street underneath.)
+            if any(not np.isfinite(zs[i]) and not (np.isfinite(T[i]) and T[i] >= zs[j] - IPR_MEET) for i, j in ((a, on[0]), (b, on[-1]))):
+                print(f"    under IPR's bridge, not on it: {e.get('name') or e.get('hw')} ({e['id']})")
+                continue
+            span = shapely.ops.substring(line, ss[a], ss[b])
+            if span.length < 1.0:
+                continue
+            ends_h = [float(zs[a]) if np.isfinite(zs[a]) else float(T[a]), float(zs[b]) if np.isfinite(zs[b]) else float(T[b])]
+            if not all(np.isfinite(ends_h)):
+                continue
+            found.append(span)
+            pts = [[round(v, 2) for v in q] for q in shapely.get_coordinates(span)]
+            flags = [i in (0, len(pts) - 1) for i in range(len(pts))]
+            hw = e.get("hw", "footway")
+            out.append({"id": next(serial), "kind": "bridge", "layer": 1, "mapped_layer": None, "cut": True, "ipr": True,
+                        "hw": hw, "w": round(float(e.get("width") or 2.0), 1), "pts": pts, "ends_h": [round(h, 2) for h in ends_h],
+                        "nodes": [next(serial) for _ in pts], "grade": flags, "on_ground": flags.copy()})
+            print(f"    on IPR's bridge at its junction: {e.get('name') or hw} ({e['id']}), {span.length:.0f} m")
+    return out
+
+
+DECK_ROADS = ("road", "sett", "trambed")
+DECK_PAVEMENTS = ("pavement", "pavement_asphalt")
+
+
+def ipr_deck_surfaces(structures, roads, ways):
+    """The street's own surfaces on the decks of ipr_bridges in a tile: its carriageways
+    and pavements (the tile's `roads` polygons, [outer, *holes]) cut to the deck, as the
+    tile structure's `deckSurface` (the game paints them on the deck, src/ground.ts
+    deckLayers). Without them the deck over Sekaninova's junction was a bare slab, and its
+    pavements, island and crossing lay under it on the ground. `ways`: the terrain build's
+    way levels (those marked `ipr` count). Changes `structures` in place; returns how many
+    levels got a surface."""
+    decks = defaultdict(list)
+    for w in ways:
+        if w.get("ipr") and w.get("level") is not None and len(w["pts"]) > 1:
+            decks[w["level"]].append(LineString(w["pts"]).buffer(w["w"] / 2 + 1.0, cap_style="flat"))
+    if not decks:
+        return 0
+    shape = lambda kinds: unary_union([Polygon(r[0], r[1:]).buffer(0) for k in kinds for r in (roads or {}).get(k, [])])  # noqa: E731
+
+    def rings(g):
+        out = []
+        for p in getattr(g, "geoms", [g]):
+            if p.geom_type == "Polygon" and p.area > 0.05:
+                out.append([[[round(x, 2), round(y, 2)] for x, y in r.coords[:-1]] for r in (p.exterior, *p.interiors)])
+        return out
+    road = pavement = None
+    got = 0
+    for st in structures:
+        if st.get("kind") != "bridge" or st["level"] not in decks:
+            continue
+        own = unary_union([Polygon(r[0], r[1:]).buffer(0) for r in st["polys"]])
+        deck = own.intersection(unary_union(decks[st["level"]]))
+        if deck.is_empty or deck.area < 1.0:
+            continue
+        if road is None:
+            road, pavement = shape(DECK_ROADS), shape(DECK_PAVEMENTS)
+        had = st.get("deckSurface") or {"road": [], "pavement": []}
+        st["deckSurface"] = {"road": had["road"] + rings(road.intersection(deck)),
+                             "pavement": had["pavement"] + rings(pavement.intersection(deck).difference(road))}
+        got += 1
+    return got
+
+
+def _along(line, others, half, cos=0.87):
+    """The metres of `others` within `half` of `line` that run along it (within 30°), not
+    across it: the tracks of Na Slupi under Sekaninova's deck cross it."""
+    zone, got = line.buffer(half), 0.0
+    for o in others:
+        part = o.intersection(zone)
+        for g in getattr(part, "geoms", [part]):
+            c = shapely.get_coordinates(g)
+            for (x0, y0), (x1, y1) in zip(c[:-1], c[1:]):
+                seg = math.hypot(x1 - x0, y1 - y0)
+                if seg < 1e-6:
+                    continue
+                # (Against the line's own direction where it's nearest, a metre at a time: a
+                # track running on past the line's end is still along it.)
+                ux, uy = (x1 - x0) / seg, (y1 - y0) / seg
+                for f in np.arange(0.5, seg, 1.0):
+                    s = line.project(Point(x0 + ux * f, y0 + uy * f))
+                    p, q = line.interpolate(max(0.0, min(s, line.length - 1.0))), line.interpolate(max(1.0, min(s + 1.0, line.length)))
+                    d = math.hypot(q.x - p.x, q.y - p.y)
+                    if d > 1e-6 and abs(ux * (q.x - p.x) + uy * (q.y - p.y)) / d >= cos:
+                        got += min(1.0, seg - f + 0.5)
+    return got
 
 
 TRAM_CUT_LONGEST = 40.0  # m: a footway's underpass longer than this under tram tracks is a subway
@@ -3329,7 +3637,8 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     deepest = assign_levels(groups, survey_ids)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)
         way_levels.extend({"id": w["id"], "kind": w["kind"], "level": p.level, "pts": w["pts"], "hw": w.get("hw"),
-                           **{k: w[k] for k in ("cut", "survey_sources") if w.get(k)}} for w, p in zip(ways, all_pieces))
+                           **{k: w[k] for k in ("cut", "ipr", "survey_sources") if w.get(k)},
+                           **({"w": w["w"]} if w.get("ipr") else {})} for w, p in zip(ways, all_pieces))
     if tracks_out is not None:
         tracks_out.extend({"level": p.level, "pts": [[round(x, 2), round(y, 2)] for x, y in line.coords]}
                           for p in all_pieces if p.level > 0 for line in p.tracks)
