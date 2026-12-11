@@ -51,5 +51,18 @@ class TunnelTests(unittest.TestCase):
         self.assertLess(max(p[2] for p in out["pts"]), 210.0)
 
 
+class CrossingTests(unittest.TestCase):
+    def test_a_track_passing_under_a_flyover_at_a_shallow_angle_is_not_on_its_deck(self):
+        import math
+        from shapely.geometry import LineString
+        r = reach()
+        r._decks["0_0"] = [(1, LineString([(0.0, 100.0), (200.0, 100.0)]))]
+        r.level_height = lambda k, level, x, y: 220.9
+        a = math.radians(22)
+        self.assertIsNone(r.deck(100.0, 100.0, (math.cos(a), math.sin(a))))  # (crossing it)
+        self.assertEqual(r.deck(100.0, 100.0, (1.0, 0.0)), 220.9)  # (its own track)
+        self.assertEqual(r.deck(199.5, 100.0, (1.0, 0.0)), 220.9)  # (at the stretch's end, still on it behind)
+
+
 if __name__ == "__main__":
     unittest.main()
