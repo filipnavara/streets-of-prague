@@ -405,9 +405,36 @@ then `tin_tiles.py --tiles` with and without the flag), 32.8 km of railway:
 | joins over 0.2 m | 3 | 2 |
 
 The main line north of the tunnels sagged at its bridge's end and now runs level onto
-the deck; the mouths look as they did. Not yet run on the city, and not yet together
-with `--road-ribbons` and `--tram-ribbons` (a level crossing is the street's: the
-carriageway is held). The lattice's formation (`rail_grade.py`) still runs before it.
+the deck; the mouths look as they did. Not yet together with `--road-ribbons` and
+`--tram-ribbons` (a level crossing is the street's: the carriageway is held). The
+lattice's formation (`rail_grade.py`) still runs before it.
+
+On the city (11 December, 762.8 km of railway; "before" is the last build without the
+road and tram ribbons' branch):
+
+| over 0.5 m | before | ribbons | and the meshes' heights beyond a tile's edge |
+| --- | --- | --- | --- |
+| breaks | 80 | 30 | 20 |
+| joins | 74 | 96 | 67 |
+| of them a seam, carried one side | 16 | 28 | 8 |
+| of them a seam on the ground | 18 | 14 | 4 |
+
+The ribbons alone made the seams worse. The game carries a track over a dip, a tile at a
+time, and reads the railway beyond the tile's edge from the map (`railReach`), which had
+the lattice's heights there; the tile next door lays its track on its mesh. By Výstaviště
+(50.10335, 14.42627) the lattice has a point 6 m up beside the track: the tile it is in
+had the bed's level ground, and its neighbour read the spike and carried its track 5.7 m
+up to the seam. Now `tin_tiles.py` keeps what each mesh has along its tile's tracks
+(`.cache/tin/<map>/rail-heights/`), and the assembly gives the railway beyond an edge
+those heights where the tile there has a mesh (`rail_reach.laid`). So the order is
+`layers.py`, `tin_tiles.py`, `layers.py` again: the second assembly changes only
+`railReach`, and no mesh goes stale by it.
+
+What is left is mostly not the ribbons': 26 joins of carried track and a deck and 21 of a
+deck and the ground, 16 places of them new with the road and tram ribbons' map layer, 9 of
+those on the map's northern rim past IPR's terrain model (50.1639, 14.3995: a deck at 243 m
+in made-up land, the track carried 5 m over it), and a branch on the ground meeting the
+track on Branický most's approach 17 m up (50.0384, 14.3964). Not looked into.
 
 ## The experiment: a track as one smooth line
 

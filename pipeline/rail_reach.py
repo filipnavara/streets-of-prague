@@ -14,10 +14,23 @@ lattice, as the tiles have it), and, where it runs onto a bridge, its last point
 height there (`deck`), as the tile beyond has the track's end against the deck. The game
 reads the ground inside the tile from its own mesh and beyond it from these, so two tiles
 work the track out nearly alike where they meet.
+
+Where a tile's ground is a mesh (tin_tiles.py), the track beyond the edge has the mesh's
+heights, not the lattice's: tin_tiles.py keeps what each mesh has along its tile's tracks
+(`laid_heights`, `write_laid`), and the assembly after it reads them here (`laid`). The
+mesh moves the ground under a track by metres where the lattice has a spike or a pit (and
+the rail ribbons, rail_ribbons.py, lay the whole bed): by Výstaviště the lattice has a
+point 6 m up beside the track, the tile it is in had the bed's level ground and laid its
+track on it, and the next tile read the spike and carried its track 5.7 m up to the seam
+(28 such seams in praha with the ribbons, 8 with the meshes' heights).
 """
 import math
+import os
+from pathlib import Path
 
+import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.geometry import LineString, box
 from shapely.ops import linemerge, unary_union
@@ -28,11 +41,51 @@ STEP = 4.0  # m between the points beyond the edge
 REACH = 400.0  # m: as far as a bridge's end can lift a track (src/ground.ts, RAIL_ANCHOR)
 ON_DECK = 0.5  # m: a point this close to a stretch of track on a bridge is on it
 ALONG = 0.9  # (and running along it, as src/ground.ts matches them)
+LAID_STEP = 1.0  # m between the heights kept along a mesh's tracks
+LAID_NEAR = 1.5  # m: a point of the track this close to one of them has its height
+
+
+def laid_heights(rails, box, grid, x0, y0, g):
+    """The heights a tile's surface (`grid`, rows by columns from x0, y0, `g` m apart) has
+    along its railway (`rails`: the tile's, [{kind, pts}]), every LAID_STEP: (n, 3) x, y, z."""
+    own, out = shapely.box(*box), []
+    for r in rails or []:
+        if r.get("kind") != "rail" or len(r["pts"]) < 2:
+            continue
+        part = LineString(r["pts"]).intersection(own)
+        for line in getattr(part, "geoms", [part]):
+            if line.geom_type != "LineString" or line.length < 1e-6:
+                continue
+            at = np.linspace(0.0, line.length, max(2, int(math.ceil(line.length / LAID_STEP)) + 1))
+            out.append(shapely.get_coordinates(shapely.line_interpolate_point(line, at)))
+    if not out:
+        return np.zeros((0, 3))
+    xy = np.concatenate(out)
+    u, v = (xy[:, 0] - x0) / g, (xy[:, 1] - y0) / g
+    a, b = np.clip(np.floor(u).astype(int), 0, grid.shape[1] - 2), np.clip(np.floor(v).astype(int), 0, grid.shape[0] - 2)
+    fu, fv = np.clip(u - a, 0, 1), np.clip(v - b, 0, 1)
+    z = (grid[b, a] * (1 - fu) + grid[b, a + 1] * fu) * (1 - fv) + (grid[b + 1, a] * (1 - fu) + grid[b + 1, a + 1] * fu) * fv
+    return np.column_stack([xy, z])[np.isfinite(z)]
+
+
+def write_laid(folder, k, rows):
+    """Keep a mesh's heights along its tile's tracks (or nothing, for a tile with none)."""
+    f = folder / f"{k}.bin"
+    if len(rows):
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_bytes(np.asarray(rows, "<f8").tobytes())
+        tmp.replace(f)
+    elif f.exists():
+        f.unlink()
 
 
 class RailReach(TileHeights):
-    def __init__(self, rails, meta, terrain, tiles_dir, on_levels):
+    def __init__(self, rails, meta, terrain, tiles_dir, on_levels, laid=None, meshed=None):
+        """`laid`: the folder of the meshes' heights along their tracks (write_laid), and
+        `meshed`: the tiles whose ground the game draws from a mesh (None: all that have one)."""
         super().__init__(meta, terrain, tiles_dir)
+        self.laid_dir, self.meshed, self._laid = (Path(laid) if laid else None), meshed, {}
         lines = [LineString(r["pts"]) for r in rails if r.get("kind") == "rail" and len(r["pts"]) > 1]
         merged = linemerge(unary_union(lines)) if lines else None
         self.lines = [] if merged is None else list(getattr(merged, "geoms", [merged]))
@@ -71,6 +124,24 @@ class RailReach(TileHeights):
                     continue
             return self.level_height(k, level, x, y)
         return None
+
+    def laid(self, x, y):
+        """The ground under the track at x, y as the game has it (m a.s.l.): the tile's mesh
+        where it has one and its heights along the track were kept, else the lattice."""
+        k = self.key(x, y)
+        if k not in self._laid:
+            f = self.laid_dir / f"{k}.bin" if self.laid_dir and (self.meshed is None or k in self.meshed) else None
+            rows = np.frombuffer(f.read_bytes(), "<f8").reshape(-1, 3) if f is not None and f.exists() else None
+            self._laid[k] = (cKDTree(rows[:, :2]), rows[:, 2]) if rows is not None and len(rows) else None
+        got = self._laid[k]
+        if got is not None:
+            d, n = got[0].query([x, y], k=2 if len(got[1]) > 1 else 1)
+            d, n = np.atleast_1d(d), np.atleast_1d(n)
+            if d[0] <= LAID_NEAR:
+                if len(d) > 1 and d[1] <= LAID_NEAR and d[0] + d[1] > 1e-9:
+                    return float((got[1][n[0]] * d[1] + got[1][n[1]] * d[0]) / (d[0] + d[1]))
+                return float(got[1][n[0]])
+        return self.ground(x, y)
 
     def tile(self, k):
         """[{pts: [[x, y, z], …], deck?: True}] for tile k: the railway beyond its edge, each
@@ -125,7 +196,7 @@ class RailReach(TileHeights):
                             pts.append([round(p.x, 2), round(p.y, 2), round(on, 2)])
                             deck = True
                             break
-                        z = self.ground(p.x, p.y)
+                        z = self.laid(p.x, p.y)
                         if math.isnan(z):
                             break
                         pts.append([round(p.x, 2), round(p.y, 2), round(z, 2)])

@@ -125,6 +125,7 @@ import dtm_heights
 import ipr_lidar
 import ipr_terrain
 import road_model
+import rail_reach
 import rail_ribbons
 import road_ribbons
 import tram_ribbons
@@ -1714,6 +1715,7 @@ class Pass:
     def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None, refused_from=None,
                  deck_joins=False, ribbons=False, road_ribbons=False, rail_ribbons=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
+        self.laid = self.surf.parent / "rail-heights"  # (kept from run to run, unlike the surfaces)
         # (The road model's refusals, shared at seams: written to `refused`, the neighbours'
         # read from `refused_from`, the last round's, which nothing writes while this one runs.)
         self.refused = Path(refused) if refused else None
@@ -1832,6 +1834,9 @@ class Pass:
         for key in ("whole", "gone", "kept"):
             stats.pop(f"_{key}", None)
         write_surface(self.surf, t, new, lines, kerb_rows)
+        # (What this ground has along the tile's tracks, for the railway beyond its neighbours' edges: rail_reach.py.)
+        m = t["meta"]
+        rail_reach.write_laid(self.laid, k, rail_reach.laid_heights(tj.get("rails"), m["box"], new, m["box"][0], m["box"][1], m["grid"]))
         t2 = time.time()
         res = tin.build(self.surf, k, self.tol, self.loose)
         body = gzip.compress(tin.write(res), 9, mtime=0)  # (no time in it: the same mesh, the same file)

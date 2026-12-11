@@ -662,7 +662,10 @@ def put_together(area: str, strict=False) -> dict:
         from rail_reach import RailReach
         # (With the railway tunnels' tracks the terrain left on the ground: tunnel_tracks.)
         rails += [{"kind": "rail", "tunnel": True, "pts": t["pts"]} for t in terrain.get("tracks", []) if t["level"] == 0]
-        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels)
+        # (Beyond an edge the ground as the tile there has it: its mesh's where it has one,
+        # from what tin_tiles.py kept of it. So after new meshes, assemble again.)
+        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels,
+                          laid=tin_record.default_work(area) / "rail-heights", meshed=set(tin_rec["tiles"]))
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
     magistrala = tile_profiles(meta)
