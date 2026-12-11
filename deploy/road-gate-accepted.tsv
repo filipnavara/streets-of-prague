@@ -3,3 +3,4 @@
 2026-12-11T16:33:08Z	beta v0.14.0-168-gd3cd0c45	Same road map as beta-6632cd10e394 (629629d9) with the paid-parking zones put back: the build worktree had no praha_parking.json since tfix17, so the road-model maps had no zones
 2026-12-11T18:14:49Z	beta v0.14.0-172-g0dcab6bc	Road-ribbon map (629629d9) with the parking zones, ground cover, young woods and tree canopy its assembly had dropped put back (tfix21): roads as on beta-a332d8447235
 2026-12-11T18:51:11Z	beta v0.14.0-174-g8035eb5e	Same map as beta-54efbe14f6aa (road ribbons with all layers); game at main 8035eb5e with the cafe-terrace parking fix
+2026-12-11T19:48:45Z	beta v0.14.0-178-gb70aca49	Same map as beta-54efbe14f6aa (road ribbons with all layers); game at the latest main
