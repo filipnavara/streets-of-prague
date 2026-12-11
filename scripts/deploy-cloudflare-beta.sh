@@ -29,10 +29,7 @@ node scripts/check-data-format.mjs public/data
 # Roads and decks no worse than the live map's (deploy/road-baseline-praha.json). To deploy
 # past it, give the reason: ROAD_GATE_ACCEPT="why" scripts/deploy-cloudflare-beta.sh
 node scripts/road-gate.mjs praha ${ROAD_GATE_ACCEPT:+--warn} --list 30
-if [[ -n ${ROAD_GATE_ACCEPT:-} ]]; then
-  echo "Road gate overridden: $ROAD_GATE_ACCEPT"
-  printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "beta $(git describe --tags --always)" "$ROAD_GATE_ACCEPT" >> deploy/road-gate-accepted.tsv
-fi
+[[ -z ${ROAD_GATE_ACCEPT:-} ]] || echo "Road gate overridden: $ROAD_GATE_ACCEPT (recorded once the game is built)"
 npm run typecheck
 REMOTE=${R2_REMOTE:-streets:streets-of-prague-data}
 PROD=$(cat deploy/data-version)
@@ -79,6 +76,11 @@ cat > "$OUT/_headers" <<'HEADERS'
   Cache-Control: no-store
 HEADERS
 node scripts/write-version-json.mjs "$OUT" "$VERSION"
+# The override goes into its tracked record only now: written before the build, it made the
+# working tree dirty and every such beta called itself "-dirty". Commit the line afterwards.
+if [[ -n ${ROAD_GATE_ACCEPT:-} ]]; then
+  printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "beta $(git describe --tags --always)" "$ROAD_GATE_ACCEPT" >> deploy/road-gate-accepted.tsv
+fi
 
 if [[ -d .cloudflare/output ]]; then if command -v trash >/dev/null; then trash .cloudflare/output; else rm -rf .cloudflare/output; fi; fi
 # (cf reads Build Output v1: the account comes from CLOUDFLARE_ACCOUNT_ID below, not config.json.)
