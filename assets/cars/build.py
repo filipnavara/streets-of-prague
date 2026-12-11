@@ -468,15 +468,27 @@ class Car:
         hinge = Vector((front, side * max(abs(p.y) for p in points if p.x > front - 0.02), 0))
         door = bmesh.new()
         window = MATS.index("Window")
+        panel = getattr(self, "door_panels", {}).get(k)
         for f in faces:
             skin = [door.verts.new(v.co - hinge) for v in f.verts]
-            door.faces.new(skin).material_index = f.material_index
+            outer = door.faces.new(skin)
+            outer.material_index = f.material_index
+            if panel:
+                outer.smooth = f.smooth
+                # The close body draws its glazing on both sides. Only the
+                # overhead model needs an opaque backing behind each pane.
+                # The stamped lower panel also gets its own, simpler lining.
+                if f.material_index == window or f[self.door_metal]:
+                    continue
             lining = [door.verts.new(v.co - hinge - Vector((0, side * 0.035, 0))) for v in reversed(f.verts)]
-            door.faces.new(lining).material_index = MATS.index("WindowInside") if f.material_index == window else MATS.index("Seat")
+            inner = door.faces.new(lining)
+            inner.material_index = MATS.index("WindowInside") if f.material_index == window else MATS.index("Seat")
+            inner.smooth = bool(panel and f.smooth)
         # Fit the smaller hardware after finding the hinge and lining the skin.
         # A mirror on its arm must not change where the entire door pivots.
         from door_fittings import fit_door
-        fit_door(door, faces, hinge, side, self.cabin_layout[4], self.door_mirrors.get(k), MATS)
+        fit_door(door, faces, hinge, side, self.cabin_layout[4], self.door_mirrors.get(k), MATS,
+                 panel, self.door_profiles[k] if panel else None)
         bmesh.ops.delete(self.bm, geom=faces, context="FACES")
         bmesh.ops.remove_doubles(door, verts=door.verts, dist=1e-5)
         return k, (door, hinge)

@@ -199,6 +199,11 @@ class StreetCar(Car):
 
         self.tops = [rounded(i) for i in range(count)]
         self.shut_lines = sorted({edge for a, b, _ in doors for edge in (a, b)})
+        # A raked window can extend past the latch post. Place fittings from
+        # the actual metal panel, independently of the shape of the glass.
+        self.door_panels = {k + i: (back, front) for front, back, k in doors for i in (0, 1)}
+        self.door_profiles = {k: [] for k in self.door_panels}
+        self.door_metal = self.bm.faces.layers.int.new("door_metal")
         # (A van's windscreen begins well ahead of its doors: `cabin` says where.)
         self.cowl = max(self.front_door, cabin[0] if self.utility else self.front_door) + self.style["lead"]
         self.axles, self.radius, self.arch = wheels, r, r + 0.045
@@ -293,6 +298,11 @@ class StreetCar(Car):
             for k, (a, b) in enumerate(zip(grid, grid[1:])):
                 mid = (xs[k] + xs[k + 1]) / 2
                 door = next((d + (side < 0) for front, back, d in doors if back < mid < front), 0)
+                if door:
+                    profiles = self.door_profiles[door]
+                    if not profiles:
+                        profiles.append([v.co.copy() for v in a[1:]])
+                    profiles.append([v.co.copy() for v in b[1:]])
                 for i, (_, mat) in enumerate(rows[k][:-1]):
                     vs = [a[i], b[i], b[i + 1], a[i + 1]]
                     finish = livery(mid, mat) if livery else mat
@@ -304,6 +314,7 @@ class StreetCar(Car):
                     f.smooth = True
                     if i:
                         f[self.door] = door
+                        f[self.door_metal] = door
             # Roll the fixed sill under the arch and into the wheel well.
             for k, (x0, x1) in enumerate(zip(xs, xs[1:])):
                 mid = (x0 + x1) / 2
@@ -541,6 +552,12 @@ class StreetCar(Car):
                 cargo_doors(self, surf, direction)
             elif t == 1 and not glass_rear:
                 self.patch("Paint", steps(12), steps(7), surf, direction)
+            elif t == 0:
+                # The black ceramic band at the bottom conceals the bond to
+                # the body. The pillars themselves stay in the car's paint.
+                self.window(surf, direction, 0, (0.052, 0.066, 0.070), 18, 9,
+                            ("GlassSeal", "Paint", "Paint", "Paint"))
+                self.windscreen_fittings(surf)
             else:
                 self.window(surf, direction, 0, (0.052, 0.066, 0.070), 18, 9)
         self.patch("Paint", steps(22), [2 * u - 1 for u in steps(16)], roof, Vector((0, 0, 1)))
@@ -589,6 +606,23 @@ class StreetCar(Car):
             spans.append((rear_cut, 1, top_q, 1, 0))
         for s in [-1, 1]:
             normal = Vector((0, s, 0.24))
+            if rear_doors and 3 in self.door_panels:
+                # The fixed B-pillar stays behind when both doors swing out.
+                # Follow the same rake as the post between the side windows.
+                base = Vector(sidepane(b, top_b, 0, s))
+                header = Vector(sidepane(b, top_b, 1, s))
+                foot = Vector((xm, s * (self.station(xm)[0] - .14), self.station(xm)[2] + .04))
+                base.y -= s * .068
+                header.y -= s * .043
+                for start, finish, w0, w1 in [(foot, base, .066, .053), (base, header, .053, .038)]:
+                    def post(t, v):
+                        p = start.lerp(finish, v)
+                        return p + Vector((lerp(w0, w1, v) * math.cos(t), .032 * math.sin(t), 0))
+
+                    for j in range(8):
+                        a = (j + .5) * math.tau / 8
+                        self.patch("DoorTrim", [j * math.tau / 8, (j+1) * math.tau / 8], [0, 1],
+                                   post, Vector((math.cos(a), math.sin(a), 0)))
             for lo, hi, lid0, lid1, door in spans:
 
                 def panel(u, v):
@@ -648,6 +682,43 @@ class StreetCar(Car):
                 self.patch("Paint", steps(16), [0, 1], edge, back)
                 self.patch("RedLens", steps(6), [0, 1], lambda u, v: edge(0.38 + 0.24 * u, 0.2 + 0.6 * v) - Vector((0.002, 0, 0)), back)
         self.roof_range = (xb, xc)
+
+    def windscreen_fittings(self, screen):
+        """Park both wipers on the curved screen, just clear of its rubber seal."""
+        up = (screen(.5, 1) - screen(.5, 0)).normalized()
+        normal = Vector((up.z, 0, -up.x))
+        height = (screen(.5, 1) - screen(.5, 0)).length
+
+        def surface(u, v, lift):
+            return screen(u, v) + normal * lift
+
+        # A tapered pad behind the mirror on modern passenger cars.
+        if self.kind not in ("classic", "van", "pickup", "smallvan"):
+            self.patch("GlassSeal", steps(4), [0, 1],
+                       lambda u, v: surface(.5 + (u-.5)*lerp(.068, .135, v), .807+.121*v, -.012),
+                       normal)
+
+        for pivot, toe, tip in ((.855, .878, .475), (.452, .462, .098)):
+            # The rubber lip follows the bow of the pane. A low ridge along
+            # its spine stands proud of the glass, highest under the clip.
+            def blade(t, v):
+                u = lerp(toe, tip, t)
+                h = .103 + .041*t + .009*math.sin(math.pi*t)
+                return surface(u, h + (v-.5)*.021/height, .001 + .011*(1-abs(2*v-1)))
+
+            self.patch("Trim", steps(8), [0, .45, 1], blade, normal)
+
+            def arm(t, v):
+                u = lerp(pivot, lerp(toe, tip, .5), t)
+                h = lerp(.031, .132, t) - .027*math.sin(math.pi*t)
+                return surface(u, h + (v-.5)*lerp(.023, .013, t)/height, .016 + .005*t)
+
+            self.patch("RubStrip", steps(5), [0, 1], arm, normal)
+            self.patch("Trim", [0, 1], [0, 1],
+                       lambda u, v: surface(pivot + .023*(u-.5), .012+.044*v, .013), normal)
+            self.patch("DarkChrome", [0, 1], [0, 1],
+                       lambda u, v: surface(lerp(toe, tip, .5) + .027*(u-.5),
+                                            .132 + (v-.5)*.026/height, .022), normal)
 
     def window(self, surf, normal, door, margins, cols, rows, frames=("Paint",) * 4):
         side, base, header = margins
@@ -727,7 +798,7 @@ class StreetCar(Car):
         super().block((rear, 0, z - 0.007), (0.11, 2 * width + 0.03, 0.044), "RubStrip")
 
     def screen(self, shape, xa, xb, z0, top, e):
-        self.screen_layout = (self.cowl, self.roof_range[0], z0, top, e)
+        pass  # The wipers follow the bowed glass in windscreen_fittings.
 
     def line(self, x0, x1, w, floor, belt, top, xb, xc, wr):
         # The floor reaches the sills between the wheels and stays inside the tyres
@@ -737,6 +808,24 @@ class StreetCar(Car):
             beside = any(abs((a + b) / 2 - axle) < self.arch for axle in self.axles)
             if a - b > 0.001:
                 super().block(((a + b) / 2, 0, floor), (a - b, 2 * w - (0.50 if beside else 0.06), 0.045), "Seat")
+        # Fold the fixed rocker into the footwell. Without a return the street
+        # was visible through the slot between the bottom of the door and floor.
+        for k, profiles in self.door_profiles.items():
+            side = 1 if k % 2 else -1
+            left = None
+            for profile in profiles:
+                v = profile[0]
+                if not self.axles[1] + self.arch - .0001 <= v.x <= self.axles[0] - self.arch + .0001:
+                    continue
+                right = [self.v(*v), self.v(v.x, side * (w - .042), v.z),
+                         self.v(v.x, side * (w - .055), floor + .024)]
+                if left is None:
+                    left = right
+                    continue
+                for i, mat in enumerate(("Paint", "Trim")):
+                    edge = [left[i], right[i], right[i+1], left[i+1]]
+                    self.face(edge if side < 0 else edge[::-1], mat)
+                left = right
         for x in [x0 - 0.06, x1 + 0.08]:
             beside = any(abs(x - axle) < self.arch + 0.03 for axle in self.axles)
             super().block((x, 0, (floor + belt) / 2), (0.055, 2 * w - (0.50 if beside else 0.075), belt - floor), "Seat")

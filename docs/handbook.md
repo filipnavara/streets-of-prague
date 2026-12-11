@@ -3064,6 +3064,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   the front and rear. The same individual lamps go dark when broken. Tinted windows reveal
   the dashboard, steering wheel and upholstered seats. The mirrors, latches and inner
   armrests move with their doors (`<type>_door1` to `4`, each with its origin on the hinge).
+  On the bodies made by `street_shapes.py`, the handle sits ahead of the door seam even
+  where the window slopes past it. Open both doors to see the fixed centre pillar and
+  painted sill. The inside trim follows the wheel arch without repeating the outside
+  panel's creases. The wiper blades follow the curved windscreen, with their pivots on
+  the black strip below the glass. Check the handles with `node scripts/check-car-fittings.mjs`.
   Each street body downloads separately when its type comes within 14 m of the close-car range of the street
   camera. Inside the close-car range the sculpted shell takes over when ready. Until then the car
   keeps its fitted wheels and original body. The new shells share those wheel mounts and
@@ -3104,6 +3109,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   doors, rear-wheel drive and weak brakes, in the solid colours of its day. Its louvred
   rear engine lid and deep eight-spoke rims are visible from the pavement. The city car
   has six broad spokes, while the pickup rides on pressed steel wheels with domed caps.
+  The estate has paired spokes, the SUV broad two-tone blades. Through the alloys you can
+  see the brake disc turn past the caliper. To reuse these assemblies in another engine,
+  run `node assets/cars/export_wheels.mjs /tmp/wheels.glb`. The uncompressed glTF file
+  contains one `<type>_wheels` group per car, in metres with +X forward, +Y up and +Z
+  to the right. Attach just the matching group to the car. Steer the front `_hub` nodes
+  around Y and roll each `_wheel` around its parent's Z axis, preserving its initial
+  orientation. The calipers steer with the hubs and the wheel wells stay on the body.
+  Colours are in `COLOR_0`. The browser builds the same parts from `src/streetWheels.ts`.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
   Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
   from a Blender script, and the street bodies with

@@ -187,6 +187,14 @@ def build_trim(name, shape, source, front_z, rear_z, material, materials):
             panels.patch(mat,1,1,lambda u,v: (end*(plate_base+offset),(2*u-1)*half,plate_z+(2*v-1)*high),Vector((end,0,0)))
         # Blue country strip on the reader's left. No manufacturer badges.
         panels.patch("EUBlue",1,1,lambda u,v:(end*(plate_base+.045),-end*(.215+.038*u),plate_z-.05+.10*v),Vector((end,0,0)))
+    if not formed:
+        # The sculpted shells carry wipers directly on the windscreen surface.
+        fallback_wipers(panels, source, verts, materials)
+    obj = panels.build(name+"_street_trim",material)
+    obj["headlamp"] = head_mount
+
+
+def fallback_wipers(panels, source, verts, materials):
     # Rubber blades sit on the lower windscreen. Sample the actual inset
     # panes so the tips follow the bowed glass rather than hovering above it.
     xa, xb, sill, header, half = source.screen_layout
@@ -208,5 +216,3 @@ def build_trim(name, shape, source, front_z, rear_z, material, materials):
         def arm(u,v):
             return on_glass(pivot_x+(bx-pivot_x)*u+.009*(v-.5),pivot_y+(by-pivot_y)*u,.014)
         panels.patch("RubStrip",10,1,arm,Vector((.6,0,1)))
-    obj = panels.build(name+"_street_trim",material)
-    obj["headlamp"] = head_mount

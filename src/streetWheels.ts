@@ -4,11 +4,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'touring';
+type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'blade' | 'touring';
 const templates = new Map<Rim | 'coupe', THREE.BufferGeometry>();
 const rimByModel: Partial<Record<string, Rim>> = {
   van: 'steel', smallvan: 'steel', pickup: 'truck', classic: 'classic', mini: 'city',
-  hatch: 'split', estate: 'split', suv: 'split', 'sport-sedan': 'touring', coupe: 'touring',
+  hatch: 'alloy', estate: 'split', suv: 'blade', police: 'split', 'sport-sedan': 'touring', coupe: 'touring',
 };
 
 function wheel(rim: Rim) {
@@ -20,26 +20,36 @@ function wheel(rim: Rim) {
     g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
     parts.push(g);
   };
-  const turn = (colour: string, profile: [number, number][], n = rim === 'touring' ? 64 : 32) =>
-    part(new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), n).rotateX(Math.PI / 2), colour);
-  // Inner and outer sidewalls roll into a gently crowned tread. Two
-  // circumferential grooves remain visible when the front wheels turn out.
-  turn('#252626', [[0.65, -0.42], [0.79, -0.50], [0.89, -0.48], [0.956, -0.39], [0.99, -0.28], [1, -0.16],
-  [0.986, -0.145], [1, -0.127], [1, 0.115], [0.985, 0.134], [1, 0.15], [0.991, 0.28], [0.97, 0.36], [0.92, 0.423],
-  [0.83, 0.48], [0.74, 0.48], [0.68, 0.44], [0.65, 0.403]]);
-  turn('#363737', [[0.835, 0.477], [0.847, 0.481], [0.858, 0.476]]);
-  turn('#464a4a', [[0.64, -0.39], [0.666, -0.38], [0.67, 0.38], [0.652, 0.444], [0.613, 0.446], [0.602, 0.37]]);
+  // Paint successive rings in the profile itself. The shoulder, bead and lip can
+  // share vertices, with no overlapping shells or separate draw for a highlight.
+  const turn = (colour: string, profile: [number, number, string?][], n = rim === 'touring' ? 48 : 32) => {
+    const g = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), n).rotateX(Math.PI / 2);
+    part(g, colour);
+    for (const [j, [, , shade]] of profile.entries()) {
+      if (!shade) continue;
+      const c = new THREE.Color(shade);
+      for (let i = j; i < g.attributes.color.count; i += profile.length) g.attributes.color.setXYZ(i, c.r, c.g, c.b);
+    }
+  };
+  // Two grooves in the tread, a rounded shoulder, then a raised mould line.
+  turn('#252627', [[.65, -.41], [.83, -.49], [.959, -.39], [1, -.25], [1, -.146],
+    [.982, -.126, '#101112'], [1, -.11], [1, .11], [.982, .126, '#101112'], [1, .146],
+    [.995, .275], [.954, .395], [.862, .476], [.841, .487, '#393a3a'], [.818, .482], [.732, .473], [.645, .394, '#171819']]);
+  const steel = rim === 'steel' || rim === 'truck';
+  const recess = rim === 'classic' ? .105 : 0;
+  // A single rolled rim, from the dark inside of the barrel to the turned face.
+  turn('#383c3d', [[.65, -.41], [.666, .395], [.651, .455, steel ? '#757d80' : '#c9ced0'],
+    [.618, .453, steel ? '#62696b' : '#a9afb2'], [.598, .396 - recess, '#52585a'], [.593, -.36]]);
   const disc = (colour: string, radius: number, z: number, segments = 24) =>
     part(new THREE.CircleGeometry(radius, segments).translate(0, 0, z), colour);
-  // Rotor behind the open spokes, with a darker unswept hat in the middle.
-  disc('#505355', 0.527, 0.115);
-  disc('#383c3d', 0.32, 0.12);
+  // A bright swept track and a darker hub, visible through the gaps in the casting.
+  const rotor = rim === 'touring' ? .561 : steel ? .49 : .505;
+  turn('#797c7c', [[rotor, .047, '#393c3e'], [rotor, .115, '#515659'], [rotor - .024, .116],
+    [.317, .116], [.288, .133, '#373a3c']], 24);
+  disc('#393b3c', .29, .133);
   if (rim === 'touring') {
     // A machined face on a darker casting. Each of the five arms forks near
     // the bolt circle. The flanks continue down into the barrel.
-    turn('#b5babc', [[.67, .437], [.674, .467], [.656, .478], [.635, .468], [.62, .415]]);
-    turn('#565b5e', [[.57, .11], [.57, .15], [.33, .15], [.30, .12]], 48);
-    for (const r of [.35, .402, .46, .53]) turn('#868888', [[r, .149], [r + .006, .152], [r + .012, .149]], 48);
     for (let i = 0; i < 5; i++) for (const side of [-1, 1]) {
       const angle = i * Math.PI * 2 / 5, pos: number[] = [], indices: number[] = [], rgb: number[] = [];
       // Radius, sweep, half width, and outward offset of the cut face.
@@ -59,8 +69,6 @@ function wheel(rim: Rim) {
       g.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3)); g.computeVertexNormals(); parts.push(g);
     }
     // Tread shoulders, mould lines and valve. Actual gaps remain between spokes.
-    turn('#333434', [[.748, .480], [.756, .486], [.766, .484]]);
-    turn('#303131', [[.893, .445], [.903, .449], [.912, .437]]);
     const marks: number[] = [], triangles: number[] = [];
     for (let i = 0; i < 56; i++) for (const side of [-1, 1]) {
       const a = i * Math.PI * 2 / 56, first = marks.length / 3;
@@ -100,39 +108,48 @@ function wheel(rim: Rim) {
       return mergeGeometries(parts)!;
     }
   } else {
-    // Cast spokes sweep outwards from the recessed bolt circle. Their two
-    // sloping side faces read as metal even with a stationary camera.
-    // On the small city car the six wide, scalloped arms reach the lip. The
-    // period saloon has a narrower eight-spoke casting recessed in a bright rim.
-    const [count, w, recess] = {
-      split: [10, .036, 0], city: [6, .078, 0], classic: [8, .046, .101], alloy: [5, .067, 0],
-    }[rim];
-    for (let i = 0; i < count; i++) {
-      const a = i * 2 * Math.PI / count;
-      const sweep = rim === 'split' ? (i % 2 ? -0.10 : 0.10) : rim === 'classic' ? 0 : 0.08;
-      const pos: number[] = [];
-      for (const [r, centre, half, z] of [[0.19, 0, w * 0.9, 0.365], [0.42, sweep * 0.55, w, 0.38 - recess], [0.635, sweep, w * 1.18, 0.415 - recess]]) {
-        for (const [offset, bevel] of [[-half, -0.05], [-half * 0.64, 0], [half * 0.68, 0.008], [half, -0.05]]) {
-          pos.push(Math.cos(a) * r - Math.sin(a) * (centre + offset), Math.sin(a) * r + Math.cos(a) * (centre + offset), z + bevel);
-        }
+    // Each row describes a cross section (radius, offset, half width, depth).
+    // The wagon has five forked pairs; the SUV has broader, two-tone blades.
+    // A dark return behind the cut face gives each arm thickness in profile.
+    type Section = [number, number, number, number];
+    const designs: Record<typeof rim, [number, Section[]]> = {
+      split: [5, [[.182, .049, .053, .355], [.32, .055, .05, .388], [.47, .099, .038, .424], [.625, .167, .051, .443]]],
+      blade: [5, [[.18, 0, .094, .358], [.34, .028, .108, .398], [.52, .083, .092, .442], [.628, .098, .121, .437]]],
+      city: [6, [[.19, 0, .068, .36], [.36, .016, .062, .398], [.61, .043, .115, .436]]],
+      classic: [8, [[.197, 0, .05, .345], [.36, 0, .038, .293], [.626, 0, .068, .310]]],
+      alloy: [5, [[.18, 0, .095, .35], [.328, .01, .083, .381], [.49, .03, .065, .42], [.625, .045, .098, .443]]],
+    };
+    const [count, rows] = designs[rim];
+    const pos: number[] = [], rgb: number[] = [], indices: number[] = [];
+    const bevel = rim === 'blade' ? .12 : -.62;
+    const profile = [[-1, -.097, .065], [-1, -.023, .16], [bevel, 0, .54], [.71, 0, .64], [1, -.032, .15], [1, -.095, .055]];
+    for (let i = 0; i < count; i++) for (const fork of rim === 'split' ? [-1, 1] : [1]) {
+      const a = i * 2 * Math.PI / count, c = Math.cos(a), s = Math.sin(a);
+      const first = pos.length / 3, stride = profile.length;
+      for (const [r, sweep, w, z] of rows) for (const [offset, depth, tone] of profile) {
+        const y = fork * sweep + w * offset;
+        pos.push(c * r - s * y, s * r + c * y, z + depth);
+        rgb.push(tone * .93, tone * .96, tone);
       }
-      const g = new THREE.BufferGeometry(), indices: number[] = [];
-      for (let row = 0; row < 2; row++) for (let col = 0; col < 3; col++) {
-        const k = row * 4 + col;
-        indices.push(k, k + 4, k + 5, k, k + 5, k + 1);
+      for (let row = 1; row < rows.length; row++) for (let col = 1; col < stride; col++) {
+        const v = first + (row - 1) * stride + col - 1;
+        indices.push(v, v + stride, v + stride + 1, v, v + stride + 1, v + 1);
       }
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      g.setIndex(indices); g.computeVertexNormals();
-      part(g, '#a7abad');
     }
-    turn('#b8bcbf', [[0.65, 0.427], [0.63, 0.453], [0.609, 0.452], [0.60, rim === 'classic' ? .303 : .415]]);
+    const casting = new THREE.BufferGeometry();
+    casting.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    casting.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
+    casting.setIndex(indices); casting.computeVertexNormals(); parts.push(casting);
   }
-  turn('#7b8283', [[0.266, 0.272], [0.25, 0.38], [0.2, 0.397], [0.12, 0.392], [0.10, 0.414], [0.002, 0.414]]);
+  // Bolt recesses surround a small unbadged centre cap.
+  turn('#888e90', [[.287, .222, '#343839'], [.244, .351], [.211, .388, '#a8afb1'],
+    [.122, .391], [.108, .407, '#c6cbcc'], [.092, .407, '#5d6466']], 20);
+  disc('#30363a', .094, .406, 20);
   const bolts = rim === 'classic' || rim === 'city' ? 4 : 5;
   for (let i = 0; i < bolts; i++) {
     const a = i * 2 * Math.PI / bolts, x = 0.17 * Math.cos(a), y = 0.17 * Math.sin(a);
-    part(new THREE.CircleGeometry(0.043, 10).translate(x, y, 0.404), '#393d3d');
-    part(new THREE.CircleGeometry(0.029, 6).rotateZ(0.3).translate(x, y, 0.411), '#898e8f');
+    part(new THREE.CircleGeometry(0.046, 8).translate(x, y, 0.395), '#393d3d');
+    part(new THREE.CircleGeometry(0.027, 6).rotateZ(0.3).translate(x, y, 0.399), '#898e8f');
   }
   return mergeGeometries(parts)!;
 }
@@ -194,11 +211,11 @@ export function buildStreetWheels(type: string, mounts: readonly number[]) {
     g.setAttribute('hinge', new THREE.BufferAttribute(hinge, 3));
     g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(n), 1));
     wheels.push(g, wheelWell(x, radius, z, width));
-    if (rim === 'touring') {
+    if (rim !== 'steel' && rim !== 'truck') {
       // The caliper follows steering but stays put as the disc turns.
-      const caliper = new THREE.CapsuleGeometry(1, 2, 3, 8).scale(radius * .082, radius * .105, width * .075);
+      const caliper = new THREE.CapsuleGeometry(1, 2, 1, 6).scale(radius * .082, radius * .093, width * .064);
       caliper.deleteAttribute('uv');
-      caliper.rotateZ(.26).translate(x - radius * .43, radius * 1.10, z + Math.sign(z) * width * .22);
+      caliper.rotateZ(.26).translate(x - radius * .43, radius * 1.10, z + Math.sign(z) * width * .19);
       const n = caliper.attributes.position.count, pivots = new Float32Array(n * 3), rgb = new Float32Array(n * 3);
       const coat = new THREE.Color(type === 'coupe' ? '#a93227' : '#62625c');
       for (let k = 0; k < n; k++) { pivots.set([x, z, -radius - 2], k * 3); coat.toArray(rgb, k * 3); }
