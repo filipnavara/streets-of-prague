@@ -32,8 +32,8 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 from shapely import STRtree
-from shapely.geometry import LineString, box
-from shapely.ops import linemerge, unary_union
+from shapely.geometry import LineString, MultiLineString, box
+from shapely.ops import linemerge, substring
 
 from tile_heights import TileHeights
 
@@ -41,6 +41,7 @@ STEP = 4.0  # m between the points beyond the edge
 REACH = 400.0  # m: as far as a bridge's end can lift a track (src/ground.ts, RAIL_ANCHOR)
 ON_DECK = 0.5  # m: a point this close to a stretch of track on a bridge is on it
 ALONG = 0.9  # (and running along it, as src/ground.ts matches them)
+JOIN = 0.01  # m: another track's end this close to a line meets it there (joined)
 LAID_STEP = 1.0  # m between the heights kept along a mesh's tracks
 LAID_NEAR = 1.5  # m: a point of the track this close to one of them has its height
 
@@ -80,15 +81,39 @@ def write_laid(folder, k, rows):
         f.unlink()
 
 
+def joined(lines):
+    """The railway's lines joined end to end, and cut where another one's end meets them (a
+    switch), but not where two cross in plan: a union of them all cut both at every
+    crossing, one track passing under another's bridge too, and the two then met at a
+    junction that isn't there. Under Branický most's approach a track with a small bridge of
+    its own at the crossing was settled onto the viaduct's level from that junction, 17 m up."""
+    if not lines:
+        return []
+    tree = STRtree(lines)
+    ends = [shapely.Point(c) for line in lines for c in (line.coords[0], line.coords[-1])]
+    hits = tree.query(ends, predicate="dwithin", distance=JOIN)
+    cuts = {}
+    for e, k in zip(*hits):
+        if k == e // 2:
+            continue
+        s = lines[k].project(ends[e])
+        if JOIN < s < lines[k].length - JOIN:
+            cuts.setdefault(int(k), set()).add(round(float(s), 3))
+    parts = []
+    for k, line in enumerate(lines):
+        at = [0.0, *sorted(cuts.get(k, ())), line.length]
+        parts += [substring(line, a, b) for a, b in zip(at, at[1:]) if b - a > 1e-6]
+    merged = linemerge(MultiLineString(parts))
+    return list(getattr(merged, "geoms", [merged]))
+
+
 class RailReach(TileHeights):
     def __init__(self, rails, meta, terrain, tiles_dir, on_levels, laid=None, meshed=None):
         """`laid`: the folder of the meshes' heights along their tracks (write_laid), and
         `meshed`: the tiles whose ground the game draws from a mesh (None: all that have one)."""
         super().__init__(meta, terrain, tiles_dir)
         self.laid_dir, self.meshed, self._laid = (Path(laid) if laid else None), meshed, {}
-        lines = [LineString(r["pts"]) for r in rails if r.get("kind") == "rail" and len(r["pts"]) > 1]
-        merged = linemerge(unary_union(lines)) if lines else None
-        self.lines = [] if merged is None else list(getattr(merged, "geoms", [merged]))
+        self.lines = joined([LineString(r["pts"]) for r in rails if r.get("kind") == "rail" and len(r["pts"]) > 1])
         self.tree = STRtree(self.lines) if self.lines else None
         self.on_levels, self._decks = on_levels, {}
 

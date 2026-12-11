@@ -689,6 +689,7 @@ def main() -> None:
     tram_rails = []  # (an underpass under them stays a tunnel: structures.cuttings)
     tram_bridges = []  # (the trams OSM tags as on a bridge: structures.track_pads)
     rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
+    deck_tracks = []  # (the tracks OSM tags as on a bridge, railway and tram: structures._deck_axis)
     for i, j, t in layers.tiles(area, meta):
         tiles[(i, j)] = np.full((N + 1, N + 1), np.nan, dtype=np.float32)
         boxes[(i, j)] = box(*t["box"])
@@ -698,6 +699,7 @@ def main() -> None:
         tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
         tram_bridges += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and r.get("bridge") and len(r["pts"]) > 1]
         rail_lines += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
+        deck_tracks += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("bridge") and len(r["pts"]) > 1]
         # The car streets on the ground, kerb to kerb (a tile lists each edge that touches it).
         for e in t.get("drive") or []:
             if not e.get("bridge") and len(e["pts"]) > 1 and e["id"] not in streets:
@@ -831,7 +833,7 @@ def main() -> None:
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
                              scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
                              shallow=shallow, shallow_out=shallow_out, trams=tram_rails, pieces_out=bridge_pieces,
-                             tops=structures.terrace_polygons(terraces), track_scan=track_scan, rail_tunnels=rail_ways)
+                             tops=structures.terrace_polygons(terraces), track_scan=track_scan, rail_tunnels=rail_ways, deck_tracks=deck_tracks)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,

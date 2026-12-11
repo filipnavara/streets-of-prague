@@ -1275,7 +1275,7 @@ class Piece:
         self.tracks = []
 
 
-def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None, tops=None, track_scan=None, bores=()):
+def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=(), tracks=None, trams=None, tops=None, track_scan=None, bores=(), deck_tracks=None):
     """The pieces: every way on its own (its width wide), and every man_made=bridge
     outline (`outlines`), at the height of the ways on it or, with none, from its ends.
     Returns pieces and groups (lists of pieces that must share a level: an outline and
@@ -1452,13 +1452,13 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
         # along the track the outline's length is on the deck, whatever its own profile
         # says (the footway on Branický most, at its ends' height 5 m over the Vltava, put
         # the railway bridge there): it stays with the outline, which is at the track's height.
-        axis, c = _long_axis(poly)
+        axis, c = _deck_axis(poly, deck_tracks)  # (`deck_tracks`: the tracks OSM tags as on a bridge)
         on_track = []
         is_rail = track_ends(poly, axis, c, ground, tracks, on_track) is not None
-        rail = own_profile(poly, ground, decks, road_tree, tracks, elsewhere=elsewhere, scan=track_scan) if is_rail and on else None
+        rail = own_profile(poly, ground, decks, road_tree, tracks, elsewhere=elsewhere, scan=track_scan, deck_tracks=deck_tracks) if is_rail and on else None
         off = []
         if rail is not None:
-            span = max(math.dist(*poly.minimum_rotated_rectangle.exterior.coords[k:k + 2]) for k in range(2))
+            span = _span_along(poly, axis)
 
             def at_track(k):
                 m = lines[k].intersection(poly).interpolate(0.5, normalized=True)
@@ -1511,7 +1511,7 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
                 groups.append([piece])
                 group_of[id(piece)] = groups[-1]
         else:
-            height = own_profile(poly, ground, decks, road_tree, tracks, trams, elsewhere, track_scan)
+            height = own_profile(poly, ground, decks, road_tree, tracks, trams, elsewhere, track_scan, deck_tracks)
             if not is_rail:  # (a railway's deck is carried on along its tracks instead: own_profile, track_ends)
                 poly = to_wall(poly, height, ground, axis, tops, track_scan)
             piece = Piece("bridge", poly, height)
@@ -2360,8 +2360,7 @@ def track_ends(poly, axis, c, ground, tracks, parts=None, elsewhere=None, scan=N
     if not tracks or tracks[1] is None:
         return None
     lines, tree = tracks
-    rect = poly.minimum_rotated_rectangle
-    span = max(math.dist(*rect.exterior.coords[k:k + 2]) for k in range(2))
+    span = _span_along(poly, np.asarray(axis))
     edge = poly.exterior
     along = (np.asarray(edge.coords) - c) @ axis
     first, last = along.min(), along.max()
@@ -2492,6 +2491,57 @@ def deck_profile(poly, lines, decks):
     return height
 
 
+AXIS_BED = 3.0  # m either side of a track on a bridge that its bed takes of the outline (_deck_axis)
+AXIS_COVER = 0.5  # of an outline under the beds of the tracks across it for their direction to be its axis
+
+
+def _span_along(poly, axis):
+    """The length of a polygon's bounding rectangle along `axis`: that of its side nearer that direction."""
+    rect = list(poly.minimum_rotated_rectangle.exterior.coords)
+    sides = [np.subtract(rect[k + 1], rect[k]) for k in range(2)]
+    lengths = [float(np.hypot(*e)) for e in sides]
+    k = max(range(2), key=lambda n: abs(sides[n] @ axis) / (lengths[n] or 1))
+    return lengths[k]
+
+
+def _deck_axis(poly, on_bridge=None):
+    """A bridge outline's axis (a unit vector) and its centroid: its long axis, unless the
+    tracks the map has on a bridge there (`on_bridge`: (lines, tree), the railway's and the
+    trams' that OSM tags so) run across that, more metres of them than along it: then
+    their direction. A bridge that carries a yard's five tracks over a street is wider
+    than long (Hostivice, 12 m by 25: osm_area.track_decks joins the beds of tracks side
+    by side into one outline), its ends were looked for across the tracks, none was found,
+    and the deck took the height of the street under it, 3.8 m under every track at both
+    ends. Only the tracks tagged as on a bridge: those passing under a road bridge cross
+    its long axis too."""
+    axis, c = _long_axis(poly)
+    across = np.array([-axis[1], axis[0]])
+    runs = [0.0, 0.0]
+    if not on_bridge or on_bridge[1] is None:
+        return axis, c
+    lines, tree = on_bridge
+    beds = []  # (the beds of those running across)
+    for k in tree.query(poly, predicate="intersects"):
+        inside = lines[k].intersection(poly)
+        for part in getattr(inside, "geoms", [inside]):
+            if part.geom_type != "LineString" or part.length < 1:
+                continue
+            d = np.subtract(part.coords[-1], part.coords[0])
+            n = np.hypot(*d)
+            if n < 1:
+                continue
+            for o, v in enumerate((axis, across)):
+                if abs(d @ v) / n >= TRACK_ALONG:
+                    runs[o] += part.length
+                    if o:
+                        beds.append(part.buffer(AXIS_BED))
+    # (And their beds cover most of it: one tagged track crossing a long outline, another
+    # bridge's under or over this one, isn't what the outline carries.)
+    if runs[1] > runs[0] and unary_union(beds).intersection(poly).area >= AXIS_COVER * poly.area:
+        return across, c
+    return axis, c
+
+
 def _long_axis(poly):
     """A polygon's long axis (a unit vector) and its centroid."""
     rect = list(poly.minimum_rotated_rectangle.exterior.coords)
@@ -2500,13 +2550,13 @@ def _long_axis(poly):
     return axis / (np.hypot(*axis) or 1), np.array(poly.centroid.coords[0])
 
 
-def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhere=None, scan=None):
+def own_profile(poly, ground, decks, road_tree, tracks=None, trams=None, elsewhere=None, scan=None, deck_tracks=None):
     """A bridge outline with no street on it (a railway bridge, say): level between
     the heights of its two ends (where it meets streets and paths, or where a railway
     or tram tracks along it come off it onto the ground), along its long axis, and on
     IPR's deck where IPR has one. `trams`: the tram lines, as `tracks`; `elsewhere`: as
-    track_ends, as `scan`."""
-    axis, c = _long_axis(poly)
+    track_ends, as `scan`; `deck_tracks`: as _deck_axis's `on_bridge`."""
+    axis, c = _deck_axis(poly, deck_tracks)
     ring = poly.exterior.buffer(3).exterior
     pts = np.array([ring.interpolate(d).coords[0] for d in np.arange(0, ring.length, 2.0)])
     hs = ground(pts[:, 0], pts[:, 1])
@@ -3503,7 +3553,7 @@ def rail_tunnel_pieces(rail_ways, bridges, ground, floors=(), faces=(), tracks=N
 
 
 def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None,
-          shallow=None, shallow_out=None, trams=(), pieces_out=None, tops=(), track_scan=None, rail_tunnels=()):
+          shallow=None, shallow_out=None, trams=(), pieces_out=None, tops=(), track_scan=None, rail_tunnels=(), deck_tracks=()):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -3554,7 +3604,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     rail_lines = joined(tracks)
     all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, rail_lines, joined(trams),
                                 (list(tops), STRtree(list(tops))) if tops else None, track_scan,
-                                bores=[LineString(w["pts"]) for w in rail_tunnels if len(w["pts"]) > 1])
+                                bores=[LineString(w["pts"]) for w in rail_tunnels if len(w["pts"]) > 1], deck_tracks=joined(deck_tracks))
     # The railway's tunnels, with their portals on the decks just worked out (rail_tunnels.py).
     rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines)
     all_pieces += rail_pieces
