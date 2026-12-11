@@ -131,7 +131,7 @@ worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
    `--max-join` (1 m each): several still are, see `todo.md`.
    The tracks the same way (`scripts/check-rails.mjs`, about 2.5 minutes for praha, seconds
    with `--near`): every railway and tram track laid as `src/ground.ts` lays it (on its
-   deck where the map says so, else on the ground or carried over a dip), walked a metre
+   deck or a railway tunnel's floor where the map says so, else on the ground or carried over a dip), walked a metre
    at a time, with its breaks, the steps where stretches meet (deck and ground, a carried
    stretch, two tiles laying one track differently) and the metres a deck stretch has no
    deck. `--save`/`--against` compare two builds, `--strict` fails on new places.
@@ -475,18 +475,38 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
     (`track_decks`), each point going with its nearest track, and each part is a piece of
     its own at IPR's height along its tracks (`deck_profile`), which `assign_levels` puts
     on levels of their own.
-  - Nothing in the map says where a railway goes into a tunnel: `osm_area.py` leaves the
-    tunnel's ways out of the tiles' rails, and the terrain never sees them. North of that
-    deck (50.1052, 14.4801) two tracks come out of tunnels under the 210–212 m embankments
-    into a cutting at 205.5 m and run 30 m onto a bridge at 206 m. The terrain model's
-    slope from the cutting's floor up the embankment reaches 18 m out of the portals, so
-    the tracks' ends lay on it, `carriedRails` carried them over the cutting at 209–211 m,
-    and they met the bridge 3.5 and 4.4 m up. `rail_portals.py` reads the railway tunnels'
-    ends from the track extract `di_tracks` keeps, and `layers.py` cuts each track back from
-    its portal to where the ground comes within `FLOOR` of the lowest it is within `LOOK`,
-    when the portal's ground is `DEEP` over that, and not past where the track goes onto a
-    bridge: the track goes into the slope at the cutting's end. 31 places in praha, 268 m.
-    It runs in the assembly, so `layers.py` alone shows it; `window.py` doesn't.
+  - The railway's tunnels were missing altogether: `osm_area.py` leaves the tunnel's ways
+    out of the tiles' rails, and the terrain never saw them. North of that deck (50.1052,
+    14.4801) two tracks go from the 206 m deck through tunnels under the main line's
+    embankment (212-213 m) into a cutting at 205.5 m and 30 m onto a bridge at 206 m, and
+    nothing was drawn between the two decks. Since December 2026 they are tunnel levels
+    (`rail_tunnels.py`, `structures.rail_tunnel_pieces`), read from the track extract
+    `di_tracks` keeps (with its moved nodes: the streets chunk's OSM data has OSM's own
+    positions, up to 3 m off the tiles' rails). They are solved after the bridges' pieces,
+    so a portal at a deck's end takes the deck's height (`end_height`): the lowest ground
+    round Vysočany's south portal, as `portal` reads a road tunnel's, is the street under
+    the deck, 2-7 m down. A portal on the ground takes the cutting's floor along the track
+    (`floor_at`: not a dip further on, a street under the line, which put the Vítkov
+    tunnels' west floor 3 m under the track), within 3.5 % of a deck further on; the tracks
+    out of one mouth share its height (`one_mouth`), and each tunnel gets a level of its own
+    near another tunnel (the Vítkov bores, 2 m apart in height and a few metres in plan,
+    mixed on one level's lattice into a saw-tooth).
+    The terrain model's slope over a mouth reaches up to 20 m out past OSM's portal (the
+    lattice in Vysočany's cutting is 208-209.8 m for 18 m, the LiDAR 205.5 m): there the
+    tunnel is carried out along the track to the floor (`extend`, `DEEP`), and its mouth's
+    face (`FACE_RISE`) goes there, as wide as the bore: run on sideways it crossed the main
+    line's embankment beside the cutting and put its bridge's end 4.5 m down. That replaces `rail_portals.py`, which cut the track
+    back to the floor and left it running into the slope with the mouth buried. The open
+    track's metres along a tunnel out of its portal are on the tunnel's floor (the game
+    drops the ground's copy, as for a deck), and the tunnel's stretch is in the tiles'
+    `bridgeTracks` below level 0 (`layers.tunnel_tracks`). `check-rails.mjs` walks them
+    (`ground/tunnel` joins). `window.py` builds them too (whole tunnels, with their far
+    portals), and gives its tiles the ground layer's rails, not the built map's (which an
+    older build may have trimmed); it keeps the built map's `railReach`, so a track carried
+    up to a wrong height beyond a tile's edge shows only after the assembly. A tunnel's
+    outline covers its whole way: where open_reach started it back inside a portal, the
+    track's last metres went to the ground, up the slope over the mouth, and the reach beyond
+    the tile's edge carried the station's tracks at Hlavní nádraží 11 m up to them.
   Sections built with `window.py` don't settle the levels (the assembly does), and their
   "off its deck" follows the built map's levels: Michle showed 126 m there and 0 m in the
   built map. Compare their breaks and joins, not that.
@@ -520,6 +540,22 @@ steeper than VALLEY anywhere, which took steps over 1 m from 71 to 38.
   near Hostivař (50.0530, 14.5354), where the deck lies under the ground beside it and the
   pad lowers it. What tells those two apart is the deck level's lattice at its edge, not
   the ground's profile.
+- A railway's deck is carried on instead (`structures.rail_deck_ends`, in `build` after
+  the pieces): where a track leaves a bridge's outline over ground more than
+  `RAIL_DECK_MEET` (0.3 m) off the deck that meets it, and stays with it 2 m on, within
+  `RAIL_DECK_OUT` (8 m), the outline grows along the track out to there and a metre on,
+  `RAIL_DECK_HALF` either side, each end's strips as their hull (strips alone left the
+  slope between tracks under the deck's sides, and their parapets across the yard). Every
+  bridge a railway crosses the edge of, not only those with tracks of their own (the
+  yard's outline west of Balabenka, 50.1022, 14.4855, has none); not onto another bridge.
+  There OSM's outline ends over the slope down to Sokolovská: the ground was 0.9 m under
+  the deck 2 m on and level with it 6 m on, so every track stepped and the deck's parapet
+  stood across them. A flat pad would put the step at its far end; the deck reaching the
+  embankment has none. On windows (Balabenka, Vysočany, Hlavní nádraží, Vítkov,
+  Vršovice, Hostivař) railway breaks and joins are as they were or one fewer.
+  `window.py` lays the bridges' tracks again on its own decks (`OnLevels.rails`, not
+  settled), so a deck carried on takes its tracks with it there too, and builds the
+  middle tiles' meshes before looking (`tin_tiles.py`): the parapet test reads them.
 - A rampart has a wall on each face, and a battered wall is surveyed along its crown
   and along its foot: the ground at the foot of one line is on the high side of the
   other. What one wall has put at its foot no other wall lifts (`lowered` in

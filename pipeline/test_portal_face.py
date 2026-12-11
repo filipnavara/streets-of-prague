@@ -99,12 +99,25 @@ class PortalFace(unittest.TestCase):
 
     def test_portals_are_the_tunnel_ends_on_the_ground(self):
         w = {"kind": "tunnel", "w": 7.0, "pts": [(0, 0), (50, 0), (100, 0)], "grade": [True, False, False]}
-        (line, width, walk), = dtm.tunnel_portals([w, dict(w, kind="bridge")])
-        self.assertEqual((list(line.coords)[0], width, walk), ((0.0, 0.0), 7.0, False))
+        (line, width, walk, rail, deck), = dtm.tunnel_portals([w, dict(w, kind="bridge")])
+        self.assertEqual((list(line.coords)[0], width, walk, rail), ((0.0, 0.0), 7.0, False, False))
         both = dtm.tunnel_portals([dict(w, grade=[True, False, True])])
-        self.assertEqual([list(line.coords)[0] for line, _, _ in both], [(0.0, 0.0), (100.0, 0.0)])
-        (_, _, walk), = dtm.tunnel_portals([dict(w, hw="footway")])
+        self.assertEqual([list(line.coords)[0] for line, *_ in both], [(0.0, 0.0), (100.0, 0.0)])
+        (_, _, walk, _, _), = dtm.tunnel_portals([dict(w, hw="footway")])
         self.assertTrue(walk)
+        (*_, rail, deck), = dtm.tunnel_portals([dict(w, hw="rail", rail=True)])
+        self.assertEqual((rail, deck), (True, False))
+        # (rail_tunnels.extend says which ends come out straight onto a bridge.)
+        (*_, deck), = dtm.tunnel_portals([dict(w, hw="rail", rail=True, deck_end={0: True})])
+        self.assertTrue(deck)
+
+    def test_a_railway_s_face_is_as_wide_as_its_bore(self):
+        # North of Vysočany the face across a railway tunnel's mouth ran on across the main
+        # line's embankment beside it, and put its bridge's end on the cutting, 4.5 m down.
+        (road, *_), = dtm._faces([(self.line, 4.0, False)], hill(5.0, wide=30.0))
+        (rail, *_), = dtm._faces([(self.line, 4.0, False, True)], hill(5.0, wide=30.0))
+        self.assertAlmostEqual(rail.length, 4.0 + 2 * dtm.FACE_SIDE)
+        self.assertGreater(road.length, rail.length + 10)
 
     def test_a_footways_terrace_is_its_forecourt(self):
         # Žižkovský tunel: on the hill's side, the face's terrace ran across the railway
@@ -250,3 +263,113 @@ class DeadEnds(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RailwayMouth(unittest.TestCase):
+    """A railway tunnel's mouth as ground of its own (dtm_heights.MOUTH_COVER): Libeň's bores
+    come out of an embankment straight onto a bridge, the terrain model ramps up to the
+    embankment over 25 m behind the portal, and the face stood 2.4 m over the track with
+    three retaining walls' terraces meeting over the bore."""
+    line = shapely.LineString([(0, 0), (100, 0)])
+
+    @staticmethod
+    def ramp(xy):
+        # The abutment's bench at 108 for 8 m, up to the embankment's 113 over 12 m more.
+        x = np.asarray(xy)[:, 0]
+        return np.where(x < 8, 108.0, np.minimum(113.0, 108.0 + (x - 8) * 5 / 12))
+
+    def test_the_bore_from_the_face_in_to_where_the_hill_covers_it(self):
+        strip, top = dtm.mouth_zone(self.line, 0.0, 4.0, self.ramp)
+        self.assertAlmostEqual(top, 113.0, delta=dtm.MOUTH_LEVEL)
+        x0, y0, x1, y1 = strip.bounds
+        self.assertEqual((x0, y0, y1), (0.0, -4.0, 4.0))
+        self.assertTrue(18 <= x1 <= 20, x1)
+
+    def test_no_zone_where_the_hill_is_there_from_the_face(self):
+        self.assertIsNone(dtm.mouth_zone(self.line, 0.0, 4.0, lambda xy: np.full(len(xy), 113.0)))
+
+    def test_no_higher_than_mouth_cover_over_the_track(self):
+        steep = lambda xy: 106.0 + 2.0 * np.asarray(xy)[:, 0]  # noqa: E731
+        self.assertEqual(dtm.mouth_zone(self.line, 0.0, 4.0, steep, floor=106.0)[1], 106.0 + dtm.MOUTH_COVER)
+
+    def test_a_mouth_on_a_bridge_has_its_face_at_the_portal(self):
+        # The ground in front is the street under the bridge: no face is looked for there.
+        zones = []
+        (line, low, top, _), = dtm._faces([(self.line, 8.0, False, True, True)], self.ramp, zones=zones)
+        self.assertAlmostEqual(line.centroid.x, dtm.FACE_IN, places=3)
+        self.assertAlmostEqual(zones[0][1], 113.0, delta=dtm.MOUTH_LEVEL)
+
+    def test_only_the_railways_mouths(self):
+        zones = []
+        dtm._faces([(self.line, 8.0)], hill(5.0, wide=9.0), zones=zones)
+        self.assertEqual(zones, [None])
+
+
+class RailwayCutting(unittest.TestCase):
+    """The walls of the cutting a railway runs in out of a tunnel (dtm_heights.RAIL_CUT_OUT):
+    Libeň's shorter bore comes out between a bank 5 m over the track on one side and the
+    longer bore's hill on the other."""
+    tunnel = shapely.LineString([(0, 0), (-50, 0)])  # (from its mouth in)
+    track = shapely.LineString([(0, 0), (80, 0)])
+    portals = [(tunnel, 6.0, False, True, False)]
+
+    @staticmethod
+    def trench(xy):
+        # A cutting 8 m wide for 40 m, then open ground at the track's height.
+        x, y = np.asarray(xy)[:, 0], np.asarray(xy)[:, 1]
+        return np.where((np.abs(y) > 4) & (x < 40), 110.0, 105.0)
+
+    def test_a_wall_each_side_as_far_as_the_cutting_runs(self):
+        walls = dtm._rail_cuttings(self.portals, [self.track], [], self.trench)
+        self.assertEqual(len(walls), 2)
+        for line, low, top in walls:
+            self.assertAlmostEqual(abs(line.coords[0][1]), dtm.RAIL_CUT_OUT)
+            self.assertAlmostEqual(line.length, 39.0, delta=3.0)
+            # The track is on the low side: on the wall's left where the wall is on its right.
+            self.assertEqual(low, 1 if line.coords[0][1] < 0 else -1)
+
+    def test_the_same_whichever_way_the_track_is_drawn(self):
+        back = dtm._rail_cuttings(self.portals, [shapely.LineString(self.track.coords[::-1])], [], self.trench)
+        self.assertEqual(sorted((round(line.coords[0][1]), low) for line, low, _ in back), [(-3, 1), (3, -1)])
+
+    def test_none_on_open_ground_or_onto_a_bridge(self):
+        self.assertEqual(dtm._rail_cuttings(self.portals, [self.track], [], lambda xy: np.full(len(xy), 105.0)), [])
+        deck = shapely.LineString([(6, 0), (80, 0)])
+        self.assertEqual(dtm._rail_cuttings(self.portals, [self.track], [deck], self.trench), [])
+
+    def test_not_on_the_side_of_the_next_track(self):
+        beside = shapely.LineString([(0, 4.5), (80, 4.5)])
+        walls = dtm._rail_cuttings(self.portals, [self.track, beside], [], lambda xy: np.where(np.abs(np.asarray(xy)[:, 1] - 2) > 8, 110.0, 105.0))
+        self.assertEqual([round(line.coords[0][1]) for line, _, _ in walls], [-3])
+
+    def test_a_bank_before_the_hill_is_the_bores_cover(self):
+        # 20 m under a bank at 110.6, then the embankment at 112.6: the strip isn't raised to that.
+        bank = lambda xy: np.where(np.asarray(xy)[:, 0] < 1, 105.5, np.where(np.asarray(xy)[:, 0] < 20, 110.6, 112.6))  # noqa: E731
+        self.assertEqual(dtm.mouth_zone(shapely.LineString([(0, 0), (100, 0)]), 0.0, 4.0, bank)[1], 110.6)
+
+    def test_a_bank_at_the_face_already_is_the_strips_height(self):
+        # From the track's 105.5: 17 m of bank at 109.8, then the embankment at 112.2.
+        bank = lambda xy: np.where(np.asarray(xy)[:, 0] < 17, 109.8, 112.2)  # noqa: E731
+        strip, top = dtm.mouth_zone(shapely.LineString([(0, 0), (100, 0)]), 0.0, 4.0, bank, floor=105.5)
+        self.assertEqual(top, 109.8)
+        self.assertAlmostEqual(strip.bounds[2], 17.0, delta=1.0)
+
+    def test_joined_terraces_keep_a_cutting_s_square_corner(self):
+        # The hill over one bore with the next track's cutting cut out of it, and the next mouth's strip 1 m off.
+        hill = shapely.box(0, 0, 30, 20).difference(shapely.box(10, 8, 14.4, 20))
+        both = dtm._joined(hill, shapely.box(31, 0, 40, 20))
+        self.assertTrue(both.contains(shapely.Point(30.5, 10)))
+        for corner in ((10.2, 8.2), (14.2, 8.2)):
+            self.assertFalse(both.contains(shapely.Point(corner)))
+
+    def test_off_the_track_out_of_the_next_mouth(self):
+        # Two bores 4.5 m apart, the second's mouth 20 m further out: its strip keeps off the first's track.
+        portals = [(shapely.LineString([(0, 0), (-50, 0)]), 6.0, False, True, False)]
+        clear = dtm._rail_clear(portals, [shapely.LineString([(0, 0), (30, 0)]), shapely.LineString([(30, 0), (80, 0)])])
+        zone = (shapely.box(0, 1, 20, 9), 112.0)
+        cut, = dtm._off_tracks([zone], clear)
+        self.assertAlmostEqual(cut[0].bounds[1], dtm.RAIL_CLEAR)
+        self.assertEqual(cut[1:], zone[1:])
+        # (On along the track the map cuts in two, and not behind the mouth.)
+        self.assertTrue(clear.contains(shapely.Point(50, 2)))
+        self.assertFalse(clear.intersects(shapely.Point(-1, 0)))

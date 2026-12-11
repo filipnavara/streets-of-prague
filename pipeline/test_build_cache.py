@@ -146,6 +146,7 @@ class ChunkBuildTests(unittest.TestCase):
                                  (di_tracks, "CACHE", self.root / "di"),
                                  (di_tracks, "AXES", self.root / "di" / "axes.pkl"),
                                  (di_tracks, "MOVES", self.root / "di" / "moves.pkl"),
+                                 (di_tracks, "SOURCE", self.root / "di" / "tracks.osm.pbf"),
                                  (build_tiles, "_sections", None),
                                  (build_tiles, "AREAS", {"ujezd": (14.4, 50.08, 14.4005, 50.0805)})]:
             self.stack.enter_context(patch.object(obj, attr, value))

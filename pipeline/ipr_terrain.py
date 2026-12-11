@@ -52,6 +52,8 @@ import dtm_heights
 import ipr_lidar
 import step_lines
 import structures
+import rail_grade
+import rail_tunnels
 from osm_area import AREAS, OUT
 from ipr_buildings import CACHE, krovak_to_local, search, sheet_names
 
@@ -514,6 +516,7 @@ def drawn_floors(local):
 def source_paths(area, options):
     paths = [CACHE / CATALOGUE, *structures.bridge_files()]
     paths.extend(sheet_path(f"TER_{name}") for name in sheet_names(area))
+    paths.extend(rail_tunnels.source_paths())
     if not options.get("no_survey"):
         paths.extend(dtm_heights.survey_packages())
     if options.get("dmr5g"):
@@ -575,6 +578,7 @@ def main() -> None:
     ap.add_argument("--no-sunk-kerbs", action="store_true", help="streets over an underpass from the kerbs below too (to compare)")
     ap.add_argument("--no-scan-levels", action="store_true",
                     help="bridges' decks surveyed as ground in the ground under them, and two levels decided without the LiDAR (to compare)")
+    ap.add_argument("--no-rail-grade", action="store_true", help="leave the ground under the railway's tracks as the terrain has it (to compare)")
     ap.add_argument("--no-scan-streets", action="store_true", help="car streets from the survey's kerbs alone, not from the LiDAR's road between them (to compare)")
     ap.add_argument("--no-level", action="store_true", help="car streets from their nearest kerb points, leaning and all, not level across (to compare)")
     ap.add_argument("--survey-companion-decks", action="store_true",
@@ -613,7 +617,7 @@ def main() -> None:
     ox, oy = meta["origin"]
     local = f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m"
     options = {name: getattr(args, name) for name in (
-        "dense", "no_survey", "no_feather", "dmr5g", "shoulder", "walls_on_streets", "valley_nearest", "cut_streets", "no_level", "no_sunk_kerbs", "no_scan_levels", "no_cuttings", "no_scan_streets", "no_ipr_bridges")}
+        "dense", "no_survey", "no_feather", "dmr5g", "shoulder", "walls_on_streets", "valley_nearest", "cut_streets", "no_level", "no_sunk_kerbs", "no_scan_levels", "no_cuttings", "no_rail_grade", "no_scan_streets", "no_ipr_bridges")}
     global DENSE_TIN
     DENSE_TIN = args.dense
     if args.ipr_lidar:
@@ -731,6 +735,9 @@ def main() -> None:
         chunk = layers.read_chunk(area, "streets", ci, cj)
         ways += chunk.get("structures", [])
         raised += chunk.get("raised", [])
+    # The railway's tunnels (rail_tunnels.py): their mouths get faces, as the streets' do, and
+    # their tracks run on their floors.
+    rail_ways, rail_bridges = rail_tunnels.load(local, AREAS[area], bridges=True)
     timings.lap("prepare_layers")
     started = time.perf_counter()
     lo, hi = math.inf, -math.inf
@@ -805,11 +812,16 @@ def main() -> None:
                                          ipr_lidar.sampler(options["survey_scan"], local)[0] if options.get("survey_scan") else None)
         ways += on_ipr
         print(f"  {len(on_ipr)} streets on IPR's bridges that the map has on the ground")
+    # The railway's tunnels carried out of their portals over the terrain model's slope to the
+    # cutting's floor (rail_tunnels.extend), before their mouths get faces.
+    if rail_ways:
+        longer = rail_tunnels.extend(rail_ways, rail_lines, sampler(tiles, N, T, step, gx0, gy0), rail_bridges)
+        print(f"  {len(rail_ways)} railway tunnel ways, {sum(len(w.get('carried_out', {})) for w in rail_ways)} ends carried out to the cutting's floor, {longer:.0f} m")
     # Streets and water from the survey on the ground (dtm_heights.py).
     labels, terraces, ids, soft, faces = {}, {}, {}, {}, []
     if not args.no_survey:
         surveyed = dtm_heights.apply(area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
-                                      [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
+                                      [(LineString(w["pts"]), w["w"]) for w in ways + rail_ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
                                       bridges=[dtm_heights.deck_shape(w) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1] + list(outlines),
                                       bridge_ends=dtm_heights.bridge_ends([LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]),
                                       bridge_ways=[] if args.no_cuttings else [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1],
@@ -818,11 +830,17 @@ def main() -> None:
                                       scan=ipr_lidar.range_sampler(options["survey_scan"])[0] if options.get("survey_scan") else None,
                                       sunk_kerbs=not args.no_sunk_kerbs, scan_levels=not args.no_scan_levels,
                                       street_sides=[] if args.walls_on_streets else list(kerbs.values()), scan_streets=not args.no_scan_streets,
-                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)))
+                                      portals=dtm_heights.tunnel_portals(structures.merge_ways(ways)) + dtm_heights.tunnel_portals(rail_ways),
+            rail_tracks=rail_lines, rail_decks=rail_bridges)
         labels, terraces, ids, soft = surveyed.pop("labels"), surveyed.pop("terraces"), surveyed.pop("terrace_ids"), surveyed.pop("soft_edges")
         faces = surveyed.pop("faces")
         print(f"  survey: {surveyed}")
         timings.lap("survey")
+    # The ground under the railway's tracks follows them (rail_grade.py): before the
+    # bridges, whose ends read their embankments off it.
+    if rail_lines and not args.no_rail_grade:
+        print(f"  railway formation: {rail_grade.formation(tiles, N, step, gx0, gy0, rail_lines, labels, rail_bridges, outlines, rail_ways, list(streets.values()))}")
+        timings.lap("rail grade")
     # Bridges and tunnels, above and below the bare ground (structures.py).
     way_levels, rail_levels, steep, shallow_out, bridge_pieces = [], [], {}, [], []
     track_scan = agreed_scans(local) if options.get("survey_scan") else None  # (the ends of tram and railway decks: track_ends, to_wall)
@@ -831,7 +849,7 @@ def main() -> None:
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
                              scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
                              shallow=shallow, shallow_out=shallow_out, trams=tram_rails, pieces_out=bridge_pieces,
-                             tops=structures.terrace_polygons(terraces), track_scan=track_scan)
+                             tops=structures.terrace_polygons(terraces), track_scan=track_scan, rail_tunnels=rail_ways)
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,

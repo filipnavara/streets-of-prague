@@ -31,5 +31,25 @@ class EmptyTests(unittest.TestCase):
         self.assertEqual(reach().tile("0_0"), [])
 
 
+class TunnelTests(unittest.TestCase):
+    def test_the_open_track_along_a_tunnel_out_of_its_portal_is_on_its_floor(self):
+        # Hlavní nádraží: the track beyond a tile's edge ran on to the portal over the hill on
+        # the tunnel's mouth, 222 m, and the station's tracks were carried 12 m up to it.
+        class Levels:
+            tunnel_tracks = [{"level": -1, "pts": [[260.0, 125.0], [500.0, 125.0]]}]
+
+            def rails(self, *args, **kwargs):
+                return []
+        meta = {"tile": 250.0, "box": [0.0, 0.0, 1000.0, 1000.0]}
+        r = RailReach([{"kind": "rail", "pts": [[100.0, 125.0], [200.0, 125.0]]}, {"kind": "rail", "pts": [[200.0, 125.0], [300.0, 125.0]]}], meta,
+                      {"index": {"n": 3, "step": 10.0}, "tiles": {}}, ".", Levels())
+        r.ground = lambda x, y: 222.0 if x > 262 else 209.5
+        r.level_height = lambda k, level, x, y: 209.4 if level == -1 else None
+        (out,) = r.tile("0_0")
+        self.assertTrue(out.get("deck"))
+        self.assertEqual(out["pts"][-1][2], 209.4)
+        self.assertLess(max(p[2] for p in out["pts"]), 210.0)
+
+
 if __name__ == "__main__":
     unittest.main()

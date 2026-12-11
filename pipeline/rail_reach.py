@@ -51,6 +51,14 @@ class RailReach(TileHeights):
                       if g.geom_type == "LineString" and len(g.coords) > 1]
             stretches = self.on_levels.rails(k, pieces, kind="rail", heights=self) if self.on_levels and pieces else []
             self._decks[k] = [(s["level"], LineString(s["pts"])) for s in stretches if len(s["pts"]) > 1]
+            # (And a railway tunnel's track, which takes the open track's metres along it out
+            # of a portal: those lie on its floor, not on the hill over its mouth. At Hlavní
+            # nádraží the reach read the hill and the station's tracks were carried 12 m up.)
+            for t in getattr(self.on_levels, "tunnel_tracks", []):
+                if t["level"] < 0 and len(t["pts"]) > 1:
+                    part = LineString(t["pts"]).intersection(clip)
+                    self._decks[k] += [(t["level"], g) for g in getattr(part, "geoms", [part])
+                                       if g.geom_type == "LineString" and len(g.coords) > 1]
         p = shapely.Point(x, y)
         for level, line in self._decks[k]:
             if line.distance(p) > ON_DECK:
