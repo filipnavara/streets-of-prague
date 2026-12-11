@@ -2716,22 +2716,28 @@ record the measurements, merge decisions and pending landmark asset activation.
   in turns as a whole, as narrow as its narrowest stretch. A car about to drive along
   narrow streets claims them, as far as the next street it could wait on or 150 m, and
   one coming the other way that couldn't pass it waits at the end of the street before
-  until it is through. No car starts on a narrow street; they come in from its ends.
+  until it is through. No car starts on a narrow street, nor so near one that, already
+  moving, it would roll in before it could stop to wait; they come in from its ends, as
+  do parked cars joining the traffic over the pavement.
   Taking turns stretch by stretch, with cars waiting partway along
   a street, locked cars in a grid of narrow streets; how that was measured and why the
   game does it this way is in [Narrow streets along their length](narrow-streets.md). Once a
   car waits for an oncoming one, no more go in behind the first. A car that has
-  waited a few seconds turns down another street instead if it is going nowhere in
-  particular (not a bus, a taxi on a job, a lorry), which also keeps two cars in a grid of narrow
-  streets from each waiting for the street the other holds. Only one car at a time
+  waited a few seconds goes another way instead if it is going nowhere in particular
+  (not a bus, a taxi on a job, a lorry), which also keeps two cars in a grid of narrow
+  streets from each waiting for the street the other holds. It takes the fewest streets
+  from that junction to a street it could wait on (not narrow, not a dead end, long
+  enough for the car), and only if it may go into every narrow street on the way now; it
+  claims them all at once (AI council topic 14). With no such way it keeps waiting. Only one car at a time
   goes into a narrow dead end, as it has to come back out. Your car standing in the
   street, or coming the other way, and a wrecked car are waited for too. Someone stuck
   behind a car that stands still for no reason it can see (not at a light, a bus stop
   or in a moving queue) goes in anyway after 20 s, and `Traffic.narrowEscapes` counts
   how often. This came from the AI council (topic 9);
   `node scripts/check-narrow-meeting.mjs` drives two vehicles at each other on streets
-  from 2.9 to 5.4 m, on a wide street with a 40 m pinch, and two into a dead end, and
-  checks that no car starts on a narrow street.
+  from 2.9 to 5.4 m, on a wide street with a 40 m pinch, and two into a dead end,
+  checks that no car starts on a narrow street or too near one to stop, and puts a car
+  that turns aside on a small street map with the way on held, clear, or a dead end.
   Swerving round something keeps within the surveyed kerbs, empty bays included, and a
   car ahead of a siren pulls over only where the room between the parked cars lets it
   by, both rather than OSM's width tag.
