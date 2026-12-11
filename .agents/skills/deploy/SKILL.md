@@ -204,6 +204,14 @@ which requests the Worker takes or what the old address does.
 
 ## Things that go wrong
 
+- **"This map lacks what the live map has."** `scripts/check-map-against-live.mjs`
+  (in the beta deploy and `upload-data.sh`) compares Prague's map with the one production
+  serves: index flags, the files in `praha_now/` and the fields of a sample of tiles. A
+  build step ran without one of its inputs and the map has a whole kind of data missing
+  (in December 2026: the paid-parking zones, with no `public/data/praha_parking.json` in a
+  worktree, and the trees' canopy, with a `tree_sizes.py` layer made by older code). The
+  assembly says the same as `WARNING:` lines at its end. Rebuild that layer; to deploy
+  without it on purpose, `MAP_CHECK_ACCEPT="why"`.
 - **"This commit is not a release."** Production was asked to take an untagged commit:
   release it instead, or deploy it to the beta.
 - **"Commit your changes first."** The tree is dirty, often `deploy/data-version` after

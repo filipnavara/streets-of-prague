@@ -19,6 +19,14 @@ node scripts/check-data-format.mjs public/data
 # To upload past it, give the reason: ROAD_GATE_ACCEPT="why" scripts/upload-data.sh <version>
 node scripts/road-gate.mjs praha ${ROAD_GATE_ACCEPT:+--warn} --list 30
 rclone lsd "$REMOTE" >/dev/null
+# Nothing the live map has may be missing from this one: a build step that ran without one
+# of its inputs leaves a whole kind of data out (the paid-parking zones and the trees'
+# canopy, December 2026). To go past it, give the reason: MAP_CHECK_ACCEPT="why" scripts/upload-data.sh <version>
+LIVE_FILES=$(mktemp)
+rclone lsf "$REMOTE/$(cat deploy/data-version)/praha_now" --max-depth 1 > "$LIVE_FILES"
+node scripts/check-map-against-live.mjs public/data --live "https://data.streetsofprague.com/$(cat deploy/data-version)/" \
+  --live-files "$LIVE_FILES" || { [[ -n ${MAP_CHECK_ACCEPT:-} ]] && echo "Map check overridden: $MAP_CHECK_ACCEPT"; } || exit 1
+rm -f "$LIVE_FILES"
 if [[ ${2:-} != --resume && -n $(rclone lsf "$TARGET" --max-depth 1 2>/dev/null | head -n 1) ]]; then
   echo "Version $VERSION is already on R2. Pick a new name, or pass --resume to finish an interrupted upload of the same files." >&2
   exit 1

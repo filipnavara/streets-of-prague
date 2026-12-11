@@ -36,6 +36,14 @@ fi
 npm run typecheck
 REMOTE=${R2_REMOTE:-streets:streets-of-prague-data}
 PROD=$(cat deploy/data-version)
+# Nothing the live map has may be missing from this one: a build step that ran without one
+# of its inputs leaves a whole kind of data out (the paid-parking zones and the trees'
+# canopy, December 2026). To go past it, give the reason: MAP_CHECK_ACCEPT="why" scripts/deploy-cloudflare-beta.sh
+LIVE_FILES=$(mktemp)
+rclone lsf "$REMOTE/$(cat deploy/data-version)/praha_now" --max-depth 1 > "$LIVE_FILES"
+node scripts/check-map-against-live.mjs public/data --live "https://data.streetsofprague.com/$(cat deploy/data-version)/" \
+  --live-files "$LIVE_FILES" || { [[ -n ${MAP_CHECK_ACCEPT:-} ]] && echo "Map check overridden: $MAP_CHECK_ACCEPT"; } || exit 1
+rm -f "$LIVE_FILES"
 if rclone check public/data/ "$REMOTE/$PROD" --exclude .DS_Store --checksum --checkers 32 --log-level ERROR 2>/dev/null; then
   # The local map is the one production serves: the beta uses it under its name.
   VERSION=$PROD
