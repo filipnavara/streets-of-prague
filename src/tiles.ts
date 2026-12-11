@@ -692,6 +692,7 @@ export class TileWorld {
   night: boolean;
   // Where nobody parks besides what the map says: the kerb at a bus stop (src/busstops.ts).
   noParking: ((x: number, y: number) => boolean) | null = null;
+  terrace: ((x: number, y: number) => boolean) | null = null;
   T: number; ox: number; oy: number;
   available: Set<string>; iprTiles: Map<string, boolean>;
   private readonly powerGrid: Promise<PowerGrid | null> | null;
@@ -2157,6 +2158,7 @@ export class TileWorld {
     const parking = parkCarsSteps({
       data, edges, clearanceEdges, zones, buildings: location.search.includes('oldparking') ? null : nearBuildings, r: rng(Math.floor(hash(`${this.area}/${k}`) * 1e9)), night: this.night,
       shares: new Map((t.sections ?? []).map((s) => [s.code, s.share])), inside, height: shade?.sample,
+      terrace: (x, y) => !!this.terrace?.(x, y),
       obstacles: (function* () {
         yield* land.trunkCells.values();
         yield* stairLandings(notSurveyed(groundStairs(t.walk), t.flights));

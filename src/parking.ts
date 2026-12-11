@@ -473,7 +473,7 @@ type ParkCarsOptions = Parameters<typeof parkCarsSteps>[0];
 // The same a little at a time: it pauses (yields) after each spot it tries, with the
 // same spots, the same random numbers and the same cars in the end. A phone took up to
 // 180 ms a tile in one go; TileWorld spreads it over frames.
-export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, solid, obstacles, height, r, night = false, shares = null, inside = () => true, buildings = null }: {
+export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, solid, obstacles, height, r, night = false, shares = null, inside = () => true, buildings = null, terrace = () => false }: {
   data: ParkingData; edges: DriveEdge[]; zones: Zones; solid: (x: number, y: number) => boolean | number;
   height?: (x: number, y: number) => number;
   obstacles?: Iterable<ParkingObstacle>;
@@ -483,6 +483,8 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
   buildings?: DemandBuilding[] | null;
   r: () => number; night?: boolean; shares?: Map<string, number> | null;
   inside?: (x: number, y: number) => boolean;
+  // Where a café puts its tables out (terraces.ts): no car up on the pavement there.
+  terrace?: (x: number, y: number) => boolean;
 }) {
   const railSegs: [Point2, Point2][] = [];
   for (const rl of data.rails) for (let i = 0; i < rl.pts.length - 1; i++) railSegs.push([rl.pts[i], rl.pts[i + 1]]);
@@ -597,6 +599,7 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
   // the kerb, the residents' cars stand there in a row, as many as the buildings call for.
   for (const s of pavementSlots(edges, r)) {
     if (zones.detailedAt(s.x, s.y)) continue;
+    if (terrace(s.x, s.y)) continue;
     if (!inside(s.x, s.y) || r() > (s.only && !s.corner ? taken(s) : s.corner ? 0.2 : 0.07) || crowded(s.x, s.y, s.only ? 4.8 : 5.5)) continue;
     const n = cars.length;
     if (place(s, r() < (s.only ? 0.08 : 0.45) ? (r() < 0.4 ? 'smallvan' : 'van') : randomType(r))) onPavement.set(cars[n], { edge: s.edge, s: s.s });

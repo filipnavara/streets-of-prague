@@ -106,7 +106,7 @@ export class Terraces {
     this.mesh.count = 0;
     this.mesh.visible = false;
     scene.add(this.mesh);
-    void fetch(dataUrl(area, 'terraces.json')).then((r) => (r.ok ? r.json() as Promise<{ terraces?: unknown }> : null)).then((d) => {
+    this.loaded = fetch(dataUrl(area, 'terraces.json')).then((r) => (r.ok ? r.json() as Promise<{ terraces?: unknown }> : null)).then((d) => {
       if (!d || !Array.isArray(d.terraces)) return;
       for (const row of d.terraces) {
         if (!Array.isArray(row)) continue;
@@ -114,6 +114,14 @@ export class Terraces {
         if (Number.isFinite(x) && Number.isFinite(y)) this.places.push({ x, y, kind: kind | 0, tables: null });
       }
     }).catch(() => {});
+  }
+  loaded: Promise<void>;
+
+  // Whether a spot is where a place could put its tables (within reach of its point and
+  // a row's half length): parked cars keep off the pavement there, all year round.
+  near(x: number, y: number) {
+    const d = TERRACES.reach + TERRACES.apart * 2;
+    return this.places.some((p) => Math.abs(p.x - x) < d && Math.abs(p.y - y) < d && Math.hypot(p.x - x, p.y - y) < d);
   }
 
   private streetModels() {

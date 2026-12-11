@@ -612,6 +612,10 @@ async function main() {
   const [sx, sy] = inside(slon, slat) || world.hasAt(there[0], there[1]) ? there : [0, 0];
   // (Nobody parks at a bus stop: known before the first tiles park their cars.)
   world.noParking = busStopZones((await busLines).lines);
+  // (Nor on the pavement where a café puts its tables out.)
+  const terraces = new Terraces(scene, AREA);
+  await terraces.loaded;
+  world.terrace = (x, y) => terraces.near(x, y);
   loadStage('streets');
   status('Building the streets…');
   // (The view at the start is about 85 m across; what's beyond is loaded but not yet drawn.)
@@ -721,7 +725,6 @@ async function main() {
   const water = new Water(scene, weatherFx.tint);
   const beacons = new Beacons(scene);
   const birds = new Birds(scene);
-  const terraces = new Terraces(scene, AREA);
   const localProjection = `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
   const farmersMarkets = anywhere ? null : new FarmersMarkets(scene, (lon, lat) =>
     proj4('EPSG:4326', localProjection, [lon, lat]) as [number, number], world);
