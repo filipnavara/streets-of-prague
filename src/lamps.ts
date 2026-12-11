@@ -502,6 +502,8 @@ export class Lamps {
     this.closeLanterns.street = on; this.nearAt.x = Infinity;
   }
   private streets = new Map<number, Map<string, number[]>>();
+  // Each tile's streets on bridges: a lamp where one's carriageway is belongs to the street under it (onBridgeRoad).
+  private bridgeWays = new Map<string, Street[]>();
   private facing = new Map<number, number>(); // a lamp → the way (radians) its arm points
   glows: THREE.InstancedMesh; // (read by the streaks, streaks.ts)
   private near: number[] = []; // the lamps round the camera
@@ -810,11 +812,25 @@ export class Lamps {
     else this.hung.delete(i);
   }
 
+  // Whether a point is on the carriageway of a street on a bridge (half a metre in from its edge).
+  private onBridgeRoad(x: number, y: number) {
+    for (const ways of this.bridgeWays.values()) for (const e of ways) {
+      const reach = (e.width ?? 7) / 2 - 0.5;
+      for (let i = 1; i < e.pts.length; i++) {
+        const [ax, ay] = e.pts[i - 1], [bx, by] = e.pts[i], dx = bx - ax, dy = by - ay;
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(x - ax - dx * u, y - ay - dy * u) < reach) return true;
+      }
+    }
+    return false;
+  }
+
   // Retire the same tiles as the street graphs, including work waiting on lamp data.
   forget(keys: string[]) {
     const gone = new Set<LampTile>();
     for (const key of keys) {
       this.waiting.delete(key);
+      this.bridgeWays.delete(key);
       const tile = this.tiles.get(key);
       if (!tile) continue;
       gone.add(tile);
@@ -881,6 +897,7 @@ export class Lamps {
   fill(key: string, edges: Street[], buildings: [number, number][][], paths: Street[] = [], tracks: [number, number][][] = []) {
     if (!this.loaded) { this.waiting.set(key, [edges, buildings, paths, tracks]); return; }
     if (this.tiles.has(key)) return;
+    this.bridgeWays.set(key, edges.filter((e) => e.bridge && e.pts.length > 1));
     const tile: LampTile = { cells: new Set(), lamps: new Set(), hung: new Set() };
     this.tiles.set(key, tile);
     const cells = new Map<number, Seg[]>();
@@ -1084,7 +1101,9 @@ export class Lamps {
       // A lamp with a head where a bridge is stands on its deck, not on the ground below.
       // (A floodlight under or beside one lights what's down there, not the walls higher up.)
       const rail = this.kind[i] === ON_PARAPET ? this.parapetLamps.get(i)?.deck : undefined;
-      const below = this.height(lx, ly), deck = rail ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 ? this.deck(lx, ly, 2) : null);
+      // (Nor one where the deck's carriageway is: it's the lamp of the street underneath. Under
+      // the flyover at 50.10577, 14.48132 one stood in the middle of the flyover's lanes.)
+      const below = this.height(lx, ly), deck = rail ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 && !this.onBridgeRoad(lx, ly) ? this.deck(lx, ly, 2) : null);
       const z = k.raise || deck === null ? below : deck;
       this.rise[i] = k.raise ? (deck === null ? k.raise : 0) : z - below;
       this.high[i] = z - below > DECK;
