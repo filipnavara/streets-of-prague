@@ -62,5 +62,25 @@ class ReachTests(unittest.TestCase):
             self.assertEqual(r.laid(300.0, 125.0), 205.0)
 
 
+class JoinedTests(unittest.TestCase):
+    def test_a_branch_s_end_on_a_line_cuts_it_there(self):
+        from shapely.geometry import LineString
+        through, branch = LineString([(0, 0), (100, 0)]), LineString([(40, 0), (60, 20)])
+        got = rail_reach.joined([through, branch])
+        self.assertEqual(sorted(round(g.length, 1) for g in got), [28.3, 40.0, 60.0])
+
+    def test_two_tracks_crossing_in_plan_stay_whole(self):
+        # Branický most's approach: the track under the viaduct met the one on it at a junction that isn't there.
+        from shapely.geometry import LineString
+        upper, lower = LineString([(0, 0), (100, 0)]), LineString([(30, -30), (70, 30)])
+        got = rail_reach.joined([upper, lower])
+        self.assertEqual(sorted(round(g.length, 1) for g in got), [72.1, 100.0])
+
+    def test_a_tile_s_pieces_join_end_to_end(self):
+        from shapely.geometry import LineString
+        got = rail_reach.joined([LineString([(0, 0), (250, 0)]), LineString([(250, 0), (400, 0)])])
+        self.assertEqual([round(g.length) for g in got], [400])
+
+
 if __name__ == "__main__":
     unittest.main()

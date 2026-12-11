@@ -129,6 +129,7 @@ def main():
     tile_rails = {}  # (each tile's tracks with OSM's bridge tags, and its roads: for deckRails)
     tram_bridges = []  # (the trams OSM tags as on a bridge: structures.track_pads)
     rail_lines = []  # (a railway bridge's ends are where its track comes off it: structures.own_profile)
+    deck_tracks = []  # (the tracks OSM tags as on a bridge, railway and tram: structures._deck_axis)
     ground_rails = {}  # (each tile's rails as the ground layer has them, before the assembly's changes)
     for ci, cj in chunks:
         parts = {layer: layers.read_chunk(area, layer, ci, cj)["tiles"] for layer in layers.CHUNKED}
@@ -150,6 +151,7 @@ def main():
             tram_rails += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and len(r["pts"]) > 1]
             tram_bridges += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "tram" and r.get("bridge") and len(r["pts"]) > 1]
             rail_lines += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
+            deck_tracks += [LineString(r["pts"]) for r in t.get("rails") or [] if r.get("bridge") and len(r["pts"]) > 1]
             for ed in t.get("drive") or []:
                 if not ed.get("bridge") and len(ed["pts"]) > 1 and ed["id"] not in streets:
                     half = min(ed["width"] / 2, *(ed.get("kerb") or [ed["width"] / 2]))
@@ -268,7 +270,7 @@ def main():
                                  floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails, pieces_out=bridge_pieces,
                                  tops=structures.terrace_polygons(terraces),
                                  scan=ipr_terrain.agreed_scans(local) if args.scan_deck_ends else None,
-                                 track_scan=track_scan, rail_tunnels=rail_ways)
+                                 track_scan=track_scan, rail_tunnels=rail_ways, deck_tracks=deck_tracks)
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         street_pads = structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))
         merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None  # (trams only, as ipr_terrain)
