@@ -25,7 +25,7 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { splitByLevel, carriedRails, underCover } from '../src/ground.ts';
+import { splitByLevel, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
 import { meshGround } from './tin-ground.mjs';
 
 const args = {}, pos = [];
@@ -105,13 +105,13 @@ const segDist = (x, y, [ax, ay], [bx, by]) => {
   return Math.hypot(ax + dx * f - x, ay + dy * f - y);
 };
 // The level of the stretch on a deck (or in a railway tunnel) that a track's piece a→b lies along, or null.
-function deckLevel(stretches, tol, x, y, a, b) {
+function deckLevel(stretches, tol, x, y, a, b, rail = false) {
   for (const { level, pts } of stretches) {
     for (let i = 0; i < pts.length - 1; i++) {
       const p = pts[i], q = pts[i + 1];
       if (segDist(x, y, p, q) > tol) continue;
       const dot = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
-      if (Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1])) return level;
+      if (Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) && (rail ? endsOn(pts, a, b) : true)) return level;
     }
   }
   return null;
@@ -149,7 +149,7 @@ for (const [i, j] of index.tiles) {
     const mapped = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
     const { tracks: decks, open } = underCover(mapped, ground, (level, x, y) => levelAt(x, y, level));
     const split = splitByLevel(lines, (x, y, a, b) => {
-      const level = mapped.length ? deckLevel(mapped, MATCH[kind], x, y, a, b) : null;
+      const level = mapped.length ? deckLevel(mapped, MATCH[kind], x, y, a, b, kind === 'rail') : null;
       return level === null ? 0 : 1000 + level;
     });
     const add = (how, level, pts, h) => {
@@ -173,6 +173,7 @@ for (const [i, j] of index.tiles) {
             if (segDist(x, y, pts[n], pts[n + 1]) > 0.5) continue;
             const ex = pts[n + 1][0] - pts[n][0], ey = pts[n + 1][1] - pts[n][1];
             if (Math.abs(dx * ex + dy * ey) < 0.9 * Math.hypot(dx, dy) * Math.hypot(ex, ey)) continue;
+            if (!staysOn(pts, x, y, dx, dy)) continue;
             const len = Math.hypot(ex, ey) || 1, inward = Math.sign(dx * ex + dy * ey) || 1;
             for (const k of [0, 0.5, 1, 2]) {
               const h = levelAt(x + (ex / len) * k * inward, y + (ey / len) * k * inward, level);
@@ -222,6 +223,12 @@ stretches.forEach((s, n) => {
     if (ends.has(c)) ends.get(c).push(e); else ends.set(c, [e]);
   }
 });
+// (An end that meets another exactly is that track's: two tracks 0.6 m apart where they cross a
+// tile's edge by Libeň, one on the ground and one carried 9 m over it, were three joins.)
+const exact = new Set();
+for (const list of ends.values()) for (const e of list) for (const o of list) {
+  if (o.n !== e.n && o.s.kind === e.s.kind && Math.hypot(o.x - e.x, o.y - e.y) <= 0.05) exact.add(e);
+}
 const seen = new Set();
 for (const list of ends.values()) {
   for (const e of list) {
@@ -232,6 +239,7 @@ for (const list of ends.values()) {
         const key = `${e.n}:${o.n}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        if (Math.hypot(o.x - e.x, o.y - e.y) > 0.05 && exact.has(e) && exact.has(o)) continue;
         if (Number.isNaN(e.h) || Number.isNaN(o.h)) continue;
         const dh = Math.abs(e.h - o.h);
         if (dh <= JOIN) continue;

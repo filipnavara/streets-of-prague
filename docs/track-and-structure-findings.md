@@ -430,7 +430,7 @@ those heights where the tile there has a mesh (`rail_reach.laid`). So the order 
 `layers.py`, `tin_tiles.py`, `layers.py` again: the second assembly changes only
 `railReach`, and no mesh goes stale by it.
 
-Four more rules took the joins from 67 to 31 and the breaks from 20 to 17, none of them
+Six more rules took the joins from 67 to 22 and the breaks from 20 to 17, none of them
 the ribbons' own:
 
 - **A yard's bridge runs the way its tracks do** (`structures._deck_axis`). The road and
@@ -464,12 +464,39 @@ the ribbons' own:
   489 tiles' terrain changed; joins 48 → 31, breaks 22 → 17, nothing new over 0.5 m,
   and the road bridges' figures are the same to the line.
 
-Of the 31 left, 14 are carried track meeting a deck. By Libeň's viaducts (50.0923,
-14.4650, up to 12.7 m, 9 joins) and at 50.1304, 14.2584 (15.8 m) the joins are older
-than this branch. On the map's northern rim, past IPR's terrain model, the made-up
-ground falls 12 % towards the decks (50.1639, 14.3995): 10 joins and 5 breaks in three
-tiles are left there of 16 joins, with nothing to fix them against. One 3.7 m join by
-Branický most (50.0377, 14.3986) came with the yard's rule. Not looked into.
+- **An untagged track beside a bridge's tagged one is under it** (`structures.OnLevels.rails`,
+  `TAGGED_ON`). By Libeň (50.0923, 14.4650) the tracks on the ground (LiDAR and the
+  surface model: 201 m) run under the viaduct within a metre of its own track for 95 m,
+  and were laid on its deck 12 m up. OSM tags the viaduct's tracks as on a bridge and
+  these not; the tag was dropped before the railway was put on its levels, and now
+  reaches that step (`rail_reach.RailReach.bridged`). An untagged track with no tagged
+  one within 12 m stays where it was: 49 tiles have such track on a deck, mostly low
+  bridges OSM draws as an outline alone. Track laid off its deck 78 → 41 m.
+- **A deck's own track is the same line as the deck's** (`src/ground.ts` `endsOn`,
+  `staysOn`; `rail_reach` `STAYS_BY`). Near it and within 26 degrees of it was enough:
+  where Libeň's low tracks cross under the viaduct's at 13 and at 7 degrees, the game
+  took four metres of each off the ground as the deck's and carried the track either
+  side up to it, and the reach beyond the tile's edge did the same. A piece of track is
+  a deck's where both its ends lie on the deck's track (0.1 m), and a track's end runs
+  onto a deck where it is by its track (0.25 m) 3 m on and 3 m back, or the deck's
+  track ends there.
+
+`check-rails.mjs` paired any two ends within 0.6 m: two tracks that far apart where they
+cross a tile's edge, one on the ground and one carried, were three joins by Libeň. An
+end that meets another exactly is no longer paired with a third.
+
+Of the 22 left, 13 are carried track meeting a deck. At 50.1304, 14.2584 (15.8 m) the
+join is older than this branch. On the map's northern rim, past IPR's terrain model, the
+made-up ground falls 12 % towards the decks (50.1639, 14.3995): 10 joins and 5 breaks in
+three tiles, with nothing to fix them against. One 3.7 m join by Branický most (50.0377,
+14.3986) came with the yard's rule. Not looked into.
+
+Not a join, and wrong: under Branický most's approach (50.0388, 14.3958) the lower
+track's own small bridge is on the viaduct's level, 16 m over the track (LiDAR and the
+surface model have it at 210.5 m throughout; the two outlines overlap and make one
+piece of level 2 in the terrain). The track either side is carried up to it, so the
+check sees no step and the game has a hump. The terrain's levels would have to keep
+the two apart.
 
 ## The experiment: a track as one smooth line
 

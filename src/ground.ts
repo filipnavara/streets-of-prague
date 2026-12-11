@@ -784,7 +784,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       if (!q || segDist(x, y, p, q) > 0.25) return false;
       // Another railway can cross beneath this track too.
       const dot = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
-      return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]);
+      return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]) && endsOn(pts, a, b);
     }));
     return raised ? -1 : 0;
   }).get(0) ?? [];
@@ -813,6 +813,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         if (segDist(x, y, pts[i], pts[i + 1]) > 0.5) continue;
         const ex = pts[i + 1][0] - pts[i][0], ey = pts[i + 1][1] - pts[i][1];
         if (Math.abs(dx * ex + dy * ey) < 0.9 * Math.hypot(dx, dy) * Math.hypot(ex, ey)) continue;
+        if (!staysOn(pts, x, y, dx, dy)) continue;
         const l = levels.find((v) => v.level === level);
         if (!l) continue;
         // (Right at the deck's end its outline may have no height: a little way onto it, as the
@@ -1114,6 +1115,27 @@ function onFloor(g: GroundGeometry, open: Point2[][], ground: HeightAt | null): 
     keep.push(g.index[t], g.index[t + 1], g.index[t + 2]);
   }
   return dropped ? { ...g, index: new Uint32Array(keep) } : g;
+}
+
+// A track on a deck is the deck's own track, the same line in the map. One on the ground
+// passing under a viaduct's track at a shallow angle is near it and along it by the angle
+// (by Libeň, 13 degrees: four metres of it were taken off the ground, and the track either
+// side was carried 12 m up to the viaduct; at 7 degrees further on, the same). So a piece a→b
+// of track by a deck's `pts` has both ends on them (endsOn), and a track's end runs onto a
+// deck only where it's by them RAIL_STAYS on and back (staysOn; pipeline/rail_reach.py has
+// the same, STAYS). Past where the deck's own track ends counts: its end is its own too.
+const RAIL_SAME = 0.1, RAIL_STAYS = 3, RAIL_STAYS_BY = 0.25;
+function byLine(x: number, y: number, pts: Point2[], within: number) {
+  let best = Infinity, at = 0;
+  for (let i = 0; i < pts.length - 1; i++) { const d = segDist(x, y, pts[i], pts[i + 1]); if (d < best) { best = d; at = i; } }
+  if (best <= within) return true;
+  return [at === 0 ? pts[0] : null, at === pts.length - 2 ? pts[pts.length - 1] : null]
+    .some((end) => !!end && Math.abs(Math.hypot(x - end[0], y - end[1]) - best) < 1e-6);
+}
+export const endsOn = (pts: Point2[], a: Point2, b: Point2) => byLine(a[0], a[1], pts, RAIL_SAME) && byLine(b[0], b[1], pts, RAIL_SAME);
+export function staysOn(pts: Point2[], x: number, y: number, dx: number, dy: number) {
+  const len = Math.hypot(dx, dy);
+  return !len || [RAIL_STAYS, -RAIL_STAYS].every((o) => byLine(x + (dx / len) * o, y + (dy / len) * o, pts, RAIL_STAYS_BY));
 }
 
 // Lines cut into the stretches on each level (`level(x, y)`: -1 for none).

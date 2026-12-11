@@ -42,6 +42,7 @@ REACH = 400.0  # m: as far as a bridge's end can lift a track (src/ground.ts, RA
 ON_DECK = 0.5  # m: a point this close to a stretch of track on a bridge is on it
 ALONG = 0.9  # (and running along it, as src/ground.ts matches them)
 STAYS = 3.0  # m along the track either way where it must still be on the stretch
+STAYS_BY = 0.25  # (within this of it: its own track is the same line; one crossing under at 13 degrees, by Libeň, is 0.7 m off)
 JOIN = 0.01  # m: another track's end this close to a line meets it there (joined)
 LAID_STEP = 1.0  # m between the heights kept along a mesh's tracks
 LAID_NEAR = 1.5  # m: a point of the track this close to one of them has its height
@@ -108,15 +109,26 @@ def joined(lines):
     return list(getattr(merged, "geoms", [merged]))
 
 
+def _by(line, x, y):
+    """Whether x, y is within STAYS_BY of a stretch of deck track, or past its end."""
+    p = shapely.Point(x, y)
+    if line.distance(p) <= STAYS_BY:
+        return True
+    s = line.project(p)
+    return s <= 1e-6 or s >= line.length - 1e-6
+
+
 class RailReach(TileHeights):
-    def __init__(self, rails, meta, terrain, tiles_dir, on_levels, laid=None, meshed=None):
+    def __init__(self, rails, meta, terrain, tiles_dir, on_levels, laid=None, meshed=None, bridged=None):
         """`laid`: the folder of the meshes' heights along their tracks (write_laid), and
-        `meshed`: the tiles whose ground the game draws from a mesh (None: all that have one)."""
+        `meshed`: the tiles whose ground the game draws from a mesh (None: all that have one).
+        `bridged`: the tracks OSM tags as on a bridge, as lists of points (None: not known)."""
         super().__init__(meta, terrain, tiles_dir)
         self.laid_dir, self.meshed, self._laid = (Path(laid) if laid else None), meshed, {}
         self.lines = joined([LineString(r["pts"]) for r in rails if r.get("kind") == "rail" and len(r["pts"]) > 1])
         self.tree = STRtree(self.lines) if self.lines else None
         self.on_levels, self._decks = on_levels, {}
+        self.bridged = STRtree([LineString(p) for p in bridged]) if bridged else None
 
     def deck(self, x, y, d=None):
         """The height of the bridge a track at x, y heading `d` (a unit vector) is on (m a.s.l.),
@@ -148,10 +160,10 @@ class RailReach(TileHeights):
                 length = math.hypot(b.x - a.x, b.y - a.y)
                 if length > 1e-6 and abs((b.x - a.x) * d[0] + (b.y - a.y) * d[1]) < ALONG * length:
                     continue
-                # (And it stays on it STAYS further on or back: a yard's track passing under a
+                # (And it stays on it STAYS further on and back, or the stretch ends there: a yard's track passing under a
                 # flyover at 22 degrees is along it by the angle, and Vršovice's were carried
                 # 8 m up to the flyover's deck from the next tile.)
-                if not any(line.distance(shapely.Point(x + o * d[0], y + o * d[1])) <= ON_DECK for o in (STAYS, -STAYS)):
+                if not all(_by(line, x + o * d[0], y + o * d[1]) for o in (STAYS, -STAYS)):
                     continue
             return self.level_height(k, level, x, y)
         return None
