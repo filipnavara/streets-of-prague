@@ -430,8 +430,8 @@ those heights where the tile there has a mesh (`rail_reach.laid`). So the order 
 `layers.py`, `tin_tiles.py`, `layers.py` again: the second assembly changes only
 `railReach`, and no mesh goes stale by it.
 
-Three more rules took the joins from 67 to 48 (breaks 20 → 22), none of them the
-ribbons' own:
+Four more rules took the joins from 67 to 31 and the breaks from 20 to 17, none of them
+the ribbons' own:
 
 - **A yard's bridge runs the way its tracks do** (`structures._deck_axis`). The road and
   tram ribbons' map layer gives a track tagged as on a bridge a deck where OSM has no
@@ -453,15 +453,23 @@ ribbons' own:
   next tile's edge were read as running onto its deck: that tile carried them 8 m up to
   the seam. 11 joins gone.
 
-Of the 48 left, 28 are carried track meeting a deck. Seven places are on the map's
-northern rim past IPR's terrain model (50.1639, 14.3995: the made-up ground falls 12 %
-towards a deck at 243 m, and the track is carried in 5 m over it): nothing to fix them
-against. At Holešovice (50.0993, 14.4401) the tracks run from one bridge onto the next
-over what the bare earth has as low ground, and the deck between takes that ground at
-its ends, 6 m under the track (4.9 m before the yard's rule): the deck's end wants the
-track's own profile there, not the ground's. By Libeň's viaducts (50.0923, 14.4650, up
-to 12.7 m) and at 50.1304, 14.2584 (15.8 m) the joins are older than this branch. Not
-looked into.
+- **A railway deck's end over a dip takes the embankment past it** (`structures.past_dip`).
+  The map's outline of a bridge often stops short of the real one. By Holešovice's
+  station (50.0993, 14.4401) the yard's bridge over the street is drawn 23 m long; the
+  bare earth stays at the street's 187 m for 12 m past its south end and 56 m past its
+  north one, under the station; the tracks either side stand on embankments at 193.7 m,
+  and the deck lay 6 m under them. Where the track by the outline's end would be carried
+  more than 1.2 m over the ground (the game's grade and reach: `carriedRails`), the end
+  takes the ground where the track comes down onto it, within 100 m. Railways only.
+  489 tiles' terrain changed; joins 48 → 31, breaks 22 → 17, nothing new over 0.5 m,
+  and the road bridges' figures are the same to the line.
+
+Of the 31 left, 14 are carried track meeting a deck. By Libeň's viaducts (50.0923,
+14.4650, up to 12.7 m, 9 joins) and at 50.1304, 14.2584 (15.8 m) the joins are older
+than this branch. On the map's northern rim, past IPR's terrain model, the made-up
+ground falls 12 % towards the decks (50.1639, 14.3995): 10 joins and 5 breaks in three
+tiles are left there of 16 joins, with nothing to fix them against. One 3.7 m join by
+Branický most (50.0377, 14.3986) came with the yard's rule. Not looked into.
 
 ## The experiment: a track as one smooth line
 
