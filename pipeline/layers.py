@@ -697,8 +697,11 @@ def put_together(area: str, strict=False) -> dict:
     join_shapes, join_spans = {}, {}
     deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
+    bridged = []  # (the railway OSM tags as on a bridge: structures.OnLevels.rails)
     for ci, cj in chunks(meta):
-        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in read_chunk(area, "ground", ci, cj)["rails"]]
+        chunk_rails = read_chunk(area, "ground", ci, cj)["rails"]
+        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in chunk_rails]
+        bridged += [r["pts"] for r in chunk_rails if r.get("kind") == "rail" and r.get("bridge") and len(r["pts"]) > 1]
         streets_chunk = read_chunk(area, "streets", ci, cj)
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
@@ -716,7 +719,7 @@ def put_together(area: str, strict=False) -> dict:
         # (Beyond an edge the ground as the tile there has it: its mesh's where it has one,
         # from what tin_tiles.py kept of it. So after new meshes, assemble again.)
         reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels,
-                          laid=tin_record.default_work(area) / "rail-heights", meshed=set(tin_rec["tiles"]))
+                          laid=tin_record.default_work(area) / "rail-heights", meshed=set(tin_rec["tiles"]), bridged=bridged)
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
     magistrala = tile_profiles(meta)

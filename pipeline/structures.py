@@ -3218,6 +3218,7 @@ OUTLINE = 60.0  # m: as far as a bridge's outline reaches from its ways
 CAR_ROADS = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
              "service", "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"}
 ON_TRACK = 1.0  # m: a railway this close to a railway bridge's track is that track
+TAGGED_ON = 0.3  # m: a railway this close to a track OSM tags as on a bridge is that track
 BY_WAY = 12.0  # m: a tram track this close to a bridge's way runs along it, or crosses it
 # m: a track is in a street on the ground (and so under a deck over it, not on it) where it
 # runs inside the street this far on end; a path on the ground that only crosses under the
@@ -3442,6 +3443,12 @@ class OnLevels:
         if roads:
             polys = lambda kinds: unary_union([Polygon(r[0], r[1:]).buffer(0) for k in kinds for r in roads.get(k, [])])  # noqa: E731
             on_street, on_bridge = polys([k for k in roads if k != "bridge"]), polys(["bridge"])
+        # The railway OSM tags as on a bridge, where the map says (a map from before it did:
+        # None, and every track may be a bridge's own).
+        tagged = getattr(heights, "bridged", None) if kind == "rail" else None
+        if tagged is None and kind == "rail" and own_box is None:
+            lines = [LineString(r["pts"]) for r in rails if r["kind"] == kind and r.get("bridge") and len(r["pts"]) > 1]
+            tagged = STRtree(lines) if lines else None
         tracks = []  # [(pieces, the level of each)]
         for r in rails:
             if r["kind"] != kind or len(r["pts"]) < 2:
@@ -3489,6 +3496,13 @@ class OnLevels:
                 # it: the line in the valley under the Semmering's lower viaduct, at an angle,
                 # was laid on the deck (an outline with no ways on it took every track).
                 on = [lv for lv in on if lv not in crossed or lv in own]
+                # One OSM doesn't tag as on a bridge, by a track it does: it passes under that
+                # one's bridge, however nearly along it. By Libeň (50.0923, 14.4650) the tracks
+                # on the ground run under the viaduct within a metre of its own for 95 m, were
+                # laid on its deck 12 m up, and the tracks either side were carried up to it.
+                if on and tagged is not None and len(tagged.query(m, predicate="dwithin", distance=TAGGED_ON)) == 0 \
+                        and len(tagged.query(m, predicate="dwithin", distance=BY_WAY)):
+                    on, own = [], []
                 # A railway isn't on a car road's deck, only on a railway bridge's own track or
                 # along a deck's footway: it ran along under the Štěrboholská radiála's flyover
                 # over the yard at Malešice, and was laid on it, 12 m up.
