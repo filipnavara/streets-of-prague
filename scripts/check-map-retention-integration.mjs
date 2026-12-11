@@ -50,7 +50,7 @@ else if(cmd==='cf') {
  } else if(a[3]==='get') out({rules:s.rules});
  else if(a.includes('--dry-run')) out({preview:true});
  else if(s.behavior==='lock-abort'||!a.includes('--force')) console.log('Aborted.');
- else {s.rules=JSON.parse(readFileSync(arg('--rules').slice(1)));out({rules:s.rules});}
+ else {s.rules=JSON.parse(arg('--rules'));out({rules:s.rules});}
 } else if(cmd==='rclone') {
  if(a[0]==='config') out({streets:{type:'s3', endpoint:'https://7756b12931ecfb3900a31049e157d706.r2.cloudflarestorage.com',access_key_id:'test',secret_access_key:'test'}});
  else if(a[0]==='cat') out(s.state);
