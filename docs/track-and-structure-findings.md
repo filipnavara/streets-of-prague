@@ -430,11 +430,38 @@ those heights where the tile there has a mesh (`rail_reach.laid`). So the order 
 `layers.py`, `tin_tiles.py`, `layers.py` again: the second assembly changes only
 `railReach`, and no mesh goes stale by it.
 
-What is left is mostly not the ribbons': 26 joins of carried track and a deck and 21 of a
-deck and the ground, 16 places of them new with the road and tram ribbons' map layer, 9 of
-those on the map's northern rim past IPR's terrain model (50.1639, 14.3995: a deck at 243 m
-in made-up land, the track carried 5 m over it), and a branch on the ground meeting the
-track on Branický most's approach 17 m up (50.0384, 14.3964). Not looked into.
+Three more rules took the joins from 67 to 48 (breaks 20 → 22), none of them the
+ribbons' own:
+
+- **A yard's bridge runs the way its tracks do** (`structures._deck_axis`). The road and
+  tram ribbons' map layer gives a track tagged as on a bridge a deck where OSM has no
+  outline (`osm_area.track_decks`), the beds of tracks side by side joined. Over a street
+  under a yard that outline is wider than long (Hostivice, 50.0849, 14.2551: five tracks,
+  12 m of bridge by 25): its ends were looked for across the tracks, none was found, and
+  the deck took the street's height, 3.8 m under every track at both ends. Its axis is
+  now the direction of the tracks tagged as on a bridge that cross its long side, where
+  their beds cover half of it or more (one tagged track crossing another bridge's long
+  outline doesn't). 16 joins at two places gone.
+- **Tracks join only where one ends on another** (`rail_reach.joined`). The railway's
+  lines were unioned, which cuts two tracks wherever they cross in plan, one passing
+  under the other's bridge too. Under Branický most's approach (50.0384, 14.3964) the
+  lower track has a small bridge of its own at the crossing, and from that junction that
+  isn't there it was settled onto the viaduct's level, 17 m up.
+- **A track is on a deck's stretch only if it stays on it** (`rail_reach.RailReach.deck`,
+  `STAYS`). By Vršovice (50.0525, 14.4647) a flyover crosses the yard's tracks at 22
+  degrees, inside the angle that counts as running along it, and the tracks beyond the
+  next tile's edge were read as running onto its deck: that tile carried them 8 m up to
+  the seam. 11 joins gone.
+
+Of the 48 left, 28 are carried track meeting a deck. Seven places are on the map's
+northern rim past IPR's terrain model (50.1639, 14.3995: the made-up ground falls 12 %
+towards a deck at 243 m, and the track is carried in 5 m over it): nothing to fix them
+against. At Holešovice (50.0993, 14.4401) the tracks run from one bridge onto the next
+over what the bare earth has as low ground, and the deck between takes that ground at
+its ends, 6 m under the track (4.9 m before the yard's rule): the deck's end wants the
+track's own profile there, not the ground's. By Libeň's viaducts (50.0923, 14.4650, up
+to 12.7 m) and at 50.1304, 14.2584 (15.8 m) the joins are older than this branch. Not
+looked into.
 
 ## The experiment: a track as one smooth line
 

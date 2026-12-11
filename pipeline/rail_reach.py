@@ -41,6 +41,7 @@ STEP = 4.0  # m between the points beyond the edge
 REACH = 400.0  # m: as far as a bridge's end can lift a track (src/ground.ts, RAIL_ANCHOR)
 ON_DECK = 0.5  # m: a point this close to a stretch of track on a bridge is on it
 ALONG = 0.9  # (and running along it, as src/ground.ts matches them)
+STAYS = 3.0  # m along the track either way where it must still be on the stretch
 JOIN = 0.01  # m: another track's end this close to a line meets it there (joined)
 LAID_STEP = 1.0  # m between the heights kept along a mesh's tracks
 LAID_NEAR = 1.5  # m: a point of the track this close to one of them has its height
@@ -146,6 +147,11 @@ class RailReach(TileHeights):
                 a, b = line.interpolate(max(0.0, s - 1)), line.interpolate(min(line.length, s + 1))
                 length = math.hypot(b.x - a.x, b.y - a.y)
                 if length > 1e-6 and abs((b.x - a.x) * d[0] + (b.y - a.y) * d[1]) < ALONG * length:
+                    continue
+                # (And it stays on it STAYS further on or back: a yard's track passing under a
+                # flyover at 22 degrees is along it by the angle, and Vršovice's were carried
+                # 8 m up to the flyover's deck from the next tile.)
+                if not any(line.distance(shapely.Point(x + o * d[0], y + o * d[1])) <= ON_DECK for o in (STAYS, -STAYS)):
                     continue
             return self.level_height(k, level, x, y)
         return None
