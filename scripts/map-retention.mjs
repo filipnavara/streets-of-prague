@@ -65,7 +65,7 @@ function cfOnce(args) {
   const value = (flag) => args[args.indexOf(flag) + 1];
   if (resource === 'locks') {
     path += '/lock';
-    if (action === 'update') { method = 'PUT'; body = { rules: JSON.parse(readFileSync(value('--rules').slice(1), 'utf8')) }; }
+    if (action === 'replace') { method = 'PUT'; body = { rules: JSON.parse(readFileSync(value('--rules').slice(1), 'utf8')) }; }
   } else if (resource === 'jobs') {
     path += '/jobs';
     if (action === 'get') path += `/${encodeURIComponent(args[4])}`;
@@ -125,8 +125,8 @@ function setRules(state, migrate = false) {
     }
   }
   const rules = lockRules(state), path = file(rules);
-  cfRun(['r2', 'buckets', 'locks', 'update', bucket, '--rules', `@${path}`, '--dry-run', '--force']);
-  cfRun(['r2', 'buckets', 'locks', 'update', bucket, '--rules', `@${path}`, '--force']);
+  cfRun(['r2', 'buckets', 'locks', 'replace', bucket, '--rules', `@${path}`, '--dry-run', '--force']);
+  cfRun(['r2', 'buckets', 'locks', 'replace', bucket, '--rules', `@${path}`, '--force']);
   const actual = cf(['r2', 'buckets', 'locks', 'get', bucket]).rules;
   const normalize = (rs) => rs.map(({ id, enabled, prefix, condition }) => ({ id, enabled, prefix, condition })).sort((a, b) => a.id.localeCompare(b.id));
   if (JSON.stringify(normalize(actual)) !== JSON.stringify(normalize(rules))) throw new Error('R2 lock-rule verification failed; no maps deleted.');

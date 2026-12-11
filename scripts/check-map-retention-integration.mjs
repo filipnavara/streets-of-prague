@@ -103,7 +103,7 @@ let s=scenario('success',{newMap:'beta-f2f6699f4fb0'},0);
 assert.deepEqual(s.state.beta,{current:'beta-f2f6699f4fb0',previous:initial.beta.current});
 assert.deepEqual(s.folders.sort(),retained(s.state));
 assert.equal(s.rules.length,4);assert.equal(s.lock,null);
-const update=s.calls.findIndex(c=>c[0]==='cf'&&c[4]==='update'&&!c.includes('--dry-run'));
+const update=s.calls.findIndex(c=>c[0]==='cf'&&c[4]==='replace'&&!c.includes('--dry-run'));
 const purge=s.calls.findIndex(c=>c[0]==='cf'&&c[3]==='jobs'&&c[4]==='create'&&!c.includes('--dry-run'));
 assert.ok(update>=0&&purge>update,'locks must protect retained maps before deletion');
 s=scenario('code-only',{},0);
