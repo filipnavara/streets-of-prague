@@ -548,6 +548,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   const base = nodes[0];
   const layout = closeCar ? base.userData.cabinLayout as number[] | undefined : undefined;
   const coachwork = type === 'sedan' ? replacement?.shell : undefined;
+  const lacquer = coachwork || (type === 'estate' && replacement);
   nodes[0] = replacement?.shell ?? base;
   const trim = replacement?.trim ?? (closeCar && !coachwork ? bodies.getObjectByName(type + '_street_trim') : undefined);
   if (trim) nodes.push(trim);
@@ -585,9 +586,9 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     g.setAttribute('hinge', new THREE.BufferAttribute(hinge, 3));
     const paint = name === 'Paint' || name === 'DoorPaint' || name === 'SimpleMirrorPaint';
     const authored = Array.isArray(o.material) ? o.material[0] : o.material;
-    c.set(paint ? '#ffffff' : name === 'Window' && !layout ? PART.Glass : PART[name] || (coachwork || name === 'LensCover' ? authored.color : '#777777'));
+    c.set(paint ? '#ffffff' : name === 'Window' && !layout ? PART.Glass : PART[name] || (coachwork || name === 'LensCover' || name === 'RearWindow' ? authored.color : '#777777'));
     const col = new Float32Array(g.attributes.position.count * 3);
-    const ao = coachwork && !['Window', 'RearWindow', 'LensCover', 'Lamp', 'Tail', 'GaugeFace', 'DisplayFace'].includes(name) && o.geometry.getAttribute('_cavity');
+    const ao = replacement && !['Window', 'RearWindow', 'LensCover', 'Lamp', 'Tail', 'GaugeFace', 'DisplayFace'].includes(name) && o.geometry.getAttribute('_cavity');
     for (let i = 0; i < col.length; i += 3) {
       const shade = ao ? ao.getX(i / 3) : 1;
       col[i] = c.r * shade; col[i + 1] = c.g * shade; col[i + 2] = c.b * shade;
@@ -607,11 +608,11 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setAttribute('painted', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(paint ? 1 : 0), 1));
     if (name === 'Lamp' || name === 'Tail') markLamp(g, name === 'Lamp');
-    if (coachwork || name === 'LensCover') {
+    if (lacquer || name === 'LensCover') {
       const tag = sedanFinish(name) / 16, attr = g.attributes.painted;
       for (let i = 0; i < attr.count; i++) attr.setX(i, attr.getX(i) + tag);
     }
-    if (layout && name === 'LensCover' && !coachwork) lampCovers.push(g);
+    if (layout && name === 'LensCover' && !lacquer) lampCovers.push(g);
     else if (layout && (name === 'Window' || name === 'RearWindow' || name === 'LensCover')) glazing.push(g);
     else parts.push(g);
     if ((node === trim || node === coachwork) && name === 'Plate') parts.push(registrationFaces(g));
@@ -2843,7 +2844,7 @@ export class CarPool {
       for (const g of body.groups) geometry.addGroup(g.start, g.count, g.materialIndex);
     }
     const wheelMaterials = body.groups.length ? passengerMaterials : streetWheelMaterial;
-    const finish = key === STREET_SEDAN ? sedanMaterials : key === 'coupe|formed|street-wheels' ? coupeMaterials : wheels ? wheelMaterials : key === 'garbage' || key === 'garbage|burnt' ? dustcartMaterial : material;
+    const finish = key === STREET_SEDAN || key === 'estate|formed|street-wheels' ? sedanMaterials : key === 'coupe|formed|street-wheels' ? coupeMaterials : wheels ? wheelMaterials : key === 'garbage' || key === 'garbage|burnt' ? dustcartMaterial : material;
     const fitted = key.endsWith('|fitted') && body.groups.length > 0;
     const materials = fitted ? [key === 'garbage|fitted' ? dustcartMaterial : material, passengerGlass] : street ? streetMaterials(key === STREET_FIRE ? 'fire-appliance.webp' : 'ambulance-livery.webp') : finish;
     const mesh = mirrored(new THREE.InstancedMesh(geometry, materials, CarPool.pageCapacity));
@@ -3177,19 +3178,21 @@ export class CarPool {
         send(m.geometry.getAttribute('paint') as THREE.InstancedBufferAttribute, m.count);
         const roll = m.geometry.getAttribute('roll') as THREE.InstancedBufferAttribute | undefined;
         if (roll) send(roll, m.count);
-        // The doors only while one on this page is open, and once more after the last has shut.
+        // A hidden or shrunken page may still hold open doors in unused slots.
+        // Clear them when we next draw it, before another car inherits the angles.
         const from = i * CarPool.pageCapacity;
-        let open = false;
-        for (let k = 0; k < m.count && !open; k++) open = !!list[from + k].door;
-        if (open || m.userData.open) {
+        let open = m.count;
+        while (open && !list[from + open - 1].door) open--;
+        const dirty = Math.max(open, m.userData.doorSlots ?? 0);
+        if (m.count && dirty) {
           const doors = m.geometry.getAttribute('doors') as THREE.InstancedBufferAttribute;
-          for (let k = 0; k < m.count; k++) {
-            const d = list[from + k].door;
+          for (let k = 0; k < dirty; k++) {
+            const d = k < open ? list[from + k].door : undefined;
             doors.setXYZW(k, d ? d[0] : 0, d ? d[1] : 0, d ? d[2] : 0, d ? d[3] : 0);
           }
-          send(doors, m.count);
+          send(doors, dirty);
+          m.userData.doorSlots = open;
         }
-        m.userData.open = open;
       }
     }
     if (this.under) {

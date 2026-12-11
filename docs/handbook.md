@@ -3119,8 +3119,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   Colours are in `COLOR_0`. The browser builds the same parts from `src/streetWheels.ts`.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
   Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
-  from a Blender script, and the street bodies with
+  from a Blender script, and the shared street bodies with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/street_shapes.py`.
+  The civilian estate has a separate body with a raked tailgate, a roof spoiler, a
+  recessed grille and paired projectors under clear covers. Its GLB includes the four
+  hinged doors, paint and glass materials and baked shading in `_CAVITY`. It shares
+  the game's wheel and cabin layouts. Rebuild just that model with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/avanta.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes
   than the saloon. Cornering grip increases gradually from 50 to 100 km/h. In Arcade

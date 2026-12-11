@@ -83,6 +83,18 @@ const checks = `(async () => {
     pool.render(cars);
     pages = pool.meshes.get(key);
     assert(pages.length === ids.length && pages.every((m, i) => m.uuid === ids[i][0] && m.instanceMatrix === ids[i][1]), 'overflow pages reused');
+    const doors = pages[0].geometry.getAttribute('doors');
+    for (const remaining of [0, 1]) {
+      cars[2].open(1, true); cars[2].swing(1);
+      pool.render(cars.slice(0, 3));
+      assert(doors.getX(2) > 1, 'last car opens its door before the page shrinks');
+      pool.render(cars.slice(0, remaining));
+      pool.render([cars[0], cars[1], cars[3]]);
+      assert(doors.getX(2) === 0, 'a reused slot cannot inherit an open door');
+      const clean = doors.version;
+      pool.render([cars[0], cars[1], cars[3]]);
+      assert(doors.version === clean, 'closed doors stay idle after reuse');
+    }
     const custom = new Car('bike', () => .2, 0, 0, 0, '#abcdef');
     const burnt = new Car('hatch', () => .2); burnt.burn();
     const beforeLate = pool.latePages;
@@ -241,6 +253,8 @@ const checks = `(async () => {
       assert(detailed.geometry.attributes.doors.getX(0) > 1 && pool.matrixOf(c,new THREE.Matrix4()),
         c.key + ' animates the driver door on the rendered body');
       visible(c,32);
+      assert(detailed.visible && !page(c.key).visible, c.key + ' keeps the close shell inside the High tier transition band');
+      visible(c,36); // High swaps back beyond 30 m × 1.15.
       assert(page(c.key).count === 1 && !detailed.visible && !c.streetHeadlights,c.key + ' uses the original distant body');
       visible(c,5,false);
       assert(page(c.key).count === 1 && !detailed.visible,c.key + ' uses the original overhead body');

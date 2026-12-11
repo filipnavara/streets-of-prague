@@ -467,7 +467,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
-- The hatchback, estate, SUV, taxi, van, pickup and police shells (`cars/street_shapes.py`) are original Blender surfaces fitted to the game's wheel and door layouts. An ImageGen concept sheet informed the hatchback, estate, SUV and taxi proportions. The game uses the modelled geometry.
+- The hatchback, SUV, taxi, van, pickup and police shells (`cars/street_shapes.py`) are original Blender surfaces fitted to the game's wheel and door layouts. An ImageGen concept sheet informed the hatchback, police estate, SUV and taxi proportions. The game uses the modelled geometry.
+- The civilian estate (`cars/avanta.py` and `cars/avanta_ends.py`) is an original Blender model.
+  The [Škoda Octavia Combi dimension drawing, page 12](https://cdn.skoda-storyboard.com/2024/07/TD-Octavia-en_b3a3bf09.pdf#page=12)
+  informed its stance, roof, overhangs and glazing. It uses fictional trim and badges.
 - The street sedan (`cars/sedan.py`, `sedan_surfaces.py`, `sedan_fascia.py`, `sedan_cabin.py`)
   is original unbadged coachwork. Rebuild with Blender 5.2 using
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/sedan.py`.
