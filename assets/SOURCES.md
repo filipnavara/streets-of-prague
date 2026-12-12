@@ -450,6 +450,11 @@ Prague's enamel plates (`src/houseNumbers.ts`); the bell panel is modelled in co
 
 ## Street furniture
 
+The bench’s oiled timber, dark cast frames, the slatted bin and the removable
+cast-iron tree grate follow [IPR Praha’s catalogue of street furniture](https://iprpraha.cz/assets/files/files/5bd1a2765dc9f2d572e67491e620c933.pdf?v=1662028934)
+and [the Prague furniture competition](https://iprpraha.cz/domains/iprpraha.cz/project/20).
+The designs are original adaptations to the game’s existing footprints.
+
 `pipeline/build_street_furniture.py` takes the positions of litter bins, bike stands,
 parking machines, bollards, post boxes and recycling containers from the local
 OpenStreetMap extract. The models are made in code (`src/furnitureModels.ts`).

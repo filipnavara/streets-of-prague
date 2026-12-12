@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { registerClockHands } from './streetClockHands.ts';
 import { printOn, printRect, BOOK_SIGN, BAG_SIGN } from './streetPrints.ts';
 import { box, finish, join, rod, type Swatch, type Point } from './furnitureParts.ts';
+import { bench, bin, spun, treeGrate } from './parkFurniture.ts';
+export { slat, spun } from './parkFurniture.ts';
 import { KIND } from './map/furniture.ts';
 import { parcelLockerModel } from './parcelLockerModel.ts';
 import { textileContainerModel } from './textileContainerModel.ts';
@@ -21,75 +23,6 @@ export function furnitureAtlas() {
   }
   return atlas;
 }
-// A turned casting; the profile may return down the inside of an open rim.
-export function spun(profile: [number, number][], sides: number, color: string, patch?: Swatch, flat = false) {
-  const g = new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), sides).toNonIndexed();
-  if (flat) g.computeVertexNormals();
-  return finish(g, color, patch);
-}
-// Board length runs along X. The bevel catches the light along the slat. Each
-// board uses a different strip of grain, with tight sampling across its cut ends.
-export function slat(w: number, h: number, d: number, tone: string, row: number) {
-  const y = h / 2, z = d / 2, b = 0.008, x = w / 2;
-  const section = [[y - b, z], [y, z - b], [y, -z + b], [y - b, -z], [-y + b, -z], [-y, -z + b], [-y, z - b], [-y + b, z]];
-  const pos: number[] = [], uv: number[] = [];
-  const ring = (side: number, i: number) => [side * x, ...section[i % 8]];
-  for (let i = 0; i < 8; i++) {
-    pos.push(...ring(-1, i), ...ring(1, i + 1), ...ring(-1, i + 1), ...ring(-1, i), ...ring(1, i), ...ring(1, i + 1));
-    uv.push(0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1);
-  }
-  for (const side of [-1, 1]) for (let i = 1; i < 7; i++) {
-    const a = side > 0 ? i + 1 : i, b = side > 0 ? i : i + 1;
-    pos.push(...ring(side, 0), ...ring(side, a), ...ring(side, b));
-    uv.push(.85, .2, .86, .7, .86, .1);
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
-  return finish(g, tone, [2, 2 + row * 14, 510, 28 + row * 14]);
-}
-
-function bench() {
-  const parts = [], iron = '#394644', bolts = '#929591';
-  const colours = ['#a88760', '#96805e', '#af9169', '#a7906b', '#b19470', '#a18460', '#9f8564'];
-  for (let i = 0; i < 4; i++) {
-    const z = -0.191 + i * 0.124, y = 0.465 - i * 0.006;
-    parts.push(slat(1.90, 0.044, 0.112, colours[i], i).translate(0, y, z));
-    for (const x of [-0.69, 0.69]) parts.push(rod([x, y + .020, z], [x, y + .025, z], .011, 6, bolts));
-  }
-  for (let i = 0; i < 3; i++) {
-    const y = 0.592 + i * .131, z = 0.20 + i * .033;
-    parts.push(slat(1.90, 0.108, 0.037, colours[i + 4], i + 4).rotateX(.245).translate(0, y, z));
-    for (const x of [-.69, .69]) parts.push(rod([x, y, z - .015], [x, y + .001, z - .021], .011, 6, bolts));
-  }
-  for (const x of [-.69, .69]) {
-    // Splayed cast legs and the curved arm/seat support, with a bolted shoe at each foot.
-    for (const [foot, knee] of [[-.25, -.15], [.26, .15]]) {
-      parts.push(box(.11, .035, .10, x, .024, foot, iron), rod([x, .035, foot], [x, .405, knee], .037, 7, iron, .028));
-    }
-    parts.push(box(.072, .055, .48, x, .401, 0, iron), rod([x, .38, .17], [x, .90, .305], .028, 7, iron, .022));
-    const loop: Point[] = [[x, .40, -.17], [x, .53, -.18], [x, .609, -.16], [x, .64, -.11], [x, .65, .12], [x, .62, .21], [x, .58, .229]];
-    for (let i = 1; i < loop.length; i++) parts.push(rod(loop[i - 1], loop[i], .018, 6, iron));
-  }
-  return join(parts);
-}
-
-function bin() {
-  const parts = [], green = '#43554e', liner = '#565c59';
-  parts.push(spun([[0, .035], [.21, .035], [.225, .06], [.225, .12], [.246, .14]], 20, green));
-  // The rolled steel rim folds back down the liner; the opening has genuine depth.
-  parts.push(spun([[.215, .11], [.251, .74], [.274, .76], [.274, .79], [.262, .805], [.236, .805], [.228, .787], [.225, .755]], 24, green));
-  parts.push(spun([[.225, .758], [.202, .29], [.001, .29]], 24, '#353b38'));
-  for (const y of [.19, .68]) parts.push(spun([[.241, y], [.256, y + .003], [.256, y + .036], [.24, y + .039]], 24, liner));
-  for (let i = 0; i < 16; i++) {
-    const a = i * Math.PI / 8;
-    // Turn the timber grain to run up each stave.
-    const board = slat(.53, .021, .071, i % 3 === 0 ? '#86765a' : '#968165', i % 7);
-    board.rotateX(Math.PI / 2).rotateZ(Math.PI / 2).rotateX(.05).translate(0, .432, .246).rotateY(a);
-    parts.push(board);
-  }
-  return join(parts);
-}
-
 function planter() {
   const pot = spun([[.001, .04], [.70, .04], [.74, .10], [.88, .48], [.90, .49], [.90, .545], [.84, .55], [.80, .535], [.77, .445]], 4, '#b5aaa0', stone, true).rotateY(Math.PI / 4);
   const parts = [pot, box(1.11, .035, 1.11, 0, .474, 0, '#514337', stone)];
@@ -288,22 +221,6 @@ function bookBooth() {
       parts.push(box(.14, .028, .20, 0, 0, 0, '#d7c8aa').rotateY(a).translate(.304, cy, -.10),
         box(.145, .004, .204, 0, 0, 0, spines[(j + shelf * 2) % 7]).rotateY(a).translate(.304, cy + .016, -.10));
     }
-  }
-  return join(parts);
-}
-
-// The cast-iron grate round a street tree: a square frame, two rings of bars round the
-// trunk's hole, over the dark of the tree pit, 1 cm proud of the paving (the furniture
-// stands 4 cm down). All of it is above the paving: the ground hides nothing until 30 cm
-// down (surface.ts), so the sides of anything sunk into it show, and it seems to float.
-function treeGrate() {
-  const iron = '#2b2d2b', y = .047;
-  const parts: THREE.BufferGeometry[] = [box(1.18, .002, 1.18, 0, .043, 0, '#17140f')];
-  for (const s of [-1, 1]) parts.push(box(1.2, .006, .06, 0, y, s * .57, iron), box(.06, .006, 1.2, s * .57, y, 0, iron));
-  for (const r of [.3, .45]) for (const s of [-1, 1]) parts.push(box(r * 2, .006, .03, 0, y, s * r, iron), box(.03, .006, r * 2, s * r, y, 0, iron));
-  for (let i = 0; i < 16; i++) {
-    const a = i * Math.PI / 8, c = Math.cos(a), sn = Math.sin(a), lo = .22 / Math.max(Math.abs(c), Math.abs(sn)), hi = .56 / Math.max(Math.abs(c), Math.abs(sn));
-    parts.push(rod([c * lo, .046, sn * lo], [c * hi, .046, sn * hi], .004, 4, iron));
   }
   return join(parts);
 }

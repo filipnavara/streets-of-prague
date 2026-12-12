@@ -44,12 +44,17 @@ the same tile geometry, tree instances and map projection, regardless of load or
 It is not expected to stay identical across map rebuilds or a different area's origin.
 
 The overhead benches, bins and planters use 108, 36 and 84 triangles. At pedestrian
-height the bench has chamfered timber slats on cast supports, the litter basket has a
-recessed liner, and individual sprays of leaves rise from the planter. Each kind uses one
+height the bench has a scooped seat on tapered castings. The bin has nineteen
+timber staves and a recessed liner. Individual sprays of leaves rise from the planter. Each kind uses one
 draw per populated tile. The survey's standing hydrants and phone boxes are left out: the
 standing model looked American, and Prague's hydrants are mostly underground (their
 covers are drawn with the street's ironwork); nearly all its phone boxes were removed in
 the early 2020s. The kinds have names (`KIND` in `src/map/furniture.ts`). Switching cameras reuses the instance placements. The models are built on first use and shared across tiles. Timber, stone and foliage share a surface atlas, and printed signs and book spines share a second atlas.
+
+For another engine, run `node assets/furniture/export.mjs /tmp/park-furniture`
+with ImageMagick 7. The bench, bin and tree grate each have a standalone GLB with
+the surface atlas embedded and the pavement at Y = 0. The game places the same
+geometry 4 cm below the pavement using the tile’s instance transform.
 
 The worker stamps the solid footprints into the existing collision grid before
 parking. `&nofurniture` disables generation and collision for baseline comparisons;
@@ -234,7 +239,9 @@ file to pick up billboard locations, `vending=excrement_bags`, and
 `amenity=public_bookcase` with `public_bookcase:type=phone_box`.
 
 A surveyed tree standing in paving (no mapped green under it, and a road within 7 m or a
-paved square round it) gets a flat cast-iron grate round its foot (`treeGrates`), tilted to the pavement's slope.
+paved square round it) gets a cast-iron grate round its foot (`treeGrates`), tilted
+to the pavement’s slope. The close model fits two slotted iron castings and a recessed
+soil patch inside the original square.
 
 The traffic signs, including the one-way streets', are `docs/traffic-signs.md`.
 
