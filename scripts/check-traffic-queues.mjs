@@ -38,7 +38,7 @@ function fixture(roads) {
     const n = Math.max(3, Math.ceil((L - 2 * r) / (2 * r)) + 1), end = L / 2 - r;
     const offsets = Array.from({ length: n }, (_, i) => -end + 2 * end * i / (n - 1));
     const car = { x: p.x, y: p.y, h: p.ang, vx: Math.cos(p.ang) * speed, vy: Math.sin(p.ang) * speed,
-      w: 0, r, mode: 'traffic', gz: 0, type, spec: { L, W, heavy, wheelbase, vmax }, sync() {},
+      w: 0, r, offsets, mode: 'traffic', gz: 0, type, spec: { L, W, heavy, wheelbase, vmax }, sync() {},
       circles() { return offsets.map(o => [this.x + Math.cos(this.h) * o, this.y + Math.sin(this.h) * o]); } };
     const a = { car, route: new Route(graph, edge, s, () => .5, type === 'bus'), speed, stuck: 0, jam: 0, off: 0, ignore: 0, cruise: 1 };
     traffic.agents.push(a); all.push(a); return a;
@@ -98,6 +98,41 @@ for (const roads of [ZDIBSKO, [raw('in', 'a', 'b', [[0, 0], [30, 0]]), raw('out'
     assert.ok(leader.gone && follower.gone, 'both cars finish their route when the leader sets off');
     evidence.push({ bend: roads === ZDIBSKO ? 'captured Zdibsko' : 'right angle', identity, minClearance: clearance });
   }
+}
+
+// Poděbradská at 50.10441, 14.52874. The lane shifts across a straight-through
+// junction just before a parked car. Replay both cars until they pull back in.
+for (const split of [false, true]) {
+  const roads = [
+    raw('158745650>292561781>0', '158745650', '292561781',
+      [[4597.16,5010.25],[4578.71,5003.17],[4570.07,5000.13],[4565.62,4998.45],[4562.54,4997.35],[4561.49,4996.97],[4556.84,4995.3],[4548.4,4992.42],[4526.27,4986.41]], { kerb: [4.11,3.75], maxspeed: 50, width: 7.5, lanes: 2, hw: 'primary' }),
+    raw('292561781>344315330>0', '292561781', '344315330',
+      [[4526.27,4986.41],[4479.97,4969.29],[4477.27,4968.29],[4459.41,4961.59]], { kerb: [3.42,5.63], maxspeed: 50, width: 10.75, lanes: 3, hw: 'primary' }),
+  ];
+  const f = fixture(roads), [incoming, edge] = f.edges;
+  const p = edge.path.at(split ? 26 : 10), parked = { mode: 'loose' };
+  const extra = [-1.37, 0, 1.37].map(d => ({
+    kind: 'car', car: parked, r: .93, vx: 0, vy: 0,
+    x: p.x + d * Math.cos(p.ang) + .1 * Math.sin(p.ang),
+    y: p.y + d * Math.sin(p.ang) - .1 * Math.cos(p.ang),
+  }));
+  const lead = f.add(incoming, 48, 12, { ...TYPES.police, type: 'police' });
+  const back = f.add(incoming, 30, 12);
+  for (const a of [lead, back]) a.route.follow([edge]);
+  // In the second run the police car pauses alongside the obstacle. Force
+  // opposite passing choices independently of the order of the spatial query.
+  if (split) lead.stop = { edge, s: 28 };
+  f.step(35, { extra, before(t) {
+    if (split) {
+      (back.passSide ??= new Map()).set(parked, false);
+      if (t >= 10.8) lead.stop = undefined;
+    }
+    for (const a of [lead, back]) for (const [x, y] of a.car.circles()) for (const o of extra) {
+      const gap = Math.hypot(x - o.x, y - o.y) - a.car.r - o.r;
+      assert.ok(gap >= 0, `parked car overlap at ${t}s: ${gap} m`);
+    }
+  } });
+  assert.ok(lead.gone && back.gone, 'both drivers get past the parked car');
 }
 
 // Ordinary three-car following, including a taxi behind a van, still moves off
@@ -163,8 +198,9 @@ for (const kind of ['crossing', 'opposing']) {
   assert.ok(f.escapes.has(follower), 'the crossing queue enters ordinary escape');
   assert.ok(follower.car.x > 50, 'distant shared preview edges do not prevent crossing escape');
 }
+// With no room to go round the player, even an impatient driver waits.
 for (const kind of ['person', 'player']) {
-  const f = fixture([raw('lane', 'a', 'b', [[0, 0], [100, 0]])]);
+  const f = fixture([raw('lane', 'a', 'b', [[0, 0], [100, 0]], { width: 3 })]);
   const car = f.add(f.edges[0], 0, 5);
   f.step(30, { extra: [{ kind, x: 30, y: 0, r: .4, vx: 0, vy: 0 }] });
   assert.ok(f.escapes.has(car));
