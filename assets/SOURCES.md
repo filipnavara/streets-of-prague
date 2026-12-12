@@ -477,6 +477,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
+- The Škoda 52T close body uses the section lengths from the
+  [Škoda Group side elevation](https://admin.skodagroup.com/wp-content/uploads/2025/02/TRAM-PRAHA.pdf#page=2).
+  The windscreen, lights, offset red panel and transit identifiers were drawn from
+  [DPP’s front and rear views](https://www.dpp.cz/spolecnost/pro-media/tiskove-zpravy/detail/278_2449-nove-tramvaje-pro-prahu-odhaleny-v-hlavnim-meste-zacnou-za-necele-dva-roky-jezdit-prvni-vozy-skoda-forcity-plus-praha-52t).
 - The KT8D5.RN2P’s two cabs, couplers, side panels and lower centre entrance
   are original geometry based on [Prague 9096](https://www.bahnbilder.de/1200/kt8d5rn2-9096-bei-einfahrt-wendeanlage-1310767.jpg)
   and [the front of 9068](https://www.bahnbilder.de/1200/am-08042022-wurde-rund-einen-1310764.jpg).

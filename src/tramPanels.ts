@@ -64,7 +64,7 @@ export function lowFloorChassis(n: number, l: TramLayout, { add, box }: Parts) {
   }
 }
 
-export function tramDesk(n: number, { add, box }: Parts) {
+export function tramDesk(n: number, { add, box }: Parts, glazed: boolean) {
   const patch = panelGrid(add);
   // Curved driver's desk, control plinth and the divider from the saloon.
   const desk = [[n - 1.37, 1.341], [n - 1.32, 1.495], [n - 1.214, 1.55],
@@ -76,8 +76,20 @@ export function tramDesk(n: number, { add, box }: Parts) {
   box(n - 1.255, 1.265, -.34, .448, .372, .667, '#424749', .15);
   box(n - 1.448, 1.435, -.34, .131, .055, .721, '#252d30', .18);
   for (const x of [-.574, -.479, -.20, -.107]) box(n - 1.481, 1.47, x, .065, .018, .059, '#9ca7a3', .26);
-  box(n - 2, 1.608, -.20, .068, 2.385, 1.88, '#3c4246', .13);
-  box(n - 1.96, 2.069, -.34, .03, 1.21, 1.226, '#293338', .09);
+  if (glazed) {
+    const x = n - 2;
+    box(x, .927, -.20, .068, 1.062, 1.88, '#41464b', .12);
+    for (const z of [-1.091, -.379, .291, .706]) box(x, 2.12, z, .068, 1.346, .058, '#474f50');
+    box(x, 1.465, -.2, .08, .066, 1.875, '#747878');
+    patch((i, j) => [x, 1.479 + j * 1.285, -1.08 + i * 1.779], 1, 1);
+    box(x + .041, 1.298, .178, .062, .034, .174, '#a7aeab');
+    box(n - 1.308, 1.544, -.34, .192, .142, .492, '#2b3033');
+    box(n - 1.409, 1.542, -.34, .015, .109, .43, '#344448', .31);
+    box(n - 1.312, 1.623, -.34, .223, .031, .519, '#494e50');
+  } else {
+    box(n - 2, 1.608, -.20, .068, 2.385, 1.88, '#3c4246', .13);
+    box(n - 1.96, 2.069, -.34, .03, 1.21, 1.226, '#293338', .09);
+  }
   for (const z of [-1.052, .716]) box(n - 1.89, 1.848, z, .129, 2.249, .075, '#5e6564');
   box(n - 1.913, 2.79, -.161, .152, .149, 1.809, '#6d716f');
 }

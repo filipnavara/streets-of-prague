@@ -9,11 +9,11 @@ const PART: Record<string, string> = {
   Bogie: '#2b2a29', Mirror: '#1d1c1b', Tail: '#b3161b', Metal: '#5d6064', Pan: '#d9a21b',
 };
 
-// Named parts are retained for the fitted mesh. The distant body still
+// Retain only the electrical equipment for the fitted mesh. The distant body
 // merges every surface, including the closed doors, into one draw.
 export function tramShell(node: THREE.Object3D) {
   const c = new THREE.Color(), inv = node.matrixWorld.clone().invert(), m = new THREE.Matrix4();
-  const parts: THREE.BufferGeometry[] = [], surfaces: TramSources = { opaque: [], glass: [] };
+  const parts: THREE.BufferGeometry[] = [], surfaces: TramSources = [];
   node.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const g = new THREE.BufferGeometry();
@@ -22,14 +22,12 @@ export function tramShell(node: THREE.Object3D) {
     g.setAttribute('normal', o.geometry.attributes.normal.clone());
     g.applyMatrix4(m.multiplyMatrices(inv, o.matrixWorld));
     const name = (Array.isArray(o.material) ? o.material[0] : o.material).name;
-    g.name = name;
     c.set(PART[name.replace(/^Door_/, '')] || '#777777');
     const col = new Float32Array(g.attributes.position.count * 3);
     for (let k = 0; k < col.length; k += 3) col.set([c.r, c.g, c.b], k);
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     parts.push(g);
-    if (name === 'Glass') surfaces.glass.push(g);
-    else if (!name.startsWith('Door_') && !['Lamp','Tail','Mirror','Bogie'].includes(name)) surfaces.opaque.push(g);
+    if (name === 'Metal' || name === 'Pan') surfaces.push(g);
   });
   return { geometry: mergeGeometries(parts), surfaces };
 }

@@ -3280,6 +3280,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   The silver 14T uses dark fleet digits and the others have pale digits. Numbers
   follow the model’s series, independent of actual vehicle assignments in Prague.
   The 52T has five double doors and four bogies, with the centre section suspended.
+  The cab has a glazed partition. Its lights and the offset red panel follow
+  the swept end profile in `src/forCityPlus.ts`.
   The 15T and KT8 ride on bogies at the ends and under the two articulations.
   The KT8 has a driving cab at each end. Its centre has a dropped floor with
   a level entrance, while the two end sections have stepped entrances. The

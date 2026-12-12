@@ -123,7 +123,7 @@ function prepareFittings(kind: string, type: TramType) {
   const idle = !pendingFittings.length, made: TramFittings[] = [];
   type.sections.forEach((s, i) => pendingFittings.push(() => {
     made.push(tramFittings(kind, i, s.length, s.layout!, s.surfaces));
-    s.surfaces = { opaque: [], glass: [] };
+    s.surfaces = [];
     // The compact shell stays in place until the whole articulated vehicle is ready.
     if (made.length === type.sections.length) type.fittings = made;
   }));
