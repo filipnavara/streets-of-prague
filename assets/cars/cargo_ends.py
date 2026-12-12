@@ -2,7 +2,7 @@
 
 import math
 from mathutils import Vector
-from sedan_surfaces import lerp, smooth
+from sedan_surfaces import curve, lerp, smooth
 from coachwork import glazing, side_lamps, steps
 
 
@@ -18,21 +18,72 @@ def plate(mesh, k, x, y, z):
     )
 
 
+GRILLE_ROWS = [0, 0.045, 0.17, 0.32, 0.42, 0.56, 0.71, 0.86, 0.954, 1]
+NOSE_STEPS = 38
+
+
+def radiator(u, v):
+    half = curve([
+        (0, 0.364), (0.045, 0.423), (0.42, 0.526), (0.56, 0.537),
+        (0.71, 0.514), (0.954, 0.432), (1, 0.383),
+    ], v)
+    return half * u, 0.642 + 0.342 * v - 0.009 * u * u * (2 * v - 1)
+
+
+def surround(van, body, seam, qs):
+    # The painted shell ends at the radiator. Match its perimeter exactly,
+    # then fan the two cheeks out to the corners and back to the wheel arches.
+    n = NOSE_STEPS // 2
+    for s in (-1, 1):
+        def row(i, v):
+            if i <= 7:
+                return radiator(s * i / 7, v)
+            q, z = radiator(s, v)
+            t = (i - 7) / (n - 7)
+            return lerp(q, s, 1 - (1 - t) ** 1.65), z + 0.035 * t
+
+        def skin(q, z):
+            fade = max(0, 1 - (z - seam(q)) / 0.16)
+            return van.cap(1, q, z) + Vector((0, 0.01 * q**13 * fade**2, 0))
+
+        body.grid("Paint", range(7, n + 1), GRILLE_ROWS, lambda i, v: skin(*row(i, v)), (1, 0, 0))
+        for edge in (0, 1):
+            def bridge(i, t):
+                q, z = row(i, edge)
+                end = qs[n + s * i]
+                height = van.crown(1, end) if edge else seam(end)
+                return skin(lerp(q, end, t), lerp(z, height, t))
+
+            body.grid("Paint", range(n + 1), [0, 0.4, 0.74, 1], bridge, (1, 0, 0))
+
+
 def bumper(van, body, m, k):
     nose = k > 0
+    tall = nose and van.large
     x = van.front if nose else van.back
     lo = van.sill(x)
     top = van.belt(x)
     h = top - lo
-    qs = [math.sin((t - 0.5) * math.pi) for t in steps(46)]
+    qs = [math.sin((t - 0.5) * math.pi) for t in steps(NOSE_STEPS if tall else 46)]
 
     def seam(q):
         if nose:
-            return lo + h * ((0.624 + 0.09 * q * q) if not van.large else (0.411 + 0.193 * q * q))
+            if van.large:
+                return curve([(0, 0.58), (0.45, 0.565), (0.593, 0.598), (0.765, 0.636), (1, 0.604)], abs(q))
+            return lo + h * (0.624 + 0.09 * q * q)
         return lo + 0.224 * h
 
     def guard(q, t):
         z = lerp(lo, seam(q), t)
+        if tall:
+            # Continue the black wrap outside the steel wing at the side joint.
+            # The inset under the two lamps and the air duct gives their rims depth.
+            mid = abs(q)
+            duct = smooth((z - 0.321) / 0.052) * (1 - smooth((z - 0.453) / 0.072))
+            pocket = smooth((z - 0.347) / 0.058) * (1 - smooth((z - 0.537) / 0.063))
+            depth = -0.035 * duct * (1 - smooth((mid - 0.424) / 0.135))
+            depth -= 0.044 * pocket * smooth((mid - 0.558) / 0.086) * (1 - smooth((mid - 0.893) / 0.088))
+            return van.cap(k, q, z, depth) + Vector((0, 0.01 * q**13, 0))
         return van.cap(k, q, z)
 
     m.grid("RubStrip", qs, steps(10 if nose else 5), guard, (k, 0, 0))
@@ -46,9 +97,13 @@ def bumper(van, body, m, k):
     )
 
     def panel(q, t):
-        return van.cap(k, q, lerp(seam(q), van.crown(k, q), t))
+        z = lerp(seam(q), van.crown(k, q), t)
+        return van.cap(k, q, z)
 
-    body.grid("Paint", qs, steps(10 if nose else 14), panel, (k, 0, 0))
+    if tall:
+        surround(van, body, seam, qs)
+    else:
+        body.grid("Paint", qs, steps(10 if nose else 14), panel, (k, 0, 0))
     # Carry the unpainted corners round to the wheel arch. The moulding
     # follows the wing and tapers away at the lip of the arch.
     for s in (-1, 1):
@@ -59,16 +114,144 @@ def bumper(van, body, m, k):
             dx = math.sqrt(max(0, (van.arch + 0.02) ** 2 - max(0, z - van.r) ** 2))
             station = lerp(x, axle + k * dx, t)
             z += t * (van.sill(station) - lo) * (1 - v)
-            return (station, s * (van.width(station, z) + 0.011 * min(1, t * 8)), z)
+            offset = 0.01 + 0.001 * t if tall else 0.011 * min(1, t * 8)
+            return (station, s * (van.width(station, z) + offset), z)
 
         m.patch("RubStrip", 9, 10, cheek, (0, s, 0))
+        if tall:
+            m.patch("RubStrip", 8, 1, lambda u, v: Vector(cheek(u, 1)) - Vector((0, s * 0.02 * v, 0)),
+                    (0, 0, 1))
         m.patch("Trim", 1, 10, lambda u, v: Vector(cheek(1, v)) - Vector((0, s * 0.039 * u, 0)), (-k, 0, 0))
         body.tube("DoorSeam", [cheek(t, 1) for t in steps(9)], 0.004, 5)
     return lo, top
 
 
+def high_roof_front(m, at):
+    # A folded hexagonal radiator above a separate bumper beam. The leading
+    # edge of each blade sits behind the rolled frame, even at the corners.
+    def mouth(u, v, d):
+        return at(*radiator(u, v), d)
+
+    def air_intake(u, v, d):
+        half = 0.543 - 0.087 * v - 0.042 * (1 - v) ** 8
+        return at(u * half, 0.357 + 0.132 * v, d)
+
+    for shape, layers, rows in [
+        (mouth, 4, GRILLE_ROWS),
+        (air_intake, 2, [0, 0.13, 0.42, 0.77, 1]),
+    ]:
+        grille = shape is mouth
+
+        def recessed(u, v, depth):
+            if grille:
+                # The black backing and the slats sit behind a rolled metal
+                # edge. Inset the entire range, including the ends of the slats.
+                return shape(u * 0.955, 0.055 + 0.89 * v, depth - 0.045)
+            return shape(u, v, depth - 0.025 * (1 - u**6) * (1 - (2 * v - 1)**4))
+
+        m.grid("Trim", steps(14), rows, lambda u, v: recessed(2 * u - 1, v, 0.01), (1, 0, 0))
+        for s in (-1, 1):
+            border = ([(s * t, 0) for t in steps(7)] + [(s, v) for v in rows[1:]]
+                      + [(s * (1 - t), 1) for t in steps(7)[1:]])
+
+            def rim(i, shrink, depth):
+                u, v = border[i]
+                return shape(u * (1 - 0.045 * shrink), v + (0.5 - v) * 0.11 * shrink, depth)
+
+            profile = [
+                ("RubStrip", 0, 0.32, 0, 0.006),
+                ("DarkChrome", 0.32, 0.57, 0.006, 0.004),
+                ("Trim", 0.57, 1, 0.004, -0.035),
+            ] if grille else [
+                ("RubStrip", -0.87, -0.25, -0.013, 0.013),
+                ("Trim", -0.25, 0, 0.013, 0.01),
+            ]
+            for mat, w0, w1, a, b in profile:
+                m.grid(mat, range(len(border)), [0, 1], lambda i, t: rim(i, lerp(w0, w1, t), lerp(a, b, t)),
+                       (1, 0, 0))
+        for i in range(layers):
+            h = (i + 0.53) / layers
+            for mat, a, b, d0, d1 in [
+                ("RubStrip", -0.046, 0.019, 0.016, 0.026), ("DarkChrome", 0.019, 0.036, 0.026, 0.021)
+            ]:
+                m.patch(mat, 14, 1, lambda u, v: recessed(1.929 * (u - 0.5), h + lerp(a, b, v),
+                                                          lerp(d0, d1, v)), (1, 0, 0))
+        for x in (-0.68, -0.32, 0.32, 0.68):
+            m.grid("DoorTrim", [0, 1], rows, lambda u, v: recessed(x + 0.022 * u, v, 0.014), (1, 0, 0))
+
+    # Mount the badge inside the radiator and keep the plate on the solid beam.
+    for mat, rx, rz, d in [("Chrome", 0.098, 0.059, -0.008), ("Trim", 0.089, 0.05, -0.003)]:
+        m.patch(mat, 20, 2, lambda u, v: at(rx * v * math.cos(u * math.tau),
+                                          0.857 + rz * v * math.sin(u * math.tau), d), (1, 0, 0))
+    m.tube("Chrome", [at(-0.049, 0.877, 0.003), at(0, 0.838, 0.003), at(0.049, 0.877, 0.003)], 0.006, 5)
+    plate(m, 1, at(0, 0.574, 0.026).x, 0, 0.564)
+
+    for s in (-1, 1):
+        # The upper and lower edges turn at different rates as the glass
+        # wraps round the wing. Leave a strip of painted steel at the grille.
+        unit = side_lamps(
+            m, at, s,
+            [(0.577, 0.885, 0.919), (0.663, 0.789, 0.958), (0.729, 0.778, 0.985),
+             (0.876, 0.798, 1.028), (0.976, 0.835, 1.049), (0.999, 0.922, 1.063)],
+            [
+                ("LampHousing", 0, 1, 0, 1, 0.014),
+                ("LensBed", 0.028, 0.972, 0.072, 0.915, 0.018),
+                ("ProjectorGlass", 0.059, 0.957, 0.126, 0.807, 0.021),
+                ("Lamp", 0.104, 0.854, 0.097, 0.164, 0.027),
+                ("Indicator", 0.835, 0.946, 0.381, 0.594, 0.027),
+            ], True,
+        )
+
+        # Wide, faceted high-beam reflector, with a thin chromed brow.
+        for mat, left, right, base, high, d in [
+            ("Chrome", 0.087, 0.478, 0.216, 0.753, 0.026),
+            ("LensBed", 0.112, 0.463, 0.283, 0.732, 0.03),
+            ("LampHousing", 0.149, 0.441, 0.357, 0.712, 0.032),
+            ("Optic", 0.185, 0.426, 0.381, 0.458, 0.035),
+            ("Lamp", 0.216, 0.389, 0.479, 0.539, 0.036),
+        ]:
+            m.patch(mat, 5, 2, lambda u, v: unit(lerp(left, right, u) + 0.046 * v,
+                                                 lerp(base, high, v) - 0.046 * u, d), (1, s * 0.26, 0))
+
+        # One outboard projector behind the common glass. Compensate for
+        # the ascending top edge so the lens stands upright.
+        def bowl(a, r, d):
+            x, y = math.cos(a * math.tau), math.sin(a * math.tau)
+            return unit(0.652 + 0.118 * r * x, 0.492 + 0.306 * r * y - 0.058 * r * x, d)
+
+        for mat, r0, r1, d0, d1 in [
+            ("Chrome", 1, 0.87, 0.026, 0.033), ("LensBed", 0.87, 0.67, 0.033, 0.025),
+            ("ProjectorGlass", 0.67, 0, 0.025, 0.036),
+        ]:
+            m.patch(mat, 14, 1, lambda u, v: bowl(u, lerp(r0, r1, v), lerp(d0, d1, v)), (1, s * 0.47, 0))
+        m.patch("Lamp", 12, 1, lambda u, v: bowl(u, 0.23 * v, 0.038), (1, s * 0.49, 0))
+        m.patch("LensCover", 15, 5, lambda u, v: unit(u, v, 0.018 + 0.03 * math.sin(v * math.pi) ** 0.5),
+                (1, s * 0.42, 0))
+        if s > 0:
+            mount = list(unit(0.652, 0.5, 0.05))
+
+        # A continuous moulded return around the fog lamp. The rings share
+        # vertices along their edges so the liner cannot pierce the lens.
+        def fog(a, size, depth):
+            x, y = math.cos(a), math.sin(a)
+            v = size * math.copysign(abs(y) ** 0.49, y)
+            u = size * math.copysign(abs(x) ** 0.49, x)
+            q = 0.798 + u * 0.168 - 0.041 * v
+            return at(s * q, 0.492 + 0.092 * v + 0.021 * u, depth)
+
+        rings = [
+            ("RubStrip", 1, 0.86, -0.003, 0.009), ("Trim", 0.86, 0.68, 0.009, -0.016),
+            ("DoorTrim", 0.68, 0.49, -0.016, -0.019), ("LensBed", 0.49, 0.37, -0.019, -0.006),
+            ("ProjectorGlass", 0.37, 0.22, -0.006, -0.009), ("Optic", 0.22, 0, -0.009, -0.003),
+        ]
+        for mat, outer, inner, a, b in rings:
+            m.patch(mat, 16, 1, lambda u, v: fog(u * math.tau, lerp(outer, inner, v), lerp(a, b, v)),
+                    (1, s * 0.44, 0))
+    return mount
+
+
 def front_fittings(van, body, m):
-    lo, top = bumper(van, body, m, 1)
+    lo, _ = bumper(van, body, m, 1)
 
     def at(q, z, d=0):
         return van.cap(1, q, z, d)
@@ -77,68 +260,36 @@ def front_fittings(van, body, m):
         m.patch(mat, cols, rows, lambda u, v: at(lerp(left, right, u), lerp(base, high, v), depth), (1, 0, 0))
 
     if van.large:
-        # The long van has a deep six-sided grille with a bright outer lip.
-        def mouth(u, v, d):
-            width = 0.433 + 0.137 * v + 0.031 * math.sin(math.pi * v) - 0.047 * abs(2 * v - 1) ** 7
-            return at(u * width, 0.353 + 0.368 * v + 0.016 * u * u, d)
+        return high_roof_front(m, at)
 
-        m.patch("Trim", 28, 10, lambda u, v: mouth(2 * u - 1, v, 0.016), (1, 0, 0))
-        for s in (-1, 1):
-            m.tube(
-                "DarkChrome",
-                [mouth(s * t, 0, 0.026) for t in steps(9)]
-                + [mouth(s, t, 0.026) for t in steps(9)[1:]]
-                + [mouth(s * (1 - t), 1, 0.026) for t in steps(9)[1:]],
-                0.012,
-                6,
-            )
-        for t in [0.125, 0.272, 0.431, 0.594, 0.752, 0.89]:
-            m.patch(
-                "RubStrip",
-                19,
-                2,
-                lambda u, v: mouth(1.878 * (u - 0.5), t + 0.061 * v, 0.028 + 0.006 * math.sin(math.pi * v)),
-                (1, 0, 0),
-            )
-            m.patch("DarkChrome", 19, 1, lambda u, v: mouth(1.866 * (u - 0.5), t + 0.01 * v, 0.033), (1, 0, 0))
-        badge_z = 0.746
-        plate_z = 0.481
-        outline = [
-            (0.501, 0.72, 0.776),
-            (0.612, 0.66, 0.815),
-            (0.765, 0.683, 0.862),
-            (0.907, 0.748, 0.889),
-            (0.99, 0.847, 0.903),
-        ]
-    else:
-        # A low radiator panel just below the bonnet and a wide lower
-        # intake for the compact van, with a solid bumper beam between them.
-        band("Trim", -0.494, 0.494, 0.618, 0.733, 0.013, 24, 5)
-        for z in [0.633, 0.675, 0.712]:
-            band("RubStrip", -0.484, 0.484, z, z + 0.012, 0.022, 22)
-        band("DarkChrome", -0.497, 0.497, 0.718, 0.731, 0.026, 22)
+    # A low radiator panel just below the bonnet and a wide lower
+    # intake for the compact van, with a solid bumper beam between them.
+    band("Trim", -0.494, 0.494, 0.618, 0.733, 0.013, 24, 5)
+    for z in [0.633, 0.675, 0.712]:
+        band("RubStrip", -0.484, 0.484, z, z + 0.012, 0.022, 22)
+    band("DarkChrome", -0.497, 0.497, 0.718, 0.731, 0.026, 22)
 
-        def vent(u, v, d):
-            return at((2 * u - 1) * (0.751 - 0.077 * v), 0.292 + 0.157 * v, d)
+    def vent(u, v, d):
+        return at((2 * u - 1) * (0.751 - 0.077 * v), 0.292 + 0.157 * v, d)
 
-        m.patch("Trim", 29, 6, lambda u, v: vent(u, v, 0.011), (1, 0, 0))
-        for edge in (0, 1):
-            m.patch("RubStrip", 24, 1, lambda u, t: vent(u, edge, 0.01 + 0.019 * t), (0, 0, 1 - 2 * edge))
-            m.patch("RubStrip", 1, 6, lambda t, v: vent(edge, v, 0.01 + 0.019 * t), (0, 1 - 2 * edge, 0))
-        m.tube("DarkChrome", [vent(t, 0, 0.03) for t in steps(22)], 0.006, 5)
-        for z in [0.311, 0.348, 0.387, 0.423]:
-            band("RubStrip", -0.682, 0.682, z, z + 0.014, 0.024, 23)
-        for j in range(-9, 10):
-            band("DoorTrim", j * 0.071 - 0.005, j * 0.071 + 0.005, 0.299, 0.435, 0.022, 1, 5)
-        badge_z = 0.682
-        plate_z = 0.513
-        outline = [
-            (0.424, 0.643, 0.713),
-            (0.543, 0.607, 0.757),
-            (0.701, 0.624, 0.789),
-            (0.875, 0.659, 0.809),
-            (0.983, 0.734, 0.821),
-        ]
+    m.patch("Trim", 29, 6, lambda u, v: vent(u, v, 0.011), (1, 0, 0))
+    for edge in (0, 1):
+        m.patch("RubStrip", 24, 1, lambda u, t: vent(u, edge, 0.01 + 0.019 * t), (0, 0, 1 - 2 * edge))
+        m.patch("RubStrip", 1, 6, lambda t, v: vent(edge, v, 0.01 + 0.019 * t), (0, 1 - 2 * edge, 0))
+    m.tube("DarkChrome", [vent(t, 0, 0.03) for t in steps(22)], 0.006, 5)
+    for z in [0.311, 0.348, 0.387, 0.423]:
+        band("RubStrip", -0.682, 0.682, z, z + 0.014, 0.024, 23)
+    for j in range(-9, 10):
+        band("DoorTrim", j * 0.071 - 0.005, j * 0.071 + 0.005, 0.299, 0.435, 0.022, 1, 5)
+    badge_z = 0.682
+    plate_z = 0.513
+    outline = [
+        (0.424, 0.643, 0.713),
+        (0.543, 0.607, 0.757),
+        (0.701, 0.624, 0.789),
+        (0.875, 0.659, 0.809),
+        (0.983, 0.734, 0.821),
+    ]
     for s in (-1, 1):
         unit = side_lamps(
             m,

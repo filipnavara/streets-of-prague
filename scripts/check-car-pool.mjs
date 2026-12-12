@@ -248,6 +248,14 @@ const checks = `(async () => {
         c.key + ' has fitted glazing and lamp origins');
       assert(detailed.material[0] === hero.material[0] && detailed.material[1] === hero.material[1],
         c.key + ' shares the lacquer and glass finishes without a separate lens draw');
+      if (c.type === 'van') {
+        // The generic 4.88 × 1.70 m floor used to poke out of both front fog lamps.
+        const p = detailed.geometry.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          assert(!(Math.abs(p.getX(i) - 2.44) < .001 && Math.abs(Math.abs(p.getZ(i)) - .85) < .001 &&
+            Math.abs(p.getY(i) - .48) < .001), 'high-roof van has a second rectangular floor');
+        }
+      }
       const hinge = geometry => {
         const result = new Map(), attr = geometry.attributes.hinge;
         for (let i=0;i<attr.count;i++) {

@@ -10,7 +10,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coachwork import lid_point, Skin, export, finish, glazing, side, steps
 from sedan_surfaces import curve, lerp, smooth
-from cargo_ends import front_fittings, back_fittings
+from cargo_ends import NOSE_STEPS, front_fittings, back_fittings
 
 
 class Van:
@@ -25,7 +25,7 @@ class Van:
         self.cowl, self.hinge, self.post = (1.761, 1.18, 0.13) if large else (1.338, 0.98, -0.07)
         self.header, self.high = (0.947, 1.91) if large else (0.524, 1.714)
         self.waist = 1.226 if large else 1.074
-        self.nose = 0.922 if large else 0.855
+        self.nose = 1.074 if large else 0.855
         self.threshold = 0.265 if large else 0.217
         self.slide = -1.074 if large else -0.99
         self.split = 0 if large else -0.178
@@ -59,16 +59,42 @@ class Van:
         w += 0.006 * math.exp(-(((h - 0.801) / 0.053) ** 2)) - 0.009 * math.exp(-(((h - 0.416) / 0.209) ** 2))
         w -= 0.011 * smooth((h - 0.144) / 0.077) * (1 - smooth((h - 0.213) / 0.124))
         gap = min(math.hypot(x - a, z - self.r) for a in self.axles)
+        if self.large and x > self.cowl:
+            # Above the arch the shoulder rolls into the lamp. The sliding
+            # door's horizontal crease would kink the outboard lens here.
+            wing = self.half - 0.049 * smooth((x - self.cowl) / 0.52)
+            wing -= 0.046 * smooth((h - 0.714) / 0.297) + 0.042 * (1 - smooth(h / 0.168))
+            w = lerp(w, wing, smooth((x - self.cowl) / (self.front - self.cowl)))
         return w + 0.017 * math.exp(-(((gap - self.arch - 0.025) / 0.081) ** 2))
 
     def crown(self, k, q):
+        if k > 0 and self.large:
+            return self.nose - 0.048 * (1 - q * q)
         return self.belt(self.front if k > 0 else self.back) + (-0.058 if k > 0 else 0.006) * (1 - q * q)
 
     def cap(self, k, q, z, d=0):
         """End station, wrapped round the corner to meet the cab or load box."""
         x = self.front if k > 0 else self.back
         h = (z - self.sill(x)) / (self.belt(x) - self.sill(x))
-        if k > 0:
+        if k > 0 and self.large:
+            # Separate the projecting bumper beam from the upright radiator
+            # and the rolled upper edge of the bonnet.
+            l = curve(
+                [
+                    (0.311, 0.314), (0.348, 0.369), (0.382, 0.367),
+                    (0.463, 0.36), (0.521, 0.391), (0.581, 0.399),
+                    (0.637, 0.379), (0.728, 0.365), (0.891, 0.347),
+                    (0.978, 0.32), (1.023, 0.272), (1.074, 0.182),
+                ], z,
+            )
+            # A rising shoulder below each lamp and the fold across the bumper.
+            mid = abs(q)
+            shoulder = 0.701 + 0.089 * smooth((mid - 0.53) / 0.49)
+            l += smooth((mid - 0.47) / 0.33) * (
+                0.011 * math.exp(-((z - shoulder) / 0.054) ** 2)
+                - 0.005 * math.exp(-((z - shoulder + 0.061) / 0.072) ** 2)
+            )
+        elif k > 0:
             l = curve(
                 [
                     (0, 0.817),
@@ -84,12 +110,11 @@ class Van:
                 ],
                 h,
             )
-            l *= 0.412 if self.large else 0.342
-            if not self.large:
-                # Set the radiator behind the bumper beam, leaving a return
-                # on all four sides of the intake.
-                throat = smooth((z - 0.263) / 0.055) * (1 - smooth((z - 0.42) / 0.048))
-                l -= 0.037 * throat * (1 - smooth((abs(q) - 0.637) / 0.115))
+            l *= 0.342
+            # Set the radiator behind the bumper beam, leaving a return
+            # on all four sides of the intake.
+            throat = smooth((z - 0.263) / 0.055) * (1 - smooth((z - 0.42) / 0.048))
+            l -= 0.037 * throat * (1 - smooth((abs(q) - 0.637) / 0.115))
             l -= (
                 0.036
                 * (1 - smooth((abs(q) - 0.42) / 0.168))
@@ -128,8 +153,13 @@ class Van:
         x = lerp(self.cowl, self.front, t)
         end = self.cap(1, q, self.crown(1, q))
         mid = 1 - q * q
-        ridge = math.exp(-(((abs(q) - lerp(0.721, 0.462, t)) / 0.118) ** 2))
-        z = self.belt(x) + mid * lerp(0.039, -0.058, t * t) + 0.019 * math.sin(math.pi * t) * ridge
+        if self.large:
+            crease = abs(q) - lerp(0.753, 0.421, t)
+            fold = 0.027 * math.exp(-(crease / 0.084) ** 2) - 0.011 * math.exp(-((crease + 0.102) / 0.098) ** 2)
+            z = self.belt(x) + mid * lerp(0.039, -0.048, t**2.5) + fold * math.sin(math.pi * t) * (1 - q**12)
+        else:
+            ridge = math.exp(-(((abs(q) - lerp(0.721, 0.462, t)) / 0.118) ** 2))
+            z = self.belt(x) + mid * lerp(0.039, -0.058, t * t) + 0.019 * math.sin(math.pi * t) * ridge
         return lid_point(t, q, x, z, 0.098, self.front, end, self.belt, self.width)
 
     def rail(self, t):
@@ -616,6 +646,26 @@ class Van:
                     "DoorTrim", ((self.back + x) / 2, y * 0.146, 0.613), (x - self.back - 0.127, 0.031, 0.019)
                 )
 
+    def undertray(self, body):
+        # Meet the bumper returns and stay between the tyres at each axle.
+        # A full-length rectangular floor reaches out through the fog lamps.
+        sections = [
+            (self.back + 0.192, 0.72, 0.278), (-2.03, 0.72, 0.249),
+            (-1.19, 0.72, 0.239), (-1.15, 0.895, 0.239),
+            (1.15, 0.895, 0.239), (1.19, 0.72, 0.239),
+            (self.front - 0.192, 0.72, 0.278),
+        ]
+
+        def point(i, side, top):
+            x, half, z = sections[i]
+            return (x, side * half, z + 0.06 * top)
+
+        for side in (-1, 1):
+            body.grid("Trim", range(len(sections)), [0, 1], lambda i, v: point(i, side, v), (0, side, 0))
+            body.grid("Trim", [-1, 1], [0, 1], lambda s, v: point(0 if side < 0 else -1, s, v), (side, 0, 0))
+        for top in (0, 1):
+            body.grid("Trim", range(len(sections)), [-1, 1], lambda i, s: point(i, s, top), (0, 0, 2 * top - 1))
+
     def make(self):
         body, trim = Skin(), Skin()
         doors = {1: Skin(), 2: Skin()}
@@ -640,30 +690,34 @@ class Van:
                     radius=self.r,
                     lift=self.waist - 0.939,
                 )
-            body.tube(
-                "DoorSeam",
-                [self.bonnet(t, s * (0.862 - 0.218 * smooth(t))) + Vector((0, 0, 0.003)) for t in steps(17)],
-                0.0035,
-                5,
-            )
-        body.grid(
-            "Paint", steps(14), [math.sin(math.pi * (t - 0.5)) for t in steps(32)], self.bonnet, (0, 0, 1)
-        )
+
+            def shut(t):
+                q = 0.825 - 0.269 * smooth(t) if self.large else 0.862 - 0.218 * smooth(t)
+                return self.bonnet(t, s * q) + Vector((0, 0, 0.003))
+
+            body.tube("DoorSeam", [shut(t) for t in steps(17)], 0.0035, 5)
+        qs = [math.sin(math.pi * (t - 0.5)) for t in steps(NOSE_STEPS if self.large else 32)]
+        body.grid("Paint", steps(14), qs, self.bonnet, (0, 0, 1))
+        end, span = (1, 0.556) if self.large else (0.937, 0.647)
         body.tube(
             "DoorSeam",
-            [self.bonnet(0.937, 0.647 * (2 * t - 1)) + Vector((0, 0, 0.003)) for t in steps(20)],
+            [self.bonnet(end, span * (2 * t - 1)) + Vector((0, 0, 0.003)) for t in steps(20)],
             0.003,
             5,
         )
         self.roof(body)
         self.cab(body, doors)
         self.load_box(body, doors)
+        if self.large:
+            self.undertray(body)
         mount = front_fittings(self, body, trim)
         back_fittings(self, body, trim)
         root = finish(
             self.name, body, trim, doors, mount, [(self.hinge, 0.99492162 if self.large else 0.8964073)]
         )
         root["cabHeader"] = [self.header - 0.022, self.high + 0.016]
+        if self.large:
+            root["undertray"] = True
         return root
 
 

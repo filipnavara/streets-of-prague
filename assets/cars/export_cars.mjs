@@ -86,7 +86,7 @@ for (const { name, extras } of vehicles) {
     }));
     cabin.name = name + '_cabin';
     scene.add(cabin);
-    if (name !== 'coupe') {
+    if (name !== 'coupe' && !root.userData.undertray) {
       // The other cars rely on a floor supplied at runtime. Stay within
       // the wheel tubs and behind the tapered bumper corners.
       const { min, max } = new Box3().setFromObject(root, true);

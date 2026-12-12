@@ -544,7 +544,8 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - Both panel vans (`cars/cargo.py` and `cars/cargo_ends.py`) are original Blender models.
   The [Volkswagen Caddy Cargo drawing](https://www.volkswagen-vans.co.uk/idhub/content/dam/onehub_nfz/importers/gb/downloads/brochures/caddy-cargo/caddy-cargo-brochure.pdf#page=21)
   and [Ford Transit Custom L2H2 specifications](https://www.ford.nl/content/dam/guxeu/nl/documents/feature-pdfs/FT-ford_transit_custom.pdf#page=7)
-  informed the proportions of the cab, load box and roof.
+  informed the proportions of the cab, load box and roof. The front views in the
+  Ford brochure guided the high-roof van's bonnet, split air intakes and lamps.
 - The city car (`cars/pico.py` and `cars/pico_ends.py`) is an original Blender model.
   The [Škoda Citigo dimension drawing, page 4](https://cdn.skoda-storyboard.com/2019/11/TD-CITIGOe-iV-en.pdf#page=4)
   informed its short bonnet, tall rear opening and bumper proportions.

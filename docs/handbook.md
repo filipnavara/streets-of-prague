@@ -3131,7 +3131,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   car and how far up the bumper it is. The close models share panel and glazing tools in
   `assets/cars/coachwork.py`. The estate's long roof ends over a low loading lip, while
   the liftback has a sloping rear window and a raised edge above the number plate.
-  The full-size van has a raised roof and pressed steel rear doors. The compact van has
+  The full-size van has a raised roof and pressed steel rear doors. The bonnet meets
+  a recessed six-sided grille with the number plate on the bumper below it. Each
+  headlamp pairs a broad reflector with one outboard projector. The van’s GLB includes
+  a fitted floor (`undertray: true`) that clears the fog lamps. The compact van has
   asymmetric glazed doors and a rear wiper. Both have a load partition, a sliding-door
   track and a ribbed roof. Only the cab doors open. The GLB stores the fore-aft position
   and height of the windscreen header in `cabHeader` for the mirror and visors.

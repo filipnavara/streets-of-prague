@@ -613,7 +613,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   // and engine bay, including on the distant body used by overturned wrecks.
   const { L, W } = TYPES[accessoryBody];
   const floor = (base.userData.cabinLayout as number[] | undefined)?.[3] ?? 0.36;
-  if (type !== 'coupe' && !coachwork) { // The coupé and close sedan include shaped undertrays.
+  if (type !== 'coupe' && !coachwork && !replacement?.shell.userData.undertray) {
     const underside = new THREE.BoxGeometry(L - 0.32, 0.08, W - 0.30);
     underside.deleteAttribute('uv');
     underside.translate(0, floor - 0.06, 0);
