@@ -25,12 +25,11 @@ from statuary import sweep
 SITE = ("vinohradska-vodarenska-vez", "Vinohradská vodárenská věž", "6-2", [107128], (-1180.85, 1730.92), 0.42, 268.19)
 
 
-def clock_dial():
+def clock_dial(face=(228, 223, 206), ink=(39, 43, 42)):
     """Draw the Roman chapter ring with radial strokes and serifs, independent of system fonts."""
     size = 512
-    im = Image.new("RGB", (size, size), (228, 223, 206))
+    im = Image.new("RGB", (size, size), face)
     d = ImageDraw.Draw(im)
-    ink = (39, 43, 42)
     for r, width in [(250, 5), (233, 2), (153, 2), (93, 2)]:
         d.ellipse((256 - r, 256 - r, 256 + r, 256 + r), outline=ink, width=width)
     for i in range(60):

@@ -1,4 +1,4 @@
-import type { Group } from 'three';
+import type { Group, Mesh } from 'three';
 import type { Scenario } from '../src/testkit.ts';
 
 export default {
@@ -9,6 +9,7 @@ export default {
         heightAt(x: number, y: number): number; cellAt(x: number, y: number, level: number, z: number): number };
     };
     const sites = [
+      { id: 'jindrisska-vez', mesh: 'Jindřišská_věž', at: [50.085117801, 14.4300686], offset: [-.374, -.39], top: 260.48 },
       { id: 'muzeum', mesh: 'Národní_muzeum', at: [50.078947082, 14.430868794], offset: [-13.43, 16.03], top: 281.1 },
       { id: 'zizkov', mesh: 'Žižkov_Television_Tower', at: [50.081035, 14.451140], offset: [-5.62, -1.89], top: 475.4 },
       { id: 'prumyslovy-palac', mesh: 'Průmyslový_palác', at: [50.106573, 14.429849], offset: [12.6, -29], top: 240 },
@@ -29,6 +30,26 @@ export default {
       // downloaded and the replacement collision is being prepared.
       while (!model?.parent?.parent && performance.now() < until) await t.frames(2);
       t.check(site.id + ' rooftop', Math.abs(summit() - site.top) < 2, { elevation: summit() });
+      if (site.id === 'jindrisska-vez' && model) {
+        const mesh = model.getObjectByName(site.mesh) as Mesh;
+        const positions = mesh.geometry.getAttribute('position');
+        const hands = mesh.userData.clockHands;
+        t.check('two hands on each of four dials', hands.length === 8);
+        for (const [time, minute] of [['17:37', 337], ['00:00', 0]] as const) {
+          t.time(time);
+          await t.frames(3);
+          for (const { first, count, period, pivot: [px, py, pz], right: [dx, dz] } of hands) {
+            let radius = 0, angle = 0;
+            for (let i = first; i < first + count; i++) {
+              const u = (positions.getX(i) * mesh.scale.x - px) * dx + (positions.getZ(i) * mesh.scale.x - pz) * dz;
+              const v = positions.getY(i) * mesh.scale.x - py;
+              if (Math.hypot(u, v) > radius) { radius = Math.hypot(u, v); angle = Math.atan2(u, v); }
+            }
+            t.check('clock at ' + time + ' hand ' + first, radius > .9 && Math.cos(angle - 2 * Math.PI * minute / period) > .99999);
+          }
+        }
+        t.time('14:00');
+      }
       if (site.id === 'muzeum' && model) {
         // Follow both flights to their shared landing and up to the doors.
         // The middle landing used to drop a metre where the flight ended.

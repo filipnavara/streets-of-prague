@@ -24,6 +24,7 @@ import national_technical_library
 import emauzy_church
 import congress_centre
 import airport
+import jindrisska_vez
 import barrandovske_terasy
 import branicky_pivovar
 import jinonice
@@ -277,4 +278,5 @@ if __name__ == "__main__":
     sites.append(emauzy_church.build(crs))
     sites.append(congress_centre.build(crs))
     sites.extend(airport.build(crs))
+    sites.append(jindrisska_vez.build(crs))
     (HERE / "placement.json").write_text(json.dumps(sites, separators=(",", ":")) + "\n", encoding="utf-8")

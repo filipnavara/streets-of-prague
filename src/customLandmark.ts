@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import proj4 from 'proj4';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { registerTowerClock } from './streetClockHands.ts';
 import castle from '../assets/prague-castle/placement.json' with { type: 'json' };
 import city from '../assets/city-landmarks/placement.json' with { type: 'json' };
 import monuments from '../assets/square-monuments/placement.json' with { type: 'json' };
@@ -80,6 +81,7 @@ const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHo
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set([
+  'jindrisska-vez',
   'muzeum',
   'congress-centre',
   'letohradek-kinskych',
@@ -322,6 +324,9 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
   scene.position.set(x, model.elevation - (index.iprRef ?? 180), -y);
   scene.rotation.y = turn;
   const root = scene.children[0];
+  if (root instanceof THREE.Mesh && root.userData.clockHands) {
+    registerTowerClock(root.geometry, root.scale.x, root.userData.clockHands);
+  }
   const floor = root.userData.walkingFloor as LandmarkFloor | undefined;
   if (floor) {
     const c = Math.cos(turn), s = Math.sin(turn);

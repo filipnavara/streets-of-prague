@@ -9,6 +9,44 @@ interface ClockHead {
 const heads: ClockHead[] = [];
 let minute = 0;
 
+interface TowerHand {
+  first: number;
+  count: number;
+  period: number;
+  pivot: [number, number, number];
+  right: [number, number];
+}
+
+// The GLB keeps the hands at noon, together at the end of the position stream.
+// Always turn the original offsets to avoid accumulating quantization error.
+const towers: (() => void)[] = [];
+export function registerTowerClock(geometry: BufferGeometry, scale: number, hands: TowerHand[]) {
+  const pos = geometry.getAttribute('position');
+  const buffer = 'data' in pos ? pos.data : pos;
+  const stride = 'data' in pos ? pos.data.stride : pos.itemSize;
+  const dials = hands.map(({ first, count, period, pivot, right: [dx, dz] }) => {
+    const [x, y, z] = pivot.map(v => v / scale);
+    const offsets = Array.from({ length: count }, (_, i) => [
+      (pos.getX(first + i) - x) * dx + (pos.getZ(first + i) - z) * dz, pos.getY(first + i) - y,
+    ]);
+    return () => {
+      const angle = minute * 2 * Math.PI / period, c = Math.cos(angle), s = Math.sin(angle);
+      offsets.forEach(([u, v], i) => {
+        const across = c * u + s * v;
+        pos.setXYZ(first + i, x + dx * across, y - s * u + c * v, z + dz * across);
+      });
+    };
+  });
+  const update = () => {
+    for (const turn of dials) turn();
+    buffer.clearUpdateRanges();
+    buffer.addUpdateRange(hands[0].first * stride, (pos.count - hands[0].first) * stride);
+    buffer.needsUpdate = true;
+  };
+  towers.push(update);
+  update();
+}
+
 // The last two quads on each face are the hour and minute hands. Rotate them in the
 // dial's own plane, then turn the dial outwards. All instances share these vertices.
 const outline = [[-1, 1], [-1, 0], [1, 1], [-1, 0], [1, 0], [1, 1]];
@@ -44,4 +82,5 @@ export function setStreetClockTime(secondsOfDay: number) {
   if (minute === next) return;
   minute = next;
   for (const head of heads) setHands(head);
+  for (const update of towers) update();
 }

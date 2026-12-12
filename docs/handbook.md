@@ -2083,6 +2083,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   Rebuild with `uv run --project pipeline python assets/national-museum/build.py`.
   [National Museum credits](../assets/SOURCES.md#national-museum)
 
+  Jindřišská věž has a slate roof, a copper gallery and four clock faces
+  that follow the game time. In the GLB, each entry in the node’s
+  `clockHands` array gives the first vertex, count, pivot in metres after
+  node scale, horizontal right vector (X, Z) and period in minutes.
+  Rotate the hands clockwise from noon. Rebuild just the tower with
+  `uv run --project pipeline python assets/city-landmarks/jindrisska_vez.py`.
+  [Tower credits](../assets/SOURCES.md#jindřišská-věž)
+
   On Petřín, the lattice lookout tower has two observation galleries, spiral
   stairs and an entrance pavilion on eight supports. Mánes spans the channel
   beside the Šítkov water tower on five open bays, with the gallery roof and

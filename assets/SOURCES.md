@@ -137,6 +137,18 @@ The public observatory follows IPR Praha’s building `_15128` on sheet `BD3_Kra
 
 The château follows IPR Praha’s CityGML building `_118463` on sheet `BD3_Prah_6-2`. The central flight follows the mapped path from the square. Photographs guided the stepped gables, entrance balcony, lantern and terrace balustrade. The small ornaments and courtyard windows are approximations. The material textures are procedural. [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [OpenStreetMap building](https://www.openstreetmap.org/way/32609520) · [Prague City Tourism](https://prague.eu/en/objevujte/rangherka-heroldovy-sady/) · [Front and terrace photographs](https://praguebestplaces.com/rangherka-herold-park/)
 
+## Jindřišská věž
+
+The tower follows [IPR Praha’s city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model),
+sheet `BD3_Prah_6-1`, building `_85683` ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+and [OpenStreetMap way 1175034425](https://www.openstreetmap.org/way/1175034425).
+[Prague City Tourism](https://prague.eu/en/objevujte/jindrisska-tower-jindrisska-vez/)
+gives the height including the finial. Photographs of the
+[tram approach](https://www.expats.cz/czech-news/article/prague-archdiocese-plans-to-buy-1-000-flats-to-rent-out)
+and [side elevation](https://commons.wikimedia.org/wiki/File:Praha-Nov%C3%A9_M%C4%9Bsto_-_Jind%C5%99i%C5%A1sk%C3%A1_v%C4%9B%C5%BE.jpg)
+guided the louvres and copper galleries. The masonry, banners, clock faces
+and other surface details were drawn in code.
+
 ## Vršovická vodárna at Zelená liška
 
 The tower’s stone base follows OpenStreetMap way 126907728. The roof and tank heights come from IPR Praha’s CityGML building `_150034` on sheet `BD3_Prah_6-3`. Exterior photographs guided the eight buttresses, glazed brickwork, entrance arch, portholes and roof lantern. The materials and simplified heraldic shield were drawn for the game. [OpenStreetMap footprint](https://www.openstreetmap.org/way/126907728) · [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) · [Survey licence, CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Open House Praha photographs](https://www.openhousepraha.cz/2025/10/02/nad-zemi-i-pod-zemi-zapisky-z-koterovy-vodarny/) · [Tower entrance photograph](https://www.regiontourist.cz/uploads/what_to_do/1458/koterova-vez-praha-michle1202.jpg)
