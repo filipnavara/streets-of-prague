@@ -259,10 +259,31 @@ the street's height:
   as the deck's (`deck_shape`). `deck_ends` keeps the same strips from `under_decks`;
 - the mesh holds the city pass under the same strips (`abutments` in `tin_tiles.held_patches`),
   and a street on IPR's deck isn't marked `overCutting`, so its landings are held as any
-  bridge's (`OnLevels.over_ipr`).
+  bridge's (`OnLevels.over_ipr`);
+- each end reaches out to where both the bare-earth LiDAR and the terrain model are back
+  within `IPR_JOIN` of the deck. The terrain model is what the ground's mesh is made from:
+  where only the LiDAR was back up, the mesh was still climbing out of the hollow in the
+  metre past the deck, a 0.7 m dip at Poděbradská and the deck's end showing as a step
+  across Počernická (December 2026).
 
 At Strakonická the 0.7 m sag before the deck, the 21 % lean and the 0.68 m step went, and
 the pits in the street before the deck's end with them. What's left is a thin line where
 the deck's edge shows a few centimetres above the carriageway, which the game draws a
 kerb's height under the terrain, and the gap between the two carriageways' decks, where
 the ground under the bridge shows as it does in reality.
+
+What the full build of 12 December 2026 (tfix22) showed at the new decks, and the rules
+that came of it:
+
+- no deck where one of the map's tunnels crosses under the stretch. The hollow under IPR's
+  deck there is the map's own underpass, which the tunnel's levels already draw, and the
+  street stays on the ground over it. A deck at Řeporyjská and Radlická covered the
+  underpass's stairwells with paving, and Štěrboholská spojka stood on a slab 20 m wide over
+  a footway's tunnel. The build prints each as `over the map's underpass, on the ground`;
+- a path at the junction whose ends on the deck carry on down off it, by the paths it meets
+  there (`_runs_down`), is under the deck and not on it. Počernická's underpass, which the
+  map doesn't call a tunnel, went up onto the deck between its stairwells as a slab over
+  the stairwell in the middle of the street;
+- crash barriers along a street on such a deck stand on the deck (`barrier_levels`): the
+  street is no bridge in the map and carries only its `levels`, and the barriers had stayed
+  on the ground, dipping into the hollow. `check-bridge-decks.mjs` walks these streets too.

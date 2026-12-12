@@ -99,6 +99,37 @@ class IprBridges(unittest.TestCase):
         self.assertTrue(on.over_ipr({"pts": [[0, -60], [0, 60]]}))
         self.assertFalse(structures.OnLevels([{**b, "level": 1, "ipr": False}], {}).over_ipr({"pts": [[0, -60], [0, 60]]}))
 
+    def test_street_over_the_map_s_own_underpass_stays_on_the_ground(self):
+        # A footway's tunnel under the street, across the trench: the hollow is the map's
+        # underpass, which the tunnel's levels draw (Řeporyjská, Štěrboholská spojka).
+        tunnel = {"kind": "tunnel", "pts": [[-30, 0], [30, 0]]}
+        got = structures.ipr_bridges([tunnel], {"a": street("a", [[0, -60], [0, 60]])}, trench(5), deck(-8, 8, -7, 7, 240.0))
+        self.assertEqual(got, [])
+
+    def test_path_between_stairwells_under_the_deck_stays_under(self):
+        # A footway across the street under its deck, from one stairwell to the other: both
+        # its ends are on the deck's footprint, and the paths it meets carry on down into
+        # the trench (Počernická's underpass, which the map doesn't call a tunnel).
+        across = {"id": "x", "hw": "footway", "width": 2.0, "pts": [[-6, 0], [6, 0]]}
+        down = [{"id": f"d{k}", "hw": "footway", "width": 2.0, "pts": [[k * 6, 0], [k * 30, 0]]} for k in (-1, 1)]
+        got = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, trench(5), deck(-8, 8, -7, 7, 240.0), (), [across, *down])
+        self.assertEqual([w["hw"] for w in got], ["tertiary"])
+        # A crossing on top, meeting the pavements on along the deck, goes up with it.
+        pavements = [{"id": f"v{k}", "hw": "footway", "width": 2.0, "pts": [[k * 6, -30], [k * 6, 30]]} for k in (-1, 1)]
+        got = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, trench(5), deck(-8, 8, -7, 7, 240.0), (), [across, *pavements])
+        self.assertIn([[-6.0, 0.0], [6.0, 0.0]], [w["pts"] for w in got if w["hw"] == "footway"])
+
+    def test_deck_reaches_out_to_where_the_terrain_model_is_back_up(self):
+        # The LiDAR has the street back at the deck's height right past the trench, the
+        # terrain model 2 m further out (its slope out of the hollow): the deck reaches to
+        # the terrain model's, not ending over its slope (Poděbradská, Počernická).
+        lidar = trench(5)
+        model = trench(5, half=7.0)
+        b = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, model, deck(-8, 8, -7, 7, 240.0), scan=lidar)[0]
+        ys = [p[1] for p in b["pts"]]
+        self.assertLessEqual(min(ys), -7)
+        self.assertGreaterEqual(max(ys), 7)
+
 
 if __name__ == "__main__":
     unittest.main()

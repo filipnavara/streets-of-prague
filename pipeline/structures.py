@@ -966,6 +966,9 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             ends[_node_key(p)].append(k)
     known = [LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]
     known_tree = STRtree(known) if known else None
+    # The map's own underpasses (see below).
+    under = [LineString(w["pts"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1]
+    under_tree = STRtree(under) if under else None
     rails = list(rails)
     rail_tree = STRtree(rails) if rails else None
     serial = iter(range(-2 * 10**9 - 1, -3 * 10**9, -1))  # (own ids, apart from cuttings')
@@ -1040,7 +1043,12 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
                 # have the street at the deck's height past where the deck really ends,
                 # and the ribbons fitted to the LiDAR dipped 2 m there, Strakonická.)
                 h2 = meet(p2[:, 0], p2[:, 1])
-                back = np.flatnonzero(h2 >= h_end - IPR_JOIN)
+                # (And the terrain model there too, which the ground's mesh is made from:
+                # where it was still on its way up out of the hollow, the street dipped 0.7 m
+                # in the metre past Poděbradská's deck, and the deck's end showed as a step
+                # across Počernická.)
+                g2 = ground(p2[:, 0], p2[:, 1])
+                back = np.flatnonzero((h2 >= h_end - IPR_JOIN) & ~(g2 < h_end - IPR_JOIN))
                 reach.append(float(d2[back[0]]) if len(back) else 0.0)
                 # (Over the 2 m from there: the first metre clear of the deck is often a
                 # cell half on its edge's drop, Strakonická's north end 0.7 m under the street.)
@@ -1057,6 +1065,14 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             if known_tree is not None and any(span.buffer(2.0).intersection(known[j]).length > 0.3 * span.length
                                               for j in known_tree.query(span.buffer(2.0))):
                 continue  # already on one of the map's bridges
+            # Not over one of the map's tunnels: the hollow under IPR's deck is the
+            # underpass the map already has, and the street stays on the ground over it, as
+            # the tunnel's levels draw it. A deck there covered the underpass's stairwells
+            # with paving at Řeporyjská and stood Štěrboholská spojka on a slab 20 m wide
+            # over a footway's tunnel (December 2026).
+            if under_tree is not None and any(span.intersects(under[j]) for j in under_tree.query(span)):
+                print(f"    over the map's underpass, on the ground: {edge.get('name') or edge.get('hw')} {span.length:.0f} m at ({xy[a][0]:.0f}, {xy[a][1]:.0f})")
+                continue
             half = edge["width"] / 2
             if any(f.hausdorff_distance(span) < 2.0 for f in found):
                 continue  # (the other way of a two-way street)
@@ -1118,6 +1134,8 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
         ztree = STRtree([f for f, _ in footprints])
         others = [e for e in edges if e["id"] not in used]
         others += [e for e in paths if len(e["pts"]) > 1 and not e.get("bridge") and not e.get("tunnel")]
+        every = [LineString(e["pts"]) for e in edges] + [LineString(e["pts"]) for e in paths if len(e["pts"]) > 1]
+        network = (STRtree(every), every)
         for e in others:
             line = LineString(e["pts"])
             if not line.intersects(zone):
@@ -1141,11 +1159,20 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             if len(on) < 2:
                 continue
             a, b = int(on[0]), int(on[-1])
-            # Out from each end that leaves the deck to where the ground is back at its height.
+            # A path with an end on the deck that carries on down off it, by the paths it
+            # meets there, is under it: Počernická's underpass, which the map doesn't call
+            # a tunnel, ran between its stairwells under the deck and went up onto it, a
+            # slab over the stairwell in the middle of the street (December 2026).
+            if any(_runs_down(Point(xy[i]), zs[i], line, network, zone, meet) for i in (a, b) if i in (0, len(ss) - 1)):
+                print(f"    under IPR's bridge, not on it (carries on down): {e.get('name') or e.get('hw')} ({e['id']})")
+                continue
+            # Out from each end that leaves the deck to where the ground is back at its height
+            # (the LiDAR's, and the terrain model's: see the stretches' ends above).
             T = meet(xy[:, 0], xy[:, 1])
-            while a > 0 and not (np.isfinite(T[a - 1]) and T[a - 1] >= zs[on[0]] - IPR_JOIN) and ss[on[0]] - ss[a - 1] <= IPR_REACH:
+            low = np.fmin(T, np.asarray(ground(xy[:, 0], xy[:, 1]), float))
+            while a > 0 and not (np.isfinite(low[a - 1]) and low[a - 1] >= zs[on[0]] - IPR_JOIN) and ss[on[0]] - ss[a - 1] <= IPR_REACH:
                 a -= 1
-            while b < len(ss) - 1 and not (np.isfinite(T[b + 1]) and T[b + 1] >= zs[on[-1]] - IPR_JOIN) and ss[b + 1] - ss[on[-1]] <= IPR_REACH:
+            while b < len(ss) - 1 and not (np.isfinite(low[b + 1]) and low[b + 1] >= zs[on[-1]] - IPR_JOIN) and ss[b + 1] - ss[on[-1]] <= IPR_REACH:
                 b += 1
             # (An end that leaves the deck and never meets its height is a way under it: the
             # path down in the hollow, or the street underneath.)
@@ -1167,6 +1194,33 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
                         "nodes": [next(serial) for _ in pts], "grade": flags, "on_ground": flags.copy()})
             print(f"    on IPR's bridge at its junction: {e.get('name') or hw} ({e['id']}), {span.length:.0f} m")
     return out
+
+
+IPR_DOWN = (1.5, 4.0)  # m along the paths meeting a path's end where _runs_down reads their ground
+
+
+def _runs_down(p, h, own, network, zone, meet):
+    """Whether the ways meeting `own` at its end `p` (on IPR's deck, at height `h`) all
+    carry on off the deck (`zone`) down at least IPR_MEET under it, IPR_DOWN m along them:
+    `own` is then a way under the deck, between the stairwells of an underpass the map
+    doesn't call one. `network`: (STRtree, lines) of the streets and paths."""
+    tree, lines = network
+    got = []
+    for j in tree.query(p.buffer(0.05)):
+        o = lines[j]
+        if o.equals(own) or o.distance(p) > 0.05:
+            continue
+        s = o.project(p)
+        for sign in (1, -1):
+            d = s + sign * np.array(IPR_DOWN)
+            if d.min() < 0 or d.max() > o.length:
+                continue
+            q = shapely.get_coordinates(shapely.line_interpolate_point(o, d))
+            if zone.contains(Point(q[-1])):
+                return False  # (on along the deck: a pavement, a crossing on top)
+            g = np.asarray(meet(q[:, 0], q[:, 1]), float)
+            got.append(bool(np.isfinite(g).any() and np.nanmax(g) < h - IPR_MEET))
+    return bool(got) and all(got)
 
 
 DECK_ROADS = ("road", "sett", "trambed")
