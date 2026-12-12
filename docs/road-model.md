@@ -287,3 +287,27 @@ that came of it:
 - crash barriers along a street on such a deck stand on the deck (`barrier_levels`): the
   street is no bridge in the map and carries only its `levels`, and the barriers had stayed
   on the ground, dipping into the hollow. `check-bridge-decks.mjs` walks these streets too.
+
+What a Street View picture of Poděbradská over the Rokytka showed against the game (December
+2026), and the rules that came of it:
+
+- tram tracks between twin carriageways go up too. Poděbradská's run 7–9 m from each
+  carriageway's middle, outside the street's half width that the search looked in. Out to
+  IPR's deck's half width plus 2 m, a track running along the stretch goes up where IPR's
+  faces carry most of it (`IPR_ON_FACES`) at the deck's height (`_on_faces`);
+- the deck has the street's grass and track bed as well as its carriageway and pavements:
+  `deckSurface` gains `ballast` (the tram's bed) and `grass` (verges, lawns and the like,
+  where nothing else is), and the game paints them before the pavements and the road. A
+  side of the deck whose surfaces reach within 3 m of it gets railings, not a parapet;
+- the ground under such a deck loses the street's surfaces (`ipr_clear_under`): its
+  carriageways, pavements and track bed had lain draped down the hollow. Only where the deck
+  stands at least `IPR_CLEAR_DROP` (1 m) over the ground; what passes under on the ground
+  keeps its own strip. What is taken off is bare earth (`cover_dirt`), since a verge put
+  grass blades through the road at the deck's ends. `layers.py` and `window.py` read the
+  deck's height over the ground from the terrain's lattices. The turn arrows (`turnArrows`
+  in `src/ground.ts`) skip a street's stretch on a deck: they lay on the ground under it;
+- a side of the deck across a street or a tram track on it is the deck's end, at any angle
+  short of running along it (that deck crosses the Rokytka at 45° to the street). A low lip
+  with railings had stood across the carriageways there, and the end's face, 0.6 m deep,
+  showed through the ground's hole for the deck as a band. The face now reaches down only to
+  the ground just outside (`END_OUT`, `END_TUCK`).
