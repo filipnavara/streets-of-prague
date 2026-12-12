@@ -2910,8 +2910,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   at each stop you ride to, as on a tram: the bus waits there for your answer. Nobody
   parks at a bus stop: parking keeps the kerb clear from a bus's length behind the stop to
   just past it (`busStopZones`, asked by the tiles' parking through `world.noParking`).
-- **Lorries.** Box trucks and articulated lorries (built from boxes in `src/car.ts`, like the
-  bus) use only the motorways and, further than 6.5 km from the Old Town Square, the trunk and
+- **Lorries.** Box trucks and articulated lorries use only the motorways and,
+  further than 6.5 km from the Old Town Square, the trunk and
   primary roads (the suburbs with the depots and warehouses); they never appear in the
   centre or in parking spaces, and one that turns onto another kind of street is removed.
   They are slow to pick up speed and swing wide in the bends.
@@ -3157,6 +3157,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   multiply by the linear vertex colours for the baked shading. The lamp and plate
   materials remain separate. Drivers, registration characters and live instrument
   graphics come from the game and are omitted from this export.
+  Run `node assets/cars/export_commercial.mjs /tmp/prague-commercial` for the
+  two buses, two lorries, dustcart, fire engine and ambulance. Their assembly code
+  lives in `src/commercialBodies.ts`. The exporter uses ImageMagick 7 to embed
+  the two service liveries as PNGs. For bus doors, rotate each door group around
+  its local Y axis by the stored `openAngleY` in radians. Live route boards,
+  occupants and flashing lights are separate from the body. The `_PAINTED`
+  vertex attribute marks tintable panels (1), headlamps (2 and 4) and tail lamps
+  (6 and 8). The exported colours already include the default paint.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
   Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
   from a Blender script. Each close body has a separate generator.

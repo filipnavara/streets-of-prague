@@ -1,8 +1,7 @@
 // Low-floor Prague city buses. +x is the front, +z the boarding side.
 import * as THREE from 'three';
-import type { VehicleBuilder } from './car.ts';
 import { drivingPosition } from './commercialCab.ts';
-import { pane, strut, type Point3 } from './vehicleFittings.ts';
+import { pane, strut, type Point3, type VehicleBuilder } from './commercialGeometry.ts';
 import { letteringGeometry } from './vehicleLettering.ts';
 
 const ivory = '#e9e7dd', seal = '#252a2d', glass = '#283a41', bumper = '#555d60';

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { pane, strut, type Point3 } from './vehicleFittings.ts';
+import { pane, strut, type Point3 } from './commercialGeometry.ts';
 
 interface Builder {
   setSeat(x: number, pelvis: number, z: number, roof: number): void;
