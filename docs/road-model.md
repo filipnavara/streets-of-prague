@@ -218,6 +218,18 @@ or on an IPR bridge are 106 places 60 m apart: 32 on an IPR bridge the map has a
 (production: 7 in all), 50 lifted, 55 sunk. Most places on either map have the road and
 its side on the scan: banks and walls that are there.
 
+Most of the sunk ones weren't. Of 141 places with the road's edge over 1 m under the scan
+that production doesn't have (12 December, any size), 110 have the street's middle on the
+LiDAR: a level road whose mapped width reaches 1–2 m onto the bank beside it (Jeřabinová's
+carriageway is flat at 291.9 m to 1.5 m right of its line, the bank 4 m higher by 3 m,
+OSM's kerb at 3.75 m). Production's edges rode up such banks with the 4 m lattice. The check
+now reads the middle too and calls these "road on the scan, its mapped edge on a bank
+beside it". Of the rest, ten are where the LiDAR is over IPR's surface model, an older
+or wrong scan: at Huppnerova (50.0915, 14.2973), a new street, the LiDAR has a hump 8 m
+over the surface model's 372 m, production follows it and the beta's ribbon is halfway
+down. Chilská by the D1 drops 6 m: production over 5 m, a cliff, the beta over 20 m, under
+a flat scan. Over the hard limit, sunk roads are 17 on the beta, 2 on production.
+
 
 The decks: `structures.ipr_bridges` (`ipr_terrain.py --no-ipr-bridges` to compare) puts a
 car street the map has on the ground onto a bridge of its own where IPR's bridge faces run

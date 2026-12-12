@@ -373,7 +373,9 @@ function touchesPatch(e) {
 // mapped wall's and only counted; the rest is what nothing explains. Each place over the
 // flag is looked up in the LiDAR and IPR's bridge model: whether the road there is on a
 // deck the map has as ground (Sekaninova over Na Slupi), lifted off the scan without one,
-// or on it, and whether the pavement is on the scan.
+// or on it, and whether the pavement is on the scan. A road edge under the scan whose
+// street's middle is on it is a level road whose mapped width reaches onto a bank (110
+// of the 141 places new on the beta in December 2026; Jeřabinová), not a sunk road.
 if (args.pavements) {
   const EVERY = 2, DS = 0.5, REACH = 6, FIND = 1.5; // m along; m across; how far out from the kerb; how far past OSM's kerb the carriageway may still reach
   const PFLAG = { kerb: 0.3, jump: 0.25, slope: 15 }, PLIMIT = { kerb: 1, jump: 1, slope: 40 };
@@ -422,7 +424,7 @@ if (args.pavements) {
             if (Math.abs(v) > PFLAG[kind]) tot[kind][0]++;
             if (Math.abs(v) > PLIMIT[kind]) tot[kind][1]++;
             if (places.length) notePlace(places, kind, v, px, py, e);
-            if (Math.abs(v) > PFLAG[kind]) finds.push({ kind, v: +v.toFixed(2), x: px, y: py, rx, ry, hr, hp: got[got.length - 1][1], fx: got[got.length - 1][3], fy: got[got.length - 1][4], street });
+            if (Math.abs(v) > PFLAG[kind]) finds.push({ kind, v: +v.toFixed(2), x: px, y: py, rx, ry, hr, hp: got[got.length - 1][1], fx: got[got.length - 1][3], fy: got[got.length - 1][4], mx: x, my: y, hm: groundAt(x, y), street });
           };
           note('kerb', got[0][1] - hr, got[0], sideAt(rx, ry) !== got[0][2]);
           let worst = null;
@@ -454,19 +456,22 @@ if (args.pavements) {
   if (scanOn && kept.length) {
     const work = mkdtempSync(join(tmpdir(), 'pave-scan-')), pin = join(work, 'points.f32'), pout = join(work, 'heights.f32');
     try {
-      const tri = new Float32Array(6 * kept.length);
-      kept.forEach((f, q) => tri.set([f.rx, f.ry, f.hr + REF, f.fx, f.fy, f.hp + REF], 6 * q));
+      const tri = new Float32Array(9 * kept.length);
+      kept.forEach((f, q) => tri.set([f.rx, f.ry, f.hr + REF, f.fx, f.fy, f.hp + REF, f.mx, f.my, f.hm + REF], 9 * q));
       writeFileSync(pin, tri);
       const run = spawnSync('uv', ['run', 'python', 'scan_heights.py', index.area || area, pin, pout, '--lidar', SCAN],
         { cwd: join(root, 'pipeline'), stdio: ['ignore', 'inherit', 'inherit'] });
       if (run.status !== 0) throw new Error(`scan_heights.py failed (${run.status ?? run.error})`);
       const raw = readFileSync(pout), got = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
       kept.forEach((f, q) => {
-        const road = f.hr + REF - got[4 * q], deck = got[4 * q + 1], pave = f.hp + REF - got[4 * q + 2];
+        const road = f.hr + REF - got[6 * q], deck = got[6 * q + 1], pave = f.hp + REF - got[6 * q + 2], middle = f.hm + REF - got[6 * q + 4];
         f.roadOffScan = Number.isFinite(road) ? +road.toFixed(1) : null;
         f.paveOffScan = Number.isFinite(pave) ? +pave.toFixed(1) : null;
+        f.middleOffScan = Number.isFinite(middle) ? +middle.toFixed(1) : null;
         f.why = Number.isFinite(deck) && Math.abs(f.hr + REF - deck) < 1 ? 'road on an IPR bridge the map has as ground'
-          : road > SCAN_FAR ? 'road lifted off the scan' : road < -SCAN_FAR ? 'road sunk below the scan'
+          : road > SCAN_FAR ? 'road lifted off the scan'
+            : road < -SCAN_FAR && Math.abs(middle) <= SCAN_FAR ? 'road on the scan, its mapped edge on a bank beside it'
+            : road < -SCAN_FAR ? 'road sunk below the scan'
             : Math.abs(pave) > SCAN_FAR ? 'its side off the scan' : 'both on the scan';
       });
     } finally { rmSync(work, { recursive: true, force: true }); }
@@ -494,7 +499,7 @@ if (args.pavements) {
   for (const f of kept.slice(0, worstN)) {
     const [lat, lon] = toWgs(f.x, f.y);
     console.log(`  ${f.kind.padEnd(5)} ${String(f.v).padStart(7)}${f.kind === 'slope' ? ' %' : ' m'}  ${lat},${lon}  ${f.street}`
-      + (f.why ? `  [${f.why}; road ${f.roadOffScan ?? '?'} m, side ${f.paveOffScan ?? '?'} m off the scan]` : ''));
+      + (f.why ? `  [${f.why}; road ${f.roadOffScan ?? '?'} m (middle ${f.middleOffScan ?? '?'} m), side ${f.paveOffScan ?? '?'} m off the scan]` : ''));
   }
   if (PLACES.length) {
     console.log('\nThe reported places (worst within their radius):');
@@ -504,7 +509,7 @@ if (args.pavements) {
     }
   }
   if (args.save) writeFileSync(args.save, JSON.stringify({ built: index.built, totals: tot,
-    places: kept.map(({ rx, ry, fx, fy, ...f }) => ({ ...f, at: toWgs(f.x, f.y), x: +f.x.toFixed(1), y: +f.y.toFixed(1), hr: +f.hr.toFixed(2), hp: +f.hp.toFixed(2) })),
+    places: kept.map(({ rx, ry, fx, fy, mx, my, hm, ...f }) => ({ ...f, at: toWgs(f.x, f.y), x: +f.x.toFixed(1), y: +f.y.toFixed(1), hr: +f.hr.toFixed(2), hp: +f.hp.toFixed(2) })),
     reported: PLACES.map((p) => ({ name: p.name, worst: p.worst })) }));
   process.exit(0);
 }
