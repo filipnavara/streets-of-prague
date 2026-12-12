@@ -1379,7 +1379,9 @@ The metro ride uses its overhead cutaway camera.
   `scenarios/ambulance.ts`).
   From the pavement you can see the seats and steering wheel through the ambulance windows.
   Its street model carries the Prague service lettering, ECG trace and reflective checks
-  (artwork in `assets/cars/prague-ambulance.svg`). The overhead camera uses the simpler roof model.
+  (artwork in `assets/cars/prague-ambulance.svg`). Its side graphics use a
+  single row of triangles between the wheel cutouts and the roof. The body and
+  glass share an indexed mesh. The overhead camera uses the simpler roof model.
 - **Dustcarts.** Within about 6 km of the Old Town Square, from 5:00 to 23:00, two
   dustcarts are out on their rounds near you (three between 6:00 and 12:00). Each keeps
   to the side streets at about 20 km/h, with its amber lamps flashing and two dustmen riding on the

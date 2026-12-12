@@ -57,11 +57,15 @@ function surface(cols: number, rows: number, at: (u: number, v: number) => Point
 
 export function ambulanceStreet(add: Add) {
   const shell = (colour: string, g: THREE.BufferGeometry) => add(g, colour, 0, 0, 0);
-  const mould = (colour: string, x: number, y: number, z: number, length: number, height: number, width: number, radius: number) =>
-    add(new RoundedBoxGeometry(length, height, width, radius >= 0.05 ? 2 : 1, radius), colour, x, y, z);
+  const mould = (colour: string, x: number, y: number, z: number, length: number, height: number, width: number, radius: number) => {
+    // Thin hinges, stripes and tread bars do not need 108 triangles apiece.
+    const g = radius <= .014 ? new THREE.BoxGeometry(length, height, width)
+      : new RoundedBoxGeometry(length, height, width, radius >= .09 ? 2 : 1, radius);
+    add(g, colour, x, y, z);
+  };
   const tube = (colour: string, radius: number, pts: Point[]) => {
     const curve = new THREE.CatmullRomCurve3(pts);
-    shell(colour, new THREE.TubeGeometry(curve, pts.length === 2 ? 1 : pts.length * 3, radius, 8, false));
+    shell(colour, new THREE.TubeGeometry(curve, pts.length === 2 ? 1 : pts.length > 10 ? 22 : pts.length * 2, radius, 6, false));
   };
   const panel = (colour: string, cols: number, rows: number, at: (u: number, v: number) => Point, reverse = false) =>
     shell(colour, surface(cols, rows, at, reverse));
@@ -111,7 +115,7 @@ export function ambulanceStreet(add: Add) {
       const windowBand = low === 8;
       const heightAt = (v: number) => cabSections[low + Math.round(v * (high - low))][0];
       const noseBand = (from: number, to: number, colour: string, isGlass = false) => {
-        const g = surface(16, high - low, (u, v) => {
+        const g = surface(to - from > .52 ? 14 : 3, high - low, (u, v) => {
           const p = noseAt(heightAt(v), THREE.MathUtils.lerp(from, to, u));
           p.z *= side;
           return p;
@@ -119,7 +123,7 @@ export function ambulanceStreet(add: Add) {
         if (isGlass) glaze(g); else shell(colour, g);
       };
       const flank = (from: number, to: number, colour: string, isGlass = false, bumperEdge?: 'before' | 'after') => {
-        const g = surface(windowBand ? 8 : 48, high - low, (u, v) => {
+        const g = surface(bumperEdge === 'before' ? 36 : 3, high - low, (u, v) => {
           const y = heightAt(v), [, nose, width, r] = section(y);
           // The moulded bumper meets the wing behind the headlight, sharing
           // the exact edge vertices so neither yellow nor black shows through.
@@ -141,7 +145,10 @@ export function ambulanceStreet(add: Add) {
           noseBand(0, lampStart, colour);
           noseBand(lampEnd, 1, colour);
           panel(colour, 24, high - low, (t, v) => {
-            const y = below ? Math.min(heightAt(v), lampBottom(t)) : Math.max(heightAt(v), lampTop(t));
+            // Keep each intermediate row clear of the lens edge. Clamping
+            // several rows to it creates coincident vertices with zero normals.
+            const y = below ? Math.min(heightAt(v), lampBottom(t) - (1 - v) * .075)
+              : Math.max(heightAt(v), lampTop(t) + v * .06);
             const p = noseAt(y, THREE.MathUtils.lerp(lampStart, lampEnd, t));
             p.z *= side;
             return p;
@@ -167,7 +174,7 @@ export function ambulanceStreet(add: Add) {
     });
   }
   // The moulding over the cab rises from the screen to the patient box.
-  panel(yellow, 32, 12, (u, v) => {
+  panel(yellow, 18, 8, (u, v) => {
     const t = 2 * u - 1;
     const nose = 1.635 - 0.115 * t * t;
     return point(THREE.MathUtils.lerp(nose, 0.735, v),
@@ -189,14 +196,14 @@ export function ambulanceStreet(add: Add) {
   for (const side of [-1, 1]) {
     const z = side * 0.44;
     mould('#505353', 1.19, 1.16, z, 0.56, 0.17, 0.53, 0.072);
-    const seat = new RoundedBoxGeometry(0.19, 0.64, 0.52, 2, 0.072).rotateZ(0.105);
+    const seat = new RoundedBoxGeometry(0.19, 0.64, 0.52, 1, 0.072).rotateZ(0.105);
     add(seat, '#454a4a', 1.03, 1.50, z);
     mould('#494d4c', 0.999, 1.91, z, 0.17, 0.21, 0.29, 0.069);
     mould('#85847a', 1.38, 2.26, z, 0.065, 0.10, 0.46, 0.025);
     tube('#373b3b', 0.014, [point(0.93, 1.83, z + side * 0.23), point(1.09, 1.26, z - side * 0.16)]);
   }
   const wheelCentre = point(1.74, 1.50, -0.43);
-  add(new THREE.TorusGeometry(0.173, 0.023, 8, 36).rotateY(Math.PI / 2).rotateZ(-0.31), '#242a2b', wheelCentre.x, wheelCentre.y, wheelCentre.z);
+  add(new THREE.TorusGeometry(0.173, 0.023, 6, 24).rotateY(Math.PI / 2).rotateZ(-0.31), '#242a2b', wheelCentre.x, wheelCentre.y, wheelCentre.z);
   mould('#303536', 1.74, 1.50, -0.43, 0.061, 0.108, 0.134, 0.027);
   for (const offset of [-0.16, 0.16]) tube(trim, 0.016, [wheelCentre, point(1.74, 1.50, -0.43 + offset)]);
   tube(trim, 0.017, [point(1.73, 1.49, -0.43), point(1.70, 1.34, -0.43)]);
@@ -209,15 +216,31 @@ export function ambulanceStreet(add: Add) {
 
   // The grille and lamp lenses bend round the same nose as the bonnet.
   const grille = (y0: number, y1: number, width: number, colour: string, offset: number) =>
-    panel(colour, 20, 6, (u, v) => {
+    panel(colour, 12, y1 - y0 < .1 ? 1 : 4, (u, v) => {
       const t = 2 * u - 1;
       const y = THREE.MathUtils.lerp(y0 + t * t * 0.018, y1 + t * t * 0.018, v);
       return front(y, t * (width + 0.085 * v), offset);
     }, true);
   // The Sprinter's black moulding fills the whole face below the lamps.
-  grille(0.533, 0.668, 0.55, seal, 0.031);
+  grille(.517, .714, .539, '#4b5051', .012);
+  grille(.532, .697, .531, '#171c1e', .018);
+  for (const z of [-.526, -.402, -.281, .281, .402, .526]) panel('#575c5a', 1, 2,
+    (u, v) => front(.548 + .136 * v, z - .008 + .016 * u, .023), true);
   grille(0.77, 1.142, 0.425, seal, 0.014);
   for (const y of [0.81, 0.919, 1.034]) grille(y, y + 0.024, 0.418 + (y - 0.81) * 0.22, '#53585b', 0.022);
+  // Satin leading edges on the grille and a narrow bumper return.
+  for (const y of [.821, .93, 1.045]) grille(y, y + .009, .428 + (y - .81) * .202, '#858d8d', .028);
+  grille(.728, .744, .583, '#5b6060', .029);
+  for (const k of [-1, 1]) {
+    const wrap = (u: number, v: number) => {
+      const p = noseAt(.748 + .087 * u + .018 * v, .53 + u * .47);
+      p.x += .009 * (1 - u); p.z = k * (p.z + .009 * u);
+      return p;
+    };
+    panel('#565c5c', 14, 1, wrap, k > 0);
+    for (const h of [.809, .919, 1.034]) panel('#777e80', 2, 1, (u,v) =>
+      front(h + .025 + v * .015, k * (.479 + (h-.809)*.206 + .036*u), .034), k > 0);
+  }
   mould('#202729', 3.047, 0.648, 0, 0.032, 0.127, 0.49, 0.010);
   print([232, 300, 140, 31], 1, 1, (u, v) => point(3.065, 0.599 + 0.101 * v, 0.230 - 0.46 * u));
   print([740, 306, 104, 85], 12, 8, (u, v) => front(1.302 + 0.054 * v, (1 - 2 * u) * 0.109, 0.010));
@@ -248,14 +271,24 @@ export function ambulanceStreet(add: Add) {
       };
       // Shallow flutes around the rim catch narrow highlights. The projector
       // has its own curved lens, set back inside the reflector mouth.
-      for (let facet = 0; facet < 20; facet++) {
+      for (let facet = 0; facet < 16; facet++) {
         const shade = ['#bec6c9', '#a2acb1', '#ced3d2', '#b0babf'][facet % 4];
-        panel(shade, 2, 4, (u, v) => cup((facet + u) * Math.PI / 10, 0.39 + 0.61 * v,
+        panel(shade, 2, 2, (u, v) => cup((facet + u) * Math.PI / 8, 0.39 + 0.61 * v,
           -0.034 * (1 - v * v) - 0.002 * Math.sin(Math.PI * u)), true);
       }
       panel('#424d58', 28, 2, (u, v) => cup(u * Math.PI * 2, 0.30 + 0.12 * v, -0.022 - 0.006 * v), true);
-      panel(headlamp, 28, 4, (u, v) => cup(u * Math.PI * 2, 0.31 * v,
-        -0.022 + 0.015 * Math.sqrt(1 - v * v)), true);
+      // A single centre vertex closes the domed projector.
+      const xyz: number[] = cup(0, 0, -.007).toArray(), triangles: number[] = [];
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 16; i++) {
+        const r = (j + 1) / 3, p = cup(i * Math.PI / 8, .31 * r, -.022 + .015 * Math.sqrt(1-r*r));
+        xyz.push(p.x, p.y, p.z);
+        const a = 1 + j * 16 + i, b = 1 + j * 16 + (i + 1) % 16;
+        if (j) triangles.push(a - 16, a, b, a - 16, b, b - 16);
+        else triangles.push(0, a, b);
+      }
+      const dome = new THREE.BufferGeometry();
+      dome.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
+      dome.setIndex(triangles); dome.computeVertexNormals(); shell(headlamp, dome);
     }
     // A thin inner light guide and black gasket trace the sweep of the lens.
     for (const edge of [0, 1]) panel('#272d30', 24, 2, (u, v) =>
@@ -270,6 +303,15 @@ export function ambulanceStreet(add: Add) {
     cover.userData.cabWindow = true;
     shell('#79888d', cover);
     panel('#202528', 10, 3, (u, v) => front(0.576 + 0.062 * v + 0.018 * u, side * (0.67 + 0.17 * u), 0.008), side > 0);
+    // Map the whole recess onto the curved bumper. A straight cylinder
+    // sticks through its outer edge when seen along the wing.
+    const fog = (i: number, scale: number, d: number) => {
+      const angle = i * Math.PI / 7, z = side * .739 - .073 * scale * Math.cos(angle);
+      return front(.621 + .059 * scale * Math.sin(angle), z, d);
+    };
+    panel(seal, 14, 1, (u,v) => fog(u*14, 1.22 - .277*v, .008 + .005*v));
+    panel('#7c8282', 14, 1, (u,v) => fog(u*14, .951 - .212*v, .013 + .008*v));
+    panel('#b5bdba', 14, 2, (u,v) => fog(u*14, .748 - .718*v, .021 + .006*v));
     const door = (x: number, y: number) => point(x, y, side * (section(y)[2] + 0.007));
     tube('#929046', 0.008, [door(0.82, 2.31), door(0.82, 1.44), door(0.84, 0.72), door(0.90, 0.58), door(1.19, 0.58)]);
     mould(trim, 1.016, 1.32, side * 0.981, 0.217, 0.056, 0.041, 0.020);
@@ -277,7 +319,7 @@ export function ambulanceStreet(add: Add) {
     mould(trim, 1.925, 1.75, side * 1.15, 0.151, 0.286, 0.180, 0.064);
     mould('#76878e', 1.847, 1.765, side * 1.15, 0.012, 0.206, 0.123, 0.005);
     const belt = (colour: string, low: number, high: number, end: number) =>
-      panel(colour, 24, 4, (u, v) => {
+      panel(colour, 14, 2, (u, v) => {
         const y = low + v * (high - low) - 0.055 * u ** 3;
         const [, nose, width, r] = section(y);
         const x = THREE.MathUtils.lerp(0.83, Math.min(end, nose - 0.65 * r), u);
@@ -286,7 +328,10 @@ export function ambulanceStreet(add: Add) {
       }, side < 0);
     belt('#b8202c', 1.13, 1.35, 2.49);
     belt('#006653', 0.81, 1.08, 1.32);
-    print([740, 408, 200, 55], 8, 2, (u, v) => door(1.155 + side * (u - 0.5) * 0.54, 1.076 + v * 0.080));
+    mould(trim, 1.081, .487, side * .977, .52, .066, .182, .022);
+    mould(steel, 1.081, .524, side * 1.004, .456, .016, .109, .006);
+    for (const z of [.985, 1.019]) mould('#525c5f', 1.081, .535, side * z, .421, .008, .016, .002);
+    print([740, 408, 200, 55], 8, 2, (u, v) => door(1.115 + side * (u - 0.5) * 0.54, 1.066 + v * 0.052));
     // Black wheel-well liner just inside the arch, and a painted rolled lip.
     const arch = (axle: number, w: number) => {
       // Close the inside of the recess behind the tyre, including the gap
@@ -299,11 +344,13 @@ export function ambulanceStreet(add: Add) {
         const a = (1 - u) * Math.PI;
         return point(axle + 0.49 * Math.cos(a), 0.45 + 0.491 * Math.sin(a), side * (w - 0.15 + v * 0.15));
       }, side > 0);
-      const lip = Array.from({ length: 17 }, (_, i) => {
-        const a = (1 - i / 16) * Math.PI;
-        return point(axle + 0.49 * Math.cos(a), 0.45 + 0.491 * Math.sin(a), side * w);
-      });
-      tube(yellow, 0.019, lip);
+      const edge = (u: number, r: number, out: number) => {
+        const a = (1-u) * Math.PI;
+        return point(axle + r * Math.cos(a), .45 + r * Math.sin(a), side * (w + out));
+      };
+      panel(yellow, 28, 2, (u, v) => edge(u, .534 - v * .058, [.001,.022,.023][Math.round(2*v)]), side > 0);
+      panel('#25292a', 28, 1, (u,v) => edge(u,.477 - .037*v,.023 - .001*v), side > 0);
+      panel(seal, 28, 1, (u,v) => edge(u,.441,.024 - .198*v), side > 0);
     };
     arch(1.82, 0.98);
     arch(-1.78, 1.038);
@@ -318,19 +365,19 @@ export function ambulanceStreet(add: Add) {
   skirt.lineTo(-1.28, 0.55);
   skirt.absellipse(-1.78, 0.45, 0.50, 0.49, 0, Math.PI, false, 0);
   skirt.lineTo(-2.99, 0.55); skirt.closePath();
-  const skirtGeo = new THREE.ExtrudeGeometry(skirt, { depth: 2.014, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.023, bevelSegments: 3, curveSegments: 18 });
+  const skirtGeo = new THREE.ExtrudeGeometry(skirt, { depth: 2.014, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.023, bevelSegments: 2, curveSegments: 13 });
   add(skirtGeo, yellow, 0, 0, -1.007);
   // Rounded tyre shoulders and dished rims catch the light as continuous rings.
   for (const axle of [1.82, -1.78]) for (const side of [-1, 1]) {
     const radial = (colour: string, profile: [number, number][]) =>
-      add(new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r * 0.84, z)), 48)
+      add(new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r * 0.84, z)), 28)
         .rotateX(side * Math.PI / 2), colour, axle, 0.42, side * 0.871);
     radial('#212426', [[0.285, -0.146], [0.42, -0.145], [0.479, -0.122], [0.498, -0.080], [0.50, 0.068], [0.488, 0.112], [0.453, 0.137], [0.38, 0.145], [0.285, 0.14]]);
     radial('#747d80', [[0.29, 0.139], [0.279, 0.153], [0.265, 0.142], [0.22, 0.119], [0.17, 0.122], [0.12, 0.139], [0.002, 0.137]]);
     radial('#60676b', [[0.002, 0.141], [0.102, 0.14], [0.096, 0.166], [0.080, 0.178], [0.002, 0.178]]);
     for (let i = 0; i < 8; i++) {
       const a = i * Math.PI / 4;
-      add(new THREE.CircleGeometry(0.029, 12).rotateY(side < 0 ? Math.PI : 0), seal,
+      add(new THREE.CircleGeometry(0.029, 8).rotateY(side < 0 ? Math.PI : 0), seal,
         axle + 0.179 * Math.cos(a), 0.42 + 0.179 * Math.sin(a), side * 1.006);
     }
     for (let i = 0; i < 6; i++) {
@@ -348,7 +395,7 @@ export function ambulanceStreet(add: Add) {
   for (const side of [-1, 1]) {
     const xAt = (u: number) => side > 0 ? -2.935 + u * 3.63 : 0.695 - u * 3.63;
     const yAt = (u: number, v: number) => THREE.MathUtils.lerp(Math.max(0.566, wheelLip(xAt(u), -1.78) + 0.027), 2.621, v);
-    print([side > 0 ? 4 : 516, 4, 500, 280], 100, 8, (u, v) => {
+    print([side > 0 ? 4 : 516, 4, 500, 280], 82, 1, (u, v) => {
       const y = yAt(u, v);
       return point(xAt(u), y, side * 1.054);
     }, false, (u, v) => (yAt(u, v) - 0.566) / (2.621 - 0.566));
@@ -385,14 +432,22 @@ export function ambulanceStreet(add: Add) {
     mould(side < 0 ? '#a52832' : '#21569d', 1.275, 2.665, side * 0.59, 0.29, 0.16, 0.59, 0.065);
     mould('#d9dcd3', 1.275, 2.745, side * 0.59, 0.20, 0.012, 0.52, 0.005);
     mould(side < 0 ? '#a52832' : '#21569d', -2.80, 2.695, side * 0.84, 0.306, 0.16, 0.31, 0.059);
-    mould(seal, -3.006, 1.94, side * 0.45, 0.038, 0.60, 0.72, 0.018);
-    mould(glass, -3.028, 1.94, side * 0.45, 0.019, 0.54, 0.662, 0.009);
+    // Outboard gasket around the rear glazing and a recessed lower latch.
+    mould('#b8b59f', -3.014, 2.013, side * .45, .035, .572, .739, .016);
+    mould(seal, -3.024, 2.013, side * .45, .024, .537, .701, .015);
+    mould(glass, -3.038, 2.013, side * .45, .019, .493, .661, .009);
+    mould('#c3c4b8', -3.051, 2.252, side * .45, .01, .012, .649, .004);
+    mould('#757b65', -3.025, 1.591, side * .82, .016, 1.894, .013, .004);
+    mould('#797d57', -3.025, 2.529, side * .413, .016, .013, .829, .004);
+    for (const y of [.914, 2.324]) tube(steel, .018, [point(-3.037, y-.048, side*.892), point(-3.037, y+.029, side*.892)]);
     for (const y of [0.87, 2.28]) mould(steel, -3.014, y, side * 0.88, 0.043, 0.092, 0.17, 0.018);
     mould(seal, -3.008, 1.19, side * 0.946, 0.049, 0.65, 0.128, 0.024);
     mould(tailLamp, -3.035, 1.19, side * 0.946, 0.025, 0.56, 0.098, 0.011);
     mould('#f2bd61', -3.051, 1.29, side * 0.946, 0.012, 0.077, 0.079, 0.005);
     mould('#b8c1c4', -3.054, 1.03, side * 0.946, 0.012, 0.057, 0.079, 0.005);
   }
+  mould(seal, -3.047, 1.433, .146, .046, .146, .128, .02);
+  mould(steel, -3.078, 1.451, .136, .031, .031, .164, .009);
   mould(trim, -3.007, 0.80, -0.45, 0.032, 0.135, 0.51, 0.014);
   mould('#e9e7d9', -3.025, 0.80, -0.45, 0.013, 0.109, 0.477, 0.006);
   mould('#244780', -3.034, 0.80, -0.656, 0.010, 0.104, 0.044, 0.004);

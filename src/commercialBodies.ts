@@ -116,7 +116,7 @@ export function fireGeometry(S: CarSpec): THREE.BufferGeometry {
 // Prague's yellow box ambulance. The short bonnet and inclined screen distinguish
 // the van cab from its full-height patient compartment in both camera views.
 export function ambulanceGeometry(S: CarSpec, street = false): THREE.BufferGeometry {
-  const { add, box, panel, rounded, roadWheel, done } = boxBuilder(undefined, street ? 'ambulance' : undefined);
+  const { add, box, panel, rounded, roadWheel, done } = boxBuilder(undefined, street ? 'ambulance' : undefined, street);
   const L = S.L / 2, W = S.W, cab = 0.77, roof = S.H;
   const yellow = '#e6dc24', red = '#df3829', blue = '#15569b', trim = '#303438', glass = '#273841';
   const frontAxle = 1.82, rearAxle = -1.78;

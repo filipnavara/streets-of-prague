@@ -503,6 +503,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - The 7.5 m minibus takes the sloping cab, blue roof and fleet marking from
   [Prague line 194, vehicle 1914](https://www.busportal.cz/clanek/dalsi-autobusy-v-praze-vozi-reklamu-od-mobilboard-18320).
   It retains the game’s two boarding positions. The rear hatch is an approximation.
+- The ambulance keeps the city service’s yellow box body and green checks.
+  [Prague ambulance service fleet description](https://www.zzshmp.cz/aktuality/prazska-zachranna-sluzba-zajisti-bezpecny-transport-osoby-v-izolacnim-rezimu-z-letiste-vaclava-havla-do-fn-bulovka/)
+  and [photographs in the 2025 annual report](https://www.zzshmp.cz/wp-content/uploads/2026/10/Rocenka_ZZSHMP_2025.pdf#page=12).
 - The Pražské služby dustcart uses an original low-entry cab and rear loader.
   [Český rozhlas’s Prague Econic photograph](https://zelenavlna.rozhlas.cz/popelari-jezdi-na-plyn-7911894)
   and [the municipal collection fleet](https://ekolist.cz/cz/kultura/zpravy-kultura/popelari-odvezli-od-o2-areny-30-velkych-kontejneru-a-156-popelnic-odpadku)

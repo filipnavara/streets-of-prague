@@ -311,8 +311,14 @@ const checks = `(async () => {
           if (!wreck) {
             const groups = active.geometry.groups, materials = active.material;
             assert(groups.length === 2 && groups[1].start === groups[0].count &&
-              groups[1].start + groups[1].count === active.geometry.getAttribute('position').count,
+              groups[1].start + groups[1].count === active.geometry.index.count,
               'cab windows and body cover exactly one model');
+            const { position, normal, uv } = active.geometry.attributes;
+            assert(position.count < active.geometry.index.count && position.count === uv.count, 'indexed ambulance keeps its mapped livery');
+            for (let i = 0; i < normal.count; i++) {
+              const length = Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i));
+              assert(Math.abs(length - 1) < .01, 'ambulance has valid surface normals');
+            }
             assert(materials[0].map?.isTexture && materials[1].transparent && !materials[1].depthWrite,
               'printed body and see-through cab windows');
           } else assert(!Array.isArray(active.material) && !active.material.map, 'wreck has no bright printed livery');
