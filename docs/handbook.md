@@ -1886,7 +1886,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   documentation of finished works, which fills whole neighbourhoods the survey misses)
   and those only OSM has. A lamp the layers put on a post in a roadway hangs over
   the street on cables instead, over the middle between its kerbs (the post is often
-  surveyed a little to one side), or stands on the kerb beside it. A tram track on the
+  surveyed a little to one side), or stands on the kerb beside it. The lamp builder checks the paved
+  roadway out to the measured kerb on each side where it extends beyond the
+  nominal lane width. Posts in the outer third of the road within one lane of the
+  kerb move to the verge when there is room. Rebuild the lamps after changing road
+  tiles. A tram track on the
   street's asphalt or setts counts as roadway 3.5 m wide, so the lamps over the tracks
   where only trams and buses run (Lidická by Anděl) hang too; the game strings their
   cables across the track to the first wall each way, as it does across a street.
@@ -2701,8 +2705,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   which buildings raised 3 m or more off the ground (OSM `min_height`, like a covered
   bridge between two houses) leave the way under them open; AI
   traffic that keeps to its lane, brakes for anything ahead, pulls out round a car
-  standing in its way where the street has room (and waits behind it where it hasn't),
-  honks at you standing in its lane (the whole queue behind you joins in, later and
+  standing in its way where the street has room (and waits behind it where it hasn't).
+  Drivers start steering around parked cars even across straight-through junctions
+  and keep their order when returning to the same lane from opposite sides.
+  Traffic honks at you standing in its lane (the whole queue behind you joins in, later and
   less often; a cyclist rings the bell), after 5–10 s goes round you too, on whichever
   side has room and on through a junction the street crosses straight, with the queue
   following. A car stopped close behind you backs up to make room to turn if the way

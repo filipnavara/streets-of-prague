@@ -83,6 +83,27 @@ class CarriagewaysTest(unittest.TestCase):
         self.assertEqual(lamps, [(10, PAIR_OFFSET), (10, -PAIR_OFFSET), (-2, 0)])
         self.assertEqual(kinds, [PAIRED_CABLE, PAIRED_CABLE, 0])
 
+    def test_podebradska_outer_lane_on_a_self_touching_tile(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import build_lamps
+        # Westbound, so the wider right side is north. A spur doubles back at the tile seam.
+        asphalt = [[[-30, -10], [0, -10], [0, -9], [0, -10], [30, -10], [30, 7], [-30, 7]]]
+        tile = {"drive": [{"pts": [[30, 0], [-30, 0]], "width": 7.5, "kerb": [6.99, 3.75]}],
+                "roads": {"road": [asphalt]}}
+        with tempfile.TemporaryDirectory() as out:
+            tiles = Path(out) / "test_now" / "tiles"
+            tiles.mkdir(parents=True)
+            (tiles / "0_0.json").write_text(json.dumps(tile), encoding="utf-8")
+            with mock.patch.object(build_lamps, "OUT", Path(out)):
+                roads, _ = build_lamps.road_geometry("test")
+        xy, kinds, _ = off_the_road([(0, 4.8), (0, -5), (10, 8)], [0] * 3, roads, [box(-20, 12, 20, 22)])
+        self.assertEqual(xy, [(0, 7.5), (0, -5), (10, 8)])
+        self.assertEqual(kinds, [0] * 3)
+
     def test_a_street_split_at_a_bend_has_no_gap_beside_the_joint(self):
         # Sokolská: one street as two ways meeting at a slight bend, a post 3.3 m off the
         # centre line by the joint, on an asphalt band wider than the street.

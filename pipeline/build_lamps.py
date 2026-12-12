@@ -199,7 +199,7 @@ def suspend_paired_lamps(xy, kinds, streets):
 
 def road_geometry(area):
     """The roadways cars drive on, from the area's tiles, as polygons in local metres:
-    the asphalt and setts within each driven street's width of its centre line, or
+    the asphalt and setts within each street's width or its measured kerbs, or
     along a tram track (Lidická by Anděl is trams and buses only, its lamps hung over
     the tracks; a cobbled square is no roadway beyond the street across it, and a
     bridge's deck has its lamps on it). Also returns the full paved road surfaces,
@@ -212,12 +212,26 @@ def road_geometry(area):
         # Round ends: where a street is split into two ways at a slight bend, flat ends
         # leave a thin wedge open across it, and a post beside the joint looked like
         # one on a kerb (Sokolská). Past the street's end the asphalt still limits it.
-        driven = [LineString(e["pts"]).buffer(max(e.get("width") or 0, MIN_ROADWAY) / 2, cap_style="round")
-                  for e in tile.get("drive", ()) if not e.get("tunnel") and not e.get("bridge") and len(e["pts"]) > 1]
+        driven = []
+        for e in tile.get("drive", ()):
+            if e.get("tunnel") or e.get("bridge") or len(e["pts"]) < 2:
+                continue
+            line = LineString(e["pts"])
+            half = max(e.get("width") or 0, MIN_ROADWAY) / 2
+            driven.append(line.buffer(half))
+            # The outer lane can extend well past the nominal width (Poděbradská).
+            # Tiles store right then left. Shapely's positive side is the left.
+            # A single measurement represents the whole way. Allow for a parking
+            # strip where the street widens, still clipped to the actual paving.
+            for sign, reach in zip((-1, 1), e.get("kerb") or ()):
+                if reach and reach > half:
+                    driven.append(line.buffer(sign * (reach + 2.25), single_sided=True))
         driven += [LineString(r["pts"]).buffer(TRAM_LANE / 2, cap_style="flat")
                    for r in tile.get("rails", ()) if r["kind"] == "tram" and len(r["pts"]) > 1]
-        surface = [shape for kind in ROADWAYS for rings in tile.get("roads", {}).get(kind, ()) if len(rings[0]) >= 3
-                   for shape in [Polygon(rings[0], [h for h in rings[1:] if len(h) >= 3])] if shape.is_valid]
+        # Rounding at tile seams can make a ring touch itself. Keep its paved parts.
+        surface = [shape if shape.is_valid else shape.buffer(0)
+                   for kind in ROADWAYS for rings in tile.get("roads", {}).get(kind, ()) if len(rings[0]) >= 3
+                   for shape in [Polygon(rings[0], [h for h in rings[1:] if len(h) >= 3])]]
         if not driven or not surface:
             continue
         paving = unary_union(surface)

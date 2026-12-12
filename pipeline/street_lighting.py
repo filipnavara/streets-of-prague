@@ -281,10 +281,12 @@ def off_the_road(xy, kinds, roads, buildings):
             continue
         among = houses is not None and len(houses.query(points[n], predicate="dwithin", distance=HOUSES))
         if depth[n] > KERB and among:
-            kinds[i] = HUNG
-            xy[i] = over_the_middle(points[n], roads, tree)
-            hung += 1
-            continue
+            middle = over_the_middle(points[n], roads, tree)
+            if middle is not None:
+                kinds[i] = HUNG
+                xy[i] = middle
+                hung += 1
+                continue
         # Out past the nearest edge, if that isn't in another roadway; hung all the same if it is.
         edge = shapely.ops.nearest_points(edges[which[n]], points[n])[0]
         dx, dy = edge.x - points[n].x, edge.y - points[n].y
@@ -304,7 +306,8 @@ def over_the_middle(point, roads, tree):
     """Where a lamp inside a carriageway hangs over its middle: halfway between
     the nearest kerb and the one across from it (the survey gives its post a little to one
     side, Sokolská). Tiles cut the carriageways, so those round it are joined first. Left
-    where it is if the middle is more than CENTRE away or the other kerb isn't found."""
+    where it is if the middle is more than CENTRE away or the other kerb isn't found.
+    Returns None for a post to put on the verge."""
     near = shapely.union_all(roads[tree.query(point, predicate="dwithin", distance=40)]).buffer(0.01)
     edge = shapely.ops.nearest_points(near.boundary, point)[0]
     dx, dy = point.x - edge.x, point.y - edge.y
@@ -316,6 +319,10 @@ def over_the_middle(point, roads, tree):
     hits = [float(np.hypot(g.x - point.x, g.y - point.y)) for g in getattr(across, "geoms", [across]) if g.geom_type == "Point"]
     if not hits:
         return (point.x, point.y)
+    # Within one lane and in the outer third, prefer the verge even near houses.
+    # Measure after joining tiles: a tile seam can look like the nearest kerb.
+    if size <= 3.5 and min(hits) >= 2 * size:
+        return None
     shift = (min(hits) - size) / 2
     return (point.x + dx * shift, point.y + dy * shift) if abs(shift) <= CENTRE else (point.x, point.y)
 
