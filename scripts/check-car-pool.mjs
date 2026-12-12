@@ -237,10 +237,8 @@ const checks = `(async () => {
       assert(detailed?.count === 1 && !fallback.visible && !page(c.key).visible, c.key + ' selects its sculpted shell');
       assert(detailed.geometry.groups.length === 2 && detailed.material[1].transparent && c.streetHeadlights?.forward > 1,
         c.key + ' has fitted glazing and lamp origins');
-      if (['hatch', 'estate', 'suv', 'taxi', 'mpv', 'mini', 'van', 'smallvan', 'police'].includes(c.type)) {
-        assert(detailed.material[0] === hero.material[0] && detailed.material[1] === hero.material[1],
-          c.key + ' shares the lacquer and glass finishes without a separate lens draw');
-      }
+      assert(detailed.material[0] === hero.material[0] && detailed.material[1] === hero.material[1],
+        c.key + ' shares the lacquer and glass finishes without a separate lens draw');
       const hinge = geometry => {
         const result = new Map(), attr = geometry.attributes.hinge;
         for (let i=0;i<attr.count;i++) {

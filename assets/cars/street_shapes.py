@@ -982,7 +982,7 @@ def export():
     roots = build(factory=street_car)
     for root in roots:
         name = root.name
-        if name not in FORMS or name in ("sedan", "estate", "hatch", "suv", "taxi", "mpv", "mini", "van", "smallvan", "police", "police_city"):
+        if name not in FORMS or name in ("sedan", "estate", "hatch", "suv", "taxi", "mpv", "mini", "van", "smallvan", "police", "police_city", "pickup"):
             # Dedicated generators own these GLBs (see Cars in the handbook).
             continue
         trim = bpy.data.objects[name + "_street_trim"]

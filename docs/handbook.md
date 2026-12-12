@@ -3100,8 +3100,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   track and a ribbed roof. Only the cab doors open. The GLB stores the fore-aft position
   and height of the windscreen header in `cabHeader` for the mirror and visors.
   Rebuild both with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/cargo.py`
-  or add `-- van` or `-- smallvan` to build one. On the pickup, a step runs under the cab and the rear bumper
-  forms a second step up to the load bed. The side windows' frames, seals and glass share their divisions along every
+  or add `-- van` or `-- smallvan` to build one.
+  The pickup has a separate crew cab and short bed, with running boards under the doors
+  and a rear bumper step. From above the tailgate you can see the ribbed floor, wheel
+  housings and tie-downs. Rebuild the close model with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/rancher.py`.
+  The side windows' frames, seals and glass share their divisions along every
   edge: with different counts the corners opened into slits one could see through.
   Four more kinds stand and drive among the others. The city car (`mini`, the Schade Pico
   and its like) is 3.6 m long, with a wheel at each corner, a short curved bonnet
@@ -3118,7 +3122,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   panels, rectangular lamps in bright frames, bright bumpers, a rubbing strip along the
   doors, rear-wheel drive and weak brakes, in the solid colours of its day. Its louvred
   rear engine lid and deep eight-spoke rims are visible from the pavement. The city car
-  has six broad spokes, while the pickup rides on pressed steel wheels with domed caps.
+  has six broad spokes, while the pickup rides on six-lug steel wheels with wide tyres.
   The estate has paired spokes and the SUV has two-tone forks. The taxi has seven
   swept spokes and the people carrier has eight. Through the alloys you can
   see the brake disc turn past the caliper. To reuse these assemblies in another engine,

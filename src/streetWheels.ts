@@ -85,7 +85,7 @@ function wheel(rim: Rim) {
   } else if (rim === 'steel' || rim === 'truck') {
     // Form each sector of the pressed dish round an oval ventilation hole.
     const truck = rim === 'truck';
-    const count = truck ? 8 : 10, delta = Math.PI / count;
+    const count = truck ? 6 : 10, delta = Math.PI / count;
     for (let i = 0; i < count; i++) {
       const shape = new THREE.Shape();
       const x = Math.cos(delta), y = Math.sin(delta);
@@ -93,7 +93,7 @@ function wheel(rim: Rim) {
       shape.absarc(0, 0, 0.62, -delta, delta, false);
       shape.lineTo(0.27 * x, 0.27 * y); shape.closePath();
       const hole = new THREE.Path();
-      hole.absellipse(0.477, 0, truck ? .075 : .085, truck ? .113 : .088, 0, Math.PI * 2, true, 0);
+      hole.absellipse(0.477, 0, truck ? .091 : .085, truck ? .137 : .088, 0, Math.PI * 2, true, 0);
       shape.holes.push(hole);
       const g = new THREE.ShapeGeometry(shape, 4), pos = g.attributes.position;
       for (let j = 0; j < pos.count; j++) {
@@ -102,12 +102,6 @@ function wheel(rim: Rim) {
       }
       g.computeVertexNormals();
       part(g.rotateZ(i * 2 * delta), truck ? '#b7bdbe' : '#737b7d');
-    }
-    if (truck) {
-      // The pressed steel dish and its domed centre cap are separate stampings.
-      turn('#a3aaab', [[.636, .393], [.654, .447], [.637, .457], [.612, .436], [.595, .344]]);
-      turn('#c0c6c6', [[.295, .302], [.303, .394], [.282, .458], [.219, .481], [.106, .498], [0, .50]]);
-      return mergeGeometries(parts)!;
     }
   } else {
     // Each row describes a cross section (radius, offset, half width, depth).
@@ -148,7 +142,7 @@ function wheel(rim: Rim) {
   }
   // The face is pierced around each nut. Keeping the bevel and the return
   // on the same vertices makes the recess legible from an oblique angle.
-  const bolts = rim === 'classic' || rim === 'city' ? 4 : 5;
+  const bolts = rim === 'truck' ? 6 : rim === 'classic' || rim === 'city' ? 4 : 5;
   turn('#909799', [[steel ? .29 : .242, .235, '#393e40'], [.233, .329], [.222, .382, '#c5cace']], bolts * 4);
   turn('#bec4c7', [[.09, .382], [.082, .404], [.072, .404, '#676e72']], bolts * 2);
   disc('#353b3e', .073, .404, bolts * 2);
@@ -210,6 +204,8 @@ export function buildStreetWheels(type: string, mounts: readonly number[]) {
   let original = templates.get(key);
   if (!original) {
     original = wheel(rim);
+    // Broader all-terrain shoulders, keeping the inboard edge clear of the liner.
+    if (rim === 'truck') original.scale(1, 1, 1.12).translate(0, 0, .049);
     const gain = key === 'coupe' ? .14 : rim === 'split' ? .085 : rim === 'blade' ? .064 : rim === 'alloy' ? .036 : 0;
     if (gain) {
       // Fit a larger rim without moving the contact patch or the hub.

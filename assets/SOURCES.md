@@ -467,7 +467,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
-- The pickup (`cars/street_shapes.py`) is an original Blender surface fitted to the game's wheel and door layout.
+- The Prairie Rancher pickup (`cars/rancher.py` and `cars/rancher_ends.py`) is an original crew-cab model.
+  The [Ford F-150 SuperCrew short-bed specifications, page 5](https://media.ford.com/content/dam/fordmedia/North%20America/CA/2020/06/21_F-150_Tech_Specs_Final.pdf#page=5)
+  informed the overall proportions and the dimensions of the load bed and wheel housings.
 - The two patrol cars (`cars/patrol.py`) share the civilian estate's pressings.
   The [Prague I patrol estate](https://bos-fahrzeuge.info/einsatzfahrzeuge/221282/Praha_-_Policie_-_OHS_Praha_I_-_FuStW_-_8AA_7146/photo/750612)
   and [Prague municipal fleet history](https://ps.mppraha.info/rubriky/nase-tema/vozidla-mp-v-novem-kabatu)
