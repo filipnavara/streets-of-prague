@@ -22,11 +22,16 @@ scene.updateMatrixWorld(true);
 const enamel = new MeshStandardMaterial({ name: 'Enamel', vertexColors: true, roughness: .36 });
 const glass = new MeshStandardMaterial({ name: 'Glass', color: '#43545b', transparent: true, opacity: .31, side: DoubleSide, roughness: .15 });
 const display = new MeshStandardMaterial({ name: 'Destination', color: '#171d17', roughness: .51 });
-const number = new MeshStandardMaterial({ name: 'FleetNumber', transparent: true, opacity: 0 });
+const number = new MeshStandardMaterial({ name: 'FleetNumber', vertexColors: true, transparent: true, opacity: 0 });
 
 // Hash the door displacement along with the closed position. A hinge or stile
 // can meet a fixed jamb at rest, but must remain a separate vertex when open.
 function indexed(g, expected) {
+  const normals = g.attributes.normal;
+  for (let i = 0; i < normals.count; i++) {
+    const length = Math.hypot(normals.getX(i), normals.getY(i), normals.getZ(i));
+    assert(Math.abs(length - 1) < .01, 'Invalid tram normal at vertex ' + i);
+  }
   const delta = g.morphAttributes.position[0];
   assert(g.morphTargetsRelative && delta.count === g.attributes.position.count);
   const moving = delta.array.some(x => Math.abs(x) > .001);
@@ -65,6 +70,7 @@ for (const kind of ['T3', '15T', '14T', 'KT8', '52T']) {
     function attach(geometry, material, tag) {
       const mesh = new Mesh(geometry, material);
       mesh.name = part.name + '_' + tag;
+      if (material === number) mesh.userData.fleetSeries = geometry.userData.fleetSeries;
       triangles += (geometry.index ?? geometry.attributes.position).count / 3;
       part.add(mesh);
     }
@@ -90,6 +96,7 @@ for (const kind of ['T3', '15T', '14T', 'KT8', '52T']) {
     for (const src of part.children) {
       const mesh = read.getObjectByName(src.name);
       assert.equal(mesh.geometry.index.count, src.geometry.index.count);
+      if (src.material === number) assert.deepEqual(mesh.userData.fleetSeries, src.userData.fleetSeries);
       if (src.material === enamel) assert(mesh.geometry.attributes._streetglow && mesh.geometry.attributes.color);
       if (src.morphTargetDictionary?.OpenDoors === 0) {
         assert.equal(mesh.morphTargetDictionary.OpenDoors, 0);

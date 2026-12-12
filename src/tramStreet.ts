@@ -56,10 +56,10 @@ let numberInk: THREE.MeshLambertMaterial | undefined;
 function fleetInk() {
   if (numberInk) return numberInk;
   const c = document.createElement('canvas'); c.width = 400; c.height = 64;
-  const g = c.getContext('2d')!; g.fillStyle = '#f3dfb0'; g.font = 'bold 52px Arial'; g.textBaseline = 'middle'; g.textAlign = 'center';
+  const g = c.getContext('2d')!; g.fillStyle = '#ffffff'; g.font = 'bold 52px Arial'; g.textBaseline = 'middle'; g.textAlign = 'center';
   for (let i = 0; i < 10; i++)g.fillText(String(i), i * 40 + 20, 34);
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
-  return numberInk = new THREE.MeshLambertMaterial({ map, alphaTest: .33, polygonOffset: true, polygonOffsetFactor: -1 });
+  return numberInk = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: .33, polygonOffset: true, polygonOffsetFactor: -1 });
 }
 function setFleetNumber(mesh: THREE.Mesh, number: number) {
   const uv = mesh.geometry.attributes.uv, digits = String(number).padStart(4, '0');
@@ -134,7 +134,10 @@ export class TramStreetView {
       row.panes.morphTargetInfluences![0] = this.amount;
     }
     if (this.id !== id) {
-      for (const row of this.rows) if (row.fleet) setFleetNumber(row.fleet, (this.classic ? 7100 : 9100) + (id % 800));
+      for (const row of this.rows) if (row.fleet) {
+        const [first, last] = row.fleet.geometry.userData.fleetSeries;
+        setFleetNumber(row.fleet, first + id % (last - first + 1));
+      }
       this.id = id;
     }
     const donor = id % 2;

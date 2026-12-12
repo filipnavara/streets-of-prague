@@ -477,6 +477,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
+- The Škoda 14T uses the silver cab and red saloons seen on
+  [car 9159 at Hradčanská](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/1423055/prag-dpp-skoda-14t-915-als.html)
+  and [car 9123 in Prague](https://praha.rozhlas.cz/nove-tramvaje-nici-v-praze-koleje-7332949).
+  The five tram types use representative numbers from [DPP’s fleet guide](https://www.dpp.cz/cs/data/Dokumenty%20ke%20sta%C5%BEen%C3%AD/150_let_MHD_pruvod.pdf#page=7).
 - The Škoda 15T4 street model follows the late Prague series. The cab profile and
   fairings were drawn from [9213 beside 9326 and the delivery of 9450](https://mhd86.cz/2019/02/05/flotila-tramvaji-skoda-15t-pro-prahu-je-kompletni-dpp-prevzal-250-vuz/).
   The three-lamp recesses follow the [front detail in Metro’s photo gallery](https://www.metro.cz/praha/barevnost-nove-tramvaje-budi-rozpaky-sedacky-a-wi-fi-se-libi.A150831_170903_co-se-deje_hyr/foto).

@@ -3276,6 +3276,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   and a low floor over the bogies (`src/forCityAlfa.ts`). Its raised driver's desk
   and windscreen share the profile used for the wiper and route display. The 14T
   has two wide entrances in each suspended section and a single-leaf rear door.
+  Its paired sliding doors nest on separate tracks over the narrow centre window.
+  The silver 14T uses dark fleet digits and the others have pale digits. Numbers
+  follow the model’s series, independent of actual vehicle assignments in Prague.
   The 52T has five double doors and four bogies, with the centre section suspended.
   The 15T and KT8 ride on bogies at the ends and under the two articulations.
   To use the street models in another engine, run
@@ -3287,7 +3290,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   one on the body and windows together. `COLOR_0` contains linear paint colours
   and `_STREETGLOW` carries optional night emission weights. The driver seat
   and headlamp coordinates are section-local. The game supplies the driver,
-  destination text and fleet digits. Their display surfaces have UVs for replacement.
+  destination text and fleet digits. The display meshes have UVs for replacement.
+  The `FleetNumber` mesh stores the inclusive `fleetSeries` in its extras and
+  the lettering colour in `COLOR_0`.
   Close models are prepared one section at a time as a tram approaches.
   On WebGPU their shader pipelines are also prepared asynchronously at the outer
   approach distance, before the detailed model is shown. The existing exterior
