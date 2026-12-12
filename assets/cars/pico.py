@@ -109,8 +109,10 @@ def cap(k, q, z, d=0):
                 (0.32, 0.204),
                 (0.397, 0.21),
                 (0.526, 0.206),
-                (0.589, 0.195),
-                (0.652, 0.171),
+                (0.589, 0.211),
+                (0.61, 0.207),
+                (0.632, 0.159),
+                (0.652, 0.157),
                 (0.73, 0.151),
                 (0.881, 0.147),
                 (1.036, 0.112),
@@ -125,7 +127,8 @@ def cap(k, q, z, d=0):
             * smooth((z - 0.305) / 0.059)
             * (1 - smooth((z - 0.487) / 0.053))
         )
-        l += 0.012 * math.exp(-(((z - 0.633) / 0.043) ** 2)) * (1 - b**6)
+        handle = smooth((z - 0.667) / 0.028) * (1 - smooth((z - 0.709) / 0.024))
+        l -= 0.027 * handle * (1 - smooth((b - 0.074) / 0.078))
     turn = math.sqrt(max(0, 1 - b**3.8))
     slope = (width(x, z) - width(x - k * 0.003, z)) / 0.003
     bend = (0.232 if k > 0 else 0.166) * max(-0.218, min(0.04, slope)) * turn * b**6
@@ -267,7 +270,13 @@ def make():
         )
         for axle in AXLES:
             for d in (-1, 1):
-                body.box("Trim", (axle + d * (ARCH + 0.021), s * 0.678, 0.26), (0.024, 0.141, 0.129))
+                # Continue the arch return down to the actual edge of the sill.
+                def liner(u, v):
+                    x = axle + d * (ARCH + 0.019 * (1 - v) + 0.009 * u)
+                    z = lerp(foot(x), RADIUS + 0.012, v)
+                    return (x, s * (width(x, z) - 0.009 - 0.137 * u), z)
+
+                body.patch("Trim", 1, 4, liner, (-d, 0, 0))
         for end, axle, z in [(FRONT, AXLES[0], 0.557), (BACK, AXLES[1], 0.639)]:
             guide = []
             for t in steps(6):

@@ -107,10 +107,11 @@ def cap(k, q, z, d=0):
             [
                 (0.215, 0.154),
                 (0.262, 0.212),
-                (0.337, 0.243),
-                (0.404, 0.262),
-                (0.477, 0.255),
-                (0.512, 0.235),
+                (0.337, 0.222),
+                (0.404, 0.226),
+                (0.477, 0.232),
+                (0.498, 0.232),
+                (0.518, 0.184),
                 (0.553, 0.18),
                 (0.619, 0.149),
                 (0.707, 0.145),
@@ -188,7 +189,7 @@ def cabin(body, doors):
                 return math.copysign(abs(t) ** 0.38, t)
 
             dy = rounded(math.sin(a)) * (0.301 - 0.024 * v - 0.026 * v**6)
-            return (-1.651 - 0.061 * v + 0.067 * rounded(math.cos(a)), s * 0.336 + dy, 0.583 + 0.45 * v)
+            return (-1.651 - 0.061 * v + 0.079 * rounded(math.cos(a)), s * 0.336 + dy, 0.583 + 0.552 * v)
 
         body.grid(
             "Seat",
@@ -201,12 +202,13 @@ def cabin(body, doors):
             "Seat",
             16,
             1,
-            lambda u, v: Vector((-1.712, s * 0.336, 1.034)).lerp(Vector(backrest(math.tau * u, 1)), v),
+            lambda u, v: Vector((-1.712, s * 0.336, 1.135)).lerp(Vector(backrest(math.tau * u, 1)), v),
             (0, 0, 1),
         )
-        body.ellipsoid("DoorTrim", (-1.683, s * 0.336, 1.089), (0.067, 0.135, 0.093), 14, 6)
+        body.ellipsoid("DoorTrim", (-1.683, s * 0.336, 1.227), (0.081, 0.151, 0.112), 14, 6)
+        body.box("Seat", (-1.509, s * 0.737, 1.016), (0.817, 0.129, 0.124))
         for offset in (-0.066, 0.066):
-            body.box("DarkChrome", (-1.68, s * 0.336 + offset, 1.038), (0.011, 0.011, 0.084))
+            body.box("DarkChrome", (-1.68, s * 0.336 + offset, 1.157), (0.011, 0.011, 0.097))
         for mat, w, z in [("Trim", 0.022, 0.01), ("DarkChrome", 0.019, 0.025)]:
 
             def bar(t, a):
@@ -251,6 +253,14 @@ def make():
             )
             # Narrow brushed insert in the lower door fold, divided at the jamb.
             if i:
+                # Padded belt rail travels with each opening door.
+                mesh.grid(
+                    "DoorTrim",
+                    [lerp(start + 0.017, end - 0.017, t) for t in steps(8)],
+                    [(0, 0.058), (0.039, 0.032), (0.041, 0.007), (0.003, 0.002)],
+                    lambda x, p: (x, s * (0.776 - p[0]), belt(x) - p[1]),
+                    (0, -s, 1),
+                )
                 a, b = max(start + 0.013, -0.931), min(end - 0.013, 0.906)
 
                 def insert(x, t):

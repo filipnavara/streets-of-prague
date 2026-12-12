@@ -3,7 +3,7 @@
 import math
 from mathutils import Vector
 from sedan_surfaces import lerp
-from coachwork import side_lamps, steps
+from coachwork import rear_optic, side_lamps, steps
 
 
 def fascia(body, m, cap, crown):
@@ -50,7 +50,8 @@ def fascia(body, m, cap, crown):
                 0.384,
                 0.428,
                 0.475,
-                0.509,
+                0.498,
+                0.518,
                 0.532,
                 0.554,
                 0.584,
@@ -244,22 +245,18 @@ def fascia(body, m, cap, crown):
                             ("RedLens", 0.011, 0.984, 0.046, 0.948, 0.018),
                             ("Tail", 0.046, 0.956, 0.668, 0.851, 0.024),
                             ("Tail", 0.107, 0.863, 0.135, 0.26, 0.024),
-                            ("LampHousing", 0.103, 0.925, 0.282, 0.598, 0.021),
-                            ("Optic", 0.17, 0.862, 0.363, 0.522, 0.026),
                         ],
                         False,
                     )
-                    if not inner:
-                        for j in range(6):
-                            m.patch(
-                                "RedLens",
-                                1,
-                                1,
-                                lambda u, v: lens(
-                                    0.314 + 0.076 * j + 0.026 * u - 0.065 * v, 0.281 + 0.365 * v, 0.032
-                                ),
-                                (-1, s * 0.41, 0),
-                            )
+                    cells = (
+                        [(0.675, 0.466, 0.265, 0.166, "Optic")]
+                        if inner
+                        else [
+                            (0.213, 0.465, 0.186, 0.166, "Indicator"),
+                            (0.542, 0.465, 0.124, 0.166, "RedLens"),
+                        ]
+                    )
+                    rear_optic(m, lens, s, cells, 6 if inner else 12)
                 line("DoorSeam", [(s * 0.72, 1.094), (s * 0.672, 1.032), (s * 0.625, 0.968)], 0.0035, 0.009)
                 line(
                     "DoorSeam",
@@ -312,12 +309,12 @@ def fascia(body, m, cap, crown):
                     )
             band("Trim", -0.277, 0.277, 0.741, 0.762, 0.014, 15)
             band("DarkChrome", -0.246, 0.246, 0.757, 0.769, 0.019, 15)
-            band("DarkChrome", -0.554, 0.554, 0.507, 0.52, 0.008, 20)
+            band("RubStrip", -0.589, 0.589, 0.498, 0.517, 0.006, 22, 3)
             m.patch(
                 "Trim",
                 29,
                 3,
-                lambda u, v: at((2 * u - 1) * (0.839 - 0.28 * v), 0.222 + 0.082 * v, 0.012),
+                lambda u, v: at((2 * u - 1) * (0.973 - 0.275 * v), 0.224 + 0.091 * v, 0.012),
                 (-1, 0, 0),
             )
             band("RubStrip", -0.521, 0.521, 0.26, 0.279, 0.022, 18)

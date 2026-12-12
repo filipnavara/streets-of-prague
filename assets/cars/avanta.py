@@ -94,6 +94,12 @@ def cap(k, q, z, offset=0):
             ],
             z,
         )
+        length -= (
+            0.032
+            * smooth((z - 0.217) / 0.045)
+            * (1 - smooth((z - 0.34) / 0.049))
+            * (1 - smooth((b - 0.592) / 0.18))
+        )
         # Recesses for grille, lower air intake and the outboard air curtains.
         length -= (
             0.046
@@ -208,6 +214,20 @@ def greenhouse(body, doors):
     body.ellipsoid("Trim", roof(0.828, 0), (0.09, 0.029, 0.041), 12, 5)
 
 
+def rear_cut(mesh, s, x, axle, radius, arch, sill, waist, section):
+    """Follow the trailing edge of the rear door round the tyre to the sill."""
+    angle = math.acos((x - axle) / (arch + 0.03))
+    path = []
+    for t in steps(16):
+        a = angle * (1 - t)
+        px = axle + (arch + 0.03) * math.cos(a)
+        h = radius + (arch + 0.03) * math.sin(a)
+        path.append((px, h))
+    path.extend([(path[-1][0], lerp(radius, sill(path[-1][0]), t)) for t in [0.35, 0.74, 1]])
+    path = [(x, lerp(waist(x), path[0][1], t)) for t in steps(8)[:-1]] + path
+    mesh.tube("DoorSeam", [(px, s * (section(px, h) + 0.005), h) for px, h in path], 0.004, 5)
+
+
 def make():
     from avanta_ends import finish_ends
 
@@ -229,6 +249,15 @@ def make():
                 lining=0.787,
             )
         mirror(doors[1 + (s < 0)], s)
+        rear_cut(doors[3 + (s < 0)], s, LATCH, AXLES[1], 0.31, R, foot, belt, width)
+        for end, axle, z in [(FRONT, AXLES[0], 0.54), (BACK, AXLES[1], 0.59)]:
+            path = []
+            for t in steps(7):
+                h = z - 0.051 * t
+                span = math.sqrt(max(0, (R + 0.03) ** 2 - (h - 0.31) ** 2))
+                x = lerp(end, axle + math.copysign(span, end), t)
+                path.append((x, s * (width(x, h) + 0.004), h))
+            body.tube("DoorSeam", path, 0.003, 5)
         # Recessed rocker, fixed door seals and the inner edge of the opening.
         body.box("Trim", (0.09, s * 0.794, 0.188), (1.96, 0.102, 0.056))
         body.box("Seat", (0.09, s * 0.755, 0.267), (1.96, 0.061, 0.17))

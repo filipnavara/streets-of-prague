@@ -3119,7 +3119,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   doors, rear-wheel drive and weak brakes, in the solid colours of its day. Its louvred
   rear engine lid and deep eight-spoke rims are visible from the pavement. The city car
   has six broad spokes, while the pickup rides on pressed steel wheels with domed caps.
-  The estate has paired spokes, the SUV broad two-tone blades. Through the alloys you can
+  The estate has paired spokes and the SUV has two-tone forks. The taxi has seven
+  swept spokes and the people carrier has eight. Through the alloys you can
   see the brake disc turn past the caliper. To reuse these assemblies in another engine,
   run `node assets/cars/export_wheels.mjs /tmp/wheels.glb`. The uncompressed glTF file
   contains one `<type>_wheels` group per car, in metres with +X forward, +Y up and +Z
@@ -3146,7 +3147,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/torra.py`.
   The taxi shares the estate's front panels and lamp assemblies. Its shorter wheelbase
   and sloping rear glass fit the liftback body. Both faces of the roof sign read TAXI,
-  and the lettering and checks on the two front doors swing out with them. Rebuild it
+  and the TAXI PRAHA lettering on the two front doors swings out with them. Rebuild it
   with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/liftback.py`.
   The Kronberg Silhouette 3.0 S is a rare two-door sports coupé that appears in traffic
   and parking spaces. It has rear-wheel drive, a six-cylinder engine and stronger brakes

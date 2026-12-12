@@ -487,6 +487,35 @@ def side_lamps(m, at, s, rows, layers, front):
     return sample
 
 
+def rear_optic(m, sample, s, cells, columns=15):
+    """Draw reflector bowls on the local axes of a wraparound combination lamp.
+    A bright chamfer surrounds each inset cell under a single bowed cover."""
+    out = (-1, s * 0.52, 0.08)
+    for u0, v0, rx, ry, material in cells:
+
+        def ring(t, r, depth):
+            def rounded(a):
+                return math.copysign(abs(a) ** 0.59, a)
+
+            a = t * math.tau
+            return sample(u0 + rx * r * rounded(math.cos(a)), v0 + ry * r * rounded(math.sin(a)), depth)
+
+        for mat, r0, r1, d0, d1 in [
+            ("LampHousing", 1, 0.86, 0.021, 0.033),
+            ("LensBed", 0.86, 0.71, 0.033, 0.026),
+            (material, 0.71, 0.36, 0.026, 0.029),
+        ]:
+            m.patch(mat, 12, 1, lambda u, v: ring(u, lerp(r0, r1, v), lerp(d0, d1, v)), out)
+        m.patch(material, 12, 1, lambda u, v: ring(u, 0.36 * v, 0.031 - 0.002 * v), out)
+    m.patch(
+        "LensCover",
+        columns,
+        5,
+        lambda u, v: sample(u, v, 0.035 + 0.012 * math.sin(math.pi * u) * math.sin(math.pi * v)),
+        out,
+    )
+
+
 def finish(name, body, ends, doors, mount, pivots):
     root = body.build(name)
     trim = ends.build(name + "_street_trim")

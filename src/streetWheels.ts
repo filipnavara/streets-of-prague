@@ -4,11 +4,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'blade' | 'touring';
+type Rim = 'steel' | 'truck' | 'classic' | 'city' | 'alloy' | 'split' | 'blade' | 'touring' | 'cab' | 'family';
 const templates = new Map<Rim | 'coupe', THREE.BufferGeometry>();
 const rimByModel: Partial<Record<string, Rim>> = {
   van: 'steel', smallvan: 'steel', pickup: 'truck', classic: 'classic', mini: 'city',
   hatch: 'alloy', estate: 'split', suv: 'blade', police: 'split', 'sport-sedan': 'touring', coupe: 'touring',
+  taxi: 'cab', mpv: 'family',
 };
 
 function wheel(rim: Rim) {
@@ -32,9 +33,10 @@ function wheel(rim: Rim) {
     }
   };
   // Two grooves in the tread, a rounded shoulder, then a raised mould line.
-  turn('#252627', [[.65, -.41], [.83, -.49], [.959, -.39], [1, -.25], [1, -.146],
+  turn('#191c1e', [[.65, -.41], [.86, -.485], [.966, -.366], [1, -.146],
     [.982, -.126, '#101112'], [1, -.11], [1, .11], [.982, .126, '#101112'], [1, .146],
-    [.995, .275], [.954, .395], [.862, .476], [.841, .487, '#393a3a'], [.818, .482], [.732, .473], [.645, .394, '#171819']]);
+    [.995, .275], [.954, .395, '#202325'], [.862, .476], [.841, .487, '#343738'], [.818, .482],
+    [.719, .469, '#202326'], [.692, .461, '#0f1213'], [.645, .394, '#171819']]);
   const steel = rim === 'steel' || rim === 'truck';
   const recess = rim === 'classic' ? .105 : 0;
   // A single rolled rim, from the dark inside of the barrel to the turned face.
@@ -109,21 +111,24 @@ function wheel(rim: Rim) {
     }
   } else {
     // Each row describes a cross section (radius, offset, half width, depth).
-    // The wagon has five forked pairs; the SUV has broader, two-tone blades.
+    // The estate's pairs fan apart at the rim. The SUV has longer, two-tone
+    // forks while the fleet and family cars have different one-piece castings.
     // A dark return behind the cut face gives each arm thickness in profile.
     type Section = [number, number, number, number];
     const designs: Record<typeof rim, [number, Section[]]> = {
-      split: [5, [[.182, .049, .053, .355], [.32, .055, .05, .388], [.47, .099, .038, .424], [.625, .167, .051, .443]]],
-      blade: [5, [[.18, 0, .094, .358], [.34, .028, .108, .398], [.52, .083, .092, .442], [.628, .098, .121, .437]]],
+      split: [5, [[.198, .049, .052, .338], [.32, .056, .054, .391], [.47, .093, .045, .427], [.614, .15, .057, .446]]],
+      blade: [5, [[.19, .053, .062, .312], [.30, .071, .068, .387], [.476, .123, .046, .436], [.594, .202, .06, .45]]],
+      cab: [7, [[.191, 0, .066, .318], [.31, .024, .061, .375], [.515, .038, .038, .434], [.63, .029, .054, .44]]],
+      family: [8, [[.19, 0, .068, .325], [.352, .004, .048, .41], [.624, .067, .076, .442]]],
       city: [6, [[.19, 0, .068, .36], [.36, .016, .062, .398], [.61, .043, .115, .436]]],
       classic: [8, [[.197, 0, .05, .345], [.36, 0, .038, .293], [.626, 0, .068, .310]]],
-      alloy: [5, [[.18, 0, .095, .35], [.328, .01, .083, .381], [.49, .03, .065, .42], [.625, .045, .098, .443]]],
+      alloy: [5, [[.18, 0, .096, .294], [.282, .014, .093, .363], [.443, .045, .066, .431], [.62, .096, .053, .443]]],
     };
     const [count, rows] = designs[rim];
     const pos: number[] = [], rgb: number[] = [], indices: number[] = [];
-    const bevel = rim === 'blade' ? .12 : -.62;
-    const profile = [[-1, -.097, .065], [-1, -.023, .16], [bevel, 0, .54], [.71, 0, .64], [1, -.032, .15], [1, -.095, .055]];
-    for (let i = 0; i < count; i++) for (const fork of rim === 'split' ? [-1, 1] : [1]) {
+    const bevel = rim === 'blade' ? -.16 : -.62;
+    const profile = [[-1, -.097, .042], [-1, -.023, .115], [bevel, 0, .68], [.71, 0, .76], [1, -.032, .22], [1, -.095, .044]];
+    for (let i = 0; i < count; i++) for (const fork of rim === 'split' || rim === 'blade' ? [-1, 1] : [1]) {
       const a = i * 2 * Math.PI / count, c = Math.cos(a), s = Math.sin(a);
       const first = pos.length / 3, stride = profile.length;
       for (const [r, sweep, w, z] of rows) for (const [offset, depth, tone] of profile) {
@@ -141,16 +146,34 @@ function wheel(rim: Rim) {
     casting.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
     casting.setIndex(indices); casting.computeVertexNormals(); parts.push(casting);
   }
-  // Bolt recesses surround a small unbadged centre cap.
-  turn('#888e90', [[.287, .222, '#343839'], [.244, .351], [.211, .388, '#a8afb1'],
-    [.122, .391], [.108, .407, '#c6cbcc'], [.092, .407, '#5d6466']], 20);
-  disc('#30363a', .094, .406, 20);
+  // The face is pierced around each nut. Keeping the bevel and the return
+  // on the same vertices makes the recess legible from an oblique angle.
   const bolts = rim === 'classic' || rim === 'city' ? 4 : 5;
+  turn('#909799', [[steel ? .29 : .242, .235, '#393e40'], [.233, .329], [.222, .382, '#c5cace']], bolts * 4);
+  turn('#bec4c7', [[.09, .382], [.082, .404], [.072, .404, '#676e72']], bolts * 2);
+  disc('#353b3e', .073, .404, bolts * 2);
+  const holes: number[] = [], cells: number[] = [], tones: number[] = [];
+  const sector = [[.222, 0], [.222, .5], [.222, 1], [.153, 1], [.09, 1],
+    [.09, 0], [.09, -1], [.153, -1], [.222, -1], [.222, -.5]];
   for (let i = 0; i < bolts; i++) {
-    const a = i * 2 * Math.PI / bolts, x = 0.17 * Math.cos(a), y = 0.17 * Math.sin(a);
-    part(new THREE.CircleGeometry(0.046, 8).translate(x, y, 0.395), '#393d3d');
-    part(new THREE.CircleGeometry(0.027, 6).rotateZ(0.3).translate(x, y, 0.399), '#898e8f');
+    const a = (i + .5) * 2 * Math.PI / bolts, x = .154 * Math.cos(a), y = .154 * Math.sin(a);
+    const base = holes.length / 3;
+    for (const [j, [radius, angle]] of sector.entries()) {
+      const b = a + angle * Math.PI / bolts, c = a + j * 2 * Math.PI / sector.length;
+      holes.push(radius * Math.cos(b), radius * Math.sin(b), .382,
+        x + .047 * Math.cos(c), y + .047 * Math.sin(c), .378,
+        x + .037 * Math.cos(c), y + .037 * Math.sin(c), .333);
+      tones.push(.42,.45,.47, .22,.25,.26, .014,.016,.018);
+      const v = base + j * 3, w = base + (j + 1) % sector.length * 3;
+      cells.push(v,w,w+1, v,w+1,v+1, v+1,w+1,w+2, v+1,w+2,v+2);
+    }
+    part(new THREE.CircleGeometry(.039, 10).translate(x, y, .333), '#171a1c');
+    part(new THREE.CircleGeometry(.026, 6).rotateZ(a).translate(x, y, .347), '#90989c');
   }
+  const hub = new THREE.BufferGeometry();
+  hub.setAttribute('position', new THREE.Float32BufferAttribute(holes, 3));
+  hub.setAttribute('color', new THREE.Float32BufferAttribute(tones, 3));
+  hub.setIndex(cells); hub.computeVertexNormals(); parts.push(hub);
   return mergeGeometries(parts)!;
 }
 
@@ -187,12 +210,13 @@ export function buildStreetWheels(type: string, mounts: readonly number[]) {
   let original = templates.get(key);
   if (!original) {
     original = wheel(rim);
-    if (key === 'coupe') {
-      // A larger wheel face and shorter sidewall on the same outside tyre diameter.
+    const gain = key === 'coupe' ? .14 : rim === 'split' ? .085 : rim === 'blade' ? .064 : rim === 'alloy' ? .036 : 0;
+    if (gain) {
+      // Fit a larger rim without moving the contact patch or the hub.
       const pos = original.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), r = Math.hypot(x, y);
-        const scale = r <= .68 ? 1.14 : 1 + .0952 * Math.max(0, 1 - r) / (.32 * r);
+        const scale = r <= .68 ? 1 + gain : 1 + gain * .68 * Math.max(0, 1 - r) / (.32 * r);
         pos.setXY(i, x * scale, y * scale);
       }
     }

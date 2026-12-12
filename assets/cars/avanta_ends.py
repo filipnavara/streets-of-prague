@@ -117,19 +117,26 @@ def finish_ends(body, m, cap, top, steps):
                     lambda v, a: fin(v, a) + Vector((0.002, 0, 0)),
                     (1, 0, 0),
                 )
+
             # The lower intake is a single deep mouth with an inset splitter,
             # flanked by two folded air curtains and a narrow running light.
-            m.patch(
-                "Trim",
-                28,
-                6,
-                lambda u, v: at((2 * u - 1) * (0.834 - 0.081 * v), 0.228 + 0.151 * v, 0.012),
-                (1, 0, 0),
-            )
-            for z in [0.25, 0.292, 0.335, 0.368]:
-                band("RubStrip", -0.747, 0.747, z, z + 0.010, 0.023, 30)
-            for j in range(-10, 11):
-                band("DoorTrim", j * 0.071 - 0.005, j * 0.071 + 0.005, 0.241, 0.374, 0.019, 1, 5)
+            def duct(u, v, d):
+                return at((2 * u - 1) * (0.834 - 0.081 * v), 0.228 + 0.151 * v, d)
+
+            m.patch("Trim", 26, 6, lambda u, v: duct(u, v, 0.009), (1, 0, 0))
+            for edge in [0, 1]:
+                m.patch("RubStrip", 26, 1, lambda u, v: duct(u, edge, 0.008 + 0.021 * v), (0, 0, 1 - 2 * edge))
+                m.patch("DoorTrim", 1, 5, lambda u, v: duct(edge, v, 0.008 + 0.022 * u), (0, 1 - 2 * edge, 0))
+            for z in [0.261, 0.303, 0.344]:
+                m.grid(
+                    "RubStrip",
+                    steps(18),
+                    [-1, 0, 1],
+                    lambda t, v: at(1.47 * (t - 0.5), z + 0.009 * v, 0.028 - 0.014 * abs(v)),
+                    (1, 0, 0),
+                )
+            for j in range(-7, 8):
+                band("DoorTrim", j * 0.092 - 0.006, j * 0.092 + 0.006, 0.241, 0.374, 0.016, 1, 5)
             for side in (-1, 1):
 
                 def vent(t, v):
@@ -284,7 +291,7 @@ def finish_ends(body, m, cap, top, steps):
                     0.0035,
                     0.010,
                 )
-                line("DoorSeam", [(s * 0.98, 0.758), (s * 0.994, 0.708), (s * 0.998, 0.632), (s, 0.59)], 0.003)
+                line("DoorSeam", [(s * 0.975, 0.79), (s * 0.994, 0.708), (s * 0.998, 0.632), (s, 0.59)], 0.003)
                 band("Trim", s * 0.428, s * 0.893, 0.292, 0.335, 0.014, 14, 2)
                 band("RedLens", s * 0.466, s * 0.865, 0.303, 0.326, 0.021, 14)
             # Deep number-plate pocket under the handle, a loading guard

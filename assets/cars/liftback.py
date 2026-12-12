@@ -108,10 +108,9 @@ def taxi_letters(mesh, project, out):
 
 
 def taxi_board(body):
-    # The housing is widest at the seal, on two rubber magnetic feet.
+    # A thin rubber saddle follows the crown underneath the sign.
     x, _, z = roof(0.49, 0)
-    for s in (-1, 1):
-        body.box("Trim", (x, s * 0.178, z + 0.014), (0.154, 0.102, 0.049))
+    z -= 0.017
     rings = [
         (0.024, 0.115, 0.271),
         (0.044, 0.12, 0.276),
@@ -130,6 +129,8 @@ def taxi_board(body):
     def point(i, a):
         h, dx, dy = rings[i]
         u, v = corner(a)
+        if i == 0:
+            h = roof(0.49 - 0.094 * u, 0.401 * v).z - z - 0.001
         return Vector((x + dx * u, dy * v, z + h))
 
     angles = [math.tau * t for t in steps(32)]
@@ -157,20 +158,33 @@ def taxi_board(body):
 
 
 def door_marking(mesh, s):
-    # A small checker motif and plain type on the front door, away from
+    # Two lines of lettering on the front door, away from
     # the handle and shut lines. They must move with that door.
     def mark(u, v):
-        x = 0.385 - s * u * 0.407
-        z = 0.57 + v * 0.407
+        x = 0.385 - s * u * 0.327
+        z = 0.593 + v * 0.327
         return (x, s * (width(x, z) + 0.006), z)
 
     taxi_letters(mesh, mark, (0, s, 0))
-    for j in range(10):
-        for row in [0, 1]:
-            if (j + row) % 2 == 0:
-                mesh.patch(
-                    "Trim", 1, 1, lambda u, v: mark(-0.5 + (j + u) * 0.1, -0.401 + (v + row) * 0.1), (0, s, 0)
+    # Spaced city name beneath the wordmark. No real operator or phone number.
+    glyphs = {
+        "P": [(0, 0, 0, 1), (0, 1, 0.65, 1), (0.65, 1, 0.65, 0.5), (0, 0.5, 0.65, 0.5)],
+        "R": [(0, 0, 0, 1), (0, 1, 0.65, 1), (0.65, 1, 0.65, 0.5), (0, 0.5, 0.65, 0.5), (0.27, 0.5, 0.7, 0)],
+        "A": [(0, 0, 0.37, 1), (0.37, 1, 0.75, 0), (0.14, 0.37, 0.61, 0.37)],
+        "H": [(0, 0, 0, 1), (0.65, 0, 0.65, 1), (0, 0.5, 0.65, 0.5)],
+    }
+    for i, letter in enumerate("PRAHA"):
+        for x0, y0, x1, y1 in glyphs[letter]:
+
+            def stroke(u, v):
+                dx, dy = x1 - x0, y1 - y0
+                t = (v - 0.5) * 0.167 / math.hypot(dx, dy)
+                return mark(
+                    -0.451 + 0.198 * i + 0.107 * (lerp(x0, x1, u) - dy * t),
+                    -0.327 + 0.109 * (lerp(y0, y1, u) + dx * t),
                 )
+
+            mesh.patch("Trim", 1, 1, stroke, (0, s, 0))
 
 
 def cabin(body, doors):
@@ -291,6 +305,7 @@ def make():
                 radius=RADIUS,
             )
         front = doors[1 + (s < 0)]
+        avanta.rear_cut(doors[3 + (s < 0)], s, LATCH, AXLES[1], RADIUS, ARCH, foot, belt, width)
         mirror(front, s, (0.736, 0.966, 1.008))
         door_marking(front, s)
         body.box("Trim", (0.09, s * 0.79, 0.191), (1.88, 0.101, 0.056))

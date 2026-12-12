@@ -39,6 +39,8 @@ def fascia(body, m, cap, crown, width):
                 0.837,
                 0.86,
                 0.883,
+                0.922,
+                0.947,
             ]
             if nose
             else [
@@ -165,6 +167,17 @@ def fascia(body, m, cap, crown, width):
                     )
 
                 m.patch("Trim", 12, 6, lambda u, v: scoop(u, v, 0.018), (1, s * 0.4, 0))
+                for edge in (0, 1):
+                    m.patch(
+                        "RubStrip",
+                        1,
+                        6,
+                        lambda u, v: scoop(edge, v, -0.003 + 0.022 * u),
+                        (0, s * (edge * 2 - 1), 0),
+                    )
+                    m.patch(
+                        "Trim", 12, 1, lambda u, v: scoop(u, edge, -0.003 + 0.022 * v), (0, 0, edge * 2 - 1)
+                    )
                 m.patch(
                     "RubStrip",
                     8,
