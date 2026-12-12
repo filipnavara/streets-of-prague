@@ -1472,7 +1472,14 @@ The metro ride uses its overhead cutaway camera.
   than the whole fan. Sprays fit the surveyed crown and sway around their wooden
   attachment; their free ends flutter independently. Bark grain follows each bough
   around its bends. Thick trunks broaden at the roots, and the younger branches taper into
-  smoother twigs.
+  smoother twigs. The two broadleaf forms share branch centre lines across
+  detail levels (`src/map/broadleaf.ts`). Larger trees carry two additional
+  upright leaders. Some sprays grow from forks closer to the trunk.
+  To export the two summer models with embedded bark and foliage, run
+  `uv run --project pipeline python assets/trees/export.py /tmp/prague-trees`.
+  The GLBs stand on the ground in metres, Y up. For fitting the trees to other
+  surveyed crowns, `_CROWN` holds the original local position, `_ANCHOR` the
+  attachment, and `_PART` the wood flag, trunk fraction, seasonal seed and shade.
   The tree pool divides each page by distance to the camera and reuses both instance
   buffers as you walk. A tree keeps its model for another six metres at the changeover
   so standing near it does not make it switch back and forth (`TreePool.street`).

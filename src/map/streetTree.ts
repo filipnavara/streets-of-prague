@@ -15,12 +15,13 @@
 // the crown it is (1 at its surface), for the shade inside it.
 import * as THREE from 'three';
 import { rng } from './geo.ts';
+import { broadleaf, CROWN_FOOT } from './broadleaf.ts';
 
 // Where the lower trunk ends and the crown begins, in the crown's frame as this model is
 // made: well below the top-down crown's, since a tree seen from the side has leaves most of
 // the way down. The shader moves it to each tree's own crown base (CROWN_BASE in
 // vegetation.ts), drawing the part below TREE_FROM out or in to fit.
-export const CROWN_FOOT = -1.3, TREE_FROM = 0.2;
+export { CROWN_FOOT, TREE_FROM } from './broadleaf.ts';
 // `part.y` of a spray laid over the crown seen from above (canopyGeometry): such a card is
 // not drawn once its leaves are gone (the tufts' own bare twigs show instead).
 export const CANOPY = -2;
@@ -62,8 +63,8 @@ export function streetTreeGeometry(seed: number, boughs: number, sprays: number,
       for (let j = 0; j <= sides; j++) {
         const th = (j / sides) * Math.PI * 2;
         n.copy(u).multiplyScalar(Math.cos(th)).addScaledVector(w, Math.sin(th));
-        const flare = trunk && rise >= 0 ? Math.max(0, 1 - rise / .18) ** 2 : 0;
-        const width = radius * (1 + flare * (.18 * Math.cos(3 * th + .5) + .08 * Math.cos(2 * th - .7)));
+        const flare = trunk && rise >= 0 ? Math.max(0, 1 - rise / .275) ** 2 : 0;
+        const width = radius * (1 + flare * (.205 * Math.cos(3 * th + .5) + .139 * Math.cos(2 * th - .7)));
         p.copy(at).addScaledVector(n, width);
         const mature = Math.min(1, radius / .024);
         ring.push(v(p, n, (j / sides) * turns, trunk ? -1 : along, 1, rise, 0, mature));
@@ -73,78 +74,48 @@ export function streetTreeGeometry(seed: number, boughs: number, sprays: number,
     });
   };
 
-  // The trunk: the lower part stretches from the ground to the crown's foot (part.y), the
-  // upper part runs on up into the crown and thins out into a leader.
-  const lean = (r() - 0.5) * 0.08, bend = r() * Math.PI * 2;
-  const axis = (y: number) => new THREE.Vector3(Math.cos(bend) * lean * (y + 0.4), y, Math.sin(bend) * lean * (y + 0.4));
-  const fork = axis(CROWN_FOOT);
-  const lower = (y: number, rise: number) => {
-    const bow = .024 * Math.sin(Math.PI * rise);
-    return new THREE.Vector3(fork.x * rise + Math.sin(bend) * bow, y, fork.z * rise - Math.cos(bend) * bow);
-  };
-  tube([
-    // (The lower rings' heights here only keep them apart: the shader puts them by `rise`.)
-    [lower(CROWN_FOOT - 1, 0), .07, 0], [lower(CROWN_FOOT - .95, .04), .048, .04], [lower(CROWN_FOOT - .8, .18), .041, .18],
-    [lower(CROWN_FOOT - .4, .6), .038, .6], [fork, .035, 1], [axis(-.85), .031, -1], [axis(-.4), .026, -1], [axis(0), .019, -1], [axis(.38), .01, -1], [axis(.6), .001, -1],
-  ], 8, 2);
-
-  // Boughs: off the upper trunk, out and up in a bow, each forking into two or three
-  // branches. Every end, and the middle of every bough, is somewhere a spray of leaves grows.
-  const ends: { at: THREE.Vector3; dir: THREE.Vector3 }[] = [];
-  // From `from` to `to` in a bow (three bends, sagging outwards and rising at the end), as wood grows.
-  const grow = (from: THREE.Vector3, to: THREE.Vector3, r0: number, r1: number, sides: number, leafAlong: boolean) => {
-    const span = from.distanceTo(to), sag = span * (0.1 + r() * 0.12), swing = (r() - 0.5) * span * 0.25;
-    const out = to.clone().sub(from).setY(0).normalize(), sideways = new THREE.Vector3(-out.z, 0, out.x);
-    const points: [THREE.Vector3, number, number][] = [];
-    for (let k = 0; k <= 4; k++) {
-      const t = k / 4, at = from.clone().lerp(to, t);
-      at.y += Math.sin(t * Math.PI) * sag * (t < 0.5 ? 1 : 0.4) - (1 - t) * t * span * 0.1;
-      at.addScaledVector(sideways, Math.sin(t * Math.PI) * swing);
-      points.push([at, k === 4 ? r1 * .22 : r0 + (r1 - r0) * Math.sqrt(t), -1]);
-    }
-    // On the lower tiers keep the main forks and all five attachment points.
-    // Only a terminal twig has no smaller branches joining its middle rings.
-    const wood = !leafAlong && woodDetail<1 ? [points[0],points[2],points[4]] : points;
-    tube(wood, sides, 1);
-    ends.push({ at: to, dir: to.clone().sub(points[3][0]).normalize() });
-    if (leafAlong) ends.push({ at: points[2][0], dir: new THREE.Vector3(r() - 0.5, 0.5 + r() * 0.5, r() - 0.5).normalize() });
-    return points;
-  };
-  const turn = r() * Math.PI * 2;
-  for (let i = 0; i < boughs; i++) {
-    const k = i / Math.max(1, boughs - 1), a = turn + i * 2.4 + (r() - 0.5) * 0.5; // (the golden angle: no two above each other)
-    // From just above the crown's foot to near its top, reaching furthest a little below the middle.
-    const y0 = CROWN_FOOT + 0.1 + k * 1.45, reach = 0.36 + 0.44 * Math.sin(Math.PI * (0.12 + 0.8 * k)) + (r() - 0.5) * 0.1;
-    const from = axis(y0), to = new THREE.Vector3(Math.cos(a) * reach, y0 + 0.1 + r() * 0.22, Math.sin(a) * reach);
-    const bough = grow(from, to, 0.022 - k * 0.01, 0.006, 5, true);
-    const forks = 2 + (r() < 0.6 ? 1 : 0);
-    for (let f = 0; f < forks; f++) {
-      const b = a + (f - (forks - 1) / 2) * 1.0 + (r() - 0.5) * 0.5, far = reach * (0.7 + r() * 0.35);
-      const tip = new THREE.Vector3(Math.cos(b) * far, to.y + (r() - 0.3) * 0.3, Math.sin(b) * far);
-      grow(bough[1 + Math.floor(r() * 3)][0].clone(), tip, 0.008, 0.003, 3, false);
-    }
+  const { wood, tips } = broadleaf(seed, boughs);
+  for (const [i, shoot] of wood.entries()) {
+    // Drop a bend on fine terminal twigs, never a fork or a leaf attachment.
+    const rings = woodDetail === 1 ? shoot.rings : shoot.terminal ? shoot.rings.filter((_, j) => j !== 1)
+      : i === 0 ? shoot.rings.filter((_, j) => j !== 3 && j !== 5) : shoot.rings;
+    tube(rings.map(([at, radius, rise]) => [new THREE.Vector3(...at), radius, rise]), shoot.sides, i ? 1 : 2);
   }
-  ends.push({ at: axis(0.6), dir: up.clone() }, { at: axis(0.38), dir: new THREE.Vector3(0.6, 0.6, 0.3).normalize() }, { at: axis(0.38), dir: new THREE.Vector3(-0.5, 0.6, -0.5).normalize() });
+  const ends = tips.map(({ root, direction, scale, fork }) => ({
+    at: new THREE.Vector3(...root), dir: new THREE.Vector3(...direction).normalize(), scale,
+    fork: fork && new THREE.Vector3(...fork),
+  }));
 
   // Sprays: at each end, flat cards growing outwards from it, their stems at the wood.
   // Their normals lean towards the crown's own round shape, so the whole crown has a sunny
   // side and a shaded one however the cards happen to lie.
   const grown = new THREE.Vector3(), across = new THREE.Vector3(), face = new THREE.Vector3(), centre = new THREE.Vector3(), round = new THREE.Vector3(), corner = new THREE.Vector3(), n = new THREE.Vector3();
   for (const end of ends) for (let s = 0; s < sprays; s++) {
-    const size = 0.4 + r() * 0.18;
-    grown.set(r() - 0.5, r() - 0.3, r() - 0.5).multiplyScalar(1.1).add(end.dir).normalize();
-    across.set(r() - 0.5, (r() - 0.5) * 0.6, r() - 0.5).cross(grown).normalize();
+    // Fan the sprays to either side of the supporting twig. Give the
+    // lower pair some droop and let the middle spray stand upright.
+    const wing = s % 3 - 1;
+    const root = wing < 0 && end.fork ? end.fork : end.at;
+    const length = (.378 + r() * .207) * end.scale;
+    grown.copy(end.dir).applyAxisAngle(up, wing * .81 + (r()-.5)*.74);
+    grown.y += wing === 0 ? .49 : wing < 0 ? -.182 : -.321;
+    grown.add(new THREE.Vector3(r()-.5,r()-.5,r()-.5).multiplyScalar(.52)).normalize();
+    const size = length * (1 - .194 * Math.abs(grown.y)**3);
+    across.set(r() - 0.5, (r() - 0.5) * 1.079, r() - 0.5).cross(grown).normalize();
+    across.applyAxisAngle(grown, .57 * wing);
     face.crossVectors(across, grown).normalize();
-    centre.copy(end.at).addScaledVector(grown, size * 0.42);
+    centre.copy(root).addScaledVector(grown, size * 0.42);
     // (How near the crown's surface the spray is: by how far out it stands for its height, or how near the top.)
     const height = (centre.y - CROWN_FOOT) / (0.6 - CROWN_FOOT), girth = 0.4 + 0.5 * Math.sin(Math.PI * (0.1 + 0.8 * Math.min(1, Math.max(0, height))));
     const deep = Math.min(1, Math.max(Math.hypot(centre.x, centre.z) / girth, (centre.y - 0.1) / 0.45)), own = r(), flip = r() < 0.5;
     round.set(centre.x, (centre.y + 0.35) * 0.55, centre.z).normalize();
     const first = part.length / 4;
     for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-      corner.copy(end.at).addScaledVector(grown, (cy - 0.08) * size).addScaledVector(across, cx * size * 0.5);
+      // Opposite corners twist around the stem. The existing diagonal
+      // forms a shallow fold while the attachment stays pinned to the wood.
+      corner.copy(root).addScaledVector(grown, (cy - 0.08) * size).addScaledVector(across, cx * size * 0.5)
+        .addScaledVector(face, cx * cy * size * (flip ? .106 : -.106));
       n.copy(round).multiplyScalar(1.4).addScaledVector(face, face.dot(round) < 0 ? -0.5 : 0.5).addScaledVector(across, cx * 0.35).addScaledVector(grown, (cy - 0.5) * 0.35).normalize();
-      v(corner, n, (cx > 0) !== flip ? 1 : 0, cy, 0, -1, own, deep, end.at);
+      v(corner, n, (cx > 0) !== flip ? 1 : 0, cy, 0, -1, own, deep, root);
     }
     idx.push(first, first + 1, first + 2, first, first + 2, first + 3);
   }

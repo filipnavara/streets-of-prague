@@ -137,12 +137,14 @@ function checkAttachments(g) {
   }
   assert(cards > 0, 'attachment checks cover twig sprays');
 }
-for (const [seed, boughs] of [[5, 9], [9, 13]]) {
+for (const [seed, boughs, low, medium, high] of [[5, 9, 846, 954, 1350], [9, 13, 1152, 1292, 1828]]) {
   const full = streetTreeGeometry(seed, boughs, 3), originalLeaves = leaves(full);
+  assert(full.index.count / 3 <= high, 'full tree fits the previous triangle budget');
   checkBark(full);
   checkAttachments(full);
   for (const detail of [.5, .75]) {
     const reduced = streetTreeGeometry(seed, boughs, 3, detail);
+    assert(reduced.index.count / 3 <= (detail === .5 ? low : medium), 'reduced tree stays within its tier');
     checkBark(reduced);
     checkAttachments(reduced);
     assert(reduced.index.count < full.index.count, 'lower tiers reduce wood triangles');
