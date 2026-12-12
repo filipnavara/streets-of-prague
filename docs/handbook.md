@@ -3278,6 +3278,16 @@ record the measurements, merge decisions and pending landmark asset activation.
   has two wide entrances in each suspended section and a single-leaf rear door.
   The 52T has five double doors and four bogies, with the centre section suspended.
   The 15T and KT8 ride on bogies at the ends and under the two articulations.
+  To use the street models in another engine, run
+  `node assets/trams/export.mjs /tmp/prague-trams`. Each GLB is a complete tram
+  on straight track, in metres with +X forward, +Y up, +Z right and the nose at
+  the origin. Position each section at the midpoint of two points on the route,
+  sampled `trackHalfSpan` metres ahead of and behind its centre. The centre is
+  `front + length / 2` metres behind the nose. Animate `OpenDoors` from zero to
+  one on the body and windows together. `COLOR_0` contains linear paint colours
+  and `_STREETGLOW` carries optional night emission weights. The driver seat
+  and headlamp coordinates are section-local. The game supplies the driver,
+  destination text and fleet digits. Their display surfaces have UVs for replacement.
   Close models are prepared one section at a time as a tram approaches.
   On WebGPU their shader pipelines are also prepared asynchronously at the outer
   approach distance, before the detailed model is shown. The existing exterior

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DoubleSide, Group, Mesh, MeshStandardMaterial } from 'three';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+export { encode } from '../encode_glb.mjs';
 import { buildStreetWheels } from '../../src/streetWheels.ts';
 
 const file = readFileSync(new URL('../../public/cars.glb', import.meta.url));
@@ -57,12 +57,4 @@ export function addWheels(scene, name, mounts, parts = new Map()) {
     liner.position.copy(steer.position);
     model.add(liner);
   }
-}
-
-// The exporter uses the browser FileReader API even for an in-memory blob.
-globalThis.FileReader ??= class {
-  async readAsArrayBuffer(blob) { this.result = await blob.arrayBuffer(); this.onloadend(); }
-};
-export async function encode(scene) {
-  return new Uint8Array(await new GLTFExporter().parseAsync(scene, { binary: true, trs: true }));
 }
