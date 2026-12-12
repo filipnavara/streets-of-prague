@@ -864,13 +864,22 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     levels.forEach((l, k) => {
       const H = (x: number, y: number) => { const h = l.height(x, y); return Number.isNaN(h) ? T(x, y) : h; };
       if (l.kind === 'bridge') {
-        groundHeight = H;
+        // What's on the deck floats a hand's breadth above the slab: they're
+        // triangulated differently, so they'd cut into each other. Towards the deck's ends,
+        // where it meets the ground, the slab sinks instead and the surface comes down to
+        // the deck's height: the street on the ground runs onto it at that height, and the
+        // surface's 12 cm over it stood across Poděbradská's carriageways as a kerb.
+        // And the end itself takes the height of the ground just outside it, when that's
+        // within DECK_MATCH: a few centimetres between them showed as a line across the road.
+        const ends: DeckEnd[] = [], meet = deckMeet(ends, H, T);
+        // (The slab's top sinks further there than the surface floats over it in the middle:
+        // under the ground's depth, which lies GROUND_DEPTH_DROP under the ground. The
+        // ground's colours keep none, and a slab just under the road was drawn over it.)
+        groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off - DECK_END_SINK * (1 - lift); };
         const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
         upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface,
-          [...(paintOn.get(k) || []), ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))]));
-        // What's on the deck floats a hand's breadth above the slab: they're
-        // triangulated differently, so they'd cut into each other.
-        groundHeight = (x: number, y: number) => H(x, y) + 0.12;
+          [...(paintOn.get(k) || []), ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))], ends));
+        groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off + DECK_FLOAT * lift; };
         upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
       } else {
         groundHeight = H;
@@ -964,9 +973,48 @@ export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a:
 
 export const FASCIA = 1.2; // m: the deck's edge below its surface
 const END_FASCIA = 0.6; // m: the same where the deck meets the ground (deckSlab)
+const END_AT = 0.03; // m: where outside a deck's end its surface takes the ground's height (endHeight)
 const END_OUT = 0.5, END_TUCK = 0.03; // m: where outside a deck's end the ground is read, and how far under it the face reaches
 export const PARAPET = 1.0; // m: the parapet above it
 export const PARAPET_W = 0.35;
+const CURTAIN_TOP = 0.002, CURTAIN_UNDER = 0.1, CURTAIN_STEP = 0.5; // m: a flush deck end's curtain in the depth, under its surface and past its slab (deckSlab)
+const DECK_BASE = 0.03; // m: a surveyed deck's paving under its own surfaces (deckLayers)
+const DECK_END_SINK = 0.45; // m: a deck's slab under its surface at its ends (surface.ts's GROUND_DEPTH_DROP is 0.3)
+const DECK_FLOAT = 0.12, DECK_TAPER = 3; // m: what's on a deck over its slab, and over how far from its ends it comes down to it (builtGround)
+const DECK_MATCH = 0.3; // m: the most a deck's end moves to meet the ground outside it
+interface DeckEnd { a: Point2; b: Point2; ox: number; oy: number }
+const endOffset = (t: number, h: number) => (Number.isFinite(t) && Math.abs(t - h) < DECK_MATCH ? t - h : 0);
+// How far the deck's end is to come up or down to the ground just outside, read at the
+// line itself (END_AT) when the ground half a metre out (END_OUT) is within DECK_MATCH:
+// the ground dips a few centimetres there towards the hollow under the deck, and read
+// half a metre out, the deck's road stood 4 cm over the street's, and the sky or the slab
+// showed through the lip.
+function endHeight(T: HeightAt, H: HeightAt, x: number, y: number, ox: number, oy: number) {
+  const h = H(x, y);
+  if (endOffset(T(x + ox * END_OUT, y + oy * END_OUT), h) === 0) return 0;
+  const at = T(x + ox * END_AT, y + oy * END_AT);
+  return Number.isFinite(at) && Math.abs(at - h) < DECK_MATCH ? at - h : 0;
+}
+// At a point of a deck: [lift, off]. `lift` is 0 on its ends (sides where it meets the
+// ground, filled in by deckSlab before the slab's top is made) and rises to 1 DECK_TAPER m
+// in from them; `off` is how far the nearest end moves to meet the ground there
+// (endHeight), fading out as `lift` rises.
+function deckMeet(ends: DeckEnd[], H: HeightAt, T: HeightAt) {
+  return (x: number, y: number): [number, number] => {
+    let d = DECK_TAPER, near: DeckEnd | null = null;
+    for (const e of ends) {
+      const { a, b } = e;
+      if (Math.min(a[0], b[0]) - d > x || Math.max(a[0], b[0]) + d < x || Math.min(a[1], b[1]) - d > y || Math.max(a[1], b[1]) + d < y) continue;
+      const k = segDist(x, y, a, b);
+      if (k < d) { d = k; near = e; }
+    }
+    if (!near) return [1, 0];
+    const { a, b, ox, oy } = near, len2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1;
+    const u = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / len2));
+    const px = a[0] + (b[0] - a[0]) * u, py = a[1] + (b[1] - a[1]) * u, lift = d / DECK_TAPER;
+    return [lift, endHeight(T, H, px, py, ox, oy) * (1 - lift)];
+  };
+}
 const TRAM_BED = 3.5; // m: the bed of a tram track on a deck, for the deck's ends across it (deckSlab)
 const TUNNEL_H = 5.5; // m: a tunnel's walls
 
@@ -1055,7 +1103,7 @@ const RAIL_W = 0.42, PLINTH = 0.2, RAIL = 0.8, BALUSTER = 0.3, PILLAR = 3.2, BAL
 // A bridge level as a solid slab: its surface, the edge below it and a parapet along
 // every open side (a balustrade, with `stone`).
 function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface,
-  streets: { pts: Point2[]; width: number }[] = []): GroundLayer[] {
+  streets: { pts: Point2[]; width: number }[] = [], ends: DeckEnd[] = []): GroundLayer[] {
   const q = quads(true);
   // Whether a side of the deck runs across a street or a tram track on it, which carries
   // on past it: the deck's end there, whatever the ground under it does. A low lip with
@@ -1079,11 +1127,48 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     const t = T(p[0] + ox * END_OUT, p[1] + oy * END_OUT);
     return Number.isFinite(t) ? Math.min(h, Math.max(h - END_FASCIA, t - END_TUCK)) : h - END_FASCIA;
   };
+  const levelOut = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) =>
+    [[a, ha], [b, hb], [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Point2, (ha + hb) / 2]].every(([p, h]) => {
+      const t = T((p as Point2)[0] + ox * END_OUT, (p as Point2)[1] + oy * END_OUT);
+      return Number.isFinite(t) && Math.abs(t - (h as number)) < DECK_MATCH;
+    });
   const end = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) => {
+    // Where the deck's surface comes down to the ground outside, there's no face: one a few
+    // centimetres high stood above the road as a pale line.
+    const ta = T(a[0] + ox * END_OUT, a[1] + oy * END_OUT), tb = T(b[0] + ox * END_OUT, b[1] + oy * END_OUT);
+    const oa = endOffset(ta, ha), ob = endOffset(tb, hb);
+    if (oa !== 0 || ob !== 0 || (ta === ha && tb === hb)) {
+      // Only these taper (deckMeet): at an end high over a cutting, the slab's top sank
+      // towards it and the surface's float went (Strakonická).
+      ends.push({ a, b, ox, oy });
+      // But a curtain in the depth alone, from just under the surface down past the slab.
+      // The ground's colours keep no depth, and its depth lies GROUND_DEPTH_DROP under it:
+      // looking low across the road on the ground, or across the ground between the
+      // carriageways, the eye went on under the deck's edge to the slab, sunk there, and it
+      // showed as a band across Poděbradská.
+      // Up to the deck's surface there, and seen only from outside (from the deck, the eye
+      // looking out goes on to the ground past it, which a curtain above that hid). In
+      // pieces, each under the surface less the kerb's drop there: one straight across
+      // stood above the road by its kerb, and the sky showed through. Where the ground
+      // outside is lower than the deck, none: the deck's edge shows there.
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(len / CURTAIN_STEP));
+      const at = (u: number) => {
+        const p: Point2 = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], h = D(p[0], p[1]);
+        const t = T(p[0] + ox * END_OUT, p[1] + oy * END_OUT), o = endHeight(T, D, p[0], p[1], ox, oy);
+        const top = h + o - kerbDepth(p[0], p[1]) - CURTAIN_TOP;
+        const low = Math.min(top - 0.01, (groundHeight ? groundHeight(p[0], p[1]) : h - DECK_END_SINK) - CURTAIN_UNDER);
+        return { p, top, low, flush: o !== 0 || t === h };
+      };
+      for (let i = 0; i < n; i++) {
+        const s0 = at(i / n), s1 = at((i + 1) / n);
+        if (s0.flush && s1.flush) curtain.quad([s0.p[0], s0.low, -s0.p[1]], [s1.p[0], s1.low, -s1.p[1]], [s1.p[0], s1.top, -s1.p[1]], [s0.p[0], s0.top, -s0.p[1]], [ox, 0, -oy]);
+      }
+      return;
+    }
     const la = below(a, ha, ox, oy), lb = below(b, hb, ox, oy);
     if (ha - la > 0.005 || hb - lb > 0.005) q.quad([a[0], la, -a[1]], [b[0], lb, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], [ox, 0, -oy]);
   };
-  const steel = quads(true);
+  const steel = quads(true), curtain = quads(true);
   const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement, ...(surveyed.ballast ?? []), ...(surveyed.grass ?? [])]);
   // Steel tubes over a low lip around the opening between the carriageways.
   function edgeRail(a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) {
@@ -1105,7 +1190,10 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
   let run = 0; // how far along the parapet, for the pillars
   openSides(polys, box, mask, D, T, (a, b, ha, hb, ox, oy) => {
     const out = [ox, 0, -oy], inn = [-ox, 0, oy];
-    if (across(a, b)) return end(a, b, ha, hb, ox, oy);
+    // (And a side of a deck with its street's own surfaces where the ground just outside
+    // is level with it: the street runs on onto the ground there, between its carriageways
+    // and tracks too.)
+    if (across(a, b) || (surveyed && levelOut(a, b, ha, hb, ox, oy))) return end(a, b, ha, hb, ox, oy);
     if (!stone) {
       // (Or a little further in: IPR's outline reaches a metre or two past the verges on it.)
       const rail = [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
@@ -1160,6 +1248,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
   const top = polygons(polys), geometry = joined(top, q);
   const layers: GroundLayer[] = geometry.index.length ? [{ order: -600, geometry, color: COLORS.slab, pattern: 'concrete', blend: null, slab: true, level,
     parapetStart: stone ? undefined : top.position.length / 3 }] : [];
+  if (curtain.idx.length) layers.push({ order: -600, geometry: joined(polygons([]), curtain), color: COLORS.slab, pattern: 'flat', blend: null, depthOnly: true, level });
   if (steel.idx.length) layers.push({ order: -600, geometry: joined(polygons([]),steel), color: '#81908b', pattern: 'flat', blend: null, slab: true, level });
   return layers;
 }
@@ -1176,29 +1265,40 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
 function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false): GroundLayer[] {
   const out: GroundLayer[] = [];
   let order = -599;
-  const add = (geometry: GroundGeometry, color: string, pattern = 'flat', topOnly = false) => {
+  // `exact`: cut to the deck's outline already, so drawn without the level's mask, whose
+  // half-metre cells stopped them up to half a metre short of it: the slab's pale top
+  // showed in a band across Poděbradská at the deck's end.
+  const add = (geometry: GroundGeometry, color: string, pattern = 'flat', topOnly = false, exact = false) => {
     const o = order++;
     if (geometry.index.length) out.push({ order: o, geometry, color, pattern, blend: null, deck: true, level,
-      ...(topOnly ? { topOnly } : {}) });
+      ...(topOnly ? { topOnly } : {}), ...(exact ? { exact } : {}) });
   };
   const streets = edges.filter((e) => e.pts.length > 1);
+  // Under a deck with its street's own surfaces the paving lies a little lower (it
+  // fills what they don't cover, in maps built before they covered all of it):
+  // triangulated differently, it came through their road at the deck's ends.
+  const base = (color: string, pattern: string) => {
+    const at = groundHeight;
+    if (surveyed && at) groundHeight = (x: number, y: number) => at(x, y) - DECK_BASE;
+    try { add(polygons(polys), color, pattern, false, !!surveyed); } finally { groundHeight = at; }
+  };
   if (streets.length) {
-    add(polygons(polys), COLORS.path, 'mosaic');
+    base(COLORS.path, 'mosaic');
     const sides = streets.map((e) => deckSides(e, trams));
     streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.bridge, 'asphalt'));
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
     add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
-  } else if (roads) add(polygons(polys), COLORS.path, 'mosaic');
+  } else if (roads) base(COLORS.path, 'mosaic');
   else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
   else add(polygons(polys), COLORS.bridge, 'asphalt');
   // Finish the surveyed span right up to its approaches before painting its lanes.
   if (surveyed) {
-    add(polygons(surveyed.grass ?? []), COLORS.park, 'lawn');
-    add(polygons(surveyed.ballast ?? []), COLORS.ballast, 'gravel');
-    add(polygons(surveyed.pavement), COLORS.pavement, 'asphalt');
-    add(polygons(surveyed.road), COLORS.asphalt, 'asphalt');
+    add(polygons(surveyed.grass ?? []), COLORS.park, 'lawn', false, true);
+    add(polygons(surveyed.ballast ?? []), COLORS.ballast, 'gravel', false, true);
+    add(polygons(surveyed.pavement), COLORS.pavement, 'asphalt', false, true);
+    add(polygons(surveyed.road), COLORS.asphalt, 'asphalt', false, true);
   }
   add(tramRails(trams), COLORS.steel, 'groovedRail');
   if (railway.length) railwayLayers(railway, (g, color, pattern) => add(g, color, pattern, true));
