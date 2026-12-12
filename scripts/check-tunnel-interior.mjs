@@ -59,6 +59,16 @@ for (const surface of [ramp.roof, ramp.walls]) {
   }
 }
 
+// A sharp face has no intermediate ground at the cut. Its ceiling keeps
+// the covered side's clearance all the way to daylight.
+const cliff = tunnelInterior(polys, mesh, [[[5, 0], [5, 30]]], [-5, -2, 15, 34],
+  (x, y) => floor(x, y) + (y < 10 ? 0 : 6), floor);
+assertGeometry(cliff.roof);
+for (let i = 0; i < cliff.roof.position.length; i += 3) {
+  const [x, h, z] = cliff.roof.position.subarray(i, i + 3);
+  assert.ok(h - floor(x, -z) > 3.5, 'a vertical portal face stays open');
+}
+
 const prism = new TunnelIndex(tunnelPrisms(polys, floor));
 function quad(h) {
   const position = Float32Array.from([0, h, 0, 10, h, 0, 10, h, -30, 0, h, -30]);

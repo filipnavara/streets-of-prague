@@ -91,7 +91,8 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
         if (len < 1e-6 || cut(a, b)) continue;
         // The sides on the left of a → b and on its right, as the walls are drawn (ground.ts).
         const nx = -dy / len, ny = dx / len, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-        const left = sides.at(mx + nx * 0.2, my + ny * 0.2), right = sides.at(mx - nx * 0.2, my - ny * 0.2);
+        const inset = Math.min(.2, len / 10);
+        const left = sides.at(mx + nx * inset, my + ny * inset), right = sides.at(mx - nx * inset, my - ny * inset);
         if (left === right || shared(sides.owners[o], left, right)) continue;
         const n = Math.max(1, Math.ceil(len / PIECE));
         for (let k = 0; k < n; k++) {

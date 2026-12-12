@@ -6,6 +6,8 @@ import { Scene } from 'three';
 import ts from 'typescript';
 
 registerHooks({ load(url, context, next) {
+  if (url.endsWith('.json')) return { format: 'module', shortCircuit: true,
+    source: 'export default ' + readFileSync(new URL(url), 'utf8') };
   if (!url.endsWith('.ts')) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(
     readFileSync(new URL(url), 'utf8').replaceAll('import.meta.env', '({})'),
@@ -35,7 +37,7 @@ const onDeck = (x) => x >= 20 && x < 60;
 function fixture(raws = [street({ levels: [[0, 0], [20, 1], [60, 0]] })], r = () => 0.5) {
   const graph = new DriveGraph(), edges = graph.add(raws);
   const tile = { levels: [level(1, onDeck, 10), level(2, onDeck, 12), level(-1, onDeck, -6)], grid: { at: () => 0 } };
-  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, terrainRevision: 1 });
+  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, facades: { stepAt: () => false }, terrainRevision: 1 });
   return { world, tile, traffic: new Traffic(graph, new Scene(), r, 0), edges };
 }
 
@@ -134,4 +136,23 @@ test('a bus placed on a routed line uses its mixed road span and keeps its heigh
   assert.equal(a.car.grounded, undefined);
   assert.equal(world.track(a.car), 1);
   assert.equal(a.car.gz, 10);
+});
+
+test('walkers follow the named landing through a stacked crossing in both directions', () => {
+  const { world } = fixture();
+  const walker = { x: 40, y: 0, e: { levels: [[0, 0], [20, 2], [60, 0]] } };
+  for (const [s, h] of [[10, 4], [40, 12], [60, 4], [50, 12], [15, 4]]) {
+    walker.x = walker.s = s;
+    world.track(walker);
+    assert.equal(walker.gz, h);
+  }
+});
+
+test('a lamp waiting for an elevated support never takes a lower deck or a missing measurement', () => {
+  const { world, tile } = fixture();
+  assert.equal(world.levelAt(40, 0, 2, false), 12);
+  tile.levels[1].sample = () => NaN;
+  assert.ok(Number.isNaN(world.levelAt(40, 0, 2, false)));
+  assert.equal(world.levelAt(40, 0, 2), 4);
+  assert.ok(Number.isNaN(world.levelAt(5, 0, 2, false)));
 });

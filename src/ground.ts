@@ -609,7 +609,8 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
       if (len < 1e-6) continue;
       // The sides on the left of a → b and on its right.
       const nx = -dy / len, ny = dx / len, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-      const left = at(mx + nx * 0.2, my + ny * 0.2), right = at(mx - nx * 0.2, my - ny * 0.2);
+      const inset = Math.min(.2, len / 10);
+      const left = at(mx + nx * inset, my + ny * inset), right = at(mx - nx * inset, my - ny * inset);
       if (left === right || shared(owners[o], left, right)) continue;
       const n = Math.max(1, Math.ceil(len / STEP_FINE));
       for (let k = 0; k < n; k++) {

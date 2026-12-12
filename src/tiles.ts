@@ -63,7 +63,7 @@ import { treeFalls } from './treeFalls.ts';
 import { shelterGlass } from './shelterGlass.ts';
 import { fences, type FenceSection } from './fences.ts';
 import { stepEdges, shortenInto, INTO_TUNNEL, RAIL_GAP, type Crosser, type StepEdge } from './stepEdges.ts';
-import { byLevel, bridgeApproaches } from './roadLevels.ts';
+import { byLevel, bridgeApproaches, spanLevel } from './roadLevels.ts';
 import type { RoadHint } from './roadLevels.ts';
 import { fenceCamera, fenceMeshes } from './map/fences.ts';
 import { streetHedges } from './streetHedges.ts';
@@ -167,7 +167,7 @@ export interface Tracked {
   // the water below is open to it. It keeps to the deck's level (the deck still under
   // the part of it that isn't over the edge) until it's `down` below the deck.
   overboard?: { level: number; z: number; down?: boolean };
-  e?: { bridge?: boolean; tunnel?: boolean; level?: number }; _view?: TrackedGrid;
+  s?: number; e?: { bridge?: boolean; tunnel?: boolean; level?: number; levels?: [number, number][] }; _view?: TrackedGrid;
 }
 
 interface TrackedGrid {
@@ -1088,14 +1088,14 @@ export class TileWorld {
 
   // Height of a level at a point: of the ground at level 0, of a bridge or tunnel
   // level where it is (NaN elsewhere).
-  levelAt(x: number, y: number, level: number) {
+  levelAt(x: number, y: number, level: number, fallback = true) {
     if (level === ROOFTOP) return this.rooftopAt(x, y);
     if (level === 0) return this.terrainAt(x, y);
     const t = this.tileAt(x, y);
     if (t) for (const l of t.levels) {
       if (l.level !== level || !l.grid.at(x, y)) continue;
       const h = l.sample(x, y);
-      return Number.isFinite(h) ? h : this.terrainAt(x, y);
+      return Number.isFinite(h) || !fallback ? h : this.terrainAt(x, y);
     }
     return NaN;
   }
@@ -1163,7 +1163,7 @@ export class TileWorld {
   // height underfoot) on it; returns the level.
   track(who: Tracked) {
     const numericHint = typeof who.hint === 'number' ? who.hint : undefined;
-    const roadLevel = who.roadLevel ?? numericHint;
+    const roadLevel = who.roadLevel ?? numericHint ?? (who.s !== undefined ? spanLevel(who.e?.levels, who.s) : undefined);
     if (who._tx === who.x && who._ty === who.y && who.level !== undefined && numericHint === undefined
       && (roadLevel === undefined || (roadLevel === who.level && who._roadTerrainRevision === this.terrainRevision))
       && (!who.grounded || who.level === 0)) return who.level;
