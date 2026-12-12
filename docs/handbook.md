@@ -713,7 +713,9 @@ and windows. You can see the aisle, red seats, yellow rails and driver's control
 The day cab, sleeper and low-entry dustcart have glazed cabins, seats,
 instruments and mirrors. The dustcart’s two bin lifts and ribbed crew steps
 line up with the collection round. Its curved trough and hanging rubber flaps
-are fixed parts of the mesh. Bicycles and motorbikes gain rims,
+are fixed parts of the mesh. The fire engine’s cab has a bowed windscreen
+and two pairs of steps. Its side outlet meets the working hose at the same
+point on the body. Bicycles and motorbikes gain rims,
 spokes and chain drives. Shared bikes keep their operator's paint and couriers
 keep their delivery boxes.
 

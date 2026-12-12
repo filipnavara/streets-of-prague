@@ -1,5 +1,6 @@
 // The close Prague water tender. +x is the nose, +z the passenger side, metres.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 type Point = [number, number, number];
 type Add = (g: THREE.BufferGeometry, colour: string, x: number, y: number, z: number) => void;
@@ -14,7 +15,25 @@ const shutter: Rect = [2, 2, 508, 252], tread: Rect = [2, 258, 508, 508], plate:
 const frontWord: Rect = [514, 2, 1022, 84], doorWord: Rect = [514, 90, 1022, 162];
 const chevrons: Rect = [514, 170, 1022, 254], gauges: Rect = [513, 260, 828, 382];
 
-export function fireEngineStreet({ add, box, rounded }: Builder) {
+export function fireEngineStreet({ add, box, rounded: roundedBody }: Builder) {
+  function rounded(c: string, a: number, b: number, lo: number, hi: number, w: number, radius: number, bevel = 0, z = 0) {
+    if (b-a > 1.8) return roundedBody(c, a, b, lo, hi, w, radius, bevel, z);
+    if (bevel < .014) return box(c, a, b, lo, hi, w, z);
+    const r = Math.min(bevel, .46 * Math.min(b-a, hi-lo, w));
+    add(new RoundedBoxGeometry(b-a, hi-lo, w, 1, r), c, (a+b)/2, (lo+hi)/2, z);
+  }
+  function grid(colour: string, cols: number, rows: number, at: (i: number, j: number) => Point, glass = false) {
+    const xyz: number[] = [], idx: number[] = [];
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+      const k = xyz.length / 3;
+      xyz.push(...at(i, j));
+      if (i && j) idx.push(k-cols-2, k-cols-1, k, k-cols-2, k, k-1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
+    g.setIndex(idx); g.computeVertexNormals();
+    g.userData.cabWindow = glass; add(g, colour, 0, 0, 0);
+  }
   function quad(colour: string, a: Point, b: Point, c: Point, d: Point, print?: Rect, glass = false) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...d], 3));
@@ -30,7 +49,7 @@ export function fireEngineStreet({ add, box, rounded }: Builder) {
   }
   function tube(colour: string, radius: number, a: Point, b: Point, segments = 10, tip = radius) {
     const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), axis = to.clone().sub(from);
-    const g = new THREE.CylinderGeometry(tip, radius, axis.length(), segments);
+    const g = new THREE.CylinderGeometry(tip, radius, axis.length(), radius < .045 ? 6 : segments, 1, radius < .045);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize()));
     from.lerp(to, .5);
     add(g, colour, from.x, from.y, from.z);
@@ -55,50 +74,109 @@ export function fireEngineStreet({ add, box, rounded }: Builder) {
     }
     const lip = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p))), 18, .037, 6, false);
     add(lip, rubber, 0, 0, 0);
+    // Fold the arch back over the tyre. No red from the cargo box
+    // should show through the gap above the shoulder.
+    grid('#1e2224', 20, 2,(i, j) => {
+      const t = (s > 0 ? 20-i : i) * Math.PI/20;
+      const r = [.544, .576, .619][j];
+      return [axle + r * Math.cos(t), .49+r * Math.sin(t), s * (z+[.019, .029, .012][j])];
+    });
+    grid(rubber, 20, 1,(i, j) => {
+      const t = (s > 0 ? 20-i : i) * Math.PI/20;
+      return [axle + .545 * Math.cos(t), .49 + .545 * Math.sin(t), s * (z - .344+j * .363)];
+    });
   }
   box('#313636', -4.13, 4.14, .32, .68, 1.68);
   for (const axle of [2.76, -1.72]) for (const side of [-1, 1]) {
-    const y = .515, outer = 1.225;
+    const y = .515, outer = 1.225, rear = axle < 0;
     // Cross section of the tyre and pressed rim, measured inward from its outer face.
     const revolve = (colour: string, section: number[][]) => {
       const profile = section.map(([r, inset]) => new THREE.Vector2(r, -inset));
-      const g = new THREE.LatheGeometry(profile, 36).rotateX(side * Math.PI / 2);
+      const g = new THREE.LatheGeometry(profile, 24).rotateX(side * Math.PI / 2);
       add(g, colour, axle, y, side * outer);
     };
-    revolve('#26282a', [[.298, .285], [.398, .30], [.484, .274], [.515, .227], [.515, .066],
+    revolve('#333537', [[.298, .285], [.398, .30], [.484, .274], [.515, .227], [.515, .066],
     [.498, .030], [.464, .011], [.39, 0], [.319, .005], [.295, .022]]);
     revolve('#444849', [[.431, .004], [.437, .001], [.444, .004]]);
     revolve(alloy, [[.298, .030], [.308, .002], [.298, -.014], [.272, -.009], [.258, .033],
-    [.21, .054], [.158, .037], [.125, .012]]);
-    const disc = (r: number, x: number, height: number, inset: number, c: string, n = 12) =>
+    [.21, rear ? .085 : .054], [.158, rear ? .077 : .037], [.125, rear ? .058 : .012]]);
+    const disc = (r: number, x: number, height: number, inset: number, c: string, n = 8) =>
       add(new THREE.CircleGeometry(r, n).rotateY(side < 0 ? Math.PI : 0), c, x, height, side * (outer - inset));
-    disc(.19, axle, y, .035, '#9ba1a0', 32);
-    tube('#767f80', .106, [axle, y, side * (outer - .035)], [axle, y, side * (outer + .024)], 16, .089);
+    disc(.19, axle, y, rear ? .07 : .035, rear ? '#69706f' : '#9ba1a0', 20);
+    tube('#767f80', .106, [axle, y, side * (outer - (rear ? .078 : .035))], [axle, y, side * (outer + (rear ? .068 : .024))], 16, .089);
     for (let i = 0; i < 10; i++) {
       const a = 2 * Math.PI * i / 10, dx = Math.cos(a), dy = Math.sin(a);
-      disc(.030, axle + dx * .226, y + dy * .226, .029, '#343a3a');
-      disc(.018, axle + dx * .139, y + dy * .139, .016, '#575e5e', 6);
+      disc(.030, axle + dx * .226, y + dy * .226, rear ? .055 : .029, '#343a3a');
+      disc(.018, axle + dx * .139, y + dy * .139, rear ? .056 : .016, '#575e5e', 6);
     }
   }
   rounded(red, -4.22, 1.03, 1.10, 2.94, 2.46, .09, .04);
-  rounded(red, 1.12, 4.23, 1.10, 1.78, 2.46, .18, .06);
+  rounded(red, 1.12, 4.044, 1.10, 1.78, 2.46, .084, .046);
   box('#31383b', 1.19, 3.99, 1.71, 1.78, 2.18);
   rounded(red, 1.14, 3.99, 2.89, 3.055, 2.40, .18, .055);
   box(red, 1.14, 1.25, 1.74, 2.94, 2.32);
-  rounded('#363c3d', 3.63, 4.18, 1.75, 1.91, 2.10, .12, .035);
-  // Gently bowed screen. The gasket follows the same four edges as the glass.
+  box('#464d50', 1.239, 1.278, 1.748, 2.911, 2.237);
+  box('#626767', 1.291, 3.874, 2.862, 2.903, 2.171);
+  for (const x of [1.764, 2.33, 3.238]) box('#5a6062', x, x + .068, 1.803, 2.829, .035);
+  rounded('#363c3d', 3.626, 4.114, 1.739, 1.962, 2.10, .12, .038);
+  rounded('#292f31', 3.54, 3.986, 1.91, 2.081, .764, .096, .041, -.552);
+  box('#5c6466', 3.513, 3.581, 1.946, 2.039, .591, -.552);
+  box('#31383a', 3.434, 3.998, 1.741, 2.188, .388, .092);
+  box('#72888d', 3.422, 3.439, 1.976, 2.156, .305, .092);
+  for (const z of [-.013, .061, .134, .207]) box('#a2adac', 3.413, 3.431, 1.889, 1.929, .038, z);
+  for (const z of [-.65, .592]) tube('#484f51', .026, [1.382, 2.793, z], [3.589, 2.793, z]);
+  // The screen and its rolled header share stations across the front.
+  // Lower panels return behind the cab's side stripe at the same corners.
+  const stations = [-1, -.988, -.961, -.919, -.857, -.779, -.689, -.54, -.38, -.2, 0, .2, .38, .54, .689, .779, .857, .919, .961, .988, 1];
   const screen = (u: number, v: number): Point =>
     [4.206 - .247 * v - .12 * u * u, 1.815 + 1.055 * v + .026 * u * u, 1.102 * u * (1 - .035 * v)];
-  for (let i = 0; i < 16; i++) {
-    const u = 1 - i / 8, v = u - .125;
-    quad('#42555d', screen(u, 0), screen(v, 0), screen(v, 1), screen(u, 1), undefined, true);
-    for (const h of [0, 1]) tube(rubber, .032, screen(u, h), screen(v, h), 6);
+  grid('#42555d', 20, 2, (i, j) => screen(-stations[i], j/2), true);
+  for (const y of [0, 1]) {
+    grid(rubber, 20, 1, (i, j) => {
+      const [x, h, z] = screen(-stations[i], y);
+      return [x + .012, h - .037+j * .073, z];
+    });
+    grid(red, 20, 2, (i, j) => {
+      const u = -stations[i], [x, h, z] = screen(u, y);
+      const t = y ? j/2 : 1-j/2;
+      return [x - .022 * t, h+(y ? .137 : -.115) * t, z * (1 + .064 * t)];
+    });
+  }
+  grid('#32383b', 20, 1, (i, j) => {
+    const u = -stations[i], [x, h, z] = screen(u, 1);
+    return [x + .067-j * .04, h - .096+j * .091, z];
+  });
+  const nose = (z: number, y: number, out = 0): Point => {
+    const f = Math.abs(z)/1.23;
+    const lip = .091 * THREE.MathUtils.smoothstep(y, .402, .582) - .096 * THREE.MathUtils.smoothstep(y, .839, .988);
+    return [4.216 + lip - .048 * f * f - (.226+lip) * Math.max(0,(f - .733)/.267)**2.1 + out, y, z];
+  };
+  const course = (h: number[], colour: string, d = 0) =>
+    grid(colour, 20, h.length-1,(i, j) => nose(-stations[i] * 1.23, h[j], d));
+  course([.365, .424], rubber);
+  course([.424, .582, .839, .934], white);
+  course([.934, .966], rubber);
+  course([.966, 1.105, 1.301], red);
+  course([1.301, 1.56], white);
+  course([1.56, 1.666, 1.773], red);
+  course([1.712, 1.797], rubber, .008);
+  for (const s of [-1, 1]) {
+    // Chamfered corner intakes alongside the grille.
+    for (let j = 0; j < 3; j++) {
+      const y = 1.013 + j * .091;
+      grid('#542128', 5, 1,(i, h) => nose(s * (.868 + .311 * (s > 0 ? 1 - i/5 : i/5)), y + .038 * h, .013));
+    }
   }
   for (const s of [-1, 1]) {
     const z = s * 1.199;
     skirt(-4.18, 1.00, -1.72, 1.22, s, 1.22);
     skirt(1.19, 4.10, 2.76, 1.24, s, 1.19);
-    tube(red, .086, screen(s, 0), screen(s, 1), 12);
+    grid(red, 4, 6,(i, j) => {
+      const v = j/6, t = s > 0 ? 1-i/4 : i/4;
+      const [x, y, z] = screen(s, v);
+      return [x + .029 - .248 * t * t, y - .039+(v - .5) * .084, z+s * (.153 * t * (2-t))];
+    });
+    tube(rubber, .029, screen(s, 0), screen(s, 1), 8);
     const sidePane = (back: number, frontLow: number, frontHigh: number) => {
       const a: Point = [back, 1.84, z], b: Point = [frontLow, 1.84, z], c: Point = [frontHigh, 2.855, z * .974], d: Point = [back, 2.855, z * .974];
       if (s > 0) quad('#42555d', a, b, c, d, undefined, true);
@@ -108,23 +186,34 @@ export function fireEngineStreet({ add, box, rounded }: Builder) {
     sidePane(1.32, 2.42, 2.42); sidePane(2.56, 4.075, 3.82);
     box(red, 2.44, 2.55, 1.76, 2.92, .085, z * .984);
     box(red, 1.20, 1.32, 1.76, 2.92, .095, z * .984);
-    tube(red, .095, [4.075, 1.80, z], [3.82, 2.90, z * .973]);
+    tube(red, .056, [4.075, 1.80, z], [3.82, 2.90, z * .973], 8);
     // A front and rear seat with a head restraint, visible through opposite panes.
     for (const x of [1.61, 2.87]) {
       rounded('#41494b', x - .20, x + .27, 1.72, 1.86, .57, .07, .045, s * .56);
       rounded('#373e40', x - .20, x - .07, 1.78, 2.28, .56, .06, .036, s * .56);
-      rounded('#454d4d', x - .18, x - .045, 2.23, 2.44, .31, .05, .038, s * .56);
+      for (const offset of [-.083, .083]) tube(steel, .012, [x - .141, 2.253, s * .56+offset], [x - .141, 2.347, s * .56+offset]);
+      rounded('#454d4d', x - .193, x - .039, 2.306, 2.489, .347, .059, .059, s * .56);
+      tube('#32383a', .023, [x - .124, 2.307, s * .768], [x + .165, 1.863, s * .323]);
     }
-    tube(rubber, .021, [4.19, 1.86, s * .56], [4.172, 1.92, s * .77]);
-    tube(rubber, .018, [4.16, 1.94, s * .86], [4.17, 2.02, s * .13]);
+    tube(rubber, .019, [4.208, 1.793, s * .762], [4.196, 2.012, s * .312]);
+    tube(rubber, .016, [4.113, 1.961, s * .897], [4.201, 2.045, s * .097]);
+    tube(steel, .017, [1.348, 2.526, z], [2.378, 2.526, z]);
     for (const x of [1.28, 2.49, 3.95]) box('#7f1920', x, x + .014, 1.09, 1.76, .012, s * 1.233);
-    box(white, 1.18, 4.05, 1.31, 1.56, .018, s * 1.234);
-    const a = 2.61, b = 3.79, face = s * 1.246;
+    box(white, 1.18, 3.97, 1.301, 1.56, .018, s * 1.234);
+    const a = 2.504, b = 3.734, face = s * 1.246;
     quad('#ffffff', [s > 0 ? a : b, 1.32, face], [s > 0 ? b : a, 1.32, face], [s > 0 ? b : a, 1.55, face], [s > 0 ? a : b, 1.55, face], doorWord);
     for (const x of [1.38, 2.63]) rounded(rubber, x, x + .18, 1.605, 1.665, .035, .018, .008, s * 1.236);
-    for (const x of [1.53, 3.63]) {
-      box(rubber, x - .28, x + .27, .39, .49, .26, s * 1.14);
-      deck(x - .28, x + .27, .492, .26, s * 1.14);
+    for (const x of [1.591, 3.683]) {
+      box('#33393a', x - .299, x + .287, .394, 1.082, .061, s * 1.165);
+      for (const h of [.407, .731]) {
+        box(steel, x - .278, x + .275, h, h + .048, .249, s * 1.155);
+        deck(x - .278, x + .275, h + .051, .252, s * 1.155);
+        box('#d3d5ca', x - .282, x + .28, h + .029, h + .069, .039, s * 1.271);
+        for (const k of [-1, 1]) box('#4f5556', x+k * .244 - .019, x+k * .244 + .019, h + .049, h + .278, .092, s * 1.195);
+      }
+      const railX = x > 3 ? 3.855 : 1.356;
+      tube(alloy, .023, [railX, 1.164, s * 1.264], [railX, 1.713, s * 1.264]);
+      for (const y of [1.175, 1.699]) tube(steel, .021, [railX, y, s * 1.221], [railX, y, s * 1.265]);
     }
     tube('#323739', .035, [3.76, 2.72, s * 1.16], [3.87, 2.71, s * 1.43]);
     tube('#323739', .03, [3.87, 2.71, s * 1.43], [3.87, 2.16, s * 1.43]);
@@ -153,42 +242,53 @@ export function fireEngineStreet({ add, box, rounded }: Builder) {
     for (const x of [-3.91, -1.71, .78]) tube(steel, .023, [x, 2.98, s * 1.16], [x, 3.15, s * 1.16]);
     tube(alloy, .026, [-4.02, 3.15, s * 1.16], [.90, 3.15, s * 1.16]);
   }
-  add(new THREE.TorusGeometry(.20, .023, 8, 24).rotateY(Math.PI / 2 - .42), rubber, 3.58, 2.02, -.57);
+  add(new THREE.TorusGeometry(.20, .023, 6, 20).rotateY(Math.PI / 2 - .42), rubber, 3.58, 2.02, -.57);
   tube('#363d40', .052, [3.83, 1.75, -.57], [3.58, 2.02, -.57]);
-  rounded(red, 3.93, 4.226, .84, 1.23, 2.29, .115, .032);
-  rounded(white, 3.94, 4.30, .44, .94, 2.47, .16, .05);
-  rounded(white, 4.085, 4.244, 1.27, 1.61, 2.18, .06, .026);
-  endFace(4.246, 0, 1.295, 1.52, .28, frontWord);
-  box(rubber, 4.189, 4.245, .88, 1.255, 1.54);
+  // Lettered white waist, tapered cooling aperture and lower towing beam.
+  endFace(4.222, 0, 1.308, 1.426, .244, frontWord);
+  const intake = (c: string, lo: number, hi: number, a: number, b: number, d: number) =>
+    grid(c, 12, 1,(i, j) => nose((1-i/6) * (j?b:a), j?hi:lo, d));
+  intake('#171c1e', .961, 1.298, .693, .872, .012);
   for (let j = 0; j < 4; j++) {
-    const w = 1.22 + j * .095;
-    rounded('#555d5d', 4.235, 4.268, .908 + j * .085, .939 + j * .085, w, .022, .008);
+    const half = .673+j * .041, y=.987+j * .077;
+    intake('#444d50', y, y + .047, half, half + .017, .028);
+    intake('#939c9e', y + .034, y + .046, half, half + .014, .032);
   }
-  box(rubber, 4.296, 4.31, .484, .514, 1.17);
-  for (const z of [-.47, .47]) box('#899192', 4.293, 4.303, .525, .58, .10, z);
+  intake('#272c30', .458, .766, .489, .584, .016);
+  for (let i=-3;i<=3;i++) box('#555e61', 4.306, 4.323, .545, .741, .027, i * .143);
+  box('#2c3236', 4.312, 4.344, .494, .662, .578);
+  endFace(4.346, 0, .521, .528, .116, plate);
   for (const s of [-1, 1]) {
-    rounded('#353b3e', 4.225, 4.31, .565, .845, .56, .045, .021, s * .86);
-    for (const [z, r] of [[.75, .092], [.945, .079]]) {
-      // Reflector bowl, luminous projector and the clear cover over the cluster.
-      const optic = new THREE.LatheGeometry([
-        new THREE.Vector2(.012, 0), new THREE.Vector2(r * .52, .004),
-        new THREE.Vector2(r * .83, .018), new THREE.Vector2(r, .027),
-        new THREE.Vector2(r + .01, .024)
-      ], 20).rotateZ(-Math.PI / 2);
-      add(optic, alloy, 4.30, .71, s * z);
-      tube('#fff6d8', r * .51, [4.307, .71, s * z], [4.319, .71, s * z], 20, r * .46);
+    const bezel = [[.511, .684, 1.012], [.564, .613, 1.087], [.766, .677, 1.149], [.854, .759, 1.129], [.876, .801, 1.072]];
+    const lightFace = (i: number, j: number, d: number, shrink=0): Point => {
+      const [y, a, b] = bezel[j], f=s>0 ? 1-i/8 : i/8;
+      return nose(s * (a+shrink+(b-a-2 * shrink) * f), y+shrink * (1-j/2), d);
+    };
+    grid('#1d2327', 8, 4,(i, j) => lightFace(i, j, .013));
+    grid('#525e64', 8, 4,(i, j) => lightFace(i, j, .022, .025));
+    for (const [z, r] of [[.756, .084], [.953, .07]]) {
+      const circle = (i: number, size: number, d: number) => {
+        const a = i * Math.PI/7;
+        return nose(s * z-Math.cos(a) * r * size, .702+Math.sin(a) * r * size, d);
+      };
+      grid(alloy, 14, 1,(i, j) => j ? circle(i, .794, .049) : circle(i, 1.153, .028));
+      grid('#879296', 14, 1,(i, j) => j ? circle(i, .536, .058) : circle(i, .812, .049));
+      grid('#fff6d8', 14, 1,(i, j) => j ? circle(i, .03, .063) : circle(i, .544, .058));
     }
-    const pane = new THREE.BoxGeometry(.009, .244, .493);
-    pane.userData.cabWindow = true;
-    add(pane, '#76868b', 4.331, .707, s * .86);
-    box('#c48137', 4.30, 4.32, .585, .613, .32, s * .87);
+    grid('#75878e', 8, 4,(i, j) => lightFace(i, j, .077, .022), true);
+    grid('#ecece7', 8, 1,(i, j) => nose(s * (.756 + .302 * (s > 0 ? 1 - i/8 : i/8)), .812+j * .023, .086));
+    grid('#e6a14a', 6, 1,(i, j) => nose(s * (.712 + .282 * (s > 0 ? 1 - i/6 : i/6)), .566+j * .029, .085));
     rounded(rubber, 3.54, 3.86, 3.05, 3.20, .32, .055, .025, s * .65);
     rounded('#214c85', 3.53, 3.87, 3.204, 3.39, .73, .065, .035, s * .62);
     rounded(rubber, -3.98, -3.62, 2.95, 3.29, .37, .04, .012, s * 1.0);
     rounded('#285891', -3.95, -3.65, 3.285, 3.395, .31, .052, .025, s * 1.0);
   }
   box('#51595b', 3.56, 3.84, 3.18, 3.25, 1.83);
-  endFace(4.303, 0, .54, .52, .112, plate);
+  for (const s of [-1, 1]) for (let j = 0; j < 5; j++) {
+    const z = s * (.366+j * .131);
+    box('#6e98b9', 3.866, 3.883, 3.241, 3.344, .096, z);
+    box('#9cb7ca', 3.884, 3.887, 3.274, 3.301, .075, z);
+  }
 
   deck(-4.10, .98, 2.95, 2.30);
   for (const z of [.43, .91]) for (const h of [3.035, 3.145])
@@ -208,10 +308,27 @@ export function fireEngineStreet({ add, box, rounded }: Builder) {
   endFace(-4.247, 0, 1.68, 1.78, 1.035, shutter);
   box(steel, -4.27, -4.21, 1.64, 1.70, 1.80);
   box('#667072', -4.25, -4.20, .83, 1.61, 1.78);
-  endFace(-4.258, 0, 1.21, 1.13, .395, gauges);
+  box('#454d51', -4.272, -4.233, 1.181, 1.634, 1.204);
+  endFace(-4.28, 0, 1.21, 1.13, .395, gauges);
+  for (const z of [-.175, .006]) {
+    add(new THREE.TorusGeometry(.074, .009, 5, 16).rotateY(-Math.PI/2), alloy, -4.289, 1.424, z);
+  }
+  box(steel, -4.31, -4.26, 1.603, 1.628, 1.21);
+  box(rubber, -4.296, -4.231, 1.742, 1.799, .398);
+  tube(alloy, .014, [-4.312, 1.771, -.177], [-4.312, 1.771, .177]);
   for (const s of [-1, 1]) {
-    tube('#949d9b', .151, [-4.248, 1.03, s * .52], [-4.317, 1.03, s * .52], 12);
-    tube('#333b3c', .108, [-4.318, 1.03, s * .52], [-4.33, 1.03, s * .52], 12);
+    const z = s * .56;
+    tube('#474e51', .169, [-4.241, 1.016, z], [-4.286, 1.016, z], 16);
+    tube('#a2aaa8', .125, [-4.268, 1.016, z], [-4.368, 1.016, z], 16);
+    tube('#373b3d', .098, [-4.365, 1.016, z], [-4.374, 1.016, z], 14);
+    add(new THREE.TorusGeometry(.124, .017, 5, 16).rotateY(-Math.PI/2), alloy, -4.372, 1.016, z);
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI/2;
+      add(new THREE.BoxGeometry(.061, .053, .047).rotateX(a), steel, -4.359, 1.016 + .143 * Math.cos(a), z + .143 * Math.sin(a));
+    }
+    box('#a9adab', -4.389, -4.37, .996, 1.037, .151, z);
+    box('#474e4d', -4.268, -4.231, 1.266, 1.577, .196, s * .732);
+    for (const y of [1.338, 1.484]) tube(y > 1.4 ? '#b83826' : '#537493', .041, [-4.261, y, s * .731], [-4.304, y, s * .731], 10);
     box(rubber, -4.246, -4.18, .62, 1.51, .215, s * 1.055);
     for (const [y, c] of [[.72, '#b3161b'], [.91, '#c88237'], [1.10, '#b3161b']] as const)
       box(c, -4.261, -4.239, y, y + .14, .17, s * 1.055);
