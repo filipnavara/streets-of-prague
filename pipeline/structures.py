@@ -1292,6 +1292,22 @@ def ipr_deck_surfaces(structures, roads, ways, areas=None):
         ballast = kinds["ballast"].intersection(deck).difference(road)
         pavement = kinds["pavement"].intersection(deck).difference(road)
         grass = kinds["grass"].intersection(deck).difference(unary_union([road, ballast, pavement]))
+        # What's left of the deck's outline takes the surface it borders most: a strip along
+        # Poděbradská's north edge, past its verge, had none, and showed the deck's plain
+        # paving among the grass.
+        got = {"road": road, "pavement": pavement, "ballast": ballast, "grass": grass}
+        rest = own.difference(unary_union(list(got.values())))
+        extra = defaultdict(list)
+        for piece in getattr(rest, "geoms", [rest]):
+            if piece.geom_type != "Polygon" or piece.area < 0.01:
+                continue
+            edge = piece.exterior.buffer(0.05)
+            name = max(got, key=lambda k: edge.intersection(got[k]).area)
+            if edge.intersection(got[name]).area > 0:
+                extra[name].append(piece)
+        for name, pieces in extra.items():
+            got[name] = unary_union([got[name], *pieces])
+        road, pavement, ballast, grass = got["road"], got["pavement"], got["ballast"], got["grass"]
         had = st.get("deckSurface") or {}
         st["deckSurface"] = {"road": had.get("road", []) + rings(road), "pavement": had.get("pavement", []) + rings(pavement)}
         for name, g in (("ballast", ballast), ("grass", grass)):
@@ -1303,6 +1319,7 @@ def ipr_deck_surfaces(structures, roads, ways, areas=None):
 
 IPR_UNDER_KEEP = 0.5  # m past a street's or path's half width, and a track's own, kept under a deck
 IPR_CLEAR_DROP = 1.0  # m: the ground this far under the deck is the hollow, cleared
+IPR_CLEAR_SMOOTH = 0.8  # m: how far the cleared outline's edge may move to run straight
 
 
 def ipr_clear_under(t, taken, deck_over=None):
@@ -1326,7 +1343,9 @@ def ipr_clear_under(t, taken, deck_over=None):
             cells = [shapely.box(x - 0.5, y - 0.5, x + 0.5, y + 0.5) for x, y in zip(xs[inside], ys[inside])
                      if deck_over(level, x, y) >= IPR_CLEAR_DROP]
             if cells:
-                low.append(unary_union(cells).intersection(g))
+                # (Its edge straightened: the metre cells' steps showed as a ragged end to
+                # the road at the deck's end.)
+                low.append(unary_union(cells).simplify(IPR_CLEAR_SMOOTH).buffer(0).intersection(g))
         taken = unary_union(low) if low else Polygon()
     else:
         taken = unary_union(list((taken or {}).values())) if taken else Polygon()

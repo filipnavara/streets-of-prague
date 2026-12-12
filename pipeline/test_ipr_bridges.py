@@ -167,6 +167,16 @@ class IprDeckSurfaces(unittest.TestCase):
         self.assertAlmostEqual(area("grass"), (30 - 12 - 4) * 20, delta=1)
         self.assertIn(1, taken)
 
+    def test_the_whole_outline_has_a_surface(self):
+        st, roads, areas, ways = self.tile()
+        # The verge stops 2 m short of the deck's sides: those strips take the grass beside them.
+        areas = {"verge": [box(-13, -50, 13, 50)]}
+        structures.ipr_deck_surfaces(st, roads, ways, areas)
+        surface = st[0]["deckSurface"]
+        area = lambda k: sum(Polygon(r[0], r[1:]).area for r in surface.get(k, []))  # noqa: E731
+        self.assertAlmostEqual(area("grass"), (30 - 12 - 4) * 20, delta=1)
+        self.assertAlmostEqual(sum(area(k) for k in ("road", "pavement", "ballast", "grass")), 30 * 20, delta=1)
+
     def test_ground_under_the_deck_is_cleared_where_low_and_kept_for_a_street_under_it(self):
         st, roads, areas, ways = self.tile()
         taken = structures.ipr_deck_surfaces(st, roads, ways, areas)
