@@ -710,8 +710,10 @@ the same signal phase as the overhead light.
 
 Within the close-car range of the camera (the graphics table), the bus and minibus have separate panes in their doors
 and windows. You can see the aisle, red seats, yellow rails and driver's controls.
-The box lorry, articulated lorry and dustcart keep their cargo bodies and have
-glazed cabs with seats, instruments and mirrors. Bicycles and motorbikes gain rims,
+The day cab, sleeper and low-entry dustcart have glazed cabins, seats,
+instruments and mirrors. The dustcart’s two bin lifts and ribbed crew steps
+line up with the collection round. Its curved trough and hanging rubber flaps
+are fixed parts of the mesh. Bicycles and motorbikes gain rims,
 spokes and chain drives. Shared bikes keep their operator's paint and couriers
 keep their delivery boxes.
 

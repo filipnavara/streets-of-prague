@@ -497,6 +497,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   and [car 8281 at Masarykovo nádraží](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/760725/t3rp-8281-in-der-haltestelle-masarykovo.html).
 - The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
   the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).
+- The Pražské služby dustcart uses an original low-entry cab and rear loader.
+  [Český rozhlas’s Prague Econic photograph](https://zelenavlna.rozhlas.cz/popelari-jezdi-na-plyn-7911894)
+  and [the municipal collection fleet](https://ekolist.cz/cz/kultura/zpravy-kultura/popelari-odvezli-od-o2-areny-30-velkych-kontejneru-a-156-popelnic-odpadku)
+  informed its proportions and markings.
 - The delivery and long-distance lorries are original models inspired by
   [a DAF LF refrigerated truck](https://www.kleyntrucks.com/en/vehicle/details/328082)
   and [the Volvo FH Aero in TTV Group’s Czech fleet](https://www.volvotrucks.cz/cs-cz/news/press-releases/2024/jun/obnova-flotily-ttv-group.html).

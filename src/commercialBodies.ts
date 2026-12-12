@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import type { CarSpec } from './car.ts';
 import { boxBuilder, HEADLAMP, TAIL_LAMP } from './commercialGeometry.ts';
-import { GLYPHS, letteringGeometry } from './vehicleLettering.ts';
+import { GLYPHS, letteringGeometry, fleetPlate } from './vehicleLettering.ts';
 import { buildBus } from './busBody.ts';
 import { lorryCab } from './lorryCab.ts';
 import { cargoFittings, haulageAxle, sideStrip } from './lorryRunningGear.ts';
-import { commercialCab } from './commercialCab.ts';
+import { refuseLoader } from './refuseLoader.ts';
+import { dustcartCab } from './commercialCab.ts';
 import { ambulanceStreet } from './ambulanceStreet.ts';
 import { fireEngineStreet } from './fireEngineStreet.ts';
 
@@ -227,7 +228,7 @@ export function ambulanceGeometry(S: CarSpec, street = false): THREE.BufferGeome
 // the tail line up with the two members of the crew in refuse.ts.
 export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometry {
   const orange = S.color || '#e8701e';
-  const builder = boxBuilder(orange);
+  const builder = boxBuilder(orange, undefined, street);
   const { add, box, rounded, panel, wheel, done } = builder;
   const L = S.L / 2, W = S.W, cab = L - 2.2, back = -L + 0.45;
   const green = '#43803c', steel = '#a6a7a0', rubber = '#292a29', iron = '#555650';
@@ -244,8 +245,11 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
   // Four lobes of the municipal clover, repeated in lighter orange on the bin.
   const clover = new THREE.Shape();
   const outline = (path: THREE.Path, scale: number) => {
-    for (let i = 0; i <= 40; i++) {
-      const angle = i * Math.PI / 20;
+    const segments = street ? 20 : 40;
+    // ShapeGeometry closes the outline. Repeating the start vertex on
+    // the small emblems produces zero-area triangles after positioning.
+    for (let i = 0; i < (street ? segments : segments + 1); i++) {
+      const angle = i * Math.PI / (segments / 2);
       const radius = scale * (0.72 + 0.28 * Math.cos(angle * 4));
       const x = radius * Math.cos(angle), y = radius * Math.sin(angle);
       if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
@@ -258,21 +262,26 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
   const flower = new THREE.ShapeGeometry(clover);
   box(iron, back, L - 0.05, 0.36, 0.74, W - 0.68);
   const frontAxle = L - 1.25, rearAxle = frontAxle - S.wheelbase!;
-  wheel(frontAxle, W);
-  wheel(rearAxle, W - 0.24, true);
-  // A cab-over with a raked windscreen. The roof ends short of the nose,
-  // leaving a strip of glass visible from the normal overhead camera.
-  panel(orange, [[cab, 0.67], [frontAxle - 0.60, 0.67], [frontAxle - 0.46, 1.00],
-    [frontAxle - 0.24, 1.11], [frontAxle + 0.30, 1.11], [frontAxle + 0.54, 0.91],
-    [frontAxle + 0.63, 0.62], [L - 0.05, 0.62], [L, 1.56], [cab, 1.56]], W - 0.09);
-  if (street) commercialCab(builder, cab + .05, L, W - .15, 1.55, 2.72, .30);
-  else panel(glass, [[cab + 0.05, 1.55], [L, 1.55], [L - 0.30, 2.72], [cab + 0.05, 2.72]], W - 0.15);
-  rounded(orange, cab, L - 0.24, 2.65, 2.86, W - 0.04, [0.24, 0.10], 0.08);
-  rounded(rubber, cab + 0.62, cab + 1.25, 2.854, 2.89, 0.86, 0.10);
-  rounded(iron, L - 0.15, L + 0.11, 0.37, 0.68, W - 0.08, 0.10);
-  box(rubber, L - 0.02, L + 0.015, 0.85, 1.31, 1.32);
-  for (const y of [0.96, 1.13]) box(iron, L + 0.015, L + 0.025, y, y + 0.035, 1.26);
-  box(pale, L + 0.10, L + 0.12, 0.46, 0.58, 0.49);
+  if (street) {
+    dustcartCab(builder, cab, L, W, frontAxle, orange);
+    haulageAxle(builder, frontAxle, W, 'steer');
+    haulageAxle(builder, rearAxle, W, 'drive');
+  } else {
+    wheel(frontAxle, W);
+    wheel(rearAxle, W - 0.24, true);
+    // A cab-over with a raked windscreen. The roof ends short of the nose,
+    // leaving a strip of glass visible from the normal overhead camera.
+    panel(orange, [[cab, 0.67], [frontAxle - 0.60, 0.67], [frontAxle - 0.46, 1.00],
+      [frontAxle - 0.24, 1.11], [frontAxle + 0.30, 1.11], [frontAxle + 0.54, 0.91],
+      [frontAxle + 0.63, 0.62], [L - 0.05, 0.62], [L, 1.56], [cab, 1.56]], W - 0.09);
+    panel(glass, [[cab + 0.05, 1.55], [L, 1.55], [L - 0.30, 2.72], [cab + 0.05, 2.72]], W - 0.15);
+    rounded(orange, cab, L - 0.24, 2.65, 2.86, W - 0.04, [0.24, 0.10], 0.08);
+    rounded(rubber, cab + 0.62, cab + 1.25, 2.854, 2.89, 0.86, 0.10);
+    rounded(iron, L - 0.15, L + 0.11, 0.37, 0.68, W - 0.08, 0.10);
+    box(rubber, L - 0.02, L + 0.015, 0.85, 1.31, 1.32);
+    for (const y of [0.96, 1.13]) box(iron, L + 0.015, L + 0.025, y, y + 0.035, 1.26);
+    box(pale, L + 0.10, L + 0.12, 0.46, 0.58, 0.49);
+  }
 
   const join = -1.08, front = cab - 0.24, deckEnd = -3.98;
   // The main bin has a shallow crowned lid between two orange crossmembers.
@@ -299,11 +308,18 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
 
   // A recessed loading trough with a sloping steel floor and two hanging
   // rubber curtains. The lifting arms and comb sit below the open mouth.
-  panel(iron, [[-3.54, 1.52], [-3.33, 1.54], [-3.81, 0.96], [back - 0.07, 0.92],
-    [back - 0.07, 1.10], [-3.88, 1.15]], 1.87);
-  box(lift, back - 0.12, back + 0.04, 1.04, 1.16, 1.94);
+  if (street) refuseLoader(builder, L, W);
+  else {
+    panel(iron, [[-3.54, 1.52], [-3.33, 1.54], [-3.81, 0.96], [back - 0.07, 0.92],
+      [back - 0.07, 1.10], [-3.88, 1.15]], 1.87);
+    box(lift, back - 0.12, back + 0.04, 1.04, 1.16, 1.94);
+  }
   box(iron, deckEnd - 0.05, deckEnd + 0.15, 2.85, 3.14, W - 0.10);
   box(pale, deckEnd - 0.07, deckEnd - 0.05, 2.93, 3.06, 0.52);
+  if (street) {
+    box('#24467b',deckEnd-.081,deckEnd-.069,2.934,3.056,.046,-.233);
+    add(fleetPlate('6A42871',-1),rubber,deckEnd-.079,2.958,.022);
+  }
   box(lift, -4.14, -3.88, 2.72, 2.84, 1.93);
   const beacon = (x: number, roof: number, z: number) => {
     add(new THREE.CylinderGeometry(0.15, 0.16, 0.055, 10), iron, x, roof + 0.027, z);
@@ -312,7 +328,7 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
   for (const side of [-1, 1]) {
     const z = side * (W / 2 - 0.04);
     box(green, deckEnd, join - 0.06, 3.09, 3.22, 0.085, z);
-    for (const axle of [frontAxle, rearAxle]) {
+    if (!street) for (const axle of [frontAxle, rearAxle]) {
       const disc = (radius: number, depth: number, x: number, y: number, offset: number, colour: string) =>
         add(new THREE.CylinderGeometry(radius, radius, depth, 12).rotateX(Math.PI / 2), colour, x, y, side * offset);
       disc(0.29, 0.045, axle, 0.5, 1.22, '#858480');
@@ -328,10 +344,10 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
     }
     const mark = (x: number, y: number, size: number, across: number, colour: string) =>
       add(flower.clone().scale(size, size, 1).rotateY(side < 0 ? Math.PI : 0), colour, x, y, side * across);
-    mark(-2.66, 2.63, 0.21, (W - 0.04) / 2 + 0.003, pale);
+    mark(street ? -3.078 : -2.66, 2.63, 0.21, (W - 0.04) / 2 + 0.003, pale);
     const facing = side < 0 ? Math.PI : 0;
-    add(lettering.clone().scale(0.56, 0.56, 1).rotateY(facing), pale, -2.66, 2.32, side * ((W - 0.04) / 2 + 0.003));
-    mark(cab + 0.45, 1.22, 0.11, (W - 0.09) / 2 + 0.003, pale);
+    add(lettering.clone().scale(0.56, 0.56, 1).rotateY(facing), pale, street ? -3.078 : -2.66, 2.32, side * ((W - 0.04) / 2 + 0.003));
+    if (!street) mark(cab + 0.45, 1.22, 0.11, (W - 0.09) / 2 + 0.003, pale);
     for (let row = 0; row < 3; row++) {
       for (let i = 0; i < 7; i++) {
         mark(join + 0.22 + i * 0.46 + 0.15 * (row % 2), 1.58 + row * 0.53 + 0.08 * (i % 2),
@@ -343,15 +359,17 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
     add(plastics.clone().rotateY(facing), rubber, 0.47, 1.26, z + side * 0.027);
     box(steel, -0.10, 0.99, 0.52, 1.12, 0.41, side * 0.76);
     for (const x of [0.06, 0.79]) box(iron, x, x + 0.08, 0.51, 1.13, 0.43, side * 0.76);
-    // Cab pillars, door handle, steps and mirror on its arm.
-    box(orange, cab + 0.02, cab + 0.30, 1.48, 2.67, 0.09, z - side * 0.05);
-    panel(orange, [[L - 0.18, 1.54], [L - 0.02, 1.54], [L - 0.30, 2.69],
-      [L - 0.41, 2.69]], 0.07, z - side * 0.04);
-    box(rubber, cab + 0.38, cab + 0.62, 1.37, 1.43, 0.035, z);
-    box(steel, frontAxle + 0.60, L - 0.15, 0.54, 0.63, 0.26, side * 1.05);
-    box(rubber, L - 0.43, L - 0.36, 2.30, 2.37, 0.32, side * 1.31);
-    box(rubber, L - 0.46, L - 0.30, 1.97, 2.43, 0.13, side * 1.47);
-    box(HEADLAMP, L - 0.01, L + 0.04, 0.84, 1.07, 0.31, side * 0.92);
+    if (!street) {
+      // Cab pillars, door handle, steps and mirror on its arm.
+      box(orange, cab + 0.02, cab + 0.30, 1.48, 2.67, 0.09, z - side * 0.05);
+      panel(orange, [[L - 0.18, 1.54], [L - 0.02, 1.54], [L - 0.30, 2.69],
+        [L - 0.41, 2.69]], 0.07, z - side * 0.04);
+      box(rubber, cab + 0.38, cab + 0.62, 1.37, 1.43, 0.035, z);
+      box(steel, frontAxle + 0.60, L - 0.15, 0.54, 0.63, 0.26, side * 1.05);
+      box(rubber, L - 0.43, L - 0.36, 2.30, 2.37, 0.32, side * 1.31);
+      box(rubber, L - 0.46, L - 0.30, 1.97, 2.43, 0.13, side * 1.47);
+      box(HEADLAMP, L - 0.01, L + 0.04, 0.84, 1.07, 0.31, side * 0.92);
+    }
     beacon(2.99, 2.86, side * 0.75);
 
     for (const y of [0.45, 0.76]) box(steel, rearAxle + 0.68, cab + 0.09, y, y + 0.07, 0.09, z);
@@ -362,16 +380,19 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
     // The cheek plates project past the curtains, framing the mouth from behind.
     panel(lift, [[-3.62, 1.24], [-3.88, 2.80], [-4.15, 2.80], [back - 0.05, 2.49],
       [back - 0.10, 1.02], [back + 0.21, 0.87]], 0.11, side * 0.91);
-    panel(rubber, [[-4.04, 2.76], [-3.94, 2.76], [-3.75, 1.62],
-      [-3.90, 1.57]], 0.85, side * 0.44);
+    const hem = street ? (side > 0 ? 1.719 : 1.662) : 1.62;
+    panel(rubber, [[-4.04, 2.76], [-3.94, 2.76], [-3.75, hem],
+      [-3.90, street ? hem - .061 : 1.57]], street ? .826 : .85, side * .44);
     add(lettering.clone().rotateX(0.117).rotateY(-Math.PI / 2), '#c6c3af', -3.976, 2.16, side * 0.44);
-    const arm = side * 0.52;
-    pipe(iron, 0.070, [[-3.99, 1.04, arm], [back - 0.22, 0.50, arm]]);
-    box(lift, back - 0.32, back - 0.12, 0.46, 0.62, 0.84, arm);
-    for (const offset of [-0.26, 0, 0.26]) {
-      box(iron, back - 0.31, back - 0.22, 0.62, 0.72, 0.07, arm + offset);
+    if (!street) {
+      const arm = side * 0.52;
+      pipe(iron, 0.070, [[-3.99, 1.04, arm], [back - 0.22, 0.50, arm]]);
+      box(lift, back - 0.32, back - 0.12, 0.46, 0.62, 0.84, arm);
+      for (const offset of [-0.26, 0, 0.26]) {
+        box(iron, back - 0.31, back - 0.22, 0.62, 0.72, 0.07, arm + offset);
+      }
+      box(TAIL_LAMP, deckEnd - 0.08, deckEnd, 2.90, 3.08, 0.18, side * 1.04);
     }
-    box(TAIL_LAMP, deckEnd - 0.08, deckEnd, 2.90, 3.08, 0.18, side * 1.04);
     beacon(deckEnd, 3.14, side * 0.8);
     // Rear corner markers, grab rails and the two low riding steps.
     box(green, -4.13, -3.91, 0.79, 2.86, 0.28, side * 1.08);
@@ -382,7 +403,7 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
       add(new THREE.ShapeGeometry(stripe).rotateY(-Math.PI / 2), '#c63829', -4.145, y, side * 1.08);
     }
     const step = side * (W / 2 - 0.32);
-    box(iron, -L, back, 0.37, 0.45, 0.61, step);
+    box(iron, -L, back, 0.37, street ? .445 : .45, 0.61, step);
     pipe(steel, 0.034, [[-4.10, 1.38, z], [-4.28, 1.42, z], [-4.28, 2.12, z], [-4.10, 2.18, z]]);
   }
   return done();
