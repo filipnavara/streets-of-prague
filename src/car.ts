@@ -548,7 +548,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   const base = nodes[0];
   const layout = closeCar ? base.userData.cabinLayout as number[] | undefined : undefined;
   const coachwork = type === 'sedan' ? replacement?.shell : undefined;
-  const lacquer = !!replacement && ['sedan', 'estate', 'hatch', 'suv', 'taxi', 'mpv', 'mini'].includes(type);
+  const lacquer = !!replacement && ['sedan', 'estate', 'hatch', 'suv', 'taxi', 'mpv', 'mini', 'van', 'smallvan'].includes(type);
   nodes[0] = replacement?.shell ?? base;
   const trim = replacement?.trim ?? (closeCar && !coachwork ? bodies.getObjectByName(type + '_street_trim') : undefined);
   if (trim) nodes.push(trim);
@@ -619,7 +619,7 @@ function bodyGeometry(type: string, box?: string, closeCar = false,
   });
   if (closeCar) parts.push(...buildStreetWheels(coachwork ? 'sport-sedan' : type, base.userData.wheelMounts));
   else DOORS.set(type, doors.sort((a, b) => a.n - b.n));
-  if (layout && !coachwork) parts.push(...passengerCabin(type, layout));
+  if (layout && !coachwork) parts.push(...passengerCabin(type, layout, replacement?.shell.userData.cabHeader));
   // Blender's shell omits its bottom faces. Keep a closed floor below the cabin
   // and engine bay, including on the distant body used by overturned wrecks.
   const { L, W } = TYPES[accessoryBody];

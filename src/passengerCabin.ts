@@ -10,7 +10,7 @@ import { cutAway } from './shading.ts';
 
 const LINING = 13; // matte interior, above the seven plate character tags
 
-export function passengerCabin(type: string, layout: number[]) {
+export function passengerCabin(type: string, layout: number[], cabHeader?: [number, number]) {
   const [front, back, half, floor, belt, roof, roofFront, roofBack, roofHalf] = layout;
   const seats = layout.slice(9), parts: THREE.BufferGeometry[] = [];
   const fabric = type === 'taxi' || type === 'police' ? '#3d403f' : '#484b49';
@@ -47,7 +47,8 @@ export function passengerCabin(type: string, layout: number[]) {
   for (let i = 0; i < seats.length; i += 3) {
     const [x, blenderY, width] = seats.slice(i, i + 3), z = -blenderY;
     const bench = width > 0.85;
-    const squab = floor + 0.095, shoulder = Math.min(roof - 0.23, floor + 0.72);
+    const tallCab = !!cabHeader && type === 'van';
+    const squab = floor + 0.095, shoulder = Math.min(roof - 0.23, floor + (tallCab ? .843 : .72));
     cushion(fabric, x, squab, z, 0.49, 0.15, width, 0.064);
     cushion(insert, x + 0.018, squab + 0.069, z, 0.41, 0.048, width * 0.76, 0.023);
     const height = shoulder - squab;
@@ -60,7 +61,7 @@ export function passengerCabin(type: string, layout: number[]) {
     const rests = bench ? [-width * 0.31, width * 0.31] : [0];
     for (const offset of rests) {
       for (const post of [-0.069, 0.069]) box(chrome, x - 0.25, shoulder + 0.052, z + offset + post, 0.014, 0.10, 0.014);
-      cushion(fabric, x - 0.25, shoulder + 0.137, z + offset, 0.125, 0.155, 0.237, 0.055, 0.11);
+      cushion(fabric, x - 0.25, shoulder + 0.137, z + offset, 0.125, tallCab ? .191 : .155, tallCab ? .268 : .237, 0.055, 0.11);
     }
   }
 
@@ -91,12 +92,13 @@ export function passengerCabin(type: string, layout: number[]) {
   cushion(trim, hub.x, hub.y, hub.z, 0.069, 0.094, 0.128, 0.030);
   cushion(plastic, driverX + 0.12, floor + 0.12, 0, 0.59, 0.20, 0.16, 0.048);
   cushion(trim, driverX + 0.23, floor + 0.25, 0, 0.065, 0.12, 0.060, 0.024);
-  // Rear-view mirror and its short mounting stem, on the cabin side of the screen.
-  box(trim, roofFront + 0.035, roof - 0.105, 0, 0.027, 0.10, 0.026);
-  cushion(trim, roofFront + 0.006, roof - 0.153, 0, 0.051, 0.067, 0.211, 0.021);
-  box('#899396', roofFront - 0.022, roof - 0.152, 0, 0.007, 0.044, 0.182);
+  // The windscreen header can be lower than the roof over the load box.
+  const [headerX, headerY] = cabHeader ?? [roofFront, roof];
+  box(trim, headerX + 0.035, headerY - 0.105, 0, 0.027, 0.10, 0.026);
+  cushion(trim, headerX + 0.006, headerY - 0.153, 0, 0.051, 0.067, 0.211, 0.021);
+  box('#899396', headerX - 0.022, headerY - 0.152, 0, 0.007, 0.044, 0.182);
   for (const side of [-1, 1]) {
-    cushion('#696b65', roofFront - 0.060, roof - 0.049, side * roofHalf * 0.54, 0.116, 0.025, 0.279, 0.011);
+    cushion('#696b65', headerX - 0.060, headerY - 0.049, side * roofHalf * 0.54, 0.116, 0.025, 0.279, 0.011);
   }
   // A recessed centre stack faces back towards the seats: screen above the
   // climate controls. Avoid self-lit white markings in a parked car at night.

@@ -3095,8 +3095,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   proportions in `assets/cars/street_shapes.py`. The neighbouring `*_forms.py` files shape
   the model-specific panels. The estate's long roof ends over a low loading lip, while
   the liftback has a sloping rear window and a raised edge above the number plate.
-  The full-size van has pressed steel rear doors. The compact van has asymmetric glazed
-  doors and a rear wiper. On the pickup, a step runs under the cab and the rear bumper
+  The full-size van has a raised roof and pressed steel rear doors. The compact van has
+  asymmetric glazed doors and a rear wiper. Both have a load partition, a sliding-door
+  track and a ribbed roof. Only the cab doors open. The GLB stores the fore-aft position
+  and height of the windscreen header in `cabHeader` for the mirror and visors.
+  Rebuild both with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/cargo.py`
+  or add `-- van` or `-- smallvan` to build one. On the pickup, a step runs under the cab and the rear bumper
   forms a second step up to the load bed. The side windows' frames, seals and glass share their divisions along every
   edge: with different counts the corners opened into slits one could see through.
   Four more kinds stand and drive among the others. The city car (`mini`, the Schade Pico
