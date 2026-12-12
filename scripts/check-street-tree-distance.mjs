@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import './offline-city.mjs';
-const { TreePool, STREET_TREES, setStreetTreeMaterial } = await import('../src/trees.ts');
+const { TreePool, STREET_TREES, CANOPY_LEAVES, setStreetTreeMaterial } = await import('../src/trees.ts');
 
 setStreetTreeMaterial(() => new THREE.MeshLambertMaterial(), { value: true });
 const pool = new TreePool(new THREE.Scene(), 8);
@@ -72,5 +72,18 @@ try {
   camera.lookAt(0,100,0); pool.street(true,0,0,camera);
   assert.deepEqual(rows(direction.street).map(r=>r[12]),[-114,-36,24,141], 'looking into the canopy restores the full circle');
   pool.street(false); assert.deepEqual(rows(direction.mesh).map(r=>r[12]),[-114,-36,24,141]);
+  const [pine] = pool.add('spruce', { ...data([12]), conifers: 1 });
+  pool.canopy(false, true);
+  assert(!pine.mesh.visible && pine.canopy.visible, 'no opaque cone under the street boughs');
+  const geometry = pine.canopy.geometry;
+  assert(geometry.drawRange.count <= 334 * 3 && pine.canopy.castShadow, 'spruce fits the combined budget and casts a shadow');
+  CANOPY_LEAVES.value = true;
+  pool.canopy(true, false);
+  assert(pine.mesh.visible && pine.canopy.visible && !pine.canopy.castShadow, 'overhead core and its original shadow return');
+  assert.equal(geometry.drawRange.count, 154 * 3, 'overhead uses the original spray budget');
+  CANOPY_LEAVES.value = false;
+  pool.canopy(false, false);
+  assert(pine.mesh.visible && !pine.canopy.visible, 'plain overhead fallback');
+  pool.remove('spruce');
   console.log('Individual ranges, view direction, stable uploads, overhead restoration and tile reuse passed');
 } finally { STREET_TREES.individual=true; pool.dispose(); }

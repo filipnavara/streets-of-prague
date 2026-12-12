@@ -1475,7 +1475,7 @@ The metro ride uses its overhead cutaway camera.
   smoother twigs. The two broadleaf forms share branch centre lines across
   detail levels (`src/map/broadleaf.ts`). Larger trees carry two additional
   upright leaders. Some sprays grow from forks closer to the trunk.
-  To export the two summer models with embedded bark and foliage, run
+  To export the two summer broadleaf models and a spruce with embedded bark and foliage, run
   `uv run --project pipeline python assets/trees/export.py /tmp/prague-trees`.
   The GLBs stand on the ground in metres, Y up. For fitting the trees to other
   surveyed crowns, `_CROWN` holds the original local position, `_ANCHOR` the
@@ -1498,7 +1498,8 @@ The metro ride uses its overhead cutaway camera.
   spires. Their leaves follow the slope and the blooms follow the flower-bed season.
   Neighbouring shrubs overlap. Leaf fans fill the lower forks, with shorter twigs
   and individual leaves showing at the irregular outer tips. The overhead view draws
-  only the larger sprays. Conifers have whorls of spruce boughs over their plain tiers
+  only the larger sprays. From the street, conifers have a tapered trunk, exposed lower
+  branches and overlapping whorls of needles. From above, the larger sprays sit over the plain tiers
   (`shrubGeometry`, `coniferGeometry` and `TreePool.canopy`). On High and Ultra the view from above has them too: sprays
   laid like shingles over every broadleaf crown's tufts, which keep its shape, shade and
   shadow underneath, and over shrubs and conifers; a spray whose leaves have fallen is not

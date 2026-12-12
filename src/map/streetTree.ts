@@ -297,61 +297,83 @@ function sprayGeometry(pos: number[], nor: number[], uv: number[], part: number[
   return geom;
 }
 
-// A conifer for the view from the street and, on Ultra, from above: boughs of needles in
-// whorls round the trunk, laid over the top-down model's tiers of skirts (vegetation.ts,
-// pineGeometry: the same frame, from -1.5 at its foot to 1.4 at its tip), which stay as the
-// tree's dark body behind them. Each bough is a flat card with a spruce bough on it, its
-// stem at the trunk, growing outwards and drooping, the lower ones longest; a few small
-// ones stand up round the tip.
+// The first whorls also dress the simplified overhead crown. From below,
+// the solid cones would look like black discs. Use overlapping evergreen
+// sprays, a tapered bole and exposed lower branches in their place.
 export function coniferGeometry(seed: number) {
   const r = rng(seed);
   const pos: number[] = [], nor: number[] = [], uv: number[] = [], part: number[] = [], idx: number[] = [];
-  const at = new THREE.Vector3(), out = new THREE.Vector3(), grown = new THREE.Vector3(), across = new THREE.Vector3(), corner = new THREE.Vector3(), n = new THREE.Vector3();
-  const bough = (a: number, y: number, length: number, droop: number, shade: number) => {
-    out.set(Math.cos(a), 0, Math.sin(a));
-    grown.copy(out).setY(-droop).normalize();
-    across.set(-out.z, (r() - 0.5) * 0.25, out.x).normalize();
-    at.copy(out).multiplyScalar(0.02).setY(y);
-    const own = r(), flip = r() < 0.5, first = pos.length / 3, width = length * 0.78;
-    for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-      corner.copy(at).addScaledVector(grown, cy * length).addScaledVector(across, cx * width * 0.5);
-      // Lit from above and from outside, as the whole tree is.
-      n.copy(out).multiplyScalar(0.55).setY(0.8).addScaledVector(across, cx * 0.2).normalize();
-      pos.push(corner.x, corner.y, corner.z); nor.push(n.x, n.y, n.z); uv.push((cx > 0) !== flip ? 1 : 0, cy);
-      part.push(0, BOUGH, own, shade * (0.75 + 0.25 * cy) + (r() - 0.5) * 0.1);
+  const up = new THREE.Vector3(0, 1, 0), centre = (y: number) =>
+    new THREE.Vector3(.029 * Math.sin((y + 2.7) * 1.73), y, .018 * Math.sin((y + 2.7) * 2.76));
+  const limbs: THREE.Vector3[][] = [];
+  const bough = (a: number, y: number, length: number, droop: number, shade: number, cross = false, fold = false) => {
+    const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    const grown = out.clone().setY(-droop).normalize();
+    const across = new THREE.Vector3(-out.z, 0, out.x)
+      .applyAxisAngle(grown, (r() - .5) * .757 + (cross ? (r() < .5 ? -.96 : .96) : 0));
+    const at = centre(y), own = r(), flip = r() < .5, first = pos.length / 3;
+    const width = length * (.732 + .232 * r());
+    const twist = (r() - .5) * .191, columns = fold ? [-1, 0, 1] : [-1, 1];
+    for (const cy of [0, 1]) for (const cx of columns) {
+      const corner = at.clone().addScaledVector(grown, cy * length).addScaledVector(across, cx * width * .5);
+      corner.y += cx * cy * twist * length;
+      if (fold) corner.y -= Math.abs(cx) * (.129 + twist * cx * .42) * length;
+      const n = out.clone().multiplyScalar(.69).setY(.74).addScaledVector(across, cx * .27).normalize();
+      pos.push(...corner.toArray()); nor.push(...n.toArray()); uv.push(.5 + (flip ? -.5 : .5) * cx, cy);
+      part.push(0, BOUGH, own, shade * (.698 + .302 * cy) + (r() - .5) * .12);
     }
-    idx.push(first, first + 2, first + 1, first, first + 3, first + 2);
+    for (let col = 1; col < columns.length; col++) {
+      const b = first + col, c = b + columns.length;
+      idx.push(b-1, c, b, b-1, c-1, c);
+    }
+    if (fold && limbs.length < 7) {
+      const tip = at.clone().addScaledVector(grown, length * .63);
+      const bend = at.clone().lerp(tip, .66).addScaledVector(up, -.052 * length);
+      limbs.push(limbs.length < 3 ? [at, bend, tip] : [at, tip]);
+    }
   };
-  const WHORLS = 9;
-  for (let i = 0; i < WHORLS; i++) {
-    // (Longer than the skirts behind them are wide, and starting above each: they stand out from the body.)
-    const t = i / (WHORLS - 1), y = -1.12 + t * 2.2, reach = 1.3 * (1 - t * 0.78), count = Math.round(10 - t * 4), turn = r() * Math.PI * 2;
-    for (let j = 0; j < count; j++) bough(turn + (j / count) * Math.PI * 2 + (r() - 0.5) * 0.4, y + (r() - 0.5) * 0.12, reach * (0.9 + r() * 0.25), 0.34 - t * 0.2 + r() * 0.14, 0.7 + 0.35 * t);
-  }
-  // The tip: three small boughs standing up.
-  for (let j = 0; j < 3; j++) {
-    const a = j * 2.1 + r();
-    out.set(Math.cos(a), 0, Math.sin(a));
-    grown.set(out.x * 0.25, 1, out.z * 0.25).normalize();
-    across.set(-out.z, 0, out.x);
-    at.set(0, 1.0, 0);
-    const first = pos.length / 3, own = r();
-    for (const [cx, cy] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-      corner.copy(at).addScaledVector(grown, cy * 0.5).addScaledVector(across, cx * 0.17);
-      n.copy(out).setY(0.6).normalize();
-      pos.push(corner.x, corner.y, corner.z); nor.push(n.x, n.y, n.z); uv.push(cx > 0 ? 1 : 0, cy);
-      part.push(0, BOUGH, own, 1.05);
+  const tiers = 9;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / (tiers - 1), y = -1.088 + t * 2.153;
+    const reach = 1.238 * (1 - .726 * t), count = Math.round(10 - t * 4) - Number(i > 0), turn = r() * Math.PI * 2;
+    for (let j = 0; j < count; j++) {
+      const angle = turn + (j / count) * Math.PI * 2 + (r() - .5) * .338;
+      bough(angle, y + (r() - .5) * .296 + .074 * Math.sin(angle * 2.37), reach * (.86 + r() * .322),
+        .334 - t * .31 + (r() - .42) * .367, .864 + .211 * t, false, i < 2 && j % 2 === 0);
     }
-    idx.push(first, first + 2, first + 1, first, first + 3, first + 2);
   }
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geom.setAttribute('branchAnchor', geom.getAttribute('position'));
-  geom.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geom.setAttribute('part', new THREE.Float32BufferAttribute(part, 4));
-  geom.setIndex(idx);
-  for (const a of [geom.index, ...Object.values(geom.attributes)]) if (a) (a as { shared?: boolean }).shared = true;
-  return geom;
+  bough(r() * .35, .988, .485, -9.83, 1.112, true);
+  const overheadCount = idx.length;
+  // Secondary fans run across a whorl, filling gaps from the side but
+  // leaving light between branches. None are needed for the plan view.
+  for (let i = 0; i < 32; i++) {
+    const t = i / 32;
+    bough(2.4 * i + r() * .341, -1.13 + 2.271 * t, (1 - .732 * t) * (1.157 + .191 * r()),
+      .523 - t * .627 + (r() - .5) * .319, .811 + .282 * t, true);
+  }
+  const wood = (points: THREE.Vector3[], widths: number[], sides: number) => {
+    const dir = points.at(-1)!.clone().sub(points[0]).normalize();
+    const u = new THREE.Vector3().crossVectors(Math.abs(dir.y) > .9 ? new THREE.Vector3(1, 0, 0) : up, dir).normalize();
+    const v = dir.clone().cross(u);
+    for (let k = 0; k < points.length; k++) {
+      const base = pos.length / 3;
+      for (let i = 0; i <= sides; i++) {
+        const a = i / sides * Math.PI * 2;
+        const n = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(v, Math.sin(a));
+        const p = points[k].clone().addScaledVector(n, widths[k]);
+        pos.push(...p.toArray()); nor.push(...n.toArray()); uv.push(i / sides, sides === 3 ? k * 2 : -1);
+        part.push(1, BOUGH, 0, Math.min(1, widths[k] / .035));
+        if (k && i < sides) {
+          const b = base + i, a = b - sides - 1;
+          idx.push(a, a+1, b, a+1, b+1, b);
+        }
+      }
+    }
+  };
+  wood([-2.7, -1.74, -.79, .273, 1.301].map(centre), [.071, .055, .046, .032, .007], 6);
+  for (const limb of limbs) wood(limb, limb.length === 3 ? [.024, .012, .002] : [.018, .002], 3);
+  const shape = sprayGeometry(pos, nor, uv, part, idx);
+  shape.userData.overheadCount = overheadCount;
+  shape.userData.streetCount = idx.length;
+  return shape;
 }
-

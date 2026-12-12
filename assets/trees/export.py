@@ -1,4 +1,4 @@
-"""Export the two street broadleaf meshes for other engines.
+"""Export the two street broadleaf meshes and the conifer for other engines.
 uv run --project pipeline python assets/trees/export.py /tmp/prague-trees
 """
 
@@ -17,9 +17,9 @@ from landmark_colours import pack_glb
 
 # Read the exact shared game geometry; position and branchAnchor are interleaved.
 SOURCE = """
-import {streetTreeGeometry} from './src/map/streetTree.ts';
+import {streetTreeGeometry, coniferGeometry} from './src/map/streetTree.ts';
 const [seed, boughs, detail] = process.argv.slice(1).map(Number);
-const g=streetTreeGeometry(seed,boughs,3,detail);
+const g=boughs ? streetTreeGeometry(seed,boughs,3,detail) : coniferGeometry(seed);
 const data={index:Array.from(g.index.array)};
 for(const [name,a] of Object.entries(g.attributes))
   data[name]=Array.from({length:a.count},(_,i)=>Array.from({length:a.itemSize},(_,j)=>a.getComponent(i,j)));
@@ -43,10 +43,14 @@ def tree(seed, boughs, detail, radius, stem):
     slope = (0.2 + (stem - foot) / radius) / 1.5
     y = stem + radius * (0.2 + (p[:, 1] - 0.2) * np.where(root < 0.2, slope, 1.0))
     y = np.where(part[:, 1] >= 0, foot * part[:, 1], y)
+    conifer = not boughs
+    if conifer:
+        y = stem + p[:, 1] * radius
     xyz = p * radius
     xyz[:, 1] = y
     uv = np.asarray(data["uv"])
-    uv[:, 0] = np.where(wood, uv[:, 0], (0.02 + 0.96 * uv[:, 0]) / 3)
+    column = 2 if conifer else 0
+    uv[:, 0] = np.where(wood, uv[:, 0], (column + 0.02 + 0.96 * uv[:, 0]) / 3)
     uv[:, 1] = 1 - np.where(wood & (uv[:, 1] < 0), y * 1.1, uv[:, 1])
     raw = bytearray()
     views = []
@@ -92,7 +96,8 @@ def tree(seed, boughs, detail, radius, stem):
         Image.open(ROOT / "public" / file).save(png, format="PNG")
         images.append(dict(bufferView=view(png.getvalue()), mimeType="image/png"))
     mats = []
-    for i, (name, coat) in enumerate([("Bark", [1, 1, 1, 1]), ("Leaves", [0.21, 0.416, 0.085, 1])]):
+    foliage = [0.086, 0.213, 0.104, 1] if conifer else [0.21, 0.416, 0.085, 1]
+    for i, (name, coat) in enumerate([("Bark", [1, 1, 1, 1]), ("Leaves", foliage)]):
         mats.append(
             dict(
                 name=name,
@@ -107,7 +112,13 @@ def tree(seed, boughs, detail, radius, stem):
         asset=dict(version="2.0", generator="Streets of Prague"),
         scene=0,
         scenes=[dict(nodes=[0])],
-        nodes=[dict(name=f"Broadleaf_{boughs}", mesh=0, extras=dict(radius=radius, stem=stem))],
+        nodes=[
+            dict(
+                name="Spruce" if conifer else f"Broadleaf_{boughs}",
+                mesh=0,
+                extras=dict(radius=radius, stem=stem),
+            )
+        ],
         meshes=[dict(primitives=groups)],
         materials=mats,
         images=images,
@@ -125,7 +136,11 @@ if __name__ == "__main__":
         raise SystemExit("Pass an output directory")
     folder = Path(sys.argv[1])
     folder.mkdir(exist_ok=True, parents=True)
-    for name, args in [("broadleaf", (5, 9, 1, 3.8, 7.2)), ("broadleaf-large", (9, 13, 1, 6.1, 9.3))]:
+    for name, args in [
+        ("broadleaf", (5, 9, 1, 3.8, 7.2)),
+        ("broadleaf-large", (9, 13, 1, 6.1, 9.3)),
+        ("spruce", (31, 0, 1, 2.6, 7.02)),
+    ]:
         blob = tree(*args)
         (folder / f"{name}.glb").write_bytes(blob)
         print(name, len(blob), "bytes")

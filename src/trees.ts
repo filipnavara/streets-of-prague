@@ -365,7 +365,7 @@ export class TreePool {
   // From above (High and Ultra): sprays of leaves laid over every broadleaf crown and shrub in view
   // (canopyGeometry), another mesh over the page's instances; the tufts stay under them.
   // `street`: the view is from the street, where the trees have their own models and only
-  // the shrubs get sprays.
+  // the shrubs and conifers keep their sprays.
   private canopyShapes: THREE.BufferGeometry[] | null = null;
   private canopyOn = false;
   canopy(on: boolean, street = false) {
@@ -387,14 +387,15 @@ export class TreePool {
         page.canopy.visible = show;
         if (show) { page.canopy.count = mesh.count; page.canopy.boundingSphere = mesh.boundingSphere; page.canopy.boundingBox = mesh.boundingBox; }
       }
-      // (From the street a shrub is its sprays alone: its tufts' rim showed under them as a dark faceted skirt.)
-      if (page.kind === 1) {
+      // The textured street meshes carry their own wood. Keep the solid
+      // crowns for overhead views and for the fallback while textures load.
+      if (page.kind === 1 || page.kind === 2) {
         mesh.visible = page.owner !== null && mesh.count > 0 && !(street && show);
         if (page.canopy) {
           page.canopy.castShadow = street;
           // Individual leaves and woody forks are below pixel size at overhead zoom.
-          const { overheadCount, streetCount } = this.canopyShapes![2].userData;
-          const count = street && SEASON.value.y > 0.12 ? Infinity : streetCount;
+          const { overheadCount, streetCount } = this.canopyShapes![page.kind + 1].userData;
+          const count = page.kind === 1 && street && SEASON.value.y > 0.12 ? Infinity : streetCount;
           page.canopy.geometry.setDrawRange(0, street ? count : overheadCount);
         }
       }
