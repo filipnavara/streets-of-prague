@@ -377,6 +377,7 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                 print(f"  note: tile {k} has other bridge and tunnel levels here than in the built map ({was}); its streets' levels are the built map's")
             # (Every tile with a copy of a street that runs onto one: a long edge is in each
             # tile it crosses, and the ribbons read whichever copy comes first.)
+            under_ipr = None
             if on_levels is not None and ipr_ways and any(len(e["pts"]) > 1 and LineString(e["pts"]).distance(c) < 5
                                                           for edges in (t.get("drive") or [], t.get("walk") or []) for e in edges for c in ipr_ways):
                 moved = 0
@@ -396,11 +397,26 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                             moved += 1
                 print(f"  tile {k}: {moved} streets onto this build's decks on IPR's bridges")
                 if t.get("structures"):
-                    structures.ipr_deck_surfaces(t["structures"], t.get("roads"), way_levels)
+                    under_ipr = structures.ipr_deck_surfaces(t["structures"], t.get("roads"), way_levels, t.get("areas"))
             if on_levels is not None and tile_rails and (i, j) in tile_rails and any(boxes[(i, j)].intersects(c) for c in tram_cuts):
                 rails, roads = tile_rails[(i, j)]
                 t["deckRails"] = on_levels.rails(k, rails, roads)
                 print(f"  tile {k}: deckRails from this build's levels (a tram's deck over a cutting)")
+            if under_ipr:  # (as layers.assemble: once the streets and trams have their levels, where the ground is under the deck)
+                bx, by = boxes[(i, j)].bounds[:2]
+                decks_here = {lv: h for lv, kind, h, _ in found.get((i, j), []) if kind == "bridge"}
+
+                def lattice(a, x, y):
+                    u = min(a.shape[1] - 1.001, max(0.0, (x - bx) / step))
+                    v = min(a.shape[0] - 1.001, max(0.0, (y - by) / step))
+                    c, r = int(u), int(v)
+                    fu, fv = u - c, v - r
+                    return float((a[r, c] * (1 - fu) + a[r, c + 1] * fu) * (1 - fv) + (a[r + 1, c] * (1 - fu) + a[r + 1, c + 1] * fu) * fv)
+
+                def over(level, x, y):
+                    h = decks_here.get(level)
+                    return math.nan if h is None else lattice(h, x, y) - lattice(arr, x, y)
+                structures.ipr_clear_under(t, under_ipr, over)
             if terraces.get((i, j)):
                 t["terraces"] = terraces[(i, j)]
                 if lines_at.get((i, j)):

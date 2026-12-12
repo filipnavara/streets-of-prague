@@ -3,7 +3,8 @@
 import unittest
 
 import numpy as np
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
 
 import dtm_heights
 import ipr_terrain
@@ -129,6 +130,62 @@ class IprBridges(unittest.TestCase):
         ys = [p[1] for p in b["pts"]]
         self.assertLessEqual(min(ys), -7)
         self.assertGreaterEqual(max(ys), 7)
+
+    def test_tram_between_twin_carriageways_goes_up_where_ipr_has_its_deck(self):
+        # Poděbradská: the trams run 7-9 m from each carriageway's middle, outside its half
+        # width; they go up where IPR's faces carry them at the deck's height.
+        rails = [LineString([[-8, -60], [-8, 60]])]
+        got = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, trench(5), deck(-12, 8, -7, 7, 240.0), rails)
+        self.assertIn("tram", [w["hw"] for w in got])
+        # Where IPR's deck stops short of the track, the track is down in the trench.
+        got = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, trench(5), deck(-6, 6, -7, 7, 240.0), rails)
+        self.assertNotIn("tram", [w["hw"] for w in got])
+
+
+def box(x0, y0, x1, y1):
+    return [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]
+
+
+class IprDeckSurfaces(unittest.TestCase):
+    # A deck 20 m long (y) over a street 30 m wide (x): carriageway, a tram's bed and a
+    # grass verge, as Poděbradská's.
+    def tile(self):
+        roads = {"road": [box(-6, -50, 6, 50)], "trambed": [box(8, -50, 12, 50)]}
+        areas = {"verge": [box(-15, -50, 15, 50)]}
+        st = [{"kind": "bridge", "level": 1, "polys": [box(-15, -10, 15, 10)]}]
+        ways = [{"ipr": True, "level": 1, "w": 28.0, "pts": [[0, -10], [0, 10]]}]
+        return st, roads, areas, ways
+
+    def test_deck_has_the_street_s_grass_and_track_bed(self):
+        st, roads, areas, ways = self.tile()
+        taken = structures.ipr_deck_surfaces(st, roads, ways, areas)
+        surface = st[0]["deckSurface"]
+        area = lambda k: sum(Polygon(r[0], r[1:]).area for r in surface.get(k, []))  # noqa: E731
+        self.assertAlmostEqual(area("road"), 12 * 20, delta=1)
+        self.assertAlmostEqual(area("ballast"), 4 * 20, delta=1)
+        # The verge only where there's no carriageway or track bed over it.
+        self.assertAlmostEqual(area("grass"), (30 - 12 - 4) * 20, delta=1)
+        self.assertIn(1, taken)
+
+    def test_ground_under_the_deck_is_cleared_where_low_and_kept_for_a_street_under_it(self):
+        st, roads, areas, ways = self.tile()
+        taken = structures.ipr_deck_surfaces(st, roads, ways, areas)
+        # A path along the hollow under the deck (x), on the ground.
+        t = {"roads": {**roads, "pavement": [box(-15, -1, 15, 1)]}, "areas": dict(areas), "rails": [],
+             "drive": [], "walk": [{"pts": [[-30, 0], [30, 0]], "width": 2.0}]}
+        # The deck 6 m over the ground, but level with it in its last 2 m at each end.
+        over = lambda level, x, y: 0.0 if abs(y) > 8 else 6.0  # noqa: E731
+        gone = structures.ipr_clear_under(t, taken, over)
+        self.assertGreater(gone, 0)
+        road = unary_union([Polygon(r[0], r[1:]) for r in t["roads"]["road"]])
+        self.assertFalse(road.contains(Point(0, 5)))  # under the deck: bare earth
+        self.assertTrue(road.contains(Point(0, 9)))  # its end, level with the ground
+        self.assertTrue(road.contains(Point(0, 20)))  # off the deck
+        self.assertTrue(road.contains(Point(0, 0)))  # the path passing under keeps it
+        dirt = unary_union([Polygon(r[0], r[1:]) for r in t["areas"]["cover_dirt"]])
+        self.assertTrue(dirt.contains(Point(0, 5)))
+        # The tile's own layers are left as they were.
+        self.assertEqual(roads["road"], [box(-6, -50, 6, 50)])
 
 
 if __name__ == "__main__":
