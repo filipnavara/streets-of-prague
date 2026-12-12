@@ -43,3 +43,9 @@ class BarrierLevelTests(unittest.TestCase):
         edges = [{"pts": [[0, 6], [120, 6]], "width": 8, "bridge": True, "level": 1, "levels": [[0.0, 1], [60.0, 2]]}]
         got = [(f.get("level"), round(LineString(f["pts"]).length)) for f in barrier_levels.on_levels([{"kind": "guard_rail", "pts": [[0, 0], [120, 0]]}], edges)]
         self.assertEqual(got, [(1, 60), (2, 60)])
+
+    def test_a_street_on_a_deck_the_map_does_not_have(self):
+        # (structures.ipr_bridges: on the ground in the map, its deck stretch only in `levels`)
+        edges = [{"pts": [[0, 6], [120, 6]], "width": 8, "bridge": False, "levels": [[0.0, 0], [40.0, 1], [80.0, 0]]}]
+        got = [(f.get("level"), round(LineString(f["pts"]).length)) for f in barrier_levels.on_levels([{"kind": "guard_rail", "pts": [[0, 0], [120, 0]]}], edges)]
+        self.assertEqual(got, [(None, 40), (1, 40), (None, 40)])
