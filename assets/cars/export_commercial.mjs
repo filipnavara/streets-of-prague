@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Uint16BufferAttribute, Vector3 } from 'three';
+import { Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Uint16BufferAttribute } from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ambulanceGeometry, busGeometry, commercialSizes, fireStreetGeometry, garbageGeometry, truckGeometry } from '../../src/commercialBodies.ts';
 import { busDimensions, busDoors } from '../../src/busBody.ts';
@@ -60,25 +60,10 @@ for (const [type, spec] of Object.entries(commercialSizes)) {
   }
   const paint = new Color(spec.color ?? '#728498');
   const sourceIndex = g.index;
-  const { color, painted, hinge, uv, normal, position } = g.attributes;
-  // Some polar lens patches collapse at their centre. Recover a unit normal
-  // from an incident triangle, leaving all valid custom normals untouched.
-  const a = new Vector3(), b = new Vector3(), c = new Vector3();
-  for (let i = 0; i < (sourceIndex?.count ?? position.count); i += 3) {
-    const va = sourceIndex ? sourceIndex.getX(i) : i;
-    const vb = sourceIndex ? sourceIndex.getX(i + 1) : i + 1;
-    const vc = sourceIndex ? sourceIndex.getX(i + 2) : i + 2;
-    for (const v of [va, vb, vc]) {
-      if (a.fromBufferAttribute(normal, v).lengthSq() > .99) continue;
-      a.fromBufferAttribute(position, va);
-      b.fromBufferAttribute(position, vb).sub(a);
-      c.fromBufferAttribute(position, vc).sub(a);
-      b.cross(c).normalize();
-      if (b.lengthSq()) normal.setXYZ(v, b.x, b.y, b.z);
-    }
-  }
+  const { color, painted, hinge, uv, normal } = g.attributes;
   for (let i = 0; i < normal.count; i++) {
-    if (!a.fromBufferAttribute(normal, i).lengthSq()) normal.setXYZ(i, 0, 1, 0);
+    const length = Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i));
+    assert(Math.abs(length - 1) < .01, type + ' invalid normal at vertex ' + i);
   }
   const rgb = new Uint16BufferAttribute(new Uint16Array(color.count * 3), 3, true);
   for (let i = 0; i < color.count; i++) {

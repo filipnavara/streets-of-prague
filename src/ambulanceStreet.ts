@@ -60,7 +60,8 @@ export function ambulanceStreet(add: Add) {
   const mould = (colour: string, x: number, y: number, z: number, length: number, height: number, width: number, radius: number) => {
     // Thin hinges, stripes and tread bars do not need 108 triangles apiece.
     const g = radius <= .014 ? new THREE.BoxGeometry(length, height, width)
-      : new RoundedBoxGeometry(length, height, width, radius >= .09 ? 2 : 1, radius);
+      : new RoundedBoxGeometry(length, height, width, radius >= .09 ? 2 : 1,
+        Math.min(radius, .46 * Math.min(length, height, width)));
     add(g, colour, x, y, z);
   };
   const tube = (colour: string, radius: number, pts: Point[]) => {
