@@ -479,6 +479,7 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   from code. No outside models are used.
 - The Tatra T3R.P street body, window seals and folding doors are original geometry.
   References include the [DPP training manual, page 15](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_t3.pdf#page=15)
+  and the photos of [car 7174 in red and cream](https://www.tram-bus.cz/mhd-praha/tramvaje/linky-tramvaji/denni/linka-6)
   and [car 8281 at Masarykovo nádraží](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/760725/t3rp-8281-in-der-haltestelle-masarykovo.html).
 - The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
   the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).

@@ -87,11 +87,28 @@ export function tatraBody(l: TramLayout, { add, box, rod }: Parts) {
   }
   function skin(at: Surface, a: number, b: number, end: boolean) {
     const n = end ? 20 : 1;
-    band(at, a, b, [.37, .45, .69, .77], red, 0, n);
-    band(at, a, b, [.77, .87, .935], ivory, 0, n);
-    band(at, a, b, [.935, 1.32, 1.58], red, 0, n);
+    if (end) {
+      // The centre of the valance is cut away below the impact rail.
+      band(at, a, -.309, [.37, .45, .69, .77], ivory, 0, 7);
+      band(at, .309, b, [.37, .45, .69, .77], ivory, 0, 7);
+      band(at, -.31, .31, [.37, .45, .69, .77], '#302f2c', -.083, 6);
+    } else {
+      // Clip wheel wells to the same door spans as the straight sill. The
+      // opposite side has an unbroken run of panels over both bogies.
+      let cursor = a;
+      for (const x of [...l.bogies].sort((a, b) => a - b)) {
+        const lo = Math.max(a, x - 1.144), hi = Math.min(b, x + 1.144);
+        if (hi <= lo) continue;
+        if (cursor < lo) band(at, cursor, lo, [.37, .45, .69, .77], ivory);
+        const cuts = [lo, lo + .046, lo + .144, hi - .144, hi - .046, hi];
+        const rise = [.37, .558, .675, .675, .558, .37];
+        patch((i, j) => at(cuts[i], j === 0 ? rise[i] : j === 1 ? .69 : .77, 0), 5, 2, ivory);
+        cursor = hi;
+      }
+      if (cursor < b) band(at, cursor, b, [.37, .45, .69, .77], ivory);
+    }
+    band(at, a, b, [.77, .87, 1.32, 1.58], red, 0, n);
     band(at, a, b, [1.58, 1.66], ivory, 0, n);
-    band(at, a, b, [.38, .425], rubber, .006, n);
     band(at, a, b, [.776, .819], steel, .014, n);
     band(at, a, b, [.800, .822], rim, .019, n);
     band(at, a, b, [1.574, 1.595], rim, .008, n);
@@ -112,7 +129,8 @@ export function tatraBody(l: TramLayout, { add, box, rod }: Parts) {
       const panels = Math.round((stop - start) / 1.33);
       for (let k = 1; k < panels; k++) {
         const seam = start + (stop - start) * k / panels;
-        band(at, seam - .004, seam + .004, [.447, .69, .762], '#833331', .003);
+        const well = l.bogies.some(x => Math.abs(seam - x) < 1.15);
+        band(at, seam - .004, seam + .004, [well ? .683 : .411, .69, .762], '#a4977c', .003);
         band(at, seam - .004, seam + .004, [.949, 1.32, 1.56], '#9c302d', .003);
         for (const offset of [-.09, .09]) band(at, seam + offset - .024, seam + offset + .024, [.711, .733], '#8f6557', .005);
       }
@@ -145,7 +163,12 @@ export function tatraBody(l: TramLayout, { add, box, rod }: Parts) {
       }
     }
   }
+  // Back the open wheel bays so the far pavement cannot show above an axle.
+  box(0, .648, 0, 12.52, .372, 1.508, '#333432');
   box(0, 3.025, 0, 12, .05, 1.218, '#999993');
+  box(5.276, 3.081, 0, 1.294, .115, 1.174, red);
+  box(5.276, 3.168, 0, 1.231, .123, 1.136, ivory);
+  for (let i = -3; i <= 3; i++) box(5.893, 3.167, i * .126, .008, .076, .071, steel);
   for (const s of [-1, 1]) {
     const at: Surface = (u, y, d) => endPoint(s, u, y, d);
     skin(at, -1, 1, true); crown(at, -1, 1, true);
@@ -170,7 +193,8 @@ export function tatraBody(l: TramLayout, { add, box, rod }: Parts) {
     const bumper = [[.714, .004], [.739, .069], [.766, .081], [.841, .081], [.871, .063], [.879, .003]];
     patch((i, j) => at((i / 18 - .5) * 1.67, bumper[j][0], bumper[j][1]), 18, bumper.length - 1, rim);
     band(at, -.837, .837, [.773, .826], rubber, .084, 18);
-    box(s * 6.865, .516, 0, .151, .245, .465, rubber);
+    box(s * 6.841, .51, 0, .197, .256, .338, '#43433e');
+    box(s * 7.054, .82, 0, .097, .185, .091, steel);
     rod([s * 6.905, .506, 0], [s * 7.386, .506, 0], .095, steel, 0, .066);
     rod([s * 6.941, .506, 0], [s * 7.01, .506, 0], .121, '#6c6d61', 0, .106);
     rod([s * 7.294, .506, 0], [s * 7.478, .506, 0], .085, '#4e524d', 0, .153, 8);
@@ -208,8 +232,9 @@ export function tatraBody(l: TramLayout, { add, box, rod }: Parts) {
         optic(z, y - .191, .063, '#e9b470', .25);
       }
       const u = side * .65;
-      band(at, u - .042, u + .042, [1.26, 1.35], rubber, .012, 2);
-      band(at, u - .037, u + .037, [1.272, 1.34], '#e49933', .018, 2);
+      band(at, u - .032, u + .032, [1.146, 1.389], '#48413b', .019, 2);
+      band(at, u - .026, u + .026, [1.271, 1.373], '#df832c', .024, 2);
+      band(at, u - .026, u + .026, [1.16, 1.256], '#c3c0ad', .024, 2);
     }
   }
 }

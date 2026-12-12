@@ -250,7 +250,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       }
     }
     if (cab && index === 0) {
-      const centreY = classic ? 1.24 : kind === '52T' ? .66 : .70, hi = classic ? .135 : .095, wide = hi * .57;
+      const centreY = classic ? 1.24 : kind === '52T' ? .66 : .70, hi = classic ? .183 : .095, wide = hi * .61;
       for (let k = 0; k < 4; k++) digits.push(sheet((u, v) => tip(centreY + (v - .5) * hi, (2 - k - u) * wide * s, .026), 1));
     }
     if (cab) {
