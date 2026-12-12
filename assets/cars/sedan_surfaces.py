@@ -60,6 +60,46 @@ def material(name):
     return m
 
 
+def portable_finishes():
+    # Store the surface response in the portable asset, too. The game uses
+    # the material names to select its existing car finishes.
+    for mat in bpy.data.materials:
+        if not mat.node_tree:
+            continue
+        p = mat.node_tree.nodes.get("Principled BSDF")
+        if mat.name in ("Paint", "DoorPaint"):
+            p.inputs["Roughness"].default_value = 0.31
+            p.inputs["Metallic"].default_value = 0.28
+        elif mat.name in (
+            "Chrome",
+            "DarkChrome",
+            "DoorMirror",
+            "DoorBright",
+            "Nickel",
+            "Polished",
+            "BrakeSteel",
+            "MirrorGlass",
+        ):
+            p.inputs["Metallic"].default_value = 0.72
+            p.inputs["Roughness"].default_value = 0.26
+        elif mat.name in ("Window", "RearWindow", "LensCover"):
+            p.inputs["Roughness"].default_value = 0.16
+            p.inputs["Alpha"].default_value = {"Window": 0.46, "RearWindow": 0.69, "LensCover": 0.1}[mat.name]
+            mat.surface_render_method = "BLENDED"
+        elif mat.name in (
+            "RedLens",
+            "Tail",
+            "Lamp",
+            "Optic",
+            "ProjectorGlass",
+            "Ruby",
+            "LensRed",
+            "AmberCell",
+            "Reflector",
+        ):
+            p.inputs["Roughness"].default_value = 0.19
+
+
 def lerp(a, b, t):
     return a + (b - a) * t
 
@@ -135,9 +175,7 @@ class PatchMesh:
         pts = simplify(pts)
         if radius < 0.007:
             sides = min(sides, 5)
-        tangents = [
-            (pts[min(i + 1, len(pts) - 1)] - pts[max(0, i - 1)]).normalized() for i in range(len(pts))
-        ]
+        tangents = [(pts[min(i + 1, len(pts) - 1)] - pts[max(0, i - 1)]).normalized() for i in range(len(pts))]
         seed = min(
             (Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))), key=lambda a: abs(a.dot(tangents[0]))
         )

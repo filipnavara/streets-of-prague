@@ -3134,6 +3134,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   around Y and roll each `_wheel` around its parent's Z axis, preserving its initial
   orientation. The calipers steer with the hubs and the wheel wells stay on the body.
   Colours are in `COLOR_0`. The browser builds the same parts from `src/streetWheels.ts`.
+  For complete cars in another engine, run `node assets/cars/export_cars.mjs /tmp/prague-cars`.
+  Each standalone GLB contains the close body, doors, wheels and cabin in the same
+  coordinate system. The files need no external textures or meshopt decoder. Keep
+  the door nodes' local origins as their pivots. Tint the `Paint` material and
+  multiply by the linear vertex colours for the baked shading. The lamp and plate
+  materials remain separate. Drivers, registration characters and live instrument
+  graphics come from the game and are omitted from this export.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
   Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
   from a Blender script. Each close body has a separate generator.

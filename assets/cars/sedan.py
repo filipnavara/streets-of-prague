@@ -689,9 +689,10 @@ if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     root = shell()
     bpy.context.view_layer.update()
-    from sedan_surfaces import bake_occlusion
+    from sedan_surfaces import bake_occlusion, portable_finishes
 
     bake_occlusion([root, *root.children])
+    portable_finishes()
     out = HERE.parents[1] / "public" / "sedan-street.glb"
     bpy.ops.export_scene.gltf(
         filepath=str(out),

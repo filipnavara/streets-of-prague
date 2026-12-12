@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 import bpy
 from mathutils import Vector
-from sedan_surfaces import FINISHES, PatchMesh, bake_occlusion, lerp, smooth
+from sedan_surfaces import FINISHES, PatchMesh, bake_occlusion, lerp, portable_finishes, smooth
 
 HERE = Path(__file__).resolve().parent
 
@@ -579,24 +579,7 @@ def finish(name, body, ends, doors, mount, pivots):
         }
         for i in painted:
             shade[i].value = max(0.92, shade[i].value)
-    # Store the surface response in the portable asset, too. The game uses
-    # the material names to select its existing car finishes.
-    for mat in bpy.data.materials:
-        if not mat.node_tree:
-            continue
-        p = mat.node_tree.nodes.get("Principled BSDF")
-        if mat.name in ("Paint", "DoorPaint"):
-            p.inputs["Roughness"].default_value = 0.31
-            p.inputs["Metallic"].default_value = 0.28
-        elif mat.name in ("Chrome", "DarkChrome", "DoorMirror", "DoorBright"):
-            p.inputs["Metallic"].default_value = 0.72
-            p.inputs["Roughness"].default_value = 0.26
-        elif mat.name in ("Window", "RearWindow", "LensCover"):
-            p.inputs["Roughness"].default_value = 0.16
-            p.inputs["Alpha"].default_value = {"Window": 0.46, "RearWindow": 0.69, "LensCover": 0.1}[mat.name]
-            mat.surface_render_method = "BLENDED"
-        elif mat.name in ("RedLens", "Tail", "Lamp", "Optic", "ProjectorGlass"):
-            p.inputs["Roughness"].default_value = 0.19
+    portable_finishes()
     return root
 
 
