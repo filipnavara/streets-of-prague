@@ -488,7 +488,7 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   informed its windscreen rake, roof, overhangs and rear hatch.
 - The taxi (`cars/liftback.py`) shares the civilian estate's original front panels.
   The roofline and tailgate follow the [Octavia liftback drawing, page 4](https://cdn.skoda-storyboard.com/2019/08/TD-OCTAVIA-en.pdf#page=4).
-  The roof board and checked door vinyl are original, with [Prague taxis](https://kakdobratsa.ru/taxi-in-prague/) as visual reference.
+  The roof board and door lettering are original, with [Prague taxis](https://kakdobratsa.ru/taxi-in-prague/) as visual reference.
 - The SUV (`cars/torra.py` and `cars/torra_ends.py`) is an original Blender model.
   The [Škoda Kodiaq dimension drawing, page 4](https://cdn.skoda-storyboard.com/2021/06/TD_KODIAQ_en.pdf#page=4)
   informed its stance, high bonnet, split lights and roof profile.
@@ -498,6 +498,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - The civilian estate (`cars/avanta.py` and `cars/avanta_ends.py`) is an original Blender model.
   The [Škoda Octavia Combi dimension drawing, page 12](https://cdn.skoda-storyboard.com/2024/07/TD-Octavia-en_b3a3bf09.pdf#page=12)
   informed its stance, roof, overhangs and glazing. It uses fictional trim and badges.
+- The Kronberg coupé (`cars/silhouette.py`, `cars/silhouette_ends.py`) is an original body.
+  The [2025 Carrera S profile and dimensions, page 11](https://newsroom.porsche.com/dam/jcr%3Ad7be902b-0e77-465c-93cb-a3eb7298291e/Vehicle%20information%20911%20Carrera%20S%20S-GO%204003.pdf#page=11)
+  informed its roofline and rear-engined proportions.
 - The street sedan (`cars/sedan.py`, `sedan_surfaces.py`, `sedan_fascia.py`, `sedan_cabin.py`)
   is original unbadged coachwork. Rebuild with Blender 5.2 using
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/sedan.py`.

@@ -3158,8 +3158,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   handling, steering also becomes gentler through that speed range. The door shoulders rise toward the broad rear arches, with a low roof,
   a small lip on the engine cover and a full-width tail lamp. Up close, the thin centre
   light joins two deeper outer lamps. Twin rolled exhaust tips sit beside the diffuser
-  fins in an opening below the plate. At the nose, each headlamp has a recessed
-  projector and a separate reflector under one clear cover. Build the close version with
+  fins in an opening below the plate. At the nose, four small light elements surround
+  each recessed projector under a clear oval lens. The close version lives in
+  `silhouette.py` and `silhouette_ends.py` and shares two material groups with the
+  other close cars. Build it with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/coupe.py`.
   The silver patrol estate shares panels with the civilian estate. The white
   municipal saloon has its own wheelbase, roof, rear glass and boot. Each door

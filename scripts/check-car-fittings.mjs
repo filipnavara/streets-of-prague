@@ -10,7 +10,7 @@ function glb(name) {
 
 let checked = 0;
 for (const { name, extras } of glb('cars').nodes) {
-  if (!extras?.wheelMounts || name === 'sedan' || name === 'coupe') continue;
+  if (!extras?.wheelMounts || name === 'sedan') continue;
   const { nodes, meshes, materials, accessors } = glb(name + '-street');
   const door = n => nodes.find(node => node.name === name + '_door' + n);
   for (const n of [1, 2]) {

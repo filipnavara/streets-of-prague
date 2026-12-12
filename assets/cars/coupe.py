@@ -615,22 +615,8 @@ def coupe(Car, close=False):
 
 
 if __name__ == "__main__":
-    import bpy
-
     sys.path.insert(0, str(HERE))
-    from build import Car
+    from coachwork import export
+    from silhouette import make
 
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    coupe(Car, close=True)
-    bpy.ops.export_scene.gltf(
-        filepath=str(HERE.parents[1] / "public" / "coupe-street.glb"),
-        export_format="GLB",
-        export_texcoords=False,
-        export_normals=True,
-        export_extras=True,
-        export_meshopt_compression_enable=True,
-        export_meshopt_extension="EXT_meshopt_compression",
-        export_animations=False,
-        export_cameras=False,
-        export_lights=False,
-    )
+    export("coupe", make)
