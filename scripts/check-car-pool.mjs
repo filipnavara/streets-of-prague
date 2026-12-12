@@ -216,7 +216,7 @@ const checks = `(async () => {
 
     // All close passenger bodies use the distant body's hinges. Wait for the
     // actual optional GLBs here so a missing variant cannot pass via fallback.
-    const formedCars = ['hatch','estate','suv','taxi','mpv','mini','van','smallvan','pickup'].map(type => new Car(type, () => .2));
+    const formedCars = ['hatch','estate','suv','taxi','mpv','mini','van','smallvan','pickup','classic'].map(type => new Car(type, () => .2));
     for (const roll of [.2,.9]) {
       formedCars.push(new Car('police', () => roll));
       const armoured = new Car('police', () => roll); armoured.armour(); formedCars.push(armoured);

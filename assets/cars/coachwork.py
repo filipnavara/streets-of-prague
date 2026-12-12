@@ -46,7 +46,24 @@ class Skin(PatchMesh):
         self.grid(mat, path, [0, 1], lambda p, v: Vector(p) + Vector(width) * v, out)
 
 
-def side(mesh, s, start, end, door, *, axles, arch, belt, foot, width, lining, radius=0.31, cladding=0, lift=0):
+def side(
+    mesh,
+    s,
+    start,
+    end,
+    door,
+    *,
+    axles,
+    arch,
+    belt,
+    foot,
+    width,
+    lining,
+    radius=0.31,
+    cladding=0,
+    lift=0,
+    handle=None,
+):
     """Cut the metal at the actual axles. Use the same sections at each
     door jamb so the reflected horizon runs across the shut line."""
 
@@ -150,6 +167,9 @@ def side(mesh, s, start, end, door, *, axles, arch, belt, foot, width, lining, r
         (0, 0, 0.013),
         (0, -s, 0),
     )
+    if handle:
+        handle(mesh, s, start, end)
+        return
     # A painted pull with a rolled upper edge, over an oval finger recess.
     x0 = start + 0.164
     z0 = belt(x0) - 0.138

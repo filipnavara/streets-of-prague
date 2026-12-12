@@ -3060,11 +3060,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   tyres, recessed rims and dark wheel wells. The wheels roll with distance travelled
   and the front pair turns into a bend. Distant cars and the overhead view use the
   simpler wheels. Up close, each body has light clusters fitted to its actual wings,
-  brake and reversing lenses, unbadged grilles and matching fictional Czech plates at
+  brake and reversing lenses, fictional badges and matching Czech plates at
   the front and rear. The same individual lamps go dark when broken. Tinted windows reveal
   the dashboard, steering wheel and upholstered seats. The mirrors, latches and inner
   armrests move with their doors (`<type>_door1` to `4`, each with its origin on the hinge).
-  On the bodies made by `street_shapes.py`, the handle sits ahead of the door seam even
+  The handle sits ahead of the door seam even
   where the window slopes past it. Open both doors to see the fixed centre pillar and
   painted sill. The inside trim follows the wheel arch without repeating the outside
   panel's creases. The wiper blades follow the curved windscreen, with their pivots on
@@ -3084,16 +3084,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   full-size truck: a bonnet at chest height, a tall grille, a shallow band of glass and a
   recessed, ribbed load bed. At street level the paint and glass mirror the street more
   faintly and out of focus than from above (`CAR_REFLECT.street` in `src/car.ts`): a
-  sharp, bright street on every panel made smooth bodies look crumpled. The bonnet's profile and the van's waist come from `build.py`, so a
-  change there needs both files rebuilt.
+  sharp, bright street on every panel made smooth bodies look crumpled.
   Each kind of car has a front and a back of its own: slim
   lamps with a daytime strip and a narrow grille on the hatchback, an upright grille in a
   bright frame on the estates and liftbacks, a deep grille over lamps in the bumper on the
   SUV, tall lamps and an unpainted bumper on the vans, a grille the size of a door on the
   pickup. A design is drawn on the body's own skin, each part placed by how far across the
-  car and how far up the bumper it is. The shared bodies use `street_faces.py` and the
-  proportions in `assets/cars/street_shapes.py`. The neighbouring `*_forms.py` files shape
-  the model-specific panels. The estate's long roof ends over a low loading lip, while
+  car and how far up the bumper it is. The close models share panel and glazing tools in
+  `assets/cars/coachwork.py`. The estate's long roof ends over a low loading lip, while
   the liftback has a sloping rear window and a raised edge above the number plate.
   The full-size van has a raised roof and pressed steel rear doors. The compact van has
   asymmetric glazed doors and a rear wiper. Both have a load partition, a sliding-door
@@ -3121,7 +3119,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   The 1980s saloon (`classic`, the Schade 140 L) is rare: a three-box body with flat
   panels, rectangular lamps in bright frames, bright bumpers, a rubbing strip along the
   doors, rear-wheel drive and weak brakes, in the solid colours of its day. Its louvred
-  rear engine lid and deep eight-spoke rims are visible from the pavement. The city car
+  rear engine lid, pillar vents and slim rain gutters are visible from the pavement.
+  Rebuild it with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/classic.py`.
+  The city car
   has six broad spokes, while the pickup rides on six-lug steel wheels with wide tyres.
   The estate has paired spokes and the SUV has two-tone forks. The taxi has seven
   swept spokes and the people carrier has eight. Through the alloys you can
@@ -3134,8 +3134,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   Colours are in `COLOR_0`. The browser builds the same parts from `src/streetWheels.ts`.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).
   Rebuild it without re-baking the seated drivers by calling `build.build(); build.export()`
-  from a Blender script, and the shared street bodies with
-  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/street_shapes.py`.
+  from a Blender script. Each close body has a separate generator.
   The civilian estate has a separate body with a raked tailgate, a roof spoiler, a
   recessed grille and paired projectors under clear covers. Its GLB includes the four
   hinged doors, paint and glass materials and baked shading in `_CAVITY`. It shares
@@ -3167,11 +3166,6 @@ record the measurements, merge decisions and pending landmark asset activation.
   carries its own section of the livery. Both cars keep the optional front frame.
   Rebuild them with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/patrol.py`
   or add `-- police` or `-- police_city` to build one.
-  The bodies' proportions follow measurements of a real liftback: sides flat from the sill to
-  a crease under the glass, side glass leaning in some 25°, the windscreen's base well ahead
-  of the front door, front wheels a fifth of the length back from the nose and the back
-  door ending over the rear axle. The taxi and the municipal police car are liftbacks.
-  Rebuild these bodies with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/street_shapes.py`.
   The sedan uses its own generator (`assets/cars/sedan.py`). It has a recessed
   sunroof, clear-coated paint, dark rear glazing, and separate lamp bowls below clear
   covers. Each tyre sits on its own ground sample when the car straddles a kerb.

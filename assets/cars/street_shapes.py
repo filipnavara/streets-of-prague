@@ -1,4 +1,4 @@
-"""Sculpt the street fleet on the standard door, axle and cabin layouts.
+"""Legacy surface helpers and compatibility entry point for the period saloon.
 
 blender -b --factory-startup --python-exit-code 1 -P assets/cars/street_shapes.py
 Coordinates are metres, +X forward, +Y left, Z up.
@@ -9,12 +9,11 @@ import sys
 from bisect import bisect_right
 from pathlib import Path
 
-import bpy
 from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from build import Car, build
+from build import Car
 from compact_forms import CompactBody
 from family_forms import FamilyBody
 from sedan_surfaces import lerp, smooth
@@ -979,32 +978,12 @@ def street_car(name):
 
 
 def export():
-    roots = build(factory=street_car)
-    for root in roots:
-        name = root.name
-        if name not in FORMS or name in ("sedan", "estate", "hatch", "suv", "taxi", "mpv", "mini", "van", "smallvan", "police", "police_city", "pickup"):
-            # Dedicated generators own these GLBs (see Cars in the handbook).
-            continue
-        trim = bpy.data.objects[name + "_street_trim"]
-        bpy.ops.object.select_all(action="DESELECT")
-        for obj in [root, *root.children_recursive, trim]:
-            obj.select_set(True)
-        file = HERE.parents[1] / "public" / f"{name}-street.glb"
-        bpy.ops.export_scene.gltf(
-            filepath=str(file),
-            use_selection=True,
-            export_format="GLB",
-            export_texcoords=False,
-            export_normals=True,
-            export_extras=True,
-            export_yup=True,
-            export_meshopt_compression_enable=True,
-            export_meshopt_extension="EXT_meshopt_compression",
-            export_animations=False,
-            export_cameras=False,
-            export_lights=False,
-        )
-        print(f"Wrote {file.name}: {file.stat().st_size:,} bytes")
+    # The last shared body was the period saloon. Keep this entry point for
+    # existing rebuild commands and the StreetCar helper for import_liftback.
+    import classic
+    from coachwork import export as export_body
+
+    export_body("classic", classic.make)
 
 
 if __name__ == "__main__":

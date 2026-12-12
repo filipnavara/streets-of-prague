@@ -467,6 +467,8 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
+- The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
+  the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).
 - The Prairie Rancher pickup (`cars/rancher.py` and `cars/rancher_ends.py`) is an original crew-cab model.
   The [Ford F-150 SuperCrew short-bed specifications, page 5](https://media.ford.com/content/dam/fordmedia/North%20America/CA/2020/06/21_F-150_Tech_Specs_Final.pdf#page=5)
   informed the overall proportions and the dimensions of the load bed and wheel housings.
