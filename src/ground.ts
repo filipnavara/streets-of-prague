@@ -1832,8 +1832,62 @@ const EDGE_LINES = new Set(['motorway', 'trunk', 'primary', 'motorway_link', 'tr
 const FAST = 70; // km/h: a one-way main road at least this fast is a carriageway, not a street
 const PAINT_STEP = 2; // m: an edge line is kept or dropped in pieces this long
 let paintRoads = true;
+// Each surveyed way stops measuring short of its ends. At a split in a continuous
+// carriageway the two estimates can miss by metres (Poděbradská). Ease both onto
+// one point before offsetting the stripes, so they share a tangent and dash phase.
+function joinedPaintEdges(edges: GroundRoadEdge[]) {
+  const starts = new Map<string, GroundRoadEdge | null>(), ends = new Map<string, GroundRoadEdge | null>();
+  for (const e of edges) {
+    if (!e.oneway || (e.lanes ?? 0) < 2 || e.centre?.length !== 1 || e.centre[0].length < 2) continue;
+    starts.set(e.u, starts.has(e.u) ? null : e);
+    ends.set(e.v, ends.has(e.v) ? null : e);
+  }
+  const next = new Map<GroundRoadEdge, GroundRoadEdge>(), following = new Set<GroundRoadEdge>();
+  for (const [node, a] of ends) {
+    const b = starts.get(node);
+    if (!a || !b || a === b || a.hw !== b.hw || a.lanes !== b.lanes || a.level !== b.level ||
+        COBBLED.has(a.surface ?? '') || COBBLED.has(b.surface ?? '') || Math.abs(carriagewayWidth(a) - carriagewayWidth(b)) > 0.1) continue;
+    const p = a.centre![0], q = b.centre![0], end = p.at(-1)!;
+    // Clipped pieces may share a node outside this tile. Leave turns and forks alone.
+    if (Math.hypot(end[0] - q[0][0], end[1] - q[0][1]) > 3) continue;
+    const ax = end[0] - p.at(-2)![0], ay = end[1] - p.at(-2)![1], bx = q[1][0] - q[0][0], by = q[1][1] - q[0][1];
+    if (ax * bx + ay * by <= 0.94 * Math.hypot(ax, ay) * Math.hypot(bx, by)) continue;
+    next.set(a, b);
+    following.add(b);
+  }
+  if (!next.size) return edges;
+  const joined = new Map<GroundRoadEdge, GroundRoadEdge>(), used = new Set<GroundRoadEdge>();
+  for (const first of next.keys()) {
+    if (following.has(first)) continue;
+    const centre = first.centre![0].slice(), pts = first.pts.slice();
+    let last = first;
+    while (next.has(last)) {
+      last = next.get(last)!;
+      used.add(last);
+      const tail = last.centre![0], join = centre.length - 1, a = centre[join], b = tail[0];
+      centre[join] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      centre.push(...tail.slice(1));
+      // Smooth the bend over four survey samples either way (about 16 m).
+      // Keep the outer points fixed so the transition meets the road gradually.
+      const lo = Math.max(1, join - 4), hi = Math.min(centre.length - 2, join + 4);
+      for (let pass = 0; pass < 7; pass++) {
+        let prev = centre[lo - 1];
+        for (let i = lo; i <= hi; i++) {
+          const p = centre[i], q = centre[i + 1];
+          centre[i] = [(prev[0] + 2 * p[0] + q[0]) / 4, (prev[1] + 2 * p[1] + q[1]) / 4];
+          prev = p;
+        }
+      }
+      pts.push(...last.pts.slice(1));
+    }
+    joined.set(first, { ...first, v: last.v, centre: [centre], pts });
+  }
+  return edges.filter(e => !used.has(e)).map(e => joined.get(e) ?? e);
+}
+
 export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
   if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][] };
+  edges = joinedPaintEdges(edges);
   const near = (p: Point2) => trams.some((pts) => pts.some((q, i) => i > 0 && segDistPts(p, pts[i - 1], q) < 3));
   const dashed: Point2[][] = [], solid: Point2[][] = [], twin = twinsOf(edges);
   // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed

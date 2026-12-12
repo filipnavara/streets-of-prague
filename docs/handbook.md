@@ -3663,7 +3663,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   the paid zones where its bays run along that edge; the survey only says which kind
   of bay lines the kerb, not how deep it is, since its polygons are drawn a few
   decimetres either way. Jumps at side streets and driveways are left out and the
-  line is smoothed, so it drifts no faster than 10 cm a metre. The lanes and the
+  line is smoothed, so it drifts no faster than 10 cm a metre. Where a divided
+  road continues with the same lanes and width, the paint joins the two surveyed
+  lines gradually over the last and first 16 m of the adjoining sections. This keeps
+  the edge lines and dashes continuous through bends such as Poděbradská. The lanes and the
   centre line follow that measured line, the same for both directions, and parked
   cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
   street as its tile loads, from the survey of the tile and the tiles round it, so

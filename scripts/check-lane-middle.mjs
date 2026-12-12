@@ -138,6 +138,27 @@ for (const [what, over] of [
   assert.deepEqual(dashed.map((l) => +(-l[0][1]).toFixed(2)), [2.75, -0.75], 'one-way: the dividers either side of the middle lane');
 }
 
+// Poděbradská: two surveys of the same two lanes miss by 1.8 m at their join.
+{
+  const piece = (u, v, start, y) => {
+    const centre = Array.from({ length: 11 }, (_, i) => [start + i * 4, y]);
+    return { u, v, hw: 'primary', width: 7.5, lanes: 2, oneway: true, pts: [[start, 0], [start + 40, 0]],
+      centre: [centre], carriageway: { width: 7.5, middle: 0 } };
+  };
+  const a = piece('a', 'b', 0, 1), b = piece('b', 'c', 40, 2.8);
+  const { dashed, solid } = roadPaint([b, a], []);
+  assert.equal(dashed.length, 1, 'one continuous divider');
+  assert.equal(solid.length, 2, 'neither edge line stops at the split');
+  for (const line of [...dashed, ...solid]) {
+    for (let i = 1; i < line.length; i++) assert(Math.abs(line[i][1] - line[i - 1][1]) < 0.4, 'no abrupt sideways step');
+  }
+  near(dashed[0][10][1], 1.9, 1e-9, 'the two surveys meet halfway');
+  assert.equal(a.centre[0].at(-1)[1], 1, 'paint leaves the driving graph untouched');
+  const side = { u: 'b', v: 'd', hw: 'residential', width: 8, pts: [[40, 0], [40, -30]] };
+  assert.equal(roadPaint([a, b, side], []).solid.length, 3, 'a side street still interrupts the edge line');
+  assert.equal(roadPaint([a, { ...b, lanes: 3 }], []).dashed.length, 3, 'a lane gain stays separate');
+}
+
 // Two cars meeting on Na Petynce pass each other off the pavement, through the real Traffic.update.
 {
   const model = (file) => 'data:model/gltf-binary;base64,' + readFileSync(new URL('../public/' + file, import.meta.url)).toString('base64');
