@@ -324,6 +324,16 @@ cornice from a reference photograph, not used as a texture:
 [Hlubočepské viadukty, JV, od zdravotního střediska](https://commons.wikimedia.org/wiki/File:Hlubo%C4%8Depsk%C3%A9_viadukty,_JV,_od_zdravotn%C3%ADho_st%C5%99ediska.jpg)
 by Honza Groh (Jagro), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
+## National Museum
+
+The historic building, terrace and fountain at the head of Václavské náměstí are
+modelled in `national-museum/`. The footprint and roof sections follow IPR Praha’s
+3D city model. Views of its [2023 photomesh, CC BY](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model/3D-mesh)
+guided the elevations, glazing and colours. The basin follows OpenStreetMap.
+The [City of Prague’s museum panorama](https://virtualni.praha.eu/nocni/narodni-muzeum)
+and [photographs of the sculptural groups](https://www.payne.cz/3xS43787/NM.htm)
+informed the simplified figures. The surface atlas is drawn in code.
+
 ## National Theatre
 
 The building plan and roof heights follow IPR Praha’s city model. The texture of the

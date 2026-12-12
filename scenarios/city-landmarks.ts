@@ -5,9 +5,11 @@ export default {
   title: 'Custom city landmarks load at their surveyed locations and supply their rooftops',
   async run(t) {
     const { world } = window.__drive as {
-      world: { ref: number; landmarkModels: Map<string, Promise<Group | null>>; rooftopAt(x: number, y: number): number; terrainAt(x: number, y: number): number };
+      world: { ref: number; landmarkModels: Map<string, Promise<Group | null>>; rooftopAt(x: number, y: number): number; terrainAt(x: number, y: number): number;
+        heightAt(x: number, y: number): number; cellAt(x: number, y: number, level: number, z: number): number };
     };
     const sites = [
+      { id: 'muzeum', mesh: 'Národní_muzeum', at: [50.078947082, 14.430868794], offset: [-13.43, 16.03], top: 281.1 },
       { id: 'zizkov', mesh: 'Žižkov_Television_Tower', at: [50.081035, 14.451140], offset: [-5.62, -1.89], top: 475.4 },
       { id: 'prumyslovy-palac', mesh: 'Průmyslový_palác', at: [50.106573, 14.429849], offset: [12.6, -29], top: 240 },
       { id: 'podolska-vodarna', mesh: 'Podolská_vodárna', at: [50.056498, 14.419838], offset: [-4.1, -26.1], top: 237.2 },
@@ -27,6 +29,25 @@ export default {
       // downloaded and the replacement collision is being prepared.
       while (!model?.parent?.parent && performance.now() < until) await t.frames(2);
       t.check(site.id + ' rooftop', Math.abs(summit() - site.top) < 2, { elevation: summit() });
+      if (site.id === 'muzeum' && model) {
+        // Follow both flights to their shared landing and up to the doors.
+        // The middle landing used to drop a metre where the flight ended.
+        const c = Math.cos(model.rotation.y), s = Math.sin(model.rotation.y);
+        for (const sign of [-1, 1]) {
+          let previous = NaN, jump = 0, blocked = 0;
+          for (let i = 0; i <= 340; i++) {
+            const u = .79 + sign * Math.max(0, 18 - i * .1);
+            const v = 51.036 - Math.max(0, i - 180) * .1;
+            const px = x + c * u - s * v, py = y + s * u + c * v;
+            const z = world.heightAt(px, py);
+            if (world.cellAt(px, py, 0, z)) blocked++;
+            if (i) jump = Math.max(jump, Math.abs(z - previous));
+            previous = z;
+          }
+          t.check('museum steps ' + sign, !blocked && jump < .25 && Math.abs(previous + world.ref - 218.82) < .15,
+            { blocked, jump, landing: previous });
+        }
+      }
       if (site.id === 'hotel-international') {
         // The exposed entrance steps between the canopy and Koulova's sloping pavement.
         const sx = x + 20.36, sy = y - 4.32;

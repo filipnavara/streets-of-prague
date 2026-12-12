@@ -7,7 +7,7 @@ import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
 import { roofLookup, ROOFTOP } from './roofSurface.ts';
 import { dataUrl } from './data.ts';
-import { ambrozovaGarden, customLandmark, hasCustomFloor, hasFace, landmarkFloors, libenEntranceGarden, rangherkaGarden, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
+import { ambrozovaGarden, customLandmark, hasCustomFloor, hasFace, landmarkFloors, landmarkGrades, libenEntranceGarden, rangherkaGarden, withCastleLandmarks, withEntranceSteps } from './customLandmark.ts';
 import { isStationStairwell, stationStairwells, STAIRWELL_GLASS } from './map/stationStairwells.ts';
 import * as telemetry from './telemetry.ts';
 import * as THREE from 'three';
@@ -1906,7 +1906,9 @@ export class TileWorld {
     const lower = preview?.ground.get(k);
     const fits = lower ? [...lower, ...(trial ?? [])] : trial;
     const stairGround = marks.find(l => l.stairGround)?.stairGround;
-    const surfaces = stairGround ? [stairGround, ...(fits ?? [])] : fits;
+    const floorModels = marks.filter(hasCustomFloor).map(l => this.landmarkResults.get(l.name)!);
+    const grades = floorModels.flatMap(model => landmarkGrades.get(model) ?? []);
+    const surfaces = stairGround || grades.length ? [...grades, ...(stairGround ? [stairGround] : []), ...(fits ?? [])] : fits;
     if (shade && surfaces) shade.sample = withRoadSurfaces(shade.sample, surfaces, this.ref, terraceAt(t.terraces));
     if (shade && t.magistrala) shade.sample = withMagistrala(shade.sample, t.magistrala, 0, this.ref);
     const underpass = shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined;
@@ -2054,7 +2056,6 @@ export class TileWorld {
     // along with this one.
     const early = this.shown.has(k) ? this.meshJobs(k, source) : null;
     early?.catch(() => {});
-    const floorModels = marks.filter(hasCustomFloor).map(l => this.landmarkResults.get(l.name)!);
     const floors = floorModels.flatMap(model => landmarkFloors.get(model) ?? []);
     const landmarkFloor = floors.length ? {
       pavement: floors.flatMap(floor => floor.pavement),

@@ -27,6 +27,8 @@ import { landmarkTube } from './surface.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
 const models = new Map([
+  ['muzeum', { file: 'national-museum.glb', elevation: 214.51,
+    origin: [14.43086879356392, 50.078947082015034], axis: [14.431905863580441, 50.07954948286903] }],
   ['obecni', { file: 'municipal-house.glb', elevation: 194.6,
     origin: [14.42776076308817, 50.087244182307764], axis: [14.429158075815133, 50.087244629309474] }],
   ['tancici', { file: 'dancing-house.glb', elevation: 195,
@@ -78,6 +80,7 @@ const placedSites: PlacedSite[] = [...castle, ...city, ...monuments, ...squareHo
 
 // These meshes supply the walls and open pavement at street level.
 const customFloors = new Set([
+  'muzeum',
   'congress-centre',
   'letohradek-kinskych',
   'branicky-pivovar', 'national-technical-library', 'rangherka', 'invalidovna', 'vitkov', 'trojsky-zamek', 'chodovska-tvrz', 'dablice-observatory', 'obecni', 'tancici', 'hvezda', letenska.name, petrin.name, smetanovo.name, faculty.name,
@@ -244,6 +247,7 @@ export function customLandmark(name: string, index: MapIndex) {
 // Set only on a successfully loaded custom model. A failed download falls
 // back to the survey mesh and its original mapped passages.
 export const landmarkFloors = new WeakMap<THREE.Group, LandmarkFloor>();
+export const landmarkGrades = new WeakMap<THREE.Group, ReturnType<typeof walkwaySurface>[]>();
 
 // Use the same treads the model draws, including the flat landing at the door.
 // The terrain sampler still supplies the square around the steps and the water level.
@@ -325,6 +329,11 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
     const project = (polys: LandmarkFloor['walls']) => polys.map(poly => poly.map(projectLine));
     landmarkFloors.set(scene, { pavement: project(floor.pavement), walls: project(floor.walls),
       replacedWalls: floor.replacedWalls?.map(projectLine) });
+    // Narrow strips under an authored flight can span several terrain cells.
+    // Only trim the hill where a loaded mesh supplies the replacement steps.
+    const grades = root.userData.underSteps as { edge: Point2[]; grade: Point2[] }[] | undefined;
+    if (grades) landmarkGrades.set(scene, grades.map(({ edge, grade }, i) => walkwaySurface(
+      projectLine(edge), grade.map(([u, h]) => [u, h + model.elevation]), model.file + '-' + i, true)));
   }
   root.traverse(mesh => {
     if (!(mesh instanceof THREE.Mesh)) return;
@@ -338,6 +347,9 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
       : cutAway(material, 'landmark-plain');
     mesh.castShadow = !original.transparent;
     mesh.receiveShadow = true;
+    // The museum steps and pool replace the ground here. Use the same
+    // ordering as a portal face so the coarse tunnel cover cannot cut them.
+    if (model.file === 'national-museum.glb') mesh.renderOrder = FRONT_FIRST;
     original.dispose();
   });
   if (model.tube !== undefined) splitTube(scene, model.tube);

@@ -2061,6 +2061,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   and samples roof colours from `public/data/praha_now/landmarks/obecni.glb`.
   [Municipal House and Powder Gate credits](../assets/SOURCES.md#municipal-house-and-powder-gate)
 
+  At the head of Václavské náměstí, the historic National Museum has a ribbed
+  glass dome, four slate corner domes and two glazed courts. The staircase
+  and fountain share the building’s mesh. The GLB contains the walking surface
+  for the terrace and the height of each tread on both maps. The figures and
+  water are static. The original survey remains the fallback.
+  Rebuild with `uv run --project pipeline python assets/national-museum/build.py`.
+  [National Museum credits](../assets/SOURCES.md#national-museum)
+
   On Petřín, the lattice lookout tower has two observation galleries, spiral
   stairs and an entrance pavilion on eight supports. Mánes spans the channel
   beside the Šítkov water tower on five open bays, with the gallery roof and
