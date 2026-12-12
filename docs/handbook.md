@@ -2882,8 +2882,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   drive the main roads. You can take one like any car, but it's slow to pick up speed,
   wide in the turns and shoves smaller cars aside. On both the full-size bus and the minibus,
   you can see the validator at the entrance, the driver's glazed partition
-  and the raised seats over the wheels. From above, the route number sits ahead of
-  the roof fans.
+  and the raised seats over the wheels. The close minibus is a short-bonnet
+  conversion with a raked windscreen and a blue roof. Its driver and displays
+  sit further back. From above, the route number sits ahead of the roof fans.
 - **Bus timetables.** The departure board at a bus stop shows the next scheduled boarding
   departure per line at that platform alongside countdowns for simulated buses approaching
   the stop. Schedules use representative weekday, Saturday and Sunday service in game time.
@@ -3168,7 +3169,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   lives in `src/commercialBodies.ts`. The exporter uses ImageMagick 7 to embed
   the two service liveries as PNGs. For bus doors, rotate each door group around
   its local Y axis by the stored `openAngleY` in radians. Live route boards,
-  occupants and flashing lights are separate from the body. The `_PAINTED`
+  occupants and flashing lights are separate from the body. On both buses
+  the `displays` extra gives each board’s centre (x, y, z), width and height in metres.
+  The `_PAINTED`
   vertex attribute marks tintable panels (1), headlamps (2 and 4) and tail lamps
   (6 and 8). The exported colours already include the default paint.
   `cars.glb` is packed with meshopt, as the street bodies are (1.7 MB, 0.5 MB on the wire).

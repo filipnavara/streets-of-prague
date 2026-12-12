@@ -49,7 +49,7 @@ export const VR_SEAT = { car: null as Car | null, eye: new THREE.Vector3(), fram
 // The box-built vehicles have no seat to read: how far behind the front the driver's eyes
 // are, and how high above the road (from the cabs built below; the driver sits on the left).
 export const VR_CAB: Record<string, [number, number]> = {
-  bus: [1.1, 1.95], minibus: [1.05, 1.85], truck: [0.95, 2.3], artic: [1, 2.45],
+  bus: [1.1, 1.95], minibus: [1.63, 1.85], truck: [0.95, 2.3], artic: [1, 2.45],
   garbage: [1, 2.35], fire: [0.95, 2.4], ambulance: [1.85, 1.95],
 };
 // The car you drive in VR leaves out its glass when seen from inside it: where it stands
@@ -2077,17 +2077,17 @@ function roofMaterial(ref: string) {
 const boardPlane = new THREE.PlaneGeometry(1, 1);
 // Where the boards sit on a bus (see busGeometry): over the windscreen, facing
 // forward, and on the right over the glass behind the front door.
-const boardPlacement = (type: 'bus' | 'minibus') => {
-  const spec = TYPES[type], L = spec.L / 2, W = spec.W, small = type === 'minibus', m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-  const { top, roof, sideBoardX } = busDimensions(spec.L);
-  const front = m.clone().compose(new THREE.Vector3(L - 0.112, (top + roof) / 2, 0), q.clone().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), s.clone().set(W - 0.64, roof - top - 0.06, 1));
-  const side = m.clone().compose(new THREE.Vector3(sideBoardX, top - 0.17, W / 2 + 0.029), q.clone(), s.clone().set(small ? 1.35 : 2, 0.28, 1));
+const boardPlacement = (type: 'bus' | 'minibus', street = false) => {
+  const spec = TYPES[type], W = spec.W, small = type === 'minibus', m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  const { top, roof, sideBoardX, sideBoardY, boardX, roofBoardX } = busDimensions(spec.L, street);
+  const front = m.clone().compose(new THREE.Vector3(boardX, (top + roof) / 2, 0), q.clone().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), s.clone().set(W - 0.64, roof - top - 0.06, 1));
+  const side = m.clone().compose(new THREE.Vector3(sideBoardX, sideBoardY, W / 2 + 0.029), q.clone(), s.clone().set(small ? 1.35 : 2, 0.28, 1));
   // On the roof between the hatch and the front, lying flat, reading from the front.
-  const flat = new THREE.Matrix4().compose(new THREE.Vector3(L - (small ? 1.2 : 1.95), roof + 0.005, 0),
+  const flat = new THREE.Matrix4().compose(new THREE.Vector3(roofBoardX, roof + 0.005, 0),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, -Math.PI / 2, 0, 'YXZ')), new THREE.Vector3(small ? 1.8 : 2.2, small ? 0.9 : 1.1, 1));
   return { boards: [front, side], roof: flat };
 };
-const BOARD_AT = { bus: boardPlacement('bus'), minibus: boardPlacement('minibus') };
+const BOARD_AT = { bus: boardPlacement('bus'), minibus: boardPlacement('minibus'), bonnet: boardPlacement('minibus', true) };
 
 // Every car is an instance: one draw per type/page, with paint per instance.
 // Riders are drawn here too, sitting on their bikes.
@@ -2552,7 +2552,7 @@ export class CarPool {
         }
         const ref = c.line?.ref.trim();
         if (ref && !c.burnt && (c.type === 'bus' || c.type === 'minibus')) {
-          const at = BOARD_AT[c.type === 'minibus' ? 'minibus' : 'bus'];
+          const at = BOARD_AT[k === 'minibus|fitted' ? 'bonnet' : c.type === 'minibus' ? 'minibus' : 'bus'];
           this.board(nb++, boardMaterial(ref, c.line!.to, true), d.matrix, at.boards[0]);
           this.board(nb++, boardMaterial(ref, c.line!.to), d.matrix, at.boards[1]);
           this.board(nb++, roofMaterial(ref), d.matrix, at.roof);

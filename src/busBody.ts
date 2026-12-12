@@ -1,5 +1,6 @@
 // Low-floor Prague city buses. +x is the front, +z the boarding side.
 import * as THREE from 'three';
+import { miniCab, minibusCab, minibusTail } from './minibusCab.ts';
 import { drivingPosition } from './commercialCab.ts';
 import { pane, strut, type Point3, type VehicleBuilder } from './commercialGeometry.ts';
 import { letteringGeometry } from './vehicleLettering.ts';
@@ -12,10 +13,13 @@ export function busDoors(length: number) {
   return length < 10 ? [L - 2.75, -L + 2.6] : [L - 1.35, .6, -3.8];
 }
 
-export function busDimensions(length: number) {
-  const small = length < 10;
+export function busDimensions(length: number, street = false) {
+  const small = length < 10, bonnet = small && street;
   return { small, top: small ? 2.30 : 2.55, roof: small ? 2.65 : 2.95,
-    sideBoardX: length / 2 - (small ? 1.25 : 3.4) };
+    boardX: bonnet ? miniCab.boardX : length / 2 - .112,
+    roofBoardX: bonnet ? 1.461 : length / 2 - (small ? 1.2 : 1.95),
+    sideBoardY: bonnet ? 2.469 : small ? 2.13 : 2.38,
+    sideBoardX: bonnet ? 1 : length / 2 - (small ? 1.25 : 3.4) };
 }
 
 // Successive horizontal sections of the moulded front and rear caps. The ends of
@@ -163,13 +167,18 @@ function entrance(b: VehicleBuilder, d: number, z: number, top: number, street: 
 
 export function buildBus(b: VehicleBuilder, length: number, W: number, red: string, street: boolean) {
   const { add, box, panel, rounded } = b, L = length / 2;
-  const { small, top, roof, sideBoardX } = busDimensions(length);
+  const { small, top, roof, sideBoardX, sideBoardY } = busDimensions(length, street);
+  const bonnet = street && small;
   const doors = busDoors(length), axles = [-L + (small ? 1.7 : 3.3), L - (small ? 1.3 : 2.7)];
-  const rear = -L + .29, front = L - .47, sill = 1.36, z = W / 2 - .012;
-  box('#383c3d', -L + .15, L - .15, .30, .435, W - .64);
+  const rear = -L + .29, front = bonnet ? miniCab.join : L - .47, sill = 1.36, z = W / 2 - .012;
+  const radius = bonnet ? miniCab.wheel : .5, archRadius = radius + (bonnet ? .045 : .065);
+  box('#383c3d', -L + .15, L - (bonnet ? .291 : .15), .30, .435, W - .64);
   box('#626463', rear, front, .40, .444, W - .36);
-  rounded(ivory, -L + .155, L - .18, top, roof, W, [.31, .18], .065);
-  for (const end of [-1, 1]) endCap(b, L, W, end, top, roof, red, street);
+  rounded(bonnet ? '#315398' : ivory, -L + .155, bonnet ? front + .108 : L - .18, top, roof, W, [.31, .18], .065);
+  if (bonnet) minibusTail(b, L, W, red);
+  else endCap(b, L, W, -1, top, roof, red, street);
+  if (bonnet) minibusCab(b, L, W, red, axles[1]);
+  else endCap(b, L, W, 1, top, roof, red, street);
   roofPlant(b, L, W, roof, small, street);
 
   for (const side of [-1, 1]) {
@@ -181,12 +190,12 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
       // doorway ends close to the tyre. The floor stays inboard of the wheel face.
       const lowerAt = (x: number) => {
         const dx = Math.min(...axles.map(a => Math.abs(x - a)));
-        return dx <= .565 ? .50 + Math.sqrt(Math.max(0, .565 ** 2 - dx ** 2)) : .39;
+        return dx <= archRadius ? radius + Math.sqrt(Math.max(0, archRadius ** 2 - dx ** 2)) : .39;
       };
       const xs = [start, end];
       for (const axle of axles) {
-        xs.push(axle - .568, axle + .568);
-        for (let i = 0; i <= (street ? 20 : 10); i++) xs.push(axle - .565 * Math.cos(Math.PI * i / (street ? 20 : 10)));
+        xs.push(axle - (archRadius + .003), axle + (archRadius + .003));
+        for (let i = 0; i <= (street ? 20 : 10); i++) xs.push(axle - archRadius * Math.cos(Math.PI * i / (street ? 20 : 10)));
       }
       const skirt = xs.filter(x => x >= start && x <= end).sort((a, b) => a - b);
       panel(red, [...skirt.map((x): [number, number] => [x, lowerAt(x)]), [end, 1.10], [start, 1.10]], .056, edge - side * .016);
@@ -210,19 +219,19 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
       }
       start = end + 1.26;
     }
-    box(red, rear, front, roof - .11, roof - .045, .04, edge);
+    if (!bonnet) box(red, rear, front, roof - .11, roof - .045, .04, edge);
     for (const axle of axles) {
-      if (street) {
-        const arch = new THREE.RingGeometry(.54, .565, 24, 1, 0, Math.PI);
+      if (street && !(bonnet && axle > 0)) {
+        const arch = new THREE.RingGeometry(archRadius - .025, archRadius, 24, 1, 0, Math.PI);
         if (side < 0) arch.rotateY(Math.PI);
-        add(arch, bumper, axle, .50, face + side * .004);
+        add(arch, bumper, axle, radius, face + side * .004);
       }
       const marker = axle + (axle > 0 ? -.74 : .74);
       if (side < 0 || doors.every(d => Math.abs(d - marker) > .7)) {
         box('#e9a340', marker - .05, marker + .05, .60, .655, .024, face);
       }
     }
-    if (street) {
+    if (street && !small) {
       const arm: Point3 = [front - .19, top - .04, edge], tip: Point3 = [front + .31, top - .13, edge + side * .29];
       add(strut(arm, tip, .028), seal, 0, 0, 0);
       rounded(seal, tip[0] - .065, tip[0] + .075, tip[1] - .35, tip[1] + .018, .161, .04, .024, tip[2]);
@@ -230,12 +239,20 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
     }
   }
   for (const d of doors) entrance(b, d, z, top, street);
-  box(seal, sideBoardX - (small ? .69 : 1.02), sideBoardX + (small ? .69 : 1.02), top - .32, top - .018, .034, z + .016);
+  box(seal, sideBoardX - (small ? .69 : 1.02), sideBoardX + (small ? .69 : 1.02), sideBoardY - .15, sideBoardY + .152, .034, z + .016);
   if (street) {
-    saloon(b, rear, front, W, top, doors, axles);
-    // Engine air intake on the offside just behind the rear axle.
-    box('#484e50', rear + .07, rear + .94, .65, 1.068, .034, -z - .008);
-    for (let i = 0; i < 6; i++) box('#8c8280', rear + .09, rear + .92, .68 + i * .066, .706 + i * .066, .021, -z - .024);
+    saloon(b, rear, bonnet ? miniCab.driverX + .66 : front, W, top, doors, axles);
+    if (small) {
+      for (const side of [-1, 1]) {
+        const edge = side*(z+.014);
+        box('#dcdcd7', rear+.087, rear+.914, .556, 1.024, .023, edge);
+        box('#535656', rear+.341, rear+.513, .664, .702, .041, edge);
+      }
+    } else {
+      // Engine air intake on the offside just behind the rear axle.
+      box('#484e50', rear + .07, rear + .94, .65, 1.068, .034, -z - .008);
+      for (let i = 0; i < 6; i++) box('#8c8280', rear + .09, rear + .92, .68 + i * .066, .706 + i * .066, .021, -z - .024);
+    }
     add(letteringGeometry(['PID'], .020), '#ac2734', doors[0] - .87, 1.149, z + .022);
     const accessible = doors[1] + .85;
     // The boarding symbol sits on fixed bodywork beside the accessible entrance.
@@ -252,7 +269,7 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
     }
   }
   for (const axle of axles) {
-    if (street) steelWheel(b, axle, W, axle < 0);
+    if (street) steelWheel(b, axle, W, axle < 0, radius);
     else b.wheel(axle, W);
   }
   return b.done();
@@ -260,12 +277,13 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
 
 // Revolved cross-sections give the tyre a shoulder and the pressed rim a
 // recessed dish. The driven rear axle has twin tyres and a projecting hub.
-function steelWheel({ add }: VehicleBuilder, axle: number, W: number, rear: boolean) {
+function steelWheel({ add }: VehicleBuilder, axle: number, W: number, rear: boolean, radius: number) {
+  const scale = 2 * radius;
   for (const side of [-1, 1]) {
     const face = side * (W / 2 - .046);
     const turn = (profile: [number, number][], colour: string, offset = 0) => {
-      const g = new THREE.LatheGeometry(profile.map(([r, depth]) => new THREE.Vector2(r, depth)), 28);
-      add(g.rotateX(side * Math.PI / 2), colour, axle, .50, face + side * offset);
+      const g = new THREE.LatheGeometry(profile.map(([r, depth]) => new THREE.Vector2(r * scale, depth * scale)), radius < .5 ? 20 : 24);
+      add(g.rotateX(side * Math.PI / 2), colour, axle, radius, face + side * offset * scale);
     };
     const tyre: [number, number][] = [[.295, -.26], [.443, -.26], [.487, -.237], [.50, -.195],
       [.50, -.071], [.492, -.038], [.466, -.010], [.412, .003], [.337, .007], [.295, -.002]];
@@ -277,9 +295,9 @@ function steelWheel({ add }: VehicleBuilder, axle: number, W: number, rear: bool
     for (let i = 0; i < 10; i++) {
       const a = i * Math.PI / 5;
       const disc = (radius: number, orbit: number, angle: number, depth: number, tint: string) => {
-        const g = new THREE.CircleGeometry(radius, 8);
+        const g = new THREE.CircleGeometry(radius * scale, 6);
         if (side < 0) g.rotateY(Math.PI);
-        add(g, tint, axle + orbit * Math.cos(angle), .5 + orbit * Math.sin(angle), face + side * depth);
+        add(g, tint, axle + scale * orbit * Math.cos(angle), .5 * scale + scale * orbit * Math.sin(angle), face + side * depth * scale);
       };
       disc(.033, .214, a, -.042, '#353a3c');
       disc(.0155, .146, a + .31, -.034, '#d0cec3');

@@ -497,6 +497,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   and [car 8281 at Masarykovo nádraží](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/760725/t3rp-8281-in-der-haltestelle-masarykovo.html).
 - The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
   the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).
+- The 7.5 m minibus takes the sloping cab, blue roof and fleet marking from
+  [Prague line 194, vehicle 1914](https://www.busportal.cz/clanek/dalsi-autobusy-v-praze-vozi-reklamu-od-mobilboard-18320).
+  It retains the game’s two boarding positions. The rear hatch is an approximation.
 - The Pražské služby dustcart uses an original low-entry cab and rear loader.
   [Český rozhlas’s Prague Econic photograph](https://zelenavlna.rozhlas.cz/popelari-jezdi-na-plyn-7911894)
   and [the municipal collection fleet](https://ekolist.cz/cz/kultura/zpravy-kultura/popelari-odvezli-od-o2-areny-30-velkych-kontejneru-a-156-popelnic-odpadku)

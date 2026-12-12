@@ -34,6 +34,16 @@ for (const type of ['bus', 'minibus']) {
   }
   const front = meshes[0].matrix.elements;
   check(Math.hypot(front[4], front[5], front[6]) >= .28, type + ': readable front board height');
+  // A street minibus has a bonnet. The two display positions must
+  // follow the cab when changing detail, without leaving a floating sign.
+  const baseline = meshes.map(b => b.matrix.clone());
+  pool.prepare([{type}]);
+  pool.render([c], null, 0, undefined, true, { x: c.x, z: -c.y });
+  const shifted = meshes[0].matrix.elements[12] - baseline[0].elements[12];
+  check(type === 'minibus' ? shifted < -1 : Math.abs(shifted) < .001, type + ': front sign follows its cab');
+  check(meshes.every((b, i) => b.visible && b.material === materials[i]), type + ': same route in both views');
+  pool.render([c]);
+  check(meshes.every((b, i) => b.matrix.equals(baseline[i])), type + ': overhead placement restored');
   const create = document.createElement;
   let canvases = 0;
   document.createElement = function(name, ...args) { if (name === 'canvas') canvases++; return create.call(this, name, ...args); };

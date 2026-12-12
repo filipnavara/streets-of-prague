@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Uint16BufferAttribute, Vector3 } from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ambulanceGeometry, busGeometry, commercialSizes, fireStreetGeometry, garbageGeometry, truckGeometry } from '../../src/commercialBodies.ts';
+import { busDimensions, busDoors } from '../../src/busBody.ts';
 import { encode } from '../encode_glb.mjs';
 
 const directory = process.argv[2];
@@ -47,6 +48,15 @@ for (const [type, spec] of Object.entries(commercialSizes)) {
   const root = new Group();
   root.name = type;
   root.userData = { dimensions: [spec.L, spec.W, spec.H], driverSeat: g.userData.driverSeat };
+  if (type.endsWith('bus')) {
+    const { boardX, top, roof, sideBoardX, sideBoardY, roofBoardX, small } = busDimensions(spec.L, true);
+    root.userData.doorCentres = busDoors(spec.L);
+    root.userData.displays = {
+      front: [boardX, (top + roof) / 2, 0, spec.W - .64, roof - top - .06],
+      side: [sideBoardX, sideBoardY, spec.W / 2 + .029, small ? 1.35 : 2, .28],
+      roof: [roofBoardX, roof + .005, 0, small ? 1.8 : 2.2, small ? .9 : 1.1],
+    };
+  }
   const paint = new Color(spec.color ?? '#728498');
   const sourceIndex = g.index;
   const { color, painted, hinge, uv, normal, position } = g.attributes;
