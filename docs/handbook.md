@@ -3772,6 +3772,12 @@ that two versions of the roof builder can be compared.
   flashing amber at night.
 - **Traffic** without lights only gives way to the right and steers around others.
   The lane assist sometimes clips a corner.
+- **Hairpins.** Where a street turns nearly back on itself (Sekaninova's two one-way
+  branches by Na Slupi), a car swings out to a turning circle of 4.5 m and comes round
+  into the other lane, over the kerb if the junction is narrower than that. Traffic
+  going nowhere in particular takes another street there if there is one
+  (`junctionCurve` and `nextEdge` in `src/network.ts`;
+  `node scripts/check-hairpin-turns.mjs`).
 - **Narrow streets.** Cars take turns only at the ends of a street; they never pull
   into a gap between parked cars or a driveway to let someone by, and a car that has
   gone in can't back out. A street narrow for part of the way is taken in turns all

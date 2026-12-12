@@ -363,6 +363,8 @@ export class DriveGraph {
   }
 }
 
+const HAIRPIN = 2.6; // radians (150°): a turn this sharp is a U-turn by another street
+
 // Next edge after `e`: anything but a U-turn, unless the street is a dead end.
 // Null where the network isn't loaded (the far side of the map).
 // With `main`, it keeps to the main roads where it can (a bus).
@@ -371,6 +373,12 @@ export class DriveGraph {
 export function nextEdge(g: DriveGraph, e: DriveEdge, r: Random, main = false, lean = false): DriveEdge | null {
   const all = g.out.get(e.v) || [];
   let opts = all.filter((f) => f !== e.twin);
+  // (Nor a hairpin back along a one-way street's other branch where there is another way:
+  // nobody drives round Sekaninova's sharp end for the fun of it.)
+  if (opts.length > 1) {
+    const end = e.path.at(e.path.length).ang, wide = opts.filter((f) => turnAngle(end, f.path.at(0).ang) <= HAIRPIN);
+    if (wide.length) opts = wide;
+  }
   if (main && opts.some((f) => MAIN_ROADS.has(f.hw))) opts = opts.filter((f) => MAIN_ROADS.has(f.hw));
   const list = opts.length ? opts : all;
   if (!list.length) return null;
@@ -559,7 +567,58 @@ export class Route {
 
 // Shared by routes and parking clearance: reserve the curve traffic actually takes.
 export const junctionTrim = (e: DriveEdge, f: DriveEdge, main = false) => Math.min(main ? 11 : 7, e.path.length / 3, f.path.length / 3);
-export const junctionCurve = (a: PathPoint, b: PathPoint) => new Polyline(bezier([a.x, a.y], corner(a, b), [b.x, b.y]));
+// (A turn sharper than SHARP, nearly back on itself, has no corner to round: the lanes
+// meet far off or not at all, and a curve through their midpoint was a straight line
+// across, which cars turned onto on the spot, 150° in a fifth of a second, where
+// Sekaninova's two one-way branches meet at a hairpin. Any curve between two lanes a few
+// metres apart is as tight at its tip, so the turn swings out to a car's turning circle
+// instead: out to the side, round, and back into the other lane.)
+export const junctionCurve = (a: PathPoint, b: PathPoint) => new Polyline(turnAngle(a.ang, b.ang) > SHARP ? hairpin(a, b) : bezier([a.x, a.y], corner(a, b), [b.x, b.y]));
+
+// Radians between two headings (0 to π).
+export const turnAngle = (from: number, to: number) => Math.abs(Math.atan2(Math.sin(to - from), Math.cos(to - from)));
+
+export const SHARP = 2.4; // radians, about 137°
+const TURNING = 4.5; // m: a car's turning circle's radius
+
+// From `a` out to a circle of TURNING ahead of both lanes, round it, and back to `b`.
+function hairpin(a: PathPoint, b: PathPoint): Point2[] {
+  const da: Point2 = [Math.cos(a.ang), Math.sin(a.ang)], db: Point2 = [Math.cos(b.ang), Math.sin(b.ang)];
+  // (Left of `a`'s heading, positive, when `b` is on its left: the turn is to the left.)
+  const side = da[0] * (b.y - a.y) - da[1] * (b.x - a.x) >= 0 ? 1 : -1;
+  const gap = Math.hypot(b.x - a.x, b.y - a.y);
+  let fx = da[0] - db[0], fy = da[1] - db[1];
+  const fl = Math.hypot(fx, fy) || 1;
+  fx /= fl; fy /= fl;
+  const reach = Math.max(5, 2.5 * Math.max(0, TURNING - gap / 2));
+  const o: Point2 = [(a.x + b.x) / 2 + fx * reach, (a.y + b.y) / 2 + fy * reach];
+  const left = (d: Point2): Point2 => [-d[1], d[0]];
+  const la = left(da), lb = left(db);
+  const p: Point2 = [o[0] - side * TURNING * la[0], o[1] - side * TURNING * la[1]];
+  const q: Point2 = [o[0] - side * TURNING * lb[0], o[1] - side * TURNING * lb[1]];
+  const out = sBend([a.x, a.y], da, p);
+  const sweep = Math.atan2(Math.sin(b.ang - a.ang), Math.cos(b.ang - a.ang));
+  const turn = side > 0 ? (sweep < 0 ? sweep + 2 * Math.PI : sweep) : (sweep > 0 ? sweep - 2 * Math.PI : sweep);
+  const steps = Math.max(4, Math.ceil(Math.abs(turn) * TURNING / 1.5));
+  for (let i = 1; i < steps; i++) {
+    const h = a.ang + turn * i / steps;
+    out.push([o[0] + side * TURNING * Math.sin(h), o[1] - side * TURNING * Math.cos(h)]);
+  }
+  out.push(...sBend(q, db, [b.x, b.y]));
+  return out;
+}
+
+// A cubic from `p` to `q`, leaving and arriving along heading `d`.
+function sBend(p: Point2, d: Point2, q: Point2, n = 8): Point2[] {
+  const k = Math.hypot(q[0] - p[0], q[1] - p[1]) / 2;
+  const c1: Point2 = [p[0] + d[0] * k, p[1] + d[1] * k], c2: Point2 = [q[0] - d[0] * k, q[1] - d[1] * k];
+  const out: Point2[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+    out.push([w0 * p[0] + w1 * c1[0] + w2 * c2[0] + w3 * q[0], w0 * p[1] + w1 * c1[1] + w2 * c2[1] + w3 * q[1]]);
+  }
+  return out;
+}
 
 // Where the incoming and outgoing lanes would cross; the midpoint when they're parallel.
 function corner(a: PathPoint, b: PathPoint): Point2 {
