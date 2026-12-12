@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { kt8Body, kt8End, kt8Width } from './kt8Body.ts';
 import { skoda14Body, skoda14End, skoda14Width } from './skoda14T.ts';
 import { lowFloorChassis, tramDesk } from './tramPanels.ts';
 import { alfaEnd, alfaWidth, forCityAlfa } from './forCityAlfa.ts';
@@ -38,8 +39,10 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   const body: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], displays: THREE.BufferGeometry[] = [];
   const digits: THREE.BufferGeometry[] = [];
   const n = length / 2, w = l.width / 2, classic = kind === 'T3', old = classic || kind === 'KT8';
+  const kt8 = kind === 'KT8';
   const alfa = kind === '15T', skoda14 = kind === '14T', lowFloor = alfa || skoda14;
-  const floor = classic ? .86 : kind === 'KT8' && index !== 1 ? .78 : l.bottom + .11;
+  const floor = classic ? .86 : kt8 ? index === 1 ? .386 : .78 : l.bottom + .11;
+  const highStep = classic || (kt8 && index !== 1);
   const black = '#262a2a', sill = '#83908e', cream = classic ? '#d7c9ae' : '#c9cbc6';
   let doorMove: ((x: number, z: number, y: number) => Pair) | undefined;
   function add(g: THREE.BufferGeometry, color?: string, glow = 0, pane = false) {
@@ -66,7 +69,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   }
   function rod(a: XYZ, b: XYZ, r: number, colour: string, glow = 0, end = r, sides = 8) {
     const v = new THREE.Vector3(...a), axis = new THREE.Vector3(...b).sub(v), d = axis.length();
-    const g = new THREE.CylinderGeometry(end, r, d, sides, 1, (classic || lowFloor) && r <= .027);
+    const g = new THREE.CylinderGeometry(end, r, d, sides, 1, (old || lowFloor) && r <= .027);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, axis.normalize()));
     v.addScaledVector(axis, d / 2); add(g.translate(v.x, v.y, v.z), colour, glow);
   }
@@ -74,6 +77,10 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
     // Only the pantograph and electrical equipment carry over from the distant mesh.
     for (const g of source.opaque) if (g.name === 'Metal' || g.name === 'Pan') add(g);
     tatraBody(l, { add, box, rod });
+  } else if (kt8) {
+    for (const g of source.opaque) if (g.name === 'Metal' || g.name === 'Pan') add(g);
+    lowFloorChassis(n, l, { add, box, rod });
+    kt8Body(n, l, { add, box, rod });
   } else if (lowFloor) {
     for (const g of source.opaque) if (['Metal', 'Pan'].includes(g.name)) add(g);
     const parts = { add, box, rod };
@@ -85,11 +92,12 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
     for (const g of source.opaque) add(g);
     for (const g of source.glass) add(g, undefined, 0, true);
   }
-  const sideZ = (y: number) => classic ? tatraWidth(y) : alfa ? alfaWidth(y) : skoda14 ? skoda14Width(y) : w - l.tumble * THREE.MathUtils.clamp((y - l.glass[0]) / (l.eave - l.glass[0]), 0, 1);
+  const sideZ = (y: number) => classic ? tatraWidth(y) : kt8 ? kt8Width(y) : alfa ? alfaWidth(y) : skoda14 ? skoda14Width(y) : w - l.tumble * THREE.MathUtils.clamp((y - l.glass[0]) / (l.eave - l.glass[0]), 0, 1);
   // Invert the builder's rounded plan section to find the front surface at a given
   // width. The windscreen and headlamps follow its rake, including around the corners.
   const endX = (s: number, y: number, z: number) => {
     if (classic) return tatraEnd(s, y, z);
+    if (kt8 && l.ends[s > 0 ? 0 : 1][0] === 'cab') return kt8End(n, s, y, z);
     if (lowFloor && l.ends[s > 0 ? 0 : 1][0] !== 'joint') {
       return alfa ? alfaEnd(n, s, y, z) : skoda14End(n, s, y, z);
     }
@@ -106,7 +114,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   // Trim the floor to the rounded nose. A rectangular slab sticks through a T3's
   // lower front corners when seen from the platform.
   const deck = sheet((u, v) => {
-    const z = (u - .5) * (l.width - .16) - (classic ? .39 * u : 0), lo = endX(-1, floor, z) + .08, hi = endX(1, floor, z) - .08;
+    const z = (u - .5) * (l.width - .16) - (highStep ? .39 * u : 0) + (kt8 && highStep ? .39 * (1 - u) : 0), lo = endX(-1, floor, z) + .08, hi = endX(1, floor, z) - .08;
     return [lo + v * (hi - lo), floor, z];
   }, 16);
   add(deck, '#676b66', .27);
@@ -150,7 +158,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
     const tint = driver ? '#394447' : classic ? '#a95642' : kind === '15T' ? '#b79569' : kind === '52T' ? '#ab3646' : '#677a86';
     add(seatGeo.clone().rotateY(a).translate(x, y, z), tint, .57);
     add(backGeo.clone().rotateY(a).translate(x, y, z), old ? tint : '#464d4e', .44);
-    if (classic || lowFloor) {
+    if (old || lowFloor) {
       box(x - .035 * dir, (floor + y + .073) / 2, z, .098, y + .073 - floor, .097, '#535857', .25);
       box(x - .025 * dir, y + .055, z, .249, .055, .271, '#6d6c61', .24);
       box(x - .025 * dir, y + .079, z, .349, .032, .37, tint, .34);
@@ -166,7 +174,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       chair(x, sz * (w - .29), 1);
       if (!classic && sz < 0 && j % 3 !== 1) chair(x, sz * (w - .72), 1);
     }
-    if (!classic && !lowFloor) for (const [a, b] of l.windows) {
+    if (!old && !lowFloor) for (const [a, b] of l.windows) {
       const lo = l.glass[0], hi = l.glass[1], mid = (a + b) / 2;
       // Rubber glazing channels and opening vent lights on the older cars.
       for (const y of [lo + .012, hi - .018]) box(mid, y, sz * (sideZ(y) + .006), b - a, .025, .023, black);
@@ -182,10 +190,11 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
     const wallEnd = skoda14 && l.ends[0][0] === 'cab' ? n - 1.74 : n - .84;
     for (const [edge, after] of [...spans, [wallEnd, wallEnd]]) {
       if (edge > start) {
-        const x = (start + edge) / 2, h = l.glass[0] - floor;
-        if (classic && sz > 0) box(x, floor - .039, .993, edge - start, .078, .438, '#676b66', .27);
+        const sillHeight = kt8 && index === 1 ? 1.041 : l.glass[0];
+        const x = (start + edge) / 2, h = sillHeight - floor;
+        if (highStep && (kt8 || sz > 0)) box(x, floor - .039, sz * .993, edge - start, .078, .438, '#676b66', .27);
         box(x, floor + h / 2, sz * (w - .063), edge - start, h, .048, cream, .36);
-        box(x, l.glass[0] - .012, sz * (w - .087), edge - start, .028, .087, '#676f6b', .36);
+        box(x, sillHeight - .012, sz * (w - .087), edge - start, .028, .087, '#676f6b', .36);
       }
       start = after;
     }
@@ -203,7 +212,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
         const steps = Math.ceil((floor - bottom) / .20), rise = (floor - bottom) / steps;
         for (let j = 0; j < steps; j++) {
           const y = bottom + (j + 1) * rise, z = sz * (w - .08 - j * .16);
-          if (classic) {
+          if (highStep) {
             box(mid, y - rise / 2, z, span - .059, rise, .165, '#625e53', .26);
             box(mid, y - .018, z + .069, span - .05, .037, .045, '#d6b360', .4);
           } else box(mid, y - .02, z, span - .09, .06, .175, '#a79865', .36);
@@ -232,7 +241,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
             doorMove = (x, z) => [x + shift, z + track];
           } else doorMove = (x, z) => [x + outer * pw * .95, z + .073];
         }
-        const panelBottom = classic ? 1.055 : lowFloor ? .538 : Math.min(1.02, bottom + .38);
+        const panelBottom = classic ? 1.055 : kt8 ? (highStep ? .806 : .55) : lowFloor ? .538 : Math.min(1.02, bottom + .38);
         if (classic) {
           const stile = '#e2d5b6';
           const edge = cx + (j < 2 ? 1 : -1) * (pw / 2 - .006);
@@ -257,6 +266,15 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
           box(cx, top - .035, side(top), pw, .065, .052, black);
         }
         add(sheet((u, v) => { const y = panelBottom + v * (top - panelBottom - .055); return [cx + (u - .5) * (pw - .043), y, side(y)]; }, 1), undefined, 0, true);
+        if (kt8) {
+          box(cx, (bottom + panelBottom) / 2, side((bottom + panelBottom) / 2) + sz * .026,
+            pw - .069, panelBottom - bottom - .054, .009, '#b8bcbb');
+          for (const x of [cx - pw * .454, cx + pw * .454]) {
+            rod([x, panelBottom, side(panelBottom)], [x, 1.35, side(1.35)], .028, '#323638', 0, .028, 5);
+            rod([x, 1.35, side(1.35)], [x, top, side(top)], .028, '#323638', 0, .028, 5);
+          }
+          box(cx, 1.323, side(1.323), pw, .067, .055, '#303336');
+        }
         if (lowFloor) {
           if (skoda14) {
             for (const x of [cx - pw / 2 + .028, cx + pw / 2 - .028]) {
@@ -281,9 +299,9 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   for (const s of [1, -1]) {
     const [end] = l.ends[s > 0 ? 0 : 1]; if (end === 'joint') continue;
     const cab = end === 'cab', bounds = l.endGlass[s > 0 ? 0 : 1], upper = bounds[1] ?? l.eave - .20;
-    const lower = alfa ? 1.32 : skoda14 ? 1.41 : bounds[0] ?? 1.3;
+    const lower = kt8 ? 1.52 : alfa ? 1.32 : skoda14 ? 1.41 : bounds[0] ?? 1.3;
     const tip = (y: number, z: number, out = .016): XYZ => [endX(s, y, z) + s * out, y, z];
-    if (!classic && !lowFloor) {
+    if (!old && !lowFloor) {
       for (const z of [-w * .77, w * .77]) rod(tip(lower, z), tip(upper, z), .033, black);
       for (const y of [lower + .008, upper]) {
         for (let j = 0; j < 10; j++) {
@@ -292,9 +310,9 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
         }
       }
     }
-    if (cab && index === 0) {
-      const centreY = classic ? 1.24 : alfa ? 1.217 : skoda14 ? .899 : kind === '52T' ? .66 : .70;
-      const hi = classic ? .183 : lowFloor ? .173 : .095, wide = hi * (alfa ? .89 : .61);
+    if (cab && (index === 0 || kt8)) {
+      const centreY = classic ? 1.24 : alfa ? 1.217 : skoda14 ? .899 : kt8 ? .895 : .66;
+      const hi = classic ? .183 : lowFloor || kt8 ? .173 : .095, wide = hi * (alfa ? .89 : .61);
       for (let k = 0; k < 4; k++) digits.push(sheet((u, v) => tip(centreY + (v - .5) * hi, (2 - k - u) * wide * s, .026), 1));
     }
     if (cab) {
@@ -313,7 +331,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       if (lowFloor) box(n - 1.386, floor + .155, 0, 1.241, .31, 1.86, '#444a49');
       chair(s * (n - 1.53), -.34, s, true);
       if (index === 0 && s > 0) driver = [n - 1.54, floor + (lowFloor ? .82 : .51), -.34];
-      if (!lowFloor) for (const z of (classic ? [-.44, .44] : [0])) {
+      if (!lowFloor && !kt8) for (const z of (classic ? [-.44, .44] : [0])) {
         const sweep = classic ? .36 : .65;
         rod(tip(lower + .02, z - .17, .037), tip(lower + .31, z + .07, .042), .014, black);
         rod(tip(lower + .22, z - sweep * .49, .047), tip(lower + .36, z + sweep * .51, .047), .016, '#303434');
@@ -330,7 +348,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       }
     }
     if (cab || index > 0) {
-      const dy = classic ? 2.645 : alfa ? 2.909 : skoda14 ? 2.827 : upper - .16, dh = classic ? .19 : .278, dw = classic ? 1.13 : 1.48;
+      const dy = classic ? 2.645 : alfa ? 2.909 : skoda14 ? 2.827 : kt8 ? 2.827 : upper - .16, dh = classic ? .19 : .278, dw = classic ? 1.13 : 1.48;
       const screen = (width: number, height: number, out: number) =>
         sheet((u, v) => tip(dy + (v - .5) * height, (.5 - u) * width * s, out));
       add(screen(dw + .072, dh + .072, .021), black);
@@ -342,7 +360,8 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
     if (index === 0 && x > 0 && !tail) headlamp = [endX(1, y, wide) + .064, y, wide];
     if (skoda14 && headlamp) headlamp = [endX(1, .975, .79) + .061, .975, .79];
     if (alfa && headlamp) headlamp = [endX(1, .941, .788) + .061, .941, .788];
-    if (classic || lowFloor) continue;
+    if (kt8 && headlamp) headlamp = [endX(1, .921, .616) + .079, .921, .616];
+    if (old || lowFloor) continue;
     const s = Math.sign(x), tint = tail ? '#a82e24' : '#e7dfc4';
     for (const side of [-1, 1]) {
       const z = side * wide, xx = endX(s, y, z);
@@ -381,14 +400,14 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       }
     }
   }
-  if (!skoda14) for (const [x, y] of l.mirrors) for (const sz of [-1, 1]) {
+  if (!skoda14 && !kt8) for (const [x, y] of l.mirrors) for (const sz of [-1, 1]) {
     const end = Math.sign(x), z = sz * (w + .16);
     const anchor = alfa ? endX(1, y + .1, w) - .042 : x;
     rod([anchor - .06 * end, y + .10, sz * (w - .035)], [anchor + .04 * end, y + .16, z], .020, black);
     box(anchor + .04 * end, y + .05, z, .083, .225, .123, black);
     box(anchor - .005 * end, y + .05, z, .009, .183, .10, '#969f9f');
   }
-  if (!lowFloor) for (const x of l.bogies) {
+  if (!lowFloor && !kt8) for (const x of l.bogies) {
     if (classic) box(x, .345, 0, 1.78, .215, 1.28, '#353938');
     else box(x, .26, 0, 1.9, .28, l.width - .48, '#373b3b');
     for (const axle of [-.71, .71]) for (const sz of [-1, 1]) {
@@ -402,14 +421,15 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       rod([x + axle, .29, z + sz * .087], [x + axle, .29, z + sz * .106], .17, '#64645d', 0, .13, 12);
     }
   }
-  if (!lowFloor && l.joint) for (let j = 0; j < 5; j++) {
+  if (!lowFloor && !kt8 && l.joint) for (let j = 0; j < 5; j++) {
     const x = -n - l.joint * j / 4;
     for (const sz of [-1, 1]) box(x, (l.eave + l.bottom + .13) / 2, sz * (w - .085), .031, l.eave - l.bottom - .13, .052, '#444743');
   }
   // Side destination display, readable while standing beside the first entrance.
   if (classic || index === (kind === '14T' ? 1 : 0)) {
     const betweenDoors = kind === '14T', width = betweenDoors ? .68 : .98;
-    const cx = betweenDoors ? 0 : Math.min(n - 1.4, l.doors[0][0] - .73), y = alfa ? 2.493 : l.glass[1] - .20, z = sideZ(y);
+    const cx = betweenDoors ? 0 : kt8 ? -.434 : Math.min(n - 1.4, l.doors[0][0] - .73);
+    const y = alfa ? 2.493 : kt8 ? 2.348 : l.glass[1] - .20, z = sideZ(y) + (kt8 ? .004 : 0);
     box(cx, y, z, width, .241, .049, '#262b28');
     displays.push(new THREE.PlaneGeometry(width - .055, .193).translate(cx, y, z + .027));
   }

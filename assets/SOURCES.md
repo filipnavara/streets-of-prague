@@ -477,6 +477,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
+- The KT8D5.RN2P’s two cabs, couplers, side panels and lower centre entrance
+  are original geometry based on [Prague 9096](https://www.bahnbilder.de/1200/kt8d5rn2-9096-bei-einfahrt-wendeanlage-1310767.jpg)
+  and [the front of 9068](https://www.bahnbilder.de/1200/am-08042022-wurde-rund-einen-1310764.jpg).
 - The Škoda 14T uses the silver cab and red saloons seen on
   [car 9159 at Hradčanská](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/1423055/prag-dpp-skoda-14t-915-als.html)
   and [car 9123 in Prague](https://praha.rozhlas.cz/nove-tramvaje-nici-v-praze-koleje-7332949).

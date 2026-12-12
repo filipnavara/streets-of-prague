@@ -29,9 +29,12 @@ export function lowFloorChassis(n: number, l: TramLayout, { add, box }: Parts) {
   const patch = panelGrid(add);
   // Keep the entire bogie below the saloon floor. Closed axle ends at
   // y=.365 leave clearance for the low boarding platform over the wheels.
-  box(0, .279, 0, n * 2 - 1.28, .179, 2.084, '#292d30');
+  const raised = l.both && l.ends.some(e => e[0] === 'cab');
+  if (raised) box(0, .495, 0, n * 2 - 1.84, .221, 1.493, '#292d30');
+  else box(0, .279, 0, n * 2 - 1.28, .179, 2.084, '#292d30');
   for (const x of l.bogies) {
-    box(x, .247, 0, 1.974, .217, 1.853, '#393e3f');
+    if (raised) box(x, .316, 0, 1.948, .149, 1.341, '#393e3f');
+    else box(x, .247, 0, 1.974, .217, 1.853, '#393e3f');
     for (const k of [-1, 1]) for (const dx of [-.79, .79]) {
       const axle = x + dx;
       const wheel = (i: number, r: number, out: number): Point => {
