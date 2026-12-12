@@ -9,7 +9,7 @@ const templates = new Map<Rim | 'coupe', THREE.BufferGeometry>();
 const rimByModel: Partial<Record<string, Rim>> = {
   van: 'steel', smallvan: 'steel', pickup: 'truck', classic: 'classic', mini: 'city',
   hatch: 'alloy', estate: 'split', suv: 'blade', police: 'split', 'sport-sedan': 'touring', coupe: 'touring',
-  taxi: 'cab', mpv: 'family',
+  taxi: 'cab', mpv: 'family', police_city: 'steel',
 };
 
 function wheel(rim: Rim) {

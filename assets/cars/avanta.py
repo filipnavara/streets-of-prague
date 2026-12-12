@@ -228,42 +228,42 @@ def rear_cut(mesh, s, x, axle, radius, arch, sill, waist, section):
     mesh.tube("DoorSeam", [(px, s * (section(px, h) + 0.005), h) for px, h in path], 0.004, 5)
 
 
-def make():
+def panels(*, axles=AXLES, hinge=HINGE, post=POST, latch=LATCH, section=width, cabin=greenhouse):
     from avanta_ends import finish_ends
 
     body, ends = Skin(), Skin()
     doors = {i: Skin() for i in range(1, 5)}
     for s in (-1, 1):
-        for start, end, i in [(BACK, LATCH, 0), (LATCH, POST, 3), (POST, HINGE, 1), (HINGE, FRONT, 0)]:
+        for start, end, i in [(BACK, latch, 0), (latch, post, 3), (post, hinge, 1), (hinge, FRONT, 0)]:
             side(
                 doors[i + (s < 0)] if i else body,
                 s,
                 start,
                 end,
                 bool(i),
-                axles=AXLES,
+                axles=axles,
                 arch=R,
                 belt=belt,
                 foot=foot,
-                width=width,
+                width=section,
                 lining=0.787,
             )
-        mirror(doors[1 + (s < 0)], s)
-        rear_cut(doors[3 + (s < 0)], s, LATCH, AXLES[1], 0.31, R, foot, belt, width)
-        for end, axle, z in [(FRONT, AXLES[0], 0.54), (BACK, AXLES[1], 0.59)]:
+        mirror(doors[1 + (s < 0)], s, (hinge - 0.214, 0.966, 1.008))
+        rear_cut(doors[3 + (s < 0)], s, latch, axles[1], 0.31, R, foot, belt, section)
+        for end, axle, z in [(FRONT, axles[0], 0.54), (BACK, axles[1], 0.59)]:
             path = []
             for t in steps(7):
                 h = z - 0.051 * t
                 span = math.sqrt(max(0, (R + 0.03) ** 2 - (h - 0.31) ** 2))
                 x = lerp(end, axle + math.copysign(span, end), t)
-                path.append((x, s * (width(x, h) + 0.004), h))
+                path.append((x, s * (section(x, h) + 0.004), h))
             body.tube("DoorSeam", path, 0.003, 5)
         # Recessed rocker, fixed door seals and the inner edge of the opening.
         body.box("Trim", (0.09, s * 0.794, 0.188), (1.96, 0.102, 0.056))
         body.box("Seat", (0.09, s * 0.755, 0.267), (1.96, 0.061, 0.17))
         body.ribbon(
             "DarkChrome",
-            [(x, s * (width(x, 0.241) + 0.003), 0.241) for x in [-0.859, -0.714, -0.38, 0.38, 0.84, 1.034]],
+            [(x, s * (section(x, 0.241) + 0.003), 0.241) for x in [-0.859, -0.714, -0.38, 0.38, 0.84, 1.034]],
             (0, 0, 0.012),
             (0, s, 0),
         )
@@ -286,9 +286,9 @@ def make():
 
         x = -1.613 + 0.080 * corner(math.cos(t * math.tau))
         z = 0.799 + 0.067 * corner(math.sin(t * math.tau))
-        flap.append((x, -width(x, z) - 0.003, z))
+        flap.append((x, -section(x, z) - 0.003, z))
     body.tube("DoorSeam", flap, 0.003, 5)
-    greenhouse(body, doors)
+    cabin(body, doors)
     body.box("Seat", (-0.48, 0, 0.359), (2.95, 1.53, 0.042))
     # Tuck the undertray into the valances. Keep it well inside the swept
     # volume of the front tyres at full steering lock.
@@ -302,7 +302,7 @@ def make():
             ),
             (0, 0, -1),
         )
-    for axle in AXLES:
+    for axle in axles:
         for s in (-1, 1):
             for dx in [-1, 1]:
                 body.box("Trim", (axle + dx * (R + 0.03), s * 0.77, 0.259), (0.033, 0.164, 0.143))
@@ -310,7 +310,11 @@ def make():
     for x in [0.951, -1.996]:
         body.box("Seat", (x, 0, 0.627), (0.049, 1.492, 0.562))
     mount = finish_ends(body, ends, cap, cap_top, steps)
-    return finish("estate", body, ends, doors, mount, [(HINGE, 0.9070043), (POST, 0.905373)])
+    return body, ends, doors, mount
+
+
+def make():
+    return finish("estate", *panels(), [(HINGE, 0.9070043), (POST, 0.905373)])
 
 
 if __name__ == "__main__":

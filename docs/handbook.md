@@ -3158,7 +3158,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   fins in an opening below the plate. At the nose, each headlamp has a recessed
   projector and a separate reflector under one clear cover. Build the close version with
   `blender -b --factory-startup --python-exit-code 1 -P assets/cars/coupe.py`.
-  Both police liveries keep their markings and optional ram on the close body.
+  The silver patrol estate shares panels with the civilian estate. The white
+  municipal saloon has its own wheelbase, roof, rear glass and boot. Each door
+  carries its own section of the livery. Both cars keep the optional front frame.
+  Rebuild them with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/patrol.py`
+  or add `-- police` or `-- police_city` to build one.
   The bodies' proportions follow measurements of a real liftback: sides flat from the sill to
   a crease under the glass, side glass leaning in some 25°, the windscreen's base well ahead
   of the front door, front wheels a fifth of the length back from the nose and the back
