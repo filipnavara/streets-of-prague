@@ -11,7 +11,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from sedan_surfaces import curve, lerp, smooth
-from coachwork import Skin, export, finish, screens, mirror, side, side_windows, spoiler, steps
+from coachwork import lid_point, Skin, export, finish, screens, mirror, side, side_windows, spoiler, steps
 
 # The game shares its axles, door pivots and seat positions with the overhead model.
 AXLES = (1.46, -1.29)
@@ -154,7 +154,7 @@ def bonnet(t, q):
     ridge = math.exp(-(((abs(q) - lerp(0.72, 0.49, t)) / 0.086) ** 2))
     h = belt(x) + lerp(0.035, -0.069, t * t) * middle + 0.026 * math.sin(math.pi * t) * ridge
     h += 0.012 * math.sin(math.pi * t) * middle * (1 - smooth((abs(q) - 0.17) / 0.09))
-    return Vector((x + lerp(0.128 * middle, end.x - FRONT, t), lerp(q * width(x, belt(x)), end.y, t**4), h))
+    return lid_point(t, q, x, h, 0.128, FRONT, end, belt, width)
 
 
 def rail(t):

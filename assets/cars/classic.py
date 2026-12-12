@@ -8,7 +8,7 @@ from pathlib import Path
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from coachwork import Skin, export, finish, glazing, side, steps
+from coachwork import lid_point, Skin, export, finish, glazing, side, steps
 from sedan_surfaces import curve, lerp, smooth
 from cargo_ends import plate
 
@@ -115,7 +115,7 @@ def deck(k, t, q):
     h = belt(x) + (0.016 + 0.006 * (1 - t)) * (1 - q**6) + 0.006 * (1 - q * q)
     h += 0.007 * math.exp(-(((abs(q) - 0.802) / 0.039) ** 2)) * math.sin(t * math.pi)
     e = cap(k, q, belt(end) + 0.016 * (1 - q**6) + 0.006 * (1 - q * q))
-    return Vector((x + lerp(k * 0.04 * (1 - q * q), e.x - end, t), lerp(q * width(x, belt(x)), e.y, t**4), h))
+    return lid_point(t, q, x, h, k * 0.04, end, e, belt, width)
 
 
 def roof(t, q):

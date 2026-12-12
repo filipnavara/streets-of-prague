@@ -35,6 +35,24 @@ def steps(n):
     return [i / n for i in range(n + 1)]
 
 
+def lid_point(t, q, x, height, bow, edge, rim, belt, width):
+    """Keep both long edges on their wings and the leading edge on the bumper.
+
+    Only blend in the transverse deviation of the bumper from its own end
+    station. Interpolating towards its absolute width pulls the outermost
+    sample off the wing as the nose narrows.
+    """
+    waist = belt(x)
+    correction = rim.y - q * width(edge, belt(edge))
+    return Vector(
+        (
+            x + lerp(bow * (1 - q * q), rim.x - edge, t),
+            q * width(x, waist) + correction * t**4,
+            waist if abs(q) == 1 else height,
+        )
+    )
+
+
 class Skin(PatchMesh):
     def grid(self, mat, us, vs, point, out, shading=None):
         # Non-uniform samples cluster on the hard folds and the ends of the arches.

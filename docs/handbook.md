@@ -3069,6 +3069,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   painted sill. The inside trim follows the wheel arch without repeating the outside
   panel's creases. The wiper blades follow the curved windscreen, with their pivots on
   the black strip below the glass. Check the handles with `node scripts/check-car-fittings.mjs`.
+  Check that bonnet and engine-cover edges meet the wings before compression with
+  `blender -b --factory-startup --python-exit-code 1 -P assets/cars/check_joins.py`.
   Each street body downloads separately when its type comes within 14 m of the close-car range of the street
   camera. Inside the close-car range the sculpted shell takes over when ready. Until then the car
   keeps its fitted wheels and original body. The new shells share those wheel mounts and

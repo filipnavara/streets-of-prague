@@ -8,7 +8,7 @@ from pathlib import Path
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from coachwork import Skin, export, finish, glazing, side, steps
+from coachwork import lid_point, Skin, export, finish, glazing, side, steps
 from sedan_surfaces import curve, lerp, smooth
 from cargo_ends import front_fittings, back_fittings
 
@@ -130,13 +130,7 @@ class Van:
         mid = 1 - q * q
         ridge = math.exp(-(((abs(q) - lerp(0.721, 0.462, t)) / 0.118) ** 2))
         z = self.belt(x) + mid * lerp(0.039, -0.058, t * t) + 0.019 * math.sin(math.pi * t) * ridge
-        return Vector(
-            (
-                x + lerp(0.098 * mid, end.x - self.front, t),
-                lerp(q * self.width(x, self.belt(x)), end.y, t**4),
-                z,
-            )
-        )
+        return lid_point(t, q, x, z, 0.098, self.front, end, self.belt, self.width)
 
     def rail(self, t):
         x = lerp(self.header, self.back + 0.097, t)

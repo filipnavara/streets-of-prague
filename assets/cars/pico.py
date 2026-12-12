@@ -8,7 +8,7 @@ from pathlib import Path
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from coachwork import Skin, export, finish, glazing, mirror, screens, side, spoiler, steps
+from coachwork import lid_point, Skin, export, finish, glazing, mirror, screens, side, spoiler, steps
 from sedan_surfaces import curve, lerp, smooth
 from pico_ends import fascia
 
@@ -141,7 +141,7 @@ def bonnet(t, q):
     mid = 1 - q * q
     ridge = math.exp(-(((abs(q) - lerp(0.729, 0.418, t)) / 0.138) ** 2))
     z = belt(x) + mid * lerp(0.036, -0.062, t**2) + 0.016 * math.sin(math.pi * t) * ridge
-    return Vector((x + lerp(0.098 * mid, outer.x - FRONT, t), lerp(q * width(x, belt(x)), outer.y, t**4), z))
+    return lid_point(t, q, x, z, 0.098, FRONT, outer, belt, width)
 
 
 def roof(t, q):
