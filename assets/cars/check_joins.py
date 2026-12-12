@@ -15,6 +15,7 @@ import patrol
 import pico
 import prostor
 import rancher
+import sedan
 import silhouette
 import torra
 import vima
@@ -41,6 +42,8 @@ if __name__ == "__main__":
     for model in (classic, silhouette):
         for k in (-1, 1):
             check(f"{model.__name__} {k:+}", lambda t, q: model.deck(k, t, q), model.belt, model.width)
+    for k in (-1, 1):
+        check(f"sedan {k:+}", lambda t, q: sedan.deck(k, t, q), sedan.belt, sedan.side_width)
     for van in (cargo.Van(False), cargo.Van(True)):
         check(van.name, van.bonnet, van.belt, van.width)
     check("police", avanta.bonnet, avanta.belt, patrol.estate_width)

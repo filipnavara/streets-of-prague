@@ -13,7 +13,7 @@ from sedan_surfaces import PatchMesh, curve, lerp, smooth, strip
 
 FRONT, REAR = 2.02, -2.035
 AXLES = (1.48, -1.50)
-XA, XB, XC, XD = 0.85, 0.04, -0.805, -1.57
+XA, XB, XC, XD = 0.85, 0.04, -0.805, -1.48
 B = -0.20
 Q = -1.225
 ARCH = 0.350
@@ -65,7 +65,7 @@ def side_width(x, z):
     h = (z - sill(x)) / (belt(x) - sill(x))
     # Lower door tuck, taut shoulder crease, and flared metal around the tyres.
     w = curve(WIDTH, x) - 0.065 * (1 - smooth(h / 0.32)) - 0.074 * smooth((h - 0.775) / 0.225) ** 1.65
-    w -= 0.027 * math.exp(-(((h - 0.43) / 0.20) ** 2))
+    w -= 0.014 * math.exp(-(((h - 0.43) / 0.22) ** 2))
     w += 0.010 * math.exp(-(((h - 0.78) / 0.052) ** 2))
     radial = min(math.hypot(x - a, z - 0.31) for a in AXLES)
     return w + 0.019 * math.exp(-(((radial - ARCH - 0.029) / 0.060) ** 2))
@@ -95,10 +95,12 @@ def cap(s, q, z, offset=0):
     rear = [
         (0.18, 0.17),
         (0.29, 0.21),
-        (0.43, 0.265),
-        (0.52, 0.25),
-        (0.65, 0.211),
-        (0.81, 0.198),
+        (0.38, 0.238),
+        (0.473, 0.24),
+        (0.501, 0.243),
+        (0.54, 0.194),
+        (0.65, 0.181),
+        (0.81, 0.201),
         (0.90, 0.175),
         (0.96, 0.145),
     ]
@@ -110,11 +112,11 @@ def cap(s, q, z, offset=0):
             * smooth((z - 0.51) / 0.075)
             * (1 - smooth((z - 0.685) / 0.066))
         )
-    a = math.sqrt(max(0, 1 - q * q))
+    a = math.sqrt(max(0, 1 - abs(q) ** 3.65))
     slope = (side_width(x, z) - side_width(x - s * 0.012, z)) / (s * 0.012)
     return (
         x + s * (rx * a + offset * (0.23 + 0.77 * a)),
-        q * (side_width(x, z) + s * slope * rx * a * q * q + offset * 0.68),
+        q * (side_width(x, z) + s * slope * rx * a * q**6 + offset * 0.68),
         z,
     )
 
@@ -131,25 +133,26 @@ def deck(s, t, q):
     ridge = (0.027 if s > 0 else 0.008) * math.sin(math.pi * t) ** 0.8
     h += ridge * (math.exp(-(((abs(q) - lerp(0.67, 0.49, t)) / 0.115) ** 2)) - 0.32 * (1 - q * q))
     if s < 0:
-        h += 0.015 * math.exp(-(((t - 0.84) / 0.13) ** 2)) * (1 - q * q)
+        h += 0.023 * math.exp(-(((t - 0.84) / 0.112) ** 2)) * (1 - q**4) * smooth((1 - t) / 0.082)
     face = cap(s, q, cap_top(s, q))
     xx = x + lerp(s * (0.156 if s > 0 else 0.12) * (1 - q * q), face[0] - b, t)
-    yy = lerp(q * side_width(x, z), face[1], t**3)
-    return (xx, yy, h)
+    yy = q * side_width(x, z) + (face[1] - q * side_width(b, belt(b))) * t**3
+    return (xx, yy, z if abs(q) == 1 else h)
 
 
 def sideglass(u, v, s):
     x0 = lerp(XA, XD, u)
-    x1 = lerp(XB + .062, XC - .13, u) - .044 * math.sin(math.pi * u)
+    x1 = lerp(XB + 0.062, XC - 0.13, u) - 0.044 * math.sin(math.pi * u)
     y0 = side_width(x0, belt(x0))
-    y1 = .642 + .041 * math.sin(math.pi * u) - .021*u**3
-    z1 = 1.327 + .082 * math.sin(math.pi * u) - .032*u**3
-    return (lerp(x0, x1, v), s * (lerp(y0, y1, v) + 0.026 * math.sin(math.pi * v)), lerp(belt(x0), z1, v))
+    y1 = 0.642 + 0.041 * math.sin(math.pi * u) - 0.021 * u**3
+    z1 = 1.323 + 0.082 * math.sin(math.pi * u) - 0.061 * u**3
+    z = lerp(belt(x0), z1, v) + 0.031 * u**4 * math.sin(math.pi * v)
+    return (lerp(x0, x1, v), s * (lerp(y0, y1, v) + 0.026 * math.sin(math.pi * v)), z)
 
 
 def roof(t, q):
     x, w, z = sideglass(t, 1, 1)
-    return (x + 0.104 * (1 - 2 * t) * (1 - q * q), q * w, z + .027 * (1 - q * q) + .040 * (1 - q**8))
+    return (x + 0.104 * (1 - 2 * t) * (1 - q * q), q * w, z + 0.027 * (1 - q * q) + 0.040 * (1 - q**8))
 
 
 def screen(s, u, v):
@@ -158,6 +161,8 @@ def screen(s, u, v):
     p = Vector(deck(s, 0, q)).lerp(Vector(roof(t, q)), v)
     p.x += s * 0.018 * math.sin(math.pi * v) * (1 - q * q)
     p.y += q * 0.026 * math.sin(math.pi * v)
+    if s < 0:
+        p.z += (0.031 + 0.012 * (1 - q * q)) * math.sin(math.pi * v)
     return p
 
 
@@ -187,9 +192,7 @@ def framed(mesh, surf, out, insets, edge="Paint", cols=20, rows=9, glass="Window
         (lambda k: (1, k), rows),
     ]:
         for layer, mat in [(0, edge), (1, "Frit")]:
-            mesh.patch(
-                mat, steps, 2, lambda u, v: pane(*rim(u), layer).lerp(pane(*rim(u), layer + 1), v), out
-            )
+            mesh.patch(mat, steps, 1, lambda u, v: pane(*rim(u), layer).lerp(pane(*rim(u), layer + 1), v), out)
     mesh.patch(glass, cols, rows, lambda u, v: pane(u, v, 2), out)
 
 
@@ -222,8 +225,8 @@ def mirror(mesh, s):
             angle = lambda u: (u + int(lower)) * math.pi
             mesh.patch(
                 "Rubber" if lower or i >= 5 else "Paint",
-                18,
-                2,
+                12,
+                1,
                 lambda u, v: Vector(ring(i, angle(u))).lerp(Vector(ring(i + 1, angle(u))), v),
                 lambda u, v: (0, math.cos(angle(u)), math.sin(angle(u))),
             )
@@ -233,12 +236,13 @@ def mirror(mesh, s):
         c = Vector((centre[0] - 0.071, centre[1], centre[2]))
         return c.lerp(p, v)
 
-    mesh.patch("MirrorGlass", 32, 4, glass, (-1, 0, 0))
+    mesh.patch("MirrorGlass", 24, 2, glass, (-1, 0, 0))
 
 
 def doorskin(mesh, s, i, start, end):
     def edge(x, t):
-        offset = {XA: -0.093, B: 0.061, Q: 0.12}.get(x, 0)
+        # Do not skew the wheel opening as it crosses the rear door.
+        offset = 0.042 if x == B else 0
         return x + offset * (1 - smooth(t))
 
     def pos(x, t, dim=0):
@@ -246,8 +250,11 @@ def doorskin(mesh, s, i, start, end):
         return sidepoint(x, z, s, dim)
 
     cuts = {0.0, 1.0}
-    for j in range(1, max(3, round((end - start) / 0.067))):
-        cuts.add(j / max(3, round((end - start) / 0.067)))
+    count = max(3, round((end - start) / 0.099))
+    for j in range(1, count):
+        x = lerp(start, end, j / count)
+        if min(abs(x - a) for a in AXLES) > ARCH + 0.045:
+            cuts.add(j / count)
     for a in AXLES:
         for j in range(29):
             x = a + ARCH * math.cos(math.pi * j / 28)
@@ -279,6 +286,22 @@ def doorskin(mesh, s, i, start, end):
         mesh.patch(
             "Paint", 1, 15, lambda u, v: at(lerp(a, b, u) + gap(lerp(a, b, u), v), v), (0, s, 0), skin_normal
         )
+    for axle in AXLES:
+        if end <= axle - ARCH or start >= axle + ARCH:
+            continue
+
+        # Split the folded arch at the real door edge. The lip follows the
+        # opening door while the black inner tub stays on the car.
+        def rolled(u, v):
+            r = ARCH + 0.031 * v
+            a = math.acos(min(1, (end - axle) / r))
+            b = math.acos(max(-1, (start - axle) / r))
+            angle = lerp(a, b, u)
+            return sidepoint(
+                axle + r * math.cos(angle), 0.31 + r * math.sin(angle), s, 0.002 + 0.006 * math.sin(math.pi * v)
+            )
+
+        mesh.patch("Paint", 28 if not i else 9, 3, rolled, (0, s, 0.1))
     if not i:
         return
     for u in (0, 1):
@@ -303,12 +326,12 @@ def doorskin(mesh, s, i, start, end):
         z = lerp(max(0.317, bottom(x) + 0.026), belt(x) - 0.017, v)
         return (x, s * (side_width(x, z) - 0.064 - 0.025 * math.sin(math.pi * u) * math.sin(math.pi * v)), z)
 
-    mesh.patch("SoftTouch", 18, 8, liner, (0, -s, 0))
+    mesh.patch("SoftTouch", 14, 5, liner, (0, -s, 0))
     handleX = start + 0.155
     handleZ = belt(handleX) - 0.128
     w = side_width(handleX, handleZ)
-    mesh.ellipsoid("Frit", (handleX, s * (w + 0.002), handleZ), (0.098, 0.007, 0.021), 22, 6)
-    mesh.ellipsoid("Paint", (handleX + 0.005, s * (w + 0.014), handleZ + 0.006), (0.090, 0.021, 0.016), 24, 8)
+    mesh.ellipsoid("Frit", (handleX, s * (w + 0.002), handleZ), (0.087, 0.007, 0.027), 16, 5)
+    mesh.ellipsoid("Paint", (handleX + 0.005, s * (w + 0.019), handleZ + 0.006), (0.094, 0.022, 0.016), 16, 6)
     mid = (start + end) * 0.5
     mesh.ellipsoid(
         "Upholstery", (mid, s * (side_width(mid, 0.65) - 0.094), 0.63), ((end - start) * 0.34, 0.044, 0.050)
@@ -329,7 +352,7 @@ def doorskin(mesh, s, i, start, end):
             0.010 + 0.015 * math.sin(math.pi * v),
         )
 
-    mesh.patch("DoorInsert", 20, 6, insert, (0, -s, 0))
+    mesh.patch("DoorInsert", 12, 4, insert, (0, -s, 0))
     runpts = [inner(lerp(0.14, 0.89, j / 24), 0.728 + 0.032 * j / 24, 0.012) for j in range(25)]
     mesh.tube("Stitch", runpts, 0.0017, 5)
     mesh.patch(
@@ -345,7 +368,7 @@ def doorskin(mesh, s, i, start, end):
         0.007,
     )
     sp = inner(0.80, 0.31, 0.012)
-    mesh.ellipsoid("SpeakerMesh", sp, (0.078, 0.008, 0.068), 18, 7)
+    mesh.ellipsoid("SpeakerMesh", sp, (0.078, 0.008, 0.068), 14, 5)
     for row in range(-3, 4):
         for col in range(-4, 5):
             if (col / 4.5) ** 2 + (row / 3.7) ** 2 > 1:
@@ -382,22 +405,31 @@ def shell():
                 z = 0.31 + ARCH * math.sin(a)
                 return sidepoint(x, z, s, -depth)
 
-            strip(body, "Graphite", lambda u: lip(u, 0.001), lambda u: lip(u, 0.093), (0, -s, -0.5), 42)
+            strip(body, "Rubber", lambda u: lip(u, 0.001), lambda u: lip(u, 0.267), (0, -s, -0.5), 36)
+            for d in (-1, 1):
+
+                def return_wall(u, v):
+                    x = axle + d * (ARCH + 0.032 * (1 - v))
+                    z = lerp(sill(x), 0.314, v)
+                    return sidepoint(x, z, s, -0.006 - 0.225 * u)
+
+                body.patch("Rubber", 1, 5, return_wall, (-d, 0, 0))
 
         # Box section under the door openings and the structural B-pillar behind them.
         def rocker(u, v):
             x = lerp(-1.13, 1.09, u)
             return sidepoint(x, 0.175 + 0.072 * v, s, -0.022 + 0.016 * math.sin(math.pi * v))
 
-        body.patch("Paint", 30, 5, rocker, (0, s, 0))
-        body.box("Rubber", (-0.01, s * 0.78, 0.285), (2.19, 0.12, 0.064))
+        body.patch("Paint", 18, 4, rocker, (0, s, 0))
+        body.box("Rubber", (-0.01, s * 0.78, 0.285), (2.16, 0.12, 0.064))
         body.box("Smoked", (-0.02, s * 0.795, 0.322), (1.94, 0.052, 0.015))
         for post in [XA, B, Q]:
             x = post - 0.025
 
             def jamb(v, d):
-                z = lerp(max(bottom(x) + 0.018, 0.302), belt(x) - 0.023, v)
-                return sidepoint(x + (0.05 if post == B else -0.05) * (1 - v), z, s, -d)
+                px = x + (0.05 if post == B else -0.05) * (1 - v)
+                z = lerp(max(bottom(px) + 0.028, 0.302), belt(px) - 0.023, v)
+                return sidepoint(px, z, s, -d)
 
             strip(body, "Paint", lambda v: jamb(v, 0.026), lambda v: jamb(v, 0.091), (1, 0, 0), 13)
             body.tube("Frit", [jamb(j / 15, 0.046) for j in range(16)], 0.008)
@@ -445,8 +477,8 @@ def shell():
                 (0, s, 0.19),
                 (0.032, 0.034, 0.048, 0.041),
                 edge="SatinBlack",
-                cols=18,
-                rows=14,
+                cols=14,
+                rows=10,
                 glass="Window" if k < 3 else "RearWindow",
             )
             strip(mesh, "Nickel", lambda u: surf(u, 0.006), lambda u: surf(u, 0.030), (0, s, 0.25), 21)
@@ -488,7 +520,9 @@ def shell():
                 pts.append(sidepoint(-1.58 + dx, 0.796 + dz, s, 0.0015))
             body.tube("Graphite", pts, 0.0025, 5)
     for s in [-1, 1]:
-        body.patch("Paint", 36, 20, lambda u, v: deck(s, v, math.sin((u - 0.5) * math.pi)), (0, 0, 1))
+        body.patch(
+            "Paint", 36, 16 if s > 0 else 10, lambda u, v: deck(s, v, math.sin((u - 0.5) * math.pi)), (0, 0, 1)
+        )
         for side in [-1, 1]:
             pts = [
                 Vector(deck(s, j / 32, side * lerp(0.91, 0.79, j / 32))) + Vector((0, 0, 0.0013))
@@ -512,7 +546,13 @@ def shell():
         (0.19, 0.76, -1, -0.62),
         (0.19, 0.76, 0.62, 1),
     ]:
-        body.patch("Paint", 20, 10, lambda u, v: roof(lerp(t0, t1, v), lerp(q0, q1, u)), (0, 0, 1))
+        body.patch(
+            "Paint",
+            20 if q0 == -1 and q1 == 1 else 7,
+            7,
+            lambda u, v: roof(lerp(t0, t1, v), lerp(q0, q1, u)),
+            (0, 0, 1),
+        )
     framed(
         body,
         lambda u, v: roof(lerp(0.19, 0.76, v), lerp(-0.62, 0.62, u)),
@@ -534,29 +574,65 @@ def shell():
     body.patch(
         "Upholstery", 16, 8, lambda u, v: Vector(roof(v, 2 * u - 1)) + Vector((0, 0, -0.023)), (0, 0, -1)
     )
+
     # Folded visors lie just behind the windscreen header. Place the pads and
     # the passenger grips on the curved headlining, clear of the door openings.
     def overhead(t, q, drop):
         return Vector(roof(t, q)) - Vector((0, 0, 0.023 + drop))
 
     for side in (-1, 1):
+
         def visor(u, v):
             # Round the four corners in plan; roll the edge up into its backing.
-            inset = .027 * (max(0, 1 - v / .13, 1 - (1 - v) / .13)) ** 2
-            q = side * lerp(.22 + inset, .82 - inset, u)
-            return overhead(lerp(.033, .181, v), q, .012 + .011 * math.sin(math.pi * u))
+            inset = 0.027 * (max(0, 1 - v / 0.13, 1 - (1 - v) / 0.13)) ** 2
+            q = side * lerp(0.22 + inset, 0.82 - inset, u)
+            return overhead(lerp(0.033, 0.181, v), q, 0.012 + 0.011 * math.sin(math.pi * u))
 
         body.patch("Upholstery", 8, 8, visor, (0, 0, -1))
         for edge in (lambda s: (s, 0), lambda s: (s, 1), lambda s: (0, s), lambda s: (1, s)):
-            body.tube("DoorInsert", [visor(*edge(i / 8)) for i in range(9)], .006)
+            body.tube("DoorInsert", [visor(*edge(i / 8)) for i in range(9)], 0.006)
         # The driver has no front grab handle. The rear passengers have one each.
-        for t in ((.66,) if side == 1 else (.29, .66)):
-            body.tube("SoftTouch", [overhead(t + dt, side * q, d) for dt, q, d in
-                                    [(-.083,.939,.002),(-.075,.925,.029),(-.058,.901,.039),
-                                     (.058,.901,.039),(.075,.925,.029),(.083,.939,.002)]], .011)
-    body.patch("Graphite", 8, 6, lambda u, v: overhead(lerp(.035, .158, v), lerp(-.135, .135, u), .014), (0, 0, -1))
+        for t in (0.66,) if side == 1 else (0.29, 0.66):
+            body.tube(
+                "SoftTouch",
+                [
+                    overhead(t + dt, side * q, d)
+                    for dt, q, d in [
+                        (-0.083, 0.939, 0.002),
+                        (-0.075, 0.925, 0.029),
+                        (-0.058, 0.901, 0.039),
+                        (0.058, 0.901, 0.039),
+                        (0.075, 0.925, 0.029),
+                        (0.083, 0.939, 0.002),
+                    ]
+                ],
+                0.011,
+            )
+    body.patch(
+        "Graphite",
+        8,
+        6,
+        lambda u, v: overhead(lerp(0.035, 0.158, v), lerp(-0.135, 0.135, u), 0.014),
+        (0, 0, -1),
+    )
     for side in (-1, 1):
-        body.patch("Smoked", 5, 3, lambda u, v: overhead(lerp(.070, .123, v), side * lerp(.025, .103, u), .016), (0, 0, -1))
+        body.patch(
+            "Smoked",
+            5,
+            3,
+            lambda u, v: overhead(lerp(0.070, 0.123, v), side * lerp(0.025, 0.103, u), 0.016),
+            (0, 0, -1),
+        )
+    # Return the valances to the narrow engine and boot pans instead of
+    # letting the common rectangular floor poke through the bumper corners.
+    for sign, edge in ((1, FRONT), (-1, REAR)):
+
+        def underside(u, v):
+            q = math.sin((u - 0.5) * math.pi)
+            a = Vector(cap(sign, q, 0.185 + 0.060 * q * q, -0.002))
+            return a.lerp(Vector((edge - sign * 0.131, 0.617 * q, 0.178)), v)
+
+        body.patch("Graphite", 34, 1, underside, (0, 0, -1))
     # Closed underside follows the width between the wheel tubs. The undertray
     # and muffler also read from below when the car tips onto its side.
     body.patch(
@@ -572,9 +648,13 @@ def shell():
     )
     body.ellipsoid("Smoked", (-1.73, 0.32, 0.200), (0.28, 0.155, 0.060), 18, 6)
     body.tube("BrakeSteel", [(-0.92, 0.12, 0.203), (-1.32, 0.25, 0.206), (-1.60, 0.32, 0.202)], 0.025)
-    body.box("Carpet", (-0.27, 0, 0.346), (2.20, 1.62, 0.034))
-    for x in [0.79, -1.34]:
-        body.box("SoftTouch", (x, 0, 0.622), (0.065, 1.53, 0.54))
+    # Narrow the carpet and bulkhead between the rear wheel tubs. Square
+    # corners on either piece are visible through the arch above the tyre.
+    body.box("Carpet", (-0.135, 0, 0.346), (1.93, 1.62, 0.034))
+    body.box("Carpet", (-1.229, 0, 0.346), (0.26, 1.179, 0.034))
+    body.box("SoftTouch", (0.79, 0, 0.622), (0.065, 1.53, 0.54))
+    body.box("SoftTouch", (-1.34, 0, 0.622), (0.065, 1.179, 0.54))
+    body.box("SoftTouch", (-1.34, 0, 0.789), (0.065, 1.53, 0.206))
     for start, end in [(0.73, 0.045), (-0.025, -0.735)]:
 
         def windshield(u, v):

@@ -186,6 +186,15 @@ const checks = `(async () => {
     assert(hero?.count === 1 && wheels.count === 0 && page('sedan').count === 1, 'loaded coachwork replaces only the close sedan');
     assert(hero.geometry.groups.length === 2 && hero.material[0].isMeshPhysicalMaterial &&
       hero.material[1].transparent && !hero.material[1].depthWrite, 'baked coachwork and clear panes use two draws');
+    // The sedan's own pan closes the body. The generic box used to poke out of
+    // the front and rear bumper corners at the height of the boot floor.
+    const shell = new THREE.Mesh(hero.geometry, hero.material);
+    for (const x of [-2.14, 2.14]) {
+      const vertical = z => new THREE.Raycaster(new THREE.Vector3(x, -.1, z),
+        new THREE.Vector3(0, 1, 0), 0, .45).intersectObject(shell);
+      assert(vertical(0).length > 0, 'sedan undertray covers the middle of the valance');
+      for (const sign of [-1, 1]) assert(!vertical(.758 * sign).length, 'sedan floor stays behind the corner');
+    }
     const heroRoll = hero.geometry.getAttribute('roll'), hinges = hero.geometry.getAttribute('hinge');
     assert(heroRoll.getW(0) === registration, 'model swap preserves registration');
     assert(saloon.streetHeadlights?.forward > 2 && saloon.streetHeadlights?.height > .6 &&

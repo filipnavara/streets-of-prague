@@ -42,8 +42,8 @@ def cabin(mesh):
     for j in range(len(rows) - 1):
         mesh.patch(
             "SoftTouch" if j < 5 else "DoorInsert",
-            32,
-            4,
+            26,
+            1,
             lambda u, v: dash(j, u).lerp(dash(j + 1, u), v),
             (-0.6, 0, 1 if j < 4 else -0.1),
         )
@@ -58,8 +58,8 @@ def cabin(mesh):
     # gauges without placing an opaque ellipsoid across them.
     mesh.patch(
         "Graphite",
-        24,
-        8,
+        18,
+        1,
         lambda u, v: (
             lerp(0.427, 0.64, v),
             0.437 + 0.188 * math.cos(math.pi * u),
@@ -69,8 +69,8 @@ def cabin(mesh):
     )
     mesh.patch(
         "GaugeFace",
-        24,
-        4,
+        20,
+        1,
         lambda u, v: (
             0.435 + 0.020 * v,
             0.437 + (0.5 - u) * 0.323,
@@ -136,8 +136,11 @@ def seat(mesh, x, y, width, rear=False):
         )
         return Vector((xx, y + q * w * (0.91 + 0.09 * math.sin(math.pi * v)), z))
 
-    for lo, hi, mat in [(0, 0.17, "Upholstery"), (0.17, 0.83, "Cloth"), (0.83, 1, "Upholstery")]:
-        mesh.patch(mat, 10, 12, lambda u, v: cushion(lerp(lo, hi, u), v), (0, 0, 1))
+    # Keep samples at both fabric seams. The bolsters are narrower than
+    # the centre panel, and the rear bench is mainly seen through glass.
+    panels = [(0, 0.17, "Upholstery", 4), (0.17, 0.83, "Cloth", 8), (0.83, 1, "Upholstery", 4)]
+    for lo, hi, mat, cols in panels:
+        mesh.patch(mat, cols, 6 if rear else 8, lambda u, v: cushion(lerp(lo, hi, u), v), (0, 0, 1))
     for point, out in [
         (lambda t: (t, 0), (-1, 0, 0)),
         (lambda t: (t, 1), (1, 0, 0)),
@@ -152,7 +155,7 @@ def seat(mesh, x, y, width, rear=False):
             p.x = x + (p.x - x) * (1 - 0.13 * v + 0.045 * math.sin(math.pi * v))
             return p
 
-        mesh.patch("Upholstery", 16, 5, edge, out)
+        mesh.patch("Upholstery", 12, 2, edge, out)
 
     def back(u, v):
         q = 2 * u - 1
@@ -167,8 +170,8 @@ def seat(mesh, x, y, width, rear=False):
         )
         return Vector((xx, y + q * ww, z))
 
-    for lo, hi, mat in [(0, 0.17, "Upholstery"), (0.17, 0.83, "Cloth"), (0.83, 1, "Upholstery")]:
-        mesh.patch(mat, 10, 14, lambda u, v: back(lerp(lo, hi, u), v), (1, 0, 0.1))
+    for lo, hi, mat, cols in panels:
+        mesh.patch(mat, cols, 7 if rear else 9, lambda u, v: back(lerp(lo, hi, u), v), (1, 0, 0.1))
 
     def back_shell(u, v):
         p = back(u, v)
@@ -176,13 +179,13 @@ def seat(mesh, x, y, width, rear=False):
         p.y = y + (p.y - y) * 0.97
         return p
 
-    mesh.patch("SoftTouch", 16, 10, back_shell, (-1, 0, 0))
+    mesh.patch("SoftTouch", 10, 7 if rear else 9, back_shell, (-1, 0, 0))
     for point, out in [
         (lambda t: (t, 1), (0, 0, 1)),
         (lambda t: (0, t), (0, -1, 0)),
         (lambda t: (1, t), (0, 1, 0)),
     ]:
-        mesh.patch("Upholstery", 16, 4, lambda u, v: back(*point(u)).lerp(back_shell(*point(u)), v), out)
+        mesh.patch("Upholstery", 10, 1, lambda u, v: back(*point(u)).lerp(back_shell(*point(u)), v), out)
     for u in [0.17, 0.83]:
         mesh.tube("Stitch", [back(u, j / 16) + Vector((0.0014, 0, 0)) for j in range(1, 16)], 0.0016, 5)
         mesh.tube("Stitch", [cushion(u, j / 16) + Vector((0, 0, 0.0014)) for j in range(1, 16)], 0.0017, 5)
@@ -198,7 +201,7 @@ def seat(mesh, x, y, width, rear=False):
     hz = 1.133 if rear else 1.174
     for dy in [-0.063, 0.063]:
         mesh.tube("Nickel", [(hx, y + dy, hz - 0.154), (hx - 0.008, y + dy, hz - 0.027)], 0.006, 8)
-    mesh.ellipsoid("Upholstery", (hx - 0.014, y, hz), (0.071, 0.137, 0.090), 24, 12)
+    mesh.ellipsoid("Upholstery", (hx - 0.014, y, hz), (0.071, 0.137, 0.090), 16, 8)
     if not rear:
         mesh.tube(
             "DoorInsert",

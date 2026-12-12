@@ -3171,8 +3171,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   Rebuild them with `blender -b --factory-startup --python-exit-code 1 -P assets/cars/patrol.py`
   or add `-- police` or `-- police_city` to build one.
   The sedan uses its own generator (`assets/cars/sedan.py`). It has a recessed
-  sunroof, clear-coated paint, dark rear glazing, and separate lamp bowls below clear
-  covers. Each tyre sits on its own ground sample when the car straddles a kerb.
+  sunroof, clear-coated paint, dark rear glazing and separate lamp bowls below clear
+  covers. Its shaped undertray closes the floor between the bumpers, and the rear
+  arch lips move with the doors. Each tyre sits on its own ground sample when the car straddles a kerb.
   The brake calipers steer with the front hubs while the discs and wheels rotate.
   Folded sun visors follow the windscreen header, and the passenger grab handles sit
   inside the headlining. The speedometer reads road speed and the centre display goes

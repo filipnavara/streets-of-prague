@@ -75,10 +75,8 @@ def ends(mesh, cap, cap_top, sidepoint):
                 (lambda t: (0, t), (0, 1, 0)),
                 (lambda t: (1, t), (0, -1, 0)),
             ]:
-                mesh.patch(
-                    "Paint", 18, 3, lambda u, v: face(*edge(u), 0).lerp(at(*edge(u), -0.003), v), normal
-                )
-                mesh.patch("Graphite", 16, 2, lambda u, v: at(*edge(u), lerp(0.001, -depth, v)), direction)
+                mesh.patch("Paint", 16, 1, lambda u, v: face(*edge(u), 0).lerp(at(*edge(u), -0.003), v), normal)
+                mesh.patch("Graphite", 16, 1, lambda u, v: at(*edge(u), lerp(0.001, -depth, v)), direction)
                 if lip:
                     run(lip, [at(*edge(j / 18), 0.002) for j in range(19)], 0.0037, 6)
             return at
@@ -103,8 +101,18 @@ def ends(mesh, cap, cap_top, sidepoint):
             bot, top = (upper0, upper1) if upper else (low0, low1)
             depth = 0.052 if upper else 0.065
             at = socket(a, b, bot, top, depth, "Intake", "Nickel" if upper else "Graphite")
-            if upper or abs(a) > 0.45:
-                for v in [0.24, 0.49, 0.74] if upper else [0.30, 0.65]:
+            if upper:
+                # Folded vertical vanes recede towards the lower corners.
+                for i in range(-9, 10):
+
+                    def vane(u, v):
+                        centre = 0.5 + 0.049 * i * (0.97 + 0.03 * v)
+                        return at(centre + 0.016 * u, 0.031 + 0.938 * v, -0.014 - 0.026 * abs(u))
+
+                    for lo, hi, mat in [(-1, -0.14, "Graphite"), (-0.14, 0.12, "Nickel"), (0.12, 1, "Smoked")]:
+                        mesh.patch(mat, 1, 5, lambda u, v: vane(lerp(lo, hi, u), v), normal)
+            elif abs(a) > 0.45:
+                for v in [0.30, 0.65]:
                     mesh.patch(
                         "Graphite",
                         20,
@@ -114,13 +122,6 @@ def ends(mesh, cap, cap_top, sidepoint):
                         ),
                         normal,
                     )
-                    if upper:
-                        run(
-                            "Smoked",
-                            [at(0.03 + 0.94 * j / 20, v + 0.06, -0.018) for j in range(21)],
-                            0.0032,
-                            5,
-                        )
             else:
                 # Open diamond lattice in front of the dark radiator.
                 for tilt in [-1, 1]:
@@ -147,9 +148,7 @@ def ends(mesh, cap, cap_top, sidepoint):
                         headlamp = tuple(cap(1, q, z, 0.006))
 
                     def optic(theta, rad, depth):
-                        return cap(
-                            s, q + side * rad * math.cos(theta) / 0.81, z + rad * math.sin(theta), depth
-                        )
+                        return cap(s, q + side * rad * math.cos(theta) / 0.81, z + rad * math.sin(theta), depth)
 
                     for r0, r1, d0, d1, mat in [
                         (r * 1.18, r, -0.013, -0.007, "Nickel"),
@@ -159,8 +158,8 @@ def ends(mesh, cap, cap_top, sidepoint):
                     ]:
                         mesh.patch(
                             mat,
-                            24,
-                            3,
+                            16,
+                            1,
                             lambda i, j: optic(math.tau * i, lerp(r0, r1, j), lerp(d0, d1, j)),
                             (1, 0, 0),
                         )
@@ -180,10 +179,7 @@ def ends(mesh, cap, cap_top, sidepoint):
                 for v in [0.28, 0.69]:
                     run(
                         "Tail",
-                        [
-                            at(0.027 + 0.946 * j / 24, v + 0.13 * (j / 24 - 0.5) ** 2, -0.009)
-                            for j in range(25)
-                        ],
+                        [at(0.027 + 0.946 * j / 24, v + 0.13 * (j / 24 - 0.5) ** 2, -0.009) for j in range(25)],
                         0.011,
                         8,
                     )
@@ -197,24 +193,35 @@ def ends(mesh, cap, cap_top, sidepoint):
                 lambda i, j: at(i, j, 0.002),
                 lambda i, j: (s, math.sin(lerp(a, b, i) * math.pi / 2), 0.1),
             )
-        # Wrap the lamp tip onto the front wing and rear quarter. The opening
-        # narrows towards its end, preserving an uninterrupted shoulder line.
-        for side in [-1, 1]:
+            # Start on the actual outer edge of the socket. Carry its dark
+            # bed and clear cover over the corner onto the wing together.
             edge = cap(s, 1, upper1(1))[0]
+            outside = 1 if side > 0 else 0
 
             def wing(u, v, depth):
-                x = edge - s * u * (0.255 if s > 0 else 0.335)
-                bottom = upper0(1) + (0.068 if s > 0 else 0.087) * u
-                h = (upper1(1) - upper0(1)) * (1 - 0.92 * smooth(u))
-                return sidepoint(x, lerp(bottom, bottom + h, v), side, depth)
+                t = max(0, (u - 0.21) / 0.79)
+                x = edge - s * t * (0.224 if s > 0 else 0.312)
+                bottom = upper0(1) + (0.057 if s > 0 else 0.069) * t
+                h = (upper1(1) - upper0(1)) * (1 - 0.855 * smooth(t))
+                end = Vector(sidepoint(x, lerp(bottom, bottom + h, v), side, depth))
+                start = at(outside, v, depth)
+                p = start.lerp(end, min(1, u / 0.21))
+                p.y += side * 0.014 * math.sin(math.pi * min(1, u / 0.21))
+                return p
 
-            for mat, offset in [("Graphite", 0.002), ("Smoked" if s > 0 else "Ruby", 0.005)]:
-                mesh.patch(mat, 16, 3, lambda u, v: wing(u, v, offset), (0, side, 0.05))
-            run("Lamp" if s > 0 else "Tail", [wing(j / 22, 0.81, 0.008) for j in range(22)], 0.0058)
+            for mat, off, inset in [("Graphite" if s > 0 else "Ruby", 0.007, 0), ("LensCover", 0.017, 0.03)]:
+                mesh.patch(mat, 14, 4, lambda u, v: wing(u, lerp(inset, 1 - inset, v), off), (0, side, 0.05))
+            run("Lamp" if s > 0 else "Tail", [wing(j / 21, 0.784, 0.012) for j in range(20)], 0.005)
             if s < 0:
-                run("Tail", [wing(j / 22, 0.35, 0.009) for j in range(19)], 0.006)
+                run("Tail", [wing(j / 19, 0.313, 0.012) for j in range(17)], 0.005)
             else:
-                run("AmberCell", [wing(0.58 + j * 0.019, 0.47, 0.009) for j in range(15)], 0.005)
+                mesh.patch(
+                    "AmberCell",
+                    7,
+                    1,
+                    lambda u, v: wing(0.203 + 0.509 * u, 0.289 + 0.238 * v, 0.012),
+                    (0, side, 0.1),
+                )
         # A break between the bumper cover and the bonnet or deck lid, formed
         # along the same rolled leading edge as the steel skin.
         run(
@@ -225,12 +232,24 @@ def ends(mesh, cap, cap_top, sidepoint):
         # The boot shutline drops between the inner lamp and the outer wing.
         if s < 0:
             for side in [-1, 1]:
-                path = [
-                    skin(s, side * lerp(0.40, 0.28, j / 12), lerp(0.88, 0.53, j / 12), 0.002)
-                    for j in range(13)
+                guides = [
+                    (0.404, 0.906),
+                    (0.401, 0.889),
+                    (0.387, 0.847),
+                    (0.369, 0.801),
+                    (0.344, 0.752),
+                    (0.327, 0.696),
+                    (0.314, 0.633),
+                    (0.301, 0.588),
+                    (0.285, 0.563),
+                    (0.263, 0.552),
+                    (0.232, 0.549),
+                    (0.172, 0.549),
+                    (0.096, 0.549),
+                    (0, 0.549),
                 ]
-                run("Graphite", path, 0.003)
-            run("Graphite", [skin(s, lerp(-0.28, 0.28, j / 20), 0.531, 0.002) for j in range(21)], 0.003)
+                run("Graphite", [skin(s, side * u, z, 0.008) for u, z in guides], 0.0037, 5)
+            band("Smoked", -0.326, 0.326, lambda u: 0.511, lambda u: 0.524, 0.007, 18, 3)
             # Rolled exhaust outlet set into the lower dark valance.
             x0 = cap(-1, 0.54, 0.252)[0]
             for rad, depth, mat in [(0.052, 0.018, "Nickel"), (0.042, 0.020, "Intake")]:
