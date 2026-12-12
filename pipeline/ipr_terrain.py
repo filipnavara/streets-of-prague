@@ -170,6 +170,17 @@ def deck_ends(ways, ground_edges, aloft=None):
         run = math.hypot(x1 - x0, y1 - y0) or 1.0
         back = (x0 - (x1 - x0) / run * END_BACK, y0 - (y1 - y0) / run * END_BACK)
         keep.append(LineString([back] + part).buffer(max(width / 2 + 2, END_SIDE), cap_style="flat"))
+    # A deck on one of IPR's bridges (structures.ipr_bridges) shares no node with the
+    # street it is cut from: its abutments, the deck's last metres that the cut leaves
+    # standing (dtm_heights.cut_shape), whole. The LiDAR's ground under the deck's edge
+    # sank them, and the game stood a parapet across Strakonická at its deck's end.
+    for w in ways:
+        line = LineString(w["pts"]) if w.get("ipr") and w["kind"] == "bridge" and len(w["pts"]) > 1 else None
+        if line is not None and line.length > 3 * dtm_heights.IPR_ABUTMENT:
+            reach = dtm_heights.IPR_ABUTMENT
+            for part in (substring(line, 0, reach), substring(line, line.length - reach, line.length)):
+                keep.append(part.buffer(w["w"] / 2 + 1.0, cap_style="flat"))
+            points += [tuple(w["pts"][0]), tuple(w["pts"][-1])]
     return (shapely.union_all(keep) if keep else None), points
 
 
@@ -799,7 +810,7 @@ def main() -> None:
     if not args.no_survey:
         surveyed = dtm_heights.apply(area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
                                       [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1], kept_places(local), driven, [] if args.walls_on_streets else list(streets.values()), args.no_feather, not args.shoulder, args.cut_streets, weirs=weirs, unknown=unknown, valley_smooth=not args.valley_nearest,
-                                      bridges=[LineString(w["pts"]).buffer(w["w"] / 2, cap_style="flat" if w.get("ipr") else "round") for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1] + list(outlines),
+                                      bridges=[dtm_heights.deck_shape(w) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1] + list(outlines),
                                       bridge_ends=dtm_heights.bridge_ends([LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]),
                                       bridge_ways=[] if args.no_cuttings else [(LineString(w["pts"]), w["w"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1],
                                       drawn=drawn_walls(local), floors=drawn_floors(local), level_across=not args.no_level,

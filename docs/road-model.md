@@ -233,5 +233,24 @@ the places with the road on an IPR bridge the map has as ground went from 3, 3, 
 0, and the steps from the road to the ground beside it at Sekaninova from 1.15 m to 0.04 m.
 Kongresová (already a cut deck) and Mozartova (a cutting under a flyover) are unchanged.
 A street's ribbon past such a deck's end is pinned to the deck whatever the fit says
-(`PIN_OWN`): the LiDAR under the deck's end pulled Strakonická's fit 2 m down. Left: the
-street leans 21 % for a few metres where it runs onto Strakonická's southern deck.
+(`PIN_OWN`): the LiDAR under the deck's end pulled Strakonická's fit 2 m down.
+
+The deck's ends. The LiDAR falls away right at the edge of IPR's deck, while a bridge the
+map draws ends on its abutment, so the deck's first metres need the ground under them at
+the street's height:
+
+- each end of the deck is at the street's height where it meets the deck, taken over the
+  2 m from there (`ends_h`). The ground on past the end, which `solve` used, is the hollow
+  under the deck at Strakonická, and the deck's right edge came down 1.4 m;
+- the cut that drops the ground to the hollow stops `IPR_ABUTMENT` (5 m) short of each end
+  (`dtm_heights.cut_shape`), and so does the outline inside which the survey's kerbs count
+  as the deck's (`deck_shape`). `deck_ends` keeps the same strips from `under_decks`;
+- the mesh holds the city pass under the same strips (`abutments` in `tin_tiles.held_patches`),
+  and a street on IPR's deck isn't marked `overCutting`, so its landings are held as any
+  bridge's (`OnLevels.over_ipr`).
+
+At Strakonická the 0.7 m sag before the deck, the 21 % lean and the 0.68 m step went, and
+the pits in the street before the deck's end with them. What's left is a thin line where
+the deck's edge shows a few centimetres above the carriageway, which the game draws a
+kerb's height under the terrain, and the gap between the two carriageways' decks, where
+the ground under the bridge shows as it does in reality.

@@ -225,8 +225,7 @@ def main():
         area, AREAS[area], krovak_to_local(local), tiles, N, step, gx0, gy0, unary_union(water) if water else None, boxes, by_water,
         [(LineString(way["pts"]), way["w"]) for way in ways if way["kind"] == "tunnel" and len(way["pts"]) > 1], ipr_terrain.kept_places(local), driven,
         list(streets.values()), args.no_feather, True, False, weirs=weirs, unknown=unknown, valley_smooth=True,
-        bridges=[LineString(way["pts"]).buffer(way["w"] / 2, cap_style="flat" if way.get("ipr") else "round")
-                 for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1] + list(outlines),
+        bridges=[dtm_heights.deck_shape(way) for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1] + list(outlines),
         bridge_ends=dtm_heights.bridge_ends([line for line, _ in bridge_lines]),
         bridge_ways=[] if args.no_cuttings else bridge_lines,
         drawn=drawn, floors=ipr_terrain.drawn_floors(local), level_across=not args.no_level,
@@ -387,8 +386,11 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                         if cut:
                             e.pop("level", None)
                             e.pop("levels", None)
+                            e.pop("overCutting", None)
                             if len(cut) > 1:
-                                e["levels"], e["overCutting"] = cut, True
+                                e["levels"] = cut
+                                if not on_levels.over_ipr(e):
+                                    e["overCutting"] = True
                             else:
                                 e["level"] = cut[0][1]
                             moved += 1

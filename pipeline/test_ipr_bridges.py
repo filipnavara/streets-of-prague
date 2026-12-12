@@ -3,8 +3,10 @@
 import unittest
 
 import numpy as np
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 
+import dtm_heights
+import ipr_terrain
 import structures
 
 
@@ -37,6 +39,11 @@ class IprBridges(unittest.TestCase):
         self.assertLess(max(ys) - min(ys), 30)
         # As wide as IPR's deck (17 m), at least the street's own width.
         self.assertGreaterEqual(b["w"], 10.0)
+        # Each end at the street's height where it meets the deck, not at the trench's
+        # floor past it (Strakonická's north end came down 1.4 m on one side).
+        self.assertEqual(len(b["ends_h"]), 2)
+        for h in b["ends_h"]:
+            self.assertAlmostEqual(h, 240.0, delta=structures.IPR_JOIN)
 
     def test_street_under_the_deck_stays_on_the_ground(self):
         # The street in the trench, along it: IPR's deck over it is 5 m over its approaches.
@@ -69,6 +76,28 @@ class IprBridges(unittest.TestCase):
         path = {"id": "q", "hw": "footway", "width": 2.0, "pts": [[-30, 0], [30, 0]]}
         got = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, trench(5), deck(-8, 8, -7, 7, 240.0), (), [path])
         self.assertNotIn("footway", [w["hw"] for w in got])
+
+    def test_ground_stays_up_under_the_deck_s_ends(self):
+        # The deck rests on its abutments: the cut that drops the ground to the hollow under
+        # it stops short of each end, so the ground meets the street there and no slope or
+        # parapet stands across the street at the deck's end (Strakonická).
+        b = structures.ipr_bridges([], {"a": street("a", [[0, -60], [0, 60]])}, trench(10, half=15.0), deck(-8, 8, -17, 17, 240.0))[0]
+        shape, grown = dtm_heights.cut_shape(b)
+        ys = [p[1] for p in b["pts"]]
+        lo, hi = shape.bounds[1], shape.bounds[3]
+        self.assertAlmostEqual(lo, min(ys) + dtm_heights.IPR_ABUTMENT, delta=0.01)
+        self.assertAlmostEqual(hi, max(ys) - dtm_heights.IPR_ABUTMENT, delta=0.01)
+        self.assertEqual(grown.bounds[1], lo)
+        # And the LiDAR's ground under the deck doesn't sink them again (under_decks).
+        keep, points = ipr_terrain.deck_ends([b], [])
+        self.assertTrue(keep.contains(Point(0, min(ys) + 2)) and keep.contains(Point(4, max(ys) - 2)))
+        self.assertFalse(keep.contains(Point(0, 0)))
+        self.assertEqual(len(points), 2)
+        # Its street meets it as any bridge's: the mesh holds its landings (tin_tiles),
+        # where a cutting's deck meets the street at the terrain's own height.
+        on = structures.OnLevels([{**b, "level": 1}], {})
+        self.assertTrue(on.over_ipr({"pts": [[0, -60], [0, 60]]}))
+        self.assertFalse(structures.OnLevels([{**b, "level": 1, "ipr": False}], {}).over_ipr({"pts": [[0, -60], [0, 60]]}))
 
 
 if __name__ == "__main__":

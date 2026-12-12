@@ -110,6 +110,7 @@ import warnings
 
 import numpy as np
 import shapely
+import shapely.ops
 from pyproj import Transformer
 from pyproj.aoi import AreaOfInterest
 from pyproj.enums import TransformDirection
@@ -158,6 +159,7 @@ HELD_REACH = 15.0  # m from such a face (or one across a car street) that the pa
 ALOFT = 3.0  # m: the city pass this far over the LiDAR on a car street's middle is a deck the map calls ground
 TUNNEL_NEAR = 15.0  # m round a tunnel where it is not: the ramp down to the portal, in its cutting
 ALOFT_REACH = 60.0  # m from such a middle that its patch reaches: the slip roads coming down off it
+ABUTMENT = dtm_heights.IPR_ABUTMENT  # m of a deck on IPR's bridge from its end that the ground under it is the lattice's
 LANDING = 6.0  # m round where a bridge's way comes down onto a way on the ground: the city pass, to meet the deck
 DECK_EDGE = 1.0  # m past a deck way's width that it still lies over the ground (its parapets and edges)
 RAIL_DECK = 5.0  # m: a track's deck, where the map gives no width
@@ -369,6 +371,7 @@ def held_ground(tile_of, i, j):
     - "car_lines" (not a geometry): the car streets' stretches on the ground, as (points, kerb left,
       kerb right, width), for the road model to measure its changes along."""
     bridges, tunnels, cars, ways, sides, span_landings, bores, feet = [], [], [], [], [], [], [], []
+    abutments = []  # the first metres of a deck on IPR's bridge, under it (see held_patches)
     cut_decks, cut_rails, paths = [], [], []  # a track's own deck over a footway's cutting (structures.cuttings)
     overs, car_lines, road_sides, joins = [], [], [], []
     car_deck, car_ground = set(), set()
@@ -445,6 +448,11 @@ def held_ground(tile_of, i, j):
                     for (_, before), (distance, after) in ([] if e.get("overCutting") else zip(spans, spans[1:])):
                         if (before > 0 and after == 0) or (before == 0 and after > 0):
                             span_landings.append(support.intersection(line.interpolate(distance).buffer(LANDING)))
+                            # (A street on the ground whose stretch on a deck isn't over a
+                            # cutting is on IPR's: structures.ipr_bridges, layers.)
+                            into = (distance, distance + ABUTMENT) if after > 0 else (distance - ABUTMENT, distance)
+                            abutments.append(shapely.ops.substring(line, max(0.0, into[0]), min(line.length, into[1]))
+                                             .buffer(max(kl, kr) + DECK_EDGE, cap_style="flat"))
                             if kind == "drive":
                                 q = line.interpolate(distance)
                                 joins.append((q.x, q.y))
@@ -479,6 +487,7 @@ def held_ground(tile_of, i, j):
             seen.add(key)
             under.append((np.asarray(line.coords, float), w))
     out = dict(middles=union(middles), cars=car_mid, aloft=aloft, landings=landings, carriage=union(sides),
+               abutments=union(abutments),
                road_carriage=union(road_sides), footprint=union(feet),
                structures=shapely.buffer(union(bridges + tunnels), BRIDGE_NEAR) if bridges or tunnels else None,
                tunnels=union(tunnels) if tunnels else None,
@@ -765,7 +774,11 @@ def held_patches(r, geo, g):
     hi = maximum_filter(np.where(r.ok, r.sp, -np.inf), size=5)
     with np.errstate(invalid="ignore"):
         agree = r.have_p & r.ok & (r.far_p >= lo - AGREE) & (r.far_p <= hi + AGREE)
-    way = (inside("footprint") & r.paved_p & ~((r.d_face <= STEEP_NEAR) & ~near)) | inside("road_carriage")
+    # And under a deck's first metres on IPR's bridge (`abutments`): the deck rests on its
+    # abutment there and the lattice keeps the street's height (dtm_heights.cut_shape),
+    # where the LiDAR's ground falls away right at the deck's edge. Taken from the two
+    # models, it stood through the deck's end, a ridge with pits across Strakonická.
+    way = (inside("footprint") & r.paved_p & ~((r.d_face <= STEEP_NEAR) & ~near)) | inside("road_carriage") | inside("abutments")
     free = agree & ~way
     if seed_aloft.any():
         free &= distance_transform_edt(~seed_aloft) * g > ALOFT_REACH

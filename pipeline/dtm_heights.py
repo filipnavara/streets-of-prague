@@ -208,6 +208,7 @@ SURVEY_REACH = 12.0  # m
 SURVEY_GONE = 24.0  # m
 LEVELS = 3.0  # m between the surveyed points nearest a lattice point under a bridge: a surface on two levels
 UNDER_BRIDGE = 6.0  # m round a bridge that count as under it (how far its deck's heights reach)
+IPR_ABUTMENT = 5.0  # m at each end of a deck on IPR's bridge (cut_shape) that the ground stays up under
 # A car street under a bridge stands no higher than the line between its heights clear of
 # the bridge either side (_lower_humps): no survey or scan sees the street under a deck,
 # and over a cutting the terrain model fills it in between the banks (Kbelská under its
@@ -1624,12 +1625,31 @@ def weir_points(weirs, shape, x_of, y_of, step):
     return out
 
 
+def deck_shape(way):
+    """A bridge way's deck as apply's `bridges` takes it. One of IPR's decks the map has as
+    ground (structures.ipr_bridges) without its abutments (see cut_shape): the street's
+    surveyed kerbs there are the street's, not the deck's, and dropped as the deck's they
+    left the lattice the hollow's heights at Strakonická's deck end."""
+    line = shapely.LineString(way["pts"])
+    if not way.get("ipr"):
+        return line.buffer(way["w"] / 2)
+    if line.length > 3 * IPR_ABUTMENT:
+        line = substring(line, IPR_ABUTMENT, line.length - IPR_ABUTMENT)
+    return line.buffer(way["w"] / 2, cap_style="flat")
+
+
 def cut_shape(way):
     """A cut bridge way (structures.cuttings, ipr_bridges) as apply's `cuts` takes it: its
     deck, and for one of IPR's decks the pair with how far round it counts as under it."""
     line = shapely.LineString(way["pts"])
     if not way.get("ipr"):
         return line.buffer(way["w"] / 2)
+    # Not under its last IPR_ABUTMENT metres: the deck rests on its abutment there, the
+    # ground at the street's height. Cut up to the end, the lattice's slope down into the
+    # hollow began a cell out from the deck, holes in the street before it, and the game
+    # stood a parapet across the street at the deck's end (Strakonická).
+    if line.length > 3 * IPR_ABUTMENT:
+        line = substring(line, IPR_ABUTMENT, line.length - IPR_ABUTMENT)
     return line.buffer(way["w"] / 2, cap_style="flat"), line.buffer(way["w"] / 2 + UNDER_BRIDGE, cap_style="flat")
 
 

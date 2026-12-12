@@ -772,8 +772,11 @@ def put_together(area: str, strict=False) -> dict:
                         if len(cut) > 1:
                             e["levels"] = cut
                             # (Its deck's ends meet the street from the terrain's own height,
-                            # not as a landing bridge_joins graded: tin_tiles holds none.)
-                            e["overCutting"] = True
+                            # not as a landing bridge_joins graded: tin_tiles holds none. Not
+                            # a deck on IPR's bridge: the LiDAR at its ends is the hollow
+                            # under its edge, holes in Strakonická before its deck.)
+                            if not on_levels.over_ipr(e):
+                                e["overCutting"] = True
                         else:
                             e["level"] = cut[0][1]
                         continue

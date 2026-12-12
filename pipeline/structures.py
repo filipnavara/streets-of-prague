@@ -1018,7 +1018,7 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
                 chain = _run_on(k, lines, ends, IPR_LOOK[1] + IPR_REACH)
                 c0 = chain.project(Point(line.coords[0]))
             # The street's own ground on past each end, against the deck's height there.
-            meets, reach = [], []
+            meets, reach, end_h = [], [], []
             for s_end, h_end, sign in ((ss[a], zz[0], -1), (ss[b], zz[-1], 1)):
                 d = np.arange(IPR_LOOK[0], IPR_LOOK[1] + 0.5, 1.0)
                 at = c0 + s_end + sign * d
@@ -1042,6 +1042,9 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
                 h2 = meet(p2[:, 0], p2[:, 1])
                 back = np.flatnonzero(h2 >= h_end - IPR_JOIN)
                 reach.append(float(d2[back[0]]) if len(back) else 0.0)
+                # (Over the 2 m from there: the first metre clear of the deck is often a
+                # cell half on its edge's drop, Strakonická's north end 0.7 m under the street.)
+                end_h.append(float(np.nanmedian(h2[back[0]:back[0] + 5])) if len(back) else float(h_end))
             if len(meets) < 2 or any(m is None or abs(m) > IPR_MEET for m in meets):
                 if meets and all(m is not None for m in meets):
                     print(f"    not on IPR's bridge: {edge.get('name') or edge.get('hw')} {ss[b] - ss[a]:.0f} m at ({xy[a][0]:.0f}, {xy[a][1]:.0f}), "
@@ -1079,7 +1082,12 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             flags = [i in (0, len(pts) - 1) for i in range(len(pts))]
             out.append({"id": next(serial), "kind": "bridge", "layer": 1, "mapped_layer": None, "cut": True, "ipr": True,
                         "hw": edge.get("hw", "primary"), "w": round(width, 1), "pts": pts,
-                        "nodes": [next(serial) for _ in pts], "grade": flags, "on_ground": flags.copy()})
+                        "nodes": [next(serial) for _ in pts], "grade": flags, "on_ground": flags.copy(),
+                        # Each end at the street's height where it meets the deck (the LiDAR
+                        # there), or the deck's own: solve() would take the ground on past the
+                        # end, and under IPR's deck that is the hollow the deck spans
+                        # (Strakonická's north end came down 1.4 m on one side).
+                        "ends_h": [round(h, 2) for h in end_h]})
             # Trams along it go up with it, each track on a deck way of its own over the same
             # stretch (OnLevels.rails puts a track OSM doesn't tag as on a bridge only on such
             # a way, tram_cut). Sekaninova's trams run over Na Slupi on IPR's deck. (Unlike a
@@ -3178,16 +3186,8 @@ class OnLevels:
                 out.append([round(k / n * line.length, 1) if out else 0.0, best[k][1]])
         return out if len(out) > 1 else None
 
-    def over_cutting(self, e):
-        """Where a street on the ground crosses an underpass's cutting on a bridge of
-        cuttings' (the ways marked `cut`): [[metres from its start, level], …] from 0 on
-        (level 0 the ground), or None."""
-        if e.get("bridge") or e.get("tunnel") or self.tree is None or len(e["pts"]) < 2:
-            return None
-        line = LineString(e["pts"])
-        n = max(3, int(line.length / 1.5))
-        pts = shapely.points([line.interpolate((k + 0.5) / n, normalized=True).coords[0] for k in range(n)])
-        on = {}
+    def _cut_along(self, line, pts):
+        """(index of each of `pts` on `line`, the cut way it runs along there)."""
         hit, near = self.tree.query(pts, predicate="dwithin", distance=ON_WAY)
         for k, o in zip(hit, near):
             if not self.ways[o].get("cut"):
@@ -3198,7 +3198,29 @@ class OnLevels:
             c, d = self.lines[o].interpolate(t - 1), self.lines[o].interpolate(t + 1)
             u, v = (b.x - a.x, b.y - a.y), (d.x - c.x, d.y - c.y)
             if abs(u[0] * v[0] + u[1] * v[1]) > 0.9 * math.hypot(*u) * math.hypot(*v):
-                on[int(k)] = self.ways[o]["level"]
+                yield int(k), o
+
+    def over_ipr(self, e):
+        """Whether a street over_cutting puts on a deck runs onto one of IPR's
+        (ipr_bridges) rather than a cutting's: its deck ends meet the street as any
+        bridge's do (tin_tiles holds their landings), not at the terrain's own height."""
+        if self.tree is None or len(e["pts"]) < 2:
+            return False
+        line = LineString(e["pts"])
+        n = max(3, int(line.length / 1.5))
+        pts = shapely.points([line.interpolate((k + 0.5) / n, normalized=True).coords[0] for k in range(n)])
+        return any(self.ways[o].get("ipr") for _, o in self._cut_along(line, pts))
+
+    def over_cutting(self, e):
+        """Where a street on the ground crosses an underpass's cutting on a bridge of
+        cuttings' (the ways marked `cut`): [[metres from its start, level], …] from 0 on
+        (level 0 the ground), or None."""
+        if e.get("bridge") or e.get("tunnel") or self.tree is None or len(e["pts"]) < 2:
+            return None
+        line = LineString(e["pts"])
+        n = max(3, int(line.length / 1.5))
+        pts = shapely.points([line.interpolate((k + 0.5) / n, normalized=True).coords[0] for k in range(n)])
+        on = {k: self.ways[o]["level"] for k, o in self._cut_along(line, pts)}
         if not on:
             return None
         out = []
