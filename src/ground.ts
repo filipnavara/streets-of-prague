@@ -69,7 +69,8 @@ export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number }
 // side: at a step in the ground, which side's height (terrain.ts, heightSampler).
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
-export interface DeckSurface { road: Polygons; pavement: Polygons }
+// (`ballast` and `grass`: a deck on IPR's bridge carries its street's track bed and verges too.)
+export interface DeckSurface { road: Polygons; pavement: Polygons; ballast?: Polygons; grass?: Polygons }
 export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface; roads?: boolean }
 type GroundGeometry = GroundLayer['geometry'];
 
@@ -865,7 +866,8 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       if (l.kind === 'bridge') {
         groundHeight = H;
         const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
-        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface));
+        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface,
+          [...(paintOn.get(k) || []), ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))]));
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other.
         groundHeight = (x: number, y: number) => H(x, y) + 0.12;
@@ -962,8 +964,10 @@ export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a:
 
 export const FASCIA = 1.2; // m: the deck's edge below its surface
 const END_FASCIA = 0.6; // m: the same where the deck meets the ground (deckSlab)
+const END_OUT = 0.5, END_TUCK = 0.03; // m: where outside a deck's end the ground is read, and how far under it the face reaches
 export const PARAPET = 1.0; // m: the parapet above it
 export const PARAPET_W = 0.35;
+const TRAM_BED = 3.5; // m: the bed of a tram track on a deck, for the deck's ends across it (deckSlab)
 const TUNNEL_H = 5.5; // m: a tunnel's walls
 
 // Along every open side of a level's outline (not where it meets the ground or
@@ -1050,10 +1054,37 @@ const RAIL_W = 0.42, PLINTH = 0.2, RAIL = 0.8, BALUSTER = 0.3, PILLAR = 3.2, BAL
 
 // A bridge level as a solid slab: its surface, the edge below it and a parapet along
 // every open side (a balustrade, with `stone`).
-function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface): GroundLayer[] {
+function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface,
+  streets: { pts: Point2[]; width: number }[] = []): GroundLayer[] {
   const q = quads(true);
+  // Whether a side of the deck runs across a street or a tram track on it, which carries
+  // on past it: the deck's end there, whatever the ground under it does. A low lip with
+  // rails stood across Poděbradská's carriageways at its deck's end, over the terrain
+  // model's hollow. (Across at any angle short of running along it: that deck crosses the
+  // Rokytka at 45° to the street.)
+  const across = (a: Point2, b: Point2) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    return streets.some((e) => e.pts.some((p, i) => {
+      const r = e.pts[i + 1];
+      if (!r) return false;
+      const d = Math.hypot(r[0] - p[0], r[1] - p[1]) || 1;
+      return segDist(mx, my, p, r) < e.width / 2 && Math.abs((ux * (r[0] - p[0]) + uy * (r[1] - p[1])) / d) < 0.95;
+    }));
+  };
+  // The face reaches down only to the ground just outside: where the street on the ground
+  // runs level onto the deck, a face 0.6 m deep showed through the ground's hole for the
+  // deck as a band across Poděbradská's carriageways.
+  const below = (p: Point2, h: number, ox: number, oy: number) => {
+    const t = T(p[0] + ox * END_OUT, p[1] + oy * END_OUT);
+    return Number.isFinite(t) ? Math.min(h, Math.max(h - END_FASCIA, t - END_TUCK)) : h - END_FASCIA;
+  };
+  const end = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) => {
+    const la = below(a, ha, ox, oy), lb = below(b, hb, ox, oy);
+    if (ha - la > 0.005 || hb - lb > 0.005) q.quad([a[0], la, -a[1]], [b[0], lb, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], [ox, 0, -oy]);
+  };
   const steel = quads(true);
-  const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement]);
+  const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement, ...(surveyed.ballast ?? []), ...(surveyed.grass ?? [])]);
   // Steel tubes over a low lip around the opening between the carriageways.
   function edgeRail(a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
@@ -1074,8 +1105,10 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
   let run = 0; // how far along the parapet, for the pillars
   openSides(polys, box, mask, D, T, (a, b, ha, hb, ox, oy) => {
     const out = [ox, 0, -oy], inn = [-ox, 0, oy];
+    if (across(a, b)) return end(a, b, ha, hb, ox, oy);
     if (!stone) {
-      const rail = fitted?.((a[0]+b[0])/2-.18*ox, (a[1]+b[1])/2-.18*oy);
+      // (Or a little further in: IPR's outline reaches a metre or two past the verges on it.)
+      const rail = [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
       const cap = rail ? .16 : PARAPET;
       const ia = [a[0] - ox * PARAPET_W, a[1] - oy * PARAPET_W], ib = [b[0] - ox * PARAPET_W, b[1] - oy * PARAPET_W];
       q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb + cap, -b[1]], [a[0], ha + cap, -a[1]], out);
@@ -1122,7 +1155,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     // falls away past it (Palackého most's west end, 6 m down to the embankment road under
     // the deck), the river showed through the slit between them. Under ground that's level
     // with the deck, it's out of sight.
-    q.quad([a[0], ha - END_FASCIA, -a[1]], [b[0], hb - END_FASCIA, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], [ox, 0, -oy]);
+    end(a, b, ha, hb, ox, oy);
   });
   const top = polygons(polys), geometry = joined(top, q);
   const layers: GroundLayer[] = geometry.index.length ? [{ order: -600, geometry, color: COLORS.slab, pattern: 'concrete', blend: null, slab: true, level,
@@ -1162,6 +1195,8 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
   else add(polygons(polys), COLORS.bridge, 'asphalt');
   // Finish the surveyed span right up to its approaches before painting its lanes.
   if (surveyed) {
+    add(polygons(surveyed.grass ?? []), COLORS.park, 'lawn');
+    add(polygons(surveyed.ballast ?? []), COLORS.ballast, 'gravel');
     add(polygons(surveyed.pavement), COLORS.pavement, 'asphalt');
     add(polygons(surveyed.road), COLORS.asphalt, 'asphalt');
   }
@@ -1931,7 +1966,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
 // street's width), and on a longer street TURN_AT2 m further back; on setts none.
 // Polygons for the paint, the arrows whose tip is in `box`.
 const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5, SHAFT = 0.16, HEAD = 0.62, HEAD_LONG = 1.3;
-type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'carriageway' | 'bridge' | 'tunnel'> & { surface?: string | null };
+type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'carriageway' | 'bridge' | 'tunnel'> & { surface?: string | null; levels?: [number, number][] };
 export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds): Polygons {
   const out: Polygons = [];
   const mouth = new Map<string, number>(), twin = twinsOf(edges);
@@ -1964,6 +1999,10 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
         else left -= seg;
       }
       if (!at || at[0] < box[0] || at[0] >= box[2] || at[1] < box[1] || at[1] >= box[3]) continue;
+      // Not on a stretch of the street that is up on a deck: the arrows are painted on the
+      // ground, and lay in the hollow under Poděbradská's deck.
+      const s1 = length - back, s0 = s1 - ARROW;
+      if (e.levels?.some(([s, l], k) => l !== 0 && s < s1 && (e.levels![k + 1]?.[0] ?? Infinity) > s0)) continue;
       const [dx, dy] = dir, rx = dy, ry = -dx;
       lanes.forEach((tokens, i) => {
         const p = (f: number, r: number): Point2 => [at![0] + dx * (f - ARROW) + rx * (mids[i] + r), at![1] + dy * (f - ARROW) + ry * (mids[i] + r)];
