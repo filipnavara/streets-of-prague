@@ -24,7 +24,7 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { splitByLevel, carriedRails } from '../src/ground.ts';
+import { splitByLevel, splitTrams, tramApproaches, carriedRails } from '../src/ground.ts';
 import { meshGround } from './tin-ground.mjs';
 
 const args = {}, pos = [];
@@ -41,7 +41,7 @@ const { tile: T, origin: [ox, oy], terrain } = index;
 const REF = 100; // heights here are metres above 100 m a.s.l.
 const BREAK = Number(args['max-break'] ?? 0.5), JOIN = Number(args['max-join'] ?? 0.5), GRADE = 0.05, WORST = Number(args.worst ?? 20);
 // As src/ground.ts matches a tile's tracks with the map's stretches on a deck (builtGround).
-const MATCH = { rail: 0.25, tram: 0.5 };
+const RAIL_MATCH = 0.25;
 
 const binary = (name) => {
   const gz = join(dir, 'tiles', `${name}.gz`), plain = join(dir, 'tiles', name);
@@ -134,15 +134,17 @@ for (const [i, j] of index.tiles) {
   const tile = tileOf(i, j);
   if (!tile) continue;
   const { t, levels } = tile, bridges = new Set(levels.filter((l) => l.kind === 'bridge').map((l) => l.level));
-  const ground = (x, y) => tile.ground(x, y);
+
   for (const kind of ['rail', 'tram']) {
     const lines = (t.rails || []).filter((r) => r.kind === kind && r.pts.length > 1).map((r) => r.pts);
     if (!lines.length) continue;
     const onDecks = (kind === 'rail' ? t.bridgeTracks : t.deckRails) ?? [];
     const decks = onDecks.filter((r) => bridges.has(r.level));
-    const split = splitByLevel(lines, (x, y, a, b) => {
-      const level = decks.length ? deckLevel(decks, MATCH[kind], x, y, a, b) : -1;
-      return level < 0 ? 0 : 1000 + level;
+    const tramParts = kind === 'tram' ? splitTrams(lines, decks, t.structures ?? []) : null;
+    const ground = tramParts ? tramApproaches(tile.ground, (t.structures ?? []).map((s, i) => ({ ...s, height: levels[i].sample })), tramParts) : tile.ground;
+    const split = tramParts ?? splitByLevel(lines, (x, y, a, b) => {
+      const level = decks.length ? deckLevel(decks, RAIL_MATCH, x, y, a, b) : -1;
+      return level < 0 ? 0 : level;
     });
     const add = (how, level, pts, h) => {
       const samples = metre(pts).map(([x, y, s]) => [x, y, h(x, y, s)]);
@@ -173,8 +175,7 @@ for (const [i, j] of index.tiles) {
           return h[n] * (1 - f) + h[n + 1] * f;
         });
       } else {
-        // (The game draws the trams' deck stretches from the map's own lines: the same places.)
-        const level = key - 1000;
+        const level = key;
         for (const pts of parts) add('deck', level, pts, (x, y) => levelAt(x, y, level));
       }
     }

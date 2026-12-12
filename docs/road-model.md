@@ -355,3 +355,13 @@ then a ragged grey line where the band had been. The causes and rules:
 
 Looking low along the street from the deck, the step of up to `END_UNDER` at its end can
 show as a fleck a pixel high in places.
+
+On Poděbradská the two tram tracks cross separate bridge outlines. The four-metre
+samples in `deckRails` put one join a metre down the bank. `splitTrams` keeps the
+assigned level and moves the shared rail endpoint to the surveyed ballast edge
+within 2.1 m. `tramApproaches` eases the rendered ground onto the deck within
+4 m of the join. The rail checker uses the same split and approach heights.
+The ground bed gets no kerb across a continuing track. Where two long ballast
+edges run beside separate tracks within 90 cm of each other, `ballastJoints`
+carries the gravel across the gap, including staggered ends. These are rendering
+changes only. The bridge outlines and simulation heights in the map stay as built.

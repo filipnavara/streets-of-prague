@@ -1,7 +1,7 @@
 // Exercise the complete subdivision/cutting/draping path, not only the cut helper.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groundLayers } from '../src/ground.ts';
+import { groundLayers, splitTrams, tramApproaches, ballastJoints } from '../src/ground.ts';
 import { edgeHeightSampler, conformTerrainEdges } from '../src/terrain-edges.ts';
 
 const leftPolys=[[[[3,0],[8,0],[8,3.1],[4,6],[3,6]]]],rightPolys=[[[[8,0],[16,0],[16,4],[10,4],[8,3.1]]]];
@@ -141,4 +141,30 @@ test('uploaded-normal classification preserves side and alpha and leaves other b
   assert.equal(h(inside,3.1,2),raw(inside,3.1,2));
   const plain=conformTerrainEdges([inside-1,0,-2,inside,0,-2,inside,0,-6],[0,1,2],null,null,box,2);
   assert.equal(plain.pos.length,9);assert.deepEqual(plain.idx,[0,1,2]);
+});
+
+test('twin tram decks share rail ends with the street and bridge only a narrow ballast joint', () => {
+  const lines = [8, 12].map(y => [[0, y], [40, y]]);
+  const decks = lines.map(([[, y]]) => ({ level: 1, pts: [[12, y], [28, y]] }));
+  const build = gap => {
+    const strip = (a, b) => [[[10.5, a], [29, a], [29, b], [10.5, b]]];
+    const polys = [strip(6, 10 - gap / 2), strip(10 + gap / 2, 14)];
+    const levels = [{ kind: 'bridge', level: 1, polys, height: () => 6,
+      deckSurface: { road: [], pavement: [], ballast: polys } }];
+    const parts = splitTrams(lines, decks, levels);
+    const ground = tramApproaches(x => x > 12 && x < 28 ? 0 : 5.4, levels, parts);
+    for (const run of parts.get(1)) {
+      assert.equal(run[0][0], 10.5);
+      assert.equal(run.at(-1)[0], 29);
+      for (const tip of [run[0], run.at(-1)]) {
+        assert.ok(parts.get(0).some(g => g[0] === tip || g.at(-1) === tip));
+        assert.ok(Math.abs(ground(...tip) - 6) < .1);
+      }
+    }
+    assert.equal(ground(13, 8), 0);
+    assert.equal(ground(10.5, 8, 2), 5.4);
+    return ballastJoints(polys, parts.get(1)).length;
+  };
+  assert.equal(build(.5), 1);
+  assert.equal(build(2), 0);
 });
