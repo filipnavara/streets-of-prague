@@ -311,3 +311,38 @@ What a Street View picture of Poděbradská over the Rokytka showed against the 
   with railings had stood across the carriageways there, and the end's face, 0.6 m deep,
   showed through the ground's hole for the deck as a band. The face now reaches down only to
   the ground just outside (`END_OUT`, `END_TUCK`).
+
+Where such a deck meets the ground, it now joins the street without a seam (December 2026).
+A second look at Poděbradská showed a kerb-like band across the road at the deck's west end,
+then a ragged grey line where the band had been. The causes and rules:
+
+- what's on a deck floats 12 cm over its slab (`DECK_FLOAT`), because the two are
+  triangulated differently. Within 3 m of an end that meets the ground (`DECK_TAPER`), the
+  float fades out and the surface comes to the ground's height at the end line (`endHeight`,
+  read 3 cm outside when the ground half a metre out is within `DECK_MATCH`, 0.3 m, of the
+  deck). Read half a metre out, the deck's road stood 4 cm over the street's;
+- an end that meets the ground also includes a side of a deck with its street's own
+  surfaces where the ground just outside is level with it (`levelOut`), such as between
+  the carriageways. Only ends that meet the ground taper: at an end high over a cutting, the
+  slab had sunk towards the cutting's floor (Strakonická);
+- the slab's top sinks `DECK_END_SINK` (0.45 m) under the surface at those ends, below the
+  ground's depth, which lies 0.3 m under the ground (`GROUND_DEPTH_DROP` in
+  `src/surface.ts`). The ground's coloured layers write no depth, so a slab top just under
+  the road was drawn over it;
+- along such an end stands a curtain drawn only into the depth (`depthOnly`, seen from
+  outside only), from the deck's surface down past the slab, in half-metre pieces under the
+  kerb's drop. Looking low along the street, the eye passed over the ground's road, under
+  the deck's edge, and reached the slab, a grey band across the road. Over the grass,
+  where the ground falls away from the deck, it had looked like a footway. A curtain
+  straight across stood above the road at the kerb, and the sky showed through;
+- the deck's own surfaces (`exact`) are drawn without the level's mask, whose half-metre
+  cells stopped them short of the outline. The paving under them lies `DECK_BASE` (3 cm)
+  lower, for maps built before the surfaces covered the whole outline. The pipeline now
+  gives what's left of the outline to the surface it borders most (`ipr_deck_surfaces`):
+  a strip along Poděbradská's north edge had none;
+- the hollow under the deck is cleared along its outline simplified by `IPR_CLEAR_SMOOTH`
+  (0.8 m), not cell by cell, which left a ragged edge at the end line.
+
+A faint line, a centimetre or two high, can still show across the road at very low
+angles. The ground's own paving, under its road, rises that much above the road at the end
+line, where the ground drops into the cleared hollow.
