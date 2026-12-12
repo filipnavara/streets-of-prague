@@ -1,5 +1,6 @@
 // Low-floor Prague city buses. +x is the front, +z the boarding side.
 import * as THREE from 'three';
+import { cityBusEnds } from './cityBusEnds.ts';
 import { miniCab, minibusCab, minibusTail } from './minibusCab.ts';
 import { drivingPosition } from './commercialCab.ts';
 import { pane, strut, type Point3, type VehicleBuilder } from './commercialGeometry.ts';
@@ -24,7 +25,7 @@ export function busDimensions(length: number, street = false) {
 
 // Successive horizontal sections of the moulded front and rear caps. The ends of
 // every section meet the straight side panels. The waist dips under the windscreen.
-function endCap(b: VehicleBuilder, L: number, W: number, end: number, top: number, roof: number, red: string, street: boolean) {
+function simpleEndCap(b: VehicleBuilder, L: number, W: number, end: number, top: number, roof: number, red: string) {
   const { add, box } = b, front = end > 0, turn = front ? .47 : .29;
   const section = (u: number, y: number, inset: number, dip = 0): Point3 => {
     const bend = Math.max(0, (Math.abs(u) - .77) / .23);
@@ -32,7 +33,7 @@ function endCap(b: VehicleBuilder, L: number, W: number, end: number, top: numbe
     return [end * (L - inset - (turn - inset) * setback), y - dip * (1 - u * u), u * (W / 2 - .012)];
   };
   type Level = [number, number, number?]; // height, setback, drop at the centre
-  const strip = (colour: string, bottom: Level, upper: Level, glazed = false) => {
+  const strip = (colour: string, bottom: Level, upper: Level) => {
     const stations = [-1, -.985, -.94, -.86, -.77, -.5, 0, .5, .77, .86, .94, .985, 1];
     const points: number[] = [], indices: number[] = [];
     for (const [i, u] of stations.entries()) {
@@ -46,7 +47,6 @@ function endCap(b: VehicleBuilder, L: number, W: number, end: number, top: numbe
     g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
     g.setIndex(indices);
     g.computeVertexNormals();
-    g.userData.cabWindow = glazed && street;
     add(g, colour, 0, 0, 0);
   };
   const belt: Level = [1.36, .032, front ? .32 : 0];
@@ -56,7 +56,7 @@ function endCap(b: VehicleBuilder, L: number, W: number, end: number, top: numbe
   strip(red, [.41, .048], waist);
   strip(ivory, waist, belt);
   strip(front ? seal : ivory, belt, glassBase);
-  strip(glass, glassBase, [top, .135], true);
+  strip(glass, glassBase, [top, .135]);
   strip(seal, [top, .135], [roof - .11, .136]);
   strip(red, [roof - .11, .136], [roof - .045, .18]);
   strip(ivory, [roof - .045, .18], [roof, turn]);
@@ -65,50 +65,21 @@ function endCap(b: VehicleBuilder, L: number, W: number, end: number, top: numbe
     if (front) {
       // Two optical chambers in a swept black bezel, with the amber repeater outboard.
       const lens = (colour: string, x: number, y: number, w: number, h: number, offset: number) =>
-        add(new THREE.CylinderGeometry(1, 1, .018, street ? 16 : 8).rotateZ(-Math.PI / 2).scale(1, h, w),
+        add(new THREE.CylinderGeometry(1, 1, .018, 8).rotateZ(-Math.PI / 2).scale(1, h, w),
           colour, L + x, y, z + side * offset);
       lens(seal, -.001, .73, .265, .12, 0);
       lens(head, .012, .725, .092, .072, -.075);
-      if (street) lens('#cbd4d4', .013, .748, .056, .052, .077);
       lens('#e8a541', .011, .76, .033, .049, .164);
-      if (street) {
-        // Arms and blades follow the rake and rest at the foot of the screen.
-        add(strut([L - .015, 1.06, side * .44], [L - .029, 1.32, side * .15], .016), seal, 0, 0, 0);
-        add(strut([L - .017, 1.23, side * .02], [L - .033, 1.45, side * .73], .018), seal, 0, 0, 0);
-      }
     } else {
       box(seal, -L - .002, -L + .07, .55, 1.39, .185, z + side * .08);
       box(tail, -L - .015, -L, .71, 1.14, .135, z + side * .08);
       box('#e1a050', -L - .015, -L, 1.16, 1.31, .135, z + side * .08);
       box('#d8d7c9', -L - .015, -L, .60, .69, .135, z + side * .08);
     }
-    if (street) {
-      // Bonded black edges close the wraparound glass against the side windows.
-      const edge = side * (W / 2 - .026);
-      box(seal, end * (L - turn) - .047, end * (L - turn) + .047, 1.36, top, .064, edge);
-    }
   }
-  const x = end * L, facing = end * Math.PI / 2;
+  const x = end * L;
   box(seal, x - .019, x + .019, .46, .65, .56);
   box('#e5e3d8', x - .023, x + .023, .483, .622, .51);
-  if (street) {
-    box('#304c83', x - .025, x + .025, .483, .622, .045, end * .236);
-    const fleet = L < 5 ? '1515' : '5115';
-    const ink = (word: string, px: number, y: number, across: number, tint: string, offset: number) =>
-      add(letteringGeometry([word], px).rotateY(facing), tint, x + end * offset, y, end * across);
-    ink('1A5', .012, .51, .096, seal, .026);
-    ink(fleet, .012, .51, -.076, seal, .026);
-    if (front) {
-      ink('PID', .023, .827, 0, '#ad2837', -.007);
-      ink(fleet, .014, .873, .61, seal, -.005);
-      for (let i = 0; i < 3; i++) box(seal, L - .015, L + .004, .675 + i * .025, .688 + i * .025, .71 - i * .08);
-    } else {
-      ink(fleet, .017, 1.535, -.65, seal, -.018);
-      box('#34383a', -L - .015, -L + .015, .94, 1.47, W - 1.04);
-      for (let i = 0; i < 7; i++) box('#9a9c96', -L - .025, -L, .98 + i * .071, 1.004 + i * .071, W - 1.11);
-      box('#5c6161', -L - .012, -L + .01, 1.52, 1.54, .18);
-    }
-  }
 }
 
 function roofPlant(b: VehicleBuilder, L: number, W: number, roof: number, small: boolean, street: boolean) {
@@ -175,10 +146,11 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
   box('#383c3d', -L + .15, L - (bonnet ? .291 : .15), .30, .435, W - .64);
   box('#626463', rear, front, .40, .444, W - .36);
   rounded(bonnet ? '#315398' : ivory, -L + .155, bonnet ? front + .108 : L - .18, top, roof, W, [.31, .18], .065);
-  if (bonnet) minibusTail(b, L, W, red);
-  else endCap(b, L, W, -1, top, roof, red, street);
-  if (bonnet) minibusCab(b, L, W, red, axles[1]);
-  else endCap(b, L, W, 1, top, roof, red, street);
+  if (bonnet) {
+    minibusTail(b, L, W, red);
+    minibusCab(b, L, W, red, axles[1]);
+  } else if (street) cityBusEnds(b, L, W, red);
+  else for (const end of [-1, 1]) simpleEndCap(b, L, W, end, top, roof, red);
   roofPlant(b, L, W, roof, small, street);
 
   for (const side of [-1, 1]) {
@@ -219,7 +191,7 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
       }
       start = end + 1.26;
     }
-    if (!bonnet) box(red, rear, front, roof - .11, roof - .045, .04, edge);
+    if (!street) box(red, rear, front, roof - .11, roof - .045, .04, edge);
     for (const axle of axles) {
       if (street && !(bonnet && axle > 0)) {
         const arch = new THREE.RingGeometry(archRadius - .025, archRadius, 24, 1, 0, Math.PI);
@@ -232,10 +204,14 @@ export function buildBus(b: VehicleBuilder, length: number, W: number, red: stri
       }
     }
     if (street && !small) {
-      const arm: Point3 = [front - .19, top - .04, edge], tip: Point3 = [front + .31, top - .13, edge + side * .29];
-      add(strut(arm, tip, .028), seal, 0, 0, 0);
-      rounded(seal, tip[0] - .065, tip[0] + .075, tip[1] - .35, tip[1] + .018, .161, .04, .024, tip[2]);
-      box('#9caeaf', tip[0] - .068, tip[0] - .061, tip[1] - .306, tip[1] - .046, .118, tip[2]);
+      const [backWheel, frontWheel] = axles;
+      for (const [a, b] of [[rear, backWheel - .579], [backWheel + .579, frontWheel - .579], [frontWheel + .579, front]]) {
+        box('#33393a', a, b, .318, .392, .067, edge - side * .056);
+      }
+      box(seal, rear, front, top - .015, top + .043, .039, edge);
+      for (const d of doors) {
+        if (side > 0) rounded(seal, d - .342, d + .342, top + .056, top + .128, .102, .042, 0, edge);
+      }
     }
   }
   for (const d of doors) entrance(b, d, z, top, street);
@@ -285,12 +261,12 @@ function steelWheel({ add }: VehicleBuilder, axle: number, W: number, rear: bool
       const g = new THREE.LatheGeometry(profile.map(([r, depth]) => new THREE.Vector2(r * scale, depth * scale)), radius < .5 ? 20 : 24);
       add(g.rotateX(side * Math.PI / 2), colour, axle, radius, face + side * offset * scale);
     };
-    const tyre: [number, number][] = [[.295, -.26], [.443, -.26], [.487, -.237], [.50, -.195],
-      [.50, -.071], [.492, -.038], [.466, -.010], [.412, .003], [.337, .007], [.295, -.002]];
-    turn(tyre, '#26292a');
-    if (rear) turn(tyre, '#26292a', -.285);
+    const tyre: [number, number][] = [[.295, -.26], [.459, -.26], [.492, -.235], [.50, -.212],
+      [.50, -.036], [.478, -.01], [.427, .002], [.309, -.003]];
+    turn(tyre, '#303233');
+    if (rear) turn([[.295, -.26], [.478, -.26], [.5, -.224], [.5, -.038], [.476, 0], [.313, 0]], '#252727', -.285);
     turn([[.318, -.014], [.317, .010], [.299, .023], [.278, .020], [.262, -.014],
-      [.225, -.056], [.17, -.066], [.119, -.039], [.11, -.018]], '#acafa9');
+      [.225, rear ? -.086 : -.046], [.17, rear ? -.107 : -.061], [.119, -.039], [.11, -.018]], '#9b9d99');
     turn([[.12, -.055], [.12, -.014], [.10, rear ? .081 : .013], [0, rear ? .09 : .02]], '#747b7b');
     for (let i = 0; i < 10; i++) {
       const a = i * Math.PI / 5;
@@ -299,7 +275,7 @@ function steelWheel({ add }: VehicleBuilder, axle: number, W: number, rear: bool
         if (side < 0) g.rotateY(Math.PI);
         add(g, tint, axle + scale * orbit * Math.cos(angle), .5 * scale + scale * orbit * Math.sin(angle), face + side * depth * scale);
       };
-      disc(.033, .214, a, -.042, '#353a3c');
+      disc(.033, .214, a, rear ? -.069 : -.038, '#353a3c');
       disc(.0155, .146, a + .31, -.034, '#d0cec3');
     }
   }
@@ -307,6 +283,12 @@ function steelWheel({ add }: VehicleBuilder, axle: number, W: number, rear: bool
 
 function saloon(b: VehicleBuilder, rear: number, front: number, W: number, top: number, doors: number[], axles: number[]) {
   const { box, add, panel } = b, railHeight = top - .13;
+  const driver = front - .66;
+  box('#3a4040',driver-.347,driver+.488,.438,.712,.731,-W*.25);
+  box('#616b69',driver-.173,driver+.171,.71,.874,.326,-W*.25);
+  box('#303536',driver-.282,driver+.216,.869,.927,.471,-W*.25);
+  add(strut([driver-.411, .443, -.073],[driver-.411, railHeight, -.073],.023,8),rail,0,0,0);
+  add(strut([driver-.411, 1.224, -.073],[driver+.245, 1.224, -.073],.021,8),rail,0,0,0);
   // Raised engine compartment and wheel boxes under the seats. The aisle and
   // the standing space opposite the middle entrance stay at boarding height.
   box('#696963', rear, rear + .87, .44, 1.23, W - .15);

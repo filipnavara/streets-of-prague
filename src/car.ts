@@ -2018,16 +2018,16 @@ export class Car {
 // A line board: the number big on the left and where the bus is going, in amber on
 // black, one small texture per line and direction (there are only ever a few buses).
 const boards = new Map<string, THREE.MeshBasicMaterial>();
-function boardMaterial(ref: string, to: string, front = false) {
-  const k = `${front}|${ref}|${to}`;
+function boardMaterial(ref: string, to: string, front = false, rear = false) {
+  const k = `${front}|${rear}|${ref}|${to}`;
   let m = boards.get(k);
   if (m) return m;
   const cv = document.createElement('canvas');
-  cv.width = 512;
+  cv.width = rear ? 176 : 512;
   cv.height = 64;
   const g = cv.getContext('2d')!;
   g.fillStyle = '#0c0c0c';
-  g.fillRect(0, 0, 512, 64);
+  g.fillRect(0, 0, cv.width, 64);
   g.fillStyle = '#ffb020';
   g.textBaseline = 'middle';
   if (to) {
@@ -2039,7 +2039,7 @@ function boardMaterial(ref: string, to: string, front = false) {
   } else {
     g.textAlign = 'center';
     g.font = 'bold 58px sans-serif';
-    g.fillText(ref, 256, 35, 480);
+    g.fillText(ref, cv.width / 2, 35, cv.width - 22);
   }
   // Gaps between the amber LEDs disappear into the lettering at a distance.
   g.fillStyle = 'rgba(12,12,12,.32)';
@@ -2085,7 +2085,9 @@ const boardPlacement = (type: 'bus' | 'minibus', street = false) => {
   // On the roof between the hatch and the front, lying flat, reading from the front.
   const flat = new THREE.Matrix4().compose(new THREE.Vector3(roofBoardX, roof + 0.005, 0),
     new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, -Math.PI / 2, 0, 'YXZ')), new THREE.Vector3(small ? 1.8 : 2.2, small ? 0.9 : 1.1, 1));
-  return { boards: [front, side], roof: flat };
+  const rear = m.clone().compose(new THREE.Vector3(-spec.L / 2 + .003, 2.645, 0),
+    q.clone().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2), s.clone().set(.668, .256, 1));
+  return { boards: [front, side], roof: flat, rear };
 };
 const BOARD_AT = { bus: boardPlacement('bus'), minibus: boardPlacement('minibus'), bonnet: boardPlacement('minibus', true) };
 
@@ -2556,6 +2558,7 @@ export class CarPool {
           this.board(nb++, boardMaterial(ref, c.line!.to, true), d.matrix, at.boards[0]);
           this.board(nb++, boardMaterial(ref, c.line!.to), d.matrix, at.boards[1]);
           this.board(nb++, roofMaterial(ref), d.matrix, at.roof);
+          if (k === 'bus|fitted') this.board(nb++, boardMaterial(ref, '', false, true), d.matrix, at.rear);
         }
       });
       for (let i = 0; i < pages.length; i++) {

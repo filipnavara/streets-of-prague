@@ -2884,7 +2884,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   you can see the validator at the entrance, the driver's glazed partition
   and the raised seats over the wheels. The close minibus is a short-bonnet
   conversion with a raked windscreen and a blue roof. Its driver and displays
-  sit further back. From above, the route number sits ahead of the roof fans.
+  sit further back. A nearby full-size bus also shows its line number in amber
+  above the rear window. From above, the route number sits ahead of the roof fans.
 - **Bus timetables.** The departure board at a bus stop shows the next scheduled boarding
   departure per line at that platform alongside countdowns for simulated buses approaching
   the stop. Schedules use representative weekday, Saturday and Sunday service in game time.

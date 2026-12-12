@@ -53,6 +53,7 @@ for (const [type, spec] of Object.entries(commercialSizes)) {
     root.userData.doorCentres = busDoors(spec.L);
     root.userData.displays = {
       front: [boardX, (top + roof) / 2, 0, spec.W - .64, roof - top - .06],
+      rear: small ? undefined : [-spec.L / 2 + .003, 2.645, 0, .668, .256],
       side: [sideBoardX, sideBoardY, spec.W / 2 + .029, small ? 1.35 : 2, .28],
       roof: [roofBoardX, roof + .005, 0, small ? 1.8 : 2.2, small ? .9 : 1.1],
     };

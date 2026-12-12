@@ -39,10 +39,13 @@ for (const type of ['bus', 'minibus']) {
   const baseline = meshes.map(b => b.matrix.clone());
   pool.prepare([{type}]);
   pool.render([c], null, 0, undefined, true, { x: c.x, z: -c.y });
+  const rear = pool.boards[3];
+  check(!!rear?.visible === (type === 'bus'), type + ': rear number only on a fitted full-size bus');
   const shifted = meshes[0].matrix.elements[12] - baseline[0].elements[12];
   check(type === 'minibus' ? shifted < -1 : Math.abs(shifted) < .001, type + ': front sign follows its cab');
   check(meshes.every((b, i) => b.visible && b.material === materials[i]), type + ': same route in both views');
   pool.render([c]);
+  check(!rear?.visible, type + ': no extra overhead board');
   check(meshes.every((b, i) => b.matrix.equals(baseline[i])), type + ': overhead placement restored');
   const create = document.createElement;
   let canvases = 0;
