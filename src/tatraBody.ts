@@ -2,14 +2,9 @@
 // cross sections, including the roll under the belt and the roof shoulders.
 import { BufferGeometry, Float32BufferAttribute } from 'three';
 import type { TramLayout } from './tramStreetModel.ts';
+import { panelGrid, type Parts, type Point } from './tramPanels.ts';
 
-type Point = [number, number, number];
 type Surface = (u: number, y: number, outset: number) => Point;
-type Parts = {
-  add: (g: BufferGeometry, colour?: string, glow?: number, pane?: boolean) => void;
-  box: (x: number, y: number, z: number, a: number, b: number, c: number, colour: string, glow?: number) => void;
-  rod: (a: Point, b: Point, r: number, colour: string, glow?: number, end?: number, sides?: number) => void;
-};
 const red = '#cc1c22', ivory = '#f0dfb8', rubber = '#242623', rim = '#b7b7aa', steel = '#565b58';
 // Height above the track, half-width, reach beyond the end of the saloon.
 const sections: Point[] = [
@@ -38,20 +33,7 @@ export function tatraEnd(s: number, y: number, z: number) {
 }
 
 export function tatraBody(l: TramLayout, { add, box, rod }: Parts) {
-  // Share vertices along each curve. At a paint break the matching tangents
-  // on either side keep a continuous reflection along the tram.
-  function patch(at: (u: number, v: number) => Point, cols: number, rows: number, colour?: string, light = 0) {
-    const pos: number[] = [], indices: number[] = [];
-    for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
-      const k = pos.length / 3;
-      pos.push(...at(i, j));
-      if (i && j) indices.push(k - cols - 2, k - cols - 1, k, k - cols - 2, k, k - 1);
-    }
-    const g = new BufferGeometry();
-    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-    g.setIndex(indices); g.computeVertexNormals();
-    add(g, colour, light, !colour);
-  }
+  const patch = panelGrid(add);
   // Developed coordinates on the panels, in metres along the straight side
   // and fractions of a quadrant around the two ends.
   function band(at: Surface, a: number, b: number, rows: number[], colour?: string, d = 0, steps = 1) {

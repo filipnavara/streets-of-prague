@@ -477,6 +477,9 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 - `cars/build.py`, `trams/build.py`, `figures/build.py` build the cars, trams, people
   and bikes (`public/cars.glb`, `public/trams.glb`, `public/figures.glb`) in Blender
   from code. No outside models are used.
+- The Škoda 15T4 street model follows the late Prague series. The cab profile and
+  fairings were drawn from [9213 beside 9326 and the delivery of 9450](https://mhd86.cz/2019/02/05/flotila-tramvaji-skoda-15t-pro-prahu-je-kompletni-dpp-prevzal-250-vuz/).
+  The three-lamp recesses follow the [front detail in Metro’s photo gallery](https://www.metro.cz/praha/barevnost-nove-tramvaje-budi-rozpaky-sedacky-a-wi-fi-se-libi.A150831_170903_co-se-deje_hyr/foto).
 - The Tatra T3R.P street body, window seals and folding doors are original geometry.
   References include the [DPP training manual, page 15](https://www.prazsketramvaje.cz/obrazky/stahuj/testy/ucebnice_t3.pdf#page=15)
   and the photos of [car 7174 in red and cream](https://www.tram-bus.cz/mhd-praha/tramvaje/linky-tramvaji/denni/linka-6)

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { alfaEnd, alfaWidth, forCityAlfa } from './forCityAlfa.ts';
 import { tatraBody, tatraEnd, tatraWidth } from './tatraBody.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -29,6 +30,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   const body: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], displays: THREE.BufferGeometry[] = [];
   const digits: THREE.BufferGeometry[] = [];
   const n = length / 2, w = l.width / 2, classic = kind === 'T3', old = classic || kind === 'KT8';
+  const alfa = kind === '15T';
   const floor = classic ? .86 : kind === 'KT8' && index !== 1 ? .78 : l.bottom + .11;
   const black = '#262a2a', sill = '#83908e', cream = classic ? '#d7c9ae' : '#c9cbc6';
   let doorMove: ((x: number, z: number, y: number) => Pair) | undefined;
@@ -56,7 +58,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   }
   function rod(a: XYZ, b: XYZ, r: number, colour: string, glow = 0, end = r, sides = 8) {
     const v = new THREE.Vector3(...a), axis = new THREE.Vector3(...b).sub(v), d = axis.length();
-    const g = new THREE.CylinderGeometry(end, r, d, sides, 1, classic && r <= .027);
+    const g = new THREE.CylinderGeometry(end, r, d, sides, 1, (classic || alfa) && r <= .027);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, axis.normalize()));
     v.addScaledVector(axis, d / 2); add(g.translate(v.x, v.y, v.z), colour, glow);
   }
@@ -64,15 +66,19 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
     // Only the pantograph and electrical equipment carry over from the distant mesh.
     for (const g of source.opaque) if (g.name === 'Metal' || g.name === 'Pan') add(g);
     tatraBody(l, { add, box, rod });
+  } else if (alfa) {
+    for (const g of source.opaque) if (['Metal', 'Pan'].includes(g.name)) add(g);
+    forCityAlfa(n, l, { add, box, rod });
   } else {
     for (const g of source.opaque) add(g);
     for (const g of source.glass) add(g, undefined, 0, true);
   }
-  const sideZ = (y: number) => classic ? tatraWidth(y) : w - l.tumble * THREE.MathUtils.clamp((y - l.glass[0]) / (l.eave - l.glass[0]), 0, 1);
+  const sideZ = (y: number) => classic ? tatraWidth(y) : alfa ? alfaWidth(y) : w - l.tumble * THREE.MathUtils.clamp((y - l.glass[0]) / (l.eave - l.glass[0]), 0, 1);
   // Invert the builder's rounded plan section to find the front surface at a given
   // width. The windscreen and headlamps follow its rake, including around the corners.
   const endX = (s: number, y: number, z: number) => {
     if (classic) return tatraEnd(s, y, z);
+    if (alfa && l.ends[s > 0 ? 0 : 1][0] !== 'joint') return alfaEnd(n, s, y, z);
     const [, r, [from, depth, to, power]] = l.ends[s > 0 ? 0 : 1];
     const reach = Math.max(0, Math.abs(z) * w / sideZ(y) - (w - r));
     const d = r - Math.sqrt(Math.max(0, r * r - reach * reach));
@@ -126,11 +132,11 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   for (let i = 0; i < ix.count; i += 3) { const b = ix.getX(i + 1); ix.setX(i + 1, ix.getX(i + 2)); ix.setX(i + 2, b); }
   backGeo.translate(-.014, -.012, 0); backGeo.computeVertexNormals();
   const chair = (x: number, z: number, dir: number, driver = false) => {
-    const y = floor + (driver ? .43 : .33), a = dir < 0 ? Math.PI : 0;
+    const y = floor + (driver ? (alfa ? .74 : .43) : .33), a = dir < 0 ? Math.PI : 0;
     const tint = driver ? '#394447' : classic ? '#a95642' : kind === '15T' ? '#b79569' : kind === '52T' ? '#ab3646' : '#677a86';
     add(seatGeo.clone().rotateY(a).translate(x, y, z), tint, .57);
     add(backGeo.clone().rotateY(a).translate(x, y, z), old ? tint : '#464d4e', .44);
-    if (classic) {
+    if (classic || alfa) {
       box(x - .035 * dir, (floor + y + .073) / 2, z, .098, y + .073 - floor, .097, '#535857', .25);
       box(x - .025 * dir, y + .055, z, .249, .055, .271, '#6d6c61', .24);
       box(x - .025 * dir, y + .079, z, .349, .032, .37, tint, .34);
@@ -146,7 +152,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       chair(x, sz * (w - .29), 1);
       if (!classic && sz < 0 && j % 3 !== 1) chair(x, sz * (w - .72), 1);
     }
-    if (!classic) for (const [a, b] of l.windows) {
+    if (!classic && !alfa) for (const [a, b] of l.windows) {
       const lo = l.glass[0], hi = l.glass[1], mid = (a + b) / 2;
       // Rubber glazing channels and opening vent lights on the older cars.
       for (const y of [lo + .012, hi - .018]) box(mid, y, sz * (sideZ(y) + .006), b - a, .025, .023, black);
@@ -200,7 +206,7 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
               side(y) - pw * .5 * Math.abs(sin) - (x - cx) * sin + (z - side(y)) * cos];
           } else doorMove = (x, z) => [x + outer * pw * .95, z + .073];
         }
-        const panelBottom = classic ? 1.055 : Math.min(1.02, bottom + .38);
+        const panelBottom = classic ? 1.055 : alfa ? .538 : Math.min(1.02, bottom + .38);
         if (classic) {
           const stile = '#e2d5b6';
           const edge = cx + (j < 2 ? 1 : -1) * (pw / 2 - .006);
@@ -225,6 +231,11 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
           box(cx, top - .035, side(top), pw, .065, .052, black);
         }
         add(sheet((u, v) => { const y = panelBottom + v * (top - panelBottom - .055); return [cx + (u - .5) * (pw - .043), y, side(y)]; }, 1), undefined, 0, true);
+        if (alfa) {
+          box(cx, .786, side(.786), pw - .006, .081, .034, black);
+          for (const h of [1.01, 1.064]) box(cx, h, side(h), pw - .05, .016, .017, '#cbcfbe');
+          box(cx, .446, side(.446), pw - .025, .02, .064, '#bfbd98');
+        }
         if (!classic && j === 0) {
           const x = cx + pw * .32, y = 1.13, z = side(y);
           rod([x, y, z], [x, y, z + sz * .025], .055, '#c6aa42', .12);
@@ -238,9 +249,9 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   for (const s of [1, -1]) {
     const [end] = l.ends[s > 0 ? 0 : 1]; if (end === 'joint') continue;
     const cab = end === 'cab', bounds = l.endGlass[s > 0 ? 0 : 1], upper = bounds[1] ?? l.eave - .20;
-    const lower = bounds[0] ?? 1.3;
+    const lower = alfa ? 1.32 : bounds[0] ?? 1.3;
     const tip = (y: number, z: number, out = .016): XYZ => [endX(s, y, z) + s * out, y, z];
-    if (!classic) {
+    if (!classic && !alfa) {
       for (const z of [-w * .77, w * .77]) rod(tip(lower, z), tip(upper, z), .033, black);
       for (const y of [lower + .008, upper]) {
         for (let j = 0; j < 10; j++) {
@@ -250,7 +261,8 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       }
     }
     if (cab && index === 0) {
-      const centreY = classic ? 1.24 : kind === '52T' ? .66 : .70, hi = classic ? .183 : .095, wide = hi * .61;
+      const centreY = classic ? 1.24 : alfa ? 1.217 : kind === '52T' ? .66 : .70;
+      const hi = classic ? .183 : alfa ? .173 : .095, wide = hi * (alfa ? .89 : .61);
       for (let k = 0; k < 4; k++) digits.push(sheet((u, v) => tip(centreY + (v - .5) * hi, (2 - k - u) * wide * s, .026), 1));
     }
     if (cab) {
@@ -266,23 +278,27 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       rod([s * (n - 1.45), lower - .01, -.04], [s * (n - 1.49), lower + .17, -.04], .018, black);
       for (const z of [-.57, -.46, -.35]) box(s * (n - 1.51), lower + .065, z, .024, .042, .077, '#7d8e84', .35);
       box(s * (n - 1.85), floor + .38, -.54, .26, .73, .27, '#454a47', .25);
+      if (alfa) box(n - 1.386, floor + .155, 0, 1.241, .31, 1.86, '#444a49');
       chair(s * (n - 1.53), -.34, s, true);
-      if (index === 0 && s > 0) driver = [n - 1.54, floor + .51, -.34];
-      for (const z of (classic ? [-.44, .44] : [0])) {
+      if (index === 0 && s > 0) driver = [n - 1.54, floor + (alfa ? .82 : .51), -.34];
+      if (!alfa) for (const z of (classic ? [-.44, .44] : [0])) {
         const sweep = classic ? .36 : .65;
         rod(tip(lower + .02, z - .17, .037), tip(lower + .31, z + .07, .042), .014, black);
         rod(tip(lower + .22, z - sweep * .49, .047), tip(lower + .36, z + sweep * .51, .047), .016, '#303434');
       }
-      // Glazed partition behind the driver, with a solid waist below it.
-      box(s * (n - 1.98), floor + .43, -.21, .035, .86, l.width - .69, cream, .25);
-      const wall = s * (n - 1.97), base = floor + .86, top = l.eave - .20;
-      add(sheet((u, v) => [wall, base + (top - base) * v, -w + .19 + u * (w + .16)], 1), undefined, 0, true);
-      box(wall, top, -.21, .042, .039, l.width - .69, '#494d48');
-      box(wall, floor + .69, -.21, .045, .017, l.width - .70, '#929b92', .28);
-      for (const z of [-w + .18, .35]) rod([s * (n - 1.98), floor + .85, z], [s * (n - 1.98), l.eave - .16, z], .021, black);
+      // The Alfa has a full-height cab enclosure built into the shell.
+      if (!alfa) {
+        // Glazed partition behind the driver, with a solid waist below it.
+        box(s * (n - 1.98), floor + .43, -.21, .035, .86, l.width - .69, cream, .25);
+        const wall = s * (n - 1.97), base = floor + .86, top = l.eave - .20;
+        add(sheet((u, v) => [wall, base + (top - base) * v, -w + .19 + u * (w + .16)], 1), undefined, 0, true);
+        box(wall, top, -.21, .042, .039, l.width - .69, '#494d48');
+        box(wall, floor + .69, -.21, .045, .017, l.width - .70, '#929b92', .28);
+        for (const z of [-w + .18, .35]) rod([s * (n - 1.98), floor + .85, z], [s * (n - 1.98), l.eave - .16, z], .021, black);
+      }
     }
     if (cab || index > 0) {
-      const dy = classic ? 2.645 : upper - .16, dh = classic ? .19 : .278, dw = classic ? 1.13 : 1.48;
+      const dy = classic ? 2.645 : alfa ? 2.909 : upper - .16, dh = classic ? .19 : .278, dw = classic ? 1.13 : 1.48;
       const screen = (width: number, height: number, out: number) =>
         sheet((u, v) => tip(dy + (v - .5) * height, (.5 - u) * width * s, out));
       add(screen(dw + .072, dh + .072, .021), black);
@@ -292,7 +308,8 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   let headlamp: XYZ | undefined;
   for (const [x, wide, y, tail] of l.lamps) {
     if (index === 0 && x > 0 && !tail) headlamp = [endX(1, y, wide) + .064, y, wide];
-    if (classic) continue;
+    if (alfa && headlamp) headlamp = [endX(1, .941, .788) + .061, .941, .788];
+    if (classic || alfa) continue;
     const s = Math.sign(x), tint = tail ? '#a82e24' : '#e7dfc4';
     for (const side of [-1, 1]) {
       const z = side * wide, xx = endX(s, y, z);
@@ -333,11 +350,12 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
   }
   for (const [x, y] of l.mirrors) for (const sz of [-1, 1]) {
     const end = Math.sign(x), z = sz * (w + .16);
-    rod([x - .06 * end, y + .10, sz * (w - .035)], [x + .04 * end, y + .16, z], .020, black);
-    box(x + .04 * end, y + .05, z, .083, .225, .123, black);
-    box(x - .005 * end, y + .05, z, .009, .183, .10, '#969f9f');
+    const anchor = alfa ? endX(1, y + .1, w) - .042 : x;
+    rod([anchor - .06 * end, y + .10, sz * (w - .035)], [anchor + .04 * end, y + .16, z], .020, black);
+    box(anchor + .04 * end, y + .05, z, .083, .225, .123, black);
+    box(anchor - .005 * end, y + .05, z, .009, .183, .10, '#969f9f');
   }
-  for (const x of l.bogies) {
+  if (!alfa) for (const x of l.bogies) {
     if (classic) box(x, .345, 0, 1.78, .215, 1.28, '#353938');
     else box(x, .26, 0, 1.9, .28, l.width - .48, '#373b3b');
     for (const axle of [-.71, .71]) for (const sz of [-1, 1]) {
@@ -351,14 +369,14 @@ export function tramFittings(kind: string, index: number, length: number, l: Tra
       rod([x + axle, .29, z + sz * .087], [x + axle, .29, z + sz * .106], .17, '#64645d', 0, .13, 12);
     }
   }
-  if (l.joint) for (let j = 0; j < 5; j++) {
+  if (!alfa && l.joint) for (let j = 0; j < 5; j++) {
     const x = -n - l.joint * j / 4;
     for (const sz of [-1, 1]) box(x, (l.eave + l.bottom + .13) / 2, sz * (w - .085), .031, l.eave - l.bottom - .13, .052, '#444743');
   }
   // Side destination display, readable while standing beside the first entrance.
   if (classic || index === (kind === '14T' ? 1 : 0)) {
     const betweenDoors = kind === '14T', width = betweenDoors ? .68 : .98;
-    const cx = betweenDoors ? 0 : Math.min(n - 1.4, l.doors[0][0] - .73), y = l.glass[1] - .20, z = sideZ(y);
+    const cx = betweenDoors ? 0 : Math.min(n - 1.4, l.doors[0][0] - .73), y = alfa ? 2.493 : l.glass[1] - .20, z = sideZ(y);
     box(cx, y, z, width, .241, .049, '#262b28');
     displays.push(new THREE.PlaneGeometry(width - .055, .193).translate(cx, y, z + .027));
   }
