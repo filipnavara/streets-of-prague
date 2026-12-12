@@ -500,6 +500,19 @@ const STEP_FINE = 2; // m between a layer's points along a step, so the cut foll
 // split down to groundMax, as before.
 let flatMax = 0;
 const FLAT_TOLERANCE = 0.03; // m
+// Within DECK_EDGE of the outline of a deck with its street's own surfaces, the ground is
+// draped to DECK_TOLERANCE: the street's road runs onto the deck there at the terrain's
+// height, and the road's last triangle at Poděbradská, over the dip towards the hollow,
+// lay 1.7 cm under it: the ground's paving showed in a pale line between the two roads.
+const DECK_EDGE = 2, DECK_TOLERANCE = 0.005, DECK_FINE = 0.5; // m
+let deckEdge: ((x: number, y: number) => boolean) | null = null;
+function nearOutline(polys: Polygons) {
+  const on = onPolygons(polys), d = DECK_EDGE;
+  return (x: number, y: number) => {
+    const here = on(x, y);
+    return on(x + d, y) !== here || on(x - d, y) !== here || on(x, y + d) !== here || on(x, y - d) !== here;
+  };
+}
 function bender(pos: number[]) {
   const H = groundHeight!, at = sideOf;
   const heights = (x: number, y: number, side: number | false): [number, number, number] =>
@@ -516,9 +529,10 @@ function bender(pos: number[]) {
     const a = of(i), b = of(j), side = sideAt(i), ax = pos[i * 3], ay = -pos[i * 3 + 2], bx = pos[j * 3], by = -pos[j * 3 + 2];
     bent = false;
     for (const t of [0.5, 0.25, 0.75]) {
-      const h = heights(ax + (bx - ax) * t, ay + (by - ay) * t, side);
-      if (Math.abs(h[0] - (a[0] + (b[0] - a[0]) * t)) > FLAT_TOLERANCE || Math.abs(h[1] - (a[1] + (b[1] - a[1]) * t)) > FLAT_TOLERANCE
-        || Math.abs(h[2] - (a[2] + (b[2] - a[2]) * t)) > FLAT_TOLERANCE) { bent = true; break; }
+      const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, h = heights(x, y, side);
+      const tol = deckEdge?.(x, y) ? DECK_TOLERANCE : FLAT_TOLERANCE;
+      if (Math.abs(h[0] - (a[0] + (b[0] - a[0]) * t)) > tol || Math.abs(h[1] - (a[1] + (b[1] - a[1]) * t)) > tol
+        || Math.abs(h[2] - (a[2] + (b[2] - a[2]) * t)) > tol) { bent = true; break; }
     }
     said.set(key, bent);
     return bent;
@@ -803,6 +817,8 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays]) : null;
   doorFill = doorAt ? quads() : null;
   let lower: GroundLayer[];
+  const surfaced = levels.filter((l) => l.kind === 'bridge' && l.deckSurface).flatMap((l) => l.polys);
+  deckEdge = surfaced.length ? nearOutline(surfaced) : null;
   try {
     lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks }));
     if (doorFill?.idx.length) {
@@ -877,17 +893,24 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         // ground's colours keep none, and a slab just under the road was drawn over it.)
         groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off - DECK_END_SINK * (1 - lift); };
         const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
+        // (A deck with its street's own surfaces is draped by error, down to DECK_FINE
+        // where it bends: at its ends, where it follows the ground outside (and the curtain
+        // does, DECK_FINE apart), its road stood a centimetre over the curtain between
+        // corners 2 m apart, and the ground under it showed in a line.)
+        const deckMax = groundMax;
+        if (l.deckSurface) { flatMax = deckMax; groundMax = Math.min(deckMax, DECK_FINE); }
         upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface,
           [...(paintOn.get(k) || []), ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))], ends));
         groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off + DECK_FLOAT * lift; };
         upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
+        groundMax = deckMax; flatMax = 0;
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
         upper.push(...tunnelLayers(l.polys, box, masks[k], H, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H)));
       }
     });
-  } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; }
+  } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; deckEdge = null; }
   if (bores.length) {
     const index = new TunnelIndex(bores);
     for (const layer of lower) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
@@ -974,10 +997,12 @@ export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a:
 export const FASCIA = 1.2; // m: the deck's edge below its surface
 const END_FASCIA = 0.6; // m: the same where the deck meets the ground (deckSlab)
 const END_AT = 0.03; // m: where outside a deck's end its surface takes the ground's height (endHeight)
+const END_UNDER = 0.015; // m: how far under the ground there the end lies (endHeight)
 const END_OUT = 0.5, END_TUCK = 0.03; // m: where outside a deck's end the ground is read, and how far under it the face reaches
 export const PARAPET = 1.0; // m: the parapet above it
 export const PARAPET_W = 0.35;
 const CURTAIN_TOP = 0.002, CURTAIN_UNDER = 0.1, CURTAIN_STEP = 0.5; // m: a flush deck end's curtain in the depth, under its surface and past its slab (deckSlab)
+const DECK_COVERED = 0.97; // the share of a piece of a deck that its surfaces cover for it to need no paving under them
 const DECK_BASE = 0.03; // m: a surveyed deck's paving under its own surfaces (deckLayers)
 const DECK_END_SINK = 0.45; // m: a deck's slab under its surface at its ends (surface.ts's GROUND_DEPTH_DROP is 0.3)
 const DECK_FLOAT = 0.12, DECK_TAPER = 3; // m: what's on a deck over its slab, and over how far from its ends it comes down to it (builtGround)
@@ -988,12 +1013,14 @@ const endOffset = (t: number, h: number) => (Number.isFinite(t) && Math.abs(t - 
 // line itself (END_AT) when the ground half a metre out (END_OUT) is within DECK_MATCH:
 // the ground dips a few centimetres there towards the hollow under the deck, and read
 // half a metre out, the deck's road stood 4 cm over the street's, and the sky or the slab
-// showed through the lip.
+// showed through the lip. And a little under it (END_UNDER): the ground's layers lie a
+// centimetre or so off the terrain, and level with it, the tile's bottom paving showed in
+// a pale line between the two roads.
 function endHeight(T: HeightAt, H: HeightAt, x: number, y: number, ox: number, oy: number) {
   const h = H(x, y);
   if (endOffset(T(x + ox * END_OUT, y + oy * END_OUT), h) === 0) return 0;
   const at = T(x + ox * END_AT, y + oy * END_AT);
-  return Number.isFinite(at) && Math.abs(at - h) < DECK_MATCH ? at - h : 0;
+  return Number.isFinite(at) && Math.abs(at - h) < DECK_MATCH ? at - END_UNDER - h : 0;
 }
 // At a point of a deck: [lift, off]. `lift` is 0 on its ends (sides where it meets the
 // ground, filled in by deckSlab before the slab's top is made) and rises to 1 DECK_TAPER m
@@ -1155,7 +1182,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
       const at = (u: number) => {
         const p: Point2 = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], h = D(p[0], p[1]);
         const t = T(p[0] + ox * END_OUT, p[1] + oy * END_OUT), o = endHeight(T, D, p[0], p[1], ox, oy);
-        const top = h + o - kerbDepth(p[0], p[1]) - CURTAIN_TOP;
+        const top = h + o - CURTAIN_TOP;
         const low = Math.min(top - 0.01, (groundHeight ? groundHeight(p[0], p[1]) : h - DECK_END_SINK) - CURTAIN_UNDER);
         return { p, top, low, flush: o !== 0 || t === h };
       };
@@ -1262,6 +1289,19 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
 // `roads`: a car road runs on this deck in another tile (TileStructure.roads), so a piece of it
 // with none of its streets in this tile is paved like the rest (a corner of the tram ramp up to
 // Barrandov, beside K Barrandovu on the same level, was dark asphalt between paved tiles).
+// How much of a piece of a deck's outline `covered` takes, sampled a metre apart.
+function coveredShare(piece: Polygons[number], covered: (x: number, y: number) => boolean) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of piece[0]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const inside = onPolygons([piece]);
+  let n = 0, on = 0;
+  for (let x = x0 + 0.5; x < x1; x++) for (let y = y0 + 0.5; y < y1; y++) {
+    if (!inside(x, y)) continue;
+    n++;
+    if (covered(x, y)) on++;
+  }
+  return n ? on / n : 0;
+}
 function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false): GroundLayer[] {
   const out: GroundLayer[] = [];
   let order = -599;
@@ -1274,13 +1314,16 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
       ...(topOnly ? { topOnly } : {}), ...(exact ? { exact } : {}) });
   };
   const streets = edges.filter((e) => e.pts.length > 1);
-  // Under a deck with its street's own surfaces the paving lies a little lower (it
-  // fills what they don't cover, in maps built before they covered all of it):
-  // triangulated differently, it came through their road at the deck's ends.
+  // Under a deck with its street's own surfaces the paving fills only the pieces of the
+  // outline they leave bare (maps built before they covered all of it), a little lower:
+  // reaching a few centimetres past their road at the deck's end, it showed as a pale
+  // line across Poděbradská, and triangulated differently, it came through their road.
   const base = (color: string, pattern: string) => {
     const at = groundHeight;
+    const covered = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement, ...(surveyed.ballast ?? []), ...(surveyed.grass ?? [])]);
+    const bare = covered ? polys.filter((piece) => coveredShare(piece, covered) < DECK_COVERED) : polys;
     if (surveyed && at) groundHeight = (x: number, y: number) => at(x, y) - DECK_BASE;
-    try { add(polygons(polys), color, pattern, false, !!surveyed); } finally { groundHeight = at; }
+    try { add(polygons(bare), color, pattern, false, !!surveyed); } finally { groundHeight = at; }
   };
   if (streets.length) {
     base(COLORS.path, 'mosaic');
