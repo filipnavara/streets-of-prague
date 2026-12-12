@@ -369,7 +369,9 @@ class ChunkBuildTests(unittest.TestCase):
                                  (dtm_heights, "PACKAGES", self.root / "dtm" / "ZPS_OPL"),
                                  (dtm_heights, "LINES", self.root / "dtm" / "ZPS_KR"),
                                  (structures, "CACHE", cache),
-                                 (structures, "build", lambda *args, **kwargs: {})]:
+                                 (structures, "build", lambda *args, **kwargs: {}),
+                                 # (The fixture's shapefile is an empty file: nothing reads it.)
+                                 (structures, "ipr_decks", lambda *args, **kwargs: {})]:
             self.stack.enter_context(patch.object(obj, attr, value))
         bridge = cache / "mosty" / "mosty.shp"
         bridge.parent.mkdir()
