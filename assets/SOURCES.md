@@ -497,6 +497,10 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
   and [car 8281 at Masarykovo nádraží](https://www.bahnbilder.de/bild/tschechien~stadtverkehr~prag-praha-strasenbahn/760725/t3rp-8281-in-der-haltestelle-masarykovo.html).
 - The Schade 140 L (`cars/classic.py`) is an original rear-engined saloon inspired by
   the [Škoda 130 L after the 1983 facelift](https://www.skoda-storyboard.com/en/03-skoda-130-l/).
+- The delivery and long-distance lorries are original models inspired by
+  [a DAF LF refrigerated truck](https://www.kleyntrucks.com/en/vehicle/details/328082)
+  and [the Volvo FH Aero in TTV Group’s Czech fleet](https://www.volvotrucks.cz/cs-cz/news/press-releases/2024/jun/obnova-flotily-ttv-group.html).
+  Their registrations are fictional.
 - The Prairie Rancher pickup (`cars/rancher.py` and `cars/rancher_ends.py`) is an original crew-cab model.
   The [Ford F-150 SuperCrew short-bed specifications, page 5](https://media.ford.com/content/dam/fordmedia/North%20America/CA/2020/06/21_F-150_Tech_Specs_Final.pdf#page=5)
   informed the overall proportions and the dimensions of the load bed and wheel housings.

@@ -330,7 +330,21 @@ const checks = `(async () => {
         assert(pool.matrixOf(vehicle, new THREE.Matrix4()), type + ' accessory transform follows its active body');
       }
       const mesh = page(fitted);
-      assert(mesh.geometry.attributes.position.count > simple.geometry.attributes.position.count, type + ' fitted geometry');
+      // Indexed wheel and cab surfaces can have fewer distinct vertices than
+      // the triangle soup used at a distance. Compare submitted triangles.
+      const elements = g => (g.index ?? g.attributes.position).count;
+      assert(elements(mesh.geometry) > elements(simple.geometry), type + ' fitted geometry');
+      if (type === 'truck' || type === 'artic') {
+        const g = mesh.geometry;
+        assert(g.index && g.attributes.position.count < g.index.count, type + ' shares surface vertices');
+        assert(g.groups[0].count + g.groups[1].count === g.index.count, type + ' all faces rendered');
+        const pos = g.attributes.position;
+        let lowest = Infinity;
+        for (let i = 0; i < pos.count; i++) lowest = Math.min(lowest, pos.getY(i));
+        assert(Math.abs(lowest) < .001, type + ' tyres touch ground and no mudguard passes below it');
+        const masks = new Set(g.attributes.painted.array);
+        assert([1, 2, 4, 6, 8].every(mask => masks.has(mask)), type + ' has paint and four independent lamp zones');
+      }
       if (two) {
         assert(mesh.geometry.attributes.painted.array.some(value => value === 1), type + ' uses the rider’s paint');
       } else {

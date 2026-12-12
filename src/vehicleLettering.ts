@@ -6,6 +6,13 @@ export const GLYPHS: Record<string, string[]> = {
   O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
   Á: ['00010', '01110', '10001', '10001', '11111', '10001', '10001', '10001'],
   '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  '2': ['01110', '10001', '00001', '00010', '00100', '01000', '11111'],
+  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
+  '6': ['01110', '10000', '10000', '11110', '10001', '10001', '01110'],
+  '7': ['11111', '00001', '00010', '00010', '00100', '00100', '00100'],
+  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
   '5': ['11111', '10000', '10000', '11110', '00001', '00001', '11110'],
   H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
   A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
@@ -42,4 +49,14 @@ export function letteringGeometry(lines: string[], px: number) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(ink, 3));
   g.computeVertexNormals();
   return g;
+}
+
+// A fleet plate on a commercial vehicle. Keep a gap after the region code.
+export function fleetPlate(registration: string, end: number) {
+  const g = letteringGeometry([registration], .0107), vertices = g.attributes.position;
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i);
+    vertices.setX(i, x + (x < -.035 ? -.006 : .006));
+  }
+  return g.rotateY(end * Math.PI / 2);
 }

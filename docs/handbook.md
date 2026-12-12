@@ -2914,7 +2914,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   further than 6.5 km from the Old Town Square, the trunk and
   primary roads (the suburbs with the depots and warehouses); they never appear in the
   centre or in parking spaces, and one that turns onto another kind of street is removed.
-  They are slow to pick up speed and swing wide in the bends.
+  They are slow to pick up speed and swing wide in the bends. The refrigerated
+  lorry has a short day cab. The tractor has a tall sleeper and a curtain-sided
+  trailer. At street level the cabs share a section-based builder (`src/lorryCab.ts`).
+  The tractor and trailer carry different fixed registrations. Each lorry keeps
+  its original simplified body above the street-detail range.
 - **People and two-wheelers** are a small kit built in Blender from code
   (`assets/figures/build.py` → `public/figures.glb`): a low-poly person with a skeleton
   and clips for standing, walking, jogging, running, jumping, falling, getting up,

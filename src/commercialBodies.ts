@@ -4,6 +4,8 @@ import type { CarSpec } from './car.ts';
 import { boxBuilder, HEADLAMP, TAIL_LAMP } from './commercialGeometry.ts';
 import { GLYPHS, letteringGeometry } from './vehicleLettering.ts';
 import { buildBus } from './busBody.ts';
+import { lorryCab } from './lorryCab.ts';
+import { cargoFittings, haulageAxle, sideStrip } from './lorryRunningGear.ts';
 import { commercialCab } from './commercialCab.ts';
 import { ambulanceStreet } from './ambulanceStreet.ts';
 import { fireEngineStreet } from './fireEngineStreet.ts';
@@ -390,7 +392,7 @@ export function garbageGeometry(S: CarSpec, street = false): THREE.BufferGeometr
 // trailer. Both keep their cab paint from the traffic palette.
 export function truckGeometry(type: string, S: CarSpec, street = false): THREE.BufferGeometry {
   const paint = '#ffffff', glass = '#24333c', dark = '#2d3336', alloy = '#a8afaf';
-  const builder = boxBuilder(paint);
+  const builder = boxBuilder(paint, undefined, street);
   const { box, rounded, panel, add, roadWheel, done } = builder;
   const L = S.L / 2, W = S.W, artic = type === 'artic';
   const cab = L - (artic ? 2.65 : 1.96), top = artic ? 3.15 : 2.76;
@@ -399,22 +401,24 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
   const coldChain = artic ? null : letteringGeometry(['POLÁR'], 0.048);
   box(dark, -L + 0.07, artic ? bodyFront : cab, 0.66, cargoFloor, W - 0.85);
   box(dark, artic ? cab - 2.5 : cab - 0.5, L - 0.04, 0.43, 0.92, W - 0.64);
-  // Raked cab-over windscreen, recessed wheel arch and a separate roof fairing.
-  panel(paint, [[cab, 0.64], [frontAxle - 0.59, 0.64], [frontAxle - 0.49, 0.93],
-    [frontAxle - 0.29, 1.07], [frontAxle + 0.29, 1.07], [frontAxle + 0.49, 0.93],
-    [frontAxle + 0.59, 0.64], [L, 0.64], [L, 1.63], [cab, 1.63]], W - 0.09);
-  if (street) commercialCab(builder, cab + .04, L, W - .13, 1.62, top - .11, .32);
-  else panel(glass, [[cab + 0.04, 1.62], [L, 1.62], [L - 0.32, top - 0.11],
-    [cab + 0.04, top - 0.11]], W - 0.13);
-  rounded(paint, cab, L - 0.25, top - 0.19, top + 0.02, W - 0.07, 0.13, 0.08);
-  const fairing = artic ? 0.69 : 0.37;
-  panel(paint, [[cab + 0.06, top], [L - 0.48, top], [L - 0.80, top + 0.16],
-    [cab + 0.49, top + fairing], [cab + 0.06, top + fairing]], W - 0.29);
-  rounded('#515a5d', cab + 0.12, cab + 0.47, top + fairing - 0.005, top + fairing + 0.035, 0.76, 0.055);
-  rounded(dark, L - 0.20, L + 0.07, 0.37, 0.76, W - 0.07, 0.13);
-  box(dark, L - 0.02, L + 0.018, 0.81, 1.51, W - 0.66);
-  for (const y of [0.93, 1.11, 1.32]) box('#737d80', L + 0.018, L + 0.029, y, y + 0.037, W - 0.80);
-  box('#e8e7db', L + 0.064, L + 0.078, 0.46, 0.60, 0.53);
+  if (street) lorryCab(builder, L, cab, W, artic);
+  else {
+    // Raked cab-over windscreen, recessed wheel arch and a separate roof fairing.
+    panel(paint, [[cab, 0.64], [frontAxle - 0.59, 0.64], [frontAxle - 0.49, 0.93],
+      [frontAxle - 0.29, 1.07], [frontAxle + 0.29, 1.07], [frontAxle + 0.49, 0.93],
+      [frontAxle + 0.59, 0.64], [L, 0.64], [L, 1.63], [cab, 1.63]], W - 0.09);
+    panel(glass, [[cab + 0.04, 1.62], [L, 1.62], [L - 0.32, top - 0.11],
+      [cab + 0.04, top - 0.11]], W - 0.13);
+    rounded(paint, cab, L - 0.25, top - 0.19, top + 0.02, W - 0.07, 0.13, 0.08);
+    const fairing = artic ? 0.69 : 0.37;
+    panel(paint, [[cab + 0.06, top], [L - 0.48, top], [L - 0.80, top + 0.16],
+      [cab + 0.49, top + fairing], [cab + 0.06, top + fairing]], W - 0.29);
+    rounded('#515a5d', cab + 0.12, cab + 0.47, top + fairing - 0.005, top + fairing + 0.035, 0.76, 0.055);
+    rounded(dark, L - 0.20, L + 0.07, 0.37, 0.76, W - 0.07, 0.13);
+    box(dark, L - 0.02, L + 0.018, 0.81, 1.51, W - 0.66);
+    for (const y of [0.93, 1.11, 1.32]) box('#737d80', L + 0.018, L + 0.029, y, y + 0.037, W - 0.80);
+    box('#e8e7db', L + 0.064, L + 0.078, 0.46, 0.60, 0.53);
+  }
 
   // The reefer has smooth insulated panels; the semitrailer has a flexible
   // curtain with shallow vertical folds between the tension buckles.
@@ -431,7 +435,9 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
         const swell = Math.sin((u % 1) * Math.PI);
         for (const [y, bulge] of [[cargoFloor + 0.13 - 0.055 * swell, 0.042],
           [cargoFloor + 0.55, 0.097], [roof - 0.49, 0.035], [roof - 0.08, 0.012]]) {
-          fabric.push(x, y, edge + side * bulge * swell);
+          const tension = street ? .57 + .16 * Math.sin(u * 3.2) + .21 * Math.sin(u * .97 + y) : 1;
+          const skew = street ? Math.sin(u * 2.8 + y * .92) * .064 * Math.min(1, roof - y) * swell : 0;
+          fabric.push(x + skew, y, edge + side * bulge * swell * tension);
         }
         if (column === 0) continue;
         for (let row = 0; row < 3; row++) {
@@ -447,8 +453,16 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
       add(cloth, '#416883', 0, 0, 0);
       for (let i = 0; i < folds; i++) {
         const x = -L + 0.10 + i * pitch;
-        box(dark, x - 0.033, x + 0.033, 1.22, 1.57, 0.032, side * bodyWidth / 2);
-        box(alloy, x - 0.049, x + 0.049, 1.28, 1.36, 0.041, side * bodyWidth / 2);
+        if (street) {
+          const z = side * bodyWidth / 2;
+          sideStrip(add, dark, x - .033, x + .033, 1.22, 1.57, z);
+          sideStrip(add, alloy, x - .049, x + .049, 1.28, 1.36, z + side * .019);
+          sideStrip(add, '#44484a', x - .021, x + .021, 1.149, 1.335, z + side * .037);
+          box('#bac0c1', x - .041, x + .041, 1.133, 1.178, .052, z + side * .035);
+        } else {
+          box(dark, x - 0.033, x + 0.033, 1.22, 1.57, 0.032, side * bodyWidth / 2);
+          box(alloy, x - 0.049, x + 0.049, 1.28, 1.36, 0.041, side * bodyWidth / 2);
+        }
       }
     }
     for (let x = -L + 1.20; x < bodyFront - 0.28; x += 1.38) {
@@ -459,7 +473,11 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
     add(new THREE.CylinderGeometry(0.50, 0.50, 0.09, 12), dark, bodyFront - 0.26, 1.06, 0);
   } else {
     rounded('#e8e9df', bodyFront - 0.18, bodyFront + 0.39, roof - 0.71, roof - 0.03, W - 0.44, 0.12, 0.07);
-    for (let i = 0; i < 5; i++) box(dark, bodyFront + 0.38, bodyFront + 0.40, roof - 0.54 + i * 0.075,
+    if (street) {
+      box('#33393a', bodyFront + .391, bodyFront + .408, roof - .588, roof - .138, W - .71);
+      for (let i = 0; i < 6; i++) add(new THREE.BoxGeometry(.061, .031, W-.77).rotateZ(-.354), '#bbc1bc',
+        bodyFront + .41, roof - .55 + i * .074, 0);
+    } else for (let i = 0; i < 5; i++) box(dark, bodyFront + 0.38, bodyFront + 0.40, roof - 0.54 + i * 0.075,
       roof - 0.50 + i * 0.075, W - 0.76);
     // Paired condenser fans inside the shallow roof housing.
     rounded('#d4d8d4', bodyFront - 0.99, bodyFront - 0.01, roof, roof + 0.12, 1.65, 0.09, 0.04);
@@ -472,16 +490,18 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
   }
   for (const side of [-1, 1]) {
     const z = side * W / 2, boxEdge = side * bodyWidth / 2;
-    const pillar = artic ? 0.81 : 0.25;
-    box(paint, cab, cab + pillar, 1.59, top - 0.12, 0.08, z - side * 0.075);
-    panel(paint, [[L - 0.13, 1.63], [L, 1.63], [L - 0.32, top - 0.11],
-      [L - 0.44, top - 0.11]], 0.075, z - side * 0.075);
-    box(dark, cab + pillar + 0.10, cab + pillar + 0.36, 1.45, 1.51, 0.05, z - side * 0.04);
-    box(dark, L - 0.44, L - 0.36, top - 0.46, top - 0.40, 0.34, z + side * 0.07);
-    box(dark, L - 0.46, L - 0.32, top - 0.69, top - 0.31, 0.13, z + side * 0.22);
-    for (const y of [0.49, 0.71]) box(alloy, L - 0.52, L - 0.11, y, y + 0.04, 0.14, z - side * 0.025);
-    box(dark, cab + pillar + 0.01, cab + pillar + 0.035, 0.82, 1.60, 0.025, z - side * 0.04);
-    box(HEADLAMP, L - 0.02, L + 0.074, 0.62, 0.82, 0.35, side * 0.97);
+    if (!street) {
+      const pillar = artic ? 0.81 : 0.25;
+      box(paint, cab, cab + pillar, 1.59, top - 0.12, 0.08, z - side * 0.075);
+      panel(paint, [[L - 0.13, 1.63], [L, 1.63], [L - 0.32, top - 0.11],
+        [L - 0.44, top - 0.11]], 0.075, z - side * 0.075);
+      box(dark, cab + pillar + 0.10, cab + pillar + 0.36, 1.45, 1.51, 0.05, z - side * 0.04);
+      box(dark, L - 0.44, L - 0.36, top - 0.46, top - 0.40, 0.34, z + side * 0.07);
+      box(dark, L - 0.46, L - 0.32, top - 0.69, top - 0.31, 0.13, z + side * 0.22);
+      for (const y of [0.49, 0.71]) box(alloy, L - 0.52, L - 0.11, y, y + 0.04, 0.14, z - side * 0.025);
+      box(dark, cab + pillar + 0.01, cab + pillar + 0.035, 0.82, 1.60, 0.025, z - side * 0.04);
+      box(HEADLAMP, L - 0.02, L + 0.074, 0.62, 0.82, 0.35, side * 0.97);
+    }
     box(alloy, -L, bodyFront, roof - 0.10, roof + 0.025, 0.065, boxEdge);
     box(alloy, -L, bodyFront, cargoFloor - 0.05, cargoFloor + 0.09, 0.065, boxEdge);
     if (coldChain) {
@@ -501,17 +521,20 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
     const guardStart = -L + (artic ? 4.80 : 2.02), guardEnd = artic ? cab - 2.5 : cab - 0.09;
     for (const y of [0.53, 0.79]) box(alloy, guardStart, guardEnd, y, y + 0.075, 0.09, z - side * 0.12);
     for (const x of [guardStart + 0.13, guardEnd - 0.16]) box(dark, x, x + 0.08, 0.55, 1.12, 0.10, z - side * 0.19);
-    box(artic ? alloy : dark, guardEnd - 1.26, guardEnd - 0.10, 0.48, 1.01, 0.52, side * 0.76);
+    if (!street || artic) box(artic ? alloy : dark, guardEnd - 1.26, guardEnd - 0.10, 0.48, 1.01, 0.52, side * 0.76);
     // Rear door leaves, separate locking rods, handles and hinge straps.
     box('#cfd3cf', -L - 0.018, -L + 0.008, cargoFloor + 0.09, roof - 0.09, W / 2 - 0.10, side * W / 4);
-    box(alloy, -L - 0.055, -L - 0.018, cargoFloor + 0.13, roof - 0.14, 0.055, side * 0.39);
-    box(dark, -L - 0.076, -L - 0.047, 1.60, 1.66, 0.26, side * 0.48);
+    if (!street) box(alloy, -L - 0.055, -L - 0.018, cargoFloor + 0.13, roof - 0.14, 0.055, side * 0.39);
+    if (!street) box(dark, -L - 0.076, -L - 0.047, 1.60, 1.66, 0.26, side * 0.48);
     for (const y of [1.48, 2.28, roof - 0.34]) box(alloy, -L - 0.048, -L - 0.018, y, y + 0.065, 0.27, side * 1.05);
-    box(TAIL_LAMP, -L - 0.07, -L + 0.04, 0.80, 1.01, 0.30, side * 0.95);
+    if (!street) box(TAIL_LAMP, -L - 0.07, -L + 0.04, 0.80, 1.01, 0.30, side * 0.95);
   }
   box(dark, -L - 0.08, -L + 0.07, 0.44, 0.59, W - 0.18);
   // The twin tyres sit inside the cargo width with their steel rims outboard.
   const axles = artic ? [frontAxle, cab - 1.63, -L + 1.55, -L + 2.76, -L + 3.97] : [frontAxle, -L + 1.43];
-  for (const axle of axles) roadWheel(axle, W, axle !== frontAxle);
+  if (street) {
+    cargoFittings(builder, L, W, roof, bodyFront, artic);
+    axles.forEach((x, i) => haulageAxle(builder, x, W, i === 0 ? 'steer' : i === 1 ? 'drive' : 'trailer'));
+  } else for (const axle of axles) roadWheel(axle, W, axle !== frontAxle);
   return done();
 }
