@@ -2,7 +2,7 @@
 // is all a camera 100 m up can make out; from the pavement it reads as paint on the
 // ground. So round the eye, wherever your feet would sound grass (map/footing.ts), blades
 // stand on it: strips of photographed lawn grass (assets/grass/) as low cards, each
-// turned and leaning its own way, some 46 to a square metre close by and fewer further off.
+// turned and leaning its own way, up to 34 to a square metre close by and fewer further off.
 // (webgpu/streetGrass.ts draws them, in the lawn's colour and the season's.)
 //
 // The lawn is worked through a cell of 6 m at a time, the nearest first, in short frame slices, and
@@ -11,33 +11,14 @@
 
 import * as THREE from 'three';
 import { STREET_DETAIL } from './streetHedges.ts';
+import { GRASS_REACH, LAWN_CELL as CELL, lawnCell, lawnElements, type GrassGround } from './map/lawn.ts';
+export { GRASS_REACH, GRASS_FADE, GRASS_THIN, type GrassGround } from './map/lawn.ts';
 
-export const GRASS_REACH = 24, GRASS_FADE = 17; // m from the eye: where the last blades end, and begin to shrink
-export const GRASS_THIN = 5; // m: from here on fewer cards are drawn, each wider
-const CELL = 6; // m
-const PER_M2 = 46; // cards to a square metre
 const FORGET = 40; // m
 const SLICE_MS = 1;
 
 let material: (() => THREE.Material) | null = null, ready: { value: boolean } = { value: false };
 export const setGrassMaterial = (make: () => THREE.Material, isReady: { value: boolean }) => { material = make; ready = isReady; };
-
-export interface GrassGround {
-  grass: (x: number, y: number) => boolean; // whether it's grass there, in the open
-  height: (x: number, y: number) => number;
-}
-
-const hash = (x: number, y: number, salt: number) => {
-  const s = Math.sin(x * 127.1 + y * 311.7 + salt * 74.7) * 43758.5453;
-  return s - Math.floor(s);
-};
-// How long the grass is at a place (m): mown short over most of a lawn, longer in patches.
-const lengthAt = (x: number, y: number) => {
-  const i = Math.floor(x / 9), j = Math.floor(y / 9), fx = x / 9 - i, fy = y / 9 - j;
-  const a = hash(i, j, 3), b = hash(i + 1, j, 3), c = hash(i, j + 1, 3), d = hash(i + 1, j + 1, 3);
-  const k = a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-  return 0.14 + 0.2 * Math.max(0, k - 0.45) / 0.55;
-};
 
 export class StreetGrass {
   readonly group = new THREE.Group();
@@ -88,7 +69,12 @@ export class StreetGrass {
     } while (performance.now() < until);
     for (const [k, m] of this.cells) {
       const [i, j] = k.split(',').map(Number), d = Math.hypot((i + 0.5) * CELL - x, (j + 0.5) * CELL - y);
-      if (m) m.visible = d < GRASS_REACH + CELL;
+      if (m) {
+        const g = m.geometry;
+        const count = lawnElements(d, g.attributes.blade.array as Float32Array);
+        g.setDrawRange(0, count);
+        m.visible = count > 0;
+      }
       if (d > FORGET) {
         if (m) { this.group.remove(m); m.geometry.dispose(); }
         this.cells.delete(k);
@@ -97,29 +83,7 @@ export class StreetGrass {
   }
 
   private *build(i: number, j: number): Generator<void, THREE.Mesh | null> {
-    const g = this.ground!, at: number[] = [], corner: number[] = [], uv: number[] = [], blade: number[] = [], index: number[] = [];
-    let seed = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0 || 1;
-    const rand = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9 >>> 0) >>> 8) / 16777216;
-    for (let n = 0, all = Math.round(CELL * CELL * PER_M2); n < all; n++) {
-      if (n && n % 32 === 0) yield;
-      const x = (i + rand()) * CELL, y = (j + rand()) * CELL, turn = rand() * Math.PI, wide = 0.22 + 0.2 * rand(), tone = rand(), rank = rand(), u0 = rand();
-      // (Both ends of the card on grass, so no blade stands over a path's edge.)
-      const dx = Math.cos(turn) * wide / 2, dy = Math.sin(turn) * wide / 2;
-      if (!g.grass(x, y) || !g.grass(x + dx, y + dy) || !g.grass(x - dx, y - dy)) continue;
-      const tall = lengthAt(x, y) * (0.75 + 0.5 * rand()), v = at.length / 3;
-      const za = g.height(x - dx, y - dy), zb = g.height(x + dx, y + dy), zm = (za + zb) / 2;
-      // A card's four corners share its middle; `corner` is each one's place from there, and
-      // the top two lean a little to one side.
-      // (Leaning well over, one way or the other: seen from above a tuft then shows its face, not an edge.)
-      const lean = (rand() < 0.5 ? -1 : 1) * (0.2 + 0.45 * rand()) * tall;
-      for (const [side, up] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) {
-        at.push(x, zm, -y);
-        corner.push(side * dx - up * Math.sin(turn) * lean, (side < 0 ? za : zb) - zm - 0.015 + up * tall, -(side * dy + up * Math.cos(turn) * lean));
-        uv.push(u0 + (side > 0 ? wide / 0.55 : 0), up);
-        blade.push(tone, rank, tall);
-      }
-      index.push(v, v + 1, v + 2, v, v + 2, v + 3);
-    }
+    const { at, corner, uv, blade, index } = yield* lawnCell(i, j, this.ground!);
     if (!index.length) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));

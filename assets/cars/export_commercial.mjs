@@ -1,6 +1,5 @@
 // Bake the seven larger street vehicles. Node 24+ and ImageMagick 7.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +7,7 @@ import { Color, DoubleSide, Group, Mesh, MeshStandardMaterial, Uint16BufferAttri
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ambulanceGeometry, busGeometry, commercialSizes, fireStreetGeometry, garbageGeometry, truckGeometry } from '../../src/commercialBodies.ts';
 import { busDimensions, busDoors } from '../../src/busBody.ts';
-import { encode } from '../encode_glb.mjs';
+import { encode, withTexture } from '../encode_glb.mjs';
 
 const directory = process.argv[2];
 if (!directory) throw Error('Pass the destination directory for the assembled commercial vehicles');
@@ -16,30 +15,6 @@ const assets = fileURLToPath(new URL('../../public/', import.meta.url));
 assert.notEqual(resolve(directory), resolve(assets), 'Keep assembled vehicles outside the web asset directory');
 mkdirSync(directory, { recursive: true });
 const liveries = { ambulance: 'ambulance-livery.webp', fire: 'fire-appliance.webp' };
-
-// The web atlases are WebP. Embed the lossless PNG conversion in the same
-// binary buffer as the mesh so an importer needs no WebP extension or DOM.
-function withLivery(bytes, file) {
-  const png = execFileSync('magick', [join(assets, file), '-strip', 'png32:-'], { maxBuffer: 8 << 20 });
-  const input = Buffer.from(bytes);
-  const end = 20 + input.readUInt32LE(12);
-  const doc = JSON.parse(input.subarray(20, end));
-  const binary = input.subarray(end + 8);
-  assert(!doc.images && !doc.textures && doc.buffers.length === 1 && binary.length % 4 === 0);
-  doc.images = [{ mimeType: 'image/png', bufferView: doc.bufferViews.length }];
-  doc.bufferViews.push({ buffer: 0, byteOffset: binary.length, byteLength: png.length });
-  doc.textures = [{ source: 0 }];
-  doc.materials.find(m => m.name === 'Body').pbrMetallicRoughness.baseColorTexture = { index: 0 };
-  doc.buffers[0].byteLength = binary.length + png.length;
-  const padded = (b, fill = 0) => Buffer.concat([b, Buffer.alloc((4 - b.length % 4) % 4, fill)]);
-  const json = padded(Buffer.from(JSON.stringify(doc)), 32);
-  const bin = padded(Buffer.concat([binary, png]));
-  const header = Buffer.from(input.subarray(0, 20)), binHeader = Buffer.from(input.subarray(end, end + 8));
-  header.writeUInt32LE(28 + json.length + bin.length, 8);
-  header.writeUInt32LE(json.length, 12);
-  binHeader.writeUInt32LE(bin.length);
-  return Buffer.concat([header, json, binHeader, bin]);
-}
 
 for (const [type, spec] of Object.entries(commercialSizes)) {
   const g = type === 'fire' ? fireStreetGeometry(spec.color) : type === 'ambulance' ? ambulanceGeometry(spec, true)
@@ -111,7 +86,7 @@ for (const [type, spec] of Object.entries(commercialSizes)) {
   assert.equal(leaves.size, type === 'bus' ? 6 : type === 'minibus' ? 4 : 0);
   for (const leaf of leaves.values()) assert.equal(leaf.children.length, 2);
   const bytes = await encode(root);
-  const glb = liveries[type] ? withLivery(bytes, liveries[type]) : bytes;
+  const glb = liveries[type] ? withTexture(bytes, join(assets, liveries[type]), 'Body') : bytes;
   writeFileSync(join(directory, type + '.glb'), glb);
   console.log(type, triangles, 'triangles,', leaves.size, 'moving leaves,', glb.length, 'bytes');
 }

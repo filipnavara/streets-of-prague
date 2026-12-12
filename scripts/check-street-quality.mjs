@@ -4,6 +4,9 @@ import { createHash } from 'node:crypto';
 import './offline-city.mjs';
 import * as THREE from 'three';
 const { STREET_QUALITY, STREET_TIERS } = await import('../src/streetQuality.ts');
+const { lawnElements, grassLimit, LAWN_CELL } = await import('../src/map/lawn.ts');
+const { footSurfaces } = await import('../src/map/footing.ts');
+const { onPolygons } = await import('../src/map/geo.ts');
 const { StreetGrass, setGrassMaterial } = await import('../src/streetGrass.ts');
 const { streetTreeGeometry } = await import('../src/map/streetTree.ts');
 const { AutoTier, customFrom } = await import('../src/graphics.ts');
@@ -43,6 +46,17 @@ assert(visible(-40,0) && visible(0,40), 'nearby off-screen casters and headlight
 assert(!visible(-100,0) && !visible(0,200), 'distant cars behind and outside the expanded cone are skipped');
 assert(visible(0,200,Math.PI/2) && !visible(0,-100,Math.PI/2), 'turning the head rotates the view cone');
 
+// Cross-check the fast ground query against the original ray crossing,
+// including negative band boundaries, holes and overlapping surface types.
+const square = (x, y, d) => [[x,y], [x+d,y], [x+d,y+d], [x,y+d]];
+const parks = [[square(-15,-12,28), square(-8,-4,9)], [square(-5,-2,3)]];
+const roads = [[[[1,-8],[9,0],[1,8],[-1,0]]]], dirt = [[square(-8,-8,6)]];
+const footing = footSurfaces({ park:parks },{ pavement:roads, dirt });
+const onRoad = onPolygons(roads), onPark = onPolygons(parks), onDirt = onPolygons(dirt);
+for (let x = -17; x <= 17; x += .25) for (let y = -17; y <= 17; y += .25) {
+  assert.equal(footing(x,y), onRoad(x,y) ? 'hard' : onDirt(x,y) ? 'gravel' : onPark(x,y) ? 'grass' : 'hard');
+}
+
 const hash = createHash('sha256'), lawn = new StreetGrass();
 lawn.ground = { grass: (x, y) => Math.sin(x * .7) + Math.cos(y * .4) > .2, height: (x, y) => Math.sin(x * .1) * .3 + y * .02 };
 lawn.made = new THREE.MeshLambertMaterial();
@@ -54,11 +68,29 @@ for (const [i, j] of [[0, 0], [-2, 3], [4, -5]]) {
   const mesh = step.value;
   if (mesh) {
     for (const a of [mesh.geometry.index, ...Object.values(mesh.geometry.attributes)]) hash.update(new Uint8Array(a.array.buffer));
+    const { blade, position, corner } = mesh.geometry.attributes;
+    for (let k = 0; k < position.count; k += 4) {
+      if (k) assert(blade.getY(k) >= blade.getY(k-4), 'tuft ranks increase');
+      for (const root of [k, k+1]) {
+        const x = position.getX(root) + corner.getX(root), y = -position.getZ(root) - corner.getZ(root);
+        assert(lawn.ground.grass(x,y), 'grass roots stay on the lawn');
+        assert(Math.abs(lawn.ground.height(x,y) - position.getY(root) - corner.getY(root) - .012) < .0001);
+      }
+    }
+    const count = mesh.geometry.index.count;
+    assert.equal(lawnElements(0, blade.array), count);
+    assert.equal(lawnElements(32, blade.array), 0);
+    for (let d=0; d<31; d+=.25) {
+      const kept = lawnElements(d, blade.array);
+      assert(kept % 6 === 0 && kept <= count);
+      if (kept < count) assert(grassLimit(blade.getY(kept / 6 * 4)) < d - LAWN_CELL * Math.SQRT1_2,
+        'only fully faded cards can be skipped');
+    }
     mesh.geometry.dispose();
   } else hash.update('empty');
 }
-// Recorded from the original, synchronous builder: slicing must preserve every blade.
-assert.equal(hash.digest('hex'), 'fe50fd5deb432c9dc0ff11c60fcf9103a0b68f106709bc83bb41eef42bf03a90');
+// Pin the interleaved layout across positive and negative cells, including all attributes.
+assert.equal(hash.digest('hex'), '4097729973f8d88b5f4195a416f338b8bf7602d0235b689528fca7b0ba9389ef');
 lawn.made.dispose();
 
 setGrassMaterial(() => new THREE.MeshLambertMaterial(), { value: true });

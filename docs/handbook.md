@@ -3412,13 +3412,19 @@ record the measurements, merge decisions and pending landmark asset activation.
   generated, `assets/hedges/`). They are made a 20 m patch at a time as you come near
   and thinned with distance. A hedge a car has flattened loses them. The leaves are a
   hornbeam's whatever the hedge really is, and every cluster's place is made up.
-- **Grass from the street** (`src/streetGrass.ts`, `src/webgpu/streetGrass.ts`): in first
-  and third person on WebGPU (Medium and up, like the hedge leaves), blades stand on the
-  lawns within 24 m of you, wherever your feet would sound grass: short leaning cards of
-  photographed lawn grass (`assets/grass/`, generated), cut into single blades, in the
-  lawn's colour and the season's, bending with the wind and gone under snow. They are
-  made a 6 m cell at a time and thinned with distance. Where the grass is comes from
-  the map; the blades' places and lengths are made up.
+- **Grass from the street.** On Medium and up with WebGPU, the lawn within 24 m of
+  a street camera has short tufts, with longer patches and finer edges by the paths.
+  The blades bend in wind, follow the ground’s seasonal colour and disappear under snow.
+  The walker's surface check and the lawn both use the same polygon edges, grouped
+  in four-metre bands for quicker lookups (`src/map/footing.ts`).
+  The placement code in `src/map/lawn.ts` needs only a grass mask and a height
+  sampler. Each six-metre cell holds up to 1,224 cards ordered by fade distance.
+  `lawnElements` gives the number of indices to draw at a given distance from
+  the cell centre. The game skips the rest, including every card in overhead view.
+  Run `node assets/grass/export.mjs /tmp/park-lawn.glb` with ImageMagick 7 to
+  export a static sample with the cutout texture embedded. The geometry is in
+  metres with Y up. `_FADE_END` records each tuft’s cutoff distance. Wind and
+  seasonal colours are not baked into the sample.
 
 - **Walls from the street**: near walls get the shade and dirt that make a house stand on
   its pavement. Under every window sill and under the ground floor's cornice the plaster
