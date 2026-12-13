@@ -373,6 +373,9 @@ class ChunkBuildTests(unittest.TestCase):
         bridge = cache / "mosty" / "mosty.shp"
         bridge.parent.mkdir()
         bridge.touch()
+        # These empty files exercise source tracking. There are no deck
+        # polygons to read, and the .dbf only arrives later in this test.
+        self.stack.enter_context(patch.object(structures, "ipr_decks", return_value={}))
         # The two builds are compared byte for byte, and the index records when it was built.
         self.stack.enter_context(patch.object(layers.time, "gmtime", return_value=layers.time.gmtime(0)))
 

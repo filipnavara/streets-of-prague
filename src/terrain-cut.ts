@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import type { Point2, Polygons } from './map/geo.ts';
 
 const CELL = 16;
+// Integer key for the map's 16 m cells, looked up for every draped triangle.
+const cellKey = (x: number, y: number) => x * 65536 + y;
 const EPS = 1e-7; // m: only suppress numerical slivers
 interface Segment { a: Point2; b: Point2; nx: number; ny: number }
 
@@ -11,7 +13,7 @@ interface Segment { a: Point2; b: Point2; nx: number; ny: number }
 // visited; the height lattice and the rest of the ground keep their existing density.
 export class TerrainStepIndex {
   private segments: Segment[] = [];
-  private cells = new Map<string, number[]>();
+  private cells = new Map<number, number[]>();
   private seen: Uint32Array;
   private stamp = 0;
 
@@ -30,7 +32,7 @@ export class TerrainStepIndex {
         this.segments.push({ a, b, nx: -dy / len, ny: dx / len });
         for (let x = Math.floor(Math.min(a[0], b[0]) / CELL); x <= Math.floor(Math.max(a[0], b[0]) / CELL); x++) {
           for (let y = Math.floor(Math.min(a[1], b[1]) / CELL); y <= Math.floor(Math.max(a[1], b[1]) / CELL); y++) {
-            const key = `${x},${y}`;
+            const key = cellKey(x, y);
             const cell = this.cells.get(key);
             if (cell) cell.push(id); else this.cells.set(key, [id]);
           }
@@ -40,12 +42,51 @@ export class TerrainStepIndex {
     this.seen = new Uint32Array(this.segments.length);
   }
 
+  // The wall and the base layer must turn at the same points along a
+  // step. Even a perfectly cut base can leave daylight below a wall whose
+  // foot was sampled at a different spacing. Keep the actual cut positions
+  // from that first layer, keyed by the original outline segment.
+  private cuts = new Map<Segment, number[]>();
+  private collected = false;
+  collectBase(pos: number[], side: number[]) {
+    if (this.collected) return;
+    this.collected = true;
+    for (let i = 0; i < side.length; i++) {
+      if (!side[i]) continue; // at least one of the two sides has a label
+      const x = pos[3 * i], y = -pos[3 * i + 2];
+      for (const s of this.near(x - EPS, y - EPS, x + EPS, y + EPS)) {
+        const px = x - s.a[0], py = y - s.a[1];
+        if (Math.abs(px * s.nx + py * s.ny) > EPS) continue;
+        const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1];
+        const u = (px * dx + py * dy) / (dx * dx + dy * dy);
+        if (!(u > EPS && u < 1 - EPS)) continue;
+        const cuts = this.cuts.get(s);
+        if (cuts) cuts.push(u); else this.cuts.set(s, [u]);
+      }
+    }
+  }
+
+  stations(a: Point2, b: Point2) {
+    // When two terraces share an edge only one was indexed.
+    const match = (p: Point2, q: Point2) => Math.abs(p[0] - q[0]) < EPS && Math.abs(p[1] - q[1]) < EPS;
+    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+    for (const s of this.near(x - EPS, y - EPS, x + EPS, y + EPS)) {
+      const cuts = this.cuts.get(s);
+      if (!cuts) continue;
+      const forward = match(s.a, a) && match(s.b, b);
+      if (!forward && !(match(s.b, a) && match(s.a, b))) continue;
+      const sorted = (forward ? cuts : cuts.map(t => 1 - t)).sort((a, b) => a - b);
+      return [0, ...sorted.filter((t, i) => !i || t - sorted[i - 1] > EPS), 1];
+    }
+    return null;
+  }
+
   near(x0: number, y0: number, x1: number, y1: number) {
     if (++this.stamp > 0xffffffff) { this.seen.fill(0); this.stamp = 1; }
     const out: Segment[] = [];
     for (let x = Math.floor(x0 / CELL); x <= Math.floor(x1 / CELL); x++) {
       for (let y = Math.floor(y0 / CELL); y <= Math.floor(y1 / CELL); y++) {
-        for (const id of this.cells.get(`${x},${y}`) ?? []) {
+        for (const id of this.cells.get(cellKey(x, y)) ?? []) {
           if (this.seen[id] === this.stamp) continue;
           this.seen[id] = this.stamp;
           const s = this.segments[id];

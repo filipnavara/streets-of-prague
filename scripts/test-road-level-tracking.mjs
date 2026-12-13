@@ -6,6 +6,7 @@ import { Scene } from 'three';
 import ts from 'typescript';
 
 registerHooks({ load(url, context, next) {
+  if (url.endsWith('.json')) return next(url, { ...context, importAttributes: { type: 'json' } });
   if (!url.endsWith('.ts')) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(
     readFileSync(new URL(url), 'utf8').replaceAll('import.meta.env', '({})'),
@@ -35,7 +36,7 @@ const onDeck = (x) => x >= 20 && x < 60;
 function fixture(raws = [street({ levels: [[0, 0], [20, 1], [60, 0]] })], r = () => 0.5) {
   const graph = new DriveGraph(), edges = graph.add(raws);
   const tile = { levels: [level(1, onDeck, 10), level(2, onDeck, 12), level(-1, onDeck, -6)], grid: { at: () => 0 } };
-  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, terrainRevision: 1 });
+  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, facades: { stepAt: () => false }, terrainRevision: 1 });
   return { world, tile, traffic: new Traffic(graph, new Scene(), r, 0), edges };
 }
 
@@ -134,4 +135,31 @@ test('a bus placed on a routed line uses its mixed road span and keeps its heigh
   assert.equal(a.car.grounded, undefined);
   assert.equal(world.track(a.car), 1);
   assert.equal(a.car.gz, 10);
+});
+
+test('the first axle across a portal follows a reachable floor while the rear axle stays on the span', () => {
+  const { world, tile } = fixture();
+  tile.levels = [level(1, x => x < 20, 10), level(-1, x => x >= 20, 10.1), level(-2, () => true, 6)];
+  world.terrainAt = () => 23;
+  const car = { x: 19.5, y: 1, level: 1, gz: 10 };
+  assert.equal(world.groundFor(car, 20.5, 1), 10.1);
+  assert.equal(world.groundFor(car, 18.5, 1), 10);
+  assert.equal(car.level, 1);
+  car.x = 20.5;
+  assert.equal(world.groundFor(car, 19.5, 1), 10);
+  assert.equal(car.level, -1);
+  assert.equal(world.surfaceAt(20.5, 1, 15), 23, 'neither floor is reachable');
+  assert.equal(world.surfaceAt(20.5, 1), 23, 'no moving height hint');
+  assert.equal(world.groundFor({ ...car, grounded: true }, 19.5, 1), 23);
+});
+
+test('a tram under a bridge has no poles through the deck and the wire clears its underside', async () => {
+  const { overheadWires } = await import('../src/wires.ts');
+  const tracks = [[[0, 0], [60, 0]]], h = () => 10;
+  const open = overheadWires(tracks, [], h, h);
+  assert.ok(open.posts.length > 0);
+  const below = overheadWires(tracks, [], h, h, undefined, undefined, () => 15);
+  assert.equal(below.posts.length, 0);
+  const position = below.meshes[0].geometry.attributes.position;
+  for (let i = 0; i < position.count; i++) assert.ok(Math.abs(position.getY(i) - 14.9) < .001);
 });

@@ -33,6 +33,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import proj4 from 'proj4';
 import { execFileSync } from 'node:child_process';
 
 const argv = process.argv.slice(2), args = {}, pos = [];
@@ -225,7 +226,26 @@ for (const k of Object.keys(LIMIT)) {
 }
 const queue = places([...queueSet]);
 const all = places(findings.filter((f) => f.ratio >= 1));
-const link = (at) => `http://localhost:5191/?go&spot=${at[0]},${at[1]},0&tps`;
+// Multiple measurements and the reported-place checks can flag the
+// same defect. Rank the measured locations separately for scene review.
+const blocked = places(blocking.flatMap(b => b.f ? [b.f] : []));
+// Keep the checkers' metre approximation for comparisons with historical
+// reports. Invert it before projecting the same sample into the game.
+function sceneCoordinates([west, south, east, north]) {
+  const lat0 = (south + north) / 2, lon0 = (west + east) / 2, rad = Math.PI / 180;
+  const mLat = 111132.92 - 559.82 * Math.cos(2 * lat0 * rad);
+  const projection = proj4('EPSG:4326', `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +ellps=WGS84 +units=m`);
+  return ([lat, lon]) => {
+    const mLon = 111412.84 * Math.cos(lat * rad) - 93.5 * Math.cos(3 * lat * rad);
+    return projection.inverse([(lon - lon0) * mLon, (lat - lat0) * mLat]).reverse().map(v => +v.toFixed(7));
+  };
+}
+const gameAt = road.bbox_wgs84 && sceneCoordinates(road.bbox_wgs84);
+const link = (at) => {
+  const spot = gameAt ? gameAt(at) : at;
+  return `[${spot.join(', ')}](http://localhost:5191/?go&spot=${spot.join(',')},0&tps)`;
+};
+if (gameAt) for (const p of blocked) p.gameAt = gameAt(p.at);
 
 const summary = {};
 for (const k of Object.keys(LIMIT)) {
@@ -233,7 +253,7 @@ for (const k of Object.keys(LIMIT)) {
   summary[k] = { over: fs.length, car: fs.filter((f) => f.car).length };
 }
 const report = { area, built: road.built, pipeline: road.pipeline, terrainOptions: road.terrainOptions, coverage, summary,
-  placeCount: all.length, carPlaces: all.filter((p) => p.car).length, blocking: blocking.length,
+  placeCount: all.length, carPlaces: all.filter((p) => p.car).length, blocking: blocking.length, blockingPlaces: blocked.length,
   baseline: baseline ? { built: baseline.built, pipeline: baseline.pipeline } : null };
 
 // ---------- print ----------
@@ -254,15 +274,16 @@ out.push(`Places over a hard limit: ${all.length} (${all.filter((p) => p.car).le
 out.push('');
 if (baseline) {
   out.push(blocking.length ? `## Blocking (${blocking.length})` : '## Nothing blocks');
+  if (blocked.length) out.push(`${blocked.reduce((n, p) => n + p.findings.length, 0)} measurements at ${blocked.length} locations, plus any coverage or reported-place checks.`);
   for (const b of blocking) {
-    if (b.f) out.push(`- ${b.kind === 'new' ? 'NEW' : 'WORSE'} ${WHAT[b.f.measure]} ${fmt(b.f.measure, b.f.value)}${b.was ? ` (was ${fmt(b.f.measure, b.was)})` : ''}: ${b.f.hw} ${b.f.name || ''} (${b.f.id}) at [${b.f.at.join(', ')}](${link(b.f.at)})`);
+    if (b.f) out.push(`- ${b.kind === 'new' ? 'NEW' : 'WORSE'} ${WHAT[b.f.measure]} ${fmt(b.f.measure, b.f.value)}${b.was ? ` (was ${fmt(b.f.measure, b.was)})` : ''}: ${b.f.hw} ${b.f.name || ''} (${b.f.id}) at ${link(b.f.at)}`);
     else out.push(`- ${b.kind}: ${b.text}`);
   }
   const listed = notes.filter((n) => n.kind !== 'allowed');
   if (listed.length) {
     out.push('');
     out.push(`New or worse on footways and paths (listed, not blocking): ${listed.length}`);
-    for (const n of listed.slice(0, 20)) out.push(`- ${WHAT[n.f.measure]} ${fmt(n.f.measure, n.f.value)}: ${n.f.hw} ${n.f.name || ''} at [${n.f.at.join(', ')}](${link(n.f.at)})`);
+    for (const n of listed.slice(0, 20)) out.push(`- ${WHAT[n.f.measure]} ${fmt(n.f.measure, n.f.value)}: ${n.f.hw} ${n.f.name || ''} at ${link(n.f.at)}`);
   }
   out.push('');
 }
@@ -272,7 +293,7 @@ out.push('| # | worst | where | street | other findings here |');
 out.push('|---|---|---|---|---|');
 queue.slice(0, Number(args.list || 120)).forEach((p, i) => {
   const w = p.worst, others = [...new Set(p.findings.slice(1).map((f) => f.measure))].map((k) => WHAT[k]).join(', ');
-  out.push(`| ${i + 1} | ${WHAT[w.measure]} ${fmt(w.measure, w.value)} | [${w.at.join(', ')}](${link(w.at)}) | ${w.hw} ${w.name || ''} | ${others} |`);
+  out.push(`| ${i + 1} | ${WHAT[w.measure]} ${fmt(w.measure, w.value)} | ${link(w.at)} | ${w.hw} ${w.name || ''} | ${others} |`);
 });
 if (road.places?.length) {
   out.push('');
@@ -286,7 +307,7 @@ if (road.places?.length) {
 const text = out.join('\n');
 console.log(text);
 if (args.md) writeFileSync(args.md, text + '\n');
-if (args.save) writeFileSync(args.save, JSON.stringify({ ...report, queue: queue.map((p) => ({ at: p.at, worst: p.worst, measures: [...new Set(p.findings.map((f) => f.measure))] })), blockingItems: blocking }));
+if (args.save) writeFileSync(args.save, JSON.stringify({ ...report, queue: queue.map((p) => ({ at: p.at, gameAt: gameAt?.(p.at), worst: p.worst, measures: [...new Set(p.findings.map((f) => f.measure))] })), blockingQueue: blocked, blockingItems: blocking }));
 if (args['write-baseline']) {
   writeFileSync(args['write-baseline'], JSON.stringify({
     area, ...(args.version ? { version: String(args.version) } : {}), built: road.built, pipeline: road.pipeline, coverage, summary,
@@ -301,6 +322,6 @@ if (args['write-baseline']) {
   console.log(`\nBaseline written to ${args['write-baseline']} (${findings.length} findings).`);
 }
 if (blocking.length && !args.warn) {
-  console.error(`\nThe road gate blocks: ${blocking.length} new or worse place(s) on car streets. Fix them, add a reviewed place to ${allowFile}, or deploy with ROAD_GATE_ACCEPT="reason".`);
+  console.error(`\nThe road gate blocks: ${blocking.length} blocking checks. Fix them, add a reviewed place to ${allowFile}, or deploy with ROAD_GATE_ACCEPT="reason".`);
   process.exit(1);
 }

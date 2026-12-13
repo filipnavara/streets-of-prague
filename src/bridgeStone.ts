@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import { CAP_START, CAP_END, STONE_REPEAT, stoneFoot } from './map/wallPanels.ts';
 import type { Bounds, Point2 } from './map/geo.ts';
 import type { Bridge } from './statues.ts';
 import type { GroundLayer } from './surface.ts';
@@ -59,10 +59,9 @@ export function finishBridgeStone(layers: GroundLayer[], bridge: Bridge, box: Bo
         const vertex = i + j, pos = vertex*3;
         // The bridge runs east-south-east. A fixed station keeps the individual
         // blocks continuous through tile seams and small bends in the wall.
-        uv[vertex*2] = (p[pos]*.966 + p[pos+2]*.259) / 5.8;
+        uv[vertex*2] = (p[pos]*.966 + p[pos+2]*.259) / STONE_REPEAT;
         const height = j === 0 || j === 3 || j === 5 || j === 6 ? ah : bh;
-        uv[vertex*2+1] = j >= 8 ? (j < 10 ? .803 : .978)
-          : .070 + THREE.MathUtils.clamp((p[pos+1]-height+1.2)/2.2,0,1)*.691;
+        uv[vertex*2+1] = j >= 8 ? (j < 10 ? CAP_START : CAP_END) : stoneFoot(height + 1 - p[pos+1]);
       }
     }
   }
@@ -112,25 +111,4 @@ export function nearestRailFoot(x: number, y: number, rails: Iterable<RailSegmen
     if (d < best) { best = d; foot = [px, py, ah+t*(bh-ah)]; }
   }
   return foot;
-}
-
-let stone: THREE.Texture | undefined;
-export function bridgeStoneMap() {
-  if (stone) return stone;
-  const initial = document.createElement('canvas');
-  // Keep the allocation the same size through the first GPU upload. Some
-  // WebGPU backends retain a one-pixel allocation when only the image changes.
-  initial.width = 1024; initial.height = 512;
-  const ctx = initial.getContext('2d')!;
-  ctx.fillStyle = '#8e8b84'; ctx.fillRect(0,0,initial.width,initial.height);
-  const texture: THREE.Texture = new THREE.Texture(initial);
-  stone = texture;
-  texture.needsUpdate = true;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.anisotropy = 4;
-  new THREE.ImageLoader().load(import.meta.env.BASE_URL + 'charles-sandstone.webp', image => {
-    ctx.drawImage(image, 0, 0); texture.needsUpdate = true;
-  });
-  return texture;
 }

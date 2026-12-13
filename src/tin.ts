@@ -6,6 +6,7 @@
 // ?area=walls-tin has the same as JSON in tin/<k>.json.
 import Delaunator from 'delaunator';
 import Constrainautor from '@kninnug/constrainautor';
+import type { TerrainFit } from './terrain-banks.ts';
 import { WATER } from './terrain.ts';
 
 export const TIN_FORMAT = 1;
@@ -51,6 +52,7 @@ export function decodeTin(buf: ArrayBuffer, box: [number, number, number, number
 
 // What a worker gets (structured clone): the built triangles and the points' heights.
 export interface TinMesh {
+  fit?: TerrainFit;
   box: [number, number, number, number];
   coords: Float64Array; tri: Uint32Array; labels: Int32Array;
   first: Uint32Array; side: Int32Array; height: Float32Array; // point i's sides and heights: first[i] to first[i + 1]
@@ -235,12 +237,13 @@ export function tinSampler(m: TinMesh, ref: number, fallback: (x: number, y: num
   // can lie in a triangle of the other, whose corners off the line have only its own
   // heights, and the wall's top took a mix of both.)
   const NEAR = 0.5;
-  const find = (lx: number, ly: number, want = -1): readonly [number, number, number, number] | null => {
+  const find = (lx: number, ly: number, want = -1, near = false): readonly [number, number, number, number] | null => {
     const ci = Math.floor(lx / cell), cj = Math.floor(ly / cell);
     let best: readonly [number, number, number, number] | null = null, bestD = NEAR;
-    // Its own cell first; for a side asked for, the cells round it too (NEAR reaches them).
+    // Most drape samples are inside a triangle of the requested side.
+    // Only on a miss pay for clamped weights and the eight neighbours.
     const cells = [cj * nc + ci];
-    if (want >= 0) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++)
+    if (near) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++)
       if ((di || dj) && ci + di >= 0 && ci + di < nc && cj + dj >= 0 && cj + dj < nr) cells.push((cj + dj) * nc + ci + di);
     for (const c of cells) for (let q = start[c]; q < start[c + 1]; q++) {
       const t = flat[q], a = T[3 * t], b = T[3 * t + 1], d = T[3 * t + 2];
@@ -251,14 +254,15 @@ export function tinSampler(m: TinMesh, ref: number, fallback: (x: number, y: num
       const inside = l1 >= -1e-7 && l2 >= -1e-7 && l3 >= -1e-7;
       if (want < 0 || m.labels[t] === want) {
         if (inside) return [t, l1, l2, l3] as const;
-        if (want < 0) continue;
+        if (!near) continue;
         // How far outside: to the nearest point of the triangle, by its clamped weights.
         const k1 = Math.max(0, l1), k2 = Math.max(0, l2), k3 = Math.max(0, l3), ks = k1 + k2 + k3;
         const px = (k1 * ax + k2 * bx + k3 * cx) / ks, py = (k1 * ay + k2 * by + k3 * cy) / ks, dd = Math.hypot(px - lx, py - ly);
         if (dd < bestD) { bestD = dd; best = [t, k1 / ks, k2 / ks, k3 / ks] as const; }
       }
     }
-    return best ?? (want >= 0 ? find(lx, ly) : null);
+    if (!near && want >= 0) return find(lx, ly, want, true);
+    return best ?? (near ? find(lx, ly) : null);
   };
   // The step pieces by cell, for a side's height right at a step: read off the nearest
   // piece with that side (within ON), not the triangles, whose sides near a step line
