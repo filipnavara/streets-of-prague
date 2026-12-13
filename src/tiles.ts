@@ -2053,6 +2053,11 @@ export class TileWorld {
     const mappedAll = base ? null : await this.furnitureMapped, mapped: number[] = [], kioskSites: number[] = [];
     const mappedSizes = new Map<number, Point2>();
     const signsAll = await this.trafficSigns, signPoints: number[] = [];
+    if (TILE_LOOK.roadPaint && signsAll) for (const e of clipped) {
+      const tags = signsAll.paint(e.u, e.v);
+      if (tags) Object.assign(e, { tags });
+      if (signsAll.turns.has(e.v) || signsAll.turns.has(e.u)) Object.assign(e, { turnLane: true });
+    }
     for (let n = 0; signsAll && n < signsAll.points.length; n += 4) {
       const x = signsAll.points[n + 1], y = signsAll.points[n + 2];
       if (x >= x0 && x < x1 && y >= y0 && y < y1) signPoints.push(signsAll.points[n], x, y, signsAll.points[n + 3]);

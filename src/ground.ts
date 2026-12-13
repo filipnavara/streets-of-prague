@@ -11,6 +11,7 @@ import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
 import type { Terrace } from './terrain.ts';
 import { offsetLine, segDist } from './network.ts';
+import { bayTapers, cyclePaint, finishLines, medianGuides, omitDivider } from './streetPaint.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import type { GroundLayer } from './surface.ts';
 import { pavingRaster, refineRasterRoad, roadRasterGeometry, type RoadRaster } from './roadRaster.ts';
@@ -54,6 +55,8 @@ export interface LevelMask { level: number; w: number; h: number; cells: Uint8Ar
 // `ms` and `triangles`: what the tile's ground cost to build (dev panel and the TIN plan's baseline).
 export interface GroundResult { layers: GroundLayer[]; masks: LevelMask[]; ms?: number; triangles?: { ground: number; walls: number } }
 export interface GroundRoadEdge {
+  tags?: import('./map/signs.ts').StreetTags;
+  turnLane?: boolean;
   u: string; v: string; hw: string; pts: Point2[]; width: number;
   lanes?: number | null; oneway?: boolean; bridge?: boolean; tunnel?: boolean; surface?: string;
   maxspeed?: number | null;
@@ -2055,8 +2058,15 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     add(strips(d.rails.filter((r) => r.kind === 'funicular').map((r) => r.pts), 3), COLORS.funicular, 'concrete');
 
     const { dashed, solid } = roadPaint(edges, trams, R.road, box);
-    add(onStreet(() => strips(dashed, 0.13, [3, 6], true)), COLORS.paint, 'paint');
-    add(onStreet(() => strips(solid, 0.13, null, true)), COLORS.paint, 'paint');
+    const split = medianGuides(edges, dashed, R.road ?? [], box, zebraBars, trams, A.parking ?? [], arrows, solid);
+    const keep = (l: Point2[]) => !split.replace.has(l);
+    const lines = finishLines(dashed.filter(keep), solid.filter(keep), zebraBars, trams);
+    lines.push(...split.guides);
+    const bays = bayTapers(R.road ?? [], paintRoads ? A.parking ?? [] : [], zebraBars, trams, arrows, lines, box);
+    const cycles = cyclePaint(paintRoads ? edges : [], R.road ?? [], A.parking ?? [], zebraBars, trams, arrows, lines, bays.areas, box);
+    add(onStreet(() => strips(bays.bars, .3, null, true)), COLORS.paint, 'paint');
+    add(onStreet(() => strips([...lines, ...bays.borders, ...cycles.dividers], 0.13, null, true)), COLORS.paint, 'paint');
+    add(onStreet(() => strips(cycles.symbols, 0.078, null, true)), COLORS.paint, 'paint');
     if (paintRoads && arrows.length) add(onStreet(() => polygons(arrows)), COLORS.paint, 'paint');
     add(onStreet(() => strips(zebraBars, 0.5, null, true)), COLORS.paint, 'paint');
     // Manhole covers and storm drains: all of the tile's in one mesh.
@@ -2163,6 +2173,7 @@ function joinedPaintEdges(edges: GroundRoadEdge[]) {
   for (const [node, a] of ends) {
     const b = starts.get(node);
     if (!a || !b || a === b || a.hw !== b.hw || a.lanes !== b.lanes || a.level !== b.level ||
+        a.tags?.divider !== b.tags?.divider ||
         COBBLED.has(a.surface ?? '') || COBBLED.has(b.surface ?? '') || Math.abs(carriagewayWidth(a) - carriagewayWidth(b)) > 0.1) continue;
     const p = a.centre![0], q = b.centre![0], end = p.at(-1)!;
     // Clipped pieces may share a node outside this tile. Leave turns and forks alone.
@@ -2243,7 +2254,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
   };
   for (const e of edges) {
     const n = e.lanes || 0;
-    if (COBBLED.has(e.surface ?? '') || (!MAJOR.has(e.hw) && n < 2)) continue;
+    if (COBBLED.has(e.surface ?? '') || omitDivider(e) || (!MAJOR.has(e.hw) && n < 2 && !e.tags?.divider)) continue;
     if (!e.oneway && e.u > e.v) continue; // a two-way street has an edge each way: paint it once
     const W = carriagewayWidth(e), mid = e.carriageway ? 0 : carriagewayMiddle(e, twin(e));
     for (const pts of e.centre ?? [e.pts]) {
@@ -2452,7 +2463,14 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
       // At a junction the surface of the side street and the main street run together,
       // so the span can be many street widths. A crossing never reaches further than
       // about one street width past the centre line of the street it crosses.
-      const reach = (hit.width / 2 + REACH_SLACK) / k;
+      // A flared mouth can be wider than the lanes approaching it. Use
+      // the full survey only when both crossing ends corroborate the kerbs.
+      const along = ([x, y]: Point2) => (x - px) * ax + (y - py) * ay;
+      const from = along(pts[0]), to = along(pts.at(-1)!);
+      const confirmed = !offTile(lo) && !offTile(hi) &&
+        Math.min(from, to) <= lo + REACH_SLACK && Math.min(from, to) >= lo - TACTILE_REACH &&
+        Math.max(from, to) >= hi - REACH_SLACK && Math.max(from, to) <= hi + TACTILE_REACH;
+      const reach = confirmed ? Math.max(-lo, hi) : (hit.width / 2 + REACH_SLACK) / k;
       lo = Math.max(lo, -reach); hi = Math.min(hi, reach);
       // Bars evened out between the kerbs, a little in from each.
       const width = (hi - lo) * k - 2 * KERB_GAP;
@@ -2468,6 +2486,17 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
       const first = lo * k + KERB_GAP + (width - (BAR + (n - 1) * PITCH)) / 2 + BAR / 2;
       for (let i = 0; i < n; i++) {
         const t = (first + i * PITCH) / k, cx = px + ax * t, cy = py + ay * t;
+        if (confirmed && Math.abs(t) > half) {
+          // The kerb turns away at a corner. Keep outer stripes on asphalt.
+          const ends: Point2[] = [];
+          for (const sign of [-1, 1]) {
+            let d = 0;
+            while (d + .1 <= BAR_LEN / 2 + 1e-6 && inRoad(cx + rx * sign * (d + .1), cy + ry * sign * (d + .1))) d += .1;
+            ends.push([cx + rx * sign * d, cy + ry * sign * d]);
+          }
+          if (Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]) >= BAR) bars.push(ends);
+          continue;
+        }
         bars.push([[cx - rx * BAR_LEN / 2, cy - ry * BAR_LEN / 2], [cx + rx * BAR_LEN / 2, cy + ry * BAR_LEN / 2]]);
       }
     }
