@@ -942,11 +942,11 @@ export interface TerrainFit {
 export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[], lattice?: Read): TerrainFit {
   const mouths = portals(tile, sample, ref, mesh.box);
   if (!grid && tile.drive?.length) grid = bankGrid(mesh);
-  const grade = grid ? roadGrade(mesh, tile, grid, sample, ref, levels) : undefined;
+  const grade = grid ? roadGrade(mesh, tile, grid, sample, ref, levels, lattice) : undefined;
   const pair = levels?.length && tile.drive && tile.structures ? recoverDeck(tile.drive, tile.structures, levels, mesh.box, sample, ref) : undefined;
   const landings: Landing[] = [];
   if (levels?.length && tile.drive && tile.structures) {
-    deckEdges(tile.drive, tile.structures, levels, mesh.box, ref);
+    deckEdges(tile.drive, tile.structures, levels, mesh.box, ref, sample);
     const ground = pair ? (x: number, y: number) => approachHeight(pair, x, y, sample(x, y), ref) : sample;
     landings.push(...deckLandings(tile.drive, tile.structures, levels, mesh.box, ground, ref, tile.rails));
     if (tile.drive.some(e => e.tunnel) && tile.drive.some(e => e.bridge))
@@ -975,7 +975,7 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
       near.fill(1, j * stride + a, j * stride + b);
     }
   };
-  for (const p of fit.grade?.crossings ?? []) mark(p.x, p.y, 18);
+  for (const p of fit.grade?.crossings ?? []) mark(p.x, p.y, 'half' in p ? 25 : 18);
   for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb || p.verge) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0), p.verge ? 8 : 0) + 2);
   for (const p of fit.joints ?? []) mark(p.x, p.y, p.length + p.half + 4);
   for (const r of fit.floors ?? []) for (const [x, y] of r.pts) mark(x, y, r.w);

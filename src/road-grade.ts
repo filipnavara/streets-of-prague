@@ -11,7 +11,9 @@ type Way = Pick<RawStreetEdge, 'pts'> & Partial<RawStreetEdge>;
 interface Grid { h: Float32Array; near: Uint8Array; stride: number; tri: Int32Array }
 interface Station { x: number; y: number; h: number; slope: number; weight: number; shoulder: number; verge?: number; downhill?: number; bend?: number; kerb?: number; spur?: number }
 interface Strip { left: number; right: number; seam: boolean; line: Station[] }
-interface BankCrossing { x: number; y: number; dx: number; dy: number; sign: number; h: number }
+type BankCrossing = { x: number; y: number; dx: number; dy: number; h: number } & (
+  { sign: number } | { half: number; weight: number; slope: number; horizontal: boolean }
+);
 export interface RoadGrade { crossings?: BankCrossing[]; box: Bounds; strips: Strip[]; protected?: Polygons }
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
 const ease = (u: number) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
@@ -49,7 +51,7 @@ interface Section {
 type Inside = (x: number, y: number) => boolean;
 const SHOULDER = 3;
 
-export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, ref: number, heights?: Float32Array[]) {
+export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, ref: number, heights?: Float32Array[], lattice?: Read) {
   const { drive: ways, rails: tracks, structures: decks, terraces } = tile;
   if (!ways?.length) return;
   const { box, labels } = mesh, [x0, y0, x1, y1] = box;
@@ -76,7 +78,8 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     // The survey may start climbing between its measured and nominal edges.
     const narrow = e.oneway && !e.levels && half >= 3 && half <= 4.5 && Math.min(left, right) < .75 * half;
     if (inset < .8) continue;
-    if (narrow) bankCrossings(crossings, e, half, box, read, ref, ways, tracks);
+    if (narrow || (lattice && !e.levels && half >= 2.5 && half <= 4 && Math.min(left, right) >= 2.4))
+      bankCrossings(crossings, e, half, box, read, ref, ways, tracks, narrow ? undefined : lattice);
     const bank = narrow &&
       out.some(({ x, y, dx, dy }) => Math.abs(sample(x - dy * half, y + dx * half) - sample(x + dy * half, y - dx * half)) > 1);
     if (!bank && !out.some(({ x, y, dx, dy }, i) => {
@@ -162,6 +165,11 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     const { line, seam } = smooth(profile, box, read, half, length, clear, shoulders);
     repairKerbs(line, profile, half, length, box, read, ref, under, obstacles, tile.walk);
     localGrade(line, profile, left, right, length, box, read, ref, obstacles, under);
+    if (lattice) levelCrossfall(line, profile, left, right, length, box, obstacles, read, ref, lattice);
+    if (e.oneway && !e.levels && half >= 1.8 && half <= 2.5 && e.u) {
+      const fork = obstacles.find(w => w.oneway && w.u === e.u && !w.levels && w.pts.length > 1);
+      if (fork) forkGrade(line, profile, half, fork, box, under, tracks);
+    }
     bendGrade(line, profile, clear, half, box);
     smoothEdges(line, profile, clear, left, right, box, read);
     if (bank) bankShoulders(line, profile, half, box, read, ref, (x, y) => {
@@ -235,29 +243,108 @@ function localGrade(line: Station[], profile: Section[], left: number, right: nu
   }
 }
 
+// A narrow exit can inherit the slope between diverging carriageways.
+// Keep the shared node fixed and remove only the sustained lateral tilt.
+function forkGrade(line: Station[], profile: Section[], half: number, fork: Way, box: Bounds, under: Inside, tracks?: Way[]) {
+  if (line.length < 25 || profile[0].s !== 0) return;
+  const start = profile.slice(0, 24);
+  if (start.some(({ x, y, s, mid, level }, i) => s !== i || level || under(x, y) ||
+      Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 7 ||
+      Math.abs(mid - line[i].h) > .2 || i && Math.abs(mid - start[i - 1].mid) > .18 ||
+      tracks?.some(w => w.pts.some((pt, j) => j && segDist(x, y, w.pts[j - 1], pt) < 6)))) return;
+  const arm = start.slice(3, 10), { dx, dy, slope } = start[5];
+  if (!arm.every(p => p.cross > .16 && p.cross < .38 && p.slope * slope > 0)) return;
+  // Pivot around the downhill kerb. Raising it would steepen the
+  // other arm where the two road surfaces still overlap.
+  const [[x, y], [u, v]] = fork.pts;
+  if ((dx * (v - y) - dy * (u - x)) * slope >= 0 || dx * (u - x) + dy * (v - y) <= 0) return;
+  const drop = Math.min(.55, half * (arm.reduce((sum, p) => sum + p.cross, 0) / arm.length - Math.abs(slope)));
+  for (let i = 1; i < 24; i++) {
+    line[i].h -= drop * ease((13 - i) / 8);
+    line[i].kerb = Math.max(line[i].kerb ?? 0, .85 * ease(i / 6) * ease((24 - i) / 12));
+  }
+}
+
+// A broad hillside can run across both lanes, including underneath
+// a bridge. Require sustained roll in the inner lanes and a steady
+// centreline before extending the existing fit towards the junction.
+function levelCrossfall(line: Station[], profile: Section[], left: number, right: number, length: number,
+  box: Bounds, obstacles: Way[], read: Read, ref: number, lattice: Read) {
+  const half = Math.min(left, right);
+  if (half < 3.25 || Math.max(left, right) > 4 || !profile.some(p => p.cross >= .16)) return;
+  const room = profile.map(({ x, y, s, level, mid, spread }, i) => {
+    if (level || Math.abs(line[i].h - mid) > .25 || spread > 2.4 || line[i].spur) return 0;
+    let r = Math.min(s, length - s, x - box[0] - half, y - box[1] - half, box[2] - x - half, box[3] - y - half);
+    if (r <= 0) return 0;
+    for (const w of obstacles) for (let j = 1; j < w.pts.length; j++)
+      r = Math.min(r, segDist(x, y, w.pts[j - 1], w.pts[j]) - (w.width ?? 3) / 2);
+    return Math.max(0, r);
+  });
+  const targets = new Float32Array(line.length);
+  let run = 0;
+  // Seven consecutive metres of matching tilt. Allow a longer
+  // transition on both sides, limited by the nearest obstacle.
+  for (let i = 0; i < line.length; i++) {
+    const { x, y, dx, dy, mid, cross, slope } = profile[i];
+    if (room[i] < 4 || cross < .16 || cross > .48) { run = 0; continue; }
+    const l = read(x - dy * 1.5, y + dx * 1.5) + ref - mid;
+    const r = read(x + dy * 1.5, y - dx * 1.5) + ref - mid;
+    const flat = lattice(x - dy * 2, y + dx * 2) - lattice(x + dy * 2, y - dx * 2);
+    if (!(Math.abs(flat) < .55) || Math.abs(l + r) > .16 ||
+        Math.abs(l - r) < .48 || (i && slope * profile[i - 1].slope < 0)) { run = 0; continue; }
+    if (++run < 7) continue;
+    for (let j = Math.max(0, i - 21); j <= Math.min(i + 15, line.length - 1); j++)
+      targets[j] = Math.max(targets[j], Math.min(1, (16 - Math.max(j - i, i - 6 - j)) / 13));
+  }
+  for (let i = 1; i < line.length; i++) room[i] = Math.min(room[i], room[i - 1] + 1);
+  for (let i = line.length - 2; i > 0; i--) {
+    room[i] = Math.min(room[i], room[i + 1] + 1);
+    line[i].weight = Math.max(line[i].weight, Math.min(targets[i], room[i] / 11));
+  }
+}
+
 // A taper to the original boundary would leave a ridge across the kerb.
 // For near-perpendicular crossings both tiles can recover the same section
 // using only the shared segment and samples on the boundary itself.
 function bankCrossings(out: BankCrossing[], road: Way, half: number, box: Bounds, read: Read, ref: number,
-  ways: Way[], tracks: Way[] = []) {
+  ways: Way[], tracks: Way[] = [], lattice?: Read) {
   const { pts } = road;
+  let length = 0;
   for (let i = 1; i < pts.length; i++) {
     const [a, b] = pts[i - 1], [u, v] = pts[i], len = Math.hypot(u - a, v - b);
     const dx = (u - a) / len, dy = (v - b) / len;
+    length += len;
     for (let k = 0; k < 4; k++) {
       const horizontal = k % 2, normal = horizontal ? dy : dx;
-      if (Math.abs(normal) < .95) continue;
+      if (Math.abs(normal) < .48) continue;
       const s = (box[k] - (horizontal ? b : a)) / normal;
-      if (s < 12 || len - s < 12) continue;
+      if (!(s >= 0 && s < len)) continue;
       const x = horizontal ? a + dx * s : box[k], y = horizontal ? box[k] : b + dy * s;
       if ((horizontal ? Math.min(x - box[0], box[2] - x) : Math.min(y - box[1], box[3] - y)) < 12) continue;
       // A neighbouring route is shared evidence only if it crosses this edge too.
-      const adjacent = (w: Way) => w !== road && w.pts.some((pt, j) => j &&
+      const adjacent = (w: Way) => w !== road && !(w.u === road.v && w.v === road.u) && w.pts.some((pt, j) => j &&
         (pt[horizontal] - box[k]) * (w.pts[j - 1][horizontal] - box[k]) <= 0 &&
         segDist(x, y, w.pts[j - 1], pt) < 8 + (w.width ?? 3) / 2);
       if (ways.some(adjacent) || tracks.some(adjacent)) continue;
       const at = (d: number) => horizontal ? read(x - d / dy, y) : read(x, y + d / dx);
       const h = at(0);
+      if (lattice) {
+        // Only correct a tilted mesh if the coarser elevation grid
+        // independently supports a flatter road. Fade the correction
+        // near the thresholds because adjacent tiles round differently.
+        const d = half - .65, left = at(d) - h, right = at(-d) - h;
+        const coarse = (v: number) => horizontal ? lattice(x - v / dy, y) : lattice(x, y + v / dx);
+        const flat = (coarse(d) - coarse(-d)) / (2 * d);
+        const inner = (at(1) - at(-1)) / 2, slope = (left - right) / (2 * d);
+        if (length - len + s < 10 || i === pts.length - 1 && len - s < 10 ||
+            Math.abs(normal) < .8 && Math.min(s, len - s) < 20) continue;
+        const weight = ease((.1 - Math.abs(flat)) / .05) * ease((Math.abs(slope) - .1) / .06) *
+          ease((.35 - Math.abs(slope)) / .08) * ease((Math.abs(inner) - .06) / .06);
+        if (weight > 0 && left * right < 0 && inner * slope > 0)
+          out.push({ x, y, dx, dy, half, weight, slope: clamp(slope, .04), horizontal: !!horizontal, h: h + ref });
+        continue;
+      }
+      if (Math.abs(normal) < .95 || s < 12 || len - s < 12) continue;
       for (const sign of [-1, 1]) {
         const rise = at(sign * half) - h, top = at(sign * (half + 2)) - h;
         if (rise > 1 && top >= rise && top < 4 && Math.abs(at(-sign * half) - h) < .5 &&
@@ -343,6 +430,21 @@ function smoothEdges(line: Station[], profile: Section[], clear: boolean[], left
       return [0, .5].some(s => Math.abs(edge(s) - (edge(s - 2) + edge(s + 2)) / 2) > .25);
     });
     if (!uneven) continue;
+    // In a narrow cutting a kerb-only repair leaves a row of sharp
+    // triangles immediately outside the tyre lines. Carry the smooth
+    // section through both shoulders where the banks rise together.
+    if (half <= 2.5 && i >= 12 && i + 12 < line.length) {
+      const rise = (v: number) => read(p.x - p.dy * v, p.y + p.dx * v) - read(p.x, p.y);
+      if (rise(-3.5) > .85 && rise(3.5) > .85 && profile.slice(i - 12, i + 13).every(({ mid, x, y }, j) =>
+          clear[i + j - 12] && Math.abs(mid - line[i + j - 12].h) < .18 &&
+          Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) > 10)) {
+        for (let j = i - 12; j <= i + 12; j++) {
+          const q = line[j];
+          q.weight = Math.max(q.weight, ease((12 - Math.abs(i - j)) / 6));
+          q.shoulder = Math.max(q.shoulder, 5);
+        }
+      }
+    }
     // Give the outer wheels a longer transition where there is
     // room. Keep the taper inside the verified clear section.
     const span = i >= 6 && i + 6 < line.length && clear.slice(i - 6, i + 7).every(Boolean) ? 6 : 4;
@@ -561,9 +663,20 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
     // Only a fit derived from shared samples may change the boundary.
     // Explicit side zero also owns the foot of a wall on its cut line.
     if (side === false && mapped?.(x, y)) return h;
-    if (edge < 12 && fit.crossings) for (const c of fit.crossings) {
-      const px = x - c.x, py = y - c.y, d = c.sign * (py * c.dx - px * c.dy);
-      if (d <= 1 || d >= 8 || Math.abs(px * c.dx + py * c.dy) > 16) continue;
+    if (edge < 24 && fit.crossings) for (const c of fit.crossings) {
+      const px = x - c.x, py = y - c.y, v = py * c.dx - px * c.dy;
+      if ('half' in c) {
+        const along = Math.abs(px * c.dx + py * c.dy);
+        if (along >= 21 || Math.abs(v) > c.half + 4) continue;
+        // Measure the centre on the same side of the border, even
+        // where the perpendicular projection would land on another tile.
+        const center = c.horizontal ? raw(c.x + py * c.dx / c.dy, y) : raw(x, c.y + px * c.dy / c.dx);
+        const target = center + c.slope * v;
+        if (Number.isFinite(target)) h += (target - h) * c.weight * ease((c.half + 4 - Math.abs(v)) / 4) * ease((21 - along) / 13);
+        continue;
+      }
+      const d = c.sign * v;
+      if (edge >= 12 || d <= 1 || d >= 8 || Math.abs(px * c.dx + py * c.dy) > 16) continue;
       // Stay on this tile even for an oblique crossing.
       const z = Math.abs(c.dx) > Math.abs(c.dy) ? raw(x, c.y + px * c.dy / c.dx) : raw(c.x + py * c.dx / c.dy, y);
       const target = edge < 1e-5 ? c.h - ref : z;

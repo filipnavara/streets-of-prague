@@ -5,7 +5,7 @@ import { segDist } from './network.ts';
 import { heightSampler, type Ramp } from './terrain.ts';
 import { onPolygons, type Bounds, type Point2, type Polygons } from './map/geo.ts';
 
-type Way = { pts: Point2[]; oneway?: boolean; hw?: string; kind?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; levels?: [number, number][] };
+type Way = { pts: Point2[]; kerb?: [number | null, number | null]; oneway?: boolean; hw?: string; kind?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; levels?: [number, number][] };
 type Deck = { level?: number; kind: string; polys?: Polygons; ramps?: Ramp[] };
 type Read = (x: number, y: number) => number;
 export interface ApproachPair { x: number; y: number; dx: number; dy: number; half: number; z: number }
@@ -458,11 +458,36 @@ export function dividedLandings(ways: Way[], decks: Deck[], levels: Float32Array
   return out;
 }
 
+// A single lane on a divided deck can pick up the height below the
+// outer kerb in the first grid cell. Only extend a level section back
+// to the joint if the ground approach confirms the same centre height.
+function deckEnd(w: Way, roads: Way[], box: Bounds, deck: Read, ground: Read, ref: number, ramps: Ramp[]) {
+  if (!w.oneway || !w.width || w.width < 3 || w.width > 5 || !w.kerb || w.pts.length !== 2) return;
+  const [right, left] = w.kerb;
+  if (!left || !right || left + right < 1.4 * w.width || left + right > 2 * w.width) return;
+  const half = Math.max(left, right) + 1;
+  for (const end of [0, 1]) {
+    const [x, y] = w.pts[end], [u, v] = w.pts[1 - end], len = Math.hypot(u - x, v - y);
+    if (len < 30 || Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 20) continue;
+    const dx = (u - x) / len, dy = (v - y) / len;
+    const at = (s: number, d = 0) => deck(x + dx * s - dy * d, y + dy * s + dx * d);
+    const cross = (s: number) => Math.abs(at(s, 1.5) - at(s, -1.5));
+    const h = at(0), mid = at(8), approach = ground(x, y);
+    if (!(cross(0) > .6 && cross(8) < .1 && cross(12) < .1 && Math.abs(approach - h) < .2 &&
+        Math.abs(h - mid) < .45 && Math.abs(at(12) - mid) < .25 &&
+        Math.abs(ground(x - dx * 2, y - dy * 2) - approach) < .25)) continue;
+    if (roads.some(e => e !== w && e.pts.some((q, i) => i &&
+        segDist(x + dx * 5, y + dy * 5, e.pts[i - 1], q) < half + (e.width ?? 3) / 2))) continue;
+    const point = (s: number, z: number): [number, number, number] => [x + dx * s, y + dy * s, z + ref];
+    ramps.push({ w: 2 * half, feather: 1.5, bounds: box, pts: [point(-4, h - (mid - h) / 2), point(8, mid), point(14, at(14))] });
+  }
+}
+
 // A coarse deck grid can mix two carriageways of a viaduct. The
 // resulting teeth occur along just one kerb. Only carry the inner
 // grade across when it stays nearly level across both wheel paths
 // and changes gently along the deck. Never alter the shared grid.
-export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, ref: number) {
+export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, ref: number, ground?: Read) {
   for (const [k, deck] of decks.entries()) {
     if (deck.kind !== 'bridge' || deck.ramps?.length || !levels[k]) continue;
     const roads = ways.filter(w => w.level === deck.level && w.bridge);
@@ -470,6 +495,7 @@ export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], bo
     const at = heightSampler(levels[k], box, n, step);
     const ramps: Ramp[] = [];
     for (const w of roads) {
+      if (ground) deckEnd(w, roads, box, at, ground, ref, ramps);
       if (!w.oneway || !w.width || w.width < 8) continue;
       const half = w.width / 2;
       let pts: Ramp['pts'] = [], uneven = 0;

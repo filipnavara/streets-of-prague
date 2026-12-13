@@ -1497,7 +1497,8 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
   const streets = edges.filter((e) => e.pts.length > 1);
   if (streets.length) {
     add(polygons(polys), COLORS.path, 'mosaic');
-    const sides = streets.map((e) => deckSides(e, trams));
+    const onSlab = onPolygons(polys);
+    const sides = streets.map((e) => deckSides(e, trams, onSlab));
     streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.bridge, 'asphalt'));
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
@@ -1734,8 +1735,22 @@ function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string
 // on the ground it carries on from there), it goes over from one end's to the other's,
 // so it meets that street with no deck showing between (the D0 at Řepy was 10.75 m wide
 // on its bridge and 14 m on the ground). Otherwise half its carriageway each side.
-function deckSides(e: GroundRoadEdge, trams: Point2[][]): [number, number][] {
+export function deckSides(e: GroundRoadEdge, trams: Point2[][], onSlab: (x: number, y: number) => boolean): [number, number][] {
   const half = carriageway(e, trams) / 2;
+  // On divided bridges a single through lane can share the asphalt
+  // with a turning lane. The network width counts through lanes only.
+  // Use surveyed kerbs when both fit on the slab, preserving the
+  // explicit taper where a deck borrows its width from the approaches.
+  if (!e.deck && e.oneway && e.lanes === 1 && e.kerb && !trams.length) {
+    const [right, left] = e.kerb;
+    if (right && left && Math.min(right, left) >= half && right + left <= 2 * e.width) {
+      const fits = (d: number) => {
+        const points = along(offsetBy(e.pts, e.pts.map(() => d)));
+        return points.length > 2 && points.slice(1).every(([x, y]) => onSlab(x, y));
+      };
+      if (fits(right) && fits(-left)) return e.pts.map(() => [right, left]);
+    }
+  }
   if (!e.deck || half > e.width / 2) return e.pts.map(() => [half, half]);
   const [[ax, ay, ar, al], [bx, by, br, bl]] = e.deck;
   const dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy || 1;
