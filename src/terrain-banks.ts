@@ -5,7 +5,7 @@ import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
 import {
-  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, deckLandings, dividedLandings, landingHeight, type Landing,
+  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, shortBridges, deckLandings, dividedLandings, landingHeight, type Landing,
   railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
 import { roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
@@ -950,6 +950,7 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (levels?.length && tile.drive && tile.structures) {
     deckEdges(tile.drive, tile.structures, levels, mesh.box, ref, sample);
     const ground = pair ? (x: number, y: number) => approachHeight(pair, x, y, sample(x, y), ref) : sample;
+    landings.push(...shortBridges(tile.drive, tile.structures, levels, mesh.box, ground, ref, tile.rails));
     const approach = raised ? (x: number, y: number) => flyoverHeight(raised, x, y, ground(x, y), ref) : ground;
     landings.push(...deckLandings(tile.drive, tile.structures, levels, mesh.box, approach, ref, tile.rails));
     if (tile.drive.some(e => e.tunnel) && tile.drive.some(e => e.bridge))

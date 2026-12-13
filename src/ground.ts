@@ -1042,12 +1042,20 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         // extra lift so the slab front stays below the road.
         const joint = first ? junction.upper : junction?.to === l.level ? junction.stub : undefined;
         const reach = first ? 7 : 15;
-        groundHeight = !joint ? (x, y) => H(x, y) + .12 : (x, y) => {
-          const d = Math.hypot(x - joint[0], y - joint[1]);
+        const ends = tin?.fit?.landings?.filter(p => p.span?.level === l.level);
+        groundHeight = !joint && !ends?.length ? (x, y) => H(x, y) + .12 : (x, y) => {
+          let d = joint ? Math.hypot(x - joint[0], y - joint[1]) : Infinity;
+          for (const p of ends ?? []) d = Math.min(d, Math.hypot(x - p.x, y - p.y));
           return H(x, y) + .015 + .105 * Math.min(1, Math.max(0, (d - reach) / 5));
         };
         // Extend the asphalt to the slab edge through a skew joint.
         let streets = paintOn.get(k) ?? [];
+        if (ends?.length) streets = streets.map(e => ({
+          ...e, pts: e.pts.map(([x, y]): Point2 => {
+            const end = ends.find(p => Math.hypot(x - p.x, y - p.y) < .3);
+            return end ? [x + end.dx, y + end.dy] : [x, y];
+          }),
+        }));
         if (first) streets = streets.map(e => {
           const pts = e.pts.map(([x, y]): Point2 => Math.hypot(x - junction.upper[0], y - junction.upper[1]) < .3
             ? [x - junction.limit[0] * 4, y - junction.limit[1] * 4] : [x, y]);

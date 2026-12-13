@@ -78,7 +78,54 @@ export function approachHeight(p: ApproachPair, x: number, y: number, h: number,
   return h + Math.max(0, p.z - ref - h) * weight;
 }
 
-export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean }
+export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean; span?: { level: number; length: number; box: Bounds } }
+
+// Some short spans are level at the higher bank, even though the road
+// beneath the slab follows the slope between the two approach roads.
+// Others have one end sunk to the stream bed. Fit both landings together.
+export function shortBridges(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, read: Read, ref: number, rails: Way[] = []) {
+  const result: Landing[] = [];
+  for (const w of ways) {
+    if (!w.bridge || !w.level || w.levels || !w.width || w.width < 4 || w.pts.length < 2) continue;
+    const [x, y] = w.pts[0], [u, v] = w.pts.at(-1)!;
+    const len = Math.hypot(u - x, v - y), half = w.width / 2;
+    if (len < 4 || len > 24 || result.some(p => Math.hypot(p.x - x, p.y - y) < 1)) continue;
+    const dx = (u - x) / len, dy = (v - y) / len;
+    const margin = Math.min(x - box[0], box[2] - x, y - box[1], box[3] - y, u - box[0], box[2] - u, v - box[1], box[3] - v);
+    if (margin < half + 2 || w.pts.some(p => segDist(...p, [x, y], [u, v]) > .8)) continue;
+    const k = decks.findIndex(d => d.level === w.level && d.kind === 'bridge');
+    if (!levels[k]) continue;
+    const deck = decks[k], n = Math.sqrt(levels[k].length);
+    const at = heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1));
+    const a = at(x + dx, y + dy), b = at(u - dx, v - dy);
+    const ground = (s: number) => read(x + s * dx, y + s * dy);
+    const left = ground(-1), right = ground(len + 1);
+    const gap = Math.max(Math.abs(a - left), Math.abs(b - right));
+    if (!(gap > 1.45 && gap < 4.5 && Math.min(Math.abs(a - left), Math.abs(b - right)) < .8)) continue;
+    const mid: Point2 = [(x + u) / 2, (y + v) / 2];
+    const near = (pts: Point2[], radius: number) => pts.some((p, i) => i && segDist(...mid, pts[i - 1], p) < radius);
+    if (rails.some(r => near(r.pts, half + 2)) ||
+        ways.some(e => !e.bridge && near(e.pts, len / 2 - 1)) ||
+        deck.ramps?.some(r => near(r.pts.map(([a, b]) => [a, b]), len / 2 + r.w / 2))) continue;
+    const attached = (a: number, b: number) => ways.some(e => !e.bridge && !e.level && !e.tunnel &&
+      [e.pts[0], e.pts.at(-1)!].some(([c, d]) => Math.hypot(a - c, b - d) < .3));
+    if (!attached(x, y) || !attached(u, v)) continue;
+    const grade = (right - left) / (len + 2);
+    if (!(Math.abs(grade) < .38)) continue;
+    const z = left + grade + ref;
+    // Do not lower a span onto a valley floor. Only trust a descending
+    // profile when independent samples beneath the span follow it.
+    if (a > left + 1 || b > right + 1) {
+      if (Math.abs(a - b) > .3 || ![.2, .5, .8].every(f => Math.abs(ground(len * f) + ref - z - grade * len * f) < .6)) continue;
+    }
+    const point = (s: number): Ramp['pts'][number] => [x + dx * s, y + dy * s, z + grade * s];
+    (deck.ramps ??= []).push({ w: w.width + 6, pts: [point(-2), point(len + 2)] });
+    const length = Math.min(12, margin - 1), span = { level: w.level, length: len, box };
+    result.push({ x, y, dx: -dx, dy: -dy, half, z, grade: -grade, length, shortSpan: true, span },
+      { x: u, y: v, dx, dy, half, z: z + len * grade, grade, length, shortSpan: true, span });
+  }
+  return result;
+}
 
 // Look from a bridge onto its continuation, in both travel directions.
 // The deck may be correct and the approach sunk to the level below, or the
@@ -164,9 +211,19 @@ export function deckLandings(ways: Way[], decks: Deck[], levels: Float32Array[],
 
 export function landingHeight(p: Landing, x: number, y: number, h: number, ref: number) {
   const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
-  if (s < -3 || s > p.length) return h;
+  if (s < (p.span ? -p.span.length / 2 : -3) || s > p.length) return h;
   const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) - p.half;
   if (offset >= 2.9) return h;
+  if (p.span) {
+    const target = p.z + s * p.grade - ref;
+    const [x0, y0, x1, y1] = p.span.box;
+    const edge = Math.min(x - x0, y - y0, x1 - x, y1 - y);
+    const delta = target - h;
+    // Leave the stream bed alone. At either end bring the whole lane
+    // up to the slab, including the corners of slightly skewed decks.
+    const blend = delta > 0 && s < 0 ? fade((-s - .6) / 1.4) : fade((s - 1) / (p.length - 1));
+    return h + delta * blend * fade((offset - .3) / 2.6) * fade(1 - edge / 2);
+  }
   if (p.cover) {
     const weight = fade((offset - .4) / 2.5) * fade((5 - Math.min(s, p.length - s)) / 4);
     return h + weight * Math.max(0, p.z - ref - h);

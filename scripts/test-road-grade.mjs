@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight } from '../src/terrain-banks.ts';
 import { roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
@@ -500,4 +500,26 @@ test('a closed ring between spans stays above the crossing road and joins both d
   close(ramp.pts[1][2], 207);
   close(heightSampler(grids[1], box, 61, 2)(60, 45), 27);
   close(heightSampler(grids[0], box, 61, 2)(60, 75), 28);
+});
+
+test('a short flat slab follows a continuous hillside and leaves a real underpass open', () => {
+  const ways = [
+    { ...street, pts: [[0, 60], [50, 60]] },
+    { ...street, pts: [[50, 60], [68, 60]], bridge: true, level: 1 },
+    { ...street, pts: [[68, 60], [120, 60]] },
+  ];
+  const deck = { kind: 'bridge', level: 1 };
+  const grid = new Float32Array(61 * 61).fill(28);
+  const hill = (x, y) => 28 + .18 * (x - 68) + .1 * (y - 60);
+  const fit = (roads, raw = hill) => shortBridges(roads, [deck], [grid], box, raw, 180);
+  assert.deepEqual(fit(ways.slice(0, 2)), []);
+  assert.deepEqual(fit([...ways, { width: 5, pts: [[59, 0], [59, 120]] }]), []);
+  assert.deepEqual(fit(ways, (x, y) => hill(x, y) - (x > 53 && x < 65 ? 5 : 0)), []);
+  assert.equal(deck.ramps, undefined);
+  const ends = fit(ways);
+  assert.equal(ends.length, 2);
+  const ride = withRamps(heightSampler(grid, box, 61, 2), deck.ramps, 180);
+  for (const p of ends) for (const y of [57, 60, 63])
+    close(ride(p.x, y), landingHeight(p, p.x, y, hill(p.x, y), 180));
+  close(ride(59, 60), hill(59, 60));
 });

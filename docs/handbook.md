@@ -326,6 +326,13 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
+For short bridges with a large step at one bank, the two approach roads
+can supply the slope of a single replacement deck. Lowering a flat deck
+also requires the ground under it to follow that slope. A crossing road,
+nearby track or measured ramp rules out this repair. The asphalt and
+kerbs run through the joint and the stream bed can stay below the deck.
+Check Javorová and Riegrova from the lower approach.
+
 At an elevated mini-roundabout a short connector can drop to the road
 below even though a second bridge slab already covers it. When a closed
 one-way ring, two spans and the split approach agree on the upper level,
