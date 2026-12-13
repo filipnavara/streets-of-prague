@@ -340,6 +340,19 @@ function bankCrossings(out: BankCrossing[], road: Way, half: number, box: Bounds
         const coarse = (v: number) => horizontal ? lattice(x - v / dy, y) : lattice(x, y + v / dx);
         const flat = (coarse(d) - coarse(-d)) / (2 * d);
         const inner = (at(1) - at(-1)) / 2, slope = (left - right) / (2 * d);
+        // Both tiles have the same road axis and samples along the shared
+        // edge. For a nearly perpendicular crossing, a persistent sideways
+        // tilt in the mesh and grid is too large to be the longitudinal grade.
+        const tilt = Math.abs(slope);
+        if (Math.abs(normal) > .85 && Math.min(s, len - s) > 14 && tilt > .24 &&
+            Math.abs(flat - slope) < .05 && Math.abs(inner - slope) < .05 &&
+            Math.abs(left + right) < .25 && tilt < .45) {
+          const weight = .78 * ease((tilt - .24) / .06) * ease((Math.abs(normal) - .85) / .1)
+            * ease((.05 - Math.abs(flat - slope)) / .025) * ease((.05 - Math.abs(inner - slope)) / .025)
+            * ease((.25 - Math.abs(left + right)) / .15) * ease((.45 - tilt) / .06);
+          out.push({ x, y, dx, dy, half, weight, slope: clamp(slope, .04), horizontal: !!horizontal, h: h + ref });
+          continue;
+        }
         if (length - len + s < 10 || i === pts.length - 1 && len - s < 10 ||
             Math.abs(normal) < .8 && Math.min(s, len - s) < 20) continue;
         const weight = ease((.1 - Math.abs(flat)) / .05) * ease((Math.abs(slope) - .1) / .06) *

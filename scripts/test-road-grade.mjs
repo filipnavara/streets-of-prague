@@ -651,3 +651,32 @@ test('flush approaches hide the end face but falling banks and gaps still close 
   assert.equal(buried((x, y) => 10 - y), false);
   assert.equal(buried(x => x === 2 ? 9 : 10), false);
 });
+
+test('two tiles share the crossfall repair while the road keeps climbing', () => {
+  const way = { ...street, pts: [[0, 60], [240, 60]] };
+  function tile(x0, ref, cross, rails = [], route = way) {
+    const box = [x0, 0, x0 + 120, 120];
+    const xy = [], h = [];
+    const elevation = (x, y) => 210 + .07 * x + cross * (y - 60);
+    for (const x of [0, 60, 120]) for (const y of [0, 55, 60, 65, 120]) {
+      xy.push([x, y]);
+      h.push([[0, elevation(x + x0, y)]]);
+    }
+    const mesh = buildTin({ box, xy, h, segs: [] });
+    const grid = (x, y) => elevation(x, y) - ref;
+    const raw = tinSampler(mesh, ref, grid).sample;
+    const grade = roadGrade(mesh, { drive: [route], rails }, bankGrid(mesh), raw, ref, undefined, grid);
+    const at = withRoadGrade(raw, structuredClone(grade), ref);
+    return (x, y) => at(x, y) + ref;
+  }
+  for (const slope of [-.35, .35]) {
+    const west = tile(0, 180, slope), east = tile(120, 200, slope);
+    for (let y = 52; y <= 68; y += .25) close(west(120, y), east(120, y));
+    assert.ok(Math.abs(west(120, 62) - west(120, 58)) < .48);
+    close(east(125, 60) - west(115, 60), .7, .01);
+    close(east(120, 68), 218.4 + slope * 8);
+  }
+  close(tile(0, 180, .06)(120, 62), 218.52);
+  close(tile(0, 180, .35, [{ pts: [[0, 65], [240, 65]] }])(120, 62), 219.1);
+  close(tile(0, 180, .35, [], { ...way, levels: [[0, 1]] })(120, 62), 219.1);
+});

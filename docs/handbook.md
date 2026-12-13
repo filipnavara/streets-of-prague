@@ -326,6 +326,14 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
+A straight street can carry the hillside across a tile edge. When the street
+crosses almost at right angles, both tiles can measure the same section at
+the join. If the elevation grid, mesh and inner lane agree on a sideways
+slope between 24% and 45%, both tiles rotate the road towards level around
+its centre and blend back into the verge. Nearby tracks, competing roads
+and changes of level rule this out. Check Oblouková and Nad Vinicemi from
+both directions. The normal climb along the street should remain visible.
+
 A second pass checks the fitted road at the centre and near both kerbs.
 It fits a line through nearby centre heights where one lane still has a
 ridge or the road rolls from side to side. Inside a fork, each branch
