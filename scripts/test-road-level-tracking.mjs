@@ -137,6 +137,25 @@ test('a bus placed on a routed line uses its mixed road span and keeps its heigh
   assert.equal(a.car.gz, 10);
 });
 
+test('walkers follow the named landing through a stacked crossing in both directions', () => {
+  const { world } = fixture();
+  const walker = { x: 40, y: 0, e: { levels: [[0, 0], [20, 2], [60, 0]] } };
+  for (const [s, h] of [[10, 4], [40, 12], [60, 4], [50, 12], [15, 4]]) {
+    walker.x = walker.s = s;
+    world.track(walker);
+    assert.equal(walker.gz, h);
+  }
+});
+
+test('a lamp waiting for an elevated support never takes a lower deck or a missing measurement', () => {
+  const { world, tile } = fixture();
+  assert.equal(world.levelAt(40, 0, 2, false), 12);
+  tile.levels[1].sample = () => NaN;
+  assert.ok(Number.isNaN(world.levelAt(40, 0, 2, false)));
+  assert.equal(world.levelAt(40, 0, 2), 4);
+  assert.ok(Number.isNaN(world.levelAt(5, 0, 2, false)));
+});
+
 test('the first axle across a portal follows a reachable floor while the rear axle stays on the span', () => {
   const { world, tile } = fixture();
   tile.levels = [level(1, x => x < 20, 10), level(-1, x => x >= 20, 10.1), level(-2, () => true, 6)];

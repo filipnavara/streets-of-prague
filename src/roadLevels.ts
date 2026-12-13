@@ -24,10 +24,13 @@ export function laneLevels({ pts, levels }: RawStreetEdge, lane: DriveEdge['path
 // bridge/tunnel flags and the spatial tracker. Zero is an explicit ground span.
 export function levelOnLane(e: DriveEdge, s: number) {
   const spans = e.laneLevels ?? e.levels;
+  return spanLevel(spans, s) ?? e.level;
+}
+
+export function spanLevel(spans: [number, number][] | undefined, s: number) {
   if (spans) for (let i = spans.length - 1; i >= 0; i--) {
     if (spans[i][0] <= s) return spans[i][1];
   }
-  return e.level;
 }
 
 export function roadHint(e: DriveEdge, s: number): RoadHint {

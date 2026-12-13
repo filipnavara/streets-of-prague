@@ -53,6 +53,25 @@ class CarriedInTests(unittest.TestCase):
         self.assertEqual(sl._carried_in(np.full(len(sl.OUT), np.nan), 214.6), 214.6)
 
 
+class SmoothedTests(unittest.TestCase):
+    def test_not_across_a_cliff(self):
+        # Round a corner the low side goes from a hill to a cutting's floor, 5 m down.
+        s = np.arange(0.0, 40.0, 2.0)
+        h = np.where(s < 20, 210.4, 205.4)
+        np.testing.assert_allclose(sl._smoothed(s, h), h)
+
+    def test_one_reading_off_is_no_cliff(self):
+        s = np.arange(0.0, 40.0, 2.0)
+        h = np.full(len(s), 210.0)
+        h[10] = 214.0
+        self.assertEqual(sl._parts(s, h)[-1], 0)
+        self.assertLess(sl._smoothed(s, h)[10], 212.0)
+
+    def test_a_steep_slope_is_no_cliff(self):
+        s = np.arange(0.0, 40.0, 2.0)
+        self.assertEqual(sl._parts(s, 200 + s * 1.2)[-1], 0)
+
+
 class ForTileTests(unittest.TestCase):
     def test_terrace_wall(self):
         read = lambda xs, ys, label: np.where(inside(xs, ys), 203.0, 200.0)  # noqa: E731

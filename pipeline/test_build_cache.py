@@ -146,6 +146,7 @@ class ChunkBuildTests(unittest.TestCase):
                                  (di_tracks, "CACHE", self.root / "di"),
                                  (di_tracks, "AXES", self.root / "di" / "axes.pkl"),
                                  (di_tracks, "MOVES", self.root / "di" / "moves.pkl"),
+                                 (di_tracks, "SOURCE", self.root / "di" / "tracks.osm.pbf"),
                                  (build_tiles, "_sections", None),
                                  (build_tiles, "AREAS", {"ujezd": (14.4, 50.08, 14.4005, 50.0805)})]:
             self.stack.enter_context(patch.object(obj, attr, value))
@@ -368,7 +369,9 @@ class ChunkBuildTests(unittest.TestCase):
                                  (dtm_heights, "PACKAGES", self.root / "dtm" / "ZPS_OPL"),
                                  (dtm_heights, "LINES", self.root / "dtm" / "ZPS_KR"),
                                  (structures, "CACHE", cache),
-                                 (structures, "build", lambda *args, **kwargs: {})]:
+                                 (structures, "build", lambda *args, **kwargs: {}),
+                                 # (The fixture's shapefile is an empty file: nothing reads it.)
+                                 (structures, "ipr_decks", lambda *args, **kwargs: {})]:
             self.stack.enter_context(patch.object(obj, attr, value))
         bridge = cache / "mosty" / "mosty.shp"
         bridge.parent.mkdir()

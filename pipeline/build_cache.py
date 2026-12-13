@@ -118,7 +118,7 @@ CODE = {
                 "ipr_buildings.py": (*PROJECTION, "sheet_names", "search", "CACHE"),
                 "osm_area.py": ("AREAS", "OUT", "_polys", "_rings"),
                 "dtm_heights.py": (), "dense_walls.py": (), "dtm_structures.py": (), "step_lines.py": (), "dtm.py": ("CACHE", "PACKAGES", "_wkb"),
-                "structures.py": ("build", "pads"), "dmr5g.py": (), "ipr_lidar.py": (),
+                "structures.py": ("build", "pads"), "rail_tunnels.py": (), "rail_grade.py": (), "di_tracks.py": ("SOURCE", "MOVES", "key", "moved"), "dmr5g.py": (), "ipr_lidar.py": (),
                 "terrain_keep.json": (), "terrain_walls.json": (), "terrain_floors.json": ()},
 }
 OSM_RUNTIME = ("osmnx", "geopandas", "pandas", "networkx", "requests", "scipy")

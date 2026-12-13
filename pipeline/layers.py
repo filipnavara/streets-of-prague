@@ -467,6 +467,30 @@ def tunnel_shapes(terrain):
     return unary_union(shapes) if shapes else None
 
 
+def tunnel_tracks(tracks, tile):
+    """The railway tunnels' tracks in a tile (the terrain's `tracks` at levels 0 and below,
+    structures.rail_tunnel_pieces; `tile`: its box as a polygon): ([{level, pts}] on the
+    tunnel levels, for its bridgeTracks; [{kind, tunnel, pts}] on the ground, for its rails).
+    The tiles' own rails have no track in a railway tunnel (osm_area.py)."""
+    from shapely.geometry import LineString
+    below, down = [], []
+    for t in tracks:
+        if t["level"] > 0 or len(t["pts"]) < 2:
+            continue
+        line = LineString(t["pts"])
+        if not line.intersects(tile):
+            continue
+        for g in getattr(part := line.intersection(tile), "geoms", [part]):
+            if g.geom_type != "LineString" or g.length < 0.1:
+                continue
+            pts = [[round(x, 2), round(y, 2)] for x, y in g.coords]
+            if t["level"] < 0:
+                below.append({"level": t["level"], "pts": pts})
+            else:
+                down.append({"kind": "rail", "tunnel": True, "pts": pts})
+    return below, down
+
+
 def in_tunnel(shape, pts):
     """Whether a street (its points in local metres) runs along a tunnel level."""
     if shape is None:
@@ -673,8 +697,11 @@ def put_together(area: str, strict=False) -> dict:
     join_shapes, join_spans = {}, {}
     deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
+    bridged = []  # (the railway OSM tags as on a bridge: structures.OnLevels.rails)
     for ci, cj in chunks(meta):
-        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in read_chunk(area, "ground", ci, cj)["rails"]]
+        chunk_rails = read_chunk(area, "ground", ci, cj)["rails"]
+        rails += [{x: v for x, v in r.items() if x != "bridge"} for r in chunk_rails]
+        bridged += [r["pts"] for r in chunk_rails if r.get("kind") == "rail" and r.get("bridge") and len(r["pts"]) > 1]
         streets_chunk = read_chunk(area, "streets", ci, cj)
         if on_levels:
             bridge_joins.collect(streets_chunk, terrain, on_levels, bounds, out_dir / "tiles", join_shapes, join_spans)
@@ -685,18 +712,14 @@ def put_together(area: str, strict=False) -> dict:
     # The railway beyond each tile's edge, for the track the game carries over dips (rail_reach.py),
     # and the tiles' heights, for the levels of the tracks (structures.settle_levels).
     reach = None
-    buried = []
     if terrain:
-        # (First without the track's last metres under the ground over a tunnel's mouth, rail_portals.py.)
-        import rail_portals
         from rail_reach import RailReach
-        from tile_heights import TileHeights
-        if any(r.get("kind") == "rail" for r in rails):
-            buried = rail_portals.buried(rails, rail_portals.portals(meta["crs"]), TileHeights(meta, terrain, out_dir / "tiles").ground, terrain.get("tracks", []))
-        if buried:
-            rails = rail_portals.trim(rails, buried)
-            print(f"  {len(buried)} railway tracks cut back to their tunnels' mouths, {sum(b.length for b in buried):.0f} m under the ground")
-        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels)
+        # (With the railway tunnels' tracks the terrain left on the ground: tunnel_tracks.)
+        rails += [{"kind": "rail", "tunnel": True, "pts": t["pts"]} for t in terrain.get("tracks", []) if t["level"] == 0]
+        # (Beyond an edge the ground as the tile there has it: its mesh's where it has one,
+        # from what tin_tiles.py kept of it. So after new meshes, assemble again.)
+        reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels,
+                          laid=tin_record.default_work(area) / "rail-heights", meshed=set(tin_rec["tiles"]), bridged=bridged)
     out_of_date = young_out_of_date = 0
     from magistrala import tile_profiles
     magistrala = tile_profiles(meta)
@@ -705,8 +728,10 @@ def put_together(area: str, strict=False) -> dict:
     for i, j, t in tiles(area, meta):
         k = f"{i}_{j}"
         add_moravkova_frontage(t)
-        if buried:
-            t["rails"] = rail_portals.trim(t["rails"], buried)
+        if terrain:
+            from shapely.geometry import box as shape_box
+            below_ground, tunnel_rails = tunnel_tracks(terrain.get("tracks", []), shape_box(*tile_box(meta, i, j)))
+            t["rails"] = t["rails"] + tunnel_rails
         merged_green = False
         # Where its woods are young, if made for the woods and heights as they are now.
         if young and k in young["inputs"]:
@@ -794,7 +819,8 @@ def put_together(area: str, strict=False) -> dict:
             if t.get("structures"):  # (listed even when empty: the game then doesn't guess)
                 # (With the tiles' heights: the tracks settled where their levels left a step in them.)
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"], heights=reach)
-                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach)
+                # (And the railway tunnels' tracks on their levels, structures.rail_tunnel_pieces.)
+                t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach) + below_ground
             # (The game doesn't read a track's bridge tag: only deckRails above need it.)
             t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).

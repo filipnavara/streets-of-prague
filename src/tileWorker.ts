@@ -38,7 +38,7 @@ import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
 import { kerbDrop, withKerbs } from './kerbDrop.ts';
 import { skyView } from './map/skyView.ts';
-import { stepEdges, stampEdges, parapetArrays, separateWalls } from './stepEdges.ts';
+import { stepEdges, stampEdges, parapetArrays, underDecks, separateWalls } from './stepEdges.ts';
 import type { StepEdge } from './stepEdges.ts';
 import type { Bounds, Point2 } from './map/geo.ts';
 import { fittedHeight } from './terrain-banks.ts';
@@ -449,7 +449,12 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
-  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(edges));
+  // (No parapet up through a low deck over a step: underDecks.)
+  const overSteps = edges.length ? structures.flatMap((s, i) => {
+    const g = levelHeights?.[i];
+    return s.level > 0 && g?.level === s.level ? [{ on: onPolygons(s.polys), at: groundAt(g.heights) }] : [];
+  }) : [];
+  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(underDecks(edges, overSteps)));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const onLevel = new Map<number, (x: number, y: number) => number>();
   const levelAt = (level: number) => {

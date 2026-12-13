@@ -77,7 +77,12 @@ def runs(piece: np.ndarray):
             if ll[start] != rl[start] and i - start >= 1:
                 # (The point where the labels change belongs to both runs.)
                 end = min(i + 1, len(piece))
-                if end - start >= 2:
+                # (Not from a single point to one with neither of its sides: that point
+                # is a corner where outlines meet, read with the sides across the corner,
+                # and the outline on from it is the next run's. As a step of its own it
+                # put those two sides' ground on the wrong side of the wall behind it.)
+                lone = i - start == 1 and i < len(piece) and not {ll[i], rl[i]} & {ll[start], rl[start]}
+                if end - start >= 2 and not lone:
                     out.append(piece[start:end])
             start = i
     return out

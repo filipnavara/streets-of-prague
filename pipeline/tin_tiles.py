@@ -16,6 +16,7 @@ walls' outlines with straight tops, which the mesh keeps as breaklines). Per til
    step, the side, whether it is paved, and the steps' outlines with each side's height.
 2. The surface (`surface`):
    - water flat at its level, and pads (the flat terraces at bridge ends) flat at theirs;
+     the ground over a railway tunnel's mouth (a terrace with "cover") the city pass's;
    - paved ground the 2023 LiDAR as it is; within NEAR m of it on unpaved ground the
      LiDAR smoothed over SMOOTH m (as it is, the grass and hedges beside a street came
      out in scribbles). Without the LiDAR (`--no-lidar`) the city pass's streets;
@@ -125,6 +126,8 @@ import dtm_heights
 import ipr_lidar
 import ipr_terrain
 import road_model
+import rail_reach
+import rail_ribbons
 import road_ribbons
 import tram_ribbons
 import tin
@@ -144,6 +147,11 @@ LEVEL = 0.5  # m between a side's two outer reads, at most: further out the grou
 STRAY = (1.0, 0.5)  # a wall side's read this far off the lattice's, in m or as a share of its step, whichever is more, is wrong (`wall_sides`)
 SMEAR = (0.2, 0.5)  # m off a wall side's height, near the wall: the ground there gives way to it, wholly from the second
 EDGE = (6.0, 10.0)  # m from the tile's edge: `wall_sides` changes nothing nearer than the first, wholly from the second
+# Beside the ground over a railway tunnel's mouth (a terrace with "cover", held at the city
+# pass's), the unpaved ground is the city pass's too, which has the hill carry on from it
+# (dtm_heights.MOUTH_BESIDE): the LiDAR's cutting between Libeň's two bores was a pit 5 m
+# deep with a wall round it, and its few decimetres off the strip a crack along its sides.
+COVER_NEAR = 6.0  # m
 STEP_REAL = 0.3  # m between an outline's two sides: less, and it is no wall
 STREET_OUT, STREET_SMEAR = 0.75, 1.0  # m: a street side's outline takes the ground this far out where it is this far off it
 PAD = 40  # samples read past the tile for the smoothing and the held patches (HELD_REACH and some; ALOFT_REACH more where one may reach, `aloft_wide`), so neighbours come out alike
@@ -844,12 +852,304 @@ def margin_ground(new, ground_p, h_p, walls, PX, PY, side_p, pads):
     return out
 
 
-def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None):
+def own_ground(new, side, rows, x0, y0, g):
+    """The surface `new` at the points of outlines that are no wall (`rows`: x, y, each
+    side's height, each side), from the samples on the outline's own two sides only:
+    where such an outline ends at a wall, the ground at the wall's foot is among the
+    samples round its last points, and the corner of the hill over Libeň's railway mouth
+    came down 3 m into the cutting, a wedge of ground across the mouth. With no sample of
+    its own round a point, the heights it had."""
+    v, u = (rows[:, 1] - y0) / g, (rows[:, 0] - x0) / g
+    b, a = np.clip(np.floor(v).astype(int), 0, new.shape[0] - 2), np.clip(np.floor(u).astype(int), 0, new.shape[1] - 2)
+    fv, fu = np.clip(v - b, 0, 1), np.clip(u - a, 0, 1)
+    total, acc = np.zeros(len(u)), np.zeros(len(u))
+    for db, da, w in ((0, 0, (1 - fv) * (1 - fu)), (0, 1, (1 - fv) * fu), (1, 0, fv * (1 - fu)), (1, 1, fv * fu)):
+        own = (side[b + db, a + da] == rows[:, 4]) | (side[b + db, a + da] == rows[:, 5])
+        total += np.where(own, w, 0.0)
+        acc += np.where(own, w * new[b + db, a + da], 0.0)
+    return np.where(total > 1e-3, acc / np.maximum(total, 1e-9), (rows[:, 2] + rows[:, 3]) / 2)
+
+
+def wall_sides(lines, lengths, ground_p, side_p, origin, g, pads, lidar_p=None):
+    """Each point of a tile's outlines ((n, 6): x, y, left height, right height, left and
+    right label, a run of `lengths` points at a time, the left side the left of its run)
+    with the heights the ground `ground_p` has PUSH m out on either side, square to it
+    (and each point's left normal)
+    (the higher side's highest, the lower side's lowest: a read nearer the face can be on
+    it, where the LiDAR gives way to IPR's dense model), and whether they bear a wall
+    out: the ground level further out on both sides (LEVEL; a bank's slope round the end
+    of a terrace came out as its top, flattened over its foot), read on its own side's label, neither side water or a flat terrace, and a step
+    of at least STEP_REAL the way the lattice has it.
+    `ground_p`, `side_p`: padded grids from `origin` (their (0, 0) sample's x, y).
+    `lidar_p` (the same grid): the LiDAR, read the same way, which a side's read has to
+    agree with to within STRAY[0] m where it has one; where it hasn't, the lattice's step
+    has to stand (STRAY)."""
+    n = len(lines)
+    out = lines[:, 2:4].copy()
+    ok = np.zeros(n, bool)
+    if not n:
+        return out, ok, np.zeros((0, 2))
+    tx, ty = np.zeros(n), np.zeros(n)
+    at = 0
+    for m in (lengths or [n]):
+        m = int(m)
+        if m > 1:
+            tx[at:at + m] = np.gradient(lines[at:at + m, 0])
+            ty[at:at + m] = np.gradient(lines[at:at + m, 1])
+        at += m
+    norm = np.hypot(tx, ty)
+    good = norm > 1e-6
+    nx_, ny_ = np.where(good, -ty / np.maximum(norm, 1e-9), 0), np.where(good, tx / np.maximum(norm, 1e-9), 0)
+    l, r = lines[:, 4], lines[:, 5]
+    was = lines[:, 2] - lines[:, 3]
+    reads = []
+    for sgn, label, other, mine, theirs, high in ((1, l, r, lines[:, 2], lines[:, 3], was > 0), (-1, r, l, lines[:, 3], lines[:, 2], was < 0)):
+        got, scan = [], []
+        for d in PUSH:
+            px, py = lines[:, 0] + sgn * nx_ * d, lines[:, 1] + sgn * ny_ * d
+            rc = [(py - origin[1]) / g, (px - origin[0]) / g]
+            hgt = map_coordinates(ground_p, rc, order=1, mode="nearest")
+            lab = map_coordinates(side_p.astype(float), rc, order=0, mode="nearest")
+            # (Its own label, or another one at its own level: the foot of a wall can be a
+            # strip of a terrace narrower than PUSH, the street under a ramp's end.)
+            own = (lab == label) | ((lab != other) & (np.abs(hgt - mine) < np.abs(hgt - theirs)))
+            if d == PUSH[1]:
+                first = map_coordinates(lidar_p, rc, order=1, mode="nearest") if lidar_p is not None else np.full(n, np.nan)
+            got.append(np.where(own, hgt, np.nan))
+            scan.append(np.where(own, map_coordinates(lidar_p, rc, order=1, mode="nearest"), np.nan) if lidar_p is not None
+                        else np.full(n, np.nan))
+        got, scan = np.array(got), np.array(scan)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            pick = lambda a: np.where(high, np.nanmax(a, 0), np.nanmin(a, 0))  # noqa: E731
+            # (The two outermost reads on this side: on a narrow terrace the outer ones are
+            # over its other edge.)
+            fin = np.isfinite(got)
+            last = len(PUSH) - 1 - np.argmax(fin[::-1], 0)
+            prev = np.where(fin[:-1], np.arange(len(PUSH) - 1)[:, None], -1)
+            prev = np.max(np.where(prev < last, prev, -1), 0)
+            cols = np.arange(n)
+            level = (fin.sum(0) >= 2) & (np.abs(got[last, cols] - got[np.maximum(prev, 0), cols]) <= LEVEL) & (prev >= 0)
+            reads.append((pick(got), np.isfinite(got).sum(0) * level, pick(scan), first))
+    (hl, nl, sl_, fl), (hr, nr, sr_, fr) = reads
+    # The LiDAR PUSH[1] m out on each side already on that side's level: the face is at
+    # the outline (one 3–5 m inside the wall made a wall in the wrong place, the top's
+    # edge cut off).
+    with np.errstate(invalid="ignore"):
+        near = (np.abs(fl - hl) < np.abs(fl - hr)) & (np.abs(fr - hr) < np.abs(fr - hl))
+    near |= ~(np.isfinite(fl) & np.isfinite(fr))
+    step = hl - hr
+    ok = (good & near & (nl >= 2) & (nr >= 2) & np.isfinite(hl) & np.isfinite(hr)
+          & (l != WATER) & (r != WATER) & ~np.isin(l, list(pads)) & ~np.isin(r, list(pads))
+          & (np.abs(step) >= STEP_REAL) & (np.abs(was) >= STEP_REAL) & (np.sign(step) == np.sign(was))
+          # (Nor where a side's read is off the LiDAR's, or, without the LiDAR, where they
+          # lose half the lattice's step or a side strays from it by more than STRAY: a pit
+          # 6 m deep in a hillside that IPR's dense model hasn't, whose floor the LiDAR and
+          # the lattice had, came out 4 m up. The lattice alone is no judge: at the tram's
+          # ramp by Mezi Vodami it had a 5 m wall as a 1 m step.)
+          & np.where(np.isfinite(sl_) & np.isfinite(sr_),
+                     (np.abs(hl - sl_) <= STRAY[0]) & (np.abs(hr - sr_) <= STRAY[0]),
+                     (np.abs(step) >= np.abs(was) / 2)
+                     & (np.abs(hl - lines[:, 2]) <= np.maximum(STRAY[0], STRAY[1] * np.abs(was)))
+                     & (np.abs(hr - lines[:, 3]) <= np.maximum(STRAY[0], STRAY[1] * np.abs(was)))))
+    # Along each run, the reads' median over FILL_RUN m, and gaps of up to FILL_RUN m
+    # between reads that bear the wall out filled from them: a wall's top alternating
+    # between them and the lattice's was a sawtooth.
+    k = max(1, int(round(FILL_RUN / OUTLINE_EVERY)))
+    at = 0
+    for m in (lengths or [n]):
+        m = int(m)
+        sl = slice(at, at + m)
+        at += m
+        idx = np.flatnonzero(ok[sl])
+        if not len(idx):
+            continue
+        for c, v in ((0, hl), (1, hr)):
+            vals = median_filter(v[sl][idx], size=min(2 * k + 1, len(idx) | 1), mode="nearest")
+            full = np.interp(np.arange(m), idx, vals)
+            out[sl, c] = np.where(ok[sl], full, out[sl, c])
+            reach = distance_transform_edt(~ok[sl]) <= k
+            out[sl, c] = np.where(reach & ~ok[sl], full, out[sl, c])
+        ok[sl] |= distance_transform_edt(~ok[sl]) <= k
+    return out, ok & good, np.c_[nx_, ny_]
+
+
+def lone_jumps(lines, lengths):
+    """The outline's side heights ((n, 6) as wall_sides has them), with a point that stands
+    over STREET_SMEAR m off the median of its run's points within FILL_RUN m, all of the same
+    label on that side, given that median: one point's read that failed (or that the street
+    side kept) between neighbours that took theirs. At the corner of the tram's ramp by Mezi
+    Vodami a point on the paving kept the lattice's top 1.3 m under its neighbours', a dent
+    in the ramp's edge with the sky through the wall below it; 8 December 2026."""
+    out = lines[:, 2:4].copy()
+    k = max(1, int(round(FILL_RUN / OUTLINE_EVERY)))
+    at = 0
+    for m in (lengths or [len(lines)]):
+        m = int(m)
+        sl = slice(at, at + m)
+        at += m
+        if m < 3:
+            continue
+        for c in (0, 1):
+            v, lab = out[sl, c], lines[sl, 4 + c]
+            size = min(2 * k + 1, m | 1)
+            med = median_filter(v, size=size, mode="nearest")
+            same = minimum_filter1d(lab, size, mode="nearest") == maximum_filter1d(lab, size, mode="nearest")
+            jump = same & (np.abs(v - med) > STREET_SMEAR)
+            out[sl, c] = np.where(jump, med, v)
+    return out
+
+
+def grown(seed, within, reach, g):
+    """`seed` grown through `within` (where the LiDAR and the city pass part) no further
+    than `reach` m from it, along `within` and as the crow flies: what it holds depends only
+    on the ground that near, so two tiles that both read that much round their seam hold the
+    same there. (Before, a whole connected patch was held: it could run out of one tile's
+    read and back, and neighbours held the ground by their seam apart.)"""
+    out = np.zeros(seed.shape, bool)
+    if not seed.any():
+        return out
+    n = int(np.ceil(reach / g))
+    rows, cols = np.nonzero(seed)
+    r0, r1 = max(rows.min() - n - 1, 0), min(rows.max() + n + 2, seed.shape[0])
+    c0, c1 = max(cols.min() - n - 1, 0), min(cols.max() + n + 2, seed.shape[1])
+    s = seed[r0:r1, c0:c1]
+    allowed = within[r0:r1, c0:c1] & (distance_transform_edt(~s) * g <= reach)
+    cur = s & allowed
+    # (Steps of a square and a cross by turns: an octagon, near enough a circle.)
+    steps = (generate_binary_structure(2, 1), np.ones((3, 3), bool))
+    for k in range(n):
+        nxt = binary_dilation(cur, steps[k % 2], mask=allowed)
+        if np.array_equal(nxt, cur):
+            break
+        cur = nxt
+    out[r0:r1, c0:c1] = cur
+    return out
+
+
+def held_patches(r, geo, g):
+    """Where the city pass holds (`surface`'s held patches) on `read`'s ground `r` (before
+    the carriageway's rule), as a mask over its read.
+
+    Every patch where the LiDAR parts from the city pass that reaches a face in the LiDAR
+    (a rise of STEEP within a metre) across the middle of a car street, or of any street or
+    path near a bridge (`held_ground`), out to HELD_REACH from it, even where the dense
+    model bears the LiDAR out: a street drawn across a wall both models have, the ground
+    under a deck where OSM ends a bridge short of its abutment (both models are bare
+    earth). A patch with no such face is the city pass's own mistake and takes the LiDAR:
+    at Národní, inside Most Legií's outline, a pit 2 m deep on a flat street. Two more
+    seeds hold a patch the same way, faces or not:
+    - on a car street's middle, the city pass more than ALOFT over the LiDAR, out to
+      ALOFT_REACH: a deck the map calls ground (a motorway at the city's north-east edge,
+      50.1336, 14.6361, and Pražský okruh at 50.0476, 14.2727: both models have flat
+      ground 5–8 m under them). Not within TUNNEL_NEAR of a tunnel: the link road down to
+      Bubenečský tunel at 50.1136, 14.4327 is in a cutting 6 m deep that both models have,
+      and the city pass has it level at the top;
+    - within LANDING of where a bridge's way comes down onto a way on the ground: the
+      decks are the city pass's, and the ground has to meet them.
+
+    Not off the ways where the LiDAR and IPR's dense model agree (under a deck too: the
+    ground there is theirs): there the city pass is only the lattice's coarse 4 m, and a
+    patch had spread from a path's face over everything that disagreed with it (the tram's
+    walled ramp by Mezi Vodami, a flat top with vertical sides in both models, held as the
+    lattice's mound, December 2026). A way's own ground is its paved part within its
+    footprint, and every car street's carriageway, kerb to kerb (Legerova, a wide street
+    by the faces of its underpass: freed beside its middle, it broke into a cliff, council
+    #16); a face only beside a way, not across its middle, is the models' (a street's
+    width in the map reaches up the ramp's wall beside it). The motorways the map has as
+    ground keep their verges."""
+    inside = lambda key: (shapely.contains_xy(geo[key], r.PX, r.PY) if geo.get(key) is not None  # noqa: E731
+                          else np.zeros(r.PX.shape, bool))
+    near, high, land = inside("middles"), inside("aloft"), inside("landings")
+    with np.errstate(invalid="ignore"):
+        off = np.nan_to_num(np.abs(r.street - r.h_p))
+        above = np.nan_to_num(r.h_p - r.street) > ALOFT
+    apart = off > AGREE
+    seed_aloft = apart & high & above
+    seed = apart & ((near & (r.d_face <= g)) | land)
+    mine = grown(seed, apart, HELD_REACH, g) | grown(seed_aloft, apart, ALOFT_REACH, g)
+    if not mine.any():
+        return mine
+    # (At a face, the dense model within the LiDAR's range round it: the two place a wall
+    # a sample or two apart.)
+    lo = minimum_filter(np.where(r.ok, r.sp, np.inf), size=5)
+    hi = maximum_filter(np.where(r.ok, r.sp, -np.inf), size=5)
+    with np.errstate(invalid="ignore"):
+        agree = r.have_p & r.ok & (r.far_p >= lo - AGREE) & (r.far_p <= hi + AGREE)
+    way = (inside("footprint") & r.paved_p & ~((r.d_face <= STEEP_NEAR) & ~near)) | inside("road_carriage")
+    free = agree & ~way
+    if seed_aloft.any():
+        free &= distance_transform_edt(~seed_aloft) * g > ALOFT_REACH
+    return mine & ~free
+
+
+def aloft_wide(geo, targets, meta, scan_at):
+    """How many samples more than PAD `surface` reads round the tile for its held patches:
+    enough for ALOFT_REACH where a deck the map calls ground may lie that near the tile's
+    read (on a car street's middle, "aloft", the city pass more than ALOFT less half a metre
+    over the LiDAR, looked for on a metre's grid), else none."""
+    g = meta["grid"]
+    wide = int(np.ceil((ALOFT_REACH + 2 * HELD_GROW) / g))
+    if scan_at is None or geo.get("aloft") is None or geo["aloft"].is_empty:
+        return 0
+    x0, y0, x1, y1 = meta["box"]
+    m = (PAD + wide) * g
+    X, Y = np.meshgrid(np.arange(x0 - m, x1 + m, 1.0), np.arange(y0 - m, y1 + m, 1.0))
+    on = shapely.contains_xy(geo["aloft"], X, Y)
+    if not on.any():
+        return 0
+    xs, ys = X[on], Y[on]
+    hw = padded(targets, meta, "h", PAD + wide)
+    c = np.clip(np.round((xs - (x0 - m)) / g).astype(int), 0, hw.shape[1] - 1)
+    rr = np.clip(np.round((ys - (y0 - m)) / g).astype(int), 0, hw.shape[0] - 1)
+    with np.errstate(invalid="ignore"):
+        over = hw[rr, c] - np.asarray(scan_at(xs, ys), float)
+    return wide if np.nan_to_num(over).max(initial=0) > ALOFT - 0.5 else 0
+
+
+def dsm_cells(X, Y, carriage, roof=None, under=None):
+    """The cells where the road ribbons read the surface model: the carriageway and the
+    ground over a tunnel (`roof`), not what is under a deck (`under`: (xs, ys) -> bool).
+    (A mask, never `~False`: that is -1, and the cells as numbers indexed the grid's rows,
+    125 million points for one tile with no deck near it.)"""
+    at = carriage | roof if roof is not None else carriage.copy()
+    if under is not None:
+        at &= ~np.asarray(under(X, Y), bool)
+    return at
+
+
+def margin_ground(new, ground_p, h_p, walls, PX, PY, side_p, pads):
+    """The ground before the road ribbons over the tile and its margin (`ground_p`'s grid,
+    the tile in the middle): the tile's own `new` on the tile, and past it what the
+    neighbour builds there, the blend of `ground_p` with the lattice near walls (as `new`
+    is made, without the walls' sides, which fade out towards a seam)."""
+    pad_r = (ground_p.shape[0] - new.shape[0]) // 2
+    pad_c = (ground_p.shape[1] - new.shape[1]) // 2
+    if len(walls):
+        d_wall = cKDTree(walls[:, :2]).query(np.c_[PX.ravel(), PY.ravel()], distance_upper_bound=NEAR + BLEND + 1)[0].reshape(PX.shape)
+    else:
+        d_wall = np.full(PX.shape, np.inf)
+    side = np.where(np.isnan(side_p), -1, side_p) if side_p.dtype.kind == "f" else side_p
+    ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
+    h = np.where(np.isfinite(h_p), h_p, ground_p)
+    out = h * (1 - ws) + ground_p * ws
+    out[pad_r:pad_r + new.shape[0], pad_c:pad_c + new.shape[1]] = new
+    bad = ~np.isfinite(out)
+    if bad.any() and not bad.all():
+        # (Past the map's edge: the nearest known height, so no change carried in is NaN.)
+        _, (r, c) = distance_transform_edt(bad, return_indices=True)
+        out = out[r, c]
+    return out
+
+
+def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, forced=None, ribbons=None, roads=None, rails=None):
     """The tile's surface and breaklines (the module's docstring, step 2 and 3).
     `held_at`: `held_ground`'s streets' middles. `dsm_at`: IPR's surface model, for the
     road model (road_model.py, `--road-model`); without it the rules alone. `ribbons`: the
     tram tracks' beds on the ground (tram_ribbons.py, `--tram-ribbons`); `roads`: the car
-    streets' (road_ribbons.py, `--road-ribbons`), the last word on their carriageways."""
+    streets' (road_ribbons.py, `--road-ribbons`), the last word on their carriageways; `rails`: the
+    railway's tracks' (rail_ribbons.py, `--rail-ribbons`). A target with
+    `cover` (the samples over the railway's mouths, COVER_NEAR) has its neighbours' too."""
     meta, h, side, paved, lines = t["meta"], t["h"], t["side"], t["paved"], t["lines"]
     nx, ny, g = meta["nx"], meta["ny"], meta["grid"]
     x0, y0, x1, y1 = meta["box"]
@@ -1059,6 +1359,10 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         street, ground_p, lidar_p, face_p = h, None, None, None
     wp = np.clip((d_paved - NEAR) / BLEND, 0, 1)
     ws = np.clip((d_wall - NEAR) / BLEND, 0, 1) * (side != WATER) * ~np.isin(side, list(pads))
+    if "cover" in t:
+        rc = int(np.ceil((COVER_NEAR + BLEND) / g)) + 2
+        d_cover = distance_transform_edt(~padded(targets, meta, "cover", rc))[rc:-rc, rc:-rc] * g
+        ws = ws * np.where(paved, 1.0, np.clip((d_cover - COVER_NEAR) / BLEND, 0, 1))
     ground = street * (1 - wp) + far * wp
     new = h * (1 - ws) + ground * ws
     lines = lines.copy()
@@ -1176,12 +1480,37 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
         carriage = shapely.contains_xy(geo["road_carriage"], X, Y) if geo.get("road_carriage") is not None else None
         lid = rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None
         new, lines, rib_cells = tram_ribbons.apply(new, lines, X, Y, ribbons, carriage, side == WATER, walls, lid)
+    rail_cells = 0
+    if rails:
+        # (Over the tile and its margin, as the car streets' above.)
+        geo = held_at or {}
+        if ground_p is not None:
+            QX, QY, side_q = PX, PY, padded(targets, meta, "side", PAD)
+            before_q = margin_ground(new, ground_p, rd.h_p, walls, PX, PY, side_q, pads)
+            lid = rd.sp
+        else:
+            QX, QY, side_q, before_q, lid = X, Y, side, new, (rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None)
+        carriage = shapely.contains_xy(geo["road_carriage"], QX, QY) if geo.get("road_carriage") is not None else None
+        # (Held as water is: a flat pad, and the ground over a railway tunnel's mouth, which
+        # a bed's end at the face would dent.)
+        kept = (side_q == WATER) | np.isin(side_q, list(pads))
+        was_sides = lines[:, 2:4].copy()
+        out, lines, _ = rail_ribbons.apply(before_q, lines, QX, QY, rails, carriage, kept, walls, lid)
+        # (And their outlines keep their heights: the LiDAR has no face at a tunnel's mouth,
+        # so the face beside the next track's bed counted as the lattice's bulge and was
+        # levelled, a hole in the wall over Libeň's west mouth.)
+        own = np.isin(lines[:, 4], list(pads)) | np.isin(lines[:, 5], list(pads))
+        lines[own, 2:4] = was_sides[own]
+        if QX is not X:
+            out = out[PAD:-PAD, PAD:-PAD]
+        rail_cells = int((np.abs(out - new) > 0.05).sum())
+        new = out
     cut_rows = []
     if held_at and held_at.get("cut_paths"):
         new, cut_rows = path_cuttings(new, gx, gy, held_at["cut_paths"], rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None, side, lines)
     flat = was_flat | (np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL)
     if flat.any():
-        at = map_coordinates(new, [(lines[flat, 1] - y0) / g, (lines[flat, 0] - x0) / g], order=1, mode="nearest")
+        at = own_ground(new, side, lines[flat], x0, y0, g)
         if (~flat).any():
             # (At a corner it shares with a wall, the wall's height on the side they share: the
             # ground's there is read off the wall's face, between its top and its foot.)
@@ -1204,7 +1533,7 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     whole, gone, kept = road_stats.pop("_whole", None), road_stats.pop("_gone", None), road_stats.pop("_kept", None)
     stats = dict(**{f"road_{k}" if not k.startswith("road") else k: v for k, v in road_stats.items()}, _whole=whole, _gone=gone, _kept=kept, ipr=float((ws * wp * have).mean()), lidar=float((ws * (1 - wp) * (scan_at is not None)).mean()),
                  held=float((held[paved] > AGREE).mean()) if paved.any() else 0.0,  # (paved ground moved back to the city pass)
-                 kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, road_ribbon_cells=road_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
+                 kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, road_ribbon_cells=road_cells, rail_ribbon_cells=rail_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
     return new.astype(np.float32), lines, kerb_rows, stats
 
@@ -1397,8 +1726,9 @@ class Pass:
     keeps while it needs them (a city's don't fit in memory)."""
 
     def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None, refused_from=None,
-                 deck_joins=False, ribbons=False, road_ribbons=False):
+                 deck_joins=False, ribbons=False, road_ribbons=False, rail_ribbons=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
+        self.laid = self.surf.parent / "rail-heights"  # (kept from run to run, unlike the surfaces)
         # (The road model's refusals, shared at seams: written to `refused`, the neighbours'
         # read from `refused_from`, the last round's, which nothing writes while this one runs.)
         self.refused = Path(refused) if refused else None
@@ -1406,6 +1736,7 @@ class Pass:
         self.deck_joins = deck_joins
         self.ribbons = ribbons
         self.road_ribbons = road_ribbons
+        self.rail_ribbons = rail_ribbons
         index = json.loads((Path(folder) / "index.json").read_text(encoding="utf-8"))
         self.lattice = (index["terrain"]["n"], index["terrain"]["step"], index["tile"], index["origin"])
         self.levels: dict[str, np.ndarray | None] = {}
@@ -1479,19 +1810,27 @@ class Pass:
         if t is None:
             return None
         tj = self.tile_of(k)
-        pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x}
+        # (And the ground over a railway tunnel's mouth: dtm_heights' `covers`.)
+        pads = {int(x["label"]) for x in tj.get("terraces") or [] if "h" in x or x.get("cover")}
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                n = self.targets(i + a, j + b)
+                if n is not None and "cover" not in n:
+                    covers = [int(x["label"]) for x in (self.tile_of(f"{i + a}_{j + b}") or {}).get("terraces") or [] if x.get("cover")]
+                    n["cover"] = np.isin(n["side"], covers)
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
         if held_at and held_at.get("joins") and self.deck_joins:
             held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
         forced = refused_round(self.refused_from, i, j, t["meta"]) if self.refused_from else None
         ribbons = tram_ribbons.ribbons(self.tile_of, i, j, self.scan_at) if self.ribbons and self.scan_at is not None else None
+        rails = rail_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.decks_at) if self.rail_ribbons and self.scan_at is not None else None
         roads = None
         if self.road_ribbons and self.scan_at is not None:
             decks = (held_at or {}).get("decks")
             under = (lambda xs, ys: shapely.contains_xy(decks, xs, ys)) if decks is not None else None
             roads = road_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.dsm_at, under, self.decks_at, with_under=True)
         new, lines, kerb_rows, stats = surface(t, self.targets, self.dense, self.scan_at, pads,
-                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons, roads)
+                                               self.kerbs.near(t["meta"]["box"]), held_at, self.dsm_at, forced, ribbons, roads, rails)
         if self.refused:
             masks = {key: stats.pop(f"_{key}", None) for key in ("whole", "gone", "kept")}
             f = self.refused / f"{k}.npz"
@@ -1508,6 +1847,9 @@ class Pass:
         for key in ("whole", "gone", "kept"):
             stats.pop(f"_{key}", None)
         write_surface(self.surf, t, new, lines, kerb_rows)
+        # (What this ground has along the tile's tracks, for the railway beyond its neighbours' edges: rail_reach.py.)
+        m = t["meta"]
+        rail_reach.write_laid(self.laid, k, rail_reach.laid_heights(tj.get("rails"), m["box"], new, m["box"][0], m["box"][1], m["grid"]))
         t2 = time.time()
         res = tin.build(self.surf, k, self.tol, self.loose)
         body = gzip.compress(tin.write(res), 9, mtime=0)  # (no time in it: the same mesh, the same file)
@@ -1563,6 +1905,9 @@ def main():
                          "seam, in rounds until none changes (the refusals go in the work folder's road-refused/)")
     ap.add_argument("--tram-ribbons", action="store_true",
                     help="the tram tracks on the ground get their beds from a profile fitted along them (tram_ribbons.py; a trial)")
+    ap.add_argument("--rail-ribbons", action="store_true",
+                    help="the railway's tracks on the ground get their beds from profiles fitted along them, the tracks "
+                         "round a tile solved together and brought to their decks and tunnels (rail_ribbons.py; a trial)")
     ap.add_argument("--road-ribbons", action="store_true",
                     help="the car streets on the ground get their carriageways from profiles fitted along them, "
                          "junctions solved together (road_ribbons.py; a trial, with --road-model for the scans)")
@@ -1658,7 +2003,7 @@ def main():
             for f in read.glob("*.npz") if read else []:
                 shutil.copyfile(f, write / f.name)
         setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model,
-                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons)
+                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons, a.rail_ribbons)
         for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(todo, jobs)], jobs):
             for row in got:
                 row["round"] = rnd

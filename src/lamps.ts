@@ -1,3 +1,4 @@
+import { byLevel, spanLevel } from './roadLevels.ts';
 import type { CarSpec } from './car.ts';
 import type { WallMount } from './terrain-banks.ts';
 import { worn } from './wear.ts';
@@ -352,9 +353,9 @@ function cast(segs: Seg[], px: number, py: number, dx: number, dy: number, max: 
   return best;
 }
 
-interface Street { hw: string; pts: [number, number][]; width?: number; tunnel?: boolean; bridge?: boolean }
+interface Street { hw: string; pts: [number, number][]; width?: number; tunnel?: boolean; bridge?: boolean; level?: number; levels?: [number, number][] }
 interface LampTile { cells: Set<number>; lamps: Set<number>; hung: Set<number> }
-interface BridgeSpot { x: number; y: number; nx: number; ny: number; tile: LampTile }
+interface BridgeSpot { x: number; y: number; nx: number; ny: number; tile: LampTile; level?: number }
 const tramLeft = new THREE.Vector3(), tramRight = new THREE.Vector3();
 interface LitTram { parts: { x: number; y: number; ang: number }[]; look: {
   street?: { heading: number; lampOrigin(side: number, out: THREE.Vector3): boolean }
@@ -505,6 +506,10 @@ export class Lamps {
     this.closeLanterns.street = on; this.nearAt.x = Infinity;
   }
   private streets = new Map<number, Map<string, number[]>>();
+  // A generated lamp stays on its named deck, even above another deck.
+  support?: (x: number, y: number, level: number) => number;
+  // Each tile's streets on bridges: a lamp where one's carriageway is belongs to the street under it (onBridgeRoad).
+  private bridgeWays = new Map<string, Street[]>();
   private facing = new Map<number, number>(); // a lamp → the way (radians) its arm points
   glows: THREE.InstancedMesh; // (read by the streaks, streaks.ts)
   private near: number[] = []; // the lamps round the camera
@@ -813,11 +818,25 @@ export class Lamps {
     else this.hung.delete(i);
   }
 
+  // Whether a point is on the carriageway of a street on a bridge (half a metre in from its edge).
+  private onBridgeRoad(x: number, y: number) {
+    for (const ways of this.bridgeWays.values()) for (const e of ways) {
+      const reach = (e.width ?? 7) / 2 - 0.5;
+      for (let i = 1; i < e.pts.length; i++) {
+        const [ax, ay] = e.pts[i - 1], [bx, by] = e.pts[i], dx = bx - ax, dy = by - ay;
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(x - ax - dx * u, y - ay - dy * u) < reach) return true;
+      }
+    }
+    return false;
+  }
+
   // Retire the same tiles as the street graphs, including work waiting on lamp data.
   forget(keys: string[]) {
     const gone = new Set<LampTile>();
     for (const key of keys) {
       this.waiting.delete(key);
+      this.bridgeWays.delete(key);
       const tile = this.tiles.get(key);
       if (!tile) continue;
       gone.add(tile);
@@ -884,6 +903,9 @@ export class Lamps {
   fill(key: string, edges: Street[], buildings: [number, number][][], paths: Street[] = [], tracks: [number, number][][] = []) {
     if (!this.loaded) { this.waiting.set(key, [edges, buildings, paths, tracks]); return; }
     if (this.tiles.has(key)) return;
+    this.bridgeWays.set(key, edges.flatMap(e => byLevel(e)
+      .filter(p => (p.level === undefined ? e.bridge : p.level > 0) && p.pts.length > 1)
+      .map(p => ({ ...e, pts: p.pts }))));
     const tile: LampTile = { cells: new Set(), lamps: new Set(), hung: new Set() };
     this.tiles.set(key, tile);
     const cells = new Map<number, Seg[]>();
@@ -962,7 +984,7 @@ export class Lamps {
       }
     }
     for (const e of edges) {
-      if (e.tunnel || UNLIT.has(e.hw)) continue;
+      if (UNLIT.has(e.hw)) continue;
       let next = SPACING / 2;
       for (let i = 1, s = 0, side = 1; i < e.pts.length; i++) {
         const [ax, ay] = e.pts[i - 1], [bx, by] = e.pts[i], len = Math.hypot(bx - ax, by - ay);
@@ -973,9 +995,11 @@ export class Lamps {
           // On a bridge the utility map often has none either: lamps on posts along its
           // edges, one side then the other.
           // (Put up once the deck there has loaded: see gather.)
-          if (e.bridge) {
+          const level = spanLevel(e.levels, next) ?? e.level;
+          if (level === undefined ? e.tunnel : level < 0) continue;
+          if (level === undefined ? e.bridge : level > 0) {
             if (this.lit && litAt(this.lit, x, y) === 0) continue;
-            this.spots.push({ x, y, nx: nx * side, ny: ny * side, tile });
+            this.spots.push({ x, y, nx: nx * side, ny: ny * side, tile, level });
             side = -side;
             continue;
           }
@@ -1057,16 +1081,22 @@ export class Lamps {
     // The bridges' lamps whose deck is there now: at its edge, on the side chosen.
     const spots = this.spots;
     for (let j = spots.length - 1; j >= 0; j--) {
-      const { x: sx, y: sy, nx, ny, tile } = spots[j];
+      const { x: sx, y: sy, nx, ny, tile, level } = spots[j];
       if (Math.abs(sx - x) > R || Math.abs(sy - y) > R) continue;
-      const h = this.deck(sx, sy, 0);
+      const at = (x: number, y: number) => {
+        if (level === undefined || !this.support) return this.deck(x, y, 0);
+        const h = this.support(x, y, level);
+        return Number.isFinite(h) ? h : null;
+      };
+      const h = at(sx, sy);
       if (h === null) continue;
       spots.splice(j, 1);
       if (this.lampWithin(sx, sy, REACH, Infinity, tile)) continue;
       let out = 0;
-      while (out < 16 && this.deck(sx + nx * (out + 0.5), sy + ny * (out + 0.5), 0) !== null) out += 0.5;
+      while (out < 16 && at(sx + nx * (out + 0.5), sy + ny * (out + 0.5)) !== null) out += 0.5;
       out = Math.max(0, out - 0.6);
-      this.add(sx + nx * out, sy + ny * out, ON_BRIDGE, h, tile);
+      const xPost = sx + nx * out, yPost = sy + ny * out;
+      this.add(xPost, yPost, ON_BRIDGE, at(xPost, yPost) ?? h, tile);
     }
     this.near.length = 0;
     for (let cx = Math.floor((x - R) / CELL); cx <= Math.floor((x + R) / CELL); cx++) {
@@ -1090,8 +1120,13 @@ export class Lamps {
       // A lamp with a head where a bridge is stands on its deck, not on the ground below.
       // (A floodlight under or beside one lights what's down there, not the walls higher up.)
       const rail = this.kind[i] === ON_PARAPET ? this.parapetLamps.get(i)?.deck : undefined;
-      const below = this.height(lx, ly), deck = rail ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 ? this.deck(lx, ly, 2) : null);
+      // (Nor one where the deck's carriageway is: it's the lamp of the street underneath. Under
+      // the flyover at 50.10577, 14.48132 one stood in the middle of the flyover's lanes.)
+      const pole = this.posts[i];
+      const support = i >= this.surveyed && this.kind[i] === ON_BRIDGE && pole && Number.isFinite(pole.z) ? pole.z : rail;
+      const below = this.height(lx, ly), deck = support ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 && !this.onBridgeRoad(lx, ly) ? this.deck(lx, ly, 2) : null);
       const z = mount?.z ?? (k.raise || deck === null ? below : deck);
+      if (pole && !pole.down && i < this.surveyed) pole.z = deck ?? NaN;
       this.rise[i] = k.raise ? (deck === null ? k.raise : 0) : z - below;
       this.high[i] = z - below > DECK;
       if (!k.head) continue;

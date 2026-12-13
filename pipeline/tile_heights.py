@@ -72,7 +72,8 @@ class TileHeights:
             hs = [] if raw is None else np.frombuffer(raw[:count * nn * 2], dtype="<u2").astype(float).reshape(-1, self.n, self.n)
             self._levels[k] = [np.where(h > 0, h / 100 + 100, np.nan) for h in hs]
         for n, s in enumerate(self.structures.get(k, [])):
-            if s["kind"] == "bridge" and s["level"] == level and n < len(self._levels[k]):
+            # (A bridge's level above 0, a tunnel's below: a railway tunnel's floor, rail_reach.)
+            if s["kind"] == ("bridge" if level > 0 else "tunnel") and s["level"] == level and n < len(self._levels[k]):
                 h = self._bilinear(self._levels[k][n], k, x, y)
                 if not math.isnan(h):
                     return h

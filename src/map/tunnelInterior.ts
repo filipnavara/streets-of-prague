@@ -56,7 +56,7 @@ function frames(lines: Point2[][], box?: Bounds) {
   }
   return all;
 }
-function clip(points: Slice[], ground: Height) {
+function clip(points: Slice[], ground: Height, minCover: number) {
   const out: Slice[] = [];
   for (let i = 0; i < points.length; i++) {
     const a = points[i], b = points[(i + 1) % points.length];
@@ -68,11 +68,13 @@ function clip(points: Slice[], ground: Height) {
     // bore. Sample it directly. At a vertical mouth the sample can fall
     // outside, at road height. Never pull the ceiling down across the exit.
     const covered = a.inside >= 0 ? a : b, floor = lerp('floor');
+    // On a continuous ramp the cut itself has enough cover. Cap both
+    // lining meshes there. At a cliff the cut can already be in open air.
     const x = lerp('x'), y = lerp('y'), cover = ground(x, y) - floor;
     const clearance = covered.ceiling - covered.floor;
     out.push({
       x, y, floor,
-      ceiling: floor + (cover >= 2.9 - 1e-6 ? Math.min(clearance, cover - .5) : clearance),
+      ceiling: floor + (cover >= minCover - .001 ? Math.min(clearance, cover - .5) : clearance),
       along: lerp('along'),
       across: lerp('across'),
       inside: 0,
@@ -117,6 +119,7 @@ export function tunnelInterior(
     }
     return guide;
   }
+  const minCover = axes.length ? 2.9 : 3.18;
   function slice(x: number, y: number) {
     const a = nearest(x, y), ux = a.dx, uy = a.dy, nx = -uy, ny = ux;
     // Intersect the cross section with the actual tunnel polygon. OSM's road
@@ -159,13 +162,13 @@ export function tunnelInterior(
       ceiling: h + Math.min(clearance, cover - .5),
       along: along + a.x * ux + a.y * uy,
       across,
-      inside: Math.min(covered, cover - (axes.length ? 2.9 : 3.18)),
+      inside: Math.min(covered, cover - minCover),
     };
   }
   const pos = floorMesh.position, ids = floorMesh.index, samples: Slice[] = [];
   for (let i = 0; i < pos.length; i += 3) samples.push(slice(pos[i], -pos[i + 2]));
   const emit = (a: Slice, b: Slice, c: Slice) => {
-    const cut = clip([a, b, c], ground);
+    const cut = clip([a, b, c], ground, minCover);
     const first = roof.position.length / 3;
     for (const p of cut) {
       roof.position.push(p.x, p.ceiling, -p.y);
@@ -199,7 +202,7 @@ export function tunnelInterior(
         let first = slice(a[0], a[1]);
         for (let j = 1; j <= n; j++) {
           const next = slice(a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n);
-          const ends = clip([first, next], ground);
+          const ends = clip([first, next], ground, minCover);
           if (ends.length >= 2 && !shared?.((first.x + next.x) / 2, (first.y + next.y) / 2)) {
             // Clipping a two-point segment can produce the same intersection twice.
             const l = ends[0], r = ends.find((q) => Math.hypot(q.x - l.x, q.y - l.y) > .015);

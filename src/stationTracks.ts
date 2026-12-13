@@ -15,7 +15,7 @@ export function readStationTracks(value: unknown, area: string, built?: string):
     && line.length >= min && line.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)));
   for (const [key, tile] of Object.entries(f.tiles)) {
     if (!/^\d+_\d+$/.test(key) || !tile || !lines(tile.rails) || !lines(tile.platformEdges)
-        || !Array.isArray(tile.bridgeTracks) || tile.bridgeTracks.some(t => !t || !Number.isInteger(t.level) || t.level <= 0 || !lines([t.pts]))
+        || !Array.isArray(tile.bridgeTracks) || tile.bridgeTracks.some(t => !t || !Number.isInteger(t.level) || t.level === 0 || !lines([t.pts]))
         || !Array.isArray(tile.platforms) || tile.platforms.some(poly => !poly.length || !lines(poly, 3))) return null;
   }
   return f.tiles;

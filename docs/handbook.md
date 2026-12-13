@@ -375,6 +375,9 @@ Before map data goes out, `scripts/road-gate.mjs` compares the road and deck che
 the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 --road-model` (a trial) solves the carriageways as one smooth surface over the scans, and
 `--road-ribbons` (a trial too) fits each car street along its own line on top of that.
+`--rail-ribbons` (a trial, `rail_ribbons.py`) does the same for the railway's tracks on the
+ground, all the tracks round a tile in one solve: see
+[the railway's findings](track-and-structure-findings.md#rail-ribbons-10-december).
 [The road model and the road gate](road-model.md).
 The gate's saved JSON includes `blockingQueue`, which groups nearby
 measurements within 40 m and ranks groups by the largest multiple of a
@@ -2557,7 +2560,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   starts at the deck's height (the deck it runs along, not one crossing over it); and each
   tile gets the railway beyond its edge, 400 m of it with the ground's heights and the deck's
   where it runs onto a bridge (`railReach`, `pipeline/rail_reach.py`), so two tiles work a
-  track out alike where they meet. Against the same map: breaks over 0.5 m 183 → 73, steps
+  track out alike where they meet. Where the tile beyond has a ground mesh, the heights are
+  its mesh's along the track (kept by `tin_tiles.py`), so assemble again after new meshes. Against the same map: breaks over 0.5 m 183 → 73, steps
   where stretches meet 1,137 → 143 (over 1 m 749 → 111). Where the ground under a track
   falls far steeper than a railway can (12 % at 50.1300, 14.2581: the map's track beside its
   embankment, or a hollow the terrain model has), the track is still carried up to 20 m clear.
@@ -2648,17 +2652,48 @@ record the measurements, merge decisions and pending landmark asset activation.
   they meet. One railway outline holding tracks on IPR's decks more than 3 m apart is cut
   between them into a piece per height: at Vysočany the main line at 213.5 m and branches
   crossing under it at 206 m were one deck, a slope patched with IPR's faces, with steps
-  along the branches and the main line's end 5 m under its deck. Where a railway goes into
-  a tunnel the map lays no track, and the terrain model's slope over the mouth reaches out
-  past the portal: the track is cut back to the cutting's floor in front
-  (`pipeline/rail_portals.py`), so it goes into the slope rather than riding over it (north
-  of Vysočany two tracks were carried up the embankment and met their bridge 4.4 m up). A bridge outline mapped over
+  along the branches and the main line's end 5 m under its deck.
+  The railway's tunnels (`railway=rail` with `tunnel=yes`) are tunnel levels with the track
+  on their floor, as the streets' tunnels are (`pipeline/rail_tunnels.py`,
+  `structures.rail_tunnel_pieces`). Before December 2026 the map laid no track in them
+  and the terrain didn't know of them: at Vysočany two tracks leave a deck at 206 m through
+  tunnels under the main line's embankment (212–213 m), come out into a cutting at 205.5 m
+  and run 30 m onto a bridge at 206 m, and nothing was drawn between the two decks, so both
+  ended in mid-air. The ways come from the extract of OSM's tracks `di_tracks` keeps, with
+  its moved nodes, so a tunnel ends exactly where the tiles' rails stop. They are worked
+  out after the bridges' decks. A portal's height is the track's it runs on into: on a
+  railway bridge's deck (within 6 m of the portal) the deck's; else the cutting's floor
+  along the track (the lowest ground in 40 m, unless the ground comes back up to within
+  1 m of the portal's after it, a dip such as a street under the line 30 m out of the
+  Vítkov tunnels, where it's the portal's own ground), and within a railway's 3.5 % of a
+  deck further on. Never the lowest ground round the portal, as a road tunnel's: at
+  Vysočany's south portal that is the street under the deck, 2–7 m down. Tracks coming
+  out of one mouth (portals within 8 m) share its height: two tracks 4 m apart in a Vítkov
+  tunnel otherwise lay 2 m apart, and the level's 4 m lattice laid each in a saw-tooth.
+  Between its portals a tunnel runs evenly, and evenly through where its tracks meet
+  inside. Each railway tunnel is on a level of its own where it runs near another tunnel,
+  whatever their heights (the two Vítkov bores come within a few metres of each other).
+  Where the terrain model's slope over a mouth reaches out past OSM's portal (the ground
+  at the portal 2 m or more over the cutting's floor), the tunnel is carried out along the
+  track to the floor (`rail_tunnels.extend`; 32 ends, 284 m in praha), and its mouth gets
+  a face there as a street tunnel's does, as wide as the bore (run on sideways across the
+  main line's embankment beside Vysočany's tunnels, it put that bridge's end 4.5 m down).
+  Until then the track was cut back to the floor (`rail_portals.py`, 31 places, 268 m),
+  which left the mouth buried and the track running into the slope. The tunnel's outline
+  covers its whole way, and its stretch in `bridgeTracks` (level below 0) takes the open
+  track's metres along it out of a portal, which the game then doesn't lay on the ground
+  as well. A tunnel that never goes 2.5 m under the ground is track on the ground
+  (`rails`, `tunnel: true`). A bridge outline mapped over
   another (`layer` 2 and up) stays apart from the one under it: at Michle the main line's
   bridge over Záběhlická's was one deck at the street's height, 8.3 m under the railway.
   A tram track running off a deck over a notch in the ground (the bridge drawn short of its
   abutment) gets a pad at the deck's height, as a street does (`structures.track_pads`):
   at Malešice a tram track came off its bridge onto the floor of the railway cutting it
   crosses, 6 m down.
+  A railway's deck instead runs on along its tracks to where the embankment meets it, up
+  to 8 m past OSM's outline (`structures.rail_deck_ends`): west of Balabenka the yard's
+  deck ended over the slope down to the street under it, and every track stepped under a
+  parapet across it.
   The metro stations' corridors and
   stairs (OSM tags them as tunnels too) are left out, both as tunnels and from the
   walking network: footways and stairs underground that are indoors, reach a metro
@@ -3451,7 +3486,9 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Railway tracks** (OSM's `railway=rail`, out of tunnels) are drawn on the ground as
   a ballast bed with sleepers and two rails at standard gauge (`railwayLayers` in
   `src/ground.ts`). The pipeline assigns bridge stretches to `bridgeTracks` with
-  `structures.OnLevels`, using their alignment with the bridge's ways. A railway
+  `structures.OnLevels`, using their alignment with the bridge's ways. A railway tunnel's
+  track is in `bridgeTracks` too, on its tunnel level (below 0), and drawn on the tunnel's
+  floor (`tunnelLayers`); the tiles' `rails` have no track in tunnels. A railway
   crossing beneath a road bridge or footbridge stays on the ground. The renderer uses
   these assignments and the surveyed bridge-track overlays. Older maps without either
   keep the tracks on the ground until their ground layer is rebuilt.
@@ -3987,7 +4024,9 @@ development server's watcher.
    assert tin_record.own(tile, None) == before
    ```
 
-   Reuse one `OnLevels` instance across tiles. Treat missing `bridgeTracks` as an
+   Reuse one `OnLevels` instance across tiles. Keep the stretches below level 0: they
+   are the railway tunnels' tracks, from the terrain's `tracks` (`layers.tunnel_tracks`),
+   which `OnLevels.rails` doesn't give. Treat missing `bridgeTracks` as an
    empty list when deciding which tiles to write. Write changed assignments atomically
    in the staged copy. Verify that every other tile field matches the source and
    that the terrain mesh input digest is equal before and after the edit. The copy's
