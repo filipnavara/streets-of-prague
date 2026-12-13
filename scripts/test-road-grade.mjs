@@ -321,3 +321,47 @@ test('a short ridge at an edge of a climbing street leaves the centre and crossi
   const crossing = hillside({ ...options, tracks: [{ width: 3, pts: [[52, 0], [52, 120]] }] });
   close(crossing.at(52, 63), raw(52, 63));
 });
+
+test('a hillside intruding at an asymmetric kerb blends beyond both road edges', () => {
+  const xy = [], h = [];
+  for (const x of [0, 40, 60, 80, 120]) for (const y of [0, 54, 56, 58, 60, 61, 63, 65, 68, 120]) {
+    const bank = Math.min(2.5, Math.max(0, y - 61) * .55);
+    xy.push([x, y]);
+    h.push([[0, 210 + .04 * x + bank - (y === 56 && x === 60 ? .45 : 0)]]);
+  }
+  const mesh = buildTin({ box, xy, h, segs: [] });
+  const raw = tinSampler(mesh, 180, () => NaN).sample;
+  const lane = { ...street, oneway: true, width: 8, kerb: [2.3, 3.15] };
+  const grade = rails => roadGrade(mesh, { drive: [lane], rails }, bankGrid(mesh), raw, 180);
+  const fit = rails => withRoadGrade(raw, grade(rails), 180);
+  assert.ok(grade([]).strips[0].line.some(p => p.verge === 1));
+  const at = fit([]);
+  close(at(60, 60), raw(60, 60), .02);
+  assert.ok(at(60, 63) < raw(60, 60) + .15);
+  assert.ok(at(60, 56) > raw(60, 56) + .2);
+  close(at(60, 75), raw(60, 75));
+  close(at(60, 63, 3), raw(60, 63, 3));
+  close(fit([{ width: 3, pts: [[60, 0], [60, 120]] }])(60, 63), raw(60, 63));
+});
+
+test('a narrow lane keeps the same bank section on both sides of a tile boundary', () => {
+  const lane = { ...street, oneway: true, width: 8, kerb: [1.5, 1.6], pts: [[0, 60], [240, 60]] };
+  function tile(x0, ref, road = lane, rails = []) {
+    const xy = [], h = [];
+    for (const x of [x0, x0 + 60, x0 + 120]) for (const y of [0, 59, 61, 65, 120]) {
+      xy.push([x - x0, y]);
+      h.push([[0, 210 + .04 * x + Math.min(2, Math.max(0, y - 61) * .5)]]);
+    }
+    const mesh = buildTin({ box: [x0, 0, x0 + 120, 120], xy, h, segs: [] });
+    const raw = tinSampler(mesh, ref, () => NaN).sample;
+    const grade = roadGrade(mesh, { drive: [road], rails }, bankGrid(mesh), raw, ref);
+    const at = withRoadGrade(raw, structuredClone(grade), ref);
+    return (x, y) => at(x, y) + ref;
+  }
+  const west = tile(0, 180), east = tile(120, 200);
+  for (let y = 55; y <= 70; y += .25) close(west(120, y), east(120, y));
+  for (let x = 112; x <= 128; x++) close((x <= 120 ? west : east)(x, 63), 210 + .04 * x, .15);
+  close(west(120, 70), 216.8);
+  close(tile(0, 180, { ...lane, oneway: false })(120, 63), 215.8);
+  close(tile(0, 180, lane, [{ width: 3, pts: [[0, 65], [240, 65]] }])(120, 63), 215.8);
+});
