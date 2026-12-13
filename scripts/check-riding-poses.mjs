@@ -7,33 +7,59 @@ import { AVATARS, readClips } from '../src/rocketboxClips.ts';
 
 const bytes=fs.readFileSync(new URL('../public/rocketbox/actions.bin',import.meta.url));
 const library=readClips(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
-let maxHand=0, maxFoot=0;
+let maxHand=0, maxBlend=0, maxFoot=0;
 for (const [name,sex] of AVATARS) {
   const {root}=glbSkeleton(new URL('../public/rocketbox/'+name+'.glb',import.meta.url));
   root.rotation.y=Math.PI/2;
   const height=root.getObjectByName('Bip01').position.y;
   const position=n=>root.getObjectByName(n).getWorldPosition(new THREE.Vector3());
-  for (const vehicle of ['bike','moto']) for (const stopped of [false,true]) {
-    const bike=vehicle==='bike', clip=library[vehicle+(stopped?'Stand':'')+(sex==='m'?'Male':'')].clone();
-    const pelvis=clip.tracks[0];
-    pelvis.values=pelvis.values.map(x=>x*height);
-    const mixer=new THREE.AnimationMixer(root), action=mixer.clipAction(clip).play();
-    for (let i=0;i<96;i++) {
+  for (const vehicle of ['bike','moto']) {
+    const bike=vehicle==='bike', mixer=new THREE.AnimationMixer(root);
+    const [ride,stand]=['','Stand'].map(suffix=>{
+      const clip=library[vehicle+suffix+(sex==='m'?'Male':'')].clone();
+      const pelvis=clip.tracks[0];
+      pelvis.values=pelvis.values.map(x=>x*height);
+      return mixer.clipAction(clip).play();
+    });
+    for (const down of [0,.5,1]) for (let i=0;i<96;i++) {
       const phase=i/96;
-      action.time=phase*clip.duration; mixer.update(0);
+      ride.setEffectiveWeight(1-down).time=phase*ride.getClip().duration;
+      stand.setEffectiveWeight(down).time=phase*stand.getClip().duration;
+      mixer.update(0);
       for (const [side,sign] of [['L',1],['R',-1]]) {
-        const n='Bip01_'+side+'_', angle=Math.PI/2-2*Math.PI*phase+(sign<0?Math.PI:0);
-        const palm=position(n+'Hand').lerp(position(n+'Finger2'),.82);
-        const grip=bike?new THREE.Vector3(.37,1.052,-sign*.25):new THREE.Vector3(.33,1.042,-sign*.32);
+        const n='Bip01_'+side+'_', where=`${name} ${vehicle} ${side} phase ${phase} foot down ${down}`;
+        const grip=bike?new THREE.Vector3(.37,1.03,-sign*.245):new THREE.Vector3(.33,1.02,-sign*.32);
+        const wrist=position(n+'Hand'), elbow=position(n+'Forearm'), knuckle=position(n+'Finger2');
+        const error=knuckle.distanceTo(grip.clone().add(new THREE.Vector3(.009,bike ? .033 : .035,0)));
+        assert(elbow.x<wrist.x && -sign*elbow.z>.18,'Elbow folded inward: '+where);
+        assert(wrist.clone().sub(elbow).angleTo(knuckle.clone().sub(wrist))<.55,'Bent wrist: '+where);
+        // A palm at the correct height can still leave the fingers dangling.
+        // The last knuckles straddle the bar and the fingertips point back
+        // under it, opposite the thumb. Bip01's terminal bones run along X.
+        for (let f=0;f<5;f++) {
+          const tip=root.getObjectByName(n+'Finger'+f+'2');
+          const offset=tip.getWorldPosition(new THREE.Vector3()).sub(grip);
+          const axis=new THREE.Vector3(1,0,0).transformDirection(tip.matrixWorld);
+          assert(Math.hypot(offset.x,offset.y)<.05 && (f===0
+            ? offset.x<-.01 && axis.x>.5 : offset.x>.015 && axis.x<-.25),`Digit ${f}: ${where}`);
+        }
+        // The left shoe is between the pedal or peg and the ground during the blend.
+        if (down===.5) {
+          maxBlend=Math.max(maxBlend,error);
+          assert(error<.012,'Grip during transition: '+where);
+          continue;
+        }
+        const angle=Math.PI/2-2*Math.PI*phase+(sign<0?Math.PI:0);
         const sole=position(n+'Foot').lerp(position(n+'Toe0'),.55);
         const target=bike?new THREE.Vector3(-.03+.17*Math.cos(angle),.345+.17*Math.sin(angle),-sign*.11)
                          :new THREE.Vector3(-.12,.425,-sign*.19);
-        if (stopped && sign===1) target.set(bike?-.035:-.20,.045,bike?-.255:-.30);
-        maxHand=Math.max(maxHand,palm.distanceTo(grip)); maxFoot=Math.max(maxFoot,sole.distanceTo(target));
-        assert(palm.distanceTo(grip)<.008 && sole.distanceTo(target)<.009,name+' '+clip.name+' '+side+' phase '+phase);
+        if (down && sign===1) target.set(bike?-.035:-.20,.045,bike?-.255:-.30);
+        maxHand=Math.max(maxHand,error); maxFoot=Math.max(maxFoot,sole.distanceTo(target));
+        assert(error<.008 && sole.distanceTo(target)<.009,where);
       }
     }
     mixer.stopAllAction();
   }
 }
-console.log('All 14 riding rigs: worst palm error '+(maxHand*1000).toFixed(1)+' mm, shoe error '+(maxFoot*1000).toFixed(1)+' mm.');
+const mm=v=>(v*1000).toFixed(1)+' mm';
+console.log(`All ${AVATARS.length} riding rigs: worst knuckle error ${mm(maxHand)}, mid-transition ${mm(maxBlend)}, shoe error ${mm(maxFoot)}.`);

@@ -135,7 +135,9 @@ export class BikeShare {
       if (w.loose.some((c) => Math.abs(c.x - x) < 0.6 && Math.abs(c.y - y) < 0.6)) continue;
       const c = new Car('bike', w.seeded, x, y, ang + Math.PI / 2 + (w.seeded() - 0.5) * 0.12, sys?.colour);
       if (!c.worldSamples().every(([sx, sy]) => w.free(sx, sy) && !w.onRoad(sx, sy))) continue;
-      c.share = { system: st.system, station: st.id };
+      // The frame stays with a rental even while it has no station.
+      const model = sys.id === 'nextbike_tg' ? 'pedalek' : sys.id === 'rekola' ? 'slapeto' : undefined;
+      c.share = { system: st.system, station: st.id, model };
       w.loose.push(c);
       cars.push(c);
     }

@@ -2874,9 +2874,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   traffic riders use the same close-avatar pool. Cyclists turn the cranks while
   pedaling and hold their angle while coasting. A motorcyclist keeps both boots
   on the pegs through a turn. Both riders put the left foot down at a stop.
-  The overhead camera uses the lightweight instanced figures. Rebuild the fitted
-  hand and foot motion with `node assets/rocketbox/actions.mjs`; the contact
-  check is `node scripts/check-riding-poses.mjs`.
+  Up close, `src/twoWheelerStreet.ts` builds the roadster and city bikes. Šlapeto
+  has a curved pink frame and a white basket. Pedálek has a broad silver frame,
+  blue skirt guards and a shallow front rack. The wheels turn with distance
+  travelled, even while coasting. The overhead camera uses the lightweight
+  figures and bikes from `figures.glb`. Rebuild the fitted hand and foot motion
+  with `node assets/rocketbox/actions.mjs` and check contact with
+  `node scripts/check-riding-poses.mjs`.
 - **Shared bikes.** Rows of bikes use real station locations, but fictional operator
   names: Pedálek for the blue nextbike bikes and Šlapeto for the pink Rekola bikes
   (`src/bikeshare.ts`, `build_bikes.py` below). Taking one starts a rental,

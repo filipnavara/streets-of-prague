@@ -52,15 +52,15 @@ export default {
           await step(.45,i<10?.25:0);
           const inverse=frame(c), theta=Math.PI/2-2*Math.PI*c.anim!.t/c.anim!.duration;
           for (const [side,sign] of [['L',1],['R',-1]] as const) {
-            const palm=contact(side,'Hand').lerp(contact(side,'Finger2'),.82).applyMatrix4(inverse);
+            const knuckle=contact(side,'Finger2').applyMatrix4(inverse);
             const sole=contact(side,'Foot').lerp(contact(side,'Toe0'),.55).applyMatrix4(inverse);
             const target=bike?new Vector3(-.03+sign*.17*Math.cos(theta),.345+sign*.17*Math.sin(theta),-sign*.11):new Vector3(-.12,.425,-sign*.19);
             footError=Math.max(footError,sole.distanceTo(target));
-            handError=Math.max(handError,palm.distanceTo(bike?new Vector3(.37,1.052,-sign*.25):new Vector3(.33,1.042,-sign*.32)));
+            handError=Math.max(handError,knuckle.distanceTo(bike?new Vector3(.379,1.063,-sign*.245):new Vector3(.339,1.055,-sign*.32)));
           }
         }
         t.check(kind+' advances the riding clip',c.anim!.t-start>.25);
-        t.check(kind+' keeps palms and shoes on the vehicle through a turn',handError<.04 && footError<.04,{handError,footError});
+        t.check(kind+' keeps palms and shoes on the vehicle through a turn',handError<.02 && footError<.04,{handError,footError});
         if (bike) {
           const inverse=frame(c), theta=Math.PI/2-2*Math.PI*c.anim!.t/c.anim!.duration;
           const target=new Vector3(-.03+.17*Math.cos(theta),.30+.17*Math.sin(theta),-.11);
@@ -68,7 +68,7 @@ export default {
           g.scene.traverseVisible(o=>{
             if (o.name!=='Bicycle cranks and pedals') return;
             const mesh=o as InstancedMesh, matrix=new Matrix4(), centre=new Vector3();
-            // Odd instances are the level platforms, even instances their arms.
+            // Pedal platforms and stand feet occupy the odd slots.
             for (let i=1;i<mesh.count;i+=2) {
               mesh.getMatrixAt(i,matrix);
               nearest=Math.min(nearest,centre.setFromMatrixPosition(matrix).applyMatrix4(inverse).distanceTo(target));

@@ -10,7 +10,7 @@ import { Rollover, SCRAPE, tripSpeed } from './rollover.ts';
 import { TwoWheel, type Fall } from './twoWheel.ts';
 import { busDimensions } from './busBody.ts';
 export { busDoors } from './busBody.ts';
-import { twoWheelerStreet } from './twoWheelerStreet.ts';
+import { twoWheelerStreet, TWO_WHEEL_SIZE, type SharedBike } from './twoWheelerStreet.ts';
 import { CycleCranks } from './cycleCranks.ts';
 import * as THREE from 'three';
 import { SeatedDrivers, passengerCabin } from './passengerCabin.ts';
@@ -434,8 +434,8 @@ function prepareStreetCar(type: string, box?: string) {
   return street;
 }
 
-// Cab and cycle detail has no moving wheel shader. Keep its page on the normal
-// car material, sharing the two-wheeler itself across all courier box colours.
+// Courier variants share the same fitted two-wheeler before adding the pack.
+const sharedFrames: Record<SharedBike, string> = { pedalek: 'pedalek|fitted', slapeto: 'slapeto|fitted' };
 const streetFleet = new Map<string, string>();
 function prepareFleetBody(type: string, box?: string): string | undefined {
   const key = bodyKey(type, box), street = key + '|fitted';
@@ -443,10 +443,12 @@ function prepareFleetBody(type: string, box?: string): string | undefined {
   const spec = TYPES[type];
   let g: THREE.BufferGeometry;
   if (spec?.two) {
-    const bare = box ? cache.get(prepareFleetBody(type)!)! : undefined;
-    const frame = spec.two === 'bike' ? kit!.vehicles.bike(true) : carGeometry(type);
-    g = bare ? mergeGeometries([bare, boxGeometry(type, box!)]) : twoWheelerStreet(spec.two, frame);
-    g.userData.movingCranks = frame.userData.movingCranks === true;
+    if (box) {
+      const bare = cache.get(prepareFleetBody(type)!)!, bag = boxGeometry(type, box);
+      bag.setAttribute('hinge', new THREE.Float32BufferAttribute(new Float32Array(bag.attributes.position.count * 3), 3));
+      g = mergeGeometries([bare, bag]);
+      g.userData = { ...bare.userData };
+    } else g = twoWheelerStreet(spec.two);
   } else if (type === 'bus' || type === 'minibus') g = busGeometry(spec, true);
   else if (type === 'truck' || type === 'artic') g = truckGeometry(type, spec, true);
   else if (type === 'garbage') g = garbageGeometry(spec, true);
@@ -1347,7 +1349,7 @@ export class Car {
   line?: { ref: string; to: string };
   // A shared bike (src/bikeshare.ts): its system, and the station it stands at (null
   // while rented).
-  share?: { system: number; station: string | null };
+  share?: { system: number; station: string | null; model?: SharedBike };
   // The radio station last tuned in this car (an index in STATIONS, -1 for off), heard again when you get back in.
   radio?: number;
   // Doors that are open or moving: how far each is open, then how far it's meant to be
@@ -2227,7 +2229,7 @@ export class CarPool {
       geometry.setAttribute('hinge', hinge);
     }
     geometry.setAttribute('doors', new THREE.InstancedBufferAttribute(new Float32Array(CarPool.pageCapacity * 4), 4));
-    const wheels = key.endsWith('|street-wheels');
+    const wheels = key.endsWith('|street-wheels') || body.userData.twoWheeler;
     if (wheels) geometry.setAttribute('roll', new THREE.InstancedBufferAttribute(new Float32Array(CarPool.pageCapacity * 4), 4));
     const street = key === STREET_AMBULANCE || key === STREET_FIRE;
     if (street || wheels || key.endsWith('|fitted')) {
@@ -2331,6 +2333,11 @@ export class CarPool {
       this.page(close); this.prepared.add(close);
       this.drivers ??= new SeatedDrivers(this.scene);
     }
+    if (key === 'bike') for (const model of Object.keys(sharedFrames) as SharedBike[]) {
+      const frame = sharedFrames[model];
+      if (!cache.has(frame)) cache.set(frame, twoWheelerStreet('bike', model));
+      if (!this.meshes.has(frame)) { this.page(frame); this.prepared.add(frame); }
+    }
     if (key === 'fire' && !this.meshes.has(STREET_FIRE)) {
       prepareStreetFire();
       this.page(STREET_FIRE);
@@ -2404,7 +2411,8 @@ export class CarPool {
           c.streetHeadlights = c.spec.headlights;
           this.closeCars.set(c, key);
         } else if (distance2 < reach ** 2 && streetFleet.has(c.key)) {
-          key = streetFleet.get(c.courier && c.lifeRider ? bodyKey(c.type) : c.key)!;
+          key = c.share?.model ? sharedFrames[c.share.model]
+            : streetFleet.get(c.courier && c.lifeRider ? bodyKey(c.type) : c.key)!;
           c.streetHeadlights = c.spec.headlights;
           this.closeCars.set(c, key);
         } else if (close) {
@@ -2504,7 +2512,8 @@ export class CarPool {
         m.setMatrixAt(slot, c.two && FIGURE_SIZE.value < SCALE ? this.m.copy(d.matrix).multiply(this.life.makeScale(FIGURE_SIZE.value / SCALE, FIGURE_SIZE.value / SCALE, FIGURE_SIZE.value / SCALE)) : d.matrix);
         const roll = m.geometry.getAttribute('roll') as THREE.InstancedBufferAttribute | undefined;
         if (roll) {
-          const fit = closeBodies.get(c.key)!;
+          const fit = closeBodies.get(c.key);
+          const radius = c.two ? TWO_WHEEL_SIZE[c.two].radius : fit!.radius;
           let travel = this.wheelTravel.get(c);
           if (!travel) {
             const hash = Math.imul(Math.round(c.x * 100), 73856093) ^ Math.imul(Math.round(c.y * 100), 19349663);
@@ -2512,21 +2521,21 @@ export class CarPool {
             this.wheelTravel.set(c, travel);
           }
           const distance = (c.x - travel.x) * Math.cos(c.h) + (c.y - travel.y) * Math.sin(c.h);
-          travel.angle = (travel.angle - distance / fit.radius) % (2 * Math.PI);
+          travel.angle = (travel.angle - distance / radius) % (2 * Math.PI);
           travel.x = c.x; travel.y = c.y;
           const speed = c.forwardSpeed;
-          const steer = (physical ?? suspension)?.steer ?? (Math.abs(speed) > 0.25 ? clamp(Math.atan(c.w * fit.wheelbase / speed), -0.55, 0.55) : 0);
+          const steer = !fit ? 0 : (physical ?? suspension)?.steer ?? (Math.abs(speed) > 0.25 ? clamp(Math.atan(c.w * fit.wheelbase / speed), -0.55, 0.55) : 0);
           const occupied = c.mode === 'player' || c.mode === 'traffic' || c.entryDriver || (c.mode === 'police' && c.crew);
           // Direction retains the rotation; its length on the coachwork page
           // carries ignition and speed to the dashboard without a ninth vertex buffer.
           const dial = k === STREET_SEDAN && occupied ? 2 + Math.min(1, Math.abs(speed) * 3.6 / 240) : 1;
           roll.setXYZW(slot, dial * Math.cos(travel.angle), dial * Math.sin(travel.angle), Math.sin(steer) + 2 * Math.round(twist / .0025), suspension || (physical && axleFit) ? -travel.plate : travel.plate);
           // In VR you sit in the driver's seat yourself: no driver there, and your eyes where theirs would be.
-          if (c === VR_SEAT.car && fit.layout) {
+          if (c === VR_SEAT.car && fit?.layout) {
             const l = fit.layout, pelvis = l[3] + 0.205;
             VR_SEAT.eye.set(l[9] - 0.06, Math.min(pelvis + 0.74, l[5] - 0.1), -l[10]).applyMatrix4(d.matrix);
             VR_SEAT.frame = VR_SEAT.frames;
-          } else if (occupied && fit.layout) {
+          } else if (occupied && fit?.layout) {
             const l = fit.layout, dent = c.blows.length ? seatDent(c.blows, l[9] - .14, l[3] + .205, -l[10], l[5]) : undefined;
             const rig = streetView && c.mode === 'player' ? this.seatPlayer : undefined;
             const seat=this.drivers?.put(fit.layout,travel.plate,c.type==='police' && c.mode!=='player',d.matrix,dent,rig);
@@ -2549,8 +2558,10 @@ export class CarPool {
         const lamps = c.broken + (on ? 16 : 0) + (c.braking && c.mode !== 'loose' ? 64 : on ? 32 : 0) + AREA_STEP * this.areaOf(c) + DENT_STEP * (dentRow(c) + 1);
         (m.geometry.getAttribute('paint') as THREE.InstancedBufferAttribute).setXYZW(slot, paint.r, paint.g, paint.b, lamps);
         if (c.rider && this.ride(c,riders,d.matrix,dt,streetView)) riders++;
-        if (c.two === 'bike' && cache.get(k)?.userData.movingCranks) {
-          (this.cranks ??= new CycleCranks(this.scene)).add(d.matrix,c.anim ? c.anim.t/c.anim.duration : .25,FIGURE_SIZE.value);
+        if (c.two && roll) {
+          const parts = this.cranks ??= new CycleCranks(this.scene);
+          if (c.two === 'bike') parts.add(d.matrix,c.anim ? c.anim.t/c.anim.duration : .25,FIGURE_SIZE.value);
+          if (!c.rider && !c.tipped && c.speed < .3) parts.stand(d.matrix,c.lean,FIGURE_SIZE.value,c.two === 'moto');
         }
         const ref = c.line?.ref.trim();
         if (ref && !c.burnt && (c.type === 'bus' || c.type === 'minibus')) {

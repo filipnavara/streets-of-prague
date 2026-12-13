@@ -17,19 +17,47 @@ function basis(forward, across) {
   const x = forward.clone().normalize(), z = new T.Vector3().crossVectors(x, across).normalize();
   return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, z.clone().cross(x), z));
 }
-function reach(upper, lower, end, goal) {
-  const hip = point(upper), knee = point(lower), ankle = point(end);
-  const a = hip.distanceTo(knee), b = knee.distanceTo(ankle);
-  const axis = goal.clone().sub(hip), distance = axis.length();
+function bendJoint(start, middle, end, goal, bend) {
+  const a = start.distanceTo(middle), b = middle.distanceTo(end);
+  const axis = goal.clone().sub(start), distance = axis.length();
   axis.normalize();
   const length = T.MathUtils.clamp(distance, Math.abs(a-b)+.00001, a+b-.00001);
-  const bend = knee.clone().sub(hip);
   bend.addScaledVector(axis,-bend.dot(axis)).normalize();
   const along = (a*a-b*b+length*length)/(2*length);
-  const joint = hip.clone().addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,a*a-along*along)));
-  aim(upper,lower,joint.clone().sub(hip));
-  aim(lower,end,hip.addScaledVector(axis,length).sub(point(lower)));
+  return start.clone().addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,a*a-along*along)));
 }
+function leg(upper, lower, foot, goal) {
+  const hip = point(upper), knee = point(lower);
+  const joint = bendJoint(hip, knee, point(foot), goal, knee.clone().sub(hip));
+  aim(upper,lower,joint.sub(hip));
+  aim(lower,foot,goal.clone().sub(point(lower)));
+}
+function arm(upper, lower, hand, goal, side) {
+  // The source elbows can be almost straight. Give them a consistent
+  // bend direction, back and a little out from the ribs.
+  const shoulder = point(upper), pole = new T.Vector3(-1,-1,-side*.55);
+  const elbow = bendJoint(shoulder, point(lower), point(hand), goal, pole);
+  const upperArm = elbow.clone().sub(shoulder), forearm = goal.clone().sub(elbow);
+  // Bip01 arms run along local X and flex about -Z. Set the roll from
+  // the elbow plane so the sleeves and forearms follow the bend.
+  turn(upper, basis(upperArm, forearm.clone().negate()));
+  turn(lower, basis(forearm, upperArm));
+  // Share pronation with the forearm to avoid twisting the skin
+  // through a quarter turn at the wrist.
+  lower.rotateX(side*.91);
+}
+
+// Directions in the cross section of the grip, from knuckle to tip.
+// The thumb comes underneath from behind, the shorter little finger
+// starts further back on top of the bar.
+const curl = [
+  [-37, -71, -32],
+  [-39, -101, -144],
+  [-45, -109, -160],
+  [-40, -95, -139],
+  [-23, -64, -110],
+];
+
 export function fittedRidingClips(mode, fps, positions, names, rotations, asset) {
   const clips=[], data=[], frames=positions.length/3, bike=mode==='bike';
   for (const [sex,model] of [['f','female-adult-01'],['m','male-adult-01']]) for (const stopped of [false,true]) {
@@ -41,17 +69,23 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
       const get=name=>bone('Bip01_'+s+'_'+name);
       const wrist=get('Hand'), middle=get('Finger2'), index=get('Finger1'), little=get('Finger4');
       const local=b=>wrist.worldToLocal(point(b));
-      const palm=local(middle).multiply(wrist.getWorldScale(new T.Vector3())).multiplyScalar(.82);
-      const frame=basis(local(middle),local(little).sub(local(index)));
       const sign=i===0?1:-1;
-      const grip=bike?new T.Vector3(.37,1.03,-sign*.25):new T.Vector3(.33,1.02,-sign*.32);
+      const frame=basis(local(middle),local(little).sub(local(index)));
+      const orient=basis(new T.Vector3(1,stopped?-.16:-.36,0),new T.Vector3(0,0,-sign)).multiply(frame.invert());
+      // Support the knuckles on the rubber, leaving room for the palm pad.
+      const grip=bike?new T.Vector3(.37,1.03,-sign*.245):new T.Vector3(.33,1.02,-sign*.32);
+      const knuckle=local(middle).multiply(wrist.getWorldScale(new T.Vector3())).applyQuaternion(orient);
+      const wristAt=grip.add(new T.Vector3(.009,bike ? .033 : .035,0)).sub(knuckle);
       const fingers=[];
-      for (let f=0;f<5;f++) for (const suffix of ['','1','2']) {
-        const digit=get('Finger'+f+suffix);
-        if (digit) { joints.push(digit); fingers.push({digit,f,suffix}); }
+      for (const [f,angles] of curl.entries()) for (const [part,degrees] of angles.entries()) {
+        const digit=get('Finger'+f+(part||''));
+        const angle=degrees*Math.PI/180;
+        const direction=new T.Vector3(Math.cos(angle),Math.sin(angle),f===0?sign*[.17,.08,-.32][part]:0).normalize();
+        joints.push(digit);
+        fingers.push({digit,direction});
       }
       joints.push(wrist);
-      return {get,sign,grip,palm,wrist,orient:basis(new T.Vector3(1,-.26,0),new T.Vector3(0,0,-sign)).multiply(frame.invert()),fingers};
+      return {get,sign,wristAt,wrist,orient,fingers};
     });
     const rests=joints.map(b=>b.quaternion.clone()), keys=joints.map(()=>[]), pos=[];
     for (let frame=0;frame<frames;frame++) {
@@ -65,7 +99,7 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
         const seat=bike?new T.Vector3(-.23,.975,0):new T.Vector3(-.17,.93,0);
         // A cyclist moves forward off the saddle when stopping. On the
         // motorbike the rider shifts to the left edge of the wider seat.
-        if (stopped) seat.set(bike ? -.045 : -.20, bike ? .84 : .835, bike ? -.045 : -.13);
+        if (stopped) seat.set(bike ? -.065 : -.20, bike ? .84 : .835, bike ? -.035 : -.08);
         restOffset.copy(seat).sub(at);
       }
       hips.position.copy(hips.parent.worldToLocal(at.add(restOffset)));
@@ -74,27 +108,29 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
       const spine=bone('Bip01_Spine1'), neck=bone('Bip01_Neck');
       const chestTurn=rotation(spine), neckTurn=rotation(neck);
       const lean=angle=>turn(spine,new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),-angle).multiply(chestTurn));
-      const reaches=()=>sides.every(({get,grip,palm,orient})=>{
+      const reaches=()=>sides.every(({get,wristAt})=>{
         const shoulder=point(get('UpperArm')), elbow=point(get('Forearm')), wrist=point(get('Hand'));
-        const target=grip.clone().add(new T.Vector3(0,.022,0)).sub(palm.clone().applyQuaternion(orient));
-        return shoulder.distanceTo(target)<.955*(shoulder.distanceTo(elbow)+elbow.distanceTo(wrist));
+        return shoulder.distanceTo(wristAt)<.955*(shoulder.distanceTo(elbow)+elbow.distanceTo(wrist));
       });
+      // At a stop the taller cycling rig can sit further upright.
+      const sitUp=bike && sex==='m' ? .20 : .06;
+      const restLean=stopped ? -sitUp : 0;
+      lean(restLean);
       if (!reaches()) {
-        let lo=0, hi=.95;
+        let lo=restLean, hi=.95;
         for (let n=0;n<12;n++) { const mid=(lo+hi)/2; lean(mid); if (reaches()) hi=mid; else lo=mid; }
-        lean(hi); turn(neck,neckTurn);
+        lean(hi);
       }
-      for (const {get,sign,grip,palm,wrist,orient,fingers} of sides) {
-        const wristAt=grip.clone().add(new T.Vector3(0,.022,0)).sub(palm.clone().applyQuaternion(orient));
-        reach(get('UpperArm'),get('Forearm'),wrist,wristAt);
+      turn(neck,neckTurn);
+      for (const {get,sign,wristAt,wrist,orient,fingers} of sides) {
+        arm(get('UpperArm'),get('Forearm'),wrist,wristAt,sign);
         turn(wrist,orient);
-        // Four fingers wrap over the forward face of the bar; the thumb
-        // opposes them on the rider's side. Keep the original finger spacing.
-        for (const {digit,f,suffix} of fingers) {
-          const tip=digit.children[0];
-          if (!tip) continue;
-          const angle=(f===0?[-108,-68,-30]:[-38,-93,-148])[suffix===''?0:Number(suffix)]*Math.PI/180;
-          aim(digit,tip,new T.Vector3(Math.cos(angle),Math.sin(angle),f===0?sign*.38:0));
+        for (const {digit,direction} of fingers) {
+          // The last phalanx has no child bone. Its local X still points
+          // to the fingertip, just as on the two preceding segments.
+          const q=rotation(digit);
+          const axis=new T.Vector3(1,0,0).applyQuaternion(q);
+          turn(digit,new T.Quaternion().setFromUnitVectors(axis,direction).multiply(q));
         }
         const ankle=get('Foot'), toe=get('Toe0'), footTurn=rotation(ankle);
         const phase=Math.PI/2-2*Math.PI*frame/(frames-1)+(sign<0?Math.PI:0);
@@ -107,7 +143,7 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
           const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),pitch-Math.atan2(sole.y,sole.x));
           sole.applyQuaternion(tilt); footTurn.premultiply(tilt);
         }
-        reach(get('Thigh'),get('Calf'),ankle,pedal.add(new T.Vector3(0,.045,0)).sub(sole));
+        leg(get('Thigh'),get('Calf'),ankle,pedal.add(new T.Vector3(0,.045,0)).sub(sole));
         turn(ankle,footTurn);
       }
       pos.push(...hips.position.clone().divideScalar(height).toArray());

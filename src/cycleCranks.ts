@@ -14,11 +14,15 @@ export class CycleCranks {
   private local = new THREE.Matrix4();
   private world = new THREE.Matrix4();
   private size = new THREE.Vector3();
+  private up = new THREE.Vector3(0,1,0);
+  private direction = new THREE.Vector3();
+  private turn = new THREE.Quaternion();
   constructor(private scene: THREE.Scene) {}
 
   begin() { this.used = 0; }
 
-  add(frame: THREE.Matrix4, phase: number, scale: number) {
+  // Pairs of metal and rubber parts, including the stand and its foot.
+  private pair() {
     const page = Math.floor(this.used / PAGE);
     let mesh = this.pages[page];
     if (!mesh) {
@@ -28,8 +32,13 @@ export class CycleCranks {
       for (let i=0;i<PAGE;i++) mesh.setColorAt(i,i%2 ? rubber : metal);
       this.pages.push(mesh); this.scene.add(mesh);
     }
+    return mesh;
+  }
+
+  add(frame: THREE.Matrix4, phase: number, scale: number) {
     const angle = Math.PI/2 - 2*Math.PI*phase, x = .17*Math.cos(angle), y = .17*Math.sin(angle);
     for (let side=1; side>=-1; side-=2) {
+      const mesh = this.pair();
       this.local.makeRotationZ(angle).scale(this.size.set(.17*scale,.021*scale,.019*scale));
       this.local.setPosition((-.03+side*x*.5)*scale,(.30+side*y*.5)*scale,-side*.075*scale);
       mesh.setMatrixAt(this.used++ % PAGE,this.world.multiplyMatrices(frame,this.local));
@@ -37,6 +46,23 @@ export class CycleCranks {
       this.local.setPosition((-.03+side*x)*scale,(.30+side*y)*scale,-side*.11*scale);
       mesh.setMatrixAt(this.used++ % PAGE,this.world.multiplyMatrices(frame,this.local));
     }
+  }
+
+  // A parked two-wheeler leans onto its left stand. Put the rubber foot
+  // on the ground plane even while the frame is settling into that lean.
+  stand(frame: THREE.Matrix4, lean: number, scale: number, moto: boolean) {
+    const mesh = this.pair();
+    const x = moto ? -.22 : -.145, z = moto ? -.131 : -.047;
+    const footZ = moto ? -.31 : -.215, footY = .009 - footZ*Math.tan(lean);
+    const arm = this.direction.set(-.087, footY-.31, footZ-z);
+    const length = arm.length(), width = moto ? .025 : .016;
+    this.turn.setFromUnitVectors(this.up,arm.normalize());
+    this.local.makeRotationFromQuaternion(this.turn).scale(this.size.set(width*scale,length*scale,width*scale));
+    this.local.setPosition((x-.0435)*scale,(.31+footY)*.5*scale,(z+footZ)*.5*scale);
+    mesh.setMatrixAt(this.used++ % PAGE,this.world.multiplyMatrices(frame,this.local));
+    this.local.makeRotationX(lean).scale(this.size.set(.05*scale,.018*scale,.035*scale));
+    this.local.setPosition((x-.087)*scale,footY*scale,footZ*scale);
+    mesh.setMatrixAt(this.used++ % PAGE,this.world.multiplyMatrices(frame,this.local));
   }
 
   end() {
