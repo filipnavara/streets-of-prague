@@ -22,7 +22,7 @@ import { KERB_HEIGHT, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, layingAngles } from './laying.ts';
-import { type Carriageway, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
+import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
   areas: Record<string, Polygons | undefined>;
@@ -2039,7 +2039,7 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     add(onStreet(() => tramRails(trams)), COLORS.steel, 'groovedRail');
     add(strips(d.rails.filter((r) => r.kind === 'funicular').map((r) => r.pts), 3), COLORS.funicular, 'concrete');
 
-    const { dashed, solid } = roadPaint(edges, trams);
+    const { dashed, solid } = roadPaint(edges, trams, R.road, box);
     add(onStreet(() => strips(dashed, 0.13, [3, 6], true)), COLORS.paint, 'paint');
     add(onStreet(() => strips(solid, 0.13, null, true)), COLORS.paint, 'paint');
     if (paintRoads && arrows.length) add(onStreet(() => polygons(arrows)), COLORS.paint, 'paint');
@@ -2187,7 +2187,30 @@ function joinedPaintEdges(edges: GroundRoadEdge[]) {
   return edges.filter(e => !used.has(e)).map(e => joined.get(e) ?? e);
 }
 
-export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
+// A lane can begin before the street has widened to its full width. Keep the
+// stripe 40 cm inside the actual kerb through the taper (Starý Hloubětín).
+// Use the original offset wherever the roadway opens out, e.g. at a junction.
+function insetEdge(pts: Point2[], offset: number, survey: Survey, box: Bounds) {
+  const line = offsetLine(pts, offset);
+  const hits: [number, number, number][] = [];
+  const reach = Math.abs(offset) + .4;
+  for (let i = 0; i < line.length; i++) {
+    const [x, y] = pts[i], dx = line[i][0] - x, dy = line[i][1] - y;
+    const length = Math.hypot(dx, dy);
+    if (!length) continue;
+    const ux = dx / length, uy = dy / length;
+    survey.roads.across(x, y, ux, uy, 0, reach, hits);
+    // Only the edge of the road carrying this line. Never pull it across
+    // an island or onto a neighbouring carriageway.
+    if (!hits.length || hits[0][1] !== -1) continue;
+    const d = hits[0][0], ex = x + d * ux, ey = y + d * uy;
+    if (d < 1 || Math.min(ex - box[0], ey - box[1], box[2] - ex, box[3] - ey) < .05) continue;
+    line[i] = [ex - .4 * ux, ey - .4 * uy];
+  }
+  return line;
+}
+
+export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Polygons, box?: Bounds) {
   if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][] };
   edges = joinedPaintEdges(edges);
   const near = (p: Point2) => trams.some((pts) => pts.some((q, i) => i > 0 && segDistPts(p, pts[i - 1], q) < 3));
@@ -2195,8 +2218,13 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
   // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed
   // middle line where it has one. The lanes lie round the carriageway's middle, as the
   // traffic drives them: laneMiddle.ts.)
+  let survey: Survey | undefined;
   const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
-    for (const line of [offsetLine(pts, right - 0.4), offsetLine(pts, left + 0.4)]) solid.push(...offOtherRoads(line, e, edges));
+    for (const offset of [right - .4, left + .4]) {
+      const line = road?.length && box && e.centre
+        ? insetEdge(pts, offset, survey ??= new Survey(road, []), box) : offsetLine(pts, offset);
+      solid.push(...offOtherRoads(line, e, edges));
+    }
   };
   for (const e of edges) {
     const n = e.lanes || 0;

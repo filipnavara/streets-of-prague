@@ -159,6 +159,25 @@ for (const [what, over] of [
   assert.equal(roadPaint([a, { ...b, lanes: 3 }], []).dashed.length, 3, 'a lane gain stays separate');
 }
 
+// Starý Hloubětín: the four-lane section starts while the kerb is still
+// two metres inside its eventual position. The opposite side stays straight.
+{
+  const centre = Array.from({ length: 11 }, (_, i) => [i * 4, 0]);
+  const edge = { u: 'a', v: 'b', hw: 'primary', width: 12, lanes: 4, oneway: true,
+    pts: [[0, 0], [40, 0]], centre: [centre], carriageway: { width: 12, middle: 0 } };
+  const road = [[[[-1, -4], [8, -4], [24, -6], [41, -6], [41, 6], [-1, 6]]]];
+  const original = roadPaint([edge], []);
+  const painted = roadPaint([edge], [], road, [-10, -10, 50, 10]);
+  assert.deepEqual(painted.dashed, original.dashed, 'keep the lane dividers and dash phase');
+  assert.deepEqual(painted.solid[1], original.solid[1], 'opposite kerb stays straight');
+  for (const [x, y] of painted.solid[0]) {
+    const kerb = -4 - Math.min(2, Math.max(0, (x - 8) / 8));
+    near(y, kerb + .4, 1e-6, 'edge stripe stays on asphalt through the taper');
+  }
+  assert.deepEqual(roadPaint([edge], [], road, [-10, -4, 50, 10]).solid[0][0],
+    original.solid[0][0], 'a tile cut is not a kerb');
+}
+
 // Two cars meeting on Na Petynce pass each other off the pavement, through the real Traffic.update.
 {
   const model = (file) => 'data:model/gltf-binary;base64,' + readFileSync(new URL('../public/' + file, import.meta.url)).toString('base64');

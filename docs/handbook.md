@@ -3666,7 +3666,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   line is smoothed, so it drifts no faster than 10 cm a metre. Where a divided
   road continues with the same lanes and width, the paint joins the two surveyed
   lines gradually over the last and first 16 m of the adjoining sections. This keeps
-  the edge lines and dashes continuous through bends such as Poděbradská. The lanes and the
+  the edge lines and dashes continuous through bends such as Poděbradská. Where a
+  lane starts before the asphalt reaches its full width, the solid edge line follows
+  the surveyed kerb 40 cm inside it. The driving paths and dashed dividers keep
+  their positions. The lanes and the
   centre line follow that measured line, the same for both directions, and parked
   cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
   street as its tile loads, from the survey of the tile and the tiles round it, so
