@@ -108,7 +108,7 @@ export const COLORS = {
 };
 // Paint of parking bays by paid-parking zone: [zone, colour, dashes].
 const BAY_PAINT: [string | null, string, Point2 | null][] = [
-  ['RES', '#3d7be0', null], ['MIX', COLORS.paint, [1, 1]], ['VIS', COLORS.paint, [1, 1]], [null, COLORS.paint, null],
+  ['RES', '#3d7be0', null], ['MIX', COLORS.paint, [0.5, 0.5]], ['VIS', COLORS.paint, [0.5, 0.5]], [null, COLORS.paint, null],
 ];
 
 // Land with a use but no mapped surface (osm_area.py): fields, work yards, railway
@@ -2025,7 +2025,7 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     for (const [cat, color, dash] of BAY_PAINT) {
       const rings = (A.parking || []).filter((rs, k) => (parkingZones[k] || null) === cat);
       const rows = kerbPaint.filter((k) => k.cat === cat).map((k) => k.pts);
-      add(onStreet(() => strips([...bayLines(rings.map((rs) => rs[0]), edges, cut), ...rows], 0.15, dash, true)), color, 'paint');
+      add(onStreet(() => strips([...bayLines(rings.map((rs) => rs[0]), edges, cut), ...rows], dash ? 0.25 : 0.15, dash, true)), color, 'paint');
     }
 
     // Bridges: a soft shadow on the water, then the deck (unless the decks are drawn
