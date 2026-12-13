@@ -286,8 +286,44 @@ export function signGeometry(posts: SignPost[], names: string[], cols: number) {
 }
 export type SignArrays = NonNullable<ReturnType<typeof signGeometry>>;
 
+type Cycle = 'lane' | 'advisory' | 'shared' | null;
+export interface StreetTags { divider: boolean | null; cycle: Cycle; opposite: Cycle }
+
+// A routing edge can skip intermediate OSM nodes. Require both ends on the
+// same way. A side street touching just one node cannot inherit its cycle lane.
+export function paintIndex(rows: unknown) {
+  type Way = [number[], boolean | null, Cycle, Cycle];
+  const at = new Map<number, Way[]>();
+  const valid = (c: unknown) => c === null || c === 'lane' || c === 'advisory' || c === 'shared';
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!Array.isArray(row)) continue;
+    const [nodes, divider, right, left] = row;
+    if (!Array.isArray(nodes) || !nodes.every(Number.isSafeInteger) ||
+        !(divider === null || typeof divider === 'boolean') || !valid(right) || !valid(left)) continue;
+    for (const id of nodes) {
+      const list = at.get(id) ?? [];
+      list.push(row as Way);
+      at.set(id, list);
+    }
+  }
+  return (u: string, v: string): StreetTags | undefined => {
+    const list = at.get(+u);
+    if (!list || u === v) return;
+    let hit: StreetTags | undefined;
+    for (const [ids, divider, right, left] of list) {
+      const j = ids.indexOf(+v);
+      if (j < 0) continue;
+      if (hit) return; // two ways share both ends
+      const forward = ids.indexOf(+u) < j;
+      hit = { divider, cycle: forward ? right : left, opposite: forward ? left : right };
+    }
+    return hit;
+  };
+}
+
 // The file (data/<area>_now/traffic-signs.json), read on the main thread within `timeout` ms.
 export interface TrafficSigns {
+  paint: ReturnType<typeof paintIndex>;
   names: string[]; cols: number;
   points: Float32Array; // [sign, x, y, angle (radians)] per sign
   turns: Map<string, [number, string][]>; // junction node → [heading (radians), turn:lanes] of the streets into it
@@ -301,7 +337,7 @@ export async function loadTrafficSigns(url: string, timeout = 3000, fetcher: typ
     try {
       const res = await fetcher(url, { signal: controller.signal });
       if (!res.ok) return null;
-      const { signs, points, turns, directions } = await res.json() as { signs?: unknown; points?: unknown; turns?: unknown; directions?: unknown };
+      const { signs, points, turns, directions, paint } = await res.json() as { signs?: unknown; points?: unknown; turns?: unknown; directions?: unknown; paint?: unknown };
       if (!Array.isArray(signs) || !Array.isArray(points)) return null;
       const names = signs.map(String), out: number[] = [];
       for (const row of points) {
@@ -315,7 +351,7 @@ export async function loadTrafficSigns(url: string, timeout = 3000, fetcher: typ
         const key = String(row[0]), list = byNode.get(key) ?? [];
         list.push([Number(row[1]) * Math.PI / 180, row[2]]); byNode.set(key, list);
       }
-      return { names, cols: atlasCols(names.length + SPARE_CELLS), points: new Float32Array(out), turns: byNode, directions: readDirections(directions) };
+      return { names, cols: atlasCols(names.length + SPARE_CELLS), points: new Float32Array(out), turns: byNode, paint: paintIndex(paint), directions: readDirections(directions) };
     } catch { return null; }
   };
   try {

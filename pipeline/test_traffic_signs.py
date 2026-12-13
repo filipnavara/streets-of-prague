@@ -4,7 +4,7 @@ street plans: where each stands, which way it faces, and which junctions get non
 import math
 import unittest
 
-from build_traffic_signs import KERB_GAP, Way, direction_signs, traffic_signs
+from build_traffic_signs import KERB_GAP, Way, direction_signs, street_paint, traffic_signs
 
 
 def way(osm_id, pts, nodes, **tags):
@@ -29,6 +29,20 @@ def facing(s):
 
 
 class TrafficSigns(unittest.TestCase):
+    def test_paint_respects_sides_and_direction(self):
+        def row(**tags):
+            return street_paint([way(1, [(0, 0), (100, 0)], [2, 5], **tags)])
+
+        self.assertEqual(row(), [])
+        self.assertEqual(row(lane_markings="no"), [[[2, 5], False, None, None]])
+        self.assertEqual(row(oneway="yes", cycleway="soft_lane"), [[[2, 5], None, "advisory", None]])
+        self.assertEqual(row(oneway="-1", cycleway="lane"), [[[2, 5], None, None, "lane"]])
+        self.assertEqual(row(**{"cycleway:both": "lane", "cycleway:right": "no", "cycleway:left:lane": "pictogram"}),
+                         [[[2, 5], None, None, "shared"]])
+        self.assertEqual(row(**{"cycleway:right": "track", "cycleway:left": "separate"}), [])
+        self.assertEqual(row(**{"cycleway:right": "lane", "cycleway:right:oneway": "-1"}), [])
+
+
     def test_one_way_street_between_junctions(self):
         # Node 2 → 5 one-way east, with streets crossing at both ends.
         ways = [way(1, [(0, 0), (100, 0)], [2, 5], oneway="yes"),

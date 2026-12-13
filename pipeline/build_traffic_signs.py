@@ -762,6 +762,33 @@ def read(pbf, tf):
     return ways, nodes, restrictions, gantries
 
 
+def street_paint(ways):
+    """Preserve the order of the OSM nodes so a reversed edge sees the correct cycle lane."""
+    rows = []
+    for way in ways:
+        tags = way.tags
+        if way.hw not in CAR or way.nodes[0] == way.nodes[-1]:
+            continue
+
+        def cycle(side):
+            key = "cycleway:" + side
+            # An unsided tag on a one-way street describes its traffic side only.
+            default = tags.get("cycleway") if not way.oneway or side == ("right" if way.oneway > 0 else "left") else None
+            value = tags.get(key, tags.get("cycleway:both", default))
+            detail = tags.get(key + ":lane", tags.get("cycleway:both:lane", tags.get("cycleway:lane")))
+            if value not in ("lane", "soft_lane", "shared_lane") or tags.get(key + ":oneway") in ("-1", "no"):
+                return None
+            if value == "shared_lane" or detail == "pictogram":
+                return "shared"
+            return "advisory" if value == "soft_lane" or detail == "advisory" else "lane"
+
+        left, right = cycle("left"), cycle("right")
+        marks = {"yes": True, "no": False}.get(tags.get("lane_markings"))
+        if marks is not None or left or right:
+            rows.append([way.nodes, marks, right, left])
+    return rows
+
+
 def powered_signs(tf):
     """The survey's powered traffic signs (IPR's `dopravní značka` marks), in local metres."""
     import ipr_open
@@ -793,7 +820,7 @@ def build(area):
     print(f"{len(points)} signs:", ", ".join(f"{k} {v}" for k, v in counts.most_common()), f"and {len(turns)} lane arrow sets")
     print(f"{len(directions)} direction signs:", dict(Counter(d[2] for d in directions)),
           "plates", dict(Counter(b[4] for d in directions if d[2] != "gantry" for b in d[4])))
-    return {"signs": names, "points": points,
+    return {"signs": names, "points": points, "paint": street_paint(ways),
             "directions": sorted([round(x, 1), round(y, 1), round(math.degrees(a)) % 360, kind, [list(b) for b in bs], *extra] for x, y, kind, a, bs, *extra in directions),
             "turns": sorted([str(n), round(math.degrees(h)) % 360, lanes, round(x, 1), round(y, 1)] for n, h, lanes, (x, y) in turns)}
 
