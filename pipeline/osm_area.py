@@ -272,6 +272,8 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     service = []  # those of them that aren't streets: they run through blocks of gardens
     maybe = []  # ways that are passages if they run through buildings (passage_tags)
     tunnel_lines = []  # the ways in tunnels, which the map leaves out: what runs under a street's roof (_roofs)
+    waterways = []
+    extra_water = None
     trams = []  # tram tracks at street level, open where they run through buildings (TRAM_PASSAGE)
     squares = []  # (polygon, own surface, named outline only); decide after all ways and land
     square_ways = []  # (line, mapped surface) on the ground, including untagged ways
@@ -425,6 +427,12 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                     walls.append({"kind": col(row, "barrier") or col(row, "historic"), "name": col(row, "name"), "pts": _coords(ls)})
             continue
 
+        if ground and col(row, "waterway") in ("river", "stream") and isinstance(g, (LineString, MultiLineString)):
+            width = channel_width(row, col)
+            if width:
+                waterways.append((g, width))
+            continue
+
         if col(row, "waterway") in ("weir", "dam") and isinstance(g, (LineString, MultiLineString)):
             for ls in _lines(g.intersection(clip)):
                 weirs.append(_coords(ls))
@@ -466,6 +474,10 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             elif (col(row, "man_made") == "bridge" or col(row, "bridge")) and not b:
                 areas.setdefault("bridge", []).append(g.buffer(0))
 
+    if waterways:
+        extra_water = channel_water(waterways, areas.get("water", []))
+        if not extra_water.is_empty:
+            areas.setdefault("water", []).append(extra_water)
     if area == "praha":
         _add_moravkova_1685(buildings, tf, clip)
     timer.lap("feature_loop")
@@ -704,6 +716,8 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     if stats is not None:
         stats["track_decks"] = len(own_decks)
     area_polys = {k: unary_union(v).intersection(clip) for k, v in areas.items()}
+    if extra_water is not None and not extra_water.is_empty:
+        area_polys["channel"] = extra_water.intersection(clip)  # terrain only, for the banks
     # The paths' ribbons tidied (plan 018), before they are cut to the chunk.
     keep_off = [*(road_polys[k] for k in ("road", "sett") if k in road_polys), area_polys.get("water", Polygon()),
                 *(Polygon(b["rings"][0], b["rings"][1:]) for b in buildings)]
@@ -1028,6 +1042,39 @@ def _above(layer):
         return float(str(layer).split(";")[0]) > 0
     except (TypeError, ValueError):
         return False
+
+
+def channel_width(row, col):
+    """Metres of open water. A negative layer alone can just mean a bridge overhead."""
+    if any(col(row, key) not in (None, "no") for key in ("covered", "intermittent", "seasonal", "bridge")):
+        return None
+    if col(row, "location") == "underground":
+        return None
+    tunnel = col(row, "tunnel")
+    # OSM calls the whole crossing a tunnel. IPR's twin decks stand six metres
+    # above the continuous Rokytka channel here. Keep actual culverts closed.
+    if tunnel not in (None, "no") and not (tunnel == "yes" and row["element"] == "way" and row["id"] == 30963926):
+        return None
+    try:
+        width = float(str(col(row, "width")).strip().removesuffix("m").replace(",", "."))
+    except ValueError:
+        return None
+    return width if 0 < width <= 100 else None
+
+
+def channel_water(ways, mapped):
+    """Only buffer reaches without mapped banks. Flat ends stop at tunnel mouths."""
+    banks = unary_union(mapped)
+    by_width = {}
+    for line, width in ways:
+        by_width.setdefault(width, []).extend(_lines(line))
+    strips = []
+    for width, lines in by_width.items():
+        # Merge before buffering so a bend at a shared node has no wedge of dry land.
+        line = shapely.line_merge(MultiLineString(lines))
+        for part in _lines(line.difference(banks) if not banks.is_empty else line):
+            strips.append(part.buffer(width / 2, cap_style="flat"))
+    return unary_union(strips)
 
 
 def _area_kind(row, col):

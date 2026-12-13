@@ -1132,7 +1132,10 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
             rc = [(lines[:, 1] + sgn * nrl[:, 1] * STREET_OUT - y0) / g, (lines[:, 0] + sgn * nrl[:, 0] * STREET_OUT - x0) / g]
             hg = map_coordinates(new, rc, order=1, mode="nearest")
             lg = map_coordinates(side.astype(float), rc, order=0, mode="nearest")
+            # A street overhead is no guide to either bank of a river. Keep
+            # the waterline from the target, as wall_sides does.
             fix = street_l[:, c] & (lg == lab) & (np.abs(hg - lines[:, 2 + c]) > STREET_SMEAR)
+            fix &= (lines[:, 4] != WATER) & (lines[:, 5] != WATER)
             lines[fix, 2 + c] = hg[fix]
         lines[:, 2:4] = lone_jumps(lines, meta.get("lengths"))
     # An outline that is no wall takes the new ground's height on both sides: with the

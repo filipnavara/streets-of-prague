@@ -823,6 +823,7 @@ def put_together(area: str, strict=False) -> dict:
             station_crossing.fit(t)
         if k in magistrala:
             t["magistrala"] = magistrala[k]
+        t["areas"].pop("channel", None)  # terrain input only, after checking cover inputs
         text = dumps(t)
         written += write(out_dir / "tiles" / f"{k}.json", text)
         if tin_rec["tiles"]:  # (what its ground mesh is made from, as the file has it)
