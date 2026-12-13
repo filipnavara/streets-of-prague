@@ -3608,6 +3608,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   overlapping OSM orientation is retained, otherwise strip width determines it.
   Mixed and visitor zones use white parking dashes 50 cm long and 25 cm wide,
   with 50 cm gaps (TP 133 §7.3, V 10d). Resident zones keep a solid blue line.
+  Parking skips likely tram islands where a separate tram bed and the nearest
+  carriageway enclose a strip about 1 to 4.5 m wide, unless a surveyed bay occupies it.
   Zero paid-space strips and other regulation types are not filled with paid parking.
   Refresh with `cd pipeline && uv run parking_geometry.py --refresh`, then
   `uv run build_parking.py praha` and `uv run build_tiles.py praha --layers parking`.
