@@ -1484,7 +1484,15 @@ export class TileWorld {
   async nearSurvey(t: TileJSON) {
     const keys: string[] = [];
     for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (this.has(t.i + di, t.j + dj)) keys.push(`${t.i + di}_${t.j + dj}`);
-    return surveyOf(await Promise.all(keys.map((key) => this.fetchJSON(key))));
+    const tiles = await Promise.all(keys.map((key) => this.fetchJSON(key)));
+    // A companion track may be clipped out of the tile (Poděbradská).
+    // Only the first few metres beyond its edge can affect a span.
+    const [x0, y0, x1, y1] = t.box;
+    const halo: Bounds = [x0 - 10, y0 - 10, x1 + 10, y1 + 10];
+    const nearbyTrams = t.rails.some(r => r.kind === 'tram')
+      ? tiles.flatMap(other => other.i === t.i && other.j === t.j ? [] : other.rails.flatMap(r => r.kind === 'tram' ? clipLine(r.pts, halo) : []))
+      : [];
+    return { ...surveyOf(tiles), nearbyTrams };
   }
 
   // The buildings in a tile and its neighbours that people park for, from the same tiles
@@ -1825,7 +1833,8 @@ export class TileWorld {
     // the street graph and the parked cars' graphs alike. A landmark's placeholder too:
     // measured from its own tile alone, the streets near its edge were kept unmeasured,
     // and the street graph built with them stays when the tile is built again in full.
-    if (t.drive) measureStreets(t.drive, await this.nearSurvey(t), this.measured);
+    const survey = t.drive || t.rails.some(r => r.kind === 'tram') ? await this.nearSurvey(t) : null;
+    if (t.drive && survey) measureStreets(t.drive, survey, this.measured);
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
@@ -2157,7 +2166,7 @@ export class TileWorld {
       return hAt(x, y);
     };
     const { meshes: wires, posts: poles } = overheadWires(t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), outlines.map((b) => b.rings[0]), trackAt, hAt, (x, y) => roads.some((rings) => inPoly(x, y, rings)),
-      (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1);
+      (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1, survey?.nearbyTrams);
     // Garlands across the shopping streets in Advent (christmasLights.ts).
     const lights = christmasLights([...(t.drive ?? []), ...(t.walk ?? [])], outlines.map((b) => b.rings[0]), hAt,
       (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1);

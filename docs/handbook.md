@@ -3395,6 +3395,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   contact wire 5.6 m above every track, where the pantographs reach, and every 30 m or so
   a span wire across the tracks, anchored to a building front when one is within 11 m
   (as in the old town's narrow streets) or else hung from a pole beside the track.
+  Posts stay at least 2.2 m from each tram track's centre line, including bends
+  and tracks in neighbouring tiles. Where a tile edge runs between the tracks
+  and there is no room for both posts, a short braced arm can carry the wires
+  from one side. Each tile still draws only its own contact wires.
 - **Transmission lines** (`pipeline/build_power.py`, `src/map/powerGrid.ts`) use
   OSM's mapped towers and their connecting spans, with approximate lattice
   shapes and wire sag. Heights come from OSM where tagged, or from the line

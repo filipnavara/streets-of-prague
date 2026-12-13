@@ -6,6 +6,7 @@ import { Scene } from 'three';
 import ts from 'typescript';
 
 registerHooks({ load(url, context, next) {
+  if (url.endsWith('.json')) return next(url, { ...context, importAttributes: { type: 'json' } });
   if (!url.endsWith('.ts')) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(
     readFileSync(new URL(url), 'utf8').replaceAll('import.meta.env', '({})'),
@@ -35,7 +36,7 @@ const onDeck = (x) => x >= 20 && x < 60;
 function fixture(raws = [street({ levels: [[0, 0], [20, 1], [60, 0]] })], r = () => 0.5) {
   const graph = new DriveGraph(), edges = graph.add(raws);
   const tile = { levels: [level(1, onDeck, 10), level(2, onDeck, 12), level(-1, onDeck, -6)], grid: { at: () => 0 } };
-  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, terrainRevision: 1 });
+  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, facades: { stepAt: () => false }, terrainRevision: 1 });
   return { world, tile, traffic: new Traffic(graph, new Scene(), r, 0), edges };
 }
 
@@ -134,4 +135,30 @@ test('a bus placed on a routed line uses its mixed road span and keeps its heigh
   assert.equal(a.car.grounded, undefined);
   assert.equal(world.track(a.car), 1);
   assert.equal(a.car.gz, 10);
+});
+
+test('tram posts clear the companion track across a tile seam without duplicating contact wire', async () => {
+  const { overheadWires } = await import('../src/wires.ts');
+  // Poděbradská: placing a pole 3.3 m from the first line puts it directly
+  // on the nearer rail of the second, just beyond the tile edge.
+  const tile = (j, y) => ({ i: 0, j, box: [0, j * 60, 60, (j + 1) * 60], roads: {},
+    rails: [{ kind: 'tram', pts: [[0, y], [60, y]] }] });
+  const a = tile(0, 56.5), b = tile(1, 60.5);
+  const world = { has: (i,j) => i === 0 && (j === 0 || j === 1), fetchJSON: key => key === '0_0' ? a : b };
+  const { nearbyTrams } = await TileWorld.prototype.nearSurvey.call(world, a);
+  assert.deepEqual(nearbyTrams, [b.rails[0].pts]);
+  const { posts, meshes } = overheadWires([a.rails[0].pts], [], () => 0, () => 0, () => false,
+    (x, y) => y >= 0 && y < 60, nearbyTrams);
+  assert.equal(posts.length, 2, 'one braced support per span');
+  assert.ok(posts.every(p => p.y < 56.5 && 56.5 - p.y >= 2.2));
+  assert.equal(meshes[0].geometry.attributes.position.count, 6 * 6, 'only the local 60 m contact wire');
+  const pole = meshes[1].geometry.attributes.position;
+  assert.ok(Array.from({length: pole.count}, (_, i) => -pole.getZ(i)).some(y => y > 60.5), 'arm reaches the far track');
+});
+
+test('a branch ending near a wire pole is clear even when the span misses it', async () => {
+  const { overheadWires } = await import('../src/wires.ts');
+  const { posts } = overheadWires([[[0, 0], [30, 0]], [[16, 3.3], [24, 3.3]]], [], () => 0, () => 0);
+  assert.equal(posts.length, 2);
+  assert.ok(posts.every(p => Math.hypot(p.x - 16, p.y - 3.3) >= 2.2));
 });
