@@ -38,6 +38,7 @@ export interface GroundTileData {
   // has them above sea level; tiles.ts takes off the reference). Not in older maps.
   railReach?: RailReach[];
   station?: StationTracks;
+  channelBanks?: Point2[][]; // river edges inferred from a centre line, without a paved quay
   weirs?: Point2[][];
   crossings?: Point2[][];
   marks?: Point2[][];
@@ -1887,14 +1888,14 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
   // Polygons are clipped to the tile: their edges along the tile border aren't real
   // shores or kerbs, so outlines and shading skip them.
   const cut = (a: Point2, b: Point2) => ([[0, x0], [0, x1], [1, y0], [1, y1]] as [0 | 1, number][]).some(([k, v]) => Math.abs(a[k] - v) < 0.05 && Math.abs(b[k] - v) < 0.05);
-  const outlines = (polys: Polygons): Point2[][] => {
+  const outlines = (polys: Polygons, skip?: (a: Point2, b: Point2) => boolean): Point2[][] => {
     const out: Point2[][] = [];
     for (const rings of polys) {
       for (const ring of rings) {
         let cur: Point2[] = [];
         for (let i = 0; i < ring.length; i++) {
           const a = ring[i], b = ring[(i + 1) % ring.length];
-          if (cut(a, b)) { if (cur.length > 1) out.push(cur); cur = []; continue; }
+          if (cut(a, b) || skip?.(a, b)) { if (cur.length > 1) out.push(cur); cur = []; continue; }
           if (!cur.length) cur.push(a);
           cur.push(b);
         }
@@ -1951,7 +1952,14 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
       add(polygons(quiet), COLORS.water, 'quietWater');
       shade(skirts(A.water || [], 6, false, cut), 0.35);
     } finally { afloat = false; }
-    add(strips(outlines(A.water || []), 0.9), COLORS.quay, 'slabs');
+    // Stone edging belongs on a mapped quay. On a sloping stream bank the
+    // strip climbs the valley sides and shows through the earth in patches.
+    const banks = d.channelBanks;
+    const quays = outlines(A.water || [], banks?.length ? (a, b) => {
+      const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+      return banks.some(bank => bank.some((p, k) => k && segDist(x, y, bank[k - 1], p) < .2));
+    } : undefined);
+    add(strips(quays, 0.9), COLORS.quay, 'slabs');
     const wallLines: Point2[][] = [], wallOwners: number[] = [];
     terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceOwners[o]); } });
     const walls = stepWalls(wallLines, wallOwners), before = out.length;

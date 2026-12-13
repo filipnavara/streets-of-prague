@@ -168,3 +168,15 @@ test('twin tram decks share rail ends with the street and bridge only a narrow b
   assert.equal(build(.5), 1);
   assert.equal(build(2), 0);
 });
+
+test('inferred riverbanks omit paving while a separate mapped quay keeps its stones', () => {
+  const river = [[4, 0], [8, 0], [8, 20], [4, 20]];
+  const pond = [[12, 4], [16, 4], [16, 8], [12, 8]];
+  const { layers } = groundLayers({
+    areas: { water: [[river], [pond]] }, roads: {}, rails: [],
+    channelBanks: [[[4, 0], [4, 20]], [[8, 0], [8, 20]]],
+  }, { box: [0, 0, 20, 20], height: () => 0 });
+  const paving = layers.find(l => l.pattern === 'slabs');
+  assert.ok(paving);
+  assert.ok(paving.geometry.position.every((v, i) => i % 3 || v > 11));
+});

@@ -602,6 +602,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         // street or pavement as a whole, right up to its edge.)
         const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala)];
         if (ground?.underpass) boxes.push(ground.underpass.box);
+        if (ground?.stepLines) d.channelBanks = ground.stepLines.filter(l => l.channel)
+          .map(l => l.pts.map(([x, y]): [number, number] => [x, y]));
         const result = groundLayers(d, {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
           roadSurfaceBoxes: boxes.length ? boxes : undefined,

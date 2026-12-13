@@ -4090,6 +4090,16 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   times the points. The default since 16 November 2026; `--coarse` reads the CityGML
   ones (`TER_<sheet>_gml`) as before, for comparing. `docs/terrain-tin-plan.md` has how
   they compare.
+- **Rivers and streams.** Where OpenStreetMap has only a centre line, the ground
+  build uses its tagged width in metres (up to 100 m). It joins consecutive lines of
+  equal width before drawing the banks. Existing water polygons take precedence.
+  Seasonal, intermittent, covered and underground reaches are skipped, as are
+  culverts and tunnels. One exception is the Rokytka under Poděbradská (way
+  30963926), tagged as a tunnel where IPR shows two bridge decks over the channel.
+  The terrain keeps the water beneath those decks. On inferred banks the step line
+  sets the edge 35 cm above water so the nearest dry sample up the slope cannot
+  turn it into a tall quay. The game skips the stone paving along these banks.
+  Changes need fresh ground tiles, terrain and meshes.
 - **Steps in the ground.** IPR's terrain model has a point about every 10 m, so on its
   own a quay wall or a retaining wall is a broad ramp. `pipeline/dtm_heights.py` corrects
   the grid from the technical map's survey (DTM ZPS: its lines carry heights): streets
