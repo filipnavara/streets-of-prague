@@ -365,3 +365,15 @@ The ground bed gets no kerb across a continuing track. Where two long ballast
 edges run beside separate tracks within 90 cm of each other, `ballastJoints`
 carries the gravel across the gap, including staggered ends. These are rendering
 changes only. The bridge outlines and simulation heights in the map stay as built.
+
+At Poděbradská the footway along the north edge of the road bridge was also drawn
+down the riverbank. `ipr_clear_under` removes the path ribbon along the elevated
+part of a walk edge, keeps crossings below it and fills the exposed bank with a
+verge. This change needs new tile JSON and meshes.
+
+The cycle bridge **over** Poděbradská (OSM way 25925230) shares a level with the
+road bridge in one tile. `src/map/rokytkaBridge.ts` identifies its outline separately
+and uses the approach railings to estimate a 4.5 m deck. The landing heights follow
+the map at each end. Both sides of the path cross the raised landing so its corners
+stay clear of automatic parapets. The two tiles share a centre line for the deck,
+its collision mask, the painted panels and the direction markings.

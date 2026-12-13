@@ -1,5 +1,6 @@
 import { vitkovTerrace } from './vitkovTerrace.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
+import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
 import { footSurfaces, type Footing } from './map/footing.ts';
 import { liningMesh, passageView } from './passageMaterial.ts';
@@ -1911,7 +1912,13 @@ export class TileWorld {
     const surfaces = stairGround || grades.length ? [...grades, ...(stairGround ? [stairGround] : []), ...(fits ?? [])] : fits;
     if (shade && surfaces) shade.sample = withRoadSurfaces(shade.sample, surfaces, this.ref, terraceAt(t.terraces));
     if (shade && t.magistrala) shade.sample = withMagistrala(shade.sample, t.magistrala, 0, this.ref);
-    const underpass = shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined;
+    const cycleBridge = fitCycleBridge(t.structures, t.box);
+    if (cycleBridge) t = {
+      ...t, fences: t.fences?.filter(cycleBridge.keepFence), trees: t.trees.map(cycleBridge.trimCrown),
+      areas: { ...t.areas, no_trees: [...(t.areas.no_trees ?? []), cycleBridge.clearance] },
+      roads: { ...t.roads, pavement_asphalt: [...(t.roads.pavement_asphalt ?? []), cycleBridge.apron] },
+    };
+    const underpass = cycleBridge?.walk ?? (shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined);
     if (shade && underpass) shade.sample = withBridgeWalk(shade.sample, underpass, this.ref);
     // Raised kerbs: the carriageway a kerb's height below the terrain (kerbDrop.ts), for
     // all that stands on the ground here and, in the workers, for the ground itself.
@@ -1925,7 +1932,7 @@ export class TileWorld {
       terraces: t.terraces, ...(underpass ? { underpass } : {}), stepLines: this.stepLines ? t.stepLines : undefined, unit: terrain.unit, ref: this.ref, ...(roadProfile ? { roadProfile } : {}), ...(surfaces ? { roadSurfaces: surfaces } : {}), ...(tin ? { tin } : {}), ...(kerbs ? { kerbs } : {}) } : null;
     // Bridges above the ground and tunnels below it, each level with its own heights.
     // (Charles Bridge's cutwaters come off its deck.)
-    const structures = clipDecks(t.structures || [], this.charles.piers, t.box);
+    const structures = clipDecks(cycleBridge?.fitted ?? t.structures ?? [], this.charles.piers, t.box);
     const heights = levels && terrain ? decodeLevels(levels, terrain.n, structures.length, this.ref) : [];
     const tileLevels: LevelInput[] | null = this.leveled && terrain ? structures.map((s, i) => {
       const hm = heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN);
@@ -1997,6 +2004,7 @@ export class TileWorld {
     const tunnelEnds = [...clipped, ...walks].filter((e) => e.tunnel && e.pts.length > 1).flatMap((e) => [e.pts[0], e.pts[e.pts.length - 1]]);
     const short = (pts: Point2[]) => tunnelEnds.length ? shortenInto(pts, tunnelEnds, INTO_TUNNEL) : [pts];
     const crossers = [
+      ...(cycleBridge?.crossers ?? []),
       ...clipped.filter((e) => !e.bridge && !e.tunnel).flatMap((e) => short(e.pts).map((pts) => ({ pts, half: e.width / 2 + 2.5, hw: 'drive' }))),
       ...edges.flatMap((e) => bridgeApproaches(e).map((pts) => ({ pts, half: e.width / 2 + 2.5, hw: 'drive' }))),
       ...walks.filter((e) => !e.bridge && !e.tunnel).flatMap((e) => clipLine(e.pts, t.box).flatMap(short).map((pts) => ({ pts, half: Math.max(1.5, e.width / 2 + 0.5), hw: e.hw }))),

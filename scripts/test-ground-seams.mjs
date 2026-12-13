@@ -180,3 +180,24 @@ test('inferred riverbanks omit paving while a separate mapped quay keeps its sto
   assert.ok(paving);
   assert.ok(paving.geometry.position.every((v, i) => i % 3 || v > 11));
 });
+
+test('the Poděbradská cycle bridge joins across the tile seam and leaves the tram bridge alone', async () => {
+  const { fitCycleBridge, cycleSpan, cycleBridgeLayers } = await import('../src/map/rokytkaBridge.ts');
+  const tram = [[[4485,4960],[4478,4980],[4500,4988],[4507,4968]]];
+  const north = [[[4544.33,4930.67],[4541.68,4930.67],[4515.22,5005.17],[4517.58,5006.01]]];
+  const south = [[[4558.26,4891.46],[4555.9,4890.62],[4541.68,4930.67],[4544.33,4930.67]]];
+  const fit = (piece, y) => {
+    const box = [4436.16,y,4686.16,y+250];
+    const result = fitCycleBridge([{kind:'bridge',level:1,polys:[tram,piece]}],box);
+    const [unchanged, cycle] = result.fitted[0].polys;
+    assert.equal(unchanged, tram);
+    assert.ok(cycleSpan(cycle));
+    const layers = cycleBridgeLayers(box,1,()=>28.7);
+    for (const l of layers) assert.ok(l.geometry.position.every(Number.isFinite));
+    return cycle[0].filter(([,v])=>Math.abs(v-4930.67)<.001).sort(([a],[b])=>a-b);
+  };
+  const seam = fit(north,4930.67);
+  assert.equal(seam.length,2);
+  assert.deepEqual(seam,fit(south,4680.67));
+  assert.ok(seam[1][0]-seam[0][0]>4.5);
+});

@@ -1,3 +1,4 @@
+import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
 import { tunnelInterior } from './map/tunnelInterior.ts';
 import * as THREE from 'three';
@@ -881,6 +882,10 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     levels.forEach((l, k) => {
       const H = (x: number, y: number) => { const h = l.height(x, y); return Number.isNaN(h) ? T(x, y) : h; };
       if (l.kind === 'bridge') {
+        const cycle = l.polys.find(cycleSpan);
+        const ordinary = cycle ? l.polys.filter(p => p !== cycle) : l.polys;
+        if (cycle) upper.push(...cycleBridgeLayers(box, l.level, H));
+        if (!ordinary.length) return;
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other. Towards the deck's ends,
         // where it meets the ground, the slab sinks instead and the surface comes down to
@@ -900,10 +905,10 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         // corners 2 m apart, and the ground under it showed in a line.)
         const deckMax = groundMax;
         if (l.deckSurface) { flatMax = deckMax; groundMax = Math.min(deckMax, DECK_FINE); }
-        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface,
+        upper.push(...deckSlab(ordinary, box, masks[k], H, T, l.level, stone, l.deckSurface,
           [...(paintOn.get(k) || []), ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))], ends));
         groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off + DECK_FLOAT * lift; };
-        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
+        upper.push(...deckLayers(ordinary, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
         groundMax = deckMax; flatMax = 0;
       } else {
         groundHeight = H;
