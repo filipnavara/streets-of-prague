@@ -71,11 +71,16 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     // The metre raster used for relief is a cheap rejection test. Confirm
     // rough sections against the actual mesh before changing anything.
     const inset = Math.min(left, right) - .55;
-    if (inset < .8 || !out.some(({ x, y, dx, dy }) => {
+    if (inset < .8 || !out.some(({ x, y, dx, dy }, i) => {
       const a = sample(x - dy * inset, y + dx * inset), b = sample(x + dy * inset, y - dx * inset);
+      // At a bend the outer edge can skip over a whole raster cell.
+      const prev = out[i - 1];
+      if (prev && prev.dx * dx + prev.dy * dy < .95) return true;
+      const past = out[i - 4], next = out[i + 4];
+      if (past && next && Math.abs(sample(x, y) - (sample(past.x, past.y) + sample(next.x, next.y)) / 2) > .45) return true;
       return Math.abs(a - b) > .21 * inset || Math.abs(sample(x, y) - (a + b) / 2) > .22;
     })) continue;
-    const profile = out.map(({ x, y, dx, dy, s }) => {
+    const profile = out.map(({ x, y, dx, dy, s }, i) => {
       const at = (o: number) => read(Math.max(x0, Math.min(x1, x - dy * o)), Math.max(y0, Math.min(y1, y + dx * o))) + ref;
       const l = at(left - .65), r = at(.65 - right), a = at(.45 * left), b = at(-.45 * right), m = at(0);
       const mid = Math.max(Math.min(a, b), Math.min(Math.max(a, b), m));
@@ -85,12 +90,29 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
       // Probe halfway between stations too. A single narrow triangle
       // at a corner can fit entirely between two one-metre sections.
       const ahead = (o: number) => read(x + dx * .5 - dy * o, y + dy * .5 + dx * o) + ref;
-      const spread = Math.max(Math.abs(l - mid), Math.abs(r - mid),
+      let spread = Math.max(Math.abs(l - mid), Math.abs(r - mid),
         Math.abs(ahead(left - .65) - mid) || 0, Math.abs(ahead(.65 - right) - mid) || 0);
+      const prev = out[i - 1];
+      if (inside && prev && prev.dx * dx + prev.dy * dy < .95) {
+        // Follow the outside of the bend too. The tangent at the
+        // previous station misses this piece of the carriageway.
+        for (const d of [-.75, -.5, -.25, 0, .25, .5]) for (const o of [left - .75, .75 - right]) {
+          const z = read(x + d * dx - dy * o, y + d * dy + dx * o) + ref;
+          if (Number.isFinite(z)) spread = Math.max(spread, Math.abs(z - mid));
+        }
+      }
       const bad = inside && !level && (Math.abs(l - r) > .13 * (left + right - 1.3) || Math.abs(mid - (l + r) / 2) > .28);
       return { x, y, dx, dy, s, mid, spread, slope, bad, level, cross: Math.abs(l - r) / (left + right - 1.3) };
     });
-    if (!profile.some(p => p.bad || p.spread > .75)) continue;
+    // A trench crossing the whole street can have perfectly flat
+    // cross-sections. Screen for sharp reversals along it as well.
+    const dips: number[] = [];
+    for (let i = 5; i + 5 < profile.length; i++) {
+      const z = profile[i].mid;
+      const a = profile[i - 5].mid - z, b = profile[i + 5].mid - z;
+      if (Math.min(a, b) > .42 && a + b > 1.25) dips.push(i);
+    }
+    if (!dips.length && !profile.some(p => p.bad || p.spread > .45)) continue;
     // No blending across a separate carriageway, railway or a marked
     // break in the ground. Keep the original approaches to junctions.
     const obstacles = [...ways.filter(w => w !== e && !(w.u === e.v && w.v === e.u) && !w.level && !w.tunnel && !w.bridge),
@@ -99,11 +121,15 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     // the change over an open verge avoids trading a tilted street for
     // two steep gutters. Stop short of the next road, track or terrace.
     const shoulders = new Float32Array(profile.length).fill(SHOULDER);
+    // A wall just outside a wide road need not interrupt the whole
+    // carriageway. Keep both tyre lines clear of the actual step.
+    const insetWall = inset >= 4 && profile.some(p => p.cross > .25);
+    const first = insetWall ? -Math.floor(right - .6) : -Math.ceil(right + 1), last = insetWall ? left - .6 : left + 1;
     const clear = profile.map(({ x, y, dx, dy, s, level }, index) => {
       if (level || Math.min(s, length - s) < 2) return false;
       const prev = profile[index - 1];
       if (prev && prev.dx * dx + prev.dy * dy < .95) return false;
-      for (let k = -Math.ceil(right + 1); k <= left + 1; k++) {
+      for (let k = first; k <= last; k++) {
         const i = Math.round(x - x0 - dy * k), j = Math.round(y - y0 + dx * k);
         if (i < 0 || j < 0 || i >= stride || j >= stride) continue;
         const id = j * stride + i;
@@ -125,6 +151,7 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     });
     const { line, seam } = smooth(profile, box, read, half, length, clear, shoulders);
     repairKerbs(line, profile, half, length, box, read, ref, under, obstacles, tile.walk);
+    repairDips(line, profile, dips, clear, half, box);
     if (e.levels) joinDeck(line, profile, e.levels, half, box, under, decks, heights, ref);
     if (line.some(p => p.weight > 0 || p.kerb)) strips.push({ line, left, right, seam });
   }
@@ -175,6 +202,27 @@ function smooth(profile: Section[], [x0, y0, x1, y1]: Bounds, read: Read, half: 
   return { line, seam };
 }
 
+// Bridge a short, full-width hollow only where intact sections on both
+// sides agree on the grade. A sustained valley, a change of level, a
+// crossing or a breakline in this interval keeps the original surface.
+function repairDips(line: Station[], profile: Section[], dips: number[], clear: boolean[], half: number, box: Bounds) {
+  for (const i of dips) {
+    const start = i - 9, end = i + 9, a = profile[start], b = profile[end];
+    if (!a || !b || Math.abs(a.mid - b.mid) > 2 || b.s - a.s !== 18) continue;
+    const run = profile.slice(start, end + 1);
+    if (run.some(({ x, y, spread }, j) => !clear[start + j] || spread > .36 ||
+      Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < half + 2)) continue;
+    const target = (j: number) => a.mid + (b.mid - a.mid) * j / 18;
+    if (target(9) - profile[i].mid < .65 || run.some((p, j) => p.mid - target(j) > .25 ||
+      target(j) - p.mid > (j < 2 || j > 16 ? .32 : 2.5))) continue;
+    for (let j = 0; j <= 18; j++) {
+      const p = line[start + j];
+      p.h = target(j);
+      p.weight = Math.max(p.weight, ease(Math.min(j, 18 - j) / 4));
+    }
+  }
+}
+
 function repairKerbs(line: Station[], profile: Section[], half: number, length: number, [x0, y0, x1, y1]: Bounds,
   read: Read, ref: number, under: Inside, obstacles: Way[], walks?: Way[]) {
   // A triangle from a wall may poke through a single kerb while
@@ -189,10 +237,11 @@ function repairKerbs(line: Station[], profile: Section[], half: number, length: 
     if (!b || b.s - a.s > 60 || Math.min(a.s, length - b.s) < 3 || Math.abs(a.mid - b.mid) > .28 * (b.s - a.s)) continue;
     const target = (s: number) => a.mid + (b.mid - a.mid) * (s - a.s) / (b.s - a.s);
     const run = profile.slice(start, i + 1);
-    if (line.slice(start, i + 1).every(p => p.weight > .85) || !run.some(p => p.spread > 1.15)) continue;
+    if (line.slice(start, i + 1).every(p => p.weight > .85) ||
+        !run.some(p => p.spread > (b.s - a.s <= 6 ? .45 : 1.15))) continue;
     if (run.some(p => p.level || Math.abs(p.mid - target(p.s)) > .33 ||
         Math.min(p.x - x0, p.y - y0, x1 - p.x, y1 - p.y) < half + .5 ||
-        !under(p.x, p.y) && obstacles.some(w => w.pts.some((q, j) => j && segDist(p.x, p.y, w.pts[j - 1], q) < half + (w.width ?? 3) / 2)))) continue;
+        (b.s - a.s > 6 || (p !== a && p !== b)) && !under(p.x, p.y) && obstacles.some(w => w.pts.some((q, j) => j && segDist(p.x, p.y, w.pts[j - 1], q) < half + (w.width ?? 3) / 2)))) continue;
     // A detached spike sometimes extends across the pavement.
     // Only trim it if ground at the street grade encloses it on
     // both flanks, it falls away behind, and no path crosses it.

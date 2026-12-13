@@ -56,7 +56,7 @@ function frames(lines: Point2[][], box?: Bounds) {
   }
   return all;
 }
-function clip(points: Slice[]) {
+function clip(points: Slice[], ground: Height) {
   const out: Slice[] = [];
   for (let i = 0; i < points.length; i++) {
     const a = points[i], b = points[(i + 1) % points.length];
@@ -64,15 +64,15 @@ function clip(points: Slice[]) {
     if ((a.inside >= 0) === (b.inside >= 0)) continue;
     const t = a.inside / (a.inside - b.inside);
     const lerp = (key: keyof Slice) => a[key] + (b[key] - a[key]) * t;
-    // The ceiling's height over the floor where it's cut off is the covered end's: the
-    // other end's lies under the ground that dropped away down a mouth's face, often under
-    // the floor, and between them the cut came down to the floor as a curtain.
+    // The cut can have less cover than the first panel inside a sloping
+    // bore. Sample it directly. At a vertical mouth the sample can fall
+    // outside, at road height. Never pull the ceiling down across the exit.
     const covered = a.inside >= 0 ? a : b, floor = lerp('floor');
+    const x = lerp('x'), y = lerp('y'), cover = ground(x, y) - floor;
+    const clearance = covered.ceiling - covered.floor;
     out.push({
-      x: lerp('x'),
-      y: lerp('y'),
-      floor,
-      ceiling: floor + covered.ceiling - covered.floor,
+      x, y, floor,
+      ceiling: floor + (cover >= 2.9 - 1e-6 ? Math.min(clearance, cover - .5) : clearance),
       along: lerp('along'),
       across: lerp('across'),
       inside: 0,
@@ -165,7 +165,7 @@ export function tunnelInterior(
   const pos = floorMesh.position, ids = floorMesh.index, samples: Slice[] = [];
   for (let i = 0; i < pos.length; i += 3) samples.push(slice(pos[i], -pos[i + 2]));
   const emit = (a: Slice, b: Slice, c: Slice) => {
-    const cut = clip([a, b, c]);
+    const cut = clip([a, b, c], ground);
     const first = roof.position.length / 3;
     for (const p of cut) {
       roof.position.push(p.x, p.ceiling, -p.y);
@@ -199,7 +199,7 @@ export function tunnelInterior(
         let first = slice(a[0], a[1]);
         for (let j = 1; j <= n; j++) {
           const next = slice(a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n);
-          const ends = clip([first, next]);
+          const ends = clip([first, next], ground);
           if (ends.length >= 2 && !shared?.((first.x + next.x) / 2, (first.y + next.y) / 2)) {
             // Clipping a two-point segment can produce the same intersection twice.
             const l = ends[0], r = ends.find((q) => Math.hypot(q.x - l.x, q.y - l.y) > .015);

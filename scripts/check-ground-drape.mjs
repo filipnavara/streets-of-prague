@@ -47,6 +47,7 @@ function measure(t, raw, mesh, levels) {
   const start = performance.now(), result = totals();
   const gaps = mesh && repairWallGaps(mesh, t, raw, ref);
   const fit = mesh && fitTerrain(mesh, t, raw, ref, undefined, levels), banks = fit?.banks;
+  if (mesh) mesh.fit = fit; // The tile worker also receives the fit for local subdivision.
   const height = fittedHeight(raw, fit, ref), steps = [...(t.terraces ?? [])];
   if (banks) steps.push(banks.terrace);
   const roads = fit?.portals.length ? { ...t.roads, road: [...(t.roads.road ?? []), ...portalRoads(fit.portals)] } : t.roads;

@@ -28,7 +28,7 @@ export interface StepEdge { a: Point2; b: Point2; nx: number; ny: number; ha: nu
 // as the terrain has it (else the map's) and the terraces, with the label of each in
 // `owners`. null with no steps.
 // Two terraces side by side (a wall's foot and its top) share the edge between them: it
-// counts in the outline of the higher label only (`shared`), or its wall and parapet were
+// counts in the outline of the higher label only (`boundary`), or its wall and parapet were
 // drawn twice, one over the other, and flickered.
 export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygons) {
   const water = steps?.find((t) => t.label === WATER)?.polys ?? mapWater;
@@ -43,7 +43,20 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
     return 0;
   };
   const owners = [...water.map(() => WATER), ...terraces.flatMap((t) => t.polys.map(() => t.label))];
-  return { at, outlines: [...water, ...terraces.flatMap((t) => t.polys)], owners };
+  // Suppress a duplicate only if the other outline can actually
+  // supply the wall. Where the polygons overlap, the second edge
+  // is hidden inside the first terrace and sees no change of side.
+  const boundary = (own: number, x: number, y: number, nx: number, ny: number) => {
+    const left = at(x + nx * .001, y + ny * .001), right = at(x - nx * .001, y - ny * .001);
+    if (left === right) return;
+    if ((left === own || right === own) && Math.max(left, right) !== own) {
+      const other = terraces.findIndex(t => t.label === Math.max(left, right));
+      const d = left === own ? .001 : -.001;
+      if (other < 0 || !on[other](x + nx * d, y + ny * d)) return;
+    }
+    return { left, right };
+  };
+  return { boundary, at, outlines: [...water, ...terraces.flatMap((t) => t.polys)], owners };
 }
 
 // m of a way before it goes on into a tunnel that crosses no step (see tiles.ts, crossers).
@@ -72,10 +85,6 @@ export function shortenInto(pts: Point2[], ends: Point2[], cut: number): Point2[
   return line.length > 1 ? [line] : [];
 }
 
-// Whether an edge of the outline of `own` with the sides `left` and `right` is drawn from
-// another outline (see stepSides).
-export const shared = (own: number, left: number, right: number) => (left === own || right === own) && Math.max(left, right) !== own;
-
 // The edges to stop at in a tile. `height`: the terrain with its sides (heightSampler);
 // `box`: the tile, whose border the clipped outlines run along; `ways`: what may cross;
 // `crossed`: told of each crossing and the way's direction there (for the checks).
@@ -98,8 +107,9 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
           // A second outline can cross the panel or run centimetres
           // beside it. Read the immediate neighbours of this piece.
           const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
-          const left = sides.at(mx + nx * .001, my + ny * .001), right = sides.at(mx - nx * .001, my - ny * .001);
-          if (left === right || shared(sides.owners[o], left, right)) continue;
+          const face = sides.boundary(sides.owners[o], mx, my, nx, ny);
+          if (!face) continue;
+          const { left, right } = face;
           const pl = height(p[0], p[1], left), pr = height(p[0], p[1], right), rl = height(r[0], r[1], left), rr = height(r[0], r[1], right);
           const drop = (pl + rl - pr - rr) / 2; // the left above the right
           if (!(Math.abs(drop) >= EDGE_DROP)) continue;

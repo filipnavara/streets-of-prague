@@ -1119,10 +1119,24 @@ export class TileWorld {
   // Height of what's underfoot at a point on a level: the ground (0), a bridge or a
   // tunnel. Without a level, a guess: a bridge, unless it's high over open ground (a
   // street under a flyover).
-  surfaceAt(x: number, y: number, level?: number) {
+  surfaceAt(x: number, y: number, level?: number, nearZ?: number) {
     if (level !== undefined) {
       const h = this.levelAt(x, y, level);
-      return Number.isFinite(h) ? h : this.terrainAt(x, y);
+      if (level && Number.isFinite(h)) return h;
+      const ground = level ? this.terrainAt(x, y) : h;
+      // The front axle can be in the next bore while the centre of
+      // the car is still in the first. Use the same reach as track()
+      // at a handover, or the wheels sample the hillside overhead.
+      if (level !== ROOFTOP && nearZ !== undefined && Math.abs(ground - nearZ) > CLIMB) {
+        let best = ground, distance = CLIMB;
+        for (const l of this.tileAt(x, y)?.levels ?? []) {
+          if (l.level === level || !l.grid.at(x, y)) continue;
+          const z = l.sample(x, y), d = Math.abs(z - nearZ);
+          if (d < distance) { distance = d; best = z; }
+        }
+        return best;
+      }
+      return ground;
     }
     return this.guess(x, y).h;
   }
@@ -1248,7 +1262,7 @@ export class TileWorld {
 
   // Height at (x, y) for someone at `who` (as track): a car's wheels, a tram's bogies.
   groundFor(who: Tracked, x: number, y: number) {
-    return this.surfaceAt(x, y, this.track(who));
+    return this.surfaceAt(x, y, this.track(who), who.grounded ? undefined : who.gz);
   }
 
   // Whether `who` (as track) is in a tunnel with the ground over it: not in the open
@@ -1295,7 +1309,7 @@ export class TileWorld {
     this.track(who);
     return (who._view ||= {
       res: RES,
-      height: (x, y) => this.surfaceAt(x, y, who.level),
+      height: (x, y) => this.surfaceAt(x, y, who.level, who.grounded ? undefined : who.gz),
       at: (x, y) => this.cellAt(x, y, who.level ?? 0, who.gz ?? 0),
       trunkAt: (x, y) => {
         if (who.level !== 0) return;
@@ -2163,7 +2177,14 @@ export class TileWorld {
       return hAt(x, y);
     };
     const { meshes: wires, posts: poles } = overheadWires(t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), outlines.map((b) => b.rings[0]), trackAt, hAt, (x, y) => roads.some((rings) => inPoly(x, y, rings)),
-      (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1);
+      (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1, decks.length ? (x, y, z) => {
+        let roof = Infinity;
+        for (const l of decks) if (l.grid.at(x, y)) {
+          const h = l.sample(x, y);
+          if (h > z + CLIMB) roof = Math.min(roof, h - FASCIA);
+        }
+        return roof;
+      } : undefined);
     // Garlands across the shopping streets in Advent (christmasLights.ts).
     const lights = christmasLights([...(t.drive ?? []), ...(t.walk ?? [])], outlines.map((b) => b.rings[0]), hAt,
       (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1);

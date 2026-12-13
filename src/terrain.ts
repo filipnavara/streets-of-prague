@@ -64,7 +64,7 @@ export function decodeLevels(buffer: ArrayBuffer, n: number, count: number, ref:
 // Stairs on a bridge level (pipeline/structures.py, ramps): steeper and narrower than the
 // lattice can hold, so they come with their own profile, a line with a height (m a.s.l.)
 // at each point, `w` wide.
-export interface Ramp { fallback?: boolean; w: number; pts: [number, number, number][] }
+export interface Ramp { fallback?: boolean; feather?: number; w: number; pts: [number, number, number][] }
 
 // A level's height at a point: on its stairs their own profile, elsewhere `base` (the
 // level's lattice). `ref`: the game's zero in metres a.s.l.
@@ -86,7 +86,7 @@ export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] 
     return [x0 - r, y0 - r, x1 + r, y1 + r, r];
   });
   return (x: number, y: number) => {
-    let best = Infinity, h = NaN;
+    let best = Infinity, h = NaN, weight = 1;
     for (let k = 0; k < ramps.length; k++) {
       const b = boxes[k];
       if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) continue;
@@ -97,8 +97,23 @@ export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] 
         // (Square ends: nothing past the stairs' first or last point.)
         if ((t < 0 && i === 0) || (t > 1 && i === last)) continue;
         const k2 = Math.max(0, Math.min(1, t)), d = Math.hypot(x - ax - dx * k2, y - ay - dy * k2);
-        if (d <= b[4] && d < best) { best = d; h = ah + (bh - ah) * k2 - ref; }
+        if (d <= b[4] && d < best) {
+          best = d;
+          h = ah + (bh - ah) * k2 - ref;
+          // A road joint fades into the rest of the same deck,
+          // including at the ends. Stairs keep their square edges.
+          const feather = ramps[k].feather;
+          weight = 1;
+          if (feather) {
+            const len = Math.hypot(dx, dy);
+            weight = Math.min(1, (b[4] - d) / feather, !i ? t * len / feather : 1, i === last ? (1 - t) * len / feather : 1);
+          }
+        }
       }
+    }
+    if (weight < 1) {
+      const z = base(x, y);
+      if (Number.isFinite(z)) return z + weight * (h - z);
     }
     return best < Infinity ? h : base(x, y);
   };

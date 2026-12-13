@@ -225,6 +225,9 @@ for (const k of Object.keys(LIMIT)) {
 }
 const queue = places([...queueSet]);
 const all = places(findings.filter((f) => f.ratio >= 1));
+// Multiple measurements and the reported-place checks can flag the
+// same defect. Rank the measured locations separately for scene review.
+const blocked = places(blocking.flatMap(b => b.f ? [b.f] : []));
 const link = (at) => `http://localhost:5191/?go&spot=${at[0]},${at[1]},0&tps`;
 
 const summary = {};
@@ -233,7 +236,7 @@ for (const k of Object.keys(LIMIT)) {
   summary[k] = { over: fs.length, car: fs.filter((f) => f.car).length };
 }
 const report = { area, built: road.built, pipeline: road.pipeline, terrainOptions: road.terrainOptions, coverage, summary,
-  placeCount: all.length, carPlaces: all.filter((p) => p.car).length, blocking: blocking.length,
+  placeCount: all.length, carPlaces: all.filter((p) => p.car).length, blocking: blocking.length, blockingPlaces: blocked.length,
   baseline: baseline ? { built: baseline.built, pipeline: baseline.pipeline } : null };
 
 // ---------- print ----------
@@ -254,6 +257,7 @@ out.push(`Places over a hard limit: ${all.length} (${all.filter((p) => p.car).le
 out.push('');
 if (baseline) {
   out.push(blocking.length ? `## Blocking (${blocking.length})` : '## Nothing blocks');
+  if (blocked.length) out.push(`${blocked.reduce((n, p) => n + p.findings.length, 0)} measurements at ${blocked.length} locations, plus any coverage or reported-place checks.`);
   for (const b of blocking) {
     if (b.f) out.push(`- ${b.kind === 'new' ? 'NEW' : 'WORSE'} ${WHAT[b.f.measure]} ${fmt(b.f.measure, b.f.value)}${b.was ? ` (was ${fmt(b.f.measure, b.was)})` : ''}: ${b.f.hw} ${b.f.name || ''} (${b.f.id}) at [${b.f.at.join(', ')}](${link(b.f.at)})`);
     else out.push(`- ${b.kind}: ${b.text}`);
@@ -286,7 +290,7 @@ if (road.places?.length) {
 const text = out.join('\n');
 console.log(text);
 if (args.md) writeFileSync(args.md, text + '\n');
-if (args.save) writeFileSync(args.save, JSON.stringify({ ...report, queue: queue.map((p) => ({ at: p.at, worst: p.worst, measures: [...new Set(p.findings.map((f) => f.measure))] })), blockingItems: blocking }));
+if (args.save) writeFileSync(args.save, JSON.stringify({ ...report, queue: queue.map((p) => ({ at: p.at, worst: p.worst, measures: [...new Set(p.findings.map((f) => f.measure))] })), blockingQueue: blocked, blockingItems: blocking }));
 if (args['write-baseline']) {
   writeFileSync(args['write-baseline'], JSON.stringify({
     area, ...(args.version ? { version: String(args.version) } : {}), built: road.built, pipeline: road.pipeline, coverage, summary,
@@ -301,6 +305,6 @@ if (args['write-baseline']) {
   console.log(`\nBaseline written to ${args['write-baseline']} (${findings.length} findings).`);
 }
 if (blocking.length && !args.warn) {
-  console.error(`\nThe road gate blocks: ${blocking.length} new or worse place(s) on car streets. Fix them, add a reviewed place to ${allowFile}, or deploy with ROAD_GATE_ACCEPT="reason".`);
+  console.error(`\nThe road gate blocks: ${blocking.length} blocking checks. Fix them, add a reviewed place to ${allowFile}, or deploy with ROAD_GATE_ACCEPT="reason".`);
   process.exit(1);
 }

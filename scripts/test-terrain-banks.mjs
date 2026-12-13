@@ -330,3 +330,55 @@ test('a guardrail stays on one street through a cutting, in the mesh and collisi
     close(bridge.sections[4], 9);
   }
 });
+
+test('a hillside fork preserves both centre grades and starts a wall after the lanes separate', () => {
+  const box = [0, 0, 120, 120], xy = [], h = [];
+  for (const x of [0, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 120]) for (const y of [0, 58.2, 61.8, 120]) {
+    xy.push([x, y]);
+    h.push([[0, 210 + Math.max(0, Math.min(20, x - 55, 94 - x)) * (y > 60 ? .11 : -.11)]]);
+  }
+  const mesh = buildTin({ box, xy, h, segs: [] });
+  const raw = tinSampler(mesh, 180, () => NaN).sample;
+  const drive = [-1, 1].map((sign, i) => ({
+    u: 'a', v: 'b' + i, id: 'a>b' + i + '>0', width: 7, pts: [[50, 60], [100, 60 + sign * 11]],
+  }));
+  const fit = fitTerrain(mesh, { drive }, raw, 180);
+  const at = fittedHeight(raw, fit, 180);
+  close(at(50, 60), raw(50, 60));
+  for (const y of [55.6, 64.4]) assert.ok(Math.abs(at(70, y) - raw(70, y)) < .01);
+  assert.ok(at(70, 60.05) - at(70, 59.95) > 2.5);
+  const flat = fittedHeight(raw, fitTerrain(mesh, { drive, rails: [{ pts: [[52, 60], [88, 60]] }] }, raw, 180), 180);
+  assert.ok(flat(70, 60.05) - flat(70, 59.95) < .5, 'no wall across a track');
+});
+
+test('a spike between the kerb and a nearby wall foot needs matching asphalt on the low side', () => {
+  function strip({ lane = 201, gap = .3, step = 0, crest = 204, water = false } = {}) {
+    const label = water ? 1 : 2;
+    const mesh = {
+      box, coords: [14, 8, 14, 9, 14 - gap, 8], first: [0, 2, 4, 6],
+      side: [label, 3, 3, label, 0, label], height: [201, crest, crest, 201, 202, 202 + step],
+      segs: [0, 1, label, 3], tri: [0, 1, 2], labels: [label],
+    };
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label }, { label: 3 }] }, () => lane - 180, 180);
+    return mesh.height;
+  }
+  assert.deepEqual(strip(), [201, 204, 204, 201, 201, 201]);
+  for (const opt of [{ lane: 202 }, { gap: 1.2 }, { step: .4 }, { crest: 201.6 }, { water: true }])
+    assert.equal(strip(opt)[4], 202);
+});
+
+test('a tramway under a bridge needs a continuous second track to remove a bank from one rail', () => {
+  const { mesh } = cutting({ rise: 0 });
+  const rails = [17, 20.5].map(y => ({ kind: 'tram', pts: [[0, y], [40, y]] }));
+  const structures = [{ kind: 'bridge', level: 1, polys: [[[[9, 3], [29, 3], [29, 37], [9, 37]]]] }];
+  const raw = (x, y) => 20 + .02 * x + (y < 15 ? 4 : x > 12 && x < 26 && y < 18 ? 2 : 0);
+  const fit = (more = {}) => fitTerrain(mesh, { rails, structures, deckRails: [], ...more }, raw, 180);
+  const height = fittedHeight(raw, fit(), 180);
+  close(height(20, 17), 20.4);
+  close(height(20, 20.5), 20.4);
+  close(height(20, 17, 5), raw(20, 17));
+  close(height(20, 13), raw(20, 13));
+  assert.equal(fit({ deckRails: [{ level: 1 }] }).floors, undefined);
+  assert.equal(fit({ rails: rails.slice(0, 1) }).floors, undefined);
+  assert.equal(fit({ structures: [] }).floors, undefined);
+});

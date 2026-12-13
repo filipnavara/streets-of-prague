@@ -4,9 +4,12 @@
 import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
-import { recoverDeck, approachHeight, type ApproachPair } from './deck-approach.ts';
+import {
+  recoverDeck, approachHeight, type ApproachPair, bridgePortals, deckLandings, dividedLandings, landingHeight, type Landing,
+  railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
+} from './deck-approach.ts';
 import { roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
-import type { Ramp, Terrace } from './terrain.ts';
+import { WATER, withRamps, type Ramp, type Terrace } from './terrain.ts';
 
 // A two-metre chord can miss a steep bank by metres. Mark the cells where
 // the drape needs a closer look. Compare heights on the triangle's own side
@@ -42,8 +45,9 @@ export function steepGround(m: TinMesh) {
 }
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
-interface Way { pts: Point2[]; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
+interface Way { pts: Point2[]; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
+  deckRails?: unknown[];
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
   pathBridges?: { pts: Point2[]; ends: number[] }[];
   structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
@@ -148,13 +152,13 @@ function contours(mesh: TinMesh, steep: NonNullable<ReturnType<typeof steepGroun
 }
 
 const distance = (a: Point2, b: Point2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-function resample(line: Point2[]) {
+function resample(line: Point2[], limit = Infinity) {
   // Stations 1 m apart so the smoothing window is independent of the bearing.
   const points: Point2[] = [];
   let d = 0;
-  for (let k = 1; k < line.length; k++) {
+  for (let k = 1; k < line.length && points.length < limit; k++) {
     const a = line[k - 1], b = line[k], len = distance(a, b);
-    for (; d < len; d++) points.push([a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len]);
+    for (; d < len && points.length < limit; d++) points.push([a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len]);
     d -= len;
   }
   return points.map(([x, y], i): Point2 => {
@@ -304,6 +308,44 @@ export function repairWallGaps(mesh: TinMesh, tile: Tile, sample: Read, ref: num
       repaired++;
     }
   }
+  // On narrow streets a kerb can sit just centimetres from a wall.
+  // Some of these thin triangles have a high intermediate vertex even
+  // though the wall foot and the asphalt agree. Follow a triangle edge
+  // from that foot to the kerb. Never change the wall or a real step.
+  const toes = new Map<number, number>();
+  for (const a of adjacent.keys()) {
+    if (delta(a) < 1.5) continue;
+    const k = first[a] + Number(height[first[a]] !== low(a));
+    if (side[first[a]] && side[first[a] + 1]) toes.set(a, side[k]);
+  }
+  if (toes.size && mesh.tri) {
+    // Collect first so neighbouring samples see the same surface.
+    const fixes = new Map<number, number>();
+    const { tri } = mesh;
+    for (let i = 0; i < tri.length; i += 3) {
+      const label = mesh.labels[i / 3];
+      if (!label) continue;
+      for (let j = 0; j < 3; j++) {
+        const a = tri[i + j];
+        if (toes.get(a) !== label) continue;
+        for (const v of [tri[i + (j + 1) % 3], tri[i + (j + 2) % 3]]) {
+          const k = first[v];
+          if (first[v + 1] !== k + 2 || side[k] + side[k + 1] !== label ||
+              (side[k] && side[k + 1]) || delta(v) > .02 || low(v) < low(a) + .25) continue;
+          const [x, y] = xy(v), [u, w] = xy(a), d = Math.hypot(x - u, y - w);
+          if (d < .02 || d > .85 || Math.min(x - x0, y - y0, x1 - x, y1 - y) < 2) continue;
+          const px = x + (x - u) / d, py = y + (y - w) / d;
+          const lane = sample(px, py) + ref;
+          if (!(Math.abs(lane - low(a)) < .16 && low(v) < low(a) + delta(a) &&
+              tile.drive.some(e => !e.bridge && !e.tunnel && !e.level && e.pts.some((q, n) =>
+                n && segDist(px, py, e.pts[n - 1], q) < (e.width ?? 6) / 2)))) continue;
+          fixes.set(k, (low(a) + d * lane) / (1 + d));
+        }
+      }
+    }
+    for (const [k, h] of fixes) height[k] = height[k + 1] = h;
+    repaired += fixes.size;
+  }
   return repaired;
 }
 
@@ -396,9 +438,9 @@ function kerbWalls(grade: RoadGrade, runs: Station[][], sample: Read, ref: numbe
     const pts = line.map(({ x, y }): Point2 => [x, y]);
     for (const sign of [-1, 1]) {
       const offset = (sign > 0 ? left : right) + .55;
-      let run: Station[] = [];
+      let run: Station[] = [], repaired = false;
       const finish = () => {
-        if (run.length >= RUN) {
+        if (repaired && run.length >= RUN) {
           const wall = run.map((p, i) => {
             const neighbours = run.slice(Math.max(0, i - 2), i + 3);
             return { ...p, hi: neighbours.reduce((z, n) => z + n.hi, 0) / neighbours.length };
@@ -406,18 +448,25 @@ function kerbWalls(grade: RoadGrade, runs: Station[][], sample: Read, ref: numbe
           runs.push(sign > 0 ? wall : wall.reverse());
         }
         run = [];
+        repaired = false;
       };
       for (let i = 1; i + 1 < line.length; i++) {
         const p = line[i];
-        if (p.kerb !== 1) { finish(); continue; }
         const [u, v] = normal(pts, i), nx = sign * u, ny = sign * v;
         const x = p.x + offset * nx, y = p.y + offset * ny;
         const hi = sample(x + nx * 1.6, y + ny * 1.6) + ref, lo = p.h + sign * offset * p.slope;
         const prev = run.at(-1);
         if (prev && (Math.abs(prev.hi - hi) > 1 || Math.abs(prev.lo - lo) > .25 ||
             Math.abs(Math.hypot(x - prev.x, y - prev.y) - 1) > .25)) finish();
-        if (!(hi - lo > 3 && sample(x, y) + ref - lo > 1.5 && beside(x, y) &&
-            clear(x, y) && clear(x + 2 * nx, y + 2 * ny))) { finish(); continue; }
+        // A short intrusion at the kerb can be part of a much
+        // longer cutting. Carry the face along the intact lane while
+        // it stays at the same grade, clear of mapped or inferred walls.
+        const inTile = Math.min(x - x0, y - y0, mesh.box[2] - x, mesh.box[3] - y) > REACH + 1;
+        if (!(inTile && hi - lo > 3 && sample(x, y) + ref - lo > 1.5 && beside(x, y) &&
+            clear(x, y) && clear(x + 2 * nx, y + 2 * ny)) ||
+            (p.kerb !== 1 && (Math.abs(sample(x - nx * 1.3, y - ny * 1.3) + ref - lo) > .25 ||
+              runs.some(r => r.some(q => Math.hypot(q.x - x, q.y - y) < 3.5))))) { finish(); continue; }
+        if (p.kerb === 1) repaired = true;
         run.push({ x, y, lo, hi });
       }
       finish();
@@ -425,12 +474,67 @@ function kerbWalls(grade: RoadGrade, runs: Station[][], sample: Read, ref: numbe
   }
 }
 
-function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade) {
+// At a narrow fork one street may climb while the other descends.
+// Their mapped widths can overlap. Keep the two centre grades, then
+// introduce a retaining face only once both lanes fit beside it.
+function forkWalls(tile: Tile, runs: Station[][], box: TinMesh['box'], read: Read, ref: number) {
+  const starts = new Map<string, Way[]>();
+  for (const e of tile.drive ?? []) {
+    if (e.bridge || e.tunnel || e.level || !e.width || e.width < 5 || e.width > 9 || e.pts.length < 2) continue;
+    for (const end of [false, true]) {
+      const [x, y] = end ? e.pts.at(-1)! : e.pts[0];
+      if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 33) continue;
+      const key = x + ',' + y;
+      if (!starts.has(key)) starts.set(key, []);
+      const group = starts.get(key)!;
+      const v = end ? e.u : e.v;
+      if (v && group.some(w => w.v === v)) continue;
+      group.push(end ? { ...e, pts: [...e.pts].reverse(), u: e.v, v } : e);
+    }
+  }
+  const mapped = onPolygons(tile.terraces?.flatMap(t => t.polys) ?? []);
+  for (const group of starts.values()) for (const a of group) for (const b of group) {
+    if (a === b) continue;
+    const [p, q] = a.pts, r = b.pts[1];
+    const cross = ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) / (distance(p, q) * distance(p, r));
+    if (!(cross > .25 && cross < .55 && distance(q, r) < Math.max(distance(p, q), distance(p, r)))) continue;
+    const left = resample(b.pts, 42), right = resample(a.pts, 42);
+    if (!left[28] || !right[28] || distance(left[16], right[16]) > 7) continue;
+    const narrow = distance(left[26], right[26]) < 9;
+    const rise = (i: number) => read(...left[i]) - read(...right[i]);
+    if (Math.abs(rise(7)) > .65) continue;
+    if (narrow) {
+      if (!(Math.abs(rise(16)) > .55 && Math.abs(rise(23)) > 1.2 && Math.abs(rise(28)) > 1.8)) continue;
+    } else if (Math.abs(rise(16)) < 1.6 || Math.abs(rise(23)) < 2.8) continue;
+    const sign = Math.sign(rise(16)), run: Station[] = [];
+    const branch = (e: Way) => e === a || e === b || (e.u && e.v &&
+      ((e.v === a.u && (e.u === a.v || e.u === b.v)) || (e.u === a.u && (e.v === a.v || e.v === b.v))));
+    const others = [...(tile.rails ?? []), ...(tile.drive ?? []).filter(e => !e.level && !e.bridge && !e.tunnel && !branch(e))];
+    for (let i = 9; i <= (narrow ? 40 : 28) && left[i] && right[i]; i++) {
+      const [x0, y0] = left[i], [x1, y1] = right[i], d = distance(left[i], right[i]);
+      if (d < 3.5) continue;
+      const share = Math.min(d - 1.8, Math.max(1.8, (d + (b.width! - a.width!) / 2) / 2)) / d;
+      const x = x0 + (x1 - x0) * share, y = y0 + (y1 - y0) * share;
+      if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < REACH + 2) break;
+      if (d > 12 || mapped(x, y) || runs.some(r => r.some(q => Math.hypot(q.x - x, q.y - y) < 4))) break;
+      if (others.some(e => e.pts.some((v, j) => j && segDist(x, y, e.pts[j - 1], v) < 2.5))) break;
+      const on = (f: number) => read(x + f * (x0 - x1) / d, y + f * (y0 - y1) / d) + ref;
+      const hi = on(sign * 1.4), lo = on(-sign * 1.4);
+      if (hi < lo || Math.abs(hi - lo - sign * rise(i)) > 1.2) break;
+      const weight = Math.max(0, Math.min(1, narrow ? (i - 10) / 6 : (d - 4.7) / 3.2, (12 - d) / 2));
+      const mid = (hi + lo) / 2;
+      run.push({ x, y, hi: mid + (hi - mid) * weight, lo: mid + (lo - mid) * weight });
+    }
+    if (run.length >= 14 && run.some(p => p.hi - p.lo > 2)) runs.push(sign > 0 ? run : run.reverse());
+  }
+}
+
+function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[]) {
   if (!tile.drive?.length) return;
   const steep = steepGround(mesh);
   if (!steep) return;
   const paths = contours(mesh, steep, grid ?? bankGrid(mesh));
-  if (!paths.length && !mouths.length && !grade) return;
+  if (!paths.length && !mouths.length && !grade && !seams?.length) return;
   const beside = besideRoad(tile);
   const id = Math.max(1, ...(tile.terraces ?? []).map(t => t.label)) + 1;
   if (id > 255) return;
@@ -515,6 +619,7 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
   // If the original incline covered a lane, its contour is inside the
   // road. Use the recovered kerb as the foot of the wall in that case.
   if (grade && grid) kerbWalls(grade, banks.runs, sample, ref, beside, grid, mesh);
+  forkWalls(tile, banks.runs, mesh.box, sample, ref);
   const mapped = banks.runs.length && tile.terraces?.length ? onPolygons(tile.terraces.flatMap(t => t.polys)) : null;
   for (const run of banks.runs) {
     if (mapped && run.length >= RUN) for (const sign of [-1, 1]) joinTerrace(run, sign, mesh, tile, sample, ref, beside, mapped);
@@ -526,7 +631,8 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
     });
     banks.terrace.polys.push([[...face, ...back.reverse()]]);
   }
-  return banks.runs.length ? banks : undefined;
+  for (const p of seams ?? []) banks.terrace.polys.push(...seamWalls(p, mesh.box));
+  return banks.terrace.polys.length ? banks : undefined;
 }
 
 // The outline is a closed strip on the upper side. At the back the two
@@ -621,7 +727,7 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
 export interface Portal {
   x: number; y: number; dx: number; dy: number; half: number; z: number; depth: number; skew: number;
   cut?: { drift: number; floor: number[] };
-  left?: boolean; right?: boolean;
+  left?: boolean; right?: boolean; elevated?: boolean;
 }
 function portals(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: TinMesh['box']) {
   const found: Portal[] = [];
@@ -792,14 +898,65 @@ function approaches(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: Tin
   return joins;
 }
 
-export interface TerrainFit { banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade; pair?: ApproachPair }
+// A bridge abutment can spill over one track of a double-track
+// tramway below. Project the grade from the intact track across the
+// gap only where both the median and its rails support that grade.
+function tramFloors(tile: Tile, box: TinMesh['box'], raw: Read, ref: number) {
+  if (tile.deckRails?.length !== 0 || !tile.structures?.some(s => s.kind === 'bridge')) return;
+  const tracks = tile.rails?.filter(r => r.kind === 'tram' && r.pts.length > 1);
+  if (!tracks || tracks.length < 2) return;
+  const under = onPolygons(tile.structures.flatMap(s => s.kind === 'bridge' ? s.polys ?? [] : []));
+  const result: Ramp[] = [];
+  for (const track of tracks) {
+    const line = resample(track.pts);
+    if (!line.some(([x, y]) => under(x, y))) continue;
+    let pts: Ramp['pts'] = [], damaged = 0;
+    const finish = () => {
+      if (pts.length >= 16 && damaged >= 5) result.push({ pts, w: 5.2, feather: 1 });
+      pts = []; damaged = 0;
+    };
+    for (const [i, [x, y]] of line.entries()) {
+      if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 3) { finish(); continue; }
+      const [nx, ny] = normal(line, i);
+      const at = (d: number) => raw(x + nx * d, y + ny * d) + ref;
+      const sign = at(3.5) < at(-3.5) ? 1 : -1;
+      const z = at(sign * 3.5);
+      if (!(Math.abs(at(sign * 1.8) - z) < .16 && Math.abs(at(sign * 4.2) - z) < .16 &&
+        Math.abs(at(0) - z) < 3 && tracks.some(w => w !== track && w.pts.some((v, j) =>
+          j && segDist(x + sign * nx * 3.5, y + sign * ny * 3.5, w.pts[j - 1], v) < .65)))) { finish(); continue; }
+      if (pts.length && Math.abs(z - pts.at(-1)![2]) > .12) finish();
+      if (under(x, y) && at(-sign * .75) > z + 1 && at(0) > z + .4) damaged++;
+      pts.push([x, y, z]);
+    }
+    finish();
+  }
+  return result.length ? result : undefined;
+}
+
+export interface TerrainFit {
+  floors?: Ramp[];
+  banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
+  pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[];
+}
 
 export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[]): TerrainFit {
   const mouths = portals(tile, sample, ref, mesh.box);
   if (!grid && tile.drive?.length) grid = bankGrid(mesh);
   const grade = grid ? roadGrade(mesh, tile, grid, sample, ref, levels) : undefined;
   const pair = levels?.length && tile.drive && tile.structures ? recoverDeck(tile.drive, tile.structures, levels, mesh.box, sample, ref) : undefined;
-  return { pair, banks: inferBanks(mesh, tile, sample, ref, grid, mouths, grade), portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
+  const landings: Landing[] = [];
+  if (levels?.length && tile.drive && tile.structures) {
+    const ground = pair ? (x: number, y: number) => approachHeight(pair, x, y, sample(x, y), ref) : sample;
+    landings.push(...deckLandings(tile.drive, tile.structures, levels, mesh.box, ground, ref, tile.rails));
+    if (tile.drive.some(e => e.tunnel) && tile.drive.some(e => e.bridge))
+      mouths.push(...bridgePortals(tile.drive, tile.structures, levels, mesh.box, sample, ref, landings));
+  }
+  if (tile.drive && tile.rails?.length && !tile.structures?.length)
+    landings.push(...railCrossings(tile.drive, tile.rails, mesh.box, sample, ref));
+  if (tile.drive) landings.push(...dividedLandings(tile.drive, tile.structures ?? [], levels ?? [], mesh.box, sample, ref));
+  const seams = levels?.length && tile.drive ? underpassSeams(tile.drive, mesh.box, sample, ref) : undefined;
+  const banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams);
+  return { floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
 }
 
 const fade = (t: number) => 1 - t * t * (3 - 2 * t);
@@ -817,6 +974,9 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
     }
   };
   for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0)) + 2);
+  for (const r of fit.floors ?? []) for (const [x, y] of r.pts) mark(x, y, r.w);
+  for (const p of fit.seams ?? []) mark(p.x, p.y, 26);
+  for (const p of fit.landings ?? []) mark(p.x, p.y, p.length + p.half + 4);
   if (fit.pair) mark(fit.pair.x, fit.pair.y, 36 + fit.pair.half);
   for (const r of fit.ramps) mark(r.x, r.y, BLEND + r.half + 2);
   for (const p of fit.portals) mark(p.x, p.y, p.depth + p.half + 3);
@@ -830,16 +990,39 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 }
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
+  const fitted = approachGround(raw, fit, ref);
+  if (!fit?.floors) return fitted;
+  const lower = withRamps(fitted, fit.floors, ref);
+  // An explicit zero requests the lower side of a step. Keep that
+  // distinction from an automatic lookup, even outside the tracks.
+  const foot = withRamps((x, y) => fitted(x, y, 0), fit.floors, ref);
+  return (x, y, side) => side ? fitted(x, y, side) : side === 0 ? foot(x, y) : lower(x, y);
+}
+
+function approachGround(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const ground = withBanks(withRoadGrade(raw, fit?.grade, ref), fit?.banks, ref);
-  if (!fit || !(fit.portals.length || fit.ramps.length || fit.pair)) return ground;
+  if (!fit || !(fit.portals.length || fit.ramps.length || fit.pair || fit.landings?.length || fit.seams?.length)) return ground;
   return (x, y, side = false) => {
     const h = ground(x, y, side);
-    if (side !== 0 && side !== false) return h;
-    if (fit.pair) {
+    if (side === true || side === WATER) return h;
+    // A mapped terrace may cover part of the asphalt. Apply the same
+    // landing to labelled triangles and the unlabelled driving sample.
+    for (const p of fit.landings ?? []) {
+      if (p.cover && side) continue;
+      const raised = landingHeight(p, x, y, h, ref);
+      if (raised !== h) return raised;
+    }
+    const terrace = side !== 0 && side !== false;
+    if (!terrace || side === fit.banks?.terrace.label) for (const p of fit.seams ?? []) {
+      const z = seamHeight(p, x, y, h, ref, side === false ? undefined : terrace);
+      if (z !== h) return z;
+    }
+    if (!terrace && fit.pair) {
       const raised = approachHeight(fit.pair, x, y, h, ref);
       if (raised > h) return raised;
     }
     for (const p of fit.portals) {
+      if (terrace && (!p.elevated || h > p.z - ref + 1)) continue;
       const along = (x - p.x) * p.dx + (y - p.y) * p.dy;
       if (along > p.depth + .75) continue;
       const offset = (y - p.y) * p.dx - (x - p.x) * p.dy;
@@ -861,6 +1044,7 @@ export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number
       const weight = Math.min(1, (along + behind) / (behind === 4 ? 2 : 1), (p.half + 2 - across) / (joined ? .4 : .75));
       return h + (p.z - ref - h) * weight;
     }
+    if (terrace) return h;
     for (const r of fit.ramps) {
       const d = (x - r.x) * r.dx + (y - r.y) * r.dy;
       if (d <= -4 || d >= BLEND) continue;

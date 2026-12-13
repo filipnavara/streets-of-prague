@@ -6,7 +6,7 @@ import { WATER } from './terrain.ts';
 import { roadProfileBounds } from './roadProfiles.ts';
 import type { RoadProfile } from './roadProfiles.ts';
 import { STONE_REPEAT, STONE_TOP, stoneFoot } from './map/wallPanels.ts';
-import { shared, stepSides } from './stepEdges.ts';
+import { stepSides } from './stepEdges.ts';
 import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
 import { steepGround } from './terrain-banks.ts';
@@ -477,10 +477,11 @@ let groundMax = 8; // m: the longest edge of the ground's triangles (finer on a 
 // them, so the ground on each side lies at its own height right up to the step.
 let sideOf: ((x: number, y: number) => number) | null = null;
 let terraceOutlines: Polygons = []; // (the water's among them)
-let terraceOwners: number[] = []; // the label of each (stepSides)
+let terraceSides: ReturnType<typeof stepSides> = null;
 let stepIndex: TerrainStepIndex | null = null;
 let groundBox: Bounds | null = null;
 let steepCells: ReturnType<typeof steepGround> = null;
+let abutments: Bounds[] | undefined;
 let roadBoxes: Bounds[] | null = null;
 const ROAD_FINE = 2; // m between draped samples in the experimental corridor
 // Set while the water itself is built: all of it lies at the water's level.
@@ -542,11 +543,12 @@ const WALL_MIN = 0.03; // m: a step lower than this gets no wall
 // (map/tunnelInterior.ts), and only the lintel above is drawn. Set with the steps:
 // the tunnel's floor and opening at a point of a wall running (ux, uy).
 const DOOR_H = 4.4, DOOR_FOOT = 1.5, DOOR_ACROSS = 0.42; // m, m, cosine
-let doorAt: ((x: number, y: number, ux: number, uy: number) => { floor: number; height: number } | undefined) | null = null;
+let doorAt: ((x: number, y: number, ux: number, uy: number) => { floor: number; height: number; wx: number; wy: number } | undefined) | null = null;
 // The openings themselves, as the tunnel's dark (DOOR_DARK), for the views from above
 // (`aboveOnly`): there the tunnel isn't drawn behind them and they showed the sky.
 const DOOR_DARK = '#1e1f21';
-let doorFill: ReturnType<typeof quads> | null = null;
+type DoorPanels = { dark: ReturnType<typeof quads>; frame: ReturnType<typeof quads>; uv: number[] };
+let doorFill: DoorPanels | null = null;
 
 function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
   const tunnels = levels.filter((l) => l.kind === 'tunnel').map((l) => ({
@@ -585,7 +587,7 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
       }
       if (Math.min(left, right) < .12) continue;
       const width = (left + right) * Math.abs(ux * wy - uy * wx);
-      return { floor, height: Math.min(DOOR_H, tunnelClearance(width, 0) - .12) };
+      return { floor, wx, wy, height: Math.min(DOOR_H, tunnelClearance(width, 0) - .12) };
     }
   };
 }
@@ -619,9 +621,9 @@ function cutAtSteps(pos: number[], idx: number[], extra: number[] | null, at: (x
 // heights of the ground on either side (a quay wall, a retaining wall; a natural bank is
 // hardly a step), facing the lower side. Stone along the water, concrete on land.
 function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry; dry: GroundGeometry } {
-  const wet = quads(), dry = quads(), H = groundHeight, at = sideOf;
+  const wet = quads(), dry = quads(), H = groundHeight, sides = terraceSides;
   const wetUV: number[] = [], dryUV: number[] = [];
-  if (!H || !at) return { quay: polygons([]), dry: polygons([]) };
+  if (!H || !sides) return { quay: polygons([]), dry: polygons([]) };
   for (const [o, pts] of lines.entries()) {
     let station = 0;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -658,8 +660,9 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         // A second outline can cross the panel or run centimetres
         // beside it. Read the immediate neighbours of this piece.
         const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
-        const left = at(mx + nx * .001, my + ny * .001), right = at(mx - nx * .001, my - ny * .001);
-        if (left === right || shared(owners[o], left, right)) continue;
+        const face = sides.boundary(owners[o], mx, my, nx, ny);
+        if (!face) continue;
+        const { left, right } = face;
         const pl = H(p[0], p[1], left), pr = H(p[0], p[1], right), rl = H(r[0], r[1], left), rr = H(r[0], r[1], right);
         if (Math.abs(pl - pr) < WALL_MIN && Math.abs(rl - rr) < WALL_MIN) continue;
         // A bank lower than the water (a slipway, a quay awash in the terrain model) has
@@ -668,14 +671,26 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         let p0 = Math.min(pl, pr), r0 = Math.min(rl, rr);
         const p1 = Math.max(pl, pr), r1 = Math.max(rl, rr);
         const door = doorAt?.((p[0] + r[0]) / 2, (p[1] + r[1]) / 2, dx / len, dy / len);
-        if (door && Math.abs(door.floor - (p0 + r0) / 2) < DOOR_FOOT) {
+        const open = door && Math.abs(door.floor - (p0 + r0) / 2) < DOOR_FOOT;
+        if (open) {
           const pd = p0, rd = r0;
           p0 = Math.min(p1, Math.max(p0, door.floor + door.height));
           r0 = Math.min(r1, Math.max(r0, door.floor + door.height));
           if (doorFill && (p0 > pd || r0 > rd)) {
             const out = pl + rl < pr + rr ? 1 : -1, normal = [nx * out, 0, -ny * out];
             const D0 = [p[0], pd, -p[1]], D1 = [p[0], p0, -p[1]], E0 = [r[0], rd, -r[1]], E1 = [r[0], r0, -r[1]];
-            if (out > 0) doorFill.quad(E0, D0, D1, E1, normal); else doorFill.quad(D0, E0, E1, D1, normal);
+            if (out > 0) doorFill.dark.quad(E0, D0, D1, E1, normal); else doorFill.dark.quad(D0, E0, E1, D1, normal);
+            // Return the jamb into the hillside to meet the lining,
+            // which starts only once the roof has enough cover.
+            const depth = (nx * door.wx + ny * door.wy) * out > 0 ? -1.6 : 1.6;
+            for (const [a, b, sign] of [[D0, D1, 1], [E0, E1, -1]] as const) {
+              const ux = sign * dx / len, uy = sign * dy / len;
+              if (doorAt?.(a[0] - ux * .01, -a[2] - uy * .01, ux, uy)) continue;
+              const back = (v: number[]) => [v[0] + depth * door.wx, v[1], v[2] - depth * door.wy];
+              doorFill.frame.quad(a, back(a), back(b), b, [ux, 0, -uy]);
+              const h = a[1] / 4.5, top = b[1] / 4.5, w = Math.abs(depth) / 6;
+              doorFill.uv.push(0, h, w, h, w, top, 0, top);
+            }
           }
           if (p1 - p0 < WALL_MIN && r1 - r0 < WALL_MIN) continue;
         }
@@ -685,7 +700,12 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         const out = pl + rl < pr + rr ? 1 : -1;
         const normal = [nx * out, 0, -ny * out];
         const quay = left === WATER || right === WATER;
-        const q = quay ? wet : dry, uv = quay ? wetUV : dryUV;
+        // The narrow strip just outside a jamb overlaps the bore by
+        // .12 m. It belongs to the same face as the lintel.
+        const post = doorAt && !door && ([[p, -1], [r, 1]] as const).some(([v, sign]) =>
+          doorAt!(v[0] + sign * .02 * dx / len, v[1] + sign * .02 * dy / len, dx / len, dy / len));
+        const frame = (open || post) && !quay ? doorFill : null;
+        const q = frame?.frame ?? (quay ? wet : dry), uv = frame?.uv ?? (quay ? wetUV : dryUV);
         const [a0, b0, b1, a1] = out > 0 ? [R0, P0, P1, R1] : [P0, R0, R1, P1];
         q.quad(a0, b0, b1, a1, normal);
         // Keep the 6 × 4.5 m concrete forms level through a cutting.
@@ -717,13 +737,21 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
     const road = !afloat && (roadBoxes || refineRaster)
       ? (i: number, j: number, d2: number) => refineRoad(pos, i, j, d2) || !!refineRaster?.(i, j, d2) : null;
     let refine = road, max = groundMax;
-    if (flatMax > groundMax || (steepCells && !afloat)) {
+    if (flatMax > groundMax || ((steepCells || abutments) && !afloat)) {
       // Longer edges, split where the ground bends (the road surfaces' finer spacing too).
       const bends = bender(pos), fine2 = groundMax * groundMax;
       const steep = !afloat && steepCells?.near;
       const bankFine = groundMax > 2 ? 2 : 1;
       refine = (i, j, d2) => {
         if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
+        // A short abutment can rise a full storey in one metre on
+        // previously flat ground. Check the fitted edge here even
+        // when there was no steep triangle in the original survey.
+        if (abutments && !afloat && d2 > bankFine * bankFine / 4) {
+          const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
+          for (const [x0, y0, x1, y1] of abutments)
+            if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return bends(i, j, true);
+        }
         if (!steep || d2 <= bankFine * bankFine) return false;
         return steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2) && bends(i, j, true);
       };
@@ -795,12 +823,16 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     roadBoxes = height ? roadSurfaceBoxes ?? (roadProfile ? [roadProfileBounds(roadProfile)] : null) : null;
     sideOf = at;
     terraceOutlines = outlines;
-    terraceOwners = sides?.owners ?? [];
+    terraceSides = sides;
     stepIndex = at ? new TerrainStepIndex(outlines) : null;
     steepCells = tin ? steepGround(tin) : null;
+    for (const p of tin?.fit?.landings ?? []) if (p.shortSpan) {
+      const w = Math.abs(p.dy) * p.half + 3, h = Math.abs(p.dx) * p.half + 3;
+      (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);
+    }
     // (Not with the trial's roads drawn from a picture, ?roadraster: they have no outline to step down at.)
     kerbField = height && !rasterRoads ? kerbs : null;
-    try { return build(); } finally { steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceOwners = []; stepIndex = null; groundBox = roadBoxes = null; }
+    try { return build(); } finally { abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
   };
   if (!levels) return { layers: stepped(() => layers(d, { box, edges, buildings, parkingZones, kerbPaint, arrows, rasterRoads })), masks: [] };
   const T = height || (() => 0);
@@ -871,13 +903,14 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     return NaN;
   };
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays]) : null;
-  doorFill = doorAt ? quads() : null;
+  const panels: DoorPanels | null = doorAt ? { dark: quads(), frame: quads(true), uv: [] } : null;
+  doorFill = panels;
   let lower: GroundLayer[];
   try {
     lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks }));
-    if (doorFill?.idx.length) {
+    if (doorFill?.dark.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
-      lower.push({ order, geometry: joined(polygons([]), doorFill), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
+      lower.push({ order, geometry: joined(polygons([]), doorFill.dark), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
     }
   } finally { doorAt = null; doorFill = null; }
   let tramsOn = new Map<number, Point2[][]>();
@@ -921,14 +954,23 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   };
-  const bored = levels.flatMap((l) => l.kind === 'bridge' ? [] : [{ level: l.level, on: onPolygons(l.polys), height: l.height, reach: reach(l.polys) }]);
+  const bored = levels.flatMap((l, k) => l.kind === 'bridge' ? [] : [{
+    level: l.level, on: onPolygons(l.polys), height: l.height, reach: reach(l.polys),
+    ends: (paintOn.get(k) ?? []).flatMap(e => e.pts.length ? [e.pts[0], e.pts.at(-1)!] : []),
+  }]);
   const sharedBore = (level: number, H: HeightAt) => {
-    const own = bored.find((o) => o.level === level)!, larger = bored.filter((o) => o.reach > own.reach);
+    const own = bored.find(o => o.level === level)!;
+    // At an actual road merge both carriageways stay open. Only omit
+    // walls inside the other floor, keeping the outer lining intact.
+    const others = bored.filter(o => o !== own).map(o => ({
+      o, joins: own.ends.some(([x, y]) => o.ends.some(([u, v]) => x === u && y === v)),
+    })).filter(({ o, joins }) => joins || o.reach > own.reach);
     // Within SHARED_REACH of its floor, too: the stubs just outside its edge showed
     // through the gap the larger level's lining leaves where a gallery joins it.
     const near = (o: typeof own, x: number, y: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
       .some(([dx, dy]) => o.on(x + dx * SHARED_REACH, y + dy * SHARED_REACH));
-    return larger.length ? (x: number, y: number) => larger.some((o) => near(o, x, y) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
+    return others.length ? (x: number, y: number) => others.some(({ o, joins }) =>
+      (joins ? o.on(x, y) : near(o, x, y)) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
   };
   try {
     levels.forEach((l, k) => {
@@ -951,6 +993,13 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   if (bores.length) {
     const index = new TunnelIndex(bores);
     for (const layer of lower) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
+  }
+  // These faces were already cut to the lining. Clipping them a
+  // second time to the larger earth prism opens the headwall to sky
+  // while the car is inside and its chase camera is still outside.
+  if (panels?.frame.idx.length) {
+    const geometry = { ...joined(polygons([]), panels.frame), uv: new Float32Array(panels.uv) };
+    lower.push({ order: -1000, geometry, color: COLORS.retainingWall, pattern: 'concrete', blend: null, wall: true });
   }
   return { layers: [...lower, ...upper], masks };
 }
@@ -1735,7 +1784,7 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     } finally { afloat = false; }
     add(strips(outlines(A.water || []), 0.9), COLORS.quay, 'slabs');
     const wallLines: Point2[][] = [], wallOwners: number[] = [];
-    terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceOwners[o]); } });
+    terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceSides!.owners[o]); } });
     const walls = stepWalls(wallLines, wallOwners), before = out.length;
     add(walls.quay, COLORS.quay, 'slabs');
     add(walls.dry, COLORS.retainingWall, 'concrete');

@@ -151,7 +151,38 @@ try {
     const top = Math.max(...opening.filter((_, i) => i % 3 === 1));
     assert.ok(Math.abs(Math.min(...x) - 15.12) < .01 && Math.abs(Math.max(...x) - 24.88) < .01);
     assert.ok(top > 4 && top < 4.2, 'the lintel overlaps the low edge of the soffit');
+    let lintel = false, jamb = false;
+    for (const { wall, outsideTunnel, geometry: g } of mouth.layers) {
+      if (!wall) continue;
+      assert.equal(g.uv.length, g.position.length / 3 * 2);
+      for (let k = 0; k < (outsideTunnel ?? g.index.length); k++) {
+        const i = g.index[k] * 3, [x, h, z] = g.position.subarray(i, i + 3);
+        if (x > 16 && x < 24 && Math.abs(z + 12) < .01) {
+          assert.ok(h > 2.5, 'lane is open');
+          if (h < 5) lintel = true;
+        }
+        if (x > 15 && x < 15.3 && z < -13 && h < 1) jamb = true;
+      }
+    }
+    assert.ok(lintel && jamb, 'the chase camera still sees the lintel and jamb once the car is in the bore');
   }
+  // With a real road merge, the longer bore's wall must not cut
+  // through the adjoining lane. Stacked tunnels keep their linings.
+  const lining = (z, joins) => groundLayers(data(), {
+    box: [0, 0, 40, 40], height: () => 12, paint: false,
+    edges: [
+      { ...roadEdge, tunnel: true, level: -1, pts: [[16, 0], [19, 30]] },
+      { ...roadEdge, tunnel: true, level: -2, pts: [[22, 10], [joins ? 19 : 23, 30]] },
+    ],
+    levels: [
+      { kind: 'tunnel', level: -1, height: () => 0, polys: [[[[12, 0], [20, 0], [20, 40], [12, 40]]]] },
+      { kind: 'tunnel', level: -2, height: () => z, polys: [[[[18, 10], [26, 10], [26, 30], [18, 30]]]] },
+    ],
+  }).layers.find(l => l.level === -1 && l.tunnelFinish === 'wall').geometry.position;
+  const divides = p => p.some((x, i) => i % 3 === 0 && Math.abs(x - 20) < .1 && p[i+2] < -14 && p[i+2] > -26);
+  assert.ok(divides(lining(0, false)));
+  assert.ok(divides(lining(6, true)));
+  assert.ok(!divides(lining(0, true)));
 } finally { delete globalThis.OffscreenCanvas; }
 console.log('Ground layer order, fixed slots, patterns, and pavement palette passed');
 console.log('Paint: ground/bay/zebra/bridge/tunnel hold widths, terrain vertices, physical rails and worker transfers passed');

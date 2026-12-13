@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { segDist } from '../network.ts';
 import { mirrored } from '../mirror.ts';
 import { Grid, fillPolys, strokeLines, rng, onPolygons } from './geo.ts';
 import { cutAway, NOISE, NOISE_GLSL, LEAVES, SNOW, WET, BARE, SEASON } from '../shading.ts';
@@ -17,6 +18,7 @@ export interface TreeTileData extends GeoData {
   buildings: { rings: Point2[][] }[];
   walls: { kind: string; pts: Point2[] }[];
   trees: TreeSpot[];
+  roadEdges?: { pts: Point2[]; width: number; tunnel?: boolean; level?: number }[];
   shrubs?: Point2[];
   canopy?: CanopyCells;
   // The tracks (TileJSON.rails): nothing grows on them (trackClearance).
@@ -186,7 +188,20 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     // tree gets a made-up size, like one that wasn't measured.
     const top = surveyedTop !== undefined && surveyedTop <= TALLEST_TREE ? surveyedTop : undefined;
     if (top !== undefined && radius !== undefined && radius > 0) {
-      trees.push([x, y, Math.min(Math.max(radius, kind === SHRUB ? 0.25 : 1.5), kind === 1 ? 9 : 5), kind, 1, false, top,
+      // The photo can merge several crowns into one low, very wide
+      // tree. Trim that outlier back to the kerb if it would otherwise
+      // grow through traffic. Keep its surveyed trunk and height.
+      let rad = Math.min(Math.max(radius, kind === SHRUB ? 0.25 : 1.5), kind === 1 ? 9 : 5);
+      if (kind === 1 && rad > top && rad > 3 && d.roadEdges) {
+        for (const e of d.roadEdges) {
+          if (e.tunnel || (e.level ?? 0) < 0) continue;
+          for (let i = 1; i < e.pts.length; i++) {
+            const gap = segDist(x, y, e.pts[i - 1], e.pts[i]) - e.width / 2;
+            rad = Math.min(rad, Math.max(1.5, .6 * top, .85 * gap));
+          }
+        }
+      }
+      trees.push([x, y, rad, kind, 1, false, top,
         rest.length === OUTLINE + 3 ? rest.slice(OUTLINE) : undefined, rest.length >= OUTLINE ? rest.slice(0, OUTLINE) : undefined, k === 3]);
     } else if (kind !== SHRUB && top !== undefined && radius === 0) {
       // Lower than the surface models see a crown (tree_sizes.py gives it no radius): a

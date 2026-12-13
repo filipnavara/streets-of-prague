@@ -75,3 +75,12 @@ test('bridge approaches open pads at level transitions, not below the middle of 
   assert.deepEqual(bridgeApproaches({ ...edge, bridge: false }), []);
   assert.deepEqual(bridgeApproaches({ bridge: true, pts: edge.pts, level: 0 }), []);
 });
+
+test('overlapping terrace outlines still supply one face on the visible edge', () => {
+  const lower = { label: 3, polys: [[[[49.996, 0], [100, 0], [100, 100], [49.996, 100]]]] };
+  for (const steps of [[...terrace, lower], [lower, ...terrace]]) {
+    const faces = stepEdges(steps, [], height(6), box, []);
+    assert.ok(Math.abs(metres(faces) - 100) < 1e-6);
+    assert.ok(faces.every(e => e.drop === 6));
+  }
+});

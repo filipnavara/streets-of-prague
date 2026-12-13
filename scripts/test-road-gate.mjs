@@ -2,7 +2,7 @@
 // and each kind of new break it is meant to stop makes it fail. No map needed.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -54,8 +54,14 @@ test('the same map passes', () => withBaseline(known, (gate) => {
   assert.match(r.stdout, /Nothing blocks/);
 }));
 
-test('a new pit on a car street blocks', () => withBaseline(known, (gate) => {
-  const r = gate('pit', reports({ rows: [pit('drive:5>6>0', ['50.06000', '14.42000']), pit('drive:7>8>0', ['50.06568', '14.42331'])] }));
+test('a new pit blocks on both measures but appears once in the review queue', () => withBaseline(known, (gate, dir) => {
+  const save = join(dir, 'result.json');
+  const r = gate('pit', reports({ rows: [pit('drive:5>6>0', ['50.06000', '14.42000']), pit('drive:7>8>0', ['50.06568', '14.42331'])] }), ['--save', save]);
+  const result = JSON.parse(readFileSync(save));
+  assert.equal(result.blocking, 2);
+  assert.equal(result.blockingPlaces, 1);
+  assert.equal(result.blockingQueue[0].worst.measure, 'wave5');
+  assert.equal(result.blockingQueue[0].findings.length, 2);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /NEW dip or crest \(12 m\) 4\.80 m/);
 }));
