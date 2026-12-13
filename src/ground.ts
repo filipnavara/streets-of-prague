@@ -844,6 +844,10 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       const w = Math.abs(p.dy) * p.half + 3, h = Math.abs(p.dx) * p.half + 3;
       (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);
     }
+    if (tin?.fit?.flyover) {
+      const { x, y } = tin.fit.flyover;
+      (abutments ??= []).push([x - 33, y - 33, x + 33, y + 33]);
+    }
     // (Not with the trial's roads drawn from a picture, ?roadraster: they have no outline to step down at.)
     kerbField = height && !rasterRoads ? kerbs : null;
     try { return build(); } finally { abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
@@ -866,6 +870,22 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     if (!onDeck(e) && !e.tunnel) continue;
     const k = e.level !== undefined && indexOf.has(e.level) ? indexOf.get(e.level)! : mostlyOn(e.pts, (x, y) => levels.map((l, i) => (l.kind === (onDeck(e) ? 'bridge' : 'tunnel') && on(i, x, y) ? i : -1)).filter((i) => i >= 0));
     if (k >= 0) paintOn.set(k, [...(paintOn.get(k) || []), e]);
+  }
+  const junction = tin?.fit?.flyover;
+  if (junction) {
+    const { stub, join, from, to } = junction;
+    // The short connector duplicates part of the continuous slab.
+    // Carry its asphalt onto that slab once, flaring into the circle.
+    const near = (a: Point2, b: Point2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < .3;
+    const i = indexOf.get(from)!, k = indexOf.get(to)!;
+    const moved = (paintOn.get(i) ?? []).filter(e => e.pts.some(p => near(p, stub)) && e.pts.some(p => near(p, join)));
+    paintOn.set(i, (paintOn.get(i) ?? []).filter(e => !moved.includes(e)));
+    const len = Math.hypot(stub[0] - join[0], stub[1] - join[1]);
+    const back: Point2 = [stub[0] + (stub[0] - join[0]) * 14 / len, stub[1] + (stub[1] - join[1]) * 14 / len];
+    const approach = moved.slice(0, 1).map((e): GroundRoadEdge => ({
+      ...e, pts: [back, stub, join], deck: [[...back, junction.radius, e.width], [...join, e.width / 2, e.width / 2]],
+    }));
+    paintOn.set(k, [...(paintOn.get(k) ?? []), ...approach]);
   }
   // Use the mapped railway stretches on each deck. A bridge with no car road can
   // also be a footbridge over the railway. Older maps without assigned tracks keep
@@ -939,7 +959,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   doorFill = panels;
   let lower: GroundLayer[];
   try {
-    lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
+    lower = stepped(() => layers(d, { box, junction, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
     if (doorFill?.dark.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
       lower.push({ order, geometry: joined(polygons([]), doorFill.dark), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
@@ -1015,11 +1035,25 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       if (l.kind === 'bridge') {
         groundHeight = H;
         const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
-        upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface, crossing));
-        // What's on the deck floats a hand's breadth above the slab: they're
-        // triangulated differently, so they'd cut into each other.
-        groundHeight = (x: number, y: number) => H(x, y) + 0.12;
-        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
+        const first = junction?.from === l.level;
+        const polys = first ? l.polys.filter((_, i) => i !== junction.overlap) : l.polys;
+        upper.push(...deckSlab(polys, box, masks[k], H, T, l.level, stone, l.deckSurface, crossing));
+        // At a fitted joint both surfaces agree. Ease out the usual
+        // extra lift so the slab front stays below the road.
+        const joint = first ? junction.upper : junction?.to === l.level ? junction.stub : undefined;
+        const reach = first ? 7 : 15;
+        groundHeight = !joint ? (x, y) => H(x, y) + .12 : (x, y) => {
+          const d = Math.hypot(x - joint[0], y - joint[1]);
+          return H(x, y) + .015 + .105 * Math.min(1, Math.max(0, (d - reach) / 5));
+        };
+        // Extend the asphalt to the slab edge through a skew joint.
+        let streets = paintOn.get(k) ?? [];
+        if (first) streets = streets.map(e => {
+          const pts = e.pts.map(([x, y]): Point2 => Math.hypot(x - junction.upper[0], y - junction.upper[1]) < .3
+            ? [x - junction.limit[0] * 4, y - junction.limit[1] * 4] : [x, y]);
+          return { ...e, pts };
+        });
+        upper.push(...deckLayers(polys, tramsOn.get(k) || [], streets, l.level, railway.get(l.level), l.deckSurface, !!l.roads));
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
@@ -1497,7 +1531,8 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
   const streets = edges.filter((e) => e.pts.length > 1);
   if (streets.length) {
     add(polygons(polys), COLORS.path, 'mosaic');
-    const sides = streets.map((e) => deckSides(e, trams));
+    const onSlab = onPolygons(polys);
+    const sides = streets.map((e) => deckSides(e, trams, onSlab));
     streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.bridge, 'asphalt'));
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
@@ -1734,8 +1769,22 @@ function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string
 // on the ground it carries on from there), it goes over from one end's to the other's,
 // so it meets that street with no deck showing between (the D0 at Řepy was 10.75 m wide
 // on its bridge and 14 m on the ground). Otherwise half its carriageway each side.
-function deckSides(e: GroundRoadEdge, trams: Point2[][]): [number, number][] {
+export function deckSides(e: GroundRoadEdge, trams: Point2[][], onSlab: (x: number, y: number) => boolean): [number, number][] {
   const half = carriageway(e, trams) / 2;
+  // On divided bridges a single through lane can share the asphalt
+  // with a turning lane. The network width counts through lanes only.
+  // Use surveyed kerbs when both fit on the slab, preserving the
+  // explicit taper where a deck borrows its width from the approaches.
+  if (!e.deck && e.oneway && e.lanes === 1 && e.kerb && !trams.length) {
+    const [right, left] = e.kerb;
+    if (right && left && Math.min(right, left) >= half && right + left <= 2 * e.width) {
+      const fits = (d: number) => {
+        const points = along(offsetBy(e.pts, e.pts.map(() => d)));
+        return points.length > 2 && points.slice(1).every(([x, y]) => onSlab(x, y));
+      };
+      if (fits(right) && fits(-left)) return e.pts.map(() => [right, left]);
+    }
+  }
   if (!e.deck || half > e.width / 2) return e.pts.map(() => [half, half]);
   const [[ax, ay, ar, al], [bx, by, br, bl]] = e.deck;
   const dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy || 1;
@@ -1839,15 +1888,20 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
 // `railways`: the railway's tracks on the ground (all of them, without levels).
 // `trams`: the tram tracks on the ground (all of them, without levels).
 // `railDecks`: the decks' heights where the railway runs onto them heading dx, dy (carriedRails).
-function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPaint = [], arrows = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
+function layers(d: GroundTileData, { box, junction, edges, buildings, parkingZones, kerbPaint = [], arrows = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
   trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), railDecks, mouthFloors = [] }: {
-  box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons;
+  junction?: { x: number; y: number; radius: number }; box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons;
   parkingZones: (string | null)[]; kerbPaint?: { cat: string; pts: Point2[] }[]; bridges?: boolean; rasterRoads?: boolean;
   railways?: Point2[][]; trams?: Point2[][]; railDecks?: (x: number, y: number, dx: number, dy: number) => number;
   mouthFloors?: Point2[][]; // the railway's track in front of its tunnels' faces (underCover's `open`)
 }): GroundLayer[] {
   const out: GroundLayer[] = [];
-  const A = d.areas, R = d.roads;
+  const A = d.areas, R = !junction ? d.roads : {
+    ...d.roads,
+    // Ignore small gaps between the mapped lane polygons inside the painted circle.
+    road: d.roads.road?.map(rings => rings.filter((r, i) => !i || r.length > 4 ||
+      !r.every(([x, y]) => Math.hypot(x - junction.x, y - junction.y) < junction.radius + 1 && Math.hypot(x - r[0][0], y - r[0][1]) < 3))),
+  };
   // Fixed order per layer (whether or not it has anything), so tiles layer consistently.
   let order = -1000;
   const add = (geometry: GroundGeometry, color: string, pattern = 'flat', blend: number | null = null) => {
@@ -2098,7 +2152,18 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     add(onStreet(() => tramRails(trams)), COLORS.steel, 'groovedRail');
     add(strips(d.rails.filter((r) => r.kind === 'funicular').map((r) => r.pts), 3), COLORS.funicular, 'concrete');
 
-    const { dashed, solid } = roadPaint(edges, trams);
+    const markings = junction ? edges.filter(e => !e.oneway ||
+      e.pts.some(([x, y]) => Math.hypot(x - junction.x, y - junction.y) > junction.radius + 1.5)) : edges;
+    const { dashed, solid } = roadPaint(markings, trams);
+    if (junction && paintRoads) {
+      const ring = (x: number, y: number, r: number, n = 60): Point2[] => Array.from({ length: n + 1 },
+        (_, i) => [x + r * Math.cos(i * 2 * Math.PI / n), y + r * Math.sin(i * 2 * Math.PI / n)]);
+      const { x, y, radius } = junction;
+      add(onStreet(() => strips([ring(x, y, radius)], .16, [.93, 1.05], true)), COLORS.paint, 'paint');
+      add(onStreet(() => strips([ring(x, y, radius / 3)], .17, null, true)), COLORS.paint, 'paint');
+      const studs = [[x, y], ...ring(x, y, radius / 8, 6).slice(1), ...ring(x, y, radius / 4, 12).slice(1)];
+      add(onStreet(() => polygons(studs.map(([u, v]) => [ring(u, v, .16, 10).slice(1)]))), '#e9c547', 'paint');
+    } else order += 3;
     add(onStreet(() => strips(dashed, 0.13, [3, 6], true)), COLORS.paint, 'paint');
     add(onStreet(() => strips(solid, 0.13, null, true)), COLORS.paint, 'paint');
     if (paintRoads && arrows.length) add(onStreet(() => polygons(arrows)), COLORS.paint, 'paint');

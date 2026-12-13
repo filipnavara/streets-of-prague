@@ -326,6 +326,14 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
+At an elevated mini-roundabout a short connector can drop to the road
+below even though a second bridge slab already covers it. When a closed
+one-way ring, two spans and the split approach agree on the upper level,
+the three arms define the junction slope. The overlapping slab carries
+the asphalt once. A retaining wall separates the junction from the lower
+carriageway. Check both levels at Cíglerova and Za černým mostem (94_73),
+including the exit over the railway and both directions under the deck.
+
 Check the shape of the defect before fitting the road. At a sharp bend
 the outside kerb needs extra samples between metre marks. A dip across
 every lane needs intact sections before and after the dip. At a steep
