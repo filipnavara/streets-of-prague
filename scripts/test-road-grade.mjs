@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight } from '../src/terrain-banks.ts';
 import { roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
@@ -463,27 +463,41 @@ test('a broad bank below a bridge needs independent evidence of a flatter road',
   assert.ok(roll(fit(x => 20 + .03 * x)) < .25);
 });
 
-test('a short junction approach shares its climb with a flat bridge and preserves the crossing below', () => {
-  const link = { width: 7, pts: [[60, 60], [67, 60]] };
-  const arms = [45, 75].map(y => ({ oneway: true, width: 4, pts: [[67, 60], [70, y]] }));
-  const grid = new Float32Array(61 * 61).fill(25);
-  const tracks = [{ pts: [[46, 40], [46, 80]] }];
-  const raw = x => x < 54 ? 16 : 25 - .4 * Math.max(0, x - 60);
-  const structures = structuredClone(decks);
-  const ways = [span, link, ...arms];
-  const fit = (roads, ground) => deckLandings(roads, structures, [grid], box, ground, 180, tracks);
-  assert.deepEqual(fit([span, link], raw), []);
-  assert.deepEqual(fit(ways, x => x < 54 ? 21 : raw(x)), []);
-  assert.deepEqual(fit(ways, () => 25), []);
-  assert.equal(structures[0].ramps, undefined);
-
-  const landings = fit(ways, raw);
-  assert.equal(landings.length, 1);
-  const ground = fittedHeight(raw, { landings, portals: [], ramps: [] }, 180);
-  const deck = withRamps(() => 25, structures[0].ramps, 180);
-  for (const y of [56, 60, 64]) close(ground(60, y), deck(60, y));
-  close(ground(67, 60), raw(67));
-  close(ground(46, 60), raw(46));
-  close(deck(40, 60), 25);
-  for (let x = 40; x < 60; x++) assert.ok(Math.abs(deck(x, 60) - deck(x + 1, 60)) < .17);
+test('a closed ring between spans stays above the crossing road and joins both decks', () => {
+  const point = i => [60 + 8 * Math.cos(i * Math.PI / 3), 60 + 8 * Math.sin(i * Math.PI / 3)];
+  const link = (a, b) => ({ oneway: true, pts: [a, b] });
+  const ring = Array.from({ length: 6 }, (_, i) => ({ oneway: true, pts: [point(i), point(i + .5), point(i + 1)] }));
+  const stub = [60, 45], join = [60, 37], split = [30, 60];
+  const crossing = { width: 7, pts: [[0, 40], [120, 40]] };
+  const ways = [
+    ...ring, link(stub, point(5)), link(point(4), stub), link(point(3), split), link(split, point(2)),
+    { width: 7, pts: [split, [-40, 60]] },
+    { bridge: true, level: 1, pts: [stub, join] },
+    { bridge: true, level: 1, pts: [[60, 75], [60, 115]] },
+    { bridge: true, level: 2, pts: [join, [60, 0]] },
+  ];
+  const ramp = { w: 7, pts: [[...join, 207], [...stub, 200]] };
+  const spans = [
+    { level: 1, kind: 'bridge', ramps: [ramp], polys: [[[[56, 37], [64, 37], [64, 45], [56, 45]]]] },
+    { level: 2, kind: 'bridge', polys: [[[[54, 0], [66, 0], [66, 52], [54, 52]]]] },
+  ];
+  const grids = [28, 27].map(z => new Float32Array(61 * 61).fill(z));
+  const read = (x, y) => y >= 75 ? 28 : y <= 45 ? 20 : 26;
+  const fit = (roads, decks = spans) => flyover(roads, decks, grids, box, read, 180, [{ pts: [[0, 80], [120, 80]] }]);
+  assert.equal(fit(ways), undefined);
+  assert.equal(fit([...ways.slice(1), crossing]), undefined);
+  assert.equal(fit([...ways, crossing], spans.slice(0, 1)), undefined);
+  assert.equal(ramp.pts[1][2], 200);
+  const p = fit([...ways, crossing]);
+  assert.ok(p);
+  close(p.radius, 8);
+  close(flyoverHeight(p, 60, 60, 20, 180), 27.5);
+  close(flyoverHeight(p, 60, 40, 20, 180), 20);
+  close(flyoverHeight(p, 60, 80, 19, 180), 19);
+  const y = flyoverWall(p)[0][0][0][1];
+  close(flyoverHeight(p, 60, y, 20, 180, false), 20);
+  close(flyoverHeight(p, 60, y, 20, 180, true), 27, .02);
+  close(ramp.pts[1][2], 207);
+  close(heightSampler(grids[1], box, 61, 2)(60, 45), 27);
+  close(heightSampler(grids[0], box, 61, 2)(60, 75), 28);
 });

@@ -78,56 +78,7 @@ export function approachHeight(p: ApproachPair, x: number, y: number, h: number,
   return h + Math.max(0, p.z - ref - h) * weight;
 }
 
-export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean; climb?: { level: number; shoulder: number } }
-
-// Some short junction links absorb the entire climb to a flat deck.
-// Share it with the first 20 m of the span, ending with zero grade.
-function steepLink(end: Point2, ways: Way[], deck: Deck, read: Read, at: Read, ref: number,
-  x: number, y: number, dx: number, dy: number, width: number, span: number, box: Bounds, rails: Way[]): Landing | undefined {
-  const [u, v] = end, len = Math.hypot(u - x, v - y);
-  if (!deck.level || width < 6 || width > 10 || span < 32 || len < 5 || len > 10 ||
-      (u - x) * dx + (v - y) * dy < .98 * len || Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 27) return;
-  const top = at(x, y), rise = top - read(u, v);
-  if (!(rise > len * .28 && rise < 3.5 && Math.abs(read(x, y) - top) < .25)) return;
-  const arms = ways.filter(w => w.oneway && !w.bridge && !w.tunnel && !w.level &&
-    w.pts.some(([a, b]) => Math.hypot(a - u, b - v) < .3));
-  if (arms.length < 2) return;
-
-  const point = (s: number, d = 0): Point2 => [x - s * dx - d * dy, y - s * dy + d * dx];
-  const on = onPolygons(deck.polys ?? []);
-  for (const s of [4, 8, 12, 16, 20]) {
-    const p = point(s);
-    if (!on(...p) || !(Math.abs(at(...p) - top) < .3) ||
-        deck.ramps?.some(r => r.pts.some(([a, b]) => Math.hypot(a - p[0], b - p[1]) < width + r.w / 2))) return;
-  }
-
-  // The parabolic part gains half as much height as a constant slope.
-  const grade = rise / (len + 10), half = width / 2 + 3.5;
-  const height = (s: number) => top - grade * (s < 0 ? 10 - s : (20 - s) ** 2 / 40);
-  // Keep the crossing below clear. Reject nearby tracks or roads where
-  // the ground would be lifted or the span would leave too little room.
-  for (const w of [...rails, ...ways]) {
-    if (w.bridge || w.tunnel || w.level) continue;
-    for (let j = 1; j < w.pts.length; j++) {
-      const a = w.pts[j - 1], b = w.pts[j];
-      if (segDist(x, y, a, b) > 32) continue;
-      for (let s = 6; s <= 20; s += 2) {
-        const p = point(s);
-        if (segDist(...p, a, b) > (w.width ?? 2) / 2 + 1) continue;
-        if (!(height(s) - read(...p) > 6)) return;
-      }
-    }
-  }
-
-  // On the side where the bank drops away, carry the footway back
-  // to the junction. Leave the cross street's own grade on the other.
-  const hollow = (d: number) => height(-len * .7) - read(...point(-len * .7, d));
-  const shoulder = hollow(half - 1) > 1 ? 1 : hollow(1 - half) > 1 ? -1 : 0;
-  const pts: Ramp['pts'] = [];
-  for (let s = -6; s <= 20; s += 2) pts.push([...point(s), height(s) + ref]);
-  (deck.ramps ??= []).push({ pts, w: 2 * half + 5, feather: 2 });
-  return { x, y, dx, dy, z: height(0) + ref, grade: -grade, length: len + .5, half, climb: { level: deck.level, shoulder } };
-}
+export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean }
 
 // Look from a bridge onto its continuation, in both travel directions.
 // The deck may be correct and the approach sunk to the level below, or the
@@ -157,10 +108,6 @@ export function deckLandings(ways: Way[], decks: Deck[], levels: Float32Array[],
         if (road.bridge || road.tunnel || road.level || road.pts.length < 2) continue;
         const pts = road.pts, near = ([u, v]: Point2) => Math.hypot(u - x, v - y) < .3;
         const continuation = near(pts[0]) ? pts : near(pts.at(-1)!) ? [...pts].reverse() : null;
-        if (continuation?.length === 2 && !e.oneway && !road.oneway && road.width && Math.abs(road.width - e.width) <= .5) {
-          const climb = steepLink(continuation[1], ways, decks[k], read, deck, ref, x, y, ux, uy, e.width, distance, box, rails);
-          if (climb) { result.push(climb); break; }
-        }
         const far = continuation?.find(([u, v]) => Math.hypot(u - x, v - y) >= 10);
         if (!far) continue;
         const len = Math.hypot(far[0] - x, far[1] - y), dx = (far[0] - x) / len, dy = (far[1] - y) / len;
@@ -217,14 +164,6 @@ export function deckLandings(ways: Way[], decks: Deck[], levels: Float32Array[],
 
 export function landingHeight(p: Landing, x: number, y: number, h: number, ref: number) {
   const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
-  if (p.climb) {
-    if (s < -6 || s >= p.length + 7) return h;
-    const d = (y - p.y) * p.dx - (x - p.x) * p.dy;
-    const widen = fade((5 - p.climb.shoulder * d) / 4);
-    const weight = fade((Math.abs(d) - p.half) / 4) * fade((-s - 3) / 3) *
-      fade((s - p.length + 5 - 5 * widen) / (5 + 2 * widen));
-    return h + weight * (p.z - ref + p.grade * s - h);
-  }
   if (s < -3 || s > p.length) return h;
   const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) - p.half;
   if (offset >= 2.9) return h;
@@ -591,5 +530,114 @@ export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], bo
       finish();
     }
     if (ramps.length) deck.ramps = ramps;
+  }
+}
+
+export interface Flyover {
+  x: number; y: number; radius: number; z: number; gx: number; gy: number;
+  upper: Point2; axis: Point2; limit: Point2; tracks: [Point2, Point2][];
+  from: number; to: number; stub: Point2; join: Point2; overlap: number;
+}
+
+// Cut the bank parallel to the lower carriageway. The two sides of the
+// cut need separate heights even where they share the same plan position.
+export function flyoverWall(p: Flyover): Polygons {
+  const [a, b] = p.axis;
+  const point = (s: number, d: number): Point2 => [p.x + s * b + a * d, p.y - s * a + b * d];
+  const d = (p.stub[0] - p.x) * a + (p.stub[1] - p.y) * b - .45;
+  return [[[point(-28, d), point(28, d), point(28, d + 5), point(-28, d + 5)]]];
+}
+
+export function flyoverHeight(p: Flyover, x: number, y: number, h: number, ref: number, high?: boolean) {
+  const u = x - p.x, v = y - p.y;
+  if (Math.abs(u) > 31 || Math.abs(v) > 31) return h;
+  const away = (x - p.stub[0]) * p.axis[0] + (y - p.stub[1]) * p.axis[1];
+  if (away < (high === undefined ? -.45 : high ? -.55 : 2)) return h;
+  const beyond = (x - p.upper[0]) * p.limit[0] + (y - p.upper[1]) * p.limit[1];
+  let w = fade((Math.hypot(u, v) - 18) / 13) * fade((beyond - 2) / 3);
+  if (!w) return h;
+  for (const [a, b] of p.tracks) w = Math.min(w, fade((7 - segDist(x, y, a, b)) / 4));
+  return h + (p.z - ref + p.gx * u + p.gy * v - h) * w;
+}
+
+// A mini-roundabout between spans can be mapped as ground, with a tiny
+// bridge connector descending to the road underneath. Recover its plane
+// only when all three arms independently agree on the elevated surface.
+export function flyover(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, read: Read, ref: number, rails: Way[] = []): Flyover | undefined {
+  const dist = (a: Point2, b: Point2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const near = (a: Point2, b: Point2) => dist(a, b) < .3;
+  const ends = (w: Way) => [w.pts[0], w.pts.at(-1)!];
+  const other = (w: Way, p: Point2) => near(w.pts[0], p) ? w.pts.at(-1)! : near(w.pts.at(-1)!, p) ? w.pts[0] : undefined;
+  const ground = (w: Way) => !w.bridge && !w.level && !w.tunnel;
+  for (const [index, deck] of decks.entries()) for (const r of deck.ramps ?? []) {
+    if (r.w < 5 || deck.kind !== 'bridge' || !deck.level || !levels[index] || r.pts.length < 2) continue;
+    const [[sx, sy, lo], [jx, jy, hi]] = [r.pts[0], r.pts.at(-1)!].sort((a, b) => a[2] - b[2]);
+    const stub: Point2 = [sx, sy], join: Point2 = [jx, jy], len = dist(stub, join);
+    if (hi - lo < 4 || hi - lo > 10 || len > 15 || len < 3 || (hi - lo) / len < .45 || Math.abs(read(sx, sy) + ref - lo) > .5) continue;
+    const onward = ways.find(w => w.bridge && w.level && w.level !== deck.level && other(w, join) && dist(other(w, join)!, join) > 30);
+    if (!onward?.level) continue;
+    const k = decks.findIndex(d => d.level === onward.level && d.kind === 'bridge');
+    if (!levels[k] || !onPolygons(decks[k].polys ?? [])(sx, sy)) continue;
+    const overlap = deck.polys?.findIndex(poly => poly[0].every(p => segDist(...p, stub, join) < r.w) &&
+      onPolygons([poly])((sx + jx) / 2, (sy + jy) / 2));
+    if (overlap === undefined || overlap < 0) continue;
+    const n = Math.sqrt(levels[k].length), step = (box[2] - box[0]) / (n - 1);
+    const at = heightSampler(levels[k], box, n, step);
+    if (!(Math.abs(at(jx, jy) + ref - hi) < .4)) continue;
+
+    const links = ways.filter(w => w.oneway && ground(w));
+    const arms = links.filter(w => other(w, stub));
+    if (arms.length !== 2) continue;
+    const [entry, exit] = arms.map(w => other(w, stub)!);
+    const ring = links.filter(w => w.pts.every(p => dist(p, stub) < 29) && !arms.includes(w));
+    if (ring.length < 3 || !ring.some(w => other(w, entry) && near(other(w, entry)!, exit)) ||
+        !ring.every(w => ring.some(next => near(w.pts.at(-1)!, next.pts[0])))) continue;
+    const pts = ring.flatMap(w => w.pts);
+    const x = pts.reduce((a, p) => a + p[0], 0) / pts.length, y = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const centre: Point2 = [x, y], radii = pts.map(p => dist(p, centre));
+    const radius = radii.reduce((a, b) => a + b) / radii.length;
+    if (radius < 6 || radius > 10 || radii.some(d => Math.abs(d - radius) > 1)) continue;
+    if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 35) continue;
+
+    const span = ways.find(w => w.bridge && w.level === deck.level && dist(w.pts[0], w.pts.at(-1)!) > 32 && ends(w).some(p => dist(p, centre) < 19));
+    if (!span) continue;
+    const upper = ends(span).find(p => dist(p, centre) < 19)!, far = other(span, upper)!;
+    const top = read(...upper) + ref;
+    if (!(Math.abs(top - hi) < 2)) continue;
+    const limit: Point2 = [(far[0] - upper[0]) / dist(far, upper), (far[1] - upper[1]) / dist(far, upper)];
+    const split = ways.filter(w => ground(w) && !w.oneway && dist(w.pts[0], w.pts.at(-1)!) > 50).flatMap(ends)
+      .find(p => dist(p, centre) < 35 && Math.abs(read(...p) + ref - hi) < 2 &&
+        links.filter(w => other(w, p) && pts.some(q => near(other(w, p)!, q))).length === 2);
+    if (!split) continue;
+    const a = upper[0] - sx, b = upper[1] - sy, c = split[0] - sx, d = split[1] - sy, det = a * d - b * c;
+    const dz = read(...split) + ref - hi, gx = ((top - hi) * d - b * dz) / det, gy = (a * dz - (top - hi) * c) / det;
+    if (!(Math.hypot(gx, gy) < .09)) continue;
+
+    // Require a separate low road passing under the connector, with
+    // enough room between its kerb and the high end of the bank.
+    let axis: Point2 | undefined;
+    for (const w of ways) if (ground(w) && w.width && w.width >= 6) for (let i = 1; i < w.pts.length; i++) {
+      const a = w.pts[i - 1], b = w.pts[i], d = segDist(sx, sy, a, b);
+      if (d < w.width / 2 + 1.1 || d > w.width / 2 + 3 || segDist(jx, jy, a, b) > w.width / 2) continue;
+      const nx = (a[1] - b[1]) / dist(a, b), ny = (b[0] - a[0]) / dist(a, b);
+      const sign = Math.sign((x - a[0]) * nx + (y - a[1]) * ny);
+      if (!(Math.abs(read(sx - sign * nx * d, sy - sign * ny * d) + ref - lo) < 1.5)) continue;
+      axis = [sign * nx, sign * ny];
+    }
+    if (!axis) continue;
+    const tracks = rails.flatMap(w => w.pts.slice(1).map((b, i): [Point2, Point2] => [w.pts[i], b])).filter(([a, b]) => segDist(x, y, a, b) < 40);
+
+    // Keep the link for traffic. Ease both decoded bridge grids into the
+    // same plane used for the ground between them, leaving tile seams fixed.
+    for (const p of r.pts) p[2] = hi + gx * (p[0] - sx) + gy * (p[1] - sy);
+    for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+      const u = box[0] + i * step - sx, v = box[1] + j * step - sy, cell = j * n + i;
+      const t = (u * (jx - sx) + v * (jy - sy)) / len;
+      const s = (u - a) * limit[0] + (v - b) * limit[1];
+      const z = hi + gx * u + gy * v - ref;
+      levels[k][cell] += (z - levels[k][cell]) * fade((t - 1) / 13) * fade((Math.hypot(u, v) - 18) / 6);
+      levels[index][cell] += (z - levels[index][cell]) * fade((s - 2) / 10) * fade((Math.hypot(u - a, v - b) - 10) / 5);
+    }
+    return { x, y, radius, z: hi + gx * (x - sx) + gy * (y - sy), gx, gy, axis, upper, limit, tracks, from: deck.level, to: onward.level, stub, join, overlap };
   }
 }

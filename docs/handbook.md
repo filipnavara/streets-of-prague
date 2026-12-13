@@ -326,12 +326,13 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
-A short two-way link from a junction can concentrate the whole climb
-at the end of a flat bridge. When the slope exceeds 28%, the approach
-and the first 20 m of deck can share the climb. The grade eases to zero
-on the span. Check clearance over crossing roads and tracks, then look
-along both kerbs from the junction. At a skew joint, the asphalt needs
-to reach the edge of the slab on both sides of the centre line.
+At an elevated mini-roundabout a short connector can drop to the road
+below even though a second bridge slab already covers it. When a closed
+one-way ring, two spans and the split approach agree on the upper level,
+the three arms define the junction slope. The overlapping slab carries
+the asphalt once. A retaining wall separates the junction from the lower
+carriageway. Check both levels at Cíglerova and Za černým mostem (94_73),
+including the exit over the railway and both directions under the deck.
 
 Check the shape of the defect before fitting the road. At a sharp bend
 the outside kerb needs extra samples between metre marks. A dip across
