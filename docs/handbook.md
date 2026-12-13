@@ -326,12 +326,37 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
+A second pass checks the fitted road at the centre and near both kerbs.
+It fits a line through nearby centre heights where one lane still has a
+ridge or the road rolls from side to side. Inside a fork, each branch
+has more influence between its own kerbs. The shared elevation grid
+can confirm a hollow at a tile edge or a lower street under a flyover.
+The grid, road samples and bridge outline must agree before the fit
+lowers an underpass. These corrections are part of the tile height
+sampler used by the game and by the road checks.
+
 For short bridges with a large step at one bank, the two approach roads
 can supply the slope of a single replacement deck. Lowering a flat deck
 also requires the ground under it to follow that slope. A crossing road,
 nearby track or measured ramp rules out this repair. The asphalt and
 kerbs run through the joint and the stream bed can stay below the deck.
 Check Javorová and Riegrova from the lower approach.
+
+If a separate footway starts partway along the same span, its ground
+links taper into the pavement at deck height. Check both pavements at
+Štychova. A deep dip between two connected spans can instead be a shared
+node at the height of the street below. Both shoulders must agree before
+the deck is lifted across that node (Bubenská). Where a divided road
+leaves the mapped bridge inside the physical slab, both tiles use the
+intact direction at their shared edge to carry the road and asphalt through
+the join (Spojovací). Inspect the crossing street below as well.
+
+At a motorway merge, an extra slab following both incoming ramps can
+intersect the assigned driving surface. Only a slab without its own
+mapped users can take the supporting profile. At a motorway underpass,
+a straight span with too little clearance can be raised from evidence
+shared by both tiles. A tight tunnel turn can also need a wider entrance
+when the floor continues through a notch in the mapped outline.
 
 At an elevated mini-roundabout a short connector can drop to the road
 below even though a second bridge slab already covers it. When a closed

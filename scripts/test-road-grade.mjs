@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight } from '../src/terrain-banks.ts';
-import { roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { roadSections, withRoadSections, roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
+import { overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
@@ -522,4 +522,110 @@ test('a short flat slab follows a continuous hillside and leaves a real underpas
   for (const p of ends) for (const y of [57, 60, 63])
     close(ride(p.x, y), landingHeight(p, p.x, y, hill(p.x, y), 180));
   close(ride(59, 60), hill(59, 60));
+});
+
+test('residual crossfall follows the climb without moving water, another level or the tile edge', () => {
+  const raw = (x, y) => 30 + .03 * x + .24 * (y - 60);
+  const fit = edge => roadSections({ drive: [edge] }, box, raw, 180);
+  const sections = fit(street);
+  const at = withRoadSections(raw, structuredClone(sections), box, 180);
+  assert.ok(at(60, 62) - at(60, 58) < .6);
+  close(at(65, 60) - at(55, 60), .3);
+  close(at(60, 62, true), raw(60, 62));
+  close(at(60, 62, 1), raw(60, 62));
+  close(at(0, 62), raw(0, 62));
+  assert.equal(fit({ ...street, level: 1, bridge: true }), undefined);
+  assert.equal(fit({ ...street, levels: [[0, -1]] }), undefined);
+  assert.equal(roadSections({ drive: [street] }, box, x => x * .1, 180), undefined);
+});
+
+const joinDeck = { kind: 'bridge', level: 1, polys: [[[[0, 40], [120, 40], [120, 80], [0, 80]]]] };
+const gridAt = fn => Float32Array.from({ length: 61 * 61 }, (_, i) => fn(i % 61 * 2, Math.floor(i / 61) * 2));
+
+test('a sunken joint requires both shoulders on a through route', () => {
+  const a = { ...street, bridge: true, level: 1, pts: [[20, 60], [60, 60]] };
+  const b = { ...a, pts: [[60, 60], [100, 60]] };
+  const grid = gridAt(x => 25 + Math.min(5, Math.abs(x - 60) / 4));
+  const repair = (other, heights = grid) => {
+    const deck = structuredClone(joinDeck);
+    sunkenJoins([a, other], [deck], [heights], box, () => 25, 180);
+    return deck.ramps;
+  };
+  assert.equal(repair({ ...b, level: 2 }), undefined);
+  assert.equal(repair({ ...b, pts: [[60, 60], [60, 100]] }), undefined);
+  assert.equal(repair(b, gridAt(x => x > 60 ? 25 : 25 + Math.min(5, (60 - x) / 4))), undefined);
+  const ride = withRamps(heightSampler(grid, box, 61, 2), repair(b), 180);
+  close(ride(60, 60), 30);
+  close(ride(60, 62), 30);
+  close(ride(60, 80), 25);
+});
+
+test('a second slab along both merging ramps can support the road only when it carries no other route', () => {
+  const link = { ...street, hw: 'motorway_link', bridge: true, level: 1 };
+  const ways = [50, 70].map(y => ({ ...link, pts: [[10, y], [60, 60]] }));
+  ways.push({ ...link, pts: [[60, 60], [80, 60]] });
+  const upper = gridAt(() => 30), lower = gridAt(x => x < 50 ? 25 : 30);
+  const other = { ...joinDeck, level: 3 };
+  overlappingRamps([...ways, { ...link, level: 3 }], [joinDeck, other], [upper, lower], box, 180);
+  assert.equal(other.ramps, undefined);
+  overlappingRamps(ways, [joinDeck, other], [upper, lower], box, 180);
+  const h = withRamps(heightSampler(lower, box, 61, 2), other.ramps, 180);
+  close(h(30, 54), 29.82);
+  close(h(30, 66), 29.82);
+  close(h(30, 30), 25);
+});
+
+test('motorway clearance agrees across tiles and leaves an adequate span alone', () => {
+  const crossing = { hw: 'motorway', width: 10, pts: [[115, 10], [125, 110]] };
+  const bridge = { ...street, level: 1, bridge: true, pts: [[70, 60], [170, 60]] };
+  const run = (bounds, z) => {
+    const heights = gridAt(() => z);
+    motorwayClearance([bridge, crossing], [joinDeck], [heights], bounds, () => 20);
+    return heightSampler(heights, bounds, 61, 2);
+  };
+  const left = run(box, 22), right = run([120, 0, 240, 120], 22);
+  close(left(120, 60), right(120, 60));
+  close(left(120, 60), 25.5);
+  close(left(70, 60), 22);
+  close(run(box, 26)(120, 60), 26);
+});
+
+test('a tunnel mouth widens only over a continuous floor', () => {
+  const way = { tunnel: true, level: -1, width: 8, pts: [[40, 55], [40, 60], [90, 60]] };
+  const ring = [[35, 62], [49, 62], [49, 66], [100, 66], [100, 54], [35, 54]];
+  const tunnel = { kind: 'tunnel', level: -1, polys: [[ring]] };
+  tunnelTurns([way], [tunnel], [gridAt((x, y) => y)], box);
+  assert.deepEqual(ring[1], [49, 62]);
+  tunnelTurns([way], [tunnel], [gridAt(() => 25)], box);
+  assert.deepEqual(ring[1], [44, 64.3]);
+});
+
+test('opposing approaches share a datum where a single slab crosses two tiles', () => {
+  const edges = [
+    { ...street, oneway: true, pts: [[110, 56], [135, 56]] },
+    { ...street, oneway: true, pts: [[135, 64], [110, 64]] },
+  ];
+  const ground = (x, y) => y < 60 ? 28.5 : 30;
+  for (const bounds of [box, [120, 0, 240, 120]]) {
+    const deck = { ...joinDeck, polys: [[[[80, 45], [140, 45], [140, 75], [80, 75]]]] };
+    const grid = gridAt((x, y) => y < 60 ? 26 : 30);
+    const fit = roads => sunkenJoins(roads, [deck], [grid], bounds, ground, 180);
+    assert.deepEqual(fit(edges.slice(0, 1)), []);
+    assert.deepEqual(fit([edges[0], { ...edges[1], level: 2 }]), []);
+    const [landing] = fit(edges);
+    const ride = withRamps(heightSampler(grid, bounds, 61, 2), deck.ramps, 180);
+    close(ride(120, 56), 30);
+    close(landingHeight(landing, 120, 56, 28.5, 180), 30);
+    close(landingHeight(landing, 120, 75, 12, 180), 12);
+  }
+});
+
+test('a sunken road can follow the old grid under a bridge without lowering a rising approach', () => {
+  const road = { ...street, pts: [[30, 60], [90, 60]] };
+  const raw = x => x >= 48 && x <= 72 ? 26 : 20;
+  const tile = { drive: [road], structures: [joinDeck] };
+  const at = grid => withRoadSections(raw, roadSections(tile, box, raw, 180, grid), box, 180);
+  close(at(() => 20)(60, 60), 20);
+  close(at(raw)(60, 60), 26);
+  close(at(() => 20)(60, 74), 26);
 });

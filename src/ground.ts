@@ -1056,6 +1056,25 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
             return end ? [x + end.dx, y + end.dy] : [x, y];
           }),
         }));
+        // A ground link can start inside the slab. Paint its actual
+        // clipped centre line on both tiles until it leaves the overlap.
+        for (const p of tin?.fit?.landings ?? []) if (p.continuation === l.level) {
+          for (const e of edges) {
+            if (onDeck(e) || e.tunnel || !e.oneway || e.pts.length < 2) continue;
+            const distance = ([x, y]: Point2) => (x - p.x) * p.dx + (y - p.y) * p.dy;
+            const line = distance(e.pts[0]) < distance(e.pts.at(-1)!) ? e.pts : [...e.pts].reverse();
+            const [[x, y], [u, v]] = line;
+            if (distance(line[0]) < -4 || distance(line[0]) > p.length ||
+              Math.abs((x - p.x) * p.dy - (y - p.y) * p.dx) > 2 * p.half ||
+              (u - x) * p.dx + (v - y) * p.dy < .9 * Math.hypot(u - x, v - y)) continue;
+            const pts: Point2[] = [[x - p.dx, y - p.dy]];
+            for (const q of line.slice(1)) {
+              pts.push(q);
+              if (distance(q) >= p.length || !on(k, ...q)) break;
+            }
+            streets = [...streets, { ...e, pts: line === e.pts ? pts : pts.reverse() }];
+          }
+        }
         if (first) streets = streets.map(e => {
           const pts = e.pts.map(([x, y]): Point2 => Math.hypot(x - junction.upper[0], y - junction.upper[1]) < .3
             ? [x - junction.limit[0] * 4, y - junction.limit[1] * 4] : [x, y]);

@@ -2,7 +2,7 @@
 // the road on its rim. Requiring two independent carriageways to show
 // the same sharp reversal distinguishes this from a climbing slip road.
 import { segDist } from './network.ts';
-import { heightSampler, type Ramp } from './terrain.ts';
+import { heightSampler, withRamps, type Ramp } from './terrain.ts';
 import { onPolygons, type Bounds, type Point2, type Polygons } from './map/geo.ts';
 
 type Way = { pts: Point2[]; kerb?: [number | null, number | null]; oneway?: boolean; hw?: string; kind?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; levels?: [number, number][] };
@@ -78,7 +78,7 @@ export function approachHeight(p: ApproachPair, x: number, y: number, h: number,
   return h + Math.max(0, p.z - ref - h) * weight;
 }
 
-export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean; span?: { level: number; length: number; box: Bounds } }
+export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; continuation?: number; shortSpan?: boolean; span?: { level: number; length: number; box: Bounds } }
 
 // Some short spans are level at the higher bank, even though the road
 // beneath the slab follows the slope between the two approach roads.
@@ -120,9 +120,21 @@ export function shortBridges(ways: Way[], decks: Deck[], levels: Float32Array[],
     }
     const point = (s: number): Ramp['pts'][number] => [x + dx * s, y + dy * s, z + grade * s];
     (deck.ramps ??= []).push({ w: w.width + 6, pts: [point(-2), point(len + 2)] });
-    const length = Math.min(12, margin - 1), span = { level: w.level, length: len, box };
-    result.push({ x, y, dx: -dx, dy: -dy, half, z, grade: -grade, length, shortSpan: true, span },
-      { x: u, y: v, dx, dy, half, z: z + len * grade, grade, length, shortSpan: true, span });
+    const span = { level: w.level, length: len, box };
+    // Finish the taper before a side road joins a short approach.
+    const reach = (a: number, b: number) => {
+      let length = Math.min(12, margin - 1);
+      for (const e of ways) {
+        if (e.bridge || e.tunnel || e.level) continue;
+        for (const [c, d] of [e.pts[0], e.pts.at(-1)!]) {
+          const dist = Math.hypot(a - c, b - d);
+          if (dist > .3) length = Math.min(length, Math.max(3, dist - half));
+        }
+      }
+      return length;
+    };
+    result.push({ x, y, dx: -dx, dy: -dy, half, z, grade: -grade, length: reach(x, y), shortSpan: true, span },
+      { x: u, y: v, dx, dy, half, z: z + len * grade, grade, length: reach(u, v), shortSpan: true, span });
   }
   return result;
 }
@@ -214,6 +226,10 @@ export function landingHeight(p: Landing, x: number, y: number, h: number, ref: 
   if (s < (p.span ? -p.span.length / 2 : -3) || s > p.length) return h;
   const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) - p.half;
   if (offset >= 2.9) return h;
+  if (p.continuation) {
+    const weight = fade((offset - .3) / 2.6) * (s < 0 ? fade(-s / 3) : fade((s - p.length / 2) / (p.length / 2)));
+    return h + weight * (p.z - ref + s * p.grade - h);
+  }
   if (p.span) {
     const target = p.z + s * p.grade - ref;
     const [x0, y0, x1, y1] = p.span.box;
@@ -540,6 +556,51 @@ function deckEnd(w: Way, roads: Way[], box: Bounds, deck: Read, ground: Read, re
   }
 }
 
+// Merge lanes have separate approach heights until their paths meet.
+// A coarse cell can span both lanes and tip each one towards the other.
+function mergingDeck(w: Way, roads: Way[], box: Bounds, at: Read, ref: number, ramps: Ramp[]) {
+  if (!w.oneway || !w.width || w.width > 5 || w.width < 3 || w.pts.length < 2) return;
+  const [x, y] = w.pts[0], [u, v] = w.pts[1], end = w.pts.at(-1)!;
+  const length = Math.hypot(u - x, v - y);
+  if (length < 26 || !roads.some(e => e !== w && e.oneway && e.pts.length > 1 &&
+    Math.hypot(e.pts.at(-1)![0] - end[0], e.pts.at(-1)![1] - end[1]) < .3 &&
+    Math.hypot(e.pts[0][0] - x, e.pts[0][1] - y) < 12)) return;
+  const dx = (u - x) / length, dy = (v - y) / length;
+  const z = (s: number, t = 0) => at(x + dx * s - dy * t, y + dy * s + dx * t);
+  const pts: Ramp['pts'] = [];
+  let cross = 0;
+  for (let s = 0; s <= 24; s += 4) {
+    const h = z(s);
+    if (!Number.isFinite(h) || s && Math.abs(h - z(s - 4)) > .92) return;
+    if (s > 0) cross = Math.max(cross, Math.abs(z(s, 1.4) - z(s, -1.4)));
+    pts.push([x + dx * s, y + dy * s, h + ref]);
+  }
+  if (cross > .4 && cross < 1.2) ramps.push({ w: w.width + 1.5, feather: 1, bounds: box, pts });
+}
+
+// On a single straight span the inner wheel paths can give a stable
+// grade even when the last grid cell samples a different elevation.
+function straightDeck(w: Way, roads: Way[], box: Bounds, at: Read, ref: number, ramps: Ramp[]) {
+  if (w.oneway || w.pts.length !== 2 || !w.width || w.width < 5 || w.width > 10) return;
+  const [[x, y], [u, v]] = w.pts, length = Math.hypot(u - x, v - y);
+  if (length < 25 || length > 100 || Math.min(x - box[0], box[2] - x, y - box[1], box[3] - y, u - box[0], box[2] - u, v - box[1], box[3] - v) < w.width) return;
+  if (roads.some(e => e !== w && e.pts.some((p, i) => i && segDist(...p, [x, y], [u, v]) < w.width! &&
+    Math.hypot(p[0] - x, p[1] - y) > .3 && Math.hypot(p[0] - u, p[1] - v) > .3))) return;
+  if (ramps.some(r => r.pts.some(([a, b]) => Math.hypot(a - x, b - y) < 1))) return;
+  const dx = (u - x) / length, dy = (v - y) / length;
+  const z = (s: number, t = 0) => at(x + dx * s - dy * t, y + dy * s + dx * t);
+  const a = z(0), b = z(length);
+  if (!(Math.abs(a - b) < .07 * length)) return;
+  let bad = 0;
+  for (let s = 1; s < length; s++) {
+    const mid = a + (b - a) * s / length;
+    if (!(Math.abs(z(s) - mid) < .32 && Math.min(Math.abs(z(s, 1) - mid), Math.abs(z(s, -1) - mid)) < .22)) return;
+    const edge = w.width / 2 - .7;
+    if (Math.abs(z(s, edge) - z(s, -edge)) > .6) bad++;
+  }
+  if (bad >= 3) ramps.push({ w: w.width + 4, feather: 1.6, bounds: box, pts: [[x, y, a + ref], [u, v, b + ref]] });
+}
+
 // A coarse deck grid can mix two carriageways of a viaduct. The
 // resulting teeth occur along just one kerb. Only carry the inner
 // grade across when it stays nearly level across both wheel paths
@@ -552,6 +613,8 @@ export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], bo
     const at = heightSampler(levels[k], box, n, step);
     const ramps: Ramp[] = [];
     for (const w of roads) {
+      straightDeck(w, roads, box, at, ref, ramps);
+      mergingDeck(w, roads, box, at, ref, ramps);
       if (ground) deckEnd(w, roads, box, at, ground, ref, ramps);
       if (!w.oneway || !w.width || w.width < 8) continue;
       const half = w.width / 2;
@@ -697,4 +760,216 @@ export function flyover(ways: Way[], decks: Deck[], levels: Float32Array[], box:
     }
     return { x, y, radius, z: hi + gx * (x - sx) + gy * (y - sy), gx, gy, axis, upper, limit, tracks, from: deck.level, to: onward.level, stub, join, overlap };
   }
+}
+
+// A clipped tunnel portal can cut into the inside of a sharp turn.
+// Taper the notch back to the bore wall when the surveyed floor is
+// continuous under the missing part of the driving lane.
+export function tunnelTurns(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds) {
+  for (const w of ways) {
+    if (!w.tunnel || !w.level || w.pts.length < 3 || !w.width || w.width < 5) continue;
+    const k = decks.findIndex(d => d.level === w.level && d.kind === 'tunnel');
+    if (!levels[k]) continue;
+    const n = Math.sqrt(levels[k].length), at = heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1));
+    for (const pts of [w.pts, [...w.pts].reverse()]) {
+      const [[a, b], [x, y], [u, v]] = pts;
+      const lead = Math.hypot(a - x, b - y), run = Math.hypot(u - x, v - y);
+      if (lead < 1 || lead > 8 || run < 18) continue;
+      const dx = (u - x) / run, dy = (v - y) / run;
+      if (Math.abs(dx * (a - x) + dy * (b - y)) > lead * .5) continue;
+      const point = (s: number, d: number): Point2 => [x + dx * s - dy * d, y + dy * s + dx * d];
+      const along = ([c, d]: Point2) => (c - x) * dx + (d - y) * dy;
+      const side = ([c, d]: Point2) => (d - y) * dx - (c - x) * dy;
+      for (const [ring] of decks[k].polys ?? []) for (let i = 0; i < ring.length; i++) {
+        const p = ring[i], s = along(p), t = side(p), half = w.width / 2;
+        if (s < 5 || s > 15 || Math.abs(t) < 1 || Math.abs(t) > half - .5) continue;
+        const prev = ring[(i + ring.length - 1) % ring.length], next = ring[(i + 1) % ring.length];
+        const outer = along(prev) > along(next) ? prev : next, lip = outer === prev ? next : prev;
+        if (Math.abs(along(outer) - s) > .5 || side(outer) * Math.sign(t) < half ||
+          along(lip) >= 0 || Math.abs(side(lip) - t) > 1) continue;
+        const q = point(4, Math.sign(t) * (half + .3));
+        if (Math.min(q[0] - box[0], q[1] - box[1], box[2] - q[0], box[3] - q[1]) < 2) continue;
+        if (Math.abs(at(...q) - at(...point(4, 0))) < .2) ring[i] = q;
+      }
+    }
+  }
+}
+
+// A straight bridge spanning a motorway can be almost level with it.
+// Where the crossing straddles a tile edge, both halves must derive
+// the same lift from the common lattice, independent of tile order.
+export function motorwayClearance(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, lattice: Read) {
+  const lower = ways.filter(e => e.hw === 'motorway' && !e.bridge && !e.tunnel && !e.level && !e.levels);
+  if (!lower.length) return;
+  const seen = new Set<number>();
+  for (const w of ways) {
+    if (!w.bridge || !w.level || w.pts.length !== 2 || !w.width || w.width > 12) continue;
+    const k = decks.findIndex(d => d.level === w.level && d.kind === 'bridge');
+    if (!levels[k] || decks[k].ramps?.length || seen.has(k)) continue;
+    const [[x, y], [u, v]] = w.pts, length = Math.hypot(u - x, v - y);
+    if (length < 70 || length > 140) continue;
+    const dx = (u - x) / length, dy = (v - y) / length, n = Math.sqrt(levels[k].length), step = (box[2] - box[0]) / (n - 1);
+    const deck = heightSampler(levels[k], box, n, step);
+    for (let side = 0; side < 4; side++) {
+      const horizontal = side % 2, normal = horizontal ? dy : dx;
+      if (Math.abs(normal) < .85) continue;
+      const s = (box[side] - (horizontal ? y : x)) / normal;
+      if (Math.min(s, length - s) < 18) continue;
+      const a = x + s * dx, b = y + s * dy;
+      if ((horizontal ? Math.min(a - box[0], box[2] - a) : Math.min(b - box[1], box[3] - b)) < 22) continue;
+      const crosses = lower.some(e => e.pts.some((p, i) => {
+        if (!i) return false;
+        const q = e.pts[i - 1];
+        return (p[horizontal] - box[side]) * (q[horizontal] - box[side]) < 0 &&
+          Math.abs((p[0] - q[0]) * dy - (p[1] - q[1]) * dx) > .6 * Math.hypot(p[0] - q[0], p[1] - q[1]) &&
+          segDist(a, b, q, p) < (e.width ?? 7) / 2 + 9;
+      }));
+      if (!crosses) continue;
+      const gap = Math.round((deck(a, b) - lattice(a, b)) * 10) / 10;
+      if (!(gap > .5 && gap < 3.5)) continue;
+      const lift = Math.min(5.5 - gap, length * .05);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const px = box[0] + i * step - x, py = box[1] + j * step - y;
+        const along = px * dx + py * dy, across = Math.abs(py * dx - px * dy);
+        const end = Math.min(along, length - along);
+        levels[k][j * n + i] += lift * fade((across - w.width / 2 - 4) / 5) * (1 - Math.pow(1 - 2 * Math.max(0, end) / length, 1.6));
+      }
+      seen.add(k);
+      break;
+    }
+  }
+}
+
+// A bridge split into two ways can have a common endpoint tied to
+// the street underneath. Look for a deep V between intact shoulders.
+// The outgoing way can also be mapped as ground inside the abutment.
+export function sunkenJoins(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, ground: Read, ref: number) {
+  const result = splitAbutments(ways, decks, levels, box, ground, ref);
+  for (const w of ways) {
+    if (!w.bridge || !w.level || w.levels || !w.width || w.pts.length < 2) continue;
+    const k = decks.findIndex(d => d.level === w.level && d.kind === 'bridge');
+    if (!levels[k]) continue;
+    const [x, y] = w.pts.at(-1)!;
+    if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 7) continue;
+    const n = Math.sqrt(levels[k].length), deck = decks[k], on = onPolygons(deck.polys ?? []);
+    const at = heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1));
+    const back = [...w.pts].reverse().find(([a, b]) => Math.hypot(a - x, b - y) >= 26);
+    if (!back || !on(x, y)) continue;
+    const len = Math.hypot(x - back[0], y - back[1]), dx = (x - back[0]) / len, dy = (y - back[1]) / len;
+    const start: Point2 = [x - 26 * dx, y - 26 * dy];
+    const a = at(...start), low = at(x, y);
+    if (!(on(...start) && a - low > 3.5 && a - low < 8)) continue;
+    for (const e of ways) {
+      if (e === w || e.levels || e.tunnel || !e.bridge || e.level !== w.level || !e.width || e.pts.length < 2 ||
+        Math.hypot(e.pts[0][0] - x, e.pts[0][1] - y) > .1) continue;
+      const end = e.pts.find(([u, v]) => Math.hypot(u - x, v - y) >= 26);
+      if (!end) continue;
+      const length = Math.hypot(end[0] - x, end[1] - y), ux = (end[0] - x) / length, uy = (end[1] - y) / length;
+      if (dx * ux + dy * uy < .94) continue;
+      const finish: Point2 = [x + 26 * ux, y + 26 * uy];
+      const b = at(...finish);
+      if (!(on(...finish) && b - low > 3.5 && Math.abs(b - a) < 1.8)) continue;
+      const half = Math.max(w.width, e.width) / 2 + 1;
+      (deck.ramps ??= []).push({ w: 2 * half + 4, feather: 2, bounds: box, pts: [[...start, a + ref], [x, y, (a + b) / 2 + ref], [...finish, b + ref]] });
+      break;
+    }
+  }
+  return result;
+}
+
+// A wide survey outline sometimes duplicates the narrower road slab
+// through an entire ramp merge. Keep its outer parapets but carry the
+// assigned surface through the overlap, just above the supporting slab.
+export function overlappingRamps(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, ref: number) {
+  const links = ways.filter(w => w.hw === 'motorway_link' && w.bridge && w.level && !w.levels && w.pts.length > 1);
+  if (links.length < 3 || decks.length < 2) return;
+  for (const [k, d] of decks.entries()) {
+    if (d.kind !== 'bridge' || !levels[k] || d.ramps?.length ||
+      ways.some(e => e.level === d.level || e.levels?.some(([, l]) => l === d.level))) continue;
+    const on = onPolygons(d.polys ?? []);
+    const n = Math.sqrt(levels[k].length), step = (box[2] - box[0]) / (n - 1);
+    const outer = heightSampler(levels[k], box, n, step);
+    for (const w of links) {
+      const [x, y] = w.pts[0];
+      if (!on(x, y)) continue;
+      const incoming = links.filter(e => e.level === w.level && e !== w &&
+        Math.hypot(e.pts.at(-1)![0] - x, e.pts.at(-1)![1] - y) < .1);
+      const j = decks.findIndex(t => t.kind === 'bridge' && t.level === w.level);
+      if (incoming.length !== 2 || !levels[j]) continue;
+      const inner = withRamps(heightSampler(levels[j], box, n, step), decks[j].ramps, ref);
+      if (!(Math.abs(inner(x, y) - outer(x, y)) < 1)) continue;
+      const runs = incoming.map(e => {
+        const pts: Ramp['pts'] = [[x, y, inner(x, y) + ref - .18]];
+        for (let i = e.pts.length - 1; i > 0; i--) {
+          const [a, b] = e.pts[i], [u, v] = e.pts[i - 1];
+          const count = Math.ceil(Math.hypot(u - a, v - b) / 3);
+          for (let m = 1; m <= count; m++) {
+            const px = a + (u - a) * m / count, py = b + (v - b) * m / count;
+            const h = inner(px, py);
+            if (!Number.isFinite(h) || !on(px, py)) return pts;
+            pts.push([px, py, h + ref - .18]);
+          }
+        }
+        return pts;
+      });
+      if (!runs.every(r => r.length >= 11 && r.some(([a, b, z]) => z - ref - outer(a, b) > 2))) continue;
+      const [a, b] = w.pts[1];
+      if (Math.hypot(a - x, b - y) < 5) continue;
+      if (!on(a, b) || !Number.isFinite(inner(a, b))) continue;
+      d.ramps = runs.map((pts, i) => {
+        pts.unshift([a, b, inner(a, b) + ref - .18]);
+        return { w: (incoming[i].width ?? 4) + 10, pts, feather: 3, bounds: box };
+      });
+      break;
+    }
+  }
+}
+
+// A divided road can leave its mapped bridge before the end of the
+// physical slab. At a tile cut, use the intact lane at the same cut
+// as a shared datum. Both tiles have the two ground links.
+function splitAbutments(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, ground: Read, ref: number) {
+  const tips = [];
+  for (const w of ways) {
+    if (!w.oneway || w.level || w.levels || w.bridge || w.tunnel || !w.width || w.width < 6 || w.pts.length < 2) continue;
+    for (const outgoing of [true, false]) {
+      const [[x, y], [a, b]] = outgoing ? w.pts : [w.pts.at(-1)!, w.pts.at(-2)!];
+      const len = Math.hypot(a - x, b - y), dx = (a - x) / len, dy = (b - y) / len;
+      for (let side = 0; side < 4; side++) {
+        const axis = side % 2, normal = axis ? dy : dx;
+        const s = (box[side] - (axis ? y : x)) / normal;
+        if (!(Math.abs(normal) > .75 && s >= 6 && s <= 16 && s < len + 2)) continue;
+        const u = axis ? x + dx * s : box[side], v = axis ? box[side] : y + dy * s;
+        const inset = side < 2 ? .2 : -.2;
+        const k = decks.findIndex(d => d.kind === 'bridge' && onPolygons(d.polys ?? [])(u + (axis ? 0 : inset), v + (axis ? inset : 0)));
+        if (!levels[k]) continue;
+        const n = Math.sqrt(levels[k].length), at = heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1));
+        tips.push({ x, y, dx, dy, s, side, outgoing, k, z: at(u, v), h: ground(u, v), w });
+      }
+    }
+  }
+  const joins: Landing[] = [];
+  for (const p of tips) for (const q of tips) {
+    if (p.side !== q.side || p.k !== q.k || p.outgoing === q.outgoing || p.w.hw !== q.w.hw ||
+        p.dx * q.dx + p.dy * q.dy < .98 || Math.abs(p.s - q.s) > 4) continue;
+    const { x, y, dx, dy } = p, separation = Math.abs((x - q.x) * dy - (y - q.y) * dx);
+    if (!(separation > 5 && separation < 12 && q.z - p.z > 3 && q.z - p.z < 7 &&
+      Math.abs(q.h - q.z) < .5 && Math.abs(p.h - q.h) < 2 && p.h - p.z > 1)) continue;
+    const deck = decks[p.k], half = p.w.width! / 2 + 1;
+    const z = Math.round((q.z + ref) * 10) / 10;
+    const point = (s: number): [number, number, number] => [
+      (x + q.x) / 2 + dx * s, (y + q.y) / 2 + dy * s, z,
+    ];
+    const start = point(-38);
+    // Keep the fit between the two kerbs through the bend.
+    const back = ways.find(w => w.bridge && w.level === deck.level && w.pts.at(-1)?.[0] === x && w.pts.at(-1)?.[1] === y);
+    const bend = back?.pts.slice().reverse().find(([a, b]) => Math.hypot(a - x, b - y) >= 40);
+    if (bend && Math.hypot(bend[0] - x, bend[1] - y) < 55) {
+      start[0] = bend[0] + (q.x - x) / 2;
+      start[1] = bend[1] + (q.y - y) / 2;
+    }
+    (deck.ramps ??= []).push({ w: 2 * half + separation + 8, feather: 4, pts: [start, point(0), point(25)] });
+    joins.push({ x, y, dx, dy, z, half, grade: 0, length: 26, continuation: deck.level });
+  }
+  return joins;
 }
