@@ -1351,7 +1351,7 @@ def ipr_clear_under(t, taken, deck_over=None):
         taken = unary_union(list((taken or {}).values())) if taken else Polygon()
     if taken.is_empty:
         return 0.0
-    keep = []
+    keep, deck_paths = [], []
     for e in t.get("drive", []) + t.get("walk", []):
         if len(e["pts"]) < 2 or e.get("bridge") or e.get("tunnel"):
             continue
@@ -1361,10 +1361,14 @@ def ipr_clear_under(t, taken, deck_over=None):
         half = float(e.get("width") or 2.0) / 2 + IPR_UNDER_KEEP
         stretches = e.get("levels") or [[0.0, e.get("level") or 0]]
         for k, (s, level) in enumerate(stretches):
-            if level:
-                continue
             end = stretches[k + 1][0] if k + 1 < len(stretches) else line.length
             piece = shapely.ops.substring(line, s, end)
+            if level:
+                # A path follows the outer edge of the deck. The metre cells miss
+                # part of its width, leaving a strip of mosaic down the riverbank.
+                if level > 0 and e.get("hw") in ("path", "footway", "cycleway") and piece.intersects(taken):
+                    deck_paths.append(piece.buffer(half, cap_style="flat"))
+                continue
             if piece.length > 0 and piece.intersects(taken):
                 # (Flat at its ends: a round end reached 5 m on under the deck where the
                 # street's stretch on the ground meets it.)
@@ -1379,9 +1383,27 @@ def ipr_clear_under(t, taken, deck_over=None):
         down = line.difference(unary_union([g.buffer(0.5) for g in raised])) if raised else line
         if not down.is_empty:
             keep.append(down.buffer(1.5 + IPR_UNDER_KEEP))
-    cut = taken.difference(unary_union(keep)) if keep else taken
+    kept = unary_union(keep)
+    cut = taken.difference(kept) if keep else taken
     if cut.is_empty:
         return 0.0
+    # Remove only the elevated runs. Keep other paths on the ground, including
+    # crossings underneath, and let the existing bank cover show through.
+    path_cut = unary_union(deck_paths).intersection(taken.buffer(3)).difference(kept) if deck_paths else Polygon()
+    paths = t.get("roads", {}).get("path")
+    if paths and not path_cut.is_empty:
+        path = unary_union([Polygon(r[0], r[1:]).buffer(0) for r in paths])
+        # Otherwise the tile's default asphalt shows through the gap. A strip
+        # of grass also covers the margin between the path and the riverbank.
+        if path.intersects(path_cut):
+            t["roads"] = {**t["roads"], "path": _rings_of(path.difference(path_cut))}
+            areas = t.get("areas", {})
+            bank = path_cut.buffer(1.0, join_style="mitre")
+            if t.get("box"):
+                bank = bank.intersection(shapely.box(*t["box"]))
+            cover = _rings_of(bank)
+            t["areas"] = {**areas, "verge": [*areas.get("verge", []), *cover],
+                          "no_trees": [*areas.get("no_trees", []), *cover]}
     removed = []
     for group, names in (("roads", DECK_ROADS + DECK_PAVEMENTS + ("trambed",)), ("areas", ("ballast",))):
         layer = t[group] = dict(t.get(group) or {})  # (a tile's layers may be shared with others)

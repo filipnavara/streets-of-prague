@@ -177,6 +177,19 @@ class IprDeckSurfaces(unittest.TestCase):
         self.assertAlmostEqual(area("grass"), (30 - 12 - 4) * 20, delta=1)
         self.assertAlmostEqual(sum(area(k) for k in ("road", "pavement", "ballast", "grass")), 30 * 20, delta=1)
 
+    def test_path_on_deck_leaves_the_slope_but_a_lower_path_stays(self):
+        st, roads, areas, ways = self.tile()
+        taken = structures.ipr_deck_surfaces(st, roads, ways, areas)
+        t = {"roads": {"path": [box(-13, -20, -10, 20), box(-15, -1, 15, 1)]},
+             "walk": [{"hw": "footway", "pts": [[-11.5, -20], [-11.5, 20]], "levels": [[0, 0], [10, 1], [30, 0]]},
+                      {"pts": [[-20, 0], [20, 0]], "width": 2}]}
+        structures.ipr_clear_under(t, taken, lambda level, x, y: 6)
+        paths = unary_union([Polygon(r[0], r[1:]) for r in t["roads"]["path"]])
+        self.assertFalse(paths.contains(Point(-11, 5)))
+        self.assertTrue(any(Polygon(r[0], r[1:]).contains(Point(-11, 5)) for r in t["areas"]["verge"]))
+        self.assertTrue(paths.contains(Point(-11, 0)))
+        self.assertTrue(paths.contains(Point(-11, 12)))
+
     def test_ground_under_the_deck_is_cleared_where_low_and_kept_for_a_street_under_it(self):
         st, roads, areas, ways = self.tile()
         taken = structures.ipr_deck_surfaces(st, roads, ways, areas)
