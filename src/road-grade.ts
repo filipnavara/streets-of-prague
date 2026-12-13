@@ -261,7 +261,11 @@ function forkGrade(line: Station[], profile: Section[], half: number, fork: Way,
   const drop = Math.min(.55, half * (arm.reduce((sum, p) => sum + p.cross, 0) / arm.length - Math.abs(slope)));
   for (let i = 1; i < 24; i++) {
     line[i].h -= drop * ease((13 - i) / 8);
-    line[i].kerb = Math.max(line[i].kerb ?? 0, .85 * ease(i / 6) * ease((24 - i) / 12));
+    const weight = .85 * ease(i / 6) * ease((24 - i) / 12);
+    line[i].kerb = Math.max(line[i].kerb ?? 0, weight);
+    // Carry the cut across the uphill pavement. Fading at the kerb
+    // folds the asphalt up into the footway beside the lane marking.
+    line[i].verge = Math.sign(slope) * weight;
   }
 }
 

@@ -425,6 +425,9 @@ test('a downhill fork keeps the shared node and reduces roll on the upper branch
   const { at, raw } = hillside({ drive: [upper, lower], cross: .25 });
   close(at(40, 60), raw(40, 60));
   assert.ok(Math.abs(at(46, 61) - at(46, 59)) < .2);
+  // The uphill kerb and the next two metres of pavement should rise together.
+  for (let y = 62; y < 64; y += .25) assert.ok(Math.abs(at(46, y + .25) - at(46, y)) < .04);
+  close(at(46, 68), raw(46, 68));
   close(at(50, 52), raw(50, 52));
 });
 
