@@ -15,7 +15,7 @@ import { WATER, withRamps, type Ramp, type Terrace } from './terrain.ts';
 // the drape needs a closer look. Compare heights on the triangle's own side
 // so a step across two flat terraces alone never triggers refinement.
 const CELL = 2;
-export function steepGround(m: TinMesh) {
+export function steepGround(m: TinMesh, grade?: RoadGrade) {
   const { coords: p, tri, height, first, side, labels, box: [x0, y0, x1, y1] } = m;
   const cols = Math.ceil((x1 - x0) / CELL), rows = Math.ceil((y1 - y0) / CELL);
   let cells: Uint8Array | undefined;
@@ -35,6 +35,21 @@ export function steepGround(m: TinMesh) {
     const left = Math.max(0, Math.floor(Math.min(ax, bx, cx) / CELL)), right = Math.min(cols - 1, Math.floor(Math.max(ax, bx, cx) / CELL));
     const low = Math.max(0, Math.floor(Math.min(ay, by, cy) / CELL)), high = Math.min(rows - 1, Math.floor(Math.max(ay, by, cy) / CELL));
     for (let j = low; j <= high; j++) for (let k = left; k <= right; k++) cells[j * cols + k] = 1;
+  }
+  // The fitted shoulder can bend away from a flat input triangle.
+  // Ask the renderer to test these edges against the corrected ground.
+  for (const { line, left, right } of grade?.strips ?? []) {
+    for (const p of line) {
+      if (p.weight < .25) continue;
+      cells ??= new Uint8Array(cols * rows);
+      const r = Math.max(left, right) + p.shoulder + 1;
+      const lo = Math.max(0, Math.floor((p.x - x0 - r) / CELL));
+      const hi = Math.min(cols - 1, Math.floor((p.x - x0 + r) / CELL));
+      const bottom = Math.max(0, Math.floor((p.y - y0 - r) / CELL));
+      const top = Math.min(rows - 1, Math.floor((p.y - y0 + r) / CELL));
+      if (lo > hi) continue;
+      for (let j = bottom; j <= top; j++) cells.fill(1, j * cols + lo, j * cols + hi + 1);
+    }
   }
   if (!cells) return null;
   const near = (x: number, y: number) => {

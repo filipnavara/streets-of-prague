@@ -869,7 +869,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     terraceOutlines = outlines;
     terraceSides = sides;
     stepIndex = at ? new TerrainStepIndex(outlines) : null;
-    steepCells = tin ? steepGround(tin) : null;
+    steepCells = tin ? steepGround(tin, tin.fit?.grade) : null;
     for (const p of tin?.fit?.landings ?? []) if (p.shortSpan) {
       const w = Math.abs(p.dy) * p.half + 3, h = Math.abs(p.dx) * p.half + 3;
       (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);

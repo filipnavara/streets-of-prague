@@ -326,6 +326,19 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
+Near a junction, a hillside can keep tilting the road long after the lanes
+separate. On long approaches with at least twenty metres of severe crossfall
+in the same direction, keep the junction fixed and start easing the road
+towards level three metres from the node. Check for nearby tracks, terraces,
+unrelated roads and other levels before shortening the transition. The new
+bank starts close to the kerb, then blends into the open verge. Check
+U Rybníků I and Kralupská looking both towards and away from the junction.
+
+The renderer checks for bends around fitted shoulders as well as steep
+survey triangles. A flat input triangle can become a steep verge when the
+road is levelled. The extra splits follow the same height sampler the
+player uses.
+
 A straight street can carry the hillside across a tile edge. When the street
 crosses almost at right angles, both tiles can measure the same section at
 the join. If the elevation grid, mesh and inner lane agree on a sideways
