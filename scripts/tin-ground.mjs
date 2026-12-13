@@ -3,6 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import { decodeLevels } from '../src/terrain.ts';
 import { fitTerrain, fittedHeight, repairWallGaps, portalRoads } from '../src/terrain-banks.ts';
 import { buildTin, decodeTin, tinSampler, TIN_FORMAT } from '../src/tin.ts';
 
@@ -10,7 +11,7 @@ export function meshGround(dir, index, args) {
   const listed = args.tin !== 'off' && index.tin?.format === TIN_FORMAT ? new Set(index.tin.tiles) : null;
   // Appends any inferred steps and road aprons to this tile for the checks that read the outlines.
   // The lattice sampler `base` for tile k, with the mesh in front of it where there is one.
-  return (k, t, base, ref) => {
+  return (k, t, base, ref, heights) => {
     const path = join(dir, 'tiles', `${k}.tin.bin.gz`);
     if (!listed?.has(k)) return base;
     // (A tile the index lists with no mesh file is a broken map, not the lattice's to stand
@@ -20,7 +21,12 @@ export function meshGround(dir, index, args) {
     const mesh = buildTin(decodeTin(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), t.box));
     if (args.banks !== 'off') repairWallGaps(mesh, t);
     const { sample } = tinSampler(mesh, ref, base);
-    const fit = args.banks === 'off' ? null : fitTerrain(mesh, t, sample, ref);
+    if (!heights && args.banks !== 'off' && t.structures?.length) {
+      const file = join(dir, 'tiles', k + '.levels.bin');
+      const data = existsSync(file + '.gz') ? gunzipSync(readFileSync(file + '.gz')) : readFileSync(file);
+      heights = decodeLevels(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), index.terrain.n, t.structures.length, ref);
+    }
+    const fit = args.banks === 'off' ? null : fitTerrain(mesh, t, sample, ref, undefined, heights);
     if (!fit) return sample;
     if (fit.portals.length && t.roads) t.roads.road = [...(t.roads.road ?? []), ...portalRoads(fit.portals)];
     if (fit.banks) t.terraces = [...(t.terraces ?? []), fit.banks.terrace];

@@ -92,6 +92,32 @@ test('a slanted side wall ends at the tunnel face for the walker and for the mes
   close(H(1.4, -.1), 6);
 });
 
+test('a hollow behind a joined wall needs a high back and no path through it', () => {
+  const { mesh, raw } = cutting();
+  const grid = bankGrid(mesh);
+  grid.near.fill(1, grid.stride * 28);
+  const terraces = [{ label: 2, polys: [[[[20, 28], [28, 28], [28, 40], [20, 40]]]] }];
+  const wall = { kind: 'wall', pts: [[20, 19], [20, 29]] };
+  function join(open = false, path = false) {
+    const sample = (x, y, side) => {
+      if (y >= 28 && (side === 2 || x > 20)) return 26 + .05 * y;
+      if (y >= 26 && y <= 28 && x > 20 && (x <= 24 || open)) return 20 + .05 * y;
+      return raw(x, y, side);
+    };
+    const walk = path ? [{ pts: [[24, 25], [24, 32]] }] : [];
+    const fit = fitTerrain(mesh, { drive: [road], terraces, walls: [wall], walk }, sample, 180, grid);
+    return { fit, h: fittedHeight(sample, fit, 180) };
+  }
+  const { fit, h } = join();
+  const edge = fit.banks.runs[0][0];
+  assert.ok(edge.shoulder);
+  close(h(22.5, 27), 27.35);
+  close(h(22, 28, 2), h(22, 28, fit.banks.terrace.label));
+  close(h(19, 27), 21.35);
+  assert.ok(!join(true).fit.banks.runs[0][0].shoulder);
+  assert.ok(!join(false, true).fit.banks.runs[0][0].shoulder);
+});
+
 test('a bracket behind the crest is attached to the face and points into the road', () => {
   const { fit } = cutting();
   const mount = bankMount(fit.banks, 20.4, 20, 180);

@@ -78,7 +78,7 @@ function tileOf(i, j) {
     const side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
-    const base = height ? withMesh(k, t, lattice, REF) : lattice;
+    const base = height ? withMesh(k, t, lattice, REF, heights) : lattice;
     const road = surfaces ? surfaces.get(k) : undefined, lower = preview?.ground.get(k);
     const fits = lower ? [...lower, ...(road ?? [])] : road;
     const patches = height && !structures.some(s => s.kind === 'tunnel') ? fits : undefined;

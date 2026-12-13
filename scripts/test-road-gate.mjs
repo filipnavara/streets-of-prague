@@ -6,6 +6,14 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { distinctPeaks } from './road-peaks.mjs';
+
+test('a long increasing lean keeps separate peaks in either sampling direction', () => {
+  const samples = [[20, 0, 0], [25, 30, 0], [30, 60, 0], [-35, 100, 0]];
+  for (const order of [samples.slice(), samples.slice().reverse()]) {
+    assert.deepEqual(distinctPeaks(order, 40), [samples[3], samples[1]]);
+  }
+});
 
 const gate = new URL('./road-gate.mjs', import.meta.url).pathname;
 const street = (id, at, extra = {}) => ({ id, name: 'Test', hw: 'residential', length: 100,

@@ -4,6 +4,8 @@
 import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
+import { recoverDeck, approachHeight, type ApproachPair } from './deck-approach.ts';
+import { roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
 import type { Ramp, Terrace } from './terrain.ts';
 
 // A two-metre chord can miss a steep bank by metres. Mark the cells where
@@ -40,14 +42,14 @@ export function steepGround(m: TinMesh) {
 }
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
-interface Way { pts: Point2[]; width?: number; bridge?: boolean; tunnel?: boolean; level?: number }
+interface Way { pts: Point2[]; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
   pathBridges?: { pts: Point2[]; ends: number[] }[];
-  structures?: { kind: string; ramps?: Ramp[] }[];
+  structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
   walls?: { kind: string; pts: Point2[] }[];
 }
-interface Station { x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2 }
+interface Station { x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number } }
 interface Banks { terrace: Terrace; runs: Station[][] }
 
 // Surveyed wall brackets are near the wall in plan. Mount them on its
@@ -307,18 +309,80 @@ function joinTerrace(run: Station[], sign: number, mesh: TinMesh, tile: Tile, sa
       const end = extra.at(-1)!;
       end.joined = true;
       end.back = [x + (r[0] - x) * 2 / width, y + (r[1] - y) * 2 / width];
+      // The survey can carry the street floor several metres up the
+      // *back* of the wall at the join. Require sound ground enclosing
+      // the hollow and no path through it. Share the entire return so
+      // the step cutter and parapet see the same two adjoining sides.
+      if (width >= 6 && width <= 10 && Math.min(x - x0, y - y0, x1 - x, y1 - y) > 10) {
+        const u = (r[0] - x) / width, v = (r[1] - y) / width;
+        const point = (s: number, d: number): Point2 => [x + u * d + sign * v * s, y + v * d - sign * u * s];
+        const ground = (s: number, d: number) => sample(...point(s, d)) + ref;
+        let safe = ground(-1, 2) < hi - 2 && ground(1, 2) > hi - 2;
+        for (let s = -6; safe && s <= 2; s++) {
+          if (Math.abs(ground(s, 6) - hi) > 2) safe = false;
+          for (let d = 1; safe && d <= 6; d++) {
+            const pt = point(s, d);
+            if (!beside(...pt) || (s < 0 && mapped(...pt)) || (s === -6 && ground(s, d) < hi - 2.7)) safe = false;
+          }
+        }
+        if (safe) {
+          end.back = r;
+          end.shoulder = { label: step.label, grade: (hi - a.hi) / d };
+        }
+      }
       if (sign > 0) run.push(...extra); else run.unshift(...extra.reverse());
       return;
     }
   }
 }
 
-function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = []) {
+function kerbWalls(grade: RoadGrade, runs: Station[][], sample: Read, ref: number,
+  beside: ReturnType<typeof besideRoad>, grid: ReturnType<typeof bankGrid>, mesh: TinMesh) {
+  const [x0, y0] = mesh.box;
+  const clear = (x: number, y: number) => {
+    const k = Math.round(x - x0) + grid.stride * Math.round(y - y0);
+    return !grid.near[k] && mesh.labels[grid.tri[k]] === 0;
+  };
+  for (const { line, left, right } of grade.strips) {
+    if (!line.some(p => p.kerb === 1)) continue;
+    const pts = line.map(({ x, y }): Point2 => [x, y]);
+    for (const sign of [-1, 1]) {
+      const offset = (sign > 0 ? left : right) + .55;
+      let run: Station[] = [];
+      const finish = () => {
+        if (run.length >= RUN) {
+          const wall = run.map((p, i) => {
+            const neighbours = run.slice(Math.max(0, i - 2), i + 3);
+            return { ...p, hi: neighbours.reduce((z, n) => z + n.hi, 0) / neighbours.length };
+          });
+          runs.push(sign > 0 ? wall : wall.reverse());
+        }
+        run = [];
+      };
+      for (let i = 1; i + 1 < line.length; i++) {
+        const p = line[i];
+        if (p.kerb !== 1) { finish(); continue; }
+        const [u, v] = normal(pts, i), nx = sign * u, ny = sign * v;
+        const x = p.x + offset * nx, y = p.y + offset * ny;
+        const hi = sample(x + nx * 1.6, y + ny * 1.6) + ref, lo = p.h + sign * offset * p.slope;
+        const prev = run.at(-1);
+        if (prev && (Math.abs(prev.hi - hi) > 1 || Math.abs(prev.lo - lo) > .25 ||
+            Math.abs(Math.hypot(x - prev.x, y - prev.y) - 1) > .25)) finish();
+        if (!(hi - lo > 3 && sample(x, y) + ref - lo > 1.5 && beside(x, y) &&
+            clear(x, y) && clear(x + 2 * nx, y + 2 * ny))) { finish(); continue; }
+        run.push({ x, y, lo, hi });
+      }
+      finish();
+    }
+  }
+}
+
+function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade) {
   if (!tile.drive?.length) return;
   const steep = steepGround(mesh);
   if (!steep) return;
   const paths = contours(mesh, steep, grid ?? bankGrid(mesh));
-  if (!paths.length && !mouths.length) return;
+  if (!paths.length && !mouths.length && !grade) return;
   const beside = besideRoad(tile);
   const id = Math.max(1, ...(tile.terraces ?? []).map(t => t.label)) + 1;
   if (id > 255) return;
@@ -400,6 +464,9 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
     }
     finish();
   }
+  // If the original incline covered a lane, its contour is inside the
+  // road. Use the recovered kerb as the foot of the wall in that case.
+  if (grade && grid) kerbWalls(grade, banks.runs, sample, ref, beside, grid, mesh);
   const mapped = banks.runs.length && tile.terraces?.length ? onPolygons(tile.terraces.flatMap(t => t.polys)) : null;
   for (const run of banks.runs) {
     if (mapped && run.length >= RUN) for (const sign of [-1, 1]) joinTerrace(run, sign, mesh, tile, sample, ref, beside, mapped);
@@ -439,7 +506,7 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
       }
     }
   }
-  return (x, y, side = false) => {
+  const faces: Read = (x, y, side = false) => {
     const raised = side === terrace.label;
     const h = raw(x, y, raised ? 0 : side);
     if (!raised && side !== 0 && side !== false) return h;
@@ -475,6 +542,25 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
     const d = Math.sqrt(dist2);
     const blend = Math.min(1, (REACH - d) / .6, s === 'hi' ? 1 : Math.min(start + t, end - t) / 2);
     return h + (target - h) * blend;
+  };
+  const corners = runs.flatMap(run => [run[0], run.at(-1)!].flatMap((a, i) => {
+    if (!a.back || a.shoulder === undefined) return [];
+    const dx = a.back[0] - a.x, dy = a.back[1] - a.y, width = Math.hypot(dx, dy);
+    return [{ a, ...a.shoulder, nx: dx / width, ny: dy / width, sign: i ? 1 : -1 }];
+  }));
+  if (!corners.length) return faces;
+  return (x, y, side = false) => {
+    const h = faces(x, y, side);
+    for (const { a, nx, ny, sign, label, grade } of corners) {
+      if (side && side !== terrace.label && side !== label) continue;
+      const d = (x - a.x) * nx + (y - a.y) * ny, s = sign * ((x - a.x) * ny - (y - a.y) * nx);
+      if (d < -1e-6 || d >= 6 || s <= -6 || s >= 2) continue;
+      if (d < .5 && (side === 0 || (side === false && !high(x, y) && (s < 0 || d < .001)))) continue;
+      const weight = fade(Math.max(0, (d - 4) / 2, (-s - 3) / 3, (s - .5) / 1.5));
+      const target = a.hi - ref + s * grade;
+      return h + (target - h) * weight;
+    }
+    return h;
   };
 }
 
@@ -656,11 +742,14 @@ function approaches(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: Tin
   return joins;
 }
 
-export interface TerrainFit { banks?: Banks; portals: Portal[]; ramps: Approach[] }
+export interface TerrainFit { banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade; pair?: ApproachPair }
 
-export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>): TerrainFit {
+export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[]): TerrainFit {
   const mouths = portals(tile, sample, ref, mesh.box);
-  return { banks: inferBanks(mesh, tile, sample, ref, grid, mouths), portals: mouths, ramps: approaches(tile, sample, ref, mesh.box) };
+  if (!grid && tile.drive?.length) grid = bankGrid(mesh);
+  const grade = grid ? roadGrade(mesh, tile, grid, sample, ref, levels) : undefined;
+  const pair = levels?.length && tile.drive && tile.structures ? recoverDeck(tile.drive, tile.structures, levels, mesh.box, sample, ref) : undefined;
+  return { pair, banks: inferBanks(mesh, tile, sample, ref, grid, mouths, grade), portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
 }
 
 const fade = (t: number) => 1 - t * t * (3 - 2 * t);
@@ -677,10 +766,12 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
       near.fill(1, j * stride + a, j * stride + b);
     }
   };
+  for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0)) + 2);
+  if (fit.pair) mark(fit.pair.x, fit.pair.y, 36 + fit.pair.half);
   for (const r of fit.ramps) mark(r.x, r.y, BLEND + r.half + 2);
   for (const p of fit.portals) mark(p.x, p.y, p.depth + p.half + 3);
   if (!fit.banks) return labelAt;
-  for (const run of fit.banks.runs) for (const v of run) mark(v.x, v.y, REACH + 1.5);
+  for (const run of fit.banks.runs) for (const v of run) mark(v.x, v.y, v.shoulder ? 9 : REACH + 1.5);
   for (const p of fit.portals) if (p.cut) {
     for (let d = 0; d < p.cut.floor.length; d += 4) mark(p.x - d * p.dx, p.y - d * p.dy, p.half + 4);
   }
@@ -689,11 +780,15 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 }
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
-  const ground = withBanks(raw, fit?.banks, ref);
-  if (!fit || !(fit.portals.length || fit.ramps.length)) return ground;
+  const ground = withBanks(withRoadGrade(raw, fit?.grade, ref), fit?.banks, ref);
+  if (!fit || !(fit.portals.length || fit.ramps.length || fit.pair)) return ground;
   return (x, y, side = false) => {
     const h = ground(x, y, side);
     if (side !== 0 && side !== false) return h;
+    if (fit.pair) {
+      const raised = approachHeight(fit.pair, x, y, h, ref);
+      if (raised > h) return raised;
+    }
     for (const p of fit.portals) {
       const along = (x - p.x) * p.dx + (y - p.y) * p.dy;
       if (along > p.depth + .75) continue;

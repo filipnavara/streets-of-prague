@@ -129,6 +129,19 @@ test('fractional large normal coordinates share stations when their uploads coin
     for(let u=.173;u<8;u+=.193)assert.ok(Math.abs(height(a,u)-height(b,u))<1e-6,`normal ${normal}, vertical ${vertical}, u=${u}`);
   }
 });
+test('a narrow terrace has a full wall on both sides even when the outlines are 12 cm apart', () => {
+  const polys = [[[[4, 0], [4.12, 0], [4.12, 8], [4, 8]]]];
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
+    { box: [0, 0, 8, 8], steps: [{ label: 2, polys }], height: (_x, _y, label) => label === 2 ? 3 : 0, fine: 2 });
+  const wall = layers.find(l => l.wall);
+  assert.ok(wall);
+  for (const x of [4, 4.12]) for (const z of [0, 3]) {
+    const length = edges(wall.geometry, x).filter(e => e.h0 === z && e.h1 === z)
+      .reduce((sum, e) => sum + e.y1 - e.y0, 0);
+    assert.ok(Math.abs(length - 8) < .001, `wall at x=${x}, z=${z} covers ${length} m`);
+  }
+});
+
 test('the foot and top of the retaining wall follow the actual cut in a curved base', () => {
   const polys = [[[[4.3, 0], [8, 0], [8, 8], [4.3, 8]]]];
   const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },

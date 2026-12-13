@@ -47,6 +47,7 @@ import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
 import { onPolygons } from '../src/map/geo.ts';
 import { withMagistrala } from '../src/magistrala.ts';
+import { distinctPeaks } from './road-peaks.mjs';
 import { meshGround } from './tin-ground.mjs';
 import { DriveGraph } from '../src/network.ts';
 
@@ -154,7 +155,7 @@ function tileOf(i, j) {
     const roads = t.roads || {}, side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
-    const base = height ? withMesh(k, t, lattice, REF) : lattice;
+    const base = height ? withMesh(k, t, lattice, REF, heights) : lattice;
     const fittedSide = terraceAt(t.terraces);
     out = {
       side: fittedSide || (() => 0),
@@ -532,9 +533,6 @@ for (const e of edges.values()) {
   const notePeak = (k, v, x, y) => {
     if (!(Math.abs(v) >= LIMIT[k] * 0.5)) return;
     const list = peaks[k] ??= [];
-    for (const q of list) {
-      if (Math.hypot(q[1] - x, q[2] - y) <= PEAKS) { if (Math.abs(v) > Math.abs(q[0])) { q[0] = v; q[1] = x; q[2] = y; } return; }
-    }
     list.push([v, x, y]);
   };
   const note = (k, v, p) => {
@@ -624,6 +622,7 @@ for (const e of edges.values()) {
     : [[st.prev.rx, st.prev.ry], [st.rx, st.ry]]).map(([x, y]) => [+x.toFixed(2), +y.toFixed(2), sideAt(x, y)]) : null;
   const r = { id: e.id, why, stepPair, name: e.name || '', hw: e.hw, level: e.level, length: Math.round(length) };
   for (const k of Object.keys(worst)) { r[k] = +worst[k][0].toFixed(k === 'lean' || k === 'twist' ? 1 : 2); r[`${k}At`] = worst[k][1] ? toWgs(worst[k][1].x, worst[k][1].y) : null; }
+  for (const [k, list] of Object.entries(peaks)) peaks[k] = distinctPeaks(list, PEAKS);
   const many = Object.entries(peaks).filter(([, l]) => l.length > 1);
   if (many.length) r.peaks = Object.fromEntries(many.map(([k, l]) => [k, l.map(([v, x, y]) => [+v.toFixed(k === 'lean' || k === 'twist' ? 1 : 2), ...toWgs(x, y)])]));
   r.profile = args.profile && `${e.id} ${e.name || ''}`.includes(args.profile) ? prof : undefined;

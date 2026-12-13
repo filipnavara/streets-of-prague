@@ -627,9 +627,7 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
       const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 1e-6) continue;
       // The sides on the left of a → b and on its right.
-      const nx = -dy / len, ny = dx / len, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-      const left = at(mx + nx * 0.2, my + ny * 0.2), right = at(mx - nx * 0.2, my - ny * 0.2);
-      if (left === right || shared(owners[o], left, right)) continue;
+      const nx = -dy / len, ny = dx / len;
       let stations = stepIndex?.stations(a, b);
       // A jamb can fall between two ground samples. Split the panel at
       // that point instead of rounding the opening to the nearest sample.
@@ -652,6 +650,11 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
       for (let k = 0; k < n; k++) {
         const u = stations ? stations[k] : k / n, v = stations ? stations[k + 1] : (k + 1) / n;
         const p = [a[0] + dx * u, a[1] + dy * u], r = [a[0] + dx * v, a[1] + dy * v];
+        // A second outline can cross the panel or run centimetres
+        // beside it. Read the immediate neighbours of this piece.
+        const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
+        const left = at(mx + nx * .001, my + ny * .001), right = at(mx - nx * .001, my - ny * .001);
+        if (left === right || shared(owners[o], left, right)) continue;
         const pl = H(p[0], p[1], left), pr = H(p[0], p[1], right), rl = H(r[0], r[1], left), rr = H(r[0], r[1], right);
         if (Math.abs(pl - pr) < WALL_MIN && Math.abs(rl - rr) < WALL_MIN) continue;
         // A bank lower than the water (a slipway, a quay awash in the terrain model) has

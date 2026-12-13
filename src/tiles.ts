@@ -1882,6 +1882,7 @@ export class TileWorld {
     const shared = !!terrain && Math.abs((terrain.n - 1) * terrain.step - (x1 - x0)) < 0.01;
     const around = shared ? (di: number, dj: number) => this.byIndex.get((t.i + di) * 65536 + t.j + dj)?.relief?.hm ?? null : null;
     const shade = height && terrain ? relief(height, bare, t.box, terrain.n, terrain.step, this.ref, around, t.terraces, terrain.unit, this.stepLines ? t.stepLines : undefined) : null;
+    const heights = levels && terrain ? decodeLevels(levels, terrain.n, t.structures?.length ?? 0, this.ref) : [];
     let tin: TinMesh | null = null;
     if (shade && this.tins && (await this.tins).has(k)) {
       const file = this.tinJson ? await fetch(dataUrl(this.area, `tin/${k}.json`)).then((r) => (r.ok ? r.json() as Promise<TinFile> : null))
@@ -1892,7 +1893,7 @@ export class TileWorld {
         repairWallGaps(tin, t);
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
         const grid = bankGrid(tin);
-        tin.fit = fitTerrain(tin, t, sample, this.ref, grid);
+        tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights);
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
         if (tin.fit.portals.length) {
           const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals)];
@@ -1940,7 +1941,6 @@ export class TileWorld {
     // Bridges above the ground and tunnels below it, each level with its own heights.
     // (Charles Bridge's cutwaters come off its deck.)
     const structures = clipDecks(t.structures || [], this.charles.piers, t.box);
-    const heights = levels && terrain ? decodeLevels(levels, terrain.n, structures.length, this.ref) : [];
     const tileLevels: LevelInput[] | null = this.leveled && terrain ? structures.map((s, i) => {
       const hm = heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN);
       const join = underpass?.charlesJoin?.level === s.level

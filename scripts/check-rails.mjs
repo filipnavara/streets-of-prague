@@ -69,7 +69,7 @@ function tileOf(i, j) {
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
     out = {
-      k, t, ground: height ? withMesh(k, t, lattice, REF) : lattice,
+      k, t, ground: height ? withMesh(k, t, lattice, REF, heights) : lattice,
       levels: structures.map((s, n) => ({ level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF) })),
     };
   }

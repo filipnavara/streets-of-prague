@@ -38,7 +38,7 @@ with the built tiles. No map rebuild is needed for this check.
 
     node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --strict --save /tmp/drape.json
     node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --strict --coarse
-    node --test scripts/test-terrain-banks.mjs scripts/test-ground-seams.mjs
+    node --test scripts/test-terrain-banks.mjs scripts/test-ground-seams.mjs scripts/test-road-grade.mjs
 
 Pass `--data <folder>` for another map. The examples cover a tunnel, a
 cutting and a surveyed wall. Add the tile under investigation. The check
@@ -48,12 +48,15 @@ Inspect the individual increases as well as the totals. A small affected
 area can hide a tall spike. The report's `worst` and `worstPaved` include
 latitude and longitude for the scene runner. Check normal overhead zoom
 and eye height. Try `tunnel-cutting`, `step-edges` and `repy-bridge-ride`
-for wall collision, open crossings and the ride onto a deck.
+for wall collision, open crossings and the ride onto a deck. Run
+`terrain-grades` for steep hillsides, kerbs and paired bridge approaches.
 
 The road, bridge, rail and step-edge checks use the same
 fitted heights. Add `--banks off` to isolate the original mesh. The
 roadside scan counts mapped walls separately, so corroborate it with
-the rendered geometry and a ride. See the handbook for exclusions.
+the rendered geometry and a ride. Compare reports made with the same
+flatness checker. Regenerate the baseline if it predates the change to
+keep the strongest peak first within 40 m. See the handbook for exclusions.
 
 Changes to the pipeline's height rules need a terrain rebuild. Work in a
 worktree with its own copies of the data (APFS clones: `public/data/praha_now`,

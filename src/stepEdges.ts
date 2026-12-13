@@ -90,12 +90,15 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
         const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
         if (len < 1e-6 || cut(a, b)) continue;
         // The sides on the left of a → b and on its right, as the walls are drawn (ground.ts).
-        const nx = -dy / len, ny = dx / len, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-        const left = sides.at(mx + nx * 0.2, my + ny * 0.2), right = sides.at(mx - nx * 0.2, my - ny * 0.2);
-        if (left === right || shared(sides.owners[o], left, right)) continue;
+        const nx = -dy / len, ny = dx / len;
         const n = Math.max(1, Math.ceil(len / PIECE));
         for (let k = 0; k < n; k++) {
           const p: Point2 = [a[0] + dx * (k / n), a[1] + dy * (k / n)], r: Point2 = [a[0] + dx * ((k + 1) / n), a[1] + dy * ((k + 1) / n)];
+          // A second outline can cross the panel or run centimetres
+          // beside it. Read the immediate neighbours of this piece.
+          const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
+          const left = sides.at(mx + nx * .001, my + ny * .001), right = sides.at(mx - nx * .001, my - ny * .001);
+          if (left === right || shared(sides.owners[o], left, right)) continue;
           const pl = height(p[0], p[1], left), pr = height(p[0], p[1], right), rl = height(r[0], r[1], left), rr = height(r[0], r[1], right);
           const drop = (pl + rl - pr - rr) / 2; // the left above the right
           if (!(Math.abs(drop) >= EDGE_DROP)) continue;

@@ -13,7 +13,7 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import proj4 from 'proj4';
 import { groundLayers } from '../src/ground.ts';
-import { decodeHeights, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach } from '../src/terrain.ts';
+import { decodeLevels, decodeHeights, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { buildTin, decodeTin, tinSampler, TIN_FORMAT } from '../src/tin.ts';
 import { fitTerrain, fittedHeight, repairWallGaps, portalRoads } from '../src/terrain-banks.ts';
 
@@ -43,10 +43,10 @@ function binary(k, kind) {
 
 const fine = values.coarse ? 4 : 2;
 const totals = () => ({ triangles: 0, area: 0, over30cm: 0, over1m: 0, paved30cm: 0, paved1m: 0, ms: 0 });
-function measure(t, raw, mesh) {
+function measure(t, raw, mesh, levels) {
   const start = performance.now(), result = totals();
   const gaps = mesh && repairWallGaps(mesh, t);
-  const fit = mesh && fitTerrain(mesh, t, raw, ref), banks = fit?.banks;
+  const fit = mesh && fitTerrain(mesh, t, raw, ref, undefined, levels), banks = fit?.banks;
   const height = fittedHeight(raw, fit, ref), steps = [...(t.terraces ?? [])];
   if (banks) steps.push(banks.terrace);
   const roads = fit?.portals.length ? { ...t.roads, road: [...(t.roads.road ?? []), ...portalRoads(fit.portals)] } : t.roads;
@@ -93,7 +93,7 @@ for (const k of new Set(values.tiles.split(','))) {
     terraceAt(t.terraces), flatTerraces(t.terraces, ref), stepLineIndex(t.stepLines, ref, lineReach(step), unit));
   const { sample } = tinSampler(mesh, ref, lattice);
   const old = before && measure(t, sample);
-  const now = measure(t, sample, mesh);
+  const now = measure(t, sample, mesh, t.structures?.length ? decodeLevels(binary(k, 'levels'), n, t.structures.length, ref) : []);
   for (const field of Object.keys(total)) {
     total[field] += now[field];
     if (before) before[field] += old[field];

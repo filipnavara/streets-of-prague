@@ -1,0 +1,330 @@
+// Some surveys continue the hillside straight through the asphalt. Recover
+// the road from its inner lanes, independently of the fall towards either
+// kerb. Work in metres above sea level so tile workers can reuse the fit.
+import { onPolygons, type Polygons, type Bounds, type Point2 } from './map/geo.ts';
+import { segDist, type RawStreetEdge } from './network.ts';
+import { heightSampler } from './terrain.ts';
+import type { TinMesh } from './tin.ts';
+
+type Read = (x: number, y: number, side?: number | boolean) => number;
+type Way = Pick<RawStreetEdge, 'pts'> & Partial<RawStreetEdge>;
+interface Grid { h: Float32Array; near: Uint8Array; stride: number; tri: Int32Array }
+interface Station { x: number; y: number; h: number; slope: number; weight: number; shoulder: number; kerb?: number; spur?: number }
+interface Strip { left: number; right: number; seam: boolean; line: Station[] }
+export interface RoadGrade { box: Bounds; strips: Strip[]; protected?: Polygons }
+const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
+const ease = (u: number) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+
+// Sample the part of the street in this tile, with a little room beyond
+// its bounds. A single rural way can extend for kilometres in either direction.
+function stations(pts: Point2[], [x0, y0, x1, y1]: Bounds) {
+  const out: { x: number; y: number; dx: number; dy: number; s: number }[] = [];
+  let length = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [x, y] = pts[i - 1], [u, v] = pts[i], len = Math.hypot(u - x, v - y);
+    if (!len) continue;
+    const dx = (u - x) / len, dy = (v - y) / len;
+    const from = Math.max(0, x0 - x, y0 - y, x - x1, y - y1) - 12;
+    const to = len - Math.max(0, x0 - u, y0 - v, u - x1, v - y1) + 12;
+    for (let s = Math.ceil(length + Math.max(0, from)); s < length + Math.min(len, to); s++) {
+      const px = x + (s - length) * dx, py = y + (s - length) * dy;
+      if (px >= x0 - 10 && px <= x1 + 10 && py >= y0 - 10 && py <= y1 + 10) out.push({ x: px, y: py, dx, dy, s });
+    }
+    length += len;
+  }
+  return { out, length };
+}
+
+interface Roads {
+  drive?: Way[]; walk?: Way[]; rails?: Way[];
+  terraces?: { polys: Polygons }[];
+  structures?: { kind: string; level?: number; polys?: Polygons }[];
+}
+
+interface Section {
+  x: number; y: number; dx: number; dy: number; s: number;
+  mid: number; spread: number; slope: number; bad: boolean; level?: boolean; cross: number;
+}
+type Inside = (x: number, y: number) => boolean;
+const SHOULDER = 3;
+
+export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, ref: number, heights?: Float32Array[]) {
+  const { drive: ways, rails: tracks, structures: decks, terraces } = tile;
+  if (!ways?.length) return;
+  const { box, labels } = mesh, [x0, y0, x1, y1] = box;
+  const { h, stride, near, tri } = grid;
+  const sample = (x: number, y: number) => {
+    const i = Math.max(0, Math.min(stride - 1, Math.round(x - x0)));
+    const j = Math.max(0, Math.min(stride - 1, Math.round(y - y0)));
+    return h[i + stride * j];
+  };
+  const under = onPolygons(decks?.flatMap(d => d.kind === 'bridge' ? d.polys ?? [] : []) ?? []);
+  const strips: Strip[] = [], seen = new Set<string>();
+  for (const e of ways) {
+    if (!e.id || !e.width || e.level || e.bridge || e.tunnel || e.width < 3 || e.width > 16) continue;
+    const key = [e.u, e.v].sort().join('>') + '>' + e.id.split('>')[2];
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const half = e.width / 2, left = Math.min(e.kerb?.[1] ?? half, half), right = Math.min(e.kerb?.[0] ?? half, half);
+    const { out, length } = stations(e.pts, box);
+    if (length < 16 || out.length < 6) continue;
+    // The metre raster used for relief is a cheap rejection test. Confirm
+    // rough sections against the actual mesh before changing anything.
+    const inset = Math.min(left, right) - .55;
+    if (inset < .8 || !out.some(({ x, y, dx, dy }) => {
+      const a = sample(x - dy * inset, y + dx * inset), b = sample(x + dy * inset, y - dx * inset);
+      return Math.abs(a - b) > .21 * inset || Math.abs(sample(x, y) - (a + b) / 2) > .22;
+    })) continue;
+    const profile = out.map(({ x, y, dx, dy, s }) => {
+      const at = (o: number) => read(Math.max(x0, Math.min(x1, x - dy * o)), Math.max(y0, Math.min(y1, y + dx * o))) + ref;
+      const l = at(left - .65), r = at(.65 - right), a = at(.45 * left), b = at(-.45 * right), m = at(0);
+      const mid = Math.max(Math.min(a, b), Math.min(Math.max(a, b), m));
+      const slope = clamp((a - b) / (.45 * (left + right)), .04);
+      const level = e.levels?.some(([from, level], i, all) => level && s > from - 6 && s < (all[i + 1]?.[0] ?? length) + 6);
+      const inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+      // Probe halfway between stations too. A single narrow triangle
+      // at a corner can fit entirely between two one-metre sections.
+      const ahead = (o: number) => read(x + dx * .5 - dy * o, y + dy * .5 + dx * o) + ref;
+      const spread = Math.max(Math.abs(l - mid), Math.abs(r - mid),
+        Math.abs(ahead(left - .65) - mid) || 0, Math.abs(ahead(.65 - right) - mid) || 0);
+      const bad = inside && !level && (Math.abs(l - r) > .13 * (left + right - 1.3) || Math.abs(mid - (l + r) / 2) > .28);
+      return { x, y, dx, dy, s, mid, spread, slope, bad, level, cross: Math.abs(l - r) / (left + right - 1.3) };
+    });
+    if (!profile.some(p => p.bad || p.spread > .75)) continue;
+    // No blending across a separate carriageway, railway or a marked
+    // break in the ground. Keep the original approaches to junctions.
+    const obstacles = [...ways.filter(w => w !== e && !(w.u === e.v && w.v === e.u) && !w.level && !w.tunnel && !w.bridge),
+      ...(tracks ?? []).filter(w => !w.level && !w.tunnel && !w.bridge)];
+    // Leave room for the original hillside to meet the lane. Spreading
+    // the change over an open verge avoids trading a tilted street for
+    // two steep gutters. Stop short of the next road, track or terrace.
+    const shoulders = new Float32Array(profile.length).fill(SHOULDER);
+    const clear = profile.map(({ x, y, dx, dy, s, level }, index) => {
+      if (level || Math.min(s, length - s) < 2) return false;
+      const prev = profile[index - 1];
+      if (prev && prev.dx * dx + prev.dy * dy < .95) return false;
+      for (let k = -Math.ceil(right + 1); k <= left + 1; k++) {
+        const i = Math.round(x - x0 - dy * k), j = Math.round(y - y0 + dx * k);
+        if (i < 0 || j < 0 || i >= stride || j >= stride) continue;
+        const id = j * stride + i;
+        if (near[id] || labels[tri[id]]) return false;
+      }
+      let room = 10;
+      for (const way of obstacles) for (let i = 1; i < way.pts.length; i++) {
+        const d = segDist(x, y, way.pts[i - 1], way.pts[i]) - half - (way.width ?? 3) / 2;
+        if (d < 1) return false;
+        room = Math.min(room, d);
+      }
+      for (const sign of [-1, 1]) for (let d = 2; d <= room; d++) {
+        const k = sign * (half + d), i = Math.round(x - x0 - dy * k), j = Math.round(y - y0 + dx * k);
+        const id = j * stride + i;
+        if (i < 0 || j < 0 || i >= stride || j >= stride || near[id] || labels[tri[id]]) { room = d - 1; break; }
+      }
+      shoulders[index] = Math.max(SHOULDER, room);
+      return true;
+    });
+    const { line, seam } = smooth(profile, box, read, half, length, clear, shoulders);
+    repairKerbs(line, profile, half, length, box, read, ref, under, obstacles, tile.walk);
+    if (e.levels) joinDeck(line, profile, e.levels, half, box, under, decks, heights, ref);
+    if (line.some(p => p.weight > 0 || p.kerb)) strips.push({ line, left, right, seam });
+  }
+  if (strips.length) return { box, strips, protected: terraces?.flatMap(t => t.polys) };
+}
+
+function smooth(profile: Section[], [x0, y0, x1, y1]: Bounds, read: Read, half: number, length: number,
+  clear: boolean[], shoulders: Float32Array) {
+  // Crossing a tile edge is safe where its profile is already flat
+  // across the street. Otherwise run out gradually before that edge.
+  const border = profile.map(({ x, y, dx, dy }) => {
+    const ex = x < x0 ? x0 : x > x1 ? x1 : x, ey = y < y0 ? y0 : y > y1 ? y1 : y;
+    if (ex === x && ey === y) return false;
+    const vx = y === ey ? 0 : 1, vy = x === ex ? 0 : 1;
+    if (Math.abs(dx * vy + dy * vx) < .5) return true;
+    const s = vx ? (ey - y) / dy : (ex - x) / dx, cx = vx ? x + dx * s : ex, cy = vy ? y + dy * s : ey;
+    const r = (half + 1) / Math.max(.5, Math.abs(dx * vy + dy * vx));
+    const a = read(cx, cy);
+    return Math.max(Math.abs(read(cx + vx * r, cy + vy * r) - a), Math.abs(read(cx - vx * r, cy - vy * r) - a)) > .15;
+  });
+  const cross = profile.reduce((v, p) => Math.max(p.cross, v), 0);
+  const seam = cross > .45 && profile.some(({ x, y }, i) => !border[i] && (x < x0 || y < y0 || x > x1 || y > y1));
+  const line: Station[] = [];
+  for (let i = 0; i < profile.length; i++) {
+    const { x, y, s } = profile[i];
+    let weight = 0, shoulder = shoulders[i], room = Math.min(s, length - s);
+    for (let j = Math.max(0, i - 44); j <= Math.min(profile.length - 1, i + 44); j++) {
+      const p = profile[j], d = Math.abs(p.s - s);
+      if (!clear[j] || border[j]) room = Math.min(room, d);
+      shoulder = Math.min(shoulder, shoulders[j] + d * .5);
+
+      if (p.bad) weight = Math.max(weight, ease((15 - d) / 10));
+    }
+    weight *= ease(room / Math.min(43, 10 + cross * 65));
+    // A symmetric fit keeps a constant climb. A median removes a
+    // single bad triangle before averaging along the lane.
+    let z = 0, slope = 0, total = 0;
+    const span = Math.min(18, i, profile.length - 1 - i);
+    for (let j = i - span; j <= i + span; j++) {
+      const p = profile[j], w = Math.exp(-((s - p.s) ** 2) / (cross > .4 ? 150 : 50));
+      const a = profile[j - 1]?.mid ?? p.mid, b = profile[j + 1]?.mid ?? p.mid;
+      z += w * Math.max(Math.min(a, b), Math.min(Math.max(a, b), p.mid));
+      slope += w * p.slope;
+      total += w;
+    }
+    line.push({ x, y, h: z / total, slope: slope / total, weight, shoulder });
+  }
+  return { line, seam };
+}
+
+function repairKerbs(line: Station[], profile: Section[], half: number, length: number, [x0, y0, x1, y1]: Bounds,
+  read: Read, ref: number, under: Inside, obstacles: Way[], walks?: Way[]) {
+  // A triangle from a wall may poke through a single kerb while
+  // the centreline stays smooth. Require sound cross-sections on
+  // both sides of the defect, an uninterrupted centre grade and
+  // no other carriageway. Leave the far side of the wall alone.
+  for (let i = 1; i < profile.length; i++) {
+    if (profile[i].spread <= .25) continue;
+    const start = i - 1;
+    while (i < profile.length && profile[i].spread > .25) i++;
+    const a = profile[start], b = profile[i];
+    if (!b || b.s - a.s > 60 || Math.min(a.s, length - b.s) < 3 || Math.abs(a.mid - b.mid) > .28 * (b.s - a.s)) continue;
+    const target = (s: number) => a.mid + (b.mid - a.mid) * (s - a.s) / (b.s - a.s);
+    const run = profile.slice(start, i + 1);
+    if (line.slice(start, i + 1).every(p => p.weight > .85) || !run.some(p => p.spread > 1.15)) continue;
+    if (run.some(p => p.level || Math.abs(p.mid - target(p.s)) > .33 ||
+        Math.min(p.x - x0, p.y - y0, x1 - p.x, y1 - p.y) < half + .5 ||
+        !under(p.x, p.y) && obstacles.some(w => w.pts.some((q, j) => j && segDist(p.x, p.y, w.pts[j - 1], q) < half + (w.width ?? 3) / 2)))) continue;
+    // A detached spike sometimes extends across the pavement.
+    // Only trim it if ground at the street grade encloses it on
+    // both flanks, it falls away behind, and no path crosses it.
+    if (b.s - a.s <= 5 && start >= 3 && i + 3 < profile.length) {
+      const paths = [...obstacles, ...(walks ?? [])];
+      const c = profile[Math.floor((start + i) / 2)];
+      for (const sign of [-1, 1]) {
+        const at = (d: number, along = 0) => read(c.x - sign * c.dy * d + c.dx * along, c.y + sign * c.dx * d + c.dy * along) + ref;
+        const extent = half + 7;
+        if (!(at(half + 4) > c.mid + 3 && Math.abs(at(extent) - c.mid) < 2)) continue;
+        let safe = true;
+        for (let d = half; d <= extent; d++) {
+          const x = c.x - sign * c.dy * d, y = c.y + sign * c.dx * d;
+          if (!(Math.abs(at(d, -5) - c.mid) < 2.5 && Math.abs(at(d, 5) - c.mid) < 2.5) ||
+            Math.min(x - x0, y - y0, x1 - x, y1 - y) < 6 || under(x, y) ||
+            paths.some(w => w.pts.some((q, j) => j && segDist(x, y, w.pts[j - 1], q) < 2))) safe = false;
+        }
+        if (safe) for (let j = start - 3; j <= i + 3; j++) line[j].spur = sign * extent;
+      }
+    }
+    for (let j = Math.max(0, start - 7); j <= Math.min(line.length - 1, i + 7); j++) {
+      const p = line[j];
+      p.kerb = Math.max(p.kerb ?? 0, ease(Math.min(i + 7 - j, j - start + 7) / 7));
+      if (j >= start && j <= i) {
+        p.h = target(profile[j].s);
+        p.slope = a.slope + (b.slope - a.slope) * (profile[j].s - a.s) / (b.s - a.s);
+      }
+    }
+  }
+}
+
+function joinDeck(line: Station[], profile: Section[], levels: [number, number][], half: number,
+  box: Bounds, under: Inside, decks: Roads['structures'], heights: Float32Array[] | undefined, ref: number) {
+  const [x0, y0, x1, y1] = box;
+  // A skew abutment can leave a notch before the deck polygon.
+  // Continue a sound approach just through the lip. Never bridge
+  // the space below the span, or change the deck itself.
+  for (const [k, [s, level]] of levels.entries()) {
+    if (!k) continue;
+    const prev = levels[k - 1][1], dir = level > 0 && !prev ? 1 : !level && prev > 0 ? -1 : 0;
+    if (!dir) continue;
+    const i = profile.findIndex(p => p.s >= s), a = profile[i - 5 * dir], b = profile[i - 3 * dir];
+    const tip = profile[i + dir];
+    if (!a || !b || !profile[i] || Math.abs(profile[i].s - s) > 1 || !tip || !under(tip.x, tip.y) ||
+        Math.abs(tip.mid - b.mid) > .6 || tip.spread < .8 ||
+        Math.min(tip.x - x0, tip.y - y0, x1 - tip.x, y1 - tip.y) < half + 8) continue;
+    let back = 3, z = b.mid, rise = (b.mid - a.mid) / 2;
+    if (a.spread > .25 || b.spread > .25 || Math.abs(rise) > .12) {
+      // A skew cut can start farther back on one side of a short span.
+      // Only extend the fit when the actual deck confirms a shallow
+      // grade from an intact section and the centre stays on that line.
+      const start = profile[i - 7 * dir], check = profile[i - 9 * dir];
+      const other = levels[k + dir];
+      if (!other || Math.abs(other[0] - s) > 30 || tip.spread < 2 ||
+          !start || !check || start.spread > .25 || check.spread > .25 || Math.abs(start.mid - check.mid) > .18) continue;
+      const slot = decks?.findIndex(d => d.kind === 'bridge' && d.level === (level || prev)) ?? -1;
+      const hm = heights?.[slot];
+      if (!hm || !onPolygons(decks![slot].polys ?? [])(tip.x, tip.y)) continue;
+      const n = Math.sqrt(hm.length);
+      const deck = heightSampler(hm, box, n, (x1 - x0) / (n - 1))(tip.x, tip.y) + ref;
+      if (!(Math.abs(deck - start.mid) < .65)) continue;
+      back = 7; z = start.mid; rise = (deck - z) / (back + 1);
+      const middle = profile.slice(Math.min(i, i - back * dir), Math.max(i, i - back * dir) + 1);
+      if (middle.some(p => Math.abs(p.mid - (z + rise * (back + dir * (p.s - profile[i].s)))) > .55)) continue;
+    }
+    for (let j = -back - 1; j <= 3; j++) {
+      const p = line[i + dir * j];
+      if (!p) continue;
+      p.kerb = ease(Math.min(j + back + 1, 3 - j) / 2);
+      p.h = z + rise * (j + back);
+      p.slope = 0;
+    }
+  }
+}
+
+// The broad fit and the short repairs share one nearest-segment lookup.
+// Keep the zero-weight pieces in the index too. Otherwise the influence
+// of the last corrected piece would leak into the junction beyond it.
+export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number): Read {
+  if (!fit) return raw;
+  const [x0, y0, x1, y1] = fit.box;
+  const mapped = fit.protected?.length ? onPolygons(fit.protected) : undefined;
+  type Segment = { a: Station; b: Station; dx: number; dy: number; len: number; seam: boolean; left: number; right: number };
+  const cells = new Map<number, Segment[]>(), cell = (x: number) => Math.floor(x / 6);
+  for (const { line, left, right, seam } of fit.strips) for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+    if (len > 1.01 || len < .01) continue;
+    const seg = { a, b, dx: dx / len, dy: dy / len, len, seam, left, right };
+    const r = Math.max(Math.max(left, right) + Math.max(a.shoulder, b.shoulder), Math.abs(a.spur ?? 0), Math.abs(b.spur ?? 0)) + 1;
+    for (let u = cell(a.x - r); u <= cell(a.x + r); u++) for (let v = cell(a.y - r); v <= cell(a.y + r); v++) {
+      const key = u * 65536 + v;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key)!.push(seg);
+    }
+  }
+  return (x, y, side = false) => {
+    const h = raw(x, y, side);
+    if (side) return h;
+    const list = cells.get(cell(x) * 65536 + cell(y));
+    if (!list) return h;
+    let best = Infinity, t = 0, v = 0, offset = 0, shoulder = 0;
+    let nearest: Segment | undefined;
+    const edge = Math.min(x - x0, y - y0, x1 - x, y1 - y);
+    // The original sample owns the shared boundary, regardless of load order.
+    // Explicit side zero also owns the foot of a wall on its cut line.
+    if (edge < 1e-5 || (side === false && mapped?.(x, y))) return h;
+    for (const seg of list) {
+      const { a, b, dx, dy, len, left, right } = seg;
+      const px = x - a.x, py = y - a.y, u = px * dx + py * dy, across = py * dx - px * dy;
+      const f = Math.max(0, Math.min(1, u / len)), end = u - f * len;
+      const d2 = across * across + end * end;
+      if (d2 >= best) continue;
+      const dist = Math.sqrt(d2), extra = dist - (across < 0 ? right : left);
+      const spur = a.spur ?? b.spur, width = a.shoulder + f * (b.shoulder - a.shoulder);
+      if (extra >= width && !(spur && spur * across > 0 && dist < Math.abs(spur))) continue;
+      best = d2; nearest = seg; t = f; v = across; offset = extra; shoulder = width;
+    }
+    if (!nearest) return h;
+    const { a, b, seam } = nearest, spur = a.spur ?? b.spur, dist = Math.sqrt(best);
+    const weight = (a.weight + t * (b.weight - a.weight)) * ease(1 - offset / shoulder);
+    const target = a.h + t * (b.h - a.h) - ref + v * (a.slope + t * (b.slope - a.slope));
+    let goal = target;
+    if (edge < 14 && seam) {
+      const ex = edge === x - x0 ? x0 : edge === x1 - x ? x1 : x;
+      const ey = edge === y - y0 ? y0 : edge === y1 - y ? y1 : y;
+      const anchor = raw(ex, ey, side);
+      if (Number.isFinite(anchor)) goal += (anchor - target) * (1 - ease(edge / 14));
+    }
+    const width = spur && spur * v > 0 && h > goal ? Math.abs(spur) - dist : 1.2 - offset;
+    const kerb = ((a.kerb ?? 0) * (1 - t) + (b.kerb ?? 0) * t) * ease(width / 1.1);
+    const fill = kerb * ease(edge / 2);
+    const blend = Math.max(fill, weight * (seam ? 1 : ease((edge - 3) / 20)));
+    return h + (goal - h) * blend;
+  };
+}

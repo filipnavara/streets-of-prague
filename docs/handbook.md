@@ -312,9 +312,26 @@ the shoulders agree. A tunnel entrance needs a road meeting a
 high wall across it. Where the survey rolls up both traffic lanes, two
 parallel mapped walls can establish the width of the cutting. A shallow
 bridge ramp can blend into its approach when both sides agree on the step.
+
+Where the hill runs through the asphalt, `src/road-grade.ts` samples the
+inner lanes every metre. It takes the median across the road and averages
+along it, preserving a steady climb. The fitted crossfall is limited to 4%.
+The correction tapers towards junctions and tile edges and blends into
+the verge. A spike confined to a kerb needs a sound centre line and good
+sections on either side. When two parallel carriageways both dive into
+a valley at a bridge end and recover the same height on the far side,
+`src/deck-approach.ts` lifts the approach and the decoded deck together.
+The ground beneath the span stays on its own level.
+
 The player, tile workers and offline street checks share the fitted heights.
 The map files stay unchanged. Use `--banks off` in the road, deck,
 rail or step-edge check to measure the original mesh.
+
+Regenerate both road reports with the same version of
+`scripts/check-road-flatness.mjs` before comparing them. It keeps the
+strongest sample first, then skips neighbours within 40 m for that
+measure on that way. Older reports could merge several peaks along a
+long slope. Use the `terrain-grades` scene to check the ride as well.
 
 To check the geometry the game draws, run
 `node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --compare`.
