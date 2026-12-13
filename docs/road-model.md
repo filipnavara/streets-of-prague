@@ -377,3 +377,35 @@ and uses the approach railings to estimate a 4.5 m deck. The landing heights fol
 the map at each end. Both sides of the path cross the raised landing so its corners
 stay clear of automatic parapets. The two tiles share a centre line for the deck,
 its collision mask, the painted panels and the direction markings.
+
+## Footbridge and cycle bridge entrances
+
+Tile assembly keeps the path axes and terminal nodes from the terrain layer in
+`pathBridges` (`pipeline/path_bridges.py`). A cycling route can be missing from
+the pedestrian graph. Shared nodes on a single level and tile cuts do not create
+new entrances. Reassemble a map with tagged terrain ways to pick up the fields.
+Older maps without them keep their previous behaviour.
+
+`src/map/pathBridges.ts` measures each opening across the deck. Near a shared
+carriageway the nearer edge limits the width. The ground eases onto the deck
+only where the approach returns to within 60 cm of its height. Stairs, deep
+drops and existing bespoke approaches keep their own profiles. The same
+landing guides the collision grid and the visible guard rails. A roof above
+a connected footpath can leave the approach open, as at K Barrandovu.
+
+Run the two checks on the same assembled map. The baseline ignores the new
+landing fits. For a test build, `--overlay DIR` reads updated tile JSON from
+`DIR/praha_now/tiles` and uses the original heights and meshes.
+
+```sh
+node scripts/check-path-bridges.mjs --baseline --save /tmp/path-before.json
+node scripts/check-path-bridges.mjs --against /tmp/path-before.json --save /tmp/path-after.json
+```
+
+The check counts terminal ends of mapped ways. It flags transverse collision
+edges near deck height, including the subset with visible parapets, height
+changes over 50 cm at a join or in the first five metres, and approaches
+without nearby mapped paving or a connecting walk edge. A flag calls for a
+look in the game. Angled routes, steps and quays beneath the deck can all
+trigger one. The report lists missing deck samples and tile-edge truncation
+separately. It does not simulate player movement or test all scenery collisions.

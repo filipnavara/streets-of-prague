@@ -148,7 +148,8 @@ export function buildBuildings(data: BuildingTile) {
     // so a row of them isn't all flat.
     const small = ['kiosk', 'roof'].includes(b.kind)
       || (['garage', 'shed', 'service'].includes(b.kind) && hash(b.id + 'roof') < 0.5);
-    const eaves = isWall ? 5 : boat ? b.minh + Math.min(BOAT_MAX, Math.max(2.4, b.h - b.minh)) : Math.max(b.h, b.minh + 3);
+    const canopy = b.kind === 'roof' && b.minh >= 3;
+    const eaves = isWall ? 5 : boat ? b.minh + Math.min(BOAT_MAX, Math.max(2.4, b.h - b.minh)) : Math.max(b.h, b.minh + (canopy ? .3 : 3));
     const base = isWall ? 0 : b.minh;
 
     cWall.set(WALLS[Math.floor(hv * WALLS.length)]);
@@ -202,8 +203,12 @@ export function buildBuildings(data: BuildingTile) {
       const finish = flatFinish(b, hv);
       const flatCol = isWall ? cWall : boat || b.cover === 'slate' ? cRoof
         : tmp.set(finish.colour).offsetHSL(0, 0, (hash(b.id) - 0.5) * 0.04);
+      const faces = THREE.ShapeUtils.triangulateShape(pts, holes);
+      if (canopy) for (const [i, j, k] of faces) {
+        tri([...all[i], base], [...all[j], base], [...all[k], base], dark, [0, 0, -1]);
+      }
       const start = pos.length / 3;
-      for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts, holes)) {
+      for (const [i, j, k] of faces) {
         tri([...all[i], eaves], [...all[j], eaves], [...all[k], eaves], flatCol, [0, 0, 1]);
       }
       const end = pos.length / 3;

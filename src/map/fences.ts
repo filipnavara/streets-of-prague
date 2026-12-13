@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { StepEdge } from '../stepEdges.ts';
 import type { Point2 } from './geo.ts';
 import { HEDGE_SEASON } from '../groundSeason.ts';
 import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chainMaterial, chainSection, railingMaterial, railingSection } from './railings.ts';
@@ -70,7 +71,7 @@ export interface FenceBuffers {
 const ON_TOP = 0.4; // m either side of a railing's line where the ground it stands on is read
 
 export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => number = () => 0,
-  levels?: (level: number) => ((x: number, y: number) => number) | undefined): FenceBuffers {
+  levels?: (level: number) => ((x: number, y: number) => number) | undefined, edges: StepEdge[] = []): FenceBuffers {
   const out = {
     fence: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
     hedge: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
@@ -219,6 +220,12 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
       }
       along += len;
     }
+  }
+  // Permanent landing rails share the metalwork mesh. The step already
+  // stops the player, so these get no breakable fence section.
+  for (const e of edges) if (e.railing) {
+    const dx = .1*e.nx, dy = .1*e.ny;
+    railingSection(out.railing, e.a[0]+dx, e.a[1]+dy, e.ha, e.b[0]+dx, e.b[1]+dy, e.hb, 1.05, 1);
   }
   const pack = (m: { pos: number[]; nor: number[]; uv: number[] }) =>
     ({ position: new Float32Array(m.pos), normal: new Float32Array(m.nor), uv: new Float32Array(m.uv) });

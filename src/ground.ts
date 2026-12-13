@@ -25,6 +25,8 @@ import { LAID_PATTERNS, layingAngles } from './laying.ts';
 import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
+  pathBridges?: import('./map/pathBridges.ts').PathBridge[];
+  landings?: import('./map/pathBridges.ts').Landing[];
   areas: Record<string, Polygons | undefined>;
   roads: Record<string, Polygons | undefined>;
   rails: { kind: string; pts: Point2[] }[];
@@ -905,8 +907,14 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         // corners 2 m apart, and the ground under it showed in a line.)
         const deckMax = groundMax;
         if (l.deckSurface) { flatMax = deckMax; groundMax = Math.min(deckMax, DECK_FINE); }
+        const paths = d.pathBridges?.filter(p => p.level === l.level) ?? [];
+        const openings = (d.landings ?? []).filter(a => a.level === l.level).map(a => ({
+          pts: [[a.x-a.dx,a.y-a.dy],[a.x+2*a.dx,a.y+2*a.dy]] as Point2[], width: 2*a.half+.5
+        }));
+        const footOnly = !l.roads && !stone && !l.deckSurface && !railway.has(l.level) && !tramsOn.has(k) && !paintOn.has(k);
         upper.push(...deckSlab(ordinary, box, masks[k], H, T, l.level, stone, l.deckSurface,
-          [...(paintOn.get(k) || []), ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))], ends));
+          [...(paintOn.get(k) || []), ...openings, ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))],
+          ends, footOnly ? paths.map(p => p.pts) : []));
         groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off + DECK_FLOAT * lift; };
         upper.push(...deckLayers(ordinary, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
         groundMax = deckMax; flatMax = 0;
@@ -1240,7 +1248,7 @@ const RAIL_W = 0.42, PLINTH = 0.2, RAIL = 0.8, BALUSTER = 0.3, PILLAR = 3.2, BAL
 // A bridge level as a solid slab: its surface, the edge below it and a parapet along
 // every open side (a balustrade, with `stone`).
 function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface,
-  streets: { pts: Point2[]; width: number }[] = [], ends: DeckEnd[] = []): GroundLayer[] {
+  streets: { pts: Point2[]; width: number }[] = [], ends: DeckEnd[] = [], paths: Point2[][] = []): GroundLayer[] {
   const q = quads(true);
   // Whether a side of the deck runs across a street or a tram track on it, which carries
   // on past it: the deck's end there, whatever the ground under it does. A low lip with
@@ -1333,7 +1341,14 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     if (across(a, b) || (surveyed && levelOut(a, b, ha, hb, ox, oy))) return end(a, b, ha, hb, ox, oy);
     if (!stone) {
       // (Or a little further in: IPR's outline reaches a metre or two past the verges on it.)
-      const rail = [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
+      const mx = (a[0]+b[0])/2, my = (a[1]+b[1])/2;
+      const besidePath = paths.some(line => line.some((p,i) => {
+        const r = line[i+1];
+        if (!r || segDist(mx,my,p,r) > 3.6) return false;
+        const dx = r[0]-p[0], dy = r[1]-p[1];
+        return Math.abs(dx*ox+dy*oy) < .45*Math.hypot(dx,dy);
+      }));
+      const rail = besidePath || [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
       const cap = rail ? .16 : PARAPET;
       const ia = [a[0] - ox * PARAPET_W, a[1] - oy * PARAPET_W], ib = [b[0] - ox * PARAPET_W, b[1] - oy * PARAPET_W];
       q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb + cap, -b[1]], [a[0], ha + cap, -a[1]], out);

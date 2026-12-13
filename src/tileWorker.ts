@@ -1,4 +1,5 @@
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
+import { withLandings } from './map/pathBridges.ts';
 import { withBridgeWalk } from './map/bridgeWalk.ts';
 import { openPassages } from './map/passageOpenings.ts';
 import { passageLining } from './map/passageLining.ts';
@@ -96,7 +97,8 @@ function groundAt(g: HeightGrid | null) {
   const own = g.tin ? tinSampler(g.tin, ref, base).sample : base;
   const profiled = withRoadProfile(withRamps(own, g.ramps, ref), g.roadProfile, ref);
   const road = withRoadSurfaces(profiled, g.roadSurfaces, ref, g.roadSurfaces ? terraceAt(g.terraces) : null);
-  return withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
+  const surface = withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
+  return withLandings(surface, g.landings);
 }
 
 function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJobs['roofs']): BuildingArrays {
@@ -453,7 +455,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     if (!onLevel.has(level)) { const g = levelHeights?.find(l => l.level === level); if (g) onLevel.set(level, groundAt(g.heights)); }
     return onLevel.get(level);
   };
-  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt, levelAt);
+  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt, levelAt, edges);
   const sheds = shedArrays(data.sheds, hAt);
   const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
@@ -604,6 +606,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         if (ground?.underpass) boxes.push(ground.underpass.box);
         if (ground?.stepLines) d.channelBanks = ground.stepLines.filter(l => l.channel)
           .map(l => l.pts.map(([x, y]): [number, number] => [x, y]));
+        d.landings = ground?.landings;
         const result = groundLayers(d, {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
           roadSurfaceBoxes: boxes.length ? boxes : undefined,
