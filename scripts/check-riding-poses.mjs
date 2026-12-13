@@ -4,15 +4,17 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import { glbSkeleton } from '../assets/rocketbox/format.mjs';
 import { AVATARS, readClips } from '../src/rocketboxClips.ts';
+import { PEDAL, PEG, pedalPitch } from '../src/ridingFeet.ts';
 
 const bytes=fs.readFileSync(new URL('../public/rocketbox/actions.bin',import.meta.url));
 const library=readClips(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
-let maxHand=0, maxBlend=0, maxFoot=0;
+let maxHand=0, maxBlend=0, maxFoot=0, maxFlex=0;
 for (const [name,sex] of AVATARS) {
   const {root}=glbSkeleton(new URL('../public/rocketbox/'+name+'.glb',import.meta.url));
   root.rotation.y=Math.PI/2;
   const height=root.getObjectByName('Bip01').position.y;
   const position=n=>root.getObjectByName(n).getWorldPosition(new THREE.Vector3());
+  const neutral=new Map(['L','R'].map(s=>[s,root.getObjectByName('Bip01_'+s+'_Foot').quaternion.clone()]));
   for (const vehicle of ['bike','moto']) {
     const bike=vehicle==='bike', mixer=new THREE.AnimationMixer(root);
     const [ride,stand]=['','Stand'].map(suffix=>{
@@ -43,6 +45,12 @@ for (const [name,sex] of AVATARS) {
           assert(Math.hypot(offset.x,offset.y)<.05 && (f===0
             ? offset.x<-.01 && axis.x>.5 : offset.x>.015 && axis.x<-.25),`Digit ${f}: ${where}`);
         }
+        // A contact point can stay put even as the instep folds onto the
+        // shin. Limit the ankle's total rotation relative to the calf.
+        const foot=root.getObjectByName(n+'Foot');
+        const flex=foot.quaternion.angleTo(neutral.get(side));
+        maxFlex=Math.max(maxFlex,flex);
+        assert(flex<.56,'Bent ankle: '+where);
         // The left shoe is between the pedal or peg and the ground during the blend.
         if (down===.5) {
           maxBlend=Math.max(maxBlend,error);
@@ -50,10 +58,17 @@ for (const [name,sex] of AVATARS) {
           continue;
         }
         const angle=Math.PI/2-2*Math.PI*phase+(sign<0?Math.PI:0);
-        const sole=position(n+'Foot').lerp(position(n+'Toe0'),.55);
-        const target=bike?new THREE.Vector3(-.03+.17*Math.cos(angle),.345+.17*Math.sin(angle),-sign*.11)
-                         :new THREE.Vector3(-.12,.425,-sign*.19);
-        if (down && sign===1) target.set(bike?-.035:-.20,.045,bike?-.255:-.30);
+        const planted=down && sign===1;
+        const pitch=planted ? 0 : bike ? pedalPitch(angle,down) : PEG.pitch;
+        const target=bike?new THREE.Vector3(PEDAL.x+PEDAL.crank*Math.cos(angle),PEDAL.y+PEDAL.crank*Math.sin(angle),-sign*PEDAL.z)
+                         :new THREE.Vector3(PEG.x,PEG.y,-sign*PEG.z);
+        const normal=new THREE.Vector3(-Math.sin(pitch),Math.cos(pitch),0);
+        if (planted) target.set(bike?-.055:-.19,0,bike?-.255:-.30);
+        else target.addScaledVector(normal,bike ? PEDAL.halfHeight : PEG.radius);
+        // In the shoe's local centimetres X points down and Y forward.
+        const sole=foot.localToWorld(new THREE.Vector3(10,planted ? 0 : bike ? (down ? 6.5 : 10.5) : 7.5,0));
+        const up=new THREE.Vector3(-1,0,0).transformDirection(foot.matrixWorld);
+        assert(up.angleTo(normal)<.05,'Shoe tilted off support: '+where);
         maxHand=Math.max(maxHand,error); maxFoot=Math.max(maxFoot,sole.distanceTo(target));
         assert(error<.008 && sole.distanceTo(target)<.009,where);
       }
@@ -62,4 +77,4 @@ for (const [name,sex] of AVATARS) {
   }
 }
 const mm=v=>(v*1000).toFixed(1)+' mm';
-console.log(`All ${AVATARS.length} riding rigs: worst knuckle error ${mm(maxHand)}, mid-transition ${mm(maxBlend)}, shoe error ${mm(maxFoot)}.`);
+console.log(`All ${AVATARS.length} riding rigs: worst knuckle error ${mm(maxHand)}, mid-transition ${mm(maxBlend)}, sole error ${mm(maxFoot)}, max ankle rotation ${THREE.MathUtils.radToDeg(maxFlex).toFixed(1)} degrees.`);

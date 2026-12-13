@@ -2,6 +2,7 @@
 // hold the grips and the balls of the feet follow the cranks or rest on pegs.
 import * as T from 'three';
 import { glbSkeleton } from './format.mjs';
+import { PEDAL, PEG, pedalPitch } from '../../src/ridingFeet.ts';
 
 const point = bone => bone.getWorldPosition(new T.Vector3());
 const rotation = bone => bone.getWorldQuaternion(new T.Quaternion());
@@ -85,7 +86,13 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
         fingers.push({digit,direction});
       }
       joints.push(wrist);
-      return {get,sign,wristAt,wrist,orient,fingers};
+      // The toe joint is near the floor, about 10 cm below the ankle.
+      // Preserve the flat shoe in the bind pose and undo its outward yaw.
+      const ankle=get('Foot'), toe=point(get('Toe0')).sub(point(ankle));
+      const flat=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),Math.atan2(toe.z,toe.x))
+        .multiply(rotation(ankle));
+      const depth=point(ankle).y;
+      return {get,sign,wristAt,wrist,orient,fingers,ankle,flat,depth};
     });
     const rests=joints.map(b=>b.quaternion.clone()), keys=joints.map(()=>[]), pos=[];
     for (let frame=0;frame<frames;frame++) {
@@ -99,7 +106,7 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
         const seat=bike?new T.Vector3(-.23,.975,0):new T.Vector3(-.17,.93,0);
         // A cyclist moves forward off the saddle when stopping. On the
         // motorbike the rider shifts to the left edge of the wider seat.
-        if (stopped) seat.set(bike ? -.065 : -.20, bike ? .84 : .835, bike ? -.035 : -.08);
+        if (stopped) seat.set(bike ? -.085 : -.20, bike ? .874 : .835, bike ? -.035 : -.08);
         restOffset.copy(seat).sub(at);
       }
       hips.position.copy(hips.parent.worldToLocal(at.add(restOffset)));
@@ -122,7 +129,7 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
         lean(hi);
       }
       turn(neck,neckTurn);
-      for (const {get,sign,wristAt,wrist,orient,fingers} of sides) {
+      for (const {get,sign,wristAt,wrist,orient,fingers,ankle,flat,depth} of sides) {
         arm(get('UpperArm'),get('Forearm'),wrist,wristAt,sign);
         turn(wrist,orient);
         for (const {digit,direction} of fingers) {
@@ -132,19 +139,22 @@ export function fittedRidingClips(mode, fps, positions, names, rotations, asset)
           const axis=new T.Vector3(1,0,0).applyQuaternion(q);
           turn(digit,new T.Quaternion().setFromUnitVectors(axis,direction).multiply(q));
         }
-        const ankle=get('Foot'), toe=get('Toe0'), footTurn=rotation(ankle);
         const phase=Math.PI/2-2*Math.PI*frame/(frames-1)+(sign<0?Math.PI:0);
-        const pedal=bike?new T.Vector3(-.03+.17*Math.cos(phase),.30+.17*Math.sin(phase),-sign*.11)
-                        :new T.Vector3(-.12,.38,-sign*.19);
-        const sole=point(toe).sub(point(ankle)).multiplyScalar(.55);
-        if (stopped && sign===1) pedal.set(bike ? -.035 : -.20,0,-(bike ? .255 : .30));
-        if (bike || (stopped && sign===1)) {
-          const pitch=stopped && sign===1 ? -.14 : -.12-.43*(1-Math.sin(phase))*.5;
-          const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),pitch-Math.atan2(sole.y,sole.x));
-          sole.applyQuaternion(tilt); footTurn.premultiply(tilt);
-        }
-        leg(get('Thigh'),get('Calf'),ankle,pedal.add(new T.Vector3(0,.045,0)).sub(sole));
-        turn(ankle,footTurn);
+        const planted=stopped && sign===1;
+        const support=planted ? new T.Vector3(bike ? -.055 : -.19,0,bike ? -.255 : -.30)
+          : bike ? new T.Vector3(PEDAL.x+PEDAL.crank*Math.cos(phase),PEDAL.y+PEDAL.crank*Math.sin(phase),-sign*PEDAL.z)
+          : new T.Vector3(PEG.x,PEG.y,-sign*PEG.z);
+        const pitch=planted ? 0 : bike ? pedalPitch(phase,Number(stopped)) : PEG.pitch;
+        const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),pitch);
+        // Solve back from the load-bearing surface under the forefoot.
+        // At rest place the heel under the hip and the entire sole flat.
+        const lift=planted ? 0 : bike ? PEDAL.halfHeight : PEG.radius;
+        // As the rider moves forward off the saddle, the right shoe
+        // slides forward so the arch bears the weight on the pedal.
+        const reach=bike ? (stopped ? .065 : .105) : .075;
+        const offset=new T.Vector3(planted ? 0 : -reach,depth+lift,0);
+        leg(get('Thigh'),get('Calf'),ankle,support.add(offset.applyQuaternion(tilt)));
+        turn(ankle,tilt.multiply(flat));
       }
       pos.push(...hips.position.clone().divideScalar(height).toArray());
       joints.forEach((b,i)=>{

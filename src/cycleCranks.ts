@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { sendInstances } from './gpu.ts';
 import { mirrored } from './mirror.ts';
+import { PEDAL, pedalPitch } from './ridingFeet.ts';
 
 // The contact points in assets/figures/build.py, expressed in the bicycle's
 // metre frame (+X forward, Y up). The same phase drives the fitted rider.
@@ -35,15 +36,17 @@ export class CycleCranks {
     return mesh;
   }
 
-  add(frame: THREE.Matrix4, phase: number, scale: number) {
-    const angle = Math.PI/2 - 2*Math.PI*phase, x = .17*Math.cos(angle), y = .17*Math.sin(angle);
+  add(frame: THREE.Matrix4, phase: number, scale: number, footDown: number) {
+    const angle = Math.PI/2 - 2*Math.PI*phase, x = PEDAL.crank*Math.cos(angle), y = PEDAL.crank*Math.sin(angle);
     for (let side=1; side>=-1; side-=2) {
       const mesh = this.pair();
-      this.local.makeRotationZ(angle).scale(this.size.set(.17*scale,.021*scale,.019*scale));
-      this.local.setPosition((-.03+side*x*.5)*scale,(.30+side*y*.5)*scale,-side*.075*scale);
+      this.local.makeRotationZ(angle).scale(this.size.set(PEDAL.crank*scale,.021*scale,.019*scale));
+      this.local.setPosition((PEDAL.x+side*x*.5)*scale,(PEDAL.y+side*y*.5)*scale,-side*.075*scale);
       mesh.setMatrixAt(this.used++ % PAGE,this.world.multiplyMatrices(frame,this.local));
-      this.local.makeScale(.084*scale,.020*scale,.075*scale);
-      this.local.setPosition((-.03+side*x)*scale,(.30+side*y)*scale,-side*.11*scale);
+      const pitch = side<0 ? pedalPitch(angle+Math.PI,footDown) : pedalPitch(angle);
+      this.local.makeRotationZ(pitch)
+        .scale(this.size.set(.084*scale,2*PEDAL.halfHeight*scale,.108*scale));
+      this.local.setPosition((PEDAL.x+side*x)*scale,(PEDAL.y+side*y)*scale,-side*PEDAL.z*scale);
       mesh.setMatrixAt(this.used++ % PAGE,this.world.multiplyMatrices(frame,this.local));
     }
   }

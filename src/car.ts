@@ -2560,7 +2560,7 @@ export class CarPool {
         if (c.rider && this.ride(c,riders,d.matrix,dt,streetView)) riders++;
         if (c.two && roll) {
           const parts = this.cranks ??= new CycleCranks(this.scene);
-          if (c.two === 'bike') parts.add(d.matrix,c.anim ? c.anim.t/c.anim.duration : .25,FIGURE_SIZE.value);
+          if (c.two === 'bike') parts.add(d.matrix,c.anim ? c.anim.t/c.anim.duration : .25,FIGURE_SIZE.value,c.rider && c.anim ? c.anim.footDown : 0);
           if (!c.rider && !c.tipped && c.speed < .3) parts.stand(d.matrix,c.lean,FIGURE_SIZE.value,c.two === 'moto');
         }
         const ref = c.line?.ref.trim();

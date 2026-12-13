@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { loftSections, strut, tint, type Point3 } from './vehicleFittings.ts';
 import { letteringGeometry } from './vehicleLettering.ts';
 import { SCALE } from './figures.ts';
+import { PEG } from './ridingFeet.ts';
 
 // Metres, +X forward, +Y up, +Z right. These axles, cranks, seats and grips
 // match the overhead figures and the fitted clips in assets/rocketbox/riding.mjs.
@@ -306,9 +307,9 @@ function roadster(k: Kit) {
     rod([rear,y,s*.077],[rear,y,s*.134],.023,alloy);
     rod([-.68,.344,z],[-.26,.389,z],.013,steel);
     rod([-.741,.857,s*.108],[-.526,.847,s*.137],.013,steel);
-    rod([-.12,.38,z],[-.12,.38,s*.227],.015,alloy);
-    rod([-.12,.38,s*.156],[-.12,.38,s*.222],.019,black);
-    rod([-.218,.465,z],[-.12,.38,s*.156],.018,alloy);
+    rod([PEG.x,PEG.y,z],[PEG.x,PEG.y,s*(PEG.z+.046)],.015,alloy);
+    rod([PEG.x,PEG.y,s*(PEG.z-.041)],[PEG.x,PEG.y,s*(PEG.z+.041)],PEG.radius,black);
+    rod([-.218,.465,z],[PEG.x,PEG.y,s*.156],.018,alloy);
     rod([-.23,.46,z],[-.357,.486,s*.185],.011,steel);
     rod([-.357,.486,s*.185],[-.357,.486,s*.228],.014,black);
     // Inverted fork, seals and a cast axle lug.

@@ -1,6 +1,7 @@
 import { Matrix4, Vector3, type Object3D, type Scene, type SkinnedMesh, type InstancedMesh } from 'three';
 import { CarPool, type Car } from '../src/car.ts';
 import { SCALE } from '../src/figures.ts';
+import { PEDAL, PEG, pedalPitch } from '../src/ridingFeet.ts';
 import type { Walker } from '../src/people.ts';
 import type { Scenario } from '../src/testkit.ts';
 
@@ -35,6 +36,7 @@ export default {
       const identity=skin(player);
       let mounted=player;
       const contact=(side:string,bone:string)=>mounted.getObjectByName('Bip01_'+side+'_'+bone)!.getWorldPosition(new Vector3());
+      const soleAt=(side:string,cm:number)=>mounted.getObjectByName('Bip01_'+side+'_Foot')!.localToWorld(new Vector3(10,cm,0));
       for (const kind of ['bike','moto'] as const) {
         const bike=kind==='bike', c=await t.drive(kind), [x,y]=t.toLocal(square);
         Object.assign(c,{x,y,h:0,vx:0,vy:0,w:0,level:0});
@@ -42,8 +44,9 @@ export default {
         const current=nearby(c.x,c.y);
         if (!t.check(kind+' keeps the walking avatar on the saddle',!!current && skin(current)===identity) || !current) return;
         mounted=current;
-        const stopped=contact('L','Foot').lerp(contact('L','Toe0'),.55).applyMatrix4(frame(c));
-        t.check(kind+' balances on a planted shoe at rest',Math.abs(stopped.y-.045)<.025,{shoeHeight:stopped.y});
+        const rest=frame(c);
+        const heel=soleAt('L',0).applyMatrix4(rest), toe=soleAt('L',14).applyMatrix4(rest);
+        t.check(kind+' balances on a flat shoe at rest',Math.max(Math.abs(heel.y),Math.abs(toe.y))<.015,{heel:heel.y,toe:toe.y});
         t.push(bike?14:20,90);
         for (let i=0;i<32;i++) await step(.45);
         const start=c.anim!.t;
@@ -53,17 +56,20 @@ export default {
           const inverse=frame(c), theta=Math.PI/2-2*Math.PI*c.anim!.t/c.anim!.duration;
           for (const [side,sign] of [['L',1],['R',-1]] as const) {
             const knuckle=contact(side,'Finger2').applyMatrix4(inverse);
-            const sole=contact(side,'Foot').lerp(contact(side,'Toe0'),.55).applyMatrix4(inverse);
-            const target=bike?new Vector3(-.03+sign*.17*Math.cos(theta),.345+sign*.17*Math.sin(theta),-sign*.11):new Vector3(-.12,.425,-sign*.19);
+            const sole=soleAt(side,bike ? 10.5 : 7.5).applyMatrix4(inverse);
+            const angle=theta+(sign<0 ? Math.PI : 0), pitch=bike ? pedalPitch(angle) : PEG.pitch;
+            const target=bike?new Vector3(PEDAL.x+PEDAL.crank*Math.cos(angle),PEDAL.y+PEDAL.crank*Math.sin(angle),-sign*PEDAL.z)
+              :new Vector3(PEG.x,PEG.y,-sign*PEG.z);
+            target.addScaledVector(new Vector3(-Math.sin(pitch),Math.cos(pitch),0),bike ? PEDAL.halfHeight : PEG.radius);
             footError=Math.max(footError,sole.distanceTo(target));
             handError=Math.max(handError,knuckle.distanceTo(bike?new Vector3(.379,1.063,-sign*.245):new Vector3(.339,1.055,-sign*.32)));
           }
         }
         t.check(kind+' advances the riding clip',c.anim!.t-start>.25);
-        t.check(kind+' keeps palms and shoes on the vehicle through a turn',handError<.02 && footError<.04,{handError,footError});
+        t.check(kind+' keeps palms and shoes on the vehicle through a turn',handError<.02 && footError<.012,{handError,footError});
         if (bike) {
           const inverse=frame(c), theta=Math.PI/2-2*Math.PI*c.anim!.t/c.anim!.duration;
-          const target=new Vector3(-.03+.17*Math.cos(theta),.30+.17*Math.sin(theta),-.11);
+          const target=new Vector3(PEDAL.x+PEDAL.crank*Math.cos(theta),PEDAL.y+PEDAL.crank*Math.sin(theta),-PEDAL.z);
           let nearest=Infinity;
           g.scene.traverseVisible(o=>{
             if (o.name!=='Bicycle cranks and pedals') return;
