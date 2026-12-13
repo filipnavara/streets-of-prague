@@ -9,9 +9,10 @@ import type { TinMesh } from './tin.ts';
 type Read = (x: number, y: number, side?: number | boolean) => number;
 type Way = Pick<RawStreetEdge, 'pts'> & Partial<RawStreetEdge>;
 interface Grid { h: Float32Array; near: Uint8Array; stride: number; tri: Int32Array }
-interface Station { x: number; y: number; h: number; slope: number; weight: number; shoulder: number; kerb?: number; spur?: number }
+interface Station { x: number; y: number; h: number; slope: number; weight: number; shoulder: number; verge?: number; downhill?: number; bend?: number; kerb?: number; spur?: number }
 interface Strip { left: number; right: number; seam: boolean; line: Station[] }
-export interface RoadGrade { box: Bounds; strips: Strip[]; protected?: Polygons }
+interface BankCrossing { x: number; y: number; dx: number; dy: number; sign: number; h: number }
+export interface RoadGrade { crossings?: BankCrossing[]; box: Bounds; strips: Strip[]; protected?: Polygons }
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
 const ease = (u: number) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
 
@@ -59,7 +60,7 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     return h[i + stride * j];
   };
   const under = onPolygons(decks?.flatMap(d => d.kind === 'bridge' ? d.polys ?? [] : []) ?? []);
-  const strips: Strip[] = [], seen = new Set<string>();
+  const crossings: BankCrossing[] = [], strips: Strip[] = [], seen = new Set<string>();
   for (const e of ways) {
     if (!e.id || !e.width || e.level || e.bridge || e.tunnel || e.width < 3 || e.width > 16) continue;
     const key = [e.u, e.v].sort().join('>') + '>' + e.id.split('>')[2];
@@ -71,7 +72,14 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     // The metre raster used for relief is a cheap rejection test. Confirm
     // rough sections against the actual mesh before changing anything.
     const inset = Math.min(left, right) - .55;
-    if (inset < .8 || !out.some(({ x, y, dx, dy }, i) => {
+    // A one-way lane can be much narrower than its nominal road width.
+    // The survey may start climbing between its measured and nominal edges.
+    const narrow = e.oneway && !e.levels && half >= 3 && half <= 4.5 && Math.min(left, right) < .75 * half;
+    if (inset < .8) continue;
+    if (narrow) bankCrossings(crossings, e, half, box, read, ref, ways, tracks);
+    const bank = narrow &&
+      out.some(({ x, y, dx, dy }) => Math.abs(sample(x - dy * half, y + dx * half) - sample(x + dy * half, y - dx * half)) > 1);
+    if (!bank && !out.some(({ x, y, dx, dy }, i) => {
       const a = sample(x - dy * inset, y + dx * inset), b = sample(x + dy * inset, y - dx * inset);
       // At a bend the outer edge can skip over a whole raster cell.
       const prev = out[i - 1];
@@ -114,7 +122,7 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
       if (Math.abs((a + b) / 2) > .45) kink = true;
       if (Math.min(a, b) > .42 && a + b > 1.25) dips.push(i);
     }
-    if (!kink && !profile.some(p => p.bad || p.spread > .45)) continue;
+    if (!bank && !kink && !profile.some(p => p.bad || p.spread > .45)) continue;
     // No blending across a separate carriageway, railway or a marked
     // break in the ground. Keep the original approaches to junctions.
     const obstacles = [...ways.filter(w => w !== e && !(w.u === e.v && w.v === e.u) && !w.level && !w.tunnel && !w.bridge),
@@ -154,12 +162,18 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     const { line, seam } = smooth(profile, box, read, half, length, clear, shoulders);
     repairKerbs(line, profile, half, length, box, read, ref, under, obstacles, tile.walk);
     localGrade(line, profile, left, right, length, box, read, ref, obstacles, under);
+    bendGrade(line, profile, clear, half, box);
+    smoothEdges(line, profile, clear, left, right, box, read);
+    if (bank) bankShoulders(line, profile, half, box, read, ref, (x, y) => {
+      const id = Math.round(y - y0) * stride + Math.round(x - x0);
+      return x < x0 || y < y0 || x > x1 || y > y1 || !!(near[id] || labels[tri[id]] || under(x, y));
+    }, obstacles);
     roundKinks(line, profile, clear, half, box);
     repairDips(line, profile, dips, clear, half, box);
     if (e.levels) joinDeck(line, profile, e.levels, half, box, under, decks, heights, ref);
-    if (line.some(p => p.weight > 0 || p.kerb)) strips.push({ line, left, right, seam });
+    if (line.some(p => p.weight > 0 || p.kerb || p.verge)) strips.push({ line, left, right, seam });
   }
-  if (strips.length) return { box, strips, protected: terraces?.flatMap(t => t.polys) };
+  if (strips.length || crossings.length) return { box, strips, crossings, protected: terraces?.flatMap(t => t.polys) };
 }
 
 // The broad fit fades well before an obstacle. A sound middle can
@@ -218,6 +232,124 @@ function localGrade(line: Station[], profile: Section[], left: number, right: nu
     reach[i] = Math.min(reach[i], reach[i + 1] + 1);
     const p = line[i], weight = Math.min(targets[i], reach[i] / 13);
     if (weight > (p.kerb ?? 0) && !p.spur) p.kerb = weight;
+  }
+}
+
+// A taper to the original boundary would leave a ridge across the kerb.
+// For near-perpendicular crossings both tiles can recover the same section
+// using only the shared segment and samples on the boundary itself.
+function bankCrossings(out: BankCrossing[], road: Way, half: number, box: Bounds, read: Read, ref: number,
+  ways: Way[], tracks: Way[] = []) {
+  const { pts } = road;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = pts[i - 1], [u, v] = pts[i], len = Math.hypot(u - a, v - b);
+    const dx = (u - a) / len, dy = (v - b) / len;
+    for (let k = 0; k < 4; k++) {
+      const horizontal = k % 2, normal = horizontal ? dy : dx;
+      if (Math.abs(normal) < .95) continue;
+      const s = (box[k] - (horizontal ? b : a)) / normal;
+      if (s < 12 || len - s < 12) continue;
+      const x = horizontal ? a + dx * s : box[k], y = horizontal ? box[k] : b + dy * s;
+      if ((horizontal ? Math.min(x - box[0], box[2] - x) : Math.min(y - box[1], box[3] - y)) < 12) continue;
+      // A neighbouring route is shared evidence only if it crosses this edge too.
+      const adjacent = (w: Way) => w !== road && w.pts.some((pt, j) => j &&
+        (pt[horizontal] - box[k]) * (w.pts[j - 1][horizontal] - box[k]) <= 0 &&
+        segDist(x, y, w.pts[j - 1], pt) < 8 + (w.width ?? 3) / 2);
+      if (ways.some(adjacent) || tracks.some(adjacent)) continue;
+      const at = (d: number) => horizontal ? read(x - d / dy, y) : read(x, y + d / dx);
+      const h = at(0);
+      for (const sign of [-1, 1]) {
+        const rise = at(sign * half) - h, top = at(sign * (half + 2)) - h;
+        if (rise > 1 && top >= rise && top < 4 && Math.abs(at(-sign * half) - h) < .5 &&
+            Math.abs(at(-1) - h) < .15 && Math.abs(at(1) - h) < .15)
+          out.push({ x, y, dx, dy, sign, h: h + ref });
+      }
+    }
+  }
+}
+
+// A side street can join below a continuous bank. Check the uphill side
+// separately there, leaving the intersecting lane at its original height.
+function bankShoulders(line: Station[], profile: Section[], half: number,
+  box: Bounds, read: Read, ref: number, blocked: Inside, obstacles: Way[]) {
+  const open = (p: Section, sign: number) => {
+    const x = p.x - sign * p.dy * (half + 1), y = p.y + sign * p.dx * (half + 1);
+    for (let k = 0; k <= 8; k++)
+      if (blocked(p.x - sign * p.dy * k, p.y + sign * p.dx * k)) return false;
+    return !obstacles.some(w => w.pts.some((pt, j) => j &&
+      segDist(x, y, w.pts[j - 1], pt) < (w.width ?? 3) / 2 + .4));
+  };
+  for (const sign of [-1, 1]) {
+    let start = 0;
+    for (let i = 0; i <= profile.length; i++) {
+      const p = profile[i], prev = profile[i - 1];
+      if (p && Math.abs(line[i].h - p.mid) < .15 &&
+          Math.min(p.x - box[0], p.y - box[1], box[2] - p.x, box[3] - p.y) > 3 &&
+          (!prev || p.dx * prev.dx + p.dy * prev.dy > .995)) {
+        const rise = (d: number) => read(p.x - d * p.dy, p.y + d * p.dx) + ref - p.mid;
+        const top = rise(sign * (half + 2));
+        if (top > 1 && top < 4 && rise(sign * half) > .35 && Math.abs(rise(sign)) < .2 &&
+            Math.abs(rise(-sign)) < .2 && Math.abs(rise(-sign * half)) < .8 && open(p, sign)) continue;
+      }
+      if (i - start >= 14) {
+        const clear = profile.slice(start, i).map(p => open(p, -sign));
+        for (let j = start; j < i; j++) {
+          const q = line[j];
+          const fade = Math.min(start ? j - start + 1 : Infinity, i < line.length ? i - j : Infinity);
+          q.verge = sign * ease(fade / 6);
+          let room = 5;
+          for (let k = -4; k <= 4; k++) if (!clear[j - start + k]) room = Math.min(room, Math.abs(k));
+          q.downhill = Math.abs(q.verge) * ease(room / 5);
+        }
+      }
+      start = i + 1;
+    }
+  }
+}
+
+// At a sharp turn the nearest point jumps from one leg to the
+// other. Average nearby centre heights by distance in the plane,
+// only where both legs return to an ordinary cross-section.
+function bendGrade(line: Station[], profile: Section[], clear: boolean[], half: number, box: Bounds) {
+  for (let i = 7; i + 7 < profile.length; i++) {
+    const p = profile[i], prev = profile[i - 1];
+    if (p.dx * prev.dx + p.dy * prev.dy > .8) continue;
+    const run = profile.slice(i - 7, i + 8);
+    if (!run.slice(0, 5).some(q => q.spread < .24) || !run.slice(-5).some(q => q.spread < .24)) continue;
+    if (run.some(({ x, y, level, spread }, j) => level || j > 0 && j < 14 && j !== 7 && !clear[i + j - 7] ||
+      spread > 1 || Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < half + 2)) continue;
+    for (let j = i - 6; j <= i + 6; j++) {
+      const r = line[j], w = ease((7 - Math.abs(j - i)) / 6);
+      r.bend = Math.max(r.bend ?? 0, w);
+      r.kerb = Math.max(r.kerb ?? 0, w);
+    }
+  }
+}
+
+// A short ridge in a single wheel path can sit on an otherwise
+// steady climb. Compare each edge with its own chord, including
+// the half metre between sections where a triangle can slip through.
+function smoothEdges(line: Station[], profile: Section[], clear: boolean[], left: number, right: number, box: Bounds, read: Read) {
+  const half = Math.max(left, right);
+  for (let i = 4; i + 4 < profile.length; i++) {
+    const p = profile[i];
+    if (!clear[i] || p.spread < .24 || line[i].kerb || line[i].weight > .9) continue;
+    const run = profile.slice(i - 4, i + 5);
+    if (run.some(({ x, y, mid, spread }, j) => !clear[i + j - 4] || spread > 1.65 ||
+      Math.abs(mid - line[i + j - 4].h) > .18 ||
+      Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < half + 1)) continue;
+    const uneven = [left - .65, .65 - right].some(v => {
+      const edge = (s: number) => read(p.x + p.dx * s - p.dy * v, p.y + p.dy * s + p.dx * v);
+      return [0, .5].some(s => Math.abs(edge(s) - (edge(s - 2) + edge(s + 2)) / 2) > .25);
+    });
+    if (!uneven) continue;
+    // Give the outer wheels a longer transition where there is
+    // room. Keep the taper inside the verified clear section.
+    const span = i >= 6 && i + 6 < line.length && clear.slice(i - 6, i + 7).every(Boolean) ? 6 : 4;
+    for (let j = i - span; j <= i + span; j++) {
+      const q = line[j];
+      q.kerb = Math.max(q.kerb ?? 0, ease((span - Math.abs(i - j)) / (span - 1)));
+    }
   }
 }
 
@@ -405,13 +537,13 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
   if (!fit) return raw;
   const [x0, y0, x1, y1] = fit.box;
   const mapped = fit.protected?.length ? onPolygons(fit.protected) : undefined;
-  type Segment = { a: Station; b: Station; dx: number; dy: number; len: number; seam: boolean; left: number; right: number };
+  type Segment = { line: Station[]; i: number; a: Station; b: Station; dx: number; dy: number; len: number; seam: boolean; left: number; right: number };
   const cells = new Map<number, Segment[]>(), cell = (x: number) => Math.floor(x / 6);
   for (const { line, left, right, seam } of fit.strips) for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i], dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
     if (len > 1.01 || len < .01) continue;
-    const seg = { a, b, dx: dx / len, dy: dy / len, len, seam, left, right };
-    const r = Math.max(Math.max(left, right) + Math.max(a.shoulder, b.shoulder), Math.abs(a.spur ?? 0), Math.abs(b.spur ?? 0)) + 1;
+    const seg = { line, i, a, b, dx: dx / len, dy: dy / len, len, seam, left, right };
+    const r = Math.max(Math.max(left, right) + Math.max(a.shoulder, b.shoulder), Math.abs(a.spur ?? 0), Math.abs(b.spur ?? 0), a.verge || b.verge ? 8 : 0) + 1;
     for (let u = cell(a.x - r); u <= cell(a.x + r); u++) for (let v = cell(a.y - r); v <= cell(a.y + r); v++) {
       const key = u * 65536 + v;
       if (!cells.has(key)) cells.set(key, []);
@@ -419,16 +551,25 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
     }
   }
   return (x, y, side = false) => {
-    const h = raw(x, y, side);
+    let h = raw(x, y, side);
     if (side) return h;
     const list = cells.get(cell(x) * 65536 + cell(y));
-    if (!list) return h;
+    if (!list && !fit.crossings?.length) return h;
     let best = Infinity, t = 0, v = 0, offset = 0, shoulder = 0;
     let nearest: Segment | undefined;
     const edge = Math.min(x - x0, y - y0, x1 - x, y1 - y);
-    // The original sample owns the shared boundary, regardless of load order.
+    // Only a fit derived from shared samples may change the boundary.
     // Explicit side zero also owns the foot of a wall on its cut line.
-    if (edge < 1e-5 || (side === false && mapped?.(x, y))) return h;
+    if (side === false && mapped?.(x, y)) return h;
+    if (edge < 12 && fit.crossings) for (const c of fit.crossings) {
+      const px = x - c.x, py = y - c.y, d = c.sign * (py * c.dx - px * c.dy);
+      if (d <= 1 || d >= 8 || Math.abs(px * c.dx + py * c.dy) > 16) continue;
+      // Stay on this tile even for an oblique crossing.
+      const z = Math.abs(c.dx) > Math.abs(c.dy) ? raw(x, c.y + px * c.dy / c.dx) : raw(c.x + py * c.dx / c.dy, y);
+      const target = edge < 1e-5 ? c.h - ref : z;
+      if (target < h) h += (target - h) * ease(d - 1) * ease((8 - d) / 4) * ease((12 - edge) / 6);
+    }
+    if (!list || edge < 1e-5) return h;
     for (const seg of list) {
       const { a, b, dx, dy, len, left, right } = seg;
       const px = x - a.x, py = y - a.y, u = px * dx + py * dy, across = py * dx - px * dy;
@@ -437,7 +578,7 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
       if (d2 >= best) continue;
       const dist = Math.sqrt(d2), extra = dist - (across < 0 ? right : left);
       const spur = a.spur ?? b.spur, width = a.shoulder + f * (b.shoulder - a.shoulder);
-      if (extra >= width && !(spur && spur * across > 0 && dist < Math.abs(spur))) continue;
+      if (extra >= width && !((a.verge || b.verge) && dist < 8) && !(spur && spur * across > 0 && dist < Math.abs(spur))) continue;
       best = d2; nearest = seg; t = f; v = across; offset = extra; shoulder = width;
     }
     if (!nearest) return h;
@@ -445,6 +586,17 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
     const weight = (a.weight + t * (b.weight - a.weight)) * ease(1 - offset / shoulder);
     const target = a.h + t * (b.h - a.h) - ref + v * (a.slope + t * (b.slope - a.slope));
     let goal = target;
+    const bend = (a.bend ?? 0) * (1 - t) + (b.bend ?? 0) * t;
+    if (bend) {
+      let total = 0, sum = 0;
+      for (let j = Math.max(0, nearest.i - 16); j <= Math.min(nearest.i + 16, nearest.line.length - 1); j++) {
+        const p = nearest.line[j], d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+        const w = Math.exp(-d2 / 28);
+        total += w;
+        sum += w * (p.h - ref);
+      }
+      goal += bend * (sum / total - goal);
+    }
     if (edge < 14 && seam) {
       const ex = edge === x - x0 ? x0 : edge === x1 - x ? x1 : x;
       const ey = edge === y - y0 ? y0 : edge === y1 - y ? y1 : y;
@@ -454,7 +606,12 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
     const width = spur && spur * v > 0 && h > goal ? Math.abs(spur) - dist : 1.2 - offset;
     const kerb = ((a.kerb ?? 0) * (1 - t) + (b.kerb ?? 0) * t) * ease(width / 1.1);
     const fill = kerb * ease(edge / 2);
-    const blend = Math.max(fill, weight * (seam ? 1 : ease((edge - 3) / 20)));
+    const bank = (a.verge ?? 0) * (1 - t) + (b.verge ?? 0) * t;
+    const downhill = (a.downhill ?? 0) * (1 - t) + (b.downhill ?? 0) * t;
+    const sideWeight = ease(Math.sign(bank) * v);
+    const uphill = Math.abs(bank) * sideWeight * ease((8 - dist) / 4);
+    const verge = ease(edge / 4) * (uphill + downhill * (1 - sideWeight) * ease((8 - dist) / 2.5));
+    const blend = Math.max(verge, fill, weight * (seam ? 1 : ease((edge - 3) / 20)));
     return h + (goal - h) * blend;
   };
 }
