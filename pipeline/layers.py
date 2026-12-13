@@ -672,6 +672,8 @@ def put_together(area: str, strict=False) -> dict:
         on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}), terrain.get("tracks", []))
     import bridge_joins
     join_shapes, join_spans = {}, {}
+    from path_bridges import PathBridges
+    path_bridges = PathBridges(terrain.get("ways", [])) if on_levels else None
     deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
     for ci, cj in chunks(meta):
@@ -816,6 +818,8 @@ def put_together(area: str, strict=False) -> dict:
             t["stepLines"] = terrain["steplines"][k]
         if k in join_shapes:
             t["structures"] = join_shapes[k]
+        if path_bridges:
+            path_bridges.attach(t)
         if deck_roads and t.get("structures"):
             deck_roads.mark(i, j, t["structures"], terrain.get("tiles", {}), t["roads"], t["drive"])
         bridge_joins.apply_spans(t["drive"], join_spans)
