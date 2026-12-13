@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bridgeStoneMap } from './bridgeStone.ts';
+import { concreteMap, sandstoneMap } from './wallTextures.ts';
 import { LAID_PATTERNS } from './laying.ts';
 import { RIVER_MIRROR, RIVER_MODEL_LAYER } from './mirror.ts';
 import { tunnelFinish, isTunnelFinish } from './tunnelFinish.ts';
@@ -179,7 +179,7 @@ export class Surfaces {
       if (l.geometry.trackCoord) g.setAttribute('trackCoord', new THREE.BufferAttribute(l.geometry.trackCoord, 1));
       if (l.geometry.alpha) g.setAttribute('alpha', new THREE.BufferAttribute(l.geometry.alpha, 1));
       // (Laid the map's way where nothing said otherwise: the shader reads it either way.)
-      if (l.geometry.lay || l.charlesSetts || LAID_PATTERNS.has(l.pattern ?? '')) g.setAttribute('lay', new THREE.BufferAttribute(l.geometry.lay ?? new Float32Array(l.geometry.position.length / 3), 1));
+      if (l.geometry.lay || l.charlesSetts || (!l.wall && LAID_PATTERNS.has(l.pattern ?? ''))) g.setAttribute('lay', new THREE.BufferAttribute(l.geometry.lay ?? new Float32Array(l.geometry.position.length / 3), 1));
       g.setIndex(new THREE.BufferAttribute(l.geometry.index, 1));
       tunnelRange(g, l.outsideTunnel);
       const raster = l.raster ? this.coverageTexture(l.raster) : null;
@@ -309,7 +309,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   // (except round the player, see CUTAWAY), and it casts a shadow.
   if (l.slab) {
     const base = new THREE.MeshLambertMaterial({ color: streetStone ? '#ffffff' : l.color, side: THREE.DoubleSide });
-    if (streetStone) base.map = bridgeStoneMap();
+    if (streetStone) base.map = sandstoneMap();
     return patterned(base, PATTERN[l.pattern ?? 'flat'], time, null, { mask: null });
   }
   // What's on a deck is drawn over its slab, only where there is a deck, and hidden
@@ -339,7 +339,11 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
       fragmentShader: 'uniform float opacity; uniform vec4 uDig; varying float vA; varying vec2 vXZ; void main() { if (distance(vXZ, uDig.xy) < uDig.z) discard; gl_FragColor = vec4(0.08, 0.07, 0.06, vA * vA * opacity); }',
     });
   }
-  const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: THREE.DoubleSide, depthWrite: false, depthTest: false }), PATTERN[l.pattern ?? 'flat'], time, relief, null, true, photo, false, true,
+  // A ground relief texel covers the whole height of a vertical face,
+  // producing dark columns. Use the face normal and its own UVs instead.
+  const map = l.wall ? (l.pattern === 'slabs' ? sandstoneMap() : concreteMap()) : null;
+  const base = new THREE.MeshLambertMaterial({ color: map ? '#ffffff' : l.color, map, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
+  const mat = patterned(base, map ? PATTERN.flat : PATTERN[l.pattern ?? 'flat'], time, l.wall ? null : relief, null, true, photo, false, true,
     raster && l.raster ? { texture: raster, box: l.raster.box } : null, !!l.wall);
   if (l.blend !== null && l.blend !== undefined) { mat.blending = THREE.CustomBlending; mat.opacity = l.blend; }
   // Seen from behind, a wall would be drawn over the ground above it.
@@ -361,7 +365,8 @@ export function groundSamples(time: { value: number }) {
   const layers: GroundLayer[] = Object.keys(PATTERN).map((pattern, order) => ({ order, geometry: plane(pattern), color: '#ffffff', pattern, blend: null }));
   layers.push({ order: layers.length, geometry: plane(), shade: 0.5 });
   // The walls at the steps (ground.ts, stepWalls).
-  for (const pattern of ['slabs', 'concrete']) layers.push({ order: layers.length, geometry: plane(pattern), color: '#ffffff', pattern, blend: null, wall: true });
+  const wallPlane = () => ({ ...plane(), uv: new Float32Array(6) });
+  for (const pattern of ['slabs', 'concrete']) layers.push({ order: layers.length, geometry: wallPlane(), color: '#ffffff', pattern, blend: null, wall: true });
   if (roadRasterEnabled()) {
     const raster: RoadRaster = { box: [0, 1, 1, 0], w: 1, h: 1, cells: new Uint8Array([255]) };
     layers.push({ order: layers.length, geometry: plane(), color: '#ffffff', pattern: 'asphalt', raster });
@@ -373,7 +378,7 @@ export function groundSamples(time: { value: number }) {
   ];
   const mask = { texture: new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType), box: [0, 1, 1, 0] };
   mask.texture.needsUpdate = true;
-  const flat = new Surfaces(layers, {}), shaded = new Surfaces(layers.map((l) => ({ ...l, geometry: plane() })), { relief });
+  const flat = new Surfaces(layers, {}), shaded = new Surfaces(layers.filter(l => !l.wall).map(l => ({ ...l, geometry: plane(l.pattern) })), { relief });
   const decked = new Surfaces(decks, { masks: new Map([[1, mask]]) });
   const group = new THREE.Group();
   group.add(flat.group, shaded.group, decked.group);

@@ -4215,8 +4215,12 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   in a grid cell differ, the game reads the height at a point from the corners with that
   point's own label (`heightSampler` in `src/terrain.ts`), cuts the ground's layers
   along the actual outlines (`src/terrain-cut.ts`, including enclosed terraces and
-  holes) and puts a wall there (`src/ground.ts`): quay slabs where one side is water,
-  plain concrete elsewhere, its pattern laid along the face. Cuts on the same level are merged
+  holes) and puts a wall there (`src/ground.ts`). Quays, parapets and freestanding
+  walls share the bridge sandstone. The top course follows the coping. Dry retaining
+  walls use cast concrete. The worker measures along the outline through cuts and bends
+  and uses elevation for the horizontal concrete joints. Run
+  `node assets/ground/concrete.mjs` with `cwebp` installed to reproduce the texture.
+  Cuts on the same level are merged
   before triangulation so temporary line extensions cannot introduce tile-edge
   cracks. Map format 2. It works
   on arrays over the whole area (a few GB and about a quarter of an hour for `praha`).

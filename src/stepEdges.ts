@@ -2,6 +2,7 @@
 // a step is high enough to fall off, its edge stops cars and people like a wall, and
 // has a parapet along it. Open where a street, a path or stairs really crosses the
 // step, and where the step is low (the top of a ramp). Runs in the tile workers.
+import { wallPanels } from './map/wallPanels.ts';
 import { onPolygons } from './map/geo.ts';
 import type { Bounds, Point2, Polygons } from './map/geo.ts';
 import { WATER } from './terrain.ts';
@@ -169,26 +170,29 @@ export function stampEdges(edges: StepEdge[], cells: Uint8Array, w: number, h: n
 // The parapets as the walls are drawn (wallArrays in map/buildings.ts): the outer face
 // flush with the step's wall.
 export function parapetArrays(edges: StepEdge[]) {
-  const pos: number[] = [], nor: number[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[]) => {
-    for (const p of [a, b, c, a, c, d]) {
-      pos.push(p[0], p[2], -p[1]);
-      nor.push(n[0], n[2], -n[1]);
-    }
-  };
+  const { quad, finish } = wallPanels();
+  let station = 0;
   for (const e of edges) {
     if (!e.parapet) continue;
     const ox = e.nx * PARAPET_W, oy = e.ny * PARAPET_W, sink = 0.1;
-    const A = [e.a[0], e.a[1]], B = [e.b[0], e.b[1]], Ai = [A[0] + ox, A[1] + oy], Bi = [B[0] + ox, B[1] + oy];
-    const a0 = e.ha - sink, a1 = e.ha + PARAPET_H, b0 = e.hb - sink, b1 = e.hb + PARAPET_H;
-    quad([...A, a0], [...B, b0], [...B, b1], [...A, a1], [-e.nx, -e.ny, 0]);
-    quad([...Bi, b0], [...Ai, a0], [...Ai, a1], [...Bi, b1], [e.nx, e.ny, 0]);
-    quad([...A, a1], [...B, b1], [...Bi, b1], [...Ai, a1], [0, 0, 1]);
-    const len = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, tx = (B[0] - A[0]) / len, ty = (B[1] - A[1]) / len;
-    if (e.first) quad([...Ai, a0], [...A, a0], [...A, a1], [...Ai, a1], [-tx, -ty, 0]);
-    if (e.last) quad([...B, b0], [...Bi, b0], [...Bi, b1], [...B, b1], [tx, ty, 0]);
+    if (e.first) station = 0;
+    const start = station;
+    station += Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+    // Trace with high ground on the left. Otherwise double-sided lighting
+    // flips all three normals, making sunlit coping appear dark.
+    const flip = (e.b[0] - e.a[0]) * oy < (e.b[1] - e.a[1]) * ox;
+    const A = flip ? e.b : e.a, B = flip ? e.a : e.b;
+    const Ai = [A[0] + ox, A[1] + oy], Bi = [B[0] + ox, B[1] + oy];
+    const ha = flip ? e.hb : e.ha, hb = flip ? e.ha : e.hb;
+    const a0 = ha - sink, a1 = ha + PARAPET_H, b0 = hb - sink, b1 = hb + PARAPET_H;
+    const u = flip ? station : start, v = flip ? start : station;
+    quad([...A, a0], [...B, b0], [...B, b1], [...A, a1], [-e.nx, -e.ny, 0], u, v);
+    quad([...Bi, b0], [...Ai, a0], [...Ai, a1], [...Bi, b1], [e.nx, e.ny, 0], v, u);
+    quad([...A, a1], [...B, b1], [...Bi, b1], [...Ai, a1], [0, 0, 1], u, v, true);
+    if (flip ? e.last : e.first) quad([...Ai, a0], [...A, a0], [...A, a1], [...Ai, a1], [-e.ny, e.nx, 0], u - PARAPET_W, u);
+    if (flip ? e.first : e.last) quad([...B, b0], [...Bi, b0], [...Bi, b1], [...B, b1], [e.ny, -e.nx, 0], v, v + PARAPET_W);
   }
-  return { position: new Float32Array(pos), normal: new Float32Array(nor) };
+  return finish();
 }
 
 // A survey often traces both edges of the coping on top of a retaining

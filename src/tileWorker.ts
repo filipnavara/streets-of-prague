@@ -424,7 +424,7 @@ function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shr
 function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['walls'] {
   if (!b.position.length) return a;
   const cat = (x: Float32Array, y: Float32Array) => { const out = new Float32Array(x.length + y.length); out.set(x); out.set(y, x.length); return out; };
-  return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal) };
+  return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal), uv: cat(a.uv, b.uv) };
 }
 
 function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
@@ -635,7 +635,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
       }
       case 'land': {
         const result = land(event.data.data);
-        const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
+        const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, result.walls.uv.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
         if (result.trees.perennials) buffers.push(result.trees.perennials.buffer);
         buffers.push(...result.furniture.matrices.map(a => a.buffer));
         if (result.signs) buffers.push(...Object.values(result.signs).map(a => a.buffer));

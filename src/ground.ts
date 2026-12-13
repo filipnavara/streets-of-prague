@@ -5,6 +5,7 @@ import { onPolygons, signedArea } from './map/geo.ts';
 import { WATER } from './terrain.ts';
 import { roadProfileBounds } from './roadProfiles.ts';
 import type { RoadProfile } from './roadProfiles.ts';
+import { STONE_REPEAT, STONE_TOP, stoneFoot } from './map/wallPanels.ts';
 import { shared, stepSides } from './stepEdges.ts';
 import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
@@ -616,18 +617,22 @@ function cutAtSteps(pos: number[], idx: number[], extra: number[] | null, at: (x
 
 // The walls at the steps: along the outlines of the water and the terraces, between the
 // heights of the ground on either side (a quay wall, a retaining wall; a natural bank is
-// hardly a step), facing the lower side. `quay`: those at the water, in the quays' stone
-// slabs; `dry`: those on land, in concrete (the quays' slabs on a tram's 6 m ramp by
-// Mezi Vodami ran up the face in dark stripes).
+// hardly a step), facing the lower side. Stone along the water, concrete on land.
 function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry; dry: GroundGeometry } {
   const wet = quads(), dry = quads(), H = groundHeight, at = sideOf;
+  const wetUV: number[] = [], dryUV: number[] = [];
   if (!H || !at) return { quay: polygons([]), dry: polygons([]) };
   for (const [o, pts] of lines.entries()) {
+    let station = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 1e-6) continue;
       // The sides on the left of a → b and on its right.
       const nx = -dy / len, ny = dx / len;
+      // Measure along the original outline, including gaps and doorways.
+      // Projecting along each panel's normal makes joints jump at bends.
+      const start = station;
+      station += len;
       let stations = stepIndex?.stations(a, b);
       // A jamb can fall between two ground samples. Split the panel at
       // that point instead of rounding the opening to the nearest sample.
@@ -679,12 +684,24 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         // Facing the lower side: the wall is drawn from there only.
         const out = pl + rl < pr + rr ? 1 : -1;
         const normal = [nx * out, 0, -ny * out];
-        const q = left === WATER || right === WATER ? wet : dry;
-        if (out > 0) q.quad(R0, P0, P1, R1, normal); else q.quad(P0, R0, R1, P1, normal);
+        const quay = left === WATER || right === WATER;
+        const q = quay ? wet : dry, uv = quay ? wetUV : dryUV;
+        const [a0, b0, b1, a1] = out > 0 ? [R0, P0, P1, R1] : [P0, R0, R1, P1];
+        q.quad(a0, b0, b1, a1, normal);
+        // Keep the 6 × 4.5 m concrete forms level through a cutting.
+        // On quays the top course of stone follows the coping.
+        const repeat = quay ? STONE_REPEAT : 6;
+        const from = (start + len * (out > 0 ? v : u)) / repeat;
+        const to = (start + len * (out > 0 ? u : v)) / repeat;
+        if (quay) uv.push(from, stoneFoot(a1[1] - a0[1]), to, stoneFoot(b1[1] - b0[1]), to, STONE_TOP, from, STONE_TOP);
+        else uv.push(from, a0[1] / 4.5, to, b0[1] / 4.5, to, b1[1] / 4.5, from, a1[1] / 4.5);
       }
     }
   }
-  return { quay: joined(polygons([]), wet), dry: joined(polygons([]), dry) };
+  return {
+    quay: { ...joined(polygons([]), wet), uv: new Float32Array(wetUV) },
+    dry: { ...joined(polygons([]), dry), uv: new Float32Array(dryUV) },
+  };
 }
 
 function finish(pos: number[], idx: number[], extra: number[] | null = null, raster: RoadRaster | null = null): GroundGeometry {
@@ -746,8 +763,7 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
 export function groundLayers(d: GroundTileData, options: Parameters<typeof builtGround>[1]): GroundResult {
   const result = builtGround(d, options);
   for (const l of result.layers) {
-    // (A wall's pattern runs along its face, with no laying of its own: see patterned's `upright`.)
-    if (l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = l.wall ? new Float32Array(l.geometry.position.length / 3) : layingAngles(l.geometry.position, l.geometry.index, options.box);
+    if (!l.wall && l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
   }
   return result;
 }
