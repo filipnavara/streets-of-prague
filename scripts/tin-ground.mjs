@@ -26,7 +26,7 @@ export function meshGround(dir, index, args) {
       const data = existsSync(file + '.gz') ? gunzipSync(readFileSync(file + '.gz')) : readFileSync(file);
       heights = decodeLevels(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), index.terrain.n, t.structures.length, ref);
     }
-    const fit = args.banks === 'off' ? null : fitTerrain(mesh, t, sample, ref, undefined, heights);
+    const fit = args.banks === 'off' ? null : fitTerrain(mesh, t, sample, ref, undefined, heights, base);
     if (!fit) return sample;
     if (fit.portals.length && t.roads) t.roads.road = [...(t.roads.road ?? []), ...portalRoads(fit.portals)];
     if (fit.banks) t.terraces = [...(t.terraces ?? []), fit.banks.terrace];

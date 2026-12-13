@@ -1907,7 +1907,7 @@ export class TileWorld {
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
         repairWallGaps(tin, t, sample, this.ref);
         const grid = bankGrid(tin);
-        tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights);
+        tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
         if (tin.fit.portals.length) {
           const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals)];

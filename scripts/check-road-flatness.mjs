@@ -779,7 +779,7 @@ for (const r of rows) {
   console.log('  ' + r.profile.map((p) => `${(p.l + REF).toFixed(1)}/${(p.mid + REF).toFixed(1)}/${(p.r + REF).toFixed(1)}${p.road ? '' : '*'}`).join(' '));
   delete r.profile;
 }
-if (args.save) writeFileSync(args.save, JSON.stringify({ built: index.built, pipeline: index.pipeline, terrainOptions: index.terrainOptions,
+if (args.save) writeFileSync(args.save, JSON.stringify({ built: index.built, bbox_wgs84: index.bbox_wgs84, pipeline: index.pipeline, terrainOptions: index.terrainOptions,
   terrainMode: surfaces ? 'surfaces' : pilot ? 'profile' : 'base', near: args.near || undefined, lines, scan: scanSummary, places: placeRows,
   laneSteps,
   patchDigest: trial && createHash('sha256').update(trial).digest('hex'),

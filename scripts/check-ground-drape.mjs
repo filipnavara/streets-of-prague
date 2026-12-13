@@ -43,10 +43,10 @@ function binary(k, kind) {
 
 const fine = values.coarse ? 4 : 2;
 const totals = () => ({ triangles: 0, area: 0, over30cm: 0, over1m: 0, paved30cm: 0, paved1m: 0, ms: 0 });
-function measure(t, raw, mesh, levels) {
+function measure(t, raw, mesh, levels, lattice) {
   const start = performance.now(), result = totals();
   const gaps = mesh && repairWallGaps(mesh, t, raw, ref);
-  const fit = mesh && fitTerrain(mesh, t, raw, ref, undefined, levels), banks = fit?.banks;
+  const fit = mesh && fitTerrain(mesh, t, raw, ref, undefined, levels, lattice), banks = fit?.banks;
   if (mesh) mesh.fit = fit; // The tile worker also receives the fit for local subdivision.
   const height = fittedHeight(raw, fit, ref), steps = [...(t.terraces ?? [])];
   if (banks) steps.push(banks.terrace);
@@ -94,7 +94,7 @@ for (const k of new Set(values.tiles.split(','))) {
     terraceAt(t.terraces), flatTerraces(t.terraces, ref), stepLineIndex(t.stepLines, ref, lineReach(step), unit));
   const { sample } = tinSampler(mesh, ref, lattice);
   const old = before && measure(t, sample);
-  const now = measure(t, sample, mesh, t.structures?.length ? decodeLevels(binary(k, 'levels'), n, t.structures.length, ref) : []);
+  const now = measure(t, sample, mesh, t.structures?.length ? decodeLevels(binary(k, 'levels'), n, t.structures.length, ref) : [], lattice);
   for (const field of Object.keys(total)) {
     total[field] += now[field];
     if (before) before[field] += old[field];

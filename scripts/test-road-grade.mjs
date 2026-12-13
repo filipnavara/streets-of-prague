@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight } from '../src/terrain-banks.ts';
-import { roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
+import { deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
 const close = (a, b, tol = .001) => assert.ok(Math.abs(a - b) < tol, `${a} vs ${b}`);
@@ -233,4 +233,65 @@ test('a narrow road profile blends back to its own span without lifting a neighb
   close(fitted(20, 3), 20);
   close(fitted(10, 0), 20);
   close(fitted(30, 0), 20);
+});
+
+test('a short road between junctions keeps its centre and tapers the crossfall repair to both ends', () => {
+  const way = { ...street, pts: [[45, 60], [75, 60]] };
+  const { at, raw } = hillside({ drive: [way] });
+  close(at(60, 60), raw(60, 60));
+  close(at(60, 63) - at(60, 57), .24);
+  for (const x of [45, 75]) close(at(x, 63), raw(x, 63));
+  close(at(60, 63, 1), raw(60, 63, 1));
+  assert.ok(at(50, 63) < raw(50, 63) && at(50, 63) > at(50, 60) + .12);
+});
+
+test('round a sudden change in pitch across all lanes, leaving steady slopes and crossings alone', () => {
+  const xy = [], h = [];
+  for (const x of [0, 60, 120]) for (const y of [0, 60, 120]) {
+    xy.push([x, y]);
+    h.push([[0, 200 + .35 * Math.max(0, x - 60)]]);
+  }
+  const mesh = buildTin({ box, xy, h, segs: [] });
+  const raw = tinSampler(mesh, 180, () => NaN).sample;
+  const fit = rails => withRoadGrade(raw, roadGrade(mesh, { drive: [street], rails }, bankGrid(mesh), raw, 180), 180);
+  const at = fit([]);
+  assert.ok(at(60, 60) > 20.1 && at(60, 60) < 21);
+  close(at(60, 63), at(60, 60));
+  close(at(85, 60), raw(85, 60));
+  close(fit([{ width: 3, pts: [[60, 0], [60, 120]] }])(60, 60), 20);
+});
+
+test('join a depressed mesh to the shared lattice only on clear ground roads', () => {
+  const way = { ...street, pts: [[-20, 60], [50, 60]] };
+  const tile = { drive: [way] };
+  const raw = x => 20 - .78 * Math.max(0, 1 - x / 6), lattice = () => 20;
+  const joints = roadJoints(tile, box, raw, lattice, 180);
+  const at = fittedHeight(raw, { joints, portals: [], ramps: [] }, 180);
+  for (const y of [57, 60, 63]) close(at(0, y), 20);
+  close(at(0, 66), raw(0));
+  close(at(0, 60, 1), raw(0));
+  close(at(12, 60), raw(12));
+  assert.equal(roadJoints(tile, box, raw, raw, 180), undefined);
+  assert.equal(roadJoints(tile, box, () => 19.3, x => x < 5 ? 20 : 19.3, 180), undefined);
+  assert.equal(roadJoints({ ...tile, rails: [{ pts: [[5, 0], [5, 120]] }] }, box, raw, lattice, 180), undefined);
+  assert.equal(roadJoints({ drive: [{ ...way, bridge: true }] }, box, raw, lattice, 180), undefined);
+});
+
+test('only an isolated, level deck can carry its grade out to a jagged kerb', () => {
+  const road = { ...street, width: 10, bridge: true, oneway: true, level: 1 };
+  const hm = new Float32Array(61 * 61).fill(20);
+  for (let i = 0; i < 61; i += 3) hm[i + 32 * 61] = 21;
+  const raw = heightSampler(hm, box, 61, 2);
+  const fit = (ways, ramps) => {
+    const deck = { kind: 'bridge', level: 1, ramps };
+    deckEdges(ways, [deck], [hm], box, 180);
+    return withRamps(raw, deck.ramps, 180);
+  };
+  const at = fit([road]);
+  close(at(60, 64), 20);
+  close(at(60, 60), 20);
+  close(at(0, 64), 21);
+  close(raw(60, 64), 21);
+  close(fit([road, { ...road, pts: [[0, 69], [120, 69]] }])(60, 64), 21);
+  close(fit([road], [{ w: 2, pts: [[0, 40, 201], [120, 40, 201]] }])(60, 64), 21);
 });

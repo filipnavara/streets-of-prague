@@ -158,3 +158,15 @@ test('a coverage count the check no longer gives blocks', () => withBaseline(kno
     assert.match(out.stdout, /lineKm: not counted/);
   });
 }));
+
+test('game links use the map projection without changing comparison coordinates', () => withBaseline(known, (gate, dir) => {
+  const at = [50.12604, 14.27617], save = join(dir, 'result.json');
+  const data = reports({ rows: [pit('drive:7>8>0', at)] });
+  data.road.bbox_wgs84 = [14.2244, 49.9419, 14.7068, 50.1774];
+  const r = gate('projected', data, ['--save', save]);
+  const [place] = JSON.parse(readFileSync(save)).blockingQueue;
+  assert.deepEqual(place.at, at);
+  assert.deepEqual(place.gameAt, [50.1258858, 14.2761705]);
+  assert.ok(r.stdout.includes('spot=' + place.gameAt.join(',')));
+  assert.equal(r.status, 1);
+}));

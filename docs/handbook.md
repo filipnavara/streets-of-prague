@@ -379,7 +379,10 @@ the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 The gate's saved JSON includes `blockingQueue`, which groups nearby
 measurements within 40 m and ranks groups by the largest multiple of a
 limit. `blockingItems` retains every failure, including separate coverage
-and reported-place checks.
+and reported-place checks. For an in-game inspection, use the group's
+`gameAt` coordinates and the level of its worst finding. The original
+`at` is a local approximation retained for baseline comparisons. Older
+road reports without map bounds need a fresh scan for projected links.
 
 Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from
 the matching `bridge-surfaces.json`.

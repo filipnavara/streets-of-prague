@@ -3,7 +3,7 @@
 // a prototype's are centimetres), then each point's label as a byte. Used on the main
 // thread and in the tile workers alike.
 import { onPolygons } from './map/geo.ts';
-import type { Polygons } from './map/geo.ts';
+import type { Bounds, Polygons } from './map/geo.ts';
 
 // Heights in metres above `ref` (the game's y = 0).
 export function decodeHeights(buffer: ArrayBuffer, n: number, ref: number, unit = 0.1) {
@@ -64,7 +64,7 @@ export function decodeLevels(buffer: ArrayBuffer, n: number, count: number, ref:
 // Stairs on a bridge level (pipeline/structures.py, ramps): steeper and narrower than the
 // lattice can hold, so they come with their own profile, a line with a height (m a.s.l.)
 // at each point, `w` wide.
-export interface Ramp { fallback?: boolean; feather?: number; w: number; pts: [number, number, number][] }
+export interface Ramp { fallback?: boolean; feather?: number; bounds?: Bounds; w: number; pts: [number, number, number][] }
 
 // A level's height at a point: on its stairs their own profile, elsewhere `base` (the
 // level's lattice). `ref`: the game's zero in metres a.s.l.
@@ -106,7 +106,9 @@ export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] 
           weight = 1;
           if (feather) {
             const len = Math.hypot(dx, dy);
-            weight = Math.min(1, (b[4] - d) / feather, !i ? t * len / feather : 1, i === last ? (1 - t) * len / feather : 1);
+            const bounds = ramps[k].bounds, end = bounds ? 4 : feather;
+            weight = Math.min(1, (b[4] - d) / feather, !i ? t * len / end : 1, i === last ? (1 - t) * len / end : 1);
+            if (bounds) weight *= Math.max(0, Math.min(1, x - bounds[0], y - bounds[1], bounds[2] - x, bounds[3] - y));
           }
         }
       }

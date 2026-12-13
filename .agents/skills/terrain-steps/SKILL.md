@@ -62,7 +62,11 @@ at both revisions. Pass `--write-baseline /tmp/previous.json` to
 `scripts/road-gate.mjs` on the earlier reports. Compare the updated ones
 both with `--baseline /tmp/previous.json` and with the deployment baseline.
 Use `--save /tmp/gate.json` and start scene checks at the worst locations
-in `blockingQueue`. Coverage and reported places have separate entries in
+in `blockingQueue`. Use `gameAt` for the camera. The checkers' `at` is
+approximate and can put the camera a street away. If `gameAt` is missing,
+regenerate the road report. For a bridge or tunnel check `worst.level`
+against `t.heights(gameAt)` and pass the correct `{x,y,gz}` to `t.look`
+so the view starts on the measured road. Coverage and reported places have separate entries in
 `blockingItems`. Keep the deployment baseline unchanged.
 
 The road, bridge, rail and step-edge checks use the same

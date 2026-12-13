@@ -5,10 +5,10 @@ import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
 import {
-  recoverDeck, approachHeight, type ApproachPair, bridgePortals, deckLandings, dividedLandings, landingHeight, type Landing,
+  deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, deckLandings, dividedLandings, landingHeight, type Landing,
   railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
-import { roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
+import { roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
 import { WATER, withRamps, type Ramp, type Terrace } from './terrain.ts';
 
 // A two-metre chord can miss a steep bank by metres. Mark the cells where
@@ -934,18 +934,19 @@ function tramFloors(tile: Tile, box: TinMesh['box'], raw: Read, ref: number) {
 }
 
 export interface TerrainFit {
-  floors?: Ramp[];
+  joints?: RoadJoint[]; floors?: Ramp[];
   banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
   pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[];
 }
 
-export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[]): TerrainFit {
+export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[], lattice?: Read): TerrainFit {
   const mouths = portals(tile, sample, ref, mesh.box);
   if (!grid && tile.drive?.length) grid = bankGrid(mesh);
   const grade = grid ? roadGrade(mesh, tile, grid, sample, ref, levels) : undefined;
   const pair = levels?.length && tile.drive && tile.structures ? recoverDeck(tile.drive, tile.structures, levels, mesh.box, sample, ref) : undefined;
   const landings: Landing[] = [];
   if (levels?.length && tile.drive && tile.structures) {
+    deckEdges(tile.drive, tile.structures, levels, mesh.box, ref);
     const ground = pair ? (x: number, y: number) => approachHeight(pair, x, y, sample(x, y), ref) : sample;
     landings.push(...deckLandings(tile.drive, tile.structures, levels, mesh.box, ground, ref, tile.rails));
     if (tile.drive.some(e => e.tunnel) && tile.drive.some(e => e.bridge))
@@ -956,7 +957,8 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.drive) landings.push(...dividedLandings(tile.drive, tile.structures ?? [], levels ?? [], mesh.box, sample, ref));
   const seams = levels?.length && tile.drive ? underpassSeams(tile.drive, mesh.box, sample, ref) : undefined;
   const banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams);
-  return { floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
+  const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
+  return { joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
 }
 
 const fade = (t: number) => 1 - t * t * (3 - 2 * t);
@@ -974,6 +976,7 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
     }
   };
   for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0)) + 2);
+  for (const p of fit.joints ?? []) mark(p.x, p.y, p.length + p.half + 4);
   for (const r of fit.floors ?? []) for (const [x, y] of r.pts) mark(x, y, r.w);
   for (const p of fit.seams ?? []) mark(p.x, p.y, 26);
   for (const p of fit.landings ?? []) mark(p.x, p.y, p.length + p.half + 4);
@@ -1001,10 +1004,17 @@ export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number
 
 function approachGround(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const ground = withBanks(withRoadGrade(raw, fit?.grade, ref), fit?.banks, ref);
-  if (!fit || !(fit.portals.length || fit.ramps.length || fit.pair || fit.landings?.length || fit.seams?.length)) return ground;
+  if (!fit || !(fit.portals.length || fit.ramps.length || fit.pair || fit.landings?.length || fit.joints?.length || fit.seams?.length)) return ground;
   return (x, y, side = false) => {
     const h = ground(x, y, side);
     if (side === true || side === WATER) return h;
+    if (!side) for (const p of fit.joints ?? []) {
+      const along = (x - p.x) * p.dx + (y - p.y) * p.dy;
+      const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy);
+      if (along < -4 || along >= p.length || offset > p.half + 2) continue;
+      const weight = fade(Math.max(0, (offset - p.half) / 2, (along / p.length - .5) * 2));
+      return h + weight * (p.z - ref + p.slope * Math.max(0, along) - h);
+    }
     // A mapped terrace may cover part of the asphalt. Apply the same
     // landing to labelled triangles and the unlabelled driving sample.
     for (const p of fit.landings ?? []) {

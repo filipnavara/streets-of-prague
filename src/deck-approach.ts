@@ -457,3 +457,52 @@ export function dividedLandings(ways: Way[], decks: Deck[], levels: Float32Array
   }
   return out;
 }
+
+// A coarse deck grid can mix two carriageways of a viaduct. The
+// resulting teeth occur along just one kerb. Only carry the inner
+// grade across when it stays nearly level across both wheel paths
+// and changes gently along the deck. Never alter the shared grid.
+export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, ref: number) {
+  for (const [k, deck] of decks.entries()) {
+    if (deck.kind !== 'bridge' || deck.ramps?.length || !levels[k]) continue;
+    const roads = ways.filter(w => w.level === deck.level && w.bridge);
+    const n = Math.sqrt(levels[k].length), step = (box[2] - box[0]) / (n - 1);
+    const at = heightSampler(levels[k], box, n, step);
+    const ramps: Ramp[] = [];
+    for (const w of roads) {
+      if (!w.oneway || !w.width || w.width < 8) continue;
+      const half = w.width / 2;
+      let pts: Ramp['pts'] = [], uneven = 0;
+      const finish = () => {
+        if (pts.length >= 24 && uneven >= 2) {
+          // Leave at least six metres at each end for the transition.
+          const line = pts.filter((_, j) => j % 6 === 0 && j <= pts.length - 7 || j === pts.length - 1);
+          ramps.push({ w: 2 * half + .6, feather: 1, bounds: box, pts: line });
+        }
+        pts = []; uneven = 0;
+      };
+      for (let j = 1; j < w.pts.length; j++) {
+        const [x, y] = w.pts[j - 1], [u, v] = w.pts[j];
+        const d = Math.hypot(u - x, v - y), dx = (u - x) / d, dy = (v - y) / d;
+        const start = Math.max(0, Math.floor(Math.max(box[0] - x, box[1] - y, x - box[2], y - box[3])));
+        const end = d - Math.max(0, box[0] - u, box[1] - v, u - box[2], v - box[3]);
+        for (let s = start; s < end; s++) {
+          const a = x + s * dx, b = y + s * dy;
+          if (Math.min(a - box[0], box[2] - a, b - box[1], box[3] - b) < 1 ||
+            j === 1 && s < 10 || j === w.pts.length - 1 && s > d - 10) { finish(); continue; }
+          const h = (t: number) => at(a - t * dy, b + t * dx) + ref;
+          const mid = h(0), last = pts.at(-1);
+          if (last && (Math.abs(last[2] - mid) > .085 || Math.hypot(a - last[0], b - last[1]) > 1.1)) finish();
+          if (!(Math.abs(h(-1.5) - mid) < .07 && Math.abs(h(1.5) - mid) < .07) ||
+              roads.some(e => e !== w && e.pts.some((q, i) => i && segDist(a, b, e.pts[i - 1], q) < half + (e.width ?? 3) / 2))) {
+            finish(); continue;
+          }
+          if (Math.max(Math.abs(h(half - .6) - mid), Math.abs(h(.6 - half) - mid)) > .3) uneven++;
+          pts.push([a, b, mid]);
+        }
+      }
+      finish();
+    }
+    if (ramps.length) deck.ramps = ramps;
+  }
+}

@@ -107,12 +107,14 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     // A trench crossing the whole street can have perfectly flat
     // cross-sections. Screen for sharp reversals along it as well.
     const dips: number[] = [];
+    let kink = false;
     for (let i = 5; i + 5 < profile.length; i++) {
       const z = profile[i].mid;
       const a = profile[i - 5].mid - z, b = profile[i + 5].mid - z;
+      if (Math.abs((a + b) / 2) > .45) kink = true;
       if (Math.min(a, b) > .42 && a + b > 1.25) dips.push(i);
     }
-    if (!dips.length && !profile.some(p => p.bad || p.spread > .45)) continue;
+    if (!kink && !profile.some(p => p.bad || p.spread > .45)) continue;
     // No blending across a separate carriageway, railway or a marked
     // break in the ground. Keep the original approaches to junctions.
     const obstacles = [...ways.filter(w => w !== e && !(w.u === e.v && w.v === e.u) && !w.level && !w.tunnel && !w.bridge),
@@ -151,11 +153,90 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     });
     const { line, seam } = smooth(profile, box, read, half, length, clear, shoulders);
     repairKerbs(line, profile, half, length, box, read, ref, under, obstacles, tile.walk);
+    localGrade(line, profile, left, right, length, box, read, ref, obstacles, under);
+    roundKinks(line, profile, clear, half, box);
     repairDips(line, profile, dips, clear, half, box);
     if (e.levels) joinDeck(line, profile, e.levels, half, box, under, decks, heights, ref);
     if (line.some(p => p.weight > 0 || p.kerb)) strips.push({ line, left, right, seam });
   }
   if (strips.length) return { box, strips, protected: terraces?.flatMap(t => t.polys) };
+}
+
+// The broad fit fades well before an obstacle. A sound middle can
+// still be flanked by a surveyed hillside right up to a junction.
+// Use the actual inner lanes as support for a shorter transition.
+function localGrade(line: Station[], profile: Section[], left: number, right: number, length: number,
+  box: Bounds, read: Read, ref: number, obstacles: Way[], under: Inside) {
+  const half = Math.max(left, right);
+  if (Math.min(left, right) < 2.4 || half > 4.5) return;
+  const reach = profile.map(({ x, y, s, level, mid, spread }, i) => {
+    const p = profile[i], prev = profile[i - 1];
+    if (level || under(x, y) || Math.abs(line[i].h - mid) > .19 || spread > 4 ||
+      (prev && p.dx * prev.dx + p.dy * prev.dy < .92 && spread < 1) ||
+      (p.cross > .27 && p.cross < .38 && Math.abs(mid - (prev?.mid ?? mid)) > .2)) return 0;
+    let d = Math.min(s, length - s, x - box[0] - half, y - box[1] - half, box[2] - x - half, box[3] - y - half);
+    for (const w of obstacles) for (let j = 1; j < w.pts.length; j++) {
+      const a = w.pts[j - 1], b = w.pts[j], distance = segDist(x, y, a, b);
+      d = Math.min(d, distance - (w.width ?? 3) / 2);
+      if (d <= 0) return 0;
+      // At a hillside fork the two branches can already be on separate
+      // terraces. Leave the original centre grades for the dividing wall.
+      if (distance < 10) {
+        const u = b[0] - a[0], v = b[1] - a[1];
+        const f = Math.max(0, Math.min(1, ((x - a[0]) * u + (y - a[1]) * v) / (u * u + v * v || 1)));
+        if (Math.abs(read(a[0] + f * u, a[1] + f * v) + ref - mid) > 2) return 0;
+      }
+    }
+    return Math.max(0, d);
+  });
+  // Do not start a new taper on the flank of a steep, changing
+  // crossfall. The taper and the original roll would add together.
+  for (let i = 0; i < line.length; i++) {
+    if (profile[i].cross < .28 || Math.abs(line[i].h - profile[i].mid) < .15) continue;
+    reach.fill(0, Math.max(0, i - 6), i + 7);
+  }
+  const targets = new Float32Array(line.length);
+  for (let i = 2; i + 2 < line.length; i++) {
+    const p = profile[i], { x, y, dx, dy, mid } = p;
+    if (!reach[i] || p.spread < .24 || line[i].kerb || line[i].weight > .95) continue;
+    const at = (u: number) => read(x - dy * u, y + dx * u) + ref - mid;
+    const l = at(left - .65), r = at(.65 - right);
+    const a = at(.5 * left), b = at(-.5 * right);
+    const plane = Math.abs(l + r) < .24 && Math.abs(a + b) < .15 && p.cross > .14 && p.cross < .38;
+    const shelf = Math.max(Math.abs(a), Math.abs(b)) < .22 &&
+      (Math.min(l, r) < -.65 && Math.max(l, r) < -.35 || Math.min(Math.abs(l), Math.abs(r)) < .2 && p.spread > .42);
+    if ((!plane && !shelf) || Math.abs(profile[i - 2].mid + profile[i + 2].mid - 2 * mid) > .25) continue;
+    for (let j = Math.max(0, i - 16); j <= Math.min(line.length - 1, i + 16); j++) {
+      const w = Math.min(1, (17 - Math.abs(i - j)) / 12);
+      targets[j] = Math.max(targets[j], w);
+    }
+  }
+  // Limit how much of the correction can disappear in a metre.
+  // Abrupt release at a crossing would twist the outer wheel paths.
+  for (let i = 1; i < line.length; i++) reach[i] = Math.min(reach[i], reach[i - 1] + 1);
+  for (let i = line.length - 2; i > 0; i--) {
+    reach[i] = Math.min(reach[i], reach[i + 1] + 1);
+    const p = line[i], weight = Math.min(targets[i], reach[i] / 13);
+    if (weight > (p.kerb ?? 0) && !p.spur) p.kerb = weight;
+  }
+}
+
+// A surface reconstructed across a terrace can develop a short,
+// full-width pitch change even when no individual kerb is broken.
+// Round the transition only if its flanks and centre move together.
+function roundKinks(line: Station[], profile: Section[], clear: boolean[], half: number, box: Bounds) {
+  for (let i = 7; i + 7 < profile.length; i++) {
+    const p = profile[i];
+    const bend = (d: number) => Math.abs((profile[i - d].mid + profile[i + d].mid) / 2 - p.mid);
+    if (bend(2) < .24 && bend(5) < .55) continue;
+    const run = profile.slice(i - 7, i + 8);
+    if (run.some(({ x, y, spread, mid }, j) => !clear[i + j - 7] || spread > .5 ||
+      Math.abs(mid - p.mid) > 3 || Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < half + 1)) continue;
+    for (let j = i - 7; j <= i + 7; j++) {
+      const q = line[j];
+      q.kerb = Math.max(q.kerb ?? 0, ease((7 - Math.abs(i - j)) / 5));
+    }
+  }
 }
 
 function smooth(profile: Section[], [x0, y0, x1, y1]: Bounds, read: Read, half: number, length: number,
@@ -376,4 +457,57 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
     const blend = Math.max(fill, weight * (seam ? 1 : ease((edge - 3) / 20)));
     return h + (goal - h) * blend;
   };
+}
+
+// Two independently simplified meshes can disagree at their edge.
+// The original height lattice supplies a common anchor. Only extend
+// it into the tile when a full-width hollow separates that anchor
+// from a sound continuation. Keep other levels and crossings intact.
+export interface RoadJoint {
+  x: number; y: number; dx: number; dy: number; half: number; z: number; slope: number; length: number;
+}
+export function roadJoints(tile: Roads, box: Bounds, raw: Read, lattice: Read, ref: number) {
+  const result: RoadJoint[] = [];
+  const occupied = onPolygons([...(tile.terraces ?? []), ...(tile.structures ?? [])].flatMap(t => t.polys ?? []));
+  for (const e of tile.drive ?? []) {
+    if (!e.width || e.width < 6 || e.width > 12 || e.level || e.levels || e.bridge || e.tunnel) continue;
+    const half = e.width / 2;
+    for (let j = 1; j < e.pts.length; j++) for (let k = 0; k < 4; k++) {
+      const axis = k % 2, sign = k < 2 ? 1 : -1;
+      let a = e.pts[j - 1], b = e.pts[j];
+      if ((a[axis] - b[axis]) * sign > 0) [a, b] = [b, a];
+      if ((a[axis] - box[k]) * sign >= 0 || (b[axis] - box[k]) * sign < 4) continue;
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
+      const normal = axis ? dy : dx;
+      if (Math.abs(normal) < .84) continue;
+      const t = (box[k] - a[axis]) / normal;
+      const x = axis ? a[0] + dx * t : box[k], y = axis ? box[k] : a[1] + dy * t;
+      if (Math.min((axis ? x : y) - box[1 - axis], box[3 - axis] - (axis ? x : y)) < 24 ||
+        result.some(p => Math.hypot(x - p.x, y - p.y) < 1)) continue;
+      const z = lattice(x, y);
+      const at = (s: number, v = 0) => raw(x + dx * s - dy * v, y + dy * s + dx * v);
+      if (!(Math.max(z - raw(x, y), lattice(x + 4 * dx, y + 4 * dy) - at(4)) > .55)) continue;
+      const length = Math.abs(at(12) - z) < .7 ? 12 : 24;
+      const slope = (at(length) - z) / length;
+      // A lower continuation may be a genuine descent on both tiles.
+      // Lifting just this half would turn a continuous slope into a step.
+      if (!(at(length) >= z - .15 && slope < .18 && Math.abs(at(length) - lattice(x + dx * length, y + dy * length)) < .45)) continue;
+      const along = (u: number) => [x + dx * u, y + dy * u] as Point2;
+      if (![4, length].every(s => e.pts.some((q, i) => i && segDist(...along(s), e.pts[i - 1], q) < .9))) continue;
+      const obstacles = [...(tile.rails ?? []), ...(tile.drive ?? []).filter(w => w !== e && !(w.u === e.v && w.v === e.u))];
+      let safe = true;
+      for (let s = 0; s <= length && safe; s += 2) {
+        const [u, v] = along(s);
+        if (obstacles.some(w => w.pts.some((q, i) => i && segDist(u, v, w.pts[i - 1], q) < half + (w.width ?? 3) / 2 + 1))) safe = false;
+        if (occupied(u, v)) safe = false;
+        if (s < 2) continue;
+        for (const d of [1 - half, 0, half - 1]) {
+          const gap = z + slope * s - at(s, d);
+          if (occupied(u - dy * d, v + dx * d) || !(gap > -.65 && gap < 2 && (s < length || Math.abs(gap) < .4))) safe = false;
+        }
+      }
+      if (safe) result.push({ x, y, dx, dy, half, z: z + ref, slope, length });
+    }
+  }
+  return result.length ? result : undefined;
 }
