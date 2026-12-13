@@ -1,0 +1,740 @@
+// Recover roadside walls from the tile's ground mesh, before the game and
+// the workers sample it. The input files stay untouched. Heights in a fit
+// are absolute so every consumer can choose its own zero (ref).
+import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
+import { onPolygons, type Point2 } from './map/geo.ts';
+import { segDist } from './network.ts';
+import type { Ramp, Terrace } from './terrain.ts';
+
+// A two-metre chord can miss a steep bank by metres. Mark the cells where
+// the drape needs a closer look. Compare heights on the triangle's own side
+// so a step across two flat terraces alone never triggers refinement.
+const CELL = 2;
+export function steepGround(m: TinMesh) {
+  const { coords: p, tri, height, first, side, labels, box: [x0, y0, x1, y1] } = m;
+  const cols = Math.ceil((x1 - x0) / CELL), rows = Math.ceil((y1 - y0) / CELL);
+  let cells: Uint8Array | undefined;
+  const h = (v: number, label: number) => {
+    for (let k = first[v]; k < first[v + 1]; k++) if (side[k] === label) return height[k];
+    return height[first[v]];
+  };
+  for (let i = 0; i < tri.length; i += 3) {
+    const a = tri[i], b = tri[i + 1], c = tri[i + 2], s = labels[i / 3];
+    const ha = h(a, s), hb = h(b, s), hc = h(c, s);
+    if (Math.max(ha, hb, hc) - Math.min(ha, hb, hc) < .5) continue;
+    const ax = p[2 * a], ay = p[2 * a + 1], bx = p[2 * b], by = p[2 * b + 1], cx = p[2 * c], cy = p[2 * c + 1];
+    const dx = (hb - ha) * (cy - ay) - (hc - ha) * (by - ay), dy = (hc - ha) * (bx - ax) - (hb - ha) * (cx - ax);
+    const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+    if (dx * dx + dy * dy < .75 ** 2 * det * det) continue;
+    cells ??= new Uint8Array(cols * rows);
+    const left = Math.max(0, Math.floor(Math.min(ax, bx, cx) / CELL)), right = Math.min(cols - 1, Math.floor(Math.max(ax, bx, cx) / CELL));
+    const low = Math.max(0, Math.floor(Math.min(ay, by, cy) / CELL)), high = Math.min(rows - 1, Math.floor(Math.max(ay, by, cy) / CELL));
+    for (let j = low; j <= high; j++) for (let k = left; k <= right; k++) cells[j * cols + k] = 1;
+  }
+  if (!cells) return null;
+  const near = (x: number, y: number) => {
+    const i = Math.floor((x - x0) / CELL), j = Math.floor((y - y0) / CELL);
+    return i >= 0 && j >= 0 && i < cols && j < rows && cells[j * cols + i] !== 0;
+  };
+  return { near, cells, cols };
+}
+
+type Read = (x: number, y: number, side?: number | boolean) => number;
+interface Way { pts: Point2[]; width?: number; bridge?: boolean; tunnel?: boolean; level?: number }
+interface Tile {
+  drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
+  pathBridges?: { pts: Point2[]; ends: number[] }[];
+  structures?: { kind: string; ramps?: Ramp[] }[];
+  walls?: { kind: string; pts: Point2[] }[];
+}
+interface Station { x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2 }
+interface Banks { terrace: Terrace; runs: Station[][] }
+
+// Surveyed wall brackets are near the wall in plan. Mount them on its
+// face, looking out over the lower street, even if the survey point is
+// a few centimetres behind the crest on the upper street.
+export interface WallMount { x: number; y: number; z: number; angle: number }
+export function bankMount(banks: Banks | undefined, x: number, y: number, ref: number) {
+  if (!banks) return;
+  let best = 1.25 ** 2, mount: WallMount | undefined;
+  for (const run of banks.runs) for (let i = 1; i < run.length; i++) {
+    const a = run[i - 1], b = run[i], dx = b.x - a.x, dy = b.y - a.y;
+    if (Math.min(a.hi - a.lo, b.hi - b.lo) < 4.5) continue;
+    if ((i === 1 && !a.joined) || (i === run.length - 1 && !b.joined)) continue;
+    const t = ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy);
+    if (t < 0 || t > 1) continue;
+    const u = a.x + dx * t, v = a.y + dy * t, d2 = (u - x) ** 2 + (v - y) ** 2;
+    if (d2 >= best) continue;
+    best = d2;
+    mount = { x: u, y: v, z: a.lo + (b.lo - a.lo) * t - ref, angle: Math.atan2(-dx, dy) };
+  }
+  return mount;
+}
+
+const REACH = 1.6; // measured towards either side from the middle of the face
+const RISE = 2;
+const RUN = 9;
+
+// Share the metre grid already used by the hill shading. Never infer a
+// wall over a mapped breakline, even one too thin to hit a grid point.
+export function bankGrid(mesh: TinMesh) {
+  const [x0, , x1] = mesh.box, stride = Math.round(x1 - x0) + 1;
+  return { stride, ...tinGrid(mesh, 0, 0, stride, stride, 1), near: tinNearSteps(mesh, stride, 1, .8) };
+}
+
+// The zero contour of height minus the local mid-height. The mid-height
+// follows the grade along the street, unlike a fixed elevation contour.
+// Work only in 1 m squares touched by a steep triangle, on plain ground.
+function contours(mesh: TinMesh, steep: NonNullable<ReturnType<typeof steepGround>>, grid: ReturnType<typeof bankGrid>) {
+  const [x0, y0, x1, y1] = mesh.box;
+  const { stride, tri, h, near } = grid;
+  const field = new Map<number, number>();
+  const value = (id: number) => {
+    const cached = field.get(id);
+    if (cached !== undefined) return cached;
+    let lo = h[id], hi = lo;
+    scan: for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      const k = id + j * stride + i;
+      if (near[k] || mesh.labels[tri[k]] !== 0) { lo = NaN; break scan; }
+      lo = Math.min(lo, h[k]); hi = Math.max(hi, h[k]);
+    }
+    const v = hi - lo >= RISE ? h[id] - (lo + hi) / 2 : NaN;
+    field.set(id, v);
+    return v;
+  };
+  // The key of a crossing is the grid edge, shared between its two cells.
+  const points = new Map<number, Point2>(), links = new Map<number, number[]>();
+  const link = (a: number, b: number) => {
+    if (!links.has(a)) links.set(a, []);
+    links.get(a)!.push(b);
+  };
+  const { cells, cols } = steep;
+  for (let k = 0; k < cells.length; k++) if (cells[k]) {
+    const u = k % cols * CELL, v = Math.floor(k / cols) * CELL;
+    for (let x = u; x < u + CELL; x++) for (let y = v; y < v + CELL; y++) {
+      if (x < 3 || y < 3 || x + 4 > x1 - x0 || y + 4 > Math.min(stride - 1, y1 - y0)) continue;
+      const p = y * stride + x;
+      const z = h[p], w = h[p + 1], r = h[p + stride], s = h[p + stride + 1];
+      if (Math.max(z, w, r, s) - Math.min(z, w, r, s) < .45) continue;
+      const cut: number[] = [];
+      const edge = (a: number, vertical: number) => {
+        const b = a + (vertical ? stride : 1);
+        const va = value(a), vb = value(b);
+        if (!Number.isFinite(va + vb) || (va >= 0) === (vb >= 0)) return;
+        const id = a * 2 + vertical, t = va / (va - vb);
+        points.set(id, [x0 + a % stride + (vertical ? 0 : t), y0 + Math.floor(a / stride) + (vertical ? t : 0)]);
+        cut.push(id);
+      };
+      edge(p, 0); edge(p, 1); edge(p + 1, 1); edge(p + stride, 0);
+      if (cut.length === 2) { link(cut[0], cut[1]); link(cut[1], cut[0]); }
+    }
+  }
+  const lines: Point2[][] = [];
+  for (const [k, ends] of links) {
+    if (ends.length !== 1) continue;
+    const line: Point2[] = [];
+    let q: number | undefined = k;
+    while (q !== undefined) {
+      line.push(points.get(q)!);
+      const next: number | undefined = links.get(q)!.find(n => links.has(n));
+      links.delete(q);
+      q = next;
+    }
+    if (line.length >= RUN) lines.push(line);
+  }
+  return lines;
+}
+
+const distance = (a: Point2, b: Point2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function resample(line: Point2[]) {
+  // Stations 1 m apart so the smoothing window is independent of the bearing.
+  const points: Point2[] = [];
+  let d = 0;
+  for (let k = 1; k < line.length; k++) {
+    const a = line[k - 1], b = line[k], len = distance(a, b);
+    for (; d < len; d++) points.push([a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len]);
+    d -= len;
+  }
+  return points.map(([x, y], i): Point2 => {
+    const n = Math.min(3, i, points.length - 1 - i);
+    for (let j = 1; j <= n; j++) { x += points[i - j][0] + points[i + j][0]; y += points[i - j][1] + points[i + j][1]; }
+    return [x / (2 * n + 1), y / (2 * n + 1)];
+  });
+}
+
+function normal(line: Point2[], i: number): Point2 {
+  const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], len = distance(a, b) || 1;
+  return [(a[1] - b[1]) / len, (b[0] - a[0]) / len];
+}
+
+// Include the mouths of elevated paths. A foot or cycle deck can land on
+// the high side of a cutting even when it has no routed walk on the ground.
+function bridgeEnds(tile: Tile) {
+  const ends = (tile.pathBridges ?? []).flatMap(w => w.ends.map(i => w.pts[i]));
+  for (const w of [...(tile.walk ?? []), ...(tile.drive ?? [])]) {
+    if (w.bridge && w.pts.length) ends.push(w.pts[0], w.pts.at(-1)!);
+  }
+  return ends;
+}
+
+function besideRoad(tile: Tile) {
+  const landings = bridgeEnds(tile);
+  const ways: { a: Point2; b: Point2; clear: number; road: boolean }[] = [];
+  function add(lines: Way[], road: boolean) {
+    for (const e of lines) {
+      if (e.bridge || e.tunnel || e.level) continue;
+      const clear = road ? Math.max(1.75, (e.width ?? 6) / 2 + .25) : 1.65;
+      for (let i = 1; i < e.pts.length; i++) ways.push({ a: e.pts[i - 1], b: e.pts[i], clear, road });
+    }
+  }
+  add(tile.drive ?? [], true); add(tile.walk ?? [], false); add(tile.rails ?? [], false);
+  return (x: number, y: number, atWall = false) => {
+    if (landings.some(([u, v]) => (x - u) ** 2 + (y - v) ** 2 < 5.5 ** 2)) return false;
+    let near = false;
+    for (const { a, b, clear, road } of ways) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      const d2 = (x - a[0] - dx * t) ** 2 + (y - a[1] - dy * t) ** 2;
+      const gap = atWall && road ? clear - .15 : clear;
+      if (d2 < gap * gap) return false;
+      if (road && d2 < 16 ** 2) near = true;
+    }
+    return near;
+  };
+}
+
+// On a mapped wall a few consecutive survey vertices can have a single
+// elevation copied to both sides, producing a V-shaped notch. Only bridge
+// a short, straight gap between the same two dry terraces, at matching
+// grades, with no route through it. Repair the local mesh once, before
+// sampling it or passing it on to the tile workers.
+export function repairWallGaps(mesh: TinMesh, tile: Tile) {
+  const { segs, coords, side, height, first, box: [x0, y0, x1, y1] } = mesh;
+  if (!tile.terraces?.length || !tile.drive?.length) return 0;
+  const allowed = new Set(tile.terraces.filter(t => t.label > 1 && t.h === undefined).map(t => t.label));
+  if (allowed.size < 2) return 0;
+  const adjacent = new Map<number, number[]>();
+  const add = (a: number, b: number) => {
+    const list = adjacent.get(a);
+    if (!list) adjacent.set(a, [b]);
+    else if (!list.includes(b)) list.push(b);
+  };
+  for (let k = 0; k < segs.length; k += 4) {
+    const a = segs[k], b = segs[k + 1], l = segs[k + 2], r = segs[k + 3];
+    if (l === r || !allowed.has(l) || !allowed.has(r)) continue;
+    if (first[a + 1] - first[a] !== 2 || first[b + 1] - first[b] !== 2) continue;
+    add(a, b); add(b, a);
+  }
+  if (!adjacent.size) return 0;
+  const beside = besideRoad(tile);
+  const delta = (a: number) => Math.abs(height[first[a]] - height[first[a] + 1]);
+  const low = (a: number) => Math.min(height[first[a]], height[first[a] + 1]);
+  const xy = (a: number): Point2 => [x0 + coords[2 * a], y0 + coords[2 * a + 1]];
+  let repaired = 0;
+  for (const [a, links] of adjacent) {
+    if (delta(a) < 2.5) continue;
+    for (const b of links) {
+      // Some meshes interpolate the collapse over several metres. Follow
+      // a V only on a tall wall with an undisturbed foot underneath it.
+      const tapered = delta(b) > .05;
+      if (tapered && (delta(a) < 6 || delta(a) - delta(b) < .25)) continue;
+      const limit = tapered ? 11 : 5, threshold = tapered ? delta(a) - .25 : .05;
+      let v = b, prev = a, len = distance(xy(a), xy(b));
+      const gap: { v: number; d: number }[] = [];
+      while (delta(v) <= threshold && len <= limit && gap.length < 50) {
+        const neighbours = adjacent.get(v)!;
+        if (neighbours.length !== 2) break;
+        if (tapered && Math.abs(low(v) - low(a)) > .5) break;
+        const [x, y] = xy(v);
+        if (Math.min(x - x0, y - y0, x1 - x, y1 - y) < 1 || !beside(x, y)) break;
+        gap.push({ v, d: len });
+        const next = neighbours[0] === prev ? neighbours[1] : neighbours[0];
+        len += distance(xy(v), xy(next));
+        prev = v; v = next;
+      }
+      if (len > limit || delta(v) <= threshold || delta(v) < 2.5 || distance(xy(a), xy(v)) < .98 * len) continue;
+      if (!gap.some(p => delta(p.v) <= .05)) continue;
+      const start = first[a], end = first[v], reverse = side[start] !== side[end];
+      const h0 = height[end + Number(reverse)], h1 = height[end + Number(!reverse)];
+      if (Math.abs(height[start] - h0) > .6 || Math.abs(height[start + 1] - h1) > .6) continue;
+      for (const p of gap) {
+        const i = first[p.v], t = p.d / len;
+        height[i + Number(side[i] !== side[start])] = height[start] * (1 - t) + h0 * t;
+        height[i + Number(side[i] === side[start])] = height[start + 1] * (1 - t) + h1 * t;
+      }
+      repaired++;
+    }
+  }
+  return repaired;
+}
+
+// A contour necessarily stops a few samples before a mapped terrace.
+// Connect it to the actual corner if the surveyed face carries on in the
+// same direction. Snap both edges of the strip to the return, leaving
+// the original terrace in charge beyond it.
+function joinTerrace(run: Station[], sign: number, mesh: TinMesh, tile: Tile, sample: Read, ref: number,
+  beside: ReturnType<typeof besideRoad>, mapped: (x: number, y: number) => boolean) {
+  const a = sign > 0 ? run.at(-1)! : run[0], b = sign > 0 ? run.at(-7)! : run[6];
+  if (a.joined || a.hi - a.lo < 4) return;
+  const span = Math.hypot(a.x - b.x, a.y - b.y);
+  if (span < 5.5) return;
+  const dx = (a.x - b.x) / span, dy = (a.y - b.y) / span, nx = -dy * sign, ny = dx * sign;
+  const [x0, y0, x1, y1] = mesh.box;
+  for (const step of tile.terraces ?? []) {
+    if (step.label < 2 || step.h !== undefined) continue;
+    for (const poly of step.polys) for (const ring of poly) for (let j = 0; j < ring.length; j++) {
+      const p = ring[j], [x, y] = p, d = (x - a.x) * dx + (y - a.y) * dy;
+      if (d < 2 || d > 9 || Math.abs((x - a.x) * nx + (y - a.y) * ny) > .14 * d ||
+        Math.min(x - x0, y - y0, x1 - x, y1 - y) < 3) continue;
+      let q = ring[(j + 1) % ring.length], r = ring[(j + ring.length - 1) % ring.length];
+      const ahead = (u: Point2) => (u[0] - x) * dx + (u[1] - y) * dy;
+      if (ahead(q) < ahead(r)) [q, r] = [r, q];
+      const width = distance(p, r);
+      if (ahead(q) < Math.max(.4, .97 * distance(p, q)) || width < 2 || (r[0] - x) * nx + (r[1] - y) * ny < .98 * width) continue;
+      const hi = sample(x, y, step.label) + ref, lo = sample(x - nx * 2.4, y - ny * 2.4) + ref;
+      if (!(Math.abs(hi - a.hi) < 1.5 && Math.abs(lo - a.lo) < .6 && hi - lo > 4)) continue;
+      const extra: Station[] = [], n = Math.ceil(d);
+      for (let i = 1; i <= n; i++) {
+        const t = i / n, u = a.x + (x - a.x) * t, v = a.y + (y - a.y) * t;
+        if (!beside(u, v, true) || (i < n && (mapped(u, v) || mapped(u + nx, v + ny)))) break;
+        const low = sample(u - nx * 2.4, v - ny * 2.4) + ref;
+        const high = sample(u + nx * 2.4, v + ny * 2.4) + ref;
+        // A collapsed crest needs independent evidence of a wall here.
+        if (!(Math.abs(low - a.lo) < .6) || (!(high - a.lo > 3) && !tile.walls?.some(w => w.kind === 'wall' &&
+          w.pts.some((pt, k) => k && segDist(u, v, w.pts[k - 1], pt) < .6)))) break;
+        extra.push({ x: u, y: v, lo: a.lo + (lo - a.lo) * t, hi: a.hi + (hi - a.hi) * t });
+      }
+      if (extra.length !== n) continue;
+      const end = extra.at(-1)!;
+      end.joined = true;
+      end.back = [x + (r[0] - x) * 2 / width, y + (r[1] - y) * 2 / width];
+      if (sign > 0) run.push(...extra); else run.unshift(...extra.reverse());
+      return;
+    }
+  }
+}
+
+function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = []) {
+  if (!tile.drive?.length) return;
+  const steep = steepGround(mesh);
+  if (!steep) return;
+  const paths = contours(mesh, steep, grid ?? bankGrid(mesh));
+  if (!paths.length && !mouths.length) return;
+  const beside = besideRoad(tile);
+  const id = Math.max(1, ...(tile.terraces ?? []).map(t => t.label)) + 1;
+  if (id > 255) return;
+  const banks: Banks = { terrace: { label: id, polys: [] }, runs: [] };
+  // Where a survey smears both sides right across the carriageway, the
+  // mapped walls and road together are a better guide than the contours.
+  for (const p of mouths) banks.runs.push(...straightCutting(tile, mesh.box, p, sample, ref, beside));
+  const cuttings = mouths.filter(p => p.cut);
+  for (const path of paths) {
+    const line = resample(path);
+    let run: Station[] = [], sign = 0, last = -1;
+    // One noisy shoulder measurement can split a long wall in two.
+    // Only continue on the same contour through a short gap with intact
+    // lips on both sides. A crossing or a bend always ends the run.
+    const continuous = (i: number, prev: Station) => {
+      if (i - last > 3 || run.length < 4) return false;
+      const [u, v] = normal(line, last);
+      for (let j = last + 1; j <= i; j++) {
+        const [x, y] = line[j], [nx, ny] = normal(line, j);
+        if (nx * u + ny * v < .98 || distance(line[j - 1], line[j]) < .75 || !beside(x, y)) return false;
+        const d = (prev.hi - prev.lo > 4.5 ? 2.4 : REACH) * sign;
+        if (!(Math.abs(sample(x + d * nx, y + d * ny) + ref - prev.hi) < .7 &&
+          Math.abs(sample(x - d * nx, y - d * ny) + ref - prev.lo) < .7)) return false;
+      }
+      return true;
+    };
+    const finish = () => {
+      if (run.length >= RUN) {
+        if (sign < 0) run.reverse();
+        // Smooth both lips along the face. Keep the end stations where
+        // sampled so a constant grade and the tie-in are unchanged.
+        run = run.map((p, i, all) => {
+          const n = Math.min(i, all.length - 1 - i, 2);
+          let { lo, hi } = p;
+          for (let j = 1; j <= n; j++) {
+            lo += all[i - j].lo + all[i + j].lo;
+            hi += all[i - j].hi + all[i + j].hi;
+          }
+          return { ...p, lo: lo / (2 * n + 1), hi: hi / (2 * n + 1) };
+        });
+        // The contour stops short of an existing portal. Where both
+        // shoulders continue to it, carry the sides right up to the face.
+        for (const mouth of mouths) if (!mouth.cut) joinPortal(run, mouth, sample, ref, beside);
+        banks.runs.push(run);
+      }
+      run = [];
+    };
+    for (let i = 0; i < line.length; i++) {
+      const [x, y] = line[i], [nx, ny] = normal(line, i);
+      if (cuttings.some(p => {
+        const d = (p.x - x) * p.dx + (p.y - y) * p.dy;
+        return d >= -p.depth && d < p.cut!.floor.length + 2 && Math.abs((x - p.x) * p.dy - (y - p.y) * p.dx) < p.half + 6;
+      })) { finish(); continue; }
+      const h = (d: number) => sample(x + d * nx, y + d * ny);
+      // A high cutting often spans extra samples either side, smeared
+      // by the survey. Use the wider shoulders only for a tall, steep face.
+      const wide = Math.abs(h(REACH) - h(-REACH)) > 4.5;
+      const reach = wide ? 2.4 : REACH, outer = wide ? 3 : 2.4, inner = wide ? 1.2 : .8;
+      const left = h(reach), right = h(-reach), rise = left - right;
+      const lo = Math.min(left, right), hi = Math.max(left, right);
+      const prev = run.at(-1);
+      if (prev && (sign * rise < 0 || Math.abs(lo + ref - prev.lo) > .65 || Math.abs(hi + ref - prev.hi) > .65 || distance(line[i - 1], line[i]) < .75)) finish();
+      // The strip's inside edge must not fold over on a tight turn.
+      const [px, py] = normal(line, Math.max(i - 1, 0));
+      if (!(px * nx + py * ny > .97 && hi - lo >= RISE && Math.abs(h(outer) - left) < .45 && Math.abs(h(-outer) - right) < .45 &&
+        (h(inner) - h(-inner)) / rise > .6 && Math.abs(h(0) - (hi + lo) / 2) < .38 * (hi - lo) && beside(x, y))) {
+        continue;
+      }
+      if (prev && run.length && i > last + 1) {
+        if (!continuous(i, prev)) finish();
+        else for (let j = last + 1; j < i; j++) {
+          const t = (j - last) / (i - last);
+          run.push({ x: line[j][0], y: line[j][1], lo: prev.lo * (1 - t) + (lo + ref) * t, hi: prev.hi * (1 - t) + (hi + ref) * t });
+        }
+      }
+      last = i;
+      sign = Math.sign(rise);
+      run.push({ x, y, lo: lo + ref, hi: hi + ref });
+    }
+    finish();
+  }
+  const mapped = banks.runs.length && tile.terraces?.length ? onPolygons(tile.terraces.flatMap(t => t.polys)) : null;
+  for (const run of banks.runs) {
+    if (mapped && run.length >= RUN) for (const sign of [-1, 1]) joinTerrace(run, sign, mesh, tile, sample, ref, beside, mapped);
+    const face = run.map(({ x, y }): Point2 => [x, y]);
+    const back = face.map(([x, y], i): Point2 => {
+      if (run[i].back) return run[i].back!;
+      const [nx, ny] = normal(face, i);
+      return [x + nx * (REACH + .4), y + ny * (REACH + .4)];
+    });
+    banks.terrace.polys.push([[...face, ...back.reverse()]]);
+  }
+  return banks.runs.length ? banks : undefined;
+}
+
+// The outline is a closed strip on the upper side. At the back the two
+// sides already read the same ground. At the ends the foot blends back
+// into the original slope and the top returns into the bank.
+function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
+  if (!banks) return raw;
+  const { terrace, runs } = banks;
+  const high = onPolygons(terrace.polys);
+  interface Segment { a: Station; b: Station; dx: number; dy: number; length2: number; start: number; end: number }
+  const cells = new Map<number, Segment[]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  const cell = (x: number) => Math.floor(x / 4);
+  for (const run of runs) for (let i = 1; i < run.length; i++) {
+    const a = run[i - 1], b = run[i], dx = b.x - a.x, dy = b.y - a.y;
+    const seg = {
+      a, b, dx, dy, length2: dx * dx + dy * dy,
+      start: run[0].joined ? Infinity : i - 1, end: run.at(-1)!.joined ? Infinity : run.length - i
+    };
+    for (let j = cell(Math.min(a.y, b.y) - REACH); j <= cell(Math.max(a.y, b.y) + REACH); j++) {
+      for (let k = cell(Math.min(a.x, b.x) - REACH); k <= cell(Math.max(a.x, b.x) + REACH); k++) {
+        const id = key(k, j);
+        if (!cells.has(id)) cells.set(id, []);
+        cells.get(id)!.push(seg);
+      }
+    }
+  }
+  return (x, y, side = false) => {
+    const raised = side === terrace.label;
+    const h = raw(x, y, raised ? 0 : side);
+    if (!raised && side !== 0 && side !== false) return h;
+    const list = cells.get(key(cell(x), cell(y)));
+    if (!list) return h;
+    let dist2 = REACH * REACH, nearest: Segment | undefined, t = 0;
+    for (const seg of list) {
+      const px = x - seg.a.x, py = y - seg.a.y;
+      const u = Math.max(0, Math.min(1, (px * seg.dx + py * seg.dy) / seg.length2));
+      const d = (px - u * seg.dx) ** 2 + (py - u * seg.dy) ** 2;
+      if (d < dist2) { dist2 = d; nearest = seg; t = u; }
+    }
+    if (!nearest) return h;
+    const { a, b, start, end } = nearest;
+    // Do not project the last cross section past the tunnel face. A road
+    // continuing along the roof there belongs to the original ground.
+    if (a.joined || b.joined) {
+      // A slanting approach ends on the actual return of the wall,
+      // not on the perpendicular to the last metre of the approach.
+      const outside = (p: Station, sign: number) => {
+        const u = x - p.x, v = y - p.y;
+        if (!p.back) return sign * (u * nearest.dx + v * nearest.dy) < -1e-6;
+        const dx = p.back[0] - p.x, dy = p.back[1] - p.y;
+        const along = sign * (u * dy - v * dx);
+        // On the return itself the unlabelled side is the ground
+        // behind the corner. Only the very tip reaches the street.
+        return along < -1e-6 || (!raised && along < 1e-6 && u * dx + v * dy > 1e-6);
+      };
+      if ((a.joined && outside(a, 1)) || (b.joined && outside(b, -1))) return h;
+    }
+    const s = raised || (side === false && high(x, y)) ? 'hi' : 'lo';
+    const target = a[s] + (b[s] - a[s]) * t - ref;
+    const d = Math.sqrt(dist2);
+    const blend = Math.min(1, (REACH - d) / .6, s === 'hi' ? 1 : Math.min(start + t, end - t) / 2);
+    return h + (target - h) * blend;
+  };
+}
+
+// A road can change to the tunnel level a few metres before the retaining
+// wall across it. The ground triangulated between the two may ramp up into
+// the lintel. Carry the road under that gap, up to the face, on the low side
+// alone. Require a matching at-grade approach and a transverse, high step.
+export interface Portal {
+  x: number; y: number; dx: number; dy: number; half: number; z: number; depth: number; skew: number;
+  cut?: { drift: number; floor: number[] };
+  left?: boolean; right?: boolean;
+}
+function portals(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: TinMesh['box']) {
+  const found: Portal[] = [];
+  if (!tile.terraces?.length || !tile.drive?.some(e => e.tunnel)) return found;
+  for (const e of tile.drive) {
+    if (!e.tunnel || e.pts.length < 2) continue;
+    for (const pts of [e.pts, [...e.pts].reverse()]) {
+      const [[x, y], next] = pts, len = distance(pts[0], next);
+      if (len < .5 || found.some(p => p.x === x && p.y === y)) continue;
+      if (!tile.drive.some(w => !w.tunnel && !w.bridge && !w.level && w.pts.length &&
+        (distance(pts[0], w.pts[0]) < .2 || distance(pts[0], w.pts.at(-1)!) < .2))) continue;
+      const dx = (next[0] - x) / len, dy = (next[1] - y) / len, half = (e.width ?? 6) / 2;
+      if (Math.min(x - x0, y - y0, x1 - x, y1 - y) < half + 6) continue;
+      const z = sample(x, y);
+      if (!(Math.abs(sample(x - dx, y - dy) - z) < .3)) continue;
+      let depth = Infinity, skew = 0;
+      for (const step of tile.terraces) {
+        if (step.label < 2 || step.h !== undefined) continue;
+        for (const poly of step.polys) for (const ring of poly) for (let i = 0; i < ring.length; i++) {
+          const a = ring[i], b = ring[(i + 1) % ring.length], ux = b[0] - a[0], uy = b[1] - a[1];
+          const cross = dx * uy - dy * ux;
+          if (Math.abs(cross) < .99 * Math.hypot(ux, uy)) continue;
+          const u = ((a[0] - x) * dy - (a[1] - y) * dx) / cross;
+          const d = ((a[0] - x) * uy - (a[1] - y) * ux) / cross;
+          if (!(u >= 0 && u <= 1 && d > .1 && d < Math.min(depth, len, 5))) continue;
+          const sx = x + d * dx, sy = y + d * dy, low = sample(sx, sy, 0), high = sample(sx, sy, step.label);
+          if (high - z > 4.5 && low - z > .3 && low - z < 3.5 && high - low > 2.5) {
+            depth = d;
+            skew = (dx * ux + dy * uy) / cross;
+          }
+        }
+      }
+      if (!Number.isFinite(depth)) continue;
+      // A deck may land on the hill at the very lip of an underpass.
+      // Its access takes priority over an inferred opening below it.
+      const overlaps = ([a, b]: Point2) => {
+        const u = (a - x) * dx + (b - y) * dy;
+        return u >= -1 && u <= depth + .75 && Math.abs((a - x) * dy - (b - y) * dx) < half + 2;
+      };
+      if (bridgeEnds(tile).some(overlaps)) continue;
+      found.push({ x, y, dx, dy, half, z: z + ref, depth, skew });
+    }
+  }
+  return found;
+}
+
+// A straight, walled cutting can be wider than the height survey's
+// resolution. Trace it outwards from a confirmed portal, following the
+// approach until a turn, a crossing, a mapped step or a missing shoulder.
+function straightCutting(tile: Tile, [x0, y0, x1, y1]: TinMesh['box'], p: Portal, sample: Read, ref: number,
+  beside: (x: number, y: number) => boolean): Station[][] {
+  if (!tile.walls?.length) return [];
+  const walls = tile.walls.filter(w => w.kind === 'wall').flatMap(w => w.pts.slice(1).map((b, i) => [w.pts[i], b]))
+    .filter(([a, b]) => Math.abs((b[0] - a[0]) * p.dx + (b[1] - a[1]) * p.dy) > .96 * distance(a, b));
+  if (!walls.length) return [];
+  const protectedSide = onPolygons((tile.terraces ?? []).flatMap(t => t.polys));
+  for (const w of tile.drive ?? []) {
+    if (w.bridge || w.tunnel || w.level || w.pts.length < 2) continue;
+    const forward = distance([p.x, p.y], w.pts[0]) < .2;
+    if (!forward && distance([p.x, p.y], w.pts.at(-1)!) >= .2) continue;
+    const [ex, ey] = forward ? w.pts[1] : w.pts.at(-2)!;
+    const len = (p.x - ex) * p.dx + (p.y - ey) * p.dy;
+    const drift = ((ey - p.y) * p.dx - (ex - p.x) * p.dy) / len;
+    if (len < 12 || Math.abs(drift) > .05) continue;
+    const runs: Station[][] = [[], []], floor: number[] = [];
+    let pairs = 0, broken = 0;
+    for (let d = 0; d <= len; d++) {
+      const at = (q: number): Point2 => [p.x - d * p.dx - (q + drift * d) * p.dy, p.y - d * p.dy + (q + drift * d) * p.dx];
+      const lo = sample(...at(0)) + ref;
+      if (protectedSide(...at(0)) || Math.abs(lo - (floor.at(-1) ?? p.z)) > .2) break;
+      const sides = [-1, 1].map((s, i) => {
+        const [x, y] = at(s * (p.half + REACH));
+        const hi = [4.5, 5, 5.5].map(q => sample(...at(s * (p.half + q))) + ref).sort((a, b) => a - b)[1];
+        if (Math.min(x - x0, x1 - x, y - y0, y1 - y) < 3 || !beside(x, y) || protectedSide(x, y) ||
+          !(hi - lo > RISE && Math.abs(hi - (runs[i].at(-1)?.hi ?? hi)) < .6)) return;
+        return { x, y, lo, hi };
+      });
+      if (!sides[0] || !sides[1]) break;
+      if (sides.every(v => walls.some(([a, b]) => segDist(v!.x, v!.y, a, b) < 1))) pairs++;
+      if ([-1, 1].every(s => sample(...at(s * (p.half - .3))) + ref - lo > .6)) broken++;
+      runs[0].push(sides[0]); runs[1].push(sides[1]); floor.push(lo);
+    }
+    if (floor.length < 12 || pairs < .7 * floor.length || broken < 3) continue;
+    // At a pinched mouth even the last few metres of the centre can
+    // turn uphill. Extend a steady grade through that small reversal.
+    const grade = (floor[10] - floor[5]) / 5, end = floor[5] - 5 * grade;
+    if (grade > 0 && grade < .1 && end < p.z && p.z - end < .35) {
+      p.z = end;
+      for (let j = 0; j < 5; j++) floor[j] = runs[0][j].lo = runs[1][j].lo = end + grade * j;
+    }
+    for (const [i, run] of runs.entries()) {
+      const top = run.map(v => v.hi);
+      for (let j = 0; j < run.length; j++) {
+        const window = top.slice(Math.max(0, j - 4), j + 5);
+        run[j].hi = window.reduce((a, b) => a + b) / window.length;
+      }
+      const across = (i ? 1 : -1) * (p.half + REACH), along = p.depth + p.skew * across;
+      run.unshift({ x: p.x + p.dx * along - p.dy * across, y: p.y + p.dy * along + p.dx * across, lo: p.z, hi: run[0].hi, joined: true });
+    }
+    p.cut = { floor, drift };
+    runs[1].reverse();
+    return runs;
+  }
+  return [];
+}
+
+function joinPortal(run: Station[], p: Portal, sample: Read, ref: number, beside: (x: number, y: number) => boolean) {
+  // Runs have high ground on the left. On the left of the tunnel the
+  // last station faces in, on the right it is the first.
+  for (const sign of [-1, 1]) {
+    const a = sign > 0 ? run.at(-1)! : run[0], b = sign > 0 ? run.at(-2)! : run[1];
+    if (a.joined || (a.x - b.x) * p.dx + (a.y - b.y) * p.dy < .85) continue;
+    const across = sign * (p.half + 1.6), along = p.depth + p.skew * across;
+    const x = p.x + p.dx * along - p.dy * across, y = p.y + p.dy * along + p.dx * across;
+    const len = (x - a.x) * p.dx + (y - a.y) * p.dy;
+    if (len < 1 || len > 16 || Math.abs((x - a.x) * p.dy - (y - a.y) * p.dx) > 1.25) continue;
+    const extra: Station[] = [], n = Math.ceil(len);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, u = a.x + (x - a.x) * t, v = a.y + (y - a.y) * t;
+      const lo = a.lo + (p.z - a.lo) * t;
+      const outer = sample(u - sign * p.dy * 2.5, v + sign * p.dx * 2.5) + ref;
+      const inner = sample(u + sign * p.dy * 2.5, v - sign * p.dx * 2.5) + ref;
+      const inside = along - len * (1 - t) >= 0;
+      if (!beside(u, v) || !(Math.abs(outer - a.hi) < 1 && (inside || Math.abs(inner - lo) < 1))) break;
+      extra.push({ x: u, y: v, lo, hi: a.hi, joined: i === n });
+    }
+    if (extra.length === n) {
+      extra[n - 1].back = [x + 2 * sign * (p.skew * p.dx - p.dy), y + 2 * sign * (p.skew * p.dy + p.dx)];
+      if (sign > 0) p.left = true; else p.right = true;
+      if (sign > 0) run.push(...extra); else run.unshift(...extra.reverse());
+    }
+  }
+}
+
+// pipeline/bridge_joins.py ends a shallow extension at the lattice height.
+// The finer ground mesh can put the road a kerb or two lower at that same
+// point. Continue the deck tangent through the join, blending back into the
+// road over a car's length behind the tip and 12 m ahead of it.
+interface Approach { x: number; y: number; z: number; dx: number; dy: number; half: number; grade: number }
+const BLEND = 12;
+
+function approaches(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: TinMesh['box']) {
+  const joins: Approach[] = [];
+  for (const deck of tile.structures ?? []) {
+    if (deck.kind !== 'bridge') continue;
+    ramps: for (const r of deck.ramps ?? []) {
+      // Only explicit shallow extensions, never stairs or the fallback
+      // over a deep abutment where another street can pass underneath.
+      if (r.fallback !== false || r.pts.length < 2) continue;
+      const [x, y, z] = r.pts.at(-1)!, [a, b, h] = r.pts.at(-2)!;
+      const len = Math.hypot(x - a, y - b), half = r.w / 2;
+      if (len < 1 || !(half > 0)) continue;
+      const dx = (x - a) / len, dy = (y - b) / len, grade = (z - h) / len;
+      const step = sample(x, y) + ref - z;
+      if (Math.abs(grade) > .06 || Math.abs(step) < .15 || Math.abs(step) > .6) continue;
+      const protectedSide = onPolygons((tile.terraces ?? []).flatMap(t => t.polys));
+      for (const d of [-4, 0, 3, 6, 9, BLEND]) for (const q of [-half - 1.5, -.8 * half, -.4 * half, 0, .4 * half, .8 * half, half + 1.5]) {
+        const u = x + d * dx - q * dy, v = y + d * dy + q * dx;
+        if (u <= x0 || v <= y0 || u >= x1 || v >= y1 || protectedSide(u, v)) continue ramps;
+        const diff = sample(u, v) + ref - z;
+        if (!(Math.abs(diff) < .8)) continue ramps;
+        // A step on just one side can be the start of an embankment.
+        if (!d && Math.abs(q) <= half * .4 && diff * Math.sign(step) < .08) continue ramps;
+      }
+      joins.push({ x, y, z, dx, dy, grade, half });
+    }
+  }
+  return joins;
+}
+
+export interface TerrainFit { banks?: Banks; portals: Portal[]; ramps: Approach[] }
+
+export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>): TerrainFit {
+  const mouths = portals(tile, sample, ref, mesh.box);
+  return { banks: inferBanks(mesh, tile, sample, ref, grid, mouths), portals: mouths, ramps: approaches(tile, sample, ref, mesh.box) };
+}
+
+const fade = (t: number) => 1 - t * t * (3 - 2 * t);
+
+// Keep the fast raster for most of the hill shade. The raw triangles
+// still contain the old slope where the fit replaced the ground. Mark
+// just those texels for the same per-side sampling as a mapped wall.
+export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0, y0]: TinMesh['box'],
+  labelAt: (x: number, y: number) => number) {
+  const { near, stride } = grid;
+  const mark = (x: number, y: number, r: number) => {
+    const a = Math.max(0, Math.floor(x - x0 - r)), b = Math.min(stride, Math.ceil(x - x0 + r) + 1);
+    for (let j = Math.max(0, Math.floor(y - y0 - r)); j < stride && j <= y - y0 + r; j++) {
+      near.fill(1, j * stride + a, j * stride + b);
+    }
+  };
+  for (const r of fit.ramps) mark(r.x, r.y, BLEND + r.half + 2);
+  for (const p of fit.portals) mark(p.x, p.y, p.depth + p.half + 3);
+  if (!fit.banks) return labelAt;
+  for (const run of fit.banks.runs) for (const v of run) mark(v.x, v.y, REACH + 1.5);
+  for (const p of fit.portals) if (p.cut) {
+    for (let d = 0; d < p.cut.floor.length; d += 4) mark(p.x - d * p.dx, p.y - d * p.dy, p.half + 4);
+  }
+  const { polys, label } = fit.banks.terrace, high = onPolygons(polys);
+  return (x: number, y: number) => labelAt(x, y) || (high(x, y) ? label : 0);
+}
+
+export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
+  const ground = withBanks(raw, fit?.banks, ref);
+  if (!fit || !(fit.portals.length || fit.ramps.length)) return ground;
+  return (x, y, side = false) => {
+    const h = ground(x, y, side);
+    if (side !== 0 && side !== false) return h;
+    for (const p of fit.portals) {
+      const along = (x - p.x) * p.dx + (y - p.y) * p.dy;
+      if (along > p.depth + .75) continue;
+      const offset = (y - p.y) * p.dx - (x - p.x) * p.dy;
+      if (p.cut && along < 0) {
+        const { floor, drift } = p.cut, d = -along, k = Math.floor(d);
+        if (k >= floor.length - 1 || Math.abs(offset - drift * d) > p.half + REACH) continue;
+        const lo = floor[k] + (floor[k + 1] - floor[k]) * (d - k);
+        return h + (lo - ref - h) * Math.min(1, (floor.length - 1 - d) / 2);
+      }
+      const across = Math.abs(offset);
+      if (across >= p.half + 2) continue;
+      if (side === false && along > p.depth + p.skew * offset) return raw(x, y, side);
+      if (side === false && h > p.z - ref + 4.5) continue;
+      // At a joined wall the apron must stay flat all the way to its
+      // foot. A feathered edge here leaves a triangular fin at the door.
+      const joined = p.cut || (offset > 0 ? p.left : p.right);
+      const behind = p.left && p.right ? 4 : 1;
+      if (along <= -behind) continue;
+      const weight = Math.min(1, (along + behind) / (behind === 4 ? 2 : 1), (p.half + 2 - across) / (joined ? .4 : .75));
+      return h + (p.z - ref - h) * weight;
+    }
+    for (const r of fit.ramps) {
+      const d = (x - r.x) * r.dx + (y - r.y) * r.dy;
+      if (d <= -4 || d >= BLEND) continue;
+      const edge = Math.abs((y - r.y) * r.dx - (x - r.x) * r.dy) - r.half;
+      if (edge >= 1.5) continue;
+      const weight = fade(d < 0 ? -d / 4 : d / BLEND) * fade(Math.max(edge, 0) / 1.5);
+      return h + (r.z - ref + d * r.grade - h) * weight;
+    }
+    return h;
+  };
+}
+
+// Carry the asphalt and its dropped kerbs from the road end to the face.
+export function portalRoads(mouths: Portal[]) {
+  return mouths.map(p => {
+    const point = (side: number, inner: boolean): Point2 => {
+      const across = side * p.half, along = inner ? p.depth + p.skew * across : -.5;
+      return [p.x + p.dx * along - p.dy * across, p.y + p.dy * along + p.dx * across];
+    };
+    return [[point(-1, false), point(-1, true), point(1, true), point(1, false)]];
+  });
+}

@@ -300,6 +300,36 @@ one build gives both sides of the comparison.
 a step meet with no wall between them, or a step has no outline to draw its wall on. With
 `--against` an earlier run's `--save`, it fails when a build has more of them.
 
+On maps with ground meshes, the game also fits the sides of cuttings as
+each tile loads (`src/terrain-banks.ts`). It looks for a sustained steep
+face between two gentler slopes beside a road. It cuts the ground and its
+paving at that face, draws a retaining wall and adds a parapet and collision
+edge. It leaves space for streets, paths, tracks and bridge landings.
+Short notches in surveyed walls can be closed when the ground on both
+sides matches across the gap. A short gap to the corner of a mapped
+terrace can close where its face continues in the same direction and
+the shoulders agree. A tunnel entrance needs a road meeting a
+high wall across it. Where the survey rolls up both traffic lanes, two
+parallel mapped walls can establish the width of the cutting. A shallow
+bridge ramp can blend into its approach when both sides agree on the step.
+The player, tile workers and offline street checks share the fitted heights.
+The map files stay unchanged. Use `--banks off` in the road, deck,
+rail or step-edge check to measure the original mesh.
+
+To check the geometry the game draws, run
+`node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --compare`.
+It builds just those tiles' ground layers in memory and probes the height
+at each triangle's centre. It reports the projected area more than 30 cm
+and 1 m above or below the walking surface, including a subtotal for paving.
+An overlapping layer counts again. Decks, tunnels, paint, shadows and
+kerb offsets are excluded. The comparison uses the same tile data with
+fitting and extra refinement switched off. Add `--coarse` for Low and Lowest,
+`--save report.json` for coordinates of the worst ground and paving samples
+in each tile or `--strict` to fail on an increase in any of the four area
+totals. The comparison also lists individual tiles where a measure got
+worse. Check the views too, since a
+street that follows a bad height survey exactly can still look wrong.
+
 Before map data goes out, `scripts/road-gate.mjs` compares the road and deck checks with
 the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 --road-model` (a trial) solves the carriageways as one smooth surface over the scans, and
@@ -385,7 +415,9 @@ not have to finish in one frame.
 Low and Lowest use fewer triangles on ordinary surveyed terrain. On every tier the
 ground's triangles are up to 8 m long where it is flat, and are split down to the
 tier's spacing only where the terrain or the kerbs bend more than 3 cm off a straight
-line (`groundFlat` in `src/streetQuality.ts`, `bender` in `src/ground.ts`). Tile edges,
+line (`groundFlat` in `src/streetQuality.ts`, `bender` in `src/ground.ts`).
+At steep banks a short edge whose midpoint misses the ground by more than
+12 cm can split again, down to 1 m spacing (2 m on Low and Lowest). Tile edges,
 steps, road edges, bridge decks and tunnel floors keep their finer spacing; collision
 heights do not change. Terrain spacing applies to newly built tiles, so an already
 loaded tile keeps its mesh until it is rebuilt or the page reloads.

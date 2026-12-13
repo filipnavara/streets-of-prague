@@ -340,16 +340,42 @@ export function wallArrays(data: WallTile, height: (x: number, y: number) => num
       }))) continue;
       const len = Math.hypot(x2 - x1, y2 - y1) || 1;
       const nx = (y2 - y1) / len * hw, ny = -(x2 - x1) / len * hw;
-      const L1 = [x1 - nx, y1 - ny], L2 = [x2 - nx, y2 - ny], R1 = [x1 + nx, y1 + ny], R2 = [x2 + nx, y2 + ny];
-      const N = [nx / hw, ny / hw, 0];
-      quad([...R1, 0], [...R2, 0], [...R2, h], [...R1, h], N);
-      quad([...L2, 0], [...L1, 0], [...L1, h], [...L2, h], N.map((v) => -v));
-      quad([...R1, h], [...R2, h], [...L2, h], [...L1, h], [0, 0, 1]);
+      // The foundation follows both feet, but the coping is level across
+      // the wall. A narrow wall straddling a drop otherwise has a roof
+      // several metres high. Sample along long survey segments too.
+      const section = (t: number) => {
+        const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+        const l = [x - nx, y - ny], r = [x + nx, y + ny];
+        const left = height(l[0], l[1]), right = height(r[0], r[1]);
+        const top = Math.max(left, right) + h;
+        return { l: [...l, left - .1], r: [...r, right - .1], lt: [...l, top], rt: [...r, top] };
+      };
+      const N = [nx / hw, ny / hw, 0], n = Math.ceil(len / 3);
+      const panel = (a: ReturnType<typeof section>, b: ReturnType<typeof section>) => {
+        quad(a.r, b.r, b.rt, a.rt, N);
+        quad(b.l, a.l, a.lt, b.lt, N.map(v => -v));
+        quad(a.rt, b.rt, b.lt, a.lt, [0, 0, 1]);
+      };
+      const a = section(0), b = section(1);
+      // Keep the original three quads on a constant grade. Check the
+      // top as well as both feet (the higher side can change).
+      const sections = [a];
+      let bent = false;
+      for (let j = 1; j < n; j++) {
+        const t = j / n, c = section(t);
+        sections.push(c);
+        for (const k of ['l', 'r', 'lt'] as const) {
+          if (Math.abs(c[k][2] - (a[k][2] * (1 - t) + b[k][2] * t)) > .06) bent = true;
+        }
+      }
+      if (!bent) panel(a, b);
+      else {
+        sections.push(b);
+        for (let j = 0; j < n; j++) panel(sections[j], sections[j + 1]);
+      }
     }
   }
-  const position = new Float32Array(pos);
-  for (let i = 0; i < position.length; i += 3) position[i + 1] += height(position[i], -position[i + 2]);
-  return { position, normal: new Float32Array(nor) };
+  return { position: new Float32Array(pos), normal: new Float32Array(nor) };
 }
 
 export function wallMesh({ position, normal }: WallBuffers) {

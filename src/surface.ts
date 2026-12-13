@@ -53,18 +53,23 @@ interface SurfaceOptions {
 // cut in it too.
 export const GROUND_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), 'ground-depth');
 const TUNNEL_TOP_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }), 'ground-depth');
+// Moving a tunnel opening back shrinks it in perspective, leaving a rim
+// of sky. Offset its depth only, preserving the silhouette of the face.
+const TUNNEL_WALL_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide,
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 }), 'ground-depth');
 // The walls' backs, in depth alone (see below). From inside a tunnel they and the ground's
 // depth are the earth round you, and drawn in depth alone they let the sky through where
 // you look past a mouth's edge at the back of a wall or under the ground beside it
 // (Žižkovský tunel's mouths): there both are drawn in the tunnel's dark.
 const WALL_BACK = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.BackSide });
 const EARTH = new THREE.Color('#1e1f21');
-for (const m of [GROUND_DEPTH, TUNNEL_TOP_DEPTH, WALL_BACK]) m.color.copy(EARTH);
+const earthMaterials = [GROUND_DEPTH, TUNNEL_TOP_DEPTH, TUNNEL_WALL_DEPTH, WALL_BACK];
+for (const m of earthMaterials) m.color.copy(EARTH);
 function earthView(inside: boolean) {
-  for (const m of [GROUND_DEPTH, TUNNEL_TOP_DEPTH, WALL_BACK]) m.colorWrite = inside;
+  for (const m of earthMaterials) m.colorWrite = inside;
 }
 export function groundDepthView(visible: boolean) {
-  GROUND_DEPTH.visible = TUNNEL_TOP_DEPTH.visible = visible;
+  GROUND_DEPTH.visible = TUNNEL_TOP_DEPTH.visible = TUNNEL_WALL_DEPTH.visible = visible;
 }
 groundDepthView(false);
 const tunnelRanges = new Map<THREE.BufferGeometry, number>();
@@ -164,7 +169,8 @@ export class Surfaces {
   constructor(layers: GroundLayer[], { time = { value: 0 }, relief = null, masks = new Map(), photo = null }: SurfaceOptions = {}) {
     this.group = new THREE.Group();
     this.masks = [...masks.values()].map((m) => m.texture);
-    const groundDepth = [...masks.keys()].some(level => level < 0) ? TUNNEL_TOP_DEPTH : GROUND_DEPTH;
+    const hasTunnel = [...masks.keys()].some(level => level < 0);
+    const groundDepth = hasTunnel ? TUNNEL_TOP_DEPTH : GROUND_DEPTH;
     for (const l of layers) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(l.geometry.position, 3));
@@ -218,13 +224,22 @@ export class Surfaces {
         // From street level a wall's face hides what stands behind it too: trees on the
         // terrace above and the city beyond were drawn over it. Its depth goes in with
         // the plain ground's, a little behind the face so the face stays in front.
-        const p = l.geometry.position, nrm = l.geometry.normal, behind = new Float32Array(p.length);
-        for (let i = 0; i < p.length; i++) behind[i] = p[i] - nrm[i] * WALL_DEPTH_BACK;
-        const dg = new THREE.BufferGeometry();
-        dg.setAttribute('position', new THREE.BufferAttribute(behind, 3));
-        dg.setIndex(g.index);
-        tunnelRange(dg, l.outsideTunnel);
-        const depth = new THREE.Mesh(dg, GROUND_DEPTH);
+        let dg = g;
+        if (!hasTunnel) {
+          const p = l.geometry.position, nrm = l.geometry.normal, behind = new Float32Array(p.length);
+          for (let i = 0; i < p.length; i++) behind[i] = p[i] - nrm[i] * WALL_DEPTH_BACK;
+          // The ground's depth is lower than its colour. Continue each
+          // wall down to it too, or scenery shows through the kerb.
+          // stepWalls emits two bottom vertices first per quad.
+          for (let i = 0; i < p.length; i += 12) {
+            behind[i + 1] -= GROUND_DEPTH_DROP + WALL_DEPTH_BACK;
+            behind[i + 4] -= GROUND_DEPTH_DROP + WALL_DEPTH_BACK;
+          }
+          dg = new THREE.BufferGeometry();
+          dg.setAttribute('position', new THREE.BufferAttribute(behind, 3));
+          dg.setIndex(g.index);
+        }
+        const depth = new THREE.Mesh(dg, hasTunnel ? TUNNEL_WALL_DEPTH : GROUND_DEPTH);
         depth.renderOrder = -3001;
         this.group.add(depth);
       }
@@ -256,7 +271,7 @@ export class Surfaces {
       // materials. Freeing the vertex buffers alone leaves the mesh reachable.
       o.dispose();
       o.geometry.dispose();
-      if (o.material !== GROUND_DEPTH && o.material !== TUNNEL_TOP_DEPTH && o.material !== WALL_BACK && !isTunnelFinish(o.material)) disposeTileMaterial(o.material);
+      if (!earthMaterials.includes(o.material) && !isTunnelFinish(o.material)) disposeTileMaterial(o.material);
     });
     this.group.clear();
     for (const m of this.masks) m.dispose();

@@ -81,6 +81,8 @@ function clip(points: Slice[]) {
   return out;
 }
 const MIDDLE = 1; // m from a tunnel's way within which a wall across it is its way out
+export const tunnelClearance = (width: number, across: number) =>
+  Math.min(4.95, 3.3 + width * .105) - .14 * (2 * across - 1) ** 2;
 const buffers = (): Buffers => ({ position: [], normal: [], index: [], uv: [] });
 const result = (g: Buffers): Geometry => ({
   position: Float32Array.from(g.position),
@@ -145,8 +147,8 @@ export function tunnelInterior(
     const cx = x + offset * nx, cy = y + offset * ny, h = floorAt(x, y), depth = ground(cx, cy) - floorAt(cx, cy);
     const along = (x - a.x) * ux + (y - a.y) * uy;
     const covered = axes.length ? Math.min(a.before + along, a.after + a.length - along) : Infinity;
-    const clearance = (axes.length ? Math.min(4.95, 3.3 + width * .105) : Math.max(2.65, Math.min(5.05, depth - .52))) -
-      .14 * (2 * across - 1) ** 2;
+    const clearance = axes.length ? tunnelClearance(width, across) :
+      Math.max(2.65, Math.min(5.05, depth - .52)) - .14 * (2 * across - 1) ** 2;
     // A mapped centreline can extend into an open ramp. Keep both the crown
     // and its outer panels under the actual surface above this part of the bore.
     const cover = Math.min(depth, ground(x, y) - h);

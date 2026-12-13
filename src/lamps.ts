@@ -1,4 +1,5 @@
 import type { CarSpec } from './car.ts';
+import type { WallMount } from './terrain-banks.ts';
 import { worn } from './wear.ts';
 import { dataUrl } from './data.ts';
 import * as THREE from 'three';
@@ -428,6 +429,8 @@ export class Lamps {
   // Set before the survey loads: where a surveyed lamp really stands, if not where the
   // survey has it ([x, y]: a lantern on a bridge's parapet; null: left out). See bridgeLamp.
   place?: (x: number, y: number, flood: boolean) => [number, number] | null | undefined;
+  wallMount?: (x: number, y: number) => WallMount | undefined;
+  private mounts = new Map<number, WallMount>();
   private bridgeRails = new Map<string, RailSegment[]>();
   private parapetLamps = new Map<number, { x: number; y: number; deck?: number }>();
 
@@ -1079,13 +1082,16 @@ export class Lamps {
     this.closeLanterns.begin();
     let g = 0, c = 0;
     const cable = this.cables.geometry.getAttribute('position') as THREE.BufferAttribute;
+    this.mounts.clear();
     for (const i of this.near) {
-      const k = KINDS[this.kind[i]], lx = this.xy[i * 2], ly = this.xy[i * 2 + 1];
+      const mount = this.kind[i] === 1 ? this.wallMount?.(this.xy[i * 2], this.xy[i * 2 + 1]) : undefined;
+      if (mount) this.mounts.set(i, mount);
+      const k = KINDS[this.kind[i]], lx = mount?.x ?? this.xy[i * 2], ly = mount?.y ?? this.xy[i * 2 + 1];
       // A lamp with a head where a bridge is stands on its deck, not on the ground below.
       // (A floodlight under or beside one lights what's down there, not the walls higher up.)
       const rail = this.kind[i] === ON_PARAPET ? this.parapetLamps.get(i)?.deck : undefined;
       const below = this.height(lx, ly), deck = rail ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 ? this.deck(lx, ly, 2) : null);
-      const z = k.raise || deck === null ? below : deck;
+      const z = mount?.z ?? (k.raise || deck === null ? below : deck);
       this.rise[i] = k.raise ? (deck === null ? k.raise : 0) : z - below;
       this.high[i] = z - below > DECK;
       if (!k.head) continue;
@@ -1113,7 +1119,7 @@ export class Lamps {
       const m = modelOf(this.kind[i], this.seeds[i]);
       if (m >= 0 && shown[m] < MAX_POLES) {
         shown[m]++;
-        const ang = this.face(i, lx, ly), co = Math.cos(ang), si = Math.sin(ang);
+        const ang = mount?.angle ?? this.face(i, lx, ly), co = Math.cos(ang), si = Math.sin(ang);
         d.position.set(lx, z, -ly);
         d.rotation.set(0, ang, 0);
         d.scale.set(1, 1, 1);
@@ -1338,15 +1344,16 @@ export class Lamps {
       n++;
     };
     for (const i of this.near) {
-      const k = KINDS[this.kind[i]], lx = this.xy[i * 2], ly = this.xy[i * 2 + 1];
+      const mount = this.kind[i] === 1 ? this.mounts.get(i) : undefined;
+      const k = KINDS[this.kind[i]], lx = mount?.x ?? this.xy[i * 2], ly = mount?.y ?? this.xy[i * 2 + 1];
       if (Math.abs(lx - x) > r + k.r || Math.abs(ly - y) > r + k.r || this.posts[i]?.down) continue;
       const colour = colourOf(this.kind[i], this.seeds[i]);
       // (Only the lamps up on poles and walls: not the floodlights or those in tunnels.)
       const post = this.posts[i];
-      const z = this.height(lx, ly) + (this.rise[i] ?? 0);
+      const z = mount?.z ?? this.height(lx, ly) + (this.rise[i] ?? 0);
       // Facing its street (once the street is known), a lamp on an arm or a wall lights the
       // street from the end of its arm, more of it along than across.
-      const towards = (this.kind[i] === 0 || this.kind[i] === 1) && this.facing.has(i) ? this.facing.get(i)! : null;
+      const towards = mount?.angle ?? ((this.kind[i] === 0 || this.kind[i] === 1) && this.facing.has(i) ? this.facing.get(i)! : null);
       // (The monuments' festive lighting goes off at midnight: FLOOD_ON.)
       if (this.kind[i] === 4 && FLOOD_ON.value <= 0.01) continue;
       const slot = this.slots.findIndex((s) => s.lamp === i);

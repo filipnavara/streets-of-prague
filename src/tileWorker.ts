@@ -38,9 +38,10 @@ import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
 import { kerbDrop, withKerbs } from './kerbDrop.ts';
 import { skyView } from './map/skyView.ts';
-import { stepEdges, stampEdges, parapetArrays } from './stepEdges.ts';
+import { stepEdges, stampEdges, parapetArrays, separateWalls } from './stepEdges.ts';
 import type { StepEdge } from './stepEdges.ts';
 import type { Bounds, Point2 } from './map/geo.ts';
+import { fittedHeight } from './terrain-banks.ts';
 import { tinSampler } from './tin.ts';
 import type { HeightGrid, BuildingArrays, LandResult, TreeTrunk, WorkerJobs, WorkerRequest, WorkerResponse } from './contracts.ts';
 
@@ -93,7 +94,7 @@ function groundAt(g: HeightGrid | null) {
   if (!g) return () => 0;
   const ref = g.ref ?? 0;
   const base = heightSampler(g.hm, g.box, g.n, g.step, g.labels, terraceAt(g.terraces), flatTerraces(g.terraces, ref), stepLineIndex(g.stepLines, ref, lineReach(g.step), g.unit));
-  const own = g.tin ? tinSampler(g.tin, ref, base).sample : base;
+  const own = g.tin ? fittedHeight(tinSampler(g.tin, ref, base).sample, g.tin.fit, ref) : base;
   const profiled = withRoadProfile(withRamps(own, g.ramps, ref), g.roadProfile, ref);
   const road = withRoadSurfaces(profiled, g.roadSurfaces, ref, g.roadSurfaces ? terraceAt(g.terraces) : null);
   return withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
@@ -429,6 +430,7 @@ function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['
 function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
   const geo = new Geo(data);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers) : [];
+  data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
 
@@ -446,6 +448,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   };
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
+  data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(edges));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const onLevel = new Map<number, (x: number, y: number) => number>();
@@ -604,8 +607,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         if (ground?.underpass) boxes.push(ground.underpass.box);
         const result = groundLayers(d, {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
-          roadSurfaceBoxes: boxes.length ? boxes : undefined,
-          steps: ground?.labels ? ground.terraces ?? [] : null,
+          roadSurfaceBoxes: boxes.length ? boxes : undefined, tin: ground?.tin,
+          steps: ground?.labels || ground?.tin?.fit?.banks ? ground.terraces ?? [] : null,
           levels: levels ? levels.map((l) => ({ level: l.level, kind: l.kind, polys: l.polys, deckSurface: l.deckSurface, roads: l.roads, height: groundAt(l.heights) })) : null,
         });
         result.ms = performance.now() - started;

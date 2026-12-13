@@ -33,7 +33,29 @@ loop below when heights or the terrain mesh inputs change.
 
 ## The loop
 
-A change to a rule shows only in the game, and only after a rebuild. Work in a
+For changes to how the game fits or draws an existing ground mesh, start
+with the built tiles. No map rebuild is needed for this check.
+
+    node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --strict --save /tmp/drape.json
+    node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --strict --coarse
+    node --test scripts/test-terrain-banks.mjs scripts/test-ground-seams.mjs
+
+Pass `--data <folder>` for another map. The examples cover a tunnel, a
+cutting and a surveyed wall. Add the tile under investigation. The check
+builds the ground layers in memory with and without fitting and extra
+refinement. It samples each triangle's centre against the walking height.
+Inspect the individual increases as well as the totals. A small affected
+area can hide a tall spike. The report's `worst` and `worstPaved` include
+latitude and longitude for the scene runner. Check normal overhead zoom
+and eye height. Try `tunnel-cutting`, `step-edges` and `repy-bridge-ride`
+for wall collision, open crossings and the ride onto a deck.
+
+The road, bridge, rail and step-edge checks use the same
+fitted heights. Add `--banks off` to isolate the original mesh. The
+roadside scan counts mapped walls separately, so corroborate it with
+the rendered geometry and a ride. See the handbook for exclusions.
+
+Changes to the pipeline's height rules need a terrain rebuild. Work in a
 worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
 `ujezd_now`, `pipeline/.cache`), never on the main checkout's shared data.
 

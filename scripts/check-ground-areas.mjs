@@ -137,6 +137,21 @@ try {
     assert.ok(detailed.length, `${kind} fixture has a raised/underground level`);
     assert.deepEqual(economy, detailed, `${kind} keeps full geometry precision on economy ground`);
   }
+  // A 10 m wide bore passing under a transverse wall. A jamb snapped
+  // to the nearest ground vertex can leave daylight beside the lining.
+  for (const fine of [2, 4]) {
+    const mouth = groundLayers(data(), {
+      box: [0, 0, 40, 40], fine, height: (x, y, side) => side === 2 || (side !== 0 && y > 12) ? 8 : 0,
+      steps: [{ label: 2, polys: [[[[10, 12], [30, 12], [30, 40], [10, 40]]]] }],
+      edges: [{ ...roadEdge, tunnel: true, level: -1, pts: [[20, 10], [20, 40]] }],
+      levels: [{ kind: 'tunnel', level: -1, height: () => 0, polys: [[[[15, 10], [25, 10], [25, 40], [15, 40]]]] }]
+    });
+    const opening = mouth.layers.find(l => l.aboveOnly).geometry.position;
+    const x = opening.filter((_, i) => i % 3 === 0);
+    const top = Math.max(...opening.filter((_, i) => i % 3 === 1));
+    assert.ok(Math.abs(Math.min(...x) - 15.12) < .01 && Math.abs(Math.max(...x) - 24.88) < .01);
+    assert.ok(top > 4 && top < 4.2, 'the lintel overlaps the low edge of the soffit');
+  }
 } finally { delete globalThis.OffscreenCanvas; }
 console.log('Ground layer order, fixed slots, patterns, and pavement palette passed');
 console.log('Paint: ground/bay/zebra/bridge/tunnel hold widths, terrain vertices, physical rails and worker transfers passed');

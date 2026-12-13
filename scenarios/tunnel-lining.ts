@@ -44,7 +44,9 @@ export default {
       await t.frames(3);
       t.check('the overhead cutaway shows the road', ceiling() === undefined);
       t.eyes = { yaw: 0, pitch: 0 };
-      await walkTo(-3714, 2438.2);
+      // Follow the 3 m footway out of the bore, half a metre towards the
+      // street from its centre line to clear the wall as the path narrows.
+      await walkTo(-3712.2, 2438.2);
       // Beyond the soffit, the lane bends round the corner of the building.
       await walkTo(-3709.6, 2451.9);
       t.check(

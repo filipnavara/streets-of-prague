@@ -5,6 +5,7 @@
 import { onPolygons } from './map/geo.ts';
 import type { Bounds, Point2, Polygons } from './map/geo.ts';
 import { WATER } from './terrain.ts';
+import type { Portal } from './terrain-banks.ts';
 import type { Terrace } from './terrain.ts';
 
 export const EDGE_DROP = 0.8; // m: a lower step is one you drive or walk down
@@ -185,4 +186,54 @@ export function parapetArrays(edges: StepEdge[]) {
     if (e.last) quad([...B, b0], [...Bi, b0], [...Bi, b1], [...B, b1], [tx, ty, 0]);
   }
   return { position: new Float32Array(pos), normal: new Float32Array(nor) };
+}
+
+// A survey often traces both edges of the coping on top of a retaining
+// wall as ordinary garden walls. Draping those across a step makes long
+// diagonal fins. Where the parapet already follows the line, keep just
+// the parapet, in both the geometry and the collision grid.
+export function separateWalls<T extends { kind: string; h?: number; pts: Point2[] }>(walls: T[], edges: StepEdge[], portals: Portal[] = []) {
+  if (!walls.length || (!edges.length && !portals.length)) return walls;
+  const cells = new Map<number, StepEdge[]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  const cell = (x: number) => Math.floor(x / CELL);
+  for (const e of edges) {
+    if (e.wet || !e.parapet || ('railing' in e && e.railing) || e.drop < 1.5) continue;
+    const px = (e.a[0] + e.b[0]) / 2, py = (e.a[1] + e.b[1]) / 2;
+    for (let i = cell(px - 2); i <= cell(px + 2); i++) for (let j = cell(py - 2); j <= cell(py + 2); j++) {
+      const k = key(i, j);
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k)!.push(e);
+    }
+  }
+  if (!cells.size && !portals.length) return walls;
+  // A survey line across a broad portal is the coping above the road.
+  // Leave the opening to the terrace wall and the tunnel level beneath it.
+  const covered = (x: number, y: number, dx: number, dy: number) => portals.some(p =>
+    Math.abs(dx * p.dx + dy * p.dy) < .25 && Math.abs((x - p.x) * p.dy - (y - p.y) * p.dx) <= p.half + 2 &&
+    Math.abs((x - p.x) * p.dx + (y - p.y) * p.dy - p.depth / 2) <= p.depth / 2 + 1.5) ||
+    cells.get(key(cell(x), cell(y)))?.some(e =>
+      Math.abs(dx * e.nx + dy * e.ny) < .25 && (x - (e.a[0] + e.b[0]) / 2) ** 2 + (y - (e.a[1] + e.b[1]) / 2) ** 2 < 1.25 ** 2);
+  return walls.flatMap(w => {
+    if (w.kind !== 'wall' || !w.h || w.h > 2.5) return [w];
+    const out: T[] = [];
+    let line: Point2[] = [];
+    const flush = () => { if (line.length) out.push({ ...w, pts: line }); line = []; };
+    for (let i = 1; i < w.pts.length; i++) {
+      const a = w.pts[i - 1], b = w.pts[i], dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy), n = Math.ceil(len);
+      const at = (u: number): Point2 => [a[0] + u * dx, a[1] + u * dy];
+      let start = 0;
+      for (let j = 0; j < n; j++) {
+        const [x, y] = at((j + .5) / n);
+        if (!covered(x, y, dx / len, dy / len)) continue;
+        if (j > start) { if (!line.length) line.push(at(start / n)); line.push(at(j / n)); }
+        flush();
+        start = j + 1;
+      }
+      if (start < n) { if (!line.length) line.push(at(start / n)); line.push(b); }
+    }
+    flush();
+    return out;
+  });
 }

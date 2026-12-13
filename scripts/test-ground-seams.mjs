@@ -129,6 +129,19 @@ test('fractional large normal coordinates share stations when their uploads coin
     for(let u=.173;u<8;u+=.193)assert.ok(Math.abs(height(a,u)-height(b,u))<1e-6,`normal ${normal}, vertical ${vertical}, u=${u}`);
   }
 });
+test('the foot and top of the retaining wall follow the actual cut in a curved base', () => {
+  const polys = [[[[4.3, 0], [8, 0], [8, 8], [4.3, 8]]]];
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
+    { box: [0, 0, 8, 8], steps: [{ label: 2, polys }], height: H, fine: 2 });
+  const profile = layer => edges(layer.geometry, 4.3)
+    // Exclude the diagonals crossing from the foot to the top of a quad.
+    .filter(e => Math.abs(e.h1 - e.h0 - (H(0, e.y1) - H(0, e.y0))) < .001)
+    .map(({ y0, y1, h0, h1 }) => [y0, y1, h0, h1]);
+  const base = profile(layers.find(l => l.base));
+  assert.ok(base.length > 10);
+  assert.deepEqual(profile(layers.find(l => l.wall)), base);
+});
+
 test('uploaded-normal classification preserves side and alpha and leaves other buckets alone',()=>{
   const normal=10008.37,near=normal-.00005,box=[normal-8,0,normal,8];
   const pos=[normal-8,0,0,near,0,0,normal-8,0,-8,near,0,-8],side=[2,2,2,2],alpha=[0,0,8,8];

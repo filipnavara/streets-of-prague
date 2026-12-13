@@ -6,6 +6,7 @@ import { Scene } from 'three';
 import ts from 'typescript';
 
 registerHooks({ load(url, context, next) {
+  if (url.endsWith('.json')) return next(url, { ...context, importAttributes: { type: 'json' } });
   if (!url.endsWith('.ts')) return next(url, context);
   return { format: 'module', shortCircuit: true, source: ts.transpileModule(
     readFileSync(new URL(url), 'utf8').replaceAll('import.meta.env', '({})'),
@@ -35,7 +36,7 @@ const onDeck = (x) => x >= 20 && x < 60;
 function fixture(raws = [street({ levels: [[0, 0], [20, 1], [60, 0]] })], r = () => 0.5) {
   const graph = new DriveGraph(), edges = graph.add(raws);
   const tile = { levels: [level(1, onDeck, 10), level(2, onDeck, 12), level(-1, onDeck, -6)], grid: { at: () => 0 } };
-  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, terrainRevision: 1 });
+  const world = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => tile, terrainAt: () => 4, facades: { stepAt: () => false }, terrainRevision: 1 });
   return { world, tile, traffic: new Traffic(graph, new Scene(), r, 0), edges };
 }
 

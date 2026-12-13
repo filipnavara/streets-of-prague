@@ -154,12 +154,13 @@ function tileOf(i, j) {
     const roads = t.roads || {}, side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
-    const base = height ? withMesh(k, t.box, lattice, REF) : lattice;
+    const base = height ? withMesh(k, t, lattice, REF) : lattice;
+    const fittedSide = terraceAt(t.terraces);
     out = {
-      side: side || (() => 0),
+      side: fittedSide || (() => 0),
       base,
       ground: withMagistrala(withRoadSurfaces(withRoadProfile(base, height && pilot?.tiles.includes(k) ? pilot.profile : undefined, REF),
-        height ? surfaces?.get(k) : undefined, REF, side), t.magistrala, 0, REF),
+        height ? surfaces?.get(k) : undefined, REF, fittedSide), t.magistrala, 0, REF),
       levels: structures.map((s, n) => ({ level: s.level, on: args.exact ? onPolygons(s.polys) : onMask([s.polys], t.box), sample: withMagistrala(withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF), t.magistrala, s.level, REF) })),
     };
     // (The carriageways, and outside the survey the asphalt the photos show.)

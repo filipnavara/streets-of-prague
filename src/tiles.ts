@@ -23,6 +23,7 @@ import { TreePool } from './trees.ts';
 import { bridgeStairRails, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
 import { powerMesh, readPowerGrid, type PowerGrid } from './map/powerGrid.ts';
 import { Surfaces, tunnelDepthMesh, disposeTileMaterial } from './surface.ts';
+import { bankGrid, bankMount, fitTerrain, fittedHeight, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
 import { buildTin, decodeTin, tinGrid, tinNearSteps, tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
 import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRasterEnabled, SEASON, WINDOWS } from './shading.ts';
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
@@ -290,14 +291,14 @@ function relief(buffer: ArrayBuffer, bareBuffer: ArrayBuffer | null, box: Bounds
 // side, or near a wall or the water's edge, where the sampler reads the step's line
 // rather than the triangles (and past the tile's edge), it reads them from the sampler,
 // as every texel did before (`fast` false: all of them, for checking).
-export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true) {
+export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true, grid?: ReturnType<typeof bankGrid>) {
   const [x0, y0, x1] = box, m = Math.round((x1 - x0) / res) + 1, d = res / 2;
   const L = [-110, 80, 190], ll = Math.hypot(...L), lx = L[0] / ll, ly = L[1] / ll, lz = L[2] / ll;
   const px = new Uint16Array(m * m);
-  const mid = fast ? tinGrid(mesh, 0, 0, m, m, res) : null;
+  const mid = fast ? grid ?? tinGrid(mesh, 0, 0, m, m, res) : null;
   const across = fast ? tinGrid(mesh, -d, 0, m + 1, m, res) : null; // (i - ½, j): texel i has i and i + 1
   const along = fast ? tinGrid(mesh, 0, -d, m, m + 1, res) : null; // (i, j - ½): texel j has j and j + 1
-  const lab = mesh.labels, walls = fast ? tinNearSteps(mesh, m, res, 0.3 + d) : null;
+  const lab = mesh.labels, walls = fast ? grid?.near ?? tinNearSteps(mesh, m, res, 0.3 + d) : null;
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const x = x0 + i * res, y = y0 + j * res;
     let dx = NaN, dy = NaN;
@@ -1005,6 +1006,10 @@ export class TileWorld {
   terrainAt(x: number, y: number, onWater = false) {
     const t = this.tileAt(x, y);
     return t?.sample ? t.sample(x, y, onWater) : 0;
+  }
+
+  wallMount(x: number, y: number) {
+    return bankMount(this.tileAt(x, y)?.source.ground?.tin?.fit?.banks, x, y, this.ref);
   }
 
   // The edges at the tops of the steps in the ground within r of a point, as the
@@ -1884,10 +1889,19 @@ export class TileWorld {
       if (file) {
         const t1 = performance.now();
         tin = buildTin(file);
+        repairWallGaps(tin, t);
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
-        shade.sample = sample;
+        const grid = bankGrid(tin);
+        tin.fit = fitTerrain(tin, t, sample, this.ref, grid);
+        if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
+        if (tin.fit.portals.length) {
+          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals)];
+          t = { ...t, roads: { ...t.roads, road } };
+        }
+        shade.sample = fittedHeight(sample, tin.fit, this.ref);
         shade.texture.dispose();
-        Object.assign(shade, tinRelief(tin, sample, labelAt, t.box), { edges: () => {} });
+        const side = shadeFit(tin.fit, grid, t.box, labelAt);
+        Object.assign(shade, tinRelief(tin, shade.sample, side, t.box, 1, true, grid), { edges: () => {} });
         ((globalThis as unknown as { __tin?: unknown[] }).__tin ??= []).push({ k, triangles: tin.tri.length / 3, kept: tin.kept, lost: tin.lost, ms: Math.round(performance.now() - t1), texture: (shade.texture.image as { width: number }).width });
         console.info(`tin ${k}: ${tin.tri.length / 3} triangles, steps kept ${tin.kept}, lost ${tin.lost}, ${Math.round(performance.now() - t1)} ms`);
       }
