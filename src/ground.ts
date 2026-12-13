@@ -513,7 +513,7 @@ function bender(pos: number[]) {
   const of = (i: number) => (cache[i] ??= heights(pos[i * 3], -pos[i * 3 + 2], sideAt(i)));
   // (Asked again for the same edge on every pass and by both its triangles: answered once.
   // An edge across a step is split anyway, so its samples take one end's side.)
-  return (i: number, j: number, bank = false) => {
+  return (i: number, j: number, bank = false, tolerance = .12) => {
     const key = i < j ? i * 4194304 + j : j * 4194304 + i;
     let bent = said.get(key);
     if (bent !== undefined) return bent;
@@ -521,7 +521,7 @@ function bender(pos: number[]) {
     // On short edges at steep banks, catch only large errors in the ground
     // itself. Crossings of actual steps are already cut on their outline.
     if (bank) {
-      bent = side === sideAt(j) && Math.abs(H((ax + bx) / 2, (ay + by) / 2, side) - (a[0] + b[0]) / 2) > .12;
+      bent = side === sideAt(j) && Math.abs(H((ax + bx) / 2, (ay + by) / 2, side) - (a[0] + b[0]) / 2) > tolerance;
       said.set(key, bent);
       return bent;
     }
@@ -763,8 +763,11 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
           for (const [x0, y0, x1, y1] of abutments)
             if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return bends(i, j, true);
         }
-        if (!steep || d2 <= bankFine * bankFine) return false;
-        return steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2) && bends(i, j, true);
+        // Where a bank cuts through a short edge, one more split
+        // keeps pavement from spanning the drop. Reserve the extra
+        // vertices for errors over 30 cm at the finest spacing.
+        if (!steep || d2 <= bankFine * bankFine / 4) return false;
+        return steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2) && bends(i, j, true, d2 <= 1 ? .3 : .12);
       };
       max = Math.max(flatMax, groundMax);
     }

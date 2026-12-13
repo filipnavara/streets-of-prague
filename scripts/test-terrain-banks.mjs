@@ -382,3 +382,18 @@ test('a tramway under a bridge needs a continuous second track to remove a bank 
   assert.equal(fit({ rails: rails.slice(0, 1) }).floors, undefined);
   assert.equal(fit({ structures: [] }).floors, undefined);
 });
+
+test('pavement follows a steep unlabelled bank even within a metre', () => {
+  const { mesh, raw } = cutting({ width: .4 });
+  const pavement = [[[[14, 6], [26, 6], [26, 34], [14, 34]]]];
+  const { layers } = groundLayers({ areas: {}, roads: { pavement }, rails: [] },
+    { box, height: raw, tin: mesh, fine: 2, flat: 8 });
+  const { index, position: p } = layers.find(l => l.pattern === 'pavement').geometry;
+  let gap = 0;
+  for (let i = 0; i < index.length; i += 3) {
+    const a = 3 * index[i], b = 3 * index[i + 1], c = 3 * index[i + 2];
+    const mean = k => (p[a + k] + p[b + k] + p[c + k]) / 3;
+    gap = Math.max(gap, Math.abs(mean(1) - raw(mean(0), -mean(2))));
+  }
+  assert.ok(gap < 1, 'pavement spans the drop by ' + gap + ' m');
+});

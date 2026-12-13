@@ -9,7 +9,7 @@ import type { TinMesh } from './tin.ts';
 type Read = (x: number, y: number, side?: number | boolean) => number;
 type Way = Pick<RawStreetEdge, 'pts'> & Partial<RawStreetEdge>;
 interface Grid { h: Float32Array; near: Uint8Array; stride: number; tri: Int32Array }
-interface Station { x: number; y: number; h: number; slope: number; weight: number; shoulder: number; kerb?: number; spur?: number }
+interface Station { x: number; y: number; h: number; slope: number; weight: number; shoulder: number; bend?: number; kerb?: number; spur?: number }
 interface Strip { left: number; right: number; seam: boolean; line: Station[] }
 export interface RoadGrade { box: Bounds; strips: Strip[]; protected?: Polygons }
 const clamp = (v: number, limit: number) => Math.max(-limit, Math.min(limit, v));
@@ -154,6 +154,8 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     const { line, seam } = smooth(profile, box, read, half, length, clear, shoulders);
     repairKerbs(line, profile, half, length, box, read, ref, under, obstacles, tile.walk);
     localGrade(line, profile, left, right, length, box, read, ref, obstacles, under);
+    bendGrade(line, profile, clear, half, box);
+    smoothEdges(line, profile, clear, left, right, box, read);
     roundKinks(line, profile, clear, half, box);
     repairDips(line, profile, dips, clear, half, box);
     if (e.levels) joinDeck(line, profile, e.levels, half, box, under, decks, heights, ref);
@@ -218,6 +220,52 @@ function localGrade(line: Station[], profile: Section[], left: number, right: nu
     reach[i] = Math.min(reach[i], reach[i + 1] + 1);
     const p = line[i], weight = Math.min(targets[i], reach[i] / 13);
     if (weight > (p.kerb ?? 0) && !p.spur) p.kerb = weight;
+  }
+}
+
+// At a sharp turn the nearest point jumps from one leg to the
+// other. Average nearby centre heights by distance in the plane,
+// only where both legs return to an ordinary cross-section.
+function bendGrade(line: Station[], profile: Section[], clear: boolean[], half: number, box: Bounds) {
+  for (let i = 7; i + 7 < profile.length; i++) {
+    const p = profile[i], prev = profile[i - 1];
+    if (p.dx * prev.dx + p.dy * prev.dy > .8) continue;
+    const run = profile.slice(i - 7, i + 8);
+    if (!run.slice(0, 5).some(q => q.spread < .24) || !run.slice(-5).some(q => q.spread < .24)) continue;
+    if (run.some(({ x, y, level, spread }, j) => level || j > 0 && j < 14 && j !== 7 && !clear[i + j - 7] ||
+      spread > 1 || Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < half + 2)) continue;
+    for (let j = i - 6; j <= i + 6; j++) {
+      const r = line[j], w = ease((7 - Math.abs(j - i)) / 6);
+      r.bend = Math.max(r.bend ?? 0, w);
+      r.kerb = Math.max(r.kerb ?? 0, w);
+    }
+  }
+}
+
+// A short ridge in a single wheel path can sit on an otherwise
+// steady climb. Compare each edge with its own chord, including
+// the half metre between sections where a triangle can slip through.
+function smoothEdges(line: Station[], profile: Section[], clear: boolean[], left: number, right: number, box: Bounds, read: Read) {
+  const half = Math.max(left, right);
+  for (let i = 4; i + 4 < profile.length; i++) {
+    const p = profile[i];
+    if (!clear[i] || p.spread < .24 || line[i].kerb || line[i].weight > .9) continue;
+    const run = profile.slice(i - 4, i + 5);
+    if (run.some(({ x, y, mid, spread }, j) => !clear[i + j - 4] || spread > 1.65 ||
+      Math.abs(mid - line[i + j - 4].h) > .18 ||
+      Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < half + 1)) continue;
+    const uneven = [left - .65, .65 - right].some(v => {
+      const edge = (s: number) => read(p.x + p.dx * s - p.dy * v, p.y + p.dy * s + p.dx * v);
+      return [0, .5].some(s => Math.abs(edge(s) - (edge(s - 2) + edge(s + 2)) / 2) > .25);
+    });
+    if (!uneven) continue;
+    // Give the outer wheels a longer transition where there is
+    // room. Keep the taper inside the verified clear section.
+    const span = i >= 6 && i + 6 < line.length && clear.slice(i - 6, i + 7).every(Boolean) ? 6 : 4;
+    for (let j = i - span; j <= i + span; j++) {
+      const q = line[j];
+      q.kerb = Math.max(q.kerb ?? 0, ease((span - Math.abs(i - j)) / (span - 1)));
+    }
   }
 }
 
@@ -405,12 +453,12 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
   if (!fit) return raw;
   const [x0, y0, x1, y1] = fit.box;
   const mapped = fit.protected?.length ? onPolygons(fit.protected) : undefined;
-  type Segment = { a: Station; b: Station; dx: number; dy: number; len: number; seam: boolean; left: number; right: number };
+  type Segment = { line: Station[]; i: number; a: Station; b: Station; dx: number; dy: number; len: number; seam: boolean; left: number; right: number };
   const cells = new Map<number, Segment[]>(), cell = (x: number) => Math.floor(x / 6);
   for (const { line, left, right, seam } of fit.strips) for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i], dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
     if (len > 1.01 || len < .01) continue;
-    const seg = { a, b, dx: dx / len, dy: dy / len, len, seam, left, right };
+    const seg = { line, i, a, b, dx: dx / len, dy: dy / len, len, seam, left, right };
     const r = Math.max(Math.max(left, right) + Math.max(a.shoulder, b.shoulder), Math.abs(a.spur ?? 0), Math.abs(b.spur ?? 0)) + 1;
     for (let u = cell(a.x - r); u <= cell(a.x + r); u++) for (let v = cell(a.y - r); v <= cell(a.y + r); v++) {
       const key = u * 65536 + v;
@@ -445,6 +493,17 @@ export function withRoadGrade(raw: Read, fit: RoadGrade | undefined, ref: number
     const weight = (a.weight + t * (b.weight - a.weight)) * ease(1 - offset / shoulder);
     const target = a.h + t * (b.h - a.h) - ref + v * (a.slope + t * (b.slope - a.slope));
     let goal = target;
+    const bend = (a.bend ?? 0) * (1 - t) + (b.bend ?? 0) * t;
+    if (bend) {
+      let total = 0, sum = 0;
+      for (let j = Math.max(0, nearest.i - 16); j <= Math.min(nearest.i + 16, nearest.line.length - 1); j++) {
+        const p = nearest.line[j], d2 = (p.x - x) ** 2 + (p.y - y) ** 2;
+        const w = Math.exp(-d2 / 28);
+        total += w;
+        sum += w * (p.h - ref);
+      }
+      goal += bend * (sum / total - goal);
+    }
     if (edge < 14 && seam) {
       const ex = edge === x - x0 ? x0 : edge === x1 - x ? x1 : x;
       const ey = edge === y - y0 ? y0 : edge === y1 - y ? y1 : y;

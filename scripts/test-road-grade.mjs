@@ -295,3 +295,29 @@ test('only an isolated, level deck can carry its grade out to a jagged kerb', ()
   close(fit([road, { ...road, pts: [[0, 69], [120, 69]] }])(60, 64), 21);
   close(fit([road], [{ w: 2, pts: [[0, 40, 201], [120, 40, 201]] }])(60, 64), 21);
 });
+
+test('the inside of a climbing bend blends both legs without joining separate streets', () => {
+  const line = [];
+  for (let s = -25; s <= 25; s++) {
+    line.push({ x: 60 + Math.max(0, s), y: 60 + Math.min(0, s), h: 200 + .15 * s,
+      slope: 0, shoulder: 3, weight: 1, bend: Math.max(0, Math.min(1, (7 - Math.abs(s)) / 6)) });
+  }
+  const strip = { line, left: 3, right: 3 };
+  const at = withRoadGrade(() => 10, { box, strips: [strip] }, 180);
+  // Equidistant from both legs. A nearest-segment fit alone jumps 60 cm here.
+  assert.ok(Math.abs(at(62.01, 58) - at(61.99, 58)) < .15);
+  close(at(60, 45), 17.75);
+  close(at(75, 60), 22.25);
+  close(at(62, 58, 2), 10);
+  const other = { ...strip, line: line.map(p => ({ ...p, x: p.x + 5, h: 250 })) };
+  close(withRoadGrade(() => 10, { box, strips: [strip, other] }, 180)(62, 58), at(62, 58));
+});
+
+test('a short ridge at an edge of a climbing street leaves the centre and crossings intact', () => {
+  const options = { cross: .1, spike: .4, drive: [{ ...street, pts: [[44, 60], [120, 60]] }] };
+  const { raw, at } = hillside(options);
+  assert.ok(raw(52, 63) - at(52, 63) > .25);
+  close(at(52, 60), raw(52, 60), .03);
+  const crossing = hillside({ ...options, tracks: [{ width: 3, pts: [[52, 0], [52, 120]] }] });
+  close(crossing.at(52, 63), raw(52, 63));
+});
