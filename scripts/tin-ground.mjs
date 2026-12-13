@@ -19,8 +19,8 @@ export function meshGround(dir, index, args) {
     if (!existsSync(path)) throw new Error(`${k}: index.json lists a ground mesh, but ${path} is missing`);
     const raw = gunzipSync(readFileSync(path));
     const mesh = buildTin(decodeTin(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), t.box));
-    if (args.banks !== 'off') repairWallGaps(mesh, t);
     const { sample } = tinSampler(mesh, ref, base);
+    if (args.banks !== 'off') repairWallGaps(mesh, t, sample, ref);
     if (!heights && args.banks !== 'off' && t.structures?.length) {
       const file = join(dir, 'tiles', k + '.levels.bin');
       const data = existsSync(file + '.gz') ? gunzipSync(readFileSync(file + '.gz')) : readFileSync(file);

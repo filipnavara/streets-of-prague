@@ -49,7 +49,7 @@ interface Tile {
   structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
   walls?: { kind: string; pts: Point2[] }[];
 }
-interface Station { x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number } }
+interface Station { x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number; depth: number } }
 interface Banks { terrace: Terrace; runs: Station[][] }
 
 // Surveyed wall brackets are near the wall in plan. Mount them on its
@@ -209,11 +209,12 @@ function besideRoad(tile: Tile) {
 // a short, straight gap between the same two dry terraces, at matching
 // grades, with no route through it. Repair the local mesh once, before
 // sampling it or passing it on to the tile workers.
-export function repairWallGaps(mesh: TinMesh, tile: Tile) {
+export function repairWallGaps(mesh: TinMesh, tile: Tile, sample: Read, ref: number) {
   const { segs, coords, side, height, first, box: [x0, y0, x1, y1] } = mesh;
   if (!tile.terraces?.length || !tile.drive?.length) return 0;
   const allowed = new Set(tile.terraces.filter(t => t.label > 1 && t.h === undefined).map(t => t.label));
-  if (allowed.size < 2) return 0;
+  if (!allowed.size) return 0;
+  allowed.add(0); // Plain ground can also be the foot of a tall cutting.
   const adjacent = new Map<number, number[]>();
   const add = (a: number, b: number) => {
     const list = adjacent.get(a);
@@ -231,6 +232,31 @@ export function repairWallGaps(mesh: TinMesh, tile: Tile) {
   const delta = (a: number) => Math.abs(height[first[a]] - height[first[a] + 1]);
   const low = (a: number) => Math.min(height[first[a]], height[first[a] + 1]);
   const xy = (a: number): Point2 => [x0 + coords[2 * a], y0 + coords[2 * a + 1]];
+  // The same collapsed survey can leave a trench *behind* the repaired
+  // crest. Require a solid upper pavement and a lower street along the
+  // entire gap. Only lift single-sided vertices on the upper terrace.
+  function shoulder(a: number, b: number, label: number, ha: number, hb: number) {
+    const [x, y] = xy(a), [u, v] = xy(b), len = Math.hypot(u - x, v - y);
+    const dx = (u - x) / len, dy = (v - y) / len;
+    const at = (s: number, d: number) => sample(x + s * dx - d * dy, y + s * dy + d * dx) + ref;
+    const sign = at(len / 2, 3) > at(len / 2, -3) ? 1 : -1;
+    const n = Math.ceil(len);
+    for (let i = 0; i <= n; i++) {
+      const s = len * i / n;
+      if (!(Math.abs(at(s, sign * 3) - ha) < 1 && Math.abs(at(s, -sign * 3) - low(a)) < 1)) return false;
+      if (!beside(x + s * dx - sign * dy * 1.5, y + s * dy + sign * dx * 1.5)) return false;
+    }
+    for (let j = 0; j + 1 < first.length; j++) {
+      const k = first[j];
+      if (first[j + 1] !== k + 1 || side[k] !== label) continue;
+      const rx = x0 + coords[2 * j] - x, ry = y0 + coords[2 * j + 1] - y;
+      const s = rx * dx + ry * dy, d = sign * (ry * dx - rx * dy);
+      if (s < 0 || s > len || d < 0 || d > 3) continue;
+      const target = ha + (hb - ha) * s / len;
+      height[k] += Math.max(0, target - height[k]) * fade(Math.max(0, d - 2));
+    }
+    return true;
+  }
   let repaired = 0;
   for (const [a, links] of adjacent) {
     if (delta(a) < 2.5) continue;
@@ -238,6 +264,10 @@ export function repairWallGaps(mesh: TinMesh, tile: Tile) {
       // Some meshes interpolate the collapse over several metres. Follow
       // a V only on a tall wall with an undisturbed foot underneath it.
       const tapered = delta(b) > .05;
+      // Against unlabelled ground require the full tapered profile, with
+      // the same low side throughout. A simple gap can be a real opening.
+      const foot = side[first[a]] === 0 ? first[a] : side[first[a] + 1] === 0 ? first[a] + 1 : -1;
+      if (foot >= 0 && (!tapered || height[foot] !== low(a))) continue;
       if (tapered && (delta(a) < 6 || delta(a) - delta(b) < .25)) continue;
       const limit = tapered ? 11 : 5, threshold = tapered ? delta(a) - .25 : .05;
       let v = b, prev = a, len = distance(xy(a), xy(b));
@@ -256,8 +286,16 @@ export function repairWallGaps(mesh: TinMesh, tile: Tile) {
       if (len > limit || delta(v) <= threshold || delta(v) < 2.5 || distance(xy(a), xy(v)) < .98 * len) continue;
       if (!gap.some(p => delta(p.v) <= .05)) continue;
       const start = first[a], end = first[v], reverse = side[start] !== side[end];
+      if (foot >= 0 && gap.some(p => {
+        const i = first[p.v];
+        return Math.abs(height[side[i] === 0 ? i : i + 1] - height[foot]) > .5;
+      })) continue;
       const h0 = height[end + Number(reverse)], h1 = height[end + Number(!reverse)];
       if (Math.abs(height[start] - h0) > .6 || Math.abs(height[start + 1] - h1) > .6) continue;
+      if (foot >= 0) {
+        const top = foot === start ? start + 1 : start;
+        if (!shoulder(a, v, side[top], height[top], top === start ? h0 : h1)) continue;
+      }
       for (const p of gap) {
         const i = first[p.v], t = p.d / len;
         height[i + Number(side[i] !== side[start])] = height[start] * (1 - t) + h0 * t;
@@ -292,7 +330,15 @@ function joinTerrace(run: Station[], sign: number, mesh: TinMesh, tile: Tile, sa
       if (ahead(q) < ahead(r)) [q, r] = [r, q];
       const width = distance(p, r);
       if (ahead(q) < Math.max(.4, .97 * distance(p, q)) || width < 2 || (r[0] - x) * nx + (r[1] - y) * ny < .98 * width) continue;
-      const hi = sample(x, y, step.label) + ref, lo = sample(x - nx * 2.4, y - ny * 2.4) + ref;
+      const crest = sample(x, y, step.label) + ref, lo = sample(x - nx * 2.4, y - ny * 2.4) + ref;
+      // The first crest reading can lie below both adjoining pavements.
+      // Accept a higher return only with a continuous, level shoulder.
+      const dipped = a.hi - crest >= 1.5;
+      const hi = dipped ? sample(x + nx * 2.4, y + ny * 2.4, step.label) + ref : crest;
+      if (dipped) {
+        const beyond = sample(x + dx * 2 + nx * 2.4, y + dy * 2 + ny * 2.4) + ref;
+        if (width < 4 || a.hi - crest > 3 || d > 7 || !(Math.abs(hi - a.hi) <= .6 && Math.abs(beyond - hi) < .6)) continue;
+      }
       if (!(Math.abs(hi - a.hi) < 1.5 && Math.abs(lo - a.lo) < .6 && hi - lo > 4)) continue;
       const extra: Station[] = [], n = Math.ceil(d);
       for (let i = 1; i <= n; i++) {
@@ -300,6 +346,7 @@ function joinTerrace(run: Station[], sign: number, mesh: TinMesh, tile: Tile, sa
         if (!beside(u, v, true) || (i < n && (mapped(u, v) || mapped(u + nx, v + ny)))) break;
         const low = sample(u - nx * 2.4, v - ny * 2.4) + ref;
         const high = sample(u + nx * 2.4, v + ny * 2.4) + ref;
+        if (dipped && !(Math.abs(high - hi) <= .75 && beside(u + nx * 1.5, v + ny * 1.5))) break;
         // A collapsed crest needs independent evidence of a wall here.
         if (!(Math.abs(low - a.lo) < .6) || (!(high - a.lo > 3) && !tile.walls?.some(w => w.kind === 'wall' &&
           w.pts.some((pt, k) => k && segDist(u, v, w.pts[k - 1], pt) < .6)))) break;
@@ -309,6 +356,7 @@ function joinTerrace(run: Station[], sign: number, mesh: TinMesh, tile: Tile, sa
       const end = extra.at(-1)!;
       end.joined = true;
       end.back = [x + (r[0] - x) * 2 / width, y + (r[1] - y) * 2 / width];
+      if (dipped) end.shoulder = { label: step.label, grade: (hi - a.hi) / d, depth: 4 };
       // The survey can carry the street floor several metres up the
       // *back* of the wall at the join. Require sound ground enclosing
       // the hollow and no path through it. Share the entire return so
@@ -327,7 +375,7 @@ function joinTerrace(run: Station[], sign: number, mesh: TinMesh, tile: Tile, sa
         }
         if (safe) {
           end.back = r;
-          end.shoulder = { label: step.label, grade: (hi - a.hi) / d };
+          end.shoulder = { label: step.label, grade: (hi - a.hi) / d, depth: 6 };
         }
       }
       if (sign > 0) run.push(...extra); else run.unshift(...extra.reverse());
@@ -551,12 +599,14 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
   if (!corners.length) return faces;
   return (x, y, side = false) => {
     const h = faces(x, y, side);
-    for (const { a, nx, ny, sign, label, grade } of corners) {
+    for (const { a, nx, ny, sign, label, grade, depth } of corners) {
       if (side && side !== terrace.label && side !== label) continue;
       const d = (x - a.x) * nx + (y - a.y) * ny, s = sign * ((x - a.x) * ny - (y - a.y) * nx);
-      if (d < -1e-6 || d >= 6 || s <= -6 || s >= 2) continue;
-      if (d < .5 && (side === 0 || (side === false && !high(x, y) && (s < 0 || d < .001)))) continue;
-      const weight = fade(Math.max(0, (d - 4) / 2, (-s - 3) / 3, (s - .5) / 1.5));
+      // A slanted return can put the first few samples of the mapped
+      // crest just outside the fitted face. Never lift the street below.
+      if (d < (side === label ? -.15 : -1e-6) || d >= depth || s <= -7 || s >= 3) continue;
+      if (d < 1.5 && (side === 0 || (side === false && !high(x, y) && (s < 0 || d < .001)))) continue;
+      const weight = fade(Math.max(0, 3 * d / depth - 2, (-s - 5) / 2, (s - 1) / 2));
       const target = a.hi - ref + s * grade;
       return h + (target - h) * weight;
     }

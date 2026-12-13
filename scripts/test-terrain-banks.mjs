@@ -4,6 +4,7 @@ import { buildTin, tinSampler } from '../src/tin.ts';
 import { fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
 import { stepEdges, separateWalls, stampEdges } from '../src/stepEdges.ts';
 import { groundLayers } from '../src/ground.ts';
+import { fenceArrays, SECTION_STRIDE } from '../src/map/fences.ts';
 import { wallArrays } from '../src/map/buildings.ts';
 
 const box = [0, 0, 40, 40], road = { pts: [[12, 0], [12, 40]], width: 7 };
@@ -118,6 +119,27 @@ test('a hollow behind a joined wall needs a high back and no path through it', (
   assert.ok(!join(false, true).fit.banks.runs[0][0].shoulder);
 });
 
+test('a sunken corner needs a sound return and a continuous shoulder clear of paths', () => {
+  const { mesh, raw } = cutting({ rise: 7 });
+  const grid = bankGrid(mesh);
+  grid.near.fill(1, grid.stride * 30);
+  const terraces = [{ label: 2, polys: [[[[20, 30], [25, 30], [25, 40], [20, 40]]]] }];
+  function join(drop = false, walk = []) {
+    const sample = (x, y, side) => {
+      if (side === 2 && (x <= 21 || drop)) return 25 + y * .05;
+      return raw(x, y, side);
+    };
+    const fit = fitTerrain(mesh, { drive: [road], terraces, walk }, sample, 180, grid);
+    return { end: fit.banks.runs[0][0], h: fittedHeight(sample, fit, 180) };
+  }
+  const { end, h } = join();
+  assert.ok(end.joined);
+  close(h(20, 30, 2), 28.5);
+  close(h(20, 30, 0), 21.5);
+  assert.ok(!join(true).end.joined);
+  assert.ok(!join(false, [vertical(22.5)]).end.joined);
+});
+
 test('a bracket behind the crest is attached to the face and points into the road', () => {
   const { fit } = cutting();
   const mount = bankMount(fit.banks, 20.4, 20, 180);
@@ -136,12 +158,37 @@ test('a tapered notch needs an intact foot and a complete collapse between two h
       first: [0, 2, 4, 6, 8, 10], side: [2, 3, 2, 3, 2, 3, 2, 3, 2, 3],
       height: [2, 10, 2, 6, floor, mid, 2, 5, 2, 10], segs: [0, 1, 2, 3, 1, 2, 2, 3, 2, 3, 2, 3, 3, 4, 2, 3]
     };
-    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }, { label: 3 }] });
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }, { label: 3 }] }, () => NaN, 0);
     return mesh.height[5];
   }
   close(crest(2, 2), 10);
   close(crest(3, 2), 3);
   close(crest(4, 4), 4);
+});
+
+test('a notch along plain ground needs a tall wall with an intact street below it', () => {
+  function repair({ floor = 2, high = 10, walk = [], inner = 6, back = 10 } = {}) {
+    const mesh = {
+      box, coords: [20, 5, 20, 7, 20, 9, 20, 11, 20, 13],
+      first: [0, 2, 4, 6, 8, 10], side: [0, 2, 2, 0, 0, 2, 0, 2, 0, 2],
+      height: [2, high, inner, floor, 2, 2, 2, inner, 2, high],
+      segs: [0, 1, 0, 2, 1, 2, 0, 2, 2, 3, 0, 2, 3, 4, 0, 2],
+    };
+    mesh.coords.push(21, 9);
+    mesh.first.push(11);
+    mesh.height.push(3);
+    mesh.side.push(2);
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }], walk }, x => (x > 20 ? back : 2) - 100, 100);
+    if (mesh.height[5] === 10) close(mesh.height[10], 10);
+    else close(mesh.height[10], 3);
+    return mesh.height[5];
+  }
+  close(repair(), 10);
+  close(repair({ back: 5 }), 2);
+  close(repair({ floor: 3 }), 2);
+  close(repair({ high: 6 }), 2);
+  close(repair({ inner: 2 }), 2);
+  close(repair({ walk: [{ pts: [[12, 9], [25, 9]] }] }), 2);
 });
 
 test('workers can reuse absolute wall heights with another reference elevation', () => {
@@ -169,7 +216,7 @@ test('repair a short collapse on both sides of a wall, but keep openings, water 
       box, coords: [20, 5, 20, 6, 20, 7], first: [0, 2, 4, 6], side: [2, 3, 3, 2, 2, 3],
       height: [2, 8, 4, 4, 2.2, high], segs: [0, 1, 2, 3, 1, 2, 2, 3]
     };
-    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }, { label: 3 }], ...tile });
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }, { label: 3 }], ...tile }, () => NaN, 0);
     return mesh.height.slice(2, 4);
   }
   assert.deepEqual(repair(), [8, 2.1]);
@@ -266,4 +313,20 @@ test('two surveyed walls can recover the lane width when the survey rolls up bot
   close(height(20, 27), 28);
   close(height(29, 15), raw(29, 15));
   assert.equal(fitTerrain(mesh, { drive, terraces, walls: walls.slice(1) }, raw, 180).portals[0].cut, undefined);
+});
+
+test('a guardrail stays on one street through a cutting, in the mesh and collision grid', () => {
+  const line = [[0, 0], [6, 0], [15, 0]];
+  for (const pts of [line, line.toReversed()]) {
+    const tile = { fences: [{ kind: 'guard_rail', pts }] };
+    const { rail, sections } = fenceArrays(tile, (x, y) => x >= 6 && y > -.25 ? 8 : .05*x);
+    assert.equal(sections.length, 5*SECTION_STRIDE);
+    for (let i = 0; i < sections.length; i += SECTION_STRIDE)
+      close(sections[i+4], (sections[i]+sections[i+2])*.025);
+    assert.ok(rail.position.every((z, i) => i%3 !== 1 || z < 2));
+    const drop = fenceArrays(tile, x => x < 6 ? 0 : 8);
+    assert.equal(drop.sections.length, 4*SECTION_STRIDE);
+    const bridge = fenceArrays({ fences: [{ ...tile.fences[0], level: 1 }] }, () => 0, () => () => 9);
+    close(bridge.sections[4], 9);
+  }
 });

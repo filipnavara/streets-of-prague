@@ -306,7 +306,10 @@ face between two gentler slopes beside a road. It cuts the ground and its
 paving at that face, draws a retaining wall and adds a parapet and collision
 edge. It leaves space for streets, paths, tracks and bridge landings.
 Short notches in surveyed walls can be closed when the ground on both
-sides matches across the gap. A short gap to the corner of a mapped
+sides matches across the gap. Where the wall borders unlabelled ground,
+a repair needs a tall wall tapering to zero over a continuous street floor.
+At a jump in a guardrail, the worker checks either side of the surveyed
+line for the adjoining road height. A short gap to the corner of a mapped
 terrace can close where its face continues in the same direction and
 the shoulders agree. A tunnel entrance needs a road meeting a
 high wall across it. Where the survey rolls up both traffic lanes, two

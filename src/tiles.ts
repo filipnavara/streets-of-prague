@@ -1890,8 +1890,8 @@ export class TileWorld {
       if (file) {
         const t1 = performance.now();
         tin = buildTin(file);
-        repairWallGaps(tin, t);
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
+        repairWallGaps(tin, t, sample, this.ref);
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights);
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };

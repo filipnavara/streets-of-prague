@@ -45,7 +45,7 @@ const fine = values.coarse ? 4 : 2;
 const totals = () => ({ triangles: 0, area: 0, over30cm: 0, over1m: 0, paved30cm: 0, paved1m: 0, ms: 0 });
 function measure(t, raw, mesh, levels) {
   const start = performance.now(), result = totals();
-  const gaps = mesh && repairWallGaps(mesh, t);
+  const gaps = mesh && repairWallGaps(mesh, t, raw, ref);
   const fit = mesh && fitTerrain(mesh, t, raw, ref, undefined, levels), banks = fit?.banks;
   const height = fittedHeight(raw, fit, ref), steps = [...(t.terraces ?? [])];
   if (banks) steps.push(banks.terrace);
