@@ -461,7 +461,11 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     if (!onLevel.has(level)) { const g = levelHeights?.find(l => l.level === level); if (g) onLevel.set(level, groundAt(g.heights)); }
     return onLevel.get(level);
   };
-  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt, levelAt);
+  const fit = ground?.tin?.fit, cuts = fit?.sections?.filter(p => p.underpass);
+  const crossing = cuts?.length && ground?.tin && fit ? { cuts, upper: groundAt({ ...ground,
+    tin: { ...ground.tin, fit: { ...fit, sections: fit.sections?.filter(p => !p.underpass) } },
+  }) } : undefined;
+  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt, levelAt, crossing);
   const sheds = shedArrays(data.sheds, hAt);
   const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };

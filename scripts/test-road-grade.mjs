@@ -4,7 +4,7 @@ import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight } from '../src/terrain-banks.ts';
 import { roadSections, withRoadSections, roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
 import { overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
-import { deckSides } from '../src/ground.ts';
+import { bridgeAprons, buriedEdge, deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
 const close = (a, b, tol = .001) => assert.ok(Math.abs(a - b) < tol, `${a} vs ${b}`);
@@ -628,4 +628,26 @@ test('a sunken road can follow the old grid under a bridge without lowering a ri
   close(at(() => 20)(60, 60), 20);
   close(at(raw)(60, 60), 26);
   close(at(() => 20)(60, 74), 26);
+});
+
+test('bridge asphalt fills an uncovered approach only on the same road level', () => {
+  const boxAt = (a, b) => [[[ [a, 56], [a, 64], [b, 64], [b, 56] ]]];
+  const roads = { bridge: boxAt(38, 82), road: boxAt(0, 39) };
+  const raised = { ...street, bridge: true, level: 1, pts: [[40, 60], [80, 60]] };
+  const approach = { ...street, pts: [[0, 60], [40, 60]] };
+  const fit = (z, links = [approach]) => bridgeAprons(roads, [raised], links, () => z, () => 10, x => x >= 40 && x <= 80);
+  const patches = fit(10);
+  assert.equal(patches.length, 1);
+  assert.deepEqual(patches[0][0].map(([x]) => x).sort(), [37, 37, 41, 41]);
+  assert.deepEqual(fit(5), []);
+  assert.deepEqual(fit(10, []), []);
+  roads.road = boxAt(0, 40);
+  assert.deepEqual(fit(10), []);
+});
+
+test('flush approaches hide the end face but falling banks and gaps still close the slab', () => {
+  const buried = ground => buriedEdge([0, 0], [4, 0], 10, 10, 0, 1, ground);
+  assert.equal(buried(() => 10), true);
+  assert.equal(buried((x, y) => 10 - y), false);
+  assert.equal(buried(x => x === 2 ? 9 : 10), false);
 });

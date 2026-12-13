@@ -418,3 +418,15 @@ test('a pavement ending halfway along a short bridge joins the deck without rais
   close(h(21, 20), 18);
   close(h(21, 30), 18);
 });
+
+test('unassigned motorway barriers stay above a recovered underpass while the lower railing follows it', () => {
+  const cut = { x: 20, y: 20, dx: 1, dy: 0 };
+  const fence = pts => ({ kind: 'guard_rail', pts });
+  const height = pts => {
+    const { sections } = fenceArrays({ fences: [fence(pts)] }, () => 20, undefined, { cuts: [cut], upper: () => 25 });
+    return sections[4];
+  };
+  close(height([[20, 10], [20, 30]]), 25);
+  close(height([[10, 20], [30, 20]]), 20);
+  close(height([[10, 10], [10, 30]]), 20);
+});

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RoadSection } from '../road-grade.ts';
 import type { Point2 } from './geo.ts';
 import { HEDGE_SEASON } from '../groundSeason.ts';
 import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chainMaterial, chainSection, railingMaterial, railingSection } from './railings.ts';
@@ -100,7 +101,8 @@ function railHeights(pts: Point2[], height: (x: number, y: number) => number) {
 const ON_TOP = 0.4; // m either side of a railing's line where the ground it stands on is read
 
 export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => number = () => 0,
-  levels?: (level: number) => ((x: number, y: number) => number) | undefined): FenceBuffers {
+  levels?: (level: number) => ((x: number, y: number) => number) | undefined,
+  crossing?: { cuts: RoadSection[]; upper: (x: number, y: number) => number }): FenceBuffers {
   const out = {
     fence: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
     hedge: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
@@ -154,7 +156,16 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
     // wedge is left open on the outside of a plot's corner: `mitre(i)` is the offset of
     // the right-hand side at point i, as a multiple of half the hedge's width.
     const pts = line.pts;
-    const posts = rail && !deck ? railHeights(pts, height) : null;
+    // A motorway barrier crossing a recovered underpass stays at the
+    // old upper surface. A barrier along the lower street follows the cut.
+    const over = rail && !line.level && crossing && crossing.cuts.some(p => pts.some(([x, y], i) => {
+      if (!i) return false;
+      const [u, v] = pts[i - 1], dx = x - u, dy = y - v, len = Math.hypot(dx, dy);
+      if (!len || Math.abs(dx * p.dx + dy * p.dy) > .5 * len) return false;
+      const t = ((p.x - u) * dx + (p.y - v) * dy) / (len * len);
+      return t >= 0 && t <= 1 && Math.hypot(p.x - u - dx * t, p.y - v - dy * t) < 1;
+    }));
+    const posts = rail && !deck ? railHeights(pts, over ? crossing.upper : height) : null;
     let post = 0;
     const unit = (i: number): Point2 | null => {
       const dx = pts[i + 1][0] - pts[i][0], dy = pts[i + 1][1] - pts[i][1], len = Math.hypot(dx, dy);

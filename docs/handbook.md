@@ -342,6 +342,16 @@ nearby track or measured ramp rules out this repair. The asphalt and
 kerbs run through the joint and the stream bed can stay below the deck.
 Check Javorová and Riegrova from the lower approach.
 
+Bridge streets use the same asphalt and default pavement as their approaches.
+Where a mapped bridge extends beyond the slab, carry the asphalt across a
+short gap only at a connected, paved landing near deck height. Omit the
+concrete end face where the bank continues across the joint. Keep it where
+the bank drops away. Compare both ends of Štychova at eye height.
+
+At newly lowered underpasses, crossing guardrails without a mapped level
+stay on the upper road. Rails following the lower road descend with it.
+The overhead camera cuts away the upper rails with the deck.
+
 If a separate footway starts partway along the same span, its ground
 links taper into the pavement at deck height. Check both pavements at
 Štychova. A deep dip between two connected spans can instead be a shared
