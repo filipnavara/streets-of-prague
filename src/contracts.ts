@@ -8,6 +8,7 @@ import type { TreeSpot, CanopyCells } from './map/vegetation.ts';
 import type { FenceBuffers, FenceTile } from './map/fences.ts';
 import type { Shed, ShedBuffers } from './map/sheds.ts';
 import type { SurveyedStair } from './map/stairs.ts';
+import type { WallBuffers } from './map/wallPanels.ts';
 import type { BuildingTile } from './map/buildings.ts';
 import type { StopLine } from './map/stopShelters.ts';
 import type { Footprint } from './facades.ts';
@@ -177,7 +178,7 @@ export interface LandResult {
   signs: import('./map/signs.ts').SignArrays | null;
   directions: import('./map/directions.ts').DirectionArrays | null; // the direction plates and boards
   trees: { perennials?: Float32Array; matrices: Float32Array; colours: Float32Array; yearly: Float32Array; outlines: Float32Array; count: number; big: number; shrubs: number; conifers: number };
-  walls: { position: Float32Array; normal: Float32Array };
+  walls: WallBuffers;
   fences: FenceBuffers;
   sheds: ShedBuffers;
   cells: Uint8Array;

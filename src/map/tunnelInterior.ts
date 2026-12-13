@@ -64,9 +64,9 @@ function clip(points: Slice[], ground: Height, minCover: number) {
     if ((a.inside >= 0) === (b.inside >= 0)) continue;
     const t = a.inside / (a.inside - b.inside);
     const lerp = (key: keyof Slice) => a[key] + (b[key] - a[key]) * t;
-    // The ceiling's height over the floor where it's cut off is the covered end's: the
-    // other end's lies under the ground that dropped away down a mouth's face, often under
-    // the floor, and between them the cut came down to the floor as a curtain.
+    // The cut can have less cover than the first panel inside a sloping
+    // bore. Sample it directly. At a vertical mouth the sample can fall
+    // outside, at road height. Never pull the ceiling down across the exit.
     const covered = a.inside >= 0 ? a : b, floor = lerp('floor');
     // On a continuous ramp the cut itself has enough cover. Cap both
     // lining meshes there. At a cliff the cut can already be in open air.
@@ -83,6 +83,8 @@ function clip(points: Slice[], ground: Height, minCover: number) {
   return out;
 }
 const MIDDLE = 1; // m from a tunnel's way within which a wall across it is its way out
+export const tunnelClearance = (width: number, across: number) =>
+  Math.min(4.95, 3.3 + width * .105) - .14 * (2 * across - 1) ** 2;
 const buffers = (): Buffers => ({ position: [], normal: [], index: [], uv: [] });
 const result = (g: Buffers): Geometry => ({
   position: Float32Array.from(g.position),
@@ -148,8 +150,8 @@ export function tunnelInterior(
     const cx = x + offset * nx, cy = y + offset * ny, h = floorAt(x, y), depth = ground(cx, cy) - floorAt(cx, cy);
     const along = (x - a.x) * ux + (y - a.y) * uy;
     const covered = axes.length ? Math.min(a.before + along, a.after + a.length - along) : Infinity;
-    const clearance = (axes.length ? Math.min(4.95, 3.3 + width * .105) : Math.max(2.65, Math.min(5.05, depth - .52))) -
-      .14 * (2 * across - 1) ** 2;
+    const clearance = axes.length ? tunnelClearance(width, across) :
+      Math.max(2.65, Math.min(5.05, depth - .52)) - .14 * (2 * across - 1) ** 2;
     // A mapped centreline can extend into an open ramp. Keep both the crown
     // and its outer panels under the actual surface above this part of the bore.
     const cover = Math.min(depth, ground(x, y) - h);

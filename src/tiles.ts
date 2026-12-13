@@ -23,6 +23,7 @@ import { TreePool } from './trees.ts';
 import { bridgeStairRails, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
 import { powerMesh, readPowerGrid, type PowerGrid } from './map/powerGrid.ts';
 import { Surfaces, tunnelDepthMesh, disposeTileMaterial } from './surface.ts';
+import { bankGrid, bankMount, fitTerrain, fittedHeight, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
 import { buildTin, decodeTin, tinGrid, tinNearSteps, tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
 import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRasterEnabled, SEASON, WINDOWS } from './shading.ts';
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
@@ -291,14 +292,14 @@ function relief(buffer: ArrayBuffer, bareBuffer: ArrayBuffer | null, box: Bounds
 // side, or near a wall or the water's edge, where the sampler reads the step's line
 // rather than the triangles (and past the tile's edge), it reads them from the sampler,
 // as every texel did before (`fast` false: all of them, for checking).
-export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true) {
+export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true, grid?: ReturnType<typeof bankGrid>) {
   const [x0, y0, x1] = box, m = Math.round((x1 - x0) / res) + 1, d = res / 2;
   const L = [-110, 80, 190], ll = Math.hypot(...L), lx = L[0] / ll, ly = L[1] / ll, lz = L[2] / ll;
   const px = new Uint16Array(m * m);
-  const mid = fast ? tinGrid(mesh, 0, 0, m, m, res) : null;
+  const mid = fast ? grid ?? tinGrid(mesh, 0, 0, m, m, res) : null;
   const across = fast ? tinGrid(mesh, -d, 0, m + 1, m, res) : null; // (i - ½, j): texel i has i and i + 1
   const along = fast ? tinGrid(mesh, 0, -d, m, m + 1, res) : null; // (i, j - ½): texel j has j and j + 1
-  const lab = mesh.labels, walls = fast ? tinNearSteps(mesh, m, res, 0.3 + d) : null;
+  const lab = mesh.labels, walls = fast ? grid?.near ?? tinNearSteps(mesh, m, res, 0.3 + d) : null;
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const x = x0 + i * res, y = y0 + j * res;
     let dx = NaN, dy = NaN;
@@ -1008,6 +1009,10 @@ export class TileWorld {
     return t?.sample ? t.sample(x, y, onWater) : 0;
   }
 
+  wallMount(x: number, y: number) {
+    return bankMount(this.tileAt(x, y)?.source.ground?.tin?.fit?.banks, x, y, this.ref);
+  }
+
   // The edges at the tops of the steps in the ground within r of a point, as the
   // collision grid has them, and where ways cross a step (stepEdges.ts; worked out
   // again here, for the checks).
@@ -1123,10 +1128,24 @@ export class TileWorld {
   // Height of what's underfoot at a point on a level: the ground (0), a bridge or a
   // tunnel. Without a level, a guess: a bridge, unless it's high over open ground (a
   // street under a flyover).
-  surfaceAt(x: number, y: number, level?: number) {
+  surfaceAt(x: number, y: number, level?: number, nearZ?: number) {
     if (level !== undefined) {
       const h = this.levelAt(x, y, level);
-      return Number.isFinite(h) ? h : this.terrainAt(x, y);
+      if (level && Number.isFinite(h)) return h;
+      const ground = level ? this.terrainAt(x, y) : h;
+      // The front axle can be in the next bore while the centre of
+      // the car is still in the first. Use the same reach as track()
+      // at a handover, or the wheels sample the hillside overhead.
+      if (level !== ROOFTOP && nearZ !== undefined && Math.abs(ground - nearZ) > CLIMB) {
+        let best = ground, distance = CLIMB;
+        for (const l of this.tileAt(x, y)?.levels ?? []) {
+          if (l.level === level || !l.grid.at(x, y)) continue;
+          const z = l.sample(x, y), d = Math.abs(z - nearZ);
+          if (d < distance) { distance = d; best = z; }
+        }
+        return best;
+      }
+      return ground;
     }
     return this.guess(x, y).h;
   }
@@ -1252,7 +1271,7 @@ export class TileWorld {
 
   // Height at (x, y) for someone at `who` (as track): a car's wheels, a tram's bogies.
   groundFor(who: Tracked, x: number, y: number) {
-    return this.surfaceAt(x, y, this.track(who));
+    return this.surfaceAt(x, y, this.track(who), who.grounded ? undefined : who.gz);
   }
 
   // Whether `who` (as track) is in a tunnel with the ground over it: not in the open
@@ -1299,7 +1318,7 @@ export class TileWorld {
     this.track(who);
     return (who._view ||= {
       res: RES,
-      height: (x, y) => this.surfaceAt(x, y, who.level),
+      height: (x, y) => this.surfaceAt(x, y, who.level, who.grounded ? undefined : who.gz),
       at: (x, y) => this.cellAt(x, y, who.level ?? 0, who.gz ?? 0),
       trunkAt: (x, y) => {
         if (who.level !== 0) return;
@@ -1886,6 +1905,7 @@ export class TileWorld {
     const shared = !!terrain && Math.abs((terrain.n - 1) * terrain.step - (x1 - x0)) < 0.01;
     const around = shared ? (di: number, dj: number) => this.byIndex.get((t.i + di) * 65536 + t.j + dj)?.relief?.hm ?? null : null;
     const shade = height && terrain ? relief(height, bare, t.box, terrain.n, terrain.step, this.ref, around, t.terraces, terrain.unit, this.stepLines ? t.stepLines : undefined) : null;
+    const heights = levels && terrain ? decodeLevels(levels, terrain.n, t.structures?.length ?? 0, this.ref) : [];
     let tin: TinMesh | null = null;
     if (shade && this.tins && (await this.tins).has(k)) {
       const file = this.tinJson ? await fetch(dataUrl(this.area, `tin/${k}.json`)).then((r) => (r.ok ? r.json() as Promise<TinFile> : null))
@@ -1894,9 +1914,18 @@ export class TileWorld {
         const t1 = performance.now();
         tin = buildTin(file);
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
-        shade.sample = sample;
+        repairWallGaps(tin, t, sample, this.ref);
+        const grid = bankGrid(tin);
+        tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
+        if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
+        if (tin.fit.portals.length) {
+          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals)];
+          t = { ...t, roads: { ...t.roads, road } };
+        }
+        shade.sample = fittedHeight(sample, tin.fit, this.ref);
         shade.texture.dispose();
-        Object.assign(shade, tinRelief(tin, sample, labelAt, t.box), { edges: () => {} });
+        const side = shadeFit(tin.fit, grid, t.box, labelAt);
+        Object.assign(shade, tinRelief(tin, shade.sample, side, t.box, 1, true, grid), { edges: () => {} });
         ((globalThis as unknown as { __tin?: unknown[] }).__tin ??= []).push({ k, triangles: tin.tri.length / 3, kept: tin.kept, lost: tin.lost, ms: Math.round(performance.now() - t1), texture: (shade.texture.image as { width: number }).width });
         console.info(`tin ${k}: ${tin.tri.length / 3} triangles, steps kept ${tin.kept}, lost ${tin.lost}, ${Math.round(performance.now() - t1)} ms`);
       }
@@ -1935,7 +1964,6 @@ export class TileWorld {
     // Bridges above the ground and tunnels below it, each level with its own heights.
     // (Charles Bridge's cutwaters come off its deck.)
     const structures = clipDecks(t.structures || [], this.charles.piers, t.box);
-    const heights = levels && terrain ? decodeLevels(levels, terrain.n, structures.length, this.ref) : [];
     const tileLevels: LevelInput[] | null = this.leveled && terrain ? structures.map((s, i) => {
       const hm = heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN);
       const join = underpass?.charlesJoin?.level === s.level
@@ -2165,7 +2193,14 @@ export class TileWorld {
       return hAt(x, y);
     };
     const { meshes: wires, posts: poles } = overheadWires(t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), outlines.map((b) => b.rings[0]), trackAt, hAt, (x, y) => roads.some((rings) => inPoly(x, y, rings)),
-      (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1);
+      (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1, decks.length ? (x, y, z) => {
+        let roof = Infinity;
+        for (const l of decks) if (l.grid.at(x, y)) {
+          const h = l.sample(x, y);
+          if (h > z + CLIMB) roof = Math.min(roof, h - FASCIA);
+        }
+        return roof;
+      } : undefined);
     // Garlands across the shopping streets in Advent (christmasLights.ts).
     const lights = christmasLights([...(t.drive ?? []), ...(t.walk ?? [])], outlines.map((b) => b.rings[0]), hAt,
       (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1);

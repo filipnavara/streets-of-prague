@@ -1,0 +1,384 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildTin, tinSampler } from '../src/tin.ts';
+import { fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
+import { stepEdges, separateWalls, stampEdges } from '../src/stepEdges.ts';
+import { groundLayers } from '../src/ground.ts';
+import { fenceArrays, SECTION_STRIDE } from '../src/map/fences.ts';
+import { wallArrays } from '../src/map/buildings.ts';
+
+const box = [0, 0, 40, 40], road = { pts: [[12, 0], [12, 40]], width: 7 };
+const vertical = x => ({ pts: [[x, 0], [x, 40]] });
+const close = (a, b) => assert.ok(Math.abs(a - b) < .001, `${a} vs ${b}`);
+
+// A road beside a bank on a 5% grade, no wall in the input.
+function cutting({ width = 2, rise = 6, tile = {}, ref = 180, highWest = false } = {}) {
+  const xy = [], h = [];
+  for (const y of [0, 40]) for (const x of [0, 20 - width / 2, 20 + width / 2, 40]) {
+    xy.push([x, y]);
+    h.push([[0, 200 + .05 * y + ((x > 20) !== highWest ? rise : 0)]]);
+  }
+  const mesh = buildTin({ box, xy, h, segs: [] });
+  const raw = tinSampler(mesh, ref, () => NaN).sample;
+  const fit = fitTerrain(mesh, { drive: [road], ...tile }, raw, ref);
+  return { mesh, raw, fit, height: fittedHeight(raw, fit, ref) };
+}
+
+test('a sustained bank becomes a two-sided wall, with a matching parapet and collision edge', () => {
+  for (const highWest of [false, true]) {
+    const { mesh, raw, fit, height } = cutting({ highWest });
+    const steps = [fit.banks.terrace];
+    assert.equal(fit.banks.runs.length, 1);
+    const dir = highWest ? -1 : 1;
+    close(height(20, 20, 0), 21);
+    close(height(20, 20, steps[0].label), 27);
+    close(height(20 + .01 * dir, 20), 27);
+    close(height(20 - .01 * dir, 20), 21);
+    for (const x of [12, 16, 18, 22, 24]) close(height(x, 20), raw(x, 20));
+    for (const y of [0, 1, 39, 40]) close(height(20, y), raw(20, y));
+    const edges = stepEdges(steps, [], height, box, []);
+    const front = edges.filter(e => Math.abs(e.nx) > .99);
+    assert.ok(front.length > 20 && front.every(e => dir * e.nx > .99));
+    assert.ok(edges.every(e => e.parapet));
+    // At either end the high side wraps back into the bank.
+    for (const sign of [-1, 1]) assert.ok(edges.some(e => e.ny * sign > .99));
+    const cells = new Uint8Array(80 * 80);
+    stampEdges(edges, cells, 80, 80, (x, y) => [2 * x, 2 * y]);
+    assert.equal(cells[40 * 80 + 40], 255);
+    assert.equal(cells[40 * 80 + 24], 0);
+    const { layers } = groundLayers({ areas: {}, roads: { pavement: [[[[14, 6], [26, 6], [26, 34], [14, 34]]]] }, rails: [] },
+      { box, height, tin: mesh, steps, fine: 2, flat: 8 });
+    assert.ok(layers.some(l => l.wall));
+    for (const layer of layers.filter(l => l.base || l.pattern === 'pavement')) {
+      const { index, position } = layer.geometry;
+      for (let i = 0; i < index.length; i += 3) {
+        const ids = index.subarray(i, i + 3);
+        if (!ids.every(id => -position[id * 3 + 2] > 6 && -position[id * 3 + 2] < 34)) continue;
+        const h = [...ids].map(id => position[id * 3 + 1]);
+        assert.ok(Math.max(...h) - Math.min(...h) < 1, 'a triangle spans the drop');
+      }
+    }
+  }
+});
+
+test('a straight cutting meets a surveyed corner unless a path or a landing separates them', () => {
+  const { mesh, raw } = cutting();
+  const grid = bankGrid(mesh);
+  // The mapped step takes over the eastern bank at y = 30.
+  grid.near.fill(1, grid.stride * 30);
+  const sample = (x, y, side) => y >= 30 && side === 2 ? 26 + .05 * y : raw(x, y, side);
+  function run(tile = {}) {
+    const terraces = [{ label: 2, polys: [[[[20, 30], [25, 30], [25, 40], [20, 40]]]] }];
+    return fitTerrain(mesh, { drive: [road], terraces, ...tile }, sample, 180, grid).banks.runs[0];
+  }
+  const end = run()[0];
+  assert.deepEqual(end.back, [22, 30]);
+  close(end.x, 20);
+  close(end.y, 30);
+  close(end.hi - end.lo, 6);
+  assert.ok(!run({ walk: [{ pts: [[15, 29], [24, 29]] }] })[0].joined);
+  assert.ok(!run({ pathBridges: [{ pts: [[21, 29], [12, 29]], ends: [0] }] })[0].joined);
+});
+
+test('a slanted side wall ends at the tunnel face for the walker and for the mesh', () => {
+  const a = { x: 2, y: 3, lo: 0, hi: 8, joined: true };
+  const b = { x: 1, y: 0, lo: 0, hi: 8, joined: true, back: [3, 0] };
+  const terrace = { label: 3, polys: [[[[2, 3], [1, 0], [3, 0], [4, 3]]]] };
+  const H = fittedHeight(() => 6, { banks: { runs: [[a, b]], terrace }, portals: [], ramps: [] }, 0);
+  close(H(.2, .1), 0);
+  close(H(.2, .1, 0), 0);
+  close(H(1.4, .1), 8);
+  close(H(1.4, 0, 3), 8);
+  close(H(1.4, 0, 0), 6);
+  close(H(1.4, -.1), 6);
+});
+
+test('a hollow behind a joined wall needs a high back and no path through it', () => {
+  const { mesh, raw } = cutting();
+  const grid = bankGrid(mesh);
+  grid.near.fill(1, grid.stride * 28);
+  const terraces = [{ label: 2, polys: [[[[20, 28], [28, 28], [28, 40], [20, 40]]]] }];
+  const wall = { kind: 'wall', pts: [[20, 19], [20, 29]] };
+  function join(open = false, path = false) {
+    const sample = (x, y, side) => {
+      if (y >= 28 && (side === 2 || x > 20)) return 26 + .05 * y;
+      if (y >= 26 && y <= 28 && x > 20 && (x <= 24 || open)) return 20 + .05 * y;
+      return raw(x, y, side);
+    };
+    const walk = path ? [{ pts: [[24, 25], [24, 32]] }] : [];
+    const fit = fitTerrain(mesh, { drive: [road], terraces, walls: [wall], walk }, sample, 180, grid);
+    return { fit, h: fittedHeight(sample, fit, 180) };
+  }
+  const { fit, h } = join();
+  const edge = fit.banks.runs[0][0];
+  assert.ok(edge.shoulder);
+  close(h(22.5, 27), 27.35);
+  close(h(22, 28, 2), h(22, 28, fit.banks.terrace.label));
+  close(h(19, 27), 21.35);
+  assert.ok(!join(true).fit.banks.runs[0][0].shoulder);
+  assert.ok(!join(false, true).fit.banks.runs[0][0].shoulder);
+});
+
+test('a sunken corner needs a sound return and a continuous shoulder clear of paths', () => {
+  const { mesh, raw } = cutting({ rise: 7 });
+  const grid = bankGrid(mesh);
+  grid.near.fill(1, grid.stride * 30);
+  const terraces = [{ label: 2, polys: [[[[20, 30], [25, 30], [25, 40], [20, 40]]]] }];
+  function join(drop = false, walk = []) {
+    const sample = (x, y, side) => {
+      if (side === 2 && (x <= 21 || drop)) return 25 + y * .05;
+      return raw(x, y, side);
+    };
+    const fit = fitTerrain(mesh, { drive: [road], terraces, walk }, sample, 180, grid);
+    return { end: fit.banks.runs[0][0], h: fittedHeight(sample, fit, 180) };
+  }
+  const { end, h } = join();
+  assert.ok(end.joined);
+  close(h(20, 30, 2), 28.5);
+  close(h(20, 30, 0), 21.5);
+  assert.ok(!join(true).end.joined);
+  assert.ok(!join(false, [vertical(22.5)]).end.joined);
+});
+
+test('a bracket behind the crest is attached to the face and points into the road', () => {
+  const { fit } = cutting();
+  const mount = bankMount(fit.banks, 20.4, 20, 180);
+  close(mount.x, 20);
+  close(mount.y, 20);
+  close(mount.z, 21);
+  close(Math.cos(mount.angle), -1);
+  assert.equal(bankMount(fit.banks, 25, 20, 180), undefined);
+  assert.equal(bankMount(cutting({ rise: 3 }).fit.banks, 20.4, 20, 180), undefined);
+});
+
+test('a tapered notch needs an intact foot and a complete collapse between two high ends', () => {
+  function crest(mid, floor) {
+    const mesh = {
+      box, coords: [20, 5, 20, 7, 20, 9, 20, 11, 20, 13],
+      first: [0, 2, 4, 6, 8, 10], side: [2, 3, 2, 3, 2, 3, 2, 3, 2, 3],
+      height: [2, 10, 2, 6, floor, mid, 2, 5, 2, 10], segs: [0, 1, 2, 3, 1, 2, 2, 3, 2, 3, 2, 3, 3, 4, 2, 3]
+    };
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }, { label: 3 }] }, () => NaN, 0);
+    return mesh.height[5];
+  }
+  close(crest(2, 2), 10);
+  close(crest(3, 2), 3);
+  close(crest(4, 4), 4);
+});
+
+test('a notch along plain ground needs a tall wall with an intact street below it', () => {
+  function repair({ floor = 2, high = 10, walk = [], inner = 6, back = 10 } = {}) {
+    const mesh = {
+      box, coords: [20, 5, 20, 7, 20, 9, 20, 11, 20, 13],
+      first: [0, 2, 4, 6, 8, 10], side: [0, 2, 2, 0, 0, 2, 0, 2, 0, 2],
+      height: [2, high, inner, floor, 2, 2, 2, inner, 2, high],
+      segs: [0, 1, 0, 2, 1, 2, 0, 2, 2, 3, 0, 2, 3, 4, 0, 2],
+    };
+    mesh.coords.push(21, 9);
+    mesh.first.push(11);
+    mesh.height.push(3);
+    mesh.side.push(2);
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }], walk }, x => (x > 20 ? back : 2) - 100, 100);
+    if (mesh.height[5] === 10) close(mesh.height[10], 10);
+    else close(mesh.height[10], 3);
+    return mesh.height[5];
+  }
+  close(repair(), 10);
+  close(repair({ back: 5 }), 2);
+  close(repair({ floor: 3 }), 2);
+  close(repair({ high: 6 }), 2);
+  close(repair({ inner: 2 }), 2);
+  close(repair({ walk: [{ pts: [[12, 9], [25, 9]] }] }), 2);
+});
+
+test('workers can reuse absolute wall heights with another reference elevation', () => {
+  const { fit, mesh } = cutting();
+  const raw = tinSampler(mesh, 100, () => NaN).sample;
+  const worker = fittedHeight(raw, structuredClone(fit), 100);
+  close(worker(20, 20, 0), 101);
+  close(worker(20, 20, fit.banks.terrace.label), 107);
+});
+
+test('ordinary grades, low banks, elevated roads and routes along the bank are left alone', () => {
+  assert.equal(cutting({ width: 12 }).fit.banks, undefined);
+  assert.equal(cutting({ rise: 1.5 }).fit.banks, undefined);
+  for (const tile of [{ drive: [{ ...road, bridge: true }] }, { drive: [vertical(19)] }, { walk: [vertical(20)] },
+  { rails: [vertical(20)] }, { terraces: [{ label: 255, polys: [] }] }]) {
+    assert.equal(cutting({ tile }).fit.banks, undefined);
+  }
+  const { height, raw } = cutting({ tile: { walk: [{ pts: [[14, 20], [26, 20]] }] } });
+  close(height(20, 20), raw(20, 20));
+});
+
+test('repair a short collapse on both sides of a wall, but keep openings, water and landings', () => {
+  function repair(tile = {}, high = 8) {
+    const mesh = {
+      box, coords: [20, 5, 20, 6, 20, 7], first: [0, 2, 4, 6], side: [2, 3, 3, 2, 2, 3],
+      height: [2, 8, 4, 4, 2.2, high], segs: [0, 1, 2, 3, 1, 2, 2, 3]
+    };
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label: 2 }, { label: 3 }], ...tile }, () => NaN, 0);
+    return mesh.height.slice(2, 4);
+  }
+  assert.deepEqual(repair(), [8, 2.1]);
+  assert.deepEqual(repair({ walk: [{ pts: [[12, 6], [25, 6]] }] }), [4, 4]);
+  assert.deepEqual(repair({ terraces: [{ label: 2 }, { label: 3, h: 8 }] }), [4, 4]);
+  assert.deepEqual(repair({ terraces: [{ label: 1 }, { label: 3 }] }), [4, 4]);
+  assert.deepEqual(repair({}, 12), [4, 4]);
+});
+
+test('a road reaches a transverse portal without raising the floor or lowering the roof or a bridge landing', () => {
+  const approach = { pts: [[20, 0], [20, 20]] }, tunnel = { pts: [[20, 20], [20, 38]], tunnel: true, width: 6 };
+  const terraces = [{ label: 2, polys: [[[[14, 22], [26, 22], [26, 34], [14, 34]]]] }];
+  const raw = (x, y, side) => side === 2 || (side !== 0 && y > 22) ? 28 : 20 + Math.max(0, y - 20);
+  const { mesh } = cutting({ rise: 0 });
+  const tile = { drive: [approach, tunnel], terraces };
+  const fit = fitTerrain(mesh, tile, raw, 180);
+  assert.equal(fit.portals.length, 1);
+  const height = fittedHeight(raw, fit, 180);
+  close(height(20, 22, 0), 20);
+  close(height(20, 22, 2), 28);
+  close(height(20, 23), 28);
+  close(height(26, 21), 21);
+  assert.deepEqual(portalRoads(fit.portals)[0][0][1], [23, 22]);
+  const walls = [{ kind: 'wall', h: 1, pts: [[16, 20], [24, 20]] }];
+  assert.deepEqual(separateWalls(walls, [], fit.portals), []);
+  const walk = [{ pts: [[20, 21], [35, 21]], bridge: true }];
+  assert.equal(fitTerrain(mesh, { ...tile, walk }, raw, 180).portals.length, 0);
+  assert.equal(fitTerrain(mesh, { ...tile, drive: [tunnel] }, raw, 180).portals.length, 0);
+});
+
+test('only parallel overlapping survey walls are trimmed, keeping the continuation and the original data', () => {
+  const { fit, height } = cutting();
+  const edges = stepEdges([fit.banks.terrace], [], height, box, []);
+  const wall = { ...vertical(20), kind: 'wall', h: 2 };
+  const keep = [{ ...wall, kind: 'city_wall' }, { ...wall, h: 5 }, { ...wall, pts: [[10, 20], [30, 20]] }];
+  const walls = separateWalls([wall, ...keep], edges);
+  assert.equal(walls.length, 5);
+  assert.deepEqual(walls.slice(2), keep);
+  assert.ok(walls[0].pts.at(-1)[1] < 10 && walls[1].pts[0][1] > 30);
+  assert.deepEqual(wall.pts, vertical(20).pts);
+});
+
+test('a garden wall follows both feet on a bend but its cap never slopes across its width', () => {
+  const walls = [{ kind: 'wall', h: 2, pts: [[0, 0], [12, 0]] }];
+  const { position: p } = wallArrays({ walls }, (x, y) => (y < 0 ? 5 : 1) + Math.max(0, 3 - Math.abs(x - 6)));
+  assert.ok(p.includes(10));
+  for (let i = 0; i < p.length; i += 54) {
+    close(p[i + 37], p[i + 52]);
+    close(p[i + 40], p[i + 43]);
+  }
+});
+
+test('keep a passage through a bank where a footbridge lands, even without a ground path', () => {
+  const tile = { pathBridges: [{ pts: [[0, 20], [23, 20]], ends: [1] }] };
+  const { fit, raw, height } = cutting({ tile });
+  assert.equal(fit.banks.runs.length, 2);
+  for (const y of [17, 20, 23]) close(height(20, y), raw(20, y));
+});
+
+test('match the height and tangent of a shallow road extension and blend back to the survey', () => {
+  const { mesh } = cutting({ rise: 0 });
+  const ramp = { w: 10, pts: [[20, 4, 200], [20, 14, 200.3]], fallback: false };
+  function join(r = ramp, raw = () => 20, terraces = []) {
+    const fit = fitTerrain(mesh, { structures: [{ kind: 'bridge', ramps: [r] }], terraces }, raw, 180);
+    return fittedHeight(raw, fit, 180);
+  }
+  const h = join();
+  for (const x of [15, 20, 25]) {
+    close(h(x, 14), 20.3);
+    close((h(x, 14.001) - h(x, 14)) * 1000, .03);
+    close(h(x, 26), 20);
+    close(h(x, 10), 20);
+    close(h(x, 14, 2), 20);
+  }
+  close(h(27, 14), 20);
+  for (const fallback of [true, undefined]) close(join({ ...ramp, fallback })(20, 14), 20);
+  close(join(ramp, x => x >= 24 ? 15 : 20)(20, 14), 20);
+  close(join(ramp, () => 20, [{ label: 1, polys: [[[[14, 16], [25, 16], [25, 19], [14, 19]]]] }])(20, 14), 20);
+  close(join({ ...ramp, pts: [[20, 22, 200], [20, 32, 200.3]] })(20, 32), 20);
+});
+
+test('two surveyed walls can recover the lane width when the survey rolls up both sides of a tunnel approach', () => {
+  const { mesh } = cutting();
+  const drive = [{ pts: [[20, 0], [20, 24]] }, { pts: [[20, 24], [20, 38]], tunnel: true, width: 7 }];
+  const terraces = [{ label: 2, polys: [[[[12, 26], [28, 26], [28, 38], [12, 38]]]] }];
+  const walls = [14.9, 25.1].map(x => ({ ...vertical(x), kind: 'wall' }));
+  const raw = (x, y, side) => side === 2 || (side !== 0 && y > 26) ? 28
+    : 20 + Math.max(0, y - 24) + Math.max(0, Math.abs(x - 20) - 1);
+  const fit = fitTerrain(mesh, { drive, terraces, walls }, raw, 180);
+  const height = fittedHeight(raw, fit, 180);
+  assert.equal(fit.banks.runs.length, 2);
+  assert.ok(fit.portals[0].cut);
+  for (const x of [17, 20, 23]) close(height(x, 15), 20);
+  close(height(20, 27), 28);
+  close(height(29, 15), raw(29, 15));
+  assert.equal(fitTerrain(mesh, { drive, terraces, walls: walls.slice(1) }, raw, 180).portals[0].cut, undefined);
+});
+
+test('a guardrail stays on one street through a cutting, in the mesh and collision grid', () => {
+  const line = [[0, 0], [6, 0], [15, 0]];
+  for (const pts of [line, line.toReversed()]) {
+    const tile = { fences: [{ kind: 'guard_rail', pts }] };
+    const { rail, sections } = fenceArrays(tile, (x, y) => x >= 6 && y > -.25 ? 8 : .05*x);
+    assert.equal(sections.length, 5*SECTION_STRIDE);
+    for (let i = 0; i < sections.length; i += SECTION_STRIDE)
+      close(sections[i+4], (sections[i]+sections[i+2])*.025);
+    assert.ok(rail.position.every((z, i) => i%3 !== 1 || z < 2));
+    const drop = fenceArrays(tile, x => x < 6 ? 0 : 8);
+    assert.equal(drop.sections.length, 4*SECTION_STRIDE);
+    const bridge = fenceArrays({ fences: [{ ...tile.fences[0], level: 1 }] }, () => 0, () => () => 9);
+    close(bridge.sections[4], 9);
+  }
+});
+
+test('a hillside fork preserves both centre grades and starts a wall after the lanes separate', () => {
+  const box = [0, 0, 120, 120], xy = [], h = [];
+  for (const x of [0, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 120]) for (const y of [0, 58.2, 61.8, 120]) {
+    xy.push([x, y]);
+    h.push([[0, 210 + Math.max(0, Math.min(20, x - 55, 94 - x)) * (y > 60 ? .11 : -.11)]]);
+  }
+  const mesh = buildTin({ box, xy, h, segs: [] });
+  const raw = tinSampler(mesh, 180, () => NaN).sample;
+  const drive = [-1, 1].map((sign, i) => ({
+    u: 'a', v: 'b' + i, id: 'a>b' + i + '>0', width: 7, pts: [[50, 60], [100, 60 + sign * 11]],
+  }));
+  const fit = fitTerrain(mesh, { drive }, raw, 180);
+  const at = fittedHeight(raw, fit, 180);
+  close(at(50, 60), raw(50, 60));
+  for (const y of [55.6, 64.4]) assert.ok(Math.abs(at(70, y) - raw(70, y)) < .01);
+  assert.ok(at(70, 60.05) - at(70, 59.95) > 2.5);
+  const flat = fittedHeight(raw, fitTerrain(mesh, { drive, rails: [{ pts: [[52, 60], [88, 60]] }] }, raw, 180), 180);
+  assert.ok(flat(70, 60.05) - flat(70, 59.95) < .5, 'no wall across a track');
+});
+
+test('a spike between the kerb and a nearby wall foot needs matching asphalt on the low side', () => {
+  function strip({ lane = 201, gap = .3, step = 0, crest = 204, water = false } = {}) {
+    const label = water ? 1 : 2;
+    const mesh = {
+      box, coords: [14, 8, 14, 9, 14 - gap, 8], first: [0, 2, 4, 6],
+      side: [label, 3, 3, label, 0, label], height: [201, crest, crest, 201, 202, 202 + step],
+      segs: [0, 1, label, 3], tri: [0, 1, 2], labels: [label],
+    };
+    repairWallGaps(mesh, { drive: [road], terraces: [{ label }, { label: 3 }] }, () => lane - 180, 180);
+    return mesh.height;
+  }
+  assert.deepEqual(strip(), [201, 204, 204, 201, 201, 201]);
+  for (const opt of [{ lane: 202 }, { gap: 1.2 }, { step: .4 }, { crest: 201.6 }, { water: true }])
+    assert.equal(strip(opt)[4], 202);
+});
+
+test('a tramway under a bridge needs a continuous second track to remove a bank from one rail', () => {
+  const { mesh } = cutting({ rise: 0 });
+  const rails = [17, 20.5].map(y => ({ kind: 'tram', pts: [[0, y], [40, y]] }));
+  const structures = [{ kind: 'bridge', level: 1, polys: [[[[9, 3], [29, 3], [29, 37], [9, 37]]]] }];
+  const raw = (x, y) => 20 + .02 * x + (y < 15 ? 4 : x > 12 && x < 26 && y < 18 ? 2 : 0);
+  const fit = (more = {}) => fitTerrain(mesh, { rails, structures, deckRails: [], ...more }, raw, 180);
+  const height = fittedHeight(raw, fit(), 180);
+  close(height(20, 17), 20.4);
+  close(height(20, 20.5), 20.4);
+  close(height(20, 17, 5), raw(20, 17));
+  close(height(20, 13), raw(20, 13));
+  assert.equal(fit({ deckRails: [{ level: 1 }] }).floors, undefined);
+  assert.equal(fit({ rails: rails.slice(0, 1) }).floors, undefined);
+  assert.equal(fit({ structures: [] }).floors, undefined);
+});

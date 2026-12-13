@@ -33,7 +33,50 @@ loop below when heights or the terrain mesh inputs change.
 
 ## The loop
 
-A change to a rule shows only in the game, and only after a rebuild. Work in a
+For changes to how the game fits or draws an existing ground mesh, start
+with the built tiles. No map rebuild is needed for this check.
+
+    node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --strict --save /tmp/drape.json
+    node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --strict --coarse
+    node --test scripts/test-terrain-banks.mjs scripts/test-ground-seams.mjs scripts/test-road-grade.mjs
+
+Pass `--data <folder>` for another map. The examples cover a tunnel, a
+cutting and a surveyed wall. Add the tile under investigation. The check
+builds the ground layers in memory with and without fitting and extra
+refinement. It samples each triangle's centre against the walking height.
+Inspect the individual increases as well as the totals. A small affected
+area can hide a tall spike. The report's `worst` and `worstPaved` include
+latitude and longitude for the scene runner. Check normal overhead zoom
+and eye height. Try `tunnel-cutting`, `step-edges` and `repy-bridge-ride`
+for wall collision, open crossings and the ride onto a deck. Run
+`terrain-grades` for steep hillsides, kerbs and paired bridge approaches.
+Run `bridge-portals` to check merging tunnels and the street below both
+approaches. In a ride, `jump` samples the ground even over a tunnel roof.
+Use `kink` for the tracked floor and `lift` for the physical car body
+above it. A null `lift` means the drive used simplified handling. Set
+`t.eyes = { yaw: 0, pitch: 0 }` before `t.follow` to enable chase view,
+then clear it and call `t.exit()` before taking pedestrian views.
+
+For a second review on the same built map, save the road and deck reports
+at both revisions. Pass `--write-baseline /tmp/previous.json` to
+`scripts/road-gate.mjs` on the earlier reports. Compare the updated ones
+both with `--baseline /tmp/previous.json` and with the deployment baseline.
+Use `--save /tmp/gate.json` and start scene checks at the worst locations
+in `blockingQueue`. Use `gameAt` for the camera. The checkers' `at` is
+approximate and can put the camera a street away. If `gameAt` is missing,
+regenerate the road report. For a bridge or tunnel check `worst.level`
+against `t.heights(gameAt)` and pass the correct `{x,y,gz}` to `t.look`
+so the view starts on the measured road. Coverage and reported places have separate entries in
+`blockingItems`. Keep the deployment baseline unchanged.
+
+The road, bridge, rail and step-edge checks use the same
+fitted heights. Add `--banks off` to isolate the original mesh. The
+roadside scan counts mapped walls separately, so corroborate it with
+the rendered geometry and a ride. Compare reports made with the same
+flatness checker. Regenerate the baseline if it predates the change to
+keep the strongest peak first within 40 m. See the handbook for exclusions.
+
+Changes to the pipeline's height rules need a terrain rebuild. Work in a
 worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
 `ujezd_now`, `pipeline/.cache`), never on the main checkout's shared data.
 

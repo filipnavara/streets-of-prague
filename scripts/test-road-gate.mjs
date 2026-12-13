@@ -2,10 +2,18 @@
 // and each kind of new break it is meant to stop makes it fail. No map needed.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { distinctPeaks } from './road-peaks.mjs';
+
+test('a long increasing lean keeps separate peaks in either sampling direction', () => {
+  const samples = [[20, 0, 0], [25, 30, 0], [30, 60, 0], [-35, 100, 0]];
+  for (const order of [samples.slice(), samples.slice().reverse()]) {
+    assert.deepEqual(distinctPeaks(order, 40), [samples[3], samples[1]]);
+  }
+});
 
 const gate = new URL('./road-gate.mjs', import.meta.url).pathname;
 const street = (id, at, extra = {}) => ({ id, name: 'Test', hw: 'residential', length: 100,
@@ -46,8 +54,14 @@ test('the same map passes', () => withBaseline(known, (gate) => {
   assert.match(r.stdout, /Nothing blocks/);
 }));
 
-test('a new pit on a car street blocks', () => withBaseline(known, (gate) => {
-  const r = gate('pit', reports({ rows: [pit('drive:5>6>0', ['50.06000', '14.42000']), pit('drive:7>8>0', ['50.06568', '14.42331'])] }));
+test('a new pit blocks on both measures but appears once in the review queue', () => withBaseline(known, (gate, dir) => {
+  const save = join(dir, 'result.json');
+  const r = gate('pit', reports({ rows: [pit('drive:5>6>0', ['50.06000', '14.42000']), pit('drive:7>8>0', ['50.06568', '14.42331'])] }), ['--save', save]);
+  const result = JSON.parse(readFileSync(save));
+  assert.equal(result.blocking, 2);
+  assert.equal(result.blockingPlaces, 1);
+  assert.equal(result.blockingQueue[0].worst.measure, 'wave5');
+  assert.equal(result.blockingQueue[0].findings.length, 2);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /NEW dip or crest \(12 m\) 4\.80 m/);
 }));
@@ -143,4 +157,16 @@ test('a coverage count the check no longer gives blocks', () => withBaseline(kno
     assert.equal(out.status, 1, out.stdout);
     assert.match(out.stdout, /lineKm: not counted/);
   });
+}));
+
+test('game links use the map projection without changing comparison coordinates', () => withBaseline(known, (gate, dir) => {
+  const at = [50.12604, 14.27617], save = join(dir, 'result.json');
+  const data = reports({ rows: [pit('drive:7>8>0', at)] });
+  data.road.bbox_wgs84 = [14.2244, 49.9419, 14.7068, 50.1774];
+  const r = gate('projected', data, ['--save', save]);
+  const [place] = JSON.parse(readFileSync(save)).blockingQueue;
+  assert.deepEqual(place.at, at);
+  assert.deepEqual(place.gameAt, [50.1258858, 14.2761705]);
+  assert.ok(r.stdout.includes('spot=' + place.gameAt.join(',')));
+  assert.equal(r.status, 1);
 }));

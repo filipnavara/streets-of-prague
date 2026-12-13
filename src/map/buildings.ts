@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { segDist } from '../network.ts';
+import { sandstoneMap } from '../wallTextures.ts';
+import { wallPanels, type WallBuffers } from './wallPanels.ts';
 import { mirrored } from '../mirror.ts';
 import { signedArea, hash } from './geo.ts';
 import type { GeoData, Point2 } from './geo.ts';
@@ -19,7 +21,6 @@ export interface BuildingTile extends GeoData {
   areas?: Record<string, Point2[][][]>;
 }
 interface WallTile { walls: { kind: string; h?: number; pts: Point2[] }[] }
-interface WallBuffers { position: Float32Array; normal: Float32Array }
 
 const ROOF_SLATE = ['#6c6d70', '#5e6064', '#77746f'];
 const ROOF_COPPER = '#6f9483';
@@ -316,19 +317,14 @@ export function buildBuildings(data: BuildingTile) {
 // terrain (`height(x, y)`). The arrays for wallMesh; runs in the tile workers.
 export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0,
   replacedCityWalls?: Point2[][], replacedWalls?: Point2[][]): WallBuffers {
-  const pos: number[] = [], nor: number[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[]) => {
-    for (const p of [a, b, c, a, c, d]) {
-      pos.push(p[0], p[2], -p[1]);
-      nor.push(n[0], n[2], -n[1]);
-    }
-  };
+  const { quad, finish } = wallPanels();
   for (const w of data.walls) {
     const big = w.kind === 'city_wall' || w.kind === 'castle_wall';
     // (A surveyed wall, pipeline/dtm_walls.py, has its height; it's drawn thinner: the
     // survey has every garden wall, not only the big ones OSM bothers with.)
     const hw = big ? 1.4 : w.h ? 0.22 : 0.35, h = w.h ?? (big ? 5 : 2.6);
     const replacements = w.kind === 'city_wall' ? replacedCityWalls : w.kind === 'wall' ? replacedWalls : undefined;
+    let station = 0;
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [x1, y1] = w.pts[i], [x2, y2] = w.pts[i + 1];
       // The line may have been cut at a tile edge. Suppress only the piece
@@ -340,23 +336,51 @@ export function wallArrays(data: WallTile, height: (x: number, y: number) => num
       }))) continue;
       const len = Math.hypot(x2 - x1, y2 - y1) || 1;
       const nx = (y2 - y1) / len * hw, ny = -(x2 - x1) / len * hw;
-      const L1 = [x1 - nx, y1 - ny], L2 = [x2 - nx, y2 - ny], R1 = [x1 + nx, y1 + ny], R2 = [x2 + nx, y2 + ny];
-      const N = [nx / hw, ny / hw, 0];
-      quad([...R1, 0], [...R2, 0], [...R2, h], [...R1, h], N);
-      quad([...L2, 0], [...L1, 0], [...L1, h], [...L2, h], N.map((v) => -v));
-      quad([...R1, h], [...R2, h], [...L2, h], [...L1, h], [0, 0, 1]);
+      // The foundation follows both feet, but the coping is level across
+      // the wall. A narrow wall straddling a drop otherwise has a roof
+      // several metres high. Sample along long survey segments too.
+      const section = (t: number) => {
+        const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
+        const l = [x - nx, y - ny], r = [x + nx, y + ny];
+        const left = height(l[0], l[1]), right = height(r[0], r[1]);
+        const top = Math.max(left, right) + h;
+        return { s: station + len * t, l: [...l, left - .1], r: [...r, right - .1], lt: [...l, top], rt: [...r, top] };
+      };
+      const N = [nx / hw, ny / hw, 0], n = Math.ceil(len / 3);
+      const panel = (a: ReturnType<typeof section>, b: ReturnType<typeof section>) => {
+        quad(a.r, b.r, b.rt, a.rt, N, a.s, b.s);
+        quad(b.l, a.l, a.lt, b.lt, N.map(v => -v), b.s, a.s);
+        quad(a.rt, b.rt, b.lt, a.lt, [0, 0, 1], a.s, b.s, true);
+      };
+      const a = section(0), b = section(1);
+      // Keep the original three quads on a constant grade. Check the
+      // top as well as both feet (the higher side can change).
+      const sections = [a];
+      let bent = false;
+      for (let j = 1; j < n; j++) {
+        const t = j / n, c = section(t);
+        sections.push(c);
+        for (const k of ['l', 'r', 'lt'] as const) {
+          if (Math.abs(c[k][2] - (a[k][2] * (1 - t) + b[k][2] * t)) > .06) bent = true;
+        }
+      }
+      if (!bent) panel(a, b);
+      else {
+        sections.push(b);
+        for (let j = 0; j < n; j++) panel(sections[j], sections[j + 1]);
+      }
+      station += len;
     }
   }
-  const position = new Float32Array(pos);
-  for (let i = 0; i < position.length; i += 3) position[i + 1] += height(position[i], -position[i + 2]);
-  return { position, normal: new Float32Array(nor) };
+  return finish();
 }
 
-export function wallMesh({ position, normal }: WallBuffers) {
+export function wallMesh({ position, normal, uv }: WallBuffers) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(position, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  const mesh = mirrored(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#cbbd9f', side: THREE.DoubleSide })));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const mesh = mirrored(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: sandstoneMap(), side: THREE.DoubleSide })));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;

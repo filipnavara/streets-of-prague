@@ -38,9 +38,10 @@ import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
 import { kerbDrop, withKerbs } from './kerbDrop.ts';
 import { skyView } from './map/skyView.ts';
-import { stepEdges, stampEdges, parapetArrays, underDecks } from './stepEdges.ts';
+import { stepEdges, stampEdges, parapetArrays, underDecks, separateWalls } from './stepEdges.ts';
 import type { StepEdge } from './stepEdges.ts';
 import type { Bounds, Point2 } from './map/geo.ts';
+import { fittedHeight } from './terrain-banks.ts';
 import { tinSampler } from './tin.ts';
 import type { HeightGrid, BuildingArrays, LandResult, TreeTrunk, WorkerJobs, WorkerRequest, WorkerResponse } from './contracts.ts';
 
@@ -93,7 +94,7 @@ function groundAt(g: HeightGrid | null) {
   if (!g) return () => 0;
   const ref = g.ref ?? 0;
   const base = heightSampler(g.hm, g.box, g.n, g.step, g.labels, terraceAt(g.terraces), flatTerraces(g.terraces, ref), stepLineIndex(g.stepLines, ref, lineReach(g.step), g.unit));
-  const own = g.tin ? tinSampler(g.tin, ref, base).sample : base;
+  const own = g.tin ? fittedHeight(tinSampler(g.tin, ref, base).sample, g.tin.fit, ref) : base;
   const profiled = withRoadProfile(withRamps(own, g.ramps, ref), g.roadProfile, ref);
   const road = withRoadSurfaces(profiled, g.roadSurfaces, ref, g.roadSurfaces ? terraceAt(g.terraces) : null);
   return withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
@@ -423,12 +424,13 @@ function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shr
 function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['walls'] {
   if (!b.position.length) return a;
   const cat = (x: Float32Array, y: Float32Array) => { const out = new Float32Array(x.length + y.length); out.set(x); out.set(y, x.length); return out; };
-  return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal) };
+  return { position: cat(a.position, b.position), normal: cat(a.normal, b.normal), uv: cat(a.uv, b.uv) };
 }
 
 function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
   const geo = new Geo(data);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers) : [];
+  data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
 
@@ -446,6 +448,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   };
   const trees = treeInstances(geo, hAt, room);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
+  data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   // (No parapet up through a low deck over a step: underDecks.)
   const overSteps = edges.length ? structures.flatMap((s, i) => {
     const g = levelHeights?.[i];
@@ -609,8 +612,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         if (ground?.underpass) boxes.push(ground.underpass.box);
         const result = groundLayers(d, {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
-          roadSurfaceBoxes: boxes.length ? boxes : undefined,
-          steps: ground?.labels ? ground.terraces ?? [] : null,
+          roadSurfaceBoxes: boxes.length ? boxes : undefined, tin: ground?.tin,
+          steps: ground?.labels || ground?.tin?.fit?.banks ? ground.terraces ?? [] : null,
           levels: levels ? levels.map((l) => ({ level: l.level, kind: l.kind, polys: l.polys, deckSurface: l.deckSurface, roads: l.roads, height: groundAt(l.heights) })) : null,
         });
         result.ms = performance.now() - started;
@@ -637,7 +640,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
       }
       case 'land': {
         const result = land(event.data.data);
-        const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
+        const buffers = [result.trees.matrices.buffer, result.trees.colours.buffer, result.trees.yearly.buffer, result.trees.outlines.buffer, result.walls.position.buffer, result.walls.normal.buffer, result.walls.uv.buffer, ...Object.values(result.fences.fence).map((a) => a.buffer), ...Object.values(result.fences.hedge).map((a) => a.buffer), ...Object.values(result.fences.rail).map((a) => a.buffer), result.fences.sections.buffer, ...Object.values(result.sheds).map((a) => a.buffer), result.cells.buffer, ...result.masks.map((m) => m.cells.buffer)];
         if (result.trees.perennials) buffers.push(result.trees.perennials.buffer);
         buffers.push(...result.furniture.matrices.map(a => a.buffer));
         if (result.signs) buffers.push(...Object.values(result.signs).map(a => a.buffer));

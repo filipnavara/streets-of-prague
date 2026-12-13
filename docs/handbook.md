@@ -300,6 +300,77 @@ one build gives both sides of the comparison.
 a step meet with no wall between them, or a step has no outline to draw its wall on. With
 `--against` an earlier run's `--save`, it fails when a build has more of them.
 
+On maps with ground meshes, the game also fits the sides of cuttings as
+each tile loads (`src/terrain-banks.ts`). It looks for a sustained steep
+face between two gentler slopes beside a road. It cuts the ground and its
+paving at that face, draws a retaining wall and adds a parapet and collision
+edge. It leaves space for streets, paths, tracks and bridge landings.
+Short notches in surveyed walls can be closed when the ground on both
+sides matches across the gap. Where the wall borders unlabelled ground,
+a repair needs a tall wall tapering to zero over a continuous street floor.
+At a jump in a guardrail, the worker checks either side of the surveyed
+line for the adjoining road height. A short gap to the corner of a mapped
+terrace can close where its face continues in the same direction and
+the shoulders agree. A tunnel entrance needs a road meeting a
+high wall across it. Where the survey rolls up both traffic lanes, two
+parallel mapped walls can establish the width of the cutting. A shallow
+bridge ramp can blend into its approach when both sides agree on the step.
+
+Where the hill runs through the asphalt, `src/road-grade.ts` samples the
+inner lanes every metre. It takes the median across the road and averages
+along it, preserving a steady climb. The fitted crossfall is limited to 4%.
+The correction tapers towards junctions and tile edges and blends into
+the verge. A spike confined to a kerb needs a sound centre line and good
+sections on either side. When two parallel carriageways both dive into
+a valley at a bridge end and recover the same height on the far side,
+`src/deck-approach.ts` lifts the approach and the decoded deck together.
+The ground beneath the span stays on its own level.
+
+Check the shape of the defect before fitting the road. At a sharp bend
+the outside kerb needs extra samples between metre marks. A dip across
+every lane needs intact sections before and after the dip. At a steep
+fork the two centre lines can be sound even when the kerbs overlap.
+A retaining wall can start in the gap as the streets diverge.
+
+At a single bridge end, compare the deck further back with the continuing
+street. Raise a collapsed landing only when the two agree. Keep the
+shoulder away from lower tram tracks. At a bridge leading into a tunnel,
+the deck, short apron and tunnel floor must meet. A pair of incoming
+decks can share a fitted floor where their tunnels merge. The lining
+opens on both sides only at a connected road merge at the same height.
+Run the `bridge-portals` scene for both approaches and the street below.
+It also checks the actual car body's height above the road in chase view.
+
+Where a divided highway meets a short bridge at a tile edge, both tiles
+can read the opposite carriageway. Use it to recover the lost approach
+when the end heights agree. Stop the bank at the abutment so it leaves
+room for a street below. Under a bridge, an intact parallel tram track
+can supply the grade of a buried rail. Keep wire supports clear of the deck.
+
+The player, tile workers and offline street checks share the fitted heights.
+The map files stay unchanged. Use `--banks off` in the road, deck,
+rail or step-edge check to measure the original mesh.
+
+Regenerate both road reports with the same version of
+`scripts/check-road-flatness.mjs` before comparing them. It keeps the
+strongest sample first, then skips neighbours within 40 m for that
+measure on that way. Older reports could merge several peaks along a
+long slope. Use the `terrain-grades` scene to check the ride as well.
+
+To check the geometry the game draws, run
+`node scripts/check-ground-drape.mjs praha --tiles 56_69,84_78,111_70 --compare`.
+It builds just those tiles' ground layers in memory and probes the height
+at each triangle's centre. It reports the projected area more than 30 cm
+and 1 m above or below the walking surface, including a subtotal for paving.
+An overlapping layer counts again. Decks, tunnels, paint, shadows and
+kerb offsets are excluded. The comparison uses the same tile data with
+fitting and extra refinement switched off. Add `--coarse` for Low and Lowest,
+`--save report.json` for coordinates of the worst ground and paving samples
+in each tile or `--strict` to fail on an increase in any of the four area
+totals. The comparison also lists individual tiles where a measure got
+worse. Check the views too, since a
+street that follows a bad height survey exactly can still look wrong.
+
 Before map data goes out, `scripts/road-gate.mjs` compares the road and deck checks with
 the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 --road-model` (a trial) solves the carriageways as one smooth surface over the scans, and
@@ -308,6 +379,13 @@ the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 ground, all the tracks round a tile in one solve: see
 [the railway's findings](track-and-structure-findings.md#rail-ribbons-10-december).
 [The road model and the road gate](road-model.md).
+The gate's saved JSON includes `blockingQueue`, which groups nearby
+measurements within 40 m and ranks groups by the largest multiple of a
+limit. `blockingItems` retains every failure, including separate coverage
+and reported-place checks. For an in-game inspection, use the group's
+`gameAt` coordinates and the level of its worst finding. The original
+`at` is a local approximation retained for baseline comparisons. Older
+road reports without map bounds need a fresh scan for projected links.
 
 Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from
 the matching `bridge-surfaces.json`.
@@ -388,7 +466,9 @@ not have to finish in one frame.
 Low and Lowest use fewer triangles on ordinary surveyed terrain. On every tier the
 ground's triangles are up to 8 m long where it is flat, and are split down to the
 tier's spacing only where the terrain or the kerbs bend more than 3 cm off a straight
-line (`groundFlat` in `src/streetQuality.ts`, `bender` in `src/ground.ts`). Tile edges,
+line (`groundFlat` in `src/streetQuality.ts`, `bender` in `src/ground.ts`).
+At steep banks a short edge whose midpoint misses the ground by more than
+12 cm can split again, down to 1 m spacing (2 m on Low and Lowest). Tile edges,
 steps, road edges, bridge decks and tunnel floors keep their finer spacing; collision
 heights do not change. Terrain spacing applies to newly built tiles, so an already
 loaded tile keeps its mesh until it is rebuilt or the page reloads.
@@ -4205,8 +4285,12 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   in a grid cell differ, the game reads the height at a point from the corners with that
   point's own label (`heightSampler` in `src/terrain.ts`), cuts the ground's layers
   along the actual outlines (`src/terrain-cut.ts`, including enclosed terraces and
-  holes) and puts a wall there (`src/ground.ts`): quay slabs where one side is water,
-  plain concrete elsewhere, its pattern laid along the face. Cuts on the same level are merged
+  holes) and puts a wall there (`src/ground.ts`). Quays, parapets and freestanding
+  walls share the bridge sandstone. The top course follows the coping. Dry retaining
+  walls use cast concrete. The worker measures along the outline through cuts and bends
+  and uses elevation for the horizontal concrete joints. Run
+  `node assets/ground/concrete.mjs` with `cwebp` installed to reproduce the texture.
+  Cuts on the same level are merged
   before triangulation so temporary line extensions cannot introduce tile-edge
   cracks. Map format 2. It works
   on arrays over the whole area (a few GB and about a quarter of an hour for `praha`).

@@ -2,9 +2,11 @@
 // a step is high enough to fall off, its edge stops cars and people like a wall, and
 // has a parapet along it. Open where a street, a path or stairs really crosses the
 // step, and where the step is low (the top of a ramp). Runs in the tile workers.
+import { wallPanels } from './map/wallPanels.ts';
 import { onPolygons } from './map/geo.ts';
 import type { Bounds, Point2, Polygons } from './map/geo.ts';
 import { WATER } from './terrain.ts';
+import type { Portal } from './terrain-banks.ts';
 import type { Terrace } from './terrain.ts';
 
 export const EDGE_DROP = 0.8; // m: a lower step is one you drive or walk down
@@ -26,7 +28,7 @@ export interface StepEdge { a: Point2; b: Point2; nx: number; ny: number; ha: nu
 // as the terrain has it (else the map's) and the terraces, with the label of each in
 // `owners`. null with no steps.
 // Two terraces side by side (a wall's foot and its top) share the edge between them: it
-// counts in the outline of the higher label only (`shared`), or its wall and parapet were
+// counts in the outline of the higher label only (`boundary`), or its wall and parapet were
 // drawn twice, one over the other, and flickered.
 export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygons) {
   const water = steps?.find((t) => t.label === WATER)?.polys ?? mapWater;
@@ -41,7 +43,20 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
     return 0;
   };
   const owners = [...water.map(() => WATER), ...terraces.flatMap((t) => t.polys.map(() => t.label))];
-  return { at, outlines: [...water, ...terraces.flatMap((t) => t.polys)], owners };
+  // Suppress a duplicate only if the other outline can actually
+  // supply the wall. Where the polygons overlap, the second edge
+  // is hidden inside the first terrace and sees no change of side.
+  const boundary = (own: number, x: number, y: number, nx: number, ny: number) => {
+    const left = at(x + nx * .001, y + ny * .001), right = at(x - nx * .001, y - ny * .001);
+    if (left === right) return;
+    if ((left === own || right === own) && Math.max(left, right) !== own) {
+      const other = terraces.findIndex(t => t.label === Math.max(left, right));
+      const d = left === own ? .001 : -.001;
+      if (other < 0 || !on[other](x + nx * d, y + ny * d)) return;
+    }
+    return { left, right };
+  };
+  return { boundary, at, outlines: [...water, ...terraces.flatMap((t) => t.polys)], owners };
 }
 
 // m of a way before it goes on into a tunnel that crosses no step (see tiles.ts, crossers).
@@ -71,10 +86,6 @@ export function shortenInto(pts: Point2[], ends: Point2[], cut: number): Point2[
   return line.length > 1 ? [line] : [];
 }
 
-// Whether an edge of the outline of `own` with the sides `left` and `right` is drawn from
-// another outline (see stepSides).
-export const shared = (own: number, left: number, right: number) => (left === own || right === own) && Math.max(left, right) !== own;
-
 // The edges to stop at in a tile. `height`: the terrain with its sides (heightSampler);
 // `box`: the tile, whose border the clipped outlines run along; `ways`: what may cross;
 // `crossed`: told of each crossing and the way's direction there (for the checks).
@@ -90,13 +101,16 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
         const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
         if (len < 1e-6 || cut(a, b)) continue;
         // The sides on the left of a → b and on its right, as the walls are drawn (ground.ts).
-        const nx = -dy / len, ny = dx / len, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-        const inset = Math.min(.2, len / 10);
-        const left = sides.at(mx + nx * inset, my + ny * inset), right = sides.at(mx - nx * inset, my - ny * inset);
-        if (left === right || shared(sides.owners[o], left, right)) continue;
+        const nx = -dy / len, ny = dx / len;
         const n = Math.max(1, Math.ceil(len / PIECE));
         for (let k = 0; k < n; k++) {
           const p: Point2 = [a[0] + dx * (k / n), a[1] + dy * (k / n)], r: Point2 = [a[0] + dx * ((k + 1) / n), a[1] + dy * ((k + 1) / n)];
+          // A second outline can cross the panel or run centimetres
+          // beside it. Read the immediate neighbours of this piece.
+          const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
+          const face = sides.boundary(sides.owners[o], mx, my, nx, ny);
+          if (!face) continue;
+          const { left, right } = face;
           const pl = height(p[0], p[1], left), pr = height(p[0], p[1], right), rl = height(r[0], r[1], left), rr = height(r[0], r[1], right);
           const drop = (pl + rl - pr - rr) / 2; // the left above the right
           if (!(Math.abs(drop) >= EDGE_DROP)) continue;
@@ -185,24 +199,77 @@ export function underDecks(edges: StepEdge[], decks: { on: (x: number, y: number
 // The parapets as the walls are drawn (wallArrays in map/buildings.ts): the outer face
 // flush with the step's wall.
 export function parapetArrays(edges: StepEdge[]) {
-  const pos: number[] = [], nor: number[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[], n: number[]) => {
-    for (const p of [a, b, c, a, c, d]) {
-      pos.push(p[0], p[2], -p[1]);
-      nor.push(n[0], n[2], -n[1]);
-    }
-  };
+  const { quad, finish } = wallPanels();
+  let station = 0;
   for (const e of edges) {
     if (!e.parapet) continue;
     const ox = e.nx * PARAPET_W, oy = e.ny * PARAPET_W, sink = 0.1;
-    const A = [e.a[0], e.a[1]], B = [e.b[0], e.b[1]], Ai = [A[0] + ox, A[1] + oy], Bi = [B[0] + ox, B[1] + oy];
-    const a0 = e.ha - sink, a1 = e.ha + PARAPET_H, b0 = e.hb - sink, b1 = e.hb + PARAPET_H;
-    quad([...A, a0], [...B, b0], [...B, b1], [...A, a1], [-e.nx, -e.ny, 0]);
-    quad([...Bi, b0], [...Ai, a0], [...Ai, a1], [...Bi, b1], [e.nx, e.ny, 0]);
-    quad([...A, a1], [...B, b1], [...Bi, b1], [...Ai, a1], [0, 0, 1]);
-    const len = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, tx = (B[0] - A[0]) / len, ty = (B[1] - A[1]) / len;
-    if (e.first) quad([...Ai, a0], [...A, a0], [...A, a1], [...Ai, a1], [-tx, -ty, 0]);
-    if (e.last) quad([...B, b0], [...Bi, b0], [...Bi, b1], [...B, b1], [tx, ty, 0]);
+    if (e.first) station = 0;
+    const start = station;
+    station += Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+    // Trace with high ground on the left. Otherwise double-sided lighting
+    // flips all three normals, making sunlit coping appear dark.
+    const flip = (e.b[0] - e.a[0]) * oy < (e.b[1] - e.a[1]) * ox;
+    const A = flip ? e.b : e.a, B = flip ? e.a : e.b;
+    const Ai = [A[0] + ox, A[1] + oy], Bi = [B[0] + ox, B[1] + oy];
+    const ha = flip ? e.hb : e.ha, hb = flip ? e.ha : e.hb;
+    const a0 = ha - sink, a1 = ha + PARAPET_H, b0 = hb - sink, b1 = hb + PARAPET_H;
+    const u = flip ? station : start, v = flip ? start : station;
+    quad([...A, a0], [...B, b0], [...B, b1], [...A, a1], [-e.nx, -e.ny, 0], u, v);
+    quad([...Bi, b0], [...Ai, a0], [...Ai, a1], [...Bi, b1], [e.nx, e.ny, 0], v, u);
+    quad([...A, a1], [...B, b1], [...Bi, b1], [...Ai, a1], [0, 0, 1], u, v, true);
+    if (flip ? e.last : e.first) quad([...Ai, a0], [...A, a0], [...A, a1], [...Ai, a1], [-e.ny, e.nx, 0], u - PARAPET_W, u);
+    if (flip ? e.first : e.last) quad([...B, b0], [...Bi, b0], [...Bi, b1], [...B, b1], [e.ny, -e.nx, 0], v, v + PARAPET_W);
   }
-  return { position: new Float32Array(pos), normal: new Float32Array(nor) };
+  return finish();
+}
+
+// A survey often traces both edges of the coping on top of a retaining
+// wall as ordinary garden walls. Draping those across a step makes long
+// diagonal fins. Where the parapet already follows the line, keep just
+// the parapet, in both the geometry and the collision grid.
+export function separateWalls<T extends { kind: string; h?: number; pts: Point2[] }>(walls: T[], edges: StepEdge[], portals: Portal[] = []) {
+  if (!walls.length || (!edges.length && !portals.length)) return walls;
+  const cells = new Map<number, StepEdge[]>();
+  const key = (i: number, j: number) => i * 65536 + j;
+  const cell = (x: number) => Math.floor(x / CELL);
+  for (const e of edges) {
+    if (e.wet || !e.parapet || ('railing' in e && e.railing) || e.drop < 1.5) continue;
+    const px = (e.a[0] + e.b[0]) / 2, py = (e.a[1] + e.b[1]) / 2;
+    for (let i = cell(px - 2); i <= cell(px + 2); i++) for (let j = cell(py - 2); j <= cell(py + 2); j++) {
+      const k = key(i, j);
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k)!.push(e);
+    }
+  }
+  if (!cells.size && !portals.length) return walls;
+  // A survey line across a broad portal is the coping above the road.
+  // Leave the opening to the terrace wall and the tunnel level beneath it.
+  const covered = (x: number, y: number, dx: number, dy: number) => portals.some(p =>
+    Math.abs(dx * p.dx + dy * p.dy) < .25 && Math.abs((x - p.x) * p.dy - (y - p.y) * p.dx) <= p.half + 2 &&
+    Math.abs((x - p.x) * p.dx + (y - p.y) * p.dy - p.depth / 2) <= p.depth / 2 + 1.5) ||
+    cells.get(key(cell(x), cell(y)))?.some(e =>
+      Math.abs(dx * e.nx + dy * e.ny) < .25 && (x - (e.a[0] + e.b[0]) / 2) ** 2 + (y - (e.a[1] + e.b[1]) / 2) ** 2 < 1.25 ** 2);
+  return walls.flatMap(w => {
+    if (w.kind !== 'wall' || !w.h || w.h > 2.5) return [w];
+    const out: T[] = [];
+    let line: Point2[] = [];
+    const flush = () => { if (line.length) out.push({ ...w, pts: line }); line = []; };
+    for (let i = 1; i < w.pts.length; i++) {
+      const a = w.pts[i - 1], b = w.pts[i], dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy), n = Math.ceil(len);
+      const at = (u: number): Point2 => [a[0] + u * dx, a[1] + u * dy];
+      let start = 0;
+      for (let j = 0; j < n; j++) {
+        const [x, y] = at((j + .5) / n);
+        if (!covered(x, y, dx / len, dy / len)) continue;
+        if (j > start) { if (!line.length) line.push(at(start / n)); line.push(at(j / n)); }
+        flush();
+        start = j + 1;
+      }
+      if (start < n) { if (!line.length) line.push(at(start / n)); line.push(b); }
+    }
+    flush();
+    return out;
+  });
 }
