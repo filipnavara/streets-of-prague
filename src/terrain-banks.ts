@@ -5,10 +5,10 @@ import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
 import {
-  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, deckLandings, dividedLandings, landingHeight, type Landing,
+  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, deckLandings, dividedLandings, landingHeight, type Landing,
   railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
-import { roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
+import { roadSections, withRoadSections, type RoadSection, roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
 import { WATER, withRamps, type Ramp, type Terrace } from './terrain.ts';
 
 // A two-metre chord can miss a steep bank by metres. Mark the cells where
@@ -45,7 +45,7 @@ export function steepGround(m: TinMesh) {
 }
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
-interface Way { pts: Point2[]; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
+interface Way { pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
   deckRails?: unknown[];
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
@@ -933,10 +933,42 @@ function tramFloors(tile: Tile, box: TinMesh['box'], raw: Read, ref: number) {
   return result.length ? result : undefined;
 }
 
+// A separately mapped pavement can have a shorter bridge than the
+// carriageway. Follow just its adjoining ground links back to dry land.
+function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
+  const paths: Ramp[] = [];
+  for (const p of landings) {
+    if (!p.span) continue;
+    const along = ([x, y]: Point2) => (x - p.x) * p.dx + (y - p.y) * p.dy;
+    const side = ([x, y]: Point2) => (y - p.y) * p.dx - (x - p.x) * p.dy;
+    for (const e of walk) {
+      if (e.hw !== 'footway' || e.level !== p.span.level || !e.bridge || e.pts.length < 2) continue;
+      const a = e.pts[0], b = e.pts.at(-1)!;
+      if (Math.abs(side(a) - side(b)) > 1 || Math.abs(along(a) - along(b)) < 3) continue;
+      const end = along(a) > along(b) ? a : b;
+      if (along(end) < -p.span.length / 2 || along(end) > 2 ||
+        Math.abs(side(end)) < p.half || Math.abs(side(end)) > p.half + 3) continue;
+      for (const link of walk) {
+        if (link.hw !== 'footway' || link.bridge || link.tunnel || link.level || link.pts.length < 2) continue;
+        const line = link.u === (end === a ? e.u : e.v) ? link.pts : [...link.pts].reverse();
+        if (Math.hypot(line[0][0] - end[0], line[0][1] - end[1]) > .1) continue;
+        const [u, v] = line[1], len = Math.hypot(u - end[0], v - end[1]);
+        if (len < .2 || along(line[1]) - along(end) < .9 * len) continue;
+        const point = (s: number): Ramp['pts'][number] => {
+          const x = end[0] + (u - end[0]) * s / len, y = end[1] + (v - end[1]) * s / len;
+          return [x, y, p.z + along([x, y]) * p.grade];
+        };
+        paths.push({ pts: [point(-4), point(Math.min(14, 6 - along(end)))], w: 4, bounds: p.span.box, feather: 1 });
+      }
+    }
+  }
+  return paths;
+}
+
 export interface TerrainFit {
   joints?: RoadJoint[]; floors?: Ramp[];
   banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
-  flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[];
+  sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[];
 }
 
 export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[], lattice?: Read): TerrainFit {
@@ -948,8 +980,13 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   const wallLabel = Math.max(1, ...(tile.terraces ?? []).map(t => t.label)) + 1;
   const raised = wallLabel <= 255 && levels?.length && tile.drive && tile.structures ? flyover(tile.drive, tile.structures, levels, mesh.box, sample, ref, tile.rails) : undefined;
   if (levels?.length && tile.drive && tile.structures) {
+    if (lattice) motorwayClearance(tile.drive, tile.structures, levels, mesh.box, lattice);
+    tunnelTurns(tile.drive, tile.structures, levels, mesh.box);
     deckEdges(tile.drive, tile.structures, levels, mesh.box, ref, sample);
+    if (tile.structures.length > 1 && !tile.deckRails?.length) overlappingRamps([...tile.drive, ...(tile.walk ?? [])], tile.structures, levels, mesh.box, ref);
+    landings.push(...sunkenJoins(tile.drive, tile.structures, levels, mesh.box, sample, ref));
     const ground = pair ? (x: number, y: number) => approachHeight(pair, x, y, sample(x, y), ref) : sample;
+    landings.push(...shortBridges(tile.drive, tile.structures, levels, mesh.box, ground, ref, tile.rails));
     const approach = raised ? (x: number, y: number) => flyoverHeight(raised, x, y, ground(x, y), ref) : ground;
     landings.push(...deckLandings(tile.drive, tile.structures, levels, mesh.box, approach, ref, tile.rails));
     if (tile.drive.some(e => e.tunnel) && tile.drive.some(e => e.bridge))
@@ -965,7 +1002,13 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     banks.terrace.polys.push(...flyoverWall(raised));
   }
   const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
-  return { flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
+  const fit: TerrainFit = { box: mesh.box, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
+  if (tile.walk?.length && landings.length) {
+    const paths = pavementJoins(tile.walk, landings);
+    if (paths.length) fit.floors = [...(fit.floors ?? []), ...paths];
+  }
+  if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
+  return fit;
 }
 
 const fade = (t: number) => 1 - t * t * (3 - 2 * t);
@@ -982,6 +1025,7 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
       near.fill(1, j * stride + a, j * stride + b);
     }
   };
+  for (const p of fit.sections ?? []) mark(p.x, p.y, Math.max(p.left, p.right) + 7);
   for (const p of fit.grade?.crossings ?? []) mark(p.x, p.y, 'half' in p ? 25 : 18);
   for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb || p.verge) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0), p.verge ? 8 : 0) + 2);
   for (const p of fit.joints ?? []) mark(p.x, p.y, p.length + p.half + 4);
@@ -1002,7 +1046,8 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 }
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
-  const fitted = approachGround(raw, fit, ref);
+  const ground = approachGround(raw, fit, ref);
+  const fitted = fit?.box ? withRoadSections(ground, fit.sections, fit.box, ref) : ground;
   if (!fit?.floors) return fitted;
   const lower = withRamps(fitted, fit.floors, ref);
   // An explicit zero requests the lower side of a step. Keep that

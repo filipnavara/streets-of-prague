@@ -809,6 +809,36 @@ export function groundLayers(d: GroundTileData, options: Parameters<typeof built
   }
   return result;
 }
+// The road survey can stop a metre or two before the physical deck.
+// Fill only the missing asphalt at a connected end. Never project the
+// length of the bridge onto a crossing street or the river below.
+export function bridgeAprons(roads: GroundTileData['roads'], streets: GroundRoadEdge[], approaches: GroundRoadEdge[],
+  ground: HeightAt, deck: HeightAt, on: (x: number, y: number) => boolean): Polygons {
+  const result: Polygons = [];
+  if (!roads.bridge?.length || !streets.length) return result;
+  const paved = onPolygons([...(roads.road ?? []), ...(roads.sett ?? [])]), mapped = onPolygons(roads.bridge);
+  for (const e of streets) {
+    if (e.pts.length < 2 || COBBLED.has(e.surface ?? '')) continue;
+    const sides = deckSides(e, [], on);
+    for (const i of [0, e.pts.length - 1]) {
+      const [x, y] = e.pts[i], [u, v] = e.pts[i ? i - 1 : 1], len = Math.hypot(x - u, y - v);
+      if (len < .2 || !approaches.some(a => a.pts.length && [a.pts[0], a.pts.at(-1)!].some(([px, py]) => Math.hypot(px - x, py - y) < .3))) continue;
+      const dx = (x - u) / len, dy = (y - v) / len;
+      const point = (s: number, t: number): Point2 => [x + dx * s - dy * t, y + dy * s + dx * t];
+      const h = deck(...point(-1, 0));
+      if (!(Math.abs(h - ground(x, y)) < .65)) continue;
+      const [r, l] = sides[i], left = i ? l : r, right = i ? r : l;
+      const gap = [-.5, 0, .5, 1, 1.5].some(s => [-right * .7, 0, left * .7].some(t => {
+        const q = point(s, t);
+        return mapped(...q) && !on(...q) && !paved(...q);
+      }));
+      if (!gap || !paved(...point(3, 0))) continue;
+      result.push([[point(-1, -right), point(3, -right), point(3, left), point(-1, left)]]);
+    }
+  }
+  return result;
+}
+
 function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null, tin }: {
   box: Bounds; edges?: GroundRoadEdge[]; buildings?: { rings: Point2[][] }[];
   tunnelWays?: TunnelWay[]; // the footways and paths in tunnels: their mouths open too (Žižkovský tunel)
@@ -843,6 +873,17 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     for (const p of tin?.fit?.landings ?? []) if (p.shortSpan) {
       const w = Math.abs(p.dy) * p.half + 3, h = Math.abs(p.dx) * p.half + 3;
       (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);
+    }
+    // A recovered cutting can be steep even where the input was flat.
+    const cuts = tin?.fit?.sections?.filter(p => p.underpass);
+    if (cuts?.length) {
+      const r = Math.max(...cuts.map(p => Math.max(p.left, p.right))) + 6;
+      const xs = cuts.map(p => p.x), ys = cuts.map(p => p.y);
+      (abutments ??= []).push([Math.min(...xs) - r, Math.min(...ys) - r, Math.max(...xs) + r, Math.max(...ys) + r]);
+    }
+    for (const p of tin?.fit?.landings ?? []) if (p.continuation) {
+      const r = p.half + 6, x = p.x + p.dx * p.length, y = p.y + p.dy * p.length;
+      (abutments ??= []).push([Math.min(p.x, x) - r, Math.min(p.y, y) - r, Math.max(p.x, x) + r, Math.max(p.y, y) + r]);
     }
     if (tin?.fit?.flyover) {
       const { x, y } = tin.fit.flyover;
@@ -957,9 +998,13 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels]) : null;
   const panels: DoorPanels | null = doorAt ? { dark: quads(), frame: quads(true), uv: [] } : null;
   doorFill = panels;
+  const approaches = edges.filter(e => !onDeck(e) && !e.tunnel);
+  const aprons = levels.flatMap((l, k) => l.kind === 'bridge' && !l.deckSurface
+    ? bridgeAprons(d.roads, paintOn.get(k) ?? [], approaches, T, l.height, (x, y) => on(k, x, y)) : []);
+  const base = aprons.length ? { ...d, roads: { ...d.roads, road: [...(d.roads.road ?? []), ...aprons] } } : d;
   let lower: GroundLayer[];
   try {
-    lower = stepped(() => layers(d, { box, junction, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
+    lower = stepped(() => layers(base, { box, junction, edges: approaches, buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
     if (doorFill?.dark.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
       lower.push({ order, geometry: joined(polygons([]), doorFill.dark), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
@@ -1042,12 +1087,39 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         // extra lift so the slab front stays below the road.
         const joint = first ? junction.upper : junction?.to === l.level ? junction.stub : undefined;
         const reach = first ? 7 : 15;
-        groundHeight = !joint ? (x, y) => H(x, y) + .12 : (x, y) => {
-          const d = Math.hypot(x - joint[0], y - joint[1]);
+        const ends = tin?.fit?.landings?.filter(p => p.span?.level === l.level);
+        groundHeight = !joint && !ends?.length ? (x, y) => H(x, y) + .12 : (x, y) => {
+          let d = joint ? Math.hypot(x - joint[0], y - joint[1]) : Infinity;
+          for (const p of ends ?? []) d = Math.min(d, Math.hypot(x - p.x, y - p.y));
           return H(x, y) + .015 + .105 * Math.min(1, Math.max(0, (d - reach) / 5));
         };
         // Extend the asphalt to the slab edge through a skew joint.
         let streets = paintOn.get(k) ?? [];
+        if (ends?.length) streets = streets.map(e => ({
+          ...e, pts: e.pts.map(([x, y]): Point2 => {
+            const end = ends.find(p => Math.hypot(x - p.x, y - p.y) < .3);
+            return end ? [x + end.dx, y + end.dy] : [x, y];
+          }),
+        }));
+        // A ground link can start inside the slab. Paint its actual
+        // clipped centre line on both tiles until it leaves the overlap.
+        for (const p of tin?.fit?.landings ?? []) if (p.continuation === l.level) {
+          for (const e of edges) {
+            if (onDeck(e) || e.tunnel || !e.oneway || e.pts.length < 2) continue;
+            const distance = ([x, y]: Point2) => (x - p.x) * p.dx + (y - p.y) * p.dy;
+            const line = distance(e.pts[0]) < distance(e.pts.at(-1)!) ? e.pts : [...e.pts].reverse();
+            const [[x, y], [u, v]] = line;
+            if (distance(line[0]) < -4 || distance(line[0]) > p.length ||
+              Math.abs((x - p.x) * p.dy - (y - p.y) * p.dx) > 2 * p.half ||
+              (u - x) * p.dx + (v - y) * p.dy < .9 * Math.hypot(u - x, v - y)) continue;
+            const pts: Point2[] = [[x - p.dx, y - p.dy]];
+            for (const q of line.slice(1)) {
+              pts.push(q);
+              if (distance(q) >= p.length || !on(k, ...q)) break;
+            }
+            streets = [...streets, { ...e, pts: line === e.pts ? pts : pts.reverse() }];
+          }
+        }
         if (first) streets = streets.map(e => {
           const pts = e.pts.map(([x, y]): Point2 => Math.hypot(x - junction.upper[0], y - junction.upper[1]) < .3
             ? [x - junction.limit[0] * 4, y - junction.limit[1] * 4] : [x, y]);
@@ -1402,6 +1474,15 @@ function joined(top: GroundGeometry, q: ReturnType<typeof quads>): GroundGeometr
 const BALUSTRADES = new Set(['most Legií']);
 const RAIL_W = 0.42, PLINTH = 0.2, RAIL = 0.8, BALUSTER = 0.3, PILLAR = 3.2, BALL = 0.21;
 
+export function buriedEdge(a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number, ground: HeightAt) {
+  return [0, .5, 1].every(t => {
+    const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+    const z = ha + (hb - ha) * t;
+    return ground(x, y) >= z - .35 && ground(x + .4 * ox, y + .4 * oy) >= z - .35 &&
+      ground(x + ox, y + oy) >= z - .45;
+  });
+}
+
 // A bridge level as a solid slab: its surface, the edge below it and a parapet along
 // every open side (a balustrade, with `stone`).
 // (No parapet across a railway track, `tracks`: the line runs on off the deck's end onto
@@ -1497,11 +1578,12 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     }
     run += len;
   }, fitted, (a, b, ha, hb, ox, oy) => {
-    // Where it meets the ground, its edge too, under its surface (no parapet): the ground
-    // there stops at the deck's end, or a few centimetres under it, and where the ground
-    // falls away past it (Palackého most's west end, 6 m down to the embankment road under
-    // the deck), the river showed through the slit between them. Under ground that's level
-    // with the deck, it's out of sight.
+    // Ground writes depth below the visible surface. A buried vertical
+    // face would otherwise show as a grey bar across a flush approach.
+    // Keep it where the bank drops away and the underside is exposed.
+    if (buriedEdge(a, b, ha, hb, ox, oy, T)) return;
+    // At the west end of Palackého most the bank drops six metres.
+    // Without this face, the river shows through the gap.
     q.quad([a[0], ha - END_FASCIA, -a[1]], [b[0], hb - END_FASCIA, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], [ox, 0, -oy]);
   });
   const top = polygons(polys), geometry = joined(top, q);
@@ -1530,15 +1612,15 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
   };
   const streets = edges.filter((e) => e.pts.length > 1);
   if (streets.length) {
-    add(polygons(polys), COLORS.path, 'mosaic');
+    add(polygons(polys), COLORS.pavement, 'asphalt');
     const onSlab = onPolygons(polys);
     const sides = streets.map((e) => deckSides(e, trams, onSlab));
-    streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.bridge, 'asphalt'));
+    streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.asphalt, 'asphalt'));
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
     add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
-  } else if (roads) add(polygons(polys), COLORS.path, 'mosaic');
+  } else if (roads) add(polygons(polys), COLORS.pavement, 'asphalt');
   else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
   else add(polygons(polys), COLORS.bridge, 'asphalt');
   // Finish the surveyed span right up to its approaches before painting its lanes.

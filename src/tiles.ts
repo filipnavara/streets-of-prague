@@ -2171,6 +2171,9 @@ export class TileWorld {
     }
     const walls = wallMesh(land.walls);
     const fenceRows = fenceMeshes(land.fences, this.streetFurniture);
+    // Keep the bridge cutaway clear of its overhead crash barriers.
+    if (onLevels.some(l => l.level > 0) && land.fences.rail.position.length)
+      cutAway(fenceRows.rail.material, 'bridge-rail');
     const sheds = shedMesh(land.sheds);
     const furniture = furnitureMeshes(land.furniture, this.streetFurniture);
     const signs = land.signs && signsAll ? signMesh(land.signs, signsAll) : null;

@@ -397,3 +397,36 @@ test('pavement follows a steep unlabelled bank even within a metre', () => {
   }
   assert.ok(gap < 1, 'pavement spans the drop by ' + gap + ' m');
 });
+
+test('a pavement ending halfway along a short bridge joins the deck without raising the stream bed', () => {
+  const mesh = buildTin({ box, xy: [[0, 0], [40, 0], [40, 40], [0, 40]], h: Array.from({ length: 4 }, () => [[0, 200]]), segs: [] });
+  const drive = [
+    { pts: [[0, 20], [12, 20]], width: 7 },
+    { pts: [[12, 20], [28, 20]], width: 7, bridge: true, level: 1 },
+    { pts: [[28, 20], [40, 20]], width: 7 },
+  ];
+  const walk = [
+    { hw: 'footway', u: 'a', v: 'b', pts: [[12, 25], [20, 25]], level: 1, bridge: true },
+    { hw: 'footway', u: 'b', v: 'c', pts: [[20, 25], [35, 25]] },
+  ];
+  const structures = [{ level: 1, kind: 'bridge', polys: [[[[12, 13], [28, 13], [28, 27], [12, 27]]]] }];
+  const raw = x => x >= 12 && x <= 28 ? 18 : 20;
+  const grid = Float32Array.from({ length: 41 ** 2 }, (_, i) => 18 + Math.min(2, Math.max(0, (i % 41 - 12) / 8)));
+  const fit = fitTerrain(mesh, { drive, walk, structures }, raw, 180, undefined, [grid]);
+  const h = fittedHeight(raw, fit, 180);
+  close(h(21, 25), 20);
+  close(h(21, 20), 18);
+  close(h(21, 30), 18);
+});
+
+test('unassigned motorway barriers stay above a recovered underpass while the lower railing follows it', () => {
+  const cut = { x: 20, y: 20, dx: 1, dy: 0 };
+  const fence = pts => ({ kind: 'guard_rail', pts });
+  const height = pts => {
+    const { sections } = fenceArrays({ fences: [fence(pts)] }, () => 20, undefined, { cuts: [cut], upper: () => 25 });
+    return sections[4];
+  };
+  close(height([[20, 10], [20, 30]]), 25);
+  close(height([[10, 20], [30, 20]]), 20);
+  close(height([[10, 10], [10, 30]]), 20);
+});
