@@ -6,6 +6,7 @@
 //
 //   node scripts/check-bridge-decks.mjs [area, praha] [--data public/data] [--worst 25]
 //        [--save now.json] [--against before.json] [--profile <edge id or part of a name>]
+//        [--junctions] inspect connected driving levels and short approaches
 //        [--ride-joins] rank changes in vehicle pitch through road-to-bridge joins
 //        [--max-break 1.0] [--max-join 1.0] [--named-only] [--near lat,lon[,metres]]
 //        [--roadsurfaces file] [--bridgesurfaces file] [--strict-regressions (requires --against)]
@@ -26,11 +27,13 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import proj4 from 'proj4';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
 import { meshGround } from './tin-ground.mjs';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
+import { bridgeJunctions } from './bridge-junctions.mjs';
 import { joinRides } from './bridge-join-rides.mjs';
 import { bridgeRegressions } from './bridge-regressions.mjs';
 
@@ -94,13 +97,13 @@ function tileOf(i, j) {
 const at = (x, y) => tileOf(Math.floor((x + ox) / T), Math.floor((y + oy) / T));
 const groundAt = (x, y) => at(x, y)?.ground(x, y) ?? NaN;
 // The height of a level at a point (as World.levelAt), NaN off it.
-function levelAt(x, y, level) {
+function levelAt(x, y, level, fallback = true) {
   for (const [dx, dy] of NEAR) {
     const t = at(x + dx, y + dy);
     for (const l of t?.levels ?? []) {
       if (l.level !== level || !l.on(x + dx, y + dy)) continue;
       const h = l.sample(x + dx, y + dy);
-      return Number.isNaN(h) ? t.ground(x, y) : h;
+      return fallback && Number.isNaN(h) ? t.ground(x, y) : h;
     }
   }
   return NaN;
@@ -345,6 +348,17 @@ if (args.profile) {
 const result = { built: index.built, summary, rows, tunnels,
   ...(bridgeTrial ? { bridgeDigest: createHash('sha256').update(bridgeTrial).digest('hex') } : {}),
   ...(trial ? { patchDigest: createHash('sha256').update(trial).digest('hex') } : {}) };
+if (args.junctions) {
+  const projection = proj4(`+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +ellps=WGS84 +units=m`, 'EPSG:4326');
+  const locate = (x, y) => projection.forward([x, y]).reverse().map(v => +v.toFixed(7));
+  result.junctions = bridgeJunctions(atNode, (x, y, level) => ({
+    z: level ? levelAt(x, y, level, false) : groundAt(x, y),
+    decks: (at(x, y)?.levels ?? []).filter(l => l.level > 0 && l.on(x, y)).map(l => [l.level, l.sample(x, y)]),
+  }), locate);
+  const { checked, findings } = result.junctions;
+  console.log(`Bridge junctions: ${findings.length} of ${checked} driving nodes need review`);
+  for (const f of findings.slice(0, Number(args.worst || 25))) console.log(f.node, f.name, f.issues);
+}
 if (args['ride-joins']) {
   result.rides = joinRides(atNode, (x, y, level) => {
     const h = level ? levelAt(x, y, level) : NaN;

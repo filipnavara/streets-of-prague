@@ -2552,6 +2552,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   The lower street keeps its terrain. To compare map builds, run
   `node scripts/check-bridge-decks.mjs praha --ride-joins --save joins.json`.
   Its ride check ranks joins by how much the pitch over a 4 m span changes in 2 m of travel.
+  Add `--junctions` to review the first 24 m of each connected driving arm
+  at bridge ends. This follows the assigned level, even when another deck is
+  nearby. It reports joins over 1.5 m, at least three consecutive missing
+  metre samples, rises or drops over 3 m at more than 30% grade within 16 m,
+  and overlapping surfaces that come within 0.5 m then separate by over 2 m
+  in either direction. A single bridge can appear at both ends. Inspect the
+  coordinates in `junctions.findings` at street height before deciding on a
+  repair. These findings do not change the deployment gate.
   The tracks have a checker of their own: `node scripts/check-rails.mjs praha --save
   rails.json` (add `--against` an earlier run's file to see what changed, `--strict` to
   fail on new places) lays every railway and tram track as `src/ground.ts` does and walks
