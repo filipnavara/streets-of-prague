@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mirrored } from '../mirror.ts';
 import { Grid, fillPolys, strokeLines, rng, onPolygons } from './geo.ts';
+import { FALLEN_LEAVES } from '../groundSeason.ts';
 import { cutAway, NOISE, NOISE_GLSL, LEAVES, SNOW, WET, BARE, SEASON } from '../shading.ts';
 import { PITCH_KINDS } from './pitches.ts';
 import { scatterWoods, edgeShrubs, valueNoise, conifer, toBand, WOOD, PARK, GROVE, SHRUB, CONIFER, CONIFERS } from './woodScatter.ts';
@@ -870,7 +871,7 @@ float outlineAt(vec3 p) {
   }
   return s;
 }`;
-const TUFT_VERTEX = ['#include <common>', `#include <common>\nattribute vec3 tuft;\nattribute float yearly;\nuniform float uBare;\nuniform vec4 uSeason;\nvarying vec3 vTuft;\nvarying vec2 vCrownXZ;\nvarying float vBare;\n${OUTLINE_GLSL}`] as const;
+const TUFT_VERTEX = ['#include <common>', `#include <common>\nattribute vec3 tuft;\nattribute float yearly;\nuniform float uBare;\nuniform float uFallenLeaves;\nuniform vec4 uSeason;\nvarying vec3 vTuft;\nvarying vec2 vCrownXZ;\nvarying float vBare;\n${OUTLINE_GLSL}`] as const;
 const TUFT_BEGIN = ['#include <begin_vertex>', `#include <begin_vertex>
   vTuft = tuft;
   vCrownXZ = position.xz;
@@ -880,7 +881,7 @@ const TUFT_BEGIN = ['#include <begin_vertex>', `#include <begin_vertex>
   float stem = floor(yearly / ${STEM.span.toFixed(1)}) * ${STEM.step};
   if (tuft.z < -3.5) {
     // The fallen leaves, from early October: on the ground, and gone the rest of the year.
-    vBare = clamp(uSeason.x * 2. - .8, 0., 1.) * (1. - step(.995, treeYear) * step(treeYear, 1.5));
+    vBare = uFallenLeaves * (1. - step(.995, treeYear) * step(treeYear, 1.5));
     transformed.y = .02 - stem;
     vTuft.xy = position.xz * length(instanceMatrix[0].xyz);
     transformed.xz *= step(.01, vBare);
@@ -920,6 +921,7 @@ function leafy(material: THREE.MeshLambertMaterial) {
     sh.uniforms.uSnow = SNOW;
     sh.uniforms.uWet = WET;
     sh.uniforms.uBare = BARE;
+    sh.uniforms.uFallenLeaves = FALLEN_LEAVES;
     sh.uniforms.uSeason = SEASON;
     sh.vertexShader = sh.vertexShader.replace(...TUFT_VERTEX).replace(...TUFT_BEGIN).replace(...YEAR_VERTEX)
       .replace('#include <common>', '#include <common>\nattribute vec3 across;\nattribute vec3 along;\nvarying vec3 vAcross;\nvarying vec3 vAlong;\nvarying vec3 vCrownN;\nvarying vec3 vCrownP;')
@@ -1112,7 +1114,7 @@ export function distantTreeCrown(mesh: THREE.InstancedMesh, distant: boolean) {
 const treeDepth = new THREE.MeshDepthMaterial();
 treeDepth.onBeforeCompile = (sh) => {
   sh.uniforms.uBare = BARE;
-  sh.uniforms.uSeason = SEASON;
+  sh.uniforms.uFallenLeaves = FALLEN_LEAVES;
   sh.uniforms.uNoise = NOISE;
   sh.vertexShader = sh.vertexShader.replace(...TUFT_VERTEX).replace(...TUFT_BEGIN);
   sh.fragmentShader = sh.fragmentShader

@@ -2030,9 +2030,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   Bare in winter, a tree shows branches running out from the trunk across the whole
   crown, forking twice on the way (`bareTwig`), so from above it is spokes that divide;
   seen from the side (first person) the lines on the tufts down the crown's sides are
-  left out, where they would hang like a willow's, and the boughs show instead. From
-  early October to the end of the year fallen leaves lie under every broadleaf tree in
-  its autumn colour: a sheet in the same mesh, laid on the ground and cut into clumps by
+  left out, where they would hang like a willow's, and the boughs show instead. Fallen leaves
+  gather under broadleaf trees from early October. They thin out from 15 November
+  and are gone by 1 December, even without snow. A sheet in each tree’s autumn
+  colour lies on the ground, cut into clumps by
   the shader, folded away the rest of the year (no extra draw; on steep ground it is
   level, so it floats on one side and is buried on the other).
   On Medium and above, street views replace those clumps near the eye with individual

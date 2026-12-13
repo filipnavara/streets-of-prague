@@ -11,6 +11,7 @@ import {
   cameraViewMatrix, positionGeometry, positionLocal, positionWorld, diffuseColor, floor, fract, dot, sin, cos, atan, mix, smoothstep, step, length, abs, max, min,
   normalize, cross, sqrt, fwidth, distance, select, clamp, storage, buffer, instanceIndex, texture, textureSize, int, ivec2,
 } from 'three/tsl';
+import { FALLEN_LEAVES } from '../groundSeason.ts';
 import { BARE, LEAVES, SEASON } from '../shading.ts';
 import { CROWN, STEM, CROWN_BASE } from '../map/vegetation.ts';
 import { lampLit } from './lamps.ts';
@@ -88,7 +89,7 @@ const bareTwig = Fn(([t, bare, p, above, size]: N[]) => {
 const year = yearly.mod(STEM.span);
 const own = fract(year), changes = float(1).sub(step(0.995, year).mul(step(year, 1.5)));
 // (For the fallen leaves it is how many lie there: from early October.)
-const litter = tuft.z.lessThan(-3.5), fallen = clamp(uSeason.x.mul(2).sub(0.8), 0, 1).mul(changes);
+const litter = tuft.z.lessThan(-3.5), fallen = follow(FALLEN_LEAVES).mul(changes);
 const vBare = () => select(litter, fallen, clamp(uBare.mul(1.6).sub(own.mul(0.6)), 0, 1).mul(changes));
 // Where in the crown (across it), with how fresh and how far turned the leaves are: one
 // varying for the four numbers (a fragment takes no more than 16). The fallen leaves
