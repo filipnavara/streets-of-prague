@@ -326,6 +326,13 @@ a valley at a bridge end and recover the same height on the far side,
 `src/deck-approach.ts` lifts the approach and the decoded deck together.
 The ground beneath the span stays on its own level.
 
+A short two-way link from a junction can concentrate the whole climb
+at the end of a flat bridge. When the slope exceeds 28%, the approach
+and the first 20 m of deck can share the climb. The grade eases to zero
+on the span. Check clearance over crossing roads and tracks, then look
+along both kerbs from the junction. At a skew joint, the asphalt needs
+to reach the edge of the slab on both sides of the centre line.
+
 Check the shape of the defect before fitting the road. At a sharp bend
 the outside kerb needs extra samples between metre marks. A dip across
 every lane needs intact sections before and after the dip. At a steep

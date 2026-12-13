@@ -78,7 +78,56 @@ export function approachHeight(p: ApproachPair, x: number, y: number, h: number,
   return h + Math.max(0, p.z - ref - h) * weight;
 }
 
-export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean }
+export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; shortSpan?: boolean; climb?: { level: number; shoulder: number } }
+
+// Some short junction links absorb the entire climb to a flat deck.
+// Share it with the first 20 m of the span, ending with zero grade.
+function steepLink(end: Point2, ways: Way[], deck: Deck, read: Read, at: Read, ref: number,
+  x: number, y: number, dx: number, dy: number, width: number, span: number, box: Bounds, rails: Way[]): Landing | undefined {
+  const [u, v] = end, len = Math.hypot(u - x, v - y);
+  if (!deck.level || width < 6 || width > 10 || span < 32 || len < 5 || len > 10 ||
+      (u - x) * dx + (v - y) * dy < .98 * len || Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < 27) return;
+  const top = at(x, y), rise = top - read(u, v);
+  if (!(rise > len * .28 && rise < 3.5 && Math.abs(read(x, y) - top) < .25)) return;
+  const arms = ways.filter(w => w.oneway && !w.bridge && !w.tunnel && !w.level &&
+    w.pts.some(([a, b]) => Math.hypot(a - u, b - v) < .3));
+  if (arms.length < 2) return;
+
+  const point = (s: number, d = 0): Point2 => [x - s * dx - d * dy, y - s * dy + d * dx];
+  const on = onPolygons(deck.polys ?? []);
+  for (const s of [4, 8, 12, 16, 20]) {
+    const p = point(s);
+    if (!on(...p) || !(Math.abs(at(...p) - top) < .3) ||
+        deck.ramps?.some(r => r.pts.some(([a, b]) => Math.hypot(a - p[0], b - p[1]) < width + r.w / 2))) return;
+  }
+
+  // The parabolic part gains half as much height as a constant slope.
+  const grade = rise / (len + 10), half = width / 2 + 3.5;
+  const height = (s: number) => top - grade * (s < 0 ? 10 - s : (20 - s) ** 2 / 40);
+  // Keep the crossing below clear. Reject nearby tracks or roads where
+  // the ground would be lifted or the span would leave too little room.
+  for (const w of [...rails, ...ways]) {
+    if (w.bridge || w.tunnel || w.level) continue;
+    for (let j = 1; j < w.pts.length; j++) {
+      const a = w.pts[j - 1], b = w.pts[j];
+      if (segDist(x, y, a, b) > 32) continue;
+      for (let s = 6; s <= 20; s += 2) {
+        const p = point(s);
+        if (segDist(...p, a, b) > (w.width ?? 2) / 2 + 1) continue;
+        if (!(height(s) - read(...p) > 6)) return;
+      }
+    }
+  }
+
+  // On the side where the bank drops away, carry the footway back
+  // to the junction. Leave the cross street's own grade on the other.
+  const hollow = (d: number) => height(-len * .7) - read(...point(-len * .7, d));
+  const shoulder = hollow(half - 1) > 1 ? 1 : hollow(1 - half) > 1 ? -1 : 0;
+  const pts: Ramp['pts'] = [];
+  for (let s = -6; s <= 20; s += 2) pts.push([...point(s), height(s) + ref]);
+  (deck.ramps ??= []).push({ pts, w: 2 * half + 5, feather: 2 });
+  return { x, y, dx, dy, z: height(0) + ref, grade: -grade, length: len + .5, half, climb: { level: deck.level, shoulder } };
+}
 
 // Look from a bridge onto its continuation, in both travel directions.
 // The deck may be correct and the approach sunk to the level below, or the
@@ -108,6 +157,10 @@ export function deckLandings(ways: Way[], decks: Deck[], levels: Float32Array[],
         if (road.bridge || road.tunnel || road.level || road.pts.length < 2) continue;
         const pts = road.pts, near = ([u, v]: Point2) => Math.hypot(u - x, v - y) < .3;
         const continuation = near(pts[0]) ? pts : near(pts.at(-1)!) ? [...pts].reverse() : null;
+        if (continuation?.length === 2 && !e.oneway && !road.oneway && road.width && Math.abs(road.width - e.width) <= .5) {
+          const climb = steepLink(continuation[1], ways, decks[k], read, deck, ref, x, y, ux, uy, e.width, distance, box, rails);
+          if (climb) { result.push(climb); break; }
+        }
         const far = continuation?.find(([u, v]) => Math.hypot(u - x, v - y) >= 10);
         if (!far) continue;
         const len = Math.hypot(far[0] - x, far[1] - y), dx = (far[0] - x) / len, dy = (far[1] - y) / len;
@@ -164,6 +217,14 @@ export function deckLandings(ways: Way[], decks: Deck[], levels: Float32Array[],
 
 export function landingHeight(p: Landing, x: number, y: number, h: number, ref: number) {
   const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
+  if (p.climb) {
+    if (s < -6 || s >= p.length + 7) return h;
+    const d = (y - p.y) * p.dx - (x - p.x) * p.dy;
+    const widen = fade((5 - p.climb.shoulder * d) / 4);
+    const weight = fade((Math.abs(d) - p.half) / 4) * fade((-s - 3) / 3) *
+      fade((s - p.length + 5 - 5 * widen) / (5 + 2 * widen));
+    return h + weight * (p.z - ref + p.grade * s - h);
+  }
   if (s < -3 || s > p.length) return h;
   const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) - p.half;
   if (offset >= 2.9) return h;

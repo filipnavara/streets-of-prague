@@ -1018,8 +1018,24 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         upper.push(...deckSlab(l.polys, box, masks[k], H, T, l.level, stone, l.deckSurface, crossing));
         // What's on the deck floats a hand's breadth above the slab: they're
         // triangulated differently, so they'd cut into each other.
-        groundHeight = (x: number, y: number) => H(x, y) + 0.12;
-        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], paintOn.get(k) || [], l.level, railway.get(l.level), l.deckSurface, !!l.roads));
+        const climbs = tin?.fit?.landings?.filter(p => p.climb?.level === l.level);
+        // At a fitted joint the two surfaces already agree. Ease out
+        // the extra lift there so the slab front stays below the road.
+        groundHeight = !climbs?.length ? (x, y) => H(x, y) + .12 : (x, y) => {
+          for (const p of climbs) {
+            const d = Math.hypot(x - p.x, y - p.y);
+            if (d < 12) return H(x, y) + .015 + .105 * Math.max(0, (d - 7) / 5);
+          }
+          return H(x, y) + .12;
+        };
+        // Continue the asphalt through a skew joint. The level mask
+        // clips it to the actual edge of the slab.
+        let streets = paintOn.get(k) ?? [];
+        for (const p of climbs ?? []) streets = streets.map(e => {
+          const pts = e.pts.map(([x, y]): Point2 => Math.hypot(x - p.x, y - p.y) < .3 ? [x + p.dx * 4, y + p.dy * 4] : [x, y]);
+          return { ...e, pts };
+        });
+        upper.push(...deckLayers(l.polys, tramsOn.get(k) || [], streets, l.level, railway.get(l.level), l.deckSurface, !!l.roads));
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));

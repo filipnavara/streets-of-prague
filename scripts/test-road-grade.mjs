@@ -462,3 +462,28 @@ test('a broad bank below a bridge needs independent evidence of a flatter road',
   assert.ok(roll(fit(raw)) > .45);
   assert.ok(roll(fit(x => 20 + .03 * x)) < .25);
 });
+
+test('a short junction approach shares its climb with a flat bridge and preserves the crossing below', () => {
+  const link = { width: 7, pts: [[60, 60], [67, 60]] };
+  const arms = [45, 75].map(y => ({ oneway: true, width: 4, pts: [[67, 60], [70, y]] }));
+  const grid = new Float32Array(61 * 61).fill(25);
+  const tracks = [{ pts: [[46, 40], [46, 80]] }];
+  const raw = x => x < 54 ? 16 : 25 - .4 * Math.max(0, x - 60);
+  const structures = structuredClone(decks);
+  const ways = [span, link, ...arms];
+  const fit = (roads, ground) => deckLandings(roads, structures, [grid], box, ground, 180, tracks);
+  assert.deepEqual(fit([span, link], raw), []);
+  assert.deepEqual(fit(ways, x => x < 54 ? 21 : raw(x)), []);
+  assert.deepEqual(fit(ways, () => 25), []);
+  assert.equal(structures[0].ramps, undefined);
+
+  const landings = fit(ways, raw);
+  assert.equal(landings.length, 1);
+  const ground = fittedHeight(raw, { landings, portals: [], ramps: [] }, 180);
+  const deck = withRamps(() => 25, structures[0].ramps, 180);
+  for (const y of [56, 60, 64]) close(ground(60, y), deck(60, y));
+  close(ground(67, 60), raw(67));
+  close(ground(46, 60), raw(46));
+  close(deck(40, 60), 25);
+  for (let x = 40; x < 60; x++) assert.ok(Math.abs(deck(x, 60) - deck(x + 1, 60)) < .17);
+});
