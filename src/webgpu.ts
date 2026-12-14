@@ -410,6 +410,15 @@ function pGrass(c0: N, p: N, seasonal: boolean, season: typeof uGroundSeason = u
   c.assign(mix(c, c.mul(vec3(0.84, 0.92, 0.96)), smoothstep(0.55, 0.8, clump).mul(seen1).mul(0.7)));
   c.assign(mix(c, c.mul(vec3(1.1, 1.04, 0.86)), smoothstep(0.45, 0.2, clump).mul(seen1).mul(0.45)));
   c.mulAssign(float(1).add(tufts.mul(0.2).mul(seen2)));
+  // From the street (High and Ultra): a lawn is never one green. Broad swathes a dozen
+  // metres or so across run drier and yellower, others lusher and darker, and the whole is a
+  // little less vivid than paint.
+  If(reliefOn.greaterThan(.5), () => {
+    const swathe = vnoise(p.mul(0.075).add(vec2(13, 71)));
+    c.assign(mix(c, c.mul(vec3(1.1, 1.0, 0.72)), smoothstep(0.55, 0.8, swathe).mul(0.6)));
+    c.assign(mix(c, c.mul(vec3(0.78, 0.88, 0.92)), smoothstep(0.42, 0.2, swathe).mul(0.6)));
+    c.assign(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, 0.85));
+  });
   If(d.greaterThan(0), () => {
     // The blades themselves, close up: fine streaks that all lean one way over a few metres.
     const lean = vnoise(p.mul(0.11).add(5)).mul(6.2832);
