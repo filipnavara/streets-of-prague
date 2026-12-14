@@ -95,7 +95,7 @@ async function play(t, id) {
 
 const args = process.argv.slice(2);
 const dedicated = {
-  'tram-heist': 'job-tram-heist', 'wrong-skoda': 'job-wrong-skoda',
+  'prague-marathon': 'job-marathon', 'tram-heist': 'job-tram-heist', 'wrong-skoda': 'job-wrong-skoda',
   taxi: 'job-taxi', courier: 'job-courier', fire: 'job-fire', ambulance: 'job-ambulance',
   tram: 'job-tram', tour: 'job-regulars', fetch: 'job-regulars', wreck: 'job-regulars', getaway: 'job-regulars',
 };

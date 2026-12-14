@@ -168,6 +168,7 @@ const postMaterial = worn(new THREE.MeshLambertMaterial({ color: GALVANISED }), 
 postMaterial.customProgramCacheKey = () => 'metro-post';
 
 export class Metro {
+  onTravelTime?: (seconds:number) => void;
   el: HTMLElement;
   scene: THREE.Scene;
   clock: Clock;
@@ -552,6 +553,7 @@ export class Metro {
   }
 
   private moveTo(t: number) {
+    this.onTravelTime?.(Math.max(0,t-this.t));
     this.clock.advance(Math.max(0, t - this.t));
     this.t = Math.max(this.t, t);
   }

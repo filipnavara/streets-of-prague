@@ -43,6 +43,7 @@ export type Vehicle = 'recovery' | 'taxi' | 'fire' | 'ambulance' | 'tram';
 
 // The game, as far as a mission needs it (main.ts hands this in).
 export interface MissionWorld {
+  race: import("./marathon.ts").Marathon;
   me: () => { x: number; y: number; h: number };
   car: () => Car | null;
   location: (name: string, lon: number, lat: number) => Spot | null;

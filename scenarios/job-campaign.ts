@@ -10,7 +10,7 @@ export default {
     await t.wait(1);
     const { missions: m, bags } = window.__drive as { missions: Missions; bags: { worn: string | null } };
     t.clearJobs();
-    for (const def of m.defs.filter(d => d.once || d.encounter || activities.some(a => a.id === d.id))) {
+    for (const def of m.defs.filter(d => d.id !== 'prague-marathon' && d.once || d.encounter || activities.some(a => a.id === d.id))) {
       const { id } = def;
       const prereqs = def.after ?? [];
       if (prereqs.length || def.requiresChoice) t.check(id + ' starts locked', !t.offerJob(id));

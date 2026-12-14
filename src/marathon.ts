@@ -40,3 +40,13 @@ export function marathonCourse(project: (lon: number, lat: number) => Point2) {
     leg('Na Bělidle',14.4036,50.0712,[76,39],[236,62],3.7),
   ];
 }
+
+export interface Marathon {
+  clock: Clock;
+  here: boolean;
+  event: import('./streetEvent.ts').StreetEvent;
+  guest: {x:number;y:number;h:number;walking:boolean} | null;
+  riding(): boolean;
+  set(on:boolean): void;
+  clearRoute(): void;
+}

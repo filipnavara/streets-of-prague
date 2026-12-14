@@ -168,6 +168,9 @@ import { hideIdleCursor } from './cursor.ts';
 import { setupTestkit, PLACES } from './testkit.ts';
 import { courierWalk } from './footCourier.ts';
 import type { Footpaths } from './walkingDirections.ts';
+import { hotel, meeting, marathonCourse, marathonId, site, sundayMorning, waitForSunday, type Marathon } from './marathon.ts';
+import { marathonJob } from './marathonJob.ts';
+import { StreetEvent } from './streetEvent.ts';
 import { Missions } from './missions.ts';
 import type { Spot } from './missions.ts';
 import { JOBS, SIGHTS } from './jobs.ts';
@@ -1950,6 +1953,7 @@ async function main() {
     camGround = ground(walker.x, walker.y, walker);
   };
   const resume = async (s: SaveData) => {
+    messageIn = 0;
     missions.restore(structuredClone(s.jobs));
     clock.t = s.clock;
     world.night = clock.night;
@@ -2065,7 +2069,21 @@ async function main() {
   const canBuyAtMachine = () => onFootAtStreetLevel() && !wallet.hasTicket(clock.t) && world.atTicketMachine(walker.x, walker.y);
   towing = new Towing((lon,lat)=>dev.toLocal(lon,lat),inMap(14.447886,50.115384),loose,()=>{restingStale=true;},
     (x,y)=>grid.at(x,y)===0 && !world.waterAt(x,y),()=>satnav.pick(null));
+  const event = new StreetEvent(marathonCourse((lon,lat) => dev.toLocal(lon,lat)),drive,traffic);
+  const hotelAt = site(hotel,(lon,lat) => dev.toLocal(lon,lat));
+  const race: Marathon = {
+    clock, event, guest:null, here: inMap(hotel.lon,hotel.lat) && inMap(meeting.lon,meeting.lat),
+    riding: () => !!(inCar || inHeli || ride.on || passenger() || boats.me || funicular.me || ferries.me),
+    clearRoute: () => satnav.pick(null),
+    set(on) {
+      event.set(on);
+      minimap.course = on ? event.course : undefined;
+      satnav.invalidate();
+    },
+  };
+  let messageIn = 0;
   const missions = new Missions({
+    race,
     courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootAtStreetLevel()
       ? courierWalk(footpaths, walker, (x, y) => names.at(x, y, 35), seeded) : null,
     canReachContact: s => {
@@ -2134,15 +2152,35 @@ async function main() {
     get fires() { return fires; },
     wallet, dialog, banner: (text, alert) => showBanner(text, alert), rng: seeded,
   }, [...JOBS,towing.job]);
+  metro.onTravelTime = seconds => {
+    const run = missions.run;
+    if (run?.def.id === marathonId && run.deadline !== undefined && (run.deadline -= seconds)<=0)
+      missions.fail(['You ran out of time']);
+  };
+  const reception = document.createElement('button');
+  reception.id = 'hotel-wait';
+  reception.style.cssText = 'position:fixed;bottom:22%;left:50%;transform:translateX(-50%);z-index:12;padding:10px 18px;font:bold 16px system-ui;color:#192034;background:#ffd276;border:2px solid #192034;border-radius:6px;cursor:pointer';
+  reception.hidden = true;
+  document.body.append(reception);
+  const hotelOpen = () => race.here && !missions.progress.done[marathonId];
+  const atHotel = () => hotelOpen() && missions.state==='idle' && !police.stars && onFootAtStreetLevel()
+    && !mapOpen() && Math.hypot(walker.x-hotelAt.x,walker.y-hotelAt.y)<55;
+  reception.onclick = () => {
+    if (!atHotel()) return;
+    waitForSunday(clock,wallet);
+    missions.propose(marathonJob);
+    reception.hidden = true;
+  };
   missions.auto = !params.has('go'); // test runs get no offers they didn't ask for
   missions.allowed = (d) => !(d.once && missions.progress.done[d.id])
     && (!d.after || d.after.every(id => missions.progress.done[id]))
     && (!d.requiresChoice || missions.progress.choices?.[d.requiresChoice[0]] === d.requiresChoice[1])
     && (!d.faction || d.minRep === undefined || repute.of(d.faction) >= d.minRep);
   missions.onDone = (d) => {
+    if (d.id === marathonId) messageIn = 120;
     if (d.faction && d.rep) repute.add(d.faction, d.rep);
     const choice = missions.progress.choices?.[d.id];
-    empire.result(localDistrict(), d.id, d.faction, choice, true, !!d.once);
+    if (d.id !== marathonId) empire.result(localDistrict(), d.id, d.faction, choice, true, !!d.once);
     if (d.id === 'luxury-living' && choice) {
       for (const id of ['pubs', 'taxis', 'couriers']) repute.add(id, choice === 'cash' ? -40 : choice === 'friends' ? 25 : 10);
     }
@@ -2152,7 +2190,7 @@ async function main() {
     telemetry.did('finished a job');
   };
   missions.onFail = d => {
-    empire.result(localDistrict(), d.id, d.faction, undefined, false, !!d.once);
+    if (d.id !== marathonId) empire.result(localDistrict(), d.id, d.faction, undefined, false, !!d.once);
     telemetry.did('failed or gave up a job');
   };
   for (const id of ['job', 'offer']) $(id).addEventListener('click', (e) => { missions.key((e.target as Element).closest('.job-no') ? 'KeyK' : 'KeyJ'); });
@@ -2213,6 +2251,8 @@ async function main() {
         const [lon,lat]=dev.toLonLat(y.x,y.y);
         return {lon,lat,name:towing.yardName(y),equipment:towing.equipment(y)};
       }),
+      hotel: hotelOpen() ? hotel : undefined,
+      course: event.active ? event.course.map(s => [dev.toLonLat(...s.a),dev.toLonLat(...s.b)]) : undefined,
       title: t(walking ? 'Where do you want to walk?' : 'Where do you want to drive?'), go: t(walking ? 'Walk here' : 'Drive here'),
       hint: t(walking ? 'Click or tap where you want to walk.' : 'Click or tap a street where you want to go.'),
       current: goal && at ? { lon: at[0], lat: at[1], name: goal.name } : null,
@@ -2278,6 +2318,7 @@ async function main() {
     if (e.code === 'KeyN' && !e.repeat) { void openMap(); e.preventDefault(); return; }
     if (taxi.key(e.code, !inCar && !inHeli && !ride.on && !boats.me && !funicular.me && !ferries.me)) { e.preventDefault(); return; }
     if (!e.repeat && e.code === 'KeyY' && towing.isTruck(inCar)) { towAction(); e.preventDefault(); return; }
+    if (!e.repeat && e.code === 'KeyY' && atHotel()) { reception.click(); e.preventDefault(); return; }
     if (!e.repeat && taxi.state !== 'menu' && missions.key(e.code)) { e.preventDefault(); return; }
     if (keymap[e.code]) { input[keymap[e.code]] = true; e.preventDefault(); }
     if (e.shiftKey) input.run = true;
@@ -2713,6 +2754,8 @@ async function main() {
   // One step of everything that moves (several per frame while a tram ride is sped up).
   let jolt = 0; // the hardest hit your own vehicle took this step
   const simulate = (dt: number, ctl: Controls) => {
+    const raceCar = event.active ? inCar : null;
+    const beforeX = raceCar?.x ?? 0, beforeY = raceCar?.y ?? 0;
     jolt = 0;
     clock.advance(dt);
     if (frozen > 0) {
@@ -2957,6 +3000,9 @@ async function main() {
     crowd.update(dt, threats, carsOnly, (x, y) => !offscreen(x, y),
       gaitActive && !testkit?.eyes?.third && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
     bags.update(dt, px(), py());
+    if (raceCar && raceCar===inCar && event.block(raceCar,beforeX,beforeY)) showBanner(t('Marathon · Road closed'));
+    if (messageIn>0 && !dialog.active && (messageIn-=dt)<=0)
+      showBanner(t('Vorel · Same time next week? I have a harder job for you.'));
     missions.update(dt);
     empire.tick(dt);
     shootStep(dt);
@@ -4371,6 +4417,11 @@ async function main() {
       if (towKey.hidden !== hideKey) towKey.hidden = hideKey;
       if (towText.textContent !== towPrompt) towText.textContent = towPrompt;
     }
+    reception.hidden = !atHotel();
+    if (!reception.hidden) {
+      const label = (touch.active ? '' : '[Y] ') + t(sundayMorning(clock) ? 'Hotel Orion · Meet Mr Vorel' : 'Wait until Sunday · 08:00 · Free');
+      if (reception.textContent !== label) reception.textContent = label;
+    }
     const offer = metro.active || touch.active ? '' : missions.offerCard();
     show('offer', offer, 'html');
     const jobCard = metro.active || offer ? '' : missions.card(touch.active);
@@ -4391,6 +4442,7 @@ async function main() {
       const {x,y}=w.car??w;
       dots.push({x,y,colour:'#f27951'});
     }
+    if (hotelOpen() && !event.active) dots.push({...hotelAt,colour:'#ffd276'});
     if (wanted_ && goTo && !goTo.job) dots.push({ x: wanted_.x, y: wanted_.y, colour: '#5ee6a8' });
     minimap.update(dt, minimapOn() && !vr?.active && !metro.active && !mapOpen(), { x: meNow.x, y: meNow.y, h: meNow.h }, satnav.drawn(),
       goTo ? { x: goTo.x, y: goTo.y, colour: goTo.job ? '#5ee6a8' : '#6cc4ff' } : null, dots);
@@ -4484,7 +4536,7 @@ async function main() {
     get heli() { return inHeli; },
     choppers, addChopper, crashCam,
     teleport: (x: number, y: number) => { (inCar || inHeli || walker).x = x; (inCar || inHeli || walker).y = y; camPos.set(x, 0, -y); },
-    enterOrExit, teleportTo, dev, touch, dialog, missions, repute, empire, towing, capture, resume,
+    enterOrExit, teleportTo, dev, touch, dialog, race, missions, repute, empire, towing, capture, resume,
     // One step of the world with these controls (for tests, and while the tab is hidden).
     simulate: (dt: number, ctl: Partial<Controls> = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
     view: (z: number) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },
