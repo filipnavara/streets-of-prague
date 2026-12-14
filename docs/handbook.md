@@ -492,6 +492,21 @@ A rail that continues beyond a mapped bridge way stays on the slab until
 its edge. Run `node scripts/check-rails.mjs praha --data public/data --near LAT,LON,130`
 to check the joins. The report covers whole intersecting tiles.
 
+Check each location against IPR's photo mesh (see `pipeline/mesh_colours.py`),
+Google Maps 3D or Street View. Compare the upper and lower routes separately.
+A smooth road profile can still hide an omitted track or a hole in the outer lane.
+On divided bridges, drive both directions across the tile join. The deck and
+approaches share a marking layout from the median, and both tiles use the
+same sampled height at a clipped node. Poles beneath the road have to clear it.
+
+Open metro depot sidings use the mapped railway alignment. Re-extract the
+affected OSM chunks when testing a change to that filter. A single exposed
+track through a measured cutting under a short road bridge guides the walls
+and floor. At tilted double-track crossings, the rails share a smoothed
+formation with crossing panels. Rail heads are 72 mm wide, with 1,435 mm
+between their inner edges. Sleepers repeat every 600 mm. Run
+`node --test scripts/test-bridge-rail.mjs` for the geometry checks.
+
 The gate's saved JSON includes `blockingQueue`, which groups nearby
 measurements within 40 m and ranks groups by the largest multiple of a
 limit. `blockingItems` retains every failure, including separate coverage

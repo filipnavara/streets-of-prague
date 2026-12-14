@@ -135,6 +135,8 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
           const x1 = ax + (bx - ax) * s / n, y1 = ay + (by - ay) * s / n;
           const x2 = ax + (bx - ax) * (s + 1) / n, y2 = ay + (by - ay) * (s + 1) / n;
           const z1 = z(x1, y1), z2 = z(x2, y2);
+          // A railing cannot run vertically over the end of a retaining wall.
+          if (Math.abs(z2-z1) > .7*len/n) continue;
           sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, chain ? 4 : 3, m.pos.length / 3);
           if (chain) chainSection(m, x1, y1, z1, x2, y2, z2, along + len * s / n);
           else railingSection(m, x1, y1, z1, x2, y2, z2, h, line.look ?? 0);

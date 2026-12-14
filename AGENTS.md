@@ -1,5 +1,8 @@
 # Streets of Prague
 
+- For every location under review, check Google Maps 3D, Street View or IPR Praha’s
+  photo mesh against the game. Confirm what runs above and below each crossing.
+  If imagery is unavailable, say so and keep the location marked unverified.
 - For visual changes, check readability at normal top-down zoom and realism at pedestrian
   eye height. Concentrate extra model and animation detail in first and third person.
   Share it with the established overhead view when the improvement reads there and costs little.

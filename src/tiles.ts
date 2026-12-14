@@ -1,3 +1,4 @@
+import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
@@ -1951,7 +1952,7 @@ export class TileWorld {
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
         if (tin.fit.portals.length || tin.fit.deckJoints?.length) {
-          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals), ...jointAprons(tin.fit.deckJoints ?? [], t.box)];
+          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals), ...jointAprons(tin.fit.deckJoints ?? [], t.box, t.drive)];
           t = { ...t, roads: { ...t.roads, road } };
         }
         shade.sample = fittedHeight(sample, tin.fit, this.ref);
@@ -1993,7 +1994,7 @@ export class TileWorld {
     // all that stands on the ground here and, in the workers, for the ground itself.
     const kerbs = shade && KERBS ? await this.workers.run('kerbs', {
       box: t.box, low: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(withPatches(t).parking ?? []), ...(t.roads.trambed ?? [])],
-      joins: [...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
+      joins: [...railFootprint(tin?.fit?.railBed), ...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
     }) : null;
     if (shade && kerbs) shade.sample = withKerbs(shade.sample, kerbs);
     const ground: HeightGrid | null = shade && terrain ? { magistrala: t.magistrala, hm: shade.hm, box: t.box, n: terrain.n, step: terrain.step, labels: shade.labels,

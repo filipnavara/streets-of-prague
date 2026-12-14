@@ -1,3 +1,4 @@
+import { railBed, railEnds, withRailBed } from './map/railBed.ts';
 import { dividedSlabs, jointHeight, type Joint, tramJoints, tramJointHeight, type TramJoint } from './map/deckJoints.ts';
 // Recover roadside walls from the tile's ground mesh, before the game and
 // the workers sample it. The input files stay untouched. Heights in a fit
@@ -7,7 +8,7 @@ import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
 import {
   type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, deckLandings, dividedLandings, landingHeight, type Landing,
-  boxPasses, boxWalls, boxHeight, type BoxPass, railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
+  openCuttings, boxPasses, boxWalls, boxHeight, type BoxPass, railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
 import { roadSections, withRoadSections, type RoadSection, roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
 import { WATER, withRamps, type Ramp, type Terrace } from './terrain.ts';
@@ -63,6 +64,7 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
 type Read = (x: number, y: number, side?: number | boolean) => number;
 interface Way { pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
+  areas?: {water?: Terrace['polys']};
   deckRails?: {level: number; pts: Point2[]; cut?: boolean}[];
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
   pathBridges?: { pts: Point2[]; ends: number[] }[];
@@ -545,7 +547,7 @@ function forkWalls(tile: Tile, runs: Station[][], box: TinMesh['box'], read: Rea
   }
 }
 
-function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[]) {
+function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[], cuts: BoxPass[] = []) {
   if (!tile.drive?.length) return;
   const steep = steepGround(mesh);
   if (!steep) return;
@@ -636,6 +638,8 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
   // road. Use the recovered kerb as the foot of the wall in that case.
   if (grade && grid) kerbWalls(grade, banks.runs, sample, ref, beside, grid, mesh);
   forkWalls(tile, banks.runs, mesh.box, sample, ref);
+  if (cuts.length) banks.runs = banks.runs.filter(run => !cuts.some(p =>
+    run.every(q => Math.hypot(q.x-p.x-p.dx*p.length/2,q.y-p.y-p.dy*p.length/2)<16)));
   const mapped = banks.runs.length && tile.terraces?.length ? onPolygons(tile.terraces.flatMap(t => t.polys)) : null;
   for (const run of banks.runs) {
     if (mapped && run.length >= RUN) for (const sign of [-1, 1]) joinTerrace(run, sign, mesh, tile, sample, ref, beside, mapped);
@@ -982,13 +986,16 @@ function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
 }
 
 export interface TerrainFit {
+  railEnds?: ReturnType<typeof railEnds>;
+  railBed?: ReturnType<typeof railBed>;
   joints?: RoadJoint[]; floors?: Ramp[];
   banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
-  tramJoints?: TramJoint[]; deckJoints?: Joint[]; sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
+  tramJoints?: TramJoint[]; deckJoints?: Joint[]; slabCaps?: Ramp[]; sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
 }
 
 export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[], lattice?: Read): TerrainFit {
-  const deckJoints = tile.drive && tile.structures && levels ? dividedSlabs(tile.drive, tile.structures, mesh.box, levels, ref, sample) : [];
+  const slabCaps: Ramp[] = [];
+  const deckJoints = tile.drive && tile.structures && levels ? dividedSlabs(tile.drive, tile.structures, mesh.box, levels, ref, sample, slabCaps) : [];
   const tramEnds = tile.deckRails && tile.structures && levels ? tramJoints(tile.deckRails, tile.structures, mesh.box, levels, ref, sample) : [];
   const mouths = portals(tile, sample, ref, mesh.box);
   if (!grid && tile.drive?.length) grid = bankGrid(mesh);
@@ -1014,9 +1021,13 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     landings.push(...railCrossings(tile.drive, tile.rails, mesh.box, sample, ref));
   if (tile.drive) landings.push(...dividedLandings(tile.drive, tile.structures ?? [], levels ?? [], mesh.box, sample, ref));
   const seams = levels?.length && tile.drive ? underpassSeams(tile.drive, mesh.box, sample, ref) : undefined;
-  let banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams);
+  const cuts = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
+    ? openCuttings(tile.drive, [...(tile.walk ?? []), ...(tile.rails ?? [])], tile.structures, levels,
+      mesh.box, sample, ref, tile.areas?.water) : [];
+  let banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams, cuts);
   const boxes = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
     ? boxPasses(tile.drive, tile.structures, levels, mesh.box, sample, ref) : [];
+  boxes.push(...cuts);
   if (boxes.length) {
     banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };
     for (const p of boxes) banks.terrace.polys.push(...boxWalls(p));
@@ -1026,11 +1037,13 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     banks.terrace.polys.push(...flyoverWall(raised));
   }
   const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
-  const fit: TerrainFit = { box: mesh.box, tramJoints: tramEnds, deckJoints, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, boxes, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
+  const fit: TerrainFit = { box: mesh.box, tramJoints: tramEnds, deckJoints, slabCaps, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, boxes, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
   if (tile.walk?.length && landings.length) {
     const paths = pavementJoins(tile.walk, landings);
     if (paths.length) fit.floors = [...(fit.floors ?? []), ...paths];
   }
+  if (tile.rails?.length) fit.railEnds = railEnds(tile.rails, mesh.box, sample, ref);
+  if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref);
   if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
   return fit;
 }
@@ -1049,6 +1062,7 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
       near.fill(1, j * stride + a, j * stride + b);
     }
   };
+  for (const p of fit.railBed ?? []) mark(p.x,p.y,13);
   for (const p of fit.sections ?? []) mark(p.x, p.y, Math.max(p.left, p.right) + 7);
   for (const p of fit.grade?.crossings ?? []) mark(p.x, p.y, 'half' in p ? 25 : 18);
   for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb || p.verge) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0), p.verge ? 8 : 0) + 2);
@@ -1072,9 +1086,16 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const ground = approachGround(raw, fit, ref);
-  const roads = fit?.box ? withRoadSections(ground, fit.sections, fit.box, ref) : ground;
-  const joined: Read = fit?.deckJoints?.length && fit.box ? (x,y,side) =>
+  const roads = withRailBed(fit?.box ? withRoadSections(ground, fit.sections, fit.box, ref) : ground, fit?.railBed, ref, fit?.railEnds, fit?.box);
+  const apron: Read = fit?.deckJoints?.length && fit.box ? (x,y,side) =>
     jointHeight(fit.deckJoints!, fit.box!, x,y,roads(x,y,side),ref) : roads;
+  // Both halves of a clipped span have the deck profile, even when
+  // only one owns the abutment. Cut protrusions on both sides of the seam.
+  const ceiling = withRamps(() => NaN,fit?.slabCaps,ref);
+  const joined: Read = !fit?.slabCaps?.length ? apron : (x,y,side) => {
+    const h = apron(x,y,side), top = ceiling(x,y);
+    return h > top && h < top+4 ? top : h;
+  };
   const fitted: Read = fit?.tramJoints?.length && fit.box ? (x,y,side) => side ? joined(x,y,side) :
     tramJointHeight(fit.tramJoints!,fit.box!,x,y,joined(x,y,side),ref) : joined;
   if (!fit?.floors) return fitted;

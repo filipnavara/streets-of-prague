@@ -1056,7 +1056,7 @@ export function boxHeight(p: BoxPass, x: number, y: number, h: number, ref: numb
   const i = Math.min(p.profile.length - 2, Math.floor(t));
   const floor = p.profile[i] + (p.profile[i + 1] - p.profile[i]) * (t - i);
   const reach = s < p.length / 2 ? p.before : p.after, depth = Math.min(s, p.length - s);
-  const blend = fade(1 - depth / 2);
+  const blend = fade(1 - depth / (p.level === 0 ? 8 : 2));
   const approach = reach ? fade(-depth / reach) : blend;
   const base = h + (floor - ref - h) * approach;
   const z = (high ?? offset > 0) ? base + (p.top - ref - base) * blend : base;
@@ -1069,4 +1069,59 @@ export function inBoxPass(p: BoxPass, x: number, y: number, level: number) {
   const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
   return level === p.level && s >= 0 && s <= p.length &&
     Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) <= p.half;
+}
+
+// A single open siding in a narrow cutting under a road. Fit both
+// walls to the track and the measured low points at the two portals.
+export function openCuttings(ways: Way[], others: Way[], decks: Deck[], levels: Float32Array[],
+  box: Bounds, read: Read, ref: number, water: Polygons = []) {
+  const result: BoxPass[] = [];
+  const wet = onPolygons(water);
+  for (const w of ways) {
+    if (!w.bridge || !w.level || w.oneway || w.pts.length !== 2 || !w.width || w.width < 5 || w.width > 10) continue;
+    const k = decks.findIndex(d => d.kind === 'bridge' && d.level === w.level);
+    if (!levels[k] || !decks[k].polys?.length) continue;
+    const [[a,b],[u,v]] = w.pts, span = Math.hypot(u-a,v-b);
+    const cx = (a+u)/2, cy = (b+v)/2;
+    if (span < 26 || span > 55 || Math.min(cx-box[0],cy-box[1],box[2]-cx,box[3]-cy) < 23 ||
+        result.some(p => Math.hypot(p.x+p.dx*p.length/2-cx,p.y+p.dy*p.length/2-cy)<1)) continue;
+    const rails = others.filter(e => e.kind === 'rail' && !e.bridge && !e.level && !e.tunnel &&
+      e.pts.some((q,i) => i && segDist(cx,cy,e.pts[i-1],q) < 4));
+    if (rails.length !== 1) continue;
+    if ([...ways,...others].some(e => e !== rails[0] && !e.bridge && !e.level && !e.tunnel &&
+      e.pts.some((q,i) => i && segDist(cx,cy,e.pts[i-1],q) < 12))) continue;
+    const n = Math.sqrt(levels[k].length), deck = heightSampler(levels[k],box,n,(box[2]-box[0])/(n-1));
+    const top = deck(cx,cy), floor = read(cx,cy);
+    if (!(top-floor > 4.5 && top-floor < 9 && Math.abs(read(a,b)-deck(a,b)) < .8 &&
+        Math.abs(read(u,v)-deck(u,v)) < .8 && onPolygons(decks[k].polys!)(cx,cy))) continue;
+    let best = Infinity, chosen: BoxPass | undefined;
+    for (let angle = -45; angle <= 45; angle += 3) {
+      const theta = Math.atan2(v-b,u-a) + Math.PI/2 + angle*Math.PI/180;
+      const dx = Math.cos(theta), dy = Math.sin(theta);
+      const at = (s: number,t: number): Point2 => [cx+dx*s-dy*t,cy+dy*s+dx*t];
+      const half = Math.max(6,span*.22);
+      const ends = [-13,13].map(s => read(...at(s,0)));
+      const grade = (ends[1]-ends[0])/26;
+      if (!(Math.abs(grade)<.06 && Math.abs((ends[0]+ends[1])/2-floor)<.85)) continue;
+      let error = 0;
+      for (const s of [-13,-7,0,7,13]) for (const t of [-3,0,3]) {
+        const p = at(s,t);
+        error += (read(...p)-floor-grade*s)**2;
+        if (!t) {
+          const line = rails[0].pts;
+          const offset = Math.min(...line.slice(1).map((q,i) => segDist(...p,line[i],q)));
+          if (offset > half-2) error = Infinity;
+          else error += .16*offset**2;
+        }
+        if (wet(...p)) error = Infinity;
+      }
+      if (!(error < Math.min(best,11)) || [-1,1].some(sign => read(...at(0,sign*(half+4))) < floor+1.6)) continue;
+      best = error;
+      const [x,y] = at(-13,0);
+      chosen = { x,y,dx,dy,length:26,half,deck:w.level,level:0,top:top+ref-.45,
+        profile:[floor+ref-13*grade,floor+ref+13*grade],before:4,after:4 };
+    }
+    if (chosen) result.push(chosen);
+  }
+  return result;
 }

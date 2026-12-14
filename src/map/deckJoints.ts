@@ -9,7 +9,7 @@ type Deck = { ramps?: Ramp[]; level?: number; kind: string; polys?: Polygons; de
 // A diagonal crossing sometimes ends at the centreline node instead of
 // the far kerb. Keep both carriageways on the slab through the overlap.
 // This runs before the level masks are built, for physics and rendering.
-export function dividedSlabs(ways: Way[], decks: Deck[], box: Bounds, levels: Float32Array[], ref: number, read: (x: number,y: number) => number) {
+export function dividedSlabs(ways: Way[], decks: Deck[], box: Bounds, levels: Float32Array[], ref: number, read: (x: number,y: number) => number, caps: Ramp[] = []) {
   const joints: Joint[] = [];
   const [x0, y0, x1, y1] = box;
   for (const deck of decks) {
@@ -19,6 +19,7 @@ export function dividedSlabs(ways: Way[], decks: Deck[], box: Bounds, levels: Fl
     const hm = levels[decks.indexOf(deck)];
     if (!hm) continue;
     const n = Math.sqrt(hm.length), height = heightSampler(hm, box, n, (x1-x0)/(n-1));
+    const offset = deck.ramps?.length ?? 0;
     const strips: Polygons = [], on = onPolygons(deck.polys);
     // The adjoining tile may own only a triangular corner of the span.
     // Require a divided road ending on that edge and a drop under its
@@ -38,7 +39,7 @@ export function dividedSlabs(ways: Way[], decks: Deck[], box: Bounds, levels: Fl
         const right = Math.min(e.width/2,e.kerb?.[1] ?? e.width/2);
         const tip = height(x,y), z = read(...at(14,0)), slope = (read(...at(19,0))-z)/5;
         if (!(Math.abs(tip-z)<1 && Math.abs(slope)<.09 && read(...at(2,left*.7))<tip-3)) continue;
-        const pts: Ramp['pts'] = [[...at(-2,0),tip+ref],[...at(14,0),z+ref],[...at(16,0),z+ref+2*slope]];
+        const pts: Ramp['pts'] = [[...at(-2,0),tip+ref],[...at(1.3,0),tip+ref],[...at(14,0),z+ref],[...at(16,0),z+ref+2*slope]];
         (deck.ramps ??= []).push({w:2*left+2,pts});
         strips.push([[at(-2,-right),at(14,-right),at(14,left),at(-2,left)]]);
         const [cx,cy] = at(14,0);
@@ -84,10 +85,20 @@ export function dividedSlabs(ways: Way[], decks: Deck[], box: Bounds, levels: Fl
         pts[i][2] = z + slope + ref;
         joints.push({x:cx,y:cy,dx:dx*sign,dy:dy*sign,z:z+ref,slope,left:sign>0?half:right,right:sign>0?right:half});
       }
+      // The neighbour has the same sample at the clipped node but
+      // follows a different tangent. Hold it across the skew cut.
+      if (Math.min(x-x0,y-y0,x1-x,y1-y)<.1) {
+        const tip = height(x,y)+ref;
+        if (Number.isFinite(tip)) {
+          pts[0][2] = pts[1][2] = tip;
+          pts[1] = [...at(1.3,0),tip];
+        }
+      }
       (deck.ramps ??= []).push({w:2*right+1, pts});
       strips.push([[at(a, -right), at(b, -right), at(b, half), at(a, half)]]);
     }
     if (!strips.length) continue;
+    caps.push(...deck.ramps!.slice(offset));
     const clip: Point2[][] = [[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]];
     const polys = union(deck.polys, intersection(strips, clip)) as Polygons;
     deck.polys = polys.map(poly => poly.map(r => r.slice(0, -1)));
@@ -111,20 +122,40 @@ export function jointHeight(joints: Joint[], box: Bounds, x: number, y: number, 
     const edge = Math.min(x-box[0],y-box[1],box[2]-x,box[3]-y);
     if (d < -1 && h > target && h < target+2)
       return h+(target-h)*ease(edge/2)*ease((2-outside)/2)*ease((d+16)/7);
-    if (d < -2) continue;
-    const w = ease(edge/2)*ease((2-outside)/2)*ease((10-d)/7)*ease((d+2)/1.5);
+    if (d < -3) continue;
+    const w = ease(edge/2)*ease((2-outside)/2)*ease((10-d)/7)*ease((d+3)/1.5);
     return h + w*(j.z-ref+j.slope*d-h);
   }
   return h;
 }
 
-export function jointAprons(joints: Joint[], [x0,y0,x1,y1]: Bounds): Polygons {
+export function jointAprons(joints: Joint[], [x0,y0,x1,y1]: Bounds, ways: Way[] = []): Polygons {
   if (!joints.length) return [];
   const aprons = joints.map(j => {
     const at = (s: number, t: number): Point2 =>
       [j.x + j.dx*s - j.dy*t, j.y + j.dy*s + j.dx*t];
-    return [[at(-1,-j.right+.3), at(8,-j.right+.3), at(8,j.left-.3), at(-1,j.left-.3)]];
+    return [[at(-2,-j.right), at(6,-j.right), at(6,j.left), at(-2,j.left)]];
   });
+  // A clipped span can leave a triangular bite in the opposite
+  // approach one tile before its own abutment. Restore just that lane.
+  for (const j of joints) if (j.stub) for (const w of ways) {
+    if (!w.oneway || w.level || w.bridge || w.tunnel || !w.width || w.width<7 ||
+        (w.hw !== 'trunk' && w.hw !== 'motorway')) continue;
+    for (let i=1;i<w.pts.length;i++) {
+      const [x,y] = w.pts[i-1], [u,v] = w.pts[i];
+      const len = Math.hypot(u-x,v-y);
+      if (len < .1) continue;
+      const dx = (u-x)/len, dy = (v-y)/len;
+      const cross = (j.y-y)*dx-(j.x-x)*dy;
+      if (dx*j.dx+dy*j.dy < .96 || cross < w.width*.8 || cross > w.width*2) continue;
+      const s = (j.x-x)*dx+(j.y-y)*dy;
+      const a = Math.max(0,s-20), b = Math.min(len,s);
+      if (a>=b) continue;
+      const at = (d:number,t:number): Point2 => [x+d*dx-t*dy,y+d*dy+t*dx];
+      const half = Math.min(5,w.width/2);
+      aprons.push([[at(a,-half),at(b,-half),at(b,half),at(a,half)]]);
+    }
+  }
   return intersection(aprons, [[[x0,y0],[x1,y0],[x1,y1],[x0,y1]]]).map(p => p.map(r => r.slice(0,-1))) as Polygons;
 }
 
