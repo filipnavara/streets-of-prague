@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
-import { bankGrid, fittedHeight } from '../src/terrain-banks.ts';
+import { bankGrid, fittedHeight, steepGround } from '../src/terrain-banks.ts';
 import { roadSections, withRoadSections, roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
 import { overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { bridgeAprons, buriedEdge, deckSides } from '../src/ground.ts';
@@ -11,7 +11,7 @@ const close = (a, b, tol = .001) => assert.ok(Math.abs(a - b) < tol, `${a} vs ${
 const street = { id: 'a>b>0', u: 'a', v: 'b', width: 7, pts: [[0, 60], [120, 60]] };
 const box = [0, 0, 120, 120];
 
-function hillside({ cross = .25, drive = [street], tracks, ref = 180, spike = 0, terraces, decks, heights, skew = false } = {}) {
+function hillside({ cross = .25, drive = [street], tracks, ref = 180, spike = 0, terraces, decks, heights, skew = false, lattice = false } = {}) {
   const xy = [], h = [];
   for (const x of [0, 46, 48, 50.5, 51, 53, 56, 120]) for (const y of [0, 55, 60, 62, 62.7, 64, 68, 120]) {
     const bad = x >= (skew ? 48 : 51) && x <= 53 && y >= 62.7 && y <= 64;
@@ -20,7 +20,7 @@ function hillside({ cross = .25, drive = [street], tracks, ref = 180, spike = 0,
   }
   const mesh = buildTin({ box, xy, h, segs: [] });
   const raw = tinSampler(mesh, ref, () => NaN).sample;
-  const grade = roadGrade(mesh, { drive, rails: tracks, terraces, structures: decks }, bankGrid(mesh), raw, ref, heights);
+  const grade = roadGrade(mesh, { drive, rails: tracks, terraces, structures: decks }, bankGrid(mesh), raw, ref, heights, lattice ? raw : undefined);
   return { raw, grade, at: withRoadGrade(raw, structuredClone(grade), ref) };
 }
 
@@ -650,4 +650,67 @@ test('flush approaches hide the end face but falling banks and gaps still close 
   assert.equal(buried(() => 10), true);
   assert.equal(buried((x, y) => 10 - y), false);
   assert.equal(buried(x => x === 2 ? 9 : 10), false);
+});
+
+test('two tiles share the crossfall repair while the road keeps climbing', () => {
+  const way = { ...street, pts: [[0, 60], [240, 60]] };
+  function tile(x0, ref, cross, rails = [], route = way) {
+    const box = [x0, 0, x0 + 120, 120];
+    const xy = [], h = [];
+    const elevation = (x, y) => 210 + .07 * x + cross * (y - 60);
+    for (const x of [0, 60, 120]) for (const y of [0, 55, 60, 65, 120]) {
+      xy.push([x, y]);
+      h.push([[0, elevation(x + x0, y)]]);
+    }
+    const mesh = buildTin({ box, xy, h, segs: [] });
+    const grid = (x, y) => elevation(x, y) - ref;
+    const raw = tinSampler(mesh, ref, grid).sample;
+    const grade = roadGrade(mesh, { drive: [route], rails }, bankGrid(mesh), raw, ref, undefined, grid);
+    const at = withRoadGrade(raw, structuredClone(grade), ref);
+    return (x, y) => at(x, y) + ref;
+  }
+  for (const slope of [-.35, .35]) {
+    const west = tile(0, 180, slope), east = tile(120, 200, slope);
+    for (let y = 52; y <= 68; y += .25) close(west(120, y), east(120, y));
+    assert.ok(Math.abs(west(120, 62) - west(120, 58)) < .48);
+    close(east(125, 60) - west(115, 60), .7, .01);
+    close(east(120, 68), 218.4 + slope * 8);
+  }
+  close(tile(0, 180, .06)(120, 62), 218.52);
+  close(tile(0, 180, .35, [{ pts: [[0, 65], [240, 65]] }])(120, 62), 219.1);
+  close(tile(0, 180, .35, [], { ...way, levels: [[0, 1]] })(120, 62), 219.1);
+});
+
+test('a hillside approach levels before the bend while the shared junction stays fixed', () => {
+  const way = { ...street, pts: [[20, 60], [100, 60]] };
+  const reverse = { ...way, id: 'b>a>0', u: 'b', v: 'a', pts: way.pts.slice().reverse() };
+  const joining = { u: 'a', v: 'c', width: 6, pts: [[20, 60], [20, 25]] };
+  const fit = (road, options = {}) => hillside({ cross: .35, drive: [road, joining], lattice: true, ...options });
+  for (const road of [way, reverse]) {
+    const { at, raw } = fit(road);
+    close(at(20, 62), raw(20, 62));
+    close(at(40, 60) - at(20, 60), 1.2);
+    assert.ok(at(40, 62) - at(40, 58) < .3);
+    const track = { width: 3, pts: [[29, 0], [29, 120]] };
+    for (const options of [{ tracks: [track] }, { drive: [road, joining, track] },
+      { decks: [{ kind: 'bridge', polys: [[[[26, 56], [32, 56], [32, 64], [26, 64]]]] }] }]) {
+      const other = fit(road, options).at;
+      const original = fit(road, { ...options, lattice: false }).at;
+      close(other(40, 62), original(40, 62));
+      close(other(40, 58), original(40, 58));
+    }
+  }
+});
+
+test('only the fitted shoulder needs extra bend checks on a flat mesh', () => {
+  const mesh = buildTin({ box: [200, -60, 320, 60], xy: [[0, 0], [120, 0], [0, 120], [120, 120]],
+    h: Array.from({ length: 4 }, () => [[0, 200]]), segs: [] });
+  const point = { x: 255, y: 0, weight: 1, shoulder: 4 };
+  const grade = { strips: [{ left: 3, right: 3, line: [point, { ...point, x: 300, weight: 0 }] }] };
+  assert.equal(steepGround(mesh), null);
+  const cells = steepGround(mesh, grade);
+  assert.equal(cells.near(255, -6), true);
+  assert.equal(cells.near(255, 7), true);
+  assert.equal(cells.near(255, 20), false);
+  assert.equal(cells.near(300, 0), false);
 });

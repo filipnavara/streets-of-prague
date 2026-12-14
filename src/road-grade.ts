@@ -138,16 +138,18 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     // carriageway. Keep both tyre lines clear of the actual step.
     const insetWall = inset >= 4 && profile.some(p => p.cross > .25);
     const first = insetWall ? -Math.floor(right - .6) : -Math.ceil(right + 1), last = insetWall ? left - .6 : left + 1;
+    const unobstructed = new Uint8Array(profile.length);
     const clear = profile.map(({ x, y, dx, dy, s, level }, index) => {
       if (level || Math.min(s, length - s) < 2) return false;
       const prev = profile[index - 1];
-      if (prev && prev.dx * dx + prev.dy * dy < .95) return false;
       for (let k = first; k <= last; k++) {
         const i = Math.round(x - x0 - dy * k), j = Math.round(y - y0 + dx * k);
         if (i < 0 || j < 0 || i >= stride || j >= stride) continue;
         const id = j * stride + i;
         if (near[id] || labels[tri[id]]) return false;
       }
+      unobstructed[index] = 1;
+      if (prev && prev.dx * dx + prev.dy * dy < .95) return false;
       let room = 10;
       for (const way of obstacles) for (let i = 1; i < way.pts.length; i++) {
         const d = segDist(x, y, way.pts[i - 1], way.pts[i]) - half - (way.width ?? 3) / 2;
@@ -178,6 +180,8 @@ export function roadGrade(mesh: TinMesh, tile: Roads, grid: Grid, read: Read, re
     }, obstacles);
     roundKinks(line, profile, clear, half, box);
     repairDips(line, profile, dips, clear, half, box);
+    if (lattice && !e.levels && !seam && length > 64 && profile.some(p => p.cross >= .28))
+      hillsideApproach(e, line, profile, length, half, box, clear, unobstructed, obstacles, under);
     if (e.levels) joinDeck(line, profile, e.levels, half, box, under, decks, heights, ref);
     if (line.some(p => p.weight > 0 || p.kerb || p.verge)) strips.push({ line, left, right, seam });
   }
@@ -269,6 +273,36 @@ function forkGrade(line: Station[], profile: Section[], half: number, fork: Way,
   }
 }
 
+// A long clear hillside can continue across a junction. The normal
+// clearance taper then leaves the road tilted for tens of metres. Begin
+// rotating it back after the first three metres, keeping the node fixed.
+function hillsideApproach(road: Way, line: Station[], profile: Section[], length: number, half: number,
+  [x0, y0, x1, y1]: Bounds, clear: boolean[], unobstructed: Uint8Array, obstacles: Way[], under: Inside) {
+  const reach = 43; // longest taper in smooth(), in one-metre stations
+  if (line.length <= reach) return;
+  for (const end of [0, line.length - 1]) {
+    const node = end ? road.v : road.u;
+    const start = profile[end];
+    if (!node || Math.min(start.s, length - start.s) > 1) continue;
+    const index = (j: number) => end ? end - j : j;
+    const span = Array.from({ length: reach + 1 }, (_, j) => profile[index(j)]);
+    if (span.some(({ x, y }, j) => Math.min(x - x0, y - y0, x1 - x, y1 - y) < half + 8 ||
+        under(x, y) || (j >= 15 ? !clear[index(j)] : j > 3 && !unobstructed[index(j)]))) continue;
+    // Require twenty metres of severe crossfall in one direction.
+    if (span.slice(5, 25).some(p => p.cross < .28 || p.slope * start.slope < .001)) continue;
+    // Only roads meeting at the same node may overlap the early taper.
+    const independent = obstacles.filter(w => w.u !== node && w.v !== node);
+    if (span.slice(3, 15).some(p => independent.some(w => w.pts.some((b, k) =>
+        k && segDist(p.x, p.y, w.pts[k - 1], b) < half + (w.width ?? 3) / 2 + 1)))) continue;
+    for (let j = 0; j <= reach; j++) {
+      const p = line[index(j)];
+      // Keep the new bank close to the kerb until it can meet the open verge.
+      p.shoulder = Math.min(p.shoulder, 4 + Math.max(0, j - 31) * .5);
+      p.weight = Math.max(p.weight, ease((j - 3) / 16) * ease((reach - j) / 12));
+    }
+  }
+}
+
 // A broad hillside can run across both lanes, including underneath
 // a bridge. Require sustained roll in the inner lanes and a steady
 // centreline before extending the existing fit towards the junction.
@@ -340,6 +374,19 @@ function bankCrossings(out: BankCrossing[], road: Way, half: number, box: Bounds
         const coarse = (v: number) => horizontal ? lattice(x - v / dy, y) : lattice(x, y + v / dx);
         const flat = (coarse(d) - coarse(-d)) / (2 * d);
         const inner = (at(1) - at(-1)) / 2, slope = (left - right) / (2 * d);
+        // Both tiles have the same road axis and samples along the shared
+        // edge. For a nearly perpendicular crossing, a persistent sideways
+        // tilt in the mesh and grid is too large to be the longitudinal grade.
+        const tilt = Math.abs(slope);
+        if (Math.abs(normal) > .85 && Math.min(s, len - s) > 14 && tilt > .24 &&
+            Math.abs(flat - slope) < .05 && Math.abs(inner - slope) < .05 &&
+            Math.abs(left + right) < .25 && tilt < .45) {
+          const weight = .78 * ease((tilt - .24) / .06) * ease((Math.abs(normal) - .85) / .1)
+            * ease((.05 - Math.abs(flat - slope)) / .025) * ease((.05 - Math.abs(inner - slope)) / .025)
+            * ease((.25 - Math.abs(left + right)) / .15) * ease((.45 - tilt) / .06);
+          out.push({ x, y, dx, dy, half, weight, slope: clamp(slope, .04), horizontal: !!horizontal, h: h + ref });
+          continue;
+        }
         if (length - len + s < 10 || i === pts.length - 1 && len - s < 10 ||
             Math.abs(normal) < .8 && Math.min(s, len - s) < 20) continue;
         const weight = ease((.1 - Math.abs(flat)) / .05) * ease((Math.abs(slope) - .1) / .06) *
