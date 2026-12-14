@@ -2635,7 +2635,10 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
                 if lane_tree is not None:
                     lane[lane_tree.query(shapely.points(p), predicate="within")[0]] = True
                 mine = shapely.contains_xy(own, p[:, 0], p[:, 1]) if own is not None else np.zeros(len(gi), dtype=bool)
-                ok &= ~lane | (~below & mine)
+                # Clear the last cells of the approach where the scan interpolates
+                # up the face. The tunnel’s own lane excludes crossing streets.
+                approach = (lifts == "top") & (d <= step * 1.5) & (grid[gj, gi] > h + 0.4)
+                ok &= ~lane | (mine & (~below | approach))
                 if lifts == "top" and lane_tree is not None:
                     # A car street crossing over the tunnel, on the top's side, comes up to
                     # its own level and no further: the face lifts no lower than its street
