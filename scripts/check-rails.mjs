@@ -8,9 +8,13 @@
 // stretch is walked a metre at a time.
 //
 //   node scripts/check-rails.mjs [area, praha] [--data public/data] [--near lat,lon[,metres]]
-//        [--worst 20] [--save now.json] [--against before.json] [--strict]
+//        [--rail-only] [--heads] [--worst 20] [--save now.json] [--against before.json] [--strict]
 //        [--max-break 0.5] [--max-join 0.5]
 //
+// --write-grades FILE generates a fresh network profile from the uncorrected
+// railway, with absolute heights for the mesh worker and the stopblocks.
+// --heads probes both railway heads on the same level as the centre and
+// reports missing support separately from the grade checks.
 // A "break" is a jump between two samples a metre apart along one stretch, beyond the 5 %
 // a track may climb in a metre; a "join" the step where two stretches meet: a deck and the
 // ground (deck/ground), a tunnel's floor and the ground (ground/tunnel), the ground and a carried stretch (carried/ground), two decks, or the
@@ -18,14 +22,16 @@
 // worked out a tile at a time). "Off its deck": metres of a track the map puts on a bridge
 // where that bridge's level isn't there (drawn nowhere, or on the ground).
 // --against: the places over the limits that weren't in that run's --save (within 5 m).
-// --strict fails on those (on all of them without --against).
+// --strict fails on those (on all of them without --against) and, with --heads, on any unsupported probe.
 // --near: only the tiles round a place (600 m either way unless given), which takes seconds.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { railContinuations, splitByLevel, splitTrams, tramApproaches, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
+import { railContinuations, alignRailDecks, railDeckJoints, splitByLevel, splitTrams, tramApproaches, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
+import { fitNetwork } from './rail-grades.mjs';
+import { gradeSampler, railData } from '../src/map/railGrades.ts';
 import { meshGround } from './tin-ground.mjs';
 
 const args = {}, pos = [];
@@ -39,6 +45,7 @@ const area = pos[0] || 'praha', dir = join(args.data || join(root, 'public/data'
 const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
 const withMesh = meshGround(dir, index, args);
 const { tile: T, origin: [ox, oy], terrain } = index;
+const mapBounds = [-ox,-oy,index.size[0]-ox,index.size[1]-oy];
 const REF = 100; // heights here are metres above 100 m a.s.l.
 const BREAK = Number(args['max-break'] ?? 0.5), JOIN = Number(args['max-join'] ?? 0.5), GRADE = 0.05, WORST = Number(args.worst ?? 20);
 // As src/ground.ts matches a tile's tracks with the map's stretches on a deck (builtGround).
@@ -56,13 +63,17 @@ const readJson = (path) => {
   return JSON.parse((raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw).toString('utf8'));
 };
 const tiles = new Map();
-function tileOf(i, j) {
+function tileOf(i, j, trackOnly = false) {
   const k = `${i}_${j}`;
   if (tiles.has(k)) return tiles.get(k);
   let out = null;
   const path = join(dir, 'tiles', `${k}.json`);
   if (existsSync(path)) {
     const t = readJson(path);
+    // Inspect every tile but only fit terrain in the railway/tram corridor.
+    // Neighbour probes can still request an adjacent tile without tracks.
+    if (trackOnly && !t.rails?.some(r => r.kind === 'rail' || r.kind === 'tram')
+        && !t.bridgeTracks?.length) return null;
     const structures = t.structures || [];
     const height = binary(`${k}.height.bin`), levels = structures.length ? binary(`${k}.levels.bin`) : null;
     const heights = levels ? decodeLevels(levels, terrain.n, structures.length, REF) : [];
@@ -118,6 +129,9 @@ function deckLevel(stretches, tol, x, y, a, b, rail = false) {
 }
 
 // Every stretch as the game lays it: { kind, how ('ground' | 'carried' | 'deck'), level, tile, pts: [x, y, h][] }.
+if (args['write-grades'] && (args.near || typeof args['write-grades'] !== 'string'))
+  throw new Error('--write-grades requires a filename and a whole map');
+const kinds = args['rail-only'] ? ['rail'] : ['rail','tram'];
 const stretches = [];
 const metre = (pts) => {
   const out = [];
@@ -132,30 +146,38 @@ const metre = (pts) => {
 let offDeck = { rail: 0, tram: 0 }, walked = { rail: 0, tram: 0 };
 for (const [i, j] of index.tiles) {
   if (centre && (Math.abs((i + 0.5) * T - ox - centre[0]) > centre[2] + T || Math.abs((j + 0.5) * T - oy - centre[1]) > centre[2] + T)) continue;
-  const tile = tileOf(i, j);
+  const tile = tileOf(i, j, true);
   if (!tile) continue;
+  const runs = !args['write-grades'] && railData(index,tile.k).grades;
+  const grade = runs && gradeSampler(runs,REF);
   const { t, levels } = tile, bridges = new Set(levels.filter((l) => l.kind === 'bridge').map((l) => l.level));
   const tunnels = new Set(levels.filter((l) => l.kind === 'tunnel').map((l) => l.level));
-  for (const kind of ['rail', 'tram']) {
-    const lines = (t.rails || []).filter((r) => r.kind === kind && r.pts.length > 1).map((r) => r.pts);
-    if (!lines.length && !(kind === 'rail' && (t.bridgeTracks ?? []).some((r) => r.level < 0))) continue;
+  for (const kind of kinds) {
+    const raw = (t.rails || []).filter((r) => r.kind === kind && r.pts.length > 1).map((r) => r.pts);
+    if (!raw.length && !(kind === 'rail' && (t.bridgeTracks ?? []).some((r) => r.level < 0))) continue;
     const onDecks = (kind === 'rail' ? t.bridgeTracks : t.deckRails) ?? [];
     // (A railway tunnel's track is on its level, and the tiles' rails have none in it: the
     // stretch is the map's own line, and the open track's metres along it out of a portal,
     // as the game lays them, are on it too.)
     // (A tunnel's track from where the ground stands over it, the ground's in front: underCover.
     // The tile's rails are cut where the map's tunnel starts, as builtGround cuts them.)
-    const mapped = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
+    const assigned = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
+    const {lines, tracks: mapped} = kind === 'rail' ? alignRailDecks(raw, assigned, t.structures ?? [], t.box, mapBounds)
+      : {lines:raw, tracks:assigned};
     const tramParts = kind === 'tram' ? splitTrams(lines, mapped, t.structures ?? []) : null;
     const surface = (x, y) => tile.ground(x, y);
     const ground = tramParts ? tramApproaches(surface, (t.structures ?? []).map((s, i) => ({ ...s, height: levels[i].sample })), tramParts) : surface;
     const { tracks: decks, open } = underCover(mapped, ground, (level, x, y) => levelAt(x, y, level));
-    const split = tramParts ?? splitByLevel(lines, (x, y, a, b) => {
+    const split = tramParts ?? splitByLevel(kind === 'rail' ? railDeckJoints(lines, mapped) : lines, (x, y, a, b) => {
       const level = mapped.length ? deckLevel(mapped, RAIL_MATCH, x, y, a, b, kind === 'rail') : null;
       return level === null ? 0 : 1000 + level;
     });
     const add = (how, level, pts, h) => {
       const samples = metre(pts).map(([x, y, s]) => [x, y, h(x, y, s)]);
+      if (args['write-grades'] && how === 'carried') for (const p of samples) p.push(ground(p[0],p[1]));
+      if (grade && kind === 'rail') for (const p of samples) {
+        if (Number.isFinite(p[2])) p[2] = grade(level,p[0],p[1],p[2]);
+      }
       for (let n = 1; n < samples.length; n++) walked[kind] += Math.hypot(samples[n][0] - samples[n - 1][0], samples[n][1] - samples[n - 1][1]);
       stretches.push({ kind, how, level, tile: tile.k, pts: samples });
     };
@@ -208,13 +230,28 @@ for (const [i, j] of index.tiles) {
   }
 }
 
+if (args['write-grades']) {
+  const profile = fitNetwork(stretches.filter(s=>s.kind==='rail'),index,REF);
+  writeFileSync(args['write-grades'],JSON.stringify(profile)+'\n');
+}
 // Breaks within a stretch, and metres of deck stretches with no deck under them.
-const places = [];
+const places = [], unsupported = [];
 for (const s of stretches) {
   let worst = 0, where = null;
   for (let n = 1; n < s.pts.length; n++) {
     const [ax, ay, ah] = s.pts[n - 1], [bx, by, bh] = s.pts[n];
     if ((s.how === 'deck' || s.how === 'tunnel') && Number.isNaN(bh)) offDeck[s.kind] += Math.hypot(bx - ax, by - ay);
+    if (args.heads && s.kind === 'rail' && (s.how === 'deck' || s.how === 'tunnel')) {
+      const length = Math.hypot(bx-ax,by-ay);
+      if (length) for (const sample of n === 1 ? [0,1] : [n]) for (const offset of [-.755,0,.755]) {
+        const [cx, cy, z] = s.pts[sample];
+        const x = cx - offset*(by-ay)/length, y = cy + offset*(bx-ax)/length;
+        if (!Number.isFinite(levelAt(x,y,s.level))) unsupported.push({
+          tile: s.tile, level: s.level, sample, end: sample === 0 || sample === s.pts.length-1,
+          offset, x, y, at: toWgs(x,y), groundDelta: groundAt(x,y)-z,
+        });
+      }
+    }
     if (Number.isNaN(ah) || Number.isNaN(bh)) continue;
     const jump = Math.abs(bh - ah) - GRADE * Math.hypot(bx - ax, by - ay);
     if (jump > worst) { worst = jump; where = [bx, by]; }
@@ -266,7 +303,7 @@ for (const p of places) p.at = toWgs(p.x, p.y);
 
 const count = (kind, what, over) => places.filter((p) => p.kind === kind && p.what === what && p.dh > over).length;
 const summary = {};
-for (const kind of ['rail', 'tram']) {
+for (const kind of kinds) {
   summary[kind] = {
     km: +(walked[kind] / 1000).toFixed(1),
     breaks: { over: count(kind, 'break', BREAK), over1: count(kind, 'break', 1) },
@@ -277,7 +314,7 @@ for (const kind of ['rail', 'tram']) {
   };
 }
 const label = { rail: 'Railway', tram: 'Tram tracks' };
-for (const kind of ['rail', 'tram']) {
+for (const kind of kinds) {
   const s = summary[kind];
   console.log(`${label[kind]}: ${s.km} km walked; breaks over ${BREAK} m: ${s.breaks.over} (over 1 m: ${s.breaks.over1}); `
     + `joins over ${JOIN} m: ${s.joins.over} (over 1 m: ${s.joins.over1}) ${JSON.stringify(s.joinsBy)}; off its deck: ${s.offDeck} m`);
@@ -286,7 +323,7 @@ const before = args.against ? JSON.parse(readFileSync(args.against, 'utf8')) : n
 const isNew = (p) => !before || !before.places.some((q) => q.kind === p.kind && q.what === p.what
   && Math.hypot((q.at[0] - p.at[0]) * mLat, (q.at[1] - p.at[1]) * mLon(p.at[0])) < 5 && q.dh >= p.dh - 0.25);
 if (before) {
-  for (const kind of ['rail', 'tram']) {
+  for (const kind of kinds) {
     const a = before.summary[kind], b = summary[kind];
     if (a) console.log(`  ${label[kind]} against ${args.against}: breaks ${a.breaks.over} → ${b.breaks.over}, joins ${a.joins.over} → ${b.joins.over}, off its deck ${a.offDeck} → ${b.offDeck} m`);
   }
@@ -296,11 +333,16 @@ console.log(`\nWorst ${before ? 'new ' : ''}places (kind, what, where, step in m
 for (const p of [...fresh].sort((a, b) => b.dh - a.dh).slice(0, WORST)) {
   console.log(`  ${p.kind.padEnd(4)} ${p.what.padEnd(5)} ${p.on.padEnd(14)} ${p.at.join(',').padEnd(20)} ${String(p.dh).padStart(6)}  ${p.tile}`);
 }
+if (args.heads) {
+  console.log(`Rail samples without support on their assigned level: ${unsupported.length}`);
+  for (const p of unsupported.slice(0,WORST)) console.log(`  ${p.tile} level ${p.level} offset ${p.offset} m at ${p.at.join(',')}`);
+}
 if (args.save) {
-  writeFileSync(args.save, JSON.stringify({ area, built: index.built, limits: { break: BREAK, join: JOIN }, summary,
+  writeFileSync(args.save, JSON.stringify({ area, built: index.built, limits: { break: BREAK, join: JOIN }, summary, ...(args.heads ? { unsupported } : {}),
     places: places.map(({ kind, what, on, dh, at, tile }) => ({ kind, what, on, dh, at, tile })) }));
   console.log(`\nSaved to ${args.save}`);
 }
+if (args.strict && unsupported.length) process.exitCode = 1;
 if (args.strict && fresh.length) {
   console.error(`\n${fresh.length} place(s) over the limits${before ? ' that weren\'t before' : ''}.`);
   process.exit(1);
