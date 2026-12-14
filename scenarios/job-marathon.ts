@@ -34,6 +34,19 @@ export default {
       t.pressJ();
       t.check('noon invalidates the offer',!m.run && !m.start(m.defs.find(d=>d.id===id)!));
       clock.setTime(32400);
+      for(const action of ['cancel','restore']) {
+        t.startJob(id);
+        await pickup();
+        const c=w.car()!, street=event.course[0];
+        const [u,v]=street.point(10,6);
+        [c.x,c.y]=street.point(10,3);
+        t.check('car stops at the barrier',event.block(c,u,v) && c.x===u && c.y===v);
+        if(action==='cancel') { t.pressJ(); t.pressJ(); }
+        else m.restore(structuredClone(m.progress));
+        t.check(action+' clears closures and companion',!event.active && !w.race.guest && !m.run);
+        await t.onFoot();
+        await t.go([50.10465,14.43462]);
+      }
       t.startJob(id);
       await pickup();
       await t.onFoot();

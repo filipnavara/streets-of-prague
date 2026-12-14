@@ -240,3 +240,18 @@ race visuals and sound, companion transfers, scoring, bilingual cinematics
 and live tests. Test driving, transit and mixed routes, missed timing,
 companion recovery, cleanup, two camera heights and crowd budgets. Keep
 the race reusable for future events. A competitive race is separate work.
+
+### Playable chapter
+
+The live event uses three stretches of street at Strojnická, Masarykovo
+nábřeží and Na Bělidle. The race field is local to the nearest stretch,
+with 48–156 animated people according to the crowd setting. The final
+approach requires 75 metres together on foot. The shortcut is the west
+end of Palackého most. See [the controls and scoring](../docs/handbook.md)
+and `scenarios/job-marathon.ts`.
+
+The regression scenario exercises Monday, the hotel wait, a stale offer
+at noon, pickup, a barrier, cancellation, progress restoration, separation
+and recovery, metro skip, timeout, retry, the meeting and retirement. It
+stages the inter-district drive and foot positions. A complete unassisted
+journey and every possible transfer combination still need playtesting.

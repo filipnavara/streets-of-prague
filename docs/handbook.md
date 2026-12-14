@@ -2037,6 +2037,30 @@ Failed jobs cost ground. Business defence swings 65 points. Your buyer and
 finale decisions can hand territory to allies or developers. Controlling
 a district adds 50% to local income. Patra at 75 strength or more halves it.
 
+For **The Prague Marathon**, open the directions map with N and choose the
+H at Hotel Orion in Holešovice. Approach on foot. Press Y or tap the hotel
+button to wait for Sunday at 08:00 for free. The wait earns no business
+income. The job is available from the beginning, Sundays from 08:00 until
+noon. Accept with J. The black sedan and passenger are outside the hotel.
+
+The closures begin when Mr Vorel boards. After the skippable race start,
+you have 18 minutes to reach Na Bělidle in Smíchov. Red lines on the maps
+mark the race streets. Drive around them or switch to public transport,
+a boat or another vehicle. Skipped journeys count against the clock.
+Keep Vorel close on foot. If you lose him, follow the marker back within
+20 seconds. Walk at least 75 metres together near the finish.
+
+Base pay is 6,000 Kč. Each of these earns another 500 Kč.
+
+- Take no new vehicle damage.
+- Travel at least 600 metres on public transport.
+- Arrive with more than three minutes left.
+- Keep Vorel above 75% composure. Avoid collisions, hard stops and sharp turns.
+- Take the shortcut by the west end of Palackého most.
+
+Retry after failure or cancellation. The meeting closes the job for that
+save. To start directly, use `?day=sun&time=08:00&mission=prague-marathon`.
+
 For **The Tram Heist**, catch the indicated line in the indicated direction.
 The marker points to the middle door. Board with E when the tram arrives,
 use E again to take the case, then get off. On touch, use the action button.
