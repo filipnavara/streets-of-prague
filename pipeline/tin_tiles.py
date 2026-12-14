@@ -1519,6 +1519,14 @@ class Pass:
             out[at] = z
         return out
 
+    def rail_ground(self, x, y):
+        """Continue the rail fit on the terrain lattice beyond the city scan."""
+        z = np.asarray(self.scan_at(x, y), float).copy()
+        missing = ~np.isfinite(z)
+        if missing.any():
+            z[missing] = self.centre_heights(x[missing], y[missing])
+        return z
+
     def decks_at(self, x, y):
         """The heights (m a.s.l.) of the map's levels (bridges and tunnels, from the tile's
         .levels.bin) at local (x, y): one per level there, read off the lattice points
@@ -1580,7 +1588,7 @@ class Pass:
             held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
         forced = refused_round(self.refused_from, i, j, t["meta"]) if self.refused_from else None
         ribbons = tram_ribbons.ribbons(self.tile_of, i, j, self.scan_at) if self.ribbons and self.scan_at is not None else None
-        rails = rail_ribbons.ribbons(self.tile_of, i, j, self.scan_at, self.decks_at) if self.rail_ribbons and self.scan_at is not None else None
+        rails = rail_ribbons.ribbons(self.tile_of, i, j, self.rail_ground, self.decks_at) if self.rail_ribbons and self.scan_at is not None else None
         roads = None
         if self.road_ribbons and self.scan_at is not None:
             decks = (held_at or {}).get("decks")

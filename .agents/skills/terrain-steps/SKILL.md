@@ -116,7 +116,13 @@ worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
 
        uv run tin_tiles.py praha --data /tmp/w --tiles 17_57,18_57,…,19_59 --work /tmp/w-tin
 
-   or delete the window's `*.tin.bin.gz` to compare the lattices alone. `t.follow`'s `kink` is the
+   Beyond the city survey both builds fill missing samples from ČÚZK DMR 5G
+   (`--no-dmr-gaps` reproduces the older extrapolation). When elevations change,
+   regenerate `railReach` and `bridgeTracks` from the new mesh's `rail-heights`
+   before reviewing trains. Check joins within the rebuilt group separately
+   from its rim, where old ground can be many metres off.
+
+   Alternatively, delete the window's `*.tin.bin.gz` to compare the lattices alone. `t.follow`'s `kink` is the
    drive's measure of a step or a dip. Don't put a copy of the map under `public/`:
    51,000 new files there stalled the shared dev server for many minutes.
 

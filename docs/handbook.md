@@ -2727,6 +2727,15 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Terrain.** IPR's bare-earth model on a 4 m grid per tile: the ground, buildings,
   walls, trees, cars, people, trams and the camera sit at their real height, cars
   pitch, roll and roll downhill, and the ground is hill-shaded.
+  Missing samples after the city survey and optional LiDAR come from ČÚZK DMR 5G.
+  The first build downloads the required 4 km blocks at 2 m spacing into
+  `pipeline/.cache/dmr5g`. Each block overlaps its neighbours by a sample on
+  either side for interpolation. Use `--no-dmr-gaps` with `ipr_terrain.py` or
+  `window.py` to reproduce the older extrapolation offline. Rebuild adjacent
+  tiles together when switching sources to avoid steps along the old map.
+  Railway profiles use the terrain lattice where the city scan ends, skipping
+  terraces and water. At level crossings, paired through tracks keep their
+  crossing panels and kerb openings even on flat ground.
   On exposed carriageways the terrain mesh also checks short dips against the 2023 LiDAR.
   Where the road on both sides meets the scan and the scan follows a smooth grade
   through the dip, the mesh uses the scanned surface across the affected lanes.

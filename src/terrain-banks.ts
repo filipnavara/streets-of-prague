@@ -1043,7 +1043,7 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     if (paths.length) fit.floors = [...(fit.floors ?? []), ...paths];
   }
   if (tile.rails?.length) fit.railEnds = railEnds(tile.rails, mesh.box, sample, ref);
-  if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref);
+  if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref, tile.drive);
   if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
   return fit;
 }

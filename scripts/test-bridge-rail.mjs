@@ -24,6 +24,16 @@ test('a short road bridge requires a measured cutting and a single exposed track
     assert.deepEqual(cut(lines),[]);
 });
 
+test('a level double-track crossing keeps panels and kerb cuts on flat ground', () => {
+  const pair = [track([[0,58],[120,58]]),track([[120,62],[0,62]])];
+  const road = {pts:[[51,0],[51,120]]};
+  const fit = roads => railBed(pair,box,()=>4,180,roads);
+  assert.ok(fit([road]));
+  assert.equal(fit([{...road,bridge:true}]),undefined);
+  assert.equal(fit([{...road,tunnel:true}]),undefined);
+  assert.equal(fit([{pts:[[51,0],[51,40]]}]),undefined);
+});
+
 test('through tracks share crossfall and meet across a tile cut, including reversed lines', () => {
   const read = (x,y) => 20+.01*x+.2*(y-60);
   const sides = [0,120].map(a => {

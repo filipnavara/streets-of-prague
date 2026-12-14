@@ -85,6 +85,7 @@ def main():
     ap.add_argument("lon", type=float)
     ap.add_argument("--npz", type=Path)
     ap.add_argument("--data", type=Path, help="a map folder for the offline checks (see above)")
+    ap.add_argument("--no-dmr-gaps", action="store_true", help="use the legacy extrapolated terrain outside IPR coverage")
     ap.add_argument("--tiles", type=int, default=2, help="tiles either side of the place's own")
     ap.add_argument("--no-rail-grade", action="store_true")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=value")
@@ -224,6 +225,9 @@ def main():
             view = arr[b0 - cj:b1 - cj + 1, a0 - ci:a1 - ci + 1]
             ok = ~np.isnan(part)
             view[ok] = part[ok]
+    if not args.no_dmr_gaps:
+        count, _ = ipr_terrain.dmr5g.fill_missing(tiles, local, gx0, gy0, step)
+        print(f"  DMR 5G filled {count:,} missing heights")
     unknown = {k: np.isnan(arr) for k, arr in tiles.items() if np.isnan(arr).any()}
     ipr_terrain.fill_gaps(tiles, N, T, step)
     bare = {k: arr.copy() for k, arr in tiles.items()}

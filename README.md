@@ -118,6 +118,7 @@ libraries to `dist/licenses.txt`.
 - Unmapped ground: orthophotos and the digital surface model ©
   [IPR Praha](https://geoportalpraha.cz/), CC BY 4.0; older surface model DMP 1G ©
   [ČÚZK](https://geoportal.cuzk.cz/), CC BY 4.0.
+- Terrain beyond the city survey uses resampled [DMR 5G © ČÚZK](https://geoportal.cuzk.gov.cz/Default.aspx?lng=CZ&mapid=8&menu=302&metadataID=CZ-CUZK-DMR5G-V&mode=TextMeta&side=vyskopis), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Tram sounds: [Freesound](https://freesound.org), nearly all CC0; the motor's whine is
   [tramvaj nova prujezd nabrezi MS](https://freesound.org/s/621068/) by ozvuk,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

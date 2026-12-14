@@ -1,3 +1,4 @@
+import { segDist } from '../network.ts';
 import type { Bounds, Point2, Polygons } from './geo.ts';
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
@@ -22,7 +23,7 @@ function chain(pts: Point2[]) {
 // Two through tracks share a formation. Follow its longitudinal curve
 // instead of projecting the two rails independently onto a hillside.
 // Require a consistent pair all the way through, excluding yards and forks.
-export function railBed(lines: Line[], box: Bounds, read: Read, ref: number) {
+export function railBed(lines: Line[], box: Bounds, read: Read, ref: number, roads: Line[] = []) {
   const tracks = lines.filter(e => e.kind === 'rail');
   if (tracks.length !== 2 || tracks.some(e => e.level || e.bridge || e.tunnel || e.pts.length < 2)) return;
   const [a,b] = tracks.map(e => e.pts);
@@ -41,7 +42,11 @@ export function railBed(lines: Line[], box: Bounds, read: Read, ref: number) {
     if (Math.abs(h-k)>.4) tilted++;
     posts.push({x:(p[0]+q[0])/2,y:(p[1]+q[1])/2,z:(h+k)/2+ref,half:width/2+1.6});
   }
-  if (tilted < n/5) return;
+  // Level crossings need flush panels and a break in the kerb even
+  // where the surveyed bed already has little crossfall. Posts are
+  // at most 2 m apart, so a crossing passes within 1 m of one.
+  if (tilted < n/5 && !roads.some(e => !e.level && !e.bridge && !e.tunnel &&
+    e.pts.some((q,i) => i && posts.some(p => segDist(p.x,p.y,e.pts[i-1],q) <= 1)))) return;
   // Extend the chord at each end while smoothing, so a tile edge
   // doesn't introduce a flat spot. Both neighbours keep the same end.
   const smooth = posts.map((p,i) => {
