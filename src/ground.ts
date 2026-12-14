@@ -1282,21 +1282,30 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   };
   const bored = levels.flatMap((l, k) => l.kind === 'bridge' ? [] : [{
     level: l.level, on: onPolygons(l.polys), height: l.height, reach: reach(l.polys),
-    ends: (paintOn.get(k) ?? []).flatMap(e => e.pts.length ? [e.pts[0], e.pts.at(-1)!] : []),
+    ends: (paintOn.get(k) ?? []).flatMap(e => e.pts.length > 1 ? [
+      { at: e.pts[0], next: e.pts[1], width: e.width },
+      { at: e.pts.at(-1)!, next: e.pts.at(-2)!, width: e.width },
+    ] : []),
   }]);
   const sharedBore = (level: number, H: HeightAt) => {
     const own = bored.find(o => o.level === level)!;
-    // At an actual road merge both carriageways stay open. Only omit
-    // walls inside the other floor, keeping the outer lining intact.
+    // Where a carriageway changes level, the two floor outlines can stop
+    // just short of each other. Keep the full width of the connecting street
+    // open through that seam. Never open a parallel bore or a crossing above.
     const others = bored.filter(o => o !== own).map(o => ({
-      o, joins: own.ends.some(([x, y]) => o.ends.some(([u, v]) => x === u && y === v)),
-    })).filter(({ o, joins }) => joins || o.reach > own.reach);
+      o, joins: o.ends.filter(({ at: [x, y] }) => own.ends.some(({ at: [u, v] }) => x === u && y === v)),
+    })).filter(({ o, joins }) => joins.length || o.reach > own.reach);
+    const opening = ({ at: [u, v], next: [a, b], width }: typeof own.ends[number], x: number, y: number) => {
+      const dx = a - u, dy = b - v, length = Math.hypot(dx, dy);
+      return length > .01 && Math.abs((x - u) * dx + (y - v) * dy) <= SHARED_REACH * length &&
+        Math.abs((x - u) * dy - (y - v) * dx) < width / 2 * length;
+    };
     // Within SHARED_REACH of its floor, too: the stubs just outside its edge showed
     // through the gap the larger level's lining leaves where a gallery joins it.
     const near = (o: typeof own, x: number, y: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
       .some(([dx, dy]) => o.on(x + dx * SHARED_REACH, y + dy * SHARED_REACH));
     return others.length ? (x: number, y: number) => others.some(({ o, joins }) =>
-      (joins ? o.on(x, y) : near(o, x, y)) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
+      (joins.length ? o.on(x, y) || joins.some(e => opening(e, x, y)) : near(o, x, y)) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
   };
   try {
     levels.forEach((l, k) => {
@@ -1641,6 +1650,9 @@ function byLine(x: number, y: number, pts: Point2[], within: number) {
 export const endsOn = (pts: Point2[], a: Point2, b: Point2) => byLine(a[0], a[1], pts, RAIL_SAME) && byLine(b[0], b[1], pts, RAIL_SAME);
 export function staysOn(pts: Point2[], x: number, y: number, dx: number, dy: number) {
   const len = Math.hypot(dx, dy);
+  // At a turnout the next track can diverge immediately from the common
+  // endpoint. The caller has already checked the direction of the two rails.
+  if (pts.length && [pts[0], pts.at(-1)!].some(([u, v]) => Math.hypot(u - x, v - y) < .05)) return true;
   return !len || [RAIL_STAYS, -RAIL_STAYS].every((o) => byLine(x + (dx / len) * o, y + (dy / len) * o, pts, RAIL_STAYS_BY));
 }
 

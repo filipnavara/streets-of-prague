@@ -854,6 +854,7 @@ def put_together(area: str, strict=False) -> dict:
                 t["deckRails"] = on_levels.rails(k, t["rails"], t["roads"], heights=reach)
                 # (And the railway tunnels' tracks on their levels, structures.rail_tunnel_pieces.)
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach) + below_ground
+                reach.platform_roofs(k, t["buildings"], t["bridgeTracks"])
             # (The game doesn't read a track's bridge tag: only deckRails above need it.)
             t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
             # (And the ground under those decks without the street's own surfaces, now its

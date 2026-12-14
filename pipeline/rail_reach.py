@@ -130,6 +130,35 @@ class RailReach(TileHeights):
         self.on_levels, self._decks = on_levels, {}
         self.bridged = STRtree([LineString(p) for p in bridged]) if bridged else None
 
+    def platform_roofs(self, k, buildings, tracks):
+        """Open long platform canopies beside elevated tracks. The renderer
+        extrudes from the lowest corner of the footprint, which can be down
+        in the street under the viaduct. Measure the canopy from rail level."""
+        if self.tree is None or not tracks:
+            return
+        decks = [(t["level"], LineString(t["pts"])) for t in tracks if t["level"] > 0 and len(t["pts"]) > 1]
+        for b in buildings:
+            if (b["kind"] != "roof" or not b.get("noIpr") or b.get("minh")
+                    or b.get("shelter") or not 3.5 <= b["h"] <= 8):
+                continue
+            roof = shapely.Polygon(b["rings"][0]).buffer(0)
+            length = roof.length / 2
+            if length < 25 or roof.area > 10 * length:
+                continue
+            # A track parallel to most of its length, not one crossing it.
+            near = roof.buffer(5)
+            if not any(self.lines[i].intersection(near).length >= .75 * length for i in self.tree.query(near)):
+                continue
+            deck = min(decks, key=lambda pair: pair[1].distance(roof), default=None)
+            if not deck or deck[1].distance(roof) > 4:
+                continue
+            point = shapely.shortest_line(deck[1], roof).coords[0]
+            rail = self.level_height(k, deck[0], *point)
+            base = min(self.ground(x, y) for x, y in b["rings"][0])
+            if rail is not None and 1 < rail - base < 15:
+                b["h"] = round(b["h"] + rail - base, 2)
+                b["minh"] = round(b["h"] - .3, 2)
+
     def deck(self, x, y, d=None):
         """The height of the bridge a track at x, y heading `d` (a unit vector) is on (m a.s.l.),
         or None. Only one it runs along, as the game has it (src/ground.ts, builtGround): the
@@ -163,7 +192,9 @@ class RailReach(TileHeights):
                 # (And it stays on it STAYS further on and back, or the stretch ends there: a yard's track passing under a
                 # flyover at 22 degrees is along it by the angle, and Vršovice's were carried
                 # 8 m up to the flyover's deck from the next tile.)
-                if not all(_by(line, x + o * d[0], y + o * d[1]) for o in (STAYS, -STAYS)):
+                # A switch can diverge right at the shared end (ground.ts staysOn).
+                joint = min(s, line.length - s) < .05 and line.distance(p) < .05
+                if not joint and not all(_by(line, x + o * d[0], y + o * d[1]) for o in (STAYS, -STAYS)):
                     continue
             return self.level_height(k, level, x, y)
         return None

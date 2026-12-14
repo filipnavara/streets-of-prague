@@ -270,6 +270,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     drivable = []  # every car way as the road it covers, to keep inferred parking off it
     below = []  # (outline, orientation) of car parks under the streets (layer < 0)
     service = []  # those of them that aren't streets: they run through blocks of gardens
+    wall_buildings = []  # wall polygons also mapped as buildings, for short gateways
     maybe = []  # ways that are passages if they run through buildings (passage_tags)
     tunnel_lines = []  # the ways in tunnels, which the map leaves out: what runs under a street's roof (_roofs)
     waterways = []
@@ -330,6 +331,8 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             if cut:
                 g = g.difference(roofed)
                 cut_by_streets += 1
+            if col(row, "barrier") in ("wall", "city_wall") or col(row, "historic") == "castle_wall":
+                wall_buildings.extend(_polys(g))
             for poly in _polys(g):
                 # (Nor the slivers and scraps a cut leaves at a kerb or between streets.)
                 if poly.area < 4 or (cut and (poly.area < ROOF_SCRAP or poly.buffer(-1.0).is_empty)):
@@ -392,8 +395,9 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                 square_ways.extend((ls, _square_surface(col(row, "surface"))) for ls in _lines(g.intersection(clip)))
             width = road_width(hw, _float(col(row, "width")), _float(col(row, "lanes")))
             passage = passage_tags(hw, lambda k: col(row, k))
-            if passage == "maybe":
-                maybe.append((row, g, hw, width))  # decided once all the buildings are in
+            gate = gate_candidate(hw, g, lambda k: col(row, k))
+            if passage == "maybe" or gate:
+                maybe.append((row, g, hw, width, gate))  # decided once all the buildings are in
                 continue
             if passage:
                 add_passage(g, hw, width)
@@ -504,10 +508,16 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
             crowded = g.intersection(unary_union([shapes[k] for k in hits]).buffer(TRAM_PASSAGE / 2))
             if crowded.length >= 1:
                 add_passage(g.intersection(crowded.buffer(TRAM_REACH)), "tram", TRAM_PASSAGE)
-        for row, g, hw, width in maybe:
-            hits = btree.query(g, predicate="intersects")
-            inside = unary_union([shapes[k] for k in hits]).intersection(g).length if len(hits) else 0
-            if inside >= (min(ARCADE, INSIDE * g.length) if col(row, "covered") == "arcade" else INSIDE * g.length):
+        for row, g, hw, width, gate in maybe:
+            if gate:
+                # A wall can be much thinner than the way through it. Require a
+                # complete crossing, not a tunnel ending in or grazing a building.
+                through = any(g.crosses(wall) and g.boundary.disjoint(wall) for wall in wall_buildings)
+            else:
+                hits = btree.query(g, predicate="intersects")
+                inside = unary_union([shapes[k] for k in hits]).intersection(g).length if len(hits) else 0
+                through = inside >= (min(ARCADE, INSIDE * g.length) if col(row, "covered") == "arcade" else INSIDE * g.length)
+            if through:
                 add_passage(g, hw, width)
                 if row["element"] == "way":
                     ground_ways.add(int(row["id"]))
@@ -979,6 +989,14 @@ def basement_passage(tags, way_id=None):
     elif tags.get("highway") not in ("footway", "pedestrian", "corridor", "path", "steps"):
         return False
     return tags.get("indoor") == "yes" and all(_below(level) for level in str(tags.get("level", "")).split(";"))
+
+
+def gate_candidate(hw, line, get):
+    """A short pedestrian tunnel under a wall, with both ends at street level."""
+    return (hw in ("footway", "path", "pedestrian") and line.length <= 8
+            and get("tunnel") == "yes" and _float(get("layer")) == -1
+            and not get("covered") and not get("indoor") and get("location") != "underground"
+            and str(get("level") or "0").strip() == "0")
 
 
 def passage_tags(hw, get):

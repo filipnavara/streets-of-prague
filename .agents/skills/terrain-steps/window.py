@@ -268,16 +268,18 @@ def main():
     if rail_lines and not args.no_rail_grade:
         print(f"  railway formation: {rail_grade.formation(tiles, N, step, gx0, gy0, rail_lines, labels, rail_bridges, outlines, rail_ways, list(streets.values()))}")
     found, steep, way_levels, rail_levels = {}, {}, [], []
+    bridge_pieces, plazas = [], []
     if not args.no_bridges:
-        bridge_pieces = []
-        track_scan = ipr_terrain.agreed_scans(local) if args.survey_scan else None  # (as ipr_terrain)
+        scans = ipr_terrain.elevation_scans(local, ipr_lidar.CACHE) if args.survey_scan else None
+        track_scan = ipr_terrain.agreed_scans(local, scans=scans) if scans else None  # (as ipr_terrain)
         found = structures.build(ways, structures.layered_outlines(outlines, raised), roads,
                                  ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels), local, tiles, N, T, step, gx0, gy0, boxes,
                                  way_levels=way_levels, ramps_out=steep, streets=[line for line, _ in streets.values()],
                                  floors=ipr_terrain.drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels, trams=tram_rails, pieces_out=bridge_pieces,
                                  tops=structures.terrace_polygons(terraces),
-                                 scan=ipr_terrain.agreed_scans(local) if args.scan_deck_ends else None,
+                                 scan=ipr_terrain.agreed_scans(local, scans=scans) if args.scan_deck_ends else None, scans=scans,
                                  track_scan=track_scan, rail_tunnels=rail_ways, deck_tracks=deck_tracks)
+        plazas = [p for p in bridge_pieces if p.plaza_lanes is not None]
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         street_pads = structures.pads(ways, list(streets.values()), ground=ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels))
         merged_tracks = shapely.line_merge(unary_union(tram_rails)) if tram_rails else None  # (trams only, as ipr_terrain)
@@ -312,7 +314,7 @@ def main():
             lattice_at = ipr_terrain.sampler(tiles, N, T, step, gx0, gy0, labels)
             aloft = lambda xs, ys: lattice_at(xs, ys) - scan_at(xs, ys) > ipr_terrain.DECK_DEPTH
             keep, ends = ipr_terrain.deck_ends(ways, ground_edges.values(), aloft)
-            opened = ipr_terrain.under_decks(tiles, labels, terraces, found, scan_at, N, T, step, gx0, gy0, keep, ends)
+            opened = ipr_terrain.under_decks(tiles, labels, terraces, found, scan_at, N, T, step, gx0, gy0, keep, ends, plazas)
             print(f"  ground lowered to the LiDAR's under bridges at {opened} points")
 
     if args.npz:
@@ -337,12 +339,12 @@ def main():
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.step_lines_scan or args.wall_walk else None,
                   args.wall_walk, ids, soft,
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if step_lines.STRAIGHT_CROWN else None,
-                  way_levels, tile_rails, rail_levels, ground_rails)
+                  way_levels, tile_rails, rail_levels, ground_rails, plazas)
     print(f"{len(tiles)} tiles round {ti}_{tj} in {time.perf_counter() - started:.0f} s")
 
 
 def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, channels, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None,
-              way_levels=(), tile_rails=None, rail_levels=None, ground_rails=None):
+              way_levels=(), tile_rails=None, rail_levels=None, ground_rails=None, plazas=()):
     """A map folder for the offline checks: the window's tiles as built here (their
     heights and labels, bridge and tunnel levels, terraces and step lines, as
     ipr_terrain.main and layers.assemble write them), and a ring of tiles round them and
@@ -410,6 +412,13 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, cha
                 (out / "tiles" / f"{k}.levels.bin.gz").write_bytes(gzip.compress(b"".join(fine(h) for _, _, h, _ in found[(i, j)]), 1))
                 t["structures"] = [{"level": lv, "kind": kind, "polys": polys, **({"ramps": steep[(i, j)][lv]} if steep.get((i, j), {}).get(lv) else {})}
                                    for lv, kind, _, polys in found[(i, j)]]
+                structures.plaza_surfaces(t["structures"], plazas, boxes[(i, j)])
+            # The built map still has tunnel flags at streets newly open on the ground.
+            for p in plazas:
+                for e in (t.get("drive") or []) + (t.get("walk") or []):
+                    if e.get("tunnel") and len(e["pts"]) > 1 and p.shape.covers(LineString(e["pts"])):
+                        for field in ("level", "levels", "tunnel"):
+                            e.pop(field, None)
             # A different tunnel grouping can change the floor of a path
             # even if the tile still lists the same set of levels.
             if on_levels is not None:
