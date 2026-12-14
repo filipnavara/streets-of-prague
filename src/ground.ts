@@ -8,14 +8,14 @@ import { intersection } from 'polyclip-ts';
 import type { BoxPass } from './deck-approach.ts';
 import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
-import { railClearance, tunnelClearance, tunnelInterior } from './map/tunnelInterior.ts';
+import { RAIL_SPRING, railClearance, tunnelClearance, tunnelInterior } from './map/tunnelInterior.ts';
 import * as THREE from 'three';
 import { onPolygons, signedArea } from './map/geo.ts';
 import { WATER } from './terrain.ts';
 import { roadProfileBounds } from './roadProfiles.ts';
 import type { RoadProfile } from './roadProfiles.ts';
 import { STONE_REPEAT, STONE_TOP, stoneFoot } from './map/wallPanels.ts';
-import { stepSides, RAIL_GAP } from './stepEdges.ts';
+import { BOUNDARY_PROBE, stepSides, RAIL_GAP } from './stepEdges.ts';
 import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
 import { steepGround } from './terrain-banks.ts';
@@ -692,11 +692,11 @@ const WALL_MIN = 0.03; // m: a step lower than this gets no wall
 // (map/tunnelInterior.ts), and only the lintel above is drawn. Set with the steps:
 // the tunnel's floor and opening at a point of a wall running (ux, uy).
 const DOOR_H = 4.4, DOOR_FOOT = 1.5, DOOR_ACROSS = 0.42; // m, m, cosine
-let doorAt: ((x: number, y: number, ux: number, uy: number) => { rail: boolean; reveal?: boolean; floor: number; height: number; wx: number; wy: number; arch?: (d: number) => { height: number; radial: number } } | undefined) | null = null;
+let doorAt: ((x: number, y: number, ux: number, uy: number, foot?: number) => { rail: boolean; reveal?: boolean; floor: number; height: number; wx: number; wy: number; arch?: (d: number) => { height: number; radial: number } } | undefined) | null = null;
 // The openings themselves, as the tunnel's dark (DOOR_DARK), for the views from above
 // (`aboveOnly`): there the tunnel isn't drawn behind them and they showed the sky.
 const DOOR_DARK = '#1e1f21';
-type DoorPanels = { rim: ReturnType<typeof quads>; dark: ReturnType<typeof quads>; frame: ReturnType<typeof quads>; uv: number[] };
+type DoorPanels = { railEnds: Point2[]; rim: ReturnType<typeof quads>; dark: ReturnType<typeof quads>; frame: ReturnType<typeof quads>; uv: number[] };
 let doorFill: DoorPanels | null = null;
 
 function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
@@ -705,11 +705,13 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
     ways: edges.filter((e) => e.tunnel && (e.level === undefined || e.level === l.level)),
   })).filter((t) => t.ways.length);
   if (!tunnels.length) return null;
-  return (x, y, ux, uy) => {
+  return (x, y, ux, uy, foot = -Infinity) => {
     for (const t of tunnels) {
       if (!t.on(x, y)) continue;
       const floor = t.height(x, y);
-      if (Number.isNaN(floor)) continue;
+      // Overlapping bores at Vítkov: a lower track cannot open a
+      // portal in a wall whose foot is several metres above it.
+      if (Number.isNaN(floor) || floor < foot - RAIL_SPRING) continue;
       // The tunnel's way where it passes nearest: a wall along it is the cutting's side, not its mouth.
       let best = Infinity, wx = 0, wy = 0, rail = false;
       for (const { pts, rail: isRail } of t.ways) {
@@ -784,6 +786,136 @@ function cutAtSteps(pos: number[], idx: number[], extra: number[] | null, at: (x
   return cut;
 }
 
+// The retaining wall replaces the vertical part of a terrain step.
+// Where two surveyed edges differ by millimetres, the base can still
+// contain a near-vertical sliver between them. The depth pass lowers it
+// into the opening, punching a dotted line through the arch and track.
+function removePortalSlivers(g: GroundGeometry, ends: Point2[]) {
+  const { position: p, index } = g;
+  let kept = 0;
+  for (let i = 0; i < index.length; i += 3) {
+    const a = 3 * index[i], b = 3 * index[i + 1], c = 3 * index[i + 2];
+    const rise = Math.max(p[a+1], p[b+1], p[c+1]) - Math.min(p[a+1], p[b+1], p[c+1]);
+    if (rise > .5) {
+      const x = p[a], z = p[a+2], u = p[b] - x, v = p[b+2] - z, s = p[c] - x, t = p[c+2] - z;
+      const span = Math.max(Math.hypot(u, v), Math.hypot(s, t), Math.hypot(u-s, v-t));
+      if (Math.abs(u*t - v*s) <= span * .003 && ends.some(q => Math.hypot(x - q[0], z + q[1]) < 16)) continue;
+    }
+    index[kept++] = index[i];
+    index[kept++] = index[i+1];
+    index[kept++] = index[i+2];
+  }
+  if (kept < index.length) g.index = index.slice(0, kept);
+}
+
+// A terrace can start beside another mid-panel, or overlap it by a
+// millimetre. Split exactly where either probe in stepSides.boundary
+// crosses the neighbouring outline, before deciding who owns each piece.
+function wallTransitions(a: Point2, b: Point2, stations: number[]) {
+  if (!stepIndex) return;
+  const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+  const d = BOUNDARY_PROBE;
+  const near = stepIndex.near(Math.min(a[0], b[0]) - d, Math.min(a[1], b[1]) - d,
+    Math.max(a[0], b[0]) + d, Math.max(a[1], b[1]) + d);
+  const count = stations.length;
+  for (const s of near) {
+    const sx = s.b[0] - s.a[0], sy = s.b[1] - s.a[1], cross = dx * sy - dy * sx;
+    if (Math.abs(cross) < 1e-10) continue;
+    for (const side of [-d, d]) {
+      const px = s.a[0] - a[0] + side * dy / length, py = s.a[1] - a[1] - side * dx / length;
+      const t = (px * sy - py * sx) / cross, u = (px * dy - py * dx) / cross;
+      if (u >= 0 && u <= 1 && t > 0 && t < 1) stations.push(t);
+    }
+  }
+  if (stations.length > count) stations.sort((a, b) => a - b);
+}
+
+// Sweep the stone course from the actual stepped wall to a single
+// vertical plane across the track. Returns running along the tracks
+// therefore have depth but do not introduce a step in the front arch.
+interface ArchEdge {
+  a: number[];
+  b: number[];
+  normal: number[];
+  reveal: boolean;
+  floor: number;
+  radial: [number, number];
+  base: [number[], number[]];
+}
+function portalStone(edges: ArchEdge[], rim: ReturnType<typeof quads>) {
+  const links = new Map<string, ArchEdge[]>();
+  const key = (p: number[]) => p.join(',');
+  for (const edge of edges) for (const p of [edge.a, edge.b]) {
+    const at = key(p);
+    if (!links.has(at)) links.set(at, []);
+    links.get(at)!.push(edge);
+  }
+  const seen = new Set<ArchEdge>();
+  for (const seed of edges) {
+    if (seen.has(seed) || seed.reveal) continue;
+    const run = [seed];
+    seen.add(seed);
+    let dx = 0, dz = 0;
+    for (const e of run) {
+      if (!e.reveal) {
+        const length = Math.hypot(e.b[0] - e.a[0], e.b[2] - e.a[2]);
+        dx += length * e.normal[0];
+        dz += length * e.normal[2];
+      }
+      for (const p of [e.a, e.b]) for (const next of links.get(key(p))!) {
+        if (seen.has(next) || Math.abs(next.floor - seed.floor) > 1) continue;
+        seen.add(next);
+        run.push(next);
+      }
+    }
+    const length = Math.hypot(dx, dz);
+    if (length < .01) continue;
+    const nx = dx / length, nz = dz / length, normal = [nx, 0, nz];
+    const along = (p: number[]) => nx * p[0] + nz * p[2];
+    const across = (p: number[]) => -nz * p[0] + nx * p[2];
+    const ends = run.flatMap(e => [e.a, e.b]);
+    const front = Math.max(...ends.map(along)) + .16;
+    const lo = Math.min(...ends.map(across)), hi = Math.max(...ends.map(across));
+    const width = hi - lo + .24;
+    const full = width >= 4 && width <= 12;
+    const shift = (p: number[], d: number, s: number, h: number) =>
+      [p[0] + nx * d - nz * s, h, p[2] + nz * d + nx * s];
+    const sections = new Map<string, { inner: number[]; outer: number[]; back: number[] }>();
+    function section(e: ArchEdge, i: 0 | 1) {
+      const p = i ? e.b : e.a, id = key(p);
+      const known = sections.get(id);
+      if (known) return known;
+      const t = (across(p) - lo + .12) / width;
+      const radial = full ? 2 * t - 1 : (2 * t < 1 ? -1 : 1) * Math.abs(e.radial[i]);
+      const h = full ? seed.floor + railClearance(width, t) - .12 : p[1];
+      const rise = .42 * Math.sqrt(Math.max(0, 1 - radial * radial));
+      const d = front - along(p);
+      const inner = shift(p, d, 0, h), outer = shift(p, d, .42 * radial, h + rise);
+      const back = shift(p, 0, .42 * radial, p[1] + rise);
+      const tip = links.get(id)!.length === 1;
+      if (tip && Math.abs(radial) > .9) {
+        const z = Math.min(e.floor, e.base[i][1]), foot = shift(p, 0, .42 * radial, z);
+        const a = shift(p, d, 0, z), b = shift(p, d, .42 * radial, z);
+        const side = [nz * radial, 0, -nx * radial];
+        rim.quad(a, inner, outer, b, normal);
+        rim.quad(shift(p, 0, 0, z), p, inner, a, side);
+        rim.quad(foot, back, outer, b, side.map(v => -v));
+      } else if (tip) {
+        rim.quad(p, inner, outer, back, [nz * radial, 0, -nx * radial]);
+      }
+      const result = { inner, outer, back };
+      sections.set(id, result);
+      return result;
+    }
+    for (const e of run) {
+      const a = section(e, 0), b = section(e, 1);
+      rim.quad(a.inner, b.inner, b.outer, a.outer, normal);
+      rim.quad(e.a, e.b, b.inner, a.inner, [0, -1, 0]);
+      rim.quad(a.back, b.back, b.outer, a.outer, [0, 1, 0]);
+    }
+  }
+}
+
 // The walls at the steps: along the outlines of the water and the terraces, between the
 // heights of the ground on either side (a quay wall, a retaining wall; a natural bank is
 // hardly a step), facing the lower side. Stone along the water, concrete on land.
@@ -791,6 +923,32 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
   const wet = quads(), dry = quads(), H = groundHeight, sides = terraceSides;
   const wetUV: number[] = [], dryUV: number[] = [];
   if (!H || !sides) return { quay: polygons([]), dry: polygons([]) };
+  const trim: ArchEdge[] = [];
+  // The neighbouring panels may sample different grades or use different
+  // guide tracks. Give their common vertical edge exactly one crown height.
+  const crowns = new Map<string, number>();
+  function crown(p: number[], h: number, floor: number) {
+    const key = p.join(',');
+    const known = crowns.get(key);
+    if (known !== undefined && Math.abs(known - h) < .5 && known > floor) return known;
+    crowns.set(key, h);
+    return h;
+  }
+  // Snap only corresponding wall samples within the survey rounding
+  // error. The height and ownership probes still use the original line.
+  const corners = new Map<string, Point2>();
+  function weld(p: number[]) {
+    const x = Math.round(p[0] / .003), y = Math.round(p[1] / .003);
+    for (let i = x - 1; i <= x + 1; i++) for (let j = y - 1; j <= y + 1; j++) {
+      const q = corners.get(i + ',' + j);
+      if (q && Math.hypot(p[0] - q[0], p[1] - q[1]) < .003) {
+        p[0] = q[0];
+        p[1] = q[1];
+        return;
+      }
+    }
+    corners.set(x + ',' + y, [p[0], p[1]]);
+  }
   for (const [o, pts] of lines.entries()) {
     let station = 0;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -802,13 +960,20 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
       // Projecting along each panel's normal makes joints jump at bends.
       const start = station;
       station += len;
+      const nearRail = doorFill?.railEnds.some(p => segDist(p[0], p[1], a, b) < 16);
       let stations = stepIndex?.stations(a, b);
       // A jamb can fall between two ground samples. Split the panel at
       // that point instead of rounding the opening to the nearest sample.
       if (doorAt) {
-        const open = (t: number) => !!doorAt!(a[0] + dx * t, a[1] + dy * t, dx / len, dy / len);
+        const open = (t: number) => {
+          const x = a[0] + dx * t, y = a[1] + dy * t;
+          const face = nearRail && sides.boundary(owners[o], x, y, nx, ny);
+          const foot = face ? Math.min(H(x, y, face.left), H(x, y, face.right)) : undefined;
+          return !!doorAt!(x, y, dx / len, dy / len, foot);
+        };
         const pieces = Math.max(1, Math.ceil(len / STEP_FINE));
         stations ??= Array.from({ length: pieces + 1 }, (_, j) => j / pieces);
+        if (nearRail) wallTransitions(a, b, stations);
         for (let j = stations.length - 1; j > 0; j--) {
           let lo = stations[j - 1], hi = stations[j];
           const before = open(lo);
@@ -848,19 +1013,30 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         const quay = left === WATER || right === WATER;
         let p0 = Math.min(pl, pr), r0 = Math.min(rl, rr);
         const p1 = Math.max(pl, pr), r1 = Math.max(rl, rr);
-        const door = doorAt?.((p[0] + r[0]) / 2, (p[1] + r[1]) / 2, dx / len, dy / len);
+        const door = doorAt?.(mx, my, dx / len, dy / len, (p0 + r0) / 2);
+        if (nearRail && !quay) {
+          weld(p);
+          weld(r);
+          if (p[0] === r[0] && p[1] === r[1]) continue;
+        }
         // A rail portal can open onto a bridge above the street. Keep
         // the abutment below the track and the lintel above it.
         if (door?.rail && door.floor - (p0 + r0) / 2 >= DOOR_FOOT && door.floor < (p1 + r1) / 2 - DOOR_FOOT) {
           panel(p0, r0, door.floor, door.floor, doorFill);
           p0 = r0 = door.floor;
         }
-        const open = door && Math.abs(door.floor - (p0 + r0) / 2) < DOOR_FOOT;
+        // A bank can cover part of the upright jamb at the far side
+        // of a skew mouth. Carry the arch to the edge of the bore.
+        const open = door && Math.abs(door.floor - (p0 + r0) / 2) < (door.arch ? RAIL_SPRING : DOOR_FOOT);
         if (open) {
           const pd = p0, rd = r0;
           const half = (v - u) * len / 2;
           p0 = Math.min(p1, Math.max(p0, door.floor + (door.arch?.(-half).height ?? door.height)));
           r0 = Math.min(r1, Math.max(r0, door.floor + (door.arch?.(half).height ?? door.height)));
+          if (door.arch && p1 - p0 > .45 && r1 - r0 > .45) {
+            p0 = crown(p, p0, pd);
+            r0 = crown(r, r0, rd);
+          }
           if (doorFill && (p0 > pd || r0 > rd)) {
             const out = pl + rl < pr + rr ? 1 : -1, normal = [nx * out, 0, -ny * out];
             const D0 = [p[0], pd, -p[1]], D1 = [p[0], p0, -p[1]], E0 = [r[0], rd, -r[1]], E1 = [r[0], r0, -r[1]];
@@ -879,28 +1055,13 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
               // A projecting stone course follows the vault and turns down
               // at the jambs. Leave it off where the bank cuts the crown.
               if (p1 - p0 > .45 && r1 - r0 > .45) {
-                const rim = doorFill.rim;
-                const front = (p: number[]) => p.map((c, i) => c + normal[i] * .16);
-                const outer = (p: number[], s: number) =>
-                  [p[0] + s * dx / len * .42, p[1] + .42 * Math.sqrt(Math.max(0, 1 - s*s)), p[2] - s * dy / len * .42];
-                const ld = door.reveal ? 0 : door.arch(-half).radial, rd = door.reveal ? 0 : door.arch(half).radial;
-                const d = outer(D1, ld), e = outer(E1, rd);
-                rim.quad(front(D1), front(E1), front(e), front(d), normal);
-                rim.quad(D1, E1, front(E1), front(D1), [0, -1, 0]);
-                rim.quad(d, e, front(e), front(d), [0, 1, 0]);
-                for (const [base, top, edge, sign] of [[D0, D1, d, -1], [E0, E1, e, 1]] as const) {
-                  const ux = sign * dx / len, uy = sign * dy / len;
-                  if (door.reveal || doorAt?.(base[0] + ux * .01, -base[2] + uy * .01, ux, uy)) continue;
-                  const foot = [edge[0], base[1], edge[2]];
-                  rim.quad(front(base), front(top), front(edge), front(foot), normal);
-                  rim.quad(base, top, front(top), front(base), [-ux, 0, uy]);
-                  rim.quad(foot, edge, front(edge), front(foot), [ux, 0, -uy]);
-                }
+                trim.push({ a: D1, b: E1, normal, reveal: !!door.reveal, floor: door.floor,
+                  radial: [door.arch(-half).radial, door.arch(half).radial], base: [D0, E0] });
               }
             }
             for (const [a, b, sign] of [[D0, D1, 1], [E0, E1, -1]] as const) {
               const ux = sign * dx / len, uy = sign * dy / len;
-              if (door.reveal || doorAt?.(a[0] - ux * .01, -a[2] - uy * .01, ux, uy)) continue;
+              if (door.reveal || doorAt?.(a[0] - ux * .01, -a[2] - uy * .01, ux, uy, door.floor)) continue;
               const back = (v: number[]) => [v[0] + depth * door.wx, v[1], v[2] - depth * door.wy];
               doorFill.frame.quad(a, back(a), back(b), b, [ux, 0, -uy]);
               const h = a[1] / 4.5, top = b[1] / 4.5, w = Math.abs(depth) / 6;
@@ -936,6 +1097,7 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
       }
     }
   }
+  if (doorFill && trim.length) portalStone(trim, doorFill.rim);
   return {
     quay: { ...joined(polygons([]), wet), uv: new Float32Array(wetUV) },
     dry: { ...joined(polygons([]), dry), uv: new Float32Array(dryUV) },
@@ -1291,7 +1453,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // (A railway tunnel's mouth opens over its track, as a street's over its carriageway.)
   const railTunnels = bridgeTracks.filter((r) => r.level < 0).map((r) => ({ pts: r.pts, tunnel: true, level: r.level, rail: true }));
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels]) : null;
-  const panels: DoorPanels | null = doorAt ? { rim: quads(true), dark: quads(), frame: quads(true), uv: [] } : null;
+  const panels: DoorPanels | null = doorAt ? { railEnds: railTunnels.flatMap(r => r.pts.length ? [r.pts[0], r.pts[r.pts.length - 1]] : []), rim: quads(true), dark: quads(), frame: quads(true), uv: [] } : null;
   doorFill = panels;
   const approaches = edges.filter(e => !onDeck(e) && !e.tunnel);
   const aprons = levels.flatMap((l, k) => l.kind === 'bridge' && !l.deckSurface
@@ -1488,7 +1650,12 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; deckEdge = null; }
   if (bores.length) {
     const index = new TunnelIndex(bores);
-    for (const layer of lower) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
+    if (panels?.railEnds.length) {
+      for (const layer of lower) if (layer.base) removePortalSlivers(layer.geometry, panels.railEnds);
+    }
+    // The dark portal face is already hidden at street level. A second
+    // cut through it creates slivers between adjacent opening panels.
+    for (const layer of lower) if (!layer.aboveOnly) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
   }
   // These faces were already cut to the lining. Clipping them a
   // second time to the larger earth prism opens the headwall to sky
@@ -1498,7 +1665,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     lower.push({ order: -1000, geometry, color: COLORS.retainingWall, pattern: 'concrete', blend: null, wall: true });
   }
   if (panels?.rim.idx.length) {
-    lower.push({ order: -1000, geometry: joined(polygons([]), panels.rim), color: '#b8afa0', pattern: 'flat', blend: null, wall: true });
+    lower.push({ order: -1000, geometry: joined(polygons([]), panels.rim), color: '#b8afa0', pattern: 'flat', blend: null, solid: true });
   }
   return { layers: [...lower, ...upper], masks };
 }

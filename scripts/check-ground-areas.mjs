@@ -158,11 +158,17 @@ try {
   }
   // A separate pedestrian bore on the same level leaves the railway arch intact.
   {
-    const mouth = groundLayers({ ...data(), bridgeTracks: [{ level: -1, pts: [[20, 10], [20, 40]] }] }, {
+    const mouth = groundLayers({ ...data(), bridgeTracks: [
+      { level: -2, pts: [[22, 10], [22, 40]] },
+      { level: -1, pts: [[20, 10], [20, 40]] }
+    ] }, {
       box: [0, 0, 40, 40], fine: 2, height: (x, y, side) => side === 2 || (side !== 0 && y > 12) ? 10 : 0,
       steps: [{ label: 2, polys: [[[[10, 12], [20, 12], [20, 14], [38, 14], [38, 40], [10, 40]]]] }],
       tunnelWays: [{ level: -1, tunnel: true, pts: [[35, 10], [35, 40]] }],
-      levels: [{ kind: 'tunnel', level: -1, height: () => 0, polys: [
+      levels: [{
+        // The lower railway overlaps the right half of the mouth in plan.
+        kind: 'tunnel', level: -2, height: () => -4, polys: [[[[20, 10], [26, 10], [26, 40], [20, 40]]]]
+      }, { kind: 'tunnel', level: -1, height: () => 0, polys: [
         [[[15, 10], [25, 10], [25, 40], [15, 40]]], [[[32, 10], [38, 10], [38, 40], [32, 40]]]
       ] }]
     });
@@ -172,6 +178,49 @@ try {
     assert.ok(top(35) > 3 && top(35) < 4.4);
     assert.ok(pos.some((z, i) => i % 3 === 1 && z > 8 && pos[i-1] === 20 && pos[i+1] < -12 && pos[i+1] > -14),
       'the return between staggered railway headwalls clears the train');
+    assert.ok(top(22) > 7, 'the lower bore does not cut off the right half of the upper arch');
+    const rim = mouth.layers.find(l => l.solid && l.color === '#b8afa0').geometry;
+    const front = [];
+    for (let i = 0; i < rim.position.length; i += 3) {
+      if (rim.normal[i+2] > .999) front.push([rim.position[i], rim.position[i+2]]);
+    }
+    assert.ok(front.some(([x]) => x < 16) && front.some(([x]) => x > 24));
+    assert.ok(front.every(([, z]) => Math.abs(z + 11.84) < .001),
+      'both jambs and the crown share one face across the two-metre setback');
+    const heights = new Map();
+    for (let i = 0; i < pos.length; i += 3) {
+      const [x, h, z] = pos.subarray(i, i + 3);
+      if (x > 26 || !h) continue;
+      const key = x + ',' + z;
+      if (heights.has(key)) assert.equal(h, heights.get(key), 'adjacent panels share a crown vertex');
+      heights.set(key, h);
+    }
+  }
+  // Vítkov's wing wall changes owner a few millimetres from a shared
+  // outline. Different base meshes used to leave a strip open to the sky.
+  for (const fine of [2, 4]) {
+    const cut = groundLayers({ ...data(), bridgeTracks: [{ level: -1, pts: [[20, 10], [20, 40]] }] }, {
+      box: [0, 0, 40, 40], fine, height: (x, y, side) => side === 2 || (side !== 0 && side !== 3 && y > 12) ? 10 : 0,
+      steps: [
+        { label: 2, polys: [[[[10, 12], [30, 12], [30, 40], [10, 40]]]] },
+        { label: 3, polys: [[[[10, 8], [13.71, 8], [13.71, 12.005], [10, 12]]]] }
+      ],
+      levels: [{ kind: 'tunnel', level: -1, height: () => 0, polys: [[[[17, 10], [23, 10], [23, 40], [17, 40]]]] }]
+    });
+    const panels = [];
+    for (const { wall, geometry: { position: p } } of cut.layers) {
+      if (!wall) continue;
+      for (let i = 0; i < p.length; i += 12) {
+        if (Math.abs(p[i+2]+12) > .01 || Math.abs(p[i+5]+12) > .01 || p[i+7]-p[i+1] < 9) continue;
+        panels.push([Math.min(p[i], p[i+3]), Math.max(p[i], p[i+3])]);
+      }
+    }
+    let end = 10;
+    for (const [a, b] of panels.sort((a, b) => a[0]-b[0])) {
+      if (a > end + .0001) break;
+      end = Math.max(end, b);
+    }
+    assert.ok(end >= 14, 'the wall stays closed across the ownership change');
   }
   // A 10 m wide bore passing under a transverse wall. A jamb snapped
   // to the nearest ground vertex can leave daylight beside the lining.

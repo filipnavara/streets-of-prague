@@ -91,10 +91,11 @@ export const tunnelClearance = (width: number, across: number) =>
 // Semmering's railway portals spring from upright jambs. Keep the
 // existing profile in broad galleries and pinch points. A normal single
 // bore is 5 m wide, a pair sharing a floor roughly 9–10 m.
+export const RAIL_SPRING = 3.2;
 export function railClearance(width: number, across: number) {
   if (width < 4 || width > 12) return tunnelClearance(width, across);
   const x = 2 * across - 1;
-  return 3.2 + Math.min(5.1, width / 2) * Math.sqrt(Math.max(0, 1 - x * x));
+  return RAIL_SPRING + Math.min(5.1, width / 2) * Math.sqrt(Math.max(0, 1 - x * x));
 }
 const buffers = (): Buffers => ({ position: [], normal: [], index: [], uv: [] });
 const result = (g: Buffers): Geometry => ({
