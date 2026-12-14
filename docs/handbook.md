@@ -1788,6 +1788,14 @@ record the measurements, merge decisions and pending landmark asset activation.
   warm. Squares use their own OSM `surface` tag where one exists. Otherwise, a clear
   majority of mapped pedestrian and service ways crossing the square can supply its
   surface; Old Town Square takes the setts mapped on the ways through it. At street level on WebGPU the setts use a 2.5 m scan, including the worn stone faces and recessed joints.
+  On High and Ultra, street level also gives the slabs, concrete and asphalt a closer finish
+  (`stoneSlabs`, `castConcrete` and `pAsphalt` in `src/webgpu.ts`). Each granite slab has
+  its own shade, the grain of quartz and mica, sand in the joints and paler worn edges, and
+  has settled a little its own way. Concrete pours differ slightly in their mix and show the
+  aggregate, pores and broom lines, with water marks, the odd hairline crack and moss in
+  the chipped sawn joints. Asphalt has darker dug-up patches sealed with a bitumen band,
+  and its cracks zigzag. The joints and slab edges are lit as relief. From above and on
+  Medium and lower the ground keeps its simpler patterns.
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block

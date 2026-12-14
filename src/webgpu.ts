@@ -132,6 +132,12 @@ function bumped(h: N) {
   const grad: N = r1.mul(dFdx(h)).add(r2.mul(dFdy(h))).mul(sign(det));
   return transformNormalToView(normalize(n.mul(abs(det)).sub(grad)));
 }
+// The relief's normal where it is on, else the ground's own (no cost for the height there).
+const reliefNormal = (height: () => N) => Fn(() => {
+  const n = transformNormalToView(normalWorldGeometry).toVar();
+  If(reliefOn.greaterThan(.5), () => { n.assign(bumped(height())); });
+  return n;
+})();
 const closeFade = (aa: N) => float(1).sub(smoothstep(.008, .05, aa)).mul(reliefOn);
 // A joint is a centimetre or so wide: drawn narrower than a few pixels, its slope comes and goes
 // from one pixel to the next (dotted, glinting lines), so it goes sooner than the rest.
@@ -223,10 +229,23 @@ function stairStone(c: N, p: N) {
 function pAsphalt(c0: N, p: N) {
   const c = c0.mul(fbm(p.mul(0.3)).mul(0.18).add(0.9)).toVar();
   c.mulAssign(mix(1, 0.9, smoothstep(0.62, 0.66, fbm(p.mul(0.07).add(3)))));
-  const d = detail(p, 0.06), dc = detail(p, 0.15);
+  const d = detail(p, 0.06), dc = detail(p, 0.15), dp = detail(p, .3), dn = detail(p, .04);
+  // (The patches' outline in their noise's units: it changes about 0.35 of them a metre.)
+  const patchAa = max(length(fwidth(p)).mul(.35), 1e-4);
   If(surfaceDetail.greaterThan(.5), () => {
     const stone=aggregate(p).r.sub(.5);
     c.mulAssign(float(1).add(stone.mul(1.48)));
+    // Patched where it has been dug up: a newer, darker and smoother mix, its edge sealed
+    // with a band of bitumen a few centimetres wide. The outline is ragged: a finer noise
+    // added in, and the whole shaken a few centimetres. (High and Ultra.)
+    If(reliefOn.greaterThan(.5), () => {
+      const pj = p.add(vec2(vnoise(p.mul(3.7).add(5)), vnoise(p.mul(3.7).add(23))).sub(.5).mul(.1));
+      const patchAt = fbm2(pj.mul(.16).add(51)).add(vnoise(pj.mul(.9).add(8)).mul(.12));
+      const patch = smoothstep(float(.72).sub(patchAa), float(.72).add(patchAa), patchAt).mul(dp);
+      const seal = float(1).sub(smoothstep(patchAa, max(patchAa.mul(2), .004), abs(patchAt.sub(.72)))).mul(dn);
+      c.mulAssign(float(1).add(stone.mul(mix(1.48, 1.1, patch))).div(float(1).add(stone.mul(1.48))));
+      c.mulAssign(mix(1, .86, patch).mul(float(1).sub(seal.mul(.4))));
+    });
   }).Else(() => {
     If(d.greaterThan(0), () => { c.addAssign(vnoise(p.mul(16)).sub(0.5).mul(0.07).mul(d)); });
   });
@@ -235,7 +254,10 @@ function pAsphalt(c0: N, p: N) {
   c.mulAssign(float(1).sub(smoothstep(0.6, 0.85, vnoise(p.mul(vec2(0.9, 0.25)).add(23))).mul(0.06)));
   If(dc.greaterThan(0), () => {
     // (Broken into stretches: whole, the noise's contours close into loops that read as scribbles from the pavement.)
-    const crack = float(1).sub(smoothstep(0, 0.016, abs(vnoise(p.mul(0.7)).sub(0.5)))).mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
+    // (Shaken off the noise's smooth contours by a finer one, so a crack zigzags as one does.)
+    const pc = vec2(p).toVar();
+    If(reliefOn.greaterThan(.5), () => { pc.addAssign(vec2(vnoise(p.mul(4.3).add(3)), vnoise(p.mul(4.3).add(19))).sub(.5).mul(.16)); });
+    const crack = float(1).sub(smoothstep(0, 0.016, abs(vnoise(pc.mul(0.7)).sub(0.5)))).mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
     c.mulAssign(float(1).sub(crack.mul(0.3).mul(dc).mul(smoothstep(0.55, 0.7, vnoise(p.mul(0.06).add(2))))));
   });
   return c;
@@ -271,9 +293,55 @@ function pSetts(c: N, p: N, sx: number, sy: number) {
 const pMosaic = (c: N, p: N) => c.mul(pavementStones(p, false)).mul(fbm(p.mul(0.25)).mul(0.1).add(0.95));
 // (A surveyed pavement: the same stones in Prague's patterns, webgpu/mosaic.ts.)
 const pPaved = (c: N, p: N) => c.mul(pavementStones(p, true)).mul(fbm(p.mul(0.25)).mul(0.1).add(0.95));
+// One slab (or pour) of a laid surface, as blocks() lays them, in rows half a slab apart:
+// how far the point is from the nearest joint (metres, the edge a little chipped), the
+// slab's own number, and where in it the point is (from its middle, metres).
+function slabAt(q: N, sx: number, sy: number, chip: number) {
+  const qy = q.y.div(sy), qx = q.x.div(sx).add(step(1, mod(floor(qy), 2)).mul(.5));
+  const g = vec2(qx, qy), f = fract(g);
+  const e = min(f, f.oneMinus()).mul(vec2(sx, sy));
+  const id = hash12(floor(g));
+  return { edge: min(e.x, e.y).add(vnoise(q.mul(23).add(id.mul(57))).sub(.5).mul(chip)), id, at: f.sub(.5).mul(vec2(sx, sy)) };
+}
+// Each slab has settled a little its own way: a slope of up to `tilt` across it, so the
+// sun catches one edge of a joint and not the other.
+const slabTilt = (s: ReturnType<typeof slabAt>, tilt: number) =>
+  dot(vec2(hash12(vec2(s.id, 1.3)), hash12(vec2(s.id, 2.9))).sub(.5).mul(tilt * 2), s.at);
+// Up close in street view (High and Ultra), stone slabs as cut granite: each its own shade and tint, the
+// grain of quartz and dark mica, sand in the joints, the arrises worn paler and the dirt
+// kept along the joints. `aa`: a pixel's size in metres.
+const STONE_SLAB = [.6, .4] as const;
+function stoneSlabs(c: N, q: N, aa: N, near: N, mid: N) {
+  const s = slabAt(q, STONE_SLAB[0], STONE_SLAB[1], .004);
+  const joint = float(1).sub(smoothstep(float(.004).sub(aa), float(.004).add(aa), s.edge));
+  const arris = float(1).sub(smoothstep(.006, .02, s.edge)).sub(joint);
+  const verge = float(1).sub(smoothstep(.006, .06, s.edge));
+  const tint = mix(vec3(1.04, 1, .95), vec3(.96, .99, 1.04), hash12(vec2(s.id, 8.9)));
+  const k = c.mul(s.id.mul(.2).add(.89)).mul(tint).toVar();
+  const grain: N = aggregate(q.mul(3.1)).r.sub(.5).mul(mid);
+  k.mulAssign(vec3(grain.mul(1.5).add(1), grain.mul(1.4).add(1), grain.mul(1.25).add(1)));
+  const fine = q.mul(70);
+  k.mulAssign(float(1).sub(smoothstep(.7, .86, vnoise(fine)).mul(.24).mul(near)).add(smoothstep(.74, .9, vnoise(fine.add(17.3))).mul(.14).mul(near)));
+  k.mulAssign(fbm2(q.mul(1.7).add(vec2(s.id.mul(41), s.id.mul(13)))).mul(.14).add(.93));
+  const fade = float(1).sub(smoothstep(.006, .03, aa));
+  k.mulAssign(float(1).sub(verge.mul(.1)).add(arris.mul(.08).mul(fade)));
+  // Beyond the joints' own width they still show, as a faint line.
+  const line = float(1).sub(float(1).sub(smoothstep(.004, .015, s.edge)).mul(.28));
+  return k.mul(mix(line, float(1).sub(joint.mul(.55)), fade));
+}
+function slabHeight(q: N) {
+  const aa = max(.0015, length(fwidth(q)).mul(.62));
+  const s = slabAt(q, STONE_SLAB[0], STONE_SLAB[1], .004);
+  const joint = float(1).sub(smoothstep(.003, max(.012, aa.mul(5)), s.edge)).mul(jointFade(aa));
+  // (Not the stone's grain: at a millimetre a texel it tilts the light away from the sun.)
+  return joint.mul(-.004).add(slabTilt(s, .012)).mul(closeFade(aa));
+}
 function pSlabs(c: N, p: N) {
   const d = detail(p, 0.4), s = c.mul(0.95).toVar();
-  If(d.greaterThan(0), () => {
+  const aa = max(.0015, length(fwidth(p)).mul(.62)), near = detail(p, .05), mid = detail(p, .3);
+  If(reliefOn.greaterThan(.5), () => {
+    s.assign(mix(s, stoneSlabs(c, p, aa, near, mid), d));
+  }).ElseIf(d.greaterThan(0), () => {
     const b = blocks(p, 0.6, 0.4);
     s.assign(mix(s, mix(c.mul(0.72), c.mul(b.y.mul(0.15).add(0.9)), smoothstep(0.004, 0.015, b.x)), d));
   });
@@ -390,9 +458,51 @@ function pField(c0: N, p: N) {
   If(fine.greaterThan(0), () => { c.addAssign(vnoise(p.mul(6)).sub(0.5).mul(0.04).mul(fine)); });
   return c;
 }
+// Up close in street view (High and Ultra), cast concrete in yards and on open ground: each pour a
+// slightly different mix, the sand and stones of the aggregate, pores, the broom's lines
+// across the pour, water marks and oil, a hairline crack across some pours, dirt and
+// moss along the sawn joints and their edges chipped.
+const POUR = [3, 2.4] as const;
+function castConcrete(c: N, q: N, aa: N, near: N, mid: N) {
+  const s = slabAt(q, POUR[0], POUR[1], .008);
+  const joint = float(1).sub(smoothstep(float(.005).sub(aa), float(.005).add(aa), s.edge));
+  const verge = float(1).sub(smoothstep(.01, .09, s.edge));
+  const tint = mix(vec3(1.03, 1.01, .96), vec3(.97, 1, 1.03), hash12(vec2(s.id, 3.7)));
+  const k = c.mul(s.id.sub(.5).mul(.12).add(1)).mul(tint).toVar();
+  k.mulAssign(fbm2(q.mul(.45).add(vec2(s.id.mul(9), 4))).mul(.16).add(.92));
+  k.mulAssign(aggregate(q.mul(1.4)).r.sub(.5).mul(.6).mul(mid).add(1));
+  k.mulAssign(vnoise(vec2(q.x.mul(.7), q.y.mul(48)).add(s.id.mul(31))).sub(.5).mul(.07).mul(near).add(1));
+  const fine = q.mul(63);
+  k.mulAssign(float(1).sub(smoothstep(.76, .9, vnoise(fine)).mul(.22).mul(near)).add(smoothstep(.78, .92, vnoise(fine.add(17.3))).mul(.12).mul(near)));
+  k.mulAssign(float(1).sub(smoothstep(.62, .84, fbm2(q.mul(.3).add(vec2(s.id.mul(5), 1)))).mul(.13)));
+  k.mulAssign(float(1).sub(smoothstep(.8, .9, vnoise(q.mul(1.9).add(s.id.mul(7)))).mul(.12).mul(mid)));
+  // (A crack is about a centimetre wide; the noise runs about 1.2 of its units a metre.)
+  const crack = float(1).sub(smoothstep(0, max(.01, aa.mul(1.4)), abs(vnoise(q.mul(.8).add(s.id.mul(17))).sub(.5))))
+    .mul(step(.6, s.id)).mul(smoothstep(.45, .6, vnoise(q.mul(.35).add(9)))).mul(mid);
+  k.mulAssign(float(1).sub(crack.mul(.4)));
+  const moss = smoothstep(.55, .8, vnoise(q.mul(1.3).add(5))).mul(verge);
+  k.assign(mix(k, k.mul(vec3(.8, .88, .68)), moss.mul(.55)));
+  k.mulAssign(float(1).sub(verge.mul(.1)));
+  const fade = float(1).sub(smoothstep(.006, .03, aa));
+  const line = float(1).sub(float(1).sub(smoothstep(.01, .04, s.edge)).mul(.2));
+  return k.mul(mix(line, float(1).sub(joint.mul(.6)), fade));
+}
+function concreteHeight(q: N) {
+  const aa = max(.0015, length(fwidth(q)).mul(.62));
+  const s = slabAt(q, POUR[0], POUR[1], .008);
+  const joint = float(1).sub(smoothstep(.004, max(.016, aa.mul(5)), s.edge)).mul(jointFade(aa));
+  const crack = float(1).sub(smoothstep(0, .012, abs(vnoise(q.mul(.8).add(s.id.mul(17))).sub(.5))))
+    .mul(step(.6, s.id)).mul(smoothstep(.45, .6, vnoise(q.mul(.35).add(9)))).mul(jointFade(aa));
+  return joint.mul(-.007).sub(crack.mul(.002)).add(slabTilt(s, .006)).mul(closeFade(aa));
+}
 function pConcrete(c: N, p: N) {
   const b = blocks(p, 3, 2.4), dl = detail(p, 1);
-  return c.mul(fbm(p.mul(0.4)).mul(0.12).add(0.9)).mul(mix(0.8, 1, smoothstep(0.01, 0.04, b.x).mul(dl).add(dl.oneMinus())));
+  const out = c.mul(fbm(p.mul(0.4)).mul(0.12).add(0.9)).mul(mix(0.8, 1, smoothstep(0.01, 0.04, b.x).mul(dl).add(dl.oneMinus()))).toVar();
+  const aa = max(.0015, length(fwidth(p)).mul(.62)), near = detail(p, .05), mid = detail(p, .3);
+  If(reliefOn.greaterThan(.5), () => {
+    out.assign(mix(out, castConcrete(c, p, aa, near, mid), dl));
+  });
+  return out;
 }
 function pWater(c0: N, p: N, time: N) {
   const c = vec3(c0).toVar(), d = detail(p, 0.5);
@@ -686,7 +796,8 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
         n.assign(normalize(n.add(vec3(world.x, 0, world.y.negate()).mul(abs(n.y)))));
       });
       return transformNormalToView(n);
-    })() : id === 3 || id === 16 ? pavementNormal(laid(wp), layAxes())
+    })() : id === 4 ? reliefNormal(() => slabHeight(laid(wp))) : id === 9 && !upright ? reliefNormal(() => concreteHeight(laid(wp)))
+      : id === 3 || id === 16 ? pavementNormal(laid(wp), layAxes())
       : id === 20 ? bumped(kerbHeight(wp)) : id === 21 ? bumped(stairHeight(wp)) : id === 18 ? bumped(railHeight()) : null,
     roughness: id === 18 || id === 20 || id === 21 ? closeRoughness(id, wp) : null,
   };
