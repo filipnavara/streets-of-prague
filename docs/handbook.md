@@ -1796,6 +1796,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   the chipped sawn joints. Asphalt has darker dug-up patches sealed with a bitumen band,
   and its cracks zigzag. The joints and slab edges are lit as relief. From above and on
   Medium and lower the ground keeps its simpler patterns.
+  Walls without windows (party walls and the like) get the same treatment close by
+  (`bareWall` and `bareWallNormal` in `src/webgpu/buildings.ts`): the plaster scan's grain in
+  their colour and in the light, greyer mended patches in rough rectangles, and near the foot
+  the odd place where the plaster has come away and the brick shows. Rain streaks on all
+  walls are narrow and run a few metres down from where the water spilled.
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block
