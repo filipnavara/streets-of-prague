@@ -2659,6 +2659,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   A tram that comes into view takes the level `deckRails` gives its track there
   (`railLevelAt` in `src/tiles.ts`), so one already up on a high deck isn't put on the
   street under it; from there it moves on and off decks as anything else does.
+  Where a surveyed ballast bed meets the street, the tile shares approach heights with
+  the worker so the wheels and rendered tracks follow the same transition.
   A bridge outline with no street or track on it (a tram's deck from `osm_area.track_decks`)
   that the map ends short of the wall it comes off is carried on to that wall
   (`to_wall` in `pipeline/structures.py`): the tram's bridge by Mezi Vodami ended 1.5 m in

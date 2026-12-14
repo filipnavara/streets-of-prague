@@ -51,7 +51,7 @@ import { type Carriageway, measureStreets } from './laneMiddle.ts';
 import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
 import type { LevelMask, TunnelWay } from './ground.ts';
-import { turnArrows, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
+import { splitTrams, tramTips, withTramTips, turnArrows, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
 import type { Rim } from './physicalHandling.ts';
 import { isTileJSON } from './contracts.ts';
 import { TileWorkers } from './tileWorkers.ts';
@@ -2004,6 +2004,14 @@ export class TileWorld {
     if (ground && shade && landings.length) {
       ground.landings = landings;
       shade.sample = withLandings(shade.sample, landings);
+    }
+    if (ground && shade && t.deckRails?.length && tileLevels?.some(l => l.deckSurface?.ballast?.length)) {
+      const levels = tileLevels.map(l => ({ ...l,
+        height: withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref) }));
+      const tracks = t.rails.filter(r => r.kind === 'tram').map(r => r.pts);
+      const decks = t.deckRails.filter(r => levels.some(l => l.level === r.level));
+      ground.tramTips = tramTips(shade.sample, levels, splitTrams(tracks, decks, levels));
+      shade.sample = withTramTips(shade.sample, ground.tramTips);
     }
     const hAt = shade ? shade.sample : () => 0;
     lap('terrain');

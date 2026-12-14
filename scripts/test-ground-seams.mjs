@@ -1,7 +1,7 @@
 // Exercise the complete subdivision/cutting/draping path, not only the cut helper.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groundLayers, splitTrams, tramApproaches, ballastJoints } from '../src/ground.ts';
+import { groundLayers, splitTrams, tramApproaches, tramTips, withTramTips, ballastJoints } from '../src/ground.ts';
 import { edgeHeightSampler, conformTerrainEdges } from '../src/terrain-edges.ts';
 
 const leftPolys=[[[[3,0],[8,0],[8,3.1],[4,6],[3,6]]]],rightPolys=[[[[8,0],[16,0],[16,4],[10,4],[8,3.1]]]];
@@ -178,7 +178,16 @@ test('twin tram decks share rail ends with the street and bridge only a narrow b
     const levels = [{ kind: 'bridge', level: 1, polys, height: () => 6,
       deckSurface: { road: [], pavement: [], ballast: polys } }];
     const parts = splitTrams(lines, decks, levels);
-    const ground = tramApproaches(x => x > 12 && x < 28 ? 0 : 5.4, levels, parts);
+    const terrain = x => x > 12 && x < 28 ? 0 : 5.4;
+    const ground = tramApproaches(terrain, levels, parts);
+    const tips = tramTips(terrain, levels, parts);
+    const movement = withTramTips(terrain, tips);
+    const worker = withTramTips(terrain, structuredClone(tips));
+    for (const x of [6, 7.5, 10.5, 13, 29, 32, 34]) {
+      assert.equal(movement(x, 8), ground(x, 8));
+      assert.equal(worker(x, 8), movement(x, 8));
+    }
+    assert.ok(movement(7.5, 8) > 5.4 && movement(7.5, 8) < 6, 'partway up the approach');
     for (const run of parts.get(1)) {
       assert.equal(run[0][0], 10.5);
       assert.equal(run.at(-1)[0], 29);

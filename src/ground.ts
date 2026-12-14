@@ -30,6 +30,7 @@ import { LAID_PATTERNS, layingAngles } from './laying.ts';
 import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
+  tramTips?: TramTip[];
   pathBridges?: import('./map/pathBridges.ts').PathBridge[];
   landings?: import('./map/pathBridges.ts').Landing[];
   areas: Record<string, Polygons | undefined>;
@@ -990,7 +991,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   const tramParts = d.deckRails && splitTrams(trams, deckTrams, levels);
   const tramsDown = (tramParts ?? splitByLevel(trams,
     (x, y) => levels.some((l, i) => l.kind === 'bridge' && on(i, x, y)) ? -1 : 0)).get(0) ?? [];
-  if (tramParts && height) {
+  if (tramParts && height && !d.tramTips) {
     T = tramApproaches(height, levels, tramParts);
     height = T;
   }
@@ -1478,8 +1479,15 @@ export function splitTrams(lines: Point2[][], decks: NonNullable<GroundTileData[
 // A terrain triangle can already be sloping into the hollow at the end of
 // the track. Ease the approach onto the deck, leaving the valley floor alone.
 export function tramApproaches(terrain: HeightAt, levels: GroundLevel[], parts: Map<number, Point2[][]>): HeightAt {
-  const tips: { x: number; y: number; h: number }[] = [];
-  if (!levels.some(l => l.deckSurface?.ballast?.length)) return terrain;
+  return withTramTips(terrain, tramTips(terrain, levels, parts));
+}
+
+export interface TramTip { x: number; y: number; h: number }
+
+// Share control points with the worker so vehicles and tracks meet the same deck.
+export function tramTips(terrain: HeightAt, levels: GroundLevel[], parts: Map<number, Point2[][]>): TramTip[] {
+  const tips: TramTip[] = [];
+  if (!levels.some(l => l.deckSurface?.ballast?.length)) return tips;
   const joins = new Set((parts.get(0) ?? []).flatMap(g => [g[0], g[g.length - 1]]));
   for (const l of levels) {
     if (!l.deckSurface?.ballast?.length) continue;
@@ -1491,7 +1499,11 @@ export function tramApproaches(terrain: HeightAt, levels: GroundLevel[], parts: 
         tips.push({ x, y, h: h + DECK_FLOAT / 2 });
     }
   }
-  if (!tips.length) return terrain;
+  return tips;
+}
+
+export function withTramTips(terrain: HeightAt, tips?: TramTip[]): HeightAt {
+  if (!tips?.length) return terrain;
   return (x, y, side) => {
     const z = terrain(x, y, side);
     if (side) return z;

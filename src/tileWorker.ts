@@ -33,7 +33,7 @@ import { roofClutter, smokingChimneys } from './map/roofClutter.ts';
 import { roofEdges } from './map/roofEdges.ts';
 import { crownRoofs } from './map/crownRoofs.ts';
 import { shelterLightbox, shelterOf, shelterParts } from './map/stopShelters.ts';
-import { groundLayers, layerBuffers, levelMask } from './ground.ts';
+import { withTramTips, groundLayers, layerBuffers, levelMask } from './ground.ts';
 import { flatTerraces, heightSampler, lineReach, stepLineIndex, terraceAt, withRamps } from './terrain.ts';
 import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
@@ -99,7 +99,7 @@ function groundAt(g: HeightGrid | null) {
   const profiled = withRoadProfile(withRamps(own, g.ramps, ref), g.roadProfile, ref);
   const road = withRoadSurfaces(profiled, g.roadSurfaces, ref, g.roadSurfaces ? terraceAt(g.terraces) : null);
   const surface = withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
-  return withLandings(surface, g.landings);
+  return withTramTips(withLandings(surface, g.landings), g.tramTips);
 }
 
 function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJobs['roofs']): BuildingArrays {
@@ -619,6 +619,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         if (ground?.stepLines) d.channelBanks = ground.stepLines.filter(l => l.channel)
           .map(l => l.pts.map(([x, y]): [number, number] => [x, y]));
         d.landings = ground?.landings;
+        d.tramTips = ground?.tramTips;
         const result = groundLayers(d, {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
           roadSurfaceBoxes: boxes.length ? boxes : undefined, tin: ground?.tin,
