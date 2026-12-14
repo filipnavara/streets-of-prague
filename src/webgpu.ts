@@ -83,6 +83,9 @@ setts.onLoad = t => { settScan.value = t; };
 // mean at distance; anisotropic filtering preserves it at the player's feet.
 const aggregate = (p: N) => scan.sample(p.div(4));
 const trackCoord: N = attribute('trackCoord', 'float');
+// On a kerb stone, metres from its street edge: back across the top, or down the face as a
+// negative (kerbStones in ground.ts).
+const kerbAt: N = attribute('kerbAt', 'float');
 function railProfile(base: N) {
   const u = trackCoord, width = max(.004, fwidth(u).mul(.6));
   const edge = (p: number) => smoothstep(float(p).sub(width),float(p).add(width),u);
@@ -106,15 +109,52 @@ function graniteKerb(c: N, p: N) {
     const arris = float(1).sub(smoothstep(.009, .022, edge)).sub(joint);
     const id = floor(trackCoord.div(3.12)).mul(3).add(step(1.08, q)).add(step(2.02, q));
     const bed = vnoise(vec2(id, 17.3)).mul(.19).add(.89);
-    const grit = aggregate(p.mul(3.1)).r.sub(.5);
+    // (On the face, across it and down it: the ground's own coordinates stretch the grain
+    // down a vertical face into streaks.)
+    const onStone = vec2(trackCoord, positionWorld.y).add(p);
+    const grit = aggregate(onStone.mul(3.1)).r.sub(.5);
     const mineral = vec3(grit.mul(1.7).add(1), grit.mul(1.55).add(1), grit.mul(1.4).add(1));
     // Dark mica and pale feldspar specks, as on the stairs (stairStone).
-    const fine = vec2(trackCoord, positionWorld.y).add(p).mul(70);
+    const fine = onStone.mul(70);
     const specks = float(1).sub(smoothstep(.7, .86, vnoise(fine)).mul(.25)).add(smoothstep(.74, .9, vnoise(fine.add(17.3))).mul(.14));
     const fade = float(1).sub(smoothstep(.025, .15, aa));
     stone.assign(c.mul(bed).mul(mineral).mul(specks).mul(float(1).add(arris.mul(.12).sub(joint.mul(.48)).mul(fade))));
+    If(reliefOn.greaterThan(.5), () => { stone.assign(kerbWear(stone, id, fade)); });
   }).Else(() => { stone.assign(grit(pConcrete(c, p), p)); });
   return stone;
+}
+// What the street does to a kerb (High and Ultra): its edge worn round and paler, chipped
+// here and there by wheels and snowploughs, the face grimier the lower down, with black
+// rubber where tyres scraped it, and sand and dirt in the joint behind the top.
+const kerbChip = (id: N) => {
+  // (Chips a few centimetres deep, now and then, along the edge.)
+  const n = vnoise(vec2(trackCoord.mul(4.3), id.mul(.37)));
+  return smoothstep(.62, .9, n).mul(.045).add(smoothstep(.55, .9, vnoise(vec2(trackCoord.mul(19), 3.1))).mul(.006));
+};
+function kerbWear(c: N, id: N, fade: N) {
+  const k = kerbAt, ka = max(fwidth(k), .0015), face = k.lessThan(0);
+  const edge = abs(k), chipD = kerbChip(id);
+  const chipped = float(1).sub(smoothstep(chipD.sub(ka), chipD.add(ka), edge)).mul(step(.007, chipD)).mul(fade);
+  // Worn round and polished by feet and tyres.
+  const round = float(1).sub(smoothstep(0, max(.025, ka.mul(2)), edge)).mul(fade);
+  const out = c.mul(float(1).add(round.mul(.3))).toVar();
+  // Broken stone is paler and coarser, with a dark lip where dirt has got in.
+  const lip = float(1).sub(smoothstep(chipD.add(ka), chipD.add(ka).add(.006), edge)).sub(chipped).max(0).mul(step(.007, chipD)).mul(fade);
+  out.assign(mix(out, out.mul(vec3(1.3, 1.26, 1.18)), chipped.mul(.85)));
+  out.mulAssign(float(1).sub(lip.mul(.35)));
+  If(face, () => {
+    const down = smoothstep(.01, .13, k.negate());
+    out.mulAssign(mix(vec3(.8, .79, .78), vec3(.46, .43, .38), down));
+    // Tyre rubber: long black smears in a band a few centimetres up, where cars parked.
+    const scraped = smoothstep(.45, .7, vnoise(vec2(trackCoord.mul(.27), id.mul(.13).add(5))));
+    const smear = smoothstep(.35, .7, vnoise(vec2(trackCoord.mul(2.2), k.mul(55)))).mul(smoothstep(.02, .045, k.negate())).mul(smoothstep(.13, .08, k.negate()));
+    out.assign(mix(out, vec3(.03, .03, .032), scraped.mul(smear).mul(.8).mul(fade)));
+  }).Else(() => {
+    // Sand and dirt in the joint with the paving behind.
+    const back = smoothstep(.25, .3, k).mul(fade);
+    out.assign(mix(out, out.mul(vec3(.78, .74, .66)), back));
+  });
+  return out;
 }
 // ---- Relief and sheen up close (High and Ultra: CLOSE_RELIEF) ----
 // The kerbs, stairs and tram rails are lit as if their surface had the depth it has: joints
@@ -150,7 +190,10 @@ function kerbHeight(p: N) {
   const id = floor(trackCoord.div(3.12)).mul(3).add(step(1.08, q)).add(step(2.02, q));
   const lean = vnoise(vec2(id, 4.7)).sub(.5).mul(.1);
   const grain = aggregate(vec2(trackCoord, positionWorld.y).add(p).mul(3.1)).r.sub(.5);
-  return joint.mul(-.005).add(lean.mul(q.sub(1.5))).add(grain.mul(.0007)).mul(closeFade(aa));
+  // The edge worn round, and the chips out of it (kerbWear).
+  const fromEdge = abs(kerbAt), round = smoothstep(.03, 0, fromEdge).mul(smoothstep(.03, 0, fromEdge)).mul(-.007);
+  const chipD = kerbChip(id), chip = smoothstep(chipD, chipD.sub(.004), fromEdge).mul(step(.007, chipD)).mul(-.008);
+  return joint.mul(-.005).add(lean.mul(q.sub(1.5))).add(grain.mul(.0007)).add(round).add(chip).mul(closeFade(aa));
 }
 // (stairStone's own coordinates: the step, metres across, the block, how worn.)
 function stairCoords(p: N) {

@@ -250,9 +250,10 @@ const kerbRibbon = (lines: Point2[][], width: number) => surfaceRibbon(lines, [[
 // top, over the strip of gutter the kerb would hide.
 function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
   const top = joinRibbons([surfaceRibbon(lines.filter((_, k) => right[k]), [[0, KERB_WIDTH]], false), surfaceRibbon(lines.filter((_, k) => !right[k]), [[-KERB_WIDTH, 0]], false)]);
+  const topAt = arrisDistance(top.position, lines);
   const H = groundHeight;
-  if (!H || !kerbField) return top;
-  const pos: number[] = [], nor: number[] = [], idx: number[] = [], coord: number[] = [];
+  if (!H || !kerbField) return { ...top, kerbAt: topAt };
+  const pos: number[] = [], nor: number[] = [], idx: number[] = [], coord: number[] = [], face: number[] = [];
   for (const [k, pts] of lines.entries()) {
     const dx0 = pts[1][0] - pts[0][0], dy0 = pts[1][1] - pts[0][1];
     let along = (pts[0][0] * dx0 + pts[0][1] * dy0) / (Math.hypot(dx0, dy0) || 1); // (as surfaceRibbon counts it: the joints run on down the face)
@@ -274,6 +275,8 @@ function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
           pos.push(p[0], hp - dp, -p[1], q[0], hq - dq, -q[1], q[0], hq, -q[1], p[0], hp, -p[1]);
           for (let v = 0; v < 4; v++) nor.push(...(front ? [nx, 0, nz] : [0, 1, 0]));
           coord.push(sp, sq, sq, sp);
+          // (Down the face; the pavement's view of it, more of the top, back from the edge.)
+          face.push(...(front ? [-dp, -dq, 0, 0] : [dp, dq, 0, 0]));
           // (Low p, low q, high q is anticlockwise seen from the right of p → q.)
           if (front !== right[k]) idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
           else idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
@@ -287,7 +290,32 @@ function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
     position: new Float32Array([...top.position, ...pos]), normal: new Float32Array([...top.normal, ...nor]),
     index: new Uint32Array([...top.index, ...idx.map((i) => i + at)]),
     trackCoord: new Float32Array([...(top.trackCoord ?? new Float32Array(at)), ...coord]),
+    kerbAt: new Float32Array([...topAt, ...face]),
   };
+}
+// How far each vertex of a kerb's top is from the nearest kerb line (the stone's street edge),
+// in metres: the segments are looked up by the 2 m square they pass through.
+function arrisDistance(position: Float32Array, lines: Point2[][]) {
+  const C = 2, cells = new Map<number, number[]>(), key = (i: number, j: number) => i * 100003 + j;
+  for (const pts of lines) for (let j = 0; j + 1 < pts.length; j++) {
+    const [a, b] = [pts[j], pts[j + 1]];
+    for (let i = Math.floor((Math.min(a[0], b[0]) - KERB_WIDTH) / C); i <= Math.floor((Math.max(a[0], b[0]) + KERB_WIDTH) / C); i++)
+      for (let k = Math.floor((Math.min(a[1], b[1]) - KERB_WIDTH) / C); k <= Math.floor((Math.max(a[1], b[1]) + KERB_WIDTH) / C); k++) {
+        const list = cells.get(key(i, k)); if (list) list.push(a[0], a[1], b[0], b[1]); else cells.set(key(i, k), [a[0], a[1], b[0], b[1]]);
+      }
+  }
+  const out = new Float32Array(position.length / 3);
+  for (let v = 0; v < out.length; v++) {
+    const x = position[v * 3], y = -position[v * 3 + 2], segs = cells.get(key(Math.floor(x / C), Math.floor(y / C)));
+    let best = KERB_WIDTH * KERB_WIDTH;
+    if (segs) for (let k = 0; k < segs.length; k += 4) {
+      const ax = segs[k], ay = segs[k + 1], dx = segs[k + 2] - ax, dy = segs[k + 3] - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, (x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2);
+    }
+    out[v] = Math.sqrt(best);
+  }
+  return out;
 }
 function joinRibbons(parts: GroundGeometry[]): GroundGeometry {
   const used = parts.filter((g) => g.index.length);

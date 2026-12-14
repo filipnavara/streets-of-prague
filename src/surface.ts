@@ -14,7 +14,9 @@ export interface GroundLayer {
   order: number;
   // `hold`: thin paint that keeps a width in pixels from high up (see held in shading.ts).
   // `lay`: which way setts, mosaic, slabs and concrete are laid there (laying.ts).
-  geometry: { position: Float32Array; normal: Float32Array; index: Uint32Array; uv?: Float32Array; alpha?: Float32Array; hold?: Float32Array; trackCoord?: Float32Array; lay?: Float32Array };
+  // `kerbAt`: on a kerb stone, metres from its street edge: back across the top, or down
+  // the face as a negative (kerbStones in ground.ts).
+  geometry: { position: Float32Array; normal: Float32Array; index: Uint32Array; uv?: Float32Array; alpha?: Float32Array; hold?: Float32Array; trackCoord?: Float32Array; lay?: Float32Array; kerbAt?: Float32Array };
   color?: string;
   pattern?: string;
   blend?: number | null;
@@ -181,6 +183,7 @@ export class Surfaces {
       g.setAttribute('normal', new THREE.BufferAttribute(l.geometry.normal, 3));
       if (l.geometry.uv) g.setAttribute('uv', new THREE.BufferAttribute(l.geometry.uv, 2));
       if (l.geometry.trackCoord) g.setAttribute('trackCoord', new THREE.BufferAttribute(l.geometry.trackCoord, 1));
+      if (l.geometry.kerbAt) g.setAttribute('kerbAt', new THREE.BufferAttribute(l.geometry.kerbAt, 1));
       if (l.geometry.alpha) g.setAttribute('alpha', new THREE.BufferAttribute(l.geometry.alpha, 1));
       // (Laid the map's way where nothing said otherwise: the shader reads it either way.)
       if (l.geometry.lay || l.charlesSetts || (!l.wall && LAID_PATTERNS.has(l.pattern ?? ''))) g.setAttribute('lay', new THREE.BufferAttribute(l.geometry.lay ?? new Float32Array(l.geometry.position.length / 3), 1));
@@ -369,6 +372,7 @@ export function groundSamples(time: { value: number }) {
   const plane = (pattern?: string) => {
     const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1]);
     return { position, ...(['groovedRail', 'graniteKerb', 'stairStone'].includes(pattern ?? '') ? { trackCoord: new Float32Array(3) } : {}),
+      ...(pattern === 'graniteKerb' ? { kerbAt: new Float32Array(3) } : {}),
       normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), alpha: new Float32Array(3), ...(LAID_PATTERNS.has(pattern ?? '') ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
   };
   const texture = new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(1)]), 1, 1, THREE.RedFormat, THREE.HalfFloatType);
