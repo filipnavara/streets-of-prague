@@ -101,6 +101,14 @@ class WalkingSurfaceTests(unittest.TestCase):
             # (No surveyed pavements either: the real ones at this spot would take the ribbons' place.)
             return extract("ujezd", features=(geoms, rows))
 
+    def test_only_exposed_metro_service_tracks_reach_the_surface(self):
+        yard = {"railway": "subway", "service": "yard"}
+        got = self.extract([{**yard, **tags} for tags in (
+            {}, {"service": "siding"}, {"service": None}, {"layer": "-1"},
+            {"location": "underground"}, {"tunnel": "yes"}, {"covered": "yes"}, {"indoor": "yes"})])
+        self.assertEqual([(r["kind"], round(r["pts"][0][1])) for r in got["rails"]],
+                         [("rail", 0), ("rail", 20)])
+
     def test_tram_track_through_or_squeezed_by_buildings_is_kept_open_there_only(self):
         # Letenská: the tram goes through its own arch beside the street's, and before it
         # the building outlines leave the track a gap narrower than a tram. A track along
