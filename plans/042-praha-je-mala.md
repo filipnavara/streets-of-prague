@@ -130,3 +130,79 @@ rival deliveries. Give collectors a garage to display rare vehicles.
 | Dejvice | Government contracts and embassy contacts |
 | Chodov | Shopping-centre heists and parking garage races |
 | Industrial outskirts | Chop shops, truck theft and organised crime |
+
+## Mission playtest log
+
+One accelerated run per job on the streamed Prague map. The figures below
+are samples collected during development. They show the sum of straight-line
+distances to new objectives in kilometres and the observed payment in Kč.
+Routes change on each offer. The film convoy and five-drop courier samples
+predate the shorter route generation. The ten-car sample is the retest
+after shortening the initial 26.08 km route. That run completed and paid
+while the browser reported connection resets loading some map assets.
+
+These checks skip travel between objectives, stage pursuit spacing and
+derby damage and clear police heat. They can test boarding, progression
+and payment. They cannot establish typical driving times, human difficulty
+or the odds of escaping the police. Metered fares are low and time bonuses
+are often high. Use the [handbook](../docs/handbook.md#praha-je-malá)
+for the repeatable checks and assumptions behind the route estimates.
+
+| Mission | km | Kč | Balance decision or check |
+| --- | ---: | ---: | --- |
+| `just-one-beer` | 3.66 | 1449 | Five pickups make a longer opening run. Only the final leg penalises dents. |
+| `wheres-my-skoda` | 1.68 | 1047 | Two false leads precede the real hatchback. Keep the vehicle timer off the search. |
+| `keg-almighty` | 1.81 | 2098 | Three deliveries share one truck. Keep the damage penalty cumulative. |
+| `pub-robbery` | 3.49 | 2498 | Allow the vehicle change before the passenger and chase. |
+| `welcome-to-prague` | 22.52 | 3000 | Resolve the airport pickup to a kerb. Raise minimum pay and meter ceiling for the two long legs. |
+| `five-stars` | 6.50 | 2798 | Five fares justify the higher local taxi rate. Check damage across consecutive fares. |
+| `surge-pricing` | 1.71 | 1544 | Require two stopped drivers. Keep a third approaching car available for sparse streets. |
+| `the-passenger` | 2.33 | 2098 | Keep the same tail through both instructions and release it before the escape. |
+| `airport-wars` | 20.98 | 6000 | Use both terminal kerbs. Raise pay for the return distance and time only the contest between ranks. |
+| `do-not-open` | 1.57 | 1050 | Start the clock after the interruption so the first collection stays approachable. |
+| `cash-on-delivery` | 2.09 | 1640 | Hold close for four seconds. The short intercept suits a first tail. |
+| `thirty-minutes` | 2.81 | 1750 | Cap normal stop spacing at 470 m so all five drops fit the advertised time. |
+| `return-to-sender` | 2.28 | 1800 | Leave the final return untimed after the one-star escape. |
+| `last-delivery` | 0.73 | 2200 | Record the pub sale here. Test the other buyers and their follow-ups in job-campaign. |
+| `keep-the-change` | 0.94 | 1500 | Retain the passenger fare as the shortest low-pressure branch. |
+| `off-the-meter` | 0.96 | 1832 | Allow a longer tail with a wider radius than Cash on Delivery. |
+| `paper-trail` | 0.98 | 1750 | Keep the short handoff under the 150-second limit. |
+| `affordable-housing` | 1.48 | 1850 | Two pursuing cars raise the risk of a short ride. |
+| `historical-accident` | 1.51 | 2100 | Bring file stops within a 575 m search ring to protect the inspection deadline. |
+| `public-consultation` | 1.96 | 2200 | Reuse the same kerb for applause and reboarding at each hearing. |
+| `missing-billion` | 1.37 | 2539 | Three short tails split up the longer investigation. |
+| `luxury-living` | 1.03 | 5000 | Record the friends outcome. The other endings trade district control for more cash. |
+| `gone-in-60` | 14.13 | 8200 | Choose each collection from the yard radius. Extend distant pickups and suppress late offers. |
+| `quiet-on-set` | 1.84 | 2650 | Scale the camera clock with the three driving legs. End it before the chase. |
+| `italian-job` | 9.22 | 3899 | Plan each mini collection from the yard after the long initial sample. |
+| `mind-the-gap` | 2.16 | 2200 | Count travel by metro and finish on foot. The test used Můstek to Florenc. |
+| `first-snow` | 2.77 | 2300 | No approach timer for the fixed hilltop start. Keep the damage threshold on descent. |
+| `presidential-treatment` | 1.93 | 2890 | Two sustained escorts justify higher pay than ordinary surveillance. |
+| `moving-day` | 0.98 | 1800 | Keep lost furniture recoverable before the deduction applies. |
+| `chop-shop` | 3.98 | 2600 | Use the same yard rule as the ten-car job with three returns. |
+| `garage` | 0.36 | 0 | The selected car is the reward. No cash should change hands. |
+| `hill-climb` | 2.21 | 1250 | Start the clock at the river so travel from another district costs no race time. |
+| `night-race` | 2.05 | 1700 | Scale all four gates together. Refuse starts too close to dawn. |
+| `contraband` | 0.74 | 1600 | A lower failure threshold distinguishes fragile freight from ordinary cargo. |
+| `repo` | 1.09 | 1500 | Retain pursuit through the short pickup return. |
+| `shortcuts` | 4.18 | 1500 | Budget the three sights and the trip back to the visitor’s kerb. |
+| `derby` | 0.30 | 1600 | Three damage thresholds and five minutes. Damage was staged in this check. |
+| `hot-parcel` | 1.03 | 1900 | Share the clock between losing heat and delivering. |
+| `business-defence` | 1.37 | 1700 | Check the short escort separately from the district swing in empire. |
+| `rival-delivery` | 0.83 | 1596 | A short first tail precedes a timed delivery under pursuit. |
+| `runaway-bride` | 0.80 | 800 | The pursuit starts after boarding. The single drop stays untimed. |
+| `suitcase` | 0.98 | 500 | Record the return option. Selling pays more. |
+| `red-light` | 1.04 | 650 | Derive the sprint time from the gap between gates. |
+| `last-tram` | 0.59 | 850 | Require live service and a passenger drop before departure. |
+| `parking-inspector` | 0.81 | 800 | Budget the approach on foot separately from the drive. |
+| `imposter` | 0.97 | 1297 | Use a short identification window before the heat escalates. |
+| `billionaire` | 0.36 | 2000 | Keep the high fare as a rare windfall for a deliberately short ride. |
+| `film-crew` | 1.03 | 700 | Scale the second camera mark to the route length. |
+| `lost-tourist` | 1.03 | 500 | Leave this introductory local ride untimed. |
+| `old-acquaintance` | 0.78 | 1200 | Gate the returning rivals on the earlier buyer decision. |
+
+The other two chapters have dedicated live scenarios. `job-wrong-skoda`
+checks timeout, retry, the return drive and reputation. `job-tram-heist`
+and `job-tram-missed` check boarding, exit, recovery and handoff. The
+original jobs use `job-courier`, `job-taxi`, `job-ambulance`, `job-tram`,
+`job-fire` and `job-regulars` (tour, fetch, wreck and getaway).
