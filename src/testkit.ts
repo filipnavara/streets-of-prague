@@ -637,8 +637,13 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       const at = g.missions.target();
       if (!at) throw new Error('The job has no place to go to right now');
       const m = g.me(), d = Math.hypot(at.x - m.x, at.y - m.y) || 1;
-      await g.teleport(at.x - ((at.x - m.x) / d) * back, at.y - ((at.y - m.y) / d) * back);
-      await frame();
+      // Like go(), keep the simulation from running on a half-replaced road graph.
+      const paused = kit.paused;
+      kit.paused = true;
+      try {
+        await g.teleport(at.x - ((at.x - m.x) / d) * back, at.y - ((at.y - m.y) / d) * back);
+        await frame();
+      } finally { kit.paused = paused; }
       return kit.job();
     },
     // The car a fire call has set burning (once you're near enough for it to be lit).

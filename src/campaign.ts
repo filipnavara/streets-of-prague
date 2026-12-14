@@ -1,10 +1,11 @@
-import { apart, lose, type MissionDef, type Spot, type Step } from './missions.ts';
-import { accompanied, begin, board, call, chapter, check, choose, clock, deliver, developer, drive, fofr, follow,
+import { pickUp, apart, lose, type MissionDef, type Spot, type Step } from './missions.ts';
+import { accompanied, begin, board, call, chapter, check, choose, clock, deliver, developer, drive, fofr, follow, goal,
   fragile, jarka, lada, parcel, pursued, rank, stop, take, unload } from './storySteps.ts';
 
 const escape = (stars = 2) => lose(stars, { goal: ['Lose the police'] });
 const taxi = (at: Spot) => take(at, 'taxi', '#e9c62f', 'Collect the yellow cab at {name}');
-const cabRide = (at: Spot, line: string, n = 1) => check(board(at, line, n), (run, w) => {
+const cabRide = (at: Spot, line: string, n = 1, meeting?: () => Spot) => check(
+  pickUp(at, { goal: goal(line, at, n), r: 14, meeting }), (run, w) => {
   if (w.car() && run.mark !== w.car()) return ['Use the assigned taxi'];
 });
 const van = (at: Spot) => take(at, 'van', '#cae0eb', 'Take the blue van at {name}');
@@ -59,16 +60,24 @@ export const regulars = [
 export const taxis = [
   chapter('welcome-to-prague', 'Welcome to Prague', rank,
     'Airport fare. Make the meter sing. Two detours, no dents, no complaints.',
-    5, 1200, (w, [a, b, c, d, e]) => {
+    5, 2800, (w, [a, b, c, d, e]) => {
       const airport = w.location(terminal(1), 14.2697852, 50.1084705) ?? b;
+      let kerb: Spot | undefined;
+      const meeting = () => {
+        if (!kerb && apart(w.me(), airport) < 175) {
+          const at = w.passengerKerb(airport.x, airport.y);
+          if (at && w.loaded(...at)) kerb = { ...airport, x: at[0], y: at[1] };
+        }
+        return kerb ?? airport;
+      };
       let metres = 0;
       const meter = (s: Step) => check(s, (run, world, dt) => {
         if (world.car() !== run.cargo || !run.cargo) return;
         metres += dt * run.cargo.speed;
-        run.pay = 1200 + Math.min(1200, Math.floor(metres / 10));
+        run.pay = 2800 + Math.min(1800, Math.floor(metres / 10));
         if (run.cargo.damage > 15 || metres > (apart(airport, c) + apart(c, d) + apart(d, e)) * 2.5 + 1500) return ['The tourist called dispatch'];
       });
-      return [taxi(a), cabRide(airport, 'Collect the tourist at {name}'),
+      return [taxi(a), cabRide(airport, 'Collect the tourist at {name}', 1, meeting),
         meter(drive(c, 'Scenic detour via {name}')),
         meter(drive(d, 'One more detour via {name}')),
         meter(unload(e, 'Drop the tourist at {name}'))];
@@ -82,18 +91,18 @@ export const taxis = [
       ]).flat(),
     ], ['welcome-to-prague']),
   chapter('surge-pricing', 'Surge Pricing', rank,
-    'The concert ends in minutes. Block the lane until three drivers behind you stop moving.',
+    'The concert ends in minutes. Block the lane until two drivers behind you stop moving.',
     3, 1350, (_, [a, b, c]) => {
       let queue = 0;
       const jam: Step = {
         at: () => b, limit: 240,
-        goal: () => ['Block traffic near {name} ({n}/3)', { name: b.name, n: queue }],
+        goal: () => ['Block traffic near {name} ({n}/2)', { name: b.name, n: queue }],
         tick(run, w) {
           const car = w.car();
           if (!car || car !== run.cargo || apart(car, b) > 110 || car.speed > 1) { queue = 0; return false; }
           queue = w.traffic().filter(a => a.speed < 1.5 && apart(car, a.car) < 55 &&
             (a.car.x - car.x) * Math.cos(car.h) + (a.car.y - car.y) * Math.sin(car.h) < 0).length;
-          return queue >= 3;
+          return queue >= 2;
         },
       };
       return [taxi(a), pursued(jam, 'sedan', 3), deliver(c, 'Cash out at {name}')];
@@ -111,7 +120,7 @@ export const taxis = [
     ], ['surge-pricing']),
   chapter('airport-wars', 'Airport Wars', rank,
     'Claim both terminal ranks before the app drivers. Bring the dispatch ledger home.',
-    4, 3200, (w, [a, b, c, d]) => [
+    4, 5800, (w, [a, b, c, d]) => [
       taxi(a), deliver(w.location(terminal(1), 14.2697852, 50.1084705) ?? b, 'Claim the rank at {name}', 1, true),
       clock(pursued(deliver(w.location(terminal(2), 14.2674362, 50.10564) ?? c, 'Beat the apps to {name}', 1, true), 'taxi', 3), 240),
       begin(parcel(deliver(d, 'Return the ledger to {name}')), run => { run.deadline = undefined; }),
