@@ -24,6 +24,7 @@ export interface GroundLayer {
   charlesStone?: boolean;
   charlesSetts?: number; // indices on the historic pedestrian deck, before other structures at this level
   deck?: boolean;
+  exact?: boolean; // on a deck, already cut to the deck's outline: drawn without its level's mask
   outsideTunnel?: number; // visible indices when seen from inside a road tunnel
   topOnly?: boolean;
   tunnel?: boolean;
@@ -33,6 +34,7 @@ export interface GroundLayer {
   raster?: RoadRaster;
   wall?: boolean; // the walls at the ground's steps: upright, drawn from their lower side only
   oneSided?: boolean; // each triangle shows from its front only (the kerbs' faces, ground.ts)
+  depthOnly?: boolean; // only into the depth, with the ground's (ground.ts's deck ends)
   aboveOnly?: boolean; // drawn only in the views from above (an underpass's opening, ground.ts)
 }
 
@@ -52,6 +54,8 @@ interface SurfaceOptions {
 // triangulated differently, and must stay in front. The hole round you in a tunnel is
 // cut in it too.
 export const GROUND_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), 'ground-depth');
+// A deck end's curtain (ground.ts's deckSlab), seen from outside only.
+const ONE_SIDED_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }), 'ground-depth');
 const TUNNEL_TOP_DEPTH = cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.FrontSide }), 'ground-depth');
 // Moving a tunnel opening back shrinks it in perspective, leaving a rim
 // of sky. Offset its depth only, preserving the silhouette of the face.
@@ -182,6 +186,13 @@ export class Surfaces {
       if (l.geometry.lay || l.charlesSetts || (!l.wall && LAID_PATTERNS.has(l.pattern ?? ''))) g.setAttribute('lay', new THREE.BufferAttribute(l.geometry.lay ?? new Float32Array(l.geometry.position.length / 3), 1));
       g.setIndex(new THREE.BufferAttribute(l.geometry.index, 1));
       tunnelRange(g, l.outsideTunnel);
+      if (l.depthOnly) {
+        const depth = new THREE.Mesh(g, ONE_SIDED_DEPTH);
+        depth.renderOrder = -3001;
+        depth.name = 'deck-end-depth';
+        this.group.add(depth);
+        continue;
+      }
       const raster = l.raster ? this.coverageTexture(l.raster) : null;
       const mat = surfaceMaterial(l, time, relief, l.level === undefined ? null : masks.get(l.level) ?? null, l.base ? photo : null, raster);
       const m = new THREE.Mesh(g, mat);
@@ -324,7 +335,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   }
   if (l.deck) {
     if (!mask) throw new Error('Deck surface requires a mask');
-    const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: l.topOnly ? THREE.FrontSide : THREE.DoubleSide, depthWrite: false }), PATTERN[l.pattern ?? 'flat'], time, null, { mask: mask.texture, box: mask.box });
+    const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: l.topOnly ? THREE.FrontSide : THREE.DoubleSide, depthWrite: false }), PATTERN[l.pattern ?? 'flat'], time, null, { mask: l.exact ? null : mask.texture, box: mask.box });
     Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
     return mat;
   }

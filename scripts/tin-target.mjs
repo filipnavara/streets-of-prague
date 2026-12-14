@@ -74,7 +74,8 @@ for (const f of selected ? selected.map((k) => `${k}.json`) : readdirSync(`${dir
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
   const hm = decodeHeights(ab, n, 0, unit), labels = pointLabels(ab, n);
   const H = heightSampler(hm, t.box, n, step, labels, terraceAt(t.terraces), flatTerraces(t.terraces, 0), stepLineIndex(t.stepLines, 0, lineReach(step), unit));
-  const sides = stepSides(t.terraces, t.areas?.water ?? []);
+  // A tile can have a river without any retaining walls, as in the tile worker.
+  const sides = stepSides(t.terraces ?? (labels ? [] : null), t.areas?.water ?? []);
   const at = sides ? sides.at : () => 0;
   const height = (x, y, s) => H(x, y, sides ? s : false);
   const [x0, y0, x1, y1] = t.box;

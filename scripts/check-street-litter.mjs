@@ -4,10 +4,12 @@ import './offline-city.mjs';
 import * as THREE from 'three';
 const { StreetLitter, LITTER_CAPACITY, LITTER_VERTICES, setLitterMaterial } = await import('../src/streetLitter.ts');
 const { STREET_DETAIL } = await import('../src/streetHedges.ts');
-const { SEASON } = await import('../src/shading.ts');
+const { Season } = await import('../src/season.ts');
+const { FALLEN_LEAVES, shareGroundSeason } = await import('../src/groundSeason.ts');
+const at = date => shareGroundSeason(new Season(new URLSearchParams('date=' + date)));
 
 setLitterMaterial(() => new THREE.MeshLambertMaterial());
-STREET_DETAIL.value = true; SEASON.value.x = 1;
+STREET_DETAIL.value = true; at('10-20');
 const matrices = new Float32Array(48);
 for (const [i,x] of [0,8,-8].entries()) new THREE.Matrix4().makeScale(2,5,2).setPosition(x,5,0).toArray(matrices,i*16);
 const data = {count:3,big:0,shrubs:0,conifers:1,matrices,
@@ -38,8 +40,12 @@ try {
   const original=Array.from(position.array), version=position.version;
   fill(); assert.equal(mesh.geometry,g); assert.equal(position.version,version,'standing still causes no uploads');
   litter.street(false); assert(!litter.group.visible,'overhead hides detailed litter');
-  SEASON.value.x=0; fill(); assert(!litter.group.visible,'no autumn leaves in summer');
-  SEASON.value.x=1;
+  at('11-15'); fill(); assert(litter.group.visible); assert.equal(FALLEN_LEAVES.value, 1);
+  at('11-23'); assert.equal(FALLEN_LEAVES.value, 0.5);
+  for (const date of ['12-01', '12-13', '12-31', '07-15']) {
+    at(date); fill(); assert.equal(FALLEN_LEAVES.value, 0); assert(!litter.group.visible, date);
+  }
+  at('10-20');
   litter.remove('tile'); fill(); assert.equal(mesh.geometry.drawRange.count,0,'unloaded trees leave no stale litter');
   litter.add('tile',data);
   // Stop during the first yielded slice; returning to street view must finish it.

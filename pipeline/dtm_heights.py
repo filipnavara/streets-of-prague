@@ -1881,6 +1881,17 @@ def cut_shape(way):
     return line.buffer(way["w"] / 2, cap_style="flat"), line.buffer(way["w"] / 2 + UNDER_BRIDGE, cap_style="flat")
 
 
+def ground_water(water, over, cuts):
+    """Exclude surface streets, except where IPR puts them on a deck above the channel."""
+    dry = shapely.union_all(shapely.make_valid(np.array(over, dtype=object)), grid_size=0.01)
+    # Only IPR cuts carry a second shape, the hollow without the abutments.
+    # This includes the pavement beside each carriageway on Poděbradská.
+    hollows = [c[1] for c in cuts if isinstance(c, tuple) and water.intersects(c[1])]
+    if hollows:
+        dry = dry.difference(shapely.union_all(hollows))
+    return water.difference(dry)
+
+
 def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=(), tunnels=(), keep=(), carriageways=(), streets=(), no_feather=False, no_shoulder=True, cut_streets=False, weirs=(), unknown=None, valley_smooth=True, bridges=(), drawn=(), floors=(), level_across=True, cuts=(), sharp=False, scan=None, sunk_kerbs=True, scan_levels=True, bridge_ends=(), bridge_ways=(), street_sides=None, scan_streets=True, portals=(), rail_tracks=(), rail_decks=()):
     """Correct the tiles' lattices in place (see the top of the file). Works on arrays
     over the whole area (a few GB for `praha`). `tiles`: {(i, j):
@@ -2274,7 +2285,7 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         shapely.prepare(water)
         over = [g for g in polys[STRtree(polys).query(water, predicate="intersects")]] + [g for g in roads if water.intersects(g)]
         if over:
-            water = water.difference(shapely.union_all(shapely.make_valid(np.array(over, dtype=object)), grid_size=0.01))
+            water = ground_water(water, over, cuts)
     # Water: the lowest bare terrain on the water round each point.
     wet = np.zeros(grid.shape, dtype=bool)
     levelled = valley = 0

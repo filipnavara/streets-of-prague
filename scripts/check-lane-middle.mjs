@@ -21,7 +21,7 @@ globalThis.self = globalThis;
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem: () => {} }, configurable: true });
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
-const { roadPaint } = await import('../src/ground.ts');
+const { roadPaint, zebras } = await import('../src/ground.ts');
 const { measureStreets } = await import('../src/laneMiddle.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
@@ -136,6 +136,95 @@ for (const [what, over] of [
   near(e.laneOffset, 1, 1e-9, 'one-way: the middle lane');
   const { dashed } = roadPaint([{ u: 'a', v: 'b', pts, hw: 'primary', width: 10.5, lanes: 3, oneway: true, kerb: [6.25, 5] }], []);
   assert.deepEqual(dashed.map((l) => +(-l[0][1]).toFixed(2)), [2.75, -0.75], 'one-way: the dividers either side of the middle lane');
+}
+
+// U Branek × U Továren. The crossing sits exactly where two lanes become
+// one. The diagonal from the east gains a lane only inside the junction.
+{
+  const box = [-50, -50, 50, 50];
+  const edge = (u, v, a, b, lanes) => ({ u, v, pts: [a, b], lanes, width: lanes * 3.5, hw: 'tertiary', oneway: true });
+  const north = edge('n', 'x', [0, 30], [0, 0], 2);
+  const link = { ...edge('x', 'j', [0, 0], [0, -11], 1), hw: 'tertiary_link' };
+  const east = edge('e', 'y', [30, -7], [6, -7], 1);
+  const diagonal = edge('y', 'j', [6, -7], [0, -11], 2);
+  const edges = [link, diagonal, north, east];
+  const paint = roadPaint(edges, [], [], box);
+  assert.deepEqual(paint.dashed, [north.pts]);
+  assert.equal(paint.solid.length, 2, 'only the northern approach has edge lines');
+  assert.equal(roadPaint([east, diagonal], [], [], box).dashed.length, 1, 'keep an ordinary lane gain');
+  assert.equal(roadPaint(edges, [], [], [-50, -50, 6, 50]).dashed.length, 2, 'keep a clipped approach');
+
+  const crossing = [[[-9, 0], [0, 0], [9, 0]]];
+  const road = [[[[-10, -2], [10, -2], [8, 2], [-8, 2]]]];
+  const bars = zebras(crossing, edges, road, box);
+  assert.equal(bars.length, 17, 'the zebra spans the flared mouth');
+  assert.deepEqual(zebras(crossing, [...edges].reverse(), road, box), bars);
+  const open = [[[[-35, -2], [35, -2], [35, 2], [-35, 2]]]];
+  assert.equal(zebras(crossing, edges, open, box).length, 10, 'do not extend down a side street');
+}
+
+// Inferred paint needs both the graph and asphalt under the strokes.
+{
+  const box = [-60, -60, 60, 60];
+  const road = [[[[-55, -55], [55, -55], [55, 55], [-55, 55]]]];
+  const edge = (u, v, a, b) => ({ u, v, pts: [a, b], lanes: 2, width: 7, hw: 'tertiary' });
+  const west = edge('a', 'b', [-40, 0], [0, 0]), east = edge('b', 'c', [0, 0], [40, 0]);
+  const side = { ...edge('b', 'd', [0, 0], [0, 30]), hw: 'residential', lanes: null };
+  const tee = [west, east, side];
+  const paint = roadPaint(tee, [], road, box);
+  assert.equal(paint.solid.length, 6, 'two approach lines and four continuation dashes');
+  assert.deepEqual(paint.dashed, [[[-40, 0], [-15.5, 0]], [[15.5, 0], [40, 0]]]);
+  assert.equal(roadPaint(tee, [], road, box, [[[6, 0], [9, 0]]]).solid.length, 0, 'skip the pair at a zebra');
+  assert.equal(roadPaint([west, east, { ...side, hw: 'tertiary', lanes: 2 }], [], road, box).solid.length, 0,
+    'skip ambiguous through roads');
+  const fork = [west, edge('b', 'c', [0, 0], [40, 9]), edge('b', 'd', [0, 0], [40, -9])]
+    .map(e => ({ ...e, hw: 'primary', oneway: true, lanes: 1, width: 3.5 }));
+  const bars = roadPaint(fork, [], road, box).hatching;
+  assert(bars.length >= 3 && bars.every(([a, b]) => a[1] < 0 && b[1] > 0), 'hatch the gap between the branches');
+  assert.deepEqual(roadPaint([...fork].reverse(), [], road, box).hatching, bars);
+  const island = [[7, -.3], [7, .3], [30, .3], [30, -.3]];
+  assert.equal(roadPaint(fork, [], [[road[0][0], island]], box).hatching.length, 0, 'respect a raised island');
+  assert.equal(roadPaint(fork, [[[-40, 0], [40, 0]]], road, box).hatching.length, 0, 'leave tram tracks clear');
+}
+
+// Poděbradská: two surveys of the same two lanes miss by 1.8 m at their join.
+{
+  const piece = (u, v, start, y) => {
+    const centre = Array.from({ length: 11 }, (_, i) => [start + i * 4, y]);
+    return { u, v, hw: 'primary', width: 7.5, lanes: 2, oneway: true, pts: [[start, 0], [start + 40, 0]],
+      centre: [centre], carriageway: { width: 7.5, middle: 0 } };
+  };
+  const a = piece('a', 'b', 0, 1), b = piece('b', 'c', 40, 2.8);
+  const { dashed, solid } = roadPaint([b, a], []);
+  assert.equal(dashed.length, 1, 'one continuous divider');
+  assert.equal(solid.length, 2, 'neither edge line stops at the split');
+  for (const line of [...dashed, ...solid]) {
+    for (let i = 1; i < line.length; i++) assert(Math.abs(line[i][1] - line[i - 1][1]) < 0.4, 'no abrupt sideways step');
+  }
+  near(dashed[0][10][1], 1.9, 1e-9, 'the two surveys meet halfway');
+  assert.equal(a.centre[0].at(-1)[1], 1, 'paint leaves the driving graph untouched');
+  const side = { u: 'b', v: 'd', hw: 'residential', width: 8, pts: [[40, 0], [40, -30]] };
+  assert.equal(roadPaint([a, b, side], []).solid.length, 3, 'a side street still interrupts the edge line');
+  assert.equal(roadPaint([a, { ...b, lanes: 3 }], []).dashed.length, 3, 'a lane gain stays separate');
+}
+
+// Starý Hloubětín: the four-lane section starts while the kerb is still
+// two metres inside its eventual position. The opposite side stays straight.
+{
+  const centre = Array.from({ length: 11 }, (_, i) => [i * 4, 0]);
+  const edge = { u: 'a', v: 'b', hw: 'primary', width: 12, lanes: 4, oneway: true,
+    pts: [[0, 0], [40, 0]], centre: [centre], carriageway: { width: 12, middle: 0 } };
+  const road = [[[[-1, -4], [8, -4], [24, -6], [41, -6], [41, 6], [-1, 6]]]];
+  const original = roadPaint([edge], []);
+  const painted = roadPaint([edge], [], road, [-10, -10, 50, 10]);
+  assert.deepEqual(painted.dashed, original.dashed, 'keep the lane dividers and dash phase');
+  assert.deepEqual(painted.solid[1], original.solid[1], 'opposite kerb stays straight');
+  for (const [x, y] of painted.solid[0]) {
+    const kerb = -4 - Math.min(2, Math.max(0, (x - 8) / 8));
+    near(y, kerb + .4, 1e-6, 'edge stripe stays on asphalt through the taper');
+  }
+  assert.deepEqual(roadPaint([edge], [], road, [-10, -4, 50, 10]).solid[0][0],
+    original.solid[0][0], 'a tile cut is not a kerb');
 }
 
 // Two cars meeting on Na Petynce pass each other off the pavement, through the real Traffic.update.

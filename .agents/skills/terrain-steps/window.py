@@ -124,6 +124,7 @@ def main():
     tiles, boxes, outlines, roads, ways, water, by_water, driven = {}, {}, [], [], [], [], [], []
     raised = []  # (the bridges' outlines over others: structures.layered_outlines)
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
+    channels = {}
     ground_edges = {}
     tram_rails = []
     tile_rails = {}  # (each tile's tracks with OSM's bridge tags, and its roads: for deckRails)
@@ -143,6 +144,8 @@ def main():
                 continue
             tiles[(i, j)] = np.full((N + 1, N + 1), np.nan, dtype=np.float32)
             boxes[(i, j)] = box(*layers.tile_box(meta, i, j))
+            if t["areas"].get("channel"):
+                channels[(i, j)] = t["areas"]["channel"]
             tile_water[(i, j)] = t["areas"].get("water", [])
             tile_rails[(i, j)] = (t.get("rails") or [], t["roads"])
             water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
@@ -323,7 +326,7 @@ def main():
         np.savez(args.npz, x=gx0 + (i0 * N + np.arange(h.shape[1])) * step, y=gy0 + (j0 * N + np.arange(h.shape[0])) * step, h=h, label=lab, bare=raw)
     if args.data:
         # (Not a tunnel's carriageway, as in ipr_terrain: for the step lines' `driven`.)
-        write_map(args.data / f"{area}_now", OUT / f"{area}_now", tiles, labels, terraces, found, steep, tile_water, boxes,
+        write_map(args.data / f"{area}_now", OUT / f"{area}_now", tiles, labels, terraces, found, steep, tile_water, channels, boxes,
                   {k: s for k, s in streets.items() if not street_edges[k].get("tunnel")},
                   N, T, step, gx0, gy0, ti, tj, args.tiles,
                   [LineString(way["pts"]).buffer(way["w"] / 2, cap_style="flat" if way.get("ipr") else "round") for way in ways if way["kind"] == "bridge" and len(way["pts"]) > 1],
@@ -334,7 +337,7 @@ def main():
     print(f"{len(tiles)} tiles round {ti}_{tj} in {time.perf_counter() - started:.0f} s")
 
 
-def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None,
+def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, channels, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None,
               way_levels=(), tile_rails=None, rail_levels=None, ground_rails=None):
     """A map folder for the offline checks: the window's tiles as built here (their
     heights and labels, bridge and tunnel levels, terraces and step lines, as
@@ -365,9 +368,9 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                                                          for (i, j), got in found.items()}) if tram_cuts or ipr_ways else None
     lines_at = {}
     for key in tiles:
-        if terraces.get(key):
+        if terraces.get(key) or key in channels:
             own.home = key
-            got = step_lines.for_tile(boxes[key].bounds, tile_water.get(key, []), terraces[key], own, driven, (soft or {}).get(key))
+            got = step_lines.for_tile(boxes[key].bounds, tile_water.get(key, []), terraces.get(key, []), own, driven, (soft or {}).get(key), channels.get(key))
             if got:
                 lines_at[key] = got
     own.home = None
@@ -393,6 +396,8 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
             raw = np.clip(np.round((arr - 100) / 0.1), 0, 65535).astype("<u2").tobytes() + labels.get((i, j), plain).astype(np.uint8).tobytes()
             (out / "tiles" / f"{k}.height.bin.gz").write_bytes(gzip.compress(raw, 1))
             t = json.loads((built / "tiles" / f"{k}.json").read_text())
+            if (i, j) in channels:
+                t["areas"]["water"] = tile_water[(i, j)]
             was = [(lv["level"], lv["kind"]) for lv in t.get("structures", [])]
             for key in ("structures", "terraces", "stepLines"):
                 t.pop(key, None)
@@ -405,6 +410,7 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                 print(f"  note: tile {k} has other bridge and tunnel levels here than in the built map ({was}); its streets' levels are the built map's")
             # (Every tile with a copy of a street that runs onto one: a long edge is in each
             # tile it crosses, and the ribbons read whichever copy comes first.)
+            under_ipr = None
             if on_levels is not None and ipr_ways and any(len(e["pts"]) > 1 and LineString(e["pts"]).distance(c) < 5
                                                           for edges in (t.get("drive") or [], t.get("walk") or []) for e in edges for c in ipr_ways):
                 moved = 0
@@ -424,7 +430,7 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                             moved += 1
                 print(f"  tile {k}: {moved} streets onto this build's decks on IPR's bridges")
                 if t.get("structures"):
-                    structures.ipr_deck_surfaces(t["structures"], t.get("roads"), way_levels)
+                    under_ipr = structures.ipr_deck_surfaces(t["structures"], t.get("roads"), way_levels, t.get("areas"))
             if on_levels is not None and tile_rails and (i, j) in tile_rails and any(boxes[(i, j)].intersects(c) for c in tram_cuts):
                 rails, roads = tile_rails[(i, j)]
                 t["deckRails"] = on_levels.rails(k, rails, roads)
@@ -436,10 +442,25 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, box
                 t["rails"] += down
                 ground = list((ground_rails or {}).get((i, j), []))
                 t["bridgeTracks"] = rail_on.rails(k, ground, kind="rail") + below
+            if under_ipr:  # (as layers.assemble: once the streets and trams have their levels, where the ground is under the deck)
+                bx, by = boxes[(i, j)].bounds[:2]
+                decks_here = {lv: h for lv, kind, h, _ in found.get((i, j), []) if kind == "bridge"}
+
+                def lattice(a, x, y):
+                    u = min(a.shape[1] - 1.001, max(0.0, (x - bx) / step))
+                    v = min(a.shape[0] - 1.001, max(0.0, (y - by) / step))
+                    c, r = int(u), int(v)
+                    fu, fv = u - c, v - r
+                    return float((a[r, c] * (1 - fu) + a[r, c + 1] * fu) * (1 - fv) + (a[r + 1, c] * (1 - fu) + a[r + 1, c + 1] * fu) * fv)
+
+                def over(level, x, y):
+                    h = decks_here.get(level)
+                    return math.nan if h is None else lattice(h, x, y) - lattice(arr, x, y)
+                structures.ipr_clear_under(t, under_ipr, over)
             if terraces.get((i, j)):
                 t["terraces"] = terraces[(i, j)]
-                if lines_at.get((i, j)):
-                    t["stepLines"] = lines_at[(i, j)]
+            if lines_at.get((i, j)):
+                t["stepLines"] = lines_at[(i, j)]
             (out / "tiles" / f"{k}.json").write_text(layers.dumps(t))
     # The game loads a tile's level heights only where the index lists it as having
     # levels: a tile that has them here and not in the built map gets its own index

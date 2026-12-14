@@ -35,6 +35,7 @@ with the terrain heights.
 
 import gzip
 import json
+import math
 import os
 import re
 import subprocess
@@ -695,6 +696,8 @@ def put_together(area: str, strict=False) -> dict:
         on_levels = structures.OnLevels(terrain.get("ways", []), terrain.get("tiles", {}), terrain.get("tracks", []))
     import bridge_joins
     join_shapes, join_spans = {}, {}
+    from path_bridges import PathBridges
+    path_bridges = PathBridges(terrain.get("ways", [])) if on_levels else None
     deck_roads = DeckRoads(on_levels) if on_levels else None
     bounds = lambda i, j: tile_box(meta, i, j)
     bridged = []  # (the railway OSM tags as on a bridge: structures.OnLevels.rails)
@@ -781,12 +784,13 @@ def put_together(area: str, strict=False) -> dict:
                     if e.get("tunnel") and not in_tunnel(tunnels, e["pts"]):
                         del e["tunnel"]
         # Its bridges and tunnels (the heights are in its .levels.bin).
+        under_ipr = None
         if terrain and terrain.get("tiles", {}).get(k):
             t["structures"] = terrain["tiles"][k]
             if on_levels:  # (the street's own surfaces on a deck of structures.ipr_bridges)
                 import structures
                 t["structures"] = [dict(st) for st in t["structures"]]
-                structures.ipr_deck_surfaces(t["structures"], t["roads"], terrain.get("ways", []))
+                under_ipr = structures.ipr_deck_surfaces(t["structures"], t["roads"], terrain.get("ways", []), t["areas"])
         # Which level each street on a bridge or in a tunnel is on, and each stretch of
         # tram or railway track on a bridge: where bridges cross, outlines alone don't say.
         if on_levels:
@@ -823,6 +827,15 @@ def put_together(area: str, strict=False) -> dict:
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach) + below_ground
             # (The game doesn't read a track's bridge tag: only deckRails above need it.)
             t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
+            # (And the ground under those decks without the street's own surfaces, now its
+            # streets have their levels and its trams their decks.)
+            if under_ipr:
+                over = None
+                if reach is not None:
+                    def over(level, x, y, k=k):
+                        h = reach.level_height(reach.key(x, y), level, x, y)
+                        return math.nan if h is None else h - reach.ground(x, y)
+                structures.ipr_clear_under(t, under_ipr, over)
         # Its terraces at the foot of retaining walls (dtm_heights.py; their labels are in its .height.bin).
         if terrain and terrain.get("terraces", {}).get(k):
             t["terraces"] = terrain["terraces"][k]
@@ -831,6 +844,8 @@ def put_together(area: str, strict=False) -> dict:
             t["stepLines"] = terrain["steplines"][k]
         if k in join_shapes:
             t["structures"] = join_shapes[k]
+        if path_bridges:
+            path_bridges.attach(t)
         if deck_roads and t.get("structures"):
             deck_roads.mark(i, j, t["structures"], terrain.get("tiles", {}), t["roads"], t["drive"])
         bridge_joins.apply_spans(t["drive"], join_spans)
@@ -838,6 +853,7 @@ def put_together(area: str, strict=False) -> dict:
             station_crossing.fit(t)
         if k in magistrala:
             t["magistrala"] = magistrala[k]
+        t["areas"].pop("channel", None)  # terrain input only, after checking cover inputs
         text = dumps(t)
         written += write(out_dir / "tiles" / f"{k}.json", text)
         if tin_rec["tiles"]:  # (what its ground mesh is made from, as the file has it)

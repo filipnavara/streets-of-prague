@@ -334,6 +334,29 @@ const checks = `(async () => {
       }
     }
     pool.render([]);
+    // The operator identifies the model even after the rider leaves the
+    // station. Both wheels follow road distance independently of the pedals.
+    const rentals = ['pedalek', 'slapeto'].map((model, system) => {
+      const c = new Car('bike', () => .2, 1, system, 0, '#123456');
+      c.share = { system, model, station: 'home' };
+      return c;
+    });
+    pool.render(rentals, null, 0, undefined, true, eye);
+    const frames = rentals.map(c => page(c.share.model + '|fitted'));
+    assert(frames.every(m => m.count === 1) && frames[0].geometry.attributes.position !== frames[1].geometry.attributes.position,
+      'operators use distinct street frames even with identical paint');
+    const startPhase = frames.map(m => m.geometry.attributes.roll.getX(0));
+    for (const c of rentals) { c.share.station = null; c.x += Math.PI*.334; }
+    pool.render(rentals, null, 0, undefined, true, eye);
+    frames.forEach((m, i) => {
+      const {hinge, roll} = m.geometry.attributes;
+      const hubs = new Set();
+      for (let j=0; j<hinge.count; j++) if (hinge.getZ(j)<0) hubs.add(hinge.getX(j));
+      assert(m.count === 1 && hubs.size === 2 && Math.abs(roll.getX(0)+startPhase[i]) < .001,
+        'the rented frame stays in use and its wheels complete a half turn');
+    });
+    pool.render(rentals, null, 0);
+    assert(page('bike').count === 2 && frames.every(m => !m.visible), 'rentals share the overhead bicycle');
     for (const type of ['bus', 'minibus', 'truck', 'artic', 'garbage', 'bike', 'moto']) {
       const two = type === 'bike' || type === 'moto';
       const vehicle = new Car(type, () => .2, 0, 0, 0, '#e75394', two ? COURIER_BOXES[0] : undefined);

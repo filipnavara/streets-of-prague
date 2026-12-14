@@ -18,11 +18,11 @@ const CELL = 8;
 
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A way that may cross a step: its centre line and half its width.
-export interface Crosser { pts: Point2[]; half: number; hw?: string }
+export interface Crosser { landing?: import('./map/pathBridges.ts').Landing; pts: Point2[]; half: number; hw?: string }
 // A piece of a step's top edge: from a to b, (nx, ny) towards the higher ground, whose
 // heights at the two ends are ha and hb, `drop` m above the lower (`wet`: the water). `parapet`: one stands on it. `first`, `last`:
 // the edge starts or stops here (a gap, the step's end).
-export interface StepEdge { a: Point2; b: Point2; nx: number; ny: number; ha: number; hb: number; drop: number; wet: boolean; parapet: boolean; first: boolean; last: boolean }
+export interface StepEdge { a: Point2; b: Point2; nx: number; ny: number; ha: number; hb: number; drop: number; wet: boolean; parapet: boolean; railing?: boolean; first: boolean; last: boolean }
 
 // Which side of the steps a point is on (its label), and the steps' outlines: the water
 // as the terrain has it (else the map's) and the terraces, with the label of each in
@@ -95,6 +95,7 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
   if (!sides) return [];
   const cut = (a: Point2, b: Point2) => ([[0, x0], [0, x1], [1, y0], [1, y1]] as [0 | 1, number][]).some(([k, v]) => Math.abs(a[k] - v) < 0.05 && Math.abs(b[k] - v) < 0.05);
   const found: StepEdge[] = [];
+  const openings = ways.flatMap(w => w.landing ? [w.landing] : []);
   for (const [o, rings] of sides.outlines.entries()) {
     for (const ring of rings) {
       for (let i = 0; i < ring.length; i++) {
@@ -117,7 +118,29 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
           // (A bank lower than the water is no wall, see stepWalls.)
           if (left === WATER ? drop > 0 : right === WATER && drop < 0) continue;
           const up = drop > 0 ? 1 : -1, wet = (drop > 0 ? right : left) === WATER;
-          found.push({ a: p, b: r, nx: nx * up, ny: ny * up, ha: Math.max(pl, pr), hb: Math.max(rl, rr), drop: Math.abs(drop), wet, parapet: !wet || Math.abs(drop) >= PARAPET_WATER, first: false, last: false });
+          // A flat landing can be flush down its middle with a drop only
+          // at the corners. Open its transverse pieces across the deck width,
+          // including for collision. Keep the longitudinal guard on each side.
+          let railing = false, open = false;
+          for (const l of openings) {
+            if (l.pad !== sides.owners[o] && !wet) continue;
+            const x = (p[0] + r[0])/2 - l.x, y = (p[1] + r[1])/2 - l.y;
+            const along = x*l.dx + y*l.dy, across = Math.abs(x*l.dy - y*l.dx);
+            if (along < -l.outside-.5 || along > 3 || across > l.half+1.5) continue;
+            const transverse = Math.abs(nx*l.dx + ny*l.dy) >= .55;
+            // A quay can cross the first metres of a path deck. Only
+            // open the land-facing edge directly over that deck, never
+            // the bank before it or the far side of the same stream.
+            if (wet) {
+              if (along >= 0 && along <= l.inside && across < l.half && up*(nx*l.dx+ny*l.dy) < -.55 &&
+                Math.abs(Math.max(pl,pr)-l.z)<.6 && Math.abs(Math.max(rl,rr)-l.z)<.6) open = true;
+              continue;
+            }
+            if (transverse && across < l.half+.5 && (along >= 0 || l.approach)) open = true;
+            if (!transverse || along >= 0 || l.approach) railing = true;
+          }
+          if (open) continue;
+          found.push({ a: p, b: r, nx: nx * up, ny: ny * up, ha: Math.max(pl, pr), hb: Math.max(rl, rr), drop: Math.abs(drop), wet, parapet: !wet || Math.abs(drop) >= PARAPET_WATER, ...(railing ? {railing} : {}), first: false, last: false });
         }
       }
     }
@@ -132,6 +155,7 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
   });
   const gaps: [number, number, number][] = [];
   for (const w of ways) {
+    if (w.landing) continue;
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [cx, cy] = w.pts[i], [ex, ey] = w.pts[i + 1], wx = ex - cx, wy = ey - cy, wl = Math.hypot(wx, wy);
       if (wl < 1e-6) continue;
@@ -202,7 +226,7 @@ export function parapetArrays(edges: StepEdge[]) {
   const { quad, finish } = wallPanels();
   let station = 0;
   for (const e of edges) {
-    if (!e.parapet) continue;
+    if (!e.parapet || e.railing) continue;
     const ox = e.nx * PARAPET_W, oy = e.ny * PARAPET_W, sink = 0.1;
     if (e.first) station = 0;
     const start = station;

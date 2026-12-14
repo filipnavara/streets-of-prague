@@ -186,15 +186,21 @@ const endHeight = (e, node, profs) => {
   if (p) return p[first ? Math.min(1, p.length - 1) : Math.max(0, p.length - 2)][2];
   if (e.bridge) return NaN;
   const xy = inFrom(first ? e.pts : e.pts.slice(-2).reverse(), 1);
-  const span = e.levels?.at(first ? 0 : -1)?.[1];
+  const span = e.levels?.at(first ? 0 : -1)?.[1] ?? e.level;
   const deck = span ? levelAt(...xy, span) : NaN;
   return Number.isFinite(deck) ? deck : groundAt(...xy);
 };
 
+// Every street or path on a deck: the map's bridges, and the streets the pipeline put on a
+// deck the map doesn't have (a cutting's, structures.cuttings; or IPR's bridges,
+// structures.ipr_bridges), which carry only their `levels`, or a `level` when all of it
+// is on the deck. Until December 2026 only the map's bridges were walked, and a footway
+// leaving Poděbradská's new deck 1.4 m over the path it runs on into went unseen.
+const onDeck = (e) => e.bridge || e.level > 0 || (e.levels || []).some(([, l]) => l > 0);
 const profs = new Map();
-for (const e of edges.values()) if (e.bridge) profs.set(e, walk(e));
+for (const e of edges.values()) if (onDeck(e)) profs.set(e, walk(e));
 const rows = [];
-const bridgeEnds = (node, net) => (atNode.get(node) || []).filter((o) => o.net === net && o.bridge && profs.has(o)).length;
+const bridgeEnds = (node, net) => (atNode.get(node) || []).filter((o) => o.net === net && onDeck(o) && profs.has(o)).length;
 for (const [e, prof] of profs) {
   // Along the deck; and where deck and ground hand over within the edge (the level's
   // outline stops short of the end, or has a gap).

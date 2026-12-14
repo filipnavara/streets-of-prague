@@ -524,7 +524,7 @@ async function main() {
   // Where the street view's blades of grass stand (streetGrass.ts): on what sounds like
   // grass underfoot, in the open, and not inside a hedge.
   const grassGround: GrassGround = {
-    grass: (x, y) => world.footSurface(x, y) === 'grass' && world.tileAt(x, y)?.grid.at(x, y) !== 255 && !fences.blocks(x, y, 0.1, 0),
+    grass: (x, y) => world.footSurface(x, y) === 'grass' && !world.lowestBridge(x, y) && world.tileAt(x, y)?.grid.at(x, y) !== 255 && !fences.blocks(x, y, 0.1, 0),
     height: (x, y) => world.heightAt(x, y),
   };
   const litterGround: LitterGround = {

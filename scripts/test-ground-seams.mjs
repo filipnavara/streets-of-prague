@@ -1,7 +1,7 @@
 // Exercise the complete subdivision/cutting/draping path, not only the cut helper.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groundLayers } from '../src/ground.ts';
+import { groundLayers, splitTrams, tramApproaches, ballastJoints } from '../src/ground.ts';
 import { edgeHeightSampler, conformTerrainEdges } from '../src/terrain-edges.ts';
 
 const leftPolys=[[[[3,0],[8,0],[8,3.1],[4,6],[3,6]]]],rightPolys=[[[[8,0],[16,0],[16,4],[10,4],[8,3.1]]]];
@@ -167,4 +167,89 @@ test('uploaded-normal classification preserves side and alpha and leaves other b
   assert.equal(h(inside,3.1,2),raw(inside,3.1,2));
   const plain=conformTerrainEdges([inside-1,0,-2,inside,0,-2,inside,0,-6],[0,1,2],null,null,box,2);
   assert.equal(plain.pos.length,9);assert.deepEqual(plain.idx,[0,1,2]);
+});
+
+test('twin tram decks share rail ends with the street and bridge only a narrow ballast joint', () => {
+  const lines = [8, 12].map(y => [[0, y], [40, y]]);
+  const decks = lines.map(([[, y]]) => ({ level: 1, pts: [[12, y], [28, y]] }));
+  const build = gap => {
+    const strip = (a, b) => [[[10.5, a], [29, a], [29, b], [10.5, b]]];
+    const polys = [strip(6, 10 - gap / 2), strip(10 + gap / 2, 14)];
+    const levels = [{ kind: 'bridge', level: 1, polys, height: () => 6,
+      deckSurface: { road: [], pavement: [], ballast: polys } }];
+    const parts = splitTrams(lines, decks, levels);
+    const ground = tramApproaches(x => x > 12 && x < 28 ? 0 : 5.4, levels, parts);
+    for (const run of parts.get(1)) {
+      assert.equal(run[0][0], 10.5);
+      assert.equal(run.at(-1)[0], 29);
+      for (const tip of [run[0], run.at(-1)]) {
+        assert.ok(parts.get(0).some(g => g[0] === tip || g.at(-1) === tip));
+        assert.ok(Math.abs(ground(...tip) - 6) < .1);
+      }
+    }
+    assert.equal(ground(13, 8), 0);
+    assert.equal(ground(10.5, 8, 2), 5.4);
+    return ballastJoints(polys, parts.get(1)).length;
+  };
+  assert.equal(build(.5), 1);
+  assert.equal(build(2), 0);
+});
+
+test('inferred riverbanks omit paving while a separate mapped quay keeps its stones', () => {
+  const river = [[4, 0], [8, 0], [8, 20], [4, 20]];
+  const pond = [[12, 4], [16, 4], [16, 8], [12, 8]];
+  const { layers } = groundLayers({
+    areas: { water: [[river], [pond]] }, roads: {}, rails: [],
+    channelBanks: [[[4, 0], [4, 20]], [[8, 0], [8, 20]]],
+  }, { box: [0, 0, 20, 20], height: () => 0 });
+  const paving = layers.find(l => l.pattern === 'slabs');
+  assert.ok(paving);
+  assert.ok(paving.geometry.position.every((v, i) => i % 3 || v > 11));
+});
+
+test('the Poděbradská cycle bridge joins across the tile seam and leaves the tram bridge alone', async () => {
+  const { fitCycleBridge, cycleSpan, cycleBridgeLayers } = await import('../src/map/rokytkaBridge.ts');
+  const tram = [[[4485,4960],[4478,4980],[4500,4988],[4507,4968]]];
+  const north = [[[4544.33,4930.67],[4541.68,4930.67],[4515.22,5005.17],[4517.58,5006.01]]];
+  const south = [[[4558.26,4891.46],[4555.9,4890.62],[4541.68,4930.67],[4544.33,4930.67]]];
+  const fit = (piece, y) => {
+    const box = [4436.16,y,4686.16,y+250];
+    const result = fitCycleBridge([{kind:'bridge',level:1,polys:[tram,piece]}],box);
+    const [unchanged, cycle] = result.fitted[0].polys;
+    assert.equal(unchanged, tram);
+    assert.ok(cycleSpan(cycle));
+    const layers = cycleBridgeLayers(box,1,()=>28.7);
+    for (const l of layers) assert.ok(l.geometry.position.every(Number.isFinite));
+    return cycle[0].filter(([,v])=>Math.abs(v-4930.67)<.001).sort(([a],[b])=>a-b);
+  };
+  const seam = fit(north,4930.67);
+  assert.equal(seam.length,2);
+  assert.deepEqual(seam,fit(south,4680.67));
+  assert.ok(seam[1][0]-seam[0][0]>4.5);
+});
+
+test('a narrow terrace has a full wall on both sides even when the outlines are 12 cm apart', () => {
+  const polys = [[[[4, 0], [4.12, 0], [4.12, 8], [4, 8]]]];
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
+    { box: [0, 0, 8, 8], steps: [{ label: 2, polys }], height: (_x, _y, label) => label === 2 ? 3 : 0, fine: 2 });
+  const wall = layers.find(l => l.wall);
+  assert.ok(wall);
+  for (const x of [4, 4.12]) for (const z of [0, 3]) {
+    const length = edges(wall.geometry, x).filter(e => e.h0 === z && e.h1 === z)
+      .reduce((sum, e) => sum + e.y1 - e.y0, 0);
+    assert.ok(Math.abs(length - 8) < .001, `wall at x=${x}, z=${z} covers ${length} m`);
+  }
+});
+
+test('the foot and top of the retaining wall follow the actual cut in a curved base', () => {
+  const polys = [[[[4.3, 0], [8, 0], [8, 8], [4.3, 8]]]];
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
+    { box: [0, 0, 8, 8], steps: [{ label: 2, polys }], height: H, fine: 2 });
+  const profile = layer => edges(layer.geometry, 4.3)
+    // Exclude the diagonals crossing from the foot to the top of a quad.
+    .filter(e => Math.abs(e.h1 - e.h0 - (H(0, e.y1) - H(0, e.y0))) < .001)
+    .map(({ y0, y1, h0, h1 }) => [y0, y1, h0, h1]);
+  const base = profile(layers.find(l => l.base));
+  assert.ok(base.length > 10);
+  assert.deepEqual(profile(layers.find(l => l.wall)), base);
 });

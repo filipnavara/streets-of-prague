@@ -1,0 +1,22 @@
+id,name,ref,matched,errors,z,h,l,p,export_matches
+1,U Branek,2,1,[0.986],2,3,3,0,1
+2,Modřanská / Branická,5,5,"[1.027, 0.191, 0.197, 0.383, 0.182]",5,2,13,5,5
+3,U Lihovaru / Strakonická,3,3,"[0.067, 0.171, 0.292]",3,0,15,12,3
+4,Ostrovského / Nádražní,2,1,[0.537],3,0,3,0,1
+5,Újezd / Mělnická,1,1,[0.077],1,1,1,0,1
+6,Vrbova / Skaláků,1,1,[0.807],1,0,3,23,1
+7,Vápencová / Na vápenném,0,0,[],0,0,0,0,0
+8,Nad Nuslemi / Na květnici,,,[],0,0,2,0,
+9,Křižíkova / Vítkova,4,4,"[0.267, 0.206, 0.185, 0.359]",4,1,1,3,1
+10,Vídeňská / V Štíhlách,0,0,[],0,3,4,0,0
+11,Ohradní / Pod Vršovickou vodárnou I,3,3,"[0.002, 0.101, 0.677]",3,0,0,0,3
+12,Konopišťská / Ruská,2,1,[0.214],1,0,3,2,1
+13,Táboritská / Olšanské náměstí / Olšanská,7,5,"[0.24, 0.449, 0.616, 0.464, 0.07]",5,0,9,0,5
+15,Senohrabská / Svojšovická,2,2,"[0.692, 0.211]",2,0,1,0,1
+16,Ruská / Pod Rapidem,2,2,"[0.873, 0.399]",2,2,5,0,2
+17,Jeseniova / Hartigova,4,4,"[0.413, 0.052, 0.079, 0.097]",4,4,7,2,4
+18,Květnového vítězství / Markušova,2,2,"[0.192, 1.025]",2,0,2,0,1
+20,Sazečská / Služeb,3,3,"[0.767, 1.906, 0.237]",3,0,5,0,2
+21,U Tvrze / Strnadova,1,1,[0.105],1,0,1,0,0
+22,Milánská / Morseova,3,2,"[0.499, 0.372]",2,0,3,0,2
+117,Hartigova · CLI mosaic,4,4,"[0.413, 0.051, 0.08, 0.113]",4,3,13,3,4

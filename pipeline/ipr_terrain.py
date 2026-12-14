@@ -697,6 +697,7 @@ def main() -> None:
     # step divides the tile, so tile (i, j) starts at lattice point (i * N, j * N).
     tiles, boxes, outlines, roads, ways, water, by_water, driven = {}, {}, [], [], [], [], [], []
     weirs, streets, street_edges, tile_water, kerbs = [], {}, {}, {}, {}
+    channels = {}
     ground_edges = {}  # the drive and walk edges not on a bridge (deck_ends)
     tram_rails = []  # (an underpass under them stays a tunnel: structures.cuttings)
     tram_bridges = []  # (the trams OSM tags as on a bridge: structures.track_pads)
@@ -705,6 +706,8 @@ def main() -> None:
     for i, j, t in layers.tiles(area, meta):
         tiles[(i, j)] = np.full((N + 1, N + 1), np.nan, dtype=np.float32)
         boxes[(i, j)] = box(*t["box"])
+        if t["areas"].get("channel"):
+            channels[(i, j)] = t["areas"]["channel"]
         tile_water[(i, j)] = t["areas"].get("water", [])
         water += [Polygon(r[0], r[1:]).buffer(0) for r in t["areas"].get("water", [])]
         weirs += t.get("weirs") or []
@@ -923,9 +926,10 @@ def main() -> None:
         # (Not a tunnel's carriageway: it isn't on the ground's surface, and the face over
         # its mouth is a step across it: dtm_heights.FACE_RISE.)
         driven = step_lines.crossing([s for k, s in streets.items() if not street_edges[k].get("tunnel")], decks)
-        for key, listed in terraces.items():
+        for key in dict.fromkeys([*terraces, *channels]):
+            listed = terraces.get(key, [])
             own.home = key
-            got = step_lines.for_tile(boxes[key].bounds, tile_water.get(key, []), listed, read, driven, soft.get(key))
+            got = step_lines.for_tile(boxes[key].bounds, tile_water.get(key, []), listed, read, driven, soft.get(key), channels.get(key))
             if got:
                 lines_by_tile[f"{key[0]}_{key[1]}"] = got
         own.home = None
