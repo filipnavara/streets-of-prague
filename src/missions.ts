@@ -118,6 +118,7 @@ export interface Step {
   goal: Text | ((w: MissionWorld, run: Run) => Text);
   at?: (w: MissionWorld, run: Run) => { x: number; y: number } | null;
   limit?: number;
+  cycleLabel?: string;
   cycle?: (run: Run) => void; // preview another destination
   handoff?: { label: string; near: (w: MissionWorld) => boolean; take: (w: MissionWorld) => void };
   begin?: (run: Run, w: MissionWorld) => void;
@@ -791,7 +792,7 @@ export class Missions {
     return `<div class="job-from">${esc(t(run.def.title))}</div>`
       + `<div class="job-text">${esc(this.objective())}</div>`
       + `<div class="job-meta">${meta}</div>${out}`
-      + (run.steps[run.i].cycle ? `<div class="job-keys"><span class="job-no">${touch ? '' : padLabels('<b>K</b> ')}${t('Next destination')}</span></div>` : '')
+      + (run.steps[run.i].cycle ? `<div class="job-keys"><span class="job-no">${touch ? '' : padLabels('<b>K</b> ')}${t(run.steps[run.i].cycleLabel ?? 'Next destination')}</span></div>` : '')
       + `<div class="job-keys">${this.sure > 0 ? key(t('again to give the job up')) : key(t('give up'))}</div>`;
   }
 

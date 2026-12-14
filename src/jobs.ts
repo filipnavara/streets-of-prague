@@ -1,3 +1,4 @@
+import { beerRun } from './beerRun.ts';
 import { marathonJob } from './marathonJob.ts';
 import { apart, bringCar, dropOff, goTo, handParcel, lose, pass, pickUp, putOut, serve, takeCar, talk, wreck } from './missions.ts';
 import { regulars, taxis, couriers, developers } from './campaign.ts';
@@ -343,5 +344,5 @@ export const JOBS: MissionDef[] = [
     },
   },
   ...regulars, ...taxis, ...couriers, ...developers, ...setPieces, ...activities, ...encounters,
-  marathonJob,
+  marathonJob, beerRun,
 ];
