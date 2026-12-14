@@ -230,17 +230,16 @@ function pAsphalt(c0: N, p: N) {
   const c = c0.mul(fbm(p.mul(0.3)).mul(0.18).add(0.9)).toVar();
   c.mulAssign(mix(1, 0.9, smoothstep(0.62, 0.66, fbm(p.mul(0.07).add(3)))));
   const d = detail(p, 0.06), dc = detail(p, 0.15), dp = detail(p, .3), dn = detail(p, .04);
-  // (The patches' outline in their noise's units: it changes about 0.35 of them a metre.)
-  const patchAa = max(length(fwidth(p)).mul(.35), 1e-4);
+  // (The patches' outline in their noise's units: it changes about 0.4 of them a metre.)
+  const patchAa = max(length(fwidth(p)).mul(.4), 1e-4);
   If(surfaceDetail.greaterThan(.5), () => {
     const stone=aggregate(p).r.sub(.5);
     c.mulAssign(float(1).add(stone.mul(1.48)));
     // Patched where it has been dug up: a newer, darker and smoother mix, its edge sealed
-    // with a band of bitumen a few centimetres wide. The outline is ragged: a finer noise
-    // added in, and the whole shaken a few centimetres. (High and Ultra.)
+    // with a band of bitumen a few centimetres wide, the outline ragged from a finer noise
+    // added in. (High and Ultra.)
     If(reliefOn.greaterThan(.5), () => {
-      const pj = p.add(vec2(vnoise(p.mul(3.7).add(5)), vnoise(p.mul(3.7).add(23))).sub(.5).mul(.1));
-      const patchAt = fbm2(pj.mul(.16).add(51)).add(vnoise(pj.mul(.9).add(8)).mul(.12));
+      const patchAt = vnoise(p.mul(.16).add(51)).add(vnoise(p.mul(.9).add(8)).mul(.12));
       const patch = smoothstep(float(.72).sub(patchAa), float(.72).add(patchAa), patchAt).mul(dp);
       const seal = float(1).sub(smoothstep(patchAa, max(patchAa.mul(2), .004), abs(patchAt.sub(.72)))).mul(dn);
       c.mulAssign(float(1).add(stone.mul(mix(1.48, 1.1, patch))).div(float(1).add(stone.mul(1.48))));
@@ -256,7 +255,7 @@ function pAsphalt(c0: N, p: N) {
     // (Broken into stretches: whole, the noise's contours close into loops that read as scribbles from the pavement.)
     // (Shaken off the noise's smooth contours by a finer one, so a crack zigzags as one does.)
     const pc = vec2(p).toVar();
-    If(reliefOn.greaterThan(.5), () => { pc.addAssign(vec2(vnoise(p.mul(4.3).add(3)), vnoise(p.mul(4.3).add(19))).sub(.5).mul(.16)); });
+    If(reliefOn.greaterThan(.5), () => { pc.addAssign(vec2(.13, -.09).mul(vnoise(p.mul(4.3).add(3)).sub(.5))); });
     const crack = float(1).sub(smoothstep(0, 0.016, abs(vnoise(pc.mul(0.7)).sub(0.5)))).mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
     c.mulAssign(float(1).sub(crack.mul(0.3).mul(dc).mul(smoothstep(0.55, 0.7, vnoise(p.mul(0.06).add(2))))));
   });
@@ -301,7 +300,8 @@ function slabAt(q: N, sx: number, sy: number, chip: number) {
   const g = vec2(qx, qy), f = fract(g);
   const e = min(f, f.oneMinus()).mul(vec2(sx, sy));
   const id = hash12(floor(g));
-  return { edge: min(e.x, e.y).add(vnoise(q.mul(23).add(id.mul(57))).sub(.5).mul(chip)), id, at: f.sub(.5).mul(vec2(sx, sy)) };
+  const edge = min(e.x, e.y);
+  return { edge: chip ? edge.add(vnoise(q.mul(23).add(id.mul(57))).sub(.5).mul(chip)) : edge, id, at: f.sub(.5).mul(vec2(sx, sy)) };
 }
 // Each slab has settled a little its own way: a slope of up to `tilt` across it, so the
 // sun catches one edge of a joint and not the other.
@@ -320,9 +320,10 @@ function stoneSlabs(c: N, q: N, aa: N, near: N, mid: N) {
   const k = c.mul(s.id.mul(.2).add(.89)).mul(tint).toVar();
   const grain: N = aggregate(q.mul(3.1)).r.sub(.5).mul(mid);
   k.mulAssign(vec3(grain.mul(1.5).add(1), grain.mul(1.4).add(1), grain.mul(1.25).add(1)));
-  const fine = q.mul(70);
-  k.mulAssign(float(1).sub(smoothstep(.7, .86, vnoise(fine)).mul(.24).mul(near)).add(smoothstep(.74, .9, vnoise(fine.add(17.3))).mul(.14).mul(near)));
-  k.mulAssign(fbm2(q.mul(1.7).add(vec2(s.id.mul(41), s.id.mul(13)))).mul(.14).add(.93));
+  // (Dark mica where one fine noise is high, pale feldspar where it is low: one lookup for both.)
+  const fine = vnoise(q.mul(70));
+  k.mulAssign(float(1).sub(smoothstep(.7, .86, fine).mul(.24).mul(near)).add(smoothstep(.26, .1, fine).mul(.14).mul(near)));
+  k.mulAssign(vnoise(q.mul(1.7).add(vec2(s.id.mul(41), s.id.mul(13)))).mul(.14).add(.93));
   const fade = float(1).sub(smoothstep(.006, .03, aa));
   k.mulAssign(float(1).sub(verge.mul(.1)).add(arris.mul(.08).mul(fade)));
   // Beyond the joints' own width they still show, as a faint line.
@@ -331,7 +332,7 @@ function stoneSlabs(c: N, q: N, aa: N, near: N, mid: N) {
 }
 function slabHeight(q: N) {
   const aa = max(.0015, length(fwidth(q)).mul(.62));
-  const s = slabAt(q, STONE_SLAB[0], STONE_SLAB[1], .004);
+  const s = slabAt(q, STONE_SLAB[0], STONE_SLAB[1], 0);
   const joint = float(1).sub(smoothstep(.003, max(.012, aa.mul(5)), s.edge)).mul(jointFade(aa));
   // (Not the stone's grain: at a millimetre a texel it tilts the light away from the sun.)
   return joint.mul(-.004).add(slabTilt(s, .012)).mul(closeFade(aa));
@@ -463,24 +464,30 @@ function pField(c0: N, p: N) {
 // across the pour, water marks and oil, a hairline crack across some pours, dirt and
 // moss along the sawn joints and their edges chipped.
 const POUR = [3, 2.4] as const;
+const pourDamp = (q: N, id: N) => vnoise(q.mul(.3).add(vec2(id.mul(5), 1)));
+// A hairline crack over some pours, in stretches (a crack is about a centimetre wide; the
+// noise runs about 1.2 of its units a metre).
+const pourCrack = (q: N, id: N, damp: N, w: N) => float(1).sub(smoothstep(0, w, abs(vnoise(q.mul(.8).add(id.mul(17))).sub(.5))))
+  .mul(step(.6, id)).mul(smoothstep(.48, .6, damp));
 function castConcrete(c: N, q: N, aa: N, near: N, mid: N) {
   const s = slabAt(q, POUR[0], POUR[1], .008);
   const joint = float(1).sub(smoothstep(float(.005).sub(aa), float(.005).add(aa), s.edge));
   const verge = float(1).sub(smoothstep(.01, .09, s.edge));
   const tint = mix(vec3(1.03, 1.01, .96), vec3(.97, 1, 1.03), hash12(vec2(s.id, 3.7)));
   const k = c.mul(s.id.sub(.5).mul(.12).add(1)).mul(tint).toVar();
-  k.mulAssign(fbm2(q.mul(.45).add(vec2(s.id.mul(9), 4))).mul(.16).add(.92));
+  k.mulAssign(vnoise(q.mul(.45).add(vec2(s.id.mul(9), 4))).mul(.16).add(.92));
   k.mulAssign(aggregate(q.mul(1.4)).r.sub(.5).mul(.6).mul(mid).add(1));
   k.mulAssign(vnoise(vec2(q.x.mul(.7), q.y.mul(48)).add(s.id.mul(31))).sub(.5).mul(.07).mul(near).add(1));
-  const fine = q.mul(63);
-  k.mulAssign(float(1).sub(smoothstep(.76, .9, vnoise(fine)).mul(.22).mul(near)).add(smoothstep(.78, .92, vnoise(fine.add(17.3))).mul(.12).mul(near)));
-  k.mulAssign(float(1).sub(smoothstep(.62, .84, fbm2(q.mul(.3).add(vec2(s.id.mul(5), 1)))).mul(.13)));
-  k.mulAssign(float(1).sub(smoothstep(.8, .9, vnoise(q.mul(1.9).add(s.id.mul(7)))).mul(.12).mul(mid)));
-  // (A crack is about a centimetre wide; the noise runs about 1.2 of its units a metre.)
-  const crack = float(1).sub(smoothstep(0, max(.01, aa.mul(1.4)), abs(vnoise(q.mul(.8).add(s.id.mul(17))).sub(.5))))
-    .mul(step(.6, s.id)).mul(smoothstep(.45, .6, vnoise(q.mul(.35).add(9)))).mul(mid);
-  k.mulAssign(float(1).sub(crack.mul(.4)));
-  const moss = smoothstep(.55, .8, vnoise(q.mul(1.3).add(5))).mul(verge);
+  // (Pores where one fine noise is high, pale sand where it is low.)
+  const fine = vnoise(q.mul(63));
+  k.mulAssign(float(1).sub(smoothstep(.76, .9, fine).mul(.22).mul(near)).add(smoothstep(.22, .08, fine).mul(.12).mul(near)));
+  // One broad noise for the damp: water marks where it is high, moss in the joints and
+  // the cracks' stretches where it is lower.
+  const damp = pourDamp(q, s.id);
+  k.mulAssign(float(1).sub(smoothstep(.62, .84, damp).mul(.13)));
+  const crack = pourCrack(q, s.id, damp, max(.01, aa.mul(1.4))).mul(mid);
+  k.mulAssign(float(1).sub(crack.mul(.3)));
+  const moss = smoothstep(.5, .25, damp).mul(verge);
   k.assign(mix(k, k.mul(vec3(.8, .88, .68)), moss.mul(.55)));
   k.mulAssign(float(1).sub(verge.mul(.1)));
   const fade = float(1).sub(smoothstep(.006, .03, aa));
@@ -489,10 +496,9 @@ function castConcrete(c: N, q: N, aa: N, near: N, mid: N) {
 }
 function concreteHeight(q: N) {
   const aa = max(.0015, length(fwidth(q)).mul(.62));
-  const s = slabAt(q, POUR[0], POUR[1], .008);
+  const s = slabAt(q, POUR[0], POUR[1], 0);
   const joint = float(1).sub(smoothstep(.004, max(.016, aa.mul(5)), s.edge)).mul(jointFade(aa));
-  const crack = float(1).sub(smoothstep(0, .012, abs(vnoise(q.mul(.8).add(s.id.mul(17))).sub(.5))))
-    .mul(step(.6, s.id)).mul(smoothstep(.45, .6, vnoise(q.mul(.35).add(9)))).mul(jointFade(aa));
+  const crack = pourCrack(q, s.id, pourDamp(q, s.id), float(.012)).mul(jointFade(aa));
   return joint.mul(-.007).sub(crack.mul(.002)).add(slabTilt(s, .006)).mul(closeFade(aa));
 }
 function pConcrete(c: N, p: N) {
