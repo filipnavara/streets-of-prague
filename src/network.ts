@@ -286,6 +286,7 @@ function without<T>(edges: T[], gone: T[]) {
 // Edges are keyed by id and joined at shared (OSM) node ids; `out` lists the edges
 // leaving each node. `edges` stays in the order they were learnt (rising `n`).
 export class DriveGraph {
+  closed?: (edge: DriveEdge) => boolean;
   byId: Map<string, DriveEdge>;
   out: Map<string, DriveEdge[]>;
   edges: DriveEdge[];
@@ -392,7 +393,8 @@ const HAIRPIN = 2.6; // radians (150°): a turn this sharp is a U-turn by anothe
 // With `lean`, it merely favours the bigger road (an ordinary car): the square root
 // of the road's weight, so a main road wins more often but every turn stays possible.
 export function nextEdge(g: DriveGraph, e: DriveEdge, r: Random, main = false, lean = false): DriveEdge | null {
-  const all = g.out.get(e.v) || [];
+  const turns = g.out.get(e.v) || [];
+  const all = g.closed ? turns.filter(f => !g.closed!(f)) : turns;
   let opts = all.filter((f) => f !== e.twin);
   // (Nor a hairpin back along a one-way street's other branch where there is another way:
   // nobody drives round Sekaninova's sharp end for the fun of it.)
@@ -451,7 +453,11 @@ export class Route {
       const last = this.legs[this.legs.length - 1];
       const e = last.edge;
       if (!e) return;
-      const f = this.plan ? this.plan.shift() ?? null : this.pick?.(e, (this.g.out.get(e.v) || []).filter((o) => o !== e.twin)) || nextEdge(this.g, e, this.r, this.main, this.lean);
+      let f = this.plan ? this.plan.shift() ?? null : this.pick?.(e, (this.g.out.get(e.v) || []).filter((o) => o !== e.twin)) || nextEdge(this.g, e, this.r, this.main, this.lean);
+      if (f && this.g.closed?.(f)) {
+        this.plan = null;
+        f = nextEdge(this.g, e, this.r, this.main, this.lean);
+      }
       if (!f) { if (!this.plan) this.dead = true; return; }
       this.add(f);
     }

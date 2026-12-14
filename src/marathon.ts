@@ -23,3 +23,20 @@ export function site(at: typeof hotel, project: (lon: number, lat: number) => [n
   const [x,y] = project(at.lon, at.lat);
   return { name: at.name, x, y };
 }
+
+import { RaceStraight } from './streetEvent.ts';
+import type { Point2 } from './map/geo.ts';
+
+// Survey offsets in local metres along the three closed race straights.
+// The east end of Strojnická stays open for the pickup.
+export function marathonCourse(project: (lon: number, lat: number) => Point2) {
+  function leg(name: string, lon: number, lat: number, a: Point2, b: Point2, width: number) {
+    const [x,y] = project(lon,lat);
+    return new RaceStraight(name, [x+a[0],y+a[1]], [x+b[0],y+b[1]], width);
+  }
+  return [
+    leg('Strojnická',14.4302,50.1062,[267,-183],[183,-224],6),
+    leg('Masarykovo nábřeží',14.4139,50.0779,[20,83],[32,-52],7),
+    leg('Na Bělidle',14.4036,50.0712,[76,39],[236,62],3.7),
+  ];
+}

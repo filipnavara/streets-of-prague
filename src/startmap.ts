@@ -57,6 +57,7 @@ export interface PickOptions {
   wrecks?: (StartSpot & { fee:number; street:string })[];
   stop?: string | null;
   hotel?: StartSpot;
+  course?: [number,number][][];
 }
 
 // The map is up.
@@ -144,6 +145,12 @@ export async function pickSpot(root: HTMLElement, o: PickOptions): Promise<Start
       go.focus();
     };
   }
+  const drawCourse = () => {
+    if (!o.course || el.hidden) return;
+    m.addSource('race', { type:'geojson', data:{ type:'MultiLineString', coordinates:o.course } });
+    m.addLayer({ id:'race', type:'line', source:'race', paint:{'line-width':6,'line-color':'#ee433d'} });
+  };
+  if (m.isStyleLoaded()) drawCourse(); else m.once('load',drawCourse);
   const hotel = o.hotel;
   const hotelButton = document.createElement('button');
   let hotelMark: Marker | undefined;
@@ -189,6 +196,9 @@ export async function pickSpot(root: HTMLElement, o: PickOptions): Promise<Start
       go.focus();
     };
     const finish = (spot: StartSpot | 'stop' | null) => {
+      m.off('load',drawCourse);
+      if (m.getLayer('race')) m.removeLayer('race');
+      if (m.getSource('race')) m.removeSource('race');
       hotelMark?.remove();
       m.off('click', onClick);
       document.removeEventListener('keydown', onKey, true);

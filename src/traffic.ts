@@ -242,7 +242,7 @@ export class Traffic {
     if (sampler.edges !== edges || sampler.ordinary !== ordinary) throw new Error('Spawn sampler does not match candidates or mode');
     for (let tries = 0; tries < 40; tries++) {
       const edge = pickTraffic(sampler, r)!;
-      if (edge.path.length < 12) continue;
+      if (edge.path.length < 12 || this.g.closed?.(edge)) continue;
       const bus = type === 'bus' || type === 'minibus';
       // Now and then a lorry, where lorries may go.
       let kind = type || randomType(r, 'traffic');
@@ -279,7 +279,7 @@ export class Traffic {
   // A bus onto `line` at `along` (or a little further on), where `avoid` allows: one
   // sent for someone waiting at a stop. Whether one could be put there.
   sendBus(line: BusLine, along: number, avoid: (x: number, y: number) => boolean, edges: DriveEdge[]) {
-    const start = busAt(line, along, edges, (x, y) => avoid(x, y) && !this.agents.some((a) => Math.hypot(a.car.x - x, a.car.y - y) < 20), (node) => this.g.out.get(node) || []);
+    const start = busAt(line, along, this.g.closed ? edges.filter(e => !this.g.closed!(e)) : edges, (x, y) => avoid(x, y) && !this.agents.some((a) => Math.hypot(a.car.x - x, a.car.y - y) < 20), (node) => this.g.out.get(node) || []);
     if (start) this.addBus(start);
     return !!start;
   }
@@ -310,6 +310,7 @@ export class Traffic {
     for (const a of this.agents) if (a.car.type === 'bus' || a.car.type === 'minibus') n++;
     if (n >= want) return;
     if (this.busLines.length) {
+      if (this.g.closed) edges = edges.filter(e => !this.g.closed!(e));
       const start = busStart(this.scheduled227 ? this.busLines.filter((line) => line.ref !== '227') : this.busLines, edges, this.r, (x, y) => avoid(x, y) && !this.agents.some((a) => Math.hypot(a.car.x - x, a.car.y - y) < 20), this.agents.flatMap((a) => a.bus ?? []), (node) => this.g.out.get(node) || []);
       if (start) this.addBus(start);
       return;

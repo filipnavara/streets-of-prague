@@ -26,6 +26,7 @@ const MID = new Set(['secondary', 'tertiary', 'secondary_link', 'tertiary_link']
 export interface Dot { x: number; y: number; colour: string }
 
 export class Minimap {
+  course?: readonly { a: Point2; b: Point2 }[];
   private ctx: CanvasRenderingContext2D;
   private layer = document.createElement('canvas');
   private lx = NaN; ly = NaN;
@@ -80,6 +81,10 @@ export class Minimap {
       c.moveTo(px(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f), py(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f));
       for (let k = i + 1; k < pts.length; k++) c.lineTo(px(pts[k][0]), py(pts[k][1]));
       c.stroke();
+    }
+    if (this.course) for (const {a,b} of this.course) {
+      c.beginPath(); c.moveTo(px(a[0]),py(a[1])); c.lineTo(px(b[0]),py(b[1]));
+      c.strokeStyle = '#ee433d'; c.lineWidth = 5*dpr; c.stroke();
     }
     for (const d of dots) {
       const x = px(d.x), y = py(d.y);

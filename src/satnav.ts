@@ -72,9 +72,9 @@ const turnCost = (from: DriveEdge, end: number, to: DriveEdge) => (to === from.t
 // or, where the goal's streets haven't loaded or can't be reached, the way to the loaded
 // street end that looks quickest from there on. Null where there's no street to start on.
 export function findWay(g: DriveGraph, near: (x: number, y: number, r: number) => DriveEdge[], from: Driver, goal: { x: number; y: number }): Way | null {
-  const start = startOn(near(from.x, from.y, 30), from.x, from.y, from.h);
+  const start = startOn(near(from.x, from.y, 30).filter(e => !g.closed?.(e)), from.x, from.y, from.h);
   if (!start) return null;
-  const ends = near(goal.x, goal.y, 200).map((e) => ({ e, ...project(e.path, goal.x, goal.y) }));
+  const ends = near(goal.x, goal.y, 200).filter(e => !g.closed?.(e)).map((e) => ({ e, ...project(e.path, goal.x, goal.y) }));
   const d0 = Math.min(...ends.map((f) => f.d));
   const byNode = new Map<string, { e: DriveEdge; s: number }[]>();
   let best: { cost: number; node: string | null; e: DriveEdge; s: number } | null = null;
@@ -108,6 +108,7 @@ export function findWay(g: DriveGraph, near: (x: number, y: number, r: number) =
       if (!best || tc < best.cost) best = { cost: tc, node: n, e: to.e, s: to.s };
     }
     for (const e of g.out.get(n) || []) {
+      if (g.closed?.(e)) continue;
       const nc = c + e.path.length / e.speed + turnCost(last, end, e);
       if (nc >= (cost.get(e.v) ?? Infinity)) continue;
       prev.set(e.v, e);
@@ -264,6 +265,8 @@ export class Satnav {
     if (!next || next.at - this.s > ahead) return null;
     return next.kind === 'right' || next.kind === 'keep-right' ? 'right' : 'left';
   }
+
+  invalidate() { this.drop(); }
 
   private drop() {
     this.walkSearch = this.footWay = null;
