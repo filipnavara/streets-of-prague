@@ -46,7 +46,10 @@ def on_levels(fences, edges):
     given that carriageway's `level`. The rest as they were."""
     # Every carriageway, those on the ground too: the nearest one decides (past a deck's
     # end the street on the ground runs on beside the barrier).
-    on = lambda e: (e.get("bridge") or e.get("tunnel")) and (e.get("level") or any(lv for _, lv in e.get("levels") or []))  # noqa: E731
+    # (A street the pipeline put on a deck the map doesn't have, structures.ipr_bridges, is
+    # no bridge in the map and carries only its `levels`: Štěrboholská spojka's barriers
+    # stayed on the ground and dipped into the hollow under its deck, December 2026.)
+    on = lambda e: bool(any(lv for _, lv in e.get("levels") or []) or ((e.get("bridge") or e.get("tunnel")) and e.get("level")))  # noqa: E731
     if not any(on(e) for e in edges):
         return fences
     decks = [(LineString(e["pts"]), e if on(e) else {**e, "level": None, "levels": None}) for e in edges if len(e["pts"]) > 1]

@@ -967,6 +967,9 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             ends[_node_key(p)].append(k)
     known = [LineString(w["pts"]) for w in ways if w["kind"] == "bridge" and len(w["pts"]) > 1]
     known_tree = STRtree(known) if known else None
+    # The map's own underpasses (see below).
+    under = [LineString(w["pts"]) for w in ways if w["kind"] == "tunnel" and len(w["pts"]) > 1]
+    under_tree = STRtree(under) if under else None
     rails = list(rails)
     rail_tree = STRtree(rails) if rails else None
     serial = iter(range(-2 * 10**9 - 1, -3 * 10**9, -1))  # (own ids, apart from cuttings')
@@ -1041,7 +1044,12 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
                 # have the street at the deck's height past where the deck really ends,
                 # and the ribbons fitted to the LiDAR dipped 2 m there, Strakonická.)
                 h2 = meet(p2[:, 0], p2[:, 1])
-                back = np.flatnonzero(h2 >= h_end - IPR_JOIN)
+                # (And the terrain model there too, which the ground's mesh is made from:
+                # where it was still on its way up out of the hollow, the street dipped 0.7 m
+                # in the metre past Poděbradská's deck, and the deck's end showed as a step
+                # across Počernická.)
+                g2 = ground(p2[:, 0], p2[:, 1])
+                back = np.flatnonzero((h2 >= h_end - IPR_JOIN) & ~(g2 < h_end - IPR_JOIN))
                 reach.append(float(d2[back[0]]) if len(back) else 0.0)
                 # (Over the 2 m from there: the first metre clear of the deck is often a
                 # cell half on its edge's drop, Strakonická's north end 0.7 m under the street.)
@@ -1058,6 +1066,14 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             if known_tree is not None and any(span.buffer(2.0).intersection(known[j]).length > 0.3 * span.length
                                               for j in known_tree.query(span.buffer(2.0))):
                 continue  # already on one of the map's bridges
+            # Not over one of the map's tunnels: the hollow under IPR's deck is the
+            # underpass the map already has, and the street stays on the ground over it, as
+            # the tunnel's levels draw it. A deck there covered the underpass's stairwells
+            # with paving at Řeporyjská and stood Štěrboholská spojka on a slab 20 m wide
+            # over a footway's tunnel (December 2026).
+            if under_tree is not None and any(span.intersects(under[j]) for j in under_tree.query(span)):
+                print(f"    over the map's underpass, on the ground: {edge.get('name') or edge.get('hw')} {span.length:.0f} m at ({xy[a][0]:.0f}, {xy[a][1]:.0f})")
+                continue
             half = edge["width"] / 2
             if any(f.hausdorff_distance(span) < 2.0 for f in found):
                 continue  # (the other way of a two-way street)
@@ -1093,9 +1109,15 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             # stretch (OnLevels.rails puts a track OSM doesn't tag as on a bridge only on such
             # a way, tram_cut). Sekaninova's trams run over Na Slupi on IPR's deck. (Unlike a
             # cutting's narrow decks, this deck is as wide as IPR's, tracks and all.)
-            for j in (rail_tree.query(span.buffer(half)) if rail_tree is not None else ()):
+            # A track further out than the street's own half is on the deck where IPR's
+            # faces under it are at the street's height: Poděbradská's trams run between
+            # its two carriageways, 7–9 m from each one's middle, and lay in the hollow
+            # under the deck (December 2026).
+            look = max(half, width / 2) + 2.0
+            need = min(5.0, 0.5 * span.length)
+            for j in (rail_tree.query(span.buffer(look)) if rail_tree is not None else ()):
                 rail = rails[j]
-                if _along(span, [rail], half) < min(5.0, 0.5 * span.length):
+                if _along(span, [rail], half) < need and (_along(span, [rail], look) < need or not _on_faces(rail, span, line, ss[idx], zz, faces)):
                     continue
                 ra, rb = sorted((rail.project(Point(span.coords[0])), rail.project(Point(span.coords[-1]))))
                 track = shapely.ops.substring(rail, ra, rb)
@@ -1119,6 +1141,8 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
         ztree = STRtree([f for f, _ in footprints])
         others = [e for e in edges if e["id"] not in used]
         others += [e for e in paths if len(e["pts"]) > 1 and not e.get("bridge") and not e.get("tunnel")]
+        every = [LineString(e["pts"]) for e in edges] + [LineString(e["pts"]) for e in paths if len(e["pts"]) > 1]
+        network = (STRtree(every), every)
         for e in others:
             line = LineString(e["pts"])
             if not line.intersects(zone):
@@ -1142,11 +1166,20 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
             if len(on) < 2:
                 continue
             a, b = int(on[0]), int(on[-1])
-            # Out from each end that leaves the deck to where the ground is back at its height.
+            # A path with an end on the deck that carries on down off it, by the paths it
+            # meets there, is under it: Počernická's underpass, which the map doesn't call
+            # a tunnel, ran between its stairwells under the deck and went up onto it, a
+            # slab over the stairwell in the middle of the street (December 2026).
+            if any(_runs_down(Point(xy[i]), zs[i], line, network, zone, meet) for i in (a, b) if i in (0, len(ss) - 1)):
+                print(f"    under IPR's bridge, not on it (carries on down): {e.get('name') or e.get('hw')} ({e['id']})")
+                continue
+            # Out from each end that leaves the deck to where the ground is back at its height
+            # (the LiDAR's, and the terrain model's: see the stretches' ends above).
             T = meet(xy[:, 0], xy[:, 1])
-            while a > 0 and not (np.isfinite(T[a - 1]) and T[a - 1] >= zs[on[0]] - IPR_JOIN) and ss[on[0]] - ss[a - 1] <= IPR_REACH:
+            low = np.fmin(T, np.asarray(ground(xy[:, 0], xy[:, 1]), float))
+            while a > 0 and not (np.isfinite(low[a - 1]) and low[a - 1] >= zs[on[0]] - IPR_JOIN) and ss[on[0]] - ss[a - 1] <= IPR_REACH:
                 a -= 1
-            while b < len(ss) - 1 and not (np.isfinite(T[b + 1]) and T[b + 1] >= zs[on[-1]] - IPR_JOIN) and ss[b + 1] - ss[on[-1]] <= IPR_REACH:
+            while b < len(ss) - 1 and not (np.isfinite(low[b + 1]) and low[b + 1] >= zs[on[-1]] - IPR_JOIN) and ss[b + 1] - ss[on[-1]] <= IPR_REACH:
                 b += 1
             # (An end that leaves the deck and never meets its height is a way under it: the
             # path down in the hollow, or the street underneath.)
@@ -1170,34 +1203,82 @@ def ipr_bridges(ways, streets, ground, decks, rails=(), paths=(), scan=None):
     return out
 
 
-DECK_ROADS = ("road", "sett", "trambed")
+IPR_ON_FACES = 0.6  # of a track's metres alongside a deck, the share on IPR's faces at the deck's height
+
+
+def _on_faces(rail, span, line, s_deck, z_deck, faces):
+    """Whether IPR's faces carry the stretch of `rail` alongside `span` at the deck's
+    height: on at least IPR_ON_FACES of its metres a face within 0.7 m of the deck's height
+    on `line` there (`z_deck` at `s_deck` metres along it)."""
+    ra, rb = sorted((rail.project(Point(span.coords[0])), rail.project(Point(span.coords[-1]))))
+    if rb - ra < 1.0:
+        return False
+    ps = shapely.get_coordinates(shapely.line_interpolate_point(rail, np.arange(ra + 0.5, rb, 1.0)))
+    hs = np.interp([line.project(Point(p)) for p in ps], s_deck, z_deck)
+    on = sum(any(abs(f - h) < 0.7 for f in faces(x, y)) for (x, y), h in zip(ps, hs))
+    return on >= IPR_ON_FACES * len(ps)
+
+
+IPR_DOWN = (1.5, 4.0)  # m along the paths meeting a path's end where _runs_down reads their ground
+
+
+def _runs_down(p, h, own, network, zone, meet):
+    """Whether the ways meeting `own` at its end `p` (on IPR's deck, at height `h`) all
+    carry on off the deck (`zone`) down at least IPR_MEET under it, IPR_DOWN m along them:
+    `own` is then a way under the deck, between the stairwells of an underpass the map
+    doesn't call one. `network`: (STRtree, lines) of the streets and paths."""
+    tree, lines = network
+    got = []
+    for j in tree.query(p.buffer(0.05)):
+        o = lines[j]
+        if o.equals(own) or o.distance(p) > 0.05:
+            continue
+        s = o.project(p)
+        for sign in (1, -1):
+            d = s + sign * np.array(IPR_DOWN)
+            if d.min() < 0 or d.max() > o.length:
+                continue
+            q = shapely.get_coordinates(shapely.line_interpolate_point(o, d))
+            if zone.contains(Point(q[-1])):
+                return False  # (on along the deck: a pavement, a crossing on top)
+            g = np.asarray(meet(q[:, 0], q[:, 1]), float)
+            got.append(bool(np.isfinite(g).any() and np.nanmax(g) < h - IPR_MEET))
+    return bool(got) and all(got)
+
+
+DECK_ROADS = ("road", "sett")
 DECK_PAVEMENTS = ("pavement", "pavement_asphalt")
+DECK_BALLAST = (("roads", "trambed"), ("areas", "ballast"))  # a tram's own bed
+# The grass between and beside the carriageways (Poděbradská's verges and the strip its
+# trams run in were stone paving on the deck, December 2026).
+DECK_GRASS = ("verge", "park", "lawn", "meadow", "garden", "ipr_lawn", "ipr_meadow", "ipr_grove",
+              "dtm_green", "dtm_garden", "cover_grass")
 
 
-def ipr_deck_surfaces(structures, roads, ways):
-    """The street's own surfaces on the decks of ipr_bridges in a tile: its carriageways
-    and pavements (the tile's `roads` polygons, [outer, *holes]) cut to the deck, as the
-    tile structure's `deckSurface` (the game paints them on the deck, src/ground.ts
-    deckLayers). Without them the deck over Sekaninova's junction was a bare slab, and its
+def ipr_deck_surfaces(structures, roads, ways, areas=None):
+    """The street's own surfaces on the decks of ipr_bridges in a tile: its carriageways,
+    pavements, track bed and grass (the tile's `roads` and `areas` polygons, [outer,
+    *holes]) cut to the deck, as the tile structure's `deckSurface` (the game paints them
+    on the deck, src/ground.ts deckLayers, and stands railings along its sides where they
+    reach them). Without them the deck over Sekaninova's junction was a bare slab, and its
     pavements, island and crossing lay under it on the ground. `ways`: the terrain build's
-    way levels (those marked `ipr` count). Changes `structures` in place; returns how many
-    levels got a surface."""
+    way levels (those marked `ipr` count). Changes `structures` in place; returns where
+    the surfaces were taken from, {level: shapely geometry} (empty with none), for
+    ipr_clear_under."""
     decks = defaultdict(list)
     for w in ways:
         if w.get("ipr") and w.get("level") is not None and len(w["pts"]) > 1:
-            decks[w["level"]].append(LineString(w["pts"]).buffer(w["w"] / 2 + 1.0, cap_style="flat"))
+            # (Square at its ends, out to IPR's outline: it reaches a few metres past where
+            # the street comes back to the ground, and that strip was bare paving across
+            # Poděbradská's carriageways.)
+            decks[w["level"]].append(LineString(w["pts"]).buffer(w["w"] / 2 + 1.0, cap_style="square"))
     if not decks:
-        return 0
-    shape = lambda kinds: unary_union([Polygon(r[0], r[1:]).buffer(0) for k in kinds for r in (roads or {}).get(k, [])])  # noqa: E731
-
-    def rings(g):
-        out = []
-        for p in getattr(g, "geoms", [g]):
-            if p.geom_type == "Polygon" and p.area > 0.05:
-                out.append([[[round(x, 2), round(y, 2)] for x, y in r.coords[:-1]] for r in (p.exterior, *p.interiors)])
-        return out
-    road = pavement = None
-    got = 0
+        return {}
+    layers = {"roads": roads or {}, "areas": areas or {}}
+    shape = lambda pairs: unary_union([Polygon(r[0], r[1:]).buffer(0) for g, k in pairs for r in layers[g].get(k, [])])  # noqa: E731
+    rings = _rings_of
+    kinds = None
+    taken = defaultdict(list)
     for st in structures:
         if st.get("kind") != "bridge" or st["level"] not in decks:
             continue
@@ -1205,13 +1286,151 @@ def ipr_deck_surfaces(structures, roads, ways):
         deck = own.intersection(unary_union(decks[st["level"]]))
         if deck.is_empty or deck.area < 1.0:
             continue
-        if road is None:
-            road, pavement = shape(DECK_ROADS), shape(DECK_PAVEMENTS)
-        had = st.get("deckSurface") or {"road": [], "pavement": []}
-        st["deckSurface"] = {"road": had["road"] + rings(road.intersection(deck)),
-                             "pavement": had["pavement"] + rings(pavement.intersection(deck).difference(road))}
-        got += 1
-    return got
+        if kinds is None:
+            kinds = {"road": shape([("roads", k) for k in DECK_ROADS]), "pavement": shape([("roads", k) for k in DECK_PAVEMENTS]),
+                     "ballast": shape(DECK_BALLAST), "grass": shape([("areas", k) for k in DECK_GRASS])}
+        road = kinds["road"].intersection(deck)
+        ballast = kinds["ballast"].intersection(deck).difference(road)
+        pavement = kinds["pavement"].intersection(deck).difference(road)
+        grass = kinds["grass"].intersection(deck).difference(unary_union([road, ballast, pavement]))
+        # What's left of the deck's outline takes the surface it borders most: a strip along
+        # Poděbradská's north edge, past its verge, had none, and showed the deck's plain
+        # paving among the grass.
+        got = {"road": road, "pavement": pavement, "ballast": ballast, "grass": grass}
+        rest = own.difference(unary_union(list(got.values())))
+        extra = defaultdict(list)
+        for piece in getattr(rest, "geoms", [rest]):
+            if piece.geom_type != "Polygon" or piece.area < 0.01:
+                continue
+            edge = piece.exterior.buffer(0.05)
+            name = max(got, key=lambda k: edge.intersection(got[k]).area)
+            if edge.intersection(got[name]).area > 0:
+                extra[name].append(piece)
+        for name, pieces in extra.items():
+            got[name] = unary_union([got[name], *pieces])
+        road, pavement, ballast, grass = got["road"], got["pavement"], got["ballast"], got["grass"]
+        had = st.get("deckSurface") or {}
+        st["deckSurface"] = {"road": had.get("road", []) + rings(road), "pavement": had.get("pavement", []) + rings(pavement)}
+        for name, g in (("ballast", ballast), ("grass", grass)):
+            if had.get(name) or not g.is_empty:
+                st["deckSurface"][name] = had.get(name, []) + rings(g)
+        taken[st["level"]].append(deck)
+    return {lv: unary_union(gs) for lv, gs in taken.items()}
+
+
+IPR_UNDER_KEEP = 0.5  # m past a street's or path's half width, and a track's own, kept under a deck
+IPR_CLEAR_DROP = 1.0  # m: the ground this far under the deck is the hollow, cleared
+IPR_CLEAR_SMOOTH = 0.8  # m: how far the cleared outline's edge may move to run straight
+
+
+def ipr_clear_under(t, taken, deck_over=None):
+    """The ground under the decks ipr_deck_surfaces surfaced (`taken`), in tile `t`, with
+    the street's own surfaces taken off: its carriageways, pavements and track bed lay
+    draped down the hollow under Poděbradská's deck, the bank of the Rokytka (December
+    2026). The streets, paths and tracks that pass under the deck on the ground keep
+    theirs. What is taken off is bare earth there (areas' `cover_dirt`). `deck_over(level,
+    x, y)`: how high the deck stands over the ground there (NaN where unknown); only where
+    that is IPR_CLEAR_DROP or more is the ground cleared: in the first metres under each end
+    of Poděbradská's deck the ground is still at its height, and the earth there showed
+    through the deck's road. Call it once the tile's streets have their levels and its
+    trams their decks (`deckRails`)."""
+    if deck_over is not None:
+        low = []
+        for level, g in (taken or {}).items():
+            x0, y0, x1, y1 = g.bounds
+            xs, ys = np.meshgrid(np.arange(math.floor(x0) + 0.5, x1, 1.0), np.arange(math.floor(y0) + 0.5, y1, 1.0))
+            xs, ys = xs.ravel(), ys.ravel()
+            inside = shapely.contains_xy(g, xs, ys)
+            cells = [shapely.box(x - 0.5, y - 0.5, x + 0.5, y + 0.5) for x, y in zip(xs[inside], ys[inside])
+                     if deck_over(level, x, y) >= IPR_CLEAR_DROP]
+            if cells:
+                # (Its edge straightened: the metre cells' steps showed as a ragged end to
+                # the road at the deck's end.)
+                low.append(unary_union(cells).simplify(IPR_CLEAR_SMOOTH).buffer(0).intersection(g))
+        taken = unary_union(low) if low else Polygon()
+    else:
+        taken = unary_union(list((taken or {}).values())) if taken else Polygon()
+    if taken.is_empty:
+        return 0.0
+    keep, deck_paths = [], []
+    for e in t.get("drive", []) + t.get("walk", []):
+        if len(e["pts"]) < 2 or e.get("bridge") or e.get("tunnel"):
+            continue
+        line = LineString(e["pts"])
+        if not line.intersects(taken):
+            continue
+        half = float(e.get("width") or 2.0) / 2 + IPR_UNDER_KEEP
+        stretches = e.get("levels") or [[0.0, e.get("level") or 0]]
+        for k, (s, level) in enumerate(stretches):
+            end = stretches[k + 1][0] if k + 1 < len(stretches) else line.length
+            piece = shapely.ops.substring(line, s, end)
+            if level:
+                # A path follows the outer edge of the deck. The metre cells miss
+                # part of its width, leaving a strip of mosaic down the riverbank.
+                if level > 0 and e.get("hw") in ("path", "footway", "cycleway") and piece.intersects(taken):
+                    deck_paths.append(piece.buffer(half, cap_style="flat"))
+                continue
+            if piece.length > 0 and piece.intersects(taken):
+                # (Flat at its ends: a round end reached 5 m on under the deck where the
+                # street's stretch on the ground meets it.)
+                keep.append(piece.buffer(half, cap_style="flat"))
+    raised = [LineString(r["pts"]) for r in t.get("deckRails") or [] if len(r["pts"]) > 1]
+    for r in t.get("rails", []):
+        if len(r["pts"]) < 2:
+            continue
+        line = LineString(r["pts"])
+        if not line.intersects(taken):
+            continue
+        down = line.difference(unary_union([g.buffer(0.5) for g in raised])) if raised else line
+        if not down.is_empty:
+            keep.append(down.buffer(1.5 + IPR_UNDER_KEEP))
+    kept = unary_union(keep)
+    cut = taken.difference(kept) if keep else taken
+    if cut.is_empty:
+        return 0.0
+    # Remove only the elevated runs. Keep other paths on the ground, including
+    # crossings underneath, and let the existing bank cover show through.
+    path_cut = unary_union(deck_paths).intersection(taken.buffer(3)).difference(kept) if deck_paths else Polygon()
+    paths = t.get("roads", {}).get("path")
+    if paths and not path_cut.is_empty:
+        path = unary_union([Polygon(r[0], r[1:]).buffer(0) for r in paths])
+        # Otherwise the tile's default asphalt shows through the gap. A strip
+        # of grass also covers the margin between the path and the riverbank.
+        if path.intersects(path_cut):
+            t["roads"] = {**t["roads"], "path": _rings_of(path.difference(path_cut))}
+            areas = t.get("areas", {})
+            bank = path_cut.buffer(1.0, join_style="mitre")
+            if t.get("box"):
+                bank = bank.intersection(shapely.box(*t["box"]))
+            cover = _rings_of(bank)
+            t["areas"] = {**areas, "verge": [*areas.get("verge", []), *cover],
+                          "no_trees": [*areas.get("no_trees", []), *cover]}
+    removed = []
+    for group, names in (("roads", DECK_ROADS + DECK_PAVEMENTS + ("trambed",)), ("areas", ("ballast",))):
+        layer = t[group] = dict(t.get(group) or {})  # (a tile's layers may be shared with others)
+        for name in names:
+            if not layer.get(name):
+                continue
+            g = unary_union([Polygon(r[0], r[1:]).buffer(0) for r in layer[name]])
+            gone = g.intersection(cut)
+            if gone.area < 0.05:
+                continue
+            removed.append(gone)
+            layer[name] = _rings_of(g.difference(cut))
+    if not removed:
+        return 0.0
+    gone = unary_union(removed)
+    t["areas"] = {**t.get("areas", {}), "cover_dirt": t.get("areas", {}).get("cover_dirt", []) + _rings_of(gone)}
+    return float(gone.area)
+
+
+def _rings_of(g):
+    """A shapely (multi)polygon as a tile's polygons: [[outer, *holes], …], rounded to cm."""
+    out = []
+    for p in getattr(g, "geoms", [g]):
+        if p.geom_type == "Polygon" and p.area > 0.05:
+            out.append([[[round(x, 2), round(y, 2)] for x, y in r.coords[:-1]] for r in (p.exterior, *p.interiors)])
+    return out
 
 
 def _along(line, others, half, cos=0.87):

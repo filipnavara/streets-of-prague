@@ -1,11 +1,41 @@
 import { junctionCurve, junctionTrim, segDist, SpatialHash } from './network.ts';
 import type { DriveEdge, RawStreetEdge } from './network.ts';
-import { onPolygons, type Point2, type Bounds, type Polygons } from './map/geo.ts';
+import { onPolygons, signedArea, type Point2, type Bounds, type Polygons } from './map/geo.ts';
 import { TYPES } from './car.ts';
 import type { Car } from './car.ts';
 import { distanceToCarBody } from './treeEscape.ts';
 
 export interface ParkingObstacle { x: number; y: number; radius: number }
+
+// A raised tram island can look like an empty kerb to the parking fallback.
+// Trace the strip from the bed out to the first carriageway, stopping there
+// so the opposite kerb stays usable. Stop points can be far along the platform.
+export function* tramIslands(beds: Polygons, roads: Polygons, bays: Polygons): Generator<ParkingObstacle> {
+  if (!beds.length || !roads.length) return;
+  const street = onPolygons(roads), bed = onPolygons(beds), surveyed = onPolygons(bays);
+  for (const rings of beds) for (const [k, ring] of rings.entries()) {
+    const side = Math.sign(signedArea(ring)) * (k ? -1 : 1);
+    for (let i = 0; i < ring.length; i++) {
+      const [x, y] = ring[i], [u, v] = ring[(i + 1) % ring.length];
+      const dx = u - x, dy = v - y, len = Math.hypot(dx, dy);
+      if (!len) continue;
+      const nx = side * dy / len, ny = -side * dx / len;
+      const steps = Math.ceil(len / 1.2);
+      for (let j = 0; j < steps; j++) {
+        const t = (j + .5) / steps, a = x + dx * t, b = y + dy * t;
+        // Ignore small seams in the surface survey and open ground beyond 4.5 m.
+        for (let d = .25; d <= 4.75; d += .5) {
+          const px = a + nx * d, py = b + ny * d;
+          if (bed(px, py) || surveyed(px, py)) break;
+          if (!street(px, py)) continue;
+          const radius = (d - .25) / 2;
+          if (radius >= .5) yield { x: a + nx * radius, y: b + ny * radius, radius };
+          break;
+        }
+      }
+    }
+  }
+}
 
 // Parking aisles can be present only in the walk graph so through traffic does
 // not route through a lot. Keep them clear wherever a lot covers the way.

@@ -4,6 +4,7 @@ dist
 __pycache__
 pipeline/.cache
 pipeline/.venv
+/.env
 # Map data is built locally by the pipeline (see README), never committed.
 # (No trailing slash: in a worktree it is a link to the main checkout's data, made by
 # scripts/worktree-setup.mjs.)

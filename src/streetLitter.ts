@@ -1,7 +1,7 @@
 // Individual curled leaves under nearby broadleaf trees. One retained mesh, filled
 // in short slices when the eye moves or tiles change; the overhead litter stays as it is.
 import * as THREE from 'three';
-import { SEASON } from './shading.ts';
+import { FALLEN_LEAVES } from './groundSeason.ts';
 import { STEM, type TreeInstances } from './map/vegetation.ts';
 import { STREET_DETAIL } from './streetHedges.ts';
 import { rng } from './map/geo.ts';
@@ -39,7 +39,7 @@ export class StreetLitter {
   remove(key: string) { if (this.sources.delete(key)) this.revision++; }
 
   street(on: boolean, x = 0, y = 0, ground?: LitterGround, revision = 0) {
-    on &&= this.enabled && STREET_DETAIL.value && !!material && !!ground && SEASON.value.x > .4;
+    on &&= this.enabled && STREET_DETAIL.value && !!material && !!ground && FALLEN_LEAVES.value > 0;
     this.group.visible = on;
     if (!on || !ground) { if (this.pending) this.built = -1; this.pending = null; return; }
     if (this.built !== this.revision || this.groundRevision !== revision || Math.hypot(x-this.x, y-this.y) > 4) {

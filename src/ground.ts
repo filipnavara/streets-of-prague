@@ -1,3 +1,4 @@
+import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
 import { tunnelClearance, tunnelInterior } from './map/tunnelInterior.ts';
 import * as THREE from 'three';
@@ -14,6 +15,7 @@ import type { TinMesh } from './tin.ts';
 import type { Terrace } from './terrain.ts';
 import { offsetLine, segDist } from './network.ts';
 import { bayTapers, cyclePaint, finishLines, medianGuides, omitDivider } from './streetPaint.ts';
+import { junctionPaint } from './junctionPaint.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import type { GroundLayer } from './surface.ts';
 import { pavingRaster, refineRasterRoad, roadRasterGeometry, type RoadRaster } from './roadRaster.ts';
@@ -25,9 +27,12 @@ import { KERB_HEIGHT, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, layingAngles } from './laying.ts';
-import { type Carriageway, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
+import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
+  tramTips?: TramTip[];
+  pathBridges?: import('./map/pathBridges.ts').PathBridge[];
+  landings?: import('./map/pathBridges.ts').Landing[];
   areas: Record<string, Polygons | undefined>;
   roads: Record<string, Polygons | undefined>;
   rails: { kind: string; pts: Point2[] }[];
@@ -42,6 +47,7 @@ export interface GroundTileData {
   // has them above sea level; tiles.ts takes off the reference). Not in older maps.
   railReach?: RailReach[];
   station?: StationTracks;
+  channelBanks?: Point2[][]; // river edges inferred from a centre line, without a paved quay
   weirs?: Point2[][];
   crossings?: Point2[][];
   marks?: Point2[][];
@@ -75,7 +81,8 @@ export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number; ra
 // side: at a step in the ground, which side's height (terrain.ts, heightSampler).
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
-export interface DeckSurface { road: Polygons; pavement: Polygons }
+// (`ballast` and `grass`: a deck on IPR's bridge carries its street's track bed and verges too.)
+export interface DeckSurface { road: Polygons; pavement: Polygons; ballast?: Polygons; grass?: Polygons }
 export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface; roads?: boolean }
 type GroundGeometry = GroundLayer['geometry'];
 
@@ -109,7 +116,7 @@ export const COLORS = {
 };
 // Paint of parking bays by paid-parking zone: [zone, colour, dashes].
 const BAY_PAINT: [string | null, string, Point2 | null][] = [
-  ['RES', '#3d7be0', null], ['MIX', COLORS.paint, [1, 1]], ['VIS', COLORS.paint, [1, 1]], [null, COLORS.paint, null],
+  ['RES', '#3d7be0', null], ['MIX', COLORS.paint, [0.5, 0.5]], ['VIS', COLORS.paint, [0.5, 0.5]], [null, COLORS.paint, null],
 ];
 
 // Land with a use but no mapped surface (osm_area.py): fields, work yards, railway
@@ -507,6 +514,19 @@ const STEP_FINE = 2; // m between a layer's points along a step, so the cut foll
 // split down to groundMax, as before.
 let flatMax = 0;
 const FLAT_TOLERANCE = 0.03; // m
+// Within DECK_EDGE of the outline of a deck with its street's own surfaces, the ground is
+// draped to DECK_TOLERANCE: the street's road runs onto the deck there at the terrain's
+// height, and the road's last triangle at Poděbradská, over the dip towards the hollow,
+// lay 1.7 cm under it: the ground's paving showed in a pale line between the two roads.
+const DECK_EDGE = 2, DECK_TOLERANCE = 0.005, DECK_FINE = 0.5; // m
+let deckEdge: ((x: number, y: number) => boolean) | null = null;
+function nearOutline(polys: Polygons) {
+  const on = onPolygons(polys), d = DECK_EDGE;
+  return (x: number, y: number) => {
+    const here = on(x, y);
+    return on(x + d, y) !== here || on(x - d, y) !== here || on(x, y + d) !== here || on(x, y - d) !== here;
+  };
+}
 function bender(pos: number[]) {
   const H = groundHeight!, at = sideOf;
   const heights = (x: number, y: number, side: number | false): [number, number, number] =>
@@ -530,9 +550,10 @@ function bender(pos: number[]) {
     }
     bent = false;
     for (const t of [0.5, 0.25, 0.75]) {
-      const h = heights(ax + (bx - ax) * t, ay + (by - ay) * t, side);
-      if (Math.abs(h[0] - (a[0] + (b[0] - a[0]) * t)) > FLAT_TOLERANCE || Math.abs(h[1] - (a[1] + (b[1] - a[1]) * t)) > FLAT_TOLERANCE
-        || Math.abs(h[2] - (a[2] + (b[2] - a[2]) * t)) > FLAT_TOLERANCE) { bent = true; break; }
+      const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, h = heights(x, y, side);
+      const tol = deckEdge?.(x, y) ? DECK_TOLERANCE : FLAT_TOLERANCE;
+      if (Math.abs(h[0] - (a[0] + (b[0] - a[0]) * t)) > tol || Math.abs(h[1] - (a[1] + (b[1] - a[1]) * t)) > tol
+        || Math.abs(h[2] - (a[2] + (b[2] - a[2]) * t)) > tol) { bent = true; break; }
     }
     said.set(key, bent);
     return bent;
@@ -897,7 +918,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     try { return build(); } finally { abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
   };
   if (!levels) return { layers: stepped(() => layers(d, { box, edges, buildings, parkingZones, kerbPaint, arrows, rasterRoads })), masks: [] };
-  const T = height || (() => 0);
+  let T = height || (() => 0);
   // (A street on the ground with a level is on a bridge over an underpass's cutting
   // there, pipeline/structures.py's cuttings: painted on its deck.)
   const onDeck = (e: GroundRoadEdge) => !e.tunnel && (e.level === undefined ? !!e.bridge : e.level > 0);
@@ -967,14 +988,13 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // bridge's outline is.
   const trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts);
   const deckTrams = (d.deckRails ?? []).filter((r) => indexOf.has(r.level));
-  const tramsDown = splitByLevel(trams, d.deckRails
-    ? (x, y, a, b) => deckTrams.some(({ pts }) => pts.some((p, i) => {
-      const q = pts[i + 1];
-      if (!q || segDist(x, y, p, q) > 0.5) return false;
-      const dot = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
-      return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]);
-    })) ? -1 : 0
-    : (x, y) => levels.some((l, i) => l.kind === 'bridge' && on(i, x, y)) ? -1 : 0).get(0) ?? [];
+  const tramParts = d.deckRails && splitTrams(trams, deckTrams, levels);
+  const tramsDown = (tramParts ?? splitByLevel(trams,
+    (x, y) => levels.some((l, i) => l.kind === 'bridge' && on(i, x, y)) ? -1 : 0)).get(0) ?? [];
+  if (tramParts && height && !d.tramTips) {
+    T = tramApproaches(height, levels, tramParts);
+    height = T;
+  }
   // A deck's height where the railway runs onto it, for the track carried up to it.
   const railDecks = (x: number, y: number, dx: number, dy: number) => {
     for (const { level, pts } of bridgeTracks) {
@@ -1006,6 +1026,8 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     ? bridgeAprons(d.roads, paintOn.get(k) ?? [], approaches, T, l.height, (x, y) => on(k, x, y)) : []);
   const base = aprons.length ? { ...d, roads: { ...d.roads, road: [...(d.roads.road ?? []), ...aprons] } } : d;
   let lower: GroundLayer[];
+  const surfaced = levels.filter((l) => l.kind === 'bridge' && l.deckSurface).flatMap((l) => l.polys);
+  deckEdge = surfaced.length ? nearOutline(surfaced) : null;
   try {
     lower = stepped(() => layers(base, { box, junction, edges: approaches, buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
     if (doorFill?.dark.idx.length) {
@@ -1014,10 +1036,11 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     }
   } finally { doorAt = null; doorFill = null; }
   let tramsOn = new Map<number, Point2[][]>();
-  if (d.deckRails) {
-    for (const r of d.deckRails) {
-      const k = indexOf.get(r.level);
-      if (k !== undefined) tramsOn.set(k, [...(tramsOn.get(k) || []), r.pts]);
+  if (tramParts) {
+    for (const r of deckTrams) {
+      const k = indexOf.get(r.level)!;
+      if (levels[k].deckSurface?.ballast?.length) tramsOn.set(k, tramParts.get(r.level) ?? []);
+      else tramsOn.set(k, [...(tramsOn.get(k) || []), r.pts]);
     }
   } else {
     tramsOn = splitByLevel(trams, (x, y) => {
@@ -1081,20 +1104,48 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     levels.forEach((l, k) => {
       const H = (x: number, y: number) => { const h = l.height(x, y); return Number.isNaN(h) ? T(x, y) : h; };
       if (l.kind === 'bridge') {
-        groundHeight = H;
-        const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
         const first = junction?.from === l.level;
         const polys = first ? l.polys.filter((_, i) => i !== junction.overlap) : l.polys;
-        upper.push(...deckSlab(polys, box, masks[k], H, T, l.level, stone, l.deckSurface, crossing));
+        const cycle = polys.find(cycleSpan);
+        const ordinary = cycle ? polys.filter(p => p !== cycle) : polys;
+        if (cycle) upper.push(...cycleBridgeLayers(box, l.level, H));
+        if (!ordinary.length) return;
+        // What's on the deck floats a hand's breadth above the slab: they're
+        // triangulated differently, so they'd cut into each other. Towards the deck's ends,
+        // where it meets the ground, the slab sinks instead and the surface comes down to
+        // the deck's height: the street on the ground runs onto it at that height, and the
+        // surface's 12 cm over it stood across Poděbradská's carriageways as a kerb.
+        // And the end itself takes the height of the ground just outside it, when that's
+        // within DECK_MATCH: a few centimetres between them showed as a line across the road.
+        const flushEnds: DeckEnd[] = [], meet = deckMeet(flushEnds, H, T);
+        // (The slab's top sinks further there than the surface floats over it in the middle:
+        // under the ground's depth, which lies GROUND_DEPTH_DROP under the ground. The
+        // ground's colours keep none, and a slab just under the road was drawn over it.)
+        groundHeight = (x: number, y: number) => { const [lift, off] = meet(x, y); return H(x, y) + off - DECK_END_SINK * (1 - lift); };
+        const stone = (paintOn.get(k) || []).some((e) => !!e.name && BALUSTRADES.has(e.name));
+        // (A deck with its street's own surfaces is draped by error, down to DECK_FINE
+        // where it bends: at its ends, where it follows the ground outside (and the curtain
+        // does, DECK_FINE apart), its road stood a centimetre over the curtain between
+        // corners 2 m apart, and the ground under it showed in a line.)
+        const deckMax = groundMax;
+        if (l.deckSurface) { flatMax = deckMax; groundMax = Math.min(deckMax, DECK_FINE); }
+        const paths = d.pathBridges?.filter(p => p.level === l.level) ?? [];
+        const openings = (d.landings ?? []).filter(a => a.level === l.level).map(a => ({
+          pts: [[a.x-a.dx,a.y-a.dy],[a.x+2*a.dx,a.y+2*a.dy]] as Point2[], width: 2*a.half+.5
+        }));
+        const footOnly = !l.roads && !stone && !l.deckSurface && !railway.has(l.level) && !tramsOn.has(k) && !paintOn.has(k);
+        upper.push(...deckSlab(ordinary, box, masks[k], H, T, l.level, stone, l.deckSurface,
+          [...(paintOn.get(k) || []), ...openings, ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))],
+          flushEnds, footOnly ? paths.map(p => p.pts) : [], crossing));
         // At a fitted joint both surfaces agree. Ease out the usual
         // extra lift so the slab front stays below the road.
         const joint = first ? junction.upper : junction?.to === l.level ? junction.stub : undefined;
         const reach = first ? 7 : 15;
         const ends = tin?.fit?.landings?.filter(p => p.span?.level === l.level);
-        groundHeight = !joint && !ends?.length ? (x, y) => H(x, y) + .12 : (x, y) => {
+        const approachLift = !joint && !ends?.length ? () => DECK_FLOAT : (x: number, y: number) => {
           let d = joint ? Math.hypot(x - joint[0], y - joint[1]) : Infinity;
           for (const p of ends ?? []) d = Math.min(d, Math.hypot(x - p.x, y - p.y));
-          return H(x, y) + .015 + .105 * Math.min(1, Math.max(0, (d - reach) / 5));
+          return .015 + .105 * Math.min(1, Math.max(0, (d - reach) / 5));
         };
         // Extend the asphalt to the slab edge through a skew joint.
         let streets = paintOn.get(k) ?? [];
@@ -1128,14 +1179,16 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
             ? [x - junction.limit[0] * 4, y - junction.limit[1] * 4] : [x, y]);
           return { ...e, pts };
         });
-        upper.push(...deckLayers(polys, tramsOn.get(k) || [], streets, l.level, railway.get(l.level), l.deckSurface, !!l.roads));
+        groundHeight = (x, y) => { const [lift, off] = meet(x, y); return H(x, y) + off + approachLift(x, y) * lift; };
+        upper.push(...deckLayers(ordinary, tramsOn.get(k) || [], streets, l.level, railway.get(l.level), l.deckSurface, !!l.roads));
+        groundMax = deckMax; flatMax = 0;
       } else {
         groundHeight = H;
         bores.push(...tunnelPrisms(l.polys, H));
         upper.push(...tunnelLayers(l.polys, box, masks[k], H, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H), railway.get(l.level), laidRailway.get(l.level) ?? []));
       }
     });
-  } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; }
+  } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; deckEdge = null; }
   if (bores.length) {
     const index = new TunnelIndex(bores);
     for (const layer of lower) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
@@ -1389,10 +1442,170 @@ export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a:
   return out;
 }
 
+// The map assigns whole samples (up to 4 m) to a level. At a surveyed tram bed,
+// move the shared end of the two runs to the actual edge. Otherwise the last
+// ground sample can already be a metre down the slope under the bridge.
+export function splitTrams(lines: Point2[][], decks: NonNullable<GroundTileData['deckRails']>,
+  levels: Pick<GroundLevel, 'level' | 'deckSurface'>[]) {
+  const parts = splitByLevel(lines, (x, y, a, b) => decks.find(({ pts }) => pts.some((p, i) => {
+    const q = pts[i + 1];
+    if (!q || segDist(x, y, p, q) > 0.5) return false;
+    const dot = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
+    return Math.abs(dot) > 0.9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(q[0] - p[0], q[1] - p[1]);
+  }))?.level ?? 0);
+  const ground = parts.get(0) ?? [];
+  for (const { level, deckSurface } of levels) {
+    const bed = deckSurface?.ballast;
+    if (!bed?.length) continue;
+    for (const run of parts.get(level) ?? []) for (const i of [0, run.length - 1]) {
+      const p = run[i], inside = run[i ? i - 1 : 1];
+      const approach = ground.find(g => g[0] === p || g[g.length - 1] === p);
+      if (!approach) continue;
+      const j = approach[0] === p ? 0 : approach.length - 1;
+      const outside = approach[j ? j - 1 : 1];
+      let best = 2.1;
+      for (const rings of bed) for (const ring of rings) for (let k = 0; k < ring.length; k++) {
+        const a = ring[k], b = ring[(k + 1) % ring.length];
+        const hit = segCross(p, inside, a, b) ?? segCross(p, outside, a, b);
+        if (!hit) continue;
+        const d = Math.hypot(hit[0] - p[0], hit[1] - p[1]);
+        if (d < best) { best = d; run[i] = approach[j] = hit; }
+      }
+    }
+  }
+  return parts;
+}
+
+// A terrain triangle can already be sloping into the hollow at the end of
+// the track. Ease the approach onto the deck, leaving the valley floor alone.
+export function tramApproaches(terrain: HeightAt, levels: GroundLevel[], parts: Map<number, Point2[][]>): HeightAt {
+  return withTramTips(terrain, tramTips(terrain, levels, parts));
+}
+
+export interface TramTip { x: number; y: number; h: number }
+
+// Share control points with the worker so vehicles and tracks meet the same deck.
+export function tramTips(terrain: HeightAt, levels: GroundLevel[], parts: Map<number, Point2[][]>): TramTip[] {
+  const tips: TramTip[] = [];
+  if (!levels.some(l => l.deckSurface?.ballast?.length)) return tips;
+  const joins = new Set((parts.get(0) ?? []).flatMap(g => [g[0], g[g.length - 1]]));
+  for (const l of levels) {
+    if (!l.deckSurface?.ballast?.length) continue;
+    const bed = onPolygons(l.deckSurface.ballast);
+    for (const run of parts.get(l.level) ?? []) for (const i of [0, run.length - 1]) {
+      if (!joins.has(run[i])) continue;
+      const [x, y] = run[i], q = run[i ? i - 1 : 1], h = l.height(x, y);
+      if (bed((x + q[0]) / 2, (y + q[1]) / 2) && Math.abs(terrain(x, y) - h) < 1)
+        tips.push({ x, y, h: h + DECK_FLOAT / 2 });
+    }
+  }
+  return tips;
+}
+
+export function withTramTips(terrain: HeightAt, tips?: TramTip[]): HeightAt {
+  if (!tips?.length) return terrain;
+  return (x, y, side) => {
+    const z = terrain(x, y, side);
+    if (side) return z;
+    let sum = 0, weight = 0, best = 0;
+    for (const p of tips) {
+      if (Math.abs(x - p.x) > 4 || Math.abs(y - p.y) > 4) continue;
+      const w = Math.min(1, (4 - Math.hypot(x - p.x, y - p.y)) / 1.5, 2.5 - Math.abs(p.h - z));
+      if (w <= 0) continue;
+      best = Math.max(best, w);
+      sum += w * p.h;
+      weight += w;
+    }
+    return weight ? z + best * (sum / weight - z) : z;
+  };
+}
+
+// Twin decks can stop a few decimetres apart down the middle of continuous
+// ballast. Join only long facing edges with a tram on each side.
+export function ballastJoints(bed: Polygons, trams: Point2[][]): Polygons {
+  const joints: Polygons = [];
+  if (trams.length < 2 || bed.length < 2) return joints;
+  const edges = bed.flatMap(piece => {
+    const ring = piece[0], on = onPolygons([piece]);
+    return ring.flatMap((a, i) => {
+      const b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 5) return [];
+      const track = trams.find(line => line.some((p, k) => {
+        const q = line[k + 1];
+        return q && on(...p) && segDist(...p, a, b) < 3 &&
+          Math.abs(dx * (q[0] - p[0]) + dy * (q[1] - p[1])) > .98 * len * Math.hypot(q[0] - p[0], q[1] - p[1]);
+      }));
+      return track ? [{ piece, track, a, b, len }] : [];
+    });
+  });
+  const distance = (a: Point2, b: Point2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  // The two ends can be staggered. Carry the gravel out to the farther end
+  // on both sides, or a triangular hole remains beside the shorter deck.
+  for (let i = 0; i < edges.length; i++) for (let j = 0; j < i; j++) {
+    const [e, f] = edges[i].len < edges[j].len ? [edges[i], edges[j]] : [edges[j], edges[i]];
+    if (e.piece === f.piece || e.track === f.track ||
+        segDist(...e.a, f.a, f.b) > .9 || segDist(...e.b, f.a, f.b) > .9) continue;
+    const [c, d] = distance(e.b, f.a) < distance(e.b, f.b) ? [f.a, f.b] : [f.b, f.a];
+    if (distance(e.a, d) > 3 || distance(e.b, c) > 3) continue;
+    const extend = (a: Point2, b: Point2, target: Point2): Point2 => {
+      const dx = a[0] - b[0], dy = a[1] - b[1];
+      const t = Math.max(0, ((target[0] - a[0]) * dx + (target[1] - a[1]) * dy) / (dx * dx + dy * dy));
+      return [a[0] + dx * t, a[1] + dy * t];
+    };
+    joints.push([[extend(e.a, e.b, d), extend(e.b, e.a, c), extend(c, d, e.b), extend(d, c, e.a)]]);
+  }
+  return joints;
+}
+
 export const FASCIA = 1.2; // m: the deck's edge below its surface
 const END_FASCIA = 0.6; // m: the same where the deck meets the ground (deckSlab)
+const END_AT = 0.03; // m: where outside a deck's end its surface takes the ground's height (endHeight)
+const END_UNDER = 0.015; // m: how far under the ground there the end lies (endHeight)
+const END_OUT = 0.5, END_TUCK = 0.03; // m: where outside a deck's end the ground is read, and how far under it the face reaches
 export const PARAPET = 1.0; // m: the parapet above it
 export const PARAPET_W = 0.35;
+const CURTAIN_TOP = 0.002, CURTAIN_UNDER = 0.1, CURTAIN_STEP = 0.5; // m: a flush deck end's curtain in the depth, under its surface and past its slab (deckSlab)
+const DECK_COVERED = 0.97; // the share of a piece of a deck that its surfaces cover for it to need no paving under them
+const DECK_BASE = 0.03; // m: a surveyed deck's paving under its own surfaces (deckLayers)
+const DECK_END_SINK = 0.45; // m: a deck's slab under its surface at its ends (surface.ts's GROUND_DEPTH_DROP is 0.3)
+const DECK_FLOAT = 0.12, DECK_TAPER = 3; // m: what's on a deck over its slab, and over how far from its ends it comes down to it (builtGround)
+const DECK_MATCH = 0.3; // m: the most a deck's end moves to meet the ground outside it
+interface DeckEnd { a: Point2; b: Point2; ox: number; oy: number }
+const endOffset = (t: number, h: number) => (Number.isFinite(t) && Math.abs(t - h) < DECK_MATCH ? t - h : 0);
+// How far the deck's end is to come up or down to the ground just outside, read at the
+// line itself (END_AT) when the ground half a metre out (END_OUT) is within DECK_MATCH:
+// the ground dips a few centimetres there towards the hollow under the deck, and read
+// half a metre out, the deck's road stood 4 cm over the street's, and the sky or the slab
+// showed through the lip. And a little under it (END_UNDER): the ground's layers lie a
+// centimetre or so off the terrain, and level with it, the tile's bottom paving showed in
+// a pale line between the two roads.
+function endHeight(T: HeightAt, H: HeightAt, x: number, y: number, ox: number, oy: number) {
+  const h = H(x, y);
+  if (endOffset(T(x + ox * END_OUT, y + oy * END_OUT), h) === 0) return 0;
+  const at = T(x + ox * END_AT, y + oy * END_AT);
+  return Number.isFinite(at) && Math.abs(at - h) < DECK_MATCH ? at - END_UNDER - h : 0;
+}
+// At a point of a deck: [lift, off]. `lift` is 0 on its ends (sides where it meets the
+// ground, filled in by deckSlab before the slab's top is made) and rises to 1 DECK_TAPER m
+// in from them; `off` is how far the nearest end moves to meet the ground there
+// (endHeight), fading out as `lift` rises.
+function deckMeet(ends: DeckEnd[], H: HeightAt, T: HeightAt) {
+  return (x: number, y: number): [number, number] => {
+    let d = DECK_TAPER, near: DeckEnd | null = null;
+    for (const e of ends) {
+      const { a, b } = e;
+      if (Math.min(a[0], b[0]) - d > x || Math.max(a[0], b[0]) + d < x || Math.min(a[1], b[1]) - d > y || Math.max(a[1], b[1]) + d < y) continue;
+      const k = segDist(x, y, a, b);
+      if (k < d) { d = k; near = e; }
+    }
+    if (!near) return [1, 0];
+    const { a, b, ox, oy } = near, len2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1;
+    const u = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1])) / len2));
+    const px = a[0] + (b[0] - a[0]) * u, py = a[1] + (b[1] - a[1]) * u, lift = d / DECK_TAPER;
+    return [lift, endHeight(T, H, px, py, ox, oy) * (1 - lift)];
+  };
+}
+const TRAM_BED = 3.5; // m: the bed of a tram track on a deck, for the deck's ends across it (deckSlab)
 const TUNNEL_H = 5.5; // m: a tunnel's walls
 
 // Along every open side of a level's outline (not where it meets the ground or
@@ -1492,7 +1705,8 @@ export function buriedEdge(a: Point2, b: Point2, ha: number, hb: number, ox: num
 // its embankment or the next deck, and the outline's end is a side like any other. At
 // Libeň every deck's end had a wall a metre high across its tracks. The deck's edge below
 // its surface stays.)
-function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface, tracks: Point2[][] = []): GroundLayer[] {
+function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface,
+  streets: { pts: Point2[]; width: number }[] = [], ends: DeckEnd[] = [], paths: Point2[][] = [], tracks: Point2[][] = []): GroundLayer[] {
   const crossed = (a: Point2, b: Point2) => {
     const sx = b[0] - a[0], sy = b[1] - a[1], sl = Math.hypot(sx, sy);
     if (sl < 1e-6) return false;
@@ -1512,8 +1726,71 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     return false;
   };
   const q = quads(true);
-  const steel = quads(true);
-  const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement]);
+  // Whether a side of the deck runs across a street or a tram track on it, which carries
+  // on past it: the deck's end there, whatever the ground under it does. A low lip with
+  // rails stood across Poděbradská's carriageways at its deck's end, over the terrain
+  // model's hollow. (Across at any angle short of running along it: that deck crosses the
+  // Rokytka at 45° to the street.)
+  const across = (a: Point2, b: Point2) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    return streets.some((e) => e.pts.some((p, i) => {
+      const r = e.pts[i + 1];
+      if (!r) return false;
+      const d = Math.hypot(r[0] - p[0], r[1] - p[1]) || 1;
+      return segDist(mx, my, p, r) < e.width / 2 && Math.abs((ux * (r[0] - p[0]) + uy * (r[1] - p[1])) / d) < 0.95;
+    }));
+  };
+  // The face reaches down only to the ground just outside: where the street on the ground
+  // runs level onto the deck, a face 0.6 m deep showed through the ground's hole for the
+  // deck as a band across Poděbradská's carriageways.
+  const below = (p: Point2, h: number, ox: number, oy: number) => {
+    const t = T(p[0] + ox * END_OUT, p[1] + oy * END_OUT);
+    return Number.isFinite(t) ? Math.min(h, Math.max(h - END_FASCIA, t - END_TUCK)) : h - END_FASCIA;
+  };
+  const levelOut = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) =>
+    [[a, ha], [b, hb], [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Point2, (ha + hb) / 2]].every(([p, h]) => {
+      const t = T((p as Point2)[0] + ox * END_OUT, (p as Point2)[1] + oy * END_OUT);
+      return Number.isFinite(t) && Math.abs(t - (h as number)) < DECK_MATCH;
+    });
+  const end = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) => {
+    // Where the deck's surface comes down to the ground outside, there's no face: one a few
+    // centimetres high stood above the road as a pale line.
+    const ta = T(a[0] + ox * END_OUT, a[1] + oy * END_OUT), tb = T(b[0] + ox * END_OUT, b[1] + oy * END_OUT);
+    const oa = endOffset(ta, ha), ob = endOffset(tb, hb);
+    if (oa !== 0 || ob !== 0 || (ta === ha && tb === hb)) {
+      // Only these taper (deckMeet): at an end high over a cutting, the slab's top sank
+      // towards it and the surface's float went (Strakonická).
+      ends.push({ a, b, ox, oy });
+      // But a curtain in the depth alone, from just under the surface down past the slab.
+      // The ground's colours keep no depth, and its depth lies GROUND_DEPTH_DROP under it:
+      // looking low across the road on the ground, or across the ground between the
+      // carriageways, the eye went on under the deck's edge to the slab, sunk there, and it
+      // showed as a band across Poděbradská.
+      // Up to the deck's surface there, and seen only from outside (from the deck, the eye
+      // looking out goes on to the ground past it, which a curtain above that hid). In
+      // pieces, each under the surface less the kerb's drop there: one straight across
+      // stood above the road by its kerb, and the sky showed through. Where the ground
+      // outside is lower than the deck, none: the deck's edge shows there.
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(len / CURTAIN_STEP));
+      const at = (u: number) => {
+        const p: Point2 = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u], h = D(p[0], p[1]);
+        const t = T(p[0] + ox * END_OUT, p[1] + oy * END_OUT), o = endHeight(T, D, p[0], p[1], ox, oy);
+        const top = h + o - CURTAIN_TOP;
+        const low = Math.min(top - 0.01, (groundHeight ? groundHeight(p[0], p[1]) : h - DECK_END_SINK) - CURTAIN_UNDER);
+        return { p, top, low, flush: o !== 0 || t === h };
+      };
+      for (let i = 0; i < n; i++) {
+        const s0 = at(i / n), s1 = at((i + 1) / n);
+        if (s0.flush && s1.flush) curtain.quad([s0.p[0], s0.low, -s0.p[1]], [s1.p[0], s1.low, -s1.p[1]], [s1.p[0], s1.top, -s1.p[1]], [s0.p[0], s0.top, -s0.p[1]], [ox, 0, -oy]);
+      }
+      return;
+    }
+    const la = below(a, ha, ox, oy), lb = below(b, hb, ox, oy);
+    if (ha - la > 0.005 || hb - lb > 0.005) q.quad([a[0], la, -a[1]], [b[0], lb, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], [ox, 0, -oy]);
+  };
+  const steel = quads(true), curtain = quads(true);
+  const fitted = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement, ...(surveyed.ballast ?? []), ...(surveyed.grass ?? [])]);
   // Steel tubes over a low lip around the opening between the carriageways.
   function edgeRail(a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
@@ -1538,8 +1815,20 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
       q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb, -b[1]], [a[0], ha, -a[1]], out);
       return;
     }
+    // (And a side of a deck with its street's own surfaces where the ground just outside
+    // is level with it: the street runs on onto the ground there, between its carriageways
+    // and tracks too.)
+    if (across(a, b) || (surveyed && levelOut(a, b, ha, hb, ox, oy))) return end(a, b, ha, hb, ox, oy);
     if (!stone) {
-      const rail = fitted?.((a[0]+b[0])/2-.18*ox, (a[1]+b[1])/2-.18*oy);
+      // (Or a little further in: IPR's outline reaches a metre or two past the verges on it.)
+      const mx = (a[0]+b[0])/2, my = (a[1]+b[1])/2;
+      const besidePath = paths.some(line => line.some((p,i) => {
+        const r = line[i+1];
+        if (!r || segDist(mx,my,p,r) > 3.6) return false;
+        const dx = r[0]-p[0], dy = r[1]-p[1];
+        return Math.abs(dx*ox+dy*oy) < .45*Math.hypot(dx,dy);
+      }));
+      const rail = besidePath || [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
       const cap = rail ? .16 : PARAPET;
       const ia = [a[0] - ox * PARAPET_W, a[1] - oy * PARAPET_W], ib = [b[0] - ox * PARAPET_W, b[1] - oy * PARAPET_W];
       q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb + cap, -b[1]], [a[0], ha + cap, -a[1]], out);
@@ -1581,6 +1870,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     }
     run += len;
   }, fitted, (a, b, ha, hb, ox, oy) => {
+    if (surveyed) return end(a, b, ha, hb, ox, oy);
     // Ground writes depth below the visible surface. A buried vertical
     // face would otherwise show as a grey bar across a flush approach.
     // Keep it where the bank drops away and the underside is exposed.
@@ -1592,6 +1882,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
   const top = polygons(polys), geometry = joined(top, q);
   const layers: GroundLayer[] = geometry.index.length ? [{ order: -600, geometry, color: COLORS.slab, pattern: 'concrete', blend: null, slab: true, level,
     parapetStart: stone ? undefined : top.position.length / 3 }] : [];
+  if (curtain.idx.length) layers.push({ order: -600, geometry: joined(polygons([]), curtain), color: COLORS.slab, pattern: 'flat', blend: null, depthOnly: true, level });
   if (steel.idx.length) layers.push({ order: -600, geometry: joined(polygons([]),steel), color: '#81908b', pattern: 'flat', blend: null, slab: true, level });
   return layers;
 }
@@ -1605,17 +1896,44 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
 // `roads`: a car road runs on this deck in another tile (TileStructure.roads), so a piece of it
 // with none of its streets in this tile is paved like the rest (a corner of the tram ramp up to
 // Barrandov, beside K Barrandovu on the same level, was dark asphalt between paved tiles).
+// How much of a piece of a deck's outline `covered` takes, sampled a metre apart.
+function coveredShare(piece: Polygons[number], covered: (x: number, y: number) => boolean) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of piece[0]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const inside = onPolygons([piece]);
+  let n = 0, on = 0;
+  for (let x = x0 + 0.5; x < x1; x++) for (let y = y0 + 0.5; y < y1; y++) {
+    if (!inside(x, y)) continue;
+    n++;
+    if (covered(x, y)) on++;
+  }
+  return n ? on / n : 0;
+}
 function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false): GroundLayer[] {
   const out: GroundLayer[] = [];
   let order = -599;
-  const add = (geometry: GroundGeometry, color: string, pattern = 'flat', topOnly = false) => {
+  // `exact`: cut to the deck's outline already, so drawn without the level's mask, whose
+  // half-metre cells stopped them up to half a metre short of it: the slab's pale top
+  // showed in a band across Poděbradská at the deck's end.
+  const add = (geometry: GroundGeometry, color: string, pattern = 'flat', topOnly = false, exact = false) => {
     const o = order++;
     if (geometry.index.length) out.push({ order: o, geometry, color, pattern, blend: null, deck: true, level,
-      ...(topOnly ? { topOnly } : {}) });
+      ...(topOnly ? { topOnly } : {}), ...(exact ? { exact } : {}) });
   };
   const streets = edges.filter((e) => e.pts.length > 1);
+  // Under a deck with its street's own surfaces the paving fills only the pieces of the
+  // outline they leave bare (maps built before they covered all of it), a little lower:
+  // reaching a few centimetres past their road at the deck's end, it showed as a pale
+  // line across Poděbradská, and triangulated differently, it came through their road.
+  const base = (color: string, pattern: string) => {
+    const at = groundHeight;
+    const covered = surveyed && onPolygons([...surveyed.road, ...surveyed.pavement, ...(surveyed.ballast ?? []), ...(surveyed.grass ?? [])]);
+    const bare = covered ? polys.filter((piece) => coveredShare(piece, covered) < DECK_COVERED) : polys;
+    if (surveyed && at) groundHeight = (x: number, y: number) => at(x, y) - DECK_BASE;
+    try { add(polygons(bare), color, pattern, false, !!surveyed); } finally { groundHeight = at; }
+  };
   if (streets.length) {
-    add(polygons(polys), COLORS.pavement, 'asphalt');
+    base(COLORS.pavement, 'asphalt');
     const onSlab = onPolygons(polys);
     const sides = streets.map((e) => deckSides(e, trams, onSlab));
     streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.asphalt, 'asphalt'));
@@ -1623,15 +1941,18 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
     add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
-  } else if (roads) add(polygons(polys), COLORS.pavement, 'asphalt');
+  } else if (roads) base(COLORS.pavement, 'asphalt');
   else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
   else add(polygons(polys), COLORS.bridge, 'asphalt');
   // Finish the surveyed span right up to its approaches before painting its lanes.
   if (surveyed) {
-    add(polygons(surveyed.pavement), COLORS.pavement, 'asphalt');
-    add(polygons(surveyed.road), COLORS.asphalt, 'asphalt');
+    add(polygons(surveyed.grass ?? []), COLORS.park, 'lawn', false, true);
+    const bed = surveyed.ballast ?? [];
+    add(polygons([...bed, ...ballastJoints(bed, trams)]), COLORS.ballast, 'gravel', false, true);
+    add(polygons(surveyed.pavement), COLORS.pavement, 'asphalt', false, true);
+    add(polygons(surveyed.road), COLORS.asphalt, 'asphalt', false, true);
   }
-  add(tramRails(trams), COLORS.steel, 'groovedRail');
+  add(tramRails(trams), COLORS.steel, 'groovedRail', false, !!surveyed?.ballast?.length);
   if (railway.length) railwayLayers(railway, (g, color, pattern) => add(g, color, pattern, true));
   const { dashed, solid } = roadPaint(edges, trams);
   add(strips(dashed, 0.13, [3, 6], true), COLORS.paint, 'paint');
@@ -2070,11 +2391,17 @@ function layers(d: GroundTileData, { box, junction, edges, buildings, parkingZon
     };
     const keep = (cur: Point2[]) => { if (cur.length > 1) { lines.push(cur); right.push(pavedRight(cur)); } };
     // (The trams' own bed lies as low as the street: its edges get a kerb's face too.)
-    for (const rings of [...edged, ...(R.trambed || [])]) for (const ring of rings) {
+    const tramBeds = new Set(R.trambed);
+    const tracks = d.rails.filter(r => r.kind === 'tram');
+    for (const rings of [...edged, ...tramBeds]) for (const ring of rings) {
       let cur: Point2[] = [];
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i], b = ring[(i + 1) % ring.length];
-        if (plain(a, b)) { keep(cur); cur = []; continue; }
+        // The clipped ground bed ends across both tracks where the deck takes over.
+        // A kerb here would be drawn over the rails.
+        const acrossTracks = tramBeds.has(rings) && tracks.some(({ pts }) =>
+          pts.some((p, k) => k && segCross(a, b, pts[k - 1], p)));
+        if (plain(a, b) || acrossTracks) { keep(cur); cur = []; continue; }
         if (!cur.length) cur.push(a);
         cur.push(b);
       }
@@ -2089,14 +2416,14 @@ function layers(d: GroundTileData, { box, junction, edges, buildings, parkingZon
   // Polygons are clipped to the tile: their edges along the tile border aren't real
   // shores or kerbs, so outlines and shading skip them.
   const cut = (a: Point2, b: Point2) => ([[0, x0], [0, x1], [1, y0], [1, y1]] as [0 | 1, number][]).some(([k, v]) => Math.abs(a[k] - v) < 0.05 && Math.abs(b[k] - v) < 0.05);
-  const outlines = (polys: Polygons): Point2[][] => {
+  const outlines = (polys: Polygons, skip?: (a: Point2, b: Point2) => boolean): Point2[][] => {
     const out: Point2[][] = [];
     for (const rings of polys) {
       for (const ring of rings) {
         let cur: Point2[] = [];
         for (let i = 0; i < ring.length; i++) {
           const a = ring[i], b = ring[(i + 1) % ring.length];
-          if (cut(a, b)) { if (cur.length > 1) out.push(cur); cur = []; continue; }
+          if (cut(a, b) || skip?.(a, b)) { if (cur.length > 1) out.push(cur); cur = []; continue; }
           if (!cur.length) cur.push(a);
           cur.push(b);
         }
@@ -2153,7 +2480,14 @@ function layers(d: GroundTileData, { box, junction, edges, buildings, parkingZon
       add(polygons(quiet), COLORS.water, 'quietWater');
       shade(skirts(A.water || [], 6, false, cut), 0.35);
     } finally { afloat = false; }
-    add(strips(outlines(A.water || []), 0.9), COLORS.quay, 'slabs');
+    // Stone edging belongs on a mapped quay. On a sloping stream bank the
+    // strip climbs the valley sides and shows through the earth in patches.
+    const banks = d.channelBanks;
+    const quays = outlines(A.water || [], banks?.length ? (a, b) => {
+      const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+      return banks.some(bank => bank.some((p, k) => k && segDist(x, y, bank[k - 1], p) < .2));
+    } : undefined);
+    add(strips(quays, 0.9), COLORS.quay, 'slabs');
     const wallLines: Point2[][] = [], wallOwners: number[] = [];
     terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceSides!.owners[o]); } });
     const walls = stepWalls(wallLines, wallOwners), before = out.length;
@@ -2199,7 +2533,7 @@ function layers(d: GroundTileData, { box, junction, edges, buildings, parkingZon
     for (const [cat, color, dash] of BAY_PAINT) {
       const rings = (A.parking || []).filter((rs, k) => (parkingZones[k] || null) === cat);
       const rows = kerbPaint.filter((k) => k.cat === cat).map((k) => k.pts);
-      add(onStreet(() => strips([...bayLines(rings.map((rs) => rs[0]), edges, cut), ...rows], 0.15, dash, true)), color, 'paint');
+      add(onStreet(() => strips([...bayLines(rings.map((rs) => rs[0]), edges, cut), ...rows], dash ? 0.25 : 0.15, dash, true)), color, 'paint');
     }
 
     // Bridges: a soft shadow on the water, then the deck (unless the decks are drawn
@@ -2239,7 +2573,8 @@ function layers(d: GroundTileData, { box, junction, edges, buildings, parkingZon
 
     const markings = junction ? edges.filter(e => !e.oneway ||
       e.pts.some(([x, y]) => Math.hypot(x - junction.x, y - junction.y) > junction.radius + 1.5)) : edges;
-    const { dashed, solid } = roadPaint(markings, trams);
+    const { dashed, solid, hatching } = roadPaint(markings, trams, R.road, box, zebraBars);
+    add(onStreet(() => strips(hatching, 0.32, null, true)), COLORS.paint, 'paint');
     if (junction && paintRoads) {
       const ring = (x: number, y: number, r: number, n = 60): Point2[] => Array.from({ length: n + 1 },
         (_, i) => [x + r * Math.cos(i * 2 * Math.PI / n), y + r * Math.sin(i * 2 * Math.PI / n)]);
@@ -2350,20 +2685,127 @@ const EDGE_LINES = new Set(['motorway', 'trunk', 'primary', 'motorway_link', 'tr
 const FAST = 70; // km/h: a one-way main road at least this fast is a carriageway, not a street
 const PAINT_STEP = 2; // m: an edge line is kept or dropped in pieces this long
 let paintRoads = true;
-export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
-  if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][] };
+// Each surveyed way stops measuring short of its ends. At a split in a continuous
+// carriageway the two estimates can miss by metres (Poděbradská). Ease both onto
+// one point before offsetting the stripes, so they share a tangent and dash phase.
+function joinedPaintEdges(edges: GroundRoadEdge[]) {
+  const starts = new Map<string, GroundRoadEdge | null>(), ends = new Map<string, GroundRoadEdge | null>();
+  for (const e of edges) {
+    if (!e.oneway || (e.lanes ?? 0) < 2 || e.centre?.length !== 1 || e.centre[0].length < 2) continue;
+    starts.set(e.u, starts.has(e.u) ? null : e);
+    ends.set(e.v, ends.has(e.v) ? null : e);
+  }
+  const next = new Map<GroundRoadEdge, GroundRoadEdge>(), following = new Set<GroundRoadEdge>();
+  for (const [node, a] of ends) {
+    const b = starts.get(node);
+    if (!a || !b || a === b || a.hw !== b.hw || a.lanes !== b.lanes || a.level !== b.level ||
+        a.tags?.divider !== b.tags?.divider ||
+        COBBLED.has(a.surface ?? '') || COBBLED.has(b.surface ?? '') || Math.abs(carriagewayWidth(a) - carriagewayWidth(b)) > 0.1) continue;
+    const p = a.centre![0], q = b.centre![0], end = p.at(-1)!;
+    // Clipped pieces may share a node outside this tile. Leave turns and forks alone.
+    if (Math.hypot(end[0] - q[0][0], end[1] - q[0][1]) > 3) continue;
+    const ax = end[0] - p.at(-2)![0], ay = end[1] - p.at(-2)![1], bx = q[1][0] - q[0][0], by = q[1][1] - q[0][1];
+    if (ax * bx + ay * by <= 0.94 * Math.hypot(ax, ay) * Math.hypot(bx, by)) continue;
+    next.set(a, b);
+    following.add(b);
+  }
+  if (!next.size) return edges;
+  const joined = new Map<GroundRoadEdge, GroundRoadEdge>(), used = new Set<GroundRoadEdge>();
+  for (const first of next.keys()) {
+    if (following.has(first)) continue;
+    const centre = first.centre![0].slice(), pts = first.pts.slice();
+    let last = first;
+    while (next.has(last)) {
+      last = next.get(last)!;
+      used.add(last);
+      const tail = last.centre![0], join = centre.length - 1, a = centre[join], b = tail[0];
+      centre[join] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      centre.push(...tail.slice(1));
+      // Smooth the bend over four survey samples either way (about 16 m).
+      // Keep the outer points fixed so the transition meets the road gradually.
+      const lo = Math.max(1, join - 4), hi = Math.min(centre.length - 2, join + 4);
+      for (let pass = 0; pass < 7; pass++) {
+        let prev = centre[lo - 1];
+        for (let i = lo; i <= hi; i++) {
+          const p = centre[i], q = centre[i + 1];
+          centre[i] = [(prev[0] + 2 * p[0] + q[0]) / 4, (prev[1] + 2 * p[1] + q[1]) / 4];
+          prev = p;
+        }
+      }
+      pts.push(...last.pts.slice(1));
+    }
+    joined.set(first, { ...first, v: last.v, centre: [centre], pts });
+  }
+  return edges.filter(e => !used.has(e)).map(e => joined.get(e) ?? e);
+}
+
+// A lane can begin before the street has widened to its full width. Keep the
+// stripe 40 cm inside the actual kerb through the taper (Starý Hloubětín).
+// Use the original offset wherever the roadway opens out, e.g. at a junction.
+function insetEdge(pts: Point2[], offset: number, survey: Survey, box: Bounds) {
+  const line = offsetLine(pts, offset);
+  const hits: [number, number, number][] = [];
+  const reach = Math.abs(offset) + .4;
+  for (let i = 0; i < line.length; i++) {
+    const [x, y] = pts[i], dx = line[i][0] - x, dy = line[i][1] - y;
+    const length = Math.hypot(dx, dy);
+    if (!length) continue;
+    const ux = dx / length, uy = dy / length;
+    survey.roads.across(x, y, ux, uy, 0, reach, hits);
+    // Only the edge of the road carrying this line. Never pull it across
+    // an island or onto a neighbouring carriageway.
+    if (!hits.length || hits[0][1] !== -1) continue;
+    const d = hits[0][0], ex = x + d * ux, ey = y + d * uy;
+    if (d < 1 || Math.min(ex - box[0], ey - box[1], box[2] - ex, box[3] - ey) < .05) continue;
+    line[i] = [ex - .4 * ux, ey - .4 * uy];
+  }
+  return line;
+}
+
+// At U Továren two one-way approaches change lane count and converge on a
+// routing node inside the junction. Their short tails aren't separate lanes.
+function junctionTail(e: GroundRoadEdge, edges: GroundRoadEdge[], box: Bounds) {
+  if (!e.oneway || e.bridge || e.tunnel || e.pts.length < 2) return false;
+  let length = 0;
+  for (let i = 1; i < e.pts.length; i++) {
+    const [x, y] = e.pts[i], a = e.pts[i - 1];
+    length += Math.hypot(x - a[0], y - a[1]);
+    if (length > 12) return false;
+  }
+  // A clipped approach may be much longer outside the tile.
+  for (const [x, y] of [e.pts[0], e.pts.at(-1)!]) {
+    if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < .05) return false;
+  }
+  return edges.some(o => o.v === e.u && o.oneway && o.lanes && e.lanes && o.lanes !== e.lanes && !o.bridge && !o.tunnel)
+    && edges.some(o => o.v === e.v && o.u !== e.u && o.oneway && !o.bridge && !o.tunnel);
+}
+
+export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Polygons, box?: Bounds, zebraBars: Point2[][] = []) {
+  if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][], hatching: [] as Point2[][] };
+  edges = joinedPaintEdges(edges);
+  const junctions = road?.length && box ? junctionPaint(edges, road, box, [...trams, ...zebraBars]) : null;
   const near = (p: Point2) => trams.some((pts) => pts.some((q, i) => i > 0 && segDistPts(p, pts[i - 1], q) < 3));
   const dashed: Point2[][] = [], solid: Point2[][] = [], twin = twinsOf(edges);
   // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed
   // middle line where it has one. The lanes lie round the carriageway's middle, as the
   // traffic drives them: laneMiddle.ts.)
+  let survey: Survey | undefined;
   const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
-    for (const line of [offsetLine(pts, right - 0.4), offsetLine(pts, left + 0.4)]) solid.push(...offOtherRoads(line, e, edges));
+    const sides: Point2[][] = [];
+    for (const offset of [right - .4, left + .4]) {
+      const line = road?.length && box && e.centre
+        ? insetEdge(pts, offset, survey ??= new Survey(road, []), box) : offsetLine(pts, offset);
+      const parts = offOtherRoads(line, e, edges);
+      solid.push(...parts);
+      sides.push(parts[0] ?? []);
+    }
+    if (e.oneway) junctions?.sides.set(e, sides);
   };
   for (const e of edges) {
     const n = e.lanes || 0;
     if (COBBLED.has(e.surface ?? '') || omitDivider(e) || (!MAJOR.has(e.hw) && n < 2 && !e.tags?.divider)) continue;
     if (!e.oneway && e.u > e.v) continue; // a two-way street has an edge each way: paint it once
+    if (box && junctionTail(e, edges, box)) continue;
     const W = carriagewayWidth(e), mid = e.carriageway ? 0 : carriagewayMiddle(e, twin(e));
     for (const pts of e.centre ?? [e.pts]) {
       if (pts.length < 2) continue;
@@ -2379,13 +2821,18 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
       const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
       if (![pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]].some(near)) {
         if (per >= 2) solid.push(offsetLine(pts, mid + 0.15), offsetLine(pts, mid - 0.15));
-        else dashed.push(mid ? offsetLine(pts, mid) : pts);
+        else {
+          const line = mid ? offsetLine(pts, mid) : pts;
+          if (n === 2 && ['primary', 'secondary', 'tertiary'].includes(e.hw)) junctions?.centres.set(e, dashed.length);
+          dashed.push(line);
+        }
       }
       for (let k = 1; k < per; k++) dashed.push(offsetLine(pts, mid + k * lw), offsetLine(pts, mid - k * lw));
       if (EDGE_LINES.has(e.hw)) edgeLines(e, pts, mid + W / 2, mid - W / 2);
     }
   }
-  return { dashed, solid };
+  junctions?.approaches(dashed, solid);
+  return { dashed, solid, hatching: junctions?.hatching() ?? [] };
 }
 
 // The arrows painted in the lanes coming up to a junction (V9a), from OSM's turn:lanes
@@ -2395,7 +2842,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][]) {
 // street's width), and on a longer street TURN_AT2 m further back; on setts none.
 // Polygons for the paint, the arrows whose tip is in `box`.
 const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5, SHAFT = 0.16, HEAD = 0.62, HEAD_LONG = 1.3;
-type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'carriageway' | 'bridge' | 'tunnel'> & { surface?: string | null };
+type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'carriageway' | 'bridge' | 'tunnel'> & { surface?: string | null; levels?: [number, number][] };
 export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds): Polygons {
   const out: Polygons = [];
   const mouth = new Map<string, number>(), twin = twinsOf(edges);
@@ -2428,6 +2875,10 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
         else left -= seg;
       }
       if (!at || at[0] < box[0] || at[0] >= box[2] || at[1] < box[1] || at[1] >= box[3]) continue;
+      // Not on a stretch of the street that is up on a deck: the arrows are painted on the
+      // ground, and lay in the hollow under Poděbradská's deck.
+      const s1 = length - back, s0 = s1 - ARROW;
+      if (e.levels?.some(([s, l], k) => l !== 0 && s < s1 && (e.levels![k + 1]?.[0] ?? Infinity) > s0)) continue;
       const [dx, dy] = dir, rx = dy, ry = -dx;
       lanes.forEach((tokens, i) => {
         const p = (f: number, r: number): Point2 => [at![0] + dx * (f - ARROW) + rx * (mids[i] + r), at![1] + dy * (f - ARROW) + ry * (mids[i] + r)];
@@ -2546,7 +2997,11 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
   const done: Point2[] = [];
   const inRoad = onPolygons(road);
   for (const pts of crossings) {
-    for (const hit of crossingHits(pts, edges)) {
+    // At a lane change both ways meet the crossing. Prefer the wider
+    // approach, independently of the order the tile loaded its edges.
+    const hits = crossingHits(pts, edges);
+    hits.sort((a, b) => b.width - a.width || a.road[0] - b.road[0] || a.road[1] - b.road[1]);
+    for (const hit of hits) {
       if (done.some((q) => Math.hypot(q[0] - hit.at[0], q[1] - hit.at[1]) < 2.5)) continue; // a two-way street's other edge
       done.push(hit.at);
       const [px, py] = hit.at, [rx, ry] = hit.road, nx = -ry, ny = rx;

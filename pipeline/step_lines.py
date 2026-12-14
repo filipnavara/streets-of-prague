@@ -330,7 +330,7 @@ def _carried_in_rows(z, line):
     return np.where(count == 0, line, out)
 
 
-def for_tile(box, water, terraces, read, driven=None, soft=None):
+def for_tile(box, water, terraces, read, driven=None, soft=None, channels=()):
     """The tile's step lines (see the top), from its map water (polygons as rings) and
     its terraces (dtm_heights.py; a label-1 one is its water as the terrain has it).
     `read(xs, ys, label)`: the ground's height on that side at the points. `driven(xs,
@@ -339,6 +339,10 @@ def for_tile(box, water, terraces, read, driven=None, soft=None):
     street meets no sharp step. `soft`: where an outline was only cut (a wall's top
     strip's ends and far side, dtm_heights.SOFT_NEAR): a line within SOFT of it is level,
     at the sides' mean."""
+    # On a river inferred from a centre line there is no surveyed quay. The
+    # nearest dry sample can be several metres up the slope (Rokytka). Keep
+    # the bank low at the waterline and let the terrain rise behind it.
+    channel = shapely.union_all([shapely.Polygon(p[0], p[1:]).buffer(.2) for p in channels]) if channels else None
     own_water = next((t["polys"] for t in terraces if t["label"] == WATER), None)
     water = own_water if own_water is not None else water
     at = sides(water, terraces)
@@ -349,6 +353,12 @@ def for_tile(box, water, terraces, read, driven=None, soft=None):
         pts, hl, hr = heights(run, read, at, box, flat)
         if not len(pts):
             continue
+        inferred = False
+        if channel is not None and set(run["lr"]) == {0, WATER}:
+            bank, surface = (hl, hr) if run["lr"][0] == 0 else (hr, hl)
+            near = shapely.contains_xy(channel, pts[:, 0], pts[:, 1]) & np.isfinite(surface)
+            bank[near] = surface[near] + .35
+            inferred = near.any()
         # Hardly a step: the ground runs on across the line, at the two sides' mean.
         low = np.abs(hl - hr) < STEP_MIN
         hl[low] = hr[low] = (hl[low] + hr[low]) / 2
@@ -366,7 +376,7 @@ def for_tile(box, water, terraces, read, driven=None, soft=None):
             hl[crossed], hr[crossed] = np.nan, np.nan
         if not (np.isfinite(hl) | np.isfinite(hr)).any():
             continue
-        lines.append({"l": run["lr"][0], "r": run["lr"][1],
+        lines.append({"l": run["lr"][0], "r": run["lr"][1], **({"channel": True} if inferred else {}),
                       "pts": [[round(float(x), 2), round(float(y), 2), round(float(a), 2) if np.isfinite(a) else None,
                                round(float(b), 2) if np.isfinite(b) else None] for (x, y), a, b in zip(pts, hl, hr)]})
     return lines

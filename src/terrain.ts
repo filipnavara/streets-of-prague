@@ -163,7 +163,7 @@ function sidePlane(hm: Float32Array, labels: Uint8Array, n: number, p0: number, 
 // A step in the ground as a line (pipeline/step_lines.py, a trial): `l` and `r` the
 // labels on its left and right, and at each point the ground's height (m a.s.l.) on
 // either side, smoothed along the line (null where there was none to read).
-export interface StepLine { l: number; r: number; pts: [number, number, number | null, number | null][] }
+export interface StepLine { channel?: boolean; l: number; r: number; pts: [number, number, number | null, number | null][] }
 export interface StepLineIndex { cell: (x: number, y: number) => number[] | undefined; near: (x: number, y: number, want: number, pieces: number[], loose: number, groundAt: (label: number) => number) => [number, number] }
 
 const ON_LINE = 0.3; // m: this near a step line, a point may be on either side of it
@@ -248,10 +248,13 @@ export function stepLineIndex(lines: StepLine[] | null | undefined, ref: number,
         if (!was || d < was[0] - 1e-6 || (d < was[0] + 1e-6 && facing > was[2])) best.set(line[k], [d, hk, facing, ho, lab[k][1 - side]]);
       }
       let sum = 0, weight = 0;
-      for (const [d, hk, facing, ho, other] of best.values()) {
+      for (const [id, [d, hk, facing, ho, other]] of best) {
         const f = d / reach, e = Math.min(1, d / HOLD), hold = 1 - e * e * (3 - 2 * e);
         let agree = 1;
-        if (checked) {
+        // The dry corner nearest a narrow channel can be on the valley rim.
+        // Trust its low bank at the waterline, then blend back onto the slope.
+        const bank = other === WATER && lines[id].channel && Math.abs(hk - ho) < SEEN;
+        if (checked && !bank) {
           const off = Math.max(0, Math.min(1, 2 * d / ON_LINE - 1)), tol = AGREE * (1 + (1 - off) / 3);
           const a = Math.max(0, Math.min(1, Math.abs(hk - ground) / tol - 1));
           if (a > 0) {

@@ -2040,7 +2040,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   documentation of finished works, which fills whole neighbourhoods the survey misses)
   and those only OSM has. A lamp the layers put on a post in a roadway hangs over
   the street on cables instead, over the middle between its kerbs (the post is often
-  surveyed a little to one side), or stands on the kerb beside it. A tram track on the
+  surveyed a little to one side), or stands on the kerb beside it. The lamp builder checks the paved
+  roadway out to the measured kerb on each side where it extends beyond the
+  nominal lane width. Posts in the outer third of the road within one lane of the
+  kerb move to the verge when there is room. Rebuild the lamps after changing road
+  tiles. A tram track on the
   street's asphalt or setts counts as roadway 3.5 m wide, so the lamps over the tracks
   where only trams and buses run (Lidická by Anděl) hang too; the game strings their
   cables across the track to the first wall each way, as it does across a street.
@@ -2180,9 +2184,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   Bare in winter, a tree shows branches running out from the trunk across the whole
   crown, forking twice on the way (`bareTwig`), so from above it is spokes that divide;
   seen from the side (first person) the lines on the tufts down the crown's sides are
-  left out, where they would hang like a willow's, and the boughs show instead. From
-  early October to the end of the year fallen leaves lie under every broadleaf tree in
-  its autumn colour: a sheet in the same mesh, laid on the ground and cut into clumps by
+  left out, where they would hang like a willow's, and the boughs show instead. Fallen leaves
+  gather under broadleaf trees from early October. They thin out from 15 November
+  and are gone by 1 December, even without snow. A sheet in each tree’s autumn
+  colour lies on the ground, cut into clumps by
   the shader, folded away the rest of the year (no extra draw; on steep ground it is
   level, so it floats on one side and is buried on the other).
   On Medium and above, street views replace those clumps near the eye with individual
@@ -2654,6 +2659,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   A tram that comes into view takes the level `deckRails` gives its track there
   (`railLevelAt` in `src/tiles.ts`), so one already up on a high deck isn't put on the
   street under it; from there it moves on and off decks as anything else does.
+  Where a surveyed ballast bed meets the street, the tile shares approach heights with
+  the worker so the wheels and rendered tracks follow the same transition.
   A bridge outline with no street or track on it (a tram's deck from `osm_area.track_decks`)
   that the map ends short of the wall it comes off is carried on to that wall
   (`to_wall` in `pipeline/structures.py`): the tram's bridge by Mezi Vodami ended 1.5 m in
@@ -2895,8 +2902,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   which buildings raised 3 m or more off the ground (OSM `min_height`, like a covered
   bridge between two houses) leave the way under them open; AI
   traffic that keeps to its lane, brakes for anything ahead, pulls out round a car
-  standing in its way where the street has room (and waits behind it where it hasn't),
-  honks at you standing in its lane (the whole queue behind you joins in, later and
+  standing in its way where the street has room (and waits behind it where it hasn't).
+  Drivers start steering around parked cars even across straight-through junctions
+  and keep their order when returning to the same lane from opposite sides.
+  Traffic honks at you standing in its lane (the whole queue behind you joins in, later and
   less often; a cyclist rings the bell), after 5–10 s goes round you too, on whichever
   side has room and on through a junction the street crosses straight, with the queue
   following. A car stopped close behind you backs up to make room to turn if the way
@@ -3062,9 +3071,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   traffic riders use the same close-avatar pool. Cyclists turn the cranks while
   pedaling and hold their angle while coasting. A motorcyclist keeps both boots
   on the pegs through a turn. Both riders put the left foot down at a stop.
-  The overhead camera uses the lightweight instanced figures. Rebuild the fitted
-  hand and foot motion with `node assets/rocketbox/actions.mjs`; the contact
-  check is `node scripts/check-riding-poses.mjs`.
+  Up close, `src/twoWheelerStreet.ts` builds the roadster and city bikes. Šlapeto
+  has a curved pink frame and a white basket. Pedálek has a broad silver frame,
+  blue skirt guards and a shallow front rack. The wheels turn with distance
+  travelled, even while coasting. The overhead camera uses the lightweight
+  figures and bikes from `figures.glb`. Rebuild the fitted hand and foot motion
+  with `node assets/rocketbox/actions.mjs` and check contact with
+  `node scripts/check-riding-poses.mjs`.
 - **Shared bikes.** Rows of bikes use real station locations, but fictional operator
   names: Pedálek for the blue nextbike bikes and Šlapeto for the pink Rekola bikes
   (`src/bikeshare.ts`, `build_bikes.py` below). Taking one starts a rental,
@@ -3585,6 +3598,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   contact wire 5.6 m above every track, where the pantographs reach, and every 30 m or so
   a span wire across the tracks, anchored to a building front when one is within 11 m
   (as in the old town's narrow streets) or else hung from a pole beside the track.
+  Posts stay at least 2.2 m from each tram track's centre line, including bends
+  and tracks in neighbouring tiles. Where a tile edge runs between the tracks
+  and there is no room for both posts, a short braced arm can carry the wires
+  from one side. Each tile still draws only its own contact wires.
 - **Transmission lines** (`pipeline/build_power.py`, `src/map/powerGrid.ts`) use
   OSM's mapped towers and their connecting spans, with approximate lattice
   shapes and wire sag. Heights come from OSM where tagged, or from the line
@@ -3787,6 +3804,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   parking are suppressed there. The broad occupancy polygons still determine demand,
   not which side of a street permits parking. The public feed omits orientation;
   overlapping OSM orientation is retained, otherwise strip width determines it.
+  Mixed and visitor zones use white parking dashes 50 cm long and 25 cm wide,
+  with 50 cm gaps (TP 133 §7.3, V 10d). Resident zones keep a solid blue line.
+  Parking skips likely tram islands where a separate tram bed and the nearest
+  carriageway enclose a strip about 1 to 4.5 m wide, unless a surveyed bay occupies it.
   Zero paid-space strips and other regulation types are not filled with paid parking.
   Refresh with `cd pipeline && uv run parking_geometry.py --refresh`, then
   `uv run build_parking.py praha` and `uv run build_tiles.py praha --layers parking`.
@@ -3853,7 +3874,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   the paid zones where its bays run along that edge; the survey only says which kind
   of bay lines the kerb, not how deep it is, since its polygons are drawn a few
   decimetres either way. Jumps at side streets and driveways are left out and the
-  line is smoothed, so it drifts no faster than 10 cm a metre. The lanes and the
+  line is smoothed, so it drifts no faster than 10 cm a metre. Where a divided
+  road continues with the same lanes and width, the paint joins the two surveyed
+  lines gradually over the last and first 16 m of the adjoining sections. This keeps
+  the edge lines and dashes continuous through bends such as Poděbradská. Where a
+  lane starts before the asphalt reaches its full width, the solid edge line follows
+  the surveyed kerb 40 cm inside it. The driving paths and dashed dividers keep
+  their positions. The lanes and the
   centre line follow that measured line, the same for both directions, and parked
   cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
   street as its tile loads, from the survey of the tile and the tiles round it, so
@@ -4279,6 +4306,16 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   times the points. The default since 16 November 2026; `--coarse` reads the CityGML
   ones (`TER_<sheet>_gml`) as before, for comparing. `docs/terrain-tin-plan.md` has how
   they compare.
+- **Rivers and streams.** Where OpenStreetMap has only a centre line, the ground
+  build uses its tagged width in metres (up to 100 m). It joins consecutive lines of
+  equal width before drawing the banks. Existing water polygons take precedence.
+  Seasonal, intermittent, covered and underground reaches are skipped, as are
+  culverts and tunnels. One exception is the Rokytka under Poděbradská (way
+  30963926), tagged as a tunnel where IPR shows two bridge decks over the channel.
+  The terrain keeps the water beneath those decks. On inferred banks the step line
+  sets the edge 35 cm above water so the nearest dry sample up the slope cannot
+  turn it into a tall quay. The game skips the stone paving along these banks.
+  Changes need fresh ground tiles, terrain and meshes.
 - **Steps in the ground.** IPR's terrain model has a point about every 10 m, so on its
   own a quay wall or a retaining wall is a broad ramp. `pipeline/dtm_heights.py` corrects
   the grid from the technical map's survey (DTM ZPS: its lines carry heights): streets

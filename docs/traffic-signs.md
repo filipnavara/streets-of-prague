@@ -153,6 +153,14 @@ street is long enough. Through, left, right and slight turns combine on one shaf
 street shorter than about 20 m (a link between dual carriageways) has none, nor do
 setts, bridges and tunnels.
 
+The other junction markings are inferred at tile load time (`src/junctionPaint.ts`).
+On a two-lane main street with a clear continuation, the centre line becomes solid
+for 10 m on each approach, with short dashes across the side street. Both approaches
+must fit the drawn road and clear the zebra crossings and tram tracks. At a one-way
+fork the two existing inner edge lines bound the diagonal hatching. It stops at a
+kerb or a conflicting road and needs room for at least three strokes. These rules
+leave complex junctions to the ordinary lane paint. They don't infer permitted turns.
+
 ## Checks
 
 `node scripts/check-traffic-signs.mjs` covers placement against the kerb and walls,

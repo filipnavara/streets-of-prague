@@ -259,10 +259,153 @@ the street's height:
   as the deck's (`deck_shape`). `deck_ends` keeps the same strips from `under_decks`;
 - the mesh holds the city pass under the same strips (`abutments` in `tin_tiles.held_patches`),
   and a street on IPR's deck isn't marked `overCutting`, so its landings are held as any
-  bridge's (`OnLevels.over_ipr`).
+  bridge's (`OnLevels.over_ipr`);
+- each end reaches out to where both the bare-earth LiDAR and the terrain model are back
+  within `IPR_JOIN` of the deck. The terrain model is what the ground's mesh is made from:
+  where only the LiDAR was back up, the mesh was still climbing out of the hollow in the
+  metre past the deck, a 0.7 m dip at Poděbradská and the deck's end showing as a step
+  across Počernická (December 2026).
 
 At Strakonická the 0.7 m sag before the deck, the 21 % lean and the 0.68 m step went, and
 the pits in the street before the deck's end with them. What's left is a thin line where
 the deck's edge shows a few centimetres above the carriageway, which the game draws a
 kerb's height under the terrain, and the gap between the two carriageways' decks, where
 the ground under the bridge shows as it does in reality.
+
+What the full build of 12 December 2026 (tfix22) showed at the new decks, and the rules
+that came of it:
+
+- no deck where one of the map's tunnels crosses under the stretch. The hollow under IPR's
+  deck there is the map's own underpass, which the tunnel's levels already draw, and the
+  street stays on the ground over it. A deck at Řeporyjská and Radlická covered the
+  underpass's stairwells with paving, and Štěrboholská spojka stood on a slab 20 m wide over
+  a footway's tunnel. The build prints each as `over the map's underpass, on the ground`;
+- a path at the junction whose ends on the deck carry on down off it, by the paths it meets
+  there (`_runs_down`), is under the deck and not on it. Počernická's underpass, which the
+  map doesn't call a tunnel, went up onto the deck between its stairwells as a slab over
+  the stairwell in the middle of the street;
+- crash barriers along a street on such a deck stand on the deck (`barrier_levels`): the
+  street is no bridge in the map and carries only its `levels`, and the barriers had stayed
+  on the ground, dipping into the hollow. `check-bridge-decks.mjs` walks these streets too.
+
+What a Street View picture of Poděbradská over the Rokytka showed against the game (December
+2026), and the rules that came of it:
+
+- tram tracks between twin carriageways go up too. Poděbradská's run 7–9 m from each
+  carriageway's middle, outside the street's half width that the search looked in. Out to
+  IPR's deck's half width plus 2 m, a track running along the stretch goes up where IPR's
+  faces carry most of it (`IPR_ON_FACES`) at the deck's height (`_on_faces`);
+- the deck has the street's grass and track bed as well as its carriageway and pavements:
+  `deckSurface` gains `ballast` (the tram's bed) and `grass` (verges, lawns and the like,
+  where nothing else is), and the game paints them before the pavements and the road. A
+  side of the deck whose surfaces reach within 3 m of it gets railings, not a parapet;
+- the ground under such a deck loses the street's surfaces (`ipr_clear_under`): its
+  carriageways, pavements and track bed had lain draped down the hollow. Only where the deck
+  stands at least `IPR_CLEAR_DROP` (1 m) over the ground; what passes under on the ground
+  keeps its own strip. What is taken off is bare earth (`cover_dirt`), since a verge put
+  grass blades through the road at the deck's ends. `layers.py` and `window.py` read the
+  deck's height over the ground from the terrain's lattices. The turn arrows (`turnArrows`
+  in `src/ground.ts`) skip a street's stretch on a deck: they lay on the ground under it;
+- a side of the deck across a street or a tram track on it is the deck's end, at any angle
+  short of running along it (that deck crosses the Rokytka at 45° to the street). A low lip
+  with railings had stood across the carriageways there, and the end's face, 0.6 m deep,
+  showed through the ground's hole for the deck as a band. The face now reaches down only to
+  the ground just outside (`END_OUT`, `END_TUCK`).
+
+Where such a deck meets the ground, it now joins the street without a seam (December 2026).
+A second look at Poděbradská showed a kerb-like band across the road at the deck's west end,
+then a ragged grey line where the band had been. The causes and rules:
+
+- what's on a deck floats 12 cm over its slab (`DECK_FLOAT`), because the two are
+  triangulated differently. Within 3 m of an end that meets the ground (`DECK_TAPER`), the
+  float fades out and the surface comes to the ground's height at the end line (`endHeight`,
+  read 3 cm outside when the ground half a metre out is within `DECK_MATCH`, 0.3 m, of the
+  deck), and `END_UNDER` (1.5 cm) under it. Read half a metre
+  out, the deck's road stood 4 cm over the street's. Level with it, the ground's layers,
+  each a centimetre or so off the terrain, still showed the tile's bottom paving in a pale
+  line between the two roads; a little under it, every view across the end meets one road
+  or the other;
+- such a deck is draped by error down to `DECK_FINE` (0.5 m) where it bends, and the ground
+  within `DECK_EDGE` (2 m) of its outline to `DECK_TOLERANCE` (5 mm) instead of 3 cm. Along
+  Poděbradská's end the ground's height changes by 30 cm in 2 m, and with the deck's corners
+  2 m apart its road stood a centimetre over the curtain between them. About 0.3 % more
+  triangles in the ground there;
+- an end that meets the ground also includes a side of a deck with its street's own
+  surfaces where the ground just outside is level with it (`levelOut`), such as between
+  the carriageways. Only ends that meet the ground taper: at an end high over a cutting, the
+  slab had sunk towards the cutting's floor (Strakonická);
+- the slab's top sinks `DECK_END_SINK` (0.45 m) under the surface at those ends, below the
+  ground's depth, which lies 0.3 m under the ground (`GROUND_DEPTH_DROP` in
+  `src/surface.ts`). The ground's coloured layers write no depth, so a slab top just under
+  the road was drawn over it;
+- along such an end stands a curtain drawn only into the depth (`depthOnly`, seen from
+  outside only), from the deck's surface down past the slab, in half-metre pieces. Looking low along the street, the eye passed over the ground's road, under
+  the deck's edge, and reached the slab, a grey band across the road. Over the grass,
+  where the ground falls away from the deck, it had looked like a footway. A curtain
+  straight across stood above the road at the kerb, and the sky showed through;
+- the deck's own surfaces (`exact`) are drawn without the level's mask, whose half-metre
+  cells stopped them short of the outline. The paving under them is drawn only on the pieces
+  of the outline they leave bare (`DECK_COVERED`, maps built before they covered all of
+  it), `DECK_BASE` (3 cm) lower: reaching a few centimetres past their road at the end, it
+  showed as a pale line across the street. The pipeline now gives what's left of the outline
+  to the surface it borders most (`ipr_deck_surfaces`): a strip along Poděbradská's north
+  edge had none;
+- the hollow under the deck is cleared along its outline simplified by `IPR_CLEAR_SMOOTH`
+  (0.8 m), not cell by cell, which left a ragged edge at the end line.
+
+Looking low along the street from the deck, the step of up to `END_UNDER` at its end can
+show as a fleck a pixel high in places.
+
+On Poděbradská the two tram tracks cross separate bridge outlines. The four-metre
+samples in `deckRails` put one join a metre down the bank. `splitTrams` keeps the
+assigned level and moves the shared rail endpoint to the surveyed ballast edge
+within 2.1 m. `tramApproaches` eases the rendered ground onto the deck within
+4 m of the join. The rail checker uses the same split and approach heights.
+The ground bed gets no kerb across a continuing track. Where two long ballast
+edges run beside separate tracks within 90 cm of each other, `ballastJoints`
+carries the gravel across the gap, including staggered ends. These are rendering
+changes only. The bridge outlines and simulation heights in the map stay as built.
+
+At Poděbradská the footway along the north edge of the road bridge was also drawn
+down the riverbank. `ipr_clear_under` removes the path ribbon along the elevated
+part of a walk edge, keeps crossings below it and fills the exposed bank with a
+verge. This change needs new tile JSON and meshes.
+
+The cycle bridge **over** Poděbradská (OSM way 25925230) shares a level with the
+road bridge in one tile. `src/map/rokytkaBridge.ts` identifies its outline separately
+and uses the approach railings to estimate a 4.5 m deck. The landing heights follow
+the map at each end. Both sides of the path cross the raised landing so its corners
+stay clear of automatic parapets. The two tiles share a centre line for the deck,
+its collision mask, the painted panels and the direction markings.
+
+## Footbridge and cycle bridge entrances
+
+Tile assembly keeps the path axes and terminal nodes from the terrain layer in
+`pathBridges` (`pipeline/path_bridges.py`). A cycling route can be missing from
+the pedestrian graph. Shared nodes on a single level and tile cuts do not create
+new entrances. Reassemble a map with tagged terrain ways to pick up the fields.
+Older maps without them keep their previous behaviour.
+
+`src/map/pathBridges.ts` measures each opening across the deck. Near a shared
+carriageway the nearer edge limits the width. The ground eases onto the deck
+only where the approach returns to within 60 cm of its height. Stairs, deep
+drops and existing bespoke approaches keep their own profiles. The same
+landing guides the collision grid and the visible guard rails. A roof above
+a connected footpath can leave the approach open, as at K Barrandovu.
+
+Run the two checks on the same assembled map. The baseline ignores the new
+landing fits. For a test build, `--overlay DIR` reads updated tile JSON from
+`DIR/praha_now/tiles` and uses the original heights and meshes.
+
+```sh
+node scripts/check-path-bridges.mjs --baseline --save /tmp/path-before.json
+node scripts/check-path-bridges.mjs --against /tmp/path-before.json --save /tmp/path-after.json
+```
+
+The check counts terminal ends of mapped ways. It flags transverse collision
+edges near deck height, including the subset with visible parapets, height
+changes over 50 cm at a join or in the first five metres, and approaches
+without nearby mapped paving or a connecting walk edge. A flag calls for a
+look in the game. Angled routes, steps and quays beneath the deck can all
+trigger one. The report lists missing deck samples and tile-edge truncation
+separately. It does not simulate player movement or test all scenery collisions.

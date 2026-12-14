@@ -19,7 +19,7 @@ globalThis.location = { search: '' };
 globalThis.self = globalThis;
 Object.defineProperty(globalThis,'localStorage',{value:{getItem:()=>null,setItem:()=>{}},configurable:true});
 const { DriveGraph, junctionCurve, junctionTrim, Route, segDist } = await import('../src/network.ts');
-const { parkingAisles, parkingClearance } = await import('../src/parkingClearance.ts');
+const { parkingAisles, parkingClearance, tramIslands } = await import('../src/parkingClearance.ts');
 const { parkCars, Zones } = await import('../src/parking.ts');
 const { TileWorld } = await import('../src/tiles.ts');
 const { rng } = await import('../src/map/geo.ts');
@@ -40,6 +40,16 @@ const park = (edges, clearanceEdges, lots, seed = 10, extra = {}) => parkCars({
 });
 const positions = (cars) => cars.map((c) => [c.x,c.y,c.h,c.type,c.paint]).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 const reports = [];
+
+const bed = [rectangle(0, -6, 70, 0)], street = [rectangle(0, 3, 70, 8)];
+const island = [rectangle(0, 0, 70, 3)], farKerb = [rectangle(0, 8, 70, 11)];
+const alongTram = (lots) => park([], [], lots, 10, { obstacles: tramIslands(bed, street, []) }).cars;
+assert.ok(park([], [], island).cars.length > 0, 'island fixture would otherwise attract parked cars');
+assert.equal(alongTram(island).length, 0, 'keep cars off the tram island');
+assert.ok(alongTram(farKerb).length > 0, 'keep parking across the carriageway');
+assert.equal([...tramIslands(bed, street, island)].length, 0, 'respect a surveyed bay');
+assert.equal([...tramIslands(bed, [rectangle(0, -6, 70, 8)], [])].length, 0, 'shared road has no island');
+reports.push('tram islands stay clear without removing kerb parking');
 
 const hillLot = [rectangle(0, 0, 70, 10)];
 const ordinaryLot = park([], [], hillLot).cars;

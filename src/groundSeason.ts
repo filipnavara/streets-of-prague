@@ -17,6 +17,7 @@ export const GRASS_SEASON = Object.fromEntries(
 ) as Record<GrassKind, { value: THREE.Vector4 }>;
 // Parks, and the plain 'grass' pattern in general.
 export const GROUND_SEASON = GRASS_SEASON.park;
+export const FALLEN_LEAVES = { value: 0 };
 export const WOOD_SEASON = { value: new THREE.Color(1, 1, 1) };
 export const FIELD_SEASON = { value: new THREE.Color(1, 1, 1) };
 export const HEDGE_SEASON = { value: new THREE.Color(1, 1, 1) };
@@ -65,6 +66,8 @@ export function shareGroundSeason(season: Season) {
   const tulips = ramp(day, 100, 112) * (1 - ramp(day, 135, 150));
   const summer = ramp(day, 150, 170) * (1 - ramp(day, 270, 292));
   BED_SEASON.value.set(planted, Math.max(tulips, summer), day < 145 ? 0 : 1, 0);
+  // Leaves accumulate as the crowns turn, then get swept away from 15 November to 1 December.
+  FALLEN_LEAVES.value = Math.min(1, Math.max(0, season.turn * 2 - 0.8)) * (1 - ramp(day, 319, 335));
   // Leaf litter on the woodland floor from November through March; this is a
   // broad colour, not a claim that the shader knows where individual trees stand.
   const litter = Math.max(1 - ramp(day, 90, 120), ramp(day, 285, 309));

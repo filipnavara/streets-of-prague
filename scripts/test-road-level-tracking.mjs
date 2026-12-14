@@ -156,6 +156,32 @@ test('a lamp waiting for an elevated support never takes a lower deck or a missi
   assert.ok(Number.isNaN(world.levelAt(5, 0, 2, false)));
 });
 
+test('tram posts clear the companion track across a tile seam without duplicating contact wire', async () => {
+  const { overheadWires } = await import('../src/wires.ts');
+  // Poděbradská: placing a pole 3.3 m from the first line puts it directly
+  // on the nearer rail of the second, just beyond the tile edge.
+  const tile = (j, y) => ({ i: 0, j, box: [0, j * 60, 60, (j + 1) * 60], roads: {},
+    rails: [{ kind: 'tram', pts: [[0, y], [60, y]] }] });
+  const a = tile(0, 56.5), b = tile(1, 60.5);
+  const world = { has: (i,j) => i === 0 && (j === 0 || j === 1), fetchJSON: key => key === '0_0' ? a : b };
+  const { nearbyTrams } = await TileWorld.prototype.nearSurvey.call(world, a);
+  assert.deepEqual(nearbyTrams, [b.rails[0].pts]);
+  const { posts, meshes } = overheadWires([a.rails[0].pts], [], () => 0, () => 0, () => false,
+    (x, y) => y >= 0 && y < 60, nearbyTrams);
+  assert.equal(posts.length, 2, 'one braced support per span');
+  assert.ok(posts.every(p => p.y < 56.5 && 56.5 - p.y >= 2.2));
+  assert.equal(meshes[0].geometry.attributes.position.count, 6 * 6, 'only the local 60 m contact wire');
+  const pole = meshes[1].geometry.attributes.position;
+  assert.ok(Array.from({length: pole.count}, (_, i) => -pole.getZ(i)).some(y => y > 60.5), 'arm reaches the far track');
+});
+
+test('a branch ending near a wire pole is clear even when the span misses it', async () => {
+  const { overheadWires } = await import('../src/wires.ts');
+  const { posts } = overheadWires([[[0, 0], [30, 0]], [[16, 3.3], [24, 3.3]]], [], () => 0, () => 0);
+  assert.equal(posts.length, 2);
+  assert.ok(posts.every(p => Math.hypot(p.x - 16, p.y - 3.3) >= 2.2));
+});
+
 test('the first axle across a portal follows a reachable floor while the rear axle stays on the span', () => {
   const { world, tile } = fixture();
   tile.levels = [level(1, x => x < 20, 10), level(-1, x => x >= 20, 10.1), level(-2, () => true, 6)];
@@ -177,7 +203,7 @@ test('a tram under a bridge has no poles through the deck and the wire clears it
   const tracks = [[[0, 0], [60, 0]]], h = () => 10;
   const open = overheadWires(tracks, [], h, h);
   assert.ok(open.posts.length > 0);
-  const below = overheadWires(tracks, [], h, h, undefined, undefined, () => 15);
+  const below = overheadWires(tracks, [], h, h, undefined, undefined, [], () => 15);
   assert.equal(below.posts.length, 0);
   const position = below.meshes[0].geometry.attributes.position;
   for (let i = 0; i < position.count; i++) assert.ok(Math.abs(position.getY(i) - 14.9) < .001);

@@ -2,18 +2,17 @@
 import * as THREE from 'three';
 import { MeshLambertNodeMaterial } from 'three/webgpu';
 import { attribute, positionGeometry, cameraPosition, uv, vertexColor, float, vec4, distance, smoothstep, mix, abs, fract } from 'three/tsl';
-import { SEASON } from '../shading.ts';
+import { FALLEN_LEAVES } from '../groundSeason.ts';
 import { LITTER_REACH, setLitterMaterial } from '../streetLitter.ts';
-import { type N, followVec, uWet, uSnow, vnoise } from './common.ts';
+import { type N, follow, uWet, uSnow, vnoise } from './common.ts';
 import { lampLit } from './lamps.ts';
 
-const season: N = followVec(SEASON);
+const amount: N = follow(FALLEN_LEAVES);
 function material() {
   const m = new MeshLambertNodeMaterial({side:THREE.DoubleSide,vertexColors:false});
   m.name = 'street-fallen-leaves';
   const leaf: N = attribute('leaf','vec2'), corner: N = attribute('corner','vec3');
   const far: N = distance(cameraPosition,positionGeometry);
-  const amount: N = season.x.mul(2).sub(.8).clamp(0,1);
   const kept: N = smoothstep(leaf.y.mul(.95),leaf.y.mul(.95).add(.05),amount)
     .mul(float(1).sub(smoothstep(LITTER_REACH-5,LITTER_REACH,far)))
     .mul(float(1).sub(smoothstep(.12,.55,uSnow)));

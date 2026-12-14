@@ -26,6 +26,7 @@ export interface TrafficAgent {
   // cars it has chosen a side to pass (true: to their left, towards the middle of the street).
   offV?: number;
   passSide?: Map<object, boolean>;
+  passing?: boolean; // From pulling out around an obstacle until back in lane.
   gone?: boolean;
   // A bus on its line (buses.json): where it is along it and the stops it has served.
   bus?: BusRun;
@@ -459,8 +460,17 @@ export class Traffic {
     const other = this.mergeAgents.get(car);
     if (!other) { this.mergeMemo.set(car, 0); return 0; }
     if (a.route.leg.edge && a.route.leg.edge.id === other.route.leg.edge?.id) {
-      this.mergeMemo.set(car, 0);
-      return 0;
+      // Drivers passing on opposite sides can lose sight of each other and
+      // steer back into the same gap. Keep their order along the lane even
+      // while one is stopped. Heavy vehicles track the lane at the rear axle.
+      let delta = 0;
+      if (!car.working && (a.passing || other.passing)) {
+        delta = other.route.s - a.route.s;
+        if (car.spec.heavy) delta += (car.spec.wheelbase ?? 6) * 0.42;
+        if (a.car.spec.heavy) delta -= (a.car.spec.wheelbase ?? 6) * 0.42;
+      }
+      this.mergeMemo.set(car, delta);
+      return delta;
     }
     const here = this.mergeHere, there = this.mergeThere;
     this.mergeProgress(a.route, here); this.mergeProgress(other.route, there);
@@ -528,8 +538,9 @@ export class Traffic {
       // (Only along a street: through a junction, where the lane turns, across it says
       // little, and a car in the way is waited for as before.)
       const along0 = edge ? a.route.leg.s1 - a.route.s + 2 : -Infinity;
-      // You it goes round where the street runs on straight, junction or not.
-      const alongYou = (a.around ?? 0) > 0 ? straightOn(a.route) : -Infinity;
+      // Start passing a parked car before a straight-through junction too.
+      // Otherwise jam escape drives into it before steering starts on the exit.
+      const straight = straightOn(a.route);
       // The lane ahead, piece by piece where it bends: a car standing beside a bend or
       // on the far side of a junction is straight ahead of this one, and not in its way.
       // Built at the first standing car that needs it (-1 until then), with the box
@@ -576,7 +587,7 @@ export class Traffic {
         // (A dustcart standing at a house is passed like a parked car, where there's room.)
         // (So are you, standing in its way once it's had enough of waiting: see `around`.)
         const you = o.kind === 'player' && ov < 0.3 && (a.around ?? 0) > 0;
-        const along1 = you ? alongYou : along0;
+        const along1 = you || (o.kind === 'car' && o.car?.mode === 'loose') ? straight : along0;
         // (And a piece of furniture lying in the street, knocked loose.)
         if ((o.kind === 'car' && (o.car?.mode !== 'traffic' || o.car.working) && ov < 0.3) || you || (o.kind === 'piece' && ov < 0.3)) {
           // Standing: how far along the lane it is and how far to its side, round the bends.
@@ -590,8 +601,7 @@ export class Traffic {
               }
               const box = laneBox(pieces, L / 2 + 0.5 + BOX_R, reach + BOX_R, here.x, here.y, hx, hy);
               boxA0 = box[0]; boxA1 = box[1]; boxL0 = box[2]; boxL1 = box[3];
-              // (Pulled out round it only along a street, where along0 is set.)
-              boxM = W / 2 + Math.max(along0 > -Infinity || alongYou > -Infinity ? PASS + SWERVE : 0, TOUCH + Math.abs(a.off)) + 0.05;
+              boxM = W / 2 + Math.max(along0 > -Infinity || straight > -Infinity ? PASS + SWERVE : 0, TOUCH + Math.abs(a.off)) + 0.05;
             }
           }
           if (pieces > 1) {
@@ -647,10 +657,8 @@ export class Traffic {
           }
           continue;
         }
-        // (Not for a standing car: it is never followed into a shared lane, as that
-        // needs it moving.)
         const merge = o.car ? this.mergeDistance(a, o.car) : 0;
-        if (merge > 0 && o.car && ov >= 0.3) {
+        if (merge > 0 && o.car && (ov >= 0.3 || (edge && this.mergeAgents.get(o.car)?.route.leg.edge?.id === edge.id))) {
           const d = merge - L / 2 - o.car.spec.L / 2;
           if (d < gap) { gap = d; blocker = o; }
         }
@@ -949,6 +957,8 @@ export class Traffic {
       const accSide = 2.5;
       const v = a.offV = (a.offV ?? 0) + clamp(wish - (a.offV ?? 0), -accSide * dt, accSide * dt);
       a.off += v * dt;
+      if (Math.abs(a.off - nominal) < 0.1) a.passing = false;
+      else if (room && (lo > nominal || hi < nominal)) a.passing = true;
       if (a.off) {
         c.x += Math.sin(p.ang) * a.off;
         c.y -= Math.cos(p.ang) * a.off;

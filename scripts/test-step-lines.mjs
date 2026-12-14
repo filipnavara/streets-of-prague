@@ -58,3 +58,14 @@ test('on a map whose ground is the scan, the line has its say however far off th
   assert.ok(Math.abs(at(7.8, 8) - 3.5) < 0.2);
   assert.ok(at(7, 8) > 2);
 });
+
+test('a narrow channel keeps its bank at the waterline even below a high dry corner', () => {
+  const hm = new Float32Array(n * n).fill(6), labels = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) { labels[j*n + 2] = 1; hm[j*n + 2] = 0; }
+  const bank = channel => heightSampler(hm, [0, 0], n, step, labels, null, null,
+    stepLineIndex([{ l: 0, r: 1, channel, pts: [[6, 0, .35, 0], [6, 16, .35, 0]] }], 0, lineReach(step)));
+  assert.equal(bank(true)(6, 8, 0), .35);
+  assert.equal(bank(true)(6, 8, 1), 0);
+  assert.equal(bank(true)(0, 8, 0), 6);
+  assert.equal(bank(false)(6, 8, 0), 6);
+});

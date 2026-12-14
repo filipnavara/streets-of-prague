@@ -7,7 +7,9 @@ read_when:
 # Road markings
 
 The game lays paint on the current street surface in the ground worker. There is
-no photographic layer at runtime. See [Traffic signs](traffic-signs.md) for turn arrows.
+no photographic layer at runtime. The [reconstruction pilot](road-marking-reconstruction.md)
+records the separate orthophoto experiment. [Traffic signs](traffic-signs.md)
+covers the turn arrows.
 
 ## Map inputs
 
