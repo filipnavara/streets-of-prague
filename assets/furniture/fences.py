@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 PUBLIC = Path(__file__).resolve().parents[2] / "public"
 W, H = 768, 384
@@ -67,26 +67,58 @@ def chain(draw):
 
 
 def boards(img, draw):
+    # Old garden boards: silvered and brown by turns, streaked by the rain, dark and green
+    # where they stand in the damp, with knots, rusty nail heads and the odd newer board.
     for z in (.224,.891):
-        rect(draw,0,z-.039,WIDTH,z+.039,'#665742')
-        rect(draw,0,z+.035,WIDTH,z+.039,'#95806a')
+        rect(draw,0,z-.039,WIDTH,z+.039,'#4a4034')
+        rect(draw,0,z+.035,WIDTH,z+.039,'#6d5f4e')
     grain = np.asarray(Image.open(PUBLIC/'furniture-surfaces.webp').convert('RGB'))[:127,:,:3].mean(2)
     rng = np.random.default_rng(738)
+    stains = Image.new('RGBA',img.size); rust = ImageDraw.Draw(stains); nails = []
     for i in range(20):
-        x, end = i*.12+.004, (i+1)*.12-.004
-        high = 1.145+rng.uniform(-.012,.012)
+        x, end = i*.12+.005, (i+1)*.12-.005
+        high = 1.145+rng.uniform(-.022,.016)
         x0,y0 = xy(x,high); x1,y1 = xy(end,.036)
-        heights = np.linspace(0,511,y1-y0).astype(int)
-        widths = (np.linspace(0,32,x1-x0).astype(int)+i*15)%127
-        stripe = grain[widths[None,:],heights[:,None]] / 224
-        bleach = rng.uniform(.86,1.13)
-        pixels = np.uint8(np.clip(stripe[:,:,None] * np.array([140,120,95]) * bleach,0,255))
+        h, w = y1-y0, x1-x0
+        heights = np.linspace(0,511,h).astype(int)
+        widths = (np.linspace(0,32,w).astype(int)+i*15)%127
+        stripe = (grain[widths[None,:],heights[:,None]] / 224 - .5) * 1.5 + .5
+        fresh = rng.random() < .07
+        grey = rng.uniform(.25,1)
+        tone = np.array([150,128,92]) if fresh else (1-grey)*np.array([112,86,60]) + grey*np.array([118,114,104])
+        bleach = rng.uniform(.74,1.08)
+        up = np.linspace(0,1,h)[:,None]  # 1 at the foot
+        # Rain streaks down the board, the dark of the damp at its foot and its weathered top.
+        streak = gaussian_filter(rng.normal(0,1,(h,w)),(h*.22,1.2))
+        streak = 1 + .16*streak/max(1e-6,np.abs(streak).max())
+        damp = 1 - (0 if fresh else rng.uniform(.18,.42))*np.clip((up-.72)/.28,0,1)**1.4
+        crown = 1 - .22*np.clip((.035-up)/.035,0,1)
+        shade = stripe*streak*damp*crown*bleach
+        rgb = shade[:,:,None]*tone[None,None,:]
+        # Green on the bottom hand's breadth of the old boards.
+        algae = (0 if fresh else rng.uniform(.0,.5))*np.clip((up-.86)/.14,0,1)[:,:,None]
+        rgb = rgb*(1-algae) + algae*shade[:,:,None]*np.array([84,104,58])
+        # The board's own roundness: a touch lighter down the middle, a shadow at each edge.
+        across = np.linspace(-1,1,w)[None,:,None]
+        rgb = rgb*(1.04-.2*np.abs(across)**3)
+        yy, xx = np.mgrid[0:h,0:w]
+        for _ in range(int(rng.random() < .5) + int(rng.random() < .12)):
+            ky, kx, r = rng.uniform(.08,.92)*h, rng.uniform(.25,.75)*w, rng.uniform(.007,.015)*PX
+            d = np.hypot((yy-ky)/1.5,xx-kx)/r
+            ring = np.clip(1-np.abs(d-1)*2.2,0,1)
+            rgb = rgb*(1-.7*np.clip(1.15-d,0,1)[:,:,None]**.6)*(1-.22*ring[:,:,None])
+        pixels = np.uint8(np.clip(rgb,0,255))
         img.paste(Image.fromarray(pixels).convert('RGBA'),(x0,y0))
-        line(draw,[(x,high),(end,high)], .005,'#b09a79')
-        line(draw,[(end,.036),(end,high)], .005,'#685849')
+        line(draw,[(end,.036),(end,high)], .004,'#3b3229')
         for z in (.224,.891):
-            for px in (x+.023,end-.023):
-                rect(draw,px-.003,z-.003,px+.003,z+.003,'#605b51')
+            for px in (x+.026,end-.026):
+                # A rusty streak under each nail, then its head.
+                for k in range(26):
+                    rect(rust,px-.0022,z-.004-k*.004,px+.0022,z-k*.004,(98,62,38,round(120*(1-k/26))))
+                nails.append((px,z))
+    img.alpha_composite(stains)
+    for px, z in nails:
+        rect(draw,px-.0034,z-.0034,px+.0034,z+.0034,'#3d3833')
 
 
 def iron(draw):
