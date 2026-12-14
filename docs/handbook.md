@@ -763,7 +763,11 @@ Towards sunset or dawn, look along the river at the sun: the horizon there is or
 and the clouds on that side are lit warm, with only a blush on the opposite side.
 
 At street level on WebGPU and WebGL, look for bookshelves, bread baskets, flowers,
-ceramics, espresso counters, wine racks, clothing rails and pharmacy shelves.
+ceramics, espresso counters, wine racks, clothing rails and pharmacy shelves, and the
+plainer rooms most streets are full of: a phone shop, an office, a hair salon, a corner
+grocery, a nail studio, an appliance shop, an empty unit being done up (only where no
+mapped shop is), an optician, shoes, a butcher, a jeweller and a sports shop
+(`STOCK_SIGNS` in `src/facadeFinishes.ts`; the trades' pictures in `src/mappedFrontages.ts`).
 The stock keeps its size across different window widths, including in covered passages.
 Look through the glass from the side to see the walls
 and floor behind the window frame. Adjacent bays share a display and some
@@ -782,7 +786,12 @@ and reused oldest first; when the 63 slots are taken, and on WebGL, the sign kee
 trade's word. After dark such a sign lights what its template says (the box, the letters,
 the tube) until the hour the shop closes, from `opening_hours` (`closes_at` in
 `build_shops.py`; a guess by trade where OSM has none, `closingHour`). The stock and
-joinery are imagined for the game. Pharmacies, pubs, restaurants,
+joinery are imagined for the game. On WebGPU many windows also carry film or paper
+(`windowFilm` in `src/webgpu/buildings.ts`): a frosted band with the shop's own sign printed
+in it, a frosted lower half, a sale or opening banner (`BANNERS` in `src/shopSigns.ts`),
+card and opening-hours stickers by the door, and in empty windows brown paper with a
+banner to let. A mapped shop's display stays lit and its shutter up after dark only until
+it closes. Pharmacies, pubs, restaurants,
 cafés, banks and exchange offices, and about half the other mapped shops with a word,
 also hang a sign out from the wall at the edge of their bay, lettered with the same word
 on both faces (`projectingSign` in `src/map/streetFacade.ts`). After dark the shops

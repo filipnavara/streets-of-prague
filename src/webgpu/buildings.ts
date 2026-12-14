@@ -11,7 +11,7 @@ import {
 } from 'three/tsl';
 import { passageAtlas } from '../passageMaterial.ts';
 import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES, SIGN_SLOT_STEP } from '../facadeFinishes.ts';
-import { signAtlas, ATLAS, SLOT, INFO, SIGN_LEVELS } from '../shopSigns.ts';
+import { signAtlas, ATLAS, SLOT, INFO, SIGN_LEVELS, BANNERS, LET_BANNER } from '../shopSigns.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
 import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
@@ -878,16 +878,95 @@ function shopStock(slot: N, st: N, lod?: N) {
 // inside it. All panes in a bay look into the same room as the player walks by.
 // After dark a shop that has closed (shopInterior's pick 10 below .33) has its roller
 // shutter down three times in four: ribbed grey steel over the window. 1 where it is down.
+// Whether a shop is open after dark: a mapped shop till the hour it closes (its sign's
+// slot in shopSigns.ts's atlas, on its display glass too), any other two in three.
+function shopOpen(f: N): N {
+  const column = floor(f.x.div(f.z.div(fBays(f)).mul(2))), seed = floor(fract(f.w).mul(32768));
+  const slot = signSlot(attribute('detail', 'vec4').w);
+  const hour = select(uShopLights.z.lessThan(6), uShopLights.z.add(24), uShopLights.z);
+  return select(slot.greaterThan(.5), step(hour, closesAt(slot)), step(.33, streetPick(seed, column, 10)));
+}
 function shopShutter(f: N): N {
   const column = floor(f.x.div(f.z.div(fBays(f)).mul(2))), seed = floor(fract(f.w).mul(32768));
-  return smoothstep(.01, .09, uWindows).mul(float(1).sub(step(.33, streetPick(seed, column, 10)))).mul(step(streetPick(seed, column, 24), .75));
+  return smoothstep(.01, .09, uWindows).mul(float(1).sub(shopOpen(f))).mul(step(streetPick(seed, column, 24), .75));
+}
+// Film, paper and posters on a shop window. Where on the window the pixel is, in metres from
+// its bay's middle (as seen from the street, x to the right) and up from the pavement, and
+// their change across the pixel, taken where every pixel runs (WGSL).
+function filmPlace(f: N) {
+  const bay: N = f.z.div(fBays(f));
+  const across: N = float(.5).sub(fract(f.x.div(bay))).mul(bay);
+  const at: N = vec2(across, f.y).toVar();
+  return { at, bay, index: floor(f.x.div(bay)), dx: dFdx(at).toVar(), dy: dFdy(at).toVar() };
+}
+// A box from `a` to `b` (metres), softened by the pixel's size.
+const box = (at: N, a: N, b: N, aa: N) => smoothstep(a.x.sub(aa), a.x.add(aa), at.x).mul(smoothstep(b.x.add(aa), b.x.sub(aa), at.x))
+  .mul(smoothstep(a.y.sub(aa), a.y.add(aa), at.y)).mul(smoothstep(b.y.add(aa), b.y.sub(aa), at.y));
+// What covers the glass: `cover` how much (0 clear), `colour` its own colour by day, `frost`
+// how much of the room's light shows through it after dark. Each window picks one of: none;
+// a frosted band with the shop's own sign printed in it (or plain stripes); a frosted lower
+// half; a banner (BANNERS); and, in a window no mapped shop looks out of, now and then
+// brown paper with a banner to let. Many also have the card and hours stickers by the door.
+function windowFilm(f: N, place: ReturnType<typeof filmPlace>) {
+  const seed = floor(fract(f.w).mul(32768)), at = place.at, bay = place.bay;
+  const slot = signSlot(attribute('detail', 'vec4').w);
+  const aa = max(length(place.dx), length(place.dy)).max(.002);
+  const pick = streetPick(seed, place.index, 31);
+  const cover = float(0).toVar(), colour = vec3(0).toVar(), frost = float(0).toVar();
+  // A banner or a sign, `w` metres wide (8 to 1), its middle `y` up.
+  const printed = (s: N, w: N, y: N) => {
+    const u = float(.5).add(at.x.div(w)), l = at.y.sub(y).div(w.div(8)).add(.5);
+    const level = signLevel(place.dx.div(w), place.dy.div(w.div(8)));
+    return { inside: box(vec2(u, l), vec2(0, 0), vec2(1, 1), aa.div(w)), colour: signSample(s, vec2(u, l), 0, level).rgb };
+  };
+  If(pick.greaterThan(.3).and(pick.lessThan(.48)), () => {
+    // A frosted band, and in it the shop's own sign (else three clear lines).
+    const band = box(at, vec2(bay.mul(-.5), .95), vec2(bay.mul(.5), 1.45), aa);
+    cover.assign(band.mul(.86)); colour.assign(vec3(.78, .79, .8)); frost.assign(band);
+    If(slot.greaterThan(.5), () => {
+      const logo = printed(slot, min(bay.mul(.7), 1.8), float(1.2));
+      colour.assign(mix(colour, logo.colour, logo.inside)); cover.assign(max(cover, logo.inside));
+    }).Else(() => {
+      const lines = step(.42, fract(at.y.sub(.95).mul(24))).mul(box(at, vec2(bay.mul(-.5), 1.08), vec2(bay.mul(.5), 1.32), aa));
+      cover.mulAssign(float(1).sub(lines.mul(.7)));
+    });
+  }).ElseIf(pick.lessThan(.58), () => {
+    // A frosted lower half, as offices and salons have.
+    const lower = smoothstep(float(1.3).add(aa), float(1.3).sub(aa), at.y);
+    cover.assign(lower.mul(.9)); colour.assign(vec3(.8, .81, .82)); frost.assign(lower);
+  }).ElseIf(pick.lessThan(.72), () => {
+    // A banner across the window.
+    const banner = printed(float(1).add(floor(streetPick(seed, place.index, 32).mul(BANNERS.length - 1))), min(bay.mul(.78), 2), float(1.72));
+    cover.assign(banner.inside); colour.assign(banner.colour);
+  }).ElseIf(pick.greaterThan(.9).and(slot.lessThan(.5)), () => {
+    // Empty: brown paper over the glass, a banner to let.
+    const banner = printed(float(LET_BANNER), min(bay.mul(.6), 1.4), float(1.45));
+    cover.assign(.97); colour.assign(mix(vec3(.43, .33, .22), banner.colour, banner.inside));
+  });
+  // Card and opening-hours stickers on the glass by the door, at eye height.
+  If(streetPick(seed, place.index, 33).lessThan(.55), () => {
+    const x0 = bay.mul(-.3), y0 = float(1.25);
+    const visa = box(at, vec2(x0, y0), vec2(x0.add(.085), y0.add(.055)), aa);
+    const card = box(at, vec2(x0.add(.1), y0), vec2(x0.add(.185), y0.add(.055)), aa);
+    const ring = (cx: N, r: number) => smoothstep(r + .002, r - .002, length(at.sub(vec2(cx, y0.add(.0275)))));
+    const hours = box(at, vec2(x0, y0.add(.08)), vec2(x0.add(.16), y0.add(.24)), aa);
+    const lines = step(.5, fract(at.y.sub(y0).mul(55))).mul(box(at, vec2(x0.add(.015), y0.add(.1)), vec2(x0.add(.145), y0.add(.22)), aa));
+    colour.assign(mix(colour, vec3(.08, .15, .45), visa));
+    colour.assign(mix(colour, vec3(.92, .92, .9), card));
+    colour.assign(mix(colour, vec3(.85, .1, .06), ring(x0.add(.13), .017).mul(card)));
+    colour.assign(mix(colour, vec3(.95, .6, .05), ring(x0.add(.155), .017).mul(card)));
+    colour.assign(mix(colour, mix(vec3(.9, .9, .88), vec3(.15), lines), hours));
+    cover.assign(max(cover, max(max(visa, card), hours)));
+  });
+  return { cover, colour, frost };
 }
 function shopInterior(f: N, eye: N, normal: N) {
   // Two neighbouring bays share a room with continuous shelves behind the glass.
   const width: N = f.z.div(fBays(f)).mul(2), height = fStorey(f).x;
   const column = floor(f.x.div(width)), seed = floor(fract(f.w).mul(32768));
   const frontage = attribute('detail','vec4').w;
-  const design = floor(frontage).sub(1);
+  // (Less the shop's sign slot over it: streetFacade.ts.)
+  const design = mod(floor(frontage), SIGN_SLOT_STEP).sub(1);
   const depth = float(1.05);
   const fromLeft: N = width.mul(float(1).sub(fract(f.x.div(width))));
   const face = vec2(fromLeft, f.y);
@@ -907,8 +986,8 @@ function shopInterior(f: N, eye: N, normal: N) {
   const flat = select(ray.y.greaterThan(0), vec3(.39, .35, .28), vec3(.125, .081, .055));
   const lining = select(tx.lessThan(ty), trim, flat).mul(mix(1, .62, hit.z.div(depth)));
   const rear = step(tz, min(tx, ty).add(.0001));
-  // After dark some displays stay lit, while the other shops close for the night.
-  const open = step(.33, streetPick(seed, column, 10));
+  // After dark the open shops' displays stay lit, while the others close for the night.
+  const open = shopOpen(f);
   const night = smoothstep(.01, .09, uWindows);
   return mix(lining, stock, rear).mul(mix(.68, mix(.07, .6, open), night));
 }
@@ -950,7 +1029,7 @@ const streetWallColor = Fn(() => {
   const f: N = facadeAttr().toVar(), info: N = attribute('detail', 'vec4');
   const kind = floor(info.z.add(.5)), layer = floor(info.x.add(.5));
   const dx: N = dFdx(f).toVar(), dy: N = dFdy(f).toVar();
-  const lettered = signPlace(f, info.w);
+  const lettered = signPlace(f, info.w), filmed = filmPlace(f);
   const footprint = length(abs(dx.xy).add(abs(dy.xy)));
   const base: N = vec3(materialColor).mul(vertexColor().rgb);
   const wall: N = facadeModules(base, f, fBays(f), dx, dy, layer).toVar();
@@ -1006,7 +1085,8 @@ const streetWallColor = Fn(() => {
   If(kind.equal(S.brass), () => { wall.assign(vec3(.131, .102, .064)); });
   If(kind.equal(S.display).and(uShopReady.greaterThan(.5)), () => {
     const steel = mix(vec3(.24, .25, .245), vec3(.38, .39, .385), smoothstep(.18, .32, abs(fract(f.y.mul(14)).sub(.5))));
-    wall.assign(mix(vec3(.010, .014, .016), steel, shopShutter(f)));
+    const film = windowFilm(f, filmed);
+    wall.assign(mix(mix(vec3(.010, .014, .016), film.colour, film.cover), steel, shopShutter(f)));
   });
   If(kind.equal(S.grilleGlass), () => { wall.assign(vec3(.022, .032, .040)); });
   If(kind.equal(S.iron), () => { wall.assign(vec3(.031, .034, .033)); });
@@ -1069,7 +1149,7 @@ const streetGlassLight = Fn(() => {
   const signAt: N = vec2(clamp(float(.5).sub(fract(sf.x.div(signBay))).mul(1.55).add(.5), .004, .996),
     float(SIGN_WORDS.length - 1).sub(signWord(info.w)).add(fract(info.w)).div(SIGN_WORDS.length)).toVar();
   const signDx: N = dFdx(signAt).toVar(), signDy: N = dFdy(signAt).toVar();
-  const own = signPlace(sf, info.w);
+  const own = signPlace(sf, info.w), filmed = filmPlace(sf);
   // A shop's own sign (shopSigns.ts) lights what its lower half says, while the shop is
   // open: till the hour it closes (after midnight counted on from 24).
   If(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(signSlot(info.w).greaterThan(.5)).and(uShopLights.w.greaterThan(.001)), () => {
@@ -1104,7 +1184,10 @@ const streetGlassLight = Fn(() => {
       const stock = shopInterior(facadeAttr(), view.negate(), n);
       const sky = mix(uHorizon, uZenith, smoothstep(0, 1, ray.y))
         .mul(smoothstep(.01, .40, ray.y)).mul(fresnel).mul(attribute('sky', 'float'));
-      result.assign(stock.mul(float(1).sub(fresnel)).add(reflection).add(sky).mul(float(1).sub(shopShutter(facadeAttr()))));
+      // Film hides the room; frosted film glows with its light after dark.
+      const film = windowFilm(facadeAttr(), filmed);
+      const behind = stock.mul(float(1).sub(film.cover)).add(vec3(dot(stock, vec3(.3, .59, .11))).mul(film.frost).mul(.55).mul(smoothstep(.01, .09, uWindows)));
+      result.assign(behind.mul(float(1).sub(fresnel)).add(reflection).add(sky).mul(float(1).sub(shopShutter(facadeAttr()))));
     }).Else(() => { result.assign(buildingGraph.glow.mul(.72).add(reflection)); });
   });
   return result;

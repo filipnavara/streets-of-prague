@@ -19,7 +19,7 @@ const face = [[0, 0], [20, 0], [20, 12], [0, 0], [20, 12], [0, 12]];
 const wall = { position: Float32Array.from(face.flatMap(([x,y])=>[x,y,0])), color:new Float32Array(18).fill(.5),
   facade: Float32Array.from(face.flatMap(([x,y])=>[x,y,20,1.5/32768])) };
 const sky = new Float32Array(6).fill(.8), tris = Uint32Array.of(0,1);
-const build = word => buildStreetWall({ ...wall, shops: Float32Array.of(3,2,word) }, sky, tris);
+const build = word => buildStreetWall({ ...wall, shops: Float32Array.of(3,2,word,0) }, sky, tris);
 const florist = build(FLOWER_BUCKETS);
 assert.equal(build(SIGN_WORDS.indexOf('POTRAVINY')).shopMounts.length, 0, 'ordinary grocery');
 assert.equal(buildStreetWall(wall, sky, tris).shopMounts.length, 0, 'inferred shops');

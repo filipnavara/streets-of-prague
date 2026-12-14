@@ -141,7 +141,7 @@ console.log('Ground-floor display panes stay within the authored shop windows.')
 // A mapped café (mappedFrontages.ts: u, stock, word): its bay becomes a shopfront with
 // the espresso counter and KAVÁRNA (SIGN_WORDS[4]) on the fascia; a shop the game has no
 // word for gets a plain fascia, and the other bay of its room carries no made-up sign.
-const mappedWall = (stock, word) => buildStreetWall({ ...buffers, shops: Float32Array.of(2.5, stock, word) }, sky, tris);
+const mappedWall = (stock, word) => buildStreetWall({ ...buffers, shops: Float32Array.of(2.5, stock, word, 0) }, sky, tris);
 const cafe = mappedWall(4, 4), words = new Set(), stocks = new Set();
 for (let i = 0; i < cafe.detail.length; i += 4) {
   if (cafe.facade[i] > 5) continue;

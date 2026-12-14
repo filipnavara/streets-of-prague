@@ -6,7 +6,7 @@ import openings from './facadeOpenings.json' with {type: 'json'};
 import caps from './facadeCaps.json' with {type: 'json'};
 import { rainpipe } from './rainpipe.ts';
 import { balconyFurniture, balconyLayout, isLoggia } from './balcony.ts';
-import { SIGN_WORDS, STOCK_SIGNS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH, SIGN_SLOT_STEP } from '../facadeFinishes.ts';
+import { SIGN_WORDS, STOCK_SIGNS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH, SIGN_SLOT_STEP, EMPTY_STOCK } from '../facadeFinishes.ts';
 import type { BuildingArrays } from '../contracts.ts';
 
 // Along, above foot, outward from wall, how much light reaches it (1 when left out), and on
@@ -875,7 +875,9 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
         const sign = shop && (mapped ? mapped.word >= 0 || mapped.sign > 0
           : !neighbour && (j % 2 === 0 || !SHOPFRONTS.has(moduleAt(j-1,0))));
         const room = mapped ?? neighbour;
-        const stock = room && room.stock >= 0 ? room.stock : Math.floor(pick(seed, group, 9) * STOCK_SIGNS.length);
+        // (A shop the map knows is open for business: never the empty unit being done up.)
+        const any = Math.floor(pick(seed, group, 9) * STOCK_SIGNS.length);
+        const stock = room && room.stock >= 0 ? room.stock : room && any === EMPTY_STOCK ? EMPTY_STOCK + 1 : any;
         const trade = mapped ? mapped.word : STOCK_SIGNS[stock];
         // What a sign is lettered with (the shaders' signWord and signSlot): the trade's word,
         // and with the shop's own sign from shopSigns.ts, that sign's slot times SIGN_SLOT_STEP
@@ -896,7 +898,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           const pane = kind === FURNISHED_PANE;
           const surface = pane ? S.glass : (kind === S.shopSign && !sign) || kind === NAME_STRIP || kind in UTILITY_PAINT ? S.shopPaint : kind;
           const finishValue = pane ? furnishing : surface === S.shopSign ? lettering
-            : surface === S.display ? stock + 1 : undefined;
+            : surface === S.display ? (room && room.sign > 0 ? room.sign * SIGN_SLOT_STEP : 0) + stock + 1 : undefined;
           emit([l, m, r].map(([x, y, z, light]) => [dx + x, bottom + y, z, light]), layer === 113 ? 41 : layer, ao, surface, paint, finishValue);
         }
         // Furnish the first four upper floors, where someone on the pavement can make

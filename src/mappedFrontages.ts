@@ -14,11 +14,12 @@ const TRADES: Record<string, { stock?: number; word?: string }> = {
   greengrocer: { word: 'OVOCE A ZELENINA' },
   gift: { stock: 3, word: 'SUVENÝRY' }, art: { stock: 3, word: 'GALERIE' }, antiques: { stock: 3, word: 'STAROŽITNOSTI' },
   restaurant: { word: 'RESTAURACE' }, bar: { word: 'BAR' }, pub: { word: 'PIVNICE' }, fast_food: { word: 'BISTRO' },
-  ice_cream: { word: 'ZMRZLINA' }, pharmacy: { stock: 7, word: 'LÉKÁRNA' }, chemist: { stock: 7, word: 'DROGERIE' }, bank: { word: 'BANKA' },
-  exchange: { word: 'SMĚNÁRNA' }, clothes: { stock: 6, word: 'MÓDA' }, shoes: { word: 'OBUV' }, grocery: { word: 'POTRAVINY' },
-  butcher: { word: 'ŘEZNICTVÍ' }, hairdresser: { word: 'KADEŘNICTVÍ' }, beauty: { word: 'KOSMETIKA' },
-  jewelry: { word: 'ŠPERKY' }, wine: { stock: 5, word: 'VINOTÉKA' }, optician: { word: 'OPTIKA' }, tobacco: { word: 'TRAFIKA' },
-  toys: { word: 'HRAČKY' }, electronics: { word: 'ELEKTRO' }, massage: { word: 'MASÁŽE' },
+  ice_cream: { word: 'ZMRZLINA' }, pharmacy: { stock: 7, word: 'LÉKÁRNA' }, chemist: { stock: 7, word: 'DROGERIE' }, bank: { stock: 9, word: 'BANKA' },
+  exchange: { word: 'SMĚNÁRNA' }, clothes: { stock: 6, word: 'MÓDA' }, shoes: { stock: 16, word: 'OBUV' }, grocery: { stock: 11, word: 'POTRAVINY' },
+  butcher: { stock: 17, word: 'ŘEZNICTVÍ' }, hairdresser: { stock: 10, word: 'KADEŘNICTVÍ' }, beauty: { stock: 12, word: 'KOSMETIKA' },
+  jewelry: { stock: 18, word: 'ŠPERKY' }, wine: { stock: 5, word: 'VINOTÉKA' }, optician: { stock: 15, word: 'OPTIKA' }, tobacco: { word: 'TRAFIKA' },
+  toys: { word: 'HRAČKY' }, electronics: { stock: 13, word: 'ELEKTRO' }, mobile: { stock: 8, word: 'MOBILY' }, massage: { stock: 12, word: 'MASÁŽE' },
+  sports: { stock: 19, word: 'SPORT' }, travel: { stock: 9 }, tattoo: { stock: 12 },
 };
 // Street façades wait this long at most for the file before building without it.
 const PATIENCE = 4000;

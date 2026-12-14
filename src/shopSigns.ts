@@ -27,8 +27,13 @@ signAtlas.needsUpdate = true;
 
 type Copier = { copyTextureToTexture(src: THREE.Texture, dst: THREE.Texture, region: THREE.Box2 | null, at: THREE.Vector2 | null, srcLevel?: number, dstLevel?: number): void };
 let renderer: Copier | null = null;
-// Set once the WebGPU renderer is up (configureRenderer in webgpu.ts).
-export function setSignRenderer(r: Copier) { renderer = r; }
+// Set once the WebGPU renderer is up (configureRenderer in webgpu.ts); the window banners
+// are drawn then.
+export function setSignRenderer(r: Copier) {
+  renderer = r;
+  canvases();
+  BANNERS.forEach((b, i) => { drawBanner(...b); place(i + 1); });
+}
 export const signsActive = () => !!renderer;
 
 // When a trade closes when OSM doesn't say: bars and pubs late, cafés and restaurants at
@@ -58,8 +63,8 @@ const PLASTIC: [string, string][] = [['#ffffff', '#c8102e'], ['#ffd200', '#11111
 const NEON = ['#ff3ea5', '#ff2a1a', '#3d7bff', '#29ff7a', '#ffae1a', '#b04bff', '#2ee6ff'];
 
 const W = SLOT[0], H = SLOT[1] / 2;
-const base = document.createElement('canvas'); base.width = SLOT[0]; base.height = SLOT[1];
-const g = base.getContext('2d')!;
+// (Made when the renderer is set, not on import: the facade checks run without a page.)
+let base: HTMLCanvasElement, g: CanvasRenderingContext2D;
 
 // The largest size of `font` (a CSS font with {size}) at which `text` fits `width`.
 function fit(text: string, font: string, width: number, size: number, least = 12) {
@@ -127,14 +132,37 @@ function draw(name: string, word: number, closes: number) {
   g.fillStyle = `rgb(${Math.round(Math.min(255, closingHour(closes, word) * 5))},0,0)`; g.fillRect(0, 0, INFO, SLOT[1]);
 }
 
+// Banners shops tape inside their windows, in the first slots, the same for every shop
+// (webgpu/buildings.ts windowFilm): sales, a shop just opened, one to let. [text, small
+// text, background, ink]
+export const BANNERS: [string, string, string, string][] = [
+  ['SLEVA AŽ -50 %', 'NA VYBRANÉ ZBOŽÍ', '#d7141a', '#ffffff'], ['VÝPRODEJ', 'VŠE MUSÍ PRYČ', '#ffd200', '#d7141a'],
+  ['AKCE 1+1 ZDARMA', '', '#e30613', '#ffef00'], ['NOVĚ OTEVŘENO', '', '#00843d', '#ffffff'],
+  ['PRONAJMU', 'tel. 777 000 000', '#ffffff', '#c8102e'],
+];
+export const LET_BANNER = BANNERS.length; // the last: a window to let
+function drawBanner(text: string, small: string, bg: string, ink: string) {
+  g.clearRect(0, 0, SLOT[0], SLOT[1]);
+  panel(bg, 0);
+  const font = `bold {size} ${SANS[0]}`;
+  if (small) { letters(text, font, ink, W / 2, 25, W - 30, 36, 0); letters(small, font, ink, W / 2, 53, W - 120, 14, 0); }
+  else letters(text, font, ink, W / 2, H / 2 + 1, W - 30, 42, 0);
+  g.fillStyle = '#000'; g.fillRect(0, 0, INFO, SLOT[1]);
+}
+
 // ---- Slots ----
 
-const levels = Array.from({ length: SIGN_LEVELS }, (_, k) => {
-  const c = document.createElement('canvas'); c.width = SLOT[0] >> k; c.height = SLOT[1] >> k;
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.generateMipmaps = false;
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  return { c, g: c.getContext('2d')!, t };
-});
+let levels: { c: HTMLCanvasElement; g: CanvasRenderingContext2D; t: THREE.CanvasTexture }[] = [];
+function canvases() {
+  base = document.createElement('canvas'); base.width = SLOT[0]; base.height = SLOT[1];
+  g = base.getContext('2d')!;
+  levels = Array.from({ length: SIGN_LEVELS }, (_, k) => {
+    const c = document.createElement('canvas'); c.width = SLOT[0] >> k; c.height = SLOT[1] >> k;
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.generateMipmaps = false;
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    return { c, g: c.getContext('2d')!, t };
+  });
+}
 const key = new Map<string, number>(), owner: (string | null)[] = Array(SLOTS).fill(null), uses = new Int32Array(SLOTS), last = new Float64Array(SLOTS);
 
 // A slot showing `name` for trade `word` closing at `closes` (-1 not known), counted as
@@ -145,22 +173,26 @@ export function acquire(name: string, word: number, closes: number): number {
   let slot = key.get(k);
   if (slot === undefined) {
     let best = -1;
-    for (let s = 1; s < SLOTS; s++) if (!uses[s] && (best < 0 || last[s] < last[best])) best = s;
+    for (let s = BANNERS.length + 1; s < SLOTS; s++) if (!uses[s] && (best < 0 || last[s] < last[best])) best = s;
     if (best < 0) return 0;
     if (owner[best]) key.delete(owner[best]!);
     slot = best; owner[slot] = k; key.set(k, slot);
     draw(name, word, closes);
-    const x = (slot % COLS) * SLOT[0], y = Math.floor(slot / COLS) * SLOT[1];
-    for (const [i, l] of levels.entries()) {
-      l.g.clearRect(0, 0, l.c.width, l.c.height);
-      l.g.imageSmoothingQuality = 'high';
-      l.g.drawImage(base, 0, 0, l.c.width, l.c.height);
-      l.t.needsUpdate = true;
-      renderer.copyTextureToTexture(l.t, signAtlas, null, new THREE.Vector2(x >> i, y >> i), 0, i);
-    }
+    place(slot);
   }
   uses[slot]++; last[slot] = performance.now();
   return slot;
+}
+// Copies what `base` holds into `slot` and its smaller levels.
+function place(slot: number) {
+  const x = (slot % COLS) * SLOT[0], y = Math.floor(slot / COLS) * SLOT[1];
+  for (const [i, l] of levels.entries()) {
+    l.g.clearRect(0, 0, l.c.width, l.c.height);
+    l.g.imageSmoothingQuality = 'high';
+    l.g.drawImage(base, 0, 0, l.c.width, l.c.height);
+    l.t.needsUpdate = true;
+    renderer!.copyTextureToTexture(l.t, signAtlas, null, new THREE.Vector2(x >> i, y >> i), 0, i);
+  }
 }
 export function release(slot: number) {
   if (slot > 0 && uses[slot] > 0) { uses[slot]--; last[slot] = performance.now(); }

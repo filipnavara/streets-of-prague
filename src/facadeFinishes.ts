@@ -11,13 +11,17 @@ export const shopTexture: { value: THREE.Texture | null } = { value: null };
 export const SIGN_WORDS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'RESTAURACE', 'BAR', 'PIVNICE',
   'BISTRO', 'ZMRZLINA', 'LÉKÁRNA', 'DROGERIE', 'BANKA', 'SMĚNÁRNA', 'MÓDA', 'OBUV', 'POTRAVINY', 'ŘEZNICTVÍ', 'SUVENÝRY',
   'KADEŘNICTVÍ', 'KOSMETIKA', 'ŠPERKY', 'CUKRÁRNA', 'PAPÍRNICTVÍ', 'VINOTÉKA', 'OPTIKA', 'TRAFIKA', 'GALERIE',
-  'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE', 'OVOCE A ZELENINA', 'ZAHRADNICTVÍ'];
+  'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE', 'OVOCE A ZELENINA', 'ZAHRADNICTVÍ', 'MOBILY', 'REALITY', 'PRONAJMU', 'SPORT'];
 export const FLOWER_BUCKETS = SIGN_WORDS.indexOf('KVĚTINY'), PRODUCE_CRATES = SIGN_WORDS.indexOf('OVOCE A ZELENINA');
 // A sign's lettering value (streetFacade.ts): its word, plus its own sign's slot in
 // shopSigns.ts's atlas times this (none: 0).
 export const SIGN_SLOT_STEP = 64;
-// Reading order of the two-column shop atlas, and the fascia for an inferred shop.
-export const STOCK_SIGNS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'VINOTÉKA', 'MÓDA', 'LÉKÁRNA'].map(word => SIGN_WORDS.indexOf(word));
+// Reading order of the two-column shop atlas (shop-displays.webp, five sheets of four), and
+// the fascia for an inferred shop. PRONAJMU is an empty unit being done up (EMPTY_STOCK).
+export const STOCK_SIGNS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'VINOTÉKA', 'MÓDA', 'LÉKÁRNA',
+  'MOBILY', 'REALITY', 'KADEŘNICTVÍ', 'POTRAVINY', 'KOSMETIKA', 'ELEKTRO', 'PRONAJMU', 'OPTIKA',
+  'OBUV', 'ŘEZNICTVÍ', 'ŠPERKY', 'SPORT'].map(word => SIGN_WORDS.indexOf(word));
+export const EMPTY_STOCK = 14;
 export const SHOP_ROWS = STOCK_SIGNS.length / 2;
 // Width and height in metres of one photographed section of shelving.
 export const STOCK_METRES = 2.2;

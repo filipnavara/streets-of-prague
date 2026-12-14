@@ -66,7 +66,7 @@ TRADE = {
     "optician": "optician",
     "tobacco": "tobacco", "newsagent": "tobacco", "kiosk": "tobacco",
     "art": "art", "craft": "art", "antiques": "antiques", "ceramics": "art",
-    "toys": "toys", "electronics": "electronics", "mobile_phone": "electronics",
+    "toys": "toys", "electronics": "electronics", "mobile_phone": "mobile",
     "sports": "sports", "travel_agency": "travel", "massage": "massage", "tattoo": "tattoo",
 }
 AMENITIES = {"restaurant", "food_court", "cafe", "bar", "pub", "biergarten", "fast_food", "ice_cream",
