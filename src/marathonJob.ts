@@ -8,7 +8,7 @@ export const marathonJob: MissionDef = {
   id: marathonId, title: 'The Prague Marathon', from: client, once: true,
   offer: 'Hotel Orion to Smíchov. My car, your driving. I pay extra for punctuality.',
   brief: ['Black sedan outside the Orion. My meeting is on Na Bělidle.', 'On a Sunday morning? Eighteen minutes should be plenty.'],
-  available: w => sundayMorning(w.race.clock) && w.race.here,
+  available: w => w.race.open() && sundayMorning(w.race.clock),
   plan(w) {
     const start = w.location(hotel.name,hotel.lon,hotel.lat);
     const finish = w.location(meeting.name,meeting.lon,meeting.lat);
@@ -81,7 +81,7 @@ export const marathonJob: MissionDef = {
         const train = w.railMetres()-rail;
         rail += train;
         if (train>0 && !separated) { metres += train; race.guest = null; }
-        if (w.transit() && delta<60*dt+1) metres += delta;
+        if (w.transit() && !separated && delta<60*dt+1) metres += delta;
         if (car && car === last) {
           const damage = Math.max(0,car.damage-wear);
           if (damage) { clean = false; calm -= Math.min(20,damage*2); }

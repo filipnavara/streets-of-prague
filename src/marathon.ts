@@ -1,3 +1,5 @@
+import type { Point2 } from './map/geo.ts';
+import { RaceStraight } from './streetEvent.ts';
 import type { Clock } from './clock.ts';
 import type { Wallet } from './money.ts';
 import type { Spot } from './missions.ts';
@@ -24,9 +26,6 @@ export function site(at: typeof hotel, project: (lon: number, lat: number) => [n
   return { name: at.name, x, y };
 }
 
-import { RaceStraight } from './streetEvent.ts';
-import type { Point2 } from './map/geo.ts';
-
 // Survey offsets in local metres along the three closed race straights.
 // The east end of Strojnická stays open for the pickup.
 export function marathonCourse(project: (lon: number, lat: number) => Point2) {
@@ -43,7 +42,8 @@ export function marathonCourse(project: (lon: number, lat: number) => Point2) {
 
 export interface Marathon {
   clock: Clock;
-  here: boolean;
+  open(): boolean;
+  elapsed: number;
   event: import('./streetEvent.ts').StreetEvent;
   guest: {x:number;y:number;h:number;walking:boolean} | null;
   riding(): boolean;

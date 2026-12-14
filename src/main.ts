@@ -599,14 +599,20 @@ async function main() {
   // Parked cars come and go with their tiles; wrecks and abandoned cars are loose too.
   const loose: Car[] = [];
   const tileCars = new Set<Car>();
+  // Only suspend map parking, never a vehicle the player left here.
+  const suspended = new Set<Car>();
+  let closure: StreetEvent | undefined;
+  const clearBay = (c:Car) => closure?.course.some(s => s.distance(c.x,c.y)<s.width/2+3.1)
+    && c.settled && !c.damage && !c.level;
   const standing = new Map<Car, number>(); // loose wrecks and left cars out of sight: seconds so far
   const TOW_AFTER = 60; // s
   let restingStale = true; // see syncResting
   // (The map's parked cars stand clear of each other: no need to look them over.)
   let towing:Towing;
-  world.onCars = (cars) => { for (const c of cars) { if(towing?.reserved(c)) continue; c.settled = true; loose.push(c); tileCars.add(c); } restingStale = true; };
+  world.onCars = (cars) => { for (const c of cars) { if(towing?.reserved(c)) continue; c.settled = true; if(clearBay(c)) suspended.add(c); else loose.push(c); tileCars.add(c); } restingStale = true; };
   world.onDrop = (tile) => {
     const gone = new Set(tile.cars.filter((c) => c.mode === 'loose'));
+    if (suspended.size) for(const c of gone) if(suspended.delete(c)) tileCars.delete(c);
     for (let i = loose.length - 1; i >= 0; i--) if (gone.has(loose[i])) { tileCars.delete(loose[i]); loose.splice(i, 1); }
     restingStale = true;
   };
@@ -2071,16 +2077,32 @@ async function main() {
     (x,y)=>grid.at(x,y)===0 && !world.waterAt(x,y),()=>satnav.pick(null));
   const event = new StreetEvent(marathonCourse((lon,lat) => dev.toLocal(lon,lat)),drive,traffic);
   const hotelAt = site(hotel,(lon,lat) => dev.toLocal(lon,lat));
+  const inPrague = inMap(hotel.lon,hotel.lat) && inMap(meeting.lon,meeting.lat);
   const race: Marathon = {
-    clock, event, guest:null, here: inMap(hotel.lon,hotel.lat) && inMap(meeting.lon,meeting.lat),
+    clock, event, elapsed:0, guest:null, open: () => inPrague && !missions.progress.done[marathonId],
     riding: () => !!(inCar || inHeli || ride.on || passenger() || boats.me || funicular.me || ferries.me),
     clearRoute: () => satnav.pick(null),
     set(on) {
+      if (event.active===on) return;
       event.set(on);
+      race.elapsed=0;
+      closure = on ? event : undefined;
+      if(on) {
+        for(let i=loose.length-1;i>=0;i--) {
+          const c=loose[i];
+          if(tileCars.has(c) && clearBay(c)) { suspended.add(c); loose.splice(i,1); }
+        }
+      } else {
+        for(const c of suspended) loose.push(c);
+        suspended.clear();
+      }
+      restingStale = true;
       minimap.course = on ? event.course : undefined;
       satnav.invalidate();
     },
   };
+  let raceView: import('./raceView.ts').RaceView | undefined;
+  let loadingRace = false;
   let messageIn = 0;
   const missions = new Missions({
     race,
@@ -2154,6 +2176,7 @@ async function main() {
   }, [...JOBS,towing.job]);
   metro.onTravelTime = seconds => {
     const run = missions.run;
+    if (event.active) race.elapsed+=seconds;
     if (run?.def.id === marathonId && run.deadline !== undefined && (run.deadline -= seconds)<=0)
       missions.fail(['You ran out of time']);
   };
@@ -2162,7 +2185,7 @@ async function main() {
   reception.style.cssText = 'position:fixed;bottom:22%;left:50%;transform:translateX(-50%);z-index:12;padding:10px 18px;font:bold 16px system-ui;color:#192034;background:#ffd276;border:2px solid #192034;border-radius:6px;cursor:pointer';
   reception.hidden = true;
   document.body.append(reception);
-  const hotelOpen = () => race.here && !missions.progress.done[marathonId];
+  const hotelOpen = race.open;
   const atHotel = () => hotelOpen() && missions.state==='idle' && !police.stars && onFootAtStreetLevel()
     && !mapOpen() && Math.hypot(walker.x-hotelAt.x,walker.y-hotelAt.y)<55;
   reception.onclick = () => {
@@ -3003,6 +3026,7 @@ async function main() {
     if (raceCar && raceCar===inCar && event.block(raceCar,beforeX,beforeY)) showBanner(t('Marathon · Road closed'));
     if (messageIn>0 && !dialog.active && (messageIn-=dt)<=0)
       showBanner(t('Vorel · Same time next week? I have a harder job for you.'));
+    if (event.active) race.elapsed+=dt;
     missions.update(dt);
     empire.tick(dt);
     shootStep(dt);
@@ -3796,6 +3820,11 @@ async function main() {
     }
     VR_SEAT.car = vr?.active ? inCar : null; VR_SEAT.frames++;
     if(towing.load?.car && towing.truck && drawn.includes(towing.truck)) drawn.push(towing.load.car);
+    if ((race.guest || event.active) && !loadingRace) {
+      loadingRace = true;
+      void import('./raceView.ts').then(({RaceView}) => { raceView = new RaceView(scene,kit,ground,sound); });
+    }
+    raceView?.update(race,px(),py(),dt,graphics.crowd);
     carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
     towView.update(carPool,px(),py(),world.terrainRevision);
     refuse.render(carPool);

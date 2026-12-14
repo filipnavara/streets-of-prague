@@ -13,6 +13,9 @@ const reels: Record<string, [Role, string, Cue, number]> = {
   'just-one-beer':['regular','van','toast',0xcae0eb],
   'wheres-my-skoda':['regular','hatch','reveal',0xbe2824],
   'keg-almighty':['publican','truck','chase',0x2f5140],
+  'prague-marathon':['tycoon','sedan','hail',0x101820],
+  'marathon-start':['tycoon','sedan','hail',0x101820],
+  'marathon-arrival':['tycoon','sedan','hail',0x101820],
   'pub-robbery':['publican','mini','case',0xfa9942],
   'welcome-to-prague':['tourist','taxi','hail',0xe9c62f],
   'five-stars':['driver','taxi','count',0xe9c62f],
@@ -62,7 +65,7 @@ function mount(parent: T.Object3D, b: Parts, x=0, y=0, z=0) {
 }
 
 // Joint origins are in metres from the floor. Local forward is +Z.
-function actor(role: Role, cue: Cue) {
+export function actor(role: Role, cue: Cue) {
   const look = costume(role), color = (s:string) => parseInt(s.slice(1),16);
   const shirt = color(look.shirt), hair = color(look.hair), skin = color(look.skin), pants = color(look.trousers);
   const root = new T.Group(), body = new Parts(), head = new Parts();
@@ -124,6 +127,10 @@ function actor(role: Role, cue: Cue) {
     shin.box(ink,0,-.421,.044,.166,.125,.297);
     arm.drum(shirt,0,-.132,0,.078,.334,'y',.099);
     fore.drum(look.sleeves?shirt:skin,0,-.127,0,.058,.282,'y',.079);
+    if(role==='tycoon' && s===-1) {
+      fore.drum(gold,0,-.245,0,.082,.046);
+      fore.drum(ink,-.082,-.245,0,.033,.014,'x');
+    }
     fore.box(skin,0,-.312,0,.112,.145,.133);
     const leg = mount(root,thigh,s*.108,.923);
     const upper = mount(root,arm,s*.285,1.418);
@@ -148,6 +155,7 @@ function actor(role: Role, cue: Cue) {
     for (const x of [-.156,.156]) held.box(ink,x,-.267,0,.035,.329,.186);
   }
   const prop = mount(limbs[1].hand,held,0,-.318,0);
+  if(role==='tycoon' && cue==='hail') prop.rotation.y=Math.PI/2;
   // The conductor has already left the money on board.
   prop.visible = ['toast','deal','reveal','slate','hail','board'].includes(cue);
   const clapper = new Parts();
@@ -172,6 +180,12 @@ function actor(role: Role, cue: Cue) {
         upper.rotation.x -= gesture*(cue==='hail'||cue==='miss'?2.63:1.04);
         upper.rotation.z = -gesture*(.41+.21*Math.sin(t*10));
         hand.rotation.x -= .25*gesture;
+        if(role==='tycoon' && cue==='hail') {
+          upper.rotation.x=-.26*gesture+swing*.4;
+          upper.rotation.z=.1*gesture;
+          hand.rotation.x=-.14-1.94*gesture;
+          hand.rotation.z=.57*gesture;
+        }
       }
     }
     prop.rotation.x = -limbs[1].upper.rotation.x-limbs[1].hand.rotation.x;
@@ -180,7 +194,7 @@ function actor(role: Role, cue: Cue) {
   return {root,pose};
 }
 
-function vehicle(id: string, type: string, paint: number) {
+export function vehicle(id: string, type: string, paint: number) {
   const root = new T.Group();
   if (type === 'tram') {
     const b = new Parts();
@@ -411,6 +425,27 @@ export function project(id: string, title: string) {
   const bag = mount(scene,baggage);
   bag.visible=['drop','case','miss','deal'].includes(cue);
   const action = insert(scene,id,bag);
+  const runners = id==='marathon-start' ? Array.from({length:15},(_,i)=>{
+    const runner=actor((['regular','tourist','mechanic'] as const)[i%3],'chase');
+    scene.add(runner.root);
+    return runner;
+  }) : [];
+  if(runners.length) {
+    const arch=new Parts();
+    for(const z of [-3.6,.6]) arch.box(crimson,0,1.7,z,.38,3.4,.38);
+    arch.box(ink,0,3.55,-1.5,.4,.65,4.6);
+    for(let i=0;i<10;i++) arch.box(i%2?gold:ivory,0,3.55,-3.3+i*.4,.43,.43,.37);
+    mount(scene,arch);
+  }
+  if(id==='marathon-arrival') {
+    const door=new Parts();
+    door.box(ink,1,1.65,-2,2.4,3.3,.24);
+    for(const x of [.48,1.52]) {
+      door.box(0x38677e,x,1.54,-1.86,.97,2.99,.05);
+      door.box(gold,x,1,-1.79,.65,.065,.09);
+    }
+    mount(scene,door);
+  }
   const flakes = new Parts();
   if(cue==='snow') for(let i=0;i<650;i++) flakes.box(ivory,Math.sin(i*353)*9,(i*1.311)%12,Math.cos(i*213)*6,.026,.039,.025);
   const snow = cue==='snow'?mount(scene,flakes):null;
@@ -455,6 +490,22 @@ export function project(id: string, title: string) {
     lead.root.rotation.y=1.46-1.09*approach+depart*2.52;
     lead.root.visible=depart<.97;
     lead.pose(t,Math.sin(approach*Math.PI)+Math.sin(depart*Math.PI),ease((t-1.4)/.74)*(1-ease((t-4)/1.8)));
+    if(runners.length) {
+      hero.visible=lead.root.visible=false;
+      runners.forEach((runner,i)=>{
+        runner.root.rotation.y=Math.PI/2;
+        runner.root.position.set(-7+(t*(3.28+i%3*.15)+i*2.7)%14,0,-3+i%3*1.28);
+        runner.pose(t*1.4+i,1.48,0);
+      });
+    }
+    if(id==='marathon-arrival') {
+      hero.visible=false;
+      const go=ease((t-3.1)/3.3);
+      lead.root.position.set(-1.28+go*2.28,0,1.76-go*3.48);
+      lead.root.rotation.y=.37+2.25*ease((t-2.9)/.75);
+      lead.pose(t,Math.sin(go*Math.PI),Math.sin(Math.PI*ease((t-1.6)/1.5)));
+      lead.root.visible=go<.99;
+    }
     const fall=clamp((t-1.46)/.67);
     bag.position.set(cue==='drop'?-.32+fall*1.4:cue==='miss'?hero.position.x+1.66:.32,
       cue==='drop'?1.91*(1-fall*fall)+Math.abs(Math.sin((t-2.13)*12))*.24*fall*Math.exp(-4*Math.max(0,t-2.13)):cue==='miss'?1.84:0,
@@ -477,6 +528,10 @@ export function project(id: string, title: string) {
       const wide=cue==='count'||cue==='rally', zoom=ease((t-3.36)/4.64);
       camera.position.set(4.3-zoom*3,wide?5.7:2.24-zoom*.7,(wide?12:8.9-zoom*1.62)*narrow);
       camera.lookAt(wide?-2.8:cue==='deal'?.55:-.49,1.18,wide?-2:.53);
+    }
+    if(runners.length) {
+      camera.position.set(6-t*.55,1.24+t*.38,6*narrow);
+      camera.lookAt(0,1.32,-1.3);
     }
     r.render(scene,camera);
   }
