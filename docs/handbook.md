@@ -1806,6 +1806,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   there, the face grows grimier towards the gutter and carries black tyre rubber, and sand
   lies in the joint behind. Lawns seen from the street run drier and lusher in broad
   swathes and are a little less vivid than from above.
+  Road paint seen from the street (`pPaint`) lets the asphalt's pits show through as grey
+  dots, carries a dull film of traffic dirt in broad drifts and long dark tyre smears.
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block

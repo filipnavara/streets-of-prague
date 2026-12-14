@@ -597,6 +597,21 @@ function pPaint(c0: N, p: N) {
   const specks = smoothstep(.86, .95, vnoise(p.mul(61).add(7))).mul(near);
   c.assign(mix(c, vec3(.3, .3, .29), clamp(wear.mul(.72).add(chips.mul(.7)), 0, .85)));
   c.mulAssign(float(1).sub(specks.mul(.35)));
+  // From the street (High and Ultra): paint as it lies on a city road. It is a film over the
+  // asphalt, so the stone's pits and voids show through it as grey dots; traffic has laid a
+  // dull grey film of dirt over it, thicker in broad drifts; and tyres have left long dark
+  // smears. Fresh white is never as bright as the sun makes it here otherwise.
+  If(reliefOn.greaterThan(.5), () => {
+    const mid = detail(p, .2);
+    const stone = aggregate(p.mul(1.4)).r;
+    c.assign(mix(c, c.mul(vec3(.5, .5, .49)), smoothstep(.48, .4, stone).mul(near.mul(.6).add(.4))));
+    const film = vnoise(p.mul(.6).add(31));
+    c.assign(mix(c, vec3(.36, .35, .33), smoothstep(.3, .8, film).mul(.35).add(.12)));
+    // (Smears a few metres long and a hand or two wide, at the angle traffic crosses them.)
+    const q = vec2(dot(p, vec2(.8, .6)), dot(p, vec2(-.6, .8)));
+    const smear = smoothstep(.62, .82, vnoise(q.mul(vec2(.35, 6)).add(7))).mul(smoothstep(.45, .75, film));
+    c.assign(mix(c, vec3(.06, .06, .065), smear.mul(.55).mul(mid)));
+  });
   return grit(grit(c, p), p.add(41));
 }
 // A planted flower bed (pFlowerbed in shading.ts): bedding plants grown into a cover over the
