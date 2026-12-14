@@ -1,0 +1,26 @@
+Sheet 1: marker and spray tags (4 x 4)
+
+$imagegen
+Asset: texture source sheet, square 1:1, one image
+Request: a contact sheet of 16 different graffiti tags, the quick one-colour signature scrawls found on city house walls, arranged in a strict 4 by 4 grid of equal cells with generous white space between them.
+Look: flat scan, pure black ink on a pure white background, no wall texture, no shading, no perspective. Mix of tools: about half written with a fat chisel marker with a few drips, half sprayed with a thin spray can with soft slightly fuzzy edges. Fast, loose handstyles: slanted letters, loops, underlines, arrows, stars, quotation marks, a crown or halo here and there. Each tag is a short made-up word of 3 to 5 letters, hard to read, each in a clearly different hand; none copies a real writer's tag or a brand.
+Composition: each tag wider than tall (about 2:1), centred in its cell, filling about 80 percent of the cell width, never touching a neighbour or the image edge.
+Constraints: only black and white; no grid lines, no borders, no numbers, no captions, no watermark, no background objects.
+
+Sheet 2: sprayed tags (4 x 4)
+
+$imagegen
+Asset: texture source sheet, square 1:1, one image
+Request: a contact sheet of 16 different graffiti tags, the quick one-colour signature scrawls found on city house walls and shop shutters, arranged in a strict 4 by 4 grid of equal cells with generous white space between them.
+Look: flat scan, pure black ink on a pure white background, no wall texture, no shading, no perspective. All sprayed with a spray can: lines of uneven width, soft fuzzy edges, a little overspray, a few long drips running down. Messy, hurried, some amateurish and wobbly, some confident with sharp angular letters, some written in one continuous line. Each tag is a short made-up word of 2 to 5 letters or a number like 2 digits, hard to read, each in a clearly different hand; none copies a real writer's tag or a brand.
+Composition: each tag wider than tall (about 2:1), centred in its cell, filling about 80 percent of the cell width, never touching a neighbour or the image edge.
+Constraints: only black and white; no grid lines, no borders, no captions, no watermark, no background objects.
+
+Sheet 3: throw-ups (2 x 3; the third, which read as a rude word, is left out)
+
+$imagegen
+Asset: texture source sheet, landscape 3:2, one image
+Request: a contact sheet of 6 different graffiti throw-ups, the quick two-colour bubble-letter pieces painted on city walls, arranged in a strict grid of 2 columns by 3 rows of equal cells with white space between them.
+Look: flat scan on a pure white background, no wall texture, no shading, no highlights, no perspective. Each throw-up has rounded bubble letters filled with one flat solid pure red, and a rough sprayed pure black outline of uneven width with soft edges and a drip or two; the fill is patchy at the edges and does not quite reach the outline in places. Each is a made-up word of 2 to 4 letters, each in a clearly different hand; none copies a real writer's piece or a brand.
+Composition: each throw-up about twice as wide as tall, centred in its cell, filling about 85 percent of the cell width, never touching a neighbour or the image edge.
+Constraints: only pure red, black and white; no grid lines, no borders, no captions, no watermark, no extra colours, no background objects.

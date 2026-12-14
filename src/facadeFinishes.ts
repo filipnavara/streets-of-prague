@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-export const facadeFinishes: { plaster?: THREE.Texture; masks?: THREE.Texture; shops?: THREE.Texture; signs?: THREE.Texture } = {};
+export const facadeFinishes: { plaster?: THREE.Texture; masks?: THREE.Texture; shops?: THREE.Texture; signs?: THREE.Texture; tags?: THREE.Texture } = {};
 let loading = false, retryAt = 0;
-let shopRetry = 0;
+let shopRetry = 0, tagRetry = 0;
 export const shopReady = { value: 0 };
 export const shopTexture: { value: THREE.Texture | null } = { value: null };
 
@@ -61,6 +61,14 @@ export function loadFacadeFinishes() {
       map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
       facadeFinishes.shops = shopTexture.value = map; shopReady.value = 1;
     }, undefined, () => { shopRetry = performance.now() + 60000; });
+  }
+  // Graffiti (street-tags.webp): 8 × 4 tags, then 3 × 2 throw-ups' outlines and, below them, their fills.
+  if (!facadeFinishes.tags && performance.now() >= tagRetry) {
+    tagRetry = Infinity;
+    new THREE.TextureLoader().load(import.meta.env.BASE_URL + 'street-tags.webp', map => {
+      map.colorSpace = THREE.NoColorSpace; map.flipY = false; map.anisotropy = 4; map.needsUpdate = true;
+      facadeFinishes.tags = map;
+    }, undefined, () => { tagRetry = performance.now() + 60000; });
   }
   if (loading || facadeFinishes.masks || performance.now() < retryAt) return;
   loading = true;

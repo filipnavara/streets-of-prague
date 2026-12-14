@@ -524,6 +524,69 @@ function wallFoot(c0: N, f: N, fWidth: N) {
   return c;
 }
 
+// Graffiti on the bottom of a house front (street-tags.webp, flat black until it has
+// loaded: tags in its top third, the throw-ups' outlines below and their fills at the bottom). Tags come at writing height, a cell of wall
+// each, in a hand, size, slant, colour and age picked from the cell; here and there a
+// bigger two-colour throw-up, and the pale rectangle where a janitor rolled paint over
+// an older one. How much a wall gets goes by a broad noise over the town (whole streets
+// are clean, others covered) and the wall's own luck. Where it goes is inferred: no map
+// says which walls are tagged.
+const tagStandIn = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); tagStandIn.needsUpdate = true;
+const tagMap = texture(tagStandIn).onRenderUpdate(() => { tagMap.value = facadeFinishes.tags ?? tagStandIn; });
+const TAG_GRID = [8, 4] as const, THROW_GRID = [3, 2] as const;
+const spray = (pick: N): N => select(pick.lessThan(.46), vec3(.012, .012, .014), select(pick.lessThan(.58), vec3(.50, .51, .52),
+  select(pick.lessThan(.68), vec3(.74, .73, .70), select(pick.lessThan(.78), vec3(.36, .035, .03), select(pick.lessThan(.87), vec3(.03, .07, .30),
+    select(pick.lessThan(.93), vec3(.04, .20, .09), vec3(.42, .08, .26)))))));
+function wallTags(c0: N, f: N, dx: N, dy: N, footprint: N) {
+  const c = c0.toVar();
+  If(f.y.lessThan(2.5).and(footprint.lessThan(.12)), () => {
+    const seed = fSeed(f).mul(97), near = fade(footprint, .14);
+    const hood = vnoise(positionWorld.xz.mul(.0045).add(17.3)), luck = hash12(vec2(seed, 3.1));
+    const rate = clamp(hood.sub(.3).mul(2.4), 0, 1).mul(smoothstep(.2, .75, luck)).add(smoothstep(.93, 1, luck).mul(.25));
+    const cellOf = (width: number, salt: number) => {
+      const along = f.x.div(width).add(hash12(vec2(seed, salt)).mul(7)), id = floor(along);
+      const r = hash12(vec2(id, seed.add(salt)));
+      return { x: fract(along).mul(width), r, pick: (n: number): N => fract(r.mul(n)) };
+    };
+    const placed = (cell: ReturnType<typeof cellOf>, cellWidth: number, width: N, middle: N, slant: N) => {
+      const at: N = vec2(cell.x.sub(mix(width.mul(.5), float(cellWidth).sub(width.mul(.5)), cell.pick(53.7))), f.y.sub(middle));
+      const q: N = vec2(at.x.add(at.y.mul(slant)).negate(), at.x.mul(slant).sub(at.y)).div(vec2(width, width.mul(.5)));
+      return { q, inside: step(abs(q.x), .5).mul(step(abs(q.y), .5)) };
+    };
+    // Painted over: a rolled rectangle in nearly the wall's colour, its top edge uneven.
+    const buff = cellOf(2.9, 5);
+    const buffWidth = mix(.9, 2.3, buff.pick(17.3)), buffTop = mix(1.1, 2.1, buff.pick(29.1)).add(vnoise(vec2(f.x.mul(7), seed)).mul(.05));
+    const bx = abs(buff.x.sub(1.45)).sub(buffWidth.mul(.5)).add(vnoise(vec2(f.y.mul(9), seed)).mul(.03));
+    const over = float(1).sub(smoothstep(0, footprint.add(.006), max(bx, max(f.y.sub(buffTop), float(.42).sub(f.y)))))
+      .mul(step(buff.r, rate.mul(.25).add(.02))).mul(near);
+    const paint = mix(c, vec3(luma(c)).mul(vec3(1.02, 1, .96)), buff.pick(71.9).mul(.6)).mul(mix(.93, 1.17, buff.pick(41.3)));
+    c.assign(mix(c, paint, over.mul(.9)));
+    // A throw-up: bubble letters two metres wide, filled pale and outlined dark.
+    const big = cellOf(4.6, 9), bigWidth = mix(1.5, 2.5, big.pick(13.1));
+    const bigAt = placed(big, 4.6, bigWidth, mix(.95, 1.45, big.pick(37.9)), big.pick(91.7).sub(.5).mul(.12));
+    const bigTile: N = vec2(floor(big.pick(19.3).mul(THROW_GRID[0])), floor(big.pick(113.9).mul(THROW_GRID[1])));
+    const bigTiles: N = vec2(1 / (THROW_GRID[0] + 1), 1 / (3 * THROW_GRID[1])), bigScale: N = bigTiles.div(vec2(bigWidth, bigWidth.mul(.5)));
+    const bigUv: N = bigTile.add(bigAt.q).add(.5).mul(bigTiles);
+    const thrown: N = vec2(tagMap.sample(bigUv.add(vec2(0, 1 / 3))).grad(dx.xy.mul(bigScale), dy.xy.mul(bigScale)).r,
+      tagMap.sample(bigUv.add(vec2(0, 2 / 3))).grad(dx.xy.mul(bigScale), dy.xy.mul(bigScale)).r);
+    const bigOn = bigAt.inside.mul(step(big.r, rate.mul(.22))).mul(near), bigAge = mix(.6, .95, big.pick(7.7));
+    const fill = select(big.pick(61.3).lessThan(.5), vec3(.62, .63, .64), select(big.pick(61.3).lessThan(.75), vec3(.80, .78, .72), spray(big.pick(23.9).mul(.4).add(.6))));
+    c.assign(mix(c, fill, thrown.y.mul(bigOn).mul(bigAge)));
+    c.assign(mix(c, vec3(.014, .014, .016), thrown.x.mul(bigOn).mul(bigAge)));
+    // Tags, in two overlapping rows of cells so that they crowd and cross where there are many.
+    for (const [cellWidth, salt, share] of [[1.7, 1, 1], [2.3, 2, .55]] as const) {
+      const tag = cellOf(cellWidth, salt), width = mix(.55, 1.5, tag.pick(13.1).mul(tag.pick(13.1).mul(.5).add(.5)));
+      const at = placed(tag, cellWidth, width, mix(.95, 1.8, tag.pick(37.9)), tag.pick(91.7).sub(.5).mul(.34));
+      const tile: N = vec2(floor(tag.pick(19.3).mul(TAG_GRID[0])), floor(tag.pick(113.9).mul(TAG_GRID[1])));
+      const tiles: N = vec2(1 / TAG_GRID[0], 1 / (3 * TAG_GRID[1])), scale: N = tiles.div(vec2(width, width.mul(.5)));
+      const ink = tagMap.sample(tile.add(at.q).add(.5).mul(tiles)).grad(dx.xy.mul(scale), dy.xy.mul(scale)).r;
+      const on = at.inside.mul(step(tag.r, rate.mul(share))).mul(near);
+      c.assign(mix(c, spray(tag.pick(23.9)), ink.mul(on).mul(mix(.45, .96, tag.pick(7.7)))));
+    }
+  });
+  return c;
+}
+
 // The picture for a bay and storey, from the atlas's layer, with the wall's plaster
 // colour; the module in the middle of the bay, its plaster edge drawn on across the piers.
 const streetPick = (seed: N, column: N, salt: number) => {
@@ -1125,6 +1188,9 @@ const streetWallColor = Fn(() => {
   const masonry = kind.equal(S.masonry).or(kind.greaterThanEqual(S.reveal).and(kind.lessThanEqual(S.plinth)));
   If(uDirt.greaterThan(.5).and(masonry.or(kind.equal(S.infill))), () => {
     wall.assign(mix(wall, grime(wall, f, footprint), mix(.90, .40, smoothstep(.2, 1.6, f.y))));
+  });
+  If(uDirt.greaterThan(.5).and(kind.equal(S.masonry).or(kind.equal(S.plinth)).or(kind.equal(S.dressedStone)).or(kind.equal(S.infill))), () => {
+    wall.assign(wallTags(wall, f, dx, dy, footprint));
   });
   // A furnishing sits just inside a measured pane. Sample one continuous
   // piece across the sashes, displaced behind the glass as the eye moves.

@@ -580,6 +580,7 @@ spines, signs and night lighting are baked by `furniture/prints.py` into
 
 - **Passage finishes** (`public/passage-finishes.webp`): original plaster, vitrine surround, terrazzo and ceiling artwork generated with OpenAI ImageGen. The prompt is in `facades/passage-finishes.txt`.
 - **Shop displays** (`public/shop-displays.webp`) are twenty back walls generated for the game with OpenAI ImageGen. Five four-panel sheets are stacked vertically, each resized to 1024 × 1024. All five prompts are in `facades/shop-displays.txt`.
+- **Graffiti** (`public/street-tags.webp`): 32 tags and five throw-ups, made-up words generated for the game with OpenAI ImageGen as three sheets (`facades/street-tags-1..3.webp`, prompts in `facades/street-tags.txt`) and packed into one greyscale sheet by `facades/street-tags.py`.
 - **Street façade plaster** (`public/street-plaster.webp`): [Plastered Wall, Amal Kumar / Poly Haven](https://polyhaven.com/a/plastered_wall), CC0.
   `facades/plaster.py` takes the 1K diffuse and OpenGL normal JPEGs. It preserves the
   fine grain while the building supplies the colour. The opening profiles and the

@@ -802,6 +802,13 @@ steel over the window (`shutter` in `src/streetFacadeGL.ts`, `shopShutter` in
 `src/webgpu/buildings.ts`). About half the mapped cafés, bakeries, restaurants and pubs put a
 chalkboard with their word out on the pavement (`chalkboard`), and a third of the shops
 have a red alarm box high on the wall (`alarmBox`).
+Low on the house fronts there is graffiti (WebGPU, with street dirt on; `wallTags` in
+`src/webgpu/buildings.ts`): tags at writing height in black, silver, white, red, blue,
+green or magenta, some fresh and some faded, here and there a two-metre throw-up with a
+pale fill and a dark outline, and the paler rectangle where an older one was rolled over
+with paint. The hands come from `public/street-tags.webp` (32 tags and five throw-ups,
+made-up words). Which walls get them is inferred, since no map says: a broad noise over
+the town leaves whole streets clean and covers others, and each wall has its own luck.
 In daylight from 08:00 to 18:00, look outside mapped florists for buckets of cut flowers
 and outside greengrocers for crates of fruit. They stand beside the entrance where
 there is still room to walk past. On Saturdays there are also seasonal farmers' markets
