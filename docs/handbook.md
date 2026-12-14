@@ -2020,6 +2020,12 @@ starts a chapter directly, bypassing story locks.
 | Film crew | `quiet-on-set` → `italian-job` |
 | Independent | `moving-day`, `first-snow` |
 
+The first briefing of each chapter and encounter includes a short animated
+street scene. Advance the dialogue normally to skip it. The system setting
+for reduced motion selects a still frame. Repeatable work goes straight to
+the objective. Look for the film camera, luggage, kegs, skis or furniture
+on the assigned car. They follow it through turns and over hills.
+
 Press **I** or tap your wallet to open the district map and property register.
 Buy a safehouse or garage first, then expand to unlock larger businesses.
 Each site has three levels. Use directions to visit your garage for repairs

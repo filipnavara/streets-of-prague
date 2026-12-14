@@ -385,7 +385,7 @@ let kit: FigureKit | null = null;
 export function useKit(k: FigureKit) { kit = k; }
 
 const cache = new Map<string, THREE.BufferGeometry>();
-function carGeometry(type: string, box?: string): THREE.BufferGeometry {
+export function carGeometry(type: string, box?: string): THREE.BufferGeometry {
   const k = bodyKey(type, box);
   const known = cache.get(k);
   if (known) return known;

@@ -1,3 +1,4 @@
+import { passengerLook } from './missionCast.ts';
 import type { TrafficAgent } from './traffic.ts';
 import type { TramVehicle } from './trams.ts';
 import type { CourierWalk } from './footCourier.ts';
@@ -185,11 +186,11 @@ export class Picker {
 // ---- Steps ---------------------------------------------------------------
 
 // A conversation; the clock waits.
-export function talk(lines: Line[], goal: Text): Step {
+export function talk(lines: Line[], goal: Text, reel?: string): Step {
   let over = false;
   return {
     goal,
-    begin: (_run, w) => { void w.dialog.play(lines).then(() => { over = true; }); },
+    begin: (_run, w) => { void w.dialog.play(lines, reel, t(_run.def.title)).then(() => { over = true; }); },
     tick: () => over,
     // Called off in the middle of it: the conversation goes too.
     end: (_run, w) => { if (!over && w.dialog.active) { w.dialog.lines = []; w.dialog.next(); } },
@@ -233,6 +234,7 @@ export function handParcel(spot: Spot, pickup: boolean, limit: number): Step {
       if (distance > 75) { release(w); return false; }
       if (!w.loaded(spot.x, spot.y)) return false;
       const crowd = w.crowd();
+      if (crowd.walk?.edges.length === 0) return false;
       if (!person || crowd.people[person.i] !== person) {
         person = crowd.spawnAt(spot.x, spot.y, courierLook(w.rng, pickup ? '#df921e' : '#31858c'));
       }
@@ -261,11 +263,12 @@ export function pickUp(spot: Spot, o: { goal: Text; limit?: number; r?: number; 
         if (p && d0 > 140) { crowd.retire(p); p = null; }
         return false;
       }
+      if (crowd.walk?.edges.length === 0) return false;
       stand ??= w.standAt(at.x, at.y);
       // Keep the passenger out of crowd redistribution and other groups
       // while the player approaches or the surrounding tiles change.
       if (!p) {
-        p = crowd.spawnAt(stand[0], stand[1]);
+        p = crowd.spawnAt(stand[0], stand[1], passengerLook(run.def.id, run.i));
         p.kept = true;
       }
       if (p.state === 'down') return boarding > 0 || far(m, p) < 8 ? ['Your passenger was knocked over'] : false;
@@ -308,7 +311,7 @@ export function dropOff(spot: Spot, o: { goal: Text; limit?: number; r?: number;
       const lx = -Math.sin(c.h), ly = Math.cos(c.h), off = c.spec.W / 2 + 0.8;
       for (const s of [-1, 1]) {
         const x = c.x + lx * s * off, y = c.y + ly * s * off;
-        if (!w.free(x, y)) continue;
+        if (!w.free(x, y) || w.crowd().walk?.edges.length === 0) continue;
         Object.assign(w.crowd().spawnAt(x, y), { state: 'flee', t: 2.5, vx: lx * s * 1.6, vy: ly * s * 1.6 });
         break;
       }
@@ -566,7 +569,7 @@ export class Missions {
     const steps = [...plan.steps];
     const briefing = plan.brief ?? def.brief;
     if (brief && briefing && !this.progress.done[def.id]) {
-      steps.unshift(talk(briefing.map((text) => ({ who: def.from.who, name: t(def.from.name), text: t(text, plan.vars) })), [def.title]));
+      steps.unshift(talk(briefing.map((text) => ({ who: def.from.who, name: t(def.from.name), text: t(text, plan.vars) })), [def.title], def.id));
     }
     this.run = { def, steps, i: 0, pay: plan.pay, bonus: plan.bonus ?? 0, left: null, limit: 0, spare: [], away: 0, cargo: null, owned: new Set(), mark: null };
     this.state = 'on';

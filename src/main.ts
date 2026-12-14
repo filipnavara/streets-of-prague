@@ -2,6 +2,7 @@ import { Towing } from './towing.ts';
 import { TowView } from './towView.ts';
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
+import { MissionRack } from './missionModels.ts';
 import { StartPreparation, StartupTiming } from './startup.ts';
 import { HOSPITALS, STATION, PRISON } from './recovery.ts';
 import { DriverExit } from './driverExit.ts';
@@ -730,6 +731,7 @@ async function main() {
   traffic.scheduled227 = busPilot.trips.length > 0;
   const pavementDrivers = new PavementDrivers(traffic, seeded);
   const carPool = new CarPool(scene);
+  const missionRack = new MissionRack(scene);
   const carOutline = new CarOutline(scene);
   // What the cars mirror (plan 037): the street of their kind of area, the riverbank where
   // there's water near (reflections.ts).
@@ -3751,6 +3753,7 @@ async function main() {
     carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
     towView.update(carPool,px(),py(),world.terrainRevision);
     refuse.render(carPool);
+    missionRack.update(missions.run, carPool);
     blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null, carPool);
     skids.update(dt * scale, drawn, ground);
     steerGuide.update(dt, inCar, inCar && guideOn && !usingPad() ? held : null, (x, y) => ground(x, y, inCar), clamp(height / 120, 1, 3));

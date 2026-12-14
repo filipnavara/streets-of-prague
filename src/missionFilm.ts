@@ -1,0 +1,377 @@
+import './missionFilm.css';
+import * as T from 'three';
+import { carGeometry, TYPES } from './car.ts';
+import { fittings, Parts } from './missionModels.ts';
+import { costume, type Role } from './missionCast.ts';
+
+// Cast, featured vehicle, action, paint. The opener is a miniature street
+// set, independent of how much of the mission destination has streamed in.
+type Cue = 'board' | 'miss' | 'reveal' | 'toast' | 'case' | 'chase' | 'slate' | 'drop' | 'rally' | 'deal' | 'snow' | 'hail' | 'count';
+const reels: Record<string, [Role, string, Cue, number]> = {
+  'wrong-skoda':['publican','sedan','reveal',0xb8bec4],
+  'tram-heist':['conductor','tram','miss',0xcc3023],
+  'just-one-beer':['regular','van','toast',0xcae0eb],
+  'wheres-my-skoda':['regular','hatch','reveal',0xbe2824],
+  'keg-almighty':['publican','truck','chase',0x2f5140],
+  'pub-robbery':['publican','mini','case',0xfa9942],
+  'welcome-to-prague':['tourist','taxi','hail',0xe9c62f],
+  'five-stars':['driver','taxi','count',0xe9c62f],
+  'surge-pricing':['driver','taxi','chase',0xe9c62f],
+  'the-passenger':['witness','taxi','board',0xe9c62f],
+  'airport-wars':['driver','taxi','rally',0xe9c62f],
+  'do-not-open':['courier','van','case',0xd37723],
+  'cash-on-delivery':['courier','hatch','chase',0x923f71],
+  'thirty-minutes':['courier','van','count',0xd37723],
+  'return-to-sender':['courier','estate','drop',0x326579],
+  'last-delivery':['courier','sedan','deal',0x315960],
+  'keep-the-change':['publican','estate','deal',0x537242],
+  'off-the-meter':['driver','sedan','chase',0x263645],
+  'paper-trail':['courier','hatch','reveal',0xb75619],
+  'affordable-housing':['tycoon','estate','chase',0x224f68],
+  'historical-accident':['inspector','van','drop',0x97322a],
+  'public-consultation':['witness','estate','hail',0x224f68],
+  'missing-billion':['tycoon','sedan','case',0x263645],
+  'luxury-living':['tycoon','sedan','deal',0x12131a],
+  'gone-in-60':['mechanic','mini','count',0x8e2447],
+  'quiet-on-set':['director','coupe','slate',0xcb271f],
+  'italian-job':['director','mini','rally',0xc92929],
+  'mind-the-gap':['courier','tram','board',0xcc3023],
+  'first-snow':['mechanic','coupe','snow',0x33539a],
+  'presidential-treatment':['tycoon','sedan','rally',0x101820],
+  'moving-day':['mechanic','van','drop',0xbf8856],
+  'runaway-bride':['bride','estate','hail',0xd6e0e8],
+  'last-tram':['tourist','tram','miss',0xcc3023],
+  'film-crew':['director','coupe','slate',0xdf5925],
+  'parking-inspector':['inspector','hatch','reveal',0x334468],
+  'suitcase':['tourist','estate','case',0x287359],
+  'imposter':['driver','taxi','reveal',0xe9c62f],
+  'billionaire':['tycoon','sedan','toast',0x23232c],
+  'lost-tourist':['tourist','van','deal',0x328c95],
+  'red-light':['mechanic','coupe','rally',0x9e3038],
+  'old-acquaintance':['witness','suv','chase',0x151820],
+};
+
+const ink = 0x181b27, ivory = 0xffefd2, gold = 0xf3a728, crimson = 0xc53532;
+const clamp = (n: number) => Math.max(0, Math.min(1, n));
+function ease(n: number) { const t = clamp(n); return t*t*(3-2*t); }
+function mount(parent: T.Object3D, b: Parts, x=0, y=0, z=0) {
+  const mesh = b.mesh();
+  mesh.position.set(x,y,z);
+  parent.add(mesh);
+  return mesh;
+}
+
+// Joint origins are in metres from the floor. Local forward is +Z.
+function actor(role: Role, cue: Cue) {
+  const look = costume(role), color = (s:string) => parseInt(s.slice(1),16);
+  const shirt = color(look.shirt), hair = color(look.hair), skin = color(look.skin), pants = color(look.trousers);
+  const root = new T.Group(), body = new Parts(), head = new Parts();
+  body.drum(shirt,0,1.19,0,.224,.56,'y',.252);
+  body.drum(ink,0,.953,0,.228,.07);
+  body.drum(skin,0,1.48,0,.093,.13);
+  body.box(gold,0,.95,.229,.092,.054,.014);
+  if (role === 'tycoon' || role === 'driver' || role === 'conductor') {
+    body.box(ivory,0,1.32,.24,.14,.27,.021);
+    body.box(crimson,0,1.285,.261,.052,.326,.018);
+  }
+  if (role === 'courier') {
+    body.box(shirt,0,1.25,-.342,.58,.58,.36);
+    body.box(ink,0,1.49,-.342,.594,.04,.37);
+    for (const x of [-.163,.163]) body.box(ink,x,1.32,.185,.05,.314,.03);
+  }
+  if (role === 'bride') {
+    body.drum(ivory,0,.64,0,.45,.82,'y',.2);
+    head.box(ivory,0,-.16,-.181,.415,.74,.05);
+  }
+  if (role === 'publican') {
+    body.box(0xf7dfb0,0,.91,.222,.367,.48,.047);
+    head.drum(hair,0,.114,-.142,.1,.16);
+  }
+  if (role === 'inspector' || role === 'mechanic') {
+    for (const y of [1.08,1.22]) body.drum(ivory,0,y,0,.244,.04);
+  }
+  head.drum(skin,0,0,0,.137,.327,'y',.165);
+  head.drum(hair,0,.15,-.013,.177,.105,'y',.14);
+  head.box(hair,0,.027,-.094,.265,.24,.124);
+  head.box(skin,0,-.024,.151,.044,.069,.056);
+  head.box(0x743b32,0,-.094,.135,.066,.013,.017);
+  for (const s of [-1,1]) {
+    head.box(ink,s*.064,.019,.139,.028,.03,.021);
+    head.box(hair,s*.066,.062,.141,.064,.017,.017,s*.09);
+    head.drum(skin,s*.147,-.008,0,.031,.083);
+  }
+  if (role === 'director' || role === 'tycoon' || role === 'witness') {
+    head.box(ink,0,.02,.157,.29,.02,.029);
+    for (const s of [-1,1]) head.box(ink,s*.077,.008,.163,.114,.071,.032);
+  }
+  if (['driver','mechanic','inspector','conductor','courier','tourist'].includes(role)) {
+    head.drum(shirt,0,.17,0,.187,.117,'y',.153);
+    head.box(role === 'conductor'?ink:shirt,0,.12,.17,.28,.029,.207);
+    if (role === 'conductor') head.box(gold,0,.17,.178,.08,.066,.025);
+  }
+  if (role === 'regular' || role === 'conductor') head.box(hair,0,-.072,.148,.166,.038,.03);
+  if (role === 'director') head.drum(ink,0,.156,0,.19,.143,'y',.132);
+  if (role === 'tourist') {
+    body.box(ink,0,1.19,.28,.26,.15,.1);
+    body.drum(0x376484,0,1.19,.352,.059,.074,'z');
+  }
+  mount(root,body);
+  const skull = mount(root,head,0,1.661);
+  const limbs = [-1,1].map(s => {
+    const thigh = new Parts(), shin = new Parts(), arm = new Parts(), fore = new Parts();
+    thigh.drum(pants,0,-.198,0,.094,.463,'y',.113);
+    shin.drum(pants,0,-.203,0,.077,.417,'y',.094);
+    shin.box(ink,0,-.421,.044,.166,.125,.297);
+    arm.drum(shirt,0,-.132,0,.078,.334,'y',.099);
+    fore.drum(look.sleeves?shirt:skin,0,-.127,0,.058,.282,'y',.079);
+    fore.box(skin,0,-.312,0,.112,.145,.133);
+    const leg = mount(root,thigh,s*.108,.923);
+    const upper = mount(root,arm,s*.285,1.418);
+    return {s,leg,knee:mount(leg,shin,0,-.432),upper,hand:mount(upper,fore,0,-.295)};
+  });
+  const held = new Parts();
+  if (cue === 'toast') {
+    held.drum(gold,0,.075,.121,.092,.238);
+    held.drum(ivory,0,.211,.121,.1,.065);
+    held.box(ivory,0,.08,.021,.054,.15,.044);
+  } else if (cue === 'slate') {
+    held.box(ink,0,0,.045,.58,.313,.048);
+    for (let i=-2;i<3;i++) held.box(ivory,i*.106,.108,.073,.064,.057,.01,.32);
+    held.box(ivory,0,-.041,.071,.47,.018,.01);
+  } else if (cue === 'deal' || cue === 'reveal') {
+    held.box(ivory,0,.063,.046,.265,.333,.021);
+    for (let i=0;i<4;i++) held.box(ink,0,.16-i*.04,.06,.19,.011,.01);
+    held.drum(crimson,.06,-.033,.061,.045,.01,'z');
+  } else {
+    held.box(ink,0,-.083,0,.157,.16,.045);
+    held.box(role === 'courier'?gold:0x853c2a,0,-.267,0,.493,.314,.18);
+    for (const x of [-.156,.156]) held.box(ink,x,-.267,0,.035,.329,.186);
+  }
+  const prop = mount(limbs[1].hand,held,0,-.318,0);
+  // The conductor has already left the money on board.
+  prop.visible = ['toast','deal','reveal','slate','hail','board'].includes(cue);
+  const clapper = new Parts();
+  clapper.box(ink,.29,0,0,.58,.062,.053);
+  for (let i=0;i<5;i++) clapper.box(ivory,.06+i*.107,0,.031,.058,.058,.01,-.32);
+  const bar = cue === 'slate' ? mount(prop,clapper,-.29,.19,.047) : null;
+  function pose(t: number, walk: number, gesture: number) {
+    const phase = t*8.2, swing = Math.sin(phase)*walk;
+    skull.rotation.y = Math.sin(t*1.35)*.28 - .49*gesture;
+    skull.rotation.x = .18*gesture + .045*Math.cos(t*3);
+    root.position.y = .036*Math.abs(swing)+.006*Math.sin(t*3);
+    for (const {s,leg,knee,upper,hand} of limbs) {
+      leg.rotation.x = s*swing*.46;
+      knee.rotation.x = Math.max(0,s*Math.cos(phase))*.73*walk;
+      upper.rotation.x = -s*swing*.4;
+      hand.rotation.x = -.14;
+      if (s===1 && ['slate','toast','deal','reveal'].includes(cue)) {
+        upper.rotation.x -= .48 + .58*gesture;
+        hand.rotation.x -= .7 + .67*gesture;
+      }
+      if (s===-1) {
+        upper.rotation.x -= gesture*(cue==='hail'||cue==='miss'?2.63:1.04);
+        upper.rotation.z = -gesture*(.41+.21*Math.sin(t*10));
+        hand.rotation.x -= .25*gesture;
+      }
+    }
+    prop.rotation.x = -limbs[1].upper.rotation.x-limbs[1].hand.rotation.x;
+    if (bar) bar.rotation.z = .51*(1-ease((t-2.15)*6));
+  }
+  return {root,pose};
+}
+
+function vehicle(id: string, type: string, paint: number) {
+  const root = new T.Group();
+  if (type === 'tram') {
+    const b = new Parts();
+    b.box(crimson,0,.81,0,10.6,1.03,2.4);
+    b.box(ivory,0,2.14,0,10.6,1.66,2.4);
+    b.box(ink,0,3.04,0,10.32,.15,2.35);
+    for (let i=-4;i<=4;i++) {
+      if (i===1 || i===2) continue;
+      b.box(0x26374a,i*1.126,2.14,0,1.02,1.26,2.43);
+    }
+    // A cutaway into the passenger compartment. The case goes with the tram.
+    b.box(0x253447,1.66,2.14,1.21,2.17,1.26,.03);
+    b.box(0x843334,1.66,2.05,1.244,1.78,.67,.085);
+    b.box(0xbb4939,1.66,1.78,1.32,1.78,.12,.19);
+    for(const x of [.67,2.65]) b.drum(gold,x,2.13,1.31,.033,1.28);
+    for (const x of [-4.5,0,4.5]) {
+      b.box(ink,x,1.53,1.22,1.06,2.41,.03);
+      for (const side of [-1,1]) b.box(gold,x+side*.263,1.53,1.248,.484,2.31,.025);
+      for (const side of [-1,1]) b.box(0x304456,x+side*.263,1.79,1.27,.382,1.56,.025);
+    }
+    for (const x of [-3.61,-2.61,2.61,3.61]) b.drum(ink,x,.384,0,.384,1.97,'z');
+    for (const side of [-1,1]) {
+      b.box(0x253642,side*5.31,2.13,0,.04,1.31,2.35);
+      b.drum(ivory,5.34,.88,side*.82,.14,.08,'x');
+      b.box(ink,-2,3.56,side*.23,2.19,.067,.067,-.43);
+      b.box(ink,-2,4.42,side*.23,2.19,.067,.067,.43);
+    }
+    b.box(ink,-1,4.87,0,.12,.064,1.9);
+    mount(root,b);
+  } else {
+    // Geometry belongs to the city pool. Only tint a private copy.
+    const g = carGeometry(type).clone(), c = new T.Color(paint);
+    const {color,painted} = g.attributes;
+    for (let i=0;i<color.count;i++) if (painted.getX(i) === 1) color.setXYZ(i,c.r,c.g,c.b);
+    const shell = new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));
+    shell.castShadow = shell.receiveShadow = true;
+    root.add(shell);
+    const gear = fittings(id);
+    if (gear) { gear.position.y = TYPES[type].H; root.add(gear); }
+  }
+  return root;
+}
+
+function street(scene:T.Scene, snowy:boolean, tram:boolean) {
+  const b = new Parts();
+  b.box(snowy?0x9caab9:0x40394a,0,-.12,0,82,.2,36);
+  b.box(snowy?ivory:0x716374,0,-.04,5,80,.08,9);
+  for (let x=-25;x<26;x+=2) b.box(ivory,x,.002,.58,1.91,.04,.17);
+  for (const z of [-2.26,-.74]) {
+    b.box(tram?0xb4abab:ivory,0,-.015,z,80,.026,.067);
+    if (tram) b.box(ink,0,4.9,z,80,.029,.026);
+  }
+  const walls = [0x9a5845,0x645469,0x456372,0xc78258,0x816580];
+  for (let i=-5;i<=5;i++) {
+    const x=i*6, h=7+(i*i%4)*1.5;
+    b.box(walls[(i+5)%5],x,h/2,-10,5.96,h,6);
+    b.box(0x412f41,x,h,-9.95,6.1,.38,6.36);
+    b.box(0x282133,x,1.4,-6.94,1.43,2.8,.15);
+    for (const dx of [-2,0,2]) for (let j=0;j<h-1;j+=2.8) {
+      if (!dx&&!j) continue;
+      const y=j+1.6;
+      b.box((i+j+dx)%3>0?0xffbe6d:0x343043,x+dx,y,-6.96,.98,1.68,.17);
+      b.box(ink,x+dx,y,-6.856,.048,1.68,.056);
+      b.box(ivory,x+dx,y-.9,-6.83,1.23,.1,.33);
+    }
+    for (let j=-2;j<=2;j++) b.box(j%2?ivory:crimson,x+j*.5,2.86,-6.45,.5,.12,1.28);
+  }
+  for(const x of [-6.4,4.4,14.4]) {
+    b.drum(ink,x,2.16,.85,.084,4.32);
+    b.drum(ink,x,.468,.85,.19,.936,'y',.116);
+    b.drum(0xffdf8b,x,4.62,.85,.19,.61,'y',.323);
+    b.drum(ink,x,5.06,.85,.42,.3,'y',.047);
+  }
+  mount(scene,b);
+}
+
+let renderer:T.WebGLRenderer | undefined;
+export function project(id: string, title: string) {
+  const reel = reels[id];
+  if (!reel) return;
+  const [role,type,cue,paint] = reel;
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(33,1,.04,80);
+  scene.background = new T.Color(cue==='snow'?0xbacbdf:0xf9aa79);
+  scene.fog = new T.FogExp2(cue==='snow'?0xbacbdf:0xad706d,.047);
+  scene.add(new T.HemisphereLight(0xfff0ec,0xa79bbe,1.68));
+  const sun = new T.DirectionalLight(0xffd79c,2.32);
+  sun.position.set(6,9,3);
+  sun.castShadow = true;
+  Object.assign(sun.shadow.camera,{left:-7,right:7,bottom:-5,top:6,near:1,far:28});
+  sun.shadow.mapSize.set(1024,1024);
+  sun.shadow.normalBias=.018;
+  scene.add(sun);
+  street(scene,cue==='snow',type==='tram');
+  const lead = actor(role,cue), hero=vehicle(id,type,paint);
+  scene.add(lead.root,hero);
+  const convoy = cue==='rally'||cue==='chase'||cue==='reveal'||cue==='count';
+  const cars = convoy ? Array.from({length:cue==='count'?4:cue==='rally'?2:1},(_,i)=>{
+    const car = vehicle(id, id==='keg-almighty'?'van':cue==='chase'?'sedan':type,
+      id==='italian-job'?[ivory,0x2257c1][i]:cue==='chase'?ink:paint);
+    scene.add(car);
+    return car;
+  }):[];
+  const baggage = new Parts();
+  if (cue==='drop' && id==='moving-day') {
+    baggage.box(0x996430,0,.5,0,.55,.09,.55);
+    for(const x of [-.22,.22]) for(const z of [-.22,.22]) baggage.box(0x734424,x,z<0?.51:.25,z,.065,z<0?1.02:.5,.065);
+    baggage.box(0x996430,0,.9,-.22,.52,.21,.066);
+  } else {
+    baggage.box(0x76381f,0,.23,0,.73,.46,.24);
+    baggage.box(ink,0,.49,0,.24,.079,.049);
+    for(const x of [-.215,.215]) baggage.box(gold,x,.23,0,.044,.48,.255);
+  }
+  const bag = mount(scene,baggage);
+  bag.visible=['drop','case','miss','deal'].includes(cue);
+  const flakes = new Parts();
+  if(cue==='snow') for(let i=0;i<650;i++) flakes.box(ivory,Math.sin(i*353)*9,(i*1.311)%12,Math.cos(i*213)*6,.026,.039,.025);
+  const snow = cue==='snow'?mount(scene,flakes):null;
+  const frame = document.createElement('div'), label=document.createElement('span');
+  frame.className='job-film';
+  label.textContent=title;
+  const r = renderer ??= new T.WebGLRenderer({antialias:true,alpha:false});
+  r.shadowMap.enabled=true;
+  frame.append(r.domElement,label);
+  document.body.append(frame);
+  const start = performance.now(), still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let raf=0,last=-100,w=0,h=0;
+  function draw(now:number) {
+    const t=still?3.6:Math.min(8,(now-start)/1000);
+    if(t<8&&!still) raf=requestAnimationFrame(draw);
+    if(now-last<33 && t<8) return;
+    last=now;
+    const width=frame.clientWidth,height=frame.clientHeight;
+    if(!width||!height)return;
+    if(width!==w||height!==h){
+      w=width; h=height;
+      const ratio=Math.min(1.5,devicePixelRatio,1600/w);
+      r.setSize(w*ratio,h*ratio,false);
+      camera.aspect=w/h;
+      camera.updateProjectionMatrix();
+    }
+    const rush=['chase','count','rally','miss'].includes(cue), arrive=ease(t/2.6);
+    const departure=Math.max(0,t-(cue==='board'?5.41:3.34));
+    const pass=rush||cue==='board'?departure*ease(departure/1.76):0;
+    hero.position.set((arrive-1)*7+pass*6,0,-1.5);
+    if(cue==='snow'){
+      hero.rotation.y=.64*Math.sin(arrive*Math.PI);
+      snow!.position.set(.42*t,-.73*t,0);
+    }
+    cars.forEach((car,i)=>{
+      car.position.set(hero.position.x-(i+1)*5.45,0,cue==='reveal'?-1.5:-4.43);
+    });
+    const approach=ease(t/1.94),depart=cue==='board'?ease((t-3.5)/2):0;
+    lead.root.position.set(-1.28-(1-approach)*1.74+depart*1.28,0,1.76-depart*1.85);
+    lead.root.rotation.y=1.46-1.09*approach+depart*2.52;
+    lead.root.visible=depart<.97;
+    lead.pose(t,Math.sin(approach*Math.PI)+Math.sin(depart*Math.PI),ease((t-1.4)/.74)*(1-ease((t-4)/1.8)));
+    const fall=clamp((t-1.46)/.67);
+    bag.position.set(cue==='drop'?-.32+fall*1.4:cue==='miss'?hero.position.x+1.66:.32,
+      cue==='drop'?1.91*(1-fall*fall)+Math.abs(Math.sin((t-2.13)*12))*.24*fall*Math.exp(-4*Math.max(0,t-2.13)):cue==='miss'?1.84:0,
+      cue==='miss'?-.098:1.04);
+    bag.rotation.z=cue==='drop'?Math.PI*2*fall:0;
+    const narrow=Math.max(1,1.85/camera.aspect);
+    if(t<1.86){
+      camera.position.set(5-t*1.23,1.05+t*.58,8.26*narrow);
+      camera.lookAt(-1.57,1.23,0);
+    }else if(t<3.36){
+      if(cue==='drop'||cue==='case'||cue==='miss'){
+        camera.position.set(bag.position.x+1.47,1.32,bag.position.z+3.1*narrow);
+        camera.lookAt(bag.position.x,bag.position.y+.35,bag.position.z);
+      }else{
+        camera.position.set(-.42,1.51,3.93*narrow);
+        camera.lookAt(-1.2,1.37,1.71);
+      }
+    }else{
+      const wide=cue==='count'||cue==='rally', zoom=ease((t-3.36)/4.64);
+      camera.position.set(4.3-zoom*3,wide?5.7:2.24-zoom*.7,(wide?12:8.9-zoom*1.62)*narrow);
+      camera.lookAt(wide?-2.8:-.49,1.18,wide?-2:.53);
+    }
+    r.render(scene,camera);
+  }
+  function resize() { last = -100; cancelAnimationFrame(raf); draw(performance.now()); }
+  window.addEventListener('resize',resize);
+  draw(start);
+  return () => {
+    cancelAnimationFrame(raf);
+    window.removeEventListener('resize',resize);
+    frame.remove();
+    scene.traverse(obj=>{
+      if(obj instanceof T.Mesh){obj.geometry.dispose();obj.material.dispose();}
+    });
+    sun.shadow.dispose();
+    r.renderLists.dispose();
+  };
+}

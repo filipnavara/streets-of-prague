@@ -112,6 +112,8 @@ export interface Line {
 // A conversation: one line at a time at the bottom of the screen, E (or a tap) for the
 // next. Takes the keys while it's up, like the metro screen.
 export class Dialog {
+  private endFilm?: () => void;
+  private showing = 0;
   root: HTMLElement;
   lines: Line[] = [];
   done: (() => void) | null = null;
@@ -125,7 +127,11 @@ export class Dialog {
 
   get active() { return !this.root.hidden; }
 
-  play(lines: Line[]): Promise<void> {
+  play(lines: Line[], reel?: string, title = ''): Promise<void> {
+    const showing = ++this.showing;
+    if (reel) void import('./missionFilm.ts').then(({ project }) => {
+      if (this.active && this.showing === showing) this.endFilm = project(reel, title);
+    }).catch(error => console.warn('Mission preview unavailable', error));
     this.lines = [...lines];
     return new Promise((resolve) => {
       this.done = resolve;
@@ -140,6 +146,8 @@ export class Dialog {
   next() {
     const line = this.lines.shift();
     if (!line) {
+      this.endFilm?.();
+      this.endFilm = undefined;
       this.root.hidden = true;
       document.body.classList.remove('talking');
       this.done?.();

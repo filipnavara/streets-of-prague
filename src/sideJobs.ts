@@ -114,4 +114,4 @@ export const encounters: MissionDef[] = [
     2, 500, (_, [a, b]) => [board(a, 'Collect the visitor at {name}'), unload(b, 'Drop the tourist at {name}')]),
   chapter('old-acquaintance', 'Small World', stranger, 'Remember that briefcase? We remember you.',
     2, 1200, (_, [a, b]) => [drive(a, 'Pass the old meeting place at {name}'), call('You picked the wrong buyer.'), pursued(drive(b, 'Escape through {name}'), 'suv', 2)], ['last-delivery']),
-].map(job => ({ ...repeat(job), unprompted: 360, encounter: true }));
+].map(job => ({ ...repeat(job), brief: job.brief, unprompted: 360, encounter: true }));
