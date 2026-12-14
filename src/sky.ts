@@ -244,7 +244,7 @@ export class Sky {
     // Shop signs come on with the lamps; the lettered ones go off at half past eleven, the
     // bars' neon at half past two (each over a few minutes, not all at once in reality).
     const h = (sec / 3600) % 24, until = (end: number) => THREE.MathUtils.clamp((((end - h) % 24) + 24) % 24 < 18 ? 1 : 0, 0, 1);
-    SHOP_LIGHTS.value.set(this.dark * until(23.5), this.dark * until(2.5), 0, 0);
+    SHOP_LIGHTS.value.set(this.dark * until(23.5), this.dark * until(2.5), h, this.dark);
     // Puddles mirror the sky above.
     SKY_REF.value.copy(this.hemi.color).multiplyScalar(this.hemi.intensity * 0.06 * (1 - night * 0.8));
     // Cars mirror the street round them under the sky: its walls and trees, lit like the

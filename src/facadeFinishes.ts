@@ -13,6 +13,9 @@ export const SIGN_WORDS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA
   'KADEŘNICTVÍ', 'KOSMETIKA', 'ŠPERKY', 'CUKRÁRNA', 'PAPÍRNICTVÍ', 'VINOTÉKA', 'OPTIKA', 'TRAFIKA', 'GALERIE',
   'STAROŽITNOSTI', 'HRAČKY', 'ELEKTRO', 'MASÁŽE', 'OVOCE A ZELENINA', 'ZAHRADNICTVÍ'];
 export const FLOWER_BUCKETS = SIGN_WORDS.indexOf('KVĚTINY'), PRODUCE_CRATES = SIGN_WORDS.indexOf('OVOCE A ZELENINA');
+// A sign's lettering value (streetFacade.ts): its word, plus its own sign's slot in
+// shopSigns.ts's atlas times this (none: 0).
+export const SIGN_SLOT_STEP = 64;
 // Reading order of the two-column shop atlas, and the fascia for an inferred shop.
 export const STOCK_SIGNS = ['KNIHKUPECTVÍ', 'PEKAŘSTVÍ', 'KVĚTINY', 'KERAMIKA', 'KAVÁRNA', 'VINOTÉKA', 'MÓDA', 'LÉKÁRNA'].map(word => SIGN_WORDS.indexOf(word));
 export const SHOP_ROWS = STOCK_SIGNS.length / 2;

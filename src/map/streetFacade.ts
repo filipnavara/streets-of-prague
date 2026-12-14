@@ -6,7 +6,7 @@ import openings from './facadeOpenings.json' with {type: 'json'};
 import caps from './facadeCaps.json' with {type: 'json'};
 import { rainpipe } from './rainpipe.ts';
 import { balconyFurniture, balconyLayout, isLoggia } from './balcony.ts';
-import { SIGN_WORDS, STOCK_SIGNS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH } from '../facadeFinishes.ts';
+import { SIGN_WORDS, STOCK_SIGNS, FLOWER_BUCKETS, PRODUCE_CRATES, DISPLAY_HALF_WIDTH, SIGN_SLOT_STEP } from '../facadeFinishes.ts';
 import type { BuildingArrays } from '../contracts.ts';
 
 // Along, above foot, outward from wall, how much light reaches it (1 when left out), and on
@@ -648,17 +648,17 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
   // Each chalkboard's vertices, by its bay: first vertex and how many, a run for each of the
   // wall's triangles it was drawn in (signFalls.ts knocks one over by them).
   const boardRuns = new Map<number, number[]>();
-  // Ground-floor bays a mapped shop looks out of (mappedFrontages.ts: u, stock, word).
-  const displays = new Map<number,{ stock: number; word: number }>();
+  // Ground-floor bays a mapped shop looks out of (mappedFrontages.ts: u, stock, word, sign).
+  const displays = new Map<number,{ stock: number; word: number; sign: number }>();
   const shops=arrays.shops;
-  if (shops && style<=STYLE.baroque && bay>=1.8) for (let i=0;i+2<shops.length;i+=3) {
+  if (shops && style<=STYLE.baroque && bay>=1.8) for (let i=0;i+3<shops.length;i+=4) {
     const u=shops[i], j=Math.floor(u/bay);
     const neighbour = u/bay-j>.5 ? 1 : -1;
     for (const k of [j,j+neighbour,j-neighbour]) {
       if (k<0 || k>=bays || Math.abs((k+.5)*bay-u)>4 || displays.has(k)) continue;
       const layer=streetModule(w,k,0,bays);
       if (F_DOOR.includes(layer) && !SHOPFRONTS.has(layer)) continue;
-      displays.set(k,{ stock: shops[i+1], word: shops[i+2] }); break;
+      displays.set(k,{ stock: shops[i+1], word: shops[i+2], sign: shops[i+3] }); break;
     }
   }
   // Where in a bay the shaders find lettering u (0–1) of a projecting sign: the inverse of
@@ -872,11 +872,15 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
         // shop names its own trade, and the other bay of its room stays plain.
         const mapped = !row ? displays.get(j) : undefined;
         const neighbour = shop ? displays.get(j % 2 ? j - 1 : j + 1) : undefined;
-        const sign = shop && (mapped ? mapped.word >= 0
+        const sign = shop && (mapped ? mapped.word >= 0 || mapped.sign > 0
           : !neighbour && (j % 2 === 0 || !SHOPFRONTS.has(moduleAt(j-1,0))));
         const room = mapped ?? neighbour;
         const stock = room && room.stock >= 0 ? room.stock : Math.floor(pick(seed, group, 9) * STOCK_SIGNS.length);
         const trade = mapped ? mapped.word : STOCK_SIGNS[stock];
+        // What a sign is lettered with (the shaders' signWord and signSlot): the trade's word,
+        // and with the shop's own sign from shopSigns.ts, that sign's slot times SIGN_SLOT_STEP
+        // over it (a trade without a word as SIGN_SLOT_STEP - 1).
+        const lettering = mapped && mapped.sign > 0 ? mapped.sign * SIGN_SLOT_STEP + (trade < 0 ? SIGN_SLOT_STEP - 1 : trade) : trade;
         const furnishing = pick(seed, j, 20 + row);
         const key = layer * 4 + Number(!!row) * 2 + Number(awning);
         let shape = shapes.get(key);
@@ -891,7 +895,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           const paint = kind === NAME_STRIP ? NAME_PAINT : kind in UTILITY_PAINT ? UTILITY_PAINT[kind] : kind === S.shopPaint || kind === S.shopSign ? finish?.[0] : kind === S.canvas ? finish?.[1] : undefined;
           const pane = kind === FURNISHED_PANE;
           const surface = pane ? S.glass : (kind === S.shopSign && !sign) || kind === NAME_STRIP || kind in UTILITY_PAINT ? S.shopPaint : kind;
-          const finishValue = pane ? furnishing : surface === S.shopSign ? trade
+          const finishValue = pane ? furnishing : surface === S.shopSign ? lettering
             : surface === S.display ? stock + 1 : undefined;
           emit([l, m, r].map(([x, y, z, light]) => [dx + x, bottom + y, z, light]), layer === 113 ? 41 : layer, ao, surface, paint, finishValue);
         }
@@ -949,7 +953,7 @@ export function buildStreetWall(arrays: Pick<BuildingArrays, 'position' | 'color
           // As high as the ground storey allows, under the first floor's sills.
           const low = h - .5;
           if (low > 2.5) for (const [poly, kind, ao] of projectingSign(j * bay + .14, low)) {
-            emit(poly.map(([x, y, z, light, u]) => [x, bottom + y, z, light, u]), layer, ao, kind, kind === S.iron ? undefined : finish?.[0], kind === S.shopSign ? trade : undefined);
+            emit(poly.map(([x, y, z, light, u]) => [x, bottom + y, z, light, u]), layer, ao, kind, kind === S.iron ? undefined : finish?.[0], kind === S.shopSign ? lettering : undefined);
           }
         }
         if (openings[layer]?.length) modeled = true;

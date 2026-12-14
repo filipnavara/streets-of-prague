@@ -1,5 +1,6 @@
 import { SIGN_WORDS } from './facadeFinishes.ts';
 import { RayGrid, type WallBox } from './rayGrid.ts';
+import { acquire } from './shopSigns.ts';
 
 
 // What a trade from pipeline/build_shops.py looks like in its window: `stock`, the picture
@@ -28,7 +29,8 @@ const PATIENCE = 4000;
 // Memorial plaques come the same way, from street-furniture.json's "plaques"
 // (pipeline/build_street_furniture.py).
 export class MappedFrontages {
-  private rays = new RayGrid<{ stock: number; word: number }>();
+  // `name`: OSM's name for the shop ('' none), `closes`: the hour it closes (-1 not known).
+  private rays = new RayGrid<{ stock: number; word: number; name: string; closes: number }>();
   private plaques = new RayGrid<true>(12);
   // Resolves when the file has been read, has failed, or PATIENCE has passed.
   readonly ready: Promise<void>;
@@ -47,17 +49,18 @@ export class MappedFrontages {
   }
 
   private read(d: unknown) {
-    const { trades, shops } = (d ?? {}) as { trades?: unknown; shops?: unknown };
+    const { trades, shops, names } = (d ?? {}) as { trades?: unknown; shops?: unknown; names?: unknown };
     if (!Array.isArray(trades) || !Array.isArray(shops)) return;
+    const named = Array.isArray(names) ? names.map(n => String(n).replace(/\s+/g, ' ').trim()) : [];
     const looks = trades.map(name => {
       const t = TRADES[String(name)] ?? {};
       return { stock: t.stock ?? -1, word: t.word ? SIGN_WORDS.indexOf(t.word) : -1 };
     });
     for (const row of shops) {
       if (!Array.isArray(row)) continue;
-      const [sx, sy, px, py, trade] = row as number[];
+      const [sx, sy, px, py, trade, name = -1, closes = -1] = row as number[];
       const look = looks[trade];
-      if (look) this.rays.add(sx, sy, px, py, look);
+      if (look) this.rays.add(sx, sy, px, py, { ...look, name: named[name] ?? '', closes });
     }
   }
 
@@ -70,12 +73,14 @@ export class MappedFrontages {
     }
     return NaN;
   }
-  // [along the wall's facade u, stock, word] for each mapped shop whose ray meets this wall.
+  // [along the wall's facade u, stock, word, sign] for each mapped shop whose ray meets this
+  // wall: `sign`, the shop's own sign in shopSigns.ts's atlas (0 none). Each sign is held
+  // until the wall gives it back (release in shopSigns.ts).
   onWall(w: WallBox, pos: Float32Array, facade: Float32Array) {
     const hits: number[] = [];
     for (const { x, z, data } of this.rays.hits(w)) {
       const u = this.along(x, z, pos, facade);
-      if (Number.isFinite(u)) hits.push(u, data.stock, data.word);
+      if (Number.isFinite(u)) hits.push(u, data.stock, data.word, acquire(data.name, data.word, data.closes));
     }
     return new Float32Array(hits);
   }

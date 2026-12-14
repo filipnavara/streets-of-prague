@@ -791,7 +791,8 @@ export const LEAF_VARY = { value: 1.3 };
 // Lit windows at night: the share of them (0 by day).
 export const WINDOWS = { value: 0 };
 // Shop signs after dark (0 by day): x the lettered signs, lit till half past eleven; y the
-// neon of bars, pubs and cafés, lit till half past two in the morning (sky.ts).
+// neon of bars, pubs and cafés, lit till half past two in the morning; z the hour of the day;
+// w how dark it is, for the signs that know when their shop closes (sky.ts).
 export const SHOP_LIGHTS = { value: new THREE.Vector4(0, 0, 0, 0) };
 
 export const CUTAWAY = { value: new THREE.Vector4(0, 0, 0, 0) };

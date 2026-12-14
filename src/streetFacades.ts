@@ -6,6 +6,7 @@ import type { StreetPlates } from './streetPlates.ts';
 import { mirrored } from './mirror.ts';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { MappedFrontages } from './mappedFrontages.ts';
+import { release as releaseSign } from './shopSigns.ts';
 import { HouseNumbers } from './houseNumbers.ts';
 import { plaqueMesh } from './plaques.ts';
 import { signFalls } from './signFalls.ts';
@@ -15,7 +16,7 @@ import { DISPLAY_HALF_WIDTH, DISPLAY_DEPTH } from './facadeFinishes.ts';
 // How far off walls get their depth, and how many of the nearest do, are the tier's
 // (STREET_QUALITY.wallReach and walls); one that has it keeps it 8 m further.
 interface Source { base: THREE.Mesh; groups: Uint32Array; box: readonly number[]; walls?: Wall[]; index?: THREE.BufferAttribute }
-interface Wall { src: Source; tris: Uint32Array; x0: number; x1: number; z0: number; z1: number; y0: number; y1: number; nx: number; nz: number; mesh?: THREE.Mesh; flights?: Flight[]; displays?: THREE.Mesh[]; pending?: boolean; cancel?: () => void; empty?: boolean; retry?: number }
+interface Wall { src: Source; tris: Uint32Array; x0: number; x1: number; z0: number; z1: number; y0: number; y1: number; nx: number; nz: number; mesh?: THREE.Mesh; flights?: Flight[]; displays?: THREE.Mesh[]; signs?: number[]; pending?: boolean; cancel?: () => void; empty?: boolean; retry?: number }
 // The steps up to a raised doorway (FacadeGeometry.steps) in the game's x and y: from the
 // foot at a, along the wall to b and out by o; the key of each cell of FLIGHT_CELL it
 // touches.
@@ -165,7 +166,13 @@ export class StreetFacades {
     for (const w of src.walls || []) { this.wanted.delete(w); w.cancel?.(); this.remove(w); }
     this.sources.delete(base); this.dirty = true;
   }
+  // Gives back the shop signs a wall held (shopSigns.ts).
+  private giveSigns(w: Wall) {
+    for (const s of w.signs ?? []) releaseSign(s);
+    w.signs = undefined;
+  }
   private remove(w: Wall) {
+    this.giveSigns(w);
     if (!w.mesh) return;
     this.plates?.remove(w.mesh);
     this.numbers?.remove(w.mesh);
@@ -217,15 +224,20 @@ export class StreetFacades {
       w.pending = true; this.running++;
       this.refoot(w);
       const wall = copyWall(w);
-      const data = { ...wall, shops: this.frontages.onWall(w, wall.position, wall.facade), plaques: this.frontages.plaquesOnWall(w, wall.position, wall.facade) };
+      this.giveSigns(w);
+      const shops = this.frontages.onWall(w, wall.position, wall.facade);
+      // (The shops' own signs are held while the wall stands: given back in giveSigns().)
+      for (let i = 3; i < shops.length; i += 4) if (shops[i] > 0) (w.signs ??= []).push(shops[i]);
+      const data = { ...wall, shops, plaques: this.frontages.plaquesOnWall(w, wall.position, wall.facade) };
       const job = this.workers.submit('streetFacade', data, Object.values(data).map(a => a.buffer), 'optional');
       let cancelled = false;
       w.cancel = () => { cancelled = true; job.cancel(); };
       job.promise.then(result => {
-        if (cancelled || !this.wanted.has(w)) return;
-        if (!result) { w.empty = true; this.dirty = true; return; }
+        if (cancelled || !this.wanted.has(w)) { if (!w.mesh) this.giveSigns(w); return; }
+        if (!result) { this.giveSigns(w); w.empty = true; this.dirty = true; return; }
         this.show(w, result);
       }).catch(() => {
+        if (!w.mesh) this.giveSigns(w);
         if (!cancelled && this.wanted.has(w)) { w.retry = performance.now() + 5000; this.retryAt = Math.min(this.retryAt, w.retry); }
       }).finally(() => { w.pending = false; w.cancel = undefined; this.running--; if (cancelled && this.wanted.has(w)) this.dirty = true; this.pump(); });
     }

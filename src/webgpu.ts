@@ -17,6 +17,7 @@ import {
   dFdx, dFdy, cross, sign, atan,
 } from 'three/tsl';
 import { PAINT_ON_SETTS } from './laying.ts';
+import { setSignRenderer } from './shopSigns.ts';
 import { GRASS_SEASON, WOOD_SEASON, FIELD_SEASON, HEDGE_SEASON, BED_SEASON } from './groundSeason.ts';
 import { setPatterned, setHeld, HOLD_PX, SKY_REF, GRIT, GRIT_M, LAMP_MIRROR, SEASON } from './shading.ts';
 import type { RasterGroundInput } from './shading.ts';
@@ -1002,6 +1003,8 @@ const toneCurve = Fn(([color, exposure]: N[]) => {
 export const SEND_CHANGED_MATRICES = { value: true };
 
 export function configureRenderer(renderer: WebGPURenderer) {
+  // Shops' own signs are drawn and copied into their atlas as walls are built (shopSigns.ts).
+  setSignRenderer(renderer as never);
   const library = renderer.library as any;
   const fromMaterial = library.fromMaterial.bind(library);
   library.fromMaterial = (legacy: THREE.Material) => {

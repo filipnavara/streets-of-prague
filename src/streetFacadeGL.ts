@@ -3,7 +3,7 @@
 // lighting and shadows. Only the nearby replacement meshes use this program.
 import { streetFacadeMaterial as material } from './streetFacades.ts';
 import { F_SURFACE as S, FACADE_ATLAS, FACADE_GLSL, FACADE_ON, STREET_FACADE, FLOWERS } from './facades.ts';
-import { facadeFinishes, shopReady, shopTexture, SIGN_WORDS, STOCK_GLSL, STOCK_METRES } from './facadeFinishes.ts';
+import { facadeFinishes, shopReady, shopTexture, SIGN_WORDS, SIGN_SLOT_STEP, STOCK_GLSL, STOCK_METRES } from './facadeFinishes.ts';
 import { BARE, CUTAWAY, NOISE, NOISE_GLSL, SKY_LEAST, SKY_REF, WET, WINDOWS } from './shading.ts';
 import { KINDS, STRIPS, STRIPS_ON } from './reflections.ts';
 import { lampLit } from './lamps.ts';
@@ -89,7 +89,7 @@ const paint = `
   if (kind == ${S.shopPaint}. && abs(vDetail.w - ${FLOWERS}.) < .5) wall = mix(wall, vec3(.20, .15, .11), uBare);
   if (kind == ${S.shopSign}.) {
     vec2 at = vec2(clamp(.5 + (.5 - fract(f.x / bay)) * 1.55, .004, .996),
-                   (${SIGN_WORDS.length - 1}. - floor(vDetail.w) + fract(vDetail.w)) / ${SIGN_WORDS.length}.);
+                   (${SIGN_WORDS.length - 1}. - mod(floor(vDetail.w), ${SIGN_SLOT_STEP}.) + fract(vDetail.w)) / ${SIGN_WORDS.length}.);
     wall = mix(diffuseColor.rgb, vec3(.81,.72,.53), texture(uShopSigns, at).r);
   }
   if (kind == ${S.brass}.) wall = vec3(.131, .102, .064);

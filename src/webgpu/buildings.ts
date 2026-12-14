@@ -10,7 +10,8 @@ import {
   materialColor, materialEmissive, materialReference, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, cameraWorldMatrix, positionViewDirection, normalView, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
 import { passageAtlas } from '../passageMaterial.ts';
-import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES } from '../facadeFinishes.ts';
+import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES, SIGN_SLOT_STEP } from '../facadeFinishes.ts';
+import { signAtlas, ATLAS, SLOT, INFO, SIGN_LEVELS } from '../shopSigns.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
 import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
@@ -912,10 +913,44 @@ function shopInterior(f: N, eye: N, normal: N) {
   return mix(lining, stock, rear).mul(mix(.68, mix(.07, .6, open), night));
 }
 const uBareBox = follow(BARE);
+// A sign's lettering value (streetFacade.ts): the trade's word, and the slot of the shop's
+// own sign in shopSigns.ts's atlas (0: none, lettered with the word).
+const signWord = (w: N) => mod(floor(w), SIGN_SLOT_STEP);
+const signSlot = (w: N) => floor(floor(w).div(SIGN_SLOT_STEP));
+// Where in a sign the pixel is: `u` across it (0-1, as the word mask has it), `light` up
+// it; and their change across the pixel, taken where every pixel runs (WGSL).
+function signPlace(f: N, w: N) {
+  const bay = f.z.div(fBays(f));
+  const at: N = vec2(clamp(float(.5).sub(fract(f.x.div(bay))).mul(1.55).add(.5), .004, .996), fract(w)).toVar();
+  return { at, dx: dFdx(at).toVar(), dy: dFdy(at).toVar() };
+}
+const signTexture = texture(signAtlas);
+// The atlas's level for a sign seen this size, no finer than the slot's smallest copy;
+// `blur` more levels for a glow.
+const signLevel = (dx: N, dy: N, blur = 0) => {
+  const gx = vec2(dx.x.mul(SLOT[0]), dx.y.mul(SLOT[1] / 2)), gy = vec2(dy.x.mul(SLOT[0]), dy.y.mul(SLOT[1] / 2));
+  return clamp(max(length(gx), length(gy)).max(1e-6).log2().add(blur), 0, SIGN_LEVELS - 1);
+};
+// The sign in `slot` at `at`: its upper half (0) as by day, its lower half (1) what lights.
+function signSample(slot: N, at: N, half: number, level: N) {
+  const col = mod(slot, ATLAS / SLOT[0]), row = floor(slot.div(ATLAS / SLOT[0]));
+  const x = col.mul(SLOT[0]).add(clamp(at.x, (INFO + 4) / SLOT[0], 1 - 2 / SLOT[0]).mul(SLOT[0]));
+  const y = row.mul(SLOT[1]).add(half * SLOT[1] / 2).add(float(1).sub(clamp(at.y, .03, .97)).mul(SLOT[1] / 2));
+  return signTexture.sample(vec2(x, y).div(ATLAS)).level(level);
+}
+// The hour the sign's shop closes (shopSigns.ts writes it times 5 in the slot's first
+// columns, in sRGB).
+function closesAt(slot: N) {
+  const col = mod(slot, ATLAS / SLOT[0]), row = floor(slot.div(ATLAS / SLOT[0]));
+  const r = signTexture.sample(vec2(col.mul(SLOT[0]).add(1.5), row.mul(SLOT[1]).add(SLOT[1] / 4)).div(ATLAS)).level(float(0)).r;
+  const srgb = select(r.lessThan(.0031308), r.mul(12.92), pow(r, float(1 / 2.4)).mul(1.055).sub(.055));
+  return srgb.mul(255 / 5);
+}
 const streetWallColor = Fn(() => {
   const f: N = facadeAttr().toVar(), info: N = attribute('detail', 'vec4');
   const kind = floor(info.z.add(.5)), layer = floor(info.x.add(.5));
   const dx: N = dFdx(f).toVar(), dy: N = dFdy(f).toVar();
+  const lettered = signPlace(f, info.w);
   const footprint = length(abs(dx.xy).add(abs(dy.xy)));
   const base: N = vec3(materialColor).mul(vertexColor().rgb);
   const wall: N = facadeModules(base, f, fBays(f), dx, dy, layer).toVar();
@@ -958,10 +993,15 @@ const streetWallColor = Fn(() => {
   // A window box's plants (FLOWERS) are gone to bare earth while the trees are bare.
   If(kind.equal(S.shopPaint).and(abs(info.w.sub(FLOWERS)).lessThan(.5)), () => { wall.assign(mix(wall, vec3(.20, .15, .11), uBareBox)); });
   If(kind.equal(S.shopSign), () => {
-    const u = clamp(float(.5).sub(fract(f.x.div(bay))).mul(1.55).add(.5), .004, .996);
-    const v = float(SIGN_WORDS.length - 1).sub(floor(info.w)).add(fract(info.w)).div(SIGN_WORDS.length);
-    const ink = texture(facadeFinishes.signs!, vec2(u, v)).r;
-    wall.assign(mix(base, vec3(.81, .72, .53), ink));
+    const slot = signSlot(info.w);
+    If(slot.greaterThan(.5), () => {
+      wall.assign(signSample(slot, lettered.at, 0, signLevel(lettered.dx, lettered.dy)).rgb);
+    }).Else(() => {
+      const u = clamp(float(.5).sub(fract(f.x.div(bay))).mul(1.55).add(.5), .004, .996);
+      const v = float(SIGN_WORDS.length - 1).sub(signWord(info.w)).add(fract(info.w)).div(SIGN_WORDS.length);
+      const ink = texture(facadeFinishes.signs!, vec2(u, v)).r;
+      wall.assign(mix(base, vec3(.81, .72, .53), ink));
+    });
   });
   If(kind.equal(S.brass), () => { wall.assign(vec3(.131, .102, .064)); });
   If(kind.equal(S.display).and(uShopReady.greaterThan(.5)), () => {
@@ -1027,10 +1067,20 @@ const streetGlassLight = Fn(() => {
   const info: N = attribute('detail', 'vec4'), sf: N = facadeAttr();
   const signBay = sf.z.div(fBays(sf));
   const signAt: N = vec2(clamp(float(.5).sub(fract(sf.x.div(signBay))).mul(1.55).add(.5), .004, .996),
-    float(SIGN_WORDS.length - 1).sub(floor(info.w)).add(fract(info.w)).div(SIGN_WORDS.length)).toVar();
+    float(SIGN_WORDS.length - 1).sub(signWord(info.w)).add(fract(info.w)).div(SIGN_WORDS.length)).toVar();
   const signDx: N = dFdx(signAt).toVar(), signDy: N = dFdy(signAt).toVar();
-  If(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(uShopLights.x.add(uShopLights.y).greaterThan(.001)), () => {
-    const style = signStyle(floor(info.w));
+  const own = signPlace(sf, info.w);
+  // A shop's own sign (shopSigns.ts) lights what its lower half says, while the shop is
+  // open: till the hour it closes (after midnight counted on from 24).
+  If(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(signSlot(info.w).greaterThan(.5)).and(uShopLights.w.greaterThan(.001)), () => {
+    const slot = signSlot(info.w), level = signLevel(own.dx, own.dy);
+    const hour = select(uShopLights.z.lessThan(6), uShopLights.z.add(24), uShopLights.z);
+    const open = uShopLights.w.mul(step(hour, closesAt(slot)));
+    const day = signSample(slot, own.at, 0, level).rgb;
+    const lit = signSample(slot, own.at, 1, level).r, glow = signSample(slot, own.at, 1, signLevel(own.dx, own.dy, 3.5)).r;
+    result.assign(day.mul(lit.mul(2.2).add(glow.mul(1.0))).mul(open));
+  }).ElseIf(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(uShopLights.x.add(uShopLights.y).greaterThan(.001)), () => {
+    const style = signStyle(signWord(info.w));
     const colour = vec3(SIGN_COLOURS[0][0], SIGN_COLOURS[0][1], SIGN_COLOURS[0][2]).toVar();
     for (let k = 1; k < SIGN_COLOURS.length; k++) If(style.equal(k), () => { colour.assign(vec3(SIGN_COLOURS[k][0], SIGN_COLOURS[k][1], SIGN_COLOURS[k][2])); });
     const neon = style.greaterThan(.5).and(style.lessThan(5.5));

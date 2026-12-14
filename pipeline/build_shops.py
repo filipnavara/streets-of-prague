@@ -9,9 +9,12 @@ ground-floor bay it crosses into a shopfront, with the trade's stock in the wind
 its word on the fascia (src/mappedFrontages.ts, src/map/streetFacade.ts). OSM says
 nothing about the window itself: which bay, how wide, the sign are the game's.
 
-shops.json: {"trades": [name, ...], "shops": [[sx, sy, px, py, trade], ...]}, in the
-area's local metres (+x east, +y north): the nearest point of the shop's street, the
-shop's own point, and an index into "trades". Trades are by name so the game's table
+shops.json: {"trades": [name, ...], "names": [name, ...], "shops": [[sx, sy, px, py,
+trade, name, closes], ...]}, in the area's local metres (+x east, +y north): the nearest
+point of the shop's street, the shop's own point, an index into "trades", an index into
+"names" (OSM's `name`, else its `brand`; -1 for none), and the hour it closes on a
+weekday, from `opening_hours` (past midnight as 24 and more, 48 for always open, -1 not
+known; closes_at). The game letters the shop's sign with its name. Trades are by name so the game's table
 (TRADES in src/mappedFrontages.ts) can't drift out of step with this file's order.
 The street is the one in `addr:street` when it runs within 25 m, otherwise the nearest
 street within 20 m. Shops tagged on another `level` (upstairs, in a basement) are left
@@ -25,6 +28,7 @@ extract. Without the osmium command-line tool it reads the files with pyosmium
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -107,6 +111,22 @@ def features(pbf, keys):
     return (_osmium_cli if shutil.which("osmium") else _pyosmium)(pbf, keys)
 
 
+def closes_at(hours):
+    """The latest hour a shop closes on any day of `opening_hours`: past midnight as 24 and
+    more, 48 for 24/7, -1 when it can't tell. (Only the times are read, not which days.)"""
+    if not hours:
+        return -1
+    if "24/7" in hours:
+        return 48
+    latest = -1
+    for a, b, c, d in re.findall(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", hours):
+        start, end = int(a) + int(b) / 60, int(c) + int(d) / 60
+        if end <= start:
+            end += 24
+        latest = max(latest, end)
+    return round(latest, 2)
+
+
 def ground_floor(tags):
     level = tags.get("level", "0").split(";")[0].strip()
     try:
@@ -176,7 +196,7 @@ def shops(area):
             names.append(tags.get("name"))
     tree = STRtree(lines)
 
-    trades, found, kinds, skipped = [], [], Counter(), Counter()
+    trades, signs, found, kinds, skipped = [], {}, [], Counter(), Counter()
     for tags, g in features(pois, ["shop", "amenity"]):
         amenity, shop = tags.get("amenity"), tags.get("shop")
         if amenity not in AMENITIES and (not shop or shop in NOT_SHOPS):
@@ -207,12 +227,16 @@ def shops(area):
         trade = TRADE.get(amenity if amenity in AMENITIES else shop, "shop")
         if trade not in trades:
             trades.append(trade)
-        found.append([round(foot.x, 1), round(foot.y, 1), round(p.x, 1), round(p.y, 1), trades.index(trade)])
+        name = (tags.get("name") or tags.get("brand") or "").strip()
+        named = signs.setdefault(name, len(signs)) if name else -1
+        found.append([round(foot.x, 1), round(foot.y, 1), round(p.x, 1), round(p.y, 1), trades.index(trade), named,
+                      closes_at(tags.get("opening_hours"))])
         kinds[trade] += 1
     found.sort()
     print(f"{len(found)} shops:", ", ".join(f"{k} {v}" for k, v in kinds.most_common()))
     print("left out:", ", ".join(f"{k} {v}" for k, v in skipped.most_common()) or "none")
-    return {"trades": trades, "shops": found}
+    print(f"{sum(r[5] >= 0 for r in found)} named, {sum(r[6] >= 0 for r in found)} with opening hours")
+    return {"trades": trades, "names": list(signs), "shops": found}
 
 
 if __name__ == "__main__":

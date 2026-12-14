@@ -771,9 +771,18 @@ stay lit after dark. Where OpenStreetMap has a shop, café, restaurant or pub on
 ground floor, the bay in front of it becomes a shopfront with a Czech word for its
 trade on the fascia (KAVÁRNA, LÉKÁRNA, POTRAVINY …) and matching stock when artwork
 exists for that trade (`pipeline/build_shops.py` → `shops.json`,
-`src/mappedFrontages.ts`; 11,244 in `praha`). Other bays are inferred as before. A
-map without the file has only inferred shops. The words are generic: no shop names
-or brands. The stock and joinery are imagined for the game. Pharmacies, pubs, restaurants,
+`src/mappedFrontages.ts`; 11,374 in `praha`). Other bays are inferred as before. A
+map without the file has only inferred shops. On WebGPU a mapped shop's fascia and
+projecting sign carry its own name from OpenStreetMap (`name`, else `brand`; 10,499 of
+them in `praha`), drawn once on a canvas as a painted board, a plastic lightbox, a neon,
+lit channel letters or an exchange office's yellow box (`src/shopSigns.ts`), chosen by
+the trade and the name, and copied into a slot of a 2048 × 2048 atlas with its mip
+levels. A slot is shared by every shop of that name and trade, held while a wall uses it
+and reused oldest first; when the 63 slots are taken, and on WebGL, the sign keeps its
+trade's word. After dark such a sign lights what its template says (the box, the letters,
+the tube) until the hour the shop closes, from `opening_hours` (`closes_at` in
+`build_shops.py`; a guess by trade where OSM has none, `closingHour`). The stock and
+joinery are imagined for the game. Pharmacies, pubs, restaurants,
 cafés, banks and exchange offices, and about half the other mapped shops with a word,
 also hang a sign out from the wall at the edge of their bay, lettered with the same word
 on both faces (`projectingSign` in `src/map/streetFacade.ts`). After dark the shops
