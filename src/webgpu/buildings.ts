@@ -21,6 +21,8 @@ import { DOME } from '../sky.ts';
 import { CLOSE_RELIEF } from '../streetSurface.ts';
 
 const uZenith: N = followColor(DOME.zenith), uHorizon: N = followColor(DOME.horizon);
+// The street-level finish of plaster and bare walls (High and Ultra).
+const uCloseRelief: N = follow(CLOSE_RELIEF);
 // Which way the sun (or at night the moon) stands, for the relief of the roofs' tiles and seams.
 const uSunDir: N = (() => {
   const u = uniform(SUN_DIR.value.clone()).setGroup(renderGroup);
@@ -443,11 +445,59 @@ function facadeWalls(c: N, f: N, bayWidth: N, fWidth: N) {
   return mix(w, w.mul(1.08), float(1).sub(m).mul(step(0.92, storey)).mul(upper).mul(d));
 }
 
+// The plaster scan (street-plaster.webp, two metres square: r its shade, gb its slope) for
+// the walls of buildings-procedural, a flat grey until it has loaded.
+const plasterStandIn = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+plasterStandIn.wrapS = plasterStandIn.wrapT = THREE.RepeatWrapping; plasterStandIn.needsUpdate = true;
+const plasterMap = texture(plasterStandIn).onRenderUpdate(() => { plasterMap.value = facadeFinishes.plaster ?? plasterStandIn; });
+
+// A party wall or another wall without windows, seen from the street: the plaster's own
+// grain, patches where it was mended in a smoother, paler coat (trowelled in rough
+// rectangles), and near the foot, where the damp gets in, the odd place where it has come
+// away and the brick shows. (High and Ultra; from further off, the plain plaster.) `fdx`,
+// `fdy`: the facade attribute's derivatives, for the scan's mipmaps.
+const BRICK = [.29, .077] as const, MEND = [1.3, .9] as const;
+function bareWall(c0: N, f: N, fWidth: N, fdx: N, fdy: N) {
+  const c = c0.mul(vnoise(f.xy.mul(vec2(0.9, 0.6))).mul(0.06).add(0.77)).toVar();
+  If(uCloseRelief.greaterThan(.5).and(fWidth.lessThan(.11)), () => {
+    const near = fade(fWidth, .15), seed = fract(f.w).mul(97);
+    const scan = plasterMap.sample(f.xy.mul(.5)).grad(fdx.xy.mul(.5), fdy.xy.mul(.5)).r.sub(.5);
+    // Mended patches: whole cells of a coarse grid picked by a broad noise, so their
+    // edges run straight; the edge itself a fine dark line.
+    // (Each course of cells shifted and stretched by its own amount, so they don't line up
+    // in a grid; the scan roughens the edge.)
+    const course = floor(f.y.div(MEND[1])), stretch = hash12(vec2(course, seed)).mul(1.4).add(.6);
+    const cell: N = vec2(f.x.div(stretch.mul(MEND[0])).add(hash12(vec2(seed, course))), f.y.div(MEND[1])), inCell: N = fract(cell);
+    const mended = step(.68, vnoise(floor(cell).mul(.61).add(seed)));
+    const edge = min(min(inCell.x, inCell.x.oneMinus()).mul(stretch.mul(MEND[0])), min(inCell.y, inCell.y.oneMinus()).mul(MEND[1])).add(scan.mul(.25));
+    const seam = float(1).sub(smoothstep(.004, fWidth.mul(.8).add(.008), edge)).mul(mended);
+    c.mulAssign(float(1).add(scan.mul(mix(2.2, .9, mended)).mul(near)));
+    c.assign(mix(c, vec3(luma(c)).mul(vec3(1.05, 1.06, 1.08)), mended.mul(.45).mul(near)));
+    c.mulAssign(float(1).sub(seam.mul(.12).mul(near)));
+    // (The bare places' noise changes about 1.2 of its units a metre; the scan roughens
+    // their outline.)
+    const bare = vnoise(f.xy.mul(vec2(1.1, 1.5)).add(seed.add(7))).add(scan.mul(2.5)), bareAa = fWidth.mul(1.2).add(.002);
+    const at = mix(.8, 1.2, smoothstep(.5, 1.8, f.y));
+    const shown = smoothstep(at.sub(bareAa), at.add(bareAa), bare).mul(near);
+    // The broken edge of the coat: a dark rim where it is thick and dirty.
+    const rim = smoothstep(at.sub(.04), at.sub(bareAa), bare).mul(float(1).sub(shown)).mul(near);
+    const b = blocks(f.xy, float(BRICK[0]), float(BRICK[1]));
+    const joint = float(1).sub(smoothstep(.004, fWidth.mul(.7).add(.008), b.x));
+    const brick = mix(vec3(.37, .19, .12), vec3(.44, .27, .17), b.y).mul(scan.mul(1.6).add(1));
+    const wall = mix(brick, vec3(.40, .38, .34), joint);
+    c.assign(mix(c.mul(float(1).sub(rim.mul(.3))), wall, shown));
+  });
+  return c;
+}
+
 function grime(c0: N, f: N, fWidth: N) {
   const seed = fract(f.w).mul(97);
   const c = c0.mul(fbm2(vec2(f.x.mul(0.1).add(seed), f.y.mul(0.07))).mul(0.34).add(0.76)).toVar();
-  const streak = fbm2(vec2(f.x.mul(1.8).add(seed), f.y.mul(0.12)));
-  c.mulAssign(float(1).sub(smoothstep(0.5, 0.8, streak).mul(0.28).mul(fade(fWidth, 0.4))));
+  // Rain streaks: narrow, a hand's width to a few dozen centimetres, each running a few
+  // metres down from where the water spilled and fading out.
+  const streak = vnoise(vec2(f.x.mul(3.4).add(seed), f.y.mul(0.09)));
+  const run = smoothstep(0.35, 0.75, vnoise(vec2(f.x.mul(0.8).add(seed), f.y.mul(0.32))));
+  c.mulAssign(float(1).sub(smoothstep(0.55, 0.8, streak).mul(run).mul(0.3).mul(fade(fWidth, 0.25))));
   c.mulAssign(mix(0.66, 1, smoothstep(0, 1.4, f.y)));
   return wallFoot(c, f, fWidth);
 }
@@ -622,7 +672,7 @@ const buildingColor = Fn(() => {
     const bays = fBays(f).toVar();
     If(bays.lessThan(0.5), () => {
       // A party wall: bare plaster, as bright as the modules' plaster (drawn about .45 grey).
-      c.mulAssign(vnoise(f.xy.mul(vec2(0.9, 0.6))).mul(0.06).add(0.77));
+      c.assign(bareWall(c, f, fWidth, fdx, fdy));
     }).ElseIf(uFacadeOn.greaterThan(0.5).and(f.z.greaterThan(0.1)), () => { c.assign(facadeModules(c, f, bays, fdx, fdy)); })
       .Else(() => { c.assign(facadeWalls(c, f.xy, f.z.div(bays), fWidth)); });
     If(uDirt.greaterThan(0.5), () => { c.assign(grime(c, f, fWidth)); });
@@ -763,8 +813,22 @@ const buildingGraph = {
 };
 const cutMask = positionWorld.y.greaterThan(uCut.y).and(distance(positionWorld.xz, uCut.xz).lessThan(uCut.w)).not();
 
+// The plaster's grain in the light on walls without windows (High and Ultra), as on the
+// street facades (streetWallNormal).
+const bareWallNormal = Fn(() => {
+  const n: N = normalWorldGeometry.toVar(), f: N = facadeAttr();
+  const out: N = n.toVar();
+  const fdx: N = dFdx(f.xy), fdy: N = dFdy(f.xy);
+  If(uCloseRelief.greaterThan(.5).and(abs(n.y).lessThan(.15)).and(fBays(f).lessThan(.5)), () => {
+    const slope = plasterMap.sample(f.xy.mul(.5)).grad(fdx.mul(.5), fdy.mul(.5)).gb.sub(.5).mul(.2);
+    const tangent = vec3(n.z, 0, n.x.negate());
+    out.assign(normalize(n.add(tangent.mul(slope.x)).add(tangent.cross(n).mul(slope.y))));
+  });
+  return transformNormalToView(out);
+})();
 addPort(/^buildings-procedural$/, (node) => {
   node.vertexColors = false; // the colour node multiplies the vertex colour in itself
+  node.normalNode = bareWallNormal;
   node.colorNode = buildingGraph.color;
   node.emissiveNode = buildingGraph.glow;
   // Lower walls that look onto a narrow street or a courtyard get less of the sky's light, never less sun or lamplight.
@@ -961,7 +1025,6 @@ const streetGlassLight = Fn(() => {
   });
   return result;
 })();
-const uCloseRelief: N = follow(CLOSE_RELIEF);
 const streetWallNormal = Fn(() => {
   const n: N = normalWorldGeometry.toVar(), kind = floor(attribute('detail', 'vec4').z.add(.5));
   const stone = kind.equal(S.masonry).or(kind.greaterThanEqual(S.reveal).and(kind.lessThanEqual(S.plinth)));
