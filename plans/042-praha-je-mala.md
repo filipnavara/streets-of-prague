@@ -255,3 +255,16 @@ at noon, pickup, a barrier, cancellation, progress restoration, separation
 and recovery, metro skip, timeout, retry, the meeting and retirement. It
 stages the inter-district drive and foot positions. A complete unassisted
 journey and every possible transfer combination still need playtesting.
+
+## Beer Run · Pivní šňůra
+
+Standalone side job from Jarka, available from the beginning. Six fictional
+Žižkov pubs, six beers and six new friends. Jarka has entered a team of seven
+in the pub quiz. So far the player is the entire team.
+
+Walk from Kostnické náměstí through Štítného and Chlumova to Sudoměřská.
+Share a beer at each marked pub. Each new regular joins the walk. At the
+last table the question comes from the first conversation. Remember the
+tram stop where Olda met his wife for a 300 Kč bonus. A wrong answer gets
+a friendly correction and everyone stays. No countdown. Finish for 900 Kč
+and six points with the Regulars. Keep Just One Beer as the separate van job.
