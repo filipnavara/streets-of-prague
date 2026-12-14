@@ -816,6 +816,14 @@ there is still room to walk past. On Saturdays there are also seasonal farmers' 
 on Náplavka and at Kulaťák from 08:00 until 14:00. See [Street furniture](furniture.md)
 for the markets, public bistro chairs, parcel lockers and clothing-collection bins.
 
+Under window sills the wall carries the dirt that rain washes off the sill's two ends: a
+dark run under each end, a metre or so long, wider and fainter on the way down, and a
+faint wash between them (WebGPU, with street dirt on; `sillRuns` in
+`src/webgpu/buildings.ts`). Where the runs go is baked from each window picture's
+measured opening into the blue channel of `street-facade-masks.webp`
+(`assets/facades/openings.py`, `runs`); the shader gives them to about two columns of
+windows in three, more in the same grimy parts of town that have more graffiti.
+
 Arched timber portals sit further back, with a meeting stile, a stone landing
 and enough steps to reach the threshold from the pavement.
 

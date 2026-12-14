@@ -106,6 +106,36 @@ def measure(im, i):
     return found
 
 
+def runs(rects, i):
+    """Dirt washed down from a sill, for a 256 x 512 cell. Water leaves a sill at
+    its two ends, so the wall carries a dark run under each end, a few centimetres
+    wide where it starts and wider and fainter further down, a metre or more long,
+    and a short, faint wash under the sill between them. A run goes on into the
+    storey below, so the top of the cell carries the end of one from the window
+    above, taken to be as wide as this one, as far as this window's hood. A door
+    has no sill, and neither has an opening that reaches the floor."""
+    out = np.zeros((512, 256))
+    if i in blank:
+        return out
+    yy, xx = np.mgrid[0:512, 0:256]
+    long = 230
+    for l, t, r, b, *_ in rects:
+        if b > 492 or b - t < 60 or r - l < 40:
+            continue
+        start = b + 10
+        for from_top in (False, True):
+            dist = yy + (512 - start) if from_top else yy - start
+            along = np.clip(dist / long, 0, 1)
+            on = (dist > 0) * np.clip(dist / 6, 0, 1) * (1 - along) ** 1.3
+            if from_top:
+                on = on * np.clip((t - 26 - yy) / 8, 0, 1)
+            for x0 in (l - 9, r + 9):
+                out = np.maximum(out, on * np.exp(-(((xx - x0) / (5 + 12 * along)) ** 2)))
+        inside = np.clip((xx - (l - 14)) / 8, 0, 1) * np.clip(((r + 14) - xx) / 8, 0, 1)
+        out = np.maximum(out, 0.3 * (yy > start) * np.clip((yy - start) / 6, 0, 1) * inside * np.exp(-(yy - start) / 26))
+    return out * 255
+
+
 def bake(preview=None):
     atlas = Image.open(ROOT / "public/facades.webp").convert("RGB")
     ornament = Image.open(ROOT / "public/facades-mask.webp").convert("L")
@@ -255,9 +285,11 @@ def bake(preview=None):
         mask = nd.gaussian_filter(mask, 3)
         mask *= np.clip(np.minimum(np.arange(256), np.arange(255, -1, -1)) / 7, 0, 1)[None, :]
         # R isolates local joinery / ornament, G carries a tileable horizontal
-        # profile taken from that wall's actual stone joints.
+        # profile taken from that wall's actual stone joints, B where rainwater
+        # runs down the wall from a window sill (the shader decides which
+        # windows have such runs, and breaks them up).
         packed = np.stack(
-            [mask, np.broadcast_to(((ratio - 0.25) / 1.25 * 255)[:, None], mask.shape), np.zeros_like(mask)],
+            [mask, np.broadcast_to(((ratio - 0.25) / 1.25 * 255)[:, None], mask.shape), runs(rects, i)],
             axis=-1,
         )
         finish.paste(

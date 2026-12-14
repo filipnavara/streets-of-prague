@@ -594,6 +594,18 @@ const streetPick = (seed: N, column: N, salt: number) => {
   const n = mod(seed.mul(97).add(column.mul(53)).add(salt * 181), 997);
   return mod(n.mul(n.add(71)).add(241), 997).div(997);
 };
+// Under a window sill: the dirt that rain washes off its two ends runs down the wall
+// (`marks`, the blue of the facade masks, openings.py). Two columns of windows in three
+// or so have such runs, more on a house in a grimy part of town; they waver and break up on
+// the way down.
+function sillRuns(c: N, f: N, marks: N, bay: N, footprint: N) {
+  const seed = mod(floor(fract(f.w).mul(32768)), 997);
+  const column = hash12(vec2(floor(f.x.div(bay)).add(seed), seed.mul(.37).add(5)));
+  const amount = smoothstep(.15, .6, column.add(vnoise(positionWorld.xz.mul(.0045).add(17.3)).sub(.5).mul(.6)))
+    .mul(vnoise(vec2(f.x.mul(.9), f.y.mul(.45)).add(seed)).mul(.6).add(.6));
+  const run = smoothstep(.12, .6, marks.mul(vnoise(vec2(f.x.mul(26), f.y.mul(1.6)).add(seed)).mul(.8).add(.6)));
+  return mix(c, c.mul(vec3(.46, .43, .40)), run.mul(amount).mul(.8).mul(fade(footprint, .3)));
+}
 function facadeModules(wall: N, f: N, bays: N, fdx: N, fdy: N, explicit?: N) {
   const style = floor(f.w).toInt(), seed = fSeed(f).mul(97), st = fStorey(f);
   const look = fLook(f).toVar();
@@ -674,6 +686,12 @@ function facadeModules(wall: N, f: N, bays: N, fdx: N, fdy: N, explicit?: N) {
       coat.assign(mix(wall, accent, .80));
     });
     result.assign(mix(t, t.mul(coat).div(.55), tm.a));
+  });
+  // (From the street, on the floors that are pictures only; where the windows are built,
+  // streetWallColor draws the runs across the piers too.)
+  if (explicit) If(explicit.lessThan(0).and(uDirt.greaterThan(.5)).and(f.y.greaterThanEqual(st.x)), () => {
+    const marks = facadeMask(layer.toFloat(), uv.x.sub(.5).mul(bay).div(mw).add(.5), uv.y.oneMinus()).b;
+    result.assign(sillRuns(result, f, marks, bay, length(abs(fdx.xy).add(abs(fdy.xy)))));
   });
   return result;
 }
@@ -1129,13 +1147,15 @@ const streetWallColor = Fn(() => {
   // across the masonry piers at its real two-metre scale instead of pulling
   // a single column of the facade picture across a metre of plaster.
   const bays = fBays(f), bay = f.z.div(bays);
-  If(layer.greaterThanEqual(0).and(kind.equal(S.masonry)).and(floor(f.w).notEqual(3)), () => {
+  If(layer.greaterThanEqual(0).and(kind.equal(S.masonry)), () => {
     const mw = min(streetWidth.element(layer.toInt()), bay);
     const rawU = fract(f.x.div(bay)).sub(.5).mul(bay).div(mw).add(.5);
     const st = fStorey(f), ground = f.y.lessThan(st.x);
     const v = float(1).sub(fract(select(ground, clamp(f.y.div(st.x), 0, .999), f.y.sub(st.x).div(st.y))));
-    const local = facadeMask(layer, rawU, v).r.mul(float(1).sub(smoothstep(.47, .506, abs(rawU.sub(.5)))));
+    const mask = facadeMask(layer, rawU, v).toVar();
     const seed = mod(floor(fract(f.w).mul(32768)), 997);
+   If(floor(f.w).notEqual(3), () => {
+    const local = mask.r.mul(float(1).sub(smoothstep(.47, .506, abs(rawU.sub(.5)))));
     const look = fLook(f), composition = fComposition(f);
     const residential = f.w.lessThan(2).and(composition.greaterThanEqual(5));
     const datum = select(residential, elevation.element(look.mul(10).add(8)),
@@ -1154,6 +1174,8 @@ const streetWallColor = Fn(() => {
       pier.mulAssign(float(1).add(finish.mul(visible)));
     });
     wall.assign(mix(pier, wall, local));
+   });
+    If(uDirt.greaterThan(.5).and(ground.not()), () => { wall.assign(sillRuns(wall, f, mask.b, bay, footprint)); });
   });
   If(kind.equal(S.infill), () => { wall.assign(stone); });
   If(kind.equal(S.precast), () => { wall.assign(mix(vec3(luma(base)), vec3(.66,.65,.60), .55)); });
