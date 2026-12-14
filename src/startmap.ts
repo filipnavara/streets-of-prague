@@ -56,6 +56,7 @@ export interface PickOptions {
   yards?: (StartSpot & {equipment:string})[];
   wrecks?: (StartSpot & { fee:number; street:string })[];
   stop?: string | null;
+  hotel?: StartSpot;
 }
 
 // The map is up.
@@ -143,6 +144,24 @@ export async function pickSpot(root: HTMLElement, o: PickOptions): Promise<Start
       go.focus();
     };
   }
+  const hotel = o.hotel;
+  const hotelButton = document.createElement('button');
+  let hotelMark: Marker | undefined;
+  if (hotel) {
+    hotelButton.type = 'button';
+    hotelButton.textContent = 'H';
+    hotelButton.title = hotelButton.ariaLabel = hotel.name;
+    hotelButton.style.cssText = 'background:#164f59;color:#fff4d8;border:2px solid #fff4d8;border-radius:6px;padding:4px 8px;font:bold 17px sans-serif;cursor:pointer;pointer-events:auto';
+    const lib = await loadMapLibre();
+    hotelMark = new lib.Marker({ element: hotelButton }).setLngLat([hotel.lon, hotel.lat]).addTo(m);
+    hotelButton.onclick = e => {
+      e.stopPropagation();
+      picked = hotel;
+      marker!.setLngLat([hotel.lon, hotel.lat]).addTo(m);
+      describe();
+      go.focus();
+    };
+  }
   return new Promise((resolve) => {
     // The street under the tap (the nearest name within a few metres), and the part of
     // town whose name is nearest on screen.
@@ -170,6 +189,7 @@ export async function pickSpot(root: HTMLElement, o: PickOptions): Promise<Start
       go.focus();
     };
     const finish = (spot: StartSpot | 'stop' | null) => {
+      hotelMark?.remove();
       m.off('click', onClick);
       document.removeEventListener('keydown', onKey, true);
       go.onclick = close.onclick = stop.onclick = null;

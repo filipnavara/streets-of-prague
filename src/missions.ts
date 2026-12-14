@@ -139,6 +139,7 @@ export interface MissionDef {
   from: Contact;
   offer: string; // what the phone says; {gaps} are filled from the plan's vars
   brief?: string[]; // said face to face the first time you take it
+  available?: (w: MissionWorld) => boolean;
   needs?: Vehicle;
   faction?: string; // whose job it is, and what doing it is worth with them
   rep?: number;
@@ -534,7 +535,7 @@ export class Missions {
   // Puts a job on the phone. False when there's nowhere to do it from here.
   propose(def: MissionDef, quiet = false, selected?: Plan) {
     if (this.state === 'on') return false;
-    const plan = this.allowed(def) ? selected ?? def.plan(this.w, this.pick) : null;
+    const plan = this.allowed(def) && def.available?.(this.w) !== false ? selected ?? def.plan(this.w, this.pick) : null;
     if (!plan) {
       if (!quiet) this.say(['No work around here right now']);
       return false;
@@ -564,7 +565,7 @@ export class Missions {
 
   // Starts a mission (straight away, for ?mission= and tests; `brief` false skips the talk).
   start(def: MissionDef, plan = def.plan(this.w, this.pick), brief = true) {
-    if (!plan || plan.valid?.(this.w) === false) return false;
+    if (!plan || def.available?.(this.w) === false || plan.valid?.(this.w) === false) return false;
     this.stop();
     const steps = [...plan.steps];
     const briefing = plan.brief ?? def.brief;
@@ -683,7 +684,7 @@ export class Missions {
     if (this.state === 'offer') {
       const o = this.offered!;
       // An offer for a vehicle goes when you leave it.
-      if (o.plan.valid?.(w) === false || (o.left -= dt) <= 0 || (o.def.needs && o.def.needs !== veh)) { this.offered = null; this.state = 'idle'; }
+      if (o.def.available?.(w) === false || o.plan.valid?.(w) === false || (o.left -= dt) <= 0 || (o.def.needs && o.def.needs !== veh)) { this.offered = null; this.state = 'idle'; }
       return;
     }
     if (this.state === 'idle') {
