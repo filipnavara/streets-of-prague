@@ -66,6 +66,36 @@ export interface FenceBuffers {
   sections: Float32Array;
 }
 
+// A guard rail surveyed on the lip of a cutting can switch between two
+// streets several metres apart in height. At a jump, follow the adjoining
+// beam only if that level is still present within 60 cm of the survey.
+// Work from both ends so the anchor can be at either end of the line.
+function railHeights(pts: Point2[], height: (x: number, y: number) => number) {
+  const posts: { x: number; y: number; z: number }[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = pts[i - 1], dx = pts[i][0] - a, dy = pts[i][1] - b;
+    const length = Math.hypot(dx, dy), n = Math.ceil(length / SECTION);
+    if (length < .05) continue;
+    for (let j = posts.length ? 1 : 0; j <= n; j++) {
+      const x = a + dx * j / n, y = b + dy * j / n;
+      posts.push({ x, y, z: height(x, y) });
+    }
+  }
+  for (const step of [1, -1]) {
+    for (let i = step > 0 ? 1 : posts.length - 2; i >= 0 && i < posts.length; i += step) {
+      const p = posts[i], prev = posts[i - step];
+      if (Math.abs(p.z - prev.z) < 1.2) continue;
+      const dx = p.x - prev.x, dy = p.y - prev.y, len = Math.hypot(dx, dy);
+      if (len < .05) continue;
+      for (const side of [-.6, .6]) {
+        const z = height(p.x - side * dy / len, p.y + side * dx / len);
+        if (Math.abs(z - prev.z) < .15 + .2 * len) { p.z = z; break; }
+      }
+    }
+  }
+  return posts;
+}
+
 // Ready to run in the tile workers: `height(x, y)` is the terrain.
 // `levels(level)`: the heights of a bridge or tunnel level in the tile (NaN off it).
 const ON_TOP = 0.4; // m either side of a railing's line where the ground it stands on is read
@@ -125,6 +155,8 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
     // wedge is left open on the outside of a plot's corner: `mitre(i)` is the offset of
     // the right-hand side at point i, as a multiple of half the hedge's width.
     const pts = line.pts;
+    const posts = rail && !deck ? railHeights(pts, height) : null;
+    let post = 0;
     const unit = (i: number): Point2 | null => {
       const dx = pts[i + 1][0] - pts[i][0], dy = pts[i + 1][1] - pts[i][1], len = Math.hypot(dx, dy);
       return len < 0.05 ? null : [dx / len, dy / len];
@@ -148,7 +180,12 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
       for (let s = 0; s < n; s++) {
         const x1 = ax + (bx - ax) * s / n, y1 = ay + (by - ay) * s / n;
         const x2 = ax + (bx - ax) * (s + 1) / n, y2 = ay + (by - ay) * (s + 1) / n;
-        const z1 = height(x1, y1), z2 = height(x2, y2);
+        const z1 = posts ? posts[post].z : height(x1, y1);
+        const z2 = posts ? posts[post + 1].z : height(x2, y2);
+        post++;
+        // No support on either side. Stop the rail at the drop, including
+        // its collision section, instead of running it down the wall.
+        if (posts && Math.abs(z1 - z2) >= 1.2) continue;
         const u1 = (along + len * s / n) / repeat, u2 = (along + len * (s + 1) / n) / repeat;
         sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, hedge ? 1 : rail ? 2 : 0, m.pos.length / 3);
         const nx = dir[1], ny = -dir[0];

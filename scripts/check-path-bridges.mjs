@@ -16,12 +16,12 @@ import { pathLandings, landingCrossers, withLandings } from '../src/map/pathBrid
 import { fitCycleBridge } from '../src/map/rokytkaBridge.ts';
 import { bridgeWalk, withBridgeWalk } from '../src/map/bridgeWalk.ts';
 
-const { values: opts } = parseArgs({ options: { data: { type: 'string', default: 'public/data' }, save: { type: 'string' }, baseline: { type: 'boolean' }, overlay: { type: 'string' }, against: { type: 'string' } } });
+const { values: opts } = parseArgs({ options: { data: { type: 'string', default: 'public/data' }, banks: { type: 'string' }, save: { type: 'string' }, baseline: { type: 'boolean' }, overlay: { type: 'string' }, against: { type: 'string' } } });
 const dir = join(opts.data, 'praha_now'), tiles = join(dir, 'tiles');
 const index = JSON.parse(readFileSync(join(dir, 'index.json')));
 const { terrain: { n, step, unit }, bbox_wgs84: [w, s, e, north] } = index;
 const ll = proj4('+proj=tmerc +lat_0=' + (s + north) / 2 + ' +lon_0=' + (w + e) / 2 + ' +ellps=WGS84 +units=m', 'EPSG:4326');
-const mesh = meshGround(dir, index, {});
+const mesh = meshGround(dir, index, opts);
 const rows = [], ids = new Set(), ends = new Set();
 const round = v => Math.round(v * 100) / 100;
 // A metadata-only overlay can be tested without regenerating city meshes.
@@ -37,13 +37,13 @@ for (const k of index.terrain.structures) {
     return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
   };
   const raw = bin('height'), labels = pointLabels(raw, n);
-  const base = mesh(k, t.box, heightSampler(decodeHeights(raw, n, 0, unit), t.box, n, step, labels, terraceAt(t.terraces),
-    flatTerraces(t.terraces, 0), stepLineIndex(t.stepLines, 0, lineReach(step), unit)), 0);
+  const heights = decodeLevels(bin('levels'), n, t.structures.length, 0);
+  const base = mesh(k, t, heightSampler(decodeHeights(raw, n, 0, unit), t.box, n, step, labels, terraceAt(t.terraces),
+    flatTerraces(t.terraces, 0), stepLineIndex(t.stepLines, 0, lineReach(step), unit)), 0, heights);
   const cycle = fitCycleBridge(t.structures, t.box);
   const special = cycle?.walk ?? bridgeWalk(t.walk);
   const rawGround = withBridgeWalk(base, special, 0);
   const structures = cycle?.fitted ?? t.structures;
-  const heights = decodeLevels(bin('levels'), n, structures.length, 0);
   const decks = structures.map((l, i) => ({ ...l, on: onPolygons(l.polys), height: withRamps(heightSampler(heights[i], t.box, n, step), l.ramps, 0) }));
   const landings = opts.baseline || special ? [] : pathLandings(t.pathBridges, decks, t.terraces ?? [], rawGround, t.box, 0);
   const ground = withLandings(rawGround, landings);
@@ -58,7 +58,7 @@ for (const k of index.terrain.structures) {
   ];
   const paved = onPolygons(['road', 'sett', 'pavement', 'pavement_asphalt', 'dirt', 'path'].flatMap(key => t.roads[key] ?? [])
     .concat(t.areas.square ?? [], t.areas.square_asphalt ?? [], t.areas.square_setts ?? []));
-  const edges = stepEdges(labels ? t.terraces ?? [] : null, t.areas.water ?? [], ground, t.box, ways);
+  const edges = stepEdges(labels || t.terraces?.length ? t.terraces ?? [] : null, t.areas.water ?? [], ground, t.box, ways);
   for (const path of t.pathBridges) {
     ids.add(path.id);
     const deck = decks.find(l => l.level === path.level);

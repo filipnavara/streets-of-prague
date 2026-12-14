@@ -1,17 +1,21 @@
 import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
-import { tunnelInterior } from './map/tunnelInterior.ts';
+import { tunnelClearance, tunnelInterior } from './map/tunnelInterior.ts';
 import * as THREE from 'three';
 import { onPolygons, signedArea } from './map/geo.ts';
 import { WATER } from './terrain.ts';
 import { roadProfileBounds } from './roadProfiles.ts';
 import type { RoadProfile } from './roadProfiles.ts';
-import { shared, stepSides } from './stepEdges.ts';
+import { STONE_REPEAT, STONE_TOP, stoneFoot } from './map/wallPanels.ts';
+import { stepSides } from './stepEdges.ts';
 import { TerrainStepIndex, cutTerrainSteps } from './terrain-cut.ts';
 import { edgeHeightSampler, conformTerrainEdges } from './terrain-edges.ts';
+import { steepGround } from './terrain-banks.ts';
+import type { TinMesh } from './tin.ts';
 import type { Terrace } from './terrain.ts';
 import { offsetLine, segDist } from './network.ts';
 import { bayTapers, cyclePaint, finishLines, medianGuides, omitDivider } from './streetPaint.ts';
+import { junctionPaint } from './junctionPaint.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import type { GroundLayer } from './surface.ts';
 import { pavingRaster, refineRasterRoad, roadRasterGeometry, type RoadRaster } from './roadRaster.ts';
@@ -482,9 +486,11 @@ let groundMax = 8; // m: the longest edge of the ground's triangles (finer on a 
 // them, so the ground on each side lies at its own height right up to the step.
 let sideOf: ((x: number, y: number) => number) | null = null;
 let terraceOutlines: Polygons = []; // (the water's among them)
-let terraceOwners: number[] = []; // the label of each (stepSides)
+let terraceSides: ReturnType<typeof stepSides> = null;
 let stepIndex: TerrainStepIndex | null = null;
 let groundBox: Bounds | null = null;
+let steepCells: ReturnType<typeof steepGround> = null;
+let abutments: Bounds[] | undefined;
 let roadBoxes: Bounds[] | null = null;
 const ROAD_FINE = 2; // m between draped samples in the experimental corridor
 // Set while the water itself is built: all of it lies at the water's level.
@@ -529,11 +535,18 @@ function bender(pos: number[]) {
   const of = (i: number) => (cache[i] ??= heights(pos[i * 3], -pos[i * 3 + 2], sideAt(i)));
   // (Asked again for the same edge on every pass and by both its triangles: answered once.
   // An edge across a step is split anyway, so its samples take one end's side.)
-  return (i: number, j: number) => {
+  return (i: number, j: number, bank = false) => {
     const key = i < j ? i * 4194304 + j : j * 4194304 + i;
     let bent = said.get(key);
     if (bent !== undefined) return bent;
     const a = of(i), b = of(j), side = sideAt(i), ax = pos[i * 3], ay = -pos[i * 3 + 2], bx = pos[j * 3], by = -pos[j * 3 + 2];
+    // On short edges at steep banks, catch only large errors in the ground
+    // itself. Crossings of actual steps are already cut on their outline.
+    if (bank) {
+      bent = side === sideAt(j) && Math.abs(H((ax + bx) / 2, (ay + by) / 2, side) - (a[0] + b[0]) / 2) > .12;
+      said.set(key, bent);
+      return bent;
+    }
     bent = false;
     for (const t of [0.5, 0.25, 0.75]) {
       const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, h = heights(x, y, side);
@@ -551,18 +564,18 @@ const WALL_MIN = 0.03; // m: a step lower than this gets no wall
 // the tunnel's floor at its foot (an underpass's portal: Divadelní under Národní), the
 // wall is open up to DOOR_H over the floor, about where the lining's soffit is
 // (map/tunnelInterior.ts), and only the lintel above is drawn. Set with the steps:
-// the tunnel's floor at a point of a wall running (ux, uy), NaN where no tunnel comes
-// out through it.
+// the tunnel's floor and opening at a point of a wall running (ux, uy).
 const DOOR_H = 4.4, DOOR_FOOT = 1.5, DOOR_ACROSS = 0.42; // m, m, cosine
-let doorAt: ((x: number, y: number, ux: number, uy: number) => number) | null = null;
+let doorAt: ((x: number, y: number, ux: number, uy: number) => { floor: number; height: number; wx: number; wy: number } | undefined) | null = null;
 // The openings themselves, as the tunnel's dark (DOOR_DARK), for the views from above
 // (`aboveOnly`): there the tunnel isn't drawn behind them and they showed the sky.
 const DOOR_DARK = '#1e1f21';
-let doorFill: ReturnType<typeof quads> | null = null;
+type DoorPanels = { dark: ReturnType<typeof quads>; frame: ReturnType<typeof quads>; uv: number[] };
+let doorFill: DoorPanels | null = null;
 
 function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
   const tunnels = levels.filter((l) => l.kind === 'tunnel').map((l) => ({
-    on: onPolygons(l.polys), height: l.height,
+    on: onPolygons(l.polys), polys: l.polys, height: l.height,
     ways: edges.filter((e) => e.tunnel && (e.level === undefined || e.level === l.level)).map((e) => e.pts),
   })).filter((t) => t.ways.length);
   if (!tunnels.length) return null;
@@ -582,9 +595,23 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
           if (d < best) { best = d; const len = Math.sqrt(len2); wx = dx / len; wy = dy / len; }
         }
       }
-      if (best < Infinity && Math.abs(ux * wx + uy * wy) < DOOR_ACROSS) return floor;
+      if (best === Infinity || Math.abs(ux * wx + uy * wy) >= DOOR_ACROSS) continue;
+      // Intersect this face with the bore. The jambs sit just inside the
+      // lining, the lintel just below its lowest panel. Otherwise daylight
+      // shows between them, especially where the road slopes down.
+      let left = Infinity, right = Infinity;
+      for (const poly of t.polys) for (const ring of poly) for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        const u = (a[0] - x) * uy - (a[1] - y) * ux, v = (b[0] - x) * uy - (b[1] - y) * ux;
+        if ((u > 0) === (v > 0)) continue;
+        const f = u / (u - v);
+        const d = (a[0] - x + f * (b[0] - a[0])) * ux + (a[1] - y + f * (b[1] - a[1])) * uy;
+        if (d < 0) left = Math.min(left, -d); else right = Math.min(right, d);
+      }
+      if (Math.min(left, right) < .12) continue;
+      const width = (left + right) * Math.abs(ux * wy - uy * wx);
+      return { floor, wx, wy, height: Math.min(DOOR_H, tunnelClearance(width, 0) - .12) };
     }
-    return NaN;
   };
 }
 
@@ -608,28 +635,57 @@ function cutAtSteps(pos: number[], idx: number[], extra: number[] | null, at: (x
   const crossesStep = (i: number, j: number, d2: number) => d2 > STEP_FINE * STEP_FINE && sideAt(i) !== sideAt(j);
   const refine = refineRoads ? (i: number, j: number, d2: number) => crossesStep(i, j, d2) || refineRoads(i, j, d2) : crossesStep;
   idx = subdivide(pos, idx, extra, max, refine);
-  return cutTerrainSteps(pos, idx, extra, at, stepIndex!);
+  const cut = cutTerrainSteps(pos, idx, extra, at, stepIndex!);
+  stepIndex!.collectBase(cut.pos, cut.side);
+  return cut;
 }
 
 // The walls at the steps: along the outlines of the water and the terraces, between the
 // heights of the ground on either side (a quay wall, a retaining wall; a natural bank is
-// hardly a step), facing the lower side. `quay`: those at the water, in the quays' stone
-// slabs; `dry`: those on land, in concrete (the quays' slabs on a tram's 6 m ramp by
-// Mezi Vodami ran up the face in dark stripes).
+// hardly a step), facing the lower side. Stone along the water, concrete on land.
 function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry; dry: GroundGeometry } {
-  const wet = quads(), dry = quads(), H = groundHeight, at = sideOf;
-  if (!H || !at) return { quay: polygons([]), dry: polygons([]) };
+  const wet = quads(), dry = quads(), H = groundHeight, sides = terraceSides;
+  const wetUV: number[] = [], dryUV: number[] = [];
+  if (!H || !sides) return { quay: polygons([]), dry: polygons([]) };
   for (const [o, pts] of lines.entries()) {
+    let station = 0;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 1e-6) continue;
       // The sides on the left of a → b and on its right.
-      const nx = -dy / len, ny = dx / len, mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-      const left = at(mx + nx * 0.2, my + ny * 0.2), right = at(mx - nx * 0.2, my - ny * 0.2);
-      if (left === right || shared(owners[o], left, right)) continue;
-      const n = Math.max(1, Math.ceil(len / STEP_FINE));
+      const nx = -dy / len, ny = dx / len;
+      // Measure along the original outline, including gaps and doorways.
+      // Projecting along each panel's normal makes joints jump at bends.
+      const start = station;
+      station += len;
+      let stations = stepIndex?.stations(a, b);
+      // A jamb can fall between two ground samples. Split the panel at
+      // that point instead of rounding the opening to the nearest sample.
+      if (doorAt) {
+        const open = (t: number) => !!doorAt!(a[0] + dx * t, a[1] + dy * t, dx / len, dy / len);
+        const pieces = Math.max(1, Math.ceil(len / STEP_FINE));
+        stations ??= Array.from({ length: pieces + 1 }, (_, j) => j / pieces);
+        for (let j = stations.length - 1; j > 0; j--) {
+          let lo = stations[j - 1], hi = stations[j];
+          const before = open(lo);
+          if (before === open(hi)) continue;
+          while ((hi - lo) * len > .005) {
+            const mid = (lo + hi) / 2;
+            if (open(mid) === before) lo = mid; else hi = mid;
+          }
+          stations.splice(j, 0, (lo + hi) / 2);
+        }
+      }
+      const n = stations ? stations.length - 1 : Math.max(1, Math.ceil(len / STEP_FINE));
       for (let k = 0; k < n; k++) {
-        const p = [a[0] + dx * (k / n), a[1] + dy * (k / n)], r = [a[0] + dx * ((k + 1) / n), a[1] + dy * ((k + 1) / n)];
+        const u = stations ? stations[k] : k / n, v = stations ? stations[k + 1] : (k + 1) / n;
+        const p = [a[0] + dx * u, a[1] + dy * u], r = [a[0] + dx * v, a[1] + dy * v];
+        // A second outline can cross the panel or run centimetres
+        // beside it. Read the immediate neighbours of this piece.
+        const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
+        const face = sides.boundary(owners[o], mx, my, nx, ny);
+        if (!face) continue;
+        const { left, right } = face;
         const pl = H(p[0], p[1], left), pr = H(p[0], p[1], right), rl = H(r[0], r[1], left), rr = H(r[0], r[1], right);
         if (Math.abs(pl - pr) < WALL_MIN && Math.abs(rl - rr) < WALL_MIN) continue;
         // A bank lower than the water (a slipway, a quay awash in the terrain model) has
@@ -637,15 +693,27 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         if (left === WATER ? pl + rl > pr + rr : right === WATER && pr + rr > pl + rl) continue;
         let p0 = Math.min(pl, pr), r0 = Math.min(rl, rr);
         const p1 = Math.max(pl, pr), r1 = Math.max(rl, rr);
-        const floor = doorAt ? doorAt((p[0] + r[0]) / 2, (p[1] + r[1]) / 2, dx / len, dy / len) : NaN;
-        if (Math.abs(floor - (p0 + r0) / 2) < DOOR_FOOT) {
+        const door = doorAt?.((p[0] + r[0]) / 2, (p[1] + r[1]) / 2, dx / len, dy / len);
+        const open = door && Math.abs(door.floor - (p0 + r0) / 2) < DOOR_FOOT;
+        if (open) {
           const pd = p0, rd = r0;
-          p0 = Math.min(p1, Math.max(p0, floor + DOOR_H));
-          r0 = Math.min(r1, Math.max(r0, floor + DOOR_H));
+          p0 = Math.min(p1, Math.max(p0, door.floor + door.height));
+          r0 = Math.min(r1, Math.max(r0, door.floor + door.height));
           if (doorFill && (p0 > pd || r0 > rd)) {
             const out = pl + rl < pr + rr ? 1 : -1, normal = [nx * out, 0, -ny * out];
             const D0 = [p[0], pd, -p[1]], D1 = [p[0], p0, -p[1]], E0 = [r[0], rd, -r[1]], E1 = [r[0], r0, -r[1]];
-            if (out > 0) doorFill.quad(E0, D0, D1, E1, normal); else doorFill.quad(D0, E0, E1, D1, normal);
+            if (out > 0) doorFill.dark.quad(E0, D0, D1, E1, normal); else doorFill.dark.quad(D0, E0, E1, D1, normal);
+            // Return the jamb into the hillside to meet the lining,
+            // which starts only once the roof has enough cover.
+            const depth = (nx * door.wx + ny * door.wy) * out > 0 ? -1.6 : 1.6;
+            for (const [a, b, sign] of [[D0, D1, 1], [E0, E1, -1]] as const) {
+              const ux = sign * dx / len, uy = sign * dy / len;
+              if (doorAt?.(a[0] - ux * .01, -a[2] - uy * .01, ux, uy)) continue;
+              const back = (v: number[]) => [v[0] + depth * door.wx, v[1], v[2] - depth * door.wy];
+              doorFill.frame.quad(a, back(a), back(b), b, [ux, 0, -uy]);
+              const h = a[1] / 4.5, top = b[1] / 4.5, w = Math.abs(depth) / 6;
+              doorFill.uv.push(0, h, w, h, w, top, 0, top);
+            }
           }
           if (p1 - p0 < WALL_MIN && r1 - r0 < WALL_MIN) continue;
         }
@@ -654,12 +722,29 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         // Facing the lower side: the wall is drawn from there only.
         const out = pl + rl < pr + rr ? 1 : -1;
         const normal = [nx * out, 0, -ny * out];
-        const q = left === WATER || right === WATER ? wet : dry;
-        if (out > 0) q.quad(R0, P0, P1, R1, normal); else q.quad(P0, R0, R1, P1, normal);
+        const quay = left === WATER || right === WATER;
+        // The narrow strip just outside a jamb overlaps the bore by
+        // .12 m. It belongs to the same face as the lintel.
+        const post = doorAt && !door && ([[p, -1], [r, 1]] as const).some(([v, sign]) =>
+          doorAt!(v[0] + sign * .02 * dx / len, v[1] + sign * .02 * dy / len, dx / len, dy / len));
+        const frame = (open || post) && !quay ? doorFill : null;
+        const q = frame?.frame ?? (quay ? wet : dry), uv = frame?.uv ?? (quay ? wetUV : dryUV);
+        const [a0, b0, b1, a1] = out > 0 ? [R0, P0, P1, R1] : [P0, R0, R1, P1];
+        q.quad(a0, b0, b1, a1, normal);
+        // Keep the 6 × 4.5 m concrete forms level through a cutting.
+        // On quays the top course of stone follows the coping.
+        const repeat = quay ? STONE_REPEAT : 6;
+        const from = (start + len * (out > 0 ? v : u)) / repeat;
+        const to = (start + len * (out > 0 ? u : v)) / repeat;
+        if (quay) uv.push(from, stoneFoot(a1[1] - a0[1]), to, stoneFoot(b1[1] - b0[1]), to, STONE_TOP, from, STONE_TOP);
+        else uv.push(from, a0[1] / 4.5, to, b0[1] / 4.5, to, b1[1] / 4.5, from, a1[1] / 4.5);
       }
     }
   }
-  return { quay: joined(polygons([]), wet), dry: joined(polygons([]), dry) };
+  return {
+    quay: { ...joined(polygons([]), wet), uv: new Float32Array(wetUV) },
+    dry: { ...joined(polygons([]), dry), uv: new Float32Array(dryUV) },
+  };
 }
 
 function finish(pos: number[], idx: number[], extra: number[] | null = null, raster: RoadRaster | null = null): GroundGeometry {
@@ -675,11 +760,25 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
     const road = !afloat && (roadBoxes || refineRaster)
       ? (i: number, j: number, d2: number) => refineRoad(pos, i, j, d2) || !!refineRaster?.(i, j, d2) : null;
     let refine = road, max = groundMax;
-    if (flatMax > groundMax) {
+    if (flatMax > groundMax || ((steepCells || abutments) && !afloat)) {
       // Longer edges, split where the ground bends (the road surfaces' finer spacing too).
       const bends = bender(pos), fine2 = groundMax * groundMax;
-      refine = (i, j, d2) => (d2 > fine2 || (!!road && road(i, j, d2))) && bends(i, j);
-      max = flatMax;
+      const steep = !afloat && steepCells?.near;
+      const bankFine = groundMax > 2 ? 2 : 1;
+      refine = (i, j, d2) => {
+        if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
+        // A short abutment can rise a full storey in one metre on
+        // previously flat ground. Check the fitted edge here even
+        // when there was no steep triangle in the original survey.
+        if (abutments && !afloat && d2 > bankFine * bankFine / 4) {
+          const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
+          for (const [x0, y0, x1, y1] of abutments)
+            if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return bends(i, j, true);
+        }
+        if (!steep || d2 <= bankFine * bankFine) return false;
+        return steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2) && bends(i, j, true);
+      };
+      max = Math.max(flatMax, groundMax);
     }
     if (sideOf && !afloat) ({ pos, idx, side, extra } = cutAtSteps(pos, idx, extra, sideOf, refine, max));
     else idx = subdivide(pos, idx, extra, max, refine);
@@ -715,12 +814,11 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
 export function groundLayers(d: GroundTileData, options: Parameters<typeof builtGround>[1]): GroundResult {
   const result = builtGround(d, options);
   for (const l of result.layers) {
-    // (A wall's pattern runs along its face, with no laying of its own: see patterned's `upright`.)
-    if (l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = l.wall ? new Float32Array(l.geometry.position.length / 3) : layingAngles(l.geometry.position, l.geometry.index, options.box);
+    if (!l.wall && l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
   }
   return result;
 }
-function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null }: {
+function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null, tin }: {
   box: Bounds; edges?: GroundRoadEdge[]; buildings?: { rings: Point2[][] }[];
   tunnelWays?: TunnelWay[]; // the footways and paths in tunnels: their mouths open too (Žižkovský tunel)
   parkingZones?: (string | null)[]; height?: HeightAt | null; levels?: GroundLevel[] | null; steps?: Terrace[] | null;
@@ -732,6 +830,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   roadSurfaceBoxes?: Bounds[];
   rasterRoads?: boolean;
   fine?: number;
+  tin?: TinMesh;
   flat?: number; // m: draping by error (flatMax), 0 for off
   kerbs?: KerbDrop | null; // the tile's raised kerbs (kerbDrop.ts); `height` is the terrain's, without them
 }): GroundResult {
@@ -747,11 +846,16 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     roadBoxes = height ? roadSurfaceBoxes ?? (roadProfile ? [roadProfileBounds(roadProfile)] : null) : null;
     sideOf = at;
     terraceOutlines = outlines;
-    terraceOwners = sides?.owners ?? [];
+    terraceSides = sides;
     stepIndex = at ? new TerrainStepIndex(outlines) : null;
+    steepCells = tin ? steepGround(tin) : null;
+    for (const p of tin?.fit?.landings ?? []) if (p.shortSpan) {
+      const w = Math.abs(p.dy) * p.half + 3, h = Math.abs(p.dx) * p.half + 3;
+      (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);
+    }
     // (Not with the trial's roads drawn from a picture, ?roadraster: they have no outline to step down at.)
     kerbField = height && !rasterRoads ? kerbs : null;
-    try { return build(); } finally { kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceOwners = []; stepIndex = null; groundBox = roadBoxes = null; }
+    try { return build(); } finally { abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
   };
   if (!levels) return { layers: stepped(() => layers(d, { box, edges, buildings, parkingZones, kerbPaint, arrows, rasterRoads })), masks: [] };
   let T = height || (() => 0);
@@ -821,15 +925,16 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     return NaN;
   };
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays]) : null;
-  doorFill = doorAt ? quads() : null;
+  const panels: DoorPanels | null = doorAt ? { dark: quads(), frame: quads(true), uv: [] } : null;
+  doorFill = panels;
   let lower: GroundLayer[];
   const surfaced = levels.filter((l) => l.kind === 'bridge' && l.deckSurface).flatMap((l) => l.polys);
   deckEdge = surfaced.length ? nearOutline(surfaced) : null;
   try {
     lower = stepped(() => layers(d, { box, edges: edges.filter((e) => !onDeck(e) && !e.tunnel), buildings, parkingZones, kerbPaint, arrows, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks }));
-    if (doorFill?.idx.length) {
+    if (doorFill?.dark.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
-      lower.push({ order, geometry: joined(polygons([]), doorFill), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
+      lower.push({ order, geometry: joined(polygons([]), doorFill.dark), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
     }
   } finally { doorAt = null; doorFill = null; }
   let tramsOn = new Map<number, Point2[][]>();
@@ -874,14 +979,23 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   };
-  const bored = levels.flatMap((l) => l.kind === 'bridge' ? [] : [{ level: l.level, on: onPolygons(l.polys), height: l.height, reach: reach(l.polys) }]);
+  const bored = levels.flatMap((l, k) => l.kind === 'bridge' ? [] : [{
+    level: l.level, on: onPolygons(l.polys), height: l.height, reach: reach(l.polys),
+    ends: (paintOn.get(k) ?? []).flatMap(e => e.pts.length ? [e.pts[0], e.pts.at(-1)!] : []),
+  }]);
   const sharedBore = (level: number, H: HeightAt) => {
-    const own = bored.find((o) => o.level === level)!, larger = bored.filter((o) => o.reach > own.reach);
+    const own = bored.find(o => o.level === level)!;
+    // At an actual road merge both carriageways stay open. Only omit
+    // walls inside the other floor, keeping the outer lining intact.
+    const others = bored.filter(o => o !== own).map(o => ({
+      o, joins: own.ends.some(([x, y]) => o.ends.some(([u, v]) => x === u && y === v)),
+    })).filter(({ o, joins }) => joins || o.reach > own.reach);
     // Within SHARED_REACH of its floor, too: the stubs just outside its edge showed
     // through the gap the larger level's lining leaves where a gallery joins it.
     const near = (o: typeof own, x: number, y: number) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]
       .some(([dx, dy]) => o.on(x + dx * SHARED_REACH, y + dy * SHARED_REACH));
-    return larger.length ? (x: number, y: number) => larger.some((o) => near(o, x, y) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
+    return others.length ? (x: number, y: number) => others.some(({ o, joins }) =>
+      (joins ? o.on(x, y) : near(o, x, y)) && Math.abs(o.height(x, y) - H(x, y)) < SHARED_BORE) : undefined;
   };
   try {
     levels.forEach((l, k) => {
@@ -931,6 +1045,13 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   if (bores.length) {
     const index = new TunnelIndex(bores);
     for (const layer of lower) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
+  }
+  // These faces were already cut to the lining. Clipping them a
+  // second time to the larger earth prism opens the headwall to sky
+  // while the car is inside and its chase camera is still outside.
+  if (panels?.frame.idx.length) {
+    const geometry = { ...joined(polygons([]), panels.frame), uv: new Float32Array(panels.uv) };
+    lower.push({ order: -1000, geometry, color: COLORS.retainingWall, pattern: 'concrete', blend: null, wall: true });
   }
   return { layers: [...lower, ...upper], masks };
 }
@@ -1984,7 +2105,7 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     } : undefined);
     add(strips(quays, 0.9), COLORS.quay, 'slabs');
     const wallLines: Point2[][] = [], wallOwners: number[] = [];
-    terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceOwners[o]); } });
+    terraceOutlines.forEach((poly, o) => { for (const line of outlines([poly])) { wallLines.push(line); wallOwners.push(terraceSides!.owners[o]); } });
     const walls = stepWalls(wallLines, wallOwners), before = out.length;
     add(walls.quay, COLORS.quay, 'slabs');
     add(walls.dry, COLORS.retainingWall, 'concrete');
@@ -2057,7 +2178,8 @@ function layers(d: GroundTileData, { box, edges, buildings, parkingZones, kerbPa
     add(onStreet(() => tramRails(trams)), COLORS.steel, 'groovedRail');
     add(strips(d.rails.filter((r) => r.kind === 'funicular').map((r) => r.pts), 3), COLORS.funicular, 'concrete');
 
-    const { dashed, solid } = roadPaint(edges, trams, R.road, box);
+    const { dashed, solid, hatching } = roadPaint(edges, trams, R.road, box, zebraBars);
+    if (hatching.length) add(onStreet(() => strips(hatching, 0.32, null, true)), COLORS.paint, 'paint');
     const split = medianGuides(edges, dashed, R.road ?? [], box, zebraBars, trams, A.parking ?? [], arrows, solid);
     const keep = (l: Point2[]) => !split.replace.has(l);
     const lines = finishLines(dashed.filter(keep), solid.filter(keep), zebraBars, trams);
@@ -2236,9 +2358,28 @@ function insetEdge(pts: Point2[], offset: number, survey: Survey, box: Bounds) {
   return line;
 }
 
-export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Polygons, box?: Bounds) {
-  if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][] };
+// At U Továren two one-way approaches change lane count and converge on a
+// routing node inside the junction. Their short tails aren't separate lanes.
+function junctionTail(e: GroundRoadEdge, edges: GroundRoadEdge[], box: Bounds) {
+  if (!e.oneway || e.bridge || e.tunnel || e.pts.length < 2) return false;
+  let length = 0;
+  for (let i = 1; i < e.pts.length; i++) {
+    const [x, y] = e.pts[i], a = e.pts[i - 1];
+    length += Math.hypot(x - a[0], y - a[1]);
+    if (length > 12) return false;
+  }
+  // A clipped approach may be much longer outside the tile.
+  for (const [x, y] of [e.pts[0], e.pts.at(-1)!]) {
+    if (Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < .05) return false;
+  }
+  return edges.some(o => o.v === e.u && o.oneway && o.lanes && e.lanes && o.lanes !== e.lanes && !o.bridge && !o.tunnel)
+    && edges.some(o => o.v === e.v && o.u !== e.u && o.oneway && !o.bridge && !o.tunnel);
+}
+
+export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Polygons, box?: Bounds, zebraBars: Point2[][] = []) {
+  if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][], hatching: [] as Point2[][] };
   edges = joinedPaintEdges(edges);
+  const junctions = road?.length && box ? junctionPaint(edges, road, box, [...trams, ...zebraBars]) : null;
   const near = (p: Point2) => trams.some((pts) => pts.some((q, i) => i > 0 && segDistPts(p, pts[i - 1], q) < 3));
   const dashed: Point2[][] = [], solid: Point2[][] = [], twin = twinsOf(edges);
   // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed
@@ -2246,16 +2387,21 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
   // traffic drives them: laneMiddle.ts.)
   let survey: Survey | undefined;
   const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
+    const sides: Point2[][] = [];
     for (const offset of [right - .4, left + .4]) {
       const line = road?.length && box && e.centre
         ? insetEdge(pts, offset, survey ??= new Survey(road, []), box) : offsetLine(pts, offset);
-      solid.push(...offOtherRoads(line, e, edges));
+      const parts = offOtherRoads(line, e, edges);
+      solid.push(...parts);
+      sides.push(parts[0] ?? []);
     }
+    if (e.oneway) junctions?.sides.set(e, sides);
   };
   for (const e of edges) {
     const n = e.lanes || 0;
     if (COBBLED.has(e.surface ?? '') || omitDivider(e) || (!MAJOR.has(e.hw) && n < 2 && !e.tags?.divider)) continue;
     if (!e.oneway && e.u > e.v) continue; // a two-way street has an edge each way: paint it once
+    if (box && junctionTail(e, edges, box)) continue;
     const W = carriagewayWidth(e), mid = e.carriageway ? 0 : carriagewayMiddle(e, twin(e));
     for (const pts of e.centre ?? [e.pts]) {
       if (pts.length < 2) continue;
@@ -2271,13 +2417,18 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
       const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
       if (![pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]].some(near)) {
         if (per >= 2) solid.push(offsetLine(pts, mid + 0.15), offsetLine(pts, mid - 0.15));
-        else dashed.push(mid ? offsetLine(pts, mid) : pts);
+        else {
+          const line = mid ? offsetLine(pts, mid) : pts;
+          if (n === 2 && ['primary', 'secondary', 'tertiary'].includes(e.hw)) junctions?.centres.set(e, dashed.length);
+          dashed.push(line);
+        }
       }
       for (let k = 1; k < per; k++) dashed.push(offsetLine(pts, mid + k * lw), offsetLine(pts, mid - k * lw));
       if (EDGE_LINES.has(e.hw)) edgeLines(e, pts, mid + W / 2, mid - W / 2);
     }
   }
-  return { dashed, solid };
+  junctions?.approaches(dashed, solid);
+  return { dashed, solid, hatching: junctions?.hatching() ?? [] };
 }
 
 // The arrows painted in the lanes coming up to a junction (V9a), from OSM's turn:lanes
@@ -2442,7 +2593,11 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
   const done: Point2[] = [];
   const inRoad = onPolygons(road);
   for (const pts of crossings) {
-    for (const hit of crossingHits(pts, edges)) {
+    // At a lane change both ways meet the crossing. Prefer the wider
+    // approach, independently of the order the tile loaded its edges.
+    const hits = crossingHits(pts, edges);
+    hits.sort((a, b) => b.width - a.width || a.road[0] - b.road[0] || a.road[1] - b.road[1]);
+    for (const hit of hits) {
       if (done.some((q) => Math.hypot(q[0] - hit.at[0], q[1] - hit.at[1]) < 2.5)) continue; // a two-way street's other edge
       done.push(hit.at);
       const [px, py] = hit.at, [rx, ry] = hit.road, nx = -ry, ny = rx;
@@ -2460,9 +2615,9 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
       const offTile = (t: number) => { const x = px + ax * t, y = py + ay * t; return x < x0 + 0.5 || x > x1 - 0.5 || y < y0 + 0.5 || y > y1 - 0.5; };
       let lo = offTile(span[0]) ? Math.min(span[0], -half) : span[0];
       let hi = offTile(span[1]) ? Math.max(span[1], half) : span[1];
-      // At a junction the surface of the side street and the main street run together,
-      // so the span can be many street widths. A crossing never reaches further than
-      // about one street width past the centre line of the street it crosses.
+      // The road may flare well beyond its nominal width. Accept a more
+      // distant kerb when the mapped crossing reaches it, but don't follow
+      // continuous asphalt all the way down a side street.
       // A flared mouth can be wider than the lanes approaching it. Use
       // the full survey only when both crossing ends corroborate the kerbs.
       const along = ([x, y]: Point2) => (x - px) * ax + (y - py) * ay;
@@ -2471,7 +2626,10 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
         Math.min(from, to) <= lo + REACH_SLACK && Math.min(from, to) >= lo - TACTILE_REACH &&
         Math.max(from, to) >= hi - REACH_SLACK && Math.max(from, to) <= hi + TACTILE_REACH;
       const reach = confirmed ? Math.max(-lo, hi) : (hit.width / 2 + REACH_SLACK) / k;
-      lo = Math.max(lo, -reach); hi = Math.min(hi, reach);
+      const project = ([x, y]: Point2) => (x - px) * ax + (y - py) * ay;
+      const a = project(pts[0]), b = project(pts.at(-1)!);
+      if (lo < Math.min(a, b) - REACH_SLACK || offTile(lo)) lo = Math.max(lo, -reach);
+      if (hi > Math.max(a, b) + REACH_SLACK || offTile(hi)) hi = Math.min(hi, reach);
       // Bars evened out between the kerbs, a little in from each.
       const width = (hi - lo) * k - 2 * KERB_GAP;
       if (width < BAR || width > 40) continue;
@@ -2497,7 +2655,14 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
           if (Math.hypot(ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]) >= BAR) bars.push(ends);
           continue;
         }
-        bars.push([[cx - rx * BAR_LEN / 2, cy - ry * BAR_LEN / 2], [cx + rx * BAR_LEN / 2, cy + ry * BAR_LEN / 2]]);
+        // Shorten the outer bars where the kerb curves across their tips.
+        const tip = (d: number): Point2 => {
+          if (Math.abs(t) + PITCH > reach && !offTile(t)) {
+            while (Math.abs(d) > 0.1 && !inRoad(cx + rx * d, cy + ry * d)) d *= .8;
+          }
+          return [cx + rx * d, cy + ry * d];
+        };
+        bars.push([tip(-BAR_LEN / 2), tip(BAR_LEN / 2)]);
       }
     }
   }

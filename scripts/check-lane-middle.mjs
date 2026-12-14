@@ -21,7 +21,7 @@ globalThis.self = globalThis;
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem: () => {} }, configurable: true });
 globalThis.ProgressEvent = class extends Event { constructor(type, init) { super(type); Object.assign(this, init); } };
 const { DriveGraph, Route } = await import('../src/network.ts');
-const { roadPaint } = await import('../src/ground.ts');
+const { roadPaint, zebras } = await import('../src/ground.ts');
 const { measureStreets } = await import('../src/laneMiddle.ts');
 const { Traffic } = await import('../src/traffic.ts');
 const { Car, loadCars, useKit } = await import('../src/car.ts');
@@ -136,6 +136,55 @@ for (const [what, over] of [
   near(e.laneOffset, 1, 1e-9, 'one-way: the middle lane');
   const { dashed } = roadPaint([{ u: 'a', v: 'b', pts, hw: 'primary', width: 10.5, lanes: 3, oneway: true, kerb: [6.25, 5] }], []);
   assert.deepEqual(dashed.map((l) => +(-l[0][1]).toFixed(2)), [2.75, -0.75], 'one-way: the dividers either side of the middle lane');
+}
+
+// U Branek × U Továren. The crossing sits exactly where two lanes become
+// one. The diagonal from the east gains a lane only inside the junction.
+{
+  const box = [-50, -50, 50, 50];
+  const edge = (u, v, a, b, lanes) => ({ u, v, pts: [a, b], lanes, width: lanes * 3.5, hw: 'tertiary', oneway: true });
+  const north = edge('n', 'x', [0, 30], [0, 0], 2);
+  const link = { ...edge('x', 'j', [0, 0], [0, -11], 1), hw: 'tertiary_link' };
+  const east = edge('e', 'y', [30, -7], [6, -7], 1);
+  const diagonal = edge('y', 'j', [6, -7], [0, -11], 2);
+  const edges = [link, diagonal, north, east];
+  const paint = roadPaint(edges, [], [], box);
+  assert.deepEqual(paint.dashed, [north.pts]);
+  assert.equal(paint.solid.length, 2, 'only the northern approach has edge lines');
+  assert.equal(roadPaint([east, diagonal], [], [], box).dashed.length, 1, 'keep an ordinary lane gain');
+  assert.equal(roadPaint(edges, [], [], [-50, -50, 6, 50]).dashed.length, 2, 'keep a clipped approach');
+
+  const crossing = [[[-9, 0], [0, 0], [9, 0]]];
+  const road = [[[[-10, -2], [10, -2], [8, 2], [-8, 2]]]];
+  const bars = zebras(crossing, edges, road, box);
+  assert.equal(bars.length, 17, 'the zebra spans the flared mouth');
+  assert.deepEqual(zebras(crossing, [...edges].reverse(), road, box), bars);
+  const open = [[[[-35, -2], [35, -2], [35, 2], [-35, 2]]]];
+  assert.equal(zebras(crossing, edges, open, box).length, 10, 'do not extend down a side street');
+}
+
+// Inferred paint needs both the graph and asphalt under the strokes.
+{
+  const box = [-60, -60, 60, 60];
+  const road = [[[[-55, -55], [55, -55], [55, 55], [-55, 55]]]];
+  const edge = (u, v, a, b) => ({ u, v, pts: [a, b], lanes: 2, width: 7, hw: 'tertiary' });
+  const west = edge('a', 'b', [-40, 0], [0, 0]), east = edge('b', 'c', [0, 0], [40, 0]);
+  const side = { ...edge('b', 'd', [0, 0], [0, 30]), hw: 'residential', lanes: null };
+  const tee = [west, east, side];
+  const paint = roadPaint(tee, [], road, box);
+  assert.equal(paint.solid.length, 6, 'two approach lines and four continuation dashes');
+  assert.deepEqual(paint.dashed, [[[-40, 0], [-15.5, 0]], [[15.5, 0], [40, 0]]]);
+  assert.equal(roadPaint(tee, [], road, box, [[[6, 0], [9, 0]]]).solid.length, 0, 'skip the pair at a zebra');
+  assert.equal(roadPaint([west, east, { ...side, hw: 'tertiary', lanes: 2 }], [], road, box).solid.length, 0,
+    'skip ambiguous through roads');
+  const fork = [west, edge('b', 'c', [0, 0], [40, 9]), edge('b', 'd', [0, 0], [40, -9])]
+    .map(e => ({ ...e, hw: 'primary', oneway: true, lanes: 1, width: 3.5 }));
+  const bars = roadPaint(fork, [], road, box).hatching;
+  assert(bars.length >= 3 && bars.every(([a, b]) => a[1] < 0 && b[1] > 0), 'hatch the gap between the branches');
+  assert.deepEqual(roadPaint([...fork].reverse(), [], road, box).hatching, bars);
+  const island = [[7, -.3], [7, .3], [30, .3], [30, -.3]];
+  assert.equal(roadPaint(fork, [], [[road[0][0], island]], box).hatching.length, 0, 'respect a raised island');
+  assert.equal(roadPaint(fork, [[[-40, 0], [40, 0]]], road, box).hatching.length, 0, 'leave tram tracks clear');
 }
 
 // Poděbradská: two surveys of the same two lanes miss by 1.8 m at their join.

@@ -76,7 +76,13 @@ function segments(lines: Point2[][]): Seg[] {
 // Only the tile's own tracks get wire. The neighbouring tracks also count when
 // finding the outside of a pair and checking a pole's clearance at a tile edge.
 export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: HeightAt, terrain: HeightAt, onRoad: (x: number, y: number) => boolean = () => false,
-  own: (x: number, y: number) => boolean = () => true, nearby: Point2[][] = []) {
+  own: (x: number, y: number) => boolean = () => true, nearby: Point2[][] = [], roof?: (x: number, y: number, z: number) => number) {
+  // A tram under a bridge hangs its wire below the soffit. A pole
+  // supporting the span here would stand through the upper road.
+  const contact = (x: number, y: number) => {
+    const z = ground(x, y);
+    return Math.min(z + WIRE, (roof?.(x, y, z) ?? Infinity) - .1);
+  };
   // Each wire a flat ribbon facing up, THICK wide.
   const lines: number[] = [];
   const poles: THREE.BufferGeometry[] = [];
@@ -99,7 +105,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
       for (let k = 0; k < n; k++) {
         const x0 = ax + ((bx - ax) * k) / n, y0 = ay + ((by - ay) * k) / n;
         const x1 = ax + ((bx - ax) * (k + 1)) / n, y1 = ay + ((by - ay) * (k + 1)) / n;
-        line(x0, y0, ground(x0, y0) + WIRE, x1, y1, ground(x1, y1) + WIRE);
+        line(x0, y0, contact(x0, y0), x1, y1, contact(x1, y1));
       }
     }
   }
@@ -159,6 +165,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
             }
           }
           const lo = Math.min(...at), hi = Math.max(...at), z = ground(px, py);
+          if (roof && roof(px, py, z) < z + POLE_H) return null;
           const ends = [-1, 1].map((s) => {
             const edge = s > 0 ? hi : lo, ox = px + nx * edge, oy = py + ny * edge;
             const wall = cast(walls, ox, oy, nx * s, ny * s, REACH);
@@ -169,7 +176,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
             // Beside the tracks, but not in the carriageway: out to the pavement when the street is wide.
             for (let out = POLE_OUT; out <= POLE_MAX_OUT; out += .5) {
               const x = ox + nx * s * out, y = oy + ny * s * out;
-              if (!own(x, y)) break;
+              if (!own(x, y) || (roof && roof(x, y, z) < terrain(x, y) + POLE_H)) break;
               if (onRoad(x, y) || onTrack(x, y)) continue;
               return { x, y, z: Math.max(terrain(x, y) + POLE_H - 0.6, z + WIRE + 0.6), build: () => pole(x, y) };
             }
@@ -184,7 +191,7 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
               const x = px + nx * (edge + sign * 2.5), y = py + ny * (edge + sign * 2.5);
               if (!own(x, y) || onRoad(x, y) || onTrack(x, y)) continue;
               const h = terrain(x, y);
-              if (Math.abs(h - z) > 1 || cast(walls, px, py, nx * sign, ny * sign, Math.abs(edge) + 2.5) < Infinity) continue;
+              if ((roof && roof(x, y, z) < h + POLE_H) || Math.abs(h - z) > 1 || cast(walls, px, py, nx * sign, ny * sign, Math.abs(edge) + 2.5) < Infinity) continue;
               const bx = px + nx * (far - sign * .45), by = py + ny * (far - sign * .45);
               arm = () => {
                 pole(x, y);

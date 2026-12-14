@@ -201,3 +201,29 @@ test('the Poděbradská cycle bridge joins across the tile seam and leaves the t
   assert.deepEqual(seam,fit(south,4680.67));
   assert.ok(seam[1][0]-seam[0][0]>4.5);
 });
+
+test('a narrow terrace has a full wall on both sides even when the outlines are 12 cm apart', () => {
+  const polys = [[[[4, 0], [4.12, 0], [4.12, 8], [4, 8]]]];
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
+    { box: [0, 0, 8, 8], steps: [{ label: 2, polys }], height: (_x, _y, label) => label === 2 ? 3 : 0, fine: 2 });
+  const wall = layers.find(l => l.wall);
+  assert.ok(wall);
+  for (const x of [4, 4.12]) for (const z of [0, 3]) {
+    const length = edges(wall.geometry, x).filter(e => e.h0 === z && e.h1 === z)
+      .reduce((sum, e) => sum + e.y1 - e.y0, 0);
+    assert.ok(Math.abs(length - 8) < .001, `wall at x=${x}, z=${z} covers ${length} m`);
+  }
+});
+
+test('the foot and top of the retaining wall follow the actual cut in a curved base', () => {
+  const polys = [[[[4.3, 0], [8, 0], [8, 8], [4.3, 8]]]];
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
+    { box: [0, 0, 8, 8], steps: [{ label: 2, polys }], height: H, fine: 2 });
+  const profile = layer => edges(layer.geometry, 4.3)
+    // Exclude the diagonals crossing from the foot to the top of a quad.
+    .filter(e => Math.abs(e.h1 - e.h0 - (H(0, e.y1) - H(0, e.y0))) < .001)
+    .map(({ y0, y1, h0, h1 }) => [y0, y1, h0, h1]);
+  const base = profile(layers.find(l => l.base));
+  assert.ok(base.length > 10);
+  assert.deepEqual(profile(layers.find(l => l.wall)), base);
+});

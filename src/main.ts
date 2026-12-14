@@ -569,6 +569,7 @@ async function main() {
   };
   const lamps = new Lamps(scene, renderer, AREA, (x, y) => world.terrainAt(x, y), deckAt);
   lamps.place = (x, y, flood) => bridgeLamp(world.charles, x, y, flood);
+  lamps.wallMount = (x, y) => world.wallMount(x, y);
   world.onBridgeRails = (key, rails) => lamps.alignBridgeRails(key, rails);
   const signals = new Signals(scene, AREA, () => clock.t, (x, y, bridge) => (bridge ? world.heightAt(x, y) : world.terrainAt(x, y)), (x, y) => world.onRoad(x, y));
   const streaks = new Streaks(scene);

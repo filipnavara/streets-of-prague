@@ -1030,6 +1030,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       const was = kit.paused;
       kit.paused = true;
       let next = 1, jump = 0, strayed = 0, seconds = 0, last = g.ground(c.x, c.y);
+      // A smooth road sample can still launch the actual car when a
+      // wheel meets the surface of another level at a portal.
+      let lift: number | null = null, liftAt: Point2 | null = null;
       let kink = 0, kinkAt: Point2 | null = null, bend = 0, bendAt: Point2 | null = null;
       const rode: { z: number; x: number; y: number }[] = [];
       const spaced: { z: number; x: number; y: number }[] = []; // 3 m or more apart
@@ -1039,7 +1042,17 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
           while (next < pts.length - 1 && Math.hypot(pts[next][0] - c.x, pts[next][1] - c.y) < 9) next++;
           if (next === pts.length - 1 && Math.hypot(pts[next][0] - c.x, pts[next][1] - c.y) < 6) { next++; break; }
           const h = Math.atan2(pts[next][1] - c.y, pts[next][0] - c.x), fast = Math.hypot(c.vx, c.vy) > kmh / 3.6;
-          for (let i = 0; i < 10; i++) g.simulate(1 / 60, { move: fast ? 0 : 1, aim: { h, mag: 1 } });
+          for (let i = 0; i < 10; i++) {
+            g.simulate(1 / 60, { move: fast ? 0 : 1, aim: { h, mag: 1 } });
+            if (c.physics && c.gz !== undefined) {
+              const dz = c.physics.origin[2] - c.gz;
+              if (lift === null || dz > lift) {
+                lift = Math.max(0, dz);
+                const [lon, lat] = g.toLonLat(c.x, c.y);
+                liftAt = [round(lat, 6), round(lon, 6)];
+              }
+            }
+          }
           const now = g.ground(c.x, c.y);
           jump = Math.max(jump, Math.abs(now - last));
           last = now;
@@ -1069,7 +1082,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       }
       // Assertions compare the measured value, not a rounded display value: a
       // 0.146 m change must not become a failing 0.15 m at a 0.15 m limit.
-      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), kink, kinkAt, bend, bendAt };
+      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), lift, liftAt, kink, kinkAt, bend, bendAt };
     },
 
     // Your car (or c) going at this speed along the heading.
