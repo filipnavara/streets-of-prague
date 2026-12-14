@@ -26,7 +26,7 @@ import type { StationTracks } from './stationTracks.ts';
 import { KERB_HEIGHT, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
-import { LAID_PATTERNS, layingAngles } from './laying.ts';
+import { LAID_PATTERNS, PAINT_ON_SETTS, layingAngles } from './laying.ts';
 import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
@@ -859,7 +859,48 @@ export function groundLayers(d: GroundTileData, options: Parameters<typeof built
   for (const l of result.layers) {
     if (!l.wall && l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
   }
+  // Road paint on setts lets their joints show through (pPaint in webgpu.ts): it carries
+  // the laying of the setts under it, plus PAINT_ON_SETTS, or 0 off them.
+  const setts = result.layers.filter((l) => !l.wall && l.pattern === 'setts' && l.geometry.lay);
+  for (const l of result.layers) if (!l.wall && l.pattern === 'paint') l.geometry.lay = paintLaying(l.geometry.position, setts.map((s) => s.geometry));
   return result;
+}
+// For each vertex of the paint: the laying of the setts it lies on (the triangle round it,
+// at about the same height, or failing that a corner of the setts within 0.7 m, for paint
+// that reaches the kerb), plus PAINT_ON_SETTS; 0 where there are none.
+function paintLaying(position: Float32Array, setts: GroundGeometry[]) {
+  const out = new Float32Array(position.length / 3);
+  if (!setts.length) return out;
+  const C = 2, key = (i: number, k: number) => i * 100003 + k, cells = new Map<number, number[]>();
+  setts.forEach((g, s) => {
+    const P = g.position, I = g.index;
+    for (let t = 0; t < I.length; t += 3) {
+      const xs = [P[I[t] * 3], P[I[t + 1] * 3], P[I[t + 2] * 3]], zs = [P[I[t] * 3 + 2], P[I[t + 1] * 3 + 2], P[I[t + 2] * 3 + 2]];
+      for (let i = Math.floor((Math.min(...xs) - .7) / C); i <= Math.floor((Math.max(...xs) + .7) / C); i++)
+        for (let k = Math.floor((Math.min(...zs) - .7) / C); k <= Math.floor((Math.max(...zs) + .7) / C); k++) {
+          const list = cells.get(key(i, k)); if (list) list.push(s, t); else cells.set(key(i, k), [s, t]);
+        }
+    }
+  });
+  for (let v = 0; v < out.length; v++) {
+    const x = position[v * 3], y = position[v * 3 + 1], z = position[v * 3 + 2];
+    const list = cells.get(key(Math.floor(x / C), Math.floor(z / C)));
+    if (!list) continue;
+    let near = Infinity;
+    for (let j = 0; j < list.length; j += 2) {
+      const g = setts[list[j]], t = list[j + 1], P = g.position, I = g.index, a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
+      if (Math.abs(P[a + 1] - y) > 1.5) continue;
+      const d = (P[b + 2] - P[c + 2]) * (P[a] - P[c]) + (P[c] - P[b]) * (P[a + 2] - P[c + 2]);
+      const l1 = ((P[b + 2] - P[c + 2]) * (x - P[c]) + (P[c] - P[b]) * (z - P[c + 2])) / d;
+      const l2 = ((P[c + 2] - P[a + 2]) * (x - P[c]) + (P[a] - P[c]) * (z - P[c + 2])) / d;
+      if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) { out[v] = g.lay![I[t]] + PAINT_ON_SETTS; break; }
+      for (const i of [a, b, c]) {
+        const e = (P[i] - x) ** 2 + (P[i + 2] - z) ** 2;
+        if (e < near && e < .49) { near = e; out[v] = g.lay![i / 3] + PAINT_ON_SETTS; }
+      }
+    }
+  }
+  return out;
 }
 // The road survey can stop a metre or two before the physical deck.
 // Fill only the missing asphalt at a connected end. Never project the

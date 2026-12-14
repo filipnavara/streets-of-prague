@@ -373,7 +373,7 @@ export function groundSamples(time: { value: number }) {
     const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1]);
     return { position, ...(['groovedRail', 'graniteKerb', 'stairStone'].includes(pattern ?? '') ? { trackCoord: new Float32Array(3) } : {}),
       ...(pattern === 'graniteKerb' ? { kerbAt: new Float32Array(3) } : {}),
-      normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), alpha: new Float32Array(3), ...(LAID_PATTERNS.has(pattern ?? '') ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
+      normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), alpha: new Float32Array(3), ...(LAID_PATTERNS.has(pattern ?? '') || pattern === 'paint' ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
   };
   const texture = new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(1)]), 1, 1, THREE.RedFormat, THREE.HalfFloatType);
   const relief = { texture, box: [0, 0, 1, 1] };

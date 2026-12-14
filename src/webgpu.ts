@@ -16,6 +16,7 @@ import {
   attribute, positionLocal, modelViewMatrix, cameraProjectionMatrix, screenSize, uniform, renderGroup, uv, cameraPosition, normalize,
   dFdx, dFdy, cross, sign, atan,
 } from 'three/tsl';
+import { PAINT_ON_SETTS } from './laying.ts';
 import { GRASS_SEASON, WOOD_SEASON, FIELD_SEASON, HEDGE_SEASON, BED_SEASON } from './groundSeason.ts';
 import { setPatterned, setHeld, HOLD_PX, SKY_REF, GRIT, GRIT_M, LAMP_MIRROR, SEASON } from './shading.ts';
 import type { RasterGroundInput } from './shading.ts';
@@ -597,6 +598,23 @@ function pPaint(c0: N, p: N) {
   const specks = smoothstep(.86, .95, vnoise(p.mul(61).add(7))).mul(near);
   c.assign(mix(c, vec3(.3, .3, .29), clamp(wear.mul(.72).add(chips.mul(.7)), 0, .85)));
   c.mulAssign(float(1).sub(specks.mul(.35)));
+  // Paint on setts lies on the stones and not in the joints between them, which stay dark
+  // with dirt, and it takes the stones' humps and hollows (the setts' scan, laid as the setts
+  // under it are: `lay` less PAINT_ON_SETTS; 0 where the paint isn't on setts).
+  // (The same two ways pSetts draws them: the scan in street view, else plain blocks.)
+  const onSetts = step(PAINT_ON_SETTS - 1, lay), angle = lay.sub(PAINT_ON_SETTS);
+  const q = settPoint(p, vec2(cos(angle), sin(angle).negate()));
+  If(settDetail.greaterThan(.5), () => {
+    const stones = settScan.sample(q.div(2.5)).r;
+    c.mulAssign(float(1).add(stones.sub(.5).mul(.9).mul(onSetts)));
+    c.assign(mix(c, vec3(.11, .105, .1), smoothstep(.43, .33, stones).mul(.9).mul(onSetts)));
+  }).Else(() => {
+    const d = detail(p, .17);
+    If(onSetts.mul(d).greaterThan(0), () => {
+      const b = blocks(q, .17, .14);
+      c.assign(mix(c, vec3(.11, .105, .1), float(1).sub(smoothstep(.004, .02, b.x)).mul(.9).mul(d)));
+    });
+  });
   // From the street (High and Ultra): paint as it lies on a city road. It is a film over the
   // asphalt, so the stone's pits and voids show through it as grey dots; traffic has laid a
   // dull grey film of dirt over it, thicker in broad drifts; and tyres have left long dark

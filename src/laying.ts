@@ -10,6 +10,8 @@
 // the world's origin and stays put however the piece is cut into triangles.
 
 export const LAID_PATTERNS = new Set(['setts', 'mosaic', 'pavement', 'slabs', 'concrete', 'tactileStuds', 'tactileRibs']);
+// Road paint on setts carries their laying plus this (0 off setts): ground.ts, pPaint in webgpu.ts.
+export const PAINT_ON_SETTS = 10;
 
 // Pieces of the same pavement in two tiles may come out a hair apart; rounded to a
 // degree they agree, and their joints run on across the tile's edge.
