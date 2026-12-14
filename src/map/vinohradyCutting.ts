@@ -46,3 +46,74 @@ export function withVinohradyCutting(base: Read, cut: Terrace, ref: number): Rea
     return h + (z - ref - h) * w;
   };
 }
+
+// The centre bore has a scissors crossover. All four surface routes
+// continue past the wall, and the tunnel routes extend out into the yard.
+// Use the actual face as their common joint, in either way direction.
+const along = ([x, y]: Point2) => s * (x - X) + c * (y - Y);
+const across = ([x, y]: Point2) => c * (x - X) - s * (y - Y);
+export const middleFace = (p: Point2) => Math.abs(across(p)) < 5 && Math.abs(along(p)) < .01;
+
+export function crossoverJoint(pts: Point2[]) {
+  for (const reverse of [false, true]) {
+    const tip = pts[reverse ? pts.length - 1 : 0];
+    if (Math.abs(across(tip)) >= 5 || along(tip) <= 0 || along(tip) > 3) continue;
+    const line = reverse ? [...pts].reverse() : pts;
+    const k = line.findIndex(p => along(p) < 0);
+    if (k < 1) continue;
+    const a = line[k - 1], b = line[k];
+    const t = along(a) / (along(a) - along(b));
+    // Keep the joint on the open side after floating-point rounding.
+    const joint = point(across(a) + t * (across(b) - across(a)), .001);
+    const cut = [joint, ...line.slice(k)];
+    return reverse ? cut.reverse() : cut;
+  }
+  return pts;
+}
+
+// The switch fans span a tile edge and a four-way node. Use common
+// transverse rows through the scissors, merging touching sleeper spans.
+export function crossoverTimbers([, south,, north]: Bounds, spacing: number) {
+  const rows = new Map<number, { u: number; z: number }[]>();
+  // The eastern switch ends 26.7 m from the wall. The western one
+  // feeds another fork at 17.7 m, with shared ties up to the 43 m mark.
+  const within = (u: number, v: number) => u > -7 && u < 5 && v >= 0 && v < (u < 0 ? 43 : 26.7);
+  function segment(a: Point2, b: Point2, ha: number, hb: number) {
+    const start = along(a), end = along(b);
+    if (Math.abs(end - start) < .001 || Math.min(start, end) > 43 || Math.max(start, end) <= 0) return;
+    // A timber can reach across the seam even if its centre line
+    // doesn't. Continue the last segment by one row before clipping.
+    const edge = ([, y]: Point2) => Math.min(Math.abs(y - south), Math.abs(y - north)) < .001;
+    const from = Math.min(start, end) - (edge(start < end ? a : b) ? spacing : 0);
+    const to = Math.max(start, end) + (edge(start < end ? b : a) ? spacing : 0);
+    for (let i = Math.max(0, Math.ceil(from / spacing - .5)); (i + .5) * spacing < to; i++) {
+      const v = (i + .5) * spacing, t = (v - start) / (end - start);
+      const u = across(a) + t * (across(b) - across(a));
+      if (!within(u, v)) continue;
+      const row = rows.get(i) ?? [];
+      row.push({ u, z: ha + t * (hb - ha) });
+      rows.set(i, row);
+    }
+  }
+  function spans() {
+    const result = [];
+    for (const [i, row] of rows) {
+      const v = (i + .5) * spacing;
+      // Split a shared timber where the tile boundary cuts the row.
+      const west = (Y + c * v - north) / s, east = (Y + c * v - south) / s;
+      row.sort((a, b) => a.u - b.u);
+      for (let j = 0; j < row.length;) {
+        const first = row[j++];
+        let last = first, z = first.z;
+        while (j < row.length && row[j].u - last.u < 2.55) {
+          last = row[j++];
+          z = Math.max(z, last.z);
+        }
+        const lo = Math.max(west, first.u - 1.26), hi = Math.min(east, last.u + 1.26);
+        if (hi > lo) result.push({ centre: point((lo + hi) / 2, v), half: (hi - lo) / 2, z });
+      }
+    }
+    return result;
+  }
+  return { segment, spans, dx: s, dy: c, covers: (p: Point2) => within(across(p), along(p)) };
+}

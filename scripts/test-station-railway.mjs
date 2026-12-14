@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { groundLayers, carriedRails, fitRailDeckEnds, railDeckJoints, endsOn, alignRailDecks } from '../src/ground.ts';
-import { HEAD, PLATFORM, trackLayout, tieSpan, platformFloor } from '../src/map/railway.ts';
+import { crossoverTimbers } from '../src/map/vinohradyCutting.ts';
+import { HEAD, PLATFORM, TIE_SPACING, trackLayout, tieSpan, platformFloor } from '../src/map/railway.ts';
 import { stationAt, stationSheds, bufferStops, openPlatforms, depotTurntables } from '../src/map/stationSheds.ts';
 import data from '../src/map/railPlatforms.json' with { type: 'json' };
 
@@ -174,4 +175,51 @@ test('both depot turntables have one owner and a rail bridge over the pit', () =
   assert.ok(mesh.geometry.attributes.position.array.every(Number.isFinite));
   mesh.geometry.computeBoundingBox();
   assert.ok(mesh.geometry.boundingBox.max.y>7);
+});
+
+test('all four Vinohrady crossover routes meet their surface track at the wall', () => {
+  const box = [-2313.84, 1930.67, -2063.84, 2180.67];
+  const lines = [
+    [[-2299.51,2180.67],[-2301.92,2173.78]],
+    [[-2306.49,2175.08],[-2304.53,2180.67]],
+    [[-2301.03,2180.67],[-2304.47,2173.56]],
+    [[-2304.59,2173.59],[-2302.98,2180.67]],
+  ];
+  const decks = [
+    [[-2300.86,2176.81],[-2300.96,2176.53],[-2301.92,2173.78]],
+    [[-2305.39,2178.22],[-2305.74,2177.22],[-2306.49,2175.08]],
+    [[-2302.6,2177.43],[-2302.73,2177.16],[-2304.47,2173.56]],
+    [[-2304.59,2173.59],[-2303.7,2177.49],[-2303.63,2177.78]],
+  ].map((pts, i) => ({ level: i === 1 ? -1 : -2, pts }));
+  const { tracks } = alignRailDecks(lines, decks, [], box);
+  const split = railDeckJoints(lines, tracks);
+  for (const [i, line] of split.entries()) {
+    assert.equal(line.length, 3);
+    assert.deepEqual(line[1], tracks[i].pts.at(i === 3 ? -1 : 0));
+    const [x,y] = line[1], a = Math.PI / 9;
+    assert.ok(Math.abs((x+2304)*Math.sin(a)+(y-2176)*Math.cos(a)) < .002);
+    assert.equal(tracks[i].level, decks[i].level);
+  }
+  assert.deepEqual(alignRailDecks([], decks, [], box).tracks, decks);
+});
+
+test('scissors crossover shares sleeper rows through the tile seam in both directions', () => {
+  const a = Math.PI / 9, c = Math.cos(a), s = Math.sin(a);
+  const point = (u,v) => [-2304+c*u+s*v,2176-s*u+c*v];
+  const spans = [];
+  for (const y of [1930.67,2180.67]) {
+    const ties = crossoverTimbers([-2313.84,y,-2063.84,y+250], TIE_SPACING);
+    for (const u of [-2.1,-.6,.9,2.4]) {
+      const seam = (2180.67-2176+s*u)/c;
+      ties.segment(point(u,seam),point(u,y < 2100 ? 0 : 10),29,29);
+    }
+    spans.push(...ties.spans());
+    assert.ok(!ties.covers(point(14,3)));
+  }
+  for (let i=0; (i+.5)*TIE_SPACING<10; i++) {
+    const v = (i+.5)*TIE_SPACING;
+    const row = spans.filter(({centre:[x,y]}) => Math.abs((x+2304)*s+(y-2176)*c-v)<.001);
+    const length = row.reduce((sum,t) => sum + 2*t.half,0);
+    assert.ok(Math.abs(length - (4.5+2*1.26))<.001, `row ${i} covers ${length} m`);
+  }
 });
