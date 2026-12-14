@@ -13,10 +13,10 @@ import { passageAtlas } from '../passageMaterial.ts';
 import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES } from '../facadeFinishes.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
-import { WINDOWS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
+import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
 import { lampLit } from './lamps.ts';
 import { EDGE, EDGE_STEP } from '../map/roofEdges.ts';
-import { type N, follow, followColor, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
+import { type N, follow, followColor, followVec, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
 import { DOME } from '../sky.ts';
 import { CLOSE_RELIEF } from '../streetSurface.ts';
 
@@ -1003,9 +1003,43 @@ const streetWallColor = Fn(() => {
 const reflectedStreet = texture(STRIPS.value);
 onStrips(t => { reflectedStreet.value = t; });
 const reflectStreetOn = follow(STRIPS_ON);
+// How each trade's sign is lit after dark: 0 letters lit warm white, 1-5 neon (pink, red,
+// blue, green, amber), 6 a pharmacy's green cross-green letters.
+const NEON_WORDS: Record<string, number> = { BAR: 1, PIVNICE: 5, 'KAVÁRNA': 3, BISTRO: 4, RESTAURACE: 2, ZMRZLINA: 1, 'SMĚNÁRNA': 5, 'VINOTÉKA': 2, 'CUKRÁRNA': 1 };
+// (Constants in the shader, not a uniform array: the street facade's fragment stage is at
+// WebGPU's limit of 12 uniform buffers.)
+const SIGN_STYLE = SIGN_WORDS.map(w => NEON_WORDS[w] ?? (w === 'LÉKÁRNA' ? 6 : 0));
+const signStyle = (word: N) => {
+  const style = float(0).toVar();
+  SIGN_STYLE.forEach((k, i) => { if (k) If(word.equal(i), () => { style.assign(k); }); });
+  return style;
+};
+const SIGN_COLOURS = [[1, .82, .58], [1, .16, .52], [1, .12, .07], [.22, .48, 1], [.18, 1, .42], [1, .58, .12], [.25, 1, .5]];
+const uShopLights: N = followVec(SHOP_LIGHTS);
 const streetGlassLight = Fn(() => {
   const result = vec3(0).toVar();
   const kind = floor(attribute('detail', 'vec4').z.add(.5));
+  // Shop signs after dark (SHOP_LIGHTS): the lettering of the fascias and projecting boards
+  // lit, warm white, with a little of its light on the board round it; the bars', pubs' and
+  // cafés' signs neon instead, a bright tube in the trade's colour with a wide glow. Not the
+  // chalkboards on the pavement. (Where the sign is lettered, as streetWallColor letters it;
+  // its derivatives are taken here, outside the branch.)
+  const info: N = attribute('detail', 'vec4'), sf: N = facadeAttr();
+  const signBay = sf.z.div(fBays(sf));
+  const signAt: N = vec2(clamp(float(.5).sub(fract(sf.x.div(signBay))).mul(1.55).add(.5), .004, .996),
+    float(SIGN_WORDS.length - 1).sub(floor(info.w)).add(fract(info.w)).div(SIGN_WORDS.length)).toVar();
+  const signDx: N = dFdx(signAt).toVar(), signDy: N = dFdy(signAt).toVar();
+  If(kind.equal(S.shopSign).and(sf.y.greaterThan(1.5)).and(uShopLights.x.add(uShopLights.y).greaterThan(.001)), () => {
+    const style = signStyle(floor(info.w));
+    const colour = vec3(SIGN_COLOURS[0][0], SIGN_COLOURS[0][1], SIGN_COLOURS[0][2]).toVar();
+    for (let k = 1; k < SIGN_COLOURS.length; k++) If(style.equal(k), () => { colour.assign(vec3(SIGN_COLOURS[k][0], SIGN_COLOURS[k][1], SIGN_COLOURS[k][2])); });
+    const neon = style.greaterThan(.5).and(style.lessThan(5.5));
+    const letters = texture(facadeFinishes.signs!, signAt).grad(signDx, signDy).r;
+    const glow = texture(facadeFinishes.signs!, signAt).grad(signDx.mul(24), signDy.mul(24)).r;
+    const tube = mix(colour, vec3(1), .3).mul(letters).mul(4.5).add(colour.mul(glow).mul(2.4));
+    const lettered = colour.mul(letters).mul(1.5).add(colour.mul(glow).mul(.22));
+    result.assign(select(neon, tube.mul(uShopLights.y), lettered.mul(uShopLights.x)));
+  });
   If(kind.equal(S.glass).or(kind.equal(S.grilleGlass)).or(kind.equal(S.display)).or(kind.equal(S.balconyGlass)), () => {
     const n = normalWorldGeometry, view = normalize(cameraPosition.sub(positionWorld)), ray = reflect(view.negate(), n);
     const style = floor(facadeAttr().w);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SKY_REF, STREET_REF, SUN_DIR, SUN_LIGHT, WINDOWS } from './shading.ts';
+import { SKY_REF, STREET_REF, SUN_DIR, SUN_LIGHT, WINDOWS, SHOP_LIGHTS } from './shading.ts';
 import { CLEAR, MIST } from './weather.ts';
 import { setStreetClockTime } from './streetClockHands.ts';
 import { lightPrints } from './streetPrints.ts';
@@ -241,6 +241,10 @@ export class Sky {
     setStreetClockTime(sec);
     const hour = Math.floor(sec / 3600) % 24;
     WINDOWS.value = THREE.MathUtils.lerp(LIT[hour], LIT[(hour + 1) % 24], (sec % 3600) / 3600) * this.dark;
+    // Shop signs come on with the lamps; the lettered ones go off at half past eleven, the
+    // bars' neon at half past two (each over a few minutes, not all at once in reality).
+    const h = (sec / 3600) % 24, until = (end: number) => THREE.MathUtils.clamp((((end - h) % 24) + 24) % 24 < 18 ? 1 : 0, 0, 1);
+    SHOP_LIGHTS.value.set(this.dark * until(23.5), this.dark * until(2.5), 0, 0);
     // Puddles mirror the sky above.
     SKY_REF.value.copy(this.hemi.color).multiplyScalar(this.hemi.intensity * 0.06 * (1 - night * 0.8));
     // Cars mirror the street round them under the sky: its walls and trees, lit like the

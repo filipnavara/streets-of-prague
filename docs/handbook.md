@@ -1818,6 +1818,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   Tram rails from the street (`railProfile`): only the running head is bright and polished
   (and glossier than before); the keeper lip is rusty, the groove holds grime, rust and sand,
   and a strip of black bitumen seals the rail in each side, rust-stained in places.
+  After dark shop signs light up (`SHOP_LIGHTS`, set in `sky.ts` with the lamps): the
+  lettering on fascias and projecting boards glows warm white till half past eleven (a
+  pharmacy's green), and bars, pubs, cafés, restaurants and exchange offices have neon in
+  their trade's colour, a bright tube with a wide glow, till half past two. The chalkboards
+  on the pavement stay unlit. (`streetGlassLight` in `src/webgpu/buildings.ts`; the trades
+  and colours are `NEON_WORDS` and `SIGN_COLOURS`. The street facade's fragment stage is at
+  WebGPU's limit of 12 uniform buffers, so the styles are shader constants.)
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block
