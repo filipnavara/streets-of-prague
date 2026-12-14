@@ -1814,6 +1814,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   vertex the laying of the setts under it plus `PAINT_ON_SETTS` (0 off setts), and the
   shader draws the setts' joints and humps through the paint as the setts themselves are
   drawn (the scan in street view, else plain blocks).
+  Tram rails from the street (`railProfile`): only the running head is bright and polished
+  (and glossier than before); the keeper lip is rusty, the groove holds grime, rust and sand,
+  and a strip of black bitumen seals the rail in each side, rust-stained in places.
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block

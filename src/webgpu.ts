@@ -87,7 +87,7 @@ const trackCoord: N = attribute('trackCoord', 'float');
 // On a kerb stone, metres from its street edge: back across the top, or down the face as a
 // negative (kerbStones in ground.ts).
 const kerbAt: N = attribute('kerbAt', 'float');
-function railProfile(base: N) {
+function railProfile(base: N, p: N) {
   const u = trackCoord, width = max(.004, fwidth(u).mul(.6));
   const edge = (p: number) => smoothstep(float(p).sub(width),float(p).add(width),u);
   const band = (a: number,b: number) => edge(a).sub(edge(b));
@@ -95,7 +95,23 @@ function railProfile(base: N) {
   // head, and the dark bedding seal. The two running faces are 1.435 m apart.
   const steel = base.mul(.83).add(vec3(.12,.12,.105).mul(band(.10,.235)))
     .mul(float(1).sub(band(.25,.483).mul(.58)))
-    .add(vec3(.20,.225,.23).mul(band(.483,.865))).add(vec3(.064,.069,.066).mul(band(.54,.67)));
+    .add(vec3(.20,.225,.23).mul(band(.483,.865))).add(vec3(.064,.069,.066).mul(band(.54,.67))).toVar();
+  // From the street (High and Ultra): a Prague grooved rail as it lies in the road. Only the
+  // running head is bright, polished by the wheels; the keeper lip beside the groove, which
+  // the wheels barely touch, is rusty; the groove holds dark grime, rust and sand; and a
+  // strip of black bitumen seals the rail into the road each side, stained with rust here
+  // and there where it has run off the steel.
+  If(reliefOn.greaterThan(.5), () => {
+    const patch = vnoise(p.mul(1.7).add(23)), fine = vnoise(p.mul(13).add(5));
+    const rust = mix(vec3(.075, .048, .032), vec3(.12, .07, .042), fine);
+    steel.assign(mix(steel, rust.mul(patch.mul(.5).add(.75)), band(.10, .235).mul(.7)));
+    const grime = mix(vec3(.035, .032, .03), vec3(.09, .05, .03), smoothstep(.4, .7, patch));
+    steel.assign(mix(steel, mix(grime, vec3(.2, .18, .15), smoothstep(.62, .78, fine.mul(.5).add(patch.mul(.5)))), band(.25, .483).mul(.9)));
+    steel.assign(mix(steel, vec3(.3, .32, .33).mul(fine.mul(.15).add(.92)), band(.483, .865).mul(.6)));
+    const seal = band(0, .10).add(band(.865, 1));
+    const stained = smoothstep(.55, .8, patch).mul(.6);
+    steel.assign(mix(steel, mix(vec3(.045, .045, .048), vec3(.12, .07, .04), stained), seal.mul(.85)));
+  });
   return mix(base,steel,float(1).sub(smoothstep(.12,.72,fwidth(u))));
 }
 function graniteKerb(c: N, p: N) {
@@ -230,7 +246,7 @@ function closeRoughness(id: number, p: N): N {
   let r: N;
   if (id === 20) r = float(.6).add(aggregate(p.mul(3.1)).r.sub(.5).mul(.2));
   else if (id === 21) r = float(.78).sub(stairCoords(p).wear.mul(.36));
-  else r = mix(.8, .22, railBand(.483, .865, float(.01)));
+  else r = mix(.8, .14, railBand(.483, .865, float(.01)));
   return mix(1, mix(r, min(r, .18), uWet.mul(.8)), reliefOn);
 }
 
@@ -696,7 +712,7 @@ function pattern(id: number, c: N, p: N, time: N, seasonal: boolean): N {
       If(surfaceDetail.lessThan(.5),()=>{ road.assign(grit(road,p)); });
       return road;
     }
-    case 18: return railProfile(c);
+    case 18: return railProfile(c, p);
     case 20: return graniteKerb(c,p);
     case 21: return stairStone(c,p);
     case 2: return grit(pSetts(c, p, 0.17, 0.14), p);
