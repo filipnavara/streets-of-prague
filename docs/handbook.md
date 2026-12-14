@@ -2020,6 +2020,17 @@ starts a chapter directly, bypassing story locks.
 | Film crew | `quiet-on-set` → `italian-job` |
 | Independent | `moving-day`, `first-snow` |
 
+Press **I** or tap your wallet to open the district map and property register.
+Buy a safehouse or garage first, then expand to unlock larger businesses.
+Each site has three levels. Use directions to visit your garage for repairs
+or your safehouse to rest. Businesses pay every five minutes of active play.
+Your save keeps the deeds, income clock and district standings.
+
+Local jobs and investments erode rival control, then strengthen your hold.
+Failed jobs cost ground. Business defence swings 65 points. Your buyer and
+finale decisions can hand territory to allies or developers. Controlling
+a district adds 50% to local income. Patra at 75 strength or more halves it.
+
 For **The Tram Heist**, catch the indicated line in the indicated direction.
 The marker points to the middle door. Board with E when the tram arrives,
 use E again to take the case, then get off. On touch, use the action button.

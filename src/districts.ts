@@ -44,6 +44,7 @@ function deep(d: District, x: number, y: number, min: number): boolean {
 
 export class Districts {
   private list: District[] = [];
+  get regions(): readonly District[] { return this.list; }
   private current: District | null = null;
   private pending: string | null = null;
   private wait = FIRST;

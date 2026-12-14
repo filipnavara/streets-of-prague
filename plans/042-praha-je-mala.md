@@ -18,8 +18,8 @@ set pieces in `src/setPieces.ts` and other work in `src/sideJobs.ts`.
 This first pass uses existing character and vehicle models and generated
 meeting points. The opening jobs are available in parallel. Decisions are
 saved in `jobs.choices`. The garage is a reward where the player can pick
-a car. Buying property, a persistent economy for businesses and district
-ownership remain separate work. The encounter hooks are phone invitations.
+a car. The district map and seven purchasable sites save control, upgrades
+and recurring income. Press I or tap the wallet. The encounter hooks are phone invitations.
 Interior searches and loading cargo are represented by interactions, stops
 and dialogue. The film truck meets the convoy on the road.
 

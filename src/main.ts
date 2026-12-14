@@ -170,6 +170,8 @@ import type { Footpaths } from './walkingDirections.ts';
 import { Missions } from './missions.ts';
 import type { Spot } from './missions.ts';
 import { JOBS, SIGHTS } from './jobs.ts';
+import { Empire, type Property } from './empire.ts';
+import { portfolio } from './portfolio.ts';
 import { Standing } from './factions.ts';
 import { Marker } from './marker.ts';
 import { Satnav } from './satnav.ts';
@@ -1924,7 +1926,7 @@ async function main() {
       car: c ? { towHome: towing.yards.find(y=>y.car===c)?.street, type: c.type, paint: c.paint, box: c.courier, variant: c.modelName, damage: c.damage, radio: c.radio, broken: c.broken, blows: c.blows.map((b) => ({ ...b })), ram: c.ram } : null,
       money: wallet.balance, ticket: wallet.held, health: health.value, heat: police.heat,
       clock: clock.t, season: season.day, weather: forecast ?? { kind: weather.kind, fixed: weather.fixed },
-      jobs: structuredClone(missions.progress), rep: repute.saved,
+      jobs: structuredClone(missions.progress), rep: repute.saved, empire: structuredClone(empire.data),
     };
   };
   // Not while you're wasted, arrested, dead or flying (you're hidden where you boarded):
@@ -1956,6 +1958,7 @@ async function main() {
     wallet.held = s.ticket;
     health.value = Math.max(1, Math.min(100, s.health));
     repute.saved = s.rep;
+    empire.restore(s.empire);
     let [x, y] = dev.toLocal(s.lon, s.lat);
     const h = ((90 - s.heading) * Math.PI) / 180;
     // A game saved out in the countryside, opened where there is none (without
@@ -2047,6 +2050,12 @@ async function main() {
   let jobPlaces: Spot[] | null = null, jobSights: Spot[] | null = null;
   const inMap = (lon: number, lat: number) => lon > w0 && lon < e0 && lat > s0 && lat < n0;
   const spotAt = (name: string, lon: number, lat: number): Spot => { const [x, y] = dev.toLocal(lon, lat); return { name, x, y }; };
+  const sitePosition = (p: Property) => spotAt(p.name, p.lon, p.lat);
+  const localDistrict = () => districts.at(px(), py())?.name ?? null;
+  const empire = new Empire(wallet, p => {
+    const at = sitePosition(p);
+    return inMap(p.lon, p.lat) ? districts.at(at.x, at.y)?.name ?? null : null;
+  });
   const hospitals = HOSPITALS.filter(h => inMap(h.lon, h.lat)).map(h => ({ ...h, ...spotAt(h.name, h.lon, h.lat) }));
   const footpaths: Footpaths = { graph: walk, near: walkNear, accessible: (a, b, level) => world.walkAccess(a, b, level) };
   const onFootAtStreetLevel = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
@@ -2131,6 +2140,7 @@ async function main() {
   missions.onDone = (d) => {
     if (d.faction && d.rep) repute.add(d.faction, d.rep);
     const choice = missions.progress.choices?.[d.id];
+    empire.result(localDistrict(), d.id, d.faction, choice, true, !!d.once);
     if (d.id === 'luxury-living' && choice) {
       for (const id of ['pubs', 'taxis', 'couriers']) repute.add(id, choice === 'cash' ? -40 : choice === 'friends' ? 25 : 10);
     }
@@ -2139,7 +2149,10 @@ async function main() {
     }
     telemetry.did('finished a job');
   };
-  missions.onFail = () => telemetry.did('failed or gave up a job');
+  missions.onFail = d => {
+    empire.result(localDistrict(), d.id, d.faction, undefined, false, !!d.once);
+    telemetry.did('failed or gave up a job');
+  };
   for (const id of ['job', 'offer']) $(id).addEventListener('click', (e) => { missions.key((e.target as Element).closest('.job-no') ? 'KeyK' : 'KeyJ'); });
   const marker = new Marker(scene, camera, $('mark'), (x, y) => ground(x, y));
   // Directions: to a spot picked on the map, or else to the job's (src/satnav.ts).
@@ -2154,6 +2167,31 @@ async function main() {
     && !mapOpen() && !settingsPanel.open && !dialog.active && !arrest.active && frozen<=0;
   const towAction = () => { if(canTow()) towing.action(inCar,true); };
   towButton.onclick=towAction;
+  const register = portfolio(empire, wallet, districts, () => ({ x: px(), y: py() }), sitePosition, goal => satnav.pick(goal), p => {
+    const cs = getLang() === 'cs', at = sitePosition(p);
+    if (!empire.level(p) || Math.hypot(px() - at.x, py() - at.y) >= 70 || missions.run || police.stars)
+      return cs ? 'Přijď po práci bez policie.' : 'Return between jobs without the police.';
+    if (p.id === 'flat' && onFootAtStreetLevel()) {
+      health.value = MAX_HEALTH;
+      return cs ? 'Zdraví obnoveno.' : 'Health restored.';
+    }
+    if (p.id === 'garage' && inCar && !inCar.burnt && !fires.blazes.has(inCar) && inCar.speed < 1) {
+      inCar.damage = inCar.broken = 0;
+      inCar.blows.length = 0;
+      inCar.dentVersion++;
+      return cs ? 'Auto opraveno.' : 'Car repaired.';
+    }
+    return cs ? 'Do úkrytu pěšky, do garáže se zastaveným autem.' : 'Walk into the flat or stop your car at the garage.';
+  });
+  const openRegister = () => {
+    if (settingsPanel.open || mapOpen() || dialog.active || metro.active || register.box.open || arrest.active || wastedT > 0) return;
+    releaseInput();
+    register.show();
+  };
+  $('money').addEventListener('click', openRegister);
+  const labelRegister = () => { $('money').title = getLang() === 'cs' ? 'Podniky a čtvrti (I)' : 'Properties and districts (I)'; };
+  labelRegister();
+  onLang(labelRegister);
   assist.prefer = (e) => satnav.next(e);
   const blinkers = new Blinkers(scene); // the indicators before the directions' turns
   // The map of where to drive; the game waits while it's up.
@@ -2209,6 +2247,11 @@ async function main() {
   onLang(labelMinimap);
   $('minimap').addEventListener('click', () => { void openMap(); });
   window.addEventListener('keydown', (e) => {
+    if (register.box.open) {
+      if (e.code === 'KeyI' && !e.repeat) register.box.close();
+      return;
+    }
+    if (e.code === 'KeyI' && !e.repeat) { openRegister(); return; }
     if (mapOpen()) return; // (it takes Escape itself)
     // The metro screen takes the keys while it's up. A conversation (a job's briefing,
     // on the phone) takes E, Enter and Space to go on, and leaves you the keys that
@@ -2913,6 +2956,7 @@ async function main() {
       gaitActive && !testkit?.eyes?.third && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
     bags.update(dt, px(), py());
     missions.update(dt);
+    empire.tick(dt);
     shootStep(dt);
 
     // ---- Collisions ------------------------------------------------------
@@ -3464,7 +3508,7 @@ async function main() {
     if (testkit?.idle) { last = now; return; } // a scene server between commands (testkit.ts rest())
     const began = performance.now();
     hitches.begin(now - last);
-    const paused = settingsPanel.open || mapOpen();
+    const paused = settingsPanel.open || mapOpen() || register.box.open;
     frameBegan(now - last, !paused);
     let dt = paused ? 0 : Math.min(0.05, (now - last) / 1000); // the settings and the map pause the game
     // (Filming, a frame's worth of the game's time and no more: see Testkit.frameDt.)
@@ -4437,7 +4481,7 @@ async function main() {
     get heli() { return inHeli; },
     choppers, addChopper, crashCam,
     teleport: (x: number, y: number) => { (inCar || inHeli || walker).x = x; (inCar || inHeli || walker).y = y; camPos.set(x, 0, -y); },
-    enterOrExit, teleportTo, dev, touch, dialog, missions, repute, towing, capture,
+    enterOrExit, teleportTo, dev, touch, dialog, missions, repute, empire, towing, capture, resume,
     // One step of the world with these controls (for tests, and while the tab is hidden).
     simulate: (dt: number, ctl: Partial<Controls> = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
     view: (z: number) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },

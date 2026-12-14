@@ -1,3 +1,4 @@
+import { validPortfolio, type Portfolio } from './empire.ts';
 import { getLang, t } from './i18n.ts';
 import { kc } from './money.ts';
 import type { Kind } from './weather.ts';
@@ -40,6 +41,7 @@ export interface SaveData {
   jobs: { choices?: Record<string, string>; done: Record<string, number>; failed: number; earned: number };
   // How you stand with each faction, -100 to 100 (factions.ts).
   rep: Record<string, number>;
+  empire?: Portfolio;
 }
 
 const key = (slot: Slot) => `save:${slot}`;
@@ -76,6 +78,7 @@ function saveData(s: unknown): s is SaveData {
     && carData(s.car) && ticketData(s.ticket)
     && object(s.weather) && typeof s.weather.kind === 'string' && WEATHER_KINDS.includes(s.weather.kind as Kind)
     && typeof s.weather.fixed === 'boolean'
+    && (s.empire === undefined || validPortfolio(s.empire))
     && object(s.jobs) && object(s.jobs.done)
     && (s.jobs.choices === undefined || (object(s.jobs.choices) && Object.values(s.jobs.choices).every(v => typeof v === 'string')))
     && num(s.jobs.failed) && num(s.jobs.earned) && object(s.rep);

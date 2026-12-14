@@ -1,0 +1,33 @@
+#portfolio { width:min(820px,94vw); max-height:90dvh; padding:0; border:0; border-top:5px solid var(--accent); background:#1b1413; color:var(--ink); overscroll-behavior:contain; }
+#portfolio::backdrop { background:#160e0cd9; }
+#portfolio header, #portfolio main, #portfolio .deeds-actions { display:flex; align-items:center; gap:14px; }
+#portfolio header { padding:18px 24px; }
+#portfolio header div { flex:1; }
+#portfolio h2, #portfolio strong { font:32px/1 'Bebas Neue',sans-serif; margin:4px 0 0; }
+#portfolio small { font:11px 'IBM Plex Mono',monospace; letter-spacing:.12em; color:#f99780; }
+#portfolio .deeds-stats { background:#372825; padding:12px 24px; font:13px/1.5 'IBM Plex Mono',monospace; }
+#portfolio main { padding:20px 24px; align-items:flex-start; gap:24px; }
+#portfolio main>div { flex:1; min-width:0; }
+#portfolio svg { background:#211b19; width:100%; }
+#portfolio button { cursor:pointer; padding:9px 12px; color:inherit; border:1px solid #6b5851; background:transparent; font:inherit; }
+#portfolio button[data-site] { width:100%; display:flex; justify-content:space-between; border:0; border-bottom:1px solid #4f3d37; }
+#portfolio [data-site] { cursor:pointer; }
+#portfolio button:hover, #portfolio button[aria-pressed=true] { background:#52302a; }
+#portfolio button[aria-pressed=true] { box-shadow:inset 4px 0 var(--accent); }
+#portfolio button[data-action=buy]:enabled { background:#ae3025; border-color:#ef6454; }
+#portfolio button:disabled { opacity:.62; cursor:default; }
+#portfolio section { padding-top:18px; }
+#portfolio p { margin:7px 0; line-height:1.55; }
+#portfolio .deeds-actions { flex-wrap:wrap; gap:6px; margin:12px 0; }
+#portfolio details { padding:0 24px 20px; }
+#portfolio summary { cursor:pointer; }
+#portfolio [role=status] { color:#85daca; }
+#money { cursor:pointer; pointer-events:auto; }
+#money::after { content:' I '; color:#efbfa9; border:1px solid #826f62; font:11px monospace; padding:0 4px; margin-left:6px; }
+body.touch #money::after { content:'◆'; }
+@media(max-width:620px) {
+  #portfolio main { flex-direction:column-reverse; }
+  #portfolio main>div { width:100%; }
+  #portfolio header, #portfolio main { padding:14px; }
+  #portfolio strong { font-size:22px; }
+}
