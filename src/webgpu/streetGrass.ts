@@ -6,7 +6,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from 'three';
 import { MeshLambertNodeMaterial } from 'three/webgpu';
-import { float, vec2, vec3, vec4, attribute, texture, uv, positionGeometry, cameraPosition, cameraViewMatrix, distance, mix, smoothstep, sin, fract, floor, step } from 'three/tsl';
+import { float, vec2, vec3, vec4, attribute, texture, uv, positionGeometry, cameraPosition, cameraViewMatrix, distance, mix, smoothstep, sin, fract, floor, step, normalize } from 'three/tsl';
 import { GRASS_SEASON } from '../groundSeason.ts';
 import { TREE_SWAY } from '../shading.ts';
 import { GRASS_FADE, GRASS_REACH, GRASS_THIN, setGrassMaterial } from '../streetGrass.ts';
@@ -61,9 +61,16 @@ function material() {
   const broad: N = vnoise(vec2(positionGeometry.x, positionGeometry.z.negate()).mul(0.18)).mul(0.36).add(0.82);
   const own: N = mix(vec3(1.04, 1.02, 0.88), vec3(0.94, 1.02, 1.04), fract(tone.mul(5.7))).mul(mix(0.88, 1.08, tone));
   const c: N = GREEN.mul(uSeason.xyz).mul(p.rgb).mul(1.3).mul(mix(0.74, 1.1, up)).mul(own).mul(broad).mul(float(1).sub(uWet.mul(0.2)));
-  m.colorNode = vec4(c, 1);
-  // Lit as the ground under it is: its light comes from above, whichever way the card faces.
-  m.setupNormal = () => cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz;
+  // Further off, where few cards are left and each is drawn wider, they take the lawn's own
+  // flat green: a pale tip there is a straw-coloured stroke on the turf, plainest on a bank
+  // seen from below.
+  const flat: N = GREEN.mul(uSeason.xyz).mul(broad).mul(0.66).mul(float(1).sub(uWet.mul(0.2)));
+  const shown: N = mix(c, flat, smoothstep(GRASS_THIN * 0.5, GRASS_FADE * 0.6, far));
+  m.colorNode = vec4(shown, 1);
+  // Lit as the ground under it is, whichever way the card faces: by the slope it stands on
+  // (`lie`, the ground's rise a metre east and a metre north; world z runs south).
+  const lie: N = attribute('lie', 'vec2');
+  m.setupNormal = () => cameraViewMatrix.mul(vec4(normalize(vec3(lie.x.negate(), 1, lie.y)), 0)).xyz;
   lampLit(m);
   return m as THREE.Material;
 }

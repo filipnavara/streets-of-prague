@@ -83,13 +83,14 @@ export class StreetGrass {
   }
 
   private *build(i: number, j: number): Generator<void, THREE.Mesh | null> {
-    const { at, corner, uv, blade, index } = yield* lawnCell(i, j, this.ground!);
+    const { at, corner, uv, blade, lie, index } = yield* lawnCell(i, j, this.ground!);
     if (!index.length) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
     geo.setAttribute('corner', new THREE.Float32BufferAttribute(corner, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('blade', new THREE.Float32BufferAttribute(blade, 3));
+    geo.setAttribute('lie', new THREE.Float32BufferAttribute(lie, 2));
     geo.setIndex(at.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1));
     geo.computeBoundingSphere();
     geo.boundingSphere!.radius += 1;
