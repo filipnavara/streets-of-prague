@@ -112,14 +112,33 @@ try {
   for (const bridgeTracks of [undefined, []]) {
     const rails = railLayers({ ...data(), rails: [railway], bridgeTracks });
     assert.ok(rails.length && rails.every(l => l.level === undefined), 'railway beneath a footbridge stays on the ground, including older maps');
-    assert.ok(rails.every(l => l.geometry.position.every((v, i) => i % 3 !== 1 || v === 0)), 'ground railway keeps ground height');
+    assert.ok(rails.every(l => l.geometry.position.every((v, i) => i % 3 !== 1 || Math.abs(v - .16) < 1e-5)), 'rail heads stand 16 cm above the ground');
   }
   const elevated = { level: 1, pts: railway.pts };
   const raisedTile = { ...data(), rails: [railway], bridgeTracks: [elevated] };
+  // The deck surface floats above its slab, but the steel must meet
+  // both ground approaches at the same height on both sides of the gauge.
+  const jointLayers = groundLayers({ ...raisedTile, bridgeTracks: [{level:1,pts:[[30,50],[70,50]]}] },
+    // Limit the slab to the assigned span. A larger slab carries the
+    // adjoining track to its edge via railContinuations.
+    { ...railwayOpts, height: () => 10, levels: [{ ...railwayOpts.levels[0],
+      polys: [[[[30, 45], [70, 45], [70, 55], [30, 55]]]] }] }).layers.filter(l => l.pattern === 'railHead');
+  for (const x of [30,70]) {
+    const sides = new Set();
+    for (const l of jointLayers) {
+      const p = l.geometry.position;
+      for (let i=0; i<p.length; i+=3) if (Math.abs(p[i]-x)<.001) {
+        assert.ok(Math.abs(p[i+1]-10.16)<.001, 'steel meets at the approach grade');
+        sides.add([l.level ?? 0, Math.sign(p[i+2]+50)].join(','));
+      }
+    }
+    assert.equal(sides.size,4);
+  }
   const raisedRails = railLayers(raisedTile);
   assert.equal(raisedRails.length, 1, 'assigned railway is drawn once, without a duplicate on the ground');
   assert.equal(raisedRails[0].level, 1);
-  assert.ok(raisedRails[0].geometry.position.every((v, i) => i % 3 !== 1 || Math.abs(v - 10.12) < 1e-4), 'assigned railway follows the bridge deck');
+  assert.ok(raisedRails[0].exact, 'the deck mask cannot clip a rail head at an oblique joint');
+  assert.ok(raisedRails[0].geometry.position.every((v, i) => i % 3 !== 1 || Math.abs(v - 10.28) < 1e-4), 'assigned railway follows the bridge deck');
   const crossing = { kind: 'rail', pts: [[50, 10], [50, 90]] };
   const crossingRails = railLayers({ ...raisedTile, rails: [railway, crossing] });
   const groundCrossing = crossingRails.find(l => l.level === undefined);
@@ -136,6 +155,23 @@ try {
     const economy = groundLayers(data(), { ...levelOpts, fine: 4 }).layers.filter(l => l.level === 1);
     assert.ok(detailed.length, `${kind} fixture has a raised/underground level`);
     assert.deepEqual(economy, detailed, `${kind} keeps full geometry precision on economy ground`);
+  }
+  // A separate pedestrian bore on the same level leaves the railway arch intact.
+  {
+    const mouth = groundLayers({ ...data(), bridgeTracks: [{ level: -1, pts: [[20, 10], [20, 40]] }] }, {
+      box: [0, 0, 40, 40], fine: 2, height: (x, y, side) => side === 2 || (side !== 0 && y > 12) ? 10 : 0,
+      steps: [{ label: 2, polys: [[[[10, 12], [20, 12], [20, 14], [38, 14], [38, 40], [10, 40]]]] }],
+      tunnelWays: [{ level: -1, tunnel: true, pts: [[35, 10], [35, 40]] }],
+      levels: [{ kind: 'tunnel', level: -1, height: () => 0, polys: [
+        [[[15, 10], [25, 10], [25, 40], [15, 40]]], [[[32, 10], [38, 10], [38, 40], [32, 40]]]
+      ] }]
+    });
+    const pos = mouth.layers.find(l => l.aboveOnly).geometry.position;
+    const top = x => Math.max(...pos.filter((_, i) => i % 3 === 1 && Math.abs(pos[i-1] - x) < .25));
+    assert.ok(top(20) > 8 && top(15) > 3 && top(15) < 5);
+    assert.ok(top(35) > 3 && top(35) < 4.4);
+    assert.ok(pos.some((z, i) => i % 3 === 1 && z > 8 && pos[i-1] === 20 && pos[i+1] < -12 && pos[i+1] > -14),
+      'the return between staggered railway headwalls clears the train');
   }
   // A 10 m wide bore passing under a transverse wall. A jamb snapped
   // to the nearest ground vertex can leave daylight beside the lining.

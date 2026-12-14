@@ -556,8 +556,8 @@ Add `&bridgesurfaces` to preview the surveyed railway and ramp repairs from
 the matching `bridge-surfaces.json`.
 [Husitská and U Bulhara](road-surface-findings.md#the-railway-at-husitská-and-the-ramps-at-u-bulhara).
 
-Add `&stationtracks` to preview the mapped rail lines, ballast, sleepers and
-platforms at Praha hlavní nádraží and its approaches. This loads the bridge
+Train platforms appear by default in Prague. Add `&stationtracks` to preview the
+alternative track coverage at Praha hlavní nádraží and its approaches. This loads the bridge
 preview to keep the tracks on the right level. After building
 `bridge-surfaces.json` for the current map, generate the station file with
 `python pipeline/station_tracks.py public/data/praha_now pipeline/.cache/osm/praha.osm.pbf`
@@ -3926,7 +3926,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   with them. `uv run di_tracks.py` reports how far each kind moved.
 - **Railway tracks** (OSM's `railway=rail`, out of tunnels) are drawn on the ground as
   a ballast bed with sleepers and two rails at standard gauge (`railwayLayers` in
-  `src/ground.ts`). The pipeline assigns bridge stretches to `bridgeTracks` with
+  `src/ground.ts`). Each pair of steel heads shares a cross-section at bends and
+  stands 16 cm above the centre of the bed. The 75 mm heads have 1,435 mm
+  between their inner faces. Following [Semmering](https://github.com/filipnavara/semmering-demo/blob/main/turnouts.js),
+  `src/map/railway.ts` distinguishes a diverging pair from a diamond by outgoing
+  directions, shares one long sleeper until the branches separate and adds
+  check rails opposite the crossing. The pipeline assigns bridge stretches to `bridgeTracks` with
   `structures.OnLevels`, using their alignment with the bridge's ways. A railway tunnel's
   track is in `bridgeTracks` too, on its tunnel level (below 0), and drawn on the tunnel's
   floor (`tunnelLayers`); the tiles' `rails` have no track in tunnels. A railway
@@ -4462,6 +4467,89 @@ used only in experiments. A build uses it only when the command asks for it
 `pipeline/.cache` doesn't change what the same commands build, and a build that asks
 for it stops if it's missing. `terrainOptions` in the map's `index.json` says whether
 it was used.
+
+### Train platforms and sheds
+
+Run `cd pipeline && uv run rail_platforms.py` with osmium installed, the Prague
+extract in `.cache/osm/praha.osm.pbf` and the matching assembled map in
+`public/data/praha_now`. This refreshes `src/map/railPlatforms.json` without
+rewriting the map. Regenerate it when the station footprints or track axes change.
+It uses the Prague grid and ships with the game so existing maps can use it.
+
+The generator uses surface train platform polygons from OpenStreetMap, preserves
+holes, leaves space for trains along the assembled track axes and clips the original
+edges separately from the paving. It matches mapped buffer stops to degree-one
+track ends. The 55 cm boarding height above the rail, support spacing, seats and
+vault sections are modelled approximations. The twin vaults at Hlavní nádraží
+and the other replacement canopies use the mapped building footprints. Roof
+supports and seats need a clear patch of platform. The pedestrian floor and the
+rendered paving use the same local grade filter. The generator matches canopy
+footprints to the separate collision polygons so the space under a roof stays
+walkable. Keep adjacent station buildings and enclosed rooms in the collision map.
+
+The two turntables at the Vršovice depot (50.061005, 14.460173 and 50.060757,
+14.459991) use the mapped pit outlines. Each bridge sits in a fixed position
+aligned with opposing approach tracks. The rectangular transfer table at
+Masarykovo nádraží is excluded from this model.
+
+Run `node --test scripts/test-station-railway.mjs scripts/check-ground-areas.mjs scripts/test-rail-mouths.mjs`
+for geometry checks. Check the station approaches with
+`node scripts/check-rails.mjs praha --near 50.082,14.436,420 --heads --strict`.
+Omit `--near` and its coordinates to walk the entire map. With `--heads --strict`,
+any missing support at a railway centre or either head fails the check. The
+existing 40 cm outline tolerance applies. Use `--save` for the ground height
+difference and end flag. `--against` compares height breaks and joins to an
+earlier report and still checks every probe for support.
+
+At skew joints the approach runs until both outer head edges fit the deck.
+Internal seams continue into the next tile. Where a straight approach grazes
+the rim for several metres, the deck and approach can move their shared vertex
+up to 60 cm inboard. The steel and sleepers ease out the slab surface lift at
+the joint. Exposed tunnel fragments shorter than a sleeper spacing use the
+approach track when the ground is at floor height.
+Review tile 60_62 beneath the vaults, 60_61 for the south switchwork, 52_52
+for Smíchov and 42_50 for the curved side platform at Jinonice.
+
+### Railway tunnel profiles
+
+Railway portals and their inner linings use the same arch profile for bores
+4–12 m wide. The sides rise 3.2 m before the curve begins. The crown rises
+another half bore width, up to 5.1 m where cover permits. The dimensions
+approximate the Semmering demo's section. Narrow gaps and wide galleries
+keep the shallow profile. At a portal the nearest tunnel way determines
+the opening, since a pedestrian passage can share a level with a railway.
+
+Run `node --test scripts/check-tunnel-interior.mjs scripts/check-ground-areas.mjs`
+to check the crown, ground cover, seams and a mixed railway and pedestrian site.
+Inspect the east end of Vítkov and the north end of the Vinohrady tunnels from
+track height.
+
+### Railway grades and terminal stops
+
+The map-wide fit uses the existing terrain meshes. After a Prague map build,
+or after changing the local rail assignment, regenerate the profile and then
+check the fitted result in a fresh process.
+
+```sh
+node scripts/check-rails.mjs praha --rail-only --write-grades src/map/railGrades.json
+node scripts/check-rails.mjs praha --rail-only --heads --strict
+node --test scripts/test-rail-grades.mjs scripts/test-station-railway.mjs
+```
+
+The first command reports the **unfitted** network. The second reads the same
+overlay as the game. It requires the map build stamp, tile size and origin
+to match. Omit `--rail-only` to include trams. The solver joins endpoints,
+leaves crossings separate and relaxes heights within 90 samples of a step.
+A carried span can descend to the terrain. Deck, tunnel and ground heights
+are lower bounds. The fit addresses local steps and preserves sustained
+inclines, so a clear step report does not certify realistic gradients.
+
+The generator also records stopblocks facing into clear degree-one sidings
+at their fitted elevation. The full map axes distinguish real ends from
+tile boundaries and switches. The platform extract supplies mapped buffer
+stops, turntables and traversers. Refresh it before fitting a changed layout.
+The game merges the two stop lists and retains mapped stops if the grade
+overlay is unavailable.
 
 ### Targeted railway metadata updates
 

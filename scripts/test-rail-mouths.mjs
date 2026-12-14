@@ -66,4 +66,14 @@ for (const [name, ground] of [['covered', () => 16], ['over a street', (x, y) =>
   assert.equal(tracks[0], deck);
   assert.equal(open.length, 0);
 }
+// A tile seam at Hlavní nádraží leaves 29 cm in front of the portal.
+{
+  const stub = { level: -1, pts: [[0,0],[0,.29]] };
+  assert.deepEqual(underCover([stub],hill,floor), {tracks:[],open:[stub.pts],drawn:[]});
+  for (const ground of [()=>16, ()=>0, ()=>NaN]) {
+    const {open, tracks} = underCover([stub],ground,floor);
+    assert.deepEqual(open,[]);
+    assert.deepEqual(tracks,[stub]);
+  }
+}
 console.log('rail mouths: ok');
