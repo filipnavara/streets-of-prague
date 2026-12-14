@@ -139,7 +139,7 @@ function material() {
   // The atlas stems are at v=0, where each card joins the wood. TextureLoader
   // already flips the image on upload; another flip would attach the twig tips.
   const picture: N = Fn(() => sprays.sample(vec2(card.x.mul(0.96).add(0.02).add(column).div(3), card.y)));
-  m.maskShadowNode = part.x.greaterThan(0.5).or((picture() as N).a.greaterThan(mix(0.35, 0.55, leafy().oneMinus())).and(leafy().greaterThan(0.5).or(fract(part.z.mul(7.13)).greaterThanEqual(0.4))));
+  m.maskShadowNode = part.x.greaterThan(0.5).or((picture() as N).a.greaterThan(mix(0.35, 0.55, leafy().oneMinus())).and(leafy().greaterThan(0.5).or(fract(part.z.mul(7.13)).greaterThanEqual(0.5))));
 
   m.setupDiffuseColor = function (builder: N) {
     proto.setupDiffuseColor.call(this, builder);
@@ -163,7 +163,7 @@ function material() {
       // (A bare spray is thinner than the same card in leaf, and two cards in five show nothing:
       // with every card a full fan of twigs a winter crown was a dark thicket.)
       const thin: N = leafy().oneMinus();
-      If(p.a.lessThan(mix(0.35, 0.55, thin)).or(thin.greaterThan(0.5).and(fract(part.z.mul(7.13)).lessThan(0.4).or(part.y.lessThan(CANOPY + 0.5)))), () => { Discard(); });
+      If(p.a.lessThan(mix(0.35, 0.55, thin)).or(thin.greaterThan(0.5).and(fract(part.z.mul(7.13)).lessThan(0.5).or(part.y.lessThan(CANOPY + 0.5)))), () => { Discard(); });
       // The leaves' colour through the year (yearColour in webgpu/trees.ts, by the card).
       const tree: N = diffuseColor.rgb;
       const pick: N = fract(own.mul(7.31).add(0.13));
@@ -178,7 +178,9 @@ function material() {
       const vary: N = fract(part.z.mul(13.7).add(own.mul(3.1)));
       const tone: N = mix(vec3(0.78, 0.84, 0.86), vec3(1.08, 1.06, 0.94), vary);
       const leaf: N = mix(fresh.mul(mix(vec3(1), tone, uLeafVary)), autumn.mul(shade).mul(0.7), turned).mul(p.rgb).mul(1.5).mul(inside);
-      c.assign(mix(p.rgb.mul(.8),leaf,leafy()));
+      // Bare twigs are grey-brown, the buds' red only a tinge, and darker inside the crown.
+      const twig: N = mix(p.rgb, vec3(dot(p.rgb, vec3(0.3, 0.59, 0.11))).mul(vec3(1.04, 0.98, 0.9)), 0.5).mul(mix(0.8, 1.3, smoothstep(0.35, 1, part.w)));
+      c.assign(mix(twig, leaf, leafy()));
     });
     c.mulAssign(float(1).sub(uWet.mul(0.18)));
     If(uSnow.greaterThan(0.01), () => {
