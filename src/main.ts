@@ -1,5 +1,6 @@
 import { Towing } from './towing.ts';
 import { TowView } from './towView.ts';
+import { pubSign } from './pubSign.ts';
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
 import { MissionRack } from './missionModels.ts';
@@ -2106,6 +2107,7 @@ async function main() {
   let messageIn = 0;
   const missions = new Missions({
     race,
+    pubSign: (at,h) => pubSign(scene,at,ground(at.x,at.y),h),
     courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootAtStreetLevel()
       ? courierWalk(footpaths, walker, (x, y) => names.at(x, y, 35), seeded) : null,
     canReachContact: s => {

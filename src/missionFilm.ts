@@ -1,3 +1,4 @@
+import { beerCast } from './beerRun.ts';
 import './missionFilm.css';
 import * as T from 'three';
 import { carGeometry, TYPES } from './car.ts';
@@ -386,9 +387,55 @@ function insert(scene:T.Scene, id:string, bag:T.Mesh) {
   }
 }
 
+// The same table fills up as the quiz team grows. Each newcomer raises
+// the first glass, then the others answer down the line.
+function pubTable(scene:T.Scene, team:Role[]) {
+  const b=new Parts(), oak=0x86462b, green=0x185144;
+  b.box(oak,0,-.055,0,16,.1,18);
+  b.box(green,0,2,-2.4,16,5,.14);
+  for(let i=-16;i<=16;i++) b.box(i%2?0x5d301e:0x68351c,i*.4,.65,-2.28,.39,1.3,.12);
+  b.box(gold,0,1.29,-2.25,14,.035,.15);
+  for(const x of [-4,-2,0,2,4]) {
+    b.box(oak,x,2.1,-2.25,1.52,1.19,.12);
+    b.box(ink,x,2.1,-2.17,1.38,1.06,.08);
+    for(let i=-3;i<=3;i++) b.box(ivory,x+i*.14,2.14,-2.12,.025,.41,.026,-.1);
+    b.drum(gold,x,3.54,-.63,.02,1.6);
+    b.drum(green,x,2.76,-.63,.37,.31,'y',.11);
+    b.drum(0xffdf8b,x,2.58,-.63,.27,.12);
+  }
+  b.box(oak,0,.91,.85,7,.13,.78);
+  b.box(0x5d301e,0,.44,.85,6.85,.88,.68);
+  for(let i=-3;i<=3;i++) {
+    b.drum(ivory,i,.987,.87,.13,.018);
+    b.drum(gold,i,1.1,.87,.079,.21);
+    b.drum(ivory,i,1.22,.87,.083,.05);
+  }
+  mount(scene,b);
+  const mates=team.map((role,i)=>{
+    const a=actor(role,'toast');
+    a.root.position.x=(i-(team.length-1)/2)*.98;
+    scene.add(a.root);
+    return a;
+  });
+  return (t:number,camera:T.PerspectiveCamera)=>{
+    const span=team.length-1;
+    const wide=ease((t-.65)/2.3);
+    const focus=span*.49*(1-wide);
+    mates.forEach(({root,pose},i)=>{
+      const start=(span-i)*.32;
+      root.rotation.y=-.12*root.position.x;
+      pose(t+i*.6,0,ease((t-start)/.65)*(1-ease((t-start-2.8)/1.4)));
+    });
+    const depth=Math.max(3.2,(span*.98+1.6)*1.8/camera.aspect);
+    camera.position.set(focus+.4*Math.sin(t*.6),1.69,3.2+wide*(depth-3.2));
+    camera.lookAt(focus,1.36,.1);
+  };
+}
+
 let renderer:T.WebGLRenderer | undefined;
 export function project(id: string, title: string) {
-  const reel = reels[id];
+  const round = id==='beer-team' ? beerCast.length : id.startsWith('beer-') ? beerCast.findIndex(r=>'beer-'+r===id)+1 : 0;
+  const reel: typeof reels[string] = round ? [beerCast[round-1],'','toast',0] : reels[id];
   if (!reel) return;
   const [role,type,cue,paint] = reel;
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(33,1,.04,80);
@@ -402,8 +449,9 @@ export function project(id: string, title: string) {
   sun.shadow.mapSize.set(1024,1024);
   sun.shadow.normalBias=.018;
   scene.add(sun);
-  street(scene,cue==='snow',type==='tram',id);
-  const lead = actor(role,cue), hero=vehicle(id,type,paint);
+  const toast = round ? pubTable(scene,beerCast.slice(0,round)) : null;
+  if (!toast) street(scene,cue==='snow',type==='tram',id);
+  const lead = actor(role,cue), hero=toast ? new T.Group() : vehicle(id,type,paint);
   scene.add(lead.root,hero);
   const convoy = cue==='rally'||cue==='chase'||cue==='reveal'||cue==='count';
   const cars = convoy ? Array.from({length:cue==='count'?4:cue==='rally'?2:1},(_,i)=>{
@@ -533,6 +581,7 @@ export function project(id: string, title: string) {
       camera.position.set(6-t*.55,1.24+t*.38,6*narrow);
       camera.lookAt(0,1.32,-1.3);
     }
+    if(toast) { lead.root.visible=false; toast(t,camera); }
     r.render(scene,camera);
   }
   function resize() { last = -100; cancelAnimationFrame(raf); draw(performance.now()); }

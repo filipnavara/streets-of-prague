@@ -80,6 +80,7 @@ export interface MissionWorld {
   stars: () => number;
   // The police come after you with at least this many stars.
   wanted: (stars: number) => void;
+  pubSign: (at:Spot,heading:number) => () => void;
   courierWalk: () => CourierWalk | null;
   canReachContact: (spot: Spot) => boolean;
   parcel: (carried: boolean) => void;

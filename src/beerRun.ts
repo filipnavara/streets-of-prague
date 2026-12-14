@@ -23,11 +23,14 @@ const pubs: Pub[] = [
     line:'You saved me a seat? Brilliant. First question’s on the back of Olda’s wedding photo.' },
 ];
 
+export const beerCast = pubs.map(pub=>pub.role);
+
 // Follow the player's recent footsteps round corners. Rejoin after a tram
 // journey or a streamed-out tile without claiming a recycled crowd slot.
 class Team {
   people: (Pedestrian | undefined)[] = [];
   trail: {x:number;y:number;h:number}[] = [];
+  private sign?: {at:Spot; remove:()=>void};
   constructor(private w: MissionWorld) {}
   member(i:number) {
     const p=this.people[i];
@@ -41,6 +44,8 @@ class Team {
   clear() {
     this.people.forEach((_,i)=>this.remove(i));
     this.trail.length=0;
+    this.sign?.remove();
+    this.sign=undefined;
   }
   update(n:number, at:Spot) {
     const w=this.w, me=w.me(), crowd=w.crowd();
@@ -52,7 +57,20 @@ class Team {
       if(this.trail.length>16) this.trail.pop();
     }
     const near=apart(me,at)<40 && w.loaded(at.x,at.y);
+    if(this.sign && (!near || this.sign.at!==at)) {
+      this.sign.remove();
+      this.sign=undefined;
+    }
     if(!near) this.remove(n);
+    else if(!this.sign) {
+      const h=Math.atan2(me.y-at.y,me.x-at.x);
+      for(const angle of [h+Math.PI/2,h-Math.PI/2,h+Math.PI,h]) {
+        const x=at.x+1.35*Math.cos(angle), y=at.y+1.35*Math.sin(angle);
+        if(!w.free(x,y) || w.parked(x,y,1.85).length) continue;
+        this.sign={at,remove:w.pubSign({x,y,name:at.name},h+Math.PI/2)};
+        break;
+      }
+    }
     for(let i=0;i<n+Number(near);i++) {
       const row=Math.floor(i/2), side=i%2 ? .72 : -.72;
       const back=this.trail[(row+1)*4];
