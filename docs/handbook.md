@@ -2037,6 +2037,13 @@ Failed jobs cost ground. Business defence swings 65 points. Your buyer and
 finale decisions can hand territory to allies or developers. Controlling
 a district adds 50% to local income. Patra at 75 strength or more halves it.
 
+**Beer Run** (`?mission=beer-run`) is Jarka’s six-pub quiz night in
+Žižkov. Follow the pub signs on foot. Press E or tap **Share a beer**
+to meet each regular. Listen to the stories. At Sedmá židle, use K or
+tap **Next answer** to choose, then E or **Give answer** to submit.
+The team earns 900 Kč and six points with the Regulars, plus 300 Kč
+for a correct answer. There’s no timer or prerequisite.
+
 For **The Prague Marathon**, open the directions map with N and choose the
 H at Hotel Orion in Holešovice. Approach on foot. Press Y or tap the hotel
 button to wait for Sunday at 08:00 for free. The wait earns no business
