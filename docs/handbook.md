@@ -4500,6 +4500,15 @@ approximate the Semmering demo's section. Narrow gaps and wide galleries
 keep the shallow profile. At a portal the nearest tunnel way determines
 the opening, since a pedestrian passage can share a level with a railway.
 
+At Hlavní nádraží the three bores share one headwall under Vinohradská.
+`src/map/vinohradyCutting.ts` fits the wall and yard in local Prague metres
+across four terrain tiles. Its track heights interpolate the three tunnel
+floors. Recheck the alignment if the map origin or rail geometry changes.
+
+For walled road approaches such as Letenský tunel, the terrain fit checks
+the bore grade against the open road 10 and 16 m back. Run the
+`tunnel-cutting` scene to drive through the transition at 35 km/h.
+
 Run `node --test scripts/check-tunnel-interior.mjs scripts/check-ground-areas.mjs`
 to check the crown, ground cover, seams and a mixed railway and pedestrian site.
 Inspect the east end of Vítkov and the north end of the Vinohrady tunnels from

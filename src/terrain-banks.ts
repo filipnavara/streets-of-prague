@@ -6,6 +6,7 @@ import { dividedSlabs, jointHeight, type Joint, tramJoints, tramJointHeight, typ
 // Recover roadside walls from the tile's ground mesh, before the game and
 // the workers sample it. The input files stay untouched. Heights in a fit
 // are absolute so every consumer can choose its own zero (ref).
+import { vinohradyCutting, withVinohradyCutting } from './map/vinohradyCutting.ts';
 import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
@@ -14,7 +15,7 @@ import {
   openCuttings, boxPasses, boxWalls, boxHeight, type BoxPass, railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
 import { roadSections, withRoadSections, type RoadSection, roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
-import { WATER, withRamps, type Ramp, type Terrace } from './terrain.ts';
+import { WATER, heightSampler, withRamps, type Ramp, type Terrace } from './terrain.ts';
 
 // A two-metre chord can miss a steep bank by metres. Mark the cells where
 // the drape needs a closer look. Compare heights on the triangle's own side
@@ -668,7 +669,7 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
   }
 }
 
-function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[], cuts: BoxPass[] = []) {
+function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[], cuts: BoxPass[] = [], levels?: Float32Array[]) {
   if (!tile.drive?.length) return;
   const steep = steepGround(mesh);
   if (!steep) return;
@@ -680,7 +681,7 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
   const banks: Banks = { terrace: { label: id, polys: [] }, runs: [] };
   // Where a survey smears both sides right across the carriageway, the
   // mapped walls and road together are a better guide than the contours.
-  for (const p of mouths) banks.runs.push(...straightCutting(tile, mesh.box, p, sample, ref, beside));
+  for (const p of mouths) banks.runs.push(...straightCutting(tile, mesh.box, p, sample, ref, beside, levels));
   const cuttings = mouths.filter(p => p.cut);
   for (const path of paths) {
     const line = resample(path);
@@ -885,6 +886,7 @@ export interface Portal {
   x: number; y: number; dx: number; dy: number; half: number; z: number; depth: number; skew: number;
   cut?: { drift: number; floor: number[] };
   left?: boolean; right?: boolean; elevated?: boolean;
+  level?: number;
 }
 function portals(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: TinMesh['box']) {
   const found: Portal[] = [];
@@ -925,18 +927,36 @@ function portals(tile: Tile, sample: Read, ref: number, [x0, y0, x1, y1]: TinMes
         return u >= -1 && u <= depth + .75 && Math.abs((a - x) * dy - (b - y) * dx) < half + 2;
       };
       if (bridgeEnds(tile).some(overlaps)) continue;
-      found.push({ x, y, dx, dy, half, z: z + ref, depth, skew });
+      found.push({ x, y, dx, dy, half, z: z + ref, depth, skew, level: e.level });
     }
   }
   return found;
 }
 
+// A survey triangle spanning the walls can lift even the centre of the
+// road (Letenský tunel). Trust the tunnel only when its grade extrapolates
+// to the open road, and that road runs straight back from the mouth.
+function portalGrade(p: Portal, tile: Tile, levels: Float32Array[] | undefined, box: TinMesh['box'], sample: Read, ref: number) {
+  if (!levels || p.level === undefined || p.elevated) return;
+  const k = tile.structures?.findIndex(s => s.kind === 'tunnel' && s.level === p.level);
+  if (k === undefined || !levels[k]) return;
+  const n = Math.sqrt(levels[k].length);
+  const deck = heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1));
+  const at = (d: number): Point2 => [p.x + d * p.dx, p.y + d * p.dy];
+  const z = deck(...at(0)) + ref, slope = (z - deck(...at(5)) - ref) / 5;
+  if (!(p.z - z > .35 && p.z - z < 3 && Math.abs(slope) < .1)) return;
+  const grade = (sample(...at(-16)) + ref - z) / 16;
+  if (Math.abs(grade - slope) < .02 && Math.abs(sample(...at(-10)) + ref - z - grade * 10) < .2)
+    return (d: number) => z + grade * d;
+}
+
 // A straight, walled cutting can be wider than the height survey's
 // resolution. Trace it outwards from a confirmed portal, following the
 // approach until a turn, a crossing, a mapped step or a missing shoulder.
-function straightCutting(tile: Tile, [x0, y0, x1, y1]: TinMesh['box'], p: Portal, sample: Read, ref: number,
-  beside: (x: number, y: number) => boolean): Station[][] {
+function straightCutting(tile: Tile, box: TinMesh['box'], p: Portal, sample: Read, ref: number,
+  beside: (x: number, y: number) => boolean, levels?: Float32Array[]): Station[][] {
   if (!tile.walls?.length) return [];
+  const [x0, y0, x1, y1] = box;
   const walls = tile.walls.filter(w => w.kind === 'wall').flatMap(w => w.pts.slice(1).map((b, i) => [w.pts[i], b]))
     .filter(([a, b]) => Math.abs((b[0] - a[0]) * p.dx + (b[1] - a[1]) * p.dy) > .96 * distance(a, b));
   if (!walls.length) return [];
@@ -949,12 +969,13 @@ function straightCutting(tile: Tile, [x0, y0, x1, y1]: TinMesh['box'], p: Portal
     const len = (p.x - ex) * p.dx + (p.y - ey) * p.dy;
     const drift = ((ey - p.y) * p.dx - (ex - p.x) * p.dy) / len;
     if (len < 12 || Math.abs(drift) > .05) continue;
+    const profile = len >= 20 ? portalGrade(p, tile, levels, box, sample, ref) : undefined;
     const runs: Station[][] = [[], []], floor: number[] = [];
     let pairs = 0, broken = 0;
     for (let d = 0; d <= len; d++) {
       const at = (q: number): Point2 => [p.x - d * p.dx - (q + drift * d) * p.dy, p.y - d * p.dy + (q + drift * d) * p.dx];
-      const lo = sample(...at(0)) + ref;
-      if (protectedSide(...at(0)) || Math.abs(lo - (floor.at(-1) ?? p.z)) > .2) break;
+      const lo = profile && d <= 20 ? profile(d) : sample(...at(0)) + ref;
+      if (protectedSide(...at(0)) || Math.abs(lo - (floor.at(-1) ?? profile?.(0) ?? p.z)) > .2) break;
       const sides = [-1, 1].map((s, i) => {
         const [x, y] = at(s * (p.half + REACH));
         const hi = [4.5, 5, 5.5].map(q => sample(...at(s * (p.half + q))) + ref).sort((a, b) => a - b)[1];
@@ -967,11 +988,12 @@ function straightCutting(tile: Tile, [x0, y0, x1, y1]: TinMesh['box'], p: Portal
       if ([-1, 1].every(s => sample(...at(s * (p.half - .3))) + ref - lo > .6)) broken++;
       runs[0].push(sides[0]); runs[1].push(sides[1]); floor.push(lo);
     }
-    if (floor.length < 12 || pairs < .7 * floor.length || broken < 3) continue;
+    if (floor.length < 12 || pairs < .7 * floor.length || (!profile && broken < 3)) continue;
+    if (profile) p.z = floor[0];
     // At a pinched mouth even the last few metres of the centre can
     // turn uphill. Extend a steady grade through that small reversal.
     const grade = (floor[10] - floor[5]) / 5, end = floor[5] - 5 * grade;
-    if (grade > 0 && grade < .1 && end < p.z && p.z - end < .35) {
+    if (!profile && grade > 0 && grade < .1 && end < p.z && p.z - end < .35) {
       p.z = end;
       for (let j = 0; j < 5; j++) floor[j] = runs[0][j].lo = runs[1][j].lo = end + grade * j;
     }
@@ -1127,6 +1149,7 @@ export interface TerrainFit {
   roadGrades?: StreetGrade[];
   railEnds?: ReturnType<typeof railEnds>;
   railBed?: ReturnType<typeof railBed>;
+  cutting?: Terrace;
   joints?: RoadJoint[]; floors?: Ramp[];
   banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
   tramJoints?: TramJoint[]; deckJoints?: Joint[]; slabCaps?: Ramp[]; sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
@@ -1163,7 +1186,7 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   const cuts = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
     ? openCuttings(tile.drive, [...(tile.walk ?? []), ...(tile.rails ?? [])], tile.structures, levels,
       mesh.box, sample, ref, tile.areas?.water) : [];
-  let banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams, cuts);
+  let banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams, cuts, levels);
   const boxes = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
     ? boxPasses(tile.drive, tile.structures, levels, mesh.box, sample, ref) : [];
   boxes.push(...cuts);
@@ -1191,6 +1214,8 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     const stairs = fitStairs(tile.flights, tile.walk, mesh.box, fittedHeight(sample, fit, ref), ref, blocked, paved);
     if (stairs.length) fit.stairs = stairs;
   }
+  if (wallLabel < 255 && tile.structures?.some(s => s.kind === 'tunnel'))
+    fit.cutting = vinohradyCutting(mesh.box, wallLabel + 1);
   return fit;
 }
 
@@ -1222,6 +1247,12 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
   if (fit.pair) mark(fit.pair.x, fit.pair.y, 36 + fit.pair.half);
   for (const r of fit.ramps) mark(r.x, r.y, BLEND + r.half + 2);
   for (const p of fit.portals) mark(p.x, p.y, p.depth + p.half + 3);
+  if (fit.cutting) {
+    for (const [x, y] of fit.cutting.polys[0][0]) mark(x, y, 20);
+    const on = onPolygons(fit.cutting.polys), { label } = fit.cutting;
+    const other = labelAt;
+    labelAt = (x, y) => on(x, y) ? label : other(x, y);
+  }
   if (!fit.banks) return labelAt;
   for (const run of fit.banks.runs) for (const v of run) mark(v.x, v.y, v.shoulder ? 9 : REACH + 1.5);
   for (const p of fit.portals) if (p.cut) {
@@ -1252,8 +1283,9 @@ function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read 
     const h = apron(x,y,side), top = ceiling(x,y);
     return h > top && h < top+4 ? top : h;
   };
-  const fitted: Read = fit?.tramJoints?.length && fit.box ? (x,y,side) => side ? joined(x,y,side) :
+  const road: Read = fit?.tramJoints?.length && fit.box ? (x,y,side) => side ? joined(x,y,side) :
     tramJointHeight(fit.tramJoints!,fit.box!,x,y,joined(x,y,side),ref) : joined;
+  const fitted = fit?.cutting ? withVinohradyCutting(road, fit.cutting, ref) : road;
   if (!fit?.floors) return fitted;
   const lower = withRamps(fitted, fit.floors, ref);
   // An explicit zero requests the lower side of a step. Keep that

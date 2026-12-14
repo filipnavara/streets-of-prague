@@ -1,4 +1,6 @@
 import { squareFlight } from './map/stairFit.ts';
+import { onVinohradyFace, yardSide } from './map/vinohradyCutting.ts';
+import { union } from 'polyclip-ts';
 import { gradeSampler, type RailGrades } from './map/railGrades.ts';
 import { HEAD as RAIL_TOP, PLATFORM, platformGrade, TIE_SPACING, easeRailJog, trackLayout, tieSpan, type Platforms } from './map/railway.ts';
 import { deckForks } from './map/deckFork.ts';
@@ -687,12 +689,15 @@ const DOOR_DARK = '#1e1f21';
 type DoorPanels = { railEnds: Point2[]; rim: ReturnType<typeof quads>; dark: ReturnType<typeof quads>; frame: ReturnType<typeof quads>; uv: number[] };
 let doorFill: DoorPanels | null = null;
 
-function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
+function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[], sharedFace = false): typeof doorAt {
   const tunnels = levels.filter((l) => l.kind === 'tunnel').map((l) => ({
     on: onPolygons(l.polys), polys: l.polys, height: l.height,
     ways: edges.filter((e) => e.tunnel && (e.level === undefined || e.level === l.level)),
   })).filter((t) => t.ways.length);
   if (!tunnels.length) return null;
+  // The paired railway tracks under Vinohradská can have different
+  // level IDs. Measure each opening across both halves of its floor.
+  const face = sharedFace ? union(tunnels.flatMap(t => t.polys)) : null;
   return (x, y, ux, uy, foot = -Infinity) => {
     for (const t of tunnels) {
       if (!t.on(x, y)) continue;
@@ -726,7 +731,8 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
       // lining, the lintel just below its lowest panel. Otherwise daylight
       // shows between them, especially where the road slopes down.
       let left = Infinity, right = Infinity;
-      for (const poly of t.polys) for (const ring of poly) for (let i = 0; i < ring.length; i++) {
+      const bore = rail && face && onVinohradyFace(x, y) ? face : t.polys;
+      for (const poly of bore) for (const ring of poly) for (let i = 0; i < ring.length; i++) {
         const a = ring[i], b = ring[(i + 1) % ring.length];
         const u = (a[0] - x) * ty - (a[1] - y) * tx, v = (b[0] - x) * ty - (b[1] - y) * tx;
         if ((u > 0) === (v > 0)) continue;
@@ -1280,7 +1286,9 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   flatMax = flat;
   // The steps in the terrain: which side a point is on, and their outlines (stepEdges.ts).
   const sides = height ? stepSides(steps, d.areas.water ?? []) : null;
-  const at: typeof sideOf = sides?.at ?? null, outlines = sides?.outlines ?? [];
+  const cutting = tin?.fit?.cutting;
+  const at = sides && cutting ? yardSide(cutting, sides.at) : sides?.at ?? null;
+  const outlines = sides?.outlines ?? [];
   const stepped = <R>(build: () => R): R => {
     groundHeight = height ? edgeHeightSampler(height, box, STEP_FINE) : null;
     groundBox = height ? box : null;
@@ -1440,7 +1448,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   };
   // (A railway tunnel's mouth opens over its track, as a street's over its carriageway.)
   const railTunnels = bridgeTracks.filter((r) => r.level < 0).map((r) => ({ pts: r.pts, tunnel: true, level: r.level, rail: true }));
-  doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels]) : null;
+  doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels], !!cutting) : null;
   const panels: DoorPanels | null = doorAt ? { railEnds: railTunnels.flatMap(r => r.pts.length ? [r.pts[0], r.pts[r.pts.length - 1]] : []), rim: quads(true), dark: quads(), frame: quads(true), uv: [] } : null;
   doorFill = panels;
   const approaches = edges.filter(e => !onDeck(e) && !e.tunnel);

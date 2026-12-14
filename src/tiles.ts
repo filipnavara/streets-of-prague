@@ -2012,6 +2012,7 @@ export class TileWorld {
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
+        if (tin.fit.cutting) t = { ...t, terraces: [tin.fit.cutting, ...(t.terraces ?? [])] };
         if (tin.fit.portals.length || tin.fit.deckJoints?.length) {
           const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals), ...jointAprons(tin.fit.deckJoints ?? [], t.box, t.drive)];
           t = { ...t, roads: { ...t.roads, road } };
