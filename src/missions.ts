@@ -1,3 +1,5 @@
+import type { TrafficAgent } from './traffic.ts';
+import type { TramVehicle } from './trams.ts';
 import type { CourierWalk } from './footCourier.ts';
 import { courierLook } from './figures.ts';
 import { Car } from './car.ts';
@@ -42,6 +44,21 @@ export type Vehicle = 'recovery' | 'taxi' | 'fire' | 'ambulance' | 'tram';
 export interface MissionWorld {
   me: () => { x: number; y: number; h: number };
   car: () => Car | null;
+  location: (name: string, lon: number, lat: number) => Spot | null;
+  traffic: () => readonly TrafficAgent[];
+  send: (type: string, at: Spot) => TrafficAgent | null;
+  route: (agent: TrafficAgent, to: { x: number; y: number }) => void;
+  night: () => boolean;
+  untilDawn: () => number;
+  snow: () => () => void;
+  transit: () => boolean;
+  railMetres: () => number;
+  chair: (x: number, y: number, angle: number) => () => void;
+  trams: () => readonly TramVehicle[];
+  riding: () => TramVehicle | null;
+  inspecting: () => boolean;
+  onFoot: () => boolean;
+  inMap: (spot: Spot) => boolean;
   // The tram you're driving: what its doors are doing and the stop ahead.
   tram: () => { doors: boolean; at: string | null; next: StopAhead | null; on: number; off: number } | null;
   // Something else has the screen or the player (a conversation, an arrest, the metro): no offers now.
@@ -85,6 +102,8 @@ export interface Run {
   left: number | null; // seconds left for this step, when it has a limit
   limit: number;
   spare: number[]; // for each timed step done: the share of its time that was left
+  choice?: string;
+  deadline?: number; // one clock shared by the remaining steps
   away: number; // seconds out of the vehicle the job needs
   cargo: Car | null; // the car your passenger sits in, or the car you are to bring
   owned: Set<Car>; // cars the mission put there or set burning
@@ -97,6 +116,7 @@ export interface Step {
   goal: Text | ((w: MissionWorld, run: Run) => Text);
   at?: (w: MissionWorld, run: Run) => { x: number; y: number } | null;
   limit?: number;
+  cycle?: (run: Run) => void; // preview another destination
   handoff?: { label: string; near: (w: MissionWorld) => boolean; take: (w: MissionWorld) => void };
   begin?: (run: Run, w: MissionWorld) => void;
   tick: (run: Run, w: MissionWorld, dt: number) => Outcome;
@@ -122,12 +142,16 @@ export interface MissionDef {
   faction?: string; // whose job it is, and what doing it is worth with them
   rep?: number;
   minRep?: number; // not offered below this standing with the faction
+  after?: string[];
+  requiresChoice?: [string, string];
+  once?: boolean; // story offers retire after the first completion
   again?: boolean; // the next one is offered as soon as this one is done
+  encounter?: boolean; // offers that come to you, outside the ordinary job rotation
   unprompted?: number; // offered by itself about this often (seconds), when you're free
   plan: (w: MissionWorld, pick: Picker) => Plan | null;
 }
 
-export interface Progress { done: Record<string, number>; failed: number; earned: number }
+export interface Progress { choices?: Record<string, string>; done: Record<string, number>; failed: number; earned: number }
 
 const OFFER = 20; // s an offer stays on the phone
 const GRACE = 20; // s you may be out of the vehicle a job needs
@@ -231,14 +255,19 @@ export function pickUp(spot: Spot, o: { goal: Text; limit?: number; r?: number; 
     tick: (run, w, dt) => {
       const at = o.meeting?.() ?? spot;
       const m = w.me(), crowd = w.crowd(), d0 = far(m, at);
-      if (p && !crowd.people.includes(p)) p = null;
+      if (p && (!p.kept || !crowd.people.includes(p))) { p = null; boarding = 0; }
       // They are only there while you're near enough to see them.
       if (d0 > 110 || !w.loaded(at.x, at.y)) {
         if (p && d0 > 140) { crowd.retire(p); p = null; }
         return false;
       }
       stand ??= w.standAt(at.x, at.y);
-      p ??= crowd.spawnAt(stand[0], stand[1]);
+      // Keep the passenger out of crowd redistribution and other groups
+      // while the player approaches or the surrounding tiles change.
+      if (!p) {
+        p = crowd.spawnAt(stand[0], stand[1]);
+        p.kept = true;
+      }
       if (p.state === 'down') return boarding > 0 || far(m, p) < 8 ? ['Your passenger was knocked over'] : false;
       const c = w.car(), d = c ? far(c, p) : Infinity;
       if (!boarding) {
@@ -259,7 +288,13 @@ export function pickUp(spot: Spot, o: { goal: Text; limit?: number; r?: number; 
       return false;
     },
     // Left standing there: they go back to their walk.
-    end: (_run, w) => { if (p && w.crowd().people.includes(p) && p.state === 'flee') p.t = 0; p = null; },
+    end: (_run, w) => {
+      if (p && w.crowd().people.includes(p)) {
+        p.kept = false;
+        if (p.state === 'flee') p.t = 0;
+      }
+      p = null;
+    },
   };
 }
 
@@ -284,10 +319,10 @@ export function dropOff(spot: Spot, o: { goal: Text; limit?: number; r?: number;
 }
 
 // A car on clear ground near a spot, for a mission to use.
-function placeCar(w: MissionWorld, type: string, x: number, y: number, paint?: string) {
-  for (let r = 0, n = 0; r <= 36 && n < 60; r += 4) for (let a = 0; a < (r ? 8 : 1) && n < 60; a++, n++) {
+export function placeCar(w: MissionWorld, type: string, x: number, y: number, paint?: string) {
+  for (let r = 0; r <= 48; r += 4) for (let a = 0; a < (r ? 8 : 1); a++) {
     const cx = x + Math.cos((a * Math.PI) / 4) * r, cy = y + Math.sin((a * Math.PI) / 4) * r;
-    if (!w.free(cx, cy) || w.parked(cx, cy, 5).length) continue;
+    if (!w.free(cx, cy) || far({ x: cx, y: cy }, w.me()) < 6 || w.parked(cx, cy, 5).length) continue;
     const c = new Car(type, w.rng, cx, cy, w.rng() * Math.PI * 2, paint);
     if (!c.worldSamples().every(([sx, sy]) => w.free(sx, sy)) || posts.touches(c)) continue;
     c.mode = 'loose';
@@ -343,7 +378,7 @@ function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string) {
   if (far(w.me(), spot) > 170 || !w.loaded(spot.x, spot.y)) return null;
   const mine = w.car();
   const found = w.parked(spot.x, spot.y, 45)
-    .filter((c) => !c.two && !c.burnt && c !== mine && c.damage < 30 && !['fire', 'ambulance', 'police', 'taxi', 'bus', 'truck'].includes(c.type) && far(c, w.me()) > 25)
+    .filter((c) => (!paint || (c.type === type && c.paint === paint)) && !c.two && !c.burnt && c !== mine && c.damage < 30 && !['fire', 'ambulance', 'police', 'taxi', 'bus', 'truck'].includes(c.type) && far(c, w.me()) > 25)
     .sort((a, b) => far(a, spot) - far(b, spot))[0];
   return found ?? placeCar(w, type, spot.x, spot.y, paint);
 }
@@ -352,6 +387,7 @@ function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string) {
 // car you have to stay in (as with a passenger, out of it too long and the job fails).
 export function takeCar(spot: Spot, o: { goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
   return {
+    begin: run => { run.mark = null; },
     goal: (_w, run) => (run.mark ? o.near : o.goal), limit: o.limit, at: (_w, run) => run.mark ?? spot,
     tick: (run, w) => {
       if (!run.mark) {
@@ -369,13 +405,14 @@ export function takeCar(spot: Spot, o: { goal: Text; near: Text; type: string; p
 
 // Bring the car you took to a place and stop there. What it pays goes down with the
 // damage the car took on the way.
-export function bringCar(spot: Spot, o: { goal: Text; limit?: number; r?: number }): Step {
+export function bringCar(spot: Spot, o: { goal: Text; limit?: number; r?: number; stopover?: boolean }): Step {
   return {
     goal: o.goal, limit: o.limit, at: () => spot,
     tick: (run, w) => {
       const c = run.mark;
       if (!c || c.burnt) return ['The car is a wreck'];
       if (w.car() !== c || c.speed > STILL || far(c, spot) > (o.r ?? 15)) return false;
+      if (o.stopover) return true; // Keep the car and assess damage only at delivery.
       run.pay = Math.round(run.pay * Math.max(0.3, Math.min(1, 1 - c.damage / 120)) / 10) * 10;
       run.cargo = null;
       return true;
@@ -474,6 +511,7 @@ export class Missions {
   private next: { def: MissionDef; t: number } | null = null;
   private sure = 0; // seconds left to press J again to give up
   private turn = 0;
+  private nextOffer: MissionDef | null = null;
 
   constructor(private w: MissionWorld, public defs: MissionDef[]) {
     this.pick = new Picker(w);
@@ -507,9 +545,11 @@ export class Missions {
   // J with nothing on: a job that fits what you're driving, or one that needs nothing.
   ask() {
     const veh = this.vehicle();
-    const fits = this.defs.filter((d) => (veh ? d.needs === veh : !d.needs) && this.allowed(d));
+    const fits = this.defs.filter((d) => !d.encounter && (veh ? d.needs === veh : !d.needs) && this.allowed(d));
     if (!fits.length) { this.say(['No work around here right now']); return false; }
-    return this.propose(fits[this.turn++ % fits.length]);
+    for (let i = 0; i < fits.length; i++) if (this.propose(fits[this.turn++ % fits.length], true)) return true;
+    this.say(['No work around here right now']);
+    return false;
   }
 
   accept() {
@@ -542,6 +582,15 @@ export class Missions {
     run.left = step.limit ?? null;
     run.limit = step.limit ?? 0;
     step.begin?.(run, this.w);
+  }
+
+  // Offer rotation and automatic follow-ups belong to the previous session.
+  restore(progress: Progress) {
+    this.stop();
+    this.progress = progress;
+    this.turn = this.free = this.inFor = 0;
+    this.note = this.next = this.nextOffer = this.wasIn = null;
+    this.askedIn = false;
   }
 
   // Ends whatever is on without a word (a teleport into a saved game, a restart).
@@ -580,6 +629,7 @@ export class Missions {
     this.w.wallet.give(paid, run.def.id);
     this.progress.done[run.def.id] = (this.progress.done[run.def.id] ?? 0) + 1;
     this.progress.earned += paid;
+    if (run.choice) (this.progress.choices ??= {})[run.def.id] = run.choice;
     this.say(['Job done: {pay}', { pay: kc(paid) }], true);
     this.w.banner(`${t('Job done')} · ${t(run.def.title)}: +${kc(paid)}`);
     this.onDone?.(run.def, paid);
@@ -604,7 +654,12 @@ export class Missions {
 
   // J (or a tap on the card), K to turn an offer down. Returns true when the key was taken.
   key(code: string) {
-    if (code === 'KeyK') return this.decline();
+    if (code === 'KeyK') {
+      const cycle = this.run?.steps[this.run.i].cycle;
+      if (!cycle || !this.run) return this.decline();
+      cycle(this.run);
+      return true;
+    }
     if (code !== 'KeyJ') return false;
     if (this.state === 'offer') this.accept();
     else if (this.state === 'on') {
@@ -646,13 +701,16 @@ export class Missions {
       // Now and then, a job that needs nothing, while you're free and not wanted.
       if (!veh && w.stars() === 0) {
         this.free += dt;
-        const open = this.defs.filter((d) => !d.needs && d.unprompted && this.allowed(d));
-        const def = open.length ? open[this.turn % open.length] : null;
+        if (!this.nextOffer || !this.allowed(this.nextOffer)) {
+          const open = this.defs.filter(d => !d.needs && d.unprompted && this.allowed(d));
+          this.nextOffer = open[Math.floor(w.rng() * open.length)] ?? null;
+        }
+        const def = this.nextOffer;
         // (The first one comes sooner, so a new player finds out there is work.)
         const first = !this.progress.failed && !Object.keys(this.progress.done).length;
         if (def && this.free > def.unprompted! * (first ? 0.25 : 1)) {
           this.free = 0;
-          this.turn++;
+          this.nextOffer = null;
           this.propose(def, true);
         }
       }
@@ -666,7 +724,7 @@ export class Missions {
     const out = run.cargo ? mine !== run.cargo : !!run.def.needs && veh !== run.def.needs;
     run.away = out ? run.away + dt : 0;
     if (run.away > GRACE) { this.fail(['You were out of the vehicle too long']); return; }
-    if (run.left !== null && (run.left -= dt) <= 0) { this.fail(['You ran out of time']); return; }
+    if ((run.deadline !== undefined && (run.deadline -= dt) <= 0) || (run.left !== null && (run.left -= dt) <= 0)) { this.fail(['You ran out of time']); return; }
     const result = step.tick(run, w, dt);
     if (result === false) return;
     if (result !== true) { this.fail(result); return; }
@@ -718,8 +776,9 @@ export class Missions {
     // Nothing on: a standing reminder that there's work to ask for.
     if (!run) return note || (this.w.busy() ? '' : `<div class="job-keys">${key(t('look for work'))}</div>`);
     const at = this.target(), d = at ? far(at, this.w.me()) : 0;
+    const time = run.deadline === undefined ? run.left : Math.min(run.left ?? Infinity, run.deadline);
     const meta = [
-      run.left !== null ? `<span class="${run.left < 20 ? 'late' : ''}">${mmss(run.left)}</span>` : '',
+      time !== null ? `<span class="${time < 20 ? 'late' : ''}">${mmss(time)}</span>` : '',
       at ? (this.handoff && d < 20 ? `${Math.ceil(d)} m` : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`) : '',
       kc(run.pay),
     ].filter(Boolean).join(' · ');
@@ -727,6 +786,7 @@ export class Missions {
     return `<div class="job-from">${esc(t(run.def.title))}</div>`
       + `<div class="job-text">${esc(this.objective())}</div>`
       + `<div class="job-meta">${meta}</div>${out}`
+      + (run.steps[run.i].cycle ? `<div class="job-keys"><span class="job-no">${touch ? '' : padLabels('<b>K</b> ')}${t('Next destination')}</span></div>` : '')
       + `<div class="job-keys">${this.sure > 0 ? key(t('again to give the job up')) : key(t('give up'))}</div>`;
   }
 
@@ -750,7 +810,7 @@ export class Missions {
     return {
       state: this.state, id: run?.def.id ?? this.offered?.def.id ?? null,
       step: run ? run.i : -1, steps: run ? run.steps.length : 0, objective: this.objective(),
-      left: run?.left == null ? null : Math.round(run.left), pay: run ? Math.round(run.pay) : this.offered ? this.offered.plan.pay : 0,
+      left: run?.deadline !== undefined ? Math.round(run.deadline) : run?.left == null ? null : Math.round(run.left), pay: run ? Math.round(run.pay) : this.offered ? this.offered.plan.pay : 0,
       at: at ? { x: at.x, y: at.y } : null, away: run ? Math.round(run.away) : 0,
       note: this.note?.text ?? null, done: { ...this.progress.done }, failed: this.progress.failed, earned: this.progress.earned,
     };

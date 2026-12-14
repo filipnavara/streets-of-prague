@@ -922,7 +922,8 @@ export class Traffic {
       c.braking = target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
       a.speed += clamp(target - a.speed, -acc * dt, acc * dt);
       const p = a.route.advance(retreat ? -retreat : a.speed * dt);
-      if (a.route.ended || (c.spec.heavy && c.type !== 'bus' && c.type !== 'minibus' && c.type !== 'garbage' && !lorryRoad(a.route.head))) { a.gone = true; continue; }
+      // A film crew's hired truck has a city permit for the rendezvous.
+      if (a.route.ended || (c.spec.heavy && !a.hired && c.type !== 'bus' && c.type !== 'minibus' && c.type !== 'garbage' && !lorryRoad(a.route.head))) { a.gone = true; continue; }
       const prevX = c.x, prevY = c.y;
       c.x = p.x;
       c.y = p.y;

@@ -9,6 +9,10 @@ export default {
     t.check('with nothing done and nobody knowing you', !!up && up.jobs.failed === 0 && up.jobs.earned === 0 && Object.keys(up.jobs.done).length === 0 && Object.keys(up.rep).length === 0, up);
     const now = t.upgradeSave({ ...old, v: 2, jobs: { done: { courier: 3 }, failed: 1, earned: 900 }, rep: { couriers: 12 } });
     t.check('a version 2 save keeps its books', !!now && now.jobs.done.courier === 3 && now.rep.couriers === 12, now);
+    const choices = { 'last-delivery': 'taxis', 'luxury-living': 'friends' };
+    const branched = t.upgradeSave({ ...now, jobs: { ...now!.jobs, choices } });
+    t.check('both story decisions survive a save', branched?.jobs.choices?.['last-delivery'] === 'taxis' && branched.jobs.choices['luxury-living'] === 'friends');
+    t.check('damaged story choices are refused', !t.upgradeSave({ ...now, jobs: { ...now!.jobs, choices: { 'last-delivery': 12 } } }));
     t.check('a save from a newer version is refused', t.upgradeSave({ ...old, v: 3 }) === null);
     t.check('a version 2 save without books is refused', t.upgradeSave({ ...old, v: 2 }) === null);
     t.check('something that is no save is refused', t.upgradeSave('nonsense') === null && t.upgradeSave(null) === null);

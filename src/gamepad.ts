@@ -44,7 +44,7 @@ export const usingPad = () => using;
 
 // The hints are written for the keyboard: <b>E</b> get in. For a pad, the same hint
 // with the names of the buttons.
-const NAMES: Record<string, string> = { E: 'X', Space: 'A', Shift: 'LB', F: 'RB', Q: 'Y', B: 'B', X: 'R3', T: 'View', J: 'D-pad →', R: 'L3', W: 'RT', S: 'LT', Esc: 'B', Enter: 'A' };
+const NAMES: Record<string, string> = { E: 'X', Space: 'A', Shift: 'LB', F: 'RB', Q: 'Y', B: 'B', X: 'R3', T: 'View', J: 'D-pad →', K: 'D-pad ←', R: 'L3', W: 'RT', S: 'LT', Esc: 'B', Enter: 'A' };
 export function padLabels(html: string): string {
   if (!using) return html;
   return html
@@ -208,6 +208,11 @@ export function setupGamepad({ settings, menu, zoomBy, eyes }: { settings: () =>
     for (const i of latched) if (!pressed.has(i)) latched.delete(i);
     const live = new Set([...pressed].filter((i) => !latched.has(i)));
 
+    // While an offer or a destination choice is visible, D-pad left cycles it.
+    if (!menu() && live.has(14) && document.querySelector('#job:not([hidden]) .job-no, #offer:not([hidden]) .job-no')) {
+      if (hit(14)) tap('KeyK');
+      live.delete(14);
+    }
     for (const [i, code] of BUTTONS) press(code, live.has(i));
     press('ShiftLeft', live.has(4));
     // B backs out of the metro, and pays a fine or buys a ticket anywhere else.

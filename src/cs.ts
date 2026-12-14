@@ -1,3 +1,4 @@
+import { campaignCs } from './campaignCs.ts';
 // The Czech text, by the English text it stands for (see i18n.ts). A line with no entry
 // here shows in English. Counts use 'one|few|many'. Names that are already Czech
 // (streets, stops, stations, districts) come from the map data and aren't listed.
@@ -7,6 +8,7 @@
 // peníze', 'Dostali tě'), or the third person, and avoid past-tense forms that say 'you'
 // as a man or a woman ('odešel jsi', 'chycena').
 export const CS: Record<string, string> = {
+  ...campaignCs,
   // Money
   'Not enough money for a bike ({price})': 'Nemáš dost peněz na kolo ({price})',
   '{name}: returned after {minutes} min, {price} in all': '{name}: vráceno po {minutes} min, celkem {price}',
@@ -796,6 +798,15 @@ export const CS: Record<string, string> = {
   'Pick up the tourist at {name}': 'Naber turistu: {name}',
   'Drive past {name} ({n} of {of})': 'Projeď kolem: {name} ({n} z {of})',
   'Bring the tourist back to {name}': 'Vrať turistu zpátky: {name}',
+  'The Wrong Škoda': 'To je jiná škodovka',
+  'Venca left his silver car near {from}. Bring it to the pub at {to}. Dents cost extra.': 'Venca nechal stříbrné auto u zastávky {from}. Přivez ho k hospodě ({to}). Šrámy ti strhnu z výplaty.',
+  'Venca took a taxi home. Very responsible. Left his keys in the ignition.': 'Venca jel domů taxíkem. Zodpovědnej kluk. Klíčky nechal v zapalování.',
+  'Silver Škoda near {from}. He says you can’t miss it. There’s only one in Prague.': 'Stříbrná škodovka u zastávky {from}. Prý ji nepřehlídneš. V Praze je přece jenom jedna.',
+  'Find the silver car near {name}': 'Najdi stříbrné auto poblíž místa {name}',
+  'Stop outside the pub at {name}': 'Zastav před hospodou ({name})',
+  'That’s the police chief’s car. I know that dent. I put it there.': 'To je auto policejního ředitele! Ten důlek poznám. Ten je ode mě.',
+  'Venca just rang. He came by tram. Lose the police and put it back!': 'Teď volal Venca. Přijel tramvají. Setřes policajty a vrať to auto!',
+  'Put the car back near {name}': 'Vrať auto zpátky ({name})',
   'Bring a car': 'Přivez auto',
   'Jarka’s cousin Láďa': 'Jarčin bratranec Láďa',
   'There’s a car near {from} that Láďa wants in his yard at {to}. In one piece, if possible.': 'U místa {from} stojí auto, které Láďa chce mít u sebe na dvoře: {to}. Pokud možno vcelku.',

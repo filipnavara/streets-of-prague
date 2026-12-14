@@ -51,6 +51,8 @@ import { Tours } from './tours.ts';
 import { roadHint } from './roadLevels.ts';
 import { preparePeople, pickPerson } from './spawn.ts';
 import { PavementDrivers } from './pavement.ts';
+import { furnitureModel } from './furnitureModels.ts';
+import { KIND as FURNITURE } from './map/furniture.ts';
 import { Bags } from './bags.ts';
 import { Crowd, Walker, nearestWalkable } from './people.ts';
 import { carriageways } from './carriageway.ts';
@@ -681,6 +683,7 @@ async function main() {
   // Down into the metro and up again at the station you picked (the police lose you),
   // or by train round the inner ring (they don't: the trains run in the open).
   const [metroLines, trainLines] = await Promise.all([metroData, trainData]);
+  let railMetres = 0;
   const metro = new Metro({ lines: [...metroLines.lines, ...trainLines.lines], transfers: trainLines.transfers }, scene, $('metro'), {
     clock,
     inMap: (x, y) => world.available.has(world.keyAt(x, y)),
@@ -689,6 +692,7 @@ async function main() {
     surface: (who, x, y) => world.railGroundFor(who, x, y),
     standAt: (x, y) => nearestWalkable(grid, x, y, 30),
     onArrive: async (x, y, name, byTrain) => {
+      railMetres += Math.hypot(walker.x - x, walker.y - y);
       await teleportTo(x, y);
       if (!byTrain) police.forgive();
       police.seen = false;
@@ -1910,6 +1914,8 @@ async function main() {
   let playing = false; // set once the start screen is done
   let saving = !anywhere; // off while the page restarts into another game, and away from Prague (?at=)
   let saveT = 0;
+  // Temporary weather used by The First Snow is not a change to the saved forecast.
+  let forecast: SaveData['weather'] | null = null;
   const capture = (): SaveData => {
     const c = inCar && !inCar.burnt ? inCar : null, who = c || walker;
     const [lon, lat] = dev.toLonLat(who.x, who.y);
@@ -1917,7 +1923,7 @@ async function main() {
       v: 2, area: AREA, at: Date.now(), lat, lon, heading: ((((90 - (who.h * 180) / Math.PI) % 360) + 360) % 360), street,
       car: c ? { towHome: towing.yards.find(y=>y.car===c)?.street, type: c.type, paint: c.paint, box: c.courier, variant: c.modelName, damage: c.damage, radio: c.radio, broken: c.broken, blows: c.blows.map((b) => ({ ...b })), ram: c.ram } : null,
       money: wallet.balance, ticket: wallet.held, health: health.value, heat: police.heat,
-      clock: clock.t, season: season.day, weather: { kind: weather.kind, fixed: weather.fixed },
+      clock: clock.t, season: season.day, weather: forecast ?? { kind: weather.kind, fixed: weather.fixed },
       jobs: structuredClone(missions.progress), rep: repute.saved,
     };
   };
@@ -1940,6 +1946,7 @@ async function main() {
     camGround = ground(walker.x, walker.y, walker);
   };
   const resume = async (s: SaveData) => {
+    missions.restore(structuredClone(s.jobs));
     clock.t = s.clock;
     world.night = clock.night;
     if (s.season) season.set(s.season);
@@ -1948,8 +1955,6 @@ async function main() {
     wallet.balance = Math.max(0, Math.floor(s.money));
     wallet.held = s.ticket;
     health.value = Math.max(1, Math.min(100, s.health));
-    missions.stop();
-    missions.progress = structuredClone(s.jobs);
     repute.saved = s.rep;
     let [x, y] = dev.toLocal(s.lon, s.lat);
     const h = ((90 - s.heading) * Math.PI) / 180;
@@ -2064,6 +2069,38 @@ async function main() {
     passengerKerb: (x, y) => taxi.meetingPoint(x,y),
     me: () => inCar || inHeli || walker,
     car: () => inCar,
+    location: (name, lon, lat) => inMap(lon, lat) ? spotAt(name, lon, lat) : null,
+    traffic: () => traffic.agents,
+    send: (type, at) => {
+      const clear = lifeSpots(px(), py(), 22);
+      return traffic.spawn((x, y) => Math.hypot(x - at.x, y - at.y) < 120 && clear(x, y)
+        && !loose.some(c => Math.abs(c.x - x) < 6 && Math.abs(c.y - y) < 6), edgesNear(at.x, at.y, 120), type);
+    },
+    route: (agent, to) => taxi.routeGuest(agent, to),
+    night: () => clock.night,
+    untilDawn: () => (6 * 3600 - clock.t % 86400 + 86400) % 86400,
+    railMetres: () => railMetres,
+    transit: () => (ride.on && !ride.driving) || busRide.on || !!funicular.me || !!ferries.me,
+    snow: () => {
+      const { kind, fixed } = weather;
+      forecast = { kind, fixed };
+      weather.set('snow', true);
+      return () => { forecast = null; if (weather.kind === 'snow') { weather.set(kind, true); weather.fixed = fixed; } };
+    },
+    chair: (x, y, angle) => {
+      const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+      const chair = new THREE.Mesh(furnitureModel(FURNITURE.publicChair), material);
+      chair.castShadow = true;
+      chair.rotation.set(0, angle, Math.PI / 2);
+      chair.position.set(x, ground(x, y) + 0.27, -y);
+      scene.add(chair);
+      return () => { scene.remove(chair); material.dispose(); };
+    },
+    trams: () => trams.list,
+    riding: () => ride.v,
+    inspecting: () => inspector.phase === 'decide',
+    onFoot: onFootAtStreetLevel,
+    inMap: s => world.available.has(world.keyAt(s.x, s.y)),
     tram: () => (ride.driving && ride.passengers ? { doors: ride.passengers.doors, at: ride.atName, next: ride.next, on: ride.passengers.on, off: ride.passengers.off } : null),
     busy: () => dialog.active || arrest.active || wastedT > 0 || frozen > 0 || metro.active || taxi.busy || !!boats.me || !!funicular.me || !!inHeli || (ride.on && !ride.driving),
     loaded: (x, y) => grid.at(x, y) !== 255,
@@ -2087,8 +2124,21 @@ async function main() {
     wallet, dialog, banner: (text, alert) => showBanner(text, alert), rng: seeded,
   }, [...JOBS,towing.job]);
   missions.auto = !params.has('go'); // test runs get no offers they didn't ask for
-  missions.allowed = (d) => !d.faction || d.minRep === undefined || repute.of(d.faction) >= d.minRep;
-  missions.onDone = (d) => { if (d.faction && d.rep) repute.add(d.faction, d.rep); telemetry.did('finished a job'); };
+  missions.allowed = (d) => !(d.once && missions.progress.done[d.id])
+    && (!d.after || d.after.every(id => missions.progress.done[id]))
+    && (!d.requiresChoice || missions.progress.choices?.[d.requiresChoice[0]] === d.requiresChoice[1])
+    && (!d.faction || d.minRep === undefined || repute.of(d.faction) >= d.minRep);
+  missions.onDone = (d) => {
+    if (d.faction && d.rep) repute.add(d.faction, d.rep);
+    const choice = missions.progress.choices?.[d.id];
+    if (d.id === 'luxury-living' && choice) {
+      for (const id of ['pubs', 'taxis', 'couriers']) repute.add(id, choice === 'cash' ? -40 : choice === 'friends' ? 25 : 10);
+    }
+    if (d.id === 'last-delivery' && choice) {
+      for (const id of ['pubs', 'taxis', 'couriers']) repute.add(id, choice === id ? 18 : -6);
+    }
+    telemetry.did('finished a job');
+  };
   missions.onFail = () => telemetry.did('failed or gave up a job');
   for (const id of ['job', 'offer']) $(id).addEventListener('click', (e) => { missions.key((e.target as Element).closest('.job-no') ? 'KeyK' : 'KeyJ'); });
   const marker = new Marker(scene, camera, $('mark'), (x, y) => ground(x, y));
@@ -3215,7 +3265,7 @@ async function main() {
       for (let i = loose.length - 1; i >= 0; i--) {
         const c = loose[i];
         const d = Math.hypot(c.x - px(), c.y - py());
-        if (towing.owns(c)) continue;
+        if (towing.owns(c) || missions.owns(c)) continue;
         if (!tileCars.has(c) && d > 600) { loose.splice(i, 1); continue; }
         // A wreck, or a car somebody left in the street, is towed once it has stood out of
         // sight for a minute, so it doesn't block the traffic for good.

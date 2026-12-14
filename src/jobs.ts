@@ -1,4 +1,9 @@
-import { apart, bringCar, dropOff, goTo, handParcel, lose, pass, pickUp, putOut, serve, takeCar, wreck } from './missions.ts';
+import { apart, bringCar, dropOff, goTo, handParcel, lose, pass, pickUp, putOut, serve, takeCar, talk, wreck } from './missions.ts';
+import { regulars, taxis, couriers, developers } from './campaign.ts';
+import { activities, encounters } from './sideJobs.ts';
+import { setPieces } from './setPieces.ts';
+import { tramHeist } from './tramHeist.ts';
+import { t } from './i18n.ts';
 import type { MissionDef, Plan } from './missions.ts';
 
 // The odd jobs: repeatable work made up from the map, each picking its places when it
@@ -234,6 +239,38 @@ export const JOBS: MissionDef[] = [
     },
   },
   {
+    id: 'wrong-skoda',
+    title: 'The Wrong Škoda',
+    from: { who: 'barmaid', name: 'Jarka' },
+    offer: 'Venca left his silver car near {from}. Bring it to the pub at {to}. Dents cost extra.',
+    brief: [
+      'Venca took a taxi home. Very responsible. Left his keys in the ignition.',
+      'Silver Škoda near {from}. He says you can’t miss it. There’s only one in Prague.',
+    ],
+    faction: 'pubs', rep: 4, once: true,
+    plan: (w, pick) => {
+      const me = w.me(), a = pick.spot(me, 150, 500);
+      const b = a && pick.spot(a, 450, 1100, [a.name]);
+      if (!a || !b) return null;
+      const limit = allow(apart(a, b), 5, 90);
+      return {
+        vars: { from: a.name, to: b.name }, pay: 900, bonus: 200,
+        steps: [
+          takeCar(a, { goal: ['Find the silver car near {name}', { name: a.name }], near: ['Get into the marked car'],
+            type: 'sedan', paint: '#b8bec4', limit: allow(apart(me, a), 3.5, 120) }),
+          bringCar(b, { goal: ['Stop outside the pub at {name}', { name: b.name }], limit, stopover: true }),
+          talk([
+            { who: 'barmaid', name: t('Jarka'), text: t('That’s the police chief’s car. I know that dent. I put it there.') },
+            { who: 'barmaid', name: t('Jarka'), text: t('Venca just rang. He came by tram. Lose the police and put it back!') },
+          ], ['The Wrong Škoda']),
+          lose(2, { goal: ['Lose the police'] }),
+          bringCar(a, { goal: ['Put the car back near {name}', { name: a.name }], limit: limit * 2 }),
+        ],
+      };
+    },
+  },
+  tramHeist,
+  {
     id: 'fetch',
     title: 'Bring a car',
     from: { who: 'mechanic', name: 'Jarka’s cousin Láďa' },
@@ -304,4 +341,5 @@ export const JOBS: MissionDef[] = [
       };
     },
   },
+  ...regulars, ...taxis, ...couriers, ...developers, ...setPieces, ...activities, ...encounters,
 ];

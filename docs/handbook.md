@@ -1327,7 +1327,11 @@ The metro ride uses its overhead cutaway camera.
   the car at a nearby pavement and returns to that same kerb. The Regulars offer work for Jarka's pub
   crowd: bring a parked car to a yard (dents come off the pay), and once they know you,
   set a debtor's car on fire (ram it till it burns; nobody gets hurt) and a getaway (pick
-  Venca up with two stars on you, lose the police, then drop him off). Sit in a taxi and you get fares to pick up
+  Venca up with two stars on you, lose the police, then drop him off).
+  Jarka also offers the opening chapter of *Praha je malá*, **The Wrong Škoda**.
+  Cycle through offers with K after asking for work. Bring the silver car to the
+  pub and follow Jarka’s instructions. A failed chapter can be retried. Once
+  completed, it leaves the phone rotation in that save. Sit in a taxi and you get fares to pick up
   and drive; in an ambulance, patients to take to hospital; in the cab of a tram you
   took over, a shift of five stops; in a fire engine, burning cars to put out with the
   water cannon before they blow up. The HUD shows the objective, the time left, the
@@ -1336,7 +1340,7 @@ The metro ride uses its overhead cutaway camera.
   up costs nothing. The jobs you've done are kept in the saved game, along with how
   three made-up factions think of you (`src/factions.ts`; the Regulars' later jobs wait
   for their good opinion). `?mission=courier` (or `taxi`, `ambulance`, `tram`, `fire`,
-  `tour`, `fetch`, `wreck`, `getaway`) starts one at once.
+  `tour`, `fetch`, `wreck`, `getaway`, `wrong-skoda`) starts one at once.
   Ask Fofr for work on foot in first person for a neighbourhood delivery. Follow the
   walking directions right up to the marked sender. Face them and press E to take the parcel. Deliver
   it to the recipient under the arrow with E (on touch, use the parcel button). Where
@@ -1994,6 +1998,49 @@ directions or choose another yard. Stop at the green bay and press Y
 to unload. Collect 700–1,250 Kč after the car is off the truck.
 Each site takes ten minutes of play to restock. Saves retain the truck and earnings. Loads and cooldowns
 last for the current session.
+
+### Praha je malá
+
+On foot or in an ordinary car, press J for an offer, K to preview the next
+one, J to accept. On touch, use the job card. Story chapters retire after
+success in this save. Failure and cancellation leave them available. Several
+contacts can offer work at once. Within each chain finish one job to open
+the next. The order below also gives the IDs for `?mission=<id>`, which
+starts a chapter directly, bypassing story locks.
+
+| Contact | Chapters in order |
+| --- | --- |
+| The Regulars | `just-one-beer` → `wheres-my-skoda` |
+| Jarka and Láďa | `wrong-skoda` → `keg-almighty` → `pub-robbery`. The first also opens `gone-in-60`, then `garage`. |
+| Venca | `tram-heist` → `mind-the-gap` |
+| The Rank | `welcome-to-prague` → `five-stars` → `surge-pricing` → `the-passenger` → `airport-wars`. These jobs supply their own taxi. |
+| Fofr | `do-not-open` → `cash-on-delivery` → `thirty-minutes` → `return-to-sender` → `last-delivery` |
+| Buyers | The Regulars open `keep-the-change`, The Rank opens `off-the-meter`, Fofr opens `paper-trail`. |
+| Patra | After `last-delivery`, play `affordable-housing` → `historical-accident` → `public-consultation` → `missing-billion` → `luxury-living`. The first also opens `presidential-treatment`. |
+| Film crew | `quiet-on-set` → `italian-job` |
+| Independent | `moving-day`, `first-snow` |
+
+For **The Tram Heist**, catch the indicated line in the indicated direction.
+The marker points to the middle door. Board with E when the tram arrives,
+use E again to take the case, then get off. On touch, use the action button.
+If you miss the tram, follow the marker to the next platform. If the driver
+hands the case in, you have at most a minute to collect it on foot. Lose the
+police and walk the case to Venca. A service must be running for the job to
+be offered.
+
+**The Last Delivery** and **Luxury Living** let you choose a destination.
+Use K, D-pad left or tap the destination control to preview another. Stop at the marked
+buyer to commit. The first decision affects reputation and the next offer.
+The finale pays according to the outcome. Saves keep completed jobs and
+choices. As with other jobs, unfinished routes do not resume after loading.
+
+**Repeatable work** includes `chop-shop`, `hill-climb`, `night-race` (22:00
+to 06:00), `contraband`, `repo`, `shortcuts`, `derby`, `hot-parcel`,
+`business-defence` and `rival-delivery`. The Regulars' existing `getaway`
+is also repeatable. `garage` lets you pick a car from the collection.
+Optional encounters arrive as phone offers while free and unwanted.
+Try `runaway-bride`, `suitcase`, `red-light`, `last-tram`, `parking-inspector`,
+`imposter`, `billionaire`, `film-crew`, `lost-tourist` or `old-acquaintance`.
 
 ## How it works
 
@@ -4408,8 +4455,8 @@ that two versions of the roof builder can be compared.
 
 ## Not yet in the game
 
-- More to do: written missions, factions that hold parts of town and react to you
-  (`plans/004-missions-and-factions.md`). The first odd jobs are in.
+- Factions that hold parts of town and react to you in the streets
+  (`plans/004-missions-and-factions.md`). The campaign already tracks standing and choices.
 - Visible damage on cars.
 - Sound for people (voices, shouts).
 

@@ -1,0 +1,71 @@
+import { Car } from '../src/car.ts';
+import { regulars, taxis, couriers, developers } from '../src/campaign.ts';
+import { Missions, type MissionWorld } from '../src/missions.ts';
+import { Wallet } from '../src/money.ts';
+import { activities, encounters } from '../src/sideJobs.ts';
+import { setPieces } from '../src/setPieces.ts';
+import type { TrafficAgent } from '../src/traffic.ts';
+import type { Scenario } from '../src/testkit.ts';
+import type { Trams } from '../src/trams.ts';
+
+// Walk the actual scripts and mission engine on a deterministic street grid.
+// Stand in for traffic and pedestrians. Live boarding, police and the phone
+// are exercised separately in job-tram-heist, job-wrong-skoda and job-campaign.
+export default {
+  title: 'Every campaign route reaches its payout and releases passengers, hired drivers and parcels',
+  async run(t) {
+    const { trams } = window.__drive as { trams: Trams };
+    const defs = [...regulars, ...taxis, ...couriers, ...developers, ...setPieces, ...activities, ...encounters];
+    const stops = Array.from({ length: 64 }, (_, i) => ({ x: (i % 8) * 275, y: (i >> 3) * 275, name: String(i) }));
+    for (const def of defs) {
+      const agents: TrafficAgent[] = [], parked: Car[] = [];
+      const wallet = new Wallet(new URLSearchParams());
+      const before = wallet.balance;
+      let stars = 0, parcel = false, snow = false;
+      const foot = { x: 0, y: 0, h: 0 };
+      let car: Car | null = def.id === 'mind-the-gap' ? null : new Car('sedan', () => .5);
+      const people: { x: number; y: number; kept?: boolean }[] = [];
+      const crowd = {
+        people,
+        spawnAt(x: number, y: number) { const p = { x, y }; people.push(p); return p; },
+        retire(person: typeof people[number]) { people.splice(people.indexOf(person), 1); },
+      };
+      const world = {
+        rng: () => .5, me: () => car ?? foot, car: () => car,
+        wallet, crowd: () => crowd, standAt: (x: number, y: number) => [x, y],
+        passengerKerb: () => null, free: () => true, offscreen: () => false, loaded: () => true, inMap: () => true,
+        location: () => null, places: () => stops, sights: () => stops,
+        parked: () => [], addCar: (c: Car) => parked.push(c), removeCar() {},
+        trams: () => trams.list, tram: () => null, riding: () => null, railMetres: () => 0, transit: () => true,
+        onFoot: () => !car, traffic: () => agents, route() {},
+        send(type: string) {
+          const a = { car: new Car(type, () => .5), speed: 0, route: { follow() {} } } as unknown as TrafficAgent;
+          agents.push(a);
+          return a;
+        },
+        untilDawn: () => 3000, night: () => true, snow() { snow = true; return () => { snow = false; }; },
+        stars: () => stars, wanted: (n: number) => { stars = n; },
+        parcel: (on: boolean) => { parcel = on; }, banner() {},
+      } as unknown as MissionWorld;
+      const m = new Missions(world, [def]);
+      m.auto = false;
+      if (!t.check(def.id + ' plans', m.start(def, undefined, false))) continue;
+      for (let n = 0; m.run && n < 300; n++) {
+        const run = m.run;
+        stars = 0;
+        if (run.mark && !run.cargo && run.mark !== car) car = run.mark;
+        if (def.id === 'garage' && parked[0]) car = parked[0];
+        if (def.id === 'derby') for (const c of parked) c.damage = 20;
+        const to = m.target();
+        const me = world.me();
+        if (to) { me.x = to.x; me.y = to.y; }
+        else if (def.id === 'mind-the-gap') me.x += 100;
+        for (const a of agents) { a.car.x = me.x - 6 * Math.cos(me.h); a.car.y = me.y - 6 * Math.sin(me.h); }
+        m.update(.5);
+      }
+      t.check(def.id + ' pays exactly once and cleans up', m.progress.done[def.id] === 1 &&
+        wallet.balance === before + m.progress.earned && (m.progress.earned > 0 || def.id === 'garage')
+        && !snow && !parcel && !people.some(p => p.kept) && !agents.some(a => a.hired), m.probe());
+    }
+  },
+} satisfies Scenario;

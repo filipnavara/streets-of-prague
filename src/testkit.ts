@@ -631,7 +631,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     // The seconds left for the step under way (to test running out of time).
     jobTime(seconds: number) { if (g.missions.run) g.missions.run.left = seconds; },
     // Starts the books again: nothing done, nobody knows you.
-    clearJobs() { g.missions.stop(); g.missions.note = null; g.missions.progress = { done: {}, failed: 0, earned: 0 }; g.standing.rep = {}; },
+    clearJobs() { g.missions.restore({ done: {}, failed: 0, earned: 0 }); g.standing.rep = {}; },
     // Puts you (and what you drive) where the job wants you, `back` m short of it.
     async toJob(back = 0) {
       const at = g.missions.target();
@@ -642,7 +642,11 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       return kit.job();
     },
     // The car a fire call has set burning (once you're near enough for it to be lit).
-    jobCar() { return [...(g.missions.run?.owned ?? [])][0] ?? null; },
+    jobCar() {
+      const run = g.missions.run;
+      if (run?.def.id === 'fire') return run.owned.values().next().value ?? null;
+      return run?.mark ?? null;
+    },
     // Your fire engine `back` m from a car, facing it on a clear run, as aimAt does for a post.
     aimAtCar(c: Car, back = 14) { kit.aimAt({ x: c.x, y: c.y, r: 4 } as Post, back); },
     // The water cannon of the fire engine you drive, held on or let go.

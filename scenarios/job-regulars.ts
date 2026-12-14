@@ -20,6 +20,8 @@ export default {
     let j = t.startJob('tour');
     t.check('a tour has five steps', j.steps === 5, j);
     await t.toJob(6);
+    // The marker can move to a drivable kerb once this tile loads.
+    if (t.job().step === 0 && (t.job().away ?? 0) > 10) await t.toJob(2);
     if (!t.check('the tourist gets in', await until(() => t.job().step === 1), t.job())) return;
     for (let i = 1; i <= 3; i++) {
       await t.toJob(30);

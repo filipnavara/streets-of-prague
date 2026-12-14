@@ -267,7 +267,9 @@ export class Taxis {
   // A named square can sit well inside a pedestrian area. Keep a stop near
   // a lane as mapped. Otherwise meet on the pavement beside the nearest lane.
   meetingPoint(x: number, y: number): [number, number] | null {
-    const stop = this.stopNear(x,y,85);
+    // Old Town Square's centre can be more than 85 m from the first
+    // usable lane. Keep looking out to the surrounding streets.
+    const stop = this.stopNear(x, y, 165);
     if (!stop) return null;
     const p = stop.edge.path.at(stop.s);
     if (Math.hypot(p.x-x,p.y-y)<7) return [x,y];
@@ -297,6 +299,17 @@ export class Taxis {
     this.final = plan.reached && final;
     a.stop = plan.reached && stop ? stop : { edge: last, s: last.path.length - 2 };
     this.replan = 3;
+  }
+
+  // Other hired traffic can use the same local route search without
+  // changing the player's taxi booking.
+  routeGuest(a: TrafficAgent, to: { x: number; y: number }) {
+    const stop = this.stopNear(to.x, to.y, 100);
+    const direct = stop && this.directStop(a, stop);
+    const plan = direct ? { edges: [], reached: true } : this.search(a.route.head, stop?.edge ?? null, to.x, to.y);
+    if (!plan) return;
+    a.route.follow(plan.edges);
+    a.stop = plan.reached && stop ? stop : undefined;
   }
 
   // Quickest way (by time, along one-way streets) from the end of `from` to the start of
