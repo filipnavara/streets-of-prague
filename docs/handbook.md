@@ -2059,6 +2059,24 @@ Optional encounters arrive as phone offers while free and unwanted.
 Try `runaway-bride`, `suitcase`, `red-light`, `last-tram`, `parking-inspector`,
 `imposter`, `billionaire`, `film-crew`, `lost-tourist` or `old-acquaintance`.
 
+**Testing and tuning.** With the development server running, use
+`node scripts/mission-playtest.mjs moving-day surge-pricing` for selected
+jobs or omit IDs for the whole roster. Run this in the scene test browser,
+which resets progress between jobs. The report lists each objective, its
+straight-line distance, any complete satnav distance available at that
+instant and the remaining clock. Dedicated scenarios handle service jobs,
+The Wrong Škoda and The Tram Heist. Elsewhere the script jumps between
+objectives, stages pursuit spacing and derby damage, and clears heat.
+These checks exercise live traffic, passenger boarding, transit and payment.
+They cannot measure the time or difficulty of an uninterrupted drive.
+
+For timing, `node scripts/scene.mjs run job-balance` samples twelve plans
+each for nine distance-sensitive jobs. It estimates road distance using
+the same 1.3 factor as the service jobs. The time checks allow for stops.
+Night Race and Gone in 60 Czech Seconds stop taking bookings when too
+little time remains before dawn. See also `job-film` for briefing lifecycle
+and `empire` for district, investment and save behaviour.
+
 ## How it works
 
 The [findings for optimisation plans 007–012](optimisation-findings-007-012.md)
