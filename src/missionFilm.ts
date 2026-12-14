@@ -224,7 +224,7 @@ function vehicle(id: string, type: string, paint: number) {
   return root;
 }
 
-function street(scene:T.Scene, snowy:boolean, tram:boolean) {
+function street(scene:T.Scene, snowy:boolean, tram:boolean, id:string) {
   const b = new Parts();
   b.box(snowy?0x9caab9:0x40394a,0,-.12,0,82,.2,36);
   b.box(snowy?ivory:0x716374,0,-.04,5,80,.08,9);
@@ -233,20 +233,56 @@ function street(scene:T.Scene, snowy:boolean, tram:boolean) {
     b.box(tram?0xb4abab:ivory,0,-.015,z,80,.026,.067);
     if (tram) b.box(ink,0,4.9,z,80,.029,.026);
   }
-  const walls = [0x9a5845,0x645469,0x456372,0xc78258,0x816580];
-  for (let i=-5;i<=5;i++) {
-    const x=i*6, h=7+(i*i%4)*1.5;
-    b.box(walls[(i+5)%5],x,h/2,-10,5.96,h,6);
-    b.box(0x412f41,x,h,-9.95,6.1,.38,6.36);
-    b.box(0x282133,x,1.4,-6.94,1.43,2.8,.15);
-    for (const dx of [-2,0,2]) for (let j=0;j<h-1;j+=2.8) {
-      if (!dx&&!j) continue;
-      const y=j+1.6;
-      b.box((i+j+dx)%3>0?0xffbe6d:0x343043,x+dx,y,-6.96,.98,1.68,.17);
-      b.box(ink,x+dx,y,-6.856,.048,1.68,.056);
-      b.box(ivory,x+dx,y-.9,-6.83,1.23,.1,.33);
+  if (id==='welcome-to-prague' || id==='airport-wars') {
+    // The rank looks across the apron towards the control tower.
+    b.box(0x696679,0,-.17,-19,94,.29,29);
+    for(let i=-16;i<=16;i++) {
+      b.box(0x697584,i*2,.68,-6,.043,1.36,.06);
+      b.box(gold,i*2,.002,-9,1.34,.021,.12);
     }
-    for (let j=-2;j<=2;j++) b.box(j%2?ivory:crimson,x+j*.5,2.86,-6.45,.5,.12,1.28);
+    for(const y of [.48,1.3]) b.box(0x9ca5b1,0,y,-6,66,.055,.072);
+    b.drum(0xb7ada1,6,3,-23,1.12,6);
+    b.drum(0x35384b,6,6.37,-23,1.42,.85,'y',2.03);
+    b.drum(0x25445c,6,7.44,-23,2.03,1.31,'y',2.42);
+    b.drum(0xece2d2,6,8.17,-23,2.57,.18);
+    b.drum(ink,6,9.24,-23,.048,2);
+    b.drum(crimson,6,10.26,-23,.137,.182);
+    for(const x of [-16,21]) {
+      b.box(0x344961,x,2,-23,21,4,4);
+      b.box(ivory,x,4.14,-23,21.5,.32,4.76);
+      for(let i=-10;i<=10;i++) b.box(0x8497a7,x+i,2,-20.97,.075,4,.09);
+    }
+  } else if (['gone-in-60','moving-day','first-snow','keg-almighty','quiet-on-set','italian-job'].includes(id)) {
+    // Brick workshops with roll-up doors and a sawtooth roof.
+    for(let i=-3;i<=3;i++) {
+      const x=i*7;
+      b.box(0x854031,x,2.66,-11,7,5.32,7);
+      b.box(0x273446,x,5.33,-11,7,.25,7.8);
+      b.box(0x33404a,x,5.98,-10.9,7.28,.19,7.64,.186);
+      b.box(0x243241,x,1.91,-7.43,5,3.82,.21);
+      for(let j=0;j<13;j++) b.box(0x52626d,x,j*.26+.16,-7.31,4.81,.232,.08);
+      for(let j=-2;j<=2;j++) b.box(0xffcc79,x+j,4.51,-7.45,.84,.68,.18);
+      for(const sign of [-1,1]) {
+        b.drum(gold,x+sign*2.7,.5,-6.82,.11,1);
+        b.drum(ink,x+sign*2.7,.71,-6.82,.115,.22);
+      }
+    }
+  } else {
+    const walls = [0x9a5845,0x645469,0x456372,0xc78258,0x816580];
+    for (let i=-5;i<=5;i++) {
+      const x=i*6, h=7+(i*i%4)*1.5;
+      b.box(walls[(i+5)%5],x,h/2,-10,5.96,h,6);
+      b.box(0x412f41,x,h,-9.95,6.1,.38,6.36);
+      b.box(0x282133,x,1.4,-6.94,1.43,2.8,.15);
+      for (const dx of [-2,0,2]) for (let j=0;j<h-1;j+=2.8) {
+        if (!dx&&!j) continue;
+        const y=j+1.6;
+        b.box((i+j+dx)%3>0?0xffbe6d:0x343043,x+dx,y,-6.96,.98,1.68,.17);
+        b.box(ink,x+dx,y,-6.856,.048,1.68,.056);
+        b.box(ivory,x+dx,y-.9,-6.83,1.23,.1,.33);
+      }
+      for (let j=-2;j<=2;j++) b.box(j%2?ivory:crimson,x+j*.5,2.86,-6.45,.5,.12,1.28);
+    }
   }
   for(const x of [-6.4,4.4,14.4]) {
     b.drum(ink,x,2.16,.85,.084,4.32);
@@ -255,6 +291,85 @@ function street(scene:T.Scene, snowy:boolean, tram:boolean) {
     b.drum(ink,x,5.06,.85,.42,.3,'y',.047);
   }
   mount(scene,b);
+}
+
+// Shots that depend on the exact story, separate from the shared street blocking.
+function insert(scene:T.Scene, id:string, bag:T.Mesh) {
+  if (id==='last-delivery' || id==='luxury-living' || id==='suitcase') {
+    const roles:Role[] = id==='last-delivery' ? ['publican','driver','courier']
+      : id==='luxury-living' ? ['publican','mechanic','tycoon'] : ['tourist','witness','inspector'];
+    const line = roles.map(role => actor(role,'count'));
+    for (const a of line) scene.add(a.root);
+    return (t:number) => {
+      line.forEach(({root,pose},i)=>{
+        const advance=ease((t-3.1-i*.4)/1.44);
+        root.position.set(.66+i*1.14,0,.96-2.27*(1-advance));
+        root.rotation.y=-.55;
+        root.visible=t>3.32;
+        pose(t+i,Math.sin(advance*Math.PI),ease((t-4.46-i*.49)*3)*.51);
+      });
+    };
+  }
+  if (['paper-trail','historical-accident','public-consultation','missing-billion','keep-the-change'].includes(id)) {
+    const pages = Array.from({length:16},(_,i)=>{
+      const b=new Parts();
+      b.box(ivory,0,0,0,.28,.391,.008);
+      for(let j=0;j<4;j++) b.box(ink,0,.12-j*.05,.005,.209,.012,.003);
+      b.drum(i%2?crimson:gold,.056,-.109,.006,.052,.004,'z');
+      return mount(scene,b);
+    });
+    if(id==='historical-accident') bag.visible=false;
+    return (t:number) => {
+      pages.forEach((p,i)=>{
+        const age=t-1.6-i*.119;
+        p.visible=age>0;
+        p.position.set(-1.04+age*(1.46+i%4*.25),1.24+Math.sin(age*2+i*.1)*.84+age*.16,1.43+.64*Math.cos(i));
+        p.rotation.set(age*3.13,i+age,age*2.7);
+      });
+    };
+  }
+  if (id==='do-not-open'||id==='thirty-minutes'||id==='return-to-sender') {
+    const b=new Parts();
+    b.box(0xc17b3d,0,.241,0,.68,.48,.56);
+    b.box(0xe9b870,0,.24,0,.128,.487,.568);
+    b.box(ivory,.169,.301,.283,.174,.159,.008);
+    for(let i=0;i<6;i++) b.box(ink,.117+i*.02,.278,.289,.009,.071,.003);
+    const parcel=mount(scene,b);
+    bag.visible=false;
+    return (t:number)=>{
+      const u=clamp((t-1.8)/.57), vibrate=id==='do-not-open'?Math.sin(52*t)*Math.sin(3*t)*.059:0;
+      parcel.position.copy(bag.position);
+      parcel.rotation.z=id==='return-to-sender'?bag.rotation.z:vibrate;
+      if(id==='thirty-minutes') parcel.position.set(-.6+u*1.26,1.5*(1-u*u),1.1);
+    };
+  }
+  if (id==='welcome-to-prague'||id==='airport-wars') {
+    const b=new Parts();
+    b.drum(ivory,0,0,0,.39,6.9,'x');
+    b.drum(ivory,3.8,0,0,.07,.7,'x',.39);
+    b.box(crimson,-3.1,.65,0,.79,1.77,.115,.38);
+    b.box(0xbcbfd1,-.28,0,0,.89,.12,7.2);
+    b.box(ivory,-2.83,.21,0,.52,.11,2.4);
+    for(const z of [-1.47,1.47]) b.drum(crimson,.12,-.29,z,.296,1.27,'x');
+    for(let i=-6;i<7;i++) b.box(ink,i*.44,.09,.38,.16,.17,.04);
+    const plane=mount(scene,b);
+    return (t:number)=>{plane.position.set(t*13-20,2.43+t*1.72,-15);plane.rotation.z=.147;};
+  }
+  if (id==='runaway-bride') {
+    const flowers=new Parts();
+    for(let i=0;i<12;i++){
+      const x=.126*Math.cos(i*2.39), z=.126*Math.sin(i*2.39);
+      flowers.drum(0x235c41,x*.5,.135,z*.5,.012,.299);
+      flowers.drum(i%2?ivory:crimson,x,.308,z,.093,.147,'y',.118);
+    }
+    const bouquet=mount(scene,flowers);
+    return (t:number)=>{
+      const u=clamp((t-2.16)/1.46);
+      bouquet.visible=t>2.16;
+      bouquet.position.set(-1.56+u*4.04,1.5*(1-u)+5.8*u*(1-u)+.164,1.96);
+      bouquet.rotation.z=u*-7.81;
+    };
+  }
 }
 
 let renderer:T.WebGLRenderer | undefined;
@@ -273,7 +388,7 @@ export function project(id: string, title: string) {
   sun.shadow.mapSize.set(1024,1024);
   sun.shadow.normalBias=.018;
   scene.add(sun);
-  street(scene,cue==='snow',type==='tram');
+  street(scene,cue==='snow',type==='tram',id);
   const lead = actor(role,cue), hero=vehicle(id,type,paint);
   scene.add(lead.root,hero);
   const convoy = cue==='rally'||cue==='chase'||cue==='reveal'||cue==='count';
@@ -295,6 +410,7 @@ export function project(id: string, title: string) {
   }
   const bag = mount(scene,baggage);
   bag.visible=['drop','case','miss','deal'].includes(cue);
+  const action = insert(scene,id,bag);
   const flakes = new Parts();
   if(cue==='snow') for(let i=0;i<650;i++) flakes.box(ivory,Math.sin(i*353)*9,(i*1.311)%12,Math.cos(i*213)*6,.026,.039,.025);
   const snow = cue==='snow'?mount(scene,flakes):null;
@@ -325,6 +441,8 @@ export function project(id: string, title: string) {
     const departure=Math.max(0,t-(cue==='board'?5.41:3.34));
     const pass=rush||cue==='board'?departure*ease(departure/1.76):0;
     hero.position.set((arrive-1)*7+pass*6,0,-1.5);
+    // Keep the frame on the crew at the end of the convoy pass.
+    if(cue==='rally'||cue==='count') hero.position.x = Math.min(hero.position.x, 5.45*cars.length);
     if(cue==='snow'){
       hero.rotation.y=.64*Math.sin(arrive*Math.PI);
       snow!.position.set(.42*t,-.73*t,0);
@@ -342,12 +460,13 @@ export function project(id: string, title: string) {
       cue==='drop'?1.91*(1-fall*fall)+Math.abs(Math.sin((t-2.13)*12))*.24*fall*Math.exp(-4*Math.max(0,t-2.13)):cue==='miss'?1.84:0,
       cue==='miss'?-.098:1.04);
     bag.rotation.z=cue==='drop'?Math.PI*2*fall:0;
+    action?.(t);
     const narrow=Math.max(1,1.85/camera.aspect);
     if(t<1.86){
       camera.position.set(5-t*1.23,1.05+t*.58,8.26*narrow);
-      camera.lookAt(-1.57,1.23,0);
+      camera.lookAt(-1.57,id==='welcome-to-prague'||id==='airport-wars'?2.04:1.23,0);
     }else if(t<3.36){
-      if(cue==='drop'||cue==='case'||cue==='miss'){
+      if((cue==='drop' && id!=='historical-accident')||cue==='case'||cue==='miss'){
         camera.position.set(bag.position.x+1.47,1.32,bag.position.z+3.1*narrow);
         camera.lookAt(bag.position.x,bag.position.y+.35,bag.position.z);
       }else{
@@ -357,7 +476,7 @@ export function project(id: string, title: string) {
     }else{
       const wide=cue==='count'||cue==='rally', zoom=ease((t-3.36)/4.64);
       camera.position.set(4.3-zoom*3,wide?5.7:2.24-zoom*.7,(wide?12:8.9-zoom*1.62)*narrow);
-      camera.lookAt(wide?-2.8:-.49,1.18,wide?-2:.53);
+      camera.lookAt(wide?-2.8:cue==='deal'?.55:-.49,1.18,wide?-2:.53);
     }
     r.render(scene,camera);
   }
