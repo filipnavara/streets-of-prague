@@ -788,9 +788,11 @@ the tube) until the hour the shop closes, from `opening_hours` (`closes_at` in
 `build_shops.py`; a guess by trade where OSM has none, `closingHour`). The stock and
 joinery are imagined for the game. On WebGPU many windows also carry film or paper
 (`windowFilm` in `src/webgpu/buildings.ts`): a frosted band with the shop's own sign printed
-in it, a frosted lower half, a sale or opening banner (`BANNERS` in `src/shopSigns.ts`),
-card and opening-hours stickers by the door, and in empty windows brown paper with a
-banner to let. A mapped shop's display stays lit and its shutter up after dark only until
+in it, a frosted lower half, one or two sale or opening banners (`BANNERS` in
+`src/shopSigns.ts`), a big poster of the shop's sign over a field of its colour, the trade's
+word in white vinyl across the top of the glass (shops the map doesn't know), card and
+opening-hours stickers by the door, and in empty windows brown paper with a banner to let.
+About one window in eight is left clear. A mapped shop's display stays lit and its shutter up after dark only until
 it closes. Pharmacies, pubs, restaurants,
 cafés, banks and exchange offices, and about half the other mapped shops with a word,
 also hang a sign out from the wall at the edge of their bay, lettered with the same word

@@ -10,7 +10,7 @@ import {
   materialColor, materialEmissive, materialReference, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, cameraWorldMatrix, positionViewDirection, normalView, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
 import { passageAtlas } from '../passageMaterial.ts';
-import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES, SIGN_SLOT_STEP } from '../facadeFinishes.ts';
+import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES, SIGN_SLOT_STEP, STOCK_SIGNS } from '../facadeFinishes.ts';
 import { signAtlas, ATLAS, SLOT, INFO, SIGN_LEVELS, BANNERS, LET_BANNER } from '../shopSigns.ts';
 import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
@@ -919,32 +919,59 @@ function windowFilm(f: N, place: ReturnType<typeof filmPlace>) {
     const level = signLevel(place.dx.div(w), place.dy.div(w.div(8)));
     return { inside: box(vec2(u, l), vec2(0, 0), vec2(1, 1), aa.div(w)), colour: signSample(s, vec2(u, l), 0, level).rgb };
   };
-  If(pick.greaterThan(.3).and(pick.lessThan(.48)), () => {
+  If(pick.greaterThan(.12).and(pick.lessThan(.37)), () => {
     // A frosted band, and in it the shop's own sign (else three clear lines).
-    const band = box(at, vec2(bay.mul(-.5), .95), vec2(bay.mul(.5), 1.45), aa);
-    cover.assign(band.mul(.86)); colour.assign(vec3(.78, .79, .8)); frost.assign(band);
+    const band = box(at, vec2(bay.mul(-.5), .9), vec2(bay.mul(.5), 1.5), aa);
+    cover.assign(band.mul(.93)); colour.assign(vec3(.84, .86, .88)); frost.assign(band);
     If(slot.greaterThan(.5), () => {
-      const logo = printed(slot, min(bay.mul(.7), 1.8), float(1.2));
+      const logo = printed(slot, min(bay.mul(.85), 2.2), float(1.2));
       colour.assign(mix(colour, logo.colour, logo.inside)); cover.assign(max(cover, logo.inside));
     }).Else(() => {
       const lines = step(.42, fract(at.y.sub(.95).mul(24))).mul(box(at, vec2(bay.mul(-.5), 1.08), vec2(bay.mul(.5), 1.32), aa));
       cover.mulAssign(float(1).sub(lines.mul(.7)));
     });
-  }).ElseIf(pick.lessThan(.58), () => {
+  }).ElseIf(pick.lessThan(.5), () => {
     // A frosted lower half, as offices and salons have.
-    const lower = smoothstep(float(1.3).add(aa), float(1.3).sub(aa), at.y);
-    cover.assign(lower.mul(.9)); colour.assign(vec3(.8, .81, .82)); frost.assign(lower);
-  }).ElseIf(pick.lessThan(.72), () => {
-    // A banner across the window.
-    const banner = printed(float(1).add(floor(streetPick(seed, place.index, 32).mul(BANNERS.length - 1))), min(bay.mul(.78), 2), float(1.72));
-    cover.assign(banner.inside); colour.assign(banner.colour);
-  }).ElseIf(pick.greaterThan(.9).and(slot.lessThan(.5)), () => {
+    const lower = smoothstep(float(1.4).add(aa), float(1.4).sub(aa), at.y);
+    cover.assign(lower.mul(.95)); colour.assign(vec3(.84, .86, .88)); frost.assign(lower);
+  }).ElseIf(pick.lessThan(.7), () => {
+    // A banner across the window, and below it sometimes a second.
+    const which = floor(streetPick(seed, place.index, 32).mul(BANNERS.length - 1));
+    const banner = printed(float(1).add(which), min(bay.mul(.92), 2.4), float(1.75));
+    const second = printed(float(1).add(mod(which.add(1), BANNERS.length - 1)), min(bay.mul(.92), 2.4), float(1.35));
+    const both = step(.5, streetPick(seed, place.index, 34)).mul(second.inside);
+    cover.assign(max(banner.inside, both)); colour.assign(mix(mix(colour, second.colour, both), banner.colour, banner.inside));
+  }).ElseIf(pick.lessThan(.84), () => {
+    // A big printed poster in the window: the shop's sign blown up over a field of its
+    // colour (or a sale banner's), from knee to head height.
+    const s = select(slot.greaterThan(.5), slot, float(1).add(floor(streetPick(seed, place.index, 35).mul(BANNERS.length - 1))));
+    const w = min(bay.mul(.62), 1.3);
+    const poster = box(at, vec2(w.mul(-.5), .7), vec2(w.mul(.5), 1.95), aa);
+    const field = signSample(s, vec2(.04 + INFO / SLOT[0] + .01, .5), 0, float(3)).rgb;
+    const head = printed(s, w, float(1.7));
+    cover.assign(poster); colour.assign(mix(mix(field, vec3(.96), smoothstep(1.45, 1.43, at.y).mul(smoothstep(.83, .85, at.y)).mul(.85)), head.colour, head.inside));
+  }).ElseIf(pick.greaterThan(.92).and(slot.lessThan(.5)), () => {
     // Empty: brown paper over the glass, a banner to let.
     const banner = printed(float(LET_BANNER), min(bay.mul(.6), 1.4), float(1.45));
     cover.assign(.97); colour.assign(mix(vec3(.43, .33, .22), banner.colour, banner.inside));
   });
+  // The trade's word in white vinyl letters across the top of the glass (as the fascia's
+  // word mask has it), on about half the windows of shops the map doesn't know (whose word
+  // is their room's).
+  If(streetPick(seed, place.index, 36).lessThan(.5).and(slot.lessThan(.5)), () => {
+    const stock = mod(floor(attribute('detail', 'vec4').w), SIGN_SLOT_STEP).sub(1);
+    const word = float(STOCK_SIGNS[0]).toVar();
+    STOCK_SIGNS.forEach((w, k) => { if (k) If(stock.equal(k), () => { word.assign(w); }); });
+    const wide = min(bay.mul(.8), 1.9), tall = wide.div(8);
+    const u = float(.5).add(at.x.div(wide)), l = at.y.sub(2.08).div(tall).add(.5);
+    const v = float(SIGN_WORDS.length - 1).sub(word).add(clamp(l, 0, 1)).div(SIGN_WORDS.length);
+    const k = vec2(float(1).div(wide), float(1).div(tall.mul(SIGN_WORDS.length)));
+    const ink = texture(facadeFinishes.signs!, vec2(clamp(u, 0, 1), v)).grad(place.dx.mul(k), place.dy.mul(k)).r
+      .mul(box(vec2(u, l), vec2(0, 0), vec2(1, 1), aa.div(wide)));
+    colour.assign(mix(colour, vec3(.93), ink)); cover.assign(max(cover, ink.mul(.95)));
+  });
   // Card and opening-hours stickers on the glass by the door, at eye height.
-  If(streetPick(seed, place.index, 33).lessThan(.55), () => {
+  If(streetPick(seed, place.index, 33).lessThan(.7), () => {
     const x0 = bay.mul(-.3), y0 = float(1.25);
     const visa = box(at, vec2(x0, y0), vec2(x0.add(.085), y0.add(.055)), aa);
     const card = box(at, vec2(x0.add(.1), y0), vec2(x0.add(.185), y0.add(.055)), aa);
