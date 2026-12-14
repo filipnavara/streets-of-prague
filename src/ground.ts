@@ -1,3 +1,4 @@
+import type { BoxPass } from './deck-approach.ts';
 import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
 import { tunnelClearance, tunnelInterior } from './map/tunnelInterior.ts';
@@ -1136,7 +1137,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         const footOnly = !l.roads && !stone && !l.deckSurface && !railway.has(l.level) && !tramsOn.has(k) && !paintOn.has(k);
         upper.push(...deckSlab(ordinary, box, masks[k], H, T, l.level, stone, l.deckSurface,
           [...(paintOn.get(k) || []), ...openings, ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))],
-          flushEnds, footOnly ? paths.map(p => p.pts) : [], crossing));
+          flushEnds, footOnly ? paths.map(p => p.pts) : [], crossing, tin?.fit?.boxes));
         // At a fitted joint both surfaces agree. Ease out the usual
         // extra lift so the slab front stays below the road.
         const joint = first ? junction.upper : junction?.to === l.level ? junction.stub : undefined;
@@ -1706,7 +1707,7 @@ export function buriedEdge(a: Point2, b: Point2, ha: number, hb: number, ox: num
 // Libeň every deck's end had a wall a metre high across its tracks. The deck's edge below
 // its surface stays.)
 function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T: HeightAt, level: number, stone = false, surveyed?: DeckSurface,
-  streets: { pts: Point2[]; width: number }[] = [], ends: DeckEnd[] = [], paths: Point2[][] = [], tracks: Point2[][] = []): GroundLayer[] {
+  streets: { pts: Point2[]; width: number }[] = [], ends: DeckEnd[] = [], paths: Point2[][] = [], tracks: Point2[][] = [], boxes?: BoxPass[]): GroundLayer[] {
   const crossed = (a: Point2, b: Point2) => {
     const sx = b[0] - a[0], sy = b[1] - a[1], sl = Math.hypot(sx, sy);
     if (sl < 1e-6) return false;
@@ -1726,6 +1727,22 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     return false;
   };
   const q = quads(true);
+  // Some deck outlines step inward at each rail track. Span the
+  // retaining faces underneath so daylight cannot enter along the joint.
+  for (const p of boxes ?? []) {
+    if (p.deck !== level) continue;
+    const on = onPolygons(polys), count = Math.ceil(p.length * 4);
+    const at = (s: number, side: number, z: number) =>
+      [p.x + s * p.dx - side * p.half * p.dy, z, -p.y - s * p.dy - side * p.half * p.dx];
+    for (let i = 0; i < count; i++) {
+      const a = i * p.length / count, b = (i + 1) * p.length / count;
+      const [x, , y] = at((a + b) / 2, 0, 0);
+      if (!on(x, -y)) continue;
+      const z = (s: number) => D(p.x + s * p.dx, p.y + s * p.dy) - END_FASCIA;
+      const l = z(a), r = z(b);
+      if (Number.isFinite(l + r)) q.quad(at(a, -1, l), at(a, 1, l), at(b, 1, r), at(b, -1, r), [0, -1, 0]);
+    }
+  }
   // Whether a side of the deck runs across a street or a tram track on it, which carries
   // on past it: the deck's end there, whatever the ground under it does. A low lip with
   // rails stood across Poděbradská's carriageways at its deck's end, over the terrain

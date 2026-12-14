@@ -3837,9 +3837,11 @@ async function main() {
     const hole = underway ? underway.r : deep && body ? tunnelHole(world.terrainAt(px(), py()) - (body.gz ?? 0)) : 9;
     cutR += ((under || underway ? hole : 0) - cutR) * Math.min(1, dt * 6);
     const [hx, hy] = underway ? [underway.x, underway.y] : [px(), py()];
-    // (Not in first person: from inside a passage its own vault is what you should see.)
-    CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(eyes && !underway) ? cutR : 0);
-    DIG.value.set(hx, -hy, (underway || (deep && !eyes)) && cutR > 0.3 ? cutR : 0, 0);
+    // Eye-height inspection views need the same intact vault as gameplay.
+    // Elevated views still look through the cutaway to the player below.
+    const insideView = !!eyes || (!!free?.street && camera.position.y < camGround + 3);
+    CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(insideView && !underway) ? cutR : 0);
+    DIG.value.set(hx, -hy, (underway || (deep && !insideView)) && cutR > 0.3 ? cutR : 0, 0);
 
     sun.target.position.set(camPos.x, camGround, camPos.z);
     sky.street = streetCam;
@@ -3871,7 +3873,7 @@ async function main() {
     if (camera.near !== nearPlane) { camera.near = nearPlane; camera.updateProjectionMatrix(); }
     // From street level the ground hides what's behind it (see GROUND_DEPTH).
     groundDepthView(streetCam || (POST.ao && POST.on));
-    tunnelEarthView(!!eyes && !!body && (body.level ?? 0) < 0, !!eyes);
+    tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView);
     // …and the trees near you are the ones made to be stood under (map/streetTree.ts).
     // (The free camera too, once it is tilted well off straight down.)
     PEOPLE_SHADOWS.street = fromStreet; // (people cast their own shapes there)
@@ -3890,7 +3892,7 @@ async function main() {
     const streetWalls = fromStreet;
     if (streetWalls && graphics.tier !== 'lowest') loadFacadeFinishes();
     world.facades.update(streetWalls, near.x, near.y, near.z, !!facadeFinishes.masks, clock.hour >= 8 && clock.hour < 18 && sky.dark < .1);
-    tunnelFinishesView(!!eyes && !underway);
+    tunnelFinishesView(insideView && !underway);
     for (const b of boats.list) {
       if (b.live) b.mesh.nearCamera(fromStreet ? near.distanceToSquared(b.mesh.position) : Infinity);
     }

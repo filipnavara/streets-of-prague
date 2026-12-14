@@ -46,6 +46,9 @@ with given controls, read back the numbers (`t.probe()`), look from anywhere wit
 `t.camera()`, and take screenshots. `t.look(car)` takes a car, a person, a post or a spot
 from above, in third person, close up and from several sides at eye height in one
 labelled sheet (`src/lookSheet.ts`), with `rows` for before and after side by side.
+Eye-height views keep the roof intact under a bridge. Elevated views use the
+same cutaway as overhead play. Walk into a passage as well, since moving
+onto the tunnel level can change which surfaces are visible.
 
 `t.go(...)` pauses simulation while the new tiles load, then restores the previous
 pause setting. Actors cannot choose routes while the walking graph is being replaced.
@@ -409,6 +412,13 @@ shoulder away from lower tram tracks. At a bridge leading into a tunnel,
 the deck, short apron and tunnel floor must meet. A pair of incoming
 decks can share a fitted floor where their tunnels merge. The lining
 opens on both sides only at a connected road merge at the same height.
+For a short straight road mapped both as a tunnel and under a separate
+deck, check whether the surveyed banks climb into the lane. Where the
+centre stays near the floor and the deck spans the passage, fit retaining
+walls along the road and carry the underside of the deck out to them.
+Keep the fitted terrain visible when the player enters the tunnel level.
+Blend into an approach only where its continuation and height agree.
+
 Run the `bridge-portals` scene for both approaches and the street below.
 It also checks the actual car body's height above the road in chase view.
 

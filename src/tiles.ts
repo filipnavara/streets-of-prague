@@ -56,6 +56,7 @@ import type { Rim } from './physicalHandling.ts';
 import { isTileJSON } from './contracts.ts';
 import { TileWorkers } from './tileWorkers.ts';
 import { SkyRefresh } from './skyRefresh.ts';
+import { inBoxPass } from './deck-approach.ts';
 import { validateTileBinary, type TileBinaryKind } from './tileBinary.ts';
 import { overheadWires } from './wires.ts';
 import { stopLines } from './map/stopShelters.ts';
@@ -1274,6 +1275,14 @@ export class TileWorld {
   // Height at (x, y) for someone at `who` (as track): a car's wheels, a tram's bogies.
   groundFor(who: Tracked, x: number, y: number) {
     return this.surfaceAt(x, y, this.track(who), who.grounded ? undefined : who.gz);
+  }
+
+  // Cut away surveyed earth inside a bore, except where the bridge
+  // already has an open passage with its own continuous walls.
+  needsTunnelCut(who: Tracked) {
+    const level = who.level ?? 0;
+    return level < 0 && !this.tileAt(who.x, who.y)?.source.ground?.tin?.fit?.boxes
+      ?.some(p => inBoxPass(p, who.x, who.y, level));
   }
 
   // Whether `who` (as track) is in a tunnel with the ground over it: not in the open

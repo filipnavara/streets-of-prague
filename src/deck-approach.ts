@@ -973,3 +973,100 @@ function splitAbutments(ways: Way[], decks: Deck[], levels: Float32Array[], box:
   }
   return joins;
 }
+
+// A short underpass may be mapped twice, as a tunnel below and a bridge
+// above. The bare-earth survey can then climb from the lane to the tracks
+// within the width of the road. Keep the two surfaces apart at a straight
+// retaining face. Only fit complete spans with daylight at road height.
+export interface BoxPass extends Omit<ApproachPair, 'z'> {
+  level: number; length: number; profile: number[]; top: number; deck: number; before: number; after: number;
+}
+export function boxPasses(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, read: Read, ref: number) {
+  const result: BoxPass[] = [];
+  if (!ways.some(w => w.tunnel) || !decks.some(d => d.kind === 'bridge')) return result;
+  const sample = (k: number) => {
+    const n = Math.sqrt(levels[k].length);
+    return heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1));
+  };
+  for (const w of ways) {
+    if (!w.tunnel || !w.level || !w.width || w.width < 5 || w.width > 12 || w.pts.length !== 2) continue;
+    const k = decks.findIndex(d => d.kind === 'tunnel' && d.level === w.level);
+    if (!levels[k]) continue;
+    const [[x, y], [u, v]] = w.pts, length = Math.hypot(u - x, v - y);
+    if (length < 16 || length > 65) continue;
+    // The routing graph lists both directions of a two-way street.
+    if (result.some(p => Math.hypot(p.x - u, p.y - v) < .1 && Math.hypot(p.x + p.dx * p.length - x, p.y + p.dy * p.length - y) < .1)) continue;
+    const dx = (u - x) / length, dy = (v - y) / length, half = w.width / 2 + .65;
+    const point = (s: number, off = 0): Point2 => [x + dx * s - dy * off, y + dy * s + dx * off];
+    if ([-1, 1].some(sign => [0, length].some(s => {
+      const [a, b] = point(s, sign * (half + BACK));
+      return Math.min(a - box[0], b - box[1], box[2] - a, box[3] - b) < .1;
+    }))) continue;
+    const floor = sample(k), inside = onPolygons(decks[k].polys ?? []);
+    const z = floor(...point(2)), end = floor(...point(length - 2));
+    if (!(Math.abs(z - end) < .08 * length && Math.abs(read(x, y) - z) < 1.5 && Math.abs(read(u, v) - end) < 1.5)) continue;
+    const stations = [.25, .5, .75].map(t => length * t);
+    if (!stations.every(s => inside(...point(s)) && Math.abs(read(...point(s)) - floor(...point(s))) < 1.8)) continue;
+    if (!stations.some(s => [-1, 1].some(sign => read(...point(s, sign * (half - 1))) > floor(...point(s)) + 2))) continue;
+    for (let j = 0; j < decks.length; j++) {
+      const level = decks[j].level;
+      if (decks[j].kind !== 'bridge' || !level || !levels[j]) continue;
+      const on = onPolygons(decks[j].polys ?? []), deck = sample(j);
+      if (!stations.every(s => on(...point(s)))) continue;
+      const top = deck(...point(length / 2));
+      if (!stations.every(s => {
+        const clearance = top - floor(...point(s));
+        return Math.abs(deck(...point(s)) - top) < .65 && clearance > 4 && clearance < 9;
+      })) continue;
+      const count = Math.ceil(length / 2);
+      const profile = Array.from({ length: count + 1 }, (_, i) =>
+        floor(...point(Math.max(1, Math.min(length - 1, i * length / count)))) + ref);
+      if (!profile.every((h, i) => Number.isFinite(h) && (!i || Math.abs(h - profile[i - 1]) < .3))) continue;
+      // Flatten a short apron only where a continuing street stays
+      // at floor height and the whole blend fits inside this tile.
+      const apron = (s: number, sign: number, height: number) => {
+        const [a, b] = point(s), [c, d] = point(s + sign * 8);
+        if (Math.min(c - box[0], d - box[1], box[2] - c, box[3] - d) < half + BACK ||
+          Math.abs(read(c, d) - height) > .65) return 0;
+        return ways.some(other => !other.level && !other.tunnel && !other.bridge &&
+          other.pts.some(([i, j]) => Math.hypot(i - a, j - b) < .1) &&
+          other.pts.some((q, i) => i && segDist(c, d, other.pts[i - 1], q) < 1.5)) ? 8 : 0;
+      };
+      result.push({ x, y, dx, dy, length, half, level: w.level, profile, top: top + ref,
+        deck: level, before: apron(0, -1, z), after: apron(length, 1, end) });
+      break;
+    }
+  }
+  return result;
+}
+
+export function boxWalls(p: BoxPass): Polygons {
+  return [-1, 1].map(sign => {
+    const point = (s: number, offset: number): Point2 =>
+      [p.x + s * p.dx - sign * offset * p.dy, p.y + s * p.dy + sign * offset * p.dx];
+    return [[point(0, p.half), point(p.length, p.half), point(p.length, p.half + BACK), point(0, p.half + BACK)]];
+  });
+}
+
+export function boxHeight(p: BoxPass, x: number, y: number, h: number, ref: number, high?: boolean) {
+  const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
+  const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) - p.half;
+  if (s <= -p.before || s >= p.length + p.after || offset >= BACK) return h;
+  const t = Math.max(0, Math.min(1, s / p.length)) * (p.profile.length - 1);
+  const i = Math.min(p.profile.length - 2, Math.floor(t));
+  const floor = p.profile[i] + (p.profile[i + 1] - p.profile[i]) * (t - i);
+  const reach = s < p.length / 2 ? p.before : p.after, depth = Math.min(s, p.length - s);
+  const blend = fade(1 - depth / 2);
+  const approach = reach ? fade(-depth / reach) : blend;
+  const base = h + (floor - ref - h) * approach;
+  const z = (high ?? offset > 0) ? base + (p.top - ref - base) * blend : base;
+  return h + (z - h) * fade(offset / BACK);
+}
+
+// A deck spans this cutting. Its fitted ground and retaining faces
+// are the visible passage, even after tracking switches to the tunnel.
+export function inBoxPass(p: BoxPass, x: number, y: number, level: number) {
+  const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
+  return level === p.level && s >= 0 && s <= p.length &&
+    Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) <= p.half;
+}

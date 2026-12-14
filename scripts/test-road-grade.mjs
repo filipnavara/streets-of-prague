@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight, steepGround } from '../src/terrain-banks.ts';
 import { roadSections, withRoadSections, roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { boxPasses, boxWalls, boxHeight, inBoxPass, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { bridgeAprons, buriedEdge, deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
@@ -726,4 +726,35 @@ test('only the fitted shoulder needs extra bend checks on a flat mesh', () => {
   assert.equal(cells.near(255, 7), true);
   assert.equal(cells.near(255, 20), false);
   assert.equal(cells.near(300, 0), false);
+});
+
+test('a short tunnel under a separate deck keeps its fitted walls when the walker enters', () => {
+  const way = { tunnel: true, level: -2, width: 8, pts: [[40, 60], [80, 60]] };
+  const reverse = { ...way, pts: [...way.pts].reverse() };
+  const rect = (a, b) => [[[[a, 54], [b, 54], [b, 66], [a, 66]]]];
+  const tunnel = { kind: 'tunnel', level: -2, polys: rect(40, 80) };
+  const bridge = { kind: 'bridge', level: 1, polys: rect(44, 76) };
+  const grid = h => new Float32Array(61 * 61).fill(h);
+  const raw = (_, y) => Math.abs(y - 60) > 3 ? 25 : 20.5;
+  const fit = (above = bridge, ground = raw, h = 26) =>
+    boxPasses([way, reverse], [tunnel, above], [grid(20), grid(h)], box, ground, 180);
+  const passes = fit(), p = passes[0];
+  assert.equal(passes.length, 1);
+  assert.equal(boxWalls(p).length, 2);
+  close(boxHeight(p, 60, 64, 25, 180), 20);
+  close(boxHeight(p, 60, 60 + p.half, 25, 180, true), 26);
+  close(boxHeight(p, 60, 60 + p.half, 25, 180, false), 20);
+  close(boxHeight(p, 40, 64, 25, 180), 25);
+  close(boxHeight(p, 60, 68, 25, 180), 25);
+  const continuation = { pts: [[80, 60], [110, 60]] };
+  const [joined] = boxPasses([way, continuation], [tunnel, bridge], [grid(20), grid(26)], box, raw, 180);
+  close(boxHeight(joined, 80, 64, 25, 180), 20);
+  close(boxHeight(joined, 88, 64, 25, 180), 25);
+  assert.ok(inBoxPass(p, 60, 60, -2));
+  assert.ok(!inBoxPass(p, 60, 60, -1));
+  assert.ok(!inBoxPass(p, 82, 60, -2));
+  assert.deepEqual(fit({ ...bridge, polys: rect(44, 50) }), []);
+  assert.deepEqual(fit(bridge, () => 20), []);
+  assert.deepEqual(fit(bridge, () => 26), []);
+  assert.deepEqual(fit(bridge, raw, 22), []);
 });
