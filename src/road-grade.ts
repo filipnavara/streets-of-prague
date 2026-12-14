@@ -39,7 +39,7 @@ function stations(pts: Point2[], [x0, y0, x1, y1]: Bounds) {
 }
 
 interface Roads {
-  drive?: Way[]; walk?: Way[]; rails?: Way[];
+  drive?: Way[]; walk?: Way[]; rails?: (Way & {kind?: string})[];
   terraces?: { polys: Polygons }[];
   structures?: { kind: string; level?: number; polys?: Polygons }[];
 }
@@ -861,12 +861,78 @@ export function roadJoints(tile: Roads, box: Bounds, raw: Read, lattice: Read, r
 // longitudinal reference and blend overlapping sections at bends.
 export interface RoadSection {
   x: number; y: number; dx: number; dy: number; left: number; right: number;
-  z: number; slope: number; grade: number; rough: boolean; steady?: boolean; underpass?: boolean; dip?: boolean;
+  z: number; slope: number; grade: number; rough: boolean; steady?: boolean; underpass?: boolean; dip?: boolean; shoulder?: boolean; rail?: boolean; crossing?: boolean; shared?: boolean;
 }
 
 export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, lattice?: Read) {
   const sections: RoadSection[] = [], seen = new Set<string>();
   const [x0, y0, x1, y1] = box;
+  // Where bare earth slopes across a track, the two rails still share
+  // a bed. Fit the centre along the line, keeping separate decks intact.
+  const tracks = (tile.rails ?? []).filter(t => t.kind === 'rail' && !t.bridge && !t.tunnel && !t.level);
+  const roads = (tile.drive ?? []).filter(e => e.id && e.width && !e.level && !e.bridge && !e.tunnel && !e.levels);
+  for (const track of tracks) {
+    const { out } = stations(track.pts, box);
+    // Keep multi-track yards out of the fit unless there is a crossing.
+    if (tracks.length !== 2 && !out.some((p,i) => i % 2 === 0 && roads.some(e => e.pts.some((q,j) =>
+      j && segDist(p.x,p.y,e.pts[j-1],q) < 3 &&
+      Math.abs(p.dx*(q[0]-e.pts[j-1][0])+p.dy*(q[1]-e.pts[j-1][1])) <
+        .5*Math.hypot(q[0]-e.pts[j-1][0],q[1]-e.pts[j-1][1]))))) continue;
+    const line = out.filter(p => Math.min(p.x-x0, p.y-y0, x1-p.x, y1-p.y) > 0)
+      .map(p => ({ ...p, z: read(p.x,p.y) + ref }));
+    for (let i = 0; i < line.length; i += 2) {
+      const {x,y,dx,dy,s,z} = line[i];
+      const a = line[Math.max(0,i-6)], b = line[Math.min(line.length-1,i+6)];
+      if (b.s-a.s < 4 || b.s-a.s > 12 || Math.abs(b.z-a.z) > .085*(b.s-a.s)) continue;
+      const side = (t: number) => read(x-dy*t,y+dx*t) + ref - z;
+      const tilt = Math.abs(side(1.6)-side(-1.6));
+      if (!(tilt > .25 && tilt < 2)) continue;
+      const grade = clamp((b.z-a.z)/(b.s-a.s), .035);
+      const target = a.z + (b.z-a.z)*(s-a.s)/(b.s-a.s);
+      if (Math.abs(target-z) > .55) continue;
+      sections.push({x,y,dx,dy,z:target,grade,slope:0,left:1.9,right:1.9,rough:true,rail:true});
+    }
+  }
+  // Parallel lines normally share one formation. A different height
+  // on each would put the same hillside back between their sleepers.
+  const beds = sections.map(p => {
+    let z = p.z, weight = 1;
+    for (const q of sections) {
+      const along = (q.x-p.x)*p.dx + (q.y-p.y)*p.dy;
+      const gap = Math.abs((q.y-p.y)*p.dx - (q.x-p.x)*p.dy);
+      if (Math.abs(along) > 2 || gap < 3 || gap > 6 || Math.abs(q.z-p.z) > 1.65 ||
+        Math.abs(p.dx*q.dx + p.dy*q.dy) < .96) continue;
+      const w = 1-Math.abs(along)/2;
+      z += w*(q.z-along*p.grade);
+      weight += w;
+    }
+    return z/weight;
+  });
+  sections.forEach((p,i) => {
+    let z = 0, total = 0;
+    for (const [j,q] of sections.entries()) {
+      const along = (q.x-p.x)*p.dx + (q.y-p.y)*p.dy;
+      const gap = Math.abs((q.y-p.y)*p.dx - (q.x-p.x)*p.dy);
+      if (Math.abs(along) > 12 || gap > 6 || Math.abs(beds[j]-beds[i]) > 1 || Math.abs(p.dx*q.dx + p.dy*q.dy) < .96) continue;
+      const w = Math.exp(-along*along/48);
+      total += w;
+      z += w*beds[j];
+    }
+    p.z = z/total;
+  });
+  const rails = sections.splice(0);
+  // Continue across adjoining tiles where a sustained hillside runs
+  // through a pair of tracks. Stay clear of parallel roads.
+  const active = new Set<RoadSection>();
+  const paired = tracks.length !== 2 ? [] : rails.filter((p,i) => Math.abs(p.z-beds[i]) < .4 && rails.some(q => {
+    const gap = Math.abs((q.y-p.y)*p.dx - (q.x-p.x)*p.dy);
+    return gap > 3 && gap < 6 && Math.hypot(p.x-q.x,p.y-q.y) < 6 &&
+      Math.abs(p.dx*q.dx+p.dy*q.dy) > .98 && Math.abs(q.z-p.z) < .35;
+  }));
+  if (paired.length > 32) for (const p of paired) {
+    if (!(tile.drive ?? []).some(e => !e.bridge && !e.tunnel && e.pts.some((q,i) =>
+      i && segDist(p.x,p.y,e.pts[i-1],q) < 10 + (e.width ?? 0)/2))) active.add(p);
+  }
   for (const e of tile.drive ?? []) {
     if (!e.id || !e.width || e.width < 3 || e.width > 16 || e.level || e.bridge || e.tunnel) continue;
     const key = [e.u, e.v].sort().join('>') + '>' + e.id.split('>')[2];
@@ -875,6 +941,30 @@ export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, 
     const half = e.width / 2, left = Math.min(e.kerb?.[1] ?? half, half), right = Math.min(e.kerb?.[0] ?? half, half);
     const { out, length } = stations(e.pts, box);
     if (length < 12) continue;
+    // A wide carriageway crossing the tile edge can inherit the bank's
+    // full crossfall there. Both tiles have the same way and edge samples.
+    // Use only those shared inputs so the two sides meet at the same grade.
+    if (e.oneway && half >= 5 && (e.hw === 'trunk' || e.hw === 'motorway') && !e.levels) {
+      for (let i=1; i<e.pts.length; i++) {
+        const [a,b] = e.pts[i-1], [u,v] = e.pts[i];
+        const len = Math.hypot(u-a,v-b);
+        if (len < 10) continue;
+        const acrossX = Math.abs(u-a) > .95*len;
+        if (!acrossX && Math.abs(v-b) <= .95*len) continue;
+        for (const edge of acrossX ? [x0,x1] : [y0,y1]) {
+          const f = acrossX ? (edge-a)/(u-a) : (edge-b)/(v-b);
+          if (Math.min(f,1-f)*len < 4) continue;
+          const x = acrossX ? edge : a+(u-a)*f, y = acrossX ? b+(v-b)*f : edge;
+          if ((acrossX ? Math.min(y-y0,y1-y) : Math.min(x-x0,x1-x)) < 14) continue;
+          const dx = acrossX ? Math.sign(u-a) : 0, dy = acrossX ? 0 : Math.sign(v-b);
+          const z = read(x,y), l = read(x-3*dy,y+3*dx), r = read(x+3*dy,y-3*dx);
+          if (!(Math.abs(l-r) > .6 && Math.abs(l-r) < 1.5 && Math.abs(l+r-2*z) < .1)) continue;
+          sections.push({x,y,dx,dy,z:z+ref,slope:Math.sign(l-r)*.015,grade:0,rough:true,shared:true,
+            left:Math.max(half,Math.min(11,e.kerb?.[1] ?? half)),
+            right:Math.max(half,Math.min(11,e.kerb?.[0] ?? half))});
+        }
+      }
+    }
     const profile = out.map(({ x, y, dx, dy, s }) => {
       const at = (o: number) => {
         const a = x - dy * o, b = y + dx * o;
@@ -899,9 +989,42 @@ export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, 
         }
       }
       const l = at(left - .65), r = at(.65 - right), z = at(0);
+      // A smooth lane can still have a corrugated kerb where a hillside
+      // starts just inside the road edge. Continue its crossfall over the stones.
+      if (e.hw === 'residential' && !e.levels && s > 3 && length - s > 3 && half >= 2.4 &&
+        Math.abs(l-r) < .24 && Math.abs(z-(l+r)/2) < .09 && s % 2 === 0) {
+        const rise = Math.max(Math.abs(at(left+.3)-l),Math.abs(at(-right-.3)-r));
+        const grade = (read(x+dx,y+dy)-read(x-dx,y-dy))/2;
+        if (rise > .12 && rise < 1.4 && Math.abs(grade) < .25)
+          sections.push({x,y,dx,dy,z,grade,slope:clamp((l-r)/(left+right-1.3), .04),left,right,rough:true,shoulder:true});
+      }
       const slope = (l - r) / (left + right - 1.3);
       return { x, y, dx, dy, s, l, r, z, slope };
     });
+    if (rails.length && !e.levels) {
+      // Carry the shared rail grade onto the road with a vertical curve.
+      // Using a narrow blend here makes a step on a steep approach.
+      const crossings = rails.filter(r => e.pts.some((q,i) => i &&
+        segDist(r.x,r.y,e.pts[i-1],q) < 1.3));
+      const hits = profile.filter(p => crossings.some(r => Math.hypot(p.x-r.x,p.y-r.y) < 1.5 &&
+        Math.abs(p.dx*r.dx+p.dy*r.dy) < .45 && Math.abs(p.z-r.z) < 1.6));
+      if (hits.length && hits.at(-1)!.s - hits[0].s < 10) {
+        const mid = (hits[0].s + hits.at(-1)!.s)/2;
+        for (const r of rails) if (hits.some(p => Math.hypot(p.x-r.x,p.y-r.y) < 70 &&
+          Math.abs(p.dx*r.dx+p.dy*r.dy) < .55)) active.add(r);
+        const near = crossings.filter(r => hits.some(p => Math.hypot(p.x-r.x,p.y-r.y) < 1.5));
+        const centre = near.reduce((sum,p) => sum+p.z,0)/near.length;
+        const zAt = (s: number) => {
+          const d = s-mid;
+          const q = profile[Math.max(0,Math.min(profile.length-1,Math.round(s-profile[0].s)))];
+          return centre + (q.z-centre)*(.36 + .64*ease(Math.abs(d)/26));
+        };
+        for (const p of profile) if (Math.abs(p.s-mid) <= 26 && Number.isFinite(p.z)) {
+          const z = zAt(p.s), grade = (zAt(p.s+2)-zAt(p.s-2))/4;
+          if (Number.isFinite(grade+z)) sections.push({...p,z,grade,slope:0,left,right,rough:true,crossing:true});
+        }
+      }
+    }
     if (lattice && !e.levels) {
       // A low pocket between two nearly level approaches can affect
       // both tyre lines equally. Check for an independent, uninterrupted
@@ -972,6 +1095,7 @@ export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, 
       sections.push({ x, y, dx, dy, z: target, grade, slope: cross, left, right, rough, steady });
     }
   }
+  sections.push(...active);
   return sections.length ? sections : undefined;
 }
 
@@ -979,7 +1103,7 @@ export function withRoadSections(raw: Read, sections: RoadSection[] | undefined,
   if (!sections) return raw;
   const cells = new Map<number, RoadSection[]>(), cell = (x: number) => Math.floor(x / 8);
   for (const p of sections) {
-    const radius = Math.max(p.left, p.right) + 7;
+    const radius = Math.max(p.left, p.right) + (p.rail ? 11 : 7);
     for (let i = cell(p.x - radius); i <= cell(p.x + radius); i++) for (let j = cell(p.y - radius); j <= cell(p.y + radius); j++) {
       const k = i * 65536 + j;
       if (!cells.has(k)) cells.set(k, []);
@@ -992,13 +1116,38 @@ export function withRoadSections(raw: Read, sections: RoadSection[] | undefined,
     if (!list || side === true || side === WATER) return h;
     const edge = Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y);
     let xx = 0, xy = 0;
+    let correction = 0, weights = 0, peak = 0, road = 0, count = 0, share = 0;
     let total = 0, sum = 0, blend = 0, cut = 0, fill = 0, amount = 0;
     for (const p of list) {
       const u = x - p.x, v = y - p.y, d = u * p.dx + v * p.dy;
       if (Math.abs(d) >= 6) continue;
       const offset = v * p.dx - u * p.dy, extra = Math.max(offset - p.left, -offset - p.right);
-      if (extra >= 2.5) continue;
+      if (extra >= (p.rail ? 10 : 2.5)) continue;
       const delta = p.z - ref + d * p.grade + offset * p.slope - h;
+      if (p.shared) {
+        // The two halves of a bridge pad can carry different terrace
+        // labels. Align both near the road, leaving the level below alone.
+        const w = ease((6-Math.abs(d))/5)*ease((2.5-extra)/2.5)*ease((2.5-Math.abs(delta))/.8);
+        if (w) return h + delta*w;
+        continue;
+      }
+      if (p.crossing) {
+        const weight = Math.exp(-d*d/8);
+        road += delta*weight;
+        count += weight;
+        share = Math.max(share,ease((2.5-extra)/2)*ease(edge/3)*ease((6-Math.abs(d))/5));
+        continue;
+      }
+      if (p.shoulder || p.rail) {
+        if (side || Math.abs(d) >= 4) continue;
+        const across = p.rail ? ease((10-extra)/10) : ease((extra+1.1)/.7)*ease((1.6-extra)/1.15);
+        const strength = across * ease((4-Math.abs(d))/2.8) * ease(edge/3) * (p.rail ? ease((4-Math.abs(delta))/1.2) : ease((1.8-Math.abs(delta))/.65));
+        const w = strength * Math.exp(-d*d/5 - (p.rail ? .35 * Math.max(0,extra) : 0));
+        correction += delta*w;
+        weights += w;
+        peak = Math.max(peak,strength);
+        continue;
+      }
       if (p.dip) {
         fill = Math.max(fill, delta * ease((6 - Math.abs(d)) / 5) * ease((2.5 - extra) / 2.5) * ease(edge / 3) * ease((3 - delta) / .7));
         continue;
@@ -1023,6 +1172,8 @@ export function withRoadSections(raw: Read, sections: RoadSection[] | undefined,
     }
     if (fill > 0) return h + fill * .65;
     if (cut < 0) return h + cut;
+    if (count && !side) return h + share * road / count + (weights ? (1-share)*peak*correction/weights : 0);
+    if (weights) return h + peak * correction / weights;
     if (!total) return h;
     const agreement = Math.hypot(xx, xy) / total;
     return h + (.4 + .6 * agreement) * amount / total * blend * .44 * Math.tanh(sum / total / .44);

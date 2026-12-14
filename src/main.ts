@@ -3872,8 +3872,9 @@ async function main() {
     if ((!eyes || paused || metro.active) && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
     if (camera.near !== nearPlane) { camera.near = nearPlane; camera.updateProjectionMatrix(); }
     // From street level the ground hides what's behind it (see GROUND_DEPTH).
-    groundDepthView(streetCam || (POST.ao && POST.on));
-    tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView);
+    const cutThroughDeck = cutR > .3 && !deep && !underway;
+    groundDepthView(streetCam || cutThroughDeck || (POST.ao && POST.on));
+    tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView || cutThroughDeck);
     // …and the trees near you are the ones made to be stood under (map/streetTree.ts).
     // (The free camera too, once it is tilted well off straight down.)
     PEOPLE_SHADOWS.street = fromStreet; // (people cast their own shapes there)

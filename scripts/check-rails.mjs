@@ -25,7 +25,7 @@ import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { splitByLevel, splitTrams, tramApproaches, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
+import { railContinuations, splitByLevel, splitTrams, tramApproaches, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
 import { meshGround } from './tin-ground.mjs';
 
 const args = {}, pos = [];
@@ -160,6 +160,16 @@ for (const [i, j] of index.tiles) {
       stretches.push({ kind, how, level, tile: tile.k, pts: samples });
     };
     if (kind === 'rail') for (const { level, pts } of decks) if (level < 0) add('tunnel', level, pts, (x, y) => levelAt(x, y, level));
+    if (kind === 'rail') {
+      const { onGround, extensions } = railContinuations(split.get(0) ?? [], mapped,
+        (level,x,y) => levels.find(l => l.level === level)?.on(x,y));
+      split.set(0, onGround);
+      for (const {level,pts} of extensions) {
+        const key = 1000 + level;
+        split.set(key, [...(split.get(key) ?? []), pts]);
+        decks.push({level,pts});
+      }
+    }
     if (open.length) {
       const down = split.get(0) ?? [];
       const laid = (x, y) => down.some((pts) => pts.some((p, n) => n + 1 < pts.length && segDist(x, y, p, pts[n + 1]) <= 0.25));

@@ -1,3 +1,4 @@
+import { intersection } from 'polyclip-ts';
 import type { BoxPass } from './deck-approach.ts';
 import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
@@ -900,7 +901,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);
     }
     // A recovered cutting can be steep even where the input was flat.
-    const cuts = tin?.fit?.sections?.filter(p => p.underpass);
+    const cuts = tin?.fit?.sections?.filter(p => p.underpass || p.shared);
     if (cuts?.length) {
       const r = Math.max(...cuts.map(p => Math.max(p.left, p.right))) + 6;
       const xs = cuts.map(p => p.x), ys = cuts.map(p => p.y);
@@ -969,7 +970,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // (The ground's own track is cut where the map's tunnel starts, as before: both are at
   // the floor there, and a cut at the face, every 4 m as splitByLevel walks, left the
   // ground's track on the hill over the mouth.)
-  const onGround = splitByLevel(railLines(d), (x, y, a, b) => {
+  const runs = splitByLevel(railLines(d), (x, y, a, b) => {
     const raised = bridgeTracks.some(({ pts }) => pts.some((p, i) => {
       const q = pts[i + 1];
       if (!q || segDist(x, y, p, q) > 0.25) return false;
@@ -979,8 +980,10 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     }));
     return raised ? -1 : 0;
   }).get(0) ?? [];
-  // And in front of a mouth, what the tile's rails don't have of it: OSM's tunnel starting
-  // in front of the face, and the metres between where its rails stop and the face.
+  const { onGround, extensions } = railContinuations(runs, bridgeTracks,
+    (level, x, y) => on(indexOf.get(level)!, x, y));
+  const railSpans = [...bridgeTracks, ...extensions];
+  // Fill the gap where a mapped rail tunnel starts before its mouth.
   const laid = (x: number, y: number) => onGround.some((pts) => pts.some((p, i) => i + 1 < pts.length && segDist(x, y, p, pts[i + 1]) <= 0.25));
   onGround.push(...(splitByLevel(openTracks, (x, y) => laid(x, y) ? -1 : 0).get(0) ?? []));
   // The tram tracks the same way: a stretch on a deck is drawn there, not on the ground
@@ -998,7 +1001,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   }
   // A deck's height where the railway runs onto it, for the track carried up to it.
   const railDecks = (x: number, y: number, dx: number, dy: number) => {
-    for (const { level, pts } of bridgeTracks) {
+    for (const { level, pts } of railSpans) {
       for (let i = 0; i < pts.length - 1; i++) {
         if (segDist(x, y, pts[i], pts[i + 1]) > 0.5) continue;
         const ex = pts[i + 1][0] - pts[i][0], ey = pts[i + 1][1] - pts[i][1];
@@ -1055,7 +1058,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   const crossing = [...railLines(d), ...bridgeTracks.filter((r) => r.level >= 0 && r.pts.length > 1).map((r) => r.pts)];
   const bores: ReturnType<typeof tunnelPrisms> = [];
   const railway = new Map<number, Point2[][]>();
-  for (const track of bridgeTracks) {
+  for (const track of railSpans) {
     const lines = railway.get(track.level);
     if (lines) lines.push(track.pts); else railway.set(track.level, [track.pts]);
   }
@@ -1134,9 +1137,31 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         const openings = (d.landings ?? []).filter(a => a.level === l.level).map(a => ({
           pts: [[a.x-a.dx,a.y-a.dy],[a.x+2*a.dx,a.y+2*a.dy]] as Point2[], width: 2*a.half+.5
         }));
+        // Continue a street over any extra slab beyond its network node,
+        // including the asphalt and markings over a skew joint.
+        const spanStreets = paintOn.get(k) ?? [];
+        for (const joint of tin?.fit?.deckJoints ?? []) if (joint.stub === l.level) {
+          const street = approaches.find(e => e.oneway && e.pts.length > 1 &&
+            segDist(joint.x,joint.y,e.pts.at(-2)!,e.pts.at(-1)!) < .15);
+          if (street) spanStreets.push({...street, pts:street.pts.slice(-2)});
+        }
+        const extensions: GroundRoadEdge[] = [];
+        if (!l.deckSurface && spanStreets.length && tin?.fit?.deckJoints?.length) for (const e of approaches) {
+          if (e.pts.length < 2 || !e.oneway) continue;
+          for (const reverse of [false, true]) {
+            const line = reverse ? [...e.pts].reverse() : e.pts;
+            const [[x,y],[a,b]] = line;
+            if (!spanStreets.some(w => w.hw === e.hw && w.pts.some(([u,v]) => Math.hypot(x-u,y-v) < .15))) continue;
+            const len = Math.hypot(a-x,b-y);
+            if (!len || !on(k,x+(a-x)/len,y+(b-y)/len)) continue;
+            const pts = [line[0], line[1]];
+            if (reverse) pts.reverse();
+            extensions.push({ ...e, pts });
+          }
+        }
         const footOnly = !l.roads && !stone && !l.deckSurface && !railway.has(l.level) && !tramsOn.has(k) && !paintOn.has(k);
         upper.push(...deckSlab(ordinary, box, masks[k], H, T, l.level, stone, l.deckSurface,
-          [...(paintOn.get(k) || []), ...openings, ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))],
+          [...spanStreets, ...extensions, ...openings, ...(tramsOn.get(k) || []).map((pts) => ({ pts, width: TRAM_BED }))],
           flushEnds, footOnly ? paths.map(p => p.pts) : [], crossing, tin?.fit?.boxes));
         // At a fitted joint both surfaces agree. Ease out the usual
         // extra lift so the slab front stays below the road.
@@ -1149,7 +1174,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
           return .015 + .105 * Math.min(1, Math.max(0, (d - reach) / 5));
         };
         // Extend the asphalt to the slab edge through a skew joint.
-        let streets = paintOn.get(k) ?? [];
+        let streets = [...spanStreets, ...extensions];
         if (ends?.length) streets = streets.map(e => ({
           ...e, pts: e.pts.map(([x, y]): Point2 => {
             const end = ends.find(p => Math.hypot(x - p.x, y - p.y) < .3);
@@ -1441,6 +1466,43 @@ export function splitByLevel(lines: Point2[][], level: (x: number, y: number, a:
     if (cur && curK >= 0) out.set(curK, [...(out.get(curK) || []), cur]);
   }
   return out;
+}
+
+// A rail deck can continue past a mapped track end. Transfer just the
+// connected run to the slab, sharing its last point with the approach.
+export function railContinuations(lines: Point2[][], tracks: {level: number; pts: Point2[]}[],
+  on: (level: number, x: number, y: number) => boolean) {
+  const onGround: Point2[][] = [], extensions: {level: number; pts: Point2[]}[] = [];
+  for (const line of lines) {
+    let run = line;
+    for (const reverse of [false, true]) {
+      if (run.length < 2) break;
+      const pts = reverse ? [...run].reverse() : run;
+      const [x,y] = pts[0];
+      const link = tracks.find(r => r.level > 0 && r.pts.length >= 2 &&
+        [r.pts[0],r.pts.at(-1)!].some(([a,b]) => Math.hypot(x-a,y-b) < .2) &&
+        on(r.level, x + .1*(pts[1][0]-x), y + .1*(pts[1][1]-y)));
+      if (!link) continue;
+      const level = link.level;
+      let i = 1;
+      while (i < pts.length && on(level, ...pts[i])) i++;
+      const part = pts.slice(0,i);
+      if (i < pts.length) {
+        let a = pts[i-1], b = pts[i];
+        for (let k = 0; k < 10; k++) {
+          const mid: Point2 = [(a[0]+b[0])/2,(a[1]+b[1])/2];
+          if (on(level,...mid)) a = mid;
+          else b = mid;
+        }
+        if (a !== pts[i-1]) part.push(a);
+        run = [a,...pts.slice(i)];
+        if (reverse) run.reverse();
+      } else run = [];
+      if (part.length > 1) extensions.push({level,pts:part});
+    }
+    if (run.length >= 2) onGround.push(run);
+  }
+  return { onGround, extensions };
 }
 
 // The map assigns whole samples (up to 4 m) to a level. At a surveyed tram bed,
@@ -1835,7 +1897,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     // (And a side of a deck with its street's own surfaces where the ground just outside
     // is level with it: the street runs on onto the ground there, between its carriageways
     // and tracks too.)
-    if (across(a, b) || (surveyed && levelOut(a, b, ha, hb, ox, oy))) return end(a, b, ha, hb, ox, oy);
+    if (across(a, b) || ((surveyed || streets.length && !stone) && levelOut(a, b, ha, hb, ox, oy))) return end(a, b, ha, hb, ox, oy);
     if (!stone) {
       // (Or a little further in: IPR's outline reaches a metre or two past the verges on it.)
       const mx = (a[0]+b[0])/2, my = (a[1]+b[1])/2;
@@ -1845,7 +1907,7 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
         const dx = r[0]-p[0], dy = r[1]-p[1];
         return Math.abs(dx*ox+dy*oy) < .45*Math.hypot(dx,dy);
       }));
-      const rail = besidePath || [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
+      const rail = besidePath || (streets.length > 0 && !stone) || [.18, 1.5, 3].some((d) => fitted?.((a[0]+b[0])/2-d*ox, (a[1]+b[1])/2-d*oy));
       const cap = rail ? .16 : PARAPET;
       const ia = [a[0] - ox * PARAPET_W, a[1] - oy * PARAPET_W], ib = [b[0] - ox * PARAPET_W, b[1] - oy * PARAPET_W];
       q.quad([a[0], ha - FASCIA, -a[1]], [b[0], hb - FASCIA, -b[1]], [b[0], hb + cap, -b[1]], [a[0], ha + cap, -a[1]], out);
@@ -1953,7 +2015,22 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     base(COLORS.pavement, 'asphalt');
     const onSlab = onPolygons(polys);
     const sides = streets.map((e) => deckSides(e, trams, onSlab));
-    streets.forEach((e, k) => add(ribbon(e.pts, sides[k]), COLORS.asphalt, 'asphalt'));
+    streets.forEach((e, k) => {
+      // A straight ribbon has a simple footprint. Clip it against the
+      // actual slab so a partial mask cell cannot expose the pale base.
+      if (!surveyed && e.pts.length === 2) {
+        const right = offsetBy(e.pts, sides[k].map(s => s[0]));
+        const left = offsetBy(e.pts, sides[k].map(s => -s[1]));
+        const [[x,y],[u,v]] = e.pts, len = Math.hypot(u-x,v-y) || 1;
+        for (const pair of [right,left]) for (const i of [0,1]) {
+          const along = (i ? .7 : -.7)/len;
+          pair[i][0] += (u-x)*along;
+          pair[i][1] += (v-y)*along;
+        }
+        const road = intersection(polys, [[...right, ...left.reverse()]]);
+        add(polygons(road.map(p => p.map(r => r.slice(0,-1))) as Polygons), COLORS.asphalt, 'asphalt', false, true);
+      } else add(ribbon(e.pts, sides[k]), COLORS.asphalt, 'asphalt');
+    });
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
     add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
@@ -2039,6 +2116,20 @@ export function carriedRails(lines: Point2[][], height: ((x: number, y: number) 
     for (const k of anchored) for (let i = 0; i < m; i++) {
       const far = Math.abs(d[i] - d[k]);
       if (far <= RAIL_ANCHOR) top[i] = Math.max(top[i], from[k] - RAIL_GRADE * Math.min(far, RAIL_REACH) - RAIL_FADE * Math.max(0, far - RAIL_REACH));
+    }
+    // A neighbouring crest can otherwise hold the approach in the air
+    // above the slab. Ease down to the deck without burying the sleepers.
+    for (const k of [0, m-1]) {
+      if (m < 2 || (k ? after : before)) continue;
+      const deck = endDeck(k, k ? m-2 : 1);
+      if (!Number.isFinite(deck) || top[k] <= deck || deck < z[k] - .45) continue;
+      const excess = top[k] - Math.max(deck,z[k]);
+      const reach = Math.min(RAIL_REACH, d[m-1]);
+      if (!reach) continue;
+      for (let i = 0; i < m; i++) {
+        const f = Math.max(0, 1 - Math.abs(d[i]-d[k])/reach);
+        top[i] = Math.max(z[i], top[i] - excess*f*f*(3-2*f));
+      }
     }
     const upAll = top.map((t, i) => t - z[i] > RAIL_LIFT || anchored.has(i)), liftedAll = [...upAll];
     for (let i = 0; i < m; i++) {
@@ -2198,6 +2289,11 @@ export function deckSides(e: GroundRoadEdge, trams: Point2[][], onSlab: (x: numb
   // with a turning lane. The network width counts through lanes only.
   // Use surveyed kerbs when both fit on the slab, preserving the
   // explicit taper where a deck borrows its width from the approaches.
+  if (!e.deck && e.oneway && (e.hw === 'trunk' || e.hw === 'motorway') && e.kerb && !trams.length) {
+    const [right, left] = e.kerb;
+    if (right && left && right + left <= 1.65 * e.width && Math.min(right,left) >= half * .65)
+      return e.pts.map(() => [right, left]);
+  }
   if (!e.deck && e.oneway && e.lanes === 1 && e.kerb && !trams.length) {
     const [right, left] = e.kerb;
     if (right && left && Math.min(right, left) >= half && right + left <= 2 * e.width) {

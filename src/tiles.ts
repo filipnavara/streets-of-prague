@@ -1,3 +1,4 @@
+import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
 import { landingCanopy, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
@@ -1949,8 +1950,8 @@ export class TileWorld {
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
-        if (tin.fit.portals.length) {
-          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals)];
+        if (tin.fit.portals.length || tin.fit.deckJoints?.length) {
+          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals), ...jointAprons(tin.fit.deckJoints ?? [], t.box)];
           t = { ...t, roads: { ...t.roads, road } };
         }
         shade.sample = fittedHeight(sample, tin.fit, this.ref);

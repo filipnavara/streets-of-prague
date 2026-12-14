@@ -475,6 +475,23 @@ separate height grids so a footway cannot pull a lane up or down. At a skew brid
 landing the game can fill a notch in the road edge when the approach centreline
 agrees with the deck height.
 
+The game fits short, opposite one-way motorway spans to their outer lanes
+before building the deck masks. On straight spans the asphalt is clipped
+to the slab outline. Where a wide divided highway crosses a tile edge
+nearly squarely and the bank tilts it by over 10%, both tiles calculate
+the road height from the same centre and cross-section samples.
+At a tile edge a clipped corner needs both
+a matching approach and a drop beneath the outside lane. Check both directions
+and the road below. On surveyed tram decks a low end can be eased up when the
+street beyond and the inner deck agree. Road bridges use open steel rails
+where a solid stone parapet isn't specified.
+
+At a steep level crossing, parallel tracks share a bed and the street bends
+onto it. Residential kerbs follow the lane's crossfall before the bank starts.
+A rail that continues beyond a mapped bridge way stays on the slab until
+its edge. Run `node scripts/check-rails.mjs praha --data public/data --near LAT,LON,130`
+to check the joins. The report covers whole intersecting tiles.
+
 The gate's saved JSON includes `blockingQueue`, which groups nearby
 measurements within 40 m and ranks groups by the largest multiple of a
 limit. `blockingItems` retains every failure, including separate coverage

@@ -1,3 +1,4 @@
+import { dividedSlabs, jointHeight, type Joint, tramJoints, tramJointHeight, type TramJoint } from './map/deckJoints.ts';
 // Recover roadside walls from the tile's ground mesh, before the game and
 // the workers sample it. The input files stay untouched. Heights in a fit
 // are absolute so every consumer can choose its own zero (ref).
@@ -62,7 +63,7 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
 type Read = (x: number, y: number, side?: number | boolean) => number;
 interface Way { pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
-  deckRails?: unknown[];
+  deckRails?: {level: number; pts: Point2[]; cut?: boolean}[];
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
   pathBridges?: { pts: Point2[]; ends: number[] }[];
   structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
@@ -983,10 +984,12 @@ function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
 export interface TerrainFit {
   joints?: RoadJoint[]; floors?: Ramp[];
   banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
-  sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
+  tramJoints?: TramJoint[]; deckJoints?: Joint[]; sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
 }
 
 export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[], lattice?: Read): TerrainFit {
+  const deckJoints = tile.drive && tile.structures && levels ? dividedSlabs(tile.drive, tile.structures, mesh.box, levels, ref, sample) : [];
+  const tramEnds = tile.deckRails && tile.structures && levels ? tramJoints(tile.deckRails, tile.structures, mesh.box, levels, ref, sample) : [];
   const mouths = portals(tile, sample, ref, mesh.box);
   if (!grid && tile.drive?.length) grid = bankGrid(mesh);
   const grade = grid ? roadGrade(mesh, tile, grid, sample, ref, levels, lattice) : undefined;
@@ -1023,7 +1026,7 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     banks.terrace.polys.push(...flyoverWall(raised));
   }
   const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
-  const fit: TerrainFit = { box: mesh.box, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, boxes, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
+  const fit: TerrainFit = { box: mesh.box, tramJoints: tramEnds, deckJoints, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, boxes, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
   if (tile.walk?.length && landings.length) {
     const paths = pavementJoins(tile.walk, landings);
     if (paths.length) fit.floors = [...(fit.floors ?? []), ...paths];
@@ -1069,7 +1072,11 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const ground = approachGround(raw, fit, ref);
-  const fitted = fit?.box ? withRoadSections(ground, fit.sections, fit.box, ref) : ground;
+  const roads = fit?.box ? withRoadSections(ground, fit.sections, fit.box, ref) : ground;
+  const joined: Read = fit?.deckJoints?.length && fit.box ? (x,y,side) =>
+    jointHeight(fit.deckJoints!, fit.box!, x,y,roads(x,y,side),ref) : roads;
+  const fitted: Read = fit?.tramJoints?.length && fit.box ? (x,y,side) => side ? joined(x,y,side) :
+    tramJointHeight(fit.tramJoints!,fit.box!,x,y,joined(x,y,side),ref) : joined;
   if (!fit?.floors) return fitted;
   const lower = withRamps(fitted, fit.floors, ref);
   // An explicit zero requests the lower side of a step. Keep that
