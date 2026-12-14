@@ -67,18 +67,71 @@ function bikeStand() {
   return join(parts);
 }
 
-// The city's pay-and-display machine: a grey cabinet on a plinth, its screen and slots on
-// the pavement side, under a blue P sign.
+// Flat print on a face looking along +z (decals, as on the containers below): a rectangle,
+// lines of small print, and a capital P whose foot is at (x, y), h tall.
+type Flat = [number, number][];
+const card = (x0: number, y0: number, x1: number, y1: number, z: number, color: string) =>
+  decal([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as Flat, z, color);
+function printLines(x: number, y: number, w: number, rows: number, pitch: number, z: number, color: string, tall = pitch * .38) {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < rows; i++) parts.push(card(x, y - i * pitch - tall, x + w * (i % 3 === 1 ? .7 : i % 3 === 2 ? .86 : 1), y - i * pitch, z, color));
+  return parts;
+}
+function letterP(x: number, y: number, h: number, z: number, color: string) {
+  const stem = h * .2, R = h * .29, r = R - stem * .92, cx = x + stem + h * .13, cy = y + h - R;
+  const parts = [card(x, y, x + stem, y + h, z, color), card(x + stem, y + h - (R - r), cx, y + h, z, color), card(x + stem, cy - R, cx, cy - r, z, color)];
+  for (let i = 0; i < 10; i++) {
+    const a0 = -Math.PI / 2 + Math.PI * i / 10, a1 = a0 + Math.PI / 10;
+    parts.push(decal([[cx + R * Math.cos(a0), cy + R * Math.sin(a0)], [cx + R * Math.cos(a1), cy + R * Math.sin(a1)],
+      [cx + r * Math.cos(a1), cy + r * Math.sin(a1)], [cx + r * Math.cos(a0), cy + r * Math.sin(a0)]], z, color));
+  }
+  return parts;
+}
+
+// The city's pay-and-display machine: a grey steel cabinet on a plinth under a blue P
+// sign that reads from both sides. On the pavement side, a blue head with the P and the
+// zone's print, the display under its hood, the card reader, keys, the green and red
+// buttons, the coin slot, the instructions and the tray the ticket drops into; the tariff
+// on one side, the service door's seam and vents at the back.
 function parkingMachine() {
-  const grey = '#8b9194', dark = '#22272a', blue = '#1f4f9c', white = '#eef1f2';
+  const grey = '#858b8e', dark = '#1e2326', blue = '#1f4f9c', white = '#eef1f2', steel = '#b9bdbb', print = '#4b5156';
   const parts = [box(.36, .09, .26, 0, .045, 0, '#5d6264'), box(.42, 1.12, .3, 0, .65, 0, grey), box(.44, .05, .32, 0, 1.235, 0, '#6f7578')];
-  parts.push(box(.22, .16, .01, 0, .98, -.155, dark), box(.30, .05, .02, 0, .82, -.155, '#3a4043'), box(.08, .03, .02, .08, .70, -.155, dark),
-    box(.14, .26, .02, 0, .40, -.155, '#7a8083'));
-  // The sign: a white P on blue, on both faces.
-  parts.push(rod([0, 1.26, 0], [0, 1.42, 0], .025, 6, '#6f7578'), box(.34, .34, .03, 0, 1.58, 0, blue));
-  for (const z of [-.017, .017]) {
-    parts.push(box(.045, .24, .004, -.05, 1.58, z, white), box(.12, .04, .004, .0, 1.68, z, white),
-      box(.12, .04, .004, .0, 1.58, z, white), box(.04, .14, .004, .06, 1.63, z, white));
+  const z = .151, front: THREE.BufferGeometry[] = [];
+  front.push(card(-.2, 1.065, .2, 1.2, z, blue), ...letterP(-.17, 1.085, .095, z + .001, white), ...printLines(-.07, 1.172, .24, 3, .034, z + .001, white));
+  // The display, with a line or two on it, and the contactless reader beside it.
+  front.push(card(-.165, .855, .045, 1.035, z, dark), card(-.15, .875, .03, 1.02, z + .001, '#8fa698'), ...printLines(-.135, 1.0, .13, 3, .038, z + .002, '#2c3a33'),
+    card(.075, .88, .175, 1.03, z, '#2b3237'), card(.09, .935, .16, 1.015, z + .001, '#3d464c'), card(.095, .895, .155, .915, z + .001, '#12161a'), card(.148, .998, .158, 1.008, z + .002, '#7fc36d'));
+  // Keys, the two buttons, the coin slot in its steel plate.
+  front.push(card(-.165, .68, -.025, .83, z, '#30373b'));
+  for (let i = 0; i < 12; i++) {
+    const kx = -.155 + (i % 3) * .043, ky = .795 - Math.floor(i / 3) * .036;
+    front.push(card(kx, ky, kx + .034, ky + .027, z + .001, '#c5c9c6'));
+  }
+  front.push(card(.0, .775, .07, .825, z, '#3c9a4c'), card(.0, .695, .07, .745, z, '#c0392f'),
+    card(.1, .685, .175, .83, z, steel), card(.13, .715, .145, .8, z + .001, '#101315'));
+  // The instructions: a white card with a blue head and small print.
+  front.push(card(-.165, .47, .175, .655, z, white), card(-.165, .625, .175, .655, z + .001, blue),
+    ...printLines(-.15, .607, .2, 5, .027, z + .001, print), card(.075, .49, .16, .6, z + .001, '#d9dee0'), ...letterP(.097, .505, .08, z + .002, blue));
+  // The door's seam round all of it, and its lock.
+  for (const [x0, y0, x1, y1] of [[-.204, .1, -.2, 1.2], [.2, .1, .204, 1.2], [-.204, .43, .204, .434]]) front.push(card(x0, y0, x1, y1, z, '#4d5356'));
+  front.push(card(.165, .385, .19, .41, z, steel), card(.174, .39, .181, .405, z + .001, dark));
+  parts.push(...onFace(front, Math.PI));
+  // (In relief: the hood over the display, the reader's body, the ticket tray and its flap.)
+  parts.push(box(.24, .014, .04, -.06, 1.045, -.165, '#6f7578'), box(.105, .16, .016, .125, .955, -.156, '#2b3237'),
+    box(.26, .12, .02, 0, .325, -.152, dark), box(.24, .05, .03, 0, .29, -.16, '#6f7578'), box(.22, .07, .008, 0, .345, -.164, '#a9aeb0'));
+  // One side carries the tariff; the back, towards the street, the service door and its vents.
+  parts.push(...onFace([card(-.105, .72, .105, 1.0, .211, white), card(-.105, .955, .105, 1.0, .212, '#e8b923'),
+    ...printLines(-.085, .93, .17, 6, .032, .212, print)], Math.PI / 2));
+  const back = [card(-.17, .14, -.166, 1.16, z, '#4d5356'), card(.166, .14, .17, 1.16, z, '#4d5356'), card(-.17, 1.156, .17, 1.16, z, '#4d5356'),
+    card(.12, .62, .15, .68, z, steel), card(-.13, .2, -.03, .26, z, white), ...printLines(-.12, .25, .08, 3, .016, z + .001, print)];
+  for (let i = 0; i < 5; i++) back.push(card(-.11, .98 + i * .03, .11, .992 + i * .03, z, '#4d5356'));
+  parts.push(...back);
+  // The sign: a white P in a white border on blue, on both faces.
+  parts.push(rod([0, 1.26, 0], [0, 1.44, 0], .025, 6, '#6f7578'), box(.36, .36, .026, 0, 1.61, 0, blue), box(.07, .05, .04, 0, 1.45, 0, '#6f7578'));
+  for (const turn of [0, Math.PI]) {
+    const face = [...letterP(-.085, 1.5, .22, .0142, white)];
+    for (const [x0, y0, x1, y1] of [[-.165, 1.445, .165, 1.457], [-.165, 1.763, .165, 1.775], [-.165, 1.445, -.153, 1.775], [.153, 1.445, .165, 1.775]]) face.push(card(x0, y0, x1, y1, .0142, white));
+    parts.push(...onFace(face, turn));
   }
   return join(parts);
 }
@@ -92,15 +145,34 @@ function bollard() {
   return join([g, spun([[.074, .30], [.082, .31], [.082, .34], [.072, .35]], 12, '#3a3f3d')]);
 }
 
+// What a post box shows the pavement, looking along +z at z: under the slot a blue plate
+// with a post horn, the white card of collection times, and the seam and lock of the door
+// the postman empties it through.
+function postBoxFront(z: number) {
+  const blue = '#1d3f8f', horn = '#f1c232', print = '#4b4f52', seam = '#a9591a';
+  const parts = [card(-.105, 1.075, .105, 1.2, z, blue), card(-.105, .925, .105, 1.045, z, '#f4f0e6'), card(-.105, 1.02, .105, 1.045, z + .001, blue),
+    ...printLines(-.09, 1.005, .12, 4, .021, z + .001, print), card(.045, .94, .09, 1.0, z + .001, '#d9d4c6')];
+  // The horn: its coil, the bell opening to the right, the mouthpiece to the left.
+  const cx = -.012, cy = 1.14, R = .034, r = .023;
+  for (let i = 0; i < 14; i++) {
+    const a0 = 2 * Math.PI * i / 14, a1 = a0 + 2 * Math.PI / 14;
+    parts.push(decal([[cx + R * Math.cos(a0), cy + R * Math.sin(a0)], [cx + R * Math.cos(a1), cy + R * Math.sin(a1)],
+      [cx + r * Math.cos(a1), cy + r * Math.sin(a1)], [cx + r * Math.cos(a0), cy + r * Math.sin(a0)]], z + .001, horn));
+  }
+  parts.push(decal([[cx + .012, cy - R], [.082, cy - R - .012], [.082, cy - R + .034], [cx + .018, cy - r]], z + .001, horn),
+    card(-.085, cy + r, cx, cy + R, z + .001, horn), card(-.095, cy + r - .004, -.083, cy + R + .004, z + .001, horn));
+  for (const [x0, y0, x1, y1] of [[-.155, .908, .155, .911], [-.155, 1.212, .155, 1.215], [-.155, .908, -.152, 1.215], [.152, .908, .155, 1.215]]) parts.push(card(x0, y0, x1, y1, z, seam));
+  parts.push(card(.122, 1.05, .142, 1.075, z, '#c9c9c2'), card(.13, 1.055, .134, 1.07, z + .001, '#2a2423'));
+  return parts;
+}
+
 // The orange Česká pošta box on a grey post, its slot facing the pavement.
 function postBox() {
   const orange = '#e7862a', post = '#6b6f6e', dark = '#2a2423';
-  const parts = [rod([0, 0, 0], [0, .92, 0], .03, 8, post), box(.34, .44, .22, 0, 1.12, 0, orange)];
-  // A roof sloping to the back sheds rain; the slot has a hood, the front the post's horn
-  // and a white collection-times card.
+  const parts = [rod([0, 0, 0], [0, .92, 0], .03, 8, post), box(.34, .44, .22, 0, 1.12, 0, orange), box(.12, .03, .12, 0, .905, 0, post)];
+  // A roof sloping to the back sheds rain; the slot has a hood.
   parts.push(box(.37, .03, .26, 0, 0, 0, orange).rotateX(.18).translate(0, 1.36, .01),
-    box(.2, .022, .01, 0, 1.24, -.115, dark), box(.24, .018, .04, 0, 1.262, -.128, orange),
-    box(.10, .07, .006, 0, 1.06, -.113, '#24459a'), box(.16, .05, .006, 0, .96, -.113, '#f2ede4'));
+    box(.2, .022, .01, 0, 1.24, -.115, dark), box(.24, .018, .04, 0, 1.262, -.128, orange), ...onFace(postBoxFront(.1112), Math.PI));
   return join(parts);
 }
 
@@ -109,8 +181,7 @@ function wallPostBox() {
   const orange = '#e7862a', dark = '#2a2423';
   return join([box(.30, .08, .04, 0, 1.12, -.11, '#5a5e5d'), box(.34, .44, .22, 0, 1.12, 0, orange),
     box(.37, .03, .26, 0, 0, 0, orange).rotateX(-.18).translate(0, 1.36, -.01),
-    box(.2, .022, .01, 0, 1.24, .115, dark), box(.24, .018, .04, 0, 1.262, .128, orange),
-    box(.10, .07, .006, 0, 1.06, .113, '#24459a'), box(.16, .05, .006, 0, .96, .113, '#f2ede4')]);
+    box(.2, .022, .01, 0, 1.24, .115, dark), box(.24, .018, .04, 0, 1.262, .128, orange), ...postBoxFront(.1112)]);
 }
 
 // A Stolperstein: a 10 cm brass plate on its cobble, its top level with the paving (the
@@ -125,6 +196,19 @@ function cabinet() {
   const parts = [box(.84, .12, .38, 0, .06, 0, '#8e8b84'), box(.8, 1.1, .34, 0, .67, 0, steel), box(.86, .04, .4, 0, 1.24, 0, '#86877f')];
   for (const s of [-1, 1]) parts.push(box(.01, 1.0, .012, 0, .67, s * .171, seam), box(.03, .09, .02, s * .06, .78, s * .175, '#3b3d3a'));
   for (let i = 0; i < 4; i++) parts.push(box(.3, .012, .01, -.2, 1.0 + i * .04, -.172, seam), box(.3, .012, .01, -.2, 1.0 + i * .04, .172, seam));
+  // On each side: the yellow warning triangle with its black flash, the owner's plate with
+  // the cabinet's number, and what is left of a notice someone taped on.
+  for (const [turn, flip] of [[0, 1], [Math.PI, -1]]) {
+    const z = .1712, tx = .2, ty = .93, t = .075, face = [
+      decal([[tx - t, ty - t * .62], [tx + t, ty - t * .62], [tx, ty + t * 1.1]], z, '#1c1c1a'),
+      decal([[tx - t * .8, ty - t * .5], [tx + t * .8, ty - t * .5], [tx, ty + t * .88]], z + .001, '#f0c419'),
+      decal([[tx + .012, ty + .045], [tx - .02, ty - .002], [tx - .002, ty - .002]], z + .002, '#1c1c1a'),
+      decal([[tx + .002, ty + .006], [tx + .02, ty + .006], [tx - .012, ty - .04]], z + .002, '#1c1c1a'),
+      card(-.3, .72, -.16, .79, z, '#e9e7dd'), ...printLines(-.29, .78, .12, 2, .028, z + .001, '#4b4f52'),
+      decal([[.09 * flip, .42], [.09 * flip + .13, .435], [.09 * flip + .12, .56], [.09 * flip + .06, .575], [.09 * flip - .005, .55]], z, '#d8d4c4'),
+      ...printLines(.09 * flip + .012, .54, .09, 3, .03, z + .001, '#8a8778')];
+    parts.push(...onFace(face, turn));
+  }
   return join(parts);
 }
 

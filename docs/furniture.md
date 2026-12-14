@@ -129,6 +129,12 @@ it; the land worker leaves out those inside a building or on the game's carriage
 (`mappedSpots`, `src/map/furniture.ts`). A post box mapped within 1.2 m of a building
 hangs on its wall instead of standing on a post. They share the furniture kinds'
 instancing, collision and overhead blocks; the models are in `src/furnitureModels.ts`.
+From the street the plainer ones carry their print as flat coloured shapes on the model
+(`card`, `printLines`, `letterP`, as the containers' labels are): a parking machine has
+its blue head, display, card reader, keys, coin slot, instructions and tariff, under a P
+sign that reads from both sides; a post box its blue plate with a post horn and the card
+of collection times; a street cabinet the yellow warning triangle, its owner's plate and
+the remains of a taped notice. The lines of small print are bars, not words.
 Without the file a map has only the inferred furniture.
 
 ### Playgrounds
