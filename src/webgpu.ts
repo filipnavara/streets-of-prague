@@ -637,8 +637,10 @@ function pPaint(c0: N, p: N) {
     If(hold.z.greaterThan(0), () => {
       const edge = hold.z.mul(.5).sub(length(hold.xy)).max(0);
       const age = smoothstep(.2, .7, vnoise(p.mul(.13).add(57)));
-      const bite = vnoise(p.mul(3.3).add(3)).mul(.55).add(vnoise(p.mul(17).add(11)).mul(.45));
-      const eaten = smoothstep(.25, .85, bite).mul(age.mul(.075).add(.012)).mul(mid);
+      // (Mostly a straight edge a little worn back, broken by sharp chips a few centimetres
+      // long, now and then a deeper one: not a wave.)
+      const chip = smoothstep(.58, .66, vnoise(p.mul(16).add(11))), fleck = smoothstep(.55, .62, vnoise(p.mul(47).add(3)));
+      const eaten = age.mul(.008).add(chip.mul(age.mul(.045).add(.01))).add(fleck.mul(.01)).mul(mid);
       If(edge.lessThan(eaten), () => { Discard(); });
       const thin = float(1).sub(smoothstep(eaten, eaten.add(.04), edge)).mul(mid);
       c.assign(mix(c, vec3(.33, .33, .32), thin.mul(.6)));

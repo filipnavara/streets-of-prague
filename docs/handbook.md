@@ -1808,7 +1808,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   swathes and are a little less vivid than from above.
   Road paint seen from the street (`pPaint`) lets the asphalt's pits show through as grey
   dots, carries a dull film of traffic dirt in broad drifts and long dark tyre smears, and
-  the edges of lines and bars are eaten in raggedly by a few centimetres where the paint is
+  the edges of lines and bars are worn back a little and chipped here and there where the paint is
   older (read from the strip's `hold` attribute).
   Paint on setts lies on the stones and not in the joints: `groundLayers` gives each paint
   vertex the laying of the setts under it plus `PAINT_ON_SETTS` (0 off setts), and the
