@@ -2664,6 +2664,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   each direction follows its own smoothed height profile through junctions and over
   bridges. The profiles preserve the climb and the slope towards the kerbs.
   Ground and bridge decks use separate profiles wherever the roads cross at different levels.
+  At a slip road on a shared deck, a three-lane road can divide into two
+  through lanes and one exit lane. Where the lane counts agree and the slab
+  has room, the through lanes continue straight and the outer lane fans out
+  alongside painted chevrons. The reverse layout handles an entrance ramp.
 - **Roads joining bridges.** A short piece of the upper carriageway can disappear where
   the approach meets a bridge at an angle over another street. During assembly,
   `pipeline/bridge_joins.py` checks the approach across its width against the deck,

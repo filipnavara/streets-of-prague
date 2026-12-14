@@ -1,3 +1,4 @@
+import { deckForks } from './map/deckFork.ts';
 import { intersection } from 'polyclip-ts';
 import type { BoxPass } from './deck-approach.ts';
 import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
@@ -65,6 +66,7 @@ export interface GroundRoadEdge {
   tags?: import('./map/signs.ts').StreetTags;
   turnLane?: boolean;
   divided?: boolean;
+  deckWidths?: number[]; // Width at each point of a flaring slip lane.
   u: string; v: string; hw: string; pts: Point2[]; width: number;
   lanes?: number | null; oneway?: boolean; bridge?: boolean; tunnel?: boolean; surface?: string;
   maxspeed?: number | null;
@@ -2008,6 +2010,9 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     if (geometry.index.length) out.push({ order: o, geometry, color, pattern, blend: null, deck: true, level,
       ...(topOnly ? { topOnly } : {}), ...(exact ? { exact } : {}) });
   };
+  const fork = !surveyed && !trams.length && edges.some(e => e.hw.endsWith('_link'))
+    ? deckForks(edges,onPolygons(polys)) : undefined;
+  if (fork) edges = fork.edges;
   const streets = edges.filter((e) => e.pts.length > 1);
   // Under a deck with its street's own surfaces the paving fills only the pieces of the
   // outline they leave bare (maps built before they covered all of it), a little lower:
@@ -2043,9 +2048,17 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
         add(polygons(road.map(p => p.map(r => r.slice(0,-1))) as Polygons), COLORS.asphalt, 'asphalt', false, true);
       } else add(ribbon(e.pts, sides[k]), COLORS.asphalt, 'asphalt');
     });
+    for (const strip of fork?.asphalt ?? []) {
+      const g = quads(true);
+      for (let i=2;i<strip.length;i+=2) {
+        const point = (j:number) => [strip[j][0],0,-strip[j][1]];
+        g.quad(point(i-2),point(i-1),point(i+1),point(i),[0,1,0]);
+      }
+      add(finish(g.pos,g.idx),COLORS.asphalt,'asphalt');
+    }
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
-    if (!divided) add(kerbRibbon(streets.flatMap((e, k) => [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
+    if (!divided) add(kerbRibbon(streets.flatMap((e, k) => fork?.changed.has(e) ? [] : [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
   } else if (roads) base(COLORS.pavement, 'asphalt');
   else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
@@ -2060,6 +2073,7 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
   }
   add(tramRails(trams), COLORS.steel, 'groovedRail', false, !!surveyed?.ballast?.length);
   if (railway.length) railwayLayers(railway, (g, color, pattern) => add(g, color, pattern, true));
+  if (fork?.bars.length) add(strips(fork.bars,.38,null,true),COLORS.paint,'paint');
   const { dashed, solid } = roadPaint(edges.map(e => e.divided ? {...e,level} : e), trams);
   add(strips(dashed, 0.13, [3, 6], true), COLORS.paint, 'paint');
   add(strips(solid, 0.13, null, true), COLORS.paint, 'paint');
@@ -2360,6 +2374,7 @@ function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string
 // so it meets that street with no deck showing between (the D0 at Řepy was 10.75 m wide
 // on its bridge and 14 m on the ground). Otherwise half its carriageway each side.
 export function deckSides(e: GroundRoadEdge, trams: Point2[][], onSlab: (x: number, y: number) => boolean): [number, number][] {
+  if (e.deckWidths) return e.deckWidths.map(w => [w/2,w/2]);
   const half = carriageway(e, trams) / 2;
   // On divided bridges a single through lane can share the asphalt
   // with a turning lane. The network width counts through lanes only.
@@ -3024,7 +3039,8 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
   const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
     const sides: Point2[][] = [];
     for (const offset of [right - .4, left + .4]) {
-      const line = road?.length && box && e.centre && !e.divided
+      const line = e.deckWidths ? offsetLine(pts,e.deckWidths.map(w => Math.sign(offset)*(w/2-.4)))
+        : road?.length && box && e.centre && !e.divided
         ? insetEdge(pts, offset, survey ??= new Survey(road, []), box) : offsetLine(pts, offset);
       const parts = offOtherRoads(line, e, edges);
       solid.push(...parts);
