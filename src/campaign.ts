@@ -1,17 +1,22 @@
-import { pickUp, apart, lose, type MissionDef, type Spot, type Step } from './missions.ts';
-import { accompanied, begin, board, call, chapter, check, choose, clock, deliver, developer, drive, fofr, follow, goal,
+import { apart, lose, type MissionDef, type MissionWorld, type Spot, type Step } from './missions.ts';
+import { accompanied, begin, board, call, chapter, check, choose, clock, deliver, developer, drive, fofr, follow,
   fragile, jarka, lada, parcel, pursued, rank, stop, take, unload } from './storySteps.ts';
 
 const escape = (stars = 2) => lose(stars, { goal: ['Lose the police'] });
 const taxi = (at: Spot) => take(at, 'taxi', '#e9c62f', 'Collect the yellow cab at {name}');
-const cabRide = (at: Spot, line: string, n = 1, meeting?: () => Spot) => check(
-  pickUp(at, { goal: goal(line, at, n), r: 14, meeting }), (run, w) => {
+const cabRide = (at: Spot, line: string, n = 1) => check(board(at, line, n), (run, w) => {
   if (w.car() && run.mark !== w.car()) return ['Use the assigned taxi'];
 });
 const van = (at: Spot) => take(at, 'van', '#cae0eb', 'Take the blue van at {name}');
 const packageAt = (at: Spot) => stop(at, 'Collect the package at {name}');
 const sendTo = (at: Spot) => stop(at, 'Deliver to {name}');
-const terminal = (n: number) => n === 1 ? 'Terminál 1' : 'Terminál 2';
+// Keep the chapter's shared spot so its kerb resolver also runs for the
+// terminal ranks. The centre of the building is inaccessible to a cab.
+function terminal(w: MissionWorld, n: 1 | 2, spot: Spot) {
+  const rank = n === 1 ? w.location('Terminál 1', 14.2697852, 50.1084705)
+    : w.location('Terminál 2', 14.2674362, 50.10564);
+  return rank ? Object.assign(spot, rank) : spot;
+}
 
 export const regulars = [
   chapter('just-one-beer', 'Just One Beer', jarka,
@@ -61,15 +66,7 @@ export const taxis = [
   chapter('welcome-to-prague', 'Welcome to Prague', rank,
     'Airport fare. Make the meter sing. Two detours, no dents, no complaints.',
     5, 2800, (w, [a, b, c, d, e]) => {
-      const airport = w.location(terminal(1), 14.2697852, 50.1084705) ?? b;
-      let kerb: Spot | undefined;
-      const meeting = () => {
-        if (!kerb && apart(w.me(), airport) < 175) {
-          const at = w.passengerKerb(airport.x, airport.y);
-          if (at && w.loaded(...at)) kerb = { ...airport, x: at[0], y: at[1] };
-        }
-        return kerb ?? airport;
-      };
+      const airport = terminal(w, 1, b);
       let metres = 0;
       const meter = (s: Step) => check(s, (run, world, dt) => {
         if (world.car() !== run.cargo || !run.cargo) return;
@@ -77,7 +74,7 @@ export const taxis = [
         run.pay = 2800 + Math.min(1800, Math.floor(metres / 10));
         if (run.cargo.damage > 15 || metres > (apart(airport, c) + apart(c, d) + apart(d, e)) * 2.5 + 1500) return ['The tourist called dispatch'];
       });
-      return [taxi(a), cabRide(airport, 'Collect the tourist at {name}', 1, meeting),
+      return [taxi(a), cabRide(airport, 'Collect the tourist at {name}'),
         meter(drive(c, 'Scenic detour via {name}')),
         meter(drive(d, 'One more detour via {name}')),
         meter(unload(e, 'Drop the tourist at {name}'))];
@@ -121,8 +118,8 @@ export const taxis = [
   chapter('airport-wars', 'Airport Wars', rank,
     'Claim both terminal ranks before the app drivers. Bring the dispatch ledger home.',
     4, 5800, (w, [a, b, c, d]) => [
-      taxi(a), deliver(w.location(terminal(1), 14.2697852, 50.1084705) ?? b, 'Claim the rank at {name}', 1, true),
-      clock(pursued(deliver(w.location(terminal(2), 14.2674362, 50.10564) ?? c, 'Beat the apps to {name}', 1, true), 'taxi', 3), 240),
+      taxi(a), deliver(terminal(w, 1, b), 'Claim the rank at {name}', 1, true),
+      clock(pursued(deliver(terminal(w, 2, c), 'Beat the apps to {name}', 1, true), 'taxi', 3), 240),
       begin(parcel(deliver(d, 'Return the ledger to {name}')), run => { run.deadline = undefined; }),
     ], ['the-passenger']),
 ];

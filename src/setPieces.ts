@@ -1,5 +1,5 @@
 import { apart, lose, type MissionDef, type Spot, type Step } from './missions.ts';
-import { accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
+import { allowance, accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
 import { t } from './i18n.ts';
 
 const escape = (n: number) => lose(n, { goal: ['Lose the police'] });
@@ -41,7 +41,11 @@ export function shoppingList(stops: Spot[], count: number): Step[] {
     const request = i === 7 ? 'Officer’s silver sedan at {name}'
       : i === 9 ? 'The boss’s black coupé at {name}'
       : 'Take car {n} at {name}';
-    steps.push(i === 4 ? stolen(targets[i]) : take(targets[i], type, paint, request, i + 1));
+    const collect = i === 4 ? stolen(targets[i]) : take(targets[i], type, paint, request, i + 1);
+    // Some districts have fewer than ten named stops within the ring.
+    // Leave enough time to reach an outlying fallback on foot.
+    if (i && collect.limit) collect.limit = Math.max(collect.limit, allowance(yard, [targets[i]], 3.5, 65));
+    steps.push(collect);
     if (i === 7 || i === 9) steps.push(escape(i === 7 ? 2 : 3));
     steps.push(deliver(yard, 'Park car {n} in the yard at {name}', i + 1));
   }
@@ -83,6 +87,9 @@ export const setPieces: MissionDef[] = [
   chapter('gone-in-60', 'Gone in 60 Czech Seconds', lada,
     'Ten cars for one yard. Finish before six in the morning. The chief and the boss will both be furious.',
     11, 8000, (w, stops) => {
+      const [yard, ...targets] = stops;
+      const minimum = targets.reduce((n, to) => n + allowance(yard, [to, yard], 10, 15), 90);
+      if (w.untilDawn() && w.untilDawn() < minimum + 20) return null;
       const steps = shoppingList(stops, 10);
       steps[0] = begin(steps[0], run => { run.deadline = w.untilDawn() || 86400; });
       return steps;
@@ -91,7 +98,7 @@ export const setPieces: MissionDef[] = [
     'We need a stunt driver. Hit three camera marks in the red coupé. The police are extras.',
     5, 2450, (_, [a, b, c, d, e]) => [
       take(a, 'coupe', '#cb271f', 'Collect the stunt car at {name}'),
-      clock(drive(b, 'Camera {n}/3 at {name}'), 270),
+      clock(drive(b, 'Camera {n}/3 at {name}'), allowance(a, [b, c, d], 9, 60)),
       drive(c, 'Camera {n}/3 at {name}', 2),
       drive(d, 'Camera {n}/3 at {name}', 3),
       begin(call('Cut! Those police cars aren’t ours!'), run => {

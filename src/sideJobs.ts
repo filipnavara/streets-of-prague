@@ -1,5 +1,5 @@
 import { apart, lose, placeCar, type MissionDef, type Spot, type Step } from './missions.ts';
-import { begin, board, call, chapter, check, choose, clock, deliver, drive, film, follow, fofr, fragile, jarka, lada, parcel, pursued, rank, stop, take, unload } from './storySteps.ts';
+import { allowance, begin, board, call, chapter, check, choose, clock, deliver, drive, film, follow, fofr, fragile, jarka, lada, parcel, pursued, rank, stop, take, unload } from './storySteps.ts';
 import { shoppingList } from './setPieces.ts';
 import { findTram } from './tramHeist.ts';
 import type { Car } from './car.ts';
@@ -53,7 +53,11 @@ export const activities: MissionDef[] = [
     3, 1250, (w, [a, b, c]) => [race(w.location('Újezd', 14.4049, 50.081) ?? a, 0),
       clock(race(w.location('Pohořelec', 14.3902, 50.0882) ?? b, 1), 230), race(w.location('Strahov', 14.3873, 50.0805) ?? c, 2)]),
   chapter('night-race', 'Night Race', film, 'Four gates. Beat the clock and the rival crew before daybreak.',
-    4, 1700, (w, route) => w.night() ? route.map((p, i) => i ? pursued(race(p, i), 'coupe') : clock(race(p, i), Math.min(300, w.untilDawn()))) : null),
+    4, 1700, (w, route) => {
+      const seconds = allowance(w.me(), route, 10, 55);
+      if (!w.night() || w.untilDawn() < seconds + 20) return null;
+      return route.map((p, i) => i ? pursued(race(p, i), 'coupe') : clock(race(p, i), seconds));
+    }),
   chapter('contraband', 'Handle with Care', lada, 'Move a fragile load in a van. No sudden impacts.',
     2, 1400, (_, [a, b]) => [take(a, 'van', '#836bb3', 'Take the loaded van at {name}'), fragile(deliver(b, 'Deliver the fragile load to {name}'), 35, 25)]),
   chapter('repo', 'Repo Run', lada, 'Recover an unpaid pickup. The owner is giving chase.',
@@ -64,7 +68,7 @@ export const activities: MissionDef[] = [
       return [board(a, 'Collect the visitor at {name}'),
         ...(sights.length === 3 ? sights : route).map((p, i) => {
           const s = drive(p, 'Sight {n}/3 at {name}', i + 1, 100);
-          return i ? s : clock(s, Math.max(360, Math.round(apart(a, p) / 4) + 360));
+          return i ? s : clock(s, allowance(a, [...(sights.length === 3 ? sights : route), a], 8, 95));
         }), unload(a, 'Return to {name}')];
     }),
   chapter('derby', 'Scrapyard Derby', lada, 'Bring a car to the yard. Dent three marked wrecks before time runs out.',
@@ -88,7 +92,7 @@ export const encounters: MissionDef[] = [
       ['open', 'Have Láďa open it at {name} for a cut', 700],
     ]))]),
   chapter('red-light', 'Red Light Rival', stranger, 'Hear that engine? First to the next two gates wins.',
-    2, 650, (_, [a, b]) => [race(a, 0), clock(pursued(race(b, 1), 'coupe'), 100)]),
+    2, 650, (_, [a, b]) => [race(a, 0), clock(pursued(race(b, 1), 'coupe'), allowance(a, [b], 10, 33))]),
   chapter('last-tram', 'Last Tram Home', stranger, 'My last tram is coming. Catch it and the cash is yours.',
     1, 850, (w, [a]) => {
       const tip = findTram(w);
@@ -99,7 +103,7 @@ export const encounters: MissionDef[] = [
           !tip.tram.line.trams.includes(tip.tram) || !tip.stops.slice(0, tip.first + 1).some(x => x.halt === tip.tram.halt) ? ['The tram left'] : undefined)];
     }),
   chapter('parking-inspector', 'Parking Inspector', stranger, 'The inspector is coming. Move the car before the ticket lands.',
-    2, 600, (_, [a, b]) => [clock(take(a, 'hatch', '#334468', 'Move the blue car at {name}'), 130), deliver(b, 'Park legally at {name}')]),
+    2, 600, (w, [a, b]) => [clock(take(a, 'hatch', '#334468', 'Move the blue car at {name}'), allowance(w.me(), [a], 4, 35) + allowance(a, [b], 8, 12)), deliver(b, 'Park legally at {name}')]),
   chapter('imposter', 'The Double', stranger, 'Someone in a matching car is running up your wanted level. Catch up.',
     2, 1100, (_, [a, b]) => [take(a, 'taxi', '#e9c62f', 'Collect the yellow cab at {name}'),
       begin(follow(b, 'taxi', 'Identify the double near {name} for {n} s', 6, 20), (_, w) => w.wanted(1)), escape(2)]),
@@ -109,7 +113,7 @@ export const encounters: MissionDef[] = [
       return [board(a, 'Collect the billionaire at {name}'), unload(nearby, 'Find the sausage stand at {name}')];
     }),
   chapter('film-crew', 'Accidental Extra', film, 'You drove into our shot. Do that again, only faster.',
-    2, 700, (_, [a, b]) => [drive(a, 'Enter the shot at {name}'), clock(drive(b, 'Finish the take at {name}'), 100)]),
+    2, 700, (_, [a, b]) => [drive(a, 'Enter the shot at {name}'), clock(drive(b, 'Finish the take at {name}'), allowance(a, [b], 9, 36))]),
   chapter('lost-tourist', 'Lost Tourist', stranger, 'Do you know the way? My phone just died.',
     2, 500, (_, [a, b]) => [board(a, 'Collect the visitor at {name}'), unload(b, 'Drop the tourist at {name}')]),
   chapter('old-acquaintance', 'Small World', stranger, 'Remember that briefcase? We remember you.',

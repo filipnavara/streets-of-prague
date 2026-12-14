@@ -18,7 +18,13 @@ export function chapter(id: string, title: string, from: Contact, offer: string,
     plan(w, pick) {
       const stops: Spot[] = [];
       for (let i = 0; i < count; i++) {
-        const at = pick.spot(stops.at(-1) ?? w.me(), i ? 270 : 110, i ? 750 : 420, stops.map(s => s.name));
+        // The player returns to the yard after each car, so draw each
+        // collection leg from there. A random walk can drift kilometres away.
+        const yard = id === 'gone-in-60' || id === 'chop-shop' || (id === 'italian-job' && i <= 4);
+        const origin = (yard ? stops[0] : stops.at(-1)) ?? w.me();
+        // Keep the advertised five-minute guarantee on the five-drop run.
+        const reach = id === 'thirty-minutes' ? 470 : id === 'historical-accident' ? 575 : 750;
+        const at = pick.spot(origin, i ? 270 : 110, i ? reach : 420, stops.map(s => s.name));
         if (!at) return null;
         stops.push({ ...at });
       }
@@ -37,10 +43,12 @@ export function chapter(id: string, title: string, from: Contact, offer: string,
           const point = at(world, run);
           if (!point) return null;
           const spot = stops.find(s => s === point);
-          if (spot && pending.has(spot) && apart(spot, world.me()) < 175 && world.loaded(spot.x, spot.y)) {
+          if (spot && pending.has(spot) && apart(spot, world.me()) < 175) {
             const kerb = world.passengerKerb(spot.x, spot.y);
-            if (kerb && world.loaded(...kerb)) [spot.x, spot.y] = kerb;
-            pending.delete(spot);
+            if (kerb && world.loaded(...kerb)) {
+              [spot.x, spot.y] = kerb;
+              pending.delete(spot);
+            } else if (world.loaded(spot.x, spot.y)) pending.delete(spot);
           }
           return point;
         };
@@ -89,6 +97,14 @@ export function begin(step: Step, start: (run: Run, w: MissionWorld) => void | (
 
 export function check(step: Step, before: (run: Run, w: MissionWorld, dt: number) => Text | void): Step {
   return { ...step, tick: (run, w, dt) => before(run, w, dt) ?? step.tick(run, w, dt) };
+}
+
+// Same 1.3 street detour factor as the service jobs. Add slack for the
+// stops, with a tighter pace for the film crew and timed races.
+export function allowance(from: { x:number; y:number }, stops: Spot[], speed: number, slack: number) {
+  let metres = 0;
+  for (const to of stops) { metres += apart(from, to); from = to; }
+  return Math.ceil(slack + 1.3 * metres / speed);
 }
 
 export function clock(step: Step, seconds: number) {
