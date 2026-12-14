@@ -636,13 +636,21 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     async toJob(back = 0) {
       const at = g.missions.target();
       if (!at) throw new Error('The job has no place to go to right now');
-      const m = g.me(), d = Math.hypot(at.x - m.x, at.y - m.y) || 1;
+      const m = g.me(), x = at.x, y = at.y, d = Math.hypot(x - m.x, y - m.y) || 1;
+      const dx = (x - m.x) / d, dy = (y - m.y) / d;
       // Like go(), keep the simulation from running on a half-replaced road graph.
       const paused = kit.paused;
       kit.paused = true;
       try {
-        await g.teleport(at.x - ((at.x - m.x) / d) * back, at.y - ((at.y - m.y) / d) * back);
+        await g.teleport(x - dx * back, y - dy * back);
         await frame();
+        // Streaming in a square may have moved its marker to a nearby
+        // kerb. Repeat the approach once, retaining the requested offset.
+        const kerb = g.missions.target();
+        if (kerb === at && Math.hypot(kerb.x - x, kerb.y - y) > 2) {
+          await g.teleport(kerb.x - dx * back, kerb.y - dy * back);
+          await frame();
+        }
       } finally { kit.paused = paused; }
       return kit.job();
     },
