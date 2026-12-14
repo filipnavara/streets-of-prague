@@ -21,7 +21,7 @@ import { GRASS_SEASON, WOOD_SEASON, FIELD_SEASON, HEDGE_SEASON, BED_SEASON } fro
 import { setPatterned, setHeld, HOLD_PX, SKY_REF, GRIT, GRIT_M, LAMP_MIRROR, SEASON } from './shading.ts';
 import type { RasterGroundInput } from './shading.ts';
 import {
-  type N, follow, uDirt, uWet, uSnow, uStreetSnow, uRain, uCut, uDig, timeOf, followColor, followVec, addPort, hash12, vnoise, fbm, fbm2, detail, blocks, stones, ports, skyAmbient,
+  type N, follow, uDirt, uWet, uSnow, uStreetSnow, uRain, uCut, uDig, timeOf, followColor, followVec, addPort, hash12, hash32, vnoise, fbm, fbm2, detail, blocks, stones, ports, skyAmbient,
 } from './webgpu/common.ts';
 import { lampLight, uLampOn } from './webgpu/lamps.ts';
 import { wearNode } from './webgpu/wear.ts';
@@ -286,22 +286,48 @@ function stairStone(c: N, p: N) {
   });
   return grit(stone, p);
 }
+// How far a point is from the nearest edge of a Voronoi cell (in cell units): straight
+// edges meeting at angles, as asphalt cracks into blocks. (Inigo Quilez's two-pass border
+// distance, over the cells next to the point.)
+const CRACK_CELL = 2.4; // m
+const PATCH_CUT = [2.3, 1.4] as const; // m
+function cellBorder(x: N) {
+  const n = floor(x), f = fract(x);
+  const mr = vec2(0).toVar(), mg = vec2(0).toVar(), md = float(8).toVar();
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const g = vec2(i, j), r = g.add(hash32(n.add(g)).xy).sub(f), d = dot(r, r);
+    If(d.lessThan(md), () => { md.assign(d); mr.assign(r); mg.assign(g); });
+  }
+  const border = float(8).toVar();
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const g = mg.add(vec2(i, j)), r = g.add(hash32(n.add(g)).xy).sub(f), e = r.sub(mr);
+    If(dot(e, e).greaterThan(1e-5), () => { border.assign(min(border, dot(mr.add(r).mul(.5), normalize(e)))); });
+  }
+  return border;
+}
 function pAsphalt(c0: N, p: N) {
   const c = c0.mul(fbm(p.mul(0.3)).mul(0.18).add(0.9)).toVar();
   c.mulAssign(mix(1, 0.9, smoothstep(0.62, 0.66, fbm(p.mul(0.07).add(3)))));
   const d = detail(p, 0.06), dc = detail(p, 0.15), dp = detail(p, .3), dn = detail(p, .04);
-  // (The patches' outline in their noise's units: it changes about 0.4 of them a metre.)
-  const patchAa = max(length(fwidth(p)).mul(.4), 1e-4);
+  // (Half a pixel, in metres, for the patches' sealed edges.)
+  const patchAa = max(length(fwidth(p)).mul(.5), 1e-4);
+  // (Half a pixel, in metres, for the cracks' edges.)
+  const crackAa = max(length(fwidth(p)).mul(.5), 1e-4);
   If(surfaceDetail.greaterThan(.5), () => {
     const stone=aggregate(p).r.sub(.5);
     c.mulAssign(float(1).add(stone.mul(1.48)));
-    // Patched where it has been dug up: a newer, darker and smoother mix, its edge sealed
-    // with a band of bitumen a few centimetres wide, the outline ragged from a finer noise
-    // added in. (High and Ultra.)
+    // Patched where it has been dug up: a newer, darker and smoother mix, cut in with a saw
+    // in rectangles a metre or two across (some side by side), its edge sealed with a band
+    // of bitumen a couple of centimetres wide. Each stretch of street of 40 m or so has its
+    // cuts turned its own way. (High and Ultra.)
     If(reliefOn.greaterThan(.5), () => {
-      const patchAt = vnoise(p.mul(.16).add(51)).add(vnoise(p.mul(.9).add(8)).mul(.12));
-      const patch = smoothstep(float(.72).sub(patchAa), float(.72).add(patchAa), patchAt).mul(dp);
-      const seal = float(1).sub(smoothstep(patchAa, max(patchAa.mul(2), .004), abs(patchAt.sub(.72)))).mul(dn);
+      const turn = hash12(floor(p.div(40)).add(3.3)).mul(3.1416);
+      const q = settPoint(p, vec2(cos(turn), sin(turn)));
+      const g: N = q.div(vec2(PATCH_CUT[0], PATCH_CUT[1])), f: N = fract(g);
+      const cut = step(.8, vnoise(floor(g).mul(.53).add(51))).mul(step(.55, vnoise(p.mul(.05).add(17))));
+      const edge = min(min(f.x, f.x.oneMinus()).mul(PATCH_CUT[0]), min(f.y, f.y.oneMinus()).mul(PATCH_CUT[1])).add(vnoise(p.mul(23)).sub(.5).mul(.006));
+      const patch = cut.mul(dp);
+      const seal = float(1).sub(smoothstep(.018, patchAa.add(.02), edge)).mul(cut).mul(dn);
       c.mulAssign(float(1).add(stone.mul(mix(1.48, 1.1, patch))).div(float(1).add(stone.mul(1.48))));
       c.mulAssign(mix(1, .86, patch).mul(float(1).sub(seal.mul(.4))));
     });
@@ -314,10 +340,23 @@ function pAsphalt(c0: N, p: N) {
   If(dc.greaterThan(0), () => {
     // (Broken into stretches: whole, the noise's contours close into loops that read as scribbles from the pavement.)
     // (Shaken off the noise's smooth contours by a finer one, so a crack zigzags as one does.)
-    const pc = vec2(p).toVar();
-    If(reliefOn.greaterThan(.5), () => { pc.addAssign(vec2(.13, -.09).mul(vnoise(p.mul(4.3).add(3)).sub(.5))); });
-    const crack = float(1).sub(smoothstep(0, 0.016, abs(vnoise(pc.mul(0.7)).sub(0.5)))).mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
-    c.mulAssign(float(1).sub(crack.mul(0.3).mul(dc).mul(smoothstep(0.55, 0.7, vnoise(p.mul(0.06).add(2))))));
+    const pc = vec2(p).toVar(), line = float(0).toVar(), dark = float(.3).toVar();
+    If(reliefOn.greaterThan(.5), () => {
+      // From the street (High and Ultra): asphalt cracks into blocks a couple of metres
+      // across, along straight runs that meet at angles, jagged at the centimetre; a few
+      // millimetres to a centimetre wide, changing along the run, drawn sharp. Some have
+      // been sealed with a band of bitumen a few centimetres wide, darker still.
+      pc.addAssign(vec2(.05, -.04).mul(vnoise(p.mul(3.1).add(3)).sub(.5)).add(vec2(.014, .018).mul(vnoise(p.mul(23).add(7)).sub(.5))));
+      const sealed = smoothstep(.6, .66, vnoise(p.mul(.11).add(41)));
+      const width = mix(mix(.0015, .005, vnoise(p.mul(1.3).add(5))), .02, sealed);
+      const border = cellBorder(pc.div(CRACK_CELL)).mul(CRACK_CELL);
+      line.assign(float(1).sub(smoothstep(width.sub(crackAa).max(0), width.add(crackAa), border)));
+      dark.assign(mix(.42, .72, sealed));
+    }).Else(() => {
+      line.assign(float(1).sub(smoothstep(0, 0.016, abs(vnoise(pc.mul(0.7)).sub(0.5)))));
+    });
+    const crack = line.mul(smoothstep(0.42, 0.6, vnoise(p.mul(0.31).add(9))));
+    c.mulAssign(float(1).sub(crack.mul(dark).mul(dc).mul(smoothstep(0.55, 0.7, vnoise(p.mul(0.06).add(2))))));
   });
   return c;
 }

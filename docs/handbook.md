@@ -1793,8 +1793,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   its own shade, the grain of quartz and mica, sand in the joints and paler worn edges, and
   has settled a little its own way. Concrete pours differ slightly in their mix and show the
   aggregate, pores and broom lines, with water marks, the odd hairline crack and moss in
-  the chipped sawn joints. Asphalt has darker dug-up patches sealed with a bitumen band,
-  and its cracks zigzag. The joints and slab edges are lit as relief. From above and on
+  the chipped sawn joints. Asphalt has darker dug-up patches, sawn in as rectangles
+  turned their own way on each stretch of street and sealed with a bitumen band, and it
+  cracks into blocks a couple of metres across (`cellBorder`), some cracks sealed. The joints and slab edges are lit as relief. From above and on
   Medium and lower the ground keeps its simpler patterns.
   Walls without windows (party walls and the like) get the same treatment close by
   (`bareWall` and `bareWallNormal` in `src/webgpu/buildings.ts`): the plaster scan's grain in
