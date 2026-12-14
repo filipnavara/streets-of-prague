@@ -3849,8 +3849,10 @@ async function main() {
     if (streetCam) {
       const w = weather.now;
       const haze = Math.max(w.rain * .60, w.storm * .76, w.snow * .85, w.mist * .92);
-      sky.fog.near = Math.min(sky.fog.near, 120 - 105 * haze, eyeReach * .3);
-      sky.fog.far = Math.min(sky.fog.far, eyeReach - Math.min(305, eyeReach - 35) * haze);
+      // (Real mist closes the street in at 150 m: its banks' sheets aren't drawn near the eye,
+      // where each would be a level line across the walls: WeatherFx.)
+      sky.fog.near = Math.min(sky.fog.near, 120 - 105 * haze, eyeReach * .3, 120 - 116 * w.mist);
+      sky.fog.far = Math.min(sky.fog.far, eyeReach - Math.min(305, eyeReach - 35) * haze, eyeReach - Math.max(0, eyeReach - 150) * w.mist);
       (scene.background as THREE.Color).copy(sky.haze);
     } else (scene.background as THREE.Color).set(BACKDROP);
     // (The sky itself, where the renderer can draw it: webgpu/dome.ts. The free camera sees it once it is tilted towards the horizon.)

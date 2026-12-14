@@ -439,7 +439,7 @@ export class WeatherFx {
     // a bank has depth as the view moves past it; roofs stand out of it, and the lamps
     // light it from below.
     this.mist = by ? by.mist : new THREE.Mesh(mistGeometry, new THREE.ShaderMaterial({
-      uniforms: { ...this.shared, uOn: this.mistOn, uFog: this.fog, uNoise: NOISE, uMistA: this.mistA, uMistB: this.mistB, uMistC: this.mistC },
+      uniforms: { ...this.shared, uOn: this.mistOn, uFog: this.fog, uNoise: NOISE, uMistA: this.mistA, uMistB: this.mistB, uMistC: this.mistC, uStreet: this.street },
       vertexShader: /* glsl */ `
         attribute float layer; uniform vec4 uMistC;
         varying vec3 vW; varying float vH;
@@ -448,14 +448,16 @@ export class WeatherFx {
         ${NOISE_GLSL}
         ${LAMP_GLSL}
         uniform float uOn; uniform float uTime; uniform vec3 uFog; varying vec3 vW; varying float vH;
-        uniform vec4 uMistA; uniform vec4 uMistB; uniform vec4 uMistC;
+        uniform vec4 uMistA; uniform vec4 uMistB; uniform vec4 uMistC; uniform float uStreet;
         void main() {
           vec2 p = vW.xz;
           float t = uTime * uMistC.x;
           float bank = vnoise(p * uMistA.x + t * vec2(.006, .002));
           float wisp = vnoise(p * uMistA.y + vH * 1.9 + t * vec2(.03, .012)) * .65
             + vnoise(p * uMistA.z + 7. - vH * 3.1 - t * vec2(.02, .035)) * .35;
-          float a = uOn * smoothstep(uMistB.z, uMistB.w, bank * uMistB.x + wisp * uMistB.y - vH * uMistA.w);
+          // (From the street the sheets only begin some way off: nearer, each is a level line across a wall.)
+          float off = uStreet > .5 ? smoothstep(12., 50., distance(cameraPosition, vW)) : 1.;
+          float a = uOn * off * smoothstep(uMistB.z, uMistB.w, bank * uMistB.x + wisp * uMistB.y - vH * uMistA.w);
           vec3 c = uFog + (1. - exp(-lampLight(vW) * .5)) * .6;
           gl_FragColor = vec4(c, a);
         }`,
@@ -501,7 +503,10 @@ export class WeatherFx {
     this.snow.visible = exposed && w.snow > 0.01;
     // The Lowest tier draws no mist banks or volumes: the haze over the whole view (Sky) is its mist.
     const banks = WEATHER_DETAIL.value > 0 ? w.mist : 0;
-    this.mist.visible = banks > 0.01 && (MIST_MODE.value === 'sheets' || !this.localMist.mesh);
+    // (From the street each sheet shows as a level line across every wall it cuts, and the thin
+    // mist that comes with rain or snow adds nothing else there: only real mist is drawn, and
+    // its sheets start some way off: FxParts.street, in the shaders.)
+    this.mist.visible = banks > 0.01 && (MIST_MODE.value === 'sheets' || !this.localMist.mesh) && !(street && banks < THIN_MIST);
     this.localMist.update(banks, t, x, -y, r, mistGround, mistWater);
     this.snowScale.value = innerHeight * dpr * 1.4;
     const m = MIST, full = Math.max(2, Math.min(MOST_SHEETS, Math.round(m.sheets)));

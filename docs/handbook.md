@@ -2069,7 +2069,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   orange from the city at night (`src/sky.ts`). Rain falls as streaks and snow as
   flakes in a box round the view that stays put in the world, so you move through
   them; mist lies in drifting banks in the streets (a stack of sheets up to 7.5 m, so
-  the roofs stand out of it) with clear air between them. The developer panel's
+  the roofs stand out of it) with clear air between them. Looking out of your own eyes
+  the sheets begin 12 to 50 m away, since a nearer one is a level line across every wall
+  and trunk it cuts; the thin mist that comes with rain and snow isn't drawn there at
+  all, and real mist closes the street in at 150 m instead. The developer panel's
   **Mist → Mist shape** also offers **Local volumes** on WebGPU (`?mist=volume`,
   or `?mist=sheets` to force the original mode). These are separate terrain-following
   banks, about 40 × 28 m and 0.15–2.2 m above ground, with drifting 3D noise and soft

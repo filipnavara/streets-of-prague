@@ -118,7 +118,10 @@ function build(f: FxParts) {
     const bank = vnoise(p.mul(A.x).add(t.mul(vec2(0.006, 0.002))));
     const wisp = vnoise(p.mul(A.y).add(h.mul(1.9)).add(t.mul(vec2(0.03, 0.012)))).mul(0.65)
       .add(vnoise(p.mul(A.z).add(7).sub(h.mul(3.1)).sub(t.mul(vec2(0.02, 0.035)))).mul(0.35));
-    const a = uOn.mist.mul(smoothstep(B.z, B.w, bank.mul(B.x).add(wisp.mul(B.y)).sub(h.mul(A.w))));
+    // From the street the sheets only begin some way off: nearer, each would be a level line
+    // across the walls it cuts.
+    const off = select(street.greaterThan(.5), smoothstep(12, 50, distance(cameraPosition, positionWorld)), 1);
+    const a = uOn.mist.mul(off).mul(smoothstep(B.z, B.w, bank.mul(B.x).add(wisp.mul(B.y)).sub(h.mul(A.w))));
     const c = uFog.add(exp(lampLight(positionWorld).mul(-0.5)).oneMinus().mul(0.6));
     return vec4(linear(c), a);
   })();
