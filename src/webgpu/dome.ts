@@ -10,7 +10,7 @@
 // The colours come from Sky (../sky.ts, DOME), worked out for the time and the weather.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Fn, If, float, vec2, vec3, vec4, texture, positionWorldDirection, cameraPosition, normalize, dot, mix, max, min, clamp, atan, mod, pow, smoothstep, floor, fract, length, step } from 'three/tsl';
+import { Fn, If, float, vec2, vec3, vec4, texture, positionWorldDirection, cameraPosition, normalize, dot, mix, max, min, clamp, atan, mod, pow, smoothstep, floor, fract, length, step, log2 } from 'three/tsl';
 import { CLOUD, CLOUD_MAP, CLOUD_SPAN } from '../clouds.ts';
 import { BANK, CLOUD_BANK, BANK_READY, onCloudBank } from '../cloudBank.ts';
 import { DOME } from '../sky.ts';
@@ -64,7 +64,8 @@ export const skyAt = (direction: N, over: N): N => Fn(() => {
       const tile = BANK.size + 2 * BANK.border;
       const point = fract(origin.add(along.mul(BANK.shadowHeight))).mul(BANK.size / tile).add(BANK.border / tile).toVar();
       const az = fract(atan(d.z, d.x).div(2 * Math.PI)).mul(BANK.azimuths).toVar();
-      const el = clamp(d.y.sub(.10).div(.15), 0, BANK.elevations - 1).toVar();
+      // (The rows are spaced evenly in the logarithm of the elevation's sine, 0.10 to 1: clouds.py.)
+      const el = clamp(log2(d.y.mul(10)).mul((BANK.elevations - 1) / Math.log2(10)), 0, BANK.elevations - 1).toVar();
       const lo = floor(el), hi = min(BANK.elevations - 1, lo.add(1)), left = floor(az), right = mod(left.add(1), BANK.azimuths);
       const read = (x: N, y: N) => bank.sample(point.add(vec2(x, y)).div(vec2(BANK.azimuths, BANK.elevations))).level(float(0));
       const sample = mix(mix(read(left, lo), read(right, lo), fract(az)), mix(read(left, hi), read(right, hi), fract(az)), fract(el)).toVar();

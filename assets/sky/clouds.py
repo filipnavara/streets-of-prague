@@ -74,7 +74,11 @@ direction_z=(sun[2]-sun[3])*.56
 tile=N+BORDER*2
 atlas=np.empty((ELEVATIONS*tile,AZIMUTHS*tile,4),dtype='uint8')
 for row in range(ELEVATIONS):
-    elev=.10+.15*row
+    # The views change fastest near the horizon (a ray's run through the layer goes with
+    # the cotangent), so the rows are spaced evenly in the logarithm of the elevation's
+    # sine, 0.10 to 1 (dome.ts reads them so). Spaced evenly in the sine itself, the
+    # lowest two were so unlike that the sky between them was a cross-fade of streaks.
+    elev=.10**(1-row/(ELEVATIONS-1))
     slope=np.sqrt(max(0,1-elev*elev))/elev
     for col in range(AZIMUTHS):
         angle=2*np.pi*col/AZIMUTHS

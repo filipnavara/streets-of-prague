@@ -1648,7 +1648,8 @@ The metro ride uses its overhead cutaway camera.
   ground. Seen from a bridge they have broad bases and sunlit sides. The sky and its
   water reflection read four neighbouring views from `cloud-bank.webp`, loaded the
   first time the camera sees the sky. `assets/sky/clouds.py` bakes these views through
-  a 230 m-deep volume. `Sky.update` works out the colours (`DOME` in `src/sky.ts`), and the
+  a 230 m-deep volume, at seven heights above the horizon that crowd towards it, where
+  the view through the clouds changes fastest. `Sky.update` works out the colours (`DOME` in `src/sky.ts`), and the
   haze takes the horizon's colour, so the far end of a street fades into the sky. The
   Hradčany ridge and St Vitus remain visible beyond the nearby tiles in clear air.
   Eight photographs from the 3D survey carry depth, so the cathedral, palace and
