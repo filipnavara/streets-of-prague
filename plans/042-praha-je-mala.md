@@ -206,3 +206,37 @@ checks timeout, retry, the return drive and reputation. `job-tram-heist`
 and `job-tram-missed` check boarding, exit, recovery and handoff. The
 original jobs use `job-courier`, `job-taxi`, `job-ambulance`, `job-tram`,
 `job-fire` and `job-regulars` (tour, fetch, wreck and getaway).
+
+## The Prague Marathon · Pražský maraton
+
+Standalone chapter `prague-marathon`. No prerequisite. A new client is
+paying for punctuality. The city is the obstacle. No mistaken cargo or
+hidden criminal twist.
+
+1. **An Easy Sunday.** Sunday 08:00–11:59 only. Wait for free at the marked
+   Holešovice hotel without accruing idle business income. Collect the client
+   in his black executive sedan. The city remains open until pickup.
+2. **The Starting Gun.** A skippable race start reveals waves of runners,
+   spectators and barriers. Start an 18-minute clock.
+3. **The City Shuts Down.** Show closures on the map, redirect traffic and
+   recalculate directions. “I paid for the best driver in Prague.”
+   “You should have paid for a helicopter.”
+4. **Whatever It Takes.** Keep the passenger with you through changes of
+   vehicle, public transport, boat trips, running and improvised shortcuts.
+   Count skipped travel time. Collisions, abrupt driving, delays and
+   separation affect his composure.
+5. **The Final Kilometre.** Leave vehicles outside the finish perimeter
+   and cross the crowded finish straight together on foot in Smíchov.
+6. **The Meeting.** He straightens his jacket, pays and walks inside. Later
+   comes a text offering more difficult work next week.
+
+Pay 6,000 Kč plus 500 Kč each for no damage, 600 m on public transport,
+more than three minutes remaining, composure above 75%, and the unofficial
+shortcut. Retry failures and cancellations. Retire a completed chapter.
+Restore normal city conditions on every exit and when loading a save.
+
+Build in commits covering availability, temporary routing and barriers,
+race visuals and sound, companion transfers, scoring, bilingual cinematics
+and live tests. Test driving, transit and mixed routes, missed timing,
+companion recovery, cleanup, two camera heights and crowd budgets. Keep
+the race reusable for future events. A competitive race is separate work.
