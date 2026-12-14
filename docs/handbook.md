@@ -1801,6 +1801,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   their colour and in the light, greyer mended patches in rough rectangles, and near the foot
   the odd place where the plaster has come away and the brick shows. Rain streaks on all
   walls are narrow and run a few metres down from where the water spilled.
+  Granite kerbs (`kerbWear`) know how far each point is from their street edge (`kerbAt`,
+  built in `kerbStones` in `src/ground.ts`): the edge is worn round and chipped here and
+  there, the face grows grimier towards the gutter and carries black tyre rubber, and sand
+  lies in the joint behind. Lawns seen from the street run drier and lusher in broad
+  swathes and are a little less vivid than from above.
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block
