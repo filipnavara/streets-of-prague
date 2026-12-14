@@ -461,6 +461,12 @@ ground, all the tracks round a tile in one solve: see
 [the railway's findings](track-and-structure-findings.md#rail-ribbons-10-december).
 [The road model and the road gate](road-model.md).
 
+For a full map on a machine with limited disk space, add `--compact` to
+`tin_tiles.py`. It keeps the target grids compressed and removes each temporary
+surface once its mesh has been fitted. Leave the flag off when you need to
+inspect intermediate surfaces. Both modes keep the rail heights, report and
+mesh input records for subsequent assembly.
+
 Where neither survey sees any part of a street segment, the road fit uses the terrain
 height along the centreline. It favours a level cross-section at forks and skips water,
 terraces and points beneath decks. For a local check, rebuild the tiles on both sides

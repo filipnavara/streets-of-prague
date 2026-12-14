@@ -100,6 +100,7 @@ import gzip
 import json
 import os
 import shutil
+import tempfile
 import subprocess
 import time
 from collections import OrderedDict
@@ -302,7 +303,8 @@ def read_target(tdir: Path, k: str):
         return None
     meta = json.loads(f.read_text(encoding="utf-8"))
     nx, ny = meta["nx"], meta["ny"]
-    raw = (tdir / f"{k}.grid.bin").read_bytes()
+    path = tdir / f"{k}.grid.bin"
+    raw = path.read_bytes() if path.exists() else gzip.decompress(path.with_suffix(".bin.gz").read_bytes())
     h = np.frombuffer(raw, np.float32, nx * ny).reshape(ny, nx).astype(float)
     side = np.frombuffer(raw, np.uint8, nx * ny, offset=4 * nx * ny).reshape(ny, nx)
     paved = np.frombuffer(raw, np.uint8, nx * ny, offset=5 * nx * ny).reshape(ny, nx).astype(bool)
@@ -1466,7 +1468,7 @@ class Pass:
     keeps while it needs them (a city's don't fit in memory)."""
 
     def __init__(self, folder, target, surf, area, local, no_lidar, tol, loose, road=False, refused=None, refused_from=None,
-                 deck_joins=False, ribbons=False, road_ribbons=False, rail_ribbons=False):
+                 deck_joins=False, ribbons=False, road_ribbons=False, rail_ribbons=False, compact=False):
         self.target, self.surf, self.tiles_dir = Path(target), Path(surf), Path(folder) / "tiles"
         self.laid = self.surf.parent / "rail-heights"  # (kept from run to run, unlike the surfaces)
         # (The road model's refusals, shared at seams: written to `refused`, the neighbours'
@@ -1477,6 +1479,7 @@ class Pass:
         self.ribbons = ribbons
         self.road_ribbons = road_ribbons
         self.rail_ribbons = rail_ribbons
+        self.compact = compact
         index = json.loads((Path(folder) / "index.json").read_text(encoding="utf-8"))
         self.lattice = (index["terrain"]["n"], index["terrain"]["step"], index["tile"], index["origin"])
         self.levels: dict[str, np.ndarray | None] = {}
@@ -1611,12 +1614,20 @@ class Pass:
                 f.unlink()
         for key in ("whole", "gone", "kept"):
             stats.pop(f"_{key}", None)
-        write_surface(self.surf, t, new, lines, kerb_rows)
+        if not self.compact:
+            write_surface(self.surf, t, new, lines, kerb_rows)
         # (What this ground has along the tile's tracks, for the railway beyond its neighbours' edges: rail_reach.py.)
         m = t["meta"]
         rail_reach.write_laid(self.laid, k, rail_reach.laid_heights(tj.get("rails"), m["box"], new, m["box"][0], m["box"][1], m["grid"]))
         t2 = time.time()
-        res = tin.build(self.surf, k, self.tol, self.loose)
+        if self.compact:
+            # A surface is local to this tile. The next tile reads only
+            # neighbouring targets, never this intermediate surface.
+            with tempfile.TemporaryDirectory(dir=self.surf) as scratch:
+                write_surface(Path(scratch), t, new, lines, kerb_rows)
+                res = tin.build(Path(scratch), k, self.tol, self.loose)
+        else:
+            res = tin.build(self.surf, k, self.tol, self.loose)
         body = gzip.compress(tin.write(res), 9, mtime=0)  # (no time in it: the same mesh, the same file)
         write_same(self.tiles_dir / f"{k}.tin.bin.gz", body)
         check = tin.label_check(res)
@@ -1659,6 +1670,7 @@ def main():
                     help="only the tiles whose mesh no longer fits their ground or that have none (layers.py says how many)")
     ap.add_argument("--tol", type=float, default=TOL)
     ap.add_argument("--loose", type=float, default=LOOSE)
+    ap.add_argument("--compact", action="store_true", help="compress target grids and keep surfaces only while fitting each tile")
     ap.add_argument("--keep-target", action="store_true", help="reuse the last tin-target.mjs output")
     ap.add_argument("--road-model", action="store_true",
                     help="car streets' carriageways solved as one surface over the scans (road_model.py)")
@@ -1717,6 +1729,8 @@ def main():
             have &= want
         order = sorted(have, key=lambda kk: tuple(map(int, kk.split("_"))))
         cmd = ["node", str(ROOT / "scripts" / "tin-target.mjs"), a.map, "--data", str(a.data.resolve()), "--out", str(work)]
+        if a.compact:
+            cmd += ["--compress-grid", "yes"]
         # (Runs of TARGET_RUN tiles, each in a process of its own, `jobs` at a time: a
         # process gets slower the more tiles it has made, 1.6 times over 150 tiles, and a
         # queue keeps every process busy while the dense centre's runs take longer.)
@@ -1768,7 +1782,7 @@ def main():
             for f in read.glob("*.npz") if read else []:
                 shutil.copyfile(f, write / f.name)
         setup = (str(folder), str(target), str(surf), area, local, a.no_lidar, a.tol, a.loose, a.road_model,
-                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons, a.rail_ribbons)
+                 str(write) if write else None, str(read) if read else None, a.deck_joins, a.tram_ribbons, a.road_ribbons, a.rail_ribbons, a.compact)
         for got in build_cache.parallel_map(run_block, [(setup, b) for b in blocks(todo, jobs)], jobs):
             for row in got:
                 row["round"] = rnd
