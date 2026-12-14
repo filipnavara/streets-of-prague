@@ -136,6 +136,14 @@ class StructureContactTests(unittest.TestCase):
                                       50, 250, 5, -25, -125, {(0, 0): box(-25, -125, 225, 125)})
         self.assertEqual(len(levels[(0, 0)]), 1)
 
+    def test_separate_tunnel_floors_do_not_tilt_the_road(self):
+        for nodes, offset, split in [([3, 4], .9, True), ([3, 4], .2, False), ([2, 4], .9, False)]:
+            with self.subTest(nodes=nodes, offset=offset):
+                road = structures.Piece("tunnel", box(0, -4, 30, 4), lambda x, y: np.full(len(x), 191.), nodes=[1, 2])
+                path = structures.Piece("tunnel", box(0, 3, 30, 6), lambda x, y: np.full(len(x), 191. + offset), nodes=nodes)
+                structures.assign_levels([[road], [path]])
+                self.assertEqual(road.level != path.level, split)
+
     def test_nested_explicit_decks_keep_levels_without_nearby_exterior_edges(self):
         lower = structures.Piece("bridge", box(-1, -1, 1, 1), lambda xs, ys: np.full(len(xs), 220.0),
                                  mapped_layer=1, nodes=[1, 2])

@@ -30,6 +30,16 @@ def read(h_over):
 
 
 class HeldPatchTests(unittest.TestCase):
+    def test_only_overhead_tracks_hide_the_surface_survey(self):
+        tile = dict(box=[0, 0, 250, 250], bridgeTracks=[
+            dict(level=-1, pts=[[10, 20], [90, 20]]),
+            dict(level=1, pts=[[10, 40], [90, 40]])])
+        geo = tin_tiles.held_ground(lambda k: tile if k == "0_0" else None, 0, 0)
+        self.assertFalse(shapely.contains_xy(geo["decks"], 50, 20))
+        self.assertTrue(shapely.contains_xy(geo["decks"], 50, 40))
+        self.assertTrue(shapely.contains_xy(geo["tunnels"], 50, 24))
+        self.assertFalse(shapely.contains_xy(geo["tunnels"], 50, 40))
+
     def test_the_carriageway_stays_held_by_a_face_beside_it(self):
         r = read(1.5)
         road = box(0, 20, 60, 40)

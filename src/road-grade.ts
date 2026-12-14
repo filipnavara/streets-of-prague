@@ -651,8 +651,33 @@ function joinDeck(line: Station[], profile: Section[], levels: [number, number][
     if (!dir) continue;
     const i = profile.findIndex(p => p.s >= s), a = profile[i - 5 * dir], b = profile[i - 3 * dir];
     const tip = profile[i + dir];
-    if (!a || !b || !profile[i] || Math.abs(profile[i].s - s) > 1 || !tip || !under(tip.x, tip.y) ||
-        Math.abs(tip.mid - b.mid) > .6 || tip.spread < .8 ||
+    if (!a || !b || !profile[i] || Math.abs(profile[i].s - s) > 1 || !tip || !under(tip.x, tip.y)) continue;
+    // The ground inside the span can already be the lower street.
+    // Use the deck itself to close a notch at an oblique landing.
+    const slot = decks?.findIndex(d => d.kind === 'bridge' && d.level === (level || prev)) ?? -1;
+    const hm = heights?.[slot];
+    const onDeck = hm && onPolygons(decks![slot].polys ?? [])(tip.x, tip.y);
+    const n = hm ? Math.sqrt(hm.length) : 0;
+    const deck = onDeck ? heightSampler(hm!, box, n, (x1 - x0) / (n - 1))(tip.x, tip.y) + ref : NaN;
+    if (Number.isFinite(deck)) {
+      const start = profile[i - 8 * dir], check = profile[i - 10 * dir];
+      const approach = Array.from({ length: 8 }, (_, j) => profile[i - j * dir]);
+      if (start && check && start.spread < .3 && check.spread < .3 &&
+          Math.abs(deck - start.mid) < .75 && Math.abs(start.mid - check.mid) < .21 &&
+          ((b.spread < .35 && approach.slice(4).some(p => p.spread > .8)) ||
+           (tip.spread > .8 && Math.abs(tip.mid - deck) > 1)) &&
+          approach.every((p, j) => Math.abs(p.mid - (deck + (start.mid - deck) * j / 8)) < .35 &&
+            Math.min(p.x - x0, p.y - y0, x1 - p.x, y1 - p.y) > half + 3)) {
+        for (let j = -1; j < 8; j++) {
+          const p = line[i - j * dir];
+          p.h = deck + (start.mid - deck) * j / 8;
+          p.kerb = ease((8 - j) / 3);
+          p.slope = 0;
+        }
+        continue;
+      }
+    }
+    if (Math.abs(tip.mid - b.mid) > .6 || tip.spread < .8 ||
         Math.min(tip.x - x0, tip.y - y0, x1 - tip.x, y1 - tip.y) < half + 8) continue;
     let back = 3, z = b.mid, rise = (b.mid - a.mid) / 2;
     if (a.spread > .25 || b.spread > .25 || Math.abs(rise) > .12) {
@@ -663,11 +688,6 @@ function joinDeck(line: Station[], profile: Section[], levels: [number, number][
       const other = levels[k + dir];
       if (!other || Math.abs(other[0] - s) > 30 || tip.spread < 2 ||
           !start || !check || start.spread > .25 || check.spread > .25 || Math.abs(start.mid - check.mid) > .18) continue;
-      const slot = decks?.findIndex(d => d.kind === 'bridge' && d.level === (level || prev)) ?? -1;
-      const hm = heights?.[slot];
-      if (!hm || !onPolygons(decks![slot].polys ?? [])(tip.x, tip.y)) continue;
-      const n = Math.sqrt(hm.length);
-      const deck = heightSampler(hm, box, n, (x1 - x0) / (n - 1))(tip.x, tip.y) + ref;
       if (!(Math.abs(deck - start.mid) < .65)) continue;
       back = 7; z = start.mid; rise = (deck - z) / (back + 1);
       const middle = profile.slice(Math.min(i, i - back * dir), Math.max(i, i - back * dir) + 1);

@@ -365,7 +365,7 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, cha
     # their levels as layers.assemble gives them, which the built map's can't know.)
     ipr_ways = [LineString(w["pts"]) for w in way_levels if w.get("ipr")]
     on_levels = structures.OnLevels(list(way_levels), {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in got]
-                                                         for (i, j), got in found.items()}) if tram_cuts or ipr_ways else None
+                                                         for (i, j), got in found.items()}) if way_levels else None
     lines_at = {}
     for key in tiles:
         if terraces.get(key) or key in channels:
@@ -406,8 +406,16 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, cha
                 (out / "tiles" / f"{k}.levels.bin.gz").write_bytes(gzip.compress(b"".join(fine(h) for _, _, h, _ in found[(i, j)]), 1))
                 t["structures"] = [{"level": lv, "kind": kind, "polys": polys, **({"ramps": steep[(i, j)][lv]} if steep.get((i, j), {}).get(lv) else {})}
                                    for lv, kind, _, polys in found[(i, j)]]
+            # A different tunnel grouping can change the floor of a path
+            # even if the tile still lists the same set of levels.
+            if on_levels is not None:
+                for e in (t.get("drive") or []) + (t.get("walk") or []):
+                    if e.get("tunnel") and not e.get("levels"):
+                        level = on_levels.edge(e)
+                        if level is not None:
+                            e["level"] = level
             if [(lv["level"], lv["kind"]) for lv in t.get("structures", [])] != was:
-                print(f"  note: tile {k} has other bridge and tunnel levels here than in the built map ({was}); its streets' levels are the built map's")
+                print(f"  note: tile {k} has different structures ({was} before); rechecked tunnel edges only")
             # (Every tile with a copy of a street that runs onto one: a long edge is in each
             # tile it crosses, and the ribbons read whichever copy comes first.)
             under_ipr = None

@@ -450,6 +450,21 @@ the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 ground, all the tracks round a tile in one solve: see
 [the railway's findings](track-and-structure-findings.md#rail-ribbons-10-december).
 [The road model and the road gate](road-model.md).
+
+Where neither survey sees any part of a street segment, the road fit uses the terrain
+height along the centreline. It favours a level cross-section at forks and skips water,
+terraces and points beneath decks. For a local check, rebuild the tiles on both sides
+of each crossing and check the outer seams against the untouched map.
+
+At a short railway tunnel the ground model can follow the trench through a road.
+The build checks both approaches to the crossing before treating the track as open.
+After changing a tunnel, refresh the neighbouring track heights and tunnel levels
+together. The terrain window also updates the levels of single-level tunnel streets
+and paths. Disconnected tunnels with more than half a metre between floors use
+separate height grids so a footway cannot pull a lane up or down. At a skew bridge
+landing the game can fill a notch in the road edge when the approach centreline
+agrees with the deck height.
+
 The gate's saved JSON includes `blockingQueue`, which groups nearby
 measurements within 40 m and ranks groups by the largest multiple of a
 limit. `blockingItems` retains every failure, including separate coverage

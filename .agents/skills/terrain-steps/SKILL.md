@@ -810,6 +810,14 @@ Start this checkout's server on its own port (`PORT=5192 npm run dev`), check th
 `curl $GAME_URL/data/praha_now/index.json` shows this checkout's `built`, and distrust a
 "before" and "after" that don't differ at all.
 
+When a window adds a tile's first `.levels.bin.gz`, restart the preview you
+started before taking pictures. Vite excludes `public/data` from its watcher
+and can serve the game's HTML for the new file. Check the scene log for
+`invalid levels data` if a tile disappears. The window updates single-level
+tunnel edges. When a railway changes level, refresh the neighbouring
+`railReach` entries too, including any that disappear at the new portal.
+Check both `check-rails.mjs --near` and the road over it from street height.
+
 The free camera's `height` is above the terrain at its target (`main.ts`), so a
 height correction there moves the eye and look-at point even with identical
 options. Use an unaffected nearby target for a fixed-pose comparison, and save

@@ -215,6 +215,18 @@ class PiecesTests(unittest.TestCase):
         self.assertLess(track.coords[0][1], 0.5)
         self.assertGreater(track.length, 100.0)
 
+    def test_a_trench_under_a_crossing_street_keeps_the_railway_tunnel(self):
+        from shapely import STRtree
+        tracks = [LineString([(0, -40), (0, 0)]), LineString([(0, 20), (0, 60)])]
+        streets = [LineString([(-20, 10), (1, 10)]), LineString([(1, 10), (20, 10)])]
+        for bank, expected in [(False, 1), (True, 0)]:
+            def ground(xs, ys):
+                high = xs > 4 if bank else np.abs(xs) > 4
+                return np.where(high, 206., 200.)
+            pieces, _, _ = structures.rail_tunnel_pieces([way(1, [(0, 0), (0, 20)])], [], ground,
+                                                          tracks=(tracks, STRtree(tracks)), streets=streets)
+            self.assertEqual(len(pieces), expected)
+
     def test_a_tunnel_never_under_the_ground_is_track_on_it(self):
         w = way(1, [(0, 0), (0, 20)])
         flat = lambda xs, ys, **_: np.full(len(np.atleast_1d(xs)), 200.0)  # noqa: E731

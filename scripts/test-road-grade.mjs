@@ -85,6 +85,19 @@ test('a longer skew cut needs a short crossing and an independent deck height at
   for (const other of [fit(218), fit(NaN), fit(213.12, 100)]) close(other.at(51, 63), other.raw(51, 63));
 });
 
+test('a notch before the landing needs a matching deck and leaves the lower road alone', () => {
+  const decks = [{ kind: 'bridge', level: 1, polys: [[[[58, 55], [80, 55], [80, 65], [58, 65]]]] }];
+  const fit = h => hillside({
+    drive: [{ ...street, levels: [[0, 0], [58, 1]] }],
+    decks, heights: [new Float32Array(31 * 31).fill(h - 180)], cross: 0, spike: -1,
+  });
+  const { raw, at } = fit(213.48);
+  close(at(53, 63), raw(53, 60));
+  close(at(65, 63), raw(65, 63));
+  const other = fit(220);
+  close(other.at(53, 63), other.raw(53, 63));
+});
+
 test('two sunken bridge ends can recover a continuous grade, a single ramp cannot', () => {
   const box = [0, 0, 160, 160], n = 41;
   const decks = [{ kind: 'bridge', level: 1, polys: [[[[60, 66], [150, 66], [150, 94], [60, 94]]]] }];
