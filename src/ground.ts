@@ -1,7 +1,7 @@
 import { historicCore } from './facades.ts';
 import { crossingAt, type CrossingRecord } from './crossingInfo.ts';
 import { squareFlight } from './map/stairFit.ts';
-import { onVinohradyFace, yardSide } from './map/vinohradyCutting.ts';
+import { crossoverJoint, crossoverTimbers, middleFace, onVinohradyFace, yardSide } from './map/vinohradyCutting.ts';
 import { union } from 'polyclip-ts';
 import { gradeSampler, type RailGrades } from './map/railGrades.ts';
 import { HEAD as RAIL_TOP, PLATFORM, platformGrade, TIE_SPACING, easeRailJog, trackLayout, tieSpan, type Platforms } from './map/railway.ts';
@@ -1473,7 +1473,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   const surfaced = levels.filter((l) => l.kind === 'bridge' && (l.deckSurface || joints.length)).flatMap((l) => l.polys);
   deckEdge = surfaced.length ? nearOutline(surfaced) : null;
   try {
-    lower = stepped(() => layers(base, { box, junction, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges: approaches, buildings, parkingZones, kerbPaint, arrows, stopCuts, boxPaint, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, railJoints, mouthFloors: openTracks }));
+    lower = stepped(() => layers(base, { box, junction, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges: approaches, buildings, parkingZones, kerbPaint, arrows, stopCuts, boxPaint, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, railJoints, crossover: !!cutting, mouthFloors: openTracks }));
     if (doorFill?.dark.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
       lower.push({ order, geometry: joined(polygons([]), doorFill.dark), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
@@ -1998,6 +1998,14 @@ export function alignRailDecks(lines: Point2[][], tracks: NonNullable<GroundTile
   levels: { level: number; polys: Polygons }[], box: Bounds, map?: Bounds) {
   const fitted = fitRailDeckEnds(tracks,levels,box,map);
   for (const [k,track] of tracks.entries()) {
+    if (track.level < 0 && track.pts.length > 1) {
+      const pts = crossoverJoint(track.pts);
+      if (pts !== track.pts) {
+        const joint = middleFace(pts[0]) ? pts[0] : pts.at(-1)!;
+        if (lines.some(line => byLine(...joint, line, .025))) fitted[k] = { ...track, pts };
+      }
+      continue;
+    }
     if (track === fitted[k]) continue;
     for (const end of [0,-1]) {
       const tip = track.pts.at(end)!;
@@ -2037,8 +2045,8 @@ export function alignRailDecks(lines: Point2[][], tracks: NonNullable<GroundTile
 // the line before the four-metre level samples, otherwise a midpoint can
 // assign two metres of the approach to a deck that stops short of it.
 export function railDeckJoints(lines: Point2[][], tracks: NonNullable<GroundTileData['bridgeTracks']>) {
-  const tips = tracks.filter(t => t.level > 0 && t.pts.length > 1)
-    .flatMap(({pts}) => [[pts[0],pts[1]], [pts[pts.length-1],pts[pts.length-2]]]);
+  const tips = tracks.filter(t => t.pts.length > 1).flatMap(({ pts, level }) =>
+    [[pts[0], pts[1]], [pts[pts.length-1], pts[pts.length-2]]].filter(([p]) => level > 0 || middleFace(p)));
   if (!tips.length) return lines;
   return lines.map(line => {
     const out = [line[0]];
@@ -2976,7 +2984,7 @@ function quadMesh(q: ReturnType<typeof quads>): GroundGeometry {
 
 // Sample one height per section. Both heads and the whole sleeper stay level
 // even when the ballast shoulder runs out onto an embankment.
-function railwayLayers(lines: Point2[][], add: RailwayAdd, carried?: CarriedRail[], joints?: Map<string, number>, grade?: RailGrade, level = 0) {
+function railwayLayers(lines: Point2[][], add: RailwayAdd, carried?: CarriedRail[], joints?: Map<string, number>, grade?: RailGrade, level = 0, timbers?: ReturnType<typeof crossoverTimbers>) {
   const ties = quads(true), steel = quads(true), heads = quads(true), bed = quads(true);
   const up = [0,1,0];
   // Ground profiles are already sampled. Deck and tunnel ways can run
@@ -2989,6 +2997,15 @@ function railwayLayers(lines: Point2[][], add: RailwayAdd, carried?: CarriedRail
   const height = (p: Point2) => heights.get(p) ?? groundHeight?.(...p) ?? 0;
   const at = (p: Point2, n: Point2, offset: number, z: number) =>
     [p[0]+n[0]*offset, z, -p[1]-n[1]*offset];
+  function sleeper(x: number, y: number, h: number, ux: number, uy: number, span: number[]) {
+    const corner = (s: number, o: number, lift: number) => [x+ux*s-uy*o, h+lift, -y-uy*s-ux*o];
+    const [lo,hi] = span;
+    ties.quad(corner(-.13,lo,.06),corner(-.13,hi,.06),corner(.13,hi,.06),corner(.13,lo,.06),up);
+    for (const side of [-1,1]) {
+      const s = .13*side;
+      ties.quad(corner(s,lo,-.02),corner(s,hi,-.02),corner(s,hi,.06),corner(s,lo,.06),[ux*side,0,-uy*side]);
+    }
+  }
   for (const path of layout.paths) {
     const { pts, distance, normals, ends } = path;
     const raw = pts.map(height);
@@ -3029,21 +3046,19 @@ function railwayLayers(lines: Point2[][], add: RailwayAdd, carried?: CarriedRail
           steel.quad(A(oa,.045), A(oa,RAIL_TOP), B(ob,RAIL_TOP), B(ob,.045), [-uy*side,0,-ux*side]);
         }
       }
+      timbers?.segment(a, b, z[i-1], z[i]);
       for (; next < distance[i]; next += SLEEPERS) {
         const d = next-distance[i-1], x = a[0]+ux*d, y = a[1]+uy*d;
+        if (timbers?.covers([x, y])) continue;
         const span = tieSpan(path,next,x,y,-uy,ux);
         if (!span) continue;
         const h = z[i-1]+(z[i]-z[i-1])*d/len;
-        const corner = (s: number, o: number, lift: number) => [x+ux*s-uy*o, h+lift, -y-uy*s-ux*o];
-        const [lo,hi] = span;
-        ties.quad(corner(-.13,lo,.06),corner(-.13,hi,.06),corner(.13,hi,.06),corner(.13,lo,.06),up);
-        for (const side of [-1,1]) {
-          const s = .13*side;
-          ties.quad(corner(s,lo,-.02),corner(s,hi,-.02),corner(s,hi,.06),corner(s,lo,.06),[ux*side,0,-uy*side]);
-        }
+        sleeper(x, y, h, ux, uy, span);
       }
     }
   }
+  if (timbers) for (const { centre: [x, y], half, z } of timbers.spans())
+    sleeper(x, y, z, timbers.dx, timbers.dy, [-half, half]);
   if (!carried) add(strips(lines, RAIL_BED), '#5d5750', 'gravel');
   if (!carried) add(quadMesh(bed), '#5d5750', 'gravel', true);
   add(quadMesh(ties), '#918577');
@@ -3284,11 +3299,12 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
 // `trams`: the tram tracks on the ground (all of them, without levels).
 // `railDecks`: the decks' heights where the railway runs onto them heading dx, dy (carriedRails).
 function layers(d: GroundTileData, { box, junction, formation, edges, buildings, parkingZones, kerbPaint = [], arrows = [], stopCuts = [], boxPaint = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
-  trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), railDecks, railJoints, mouthFloors = [] }: {
+  trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), railDecks, railJoints, crossover, mouthFloors = [] }: {
   formation?: boolean; junction?: { x: number; y: number; radius: number }; box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons; stopCuts?: Polygons; boxPaint?: Polygons;
   parkingZones: (string | null)[]; kerbPaint?: { cat: string; pts: Point2[] }[]; bridges?: boolean; rasterRoads?: boolean;
   railways?: Point2[][]; trams?: Point2[][]; railDecks?: (x: number, y: number, dx: number, dy: number) => number;
   railJoints?: Map<string, number>;
+  crossover?: boolean;
   mouthFloors?: Point2[][]; // the railway's track in front of its tunnels' faces (underCover's `open`)
 }): GroundLayer[] {
   const out: GroundLayer[] = [];
@@ -3607,7 +3623,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     add(strips(mouthFloors.flatMap((pts) => floorRows(pts, MOUTH_FLOOR, groundHeight)), 0.5), COLORS.ballast, 'gravel');
     // (Its track there only on the floor: a face isn't square to its track, and the bed's
     // corner past a skew face lay on the pavement over Hlavní nádraží's tunnels.)
-    if (formation && groundHeight && !mouthFloors.length) {
+    if (formation && groundHeight && !mouthFloors.length && !crossover) {
       // The service strip alongside the sleepers shares their ballast.
       add(strips(railsDown,4.7),'#665e55','gravel');
       const read = groundHeight;
@@ -3616,7 +3632,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     } else {
       railwayLayers(railsDown, (g, color, pattern, raised) =>
         (pattern === 'gravel' && !raised ? add : railSolid)(onFloor(g, mouthFloors, groundHeight), color, pattern),
-        undefined, undefined, grade);
+        undefined, undefined, grade, 0, crossover ? crossoverTimbers(box, SLEEPERS) : undefined);
     }
     liftedRailway(carried, railSolid);
 
