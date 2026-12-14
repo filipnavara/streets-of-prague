@@ -806,7 +806,8 @@ Low on the house fronts there is graffiti (WebGPU, with street dirt on; `wallTag
 `src/webgpu/buildings.ts`): tags at writing height in black, silver, white, red, blue,
 green or magenta, some fresh and some faded, here and there a two-metre throw-up with a
 pale fill and a dark outline, and the paler rectangle where an older one was rolled over
-with paint. The hands come from `public/street-tags.webp` (32 tags and five throw-ups,
+with paint. A shop's roller shutter, once it is down, collects more of them than the
+wall beside it. The hands come from `public/street-tags.webp` (32 tags and five throw-ups,
 made-up words). Which walls get them is inferred, since no map says: a broad noise over
 the town leaves whole streets clean and covers others, and each wall has its own luck.
 In daylight from 08:00 to 18:00, look outside mapped florists for buckets of cut flowers

@@ -537,12 +537,13 @@ const TAG_GRID = [8, 4] as const, THROW_GRID = [3, 2] as const;
 const spray = (pick: N): N => select(pick.lessThan(.46), vec3(.012, .012, .014), select(pick.lessThan(.58), vec3(.50, .51, .52),
   select(pick.lessThan(.68), vec3(.74, .73, .70), select(pick.lessThan(.78), vec3(.36, .035, .03), select(pick.lessThan(.87), vec3(.03, .07, .30),
     select(pick.lessThan(.93), vec3(.04, .20, .09), vec3(.42, .08, .26)))))));
-function wallTags(c0: N, f: N, dx: N, dy: N, footprint: N) {
+function wallTags(c0: N, f: N, dx: N, dy: N, footprint: N, more = 0) {
   const c = c0.toVar();
   If(f.y.lessThan(2.5).and(footprint.lessThan(.12)), () => {
     const seed = fSeed(f).mul(97), near = fade(footprint, .14);
     const hood = vnoise(positionWorld.xz.mul(.0045).add(17.3)), luck = hash12(vec2(seed, 3.1));
-    const rate = clamp(hood.sub(.3).mul(2.4), 0, 1).mul(smoothstep(.2, .75, luck)).add(smoothstep(.93, 1, luck).mul(.25));
+    // (`more`: a shop's roller shutter, which collects them faster than the wall beside it.)
+    const rate = clamp(hood.sub(.3).mul(2.4), 0, 1).mul(mix(smoothstep(.2, .75, luck), float(1), more)).add(smoothstep(.93, 1, luck).mul(.25)).mul(1 + more).add(more * .12);
     const cellOf = (width: number, salt: number) => {
       const along = f.x.div(width).add(hash12(vec2(seed, salt)).mul(7)), id = floor(along);
       const r = hash12(vec2(id, seed.add(salt)));
@@ -1176,7 +1177,9 @@ const streetWallColor = Fn(() => {
   If(kind.equal(S.display).and(uShopReady.greaterThan(.5)), () => {
     const steel = mix(vec3(.24, .25, .245), vec3(.38, .39, .385), smoothstep(.18, .32, abs(fract(f.y.mul(14)).sub(.5))));
     const film = windowFilm(f, filmed);
-    wall.assign(mix(mix(vec3(.010, .014, .016), film.colour, film.cover), steel, shopShutter(f)));
+    const down = shopShutter(f);
+    wall.assign(mix(mix(vec3(.010, .014, .016), film.colour, film.cover), steel, down));
+    If(uDirt.greaterThan(.5).and(down.greaterThan(.5)), () => { wall.assign(wallTags(wall, f, dx, dy, footprint, .8)); });
   });
   If(kind.equal(S.grilleGlass), () => { wall.assign(vec3(.022, .032, .040)); });
   If(kind.equal(S.iron), () => { wall.assign(vec3(.031, .034, .033)); });
