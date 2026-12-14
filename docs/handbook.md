@@ -1807,7 +1807,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   lies in the joint behind. Lawns seen from the street run drier and lusher in broad
   swathes and are a little less vivid than from above.
   Road paint seen from the street (`pPaint`) lets the asphalt's pits show through as grey
-  dots, carries a dull film of traffic dirt in broad drifts and long dark tyre smears.
+  dots, carries a dull film of traffic dirt in broad drifts and long dark tyre smears, and
+  the edges of lines and bars are eaten in raggedly by a few centimetres where the paint is
+  older (read from the strip's `hold` attribute).
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
   the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block

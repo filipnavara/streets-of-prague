@@ -611,6 +611,20 @@ function pPaint(c0: N, p: N) {
     const q = vec2(dot(p, vec2(.8, .6)), dot(p, vec2(-.6, .8)));
     const smear = smoothstep(.62, .82, vnoise(q.mul(vec2(.35, 6)).add(7))).mul(smoothstep(.45, .75, film));
     c.assign(mix(c, vec3(.06, .06, .065), smear.mul(.55).mul(mid)));
+    // Old paint's edges: lines and bars aren't cut clean after a few winters but eaten in by
+    // a few centimetres, raggedly, the road showing where the paint has gone, and what is
+    // left at the edge thin and grey. (`hold`: the strip's offset from its centre line and
+    // its width, held() in shading.ts; none on painted shapes that aren't strips.)
+    const hold = attribute('hold', 'vec3');
+    If(hold.z.greaterThan(0), () => {
+      const edge = hold.z.mul(.5).sub(length(hold.xy)).max(0);
+      const age = smoothstep(.2, .7, vnoise(p.mul(.13).add(57)));
+      const bite = vnoise(p.mul(3.3).add(3)).mul(.55).add(vnoise(p.mul(17).add(11)).mul(.45));
+      const eaten = smoothstep(.25, .85, bite).mul(age.mul(.075).add(.012)).mul(mid);
+      If(edge.lessThan(eaten), () => { Discard(); });
+      const thin = float(1).sub(smoothstep(eaten, eaten.add(.04), edge)).mul(mid);
+      c.assign(mix(c, vec3(.33, .33, .32), thin.mul(.6)));
+    });
   });
   return grit(grit(c, p), p.add(41));
 }
