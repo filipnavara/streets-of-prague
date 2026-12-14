@@ -89,7 +89,10 @@ const shaped = (): N => {
   const root: N = select(spray, branchAnchor, p);
   const wide: N = mix(1, outlineAt(root), smoothstep(0.15, 0.5, length(root.xz)));
   const rise: N = select(root.y.lessThan(TREE_FROM), float(TREE_FROM).sub(crownBase(stem)).div(TREE_FROM - CROWN_FOOT), 1);
-  const crownY: N = fitted(root.y).add(p.y.sub(root.y).mul(rise));
+  // The spray itself keeps its own shape, whatever the fit does to where it is attached: a
+  // low tree with a wide crown has almost no room between its crown base and TREE_FROM, and
+  // sprays squeezed as their stems are lay flat there, half the crown's leaves in one sheet.
+  const crownY: N = fitted(root.y).add(p.y.sub(root.y).mul(clamp(rise, 0.6, 1.1)));
   const y: N = select(part.y.greaterThanEqual(0), mix(stem.negate().sub(STEM.under), fitted(float(CROWN_FOOT)), part.y), select(tree, crownY, p.y));
   // The wind: boughs and sprays lean with it and swing back, more the further out from the
   // trunk they are, in gusts that cross the street from tree to tree; each spray of leaves
