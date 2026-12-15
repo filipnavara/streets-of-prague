@@ -1,5 +1,6 @@
 // The city's Christmas trees, up with the garlands from Advent to Epiphany (Season.festive):
-// a tall spruce on the Old Town Square, as one is put up there every year, with strings of
+// a tall spruce on the Old Town Square and a smaller one before St Ludmila's on náměstí
+// Míru, as they are put up there every year, with strings of
 // warm lights from the top down, red and gold baubles, a star, and a board fence round its
 // foot. The tree's boughs are cards with the needle picture of the street trees' atlas
 // (public/street-trees.webp); a dark core keeps the sky from showing through.
@@ -16,16 +17,18 @@ import type { TreeTrunk } from './contracts.ts';
 // [longitude, latitude] and height in metres.
 const TREES: { name: string; at: [number, number]; height: number }[] = [
   { name: 'Staroměstské náměstí', at: [14.42154, 50.08742], height: 22 },
+  { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14 },
 ];
 export interface ChristmasTree { name: string; x: number; y: number; height: number }
 
 const LOWEST = 2.3;           // where the boughs begin, above the stand
 const SPREAD = .19;           // the lowest boughs' reach, of the tree's height
-export const FENCE = 3.9;     // the fence round the foot: its radius…
-const FENCE_H = 1.05;         // …and height
+const FENCE_H = 1.05;         // the fence round the foot: its height…
+// …and its radius: just inside the tips of the lowest boughs.
+const fenceOf = (H: number) => SPREAD * H - .3;
 const DAY = new THREE.Color('#b8b09c'), NIGHT = new THREE.Color('#ffd28a').multiplyScalar(2.4);
 const GLOW = new THREE.Color('#b9a558');
-const POOL = 15;              // how far the lights' glow reaches over the paving
+const POOL = .7;              // how far the lights' glow reaches over the paving, of the tree's height
 
 const shown = new Set<THREE.Mesh>();
 const lit = new Set<THREE.MeshBasicMaterial>();
@@ -110,7 +113,7 @@ const painted = (g: THREE.BufferGeometry, colour: string, shade = 1) => {
 
 // The trunk, the dark core inside the boughs, the fence and the baubles.
 function solids(H: number, r: () => number) {
-  const parts: THREE.BufferGeometry[] = [];
+  const parts: THREE.BufferGeometry[] = [], FENCE = fenceOf(H);
   parts.push(painted(new THREE.CylinderGeometry(.05, .3, H - 1, 8, 1, true).translate(0, (H - 1) / 2, 0), '#4b3b2e'));
   // The core: a cone a little over half as wide as the boughs reach.
   const profile: THREE.Vector2[] = [];
@@ -122,15 +125,16 @@ function solids(H: number, r: () => number) {
     const a = (i + .5) / sides * Math.PI * 2;
     const place = (g: THREE.BufferGeometry, along: number, y: number, outwards = 0) =>
       g.translate(along, y, FENCE + outwards).rotateY(a);
-    for (let b = 0; b < 12; b++) {
-      const w = half * 2 / 12;
+    const boards = Math.round(half * 2 / .27);
+    for (let b = 0; b < boards; b++) {
+      const w = half * 2 / boards;
       parts.push(painted(place(new THREE.BoxGeometry(w - .015, FENCE_H - .08, .03), -half + (b + .5) * w, (FENCE_H - .08) / 2 + .04), '#8a6a45', .82 + .3 * r()));
     }
     parts.push(painted(place(new THREE.BoxGeometry(half * 2 + .08, .06, .09), 0, FENCE_H), '#6f5436'));
     parts.push(painted(place(new THREE.BoxGeometry(.1, FENCE_H + .08, .1), half, (FENCE_H + .08) / 2), '#5e4730'));
   }
   // Baubles hang under the tips of the boughs.
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < Math.round(H * 7.7); i++) {
     const y = LOWEST - .2 + (H - LOWEST - 2.4) * r() ** 1.25, a = r() * Math.PI * 2, d = reachAt(y + .5, H) * (.86 + .1 * r()) + .12;
     parts.push(painted(new THREE.IcosahedronGeometry(.105 + .03 * r(), 1).translate(Math.cos(a) * d, y, Math.sin(a) * d), i % 3 ? '#b0171c' : '#c99a2a'));
   }
@@ -142,7 +146,7 @@ function solids(H: number, r: () => number) {
 // The strings of lights from the top down, and the star.
 function lights(H: number, r: () => number) {
   const parts: THREE.BufferGeometry[] = [];
-  const strings = 30;
+  const strings = Math.round(H * 1.4);
   for (let s = 0; s < strings; s++) {
     const a0 = (s + r() * .4) / strings * Math.PI * 2, wander = (r() - .5) * .5;
     for (let y = H - 1.1 - r() * .3; y > LOWEST - .5; y -= .34) {
@@ -170,12 +174,12 @@ function lights(H: number, r: () => number) {
 }
 
 // The glow of the lights on the paving round the tree: a sheet on the ground, brightest by
-// the fence and gone POOL metres out, added to what is under it.
+// the fence and gone 0.7 of the tree's height out, added to what is under it.
 function pool(tree: ChristmasTree, ground: (x: number, y: number) => number) {
-  const pos: number[] = [], col: number[] = [], idx: number[] = [];
+  const pos: number[] = [], col: number[] = [], idx: number[] = [], FENCE = fenceOf(tree.height), far = POOL * tree.height;
   const rings = 7, around = 40;
   for (let i = 0; i <= rings; i++) {
-    const d = FENCE - .6 + (POOL - FENCE + .6) * i / rings, fall = (1 - i / rings) ** 2 * (i ? 1 : .5);
+    const d = FENCE - .6 + (far - FENCE + .6) * i / rings, fall = (1 - i / rings) ** 2 * (i ? 1 : .5);
     for (let j = 0; j < around; j++) {
       const a = j / around * Math.PI * 2, x = tree.x + Math.cos(a) * d, y = tree.y + Math.sin(a) * d;
       pos.push(x, ground(x, y) + .05, -y); col.push(fall, fall * .66, fall * .3);
@@ -225,7 +229,7 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
 // The fence and what is inside it are solid: the tile's cells under them, each with the
 // tree as its trunk (as a street tree's cells have theirs).
 export function stampChristmasTree(tree: ChristmasTree, grid: Grid, trunks: Map<number, TreeTrunk>) {
-  const trunk = { x: tree.x, y: tree.y, radius: FENCE + .1 };
+  const FENCE = fenceOf(tree.height), trunk = { x: tree.x, y: tree.y, radius: FENCE + .1 };
   const step = .5 / grid.res;
   for (let dy = -FENCE; dy <= FENCE; dy += step) for (let dx = -FENCE; dx <= FENCE; dx += step) {
     if (Math.hypot(dx, dy) > FENCE) continue;

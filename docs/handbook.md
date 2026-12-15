@@ -752,11 +752,11 @@ the street is 5–30 m wide: Na Příkopě, Celetná, Karlova, Pařížská, Ná
 `FESTIVE` (`src/christmasLights.ts`; `Season.festive`, shared as `SEASON.w`). They glow
 after dark. Václavské náměstí is too wide for them.
 
-For the same weeks a 22 m spruce stands on the Old Town Square, east of the Marian column
-(`src/christmasTree.ts`): strings of warm lights from the top down, red and gold baubles, a
+For the same weeks a 22 m spruce stands on the Old Town Square, east of the Marian column,
+and a 14 m one before St Ludmila's on náměstí Míru (`src/christmasTree.ts`): strings of warm lights from the top down, red and gold baubles, a
 star, and a board fence round its foot. People and cars can't pass through the fence. After
-dark the lights glow and warm the paving for 15 m round the tree. Its exact spot and height
-are estimates, since the city moves the tree a little every year; more trees go in the `TREES`
+dark the lights glow and warm the paving round the tree. The exact spots and heights
+are estimates, since the city moves the trees a little every year; more trees go in the `TREES`
 list at the top of that file.
 
 All year, about a third of the main roads' arm lamp posts fly a banner (`src/lampBanners.ts`):
