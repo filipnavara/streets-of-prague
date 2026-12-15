@@ -116,6 +116,25 @@ function railProfile(base: N, p: N) {
   });
   return mix(base,steel,float(1).sub(smoothstep(.12,.72,fwidth(u))));
 }
+// Short stone setts inside the path and a broken strip of soil outside.
+// Discard beyond the worn strip to reveal the actual seasonal grass below.
+function borderEdge(p: N) {
+  const q = trackCoord.add(vnoise(p.mul(32)).sub(.5).mul(.006)).div(.22);
+  return min(min(kerbAt, float(.13).sub(kerbAt)), abs(fract(q.add(.5)).sub(.5)).mul(.22));
+}
+function pathBorder(c: N, p: N) {
+  const edge = borderEdge(p), aa = max(.001, fwidth(edge).mul(.6));
+  const joint = smoothstep(float(.003).sub(aa), float(.005).add(aa), edge);
+  const block = vnoise(vec2(floor(trackCoord.div(.22)), 7.3)).mul(.28).add(.86);
+  const grain = aggregate(p.mul(3.1)).r.sub(.5).mul(1.6).add(1);
+  const stone = grit(c.mul(grain).mul(block).mul(joint.mul(.54).add(.46)), p);
+  const flecks = vnoise(p.mul(55));
+  const wear = vnoise(p.mul(2.8)).mul(.085).add(flecks.mul(.055)).sub(.045).max(.009);
+  const grass = smoothstep(.008, .11, kerbAt.negate()).mul(.65);
+  const soil = mix(vec3(.175,.128,.077), vec3(.14,.20,.057), grass).mul(grain).mul(flecks.add(.55)).mul(smoothstep(0,.022,kerbAt.negate()).mul(.49).add(.51));
+  If(kerbAt.lessThan(wear.negate()), () => { Discard(); });
+  return select(kerbAt.lessThan(0), soil, stone);
+}
 function graniteKerb(c: N, p: N) {
   const aa = max(.0015, fwidth(trackCoord).mul(.62));
   const stone = c.toVar();
@@ -759,6 +778,7 @@ function pattern(id: number, c: N, p: N, time: N, seasonal: boolean): N {
       return road;
     }
     case 18: return railProfile(c, p);
+    case 27: return pathBorder(c,p);
     case 20: return graniteKerb(c,p);
     case 21: return stairStone(c,p);
     case 2: return grit(pSetts(c, p, 0.17, 0.14), p);
@@ -967,6 +987,7 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
       return transformNormalToView(n);
     })() : id === 4 ? reliefNormal(() => slabHeight(laid(wp))) : id === 9 && !upright ? reliefNormal(() => concreteHeight(laid(wp)))
       : id === 3 || id === 16 ? pavementNormal(laid(wp), layAxes())
+      : id === 27 ? reliefNormal(() => smoothstep(0, .012, borderEdge(wp)).mul(.005))
       : id === 20 ? bumped(kerbHeight(wp)) : id === 21 ? bumped(stairHeight(wp)) : id === 18 ? bumped(railHeight()) : null,
     roughness: id === 18 || id === 20 || id === 21 ? closeRoughness(id, wp) : null,
   };

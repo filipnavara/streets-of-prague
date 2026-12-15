@@ -2096,7 +2096,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   scattered stones, a chessboard on the diagonal, or a diagonal lattice of dark lines; which
   stretch has which is not surveyed. At street level the WebGPU view uses six-centimetre
   cubes with chipped edges, mineral flecks and shallow joints, following the scale of
-  the city's cut limestone mosaic. Cut granite blocks follow the bends of the kerb,
+  the city's cut limestone mosaic. Where a mosaic path meets grass, a 13 cm row of
+  granite stones follows the inside edge. A broken strip of soil and contact shading
+  soften the lawn side. The bevel is shaded, so walking height stays unchanged.
+  Cut granite blocks follow the bends of the kerb,
   with narrow joints across it. On High and Ultra, in first and third person, the kerbs, stone
   steps and tram rails are lit as though they had depth (`kerbHeight`, `stairHeight` and
   `railHeight` in `src/webgpu.ts`): sunken joints, kerb stones and step blocks that have

@@ -334,6 +334,44 @@ function joinRibbons(parts: GroundGeometry[]): GroundGeometry {
   };
 }
 
+// Keep the lawn on the right so the stone sits entirely inside the path.
+// Split long edges where the neighbouring surface changes. Tile cuts are
+// artificial edges and must never get a row of stones.
+function pathBorder(paths: Polygons, green: Polygons, hard: Polygons, cut: (a: Point2, b: Point2) => boolean) {
+  const lines: Point2[][] = [];
+  if (paths.length && green.length) {
+    const grass = onPolygons(green), blocked = onPolygons([...paths, ...hard]);
+    for (const rings of paths) rings.forEach((source, k) => {
+      const ring = (signedArea(source) > 0) === (k === 0) ? source : [...source].reverse();
+      let line: Point2[] | undefined;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+        if (length < .001) continue;
+        if (cut(a, b)) { line = undefined; continue; }
+        const count = Math.ceil(length / 1.5);
+        for (let j = 0; j < count; j++) {
+          const x = a[0] + dx * (j + .5) / count + .14 * dy / length;
+          const y = a[1] + dy * (j + .5) / count - .14 * dx / length;
+          if (!grass(x, y) || blocked(x, y)) { line = undefined; continue; }
+          if (!line) {
+            line = [[a[0] + dx * j / count, a[1] + dy * j / count]];
+            lines.push(line);
+          }
+          line.push([a[0] + dx * (j + 1) / count, a[1] + dy * (j + 1) / count]);
+        }
+      }
+    });
+  }
+  const stones = surfaceRibbon(lines, [[-.13, 0]], false);
+  if (!stones.index.length) return stones;
+  const soil = surfaceRibbon(lines, [[0, .16]], false);
+  const border = joinRibbons([stones, soil]);
+  const across = arrisDistance(border.position, lines);
+  for (let i = stones.position.length / 3; i < across.length; i++) across[i] *= -1;
+  return { ...border, kerbAt: across };
+}
+
 // A soft band just outside each ring, fading from `alpha` at the ring to 0.
 function skirts(ringsList: Polygons, width: number, outside: boolean, skip: (a: Point2, b: Point2) => boolean = () => false): GroundGeometry {
   const { pos, idx, alpha } = skirtParts(ringsList, width, outside, skip);
@@ -2809,6 +2847,9 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     add(street(() => polygons(A.parking || [])), COLORS.parking, 'asphalt');
     add(polygons(R.dirt || []), COLORS.dirt, 'dirt');
     add(polygons(R.path || []), COLORS.path, 'mosaic');
+    const lawns = ['park', 'meadow', 'lawn', 'dtm_green', 'cover_grass', 'ipr_lawn', 'ipr_grove', 'ipr_meadow', 'verge'];
+    const hard = ['road', 'sett', 'pavement', 'pavement_asphalt', 'dirt'];
+    add(pathBorder(R.path ?? [], lawns.flatMap(k => A[k] ?? []), hard.flatMap(k => R[k] ?? []), cut), '#b7afa0', 'pathBorder');
     // Pavements and traffic islands as the technical map surveyed them, kerb to wall
     // (pipeline/pavements.py): asphalt like the unmapped ground, or Prague's mosaic.
     add(polygons(R.pavement_asphalt || []), COLORS.pavement, 'asphalt');

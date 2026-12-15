@@ -349,7 +349,21 @@ vec3 pFlowerbed(vec3 c, vec2 p) {
   vec3 far = mix(soil, mix(leaf * 1.1, bloom, .45 * uBedSeason.y), .85);
   return mix(soil, mix(far, near, d), uBedSeason.x);
 }
+#ifdef PATH_BORDER
+varying vec2 vBorder;
+#endif
 vec3 pattern(int id, vec3 c, vec2 p) {
+#ifdef PATH_BORDER
+  if (id == 27) {
+    float d = vBorder.y, q = vBorder.x / .22;
+    float edge = min(min(d, .13-d), .22*abs(fract(q+.5)-.5));
+    float flecks = vnoise(p*55.);
+    if (-d > max(.009, .085*vnoise(p*2.8) + .055*flecks - .045)) discard;
+    if (d < 0.) return mix(vec3(.175,.128,.077), vec3(.14,.20,.057), .65*smoothstep(.008,.11,-d))
+      * (.55+flecks) * (.51+.49*smoothstep(0.,.022,-d));
+    return grit(c * (.87 + .26*hash12(vec2(floor(q), 1.))) * (.55 + .45*smoothstep(.001,.008,edge)), p);
+  }
+#endif
   if (id == 1) return grit(pAsphalt(c, p), p);
   if (id == 25) return pFlowerbed(c, p);
   if (id == 22) return pPaint(c, p);
@@ -437,7 +451,7 @@ vec3 mirrorOf(vec3 w, vec2 p) {
 }
 `;
 
-export const PATTERN: Record<string, number> = { flat: 0, asphalt: 1, setts: 2, mosaic: 3, slabs: 4, grass: 5, wood: 6, pitch: 7, dirt: 8, concrete: 9, water: 10, gravel: 11, field: 12, meadow: 13, lawn: 14, garden: 15, pavement: 16, quietWater: 17, groovedRail: 18, graniteKerb: 20, stairStone: 21, paint: 22, tactileStuds: 23, tactileRibs: 24, flowerbed: 25, railHead: 26 };
+export const PATTERN: Record<string, number> = { flat: 0, asphalt: 1, setts: 2, mosaic: 3, slabs: 4, grass: 5, wood: 6, pitch: 7, dirt: 8, concrete: 9, water: 10, gravel: 11, field: 12, meadow: 13, lawn: 14, garden: 15, pavement: 16, quietWater: 17, groovedRail: 18, graniteKerb: 20, stairStone: 21, paint: 22, tactileStuds: 23, tactileRibs: 24, flowerbed: 25, railHead: 26, pathBorder: 27 };
 
 // Buildings: tiles laid in rows down the slope of every roof face (the slope comes
 // from the face normal), slate in smaller rows, gravel on flat roofs, and a grid of
@@ -1079,6 +1093,7 @@ export function patterned(
   material.userData.flatten = () => patterned(material.clone(), 0, time, relief, deck, dig, photo, sheltered);
   if (id === 18) id = PATTERN.flat;
   if (id === 21) id = PATTERN.concrete;
+
   if ([5, 6, 7, 12, 13, 14, 15].includes(id)) material.userData.summerGround = () => patterned(material.clone(), id, time, relief, deck, dig, photo, sheltered, false);
   material.onBeforeCompile = (sh) => {
     sh.defines = { ...sh.defines, GROUND_YEAR: seasonal ? 1 : 0 };
@@ -1139,6 +1154,11 @@ ${sheltered ? '' : `  diffuseColor.rgb = weathered(${id}, diffuseColor.rgb, wp, 
     lampLit(sh, 'vWorld');
     // Wet ground mirrors the sky and the lamps, and on Ultra what stands over it (mirror.ts).
     sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n  vec3 lampOn = lampLightOn(vWorld, normal);\n  reflectedLight.directDiffuse += shine * (${mirror ? '(shine > .001 ? mirrorOf(vWorld, wp) : uSkyRef)' : 'uSkyRef'} + lampOn * .85 * smoothstep(${LAMP_MIRROR[0].toFixed(2)}, ${LAMP_MIRROR[1].toFixed(2)}, dot(lampOn, vec3(.3, .59, .11))));\n  // Courtyards and lanes see less of the sky: less ambient light, never less sun or lamplight.\n  if (uSkyOn > .5) reflectedLight.indirectDiffuse *= mix(${SKY_LEAST.toFixed(2)}, 1., texture2D(uSky, (wp - uSkyBox.xy) / (uSkyBox.zw - uSkyBox.xy)).r);`);
+    if (id === PATTERN.pathBorder) {
+      sh.vertexShader = 'attribute float trackCoord, kerbAt; varying vec2 vBorder;\n' +
+        sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vBorder = vec2(trackCoord, kerbAt);');
+      sh.defines.PATH_BORDER = 1;
+    }
   };
   material.customProgramCacheKey = () => `pattern-${id}-${relief ? 1 : 0}${relief?.sky ? 's' : ''}-${deck ? (deck.mask ? 'mask' : 'cut') : ''}-${dig ? 'dig' : ''}${photo ? '-photo' : ''}${sheltered ? '-in' : ''}${seasonal ? '' : '-summer'}${upright ? '-up' : ''}`;
   return material;
