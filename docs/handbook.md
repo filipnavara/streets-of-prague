@@ -768,10 +768,16 @@ drawn only after dark).
 Each tree has its Christmas market: two rows of three to six wooden stalls beside it
 (`src/christmasMarket.ts`, the `stalls` of a tree in `TREES`), set clear of the square's
 footpaths so that passers-by and tour groups keep their ways; on the Old Town Square and
-Václavské náměstí a path runs between the two rows. A stall is a plank hut 3 m wide with
-its gable to the customers, an open counter, shelves of wares, a red board roof edged
-with bulbs and a star; roofs are red, green or bare boards, and a stall sells gingerbread
-hearts, hot drinks (its stove pipe steams above the roof, as the chimneys do) or glass tree ornaments, under a lamp on its flex.
+Václavské náměstí a path runs between the two rows. A stall is a framed plank hut 3 m wide with
+its gable to the customers: corner posts and a sill, an open counter on brackets, a
+shingled roof on rafters with barge boards, fir along its front edges and over the
+counter, bulbs and a star, and a lettered sign in the gable. The timber, shingles, the
+goods on its back wall and the signs are textures (`assets/market/`, generated with
+Codex and packed by `build.py` into `public/market-*.webp`); the tree's fence uses the
+same timber. A stall sells gingerbread, hot drinks (its stove pipe steams above the roof,
+as the chimneys do), glass tree ornaments or wooden toys and candles, shows those and one
+other trade's goods on its back wall, and hangs or sets out some of them in the round,
+under a lamp on its flex.
 They are solid, after dark they are lit from inside and by the
 street lamps, and snow lies on their roofs and on the tree's boughs. From ten in the
 morning till ten at night a seller stands behind each counter, and passers-by stop there

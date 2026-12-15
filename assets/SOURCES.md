@@ -647,6 +647,11 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
   spruce bough, and a trunk's bark, generated with Codex from the briefs in `trees/*.txt`;
   `trees/build.py` packs them. Every tree and shrub seen in first person is put together
   from these, and on Ultra the crowns seen from above carry the sprays too.
+- **Christmas market stalls** (`market/planks.webp`, `market/shingles.webp`,
+  `market/wares.webp` → `public/market-*.webp`): stained boards, wooden shingles and four
+  stocked back walls, generated with Codex from the briefs in `market/*.txt`;
+  `market/build.py` makes the boards and shingles tile, works out their normal maps and
+  letters the stalls' signs.
 - **Street reflections on cars** (`reflections/src/<kind>.webp` →
   `public/reflections.webp`): one eye-level street per kind of area, from the prompt
   in `reflections/src/<kind>.prompt.txt`; `reflections/pack.sh` packs them.

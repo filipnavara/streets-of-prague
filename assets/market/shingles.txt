@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless tileable texture for a real-time 3D game, square, one image
+Request: a roof of overlapping dark red-brown wooden shingles, as on Prague Christmas market huts, seen straight on, filling the frame edge to edge
+Look: photographic texture scan; flat even overcast light, soft contact shadows under each shingle's lower edge only; shingles about 10 cm wide in 8 even horizontal courses, each course offset by half a shingle; weathered stain, slight colour variation between shingles, a little moss-free grime; rows run exactly horizontal so the image tiles in both directions
+Constraints: orthographic, no perspective, no sky, no snow, no text, no border, no objects

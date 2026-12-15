@@ -13,7 +13,7 @@ import proj4 from 'proj4';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng, type Grid } from './map/geo.ts';
 import type { TreeTrunk } from './contracts.ts';
-import { marketStalls, painted, stampStalls, starShape, type Stall } from './christmasMarket.ts';
+import { marketStalls, painted, stampStalls, starShape, timber, type Stall } from './christmasMarket.ts';
 import { lampLit } from './lamps.ts';
 
 // [longitude, latitude] and height in metres.
@@ -44,12 +44,14 @@ const DAY = new THREE.Color('#b8b09c'), NIGHT = new THREE.Color('#ffd28a').multi
 // After dark the bulbs light what they hang on: this much of a surface's own colour, warmed,
 // is added to it (0 by day). The street lamps light the tree and the stalls as well.
 export const FESTIVE_GLOW = { value: 0 };
-function festiveLit<M extends THREE.Material>(material: M) {
-  material.customProgramCacheKey = () => 'christmas-tree'; // (its WebGPU port: webgpu/buildings.ts)
+export const GOODS_GLOW = 6;
+// (`boost`: how much more of the bulbs' warmth it takes; the stalls' lit back walls.)
+function festiveLit<M extends THREE.Material>(material: M, key = 'christmas-tree', boost = 1) {
+  material.customProgramCacheKey = () => key; // (its WebGPU port: webgpu/buildings.ts)
   material.onBeforeCompile = (sh) => {
     sh.uniforms.uFestive = FESTIVE_GLOW;
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uFestive;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vec3(1., .75, .45) * uFestive;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vec3(1., .75, .45) * uFestive * ${boost.toFixed(2)};');
     lampLit(sh);
   };
   return material;
@@ -128,7 +130,7 @@ function boughs(H: number, r: () => number) {
   return g;
 }
 
-// The trunk, the dark core inside the boughs, the fence and the baubles.
+// The trunk, the dark core inside the boughs and the baubles.
 function solids(H: number, r: () => number) {
   const parts: THREE.BufferGeometry[] = [], FENCE = fenceOf(H);
   parts.push(painted(new THREE.CylinderGeometry(.05, .3, H - 1, 8, 1, true).translate(0, (H - 1) / 2, 0), '#4b3b2e'));
@@ -136,28 +138,33 @@ function solids(H: number, r: () => number) {
   const profile: THREE.Vector2[] = [];
   for (let k = 0; k <= 8; k++) { const y = LOWEST + .4 + (H - LOWEST - 1.6) * k / 8; profile.push(new THREE.Vector2(Math.max(.05, reachAt(y, H) * .56), y)); }
   parts.push(painted(new THREE.LatheGeometry(profile, 10), '#15261a'));
-  // The fence: eight panels of upright boards between posts, with a rail on top.
-  const sides = 8, half = FENCE * Math.tan(Math.PI / sides);
-  for (let i = 0; i < sides; i++) {
-    const a = (i + .5) / sides * Math.PI * 2;
-    const place = (g: THREE.BufferGeometry, along: number, y: number, outwards = 0) =>
-      g.translate(along, y, FENCE + outwards).rotateY(a);
-    const boards = Math.round(half * 2 / .27);
-    for (let b = 0; b < boards; b++) {
-      const w = half * 2 / boards;
-      parts.push(painted(place(new THREE.BoxGeometry(w - .015, FENCE_H - .08, .03), -half + (b + .5) * w, (FENCE_H - .08) / 2 + .04), '#8a6a45', .82 + .3 * r()));
-    }
-    parts.push(painted(place(new THREE.BoxGeometry(half * 2 + .08, .06, .09), 0, FENCE_H), '#6f5436'));
-    parts.push(painted(place(new THREE.BoxGeometry(.1, FENCE_H + .08, .1), half, (FENCE_H + .08) / 2), '#5e4730'));
-  }
   // Baubles hang under the tips of the boughs.
   for (let i = 0; i < Math.round(H * 7.7); i++) {
     const y = LOWEST - .2 + (H - LOWEST - 2.4) * r() ** 1.25, a = r() * Math.PI * 2, d = reachAt(y + .5, H) * (.86 + .1 * r()) + .12;
-    parts.push(painted(new THREE.IcosahedronGeometry(.105 + .03 * r(), 1).translate(Math.cos(a) * d, y, Math.sin(a) * d), i % 3 ? '#b0171c' : '#c99a2a'));
+    parts.push(painted(new THREE.SphereGeometry(.105 + .03 * r(), 12, 8).translate(Math.cos(a) * d, y, Math.sin(a) * d), i % 3 ? '#b0171c' : '#c99a2a'));
   }
   const g = mergeGeometries(parts);
   parts.forEach(p => p.dispose());
   return g;
+}
+
+// The fence round it: eight panels of upright boards between posts, with a rail on top, in
+// the stalls' timber (christmasMarket.ts).
+function fence(H: number, r: () => number) {
+  const parts: THREE.BufferGeometry[] = [], FENCE = fenceOf(H), sides = 8, half = FENCE * Math.tan(Math.PI / sides);
+  const tint = (k: number) => new THREE.Color(1, 1, 1).multiplyScalar(k);
+  for (let i = 0; i < sides; i++) {
+    const a = (i + .5) / sides * Math.PI * 2;
+    const place = (g: THREE.BufferGeometry, along: number, y: number, outwards = 0) => g.translate(along, y, FENCE + outwards).rotateY(a);
+    const boards = Math.round(half * 2 / .14);
+    for (let b = 0; b < boards; b++) {
+      const w = half * 2 / boards;
+      parts.push(place(timber(new THREE.BoxGeometry(w - .012, FENCE_H - .08, .03), 'y', tint(1.05 + .3 * r()), [r(), r()]), -half + (b + .5) * w, (FENCE_H - .08) / 2 + .04));
+    }
+    parts.push(place(timber(new THREE.BoxGeometry(half * 2 + .08, .06, .09), 'x', tint(.8), [r(), r()]), 0, FENCE_H));
+    parts.push(place(timber(new THREE.BoxGeometry(.1, FENCE_H + .08, .1), 'y', tint(.7), [r(), r()]), half, (FENCE_H + .08) / 2));
+  }
+  return parts;
 }
 
 // The strings of lights from the top down, and the star.
@@ -236,6 +243,26 @@ function crownLights(tree: ChristmasTree, foot: number, trees: StreetTrees, r: (
   return out;
 }
 
+// The stalls' timber, shingles and goods (assets/market/build.py), shared by every market.
+let stallLook: THREE.Material[] | null = null;
+function stallMaterials() {
+  if (stallLook) return stallLook;
+  const load = (name: string, colour: boolean) => {
+    const t = new THREE.TextureLoader().load(import.meta.env.BASE_URL + name);
+    if (colour) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  };
+  const surface = (map: string, normal: string | null, roughness: number) => new THREE.MeshStandardMaterial({
+    map: load(map, true), normalMap: normal ? load(normal, false) : null, roughness, metalness: 0, vertexColors: true,
+  });
+  // (The goods are lit from inside the stall after dark, so they glow more than the timber.)
+  const goods = festiveLit(surface('market-goods.webp', null, .8), 'market-goods', GOODS_GLOW);
+  goods.map!.wrapS = goods.map!.wrapT = THREE.ClampToEdgeWrapping;
+  return stallLook = [festiveLit(surface('market-planks.webp', 'market-planks-normal.webp', .86), 'market-stall'), festiveLit(surface('market-shingles.webp', 'market-shingles-normal.webp', .82), 'market-stall'), goods];
+}
+
 export interface StreetTrees { matrices: Float32Array; count: number; shrubs: number; conifers: number }
 // (`trees`: the tile's own, for the lights in their crowns.)
 export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number) => number, trees?: StreetTrees) {
@@ -245,9 +272,11 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
     atlas.colorSpace = THREE.SRGBColorSpace;
     atlas.anisotropy = 4;
   }
-  const foliage = new THREE.Mesh(boughs(H, r), festiveLit(new THREE.MeshLambertMaterial({ map: atlas, alphaTest: .32, vertexColors: true })));
   const foot = ground(tree.x, tree.y), market = marketStalls(tree.stalls, r, (east, north) => ground(tree.x + east, tree.y + north) - foot);
   tree.flues = Float32Array.from(market.flues, (v, i) => v + [tree.x, foot, -tree.y][i % 3]);
+  const needles = boughs(H, r), sprays = market.garland.length ? mergeGeometries([needles, ...market.garland]) : needles;
+  if (sprays !== needles) for (const g of [needles, ...market.garland]) g.dispose();
+  const foliage = new THREE.Mesh(sprays, festiveLit(new THREE.MeshLambertMaterial({ map: atlas, alphaTest: .32, vertexColors: true })));
   const body = solids(H, r), all = market.solid.length ? mergeGeometries([body, ...market.solid]) : body;
   if (all !== body) for (const g of [body, ...market.solid]) g.dispose();
   const solid = new THREE.Mesh(all, festiveLit(new THREE.MeshLambertMaterial({ vertexColors: true })));
@@ -255,7 +284,11 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
   const crowns = trees && tree.lit ? crownLights(tree, foot, trees, r) : [];
   const strung = crowns.length ? new THREE.Mesh(mergeGeometries(crowns), new THREE.MeshBasicMaterial({ color: DAY })) : null;
   for (const g of crowns) g.dispose();
-  const glow = pool(tree, ground, market.glow), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow, ...(strung ? [strung] : [])];
+  // (Timber, shingles and goods, each with its material; a tree without a market has only its fence.)
+  const parts = [[...fence(H, r), ...market.wood], market.roofing, market.goods], kept = [0, 1, 2].filter(i => parts[i].length);
+  const stalls = new THREE.Mesh(mergeGeometries(kept.map(i => mergeGeometries(parts[i])), true), kept.map(i => stallMaterials()[i]));
+  for (const p of parts) for (const g of p) g.dispose();
+  const glow = pool(tree, ground, market.glow), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow, ...(strung ? [strung] : []), stalls];
   const on = () => {
     lit.add(bulbs.material); pools.add(glow);
     if (strung) { lit.add(strung.material as THREE.MeshBasicMaterial); strings.add(strung); }
@@ -270,7 +303,7 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
     m.name = 'Christmas tree'; m.visible = false;
     if (m !== glow) m.position.set(tree.x, foot, -tree.y);
     m.updateMatrixWorld();
-    m.castShadow = m.receiveShadow = m === foliage || m === solid;
+    m.castShadow = m.receiveShadow = m === foliage || m === solid || m === stalls;
     // (A tile taken down and drawn again takes its tree out and puts it back.)
     m.addEventListener('removed', off);
     m.addEventListener('added', on);

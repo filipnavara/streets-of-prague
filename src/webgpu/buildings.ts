@@ -17,7 +17,7 @@ import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as
 import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
 import { lampLit } from './lamps.ts';
 import { EDGE, EDGE_STEP } from '../map/roofEdges.ts';
-import { FESTIVE_GLOW } from '../christmasTree.ts';
+import { FESTIVE_GLOW, GOODS_GLOW } from '../christmasTree.ts';
 import { type N, follow, followColor, followVec, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
 import { DOME } from '../sky.ts';
 import { CLOSE_RELIEF } from '../streetSurface.ts';
@@ -945,10 +945,28 @@ const festiveColor = (boughs: boolean) => Fn(() => {
   return c;
 })();
 const festiveBoughs = festiveColor(true), festiveBoards = festiveColor(false);
+// The stalls' textured timber, shingles and goods (christmasMarket.ts): the map's colour
+// times the stain, and snow on what faces up.
+const stallColor = Fn(() => {
+  const c = vec4(materialColor as N).toVar();
+  c.rgb.mulAssign(vertexColor().rgb);
+  If(uSnow.greaterThan(0.01), () => {
+    const cover: N = smoothstep(0.3, 0.8, normalWorldGeometry.y).mul(smoothstep(0.2, 0.8, uSnow)).mul(0.85);
+    c.rgb.assign(mix(c.rgb, vec3(0.78, 0.8, 0.84), cover));
+  });
+  return c;
+})();
 addPort(/^christmas-tree$/, (node, legacy) => {
   node.vertexColors = false; // the colour node multiplies the vertex colour in itself
   node.colorNode = (legacy as THREE.MeshLambertMaterial).map ? festiveBoughs : festiveBoards;
   node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow);
+  lampLit(node);
+});
+addPort(/^market-(stall|goods)$/, (node, legacy) => {
+  node.vertexColors = false;
+  node.colorNode = stallColor;
+  const boost = legacy.customProgramCacheKey() === 'market-goods' ? GOODS_GLOW : 1;
+  node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow).mul(boost);
   lampLit(node);
 });
 

@@ -1,0 +1,9 @@
+$imagegen
+Asset: texture sheet for a real-time 3D game, square image divided into a 2x2 grid of four equal square panels with no gaps or borders between them
+Request: each panel is a photographic front elevation, straight on, of the back wall of a wooden Christmas market stall 2.5 m wide and 1.4 m high, stocked on two long wooden shelves and with goods hung on the dark-stained plank wall
+Panel 1 (top left): Czech gingerbread: iced hearts on red ribbons, honey cakes, gingerbread houses, cellophane bags with bows
+Panel 2 (top right): hot drinks: stacked ceramic mugs, bottles of mulled wine and medovina, a copper kettle, jars of spices
+Panel 3 (bottom left): hand-blown glass tree ornaments in boxes and hanging, red, gold, silver, blue
+Panel 4 (bottom right): wooden toys, beeswax candles, straw stars, knitted wool caps
+Look: warm interior light from above, realistic, natural clutter, every panel filled edge to edge with the wall and goods
+Constraints: no people, no price tags, no readable text or logos, no frame, no counter in front, orthographic

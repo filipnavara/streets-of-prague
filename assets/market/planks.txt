@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless tileable texture for a real-time 3D game, square, one image
+Request: weathered vertical spruce boards of a wooden Christmas market hut, seen straight on, filling the whole frame edge to edge
+Look: photographic texture scan; flat even overcast light, no cast shadows, no vignette; dark walnut-brown wood stain worn lighter on the edges, visible grain, a few small knots, faint grey weathering streaks; exactly 6 vertical tongue-and-groove boards across the frame, each the same width, with a narrow dark shadow gap between boards; board seams parallel to the left and right edges so the image tiles horizontally; grain continuous top to bottom so it tiles vertically
+Constraints: orthographic, no perspective, no text, no nails heads in rows, no frame, no border, no objects
