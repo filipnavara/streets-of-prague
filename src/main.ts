@@ -42,6 +42,7 @@ import { LifeSize } from './lifesize.ts';
 import { BuildingDepth } from './buildingDepth.ts';
 import { CompileQueue, type ModelCompiler } from './modelWarmup.ts';
 import { Traffic, trafficWanted, roadLoad, type TrafficAgent } from './traffic.ts';
+import { MarketCustomers } from './marketCustomers.ts';
 import { StopWaiting, busStanding, tramStanding, funicularStops, funicularStanding, type WaitStop } from './stopWaiting.ts';
 import { Tours } from './tours.ts';
 import { roadHint } from './roadLevels.ts';
@@ -964,6 +965,16 @@ async function main() {
     share: () => {
       const h = (clock.t % 86400) / 3600;
       return clamp((h - 8.5) / 1.5, 0, 1) * clamp((20 - h) / 1.5, 0, 1) * (weather.now.rain > 0.5 ? 0.4 : 1) * graphics.crowd;
+    },
+  });
+  // Customers at the Christmas markets' stalls (src/marketCustomers.ts): in the festive
+  // weeks, from ten till ten, fewer in heavy rain and on lower graphics settings.
+  const marketCustomers = new MarketCustomers({
+    crowd: () => crowd!, markets: () => world.christmasTrees, offscreen, rng: seeded,
+    near: (x, y) => Math.hypot(x - camPos.x, y + camPos.z) < viewRadius() + 60,
+    share: () => {
+      const h = (clock.t % 86400) / 3600;
+      return season.festive * clamp((h - 9.5) / 1, 0, 1) * clamp((22 - h) / 1, 0, 1) * (weather.now.rain > 0.5 ? 0.5 : 1) * graphics.crowd;
     },
   });
   const busTimetables = new Map<number, BusDepartures | null>();
@@ -2790,6 +2801,7 @@ async function main() {
     for (const c of movers) if (c.speed > 5) threats.push(c);
     for (const c of cops) if (c.speed > 5) threats.push(c);
     stopWaiting.update(dt);
+    marketCustomers.update(dt);
     tours.update(dt);
     crowd.update(dt, threats, carsOnly, (x, y) => !offscreen(x, y),
       gaitActive && !testkit?.eyes?.third && !walker.flight && walker.z < .5 && walker.perch < .4 ? walker : undefined);
@@ -4310,7 +4322,7 @@ async function main() {
     steps: (x, y, r) => world.stepEdgesNear(x, y, r), ground: (x, y) => world.terrainAt(x, y), levelAt: (x, y, l) => world.levelAt(x, y, l),
     streets: drive, countryside: () => !!world.country?.box, place: () => $('district').textContent || null, taxi,
     builtMap: (x, y) => !pastMap(x, y) && world.available.has(world.keyAt(x, y)),
-    grid, boats, ferries, metro, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, tours, busStops, tramStops, busDoorKey,
+    grid, boats, ferries, metro, pid, inspector, wallet, police, health, clock, fires, brigade, ambulances, refuse, hurtNearest, switchBeacon, traffic, crowd, rng: seeded, bags, stopWaiting, marketCustomers, tours, busStops, tramStops, busDoorKey,
     missions, satnav, standing: repute, cannon: (on) => { cannonHeld = on; }, tram: { ride, list: () => trams.list, clearRun: (vehicle) => {
       const mid = vehicle.parts[1];
       if (!world.tileAt(mid.x, mid.y)?.drawn) return false;

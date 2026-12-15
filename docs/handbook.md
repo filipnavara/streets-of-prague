@@ -761,13 +761,16 @@ dark the lights glow and warm the paving round the tree. The exact spots and hei
 are estimates, since the city moves the trees a little every year; more trees go in the `TREES`
 list at the top of that file.
 
-Each tree has its Christmas market: two rows of four to six wooden stalls facing each
-other, across the tree or, on Václavské náměstí, running down the square from it
-(`src/christmasMarket.ts`, the `stalls` of a tree in `TREES`). Snow lies on their roofs
-and on the boughs. A stall is a plank hut 3 m wide with its gable to the
-customers, an open counter, shelves of wares, a red board roof edged with bulbs and a star.
-They are solid, and after dark they are lit from inside and by the street lamps. The
-markets are held there every Advent; the number of stalls and where each stands are made up.
+Each tree has its Christmas market: two rows of three to six wooden stalls beside it
+(`src/christmasMarket.ts`, the `stalls` of a tree in `TREES`), set clear of the square's
+footpaths so that passers-by and tour groups keep their ways; on the Old Town Square and
+Václavské náměstí a path runs between the two rows. A stall is a plank hut 3 m wide with
+its gable to the customers, an open counter, shelves of wares, a red board roof edged
+with bulbs and a star. They are solid, after dark they are lit from inside and by the
+street lamps, and snow lies on their roofs and on the tree's boughs. From ten in the
+morning till ten at night passers-by stop at the counters for half a minute or so and
+walk on (`src/marketCustomers.ts`), more of them at the busier squares. The markets are
+held there every Advent; the number of stalls and where each stands are made up.
 
 All year, about a third of the main roads' arm lamp posts fly a banner (`src/lampBanners.ts`):
 a 0.75 × 2.2 m cloth on two rods, standing out from the pole towards the road so that it

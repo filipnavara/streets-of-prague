@@ -224,6 +224,10 @@ in compass degrees (0 north, 90 east), speeds in km/h.
   `t.tour(name, then)` starts one at a sight in view and returns its id, `t.sights(r, from)`
   says how far each sight is from the paths (and, `from` a sight, the walk to it),
   `t.endTours()` ends them all, `t.toursEnded()` counts why tours ended. Scenario `tour-group`.
+- Christmas markets (`src/marketCustomers.ts`, from 26 November to 6 January: `t.season('12-15')`):
+  `t.markets()` lists those trading near the view (`stalls`, `spots`, and the `people` at
+  the counters, each with `at`: whether they've reached theirs). A market in the way of a
+  footpath stops tours: after moving stalls (`TREES` in `src/christmasTree.ts`) run `tour-group`.
 - Jobs (`src/missions.ts`): `t.job()` says what is on (`idle`, `offer`, `on`), the job, its
   step and objective, seconds left, pay, where it wants you, seconds out of the vehicle
   (`out`), the last outcome and the books (`done`, `failed`, `earned`, `rep`).

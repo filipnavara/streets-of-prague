@@ -25,6 +25,7 @@ import type { Refuse } from './refuse.ts';
 import type { Pedestrian } from './people.ts';
 import type { StopWaiting, StopKind } from './stopWaiting.ts';
 import type { Tours } from './tours.ts';
+import type { MarketCustomers } from './marketCustomers.ts';
 import type { BusStops } from './busstops.ts';
 import type { Traffic } from './traffic.ts';
 import type { TramBody } from './trams.ts';
@@ -135,7 +136,7 @@ interface Game {
   viewRadius: () => number;
   offscreen: (x: number, y: number) => boolean;
   canvas: HTMLElement; fov: number;
-  stopWaiting: StopWaiting; tours: Tours; busStops: BusStops; tramStops: { signs: { x: number; y: number; shown: boolean; mesh: StopSign | null }[] }; busDoorKey: () => void;
+  stopWaiting: StopWaiting; marketCustomers: MarketCustomers; tours: Tours; busStops: BusStops; tramStops: { signs: { x: number; y: number; shown: boolean; mesh: StopSign | null }[] }; busDoorKey: () => void;
   wallet: Wallet; police: Police; health: Health; clock: Clock; fires: Fires; brigade: Brigade; ambulances: Ambulances; refuse: Refuse; traffic: Traffic; crowd: { people: { state: string; x: number; y: number; pace: number }[] }; hurtNearest: (grave?: boolean) => Pedestrian | null; switchBeacon: (c: Car) => void;
   weather: { set: (k: Kind | 'auto') => void; kind: () => string };
   season: { set: (when: string | number) => void; date: () => string };
@@ -772,6 +773,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       g.busStops.due(s, 10, g.clock.t);
       return s.name;
     },
+    // The Christmas markets trading near the view (src/marketCustomers.ts): how many stalls
+    // each has, how many people stand at them and whether each has reached the counter.
+    markets() { return g.marketCustomers.report(); },
     // Tour groups about (src/tours.ts): where each guide is, at or on the way to which sight,
     // and which way (compass degrees) the group is from the guide.
     tours() {

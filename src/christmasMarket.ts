@@ -9,7 +9,8 @@ import type { Grid } from './map/geo.ts';
 
 // Metres east and north of the tree, and the compass direction the counter faces.
 export type Stall = [east: number, north: number, facing: number];
-const W = 3, D = 2.2, WALL = 2.25, RIDGE = 3.05, SILL = .95, HEAD = 2, OVER = .22, PORCH = .6;
+export const STALL_DEPTH = 2.2;
+const W = 3, D = STALL_DEPTH, WALL = 2.25, RIDGE = 3.05, SILL = .95, HEAD = 2, OVER = .22, PORCH = .6;
 const WARES = ['#b3251e', '#e9e2d0', '#c99a2a', '#7a4a22', '#2f6b3a', '#d9d2c0', '#8c1d2a'];
 
 // A geometry in one flat colour, as the tree's solid parts are (position, normal, colour).
