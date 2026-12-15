@@ -80,6 +80,21 @@ class Crossings(unittest.TestCase):
         _, profiles = structures.solve([way], approach, {})
         self.assertAlmostEqual(profiles[0][1][0], 180.)
 
+    def test_bridge_descends_to_portal_across_short_link(self):
+        def approach(x, y, **kwargs):
+            return np.where(x > 3, 195., np.where(x < -40, 183., 180.))
+
+        bridge = dict(id=1, nodes=[1, 2], grade=[True, True], kind="bridge", hw="trunk",
+                      pts=[(-42., 0.), (-1., 0.)], w=7, layer=1)
+        bore = dict(id=2, nodes=[3, 4], grade=[True, False], kind="tunnel", hw="trunk",
+                    pts=[(0., 0.), (40., 0.)], w=7, layer=-1)
+        decks = {(x, 0): np.array([185.]) for x in range(-42, 0)}
+        _, (ramp, tunnel) = structures.solve([bridge, bore], approach, decks)
+        self.assertAlmostEqual(ramp[1][-1], tunnel[1][0])
+        self.assertTrue(np.all(np.diff(ramp[1]) < 0))
+        bore["pts"] = [(0., 0.), (0., 40.)]
+        self.assertFalse(list(structures.portal_approaches([bridge, bore])))
+
     def test_turnout_meets_one_height(self):
         pieces = []
         for x in (0, 70):

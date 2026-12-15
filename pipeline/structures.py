@@ -556,6 +556,38 @@ def scan_end(scan, at, ahead):
     return float(b)
 
 
+def portal_approaches(ways):
+    """Bridge ends continuing straight into a road tunnel across a tiny surface link.
+
+    Looking ahead for an abutment here reads the hillside above the portal.
+    Match both position and heading, including the direction across the gap.
+    """
+    mouths = [(w, end) for w in ways if w["kind"] == "tunnel" and w.get("hw") in CAR_HW
+              for end in (0, -1) if w["grade"][end]]
+    if not mouths:
+        return
+    points = [shapely.Point(w["pts"][end]) for w, end in mouths]
+    tree = STRtree(points)
+    for w in ways:
+        if w["kind"] != "bridge" or w.get("hw") not in CAR_HW or w.get("ends_h") or w.get("cut"):
+            continue
+        for end, other in ((0, 1), (-1, -2)):
+            if not w["grade"][end]:
+                continue
+            p = np.array(w["pts"][end])
+            u = p - w["pts"][other]
+            u = u / (np.linalg.norm(u) or 1)
+            tip = shapely.Point(p)
+            candidates = tree.query(tip, predicate="dwithin", distance=3)
+            for index in sorted(candidates, key=lambda j: (tip.distance(points[j]), j)):
+                tunnel, k = mouths[index]
+                q = np.array(tunnel["pts"][k])
+                v = tunnel["pts"][1 if k == 0 else -2] - q
+                if (q - p) @ u >= .9 * np.linalg.norm(q - p) and u @ v > .95 * np.linalg.norm(v):
+                    yield w, end, tunnel["nodes"][k]
+                    break
+
+
 def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=None, foot=None, faces=()):
     """Heights along every structure way (metres above sea level), as a profile per
     way: (cumulative distance along it, heights) at its points. `ground(xs, ys)`: bare
@@ -655,6 +687,29 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
                     if i in fixed:
                         fixed[i] = max(known)
                 level.add(w["id"])
+    ramp_nodes = set()
+    for w, end, node in portal_approaches(ways):
+        i = net.key[("n", w["nodes"][end])]
+        h = fixed.get(net.key[("n", node)], np.nan)
+        if not abs(T[i] - h) < 1:
+            continue
+        fixed[i] = h
+        w.get("raised", {}).pop(end, None)
+        w["portal_approach"] = True
+        # The deck over the mouth can pull a descending ramp back uphill.
+        # Interpolate to the next junction or abutment across way splits.
+        prev = None
+        distance = 0
+        while distance < 150:
+            onward = [(j, d) for j, d in net.adj[i] if j != prev]
+            if len(onward) != 1:
+                break
+            ramp_nodes.add(i)
+            prev = i
+            i, d = onward[0]
+            distance += d
+            if i in fixed or net.kind[i] != "bridge":
+                break
     moved_to_ipr = []
     # No bridge that cars or people use drops a storey in a few metres. Where a short
     # bridge way's two ends on the ground are that far apart in height (a service way off
@@ -664,6 +719,8 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
         if w["kind"] != "bridge" or w["hw"] == "steps" or length[w["id"]] >= STEEP_LENGTH:
             continue
         ends = [net.key[("n", w["nodes"][0])], net.key[("n", w["nodes"][-1])]]
+        if w.get("portal_approach"):
+            continue
         # (A way for people on foot can be that steep: stairs the map calls a footway.)
         if all(i in fixed for i in ends) and w["hw"] in ON_FOOT and abs(fixed[ends[0]] - fixed[ends[1]]) <= STAIRS_MAX * max(length[w["id"]], 1):
             continue
@@ -727,7 +784,7 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
     # and a flight pinned to one of them drags everything it joins.)
     on_stairs = {i for i, nb in enumerate(net.adj) if nb and all((i, j) in net.soft for j, _ in nb)}
     for i in np.nonzero(kind == "bridge")[0]:
-        if i in fixed or np.isnan(net.h[i]) or i in on_stairs:
+        if i in fixed or np.isnan(net.h[i]) or i in on_stairs or i in ramp_nodes:
             continue
         z = deck_at(decks, *net.xy[i], net.h[i] + 2.0, below=6.0, above=4.0)
         if not np.isnan(z) and not (wet[i] and z < T[i] + room[i] - 0.5):
@@ -2024,6 +2081,12 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
                 # down where it is the nearest way (Barrandovský most's links: the outline over
                 # a street 688 m² → 416 m² in a window, 18 November 2026).
                 def beside_deck(k, inside):
+                    # A descending branch entirely inside the outline can
+                    # diverge from its neighbour by a storey before the mouth.
+                    # Keep the outline on the connected road all the way down.
+                    if (ways[k].get("portal_approach") and poly.covers(lines[k])
+                            and any(set(ways[k]["nodes"]) & set(ways[j]["nodes"]) for j in on)):
+                        return True
                     near = False
                     for f in np.linspace(0, 1, max(2, int(inside.length / 5) + 1)):
                         p = inside.interpolate(f, normalized=True)
