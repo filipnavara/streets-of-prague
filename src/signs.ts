@@ -77,15 +77,25 @@ function motorbike(c: Ctx, x: number, y: number, w: number, colour: string) {
   c.restore();
 }
 // An arrow from (x, y) up `len`, then bent by `turn` (-1 left, 1 right, 0 straight on).
+// An arrow from (x, y) up, `len` long and `wid` wide; with `turn` (-1 left, 1 right) its
+// shaft bends round in a curve above the middle and runs out sideways to its head, as on
+// C 4b, C 4c and B 21a, B 21b.
 function arrow(c: Ctx, x: number, y: number, len: number, wid: number, turn: number, colour: string) {
-  c.save(); c.strokeStyle = c.fillStyle = colour; c.lineWidth = wid; c.lineJoin = 'miter';
-  const bend = turn ? len * .55 : len - wid * 1.6;
-  c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - bend);
-  let tx = x, ty = y - bend, dx = 0, dy = -1;
-  if (turn) { tx = x + turn * len * .45; ty = y - bend; c.lineTo(tx - turn * wid * 1.4, ty); dx = turn; dy = 0; }
+  c.save(); c.strokeStyle = c.fillStyle = colour; c.lineWidth = wid; c.lineJoin = 'round'; c.lineCap = 'butt';
+  const s = wid * 1.6, long = s * 1.6; // the head's half width and length
+  let tx = x, ty = y - len, dx = 0, dy = -1;
+  c.beginPath(); c.moveTo(x, y);
+  if (turn) {
+    const top = y - len * .62, r = wid * 1.1;
+    tx = x + turn * len * .72; ty = top; dx = turn; dy = 0;
+    c.lineTo(x, top + r);
+    c.arcTo(x, top, x + turn * r, top, r);
+    c.lineTo(tx - turn * long * .9, top);
+  } else c.lineTo(x, ty + long * .9);
   c.stroke();
-  const hx = tx + dx * wid * .2, hy = ty + dy * wid * .2, s = wid * 1.6;
-  c.beginPath(); c.moveTo(hx + dx * s, hy + dy * s); c.lineTo(hx - dy * s - dx * s * .6, hy + dx * s - dy * s * .6); c.lineTo(hx + dy * s - dx * s * .6, hy - dx * s - dy * s * .6); c.fill();
+  // The head, its tip at (tx, ty).
+  const bx = tx - dx * long, by = ty - dy * long;
+  c.beginPath(); c.moveTo(tx, ty); c.lineTo(bx - dy * s, by + dx * s); c.lineTo(bx + dy * s, by - dx * s); c.fill();
   c.restore();
 }
 function slash(c: Ctx, r: number, colour: string, width: number) {
@@ -168,11 +178,11 @@ function drawFace(c: Ctx, name: string, w: number, h: number, s: number) {
   }
   if (name === 'no left turn' || name === 'no right turn') {
     const t = name === 'no left turn' ? -1 : 1;
-    prohibition(); arrow(c, -t * R * .2, R * .55, R * 1.1, R * .17, t, BLACK);
+    prohibition(); arrow(c, -t * R * .3, R * .55, R * 1.05, R * .17, t, BLACK);
     slash(c, R, RED, R * .2); return;
   }
   if (name === 'ahead only') { disc(BLUE); arrow(c, 0, R * .66, R * 1.3, R * .22, 0, WHITE); return; }
-  if (name === 'left only' || name === 'right only') { const t = name === 'left only' ? -1 : 1; disc(BLUE); arrow(c, -t * R * .22, R * .62, R * 1.2, R * .22, t, WHITE); return; }
+  if (name === 'left only' || name === 'right only') { const t = name === 'left only' ? -1 : 1; disc(BLUE); arrow(c, -t * R * .32, R * .62, R * 1.15, R * .22, t, WHITE); return; }
   if (name === 'roundabout') {
     // C 1: three arrows chasing each other anticlockwise.
     disc(BLUE); c.save(); c.strokeStyle = c.fillStyle = WHITE; c.lineWidth = R * .15;
