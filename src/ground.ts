@@ -495,6 +495,7 @@ let terraceOutlines: Polygons = []; // (the water's among them)
 let terraceSides: ReturnType<typeof stepSides> = null;
 let stepIndex: TerrainStepIndex | null = null;
 let groundBox: Bounds | null = null;
+let forkTips: Point2[] | undefined;
 let steepCells: ReturnType<typeof steepGround> = null;
 let abutments: Bounds[] | undefined;
 let roadBoxes: Bounds[] | null = null;
@@ -777,12 +778,18 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
     const road = !afloat && (roadBoxes || refineRaster)
       ? (i: number, j: number, d2: number) => refineRoad(pos, i, j, d2) || !!refineRaster?.(i, j, d2) : null;
     let refine = road, max = groundMax;
-    if (flatMax > groundMax || ((steepCells || abutments) && !afloat)) {
+    if (flatMax > groundMax || ((steepCells || abutments || forkTips) && !afloat)) {
       // Longer edges, split where the ground bends (the road surfaces' finer spacing too).
       const bends = bender(pos), fine2 = groundMax * groundMax;
       const steep = !afloat && steepCells?.near;
       const bankFine = groundMax > 2 ? 2 : 1;
       refine = (i, j, d2) => {
+        // The street and underlying terrain bend together around the wall end.
+        // Keep both meshes within half a metre here to avoid exposed wedges.
+        if (forkTips && !afloat && d2 > 0.25) {
+          const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
+          for (const [u, v] of forkTips) if ((u - x) ** 2 + (v - y) ** 2 < 3.5 ** 2) return true;
+        }
         if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
         // A short abutment can rise a full storey in one metre on
         // previously flat ground. Check the fitted edge here even
@@ -904,6 +911,12 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       (abutments ??= []).push([p.x - w, p.y - h, p.x + w, p.y + h]);
     }
     // A recovered cutting can be steep even where the input was flat.
+    for (const run of tin?.fit?.banks?.runs ?? []) {
+      if (!run[0].graded) continue;
+      for (const { x, y } of [run[0], run[run.length - 1]]) {
+        (forkTips ??= []).push([x, y]);
+      }
+    }
     for (const p of tin?.fit?.deckJoints ?? []) {
       const r = Math.max(p.left,p.right)+5;
       (abutments ??= []).push([p.x-r,p.y-r,p.x+r,p.y+r]);
@@ -924,7 +937,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     }
     // (Not with the trial's roads drawn from a picture, ?roadraster: they have no outline to step down at.)
     kerbField = height && !rasterRoads ? kerbs : null;
-    try { return build(); } finally { abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
+    try { return build(); } finally { forkTips = undefined; abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
   };
   if (!levels) return { layers: stepped(() => layers(d, { box, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges, buildings, parkingZones, kerbPaint, arrows, rasterRoads })), masks: [] };
   let T = height || (() => 0);

@@ -447,6 +447,8 @@ test('extend a measured bank at a split-level fork whose junction is in the next
   };
   const wall = infer();
   assert.ok(wall.length >= 18);
+  // Carry the face into the narrowing verge, stopping before either lane.
+  assert.ok(wall[0].x >= 32 && wall[0].x <= 34);
   for (const p of wall) {
     assert.ok(p.graded && p.y > 35 && p.y < 38);
     close(p.lo, 200);

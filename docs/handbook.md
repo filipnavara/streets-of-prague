@@ -437,6 +437,8 @@ existing steep bank can supply the line of a retaining wall. Trace the
 fork from its shared junction, even across a tile edge, and keep the
 wall inside the tile with room for both carriageways. Fit the wall
 after the road profile so the lower street cannot flatten its upper edge.
+At the ends, taper the upper surface more gradually than the lower one
+and refine both ground layers within 3.5 m to keep the asphalt continuous.
 
 After the last full mesh assembly, run
 `uv run --project pipeline python pipeline/road_grades.py praha` on the

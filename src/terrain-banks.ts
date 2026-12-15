@@ -601,7 +601,7 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
             if (t >= 0 && t <= 1 && d > 0) gap = Math.min(gap, d);
           }
           if (
-            gap < half + branch.width / 2 - 0.8 ||
+            gap < half + branch.width / 2 - 1.25 ||
             gap > half + branch.width / 2 + 5 ||
             !inside(a, b) ||
             !inside(a + dx * gap, b + dy * gap)
@@ -816,7 +816,7 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
     const s = raised || (side === false && high(x, y)) ? 'hi' : 'lo';
     const target = a[s] + (b[s] - a[s]) * t - ref;
     const d = Math.sqrt(dist2);
-    const along = a.graded ? Math.min(start + t, end - 1 - t) / 3.5
+    const along = a.graded ? Math.min(start + t, end - 1 - t) / (s === 'lo' ? 3.5 : 7)
       : s === 'hi' ? 1 : Math.min(start + t, end - t) / 2;
     const blend = Math.min(1, (REACH - d) / .6, along);
     return h + (target - h) * blend;
