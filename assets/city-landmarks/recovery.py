@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import bartolomejska
+import hospital_elevations as elevations
 import hospital_fronts as hospital
 import numpy as np
 import pankrac
@@ -62,35 +63,37 @@ class Entrance:
         d = ImageDraw.Draw(sign)
         d.text((240, 32), self.label.upper(), anchor="mm", font=font, fill=ink)
         images["entrance-sign"] = sign
-        hospital.details(self.name, images, font)
-        for i in range(4):
-            im = Image.new("RGB", (84, 128))
-            d = ImageDraw.Draw(im)
-            for y in range(128):
-                c = int(20 * (1 - y / 128) + 10 * math.cos(i * 1.9))
-                d.line((0, y, 83, y), (57 + c, 77 + c, 86 + c))
-            frame = (207, 207, 191)
-            d.rectangle((0, 0, 83, 127), outline=frame, width=4)
-            d.rectangle((39, 1, 44, 126), fill=frame)
-            d.rectangle((0, 36, 83, 41), fill=frame)
-            if not self.modern:
-                for y in (67, 97):
-                    d.line((0, y, 83, y), frame, width=2)
-            images[f"pane{i}"] = im
-        im = Image.new("RGB", (96, 160), (42, 71, 79))
-        d = ImageDraw.Draw(im)
-        for y in range(0, 160, 20):
-            d.rectangle((0, y, 95, y + 18), (58 + y // 6, 82 + y // 7, 91 + y // 7))
-        d.rectangle((0, 90, 95, 96), (183, 204, 208))
-        d.rectangle((0, 0, 95, 159), outline=(58, 65, 66), width=5)
-        images["entry-glass"] = im
         if self.name in bartolomejska.FRONTS:
+            for i in range(4):
+                im = Image.new("RGB", (84, 128))
+                d = ImageDraw.Draw(im)
+                for y in range(128):
+                    c = int(20 * (1 - y / 128) + 10 * math.cos(i * 1.9))
+                    d.line((0, y, 83, y), (57 + c, 77 + c, 86 + c))
+                frame = (207, 207, 191)
+                d.rectangle((0, 0, 83, 127), outline=frame, width=4)
+                d.rectangle((39, 1, 44, 126), fill=frame)
+                d.rectangle((0, 36, 83, 41), fill=frame)
+                if not self.modern:
+                    for y in (67, 97):
+                        d.line((0, y, 83, y), frame, width=2)
+                images[f"pane{i}"] = im
+            im = Image.new("RGB", (96, 160), (42, 71, 79))
+            d = ImageDraw.Draw(im)
+            for y in range(0, 160, 20):
+                d.rectangle((0, y, 95, y + 18), (58 + y // 6, 82 + y // 7, 91 + y // 7))
+            d.rectangle((0, 90, 95, 96), (183, 204, 208))
+            d.rectangle((0, 0, 95, 159), outline=(58, 65, 66), width=5)
+            images["entry-glass"] = im
             return bartolomejska.atlas(images, font, self.colour, self.name)
+        hospital.details(self.name, images, font)
+        elevations.textures(self.name, images, font)
         return Atlas(
             1024,
             images,
             {
                 **COLORS,
+                **elevations.COLOURS,
                 "render": self.colour,
                 "oak-frame": (107, 65, 41),
                 "pharmacy": (21, 142, 68),
@@ -130,6 +133,10 @@ class Entrance:
                 for i in range(-3, 4):
                     f.ledge(x + i * 0.79, -0.23, 0.783, 0.32, self.setback + 0.45, "carving")
             hospital.entrance(f, x, self.name)
+            if self.name == "vinohrady-hospital":
+                return
+        if elevations.elevation(f, x, self.name, index, ident, entry):
+            return
         if width > 1.5 and high - low > 2.25:
             # One set of floor levels across the separate wings and sloping street.
             clearance = {"motol": 8.4, "na-homolce": 6.4, "uvn": 5.4}.get(self.name, 4.25)

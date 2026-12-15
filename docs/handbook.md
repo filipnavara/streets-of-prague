@@ -2625,7 +2625,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   At Pankrác, `pankrac.py` places the entrance on the long Soudní wing
   (135647) and adds the low fences along the mapped footpath. The adjoining
   building (136697) is part of the same model.
-  The eight hospital frontages are built in `hospital_fronts.py`. VFN uses the
+  `hospital_fronts.py` builds the eight hospital entrances and gates.
+  `hospital_elevations.py` sets the window spacing, wall finishes and signs
+  on the surveyed street façades. Heights are relative to the pavement at
+  each exit. VFN uses the
   pedestrian door beside the vehicle gate on U Nemocnice, Vinohrady the gate
   beside the Šrobárova lodge and Bulovka the south entrance of Building 3.
   At Thomayerova the pedestrian lane runs through the right opening when

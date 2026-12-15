@@ -1,19 +1,21 @@
 """Entrance details in wall coordinates. The Krč gate spans the public drive."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 from craft import rect, rod
 from masonry import Plane, arch
-from PIL import Image, ImageDraw
-from shapely.geometry import Polygon
+from PIL import Image, ImageDraw, ImageFont
+from shapely import union_all
+from shapely.geometry import Polygon, box
 
 # Sign background and lettering, width of the recess, number of glazed leaves.
 FRONTS = {
     "vfn": ((219, 218, 206), (51, 56, 60), 2.62, 2),
-    "na-frantisku": ((82, 76, 69), (251, 209, 102), 3.5, 2),
+    "na-frantisku": ((82, 76, 69), (251, 209, 102), 3.5, 4),
     "motol": ((31, 79, 148), (255, 255, 255), 10.8, 8),
-    "vinohrady-hospital": ((47, 56, 51), (255, 246, 211), 5.45, 5),
+    "vinohrady-hospital": ((47, 56, 51), (255, 246, 211), 1.75, 1),
     "bulovka": ((19, 82, 147), (253, 252, 239), 3.6, 4),
     "thomayerova": ((241, 238, 222), (42, 71, 107), 0, 0),
     "na-homolce": ((49, 53, 56), (231, 231, 222), 9.35, 8),
@@ -25,11 +27,11 @@ def details(name, images, font):
     if name == "na-frantisku":
         door = Image.new("RGB", (144, 256), (85, 48, 30))
         d = ImageDraw.Draw(door)
-        for y, h in [(12, 134), (155, 86)]:
-            for i, c in [(0, "#492a1c"), (4, "#bf8754"), (8, "#613827")]:
-                d.rectangle((12 + i, y + i, 132 - i, y + h - i), outline=c, width=3)
-        for r, c in [(48, "#462b1f"), (44, "#bf925d"), (39, "#30464e")]:
-            d.regular_polygon((72, 78, r), 6, fill=c)
+        for y in (10, 92, 174):
+            for i, c in [(0, "#40231a"), (4, "#9f6b49"), (9, "#542d1f")]:
+                d.rectangle((10 + i, y + i, 134 - i, y + 73 - i), outline=c, width=3)
+            for r, c in [(29, "#40251d"), (24, "#a07149"), (21, "#283339")]:
+                d.regular_polygon((72, y + 36, r), 8, fill=c)
         images["oak"] = door
     if name == "thomayerova":
         im = Image.new("RGB", (128, 128), "#ebe8d8")
@@ -57,6 +59,37 @@ def details(name, images, font):
             images["wayfinding"] = im
 
 
+def iron_letters(f, x):
+    # Cut the letter outlines out of the sky like the open iron arch at Šrobárova.
+    font = ImageFont.truetype(
+        str(Path(__file__).resolve().parents[2] / "trailer/media/DMSans-Medium.ttf"), 36
+    )
+    for title, width, base, rise in [
+        ("FAKULTNÍ NEMOCNICE", 6.53, 4.76, 1.53),
+        ("KRÁLOVSKÉ VINOHRADY", 4.54, 4.42, 0),
+    ]:
+        l, t, r, b = font.getbbox(title)
+        im = Image.new("1", (r - l, b - t))
+        ImageDraw.Draw(im).text((-l, -t), title, font=font, fill=1)
+        runs = []
+        for j, row in enumerate(np.array(im, dtype=int)):
+            for a, c in np.flatnonzero(np.diff(np.pad(row, 1))).reshape(-1, 2):
+                runs.append(box(a, im.height - j - 1, c, im.height - j))
+        shapes = union_all(runs).buffer(0.55).buffer(-0.55).simplify(0.72)
+
+        def curve(ring, width=width, base=base, rise=rise, pixels=im.width):
+            u, v = np.asarray(ring.coords).T
+            u = (u / pixels - 0.5) * width
+            return np.column_stack((x + u, base + rise * (1 - (2 * u / width) ** 2) + v * width / pixels))
+
+        for letter in shapes.geoms:
+            outline = Polygon(curve(letter.exterior), [curve(h) for h in letter.interiors])
+            f.fill(outline, "iron", 0.22)
+            for ring in [outline.exterior, *outline.interiors]:
+                pts = np.array(ring.coords[:-1])
+                f.strip(pts, pts, 0.22, 0.186, "iron")
+
+
 def entrance(f, x, name):
     _, _, w, n = FRONTS[name]
 
@@ -75,19 +108,47 @@ def entrance(f, x, name):
 
     lodge = name == "vinohrady-hospital"
     wood = name in ("vfn", "na-frantisku")
-    trim = "oak-frame" if wood else "cream" if lodge else "aluminium"
-    top = 2.84 if not lodge else 2.56
+    trim = (
+        "oak-frame" if wood else "cream" if lodge else "umber-metal" if name == "na-homolce" else "aluminium"
+    )
+    if lodge:
+        f.opening(x - 1.42, 0.97, 1.65, 2.32, trim="ivory-render", infill="pane1")
+        f.opening(x + 1.44, 0.97, 1.58, 2.32, trim="ivory-render", infill="dedication")
+        for dx in (-3.12, 0, 3.12):
+            beam(dx, 0.19, 0.52, 3.55, 0.18, "ivory-render")
+            beam(dx, 3.46, 0.75, 0.19, 0.25, "cream")
+        beam(0, -0.08, 6.98, 0.45, 0.21, "carving")
+        beam(0, 3.64, 7.23, 0.31, 0.31, "cream")
+        beam(0, 3.95, 7.39, 0.14, 0.4, "carving")
+        beam(0, 4.09, 7.45, 0.09, 0.43, "lead")
+        for side in (-1, 1):
+            beam(3.12 * side, 4.18, 0.52, 0.24, 0.31, "carving")
+            pole((3.12 * side, 4.43, 0.17), (3.12 * side, 4.55, 0.17), 0.16, "iron")
+        for a, b in zip(np.linspace(-3.48, 3.48, 33)[:-1], np.linspace(-3.48, 3.48, 33)[1:]):
+            for offset in (-0.03, 0.54):
+                pole(
+                    (a, 6.29 + offset - 1.53 * (a / 3.265) ** 2, 0.16),
+                    (b, 6.29 + offset - 1.53 * (b / 3.265) ** 2, 0.16),
+                    0.037,
+                    "iron",
+                )
+        for dx in (-2.45, 2.45):
+            pole((dx, 4.16, 0.16), (dx, 5.40, 0.16), 0.04, "iron")
+        for z in (4.39, 4.77):
+            pole((-2.5, z, 0.16), (2.5, z, 0.16), 0.026, "iron")
+        iron_letters(f, x)
+        f.finish("butter-render")
+        return
+    top = 2.75 if name == "na-homolce" else 2.84
     cut = arch(x, 0.12, w, top - 0.12, "square")
     if not f.shape.covers(Polygon(cut)):
         raise ValueError(f"{name}: opening outside survey wall")
     f.cuts.append(Polygon(cut))
-    depth = -0.22 if lodge else -0.72 if wood else -0.49
+    depth = -0.72 if wood else -0.49
     f.strip(cut, cut, 0, depth, "sandstone" if wood else "fascia")
     for j in range(n):
         dx = (j + 0.5 - n / 2) * w / n
-        sill = 0.94 if lodge else 0.12
-        if sill > 0.12:
-            beam(dx, 0.12, w / n, 0.82, 0.04, "render", depth)
+        sill = 0.12
         panel(dx, sill, w / n, top - sill, depth, "oak" if name == "na-frantisku" else "entry-glass")
         beam(dx - w / n / 2, sill, 0.077, top - sill, depth + 0.09, trim, depth)
     beam(w / 2, 0.12, 0.08, top - 0.12, depth + 0.09, trim, depth)
@@ -101,13 +162,18 @@ def entrance(f, x, name):
         for side in (-1, 1):
             dx = side * 2.35
             beam(dx, 0.01, 0.95, 0.46, 1.09, "granite")
-            pole((dx, 0.47, 0.68), (dx, 3.55, 0.68), 0.34, "sandstone")
+            beam(dx, 0.46, 0.66, 3.11, 2.88, "pink-stone", 2.22)
+            beam(dx, 0.02, 0.94, 0.46, 3.05, "carving", 2.08)
+            beam(dx, 0.45, 0.76, 2.95, 0.28, "pink-stone")
             for z, width in [(0.47, 0.84), (3.27, 0.82), (3.42, 1.02)]:
-                beam(dx, z, width, 0.15, 1.16, "carving")
+                beam(dx, z, width, 0.15, 2.55 + width / 2, "pink-stone", 2.55 - width / 2)
         beam(0, 2.84, 3.5, 0.75, 0.03, "sandstone")
-        sign(3.57, 6.12, 0.64, 1.34)
-        beam(0, 4.21, 6.44, 0.21, 1.53, "carving")
-        beam(0, 4.42, 6.53, 0.08, 1.58, "lead")
+        beam(0, 3.49, 6.06, 0.71, 3.05, "pink-stone")
+        sign(3.54, 5.55, 0.6, 3.075)
+        for dx in np.arange(-2.87, 3.01, 0.36):
+            beam(dx, 4.15, 0.17, 0.19, 3.21, "carving", 2.94)
+        beam(0, 4.33, 6.44, 0.21, 3.26, "carving")
+        beam(0, 4.54, 6.53, 0.08, 3.31, "lead")
     elif name == "vfn":
         # The taller gate to the right of the pedestrian door has an iron grille.
         f.opening(x + 4.32, 0.08, 3.54, 4.52, frame=0.15, trim="cream", depth=0.46, infill="recess")
@@ -115,56 +181,49 @@ def entrance(f, x, name):
             pole((u, 0.15, -0.15), (u, 4.34, -0.15), 0.027, "iron")
         for z in (0.36, 1.9, 3.86):
             beam(4.32, z, 3.32, 0.07, -0.09, "iron", -0.19)
-        sign(2.94, 3.85, 0.61, 0.09)
-        beam(-2.31, 2.95, 0.22, 0.85, 0.16, "pharmacy")
-        beam(-2.31, 3.26, 0.84, 0.22, 0.17, "pharmacy")
-        beam(-1.78, 2.44, 0.45, 0.27, 0.09, "tile")
-    elif lodge:
-        beam(0, 2.65, 7.36, 0.18, 0.88, "cream")
-        beam(0, 3.92, 7.48, 0.26, 0.56, "lead")
-        panel(-2.23, 3.04, 1.66, 0.53, 0.04, "wayfinding")
-
-        # Curved iron sign above the roof, with individually supported letters on the arc.
-        def height(u):
-            return 4.52 + 1.1 * (1 - (u / 4.2) ** 2)
-
-        for i in range(32):
-            a, b = [(k / 32 - 0.5) * 8.4 for k in (i, i + 1)]
-            for dz in (0, 0.81):
-                pole((a, height(a) + dz, 0.16), (b, height(b) + dz, 0.16), 0.046, "iron")
-            f.mesh.face(
-                f.lift(
-                    [
-                        [a + x, height(a)],
-                        [b + x, height(b)],
-                        [b + x, height(b) + 0.81],
-                        [a + x, height(a) + 0.81],
-                    ],
-                    0.16,
-                ),
-                "entrance-sign",
-                [(i / 32, 1), ((i + 1) / 32, 1), ((i + 1) / 32, 0), (i / 32, 0)],
-            )
-        for dx in np.arange(-3.6, 3.61, 0.6):
-            pole((dx, 4.16, 0.16), (dx, height(dx), 0.16), 0.039, "iron")
+        sign(2.91, 2.35, 1.48, 0.105)
+        beam(-1.85, 3.02, 0.92, 1.36, 0.1, "cream")
+        beam(-1.85, 3.21, 0.22, 0.82, 0.16, "pharmacy")
+        beam(-1.85, 3.51, 0.76, 0.22, 0.17, "pharmacy")
+        panel(-1.8, 2.53, 0.39, 0.29, 0.12, "address")
+        panel(-7.12, 4.19, 7.65, 0.79, 0.06, "tablet")
+        for u in np.arange(2.94, 5.9, 0.37):
+            for z in (1.12, 3.14):
+                f.relief(
+                    np.array([[x + u - 0.16, z], [x + u, z + 0.33], [x + u + 0.16, z], [x + u, z - 0.33]]),
+                    -0.065,
+                    "iron",
+                    -0.14,
+                )
     elif name == "motol":
-        beam(0, 3.06, 15, 0.36, 3.25, "cream")
-        sign(3.42, 14.95, 1.09, 3.25)
-        for dx in (-6.83, -3.18, 3.18, 6.83):
-            for i in range(12):
-                beam(dx, i * 0.255, 0.53, 0.25, 2.88, "aluminium" if i % 4 else "accent", 2.32)
-        for dx in range(-6, 7, 2):
-            beam(dx, 3.01, 1.24, 0.05, 2.27, "cream", 1.82)
+        beam(0, 3.04, 13.63, 0.19, 3.06, "blue-metal")
+        sign(3.23, 13.67, 0.88, 3.09)
+        for dx in (-6.55, -3.18, 3.18, 6.55):
+            pole((dx, 0, 2.74), (dx, 3.08, 2.74), 0.112, "accent")
+            pole((dx, 2.09, 2.74), (dx, 3.11, 0.34), 0.067, "blue-metal")
+        for dx in np.arange(-6.3, 6.4, 1.39):
+            beam(dx, 2.94, 0.085, 0.12, 3.08, "accent")
+        for dx in (-4.2, 0, 4.2):
+            beam(dx, 2.91, 1.21, 0.10, 1.98, "cream", 1.58)
         panel(0, 2.37, 2.1, 0.65, 0.06, "wayfinding")
-    elif name == "na-homolce":
-        beam(0, 2.86, 10.76, 0.91, 2.37, "accent")
-        sign(2.94, 8.2, 0.73, 2.39)
         for side in (-1, 1):
-            pole((side * 4.86, 0, 1.91), (side * 4.86, 2.86, 1.91), 0.19, "aluminium")
-            beam(side * 3.31, 0.04, 2, 0.48, 1.72, "granite", 0.84)
-            for i in range(6):
-                dx = side * (2.54 + 0.31 * i)
-                pole((dx, 0.51, 1.24), (dx, 0.76 + 0.12 * math.sin(i * 4), 1.24), 0.24, "foliage")
+            beam(5.96 * side, 0.06, 1.05, 2.98, 0.29, "blue-metal")
+            for z in np.arange(0.15, 3, 0.26):
+                beam(5.96 * side, z, 1.08, 0.031, 0.31, "accent")
+    elif name == "na-homolce":
+        beam(0, 2.79, 10.87, 1.05, 0.12, "umber-metal")
+        for dx in np.arange(-5.3, 5.4, 0.15):
+            beam(dx, 2.81, 0.044, 1.02, 0.16, "fascia")
+        panel(-1.94, 2.91, 0.79, 0.79, 0.18, "monogram")
+        panel(0.34, 2.87, 3.55, 0.9, 0.18, "entrance-sign")
+        for side in (-1, 1):
+            beam(side * 2.39, 0.01, 0.51, 2.77, 0.165, "white-metal")
+            beam(side * 4.86, 0.01, 0.21, 2.77, 0.16, "umber-metal")
+            beam(side * 3.48, 0.04, 2.43, 0.43, 1.82, "granite", 0.94)
+            beam(side * 3.48, 0.47, 2.31, 0.07, 1.76, "recess", 0.99)
+            for i in range(7):
+                dx = side * (2.55 + 0.31 * i)
+                pole((dx, 0.5, 1.35), (dx, 0.65 + 0.07 * np.cos(i * 4), 1.35), 0.22, "foliage")
     elif name == "uvn":
         for side in (-1, 1):
             pole((side * 3.29, 0, 1.82), (side * 3.29, 3.05, 1.82), 0.14, "cream")
@@ -180,27 +239,50 @@ def entrance(f, x, name):
                 ],
                 "aluminium",
             )
-        sign(2.86, 5.7, 0.54, 0.24)
-        panel(3.59, 1.45, 1.55, 0.76, 0.16, "wayfinding")
+            if i % 4 == 0:
+                pole((a, za, 0.13), (a, za, 2.34), 0.055, "white-metal")
+        sign(2.85, 5.2, 0.47, 0.23)
+        panel(-3.75, 1.61, 0.91, 0.91, 0.11, "number")
+        panel(3.96, 2.25, 1.87, 0.4, 0.11, "urgent")
+        for i, key in enumerate(["CH2", "CH1"]):
+            panel(3.48 + i * 0.96, 1.54, 0.9, 0.6, 0.11, key)
+        for side in (-1, 1):
+            for i in range(12):
+                dx = side * (4.4 + i * 0.44)
+                beam(dx, 0.05, 0.47, 0.67 + 0.07 * np.sin(i * 2), 1.27, "foliage", 0.49)
     elif name == "bulovka":
-        for z in (3.18, 7.33, 11.48, 15.63):
+        for z in (3.18, 10.2, 13.71, 17.22):
             beam(0, z, 7.42, 0.24, 1.32, "carving")
-            beam(0, z + 0.24, 7.42, 0.58, 1.32, "render", 1.14)
-            beam(0, z + 0.82, 7.48, 0.06, 1.37, "lead", 1.12)
+            beam(0, z + 0.24, 7.42, 0.48, 1.32, "ochre-render", 1.14)
+            beam(0, z + 0.72, 7.48, 0.06, 1.37, "lead", 1.12)
             for dx in (-3.62, 3.62):
                 beam(dx, z + 0.24, 0.17, 0.58, 1.23, "render")
-        panel(2.21, 1.8, 0.56, 0.45, 0.04, "wayfinding")
+        for side in (-1, 1):
+            beam(1.98 * side, 0.01, 0.38, 3.16, 0.29, "ochre-render")
+            for z in (3.04, 10.06, 13.57, 17.08):
+                beam(2.6 * side, z, 0.69, 0.1, 1.18, "cream", 0.92)
+        panel(2.53, 1.8, 0.46, 0.46, 0.04, "wayfinding")
 
 
 def wicket(f):
     """Šrobárova pedestrian gate immediately west of the lodge."""
     a, low, b, high = f.shape.bounds
     f.finish("recess")
+    f.ledge(b - 0.18, 0.01, 0.47, 3.09, 0.38, "cream")
+    f.mesh.face(f.lift(arch(b - 0.18, 2.27, 0.33, 0.23, "square"), 0.4), "address")
+    for dx in np.arange(a + 0.19, b - 0.55, 0.29):
+        for z in (0.64, 1.84):
+            for side in (-1, 1):
+                rod(
+                    f.mesh,
+                    *f.lift([[dx - 0.135, z - side * 0.22], [dx + 0.135, z + side * 0.22]], 0.135),
+                    0.021,
+                    "iron",
+                )
     for x in np.linspace(a + 0.06, b - 0.06, 14):
         rod(f.mesh, *f.lift([[x, low], [x, high - 0.12]], 0.08), 0.024, "iron")
     for z in (0.21, 1.22, 2.41):
         f.ledge((a + b) / 2, z, b - a, 0.08, 0.105, "iron")
-    f.ledge(b, 0.01, 0.34, 3.44, 0.29, "cream")
 
 
 def terrace(m, front):
@@ -231,7 +313,7 @@ def gate(m, front):
         x = mid + dx
         for y in (front + 0.47, (front + back) / 2, back - 0.47):
             walls.append([rect(x, y, 0.94, 0.94).tolist()])
-            m.box(x - 0.47, y - 0.47, x + 0.47, y + 0.47, -0.24, 6.62, "brick")
+            m.box(x - 0.47, y - 0.47, x + 0.47, y + 0.47, -0.24, 6.62, "straw-brick")
             m.box(x - 0.49, y - 0.49, x + 0.49, y + 0.49, -0.12, 0.32, "granite")
     m.box(mid - 8, front, mid + 8, back, 6.62, 8.42, "roof-green")
     # box() caps only the top. The soffit is visible from all three lanes.
@@ -254,6 +336,17 @@ def gate(m, front):
         f.ledge(cx, 8.24, 16.4, 0.18, 0.32, "carving")
         f.ledge(cx, 8.38, 1.65, 1.62, 0.19, "lead")
         f.mesh.face(f.lift(arch(cx, 8.41, 1.57, 1.56, "square"), 0.21), "emblem")
+    for side in (-1, 1):
+        x = mid + side * 9.82
+        rod(m, (x, 3, 3.38), (x, 1.64, 12.16), 0.055, "aluminium")
+        pts = [
+            (x, 1.83, 10.91),
+            (x + side * 1.65, 1.48, 10.48),
+            (x + side * 1.65, 1.34, 11.49),
+            (x, 1.66, 11.95),
+        ]
+        m.face(pts, "hospital-flag")
+        m.face(pts[::-1], "hospital-flag")
     return {
         "walkingFloor": {
             "pavement": [[rect(mid, (front + back) / 2, 16, back - front + 0.6).tolist()]],
