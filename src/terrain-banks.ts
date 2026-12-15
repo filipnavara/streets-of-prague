@@ -54,10 +54,21 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
       for (let j = bottom; j <= top; j++) cells.fill(1, j * cols + lo, j * cols + hi + 1);
     }
   }
+  // The fit moves the bend from the path into the lawn. Mark that strip
+  // separately so grass and the base layer both follow the new slope.
+  for (const p of m.fit?.sections ?? []) {
+    if (!p.bankRise || p.bankRise < .15) continue;
+    const i = Math.floor((p.x - p.dy * (p.left + 1) - x0) / CELL);
+    const j = Math.floor((p.y + p.dx * (p.left + 1) - y0) / CELL);
+    cells ??= new Uint8Array(cols * rows);
+    for (let row = Math.max(0, j - 1); row <= Math.min(rows - 1, j + 1); row++) {
+      if (i >= -1 && i <= cols) cells.fill(2, row * cols + Math.max(0, i - 1), row * cols + Math.min(cols, i + 2));
+    }
+  }
   if (!cells) return null;
-  const near = (x: number, y: number) => {
+  const near = (x: number, y: number, minimum = 1) => {
     const i = Math.floor((x - x0) / CELL), j = Math.floor((y - y0) / CELL);
-    return i >= 0 && j >= 0 && i < cols && j < rows && cells[j * cols + i] !== 0;
+    return i >= 0 && j >= 0 && i < cols && j < rows && cells[j * cols + i] >= minimum;
   };
   return { near, cells, cols };
 }
@@ -66,7 +77,8 @@ type Read = (x: number, y: number, side?: number | boolean) => number;
 interface Way { pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
   roadGrades?: StreetGrade[];
-  areas?: {water?: Terrace['polys']};
+  areas?: Record<string, Terrace['polys'] | undefined>;
+  roads?: Record<string, Terrace['polys'] | undefined>;
   deckRails?: {level: number; pts: Point2[]; cut?: boolean}[];
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
   pathBridges?: { pts: Point2[]; ends: number[] }[];

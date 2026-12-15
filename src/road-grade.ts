@@ -1,6 +1,7 @@
 // Some surveys continue the hillside straight through the asphalt. Recover
 // the road from its inner lanes, independently of the fall towards either
 // kerb. Work in metres above sea level so tile workers can reuse the fit.
+import { lawnSections, type PavementTile } from './map/lawnPavement.ts';
 import { onPolygons, type Polygons, type Bounds, type Point2 } from './map/geo.ts';
 import { segDist, type RawStreetEdge } from './network.ts';
 import { heightSampler, WATER } from './terrain.ts';
@@ -38,7 +39,7 @@ function stations(pts: Point2[], [x0, y0, x1, y1]: Bounds) {
   return { out, length };
 }
 
-interface Roads {
+interface Roads extends PavementTile {
   drive?: Way[]; walk?: Way[]; rails?: (Way & {kind?: string})[];
   terraces?: { polys: Polygons }[];
   structures?: { kind: string; level?: number; polys?: Polygons }[];
@@ -861,7 +862,7 @@ export function roadJoints(tile: Roads, box: Bounds, raw: Read, lattice: Read, r
 // longitudinal reference and blend overlapping sections at bends.
 export interface RoadSection {
   x: number; y: number; dx: number; dy: number; left: number; right: number;
-  z: number; slope: number; grade: number; rough: boolean; steady?: boolean; underpass?: boolean; dip?: boolean; shoulder?: boolean; rail?: boolean; crossing?: boolean; shared?: boolean;
+  z: number; slope: number; grade: number; rough: boolean; bankRise?: number; steady?: boolean; underpass?: boolean; dip?: boolean; shoulder?: boolean; rail?: boolean; crossing?: boolean; shared?: boolean;
 }
 
 export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, lattice?: Read) {
@@ -1095,7 +1096,7 @@ export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, 
       sections.push({ x, y, dx, dy, z: target, grade, slope: cross, left, right, rough, steady });
     }
   }
-  sections.push(...active);
+  sections.push(...active, ...lawnSections(tile, box, read, ref));
   return sections.length ? sections : undefined;
 }
 
@@ -1103,8 +1104,12 @@ export function withRoadSections(raw: Read, sections: RoadSection[] | undefined,
   if (!sections) return raw;
   const cells = new Map<number, RoadSection[]>(), cell = (x: number) => Math.floor(x / 8);
   for (const p of sections) {
-    const radius = Math.max(p.left, p.right) + (p.rail ? 11 : 7);
-    for (let i = cell(p.x - radius); i <= cell(p.x + radius); i++) for (let j = cell(p.y - radius); j <= cell(p.y + radius); j++) {
+    if (p.bankRise === 0) continue; // Level pavement only needs trunk clearance.
+    // Pavement coverage extends only to the left of the surveyed edge.
+    const mid = p.bankRise ? (p.left + 2.5) / 2 : 0;
+    const x = p.x - mid * p.dy, y = p.y + mid * p.dx;
+    const radius = mid ? Math.hypot(mid, 3) : Math.max(p.left, p.right) + (p.rail ? 11 : 7);
+    for (let i = cell(x - radius); i <= cell(x + radius); i++) for (let j = cell(y - radius); j <= cell(y + radius); j++) {
       const k = i * 65536 + j;
       if (!cells.has(k)) cells.set(k, []);
       cells.get(k)!.push(p);
@@ -1124,6 +1129,16 @@ export function withRoadSections(raw: Read, sections: RoadSection[] | undefined,
       const offset = v * p.dx - u * p.dy, extra = Math.max(offset - p.left, -offset - p.right);
       if (extra >= (p.rail ? 10 : 2.5)) continue;
       const delta = p.z - ref + d * p.grade + offset * p.slope - h;
+      if (p.bankRise) {
+        if (side || offset <= 0 || Math.abs(d) >= 3) continue;
+        const strength = ease(offset / .7) * ease((2.5 - extra) / 2.2) * ease(edge / 3)
+          * ease((3 - Math.abs(d)) / 2) * ease((1.6 - Math.abs(delta)) / .6);
+        const w = strength * Math.exp(-d*d/3);
+        correction += delta * w;
+        weights += w;
+        peak = Math.max(peak, strength);
+        continue;
+      }
       if (p.shared) {
         // The two halves of a bridge pad can carry different terrace
         // labels. Align both near the road, leaving the level below alone.

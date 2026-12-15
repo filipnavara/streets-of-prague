@@ -821,6 +821,9 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
           const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
           for (const [u, v] of forkTips) if ((u - x) ** 2 + (v - y) ** 2 < 3.5 ** 2) return true;
         }
+        if (steep && d2 <= fine2 && d2 > .5 ** 2 && steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2, 2)) {
+          return bends(i, j, true, .04);
+        }
         if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
         if (!afloat && d2 > .5 ** 2 && nearRoad(pos, i, j) && bends(i, j, 'shoulder')) return true;
         // A short abutment can rise a full storey in one metre on

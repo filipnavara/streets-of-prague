@@ -1,3 +1,4 @@
+import { clearLawnKerb } from './map/lawnPavement.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
@@ -1955,6 +1956,7 @@ export class TileWorld {
         repairWallGaps(tin, t, sample, this.ref);
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
+        if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
         if (tin.fit.portals.length || tin.fit.deckJoints?.length) {
           const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals), ...jointAprons(tin.fit.deckJoints ?? [], t.box, t.drive)];

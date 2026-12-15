@@ -1774,6 +1774,10 @@ The metro ride uses its overhead cutaway camera.
   writes depth again just 1.5 cm below the surface. This hides grass and buried
   trunks behind the pavement without clipping the paint. Tree grates need paving
   under their corners and edge centres within 3 cm of the fitted plane.
+  Along straight streets with surveyed paving backed by grass, the game keeps
+  an uphill bank off the footway by carrying the street grade across the paving
+  with a 1.5% fall towards the road. It also sets trunks clear of the lawn edge
+  where the survey places them against the kerb (`src/map/lawnPavement.ts`).
   From the street there is a sky (`src/webgpu/dome.ts`, the scene's background while the
   horizon can be in view; the free camera gets it tilted past 25°): blue overhead paling to
   the horizon, the sun where it really stands or the moon, stars on a clear night, and
