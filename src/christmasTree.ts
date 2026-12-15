@@ -59,6 +59,8 @@ const POOL = .7;              // how far the lights' glow reaches over the pavin
 const shown = new Set<THREE.Mesh>();
 const lit = new Set<THREE.MeshBasicMaterial>();
 const pools = new Set<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
+// (The strings in the street trees: unlit they are wire among the twigs, so only drawn after dark.)
+const strings = new Set<THREE.Mesh>();
 let atlas: THREE.Texture | null = null;
 
 export function placeChristmasTrees([w0, s0, e0, n0]: [number, number, number, number]): ChristmasTree[] {
@@ -249,10 +251,21 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
   const body = solids(H, r), all = market.solid.length ? mergeGeometries([body, ...market.solid]) : body;
   if (all !== body) for (const g of [body, ...market.solid]) g.dispose();
   const solid = new THREE.Mesh(all, festiveLit(new THREE.MeshLambertMaterial({ vertexColors: true })));
-  const bulbs = new THREE.Mesh(lights(H, r, [...market.bulbs, ...(trees && tree.lit ? crownLights(tree, foot, trees, r) : [])]), new THREE.MeshBasicMaterial({ color: DAY }));
-  const glow = pool(tree, ground, market.glow), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow];
-  const on = () => { lit.add(bulbs.material); pools.add(glow); for (const m of meshes) shown.add(m); };
-  const off = () => { lit.delete(bulbs.material); pools.delete(glow); for (const m of meshes) shown.delete(m); };
+  const bulbs = new THREE.Mesh(lights(H, r, market.bulbs), new THREE.MeshBasicMaterial({ color: DAY }));
+  const crowns = trees && tree.lit ? crownLights(tree, foot, trees, r) : [];
+  const strung = crowns.length ? new THREE.Mesh(mergeGeometries(crowns), new THREE.MeshBasicMaterial({ color: DAY })) : null;
+  for (const g of crowns) g.dispose();
+  const glow = pool(tree, ground, market.glow), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow, ...(strung ? [strung] : [])];
+  const on = () => {
+    lit.add(bulbs.material); pools.add(glow);
+    if (strung) { lit.add(strung.material as THREE.MeshBasicMaterial); strings.add(strung); }
+    for (const m of meshes) shown.add(m);
+  };
+  const off = () => {
+    lit.delete(bulbs.material); pools.delete(glow);
+    if (strung) { lit.delete(strung.material as THREE.MeshBasicMaterial); strings.delete(strung); }
+    for (const m of meshes) shown.delete(m);
+  };
   for (const m of meshes) {
     m.name = 'Christmas tree'; m.visible = false;
     if (m !== glow) m.position.set(tree.x, foot, -tree.y);
@@ -288,5 +301,5 @@ export function showChristmasTrees(festive: boolean, night: number) {
   for (const m of lit) m.color.copy(DAY).lerp(NIGHT, dark);
   FESTIVE_GLOW.value = .07 * dark;
   for (const m of pools) m.material.color.setScalar(.13 * dark);
-  for (const m of shown) m.visible = festive && (!pools.has(m as never) || dark > 0);
+  for (const m of shown) m.visible = festive && ((!pools.has(m as never) && !strings.has(m)) || dark > 0);
 }
