@@ -1,5 +1,7 @@
 // Ground cover shared by foot contacts and street lawn placement.
 import { onPolygons, signedArea, type Bounds, type Point2, type Polygons } from './geo.ts';
+import { KERB_WIDTH } from '../kerbDrop.ts';
+import { segDist } from '../network.ts';
 import { PITCH_LOOKS } from './pitches.ts';
 
 export type Footing = 'hard' | 'grass' | 'gravel' | 'snow';
@@ -68,6 +70,23 @@ export function frontagePaving(solids: Polygons, roads: Areas, box: Bounds): Pol
 }
 
 export function footSurfaces(areas: Areas, roads: Areas, solids?: Polygons) {
+  // Road polygons end at the vertical face. The stone cap lies outside them,
+  // including inside islands. Keep horizontal edges too, even across a band seam.
+  const kerbs = new Map<number, [Point2, Point2][]>();
+  for (const polys of [roads.road, roads.sett, roads.trambed, areas.parking]) {
+    for (const rings of polys ?? []) for (const ring of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i+1)%ring.length];
+        const lo = Math.floor((Math.min(a[1],b[1])-KERB_WIDTH)/BAND);
+        const hi = Math.floor((Math.max(a[1],b[1])+KERB_WIDTH)/BAND);
+        for (let row = lo; row <= hi; row++) {
+          let line = kerbs.get(row);
+          if (!line) { line = []; kerbs.set(row, line); }
+          line.push([a,b]);
+        }
+      }
+    }
+  }
   const bands = new Map<number, { outer: BandRing; holes: BandRing[]; sound: Footing }[]>();
   function add(source: Areas, keys: string, sound: Footing) {
     const polys = keys.split(' ').flatMap((k) => source[k] ?? []);
@@ -107,6 +126,13 @@ export function footSurfaces(areas: Areas, roads: Areas, solids?: Polygons) {
     area: for (const { outer, holes, sound } of group) {
       if (!contains(outer, x, y, band)) continue;
       for (const hole of holes) if (contains(hole, x, y, band)) continue area;
+      if (sound === 'grass') {
+        const edges = kerbs.get(band);
+        if (edges) for (const [a,b] of edges) {
+          if (x < Math.min(a[0],b[0])-KERB_WIDTH || x > Math.max(a[0],b[0])+KERB_WIDTH) continue;
+          if (segDist(x,y,a,b) <= KERB_WIDTH) return 'hard';
+        }
+      }
       return sound;
     }
     return 'hard';

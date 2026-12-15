@@ -2105,6 +2105,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   The IPR ground footprints exclude grass even where the lawn outline overlaps
   the building. A street running within 1.15 m along a wall gets a strip of paving
   that reaches under recessed doors (`frontagePaving` in `src/map/footing.ts`).
+  The 30 cm granite top and the street face share the same height
+  samples as the road edge. Each cap is level across its width. Grass placement and foot contacts
+  count that width as stone, including around traffic islands.
   Cut granite blocks follow the bends of the kerb,
   with narrow joints across it. On High and Ultra, in first and third person, the kerbs, stone
   steps and tram rails are lit as though they had depth (`kerbHeight`, `stairHeight` and

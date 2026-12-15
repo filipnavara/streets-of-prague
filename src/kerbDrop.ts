@@ -11,6 +11,7 @@
 // own with no step in them.
 import type { Bounds, Point2, Polygons } from './map/geo.ts';
 
+export const KERB_WIDTH = 0.3; // m
 export const KERB_HEIGHT = 0.12; // m
 const RES = 4; // cells a metre
 const JOIN_NEAR = 1.5, JOIN_FAR = 24; // m from a bridge or tunnel: level with it, a full kerb

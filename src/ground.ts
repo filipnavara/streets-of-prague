@@ -27,7 +27,7 @@ import { PITCH_LOOKS } from './map/pitches.ts';
 import { coverGeometry } from './map/utility.ts';
 import type { UtilityMark } from './map/utility.ts';
 import type { StationTracks } from './stationTracks.ts';
-import { KERB_HEIGHT, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
+import { KERB_HEIGHT, KERB_WIDTH, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, PAINT_ON_SETTS, layMosaic, layingAngles } from './laying.ts';
@@ -102,8 +102,7 @@ type GroundGeometry = GroundLayer['geometry'];
 
 // A kerb: how wide its line of granite is, and how far either side of the carriageway's
 // edge is looked at to tell whether it has one (m).
-const KERB_WIDTH = 0.3, KERB_REACH = 0.6, GUTTER_WIDTH = 1.1;
-const KERB_PIECE = 4; // m: the longest piece of a kerb's face, so it follows the ground
+const KERB_REACH = 0.6, GUTTER_WIDTH = 1.1;
 // How dark the street's wear is at most (the shade layer's own), and of that how much the
 // gutter takes at the kerb (the soft shade goes by the square of it).
 const WEAR_SHADE = 0.42, GUTTER_PEAK = 0.9;
@@ -255,12 +254,37 @@ const kerbRibbon = (lines: Point2[][], width: number) => surfaceRibbon(lines, [[
 // the face has a second side: seen from the pavement it shows as more of the granite's
 // top, over the strip of gutter the kerb would hide.
 function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
+  if (groundHeight && kerbField) return raisedKerbs(lines, right, groundHeight, (x,y) => kerbDepth(x,y,STREET));
   const top = joinRibbons([surfaceRibbon(lines.filter((_, k) => right[k]), [[0, KERB_WIDTH]], false), surfaceRibbon(lines.filter((_, k) => !right[k]), [[-KERB_WIDTH, 0]], false)]);
-  const topAt = arrisDistance(top.position, lines);
-  const H = groundHeight;
-  if (!H || !kerbField) return { ...top, kerbAt: topAt };
+  return { ...top, kerbAt: arrisDistance(top.position, lines) };
+}
+
+// The two faces must meet at exactly the same samples. Draping the top separately
+// exposes the lawn between the chords of the face and the finer terrain triangles.
+function kerbSamples(line: Point2[]) {
+  // Follow the same midpoint splits as the asphalt triangles at the foot.
+  const xyz = line.flatMap(([x,y]) => [x,0,-y]);
+  const { refine, max } = groundRefinement(xyz, null);
+  const pts = [line[0]];
+  function edge(i: number, j: number, pass: number) {
+    const x = xyz[i*3], z = xyz[i*3+2], u = xyz[j*3], v = xyz[j*3+2];
+    const d2 = (u-x)**2 + (v-z)**2;
+    if (pass < 12 && (d2 > max*max || refine?.(i,j,d2))) {
+      const m = xyz.length/3;
+      xyz.push((x+u)/2,0,(z+v)/2);
+      edge(i,m,pass+1);
+      edge(m,j,pass+1);
+    } else pts.push([u,-v]);
+  }
+  for (let j = 1; j < line.length; j++) edge(j-1,j,0);
+  return pts;
+}
+
+export function raisedKerbs(lines: Point2[][], right: boolean[], H: (x:number,y:number) => number, depth: (x:number,y:number) => number): GroundGeometry {
   const pos: number[] = [], nor: number[] = [], idx: number[] = [], coord: number[] = [], face: number[] = [];
-  for (const [k, pts] of lines.entries()) {
+  for (const [k, line] of lines.entries()) {
+    const pts = kerbSamples(line);
+    const back = offsetLine(pts, right[k] ? KERB_WIDTH : -KERB_WIDTH);
     const dx0 = pts[1][0] - pts[0][0], dy0 = pts[1][1] - pts[0][1];
     let along = (pts[0][0] * dx0 + pts[0][1] * dy0) / (Math.hypot(dx0, dy0) || 1); // (as surfaceRibbon counts it: the joints run on down the face)
     for (let j = 0; j < pts.length - 1; j++) {
@@ -268,35 +292,38 @@ function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
       if (len < 1e-6) continue;
       // Towards the carriageway (in the mesh's x, z).
       const out = right[k] ? -1 : 1, nx = (dy / len) * out, nz = (dx / len) * out;
-      const n = Math.max(1, Math.ceil(len / KERB_PIECE));
-      for (let i = 0; i < n; i++) {
-        const p = [a[0] + dx * (i / n), a[1] + dy * (i / n)], q = [a[0] + dx * ((i + 1) / n), a[1] + dy * ((i + 1) / n)];
-        const dp = kerbDepth(p[0], p[1], STREET), dq = kerbDepth(q[0], q[1], STREET);
-        if (dp < 0.005 && dq < 0.005) continue;
-        const hp = H(p[0], p[1]), hq = H(q[0], q[1]), sp = along + (len * i) / n, sq = along + (len * (i + 1)) / n;
-        // The face as the street sees it, lit as a wall; then the same again as the
-        // pavement sees it, lit as the top.
-        for (const front of [true, false]) {
-          const base = pos.length / 3;
-          pos.push(p[0], hp - dp, -p[1], q[0], hq - dq, -q[1], q[0], hq, -q[1], p[0], hp, -p[1]);
-          for (let v = 0; v < 4; v++) nor.push(...(front ? [nx, 0, nz] : [0, 1, 0]));
-          coord.push(sp, sq, sq, sp);
-          // (Down the face; the pavement's view of it, more of the top, back from the edge.)
-          face.push(...(front ? [-dp, -dq, 0, 0] : [dp, dq, 0, 0]));
-          // (Low p, low q, high q is anticlockwise seen from the right of p → q.)
-          if (front !== right[k]) idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-          else idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
-        }
+      const p = a, q = b, sp = along, sq = along + len;
+      along = sq;
+      const dp = depth(...p), dq = depth(...q), hp = H(...p), hq = H(...q);
+      // Level across each stone, following the street grade along its length.
+      const top = pos.length / 3;
+      for (const [pt, rear, h, s] of [[p,back[j],hp,sp],[q,back[j+1],hq,sq]] as const) {
+        pos.push(pt[0],h,-pt[1], rear[0],h,-rear[1]);
+        nor.push(0,1,0, 0,1,0);
+        coord.push(s,s);
+        face.push(0,KERB_WIDTH);
       }
-      along += len;
+      if (right[k]) idx.push(top,top+1,top+2, top+1,top+3,top+2);
+      else idx.push(top,top+2,top+1, top+1,top+2,top+3);
+      if (dp < 0.005 && dq < 0.005) continue;
+      // The face as the street sees it, lit as a wall; then the same again as the
+      // pavement sees it, lit as the top.
+      for (const front of [true, false]) {
+        const base = pos.length / 3;
+        pos.push(p[0], hp - dp, -p[1], q[0], hq - dq, -q[1], q[0], hq, -q[1], p[0], hp, -p[1]);
+        for (let v = 0; v < 4; v++) nor.push(...(front ? [nx, 0, nz] : [0, 1, 0]));
+        coord.push(sp, sq, sq, sp);
+        // (Down the face; the pavement's view of it, more of the top, back from the edge.)
+        face.push(...(front ? [-dp, -dq, 0, 0] : [dp, dq, 0, 0]));
+        // (Low p, low q, high q is anticlockwise seen from the right of p → q.)
+        if (front !== right[k]) idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        else idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+      }
     }
   }
-  const at = top.position.length / 3;
   return {
-    position: new Float32Array([...top.position, ...pos]), normal: new Float32Array([...top.normal, ...nor]),
-    index: new Uint32Array([...top.index, ...idx.map((i) => i + at)]),
-    trackCoord: new Float32Array([...(top.trackCoord ?? new Float32Array(at)), ...coord]),
-    kerbAt: new Float32Array([...topAt, ...face]),
+    position: new Float32Array(pos), normal: new Float32Array(nor), index: new Uint32Array(idx),
+    trackCoord: new Float32Array(coord), kerbAt: new Float32Array(face),
   };
 }
 // How far each vertex of a kerb's top is from the nearest kerb line (the stone's street edge),
@@ -835,6 +862,47 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
   };
 }
 
+function groundRefinement(pos: number[], raster: RoadRaster | null) {
+  const refineRaster = raster ? refineRasterRoad(pos, raster, groundHeight!, sideOf) : null;
+  const road = !afloat && (roadBoxes || refineRaster)
+    ? (i: number, j: number, d2: number) => (d2 > ROAD_FINE * ROAD_FINE && nearRoad(pos, i, j)) || !!refineRaster?.(i, j, d2) : null;
+  let refine = road, max = groundMax;
+  if (flatMax > groundMax || ((steepCells || abutments || finePoints) && !afloat)) {
+    // Longer edges, split where the ground bends (the road surfaces' finer spacing too).
+    const bends = bender(pos), fine2 = groundMax * groundMax;
+    const steep = !afloat && steepCells?.near;
+    const bankFine = groundMax > 2 ? 2 : 1;
+    refine = (i, j, d2) => {
+      // The street and underlying terrain bend together around the wall end.
+      // Keep both meshes within half a metre here to avoid exposed wedges.
+      if (finePoints && !afloat && d2 > 0.25) {
+        const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
+        for (const [u, v] of finePoints) if ((u - x) ** 2 + (v - y) ** 2 < 3.5 ** 2) return true;
+      }
+      if (steep && d2 <= fine2 && d2 > .5 ** 2 && steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2, 2)) {
+        return bends(i, j, true, .04);
+      }
+      if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
+      if (!afloat && d2 > .5 ** 2 && nearRoad(pos, i, j) && bends(i, j, 'shoulder')) return true;
+      // A short abutment can rise a full storey in one metre on
+      // previously flat ground. Check the fitted edge here even
+      // when there was no steep triangle in the original survey.
+      if (abutments && !afloat && d2 > bankFine * bankFine / 4) {
+        const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
+        for (const [x0, y0, x1, y1] of abutments)
+          if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return bends(i, j, true);
+      }
+      // Where a bank cuts through a short edge, one more split
+      // keeps pavement from spanning the drop. Reserve the extra
+      // vertices for errors over 30 cm at the finest spacing.
+      if (!steep || d2 <= bankFine * bankFine / 4) return false;
+      return steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2) && bends(i, j, true, d2 <= 1 ? .3 : .12);
+    };
+    max = Math.max(flatMax, groundMax);
+  }
+  return { refine, max };
+}
+
 function finish(pos: number[], idx: number[], extra: number[] | null = null, raster: RoadRaster | null = null): GroundGeometry {
   // Wind every triangle to face up, so lighting never sees a back face.
   for (let t = 0; t < idx.length; t += 3) {
@@ -844,43 +912,7 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
   }
   if (groundHeight) {
     let side: number[] | null = null;
-    const refineRaster = raster ? refineRasterRoad(pos, raster, groundHeight, sideOf) : null;
-    const road = !afloat && (roadBoxes || refineRaster)
-      ? (i: number, j: number, d2: number) => (d2 > ROAD_FINE * ROAD_FINE && nearRoad(pos, i, j)) || !!refineRaster?.(i, j, d2) : null;
-    let refine = road, max = groundMax;
-    if (flatMax > groundMax || ((steepCells || abutments || finePoints) && !afloat)) {
-      // Longer edges, split where the ground bends (the road surfaces' finer spacing too).
-      const bends = bender(pos), fine2 = groundMax * groundMax;
-      const steep = !afloat && steepCells?.near;
-      const bankFine = groundMax > 2 ? 2 : 1;
-      refine = (i, j, d2) => {
-        // The street and underlying terrain bend together around the wall end.
-        // Keep both meshes within half a metre here to avoid exposed wedges.
-        if (finePoints && !afloat && d2 > 0.25) {
-          const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
-          for (const [u, v] of finePoints) if ((u - x) ** 2 + (v - y) ** 2 < 3.5 ** 2) return true;
-        }
-        if (steep && d2 <= fine2 && d2 > .5 ** 2 && steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2, 2)) {
-          return bends(i, j, true, .04);
-        }
-        if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
-        if (!afloat && d2 > .5 ** 2 && nearRoad(pos, i, j) && bends(i, j, 'shoulder')) return true;
-        // A short abutment can rise a full storey in one metre on
-        // previously flat ground. Check the fitted edge here even
-        // when there was no steep triangle in the original survey.
-        if (abutments && !afloat && d2 > bankFine * bankFine / 4) {
-          const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
-          for (const [x0, y0, x1, y1] of abutments)
-            if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return bends(i, j, true);
-        }
-        // Where a bank cuts through a short edge, one more split
-        // keeps pavement from spanning the drop. Reserve the extra
-        // vertices for errors over 30 cm at the finest spacing.
-        if (!steep || d2 <= bankFine * bankFine / 4) return false;
-        return steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2) && bends(i, j, true, d2 <= 1 ? .3 : .12);
-      };
-      max = Math.max(flatMax, groundMax);
-    }
+    const { refine, max } = groundRefinement(pos, raster);
     if (sideOf && !afloat) ({ pos, idx, side, extra } = cutAtSteps(pos, idx, extra, sideOf, refine, max));
     else idx = subdivide(pos, idx, extra, max, refine);
     if (groundBox) ({ pos, idx, extra, side } = conformTerrainEdges(pos, idx, extra, side, groundBox, STEP_FINE));
