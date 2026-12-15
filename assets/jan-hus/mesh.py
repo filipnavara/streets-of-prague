@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
 from landmark_colours import pack_glb
+from landmark_finishes import bake
 
 # Reference-image crop and its upper left pixel in the shared 2048 x 1024 atlas.
 PATCHES = {
@@ -131,6 +132,7 @@ class Model:
             bufferViews=views,
         )
         target = ROOT / "public/jan-hus.glb"
+        bake(doc, raw, None)
         target.write_bytes(pack_glb(doc, bytes(raw)))
         print(f"{len(indices) // 3:,} triangles, one primitive, {target.stat().st_size:,} bytes")
 

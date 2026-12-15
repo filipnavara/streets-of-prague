@@ -23,7 +23,8 @@ import { onPolygons, type Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex, TileJSON } from './contracts.ts';
 import type { StepLine } from './terrain.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
-import { cutAway } from './shading.ts';
+import { finishLandmark, landmarkFinish } from './landmarkFinish.ts';
+import { cutAway, SUN_DIR } from './shading.ts';
 import { landmarkGlass } from './landmarkGlass.ts';
 import { landmarkTube } from './surface.ts';
 
@@ -321,11 +322,13 @@ function splitTube(scene: THREE.Group, behind: number) {
 }
 
 async function load(model: { file: string; elevation: number; origin: number[]; axis: number[]; tube?: number }, index: MapIndex) {
-  const { scene } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + model.file);
+  const { scene, parser } = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + model.file);
   const { x, y, turn } = placement(model, index);
   scene.position.set(x, model.elevation - (index.iprRef ?? 180), -y);
   scene.rotation.y = turn;
   const root = scene.children[0];
+  const view = parser.json.meshes[0].extras?.finishView;
+  const finish = view === undefined ? undefined : new Uint8Array(await parser.getDependency('bufferView', view));
   if (root instanceof THREE.Mesh && root.userData.clockHands) {
     registerTowerClock(root.geometry, root.scale.x, root.userData.clockHands);
   }
@@ -349,8 +352,10 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
     const material = new THREE.MeshLambertMaterial({ map: original.map, side: original.side,
       transparent: original.transparent, opacity: original.opacity, depthWrite: !original.transparent });
     if (original.transparent) material.forceSinglePass = true;
+    landmarkFinish(mesh, finish);
     mesh.material = landmarkGlass(model.file, root.userData, mesh.geometry, material)
-      ?? cutAway(material, 'landmark-plain');
+      ?? cutAway(material, 'landmark-finish');
+    finishLandmark(material, SUN_DIR);
     mesh.castShadow = !original.transparent;
     mesh.receiveShadow = true;
     // The museum steps and pool replace the ground here. Use the same

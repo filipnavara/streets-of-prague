@@ -44,7 +44,7 @@ export class BuildingDepth {
         list = [];
         if (drawn.group) drawn.group.traverse(o => { if ((o as THREE.Mesh).isMesh) list!.push(o as THREE.Mesh); });
         else list.push(...drawn.own);
-        list = list.filter(mesh => !Array.isArray(mesh.material) && ['buildings-procedural', 'landmark-roof', 'cut-landmark-plain'].includes(mesh.material.customProgramCacheKey()));
+        list = list.filter(mesh => !Array.isArray(mesh.material) && ['buildings-procedural', 'landmark-roof', 'cut-landmark-plain', 'cut-landmark-finish'].includes(mesh.material.customProgramCacheKey()));
         this.candidates.set(drawn, list);
       }
       sources.push(...list);
@@ -52,7 +52,7 @@ export class BuildingDepth {
     for (const source of sources) {
       const material = source.material as THREE.MeshStandardMaterial;
       if (Array.isArray(material) || (source as THREE.InstancedMesh).isInstancedMesh || (source as THREE.SkinnedMesh).isSkinnedMesh
-        || Object.keys(source.geometry.morphAttributes).length || !['buildings-procedural', 'landmark-roof', 'cut-landmark-plain'].includes(material.customProgramCacheKey())
+        || Object.keys(source.geometry.morphAttributes).length || !['buildings-procedural', 'landmark-roof', 'cut-landmark-plain', 'cut-landmark-finish'].includes(material.customProgramCacheKey())
         || material.transparent || material.opacity !== 1 || material.alphaMap || material.alphaTest > 0 || material.alphaHash || material.alphaToCoverage || material.displacementMap
         || !material.colorWrite || !material.depthWrite || !material.depthTest || material.depthFunc !== THREE.LessEqualDepth) continue;
       let pair = this.pairs.get(source);

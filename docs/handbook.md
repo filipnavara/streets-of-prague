@@ -2456,6 +2456,16 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Landmarks** (so far Mánes with Šítkovská vodárenská věž, the Týn Church, the Old Town Hall with its tower, St Nicholas at Old Town Square, the Jan Hus memorial and the Marian column on the square, the National Theatre, the Rudolfinum, the Municipal House with the Powder Tower, House Okamura in Břevnov, and the Dancing House) are cut out of IPR's
   photorealistic 3D model instead: a textured mesh of the whole city from oblique aerial
   photographs (summer 2023, about 5 cm/px), published as an I3S scene layer.
+  Custom landmarks share one repeating detail texture. The red channel supplies
+  plaster and rain streaks, green supplies masonry courses, and blue supplies
+  wood grain and brushed metal. Regenerate it with
+  `uv run --project pipeline python pipeline/landmark_detail.py`.
+  During GLB export, `pipeline/landmark_finishes.py` assigns the surface family
+  from each atlas tile name and estimates local ambient occlusion from nearby
+  faces. The mesh's `extras.finishView` points to a buffer with one byte per
+  vertex (three bits for the finish, five for occlusion). Photos, lettering
+  and panes keep their own artwork. The loader projects detail in metres and
+  both renderers add angle-dependent highlights on metal.
   Custom landmark windows use the street panoramas and sky from the reflection
   shader in both WebGPU and WebGL. Modern glass gets four times the reflection
   of historic panes. The Dancing House and O2 arena keep their full-strength glass.

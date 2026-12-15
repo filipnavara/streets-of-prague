@@ -182,7 +182,10 @@ class Atlas:
 
     def uv(self, name, uv):
         x, y, w, h = self.tiles[name]
-        return (x + w * uv[0]) / 1024, (y + h * uv[1]) / 1024
+        # A clipped row at a sloping edge can collapse to one point beyond
+        # its cell. Keep even this vertex inside the assigned atlas tile.
+        u, v = (min(1, max(0, t)) for t in uv)
+        return (x + w * u) / 1024, (y + h * v) / 1024
 
 
 # ---- geometry ------------------------------------------------------------------------

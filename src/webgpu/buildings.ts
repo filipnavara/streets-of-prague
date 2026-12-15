@@ -9,6 +9,7 @@ import {
   Fn, If, Discard, uniformArray, float, int, vec2, vec3, vec4, texture, attribute, vertexColor, positionWorld, normalWorld, normalWorldGeometry, transformNormalToView, diffuseColor,
   materialColor, materialEmissive, materialReference, fract, floor, mod, dot, atan, sin, cos, mix, smoothstep, step, length, abs, max, min, clamp, normalize, dFdx, dFdy, distance, select, cross, sqrt, cameraPosition, cameraWorldMatrix, positionViewDirection, normalView, reflect, pow, uniform, renderGroup, uv,
 } from 'three/tsl';
+import { finishMap } from '../landmarkFinish.ts';
 import { passageAtlas } from '../passageMaterial.ts';
 import { facadeFinishes, shopReady, SIGN_WORDS, SHOP_ROWS, STOCK_METRES, SIGN_SLOT_STEP, STOCK_SIGNS } from '../facadeFinishes.ts';
 import { signAtlas, ATLAS, SLOT, INFO, SIGN_LEVELS, BANNERS, LET_BANNER } from '../shopSigns.ts';
@@ -1406,6 +1407,37 @@ const landmarkGlassLight = Fn(() => {
   return result;
 })();
 addPort(/^cut-landmark-glass$/, node => { node.emissiveNode = landmarkGlassLight; });
+
+// Metre-scale detail on the existing atlas, matching finishLandmark in WebGL.
+const finishTexture = texture(finishMap.value).onRenderUpdate(() => { finishTexture.value = finishMap.value; });
+const finishedLandmark = Fn(() => {
+  const surface: N = attribute('landmarkFinish', 'vec4');
+  const kind = floor(surface.z.mul(8).add(.5)).toVar();
+  const metres = surface.xy.mul(512).toVar();
+  const rate = select(kind.equal(3), vec2(.68, 1.22), select(kind.equal(4), vec2(1, .42),
+    select(kind.equal(5), vec2(.5, 2), select(kind.equal(7), vec2(.86, .64), vec2(.24)))));
+  const grain = finishTexture.sample(metres.mul(rate)).rgb.sub(.5).toVar();
+  const wear = finishTexture.sample(metres.mul(vec2(.119, .073))).r.sub(.5).toVar();
+  const finish = float(1).toVar();
+  If(kind.equal(1).or(kind.equal(6)), () => {
+    finish.addAssign(grain.r.mul(select(kind.equal(1), 1.28, .95)).add(wear.mul(.72)));
+  });
+  If(kind.equal(2).or(kind.equal(3)).or(kind.equal(7)), () => {
+    finish.addAssign(grain.g.mul(1.62).add(wear.mul(.55)));
+  });
+  If(kind.equal(4), () => { finish.addAssign(grain.b.mul(1.72).add(wear.mul(.48))); });
+  If(kind.equal(5), () => {
+    const ray = cameraWorldMatrix.mul(vec4(reflect(positionViewDirection.negate(), normalView), 0)).xyz.toVar();
+    const grazing = abs(dot(positionViewDirection, normalView)).clamp(0, 1).oneMinus().toVar();
+    finish.addAssign(grain.b.mul(.64).add(grazing.mul(grazing).mul(.48)).add(smoothstep(.05, .46, ray.y).mul(.31)));
+    finish.addAssign(smoothstep(.89, 1, dot(ray, uSunDir)).mul(1.15));
+  });
+  const shade = surface.w.mul(select(kind.equal(0), .15, .34)).oneMinus();
+  const c = vec4(materialColor as N).toVar();
+  c.rgb.mulAssign(max(.28, finish).mul(shade));
+  return c;
+})();
+addPort(/^cut-landmark-(finish|glass)$/, node => { node.colorNode = finishedLandmark; });
 
 // The same hole in the landmarks, trees and the ground's depth pass (cutAway in shading.ts).
 addPort(/^cut-/, (node, legacy) => {
