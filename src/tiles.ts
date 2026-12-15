@@ -2518,7 +2518,7 @@ export class TileWorld {
     // (With the chimneys, the stove pipes of a Christmas market's stalls, in the weeks it stands.)
     const flues = SEASON.value.w > .5 ? this.christmasTrees.flatMap((c) => c.flues && tile.grid.indexAt(c.x, c.y) >= 0 ? [...c.flues] : []) : [];
     const smoking = flues.length ? Float32Array.of(...(iprArrays?.chimneys ?? []), ...flues) : iprArrays?.chimneys;
-    const smoke = smoking ? chimneySmoke(smoking, this.scene) : null;
+    const smoke = smoking ? chimneySmoke(smoking, this.scene, flues.length / 3) : null;
     group.add(surfaces.group, ...buildings, ...tile.fixtures, ...landmarks, ...tile.furniture);
     // The signs on house fronts, moved onto the walls as drawn.
     for (const m of [tile.signs, tile.directions]) if (m) mountOnWalls(m, arraysOf);

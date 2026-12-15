@@ -43,15 +43,16 @@ function shared(scene: THREE.Scene) {
       uniform float uTime; uniform float uOn; uniform float uScale; uniform vec2 uWind;
       varying float vA;
       void main() {
-        float life = ${LIFE.toFixed(1)} * (.8 + .4 * puff.x);
+        float small = step(1.5, puff.x), own = puff.x - 2. * small; // (a small plume: chimneySmoke)
+        float life = ${LIFE.toFixed(1)} * (.8 + .4 * own) * (1. - .5 * small);
         float k = fract(uTime / life + puff.y), t = k * life;
         vec2 gust = vec2(sin(uTime * .5 + puff.x * 40. + k * 5.), cos(uTime * .4 + puff.x * 23. + k * 4.));
         vec3 p = position + vec3(uWind.x, 0., uWind.y) * t * (.35 + .65 * k) + vec3(gust.x, 0., gust.y) * .6 * k;
         p.y += ${RISE.toFixed(2)} * t * (1. - .45 * k);
         float wisp = fract(puff.y * 7.31); // each puff's own share: a plume comes in wisps
-        vA = uOn * (.5 + .5 * puff.x) * (.25 + .75 * wisp) * smoothstep(0., .12, k) * pow(1. - k, 1.5);
+        vA = uOn * (.5 + .5 * own) * (.25 + .75 * wisp) * smoothstep(0., .12, k) * pow(1. - k, 1.5);
         vec4 mvPosition = viewMatrix * vec4(p, 1.);
-        gl_PointSize = uScale * mix(.6, 3.2, sqrt(k)) * (.7 + .6 * wisp) / -mvPosition.z;
+        gl_PointSize = uScale * mix(.6, 3.2, sqrt(k)) * (.7 + .6 * wisp) * (1. - .5 * small) / -mvPosition.z;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
@@ -70,13 +71,14 @@ function shared(scene: THREE.Scene) {
 }
 
 // The smoke of a tile's chimneys: `at`, the tops of those that smoke (x, height, z each).
-export function chimneySmoke(at: Float32Array, scene: THREE.Scene): THREE.Object3D | null {
+// The last `small` of them are stove pipes: plumes half as wide that are gone in half the time.
+export function chimneySmoke(at: Float32Array, scene: THREE.Scene, small = 0): THREE.Object3D | null {
   const chimneys = at.length / 3, n = chimneys * PUFFS;
   if (!n) return null;
   const from = new Float32Array(n * 3), puff = new Float32Array(n * 2);
   const box = new THREE.Box3();
   for (let c = 0; c < chimneys; c++) {
-    const x = at[c * 3], y = at[c * 3 + 1], z = at[c * 3 + 2], own = Math.random(), phase = Math.random();
+    const x = at[c * 3], y = at[c * 3 + 1], z = at[c * 3 + 2], own = Math.random() + (c >= chimneys - small ? 2 : 0), phase = Math.random();
     box.expandByPoint(new THREE.Vector3(x, y, z));
     for (let j = 0; j < PUFFS; j++) {
       const i = c * PUFFS + j;
