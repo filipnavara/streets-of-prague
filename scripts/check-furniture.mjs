@@ -87,8 +87,12 @@ console.log('Survey parsing, deadline, abort and immutable unavailable outcome p
   const road = (x, y) => y < -3;
   const g = treeGrates([[0, 0], [30, 0], [0, 40], [-200, 0]], { lawn }, road, [-100, -100, 100, 100], () => 0);
   assert.deepEqual(g.map(s => [s.x, s.y, s.kind]), [[0, 0, KIND.treeGrate]], 'only the tree in the paving by the road: ' + JSON.stringify(g));
-  // On a slope with a kerb's step beside it, the grate lies in the pavement's plane.
-  const [tilted] = treeGrates([[0, 0]], {}, road, [-100, -100, 100, 100], (x, y) => 0.05 * x - 0.02 * y - (y > 0.5 ? 0.12 : 0));
+  // A step under one edge leaves it hanging, even when the centre is paved.
+  const plane = (x, y) => 0.05 * x - 0.02 * y;
+  assert.equal(treeGrates([[0, 0]], {}, road, box, (x, y) => plane(x, y) - (y > 0.5 ? 0.12 : 0)).length, 0);
+  assert.equal(treeGrates([[19.3, 0]], { lawn }, (x, y) => x + y > 3, box, plane).length, 0, 'rotated corner over lawn');
+  assert.equal(treeGrates([[0, -2.5]], {}, road, box, plane).length, 0, 'edge over road');
+  const [tilted] = treeGrates([[0, 0]], {}, road, box, plane);
   assert.deepEqual(tilted.slope.map(v => Math.round(v * 1000) / 1000), [0.05, -0.02]);
   const m = furnitureMatrices([tilted])[KIND.treeGrate];
   for (const [u, w] of [[0.6, 0], [0, 0.6], [-0.6, -0.6]]) {

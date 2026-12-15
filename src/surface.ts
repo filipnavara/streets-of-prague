@@ -80,6 +80,7 @@ export function groundDepthView(visible: boolean) {
 groundDepthView(false);
 const tunnelRanges = new Map<THREE.BufferGeometry, number>();
 const coarseDepth = new Set<THREE.Mesh>();
+const streetDepth = new Set<THREE.Mesh>();
 let insideTunnel = false, fromStreet = false;
 export function tunnelDepthMesh(mesh: THREE.Mesh) {
   coarseDepth.add(mesh);
@@ -92,6 +93,8 @@ export function tunnelDepthMesh(mesh: THREE.Mesh) {
 // view from above and has no steps: it lay as a slope across an underpass's mouth,
 // and the tunnel behind the opening in the wall there was a hole to the sky.
 export function tunnelEarthView(inside: boolean, street = inside) {
+  if (street !== fromStreet || inside !== insideTunnel)
+    for (const m of streetDepth) m.visible = street && !inside;
   if (street !== fromStreet) {
     fromStreet = street;
     for (const m of coarseDepth) m.visible = !street;
@@ -230,6 +233,16 @@ export class Surfaces {
         depth.position.y = -GROUND_DEPTH_DROP;
         depth.renderOrder = -3001;
         this.group.add(depth);
+        // After paving, paint and solid objects (0), but before grass and trees
+        // (1). Earlier would clip feet and recessed manhole covers. Inside a
+        // tunnel groundDepth writes earth colour, so never replay it there.
+        const cover = new THREE.Mesh(g, groundDepth);
+        cover.position.y = -0.015;
+        cover.renderOrder = 0.5;
+        cover.visible = fromStreet && !insideTunnel;
+        streetDepth.add(cover);
+        g.addEventListener('dispose', () => streetDepth.delete(cover));
+        this.group.add(cover);
       }
       if (l.wall) {
         const back = new THREE.Mesh(g, WALL_BACK);

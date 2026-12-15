@@ -604,8 +604,7 @@ const CORE = -1, BARK = -2, FOOT = -3, LITTER = -4;
 // How far below the crown's middle the ground is, in the crown's own heights: each tree's
 // goes in `yearly` in steps of STEM.step (STEM.span times its number), and the foot of the
 // trunk reaches STEM.under further, into the ground. (The same in webgpu/trees.ts.)
-// (Little further: what's up to 30 cm under the ground shows through it (surface.ts), and
-// a foot sunk deeper made the ground seem lower than it is, a tree grate to float.)
+// Keep the foot just inside the street-level depth clearance (surface.ts).
 export const STEM = { step: 1 / 128, span: 4, most: 4095, under: 0.01 };
 // Where a broadleaf crown begins, seen from the side. Its top is where the surface models
 // have it, but the crown made for the view from above filled only the top third of that

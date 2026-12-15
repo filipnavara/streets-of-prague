@@ -95,6 +95,7 @@ export class StreetGrass {
     geo.computeBoundingSphere();
     geo.boundingSphere!.radius += 1;
     const mesh = new THREE.Mesh(geo, this.made!);
+    mesh.renderOrder = 1; // Like trees, after the street-level depth pass in surface.ts.
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     this.group.add(mesh);

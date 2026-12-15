@@ -180,7 +180,20 @@ export function treeGrates(trees: readonly (readonly (number | undefined)[])[], 
       const gentler = Math.abs(a) < Math.abs(b) ? a : b;
       return Number.isFinite(gentler) ? gentler : 0;
     };
-    out.push({ kind: KIND.treeGrate, x, y, z, angle: Number.isNaN(angle) ? 0 : angle, slope: [rise(1, 0), rise(0, 1)] });
+    if (Number.isNaN(angle)) angle = 0;
+    const slope: Point2 = [rise(1, 0), rise(0, 1)];
+    const c = Math.cos(angle) * GRATE_HALF, s = Math.sin(angle) * GRATE_HALF;
+    // Test the corners and edge centres in the same orientation as the grate.
+    // A tree at the edge of a bank can have paving only on its street side.
+    let supported = true;
+    for (let u = -1; u <= 1 && supported; u++) for (let v = -1; v <= 1; v++) {
+      if (!u && !v) continue;
+      const dx = c * u - s * v, dy = s * u + c * v;
+      const expected = z + slope[0] * dx + slope[1] * dy;
+      if (green(x + dx, y + dy) || onRoad(x + dx, y + dy) ||
+          !(Math.abs(height(x + dx, y + dy) - expected) < 0.03)) { supported = false; break; }
+    }
+    if (supported) out.push({ kind: KIND.treeGrate, x, y, z, angle, slope });
   }
   return out;
 }

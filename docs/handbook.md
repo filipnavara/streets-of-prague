@@ -1770,6 +1770,10 @@ The metro ride uses its overhead cutaway camera.
   show. The ground's layers write no depth (from above nothing is behind the ground), so
   in first person each tile's plain ground goes into the depth first, 0.3 m low, and hides
   what lies behind a crest or down a slope (`GROUND_DEPTH` in `src/surface.ts`).
+  Outside tunnels, once the paving and road markings are drawn, the same ground
+  writes depth again just 1.5 cm below the surface. This hides grass and buried
+  trunks behind the pavement without clipping the paint. Tree grates need paving
+  under their corners and edge centres within 3 cm of the fitted plane.
   From the street there is a sky (`src/webgpu/dome.ts`, the scene's background while the
   horizon can be in view; the free camera gets it tilted past 25°): blue overhead paling to
   the horizon, the sun where it really stands or the moon, stars on a clear night, and

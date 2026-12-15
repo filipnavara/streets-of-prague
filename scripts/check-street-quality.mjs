@@ -18,7 +18,22 @@ assert.equal(firstPersonOptions.vrShortView,false,'VR keeps the long view by def
 setFirstPersonOptions({vrShortView:true},false);
 assert.equal(firstPersonOptions.vrShortView,true,'short VR view can be selected independently');
 setFirstPersonOptions({vrShortView:false},false);
-const { retainTilePrograms } = await import('../src/surface.ts');
+const { retainTilePrograms, Surfaces, tunnelEarthView } = await import('../src/surface.ts');
+const geometry = { position: new Float32Array(9), normal: new Float32Array(9), index: new Uint32Array([0,1,2]) };
+const pavement = new Surfaces([
+  { geometry, base: true, order: -1000, color: '#888888' },
+  { geometry, order: -910, pattern: 'paint', color: '#ffffff' },
+]);
+const [early, cover] = pavement.group.children.filter(m => !m.material.colorWrite).sort((a,b) => a.renderOrder - b.renderOrder);
+assert(!cover.visible, 'no extra ground pass overhead');
+tunnelEarthView(false, true);
+assert(cover.visible && cover.renderOrder > 0 && cover.position.y > early.position.y, 'tighten depth after solid street details');
+for (const layer of pavement.group.children.filter(m => m.material.colorWrite))
+  assert(early.renderOrder < layer.renderOrder && layer.renderOrder < cover.renderOrder, 'paint keeps the original ground clearance');
+tunnelEarthView(true);
+assert(!cover.visible, 'do not paint earth over the tunnel');
+tunnelEarthView(false, false);
+pavement.dispose();
 const props = new WeakMap(), programA={}, programB={}; let rendererDisposed=0, materialDisposed=0;
 const fakeRenderer={properties:{get:m=>props.get(m)??{}},dispose:()=>rendererDisposed++};
 const retained=retainTilePrograms(fakeRenderer), owners=[new THREE.MeshBasicMaterial(),new THREE.MeshBasicMaterial(),new THREE.MeshBasicMaterial()];
@@ -67,6 +82,7 @@ for (const [i, j] of [[0, 0], [-2, 3], [4, -5]]) {
   assert(slices > 40, 'grass placement yields throughout each cell');
   const mesh = step.value;
   if (mesh) {
+    assert(mesh.renderOrder > cover.renderOrder, 'grass follows the close ground depth pass');
     for (const a of [mesh.geometry.index, ...Object.values(mesh.geometry.attributes)]) hash.update(new Uint8Array(a.array.buffer));
     const { blade, position, corner } = mesh.geometry.attributes;
     for (let k = 0; k < position.count; k += 4) {
