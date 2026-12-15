@@ -929,6 +929,13 @@ const uFestiveGlow = follow(FESTIVE_GLOW);
 const festiveColor = (boughs: boolean) => Fn(() => {
   const c = vec4(materialColor as N).toVar();
   c.rgb.mulAssign(vertexColor().rgb);
+  if (!boughs) {
+    // Sawn boards: fine streaks of grain along the upright and broader bands of lighter and
+    // darker wood, on whatever is painted a wood colour or the roofs' red (more red than blue).
+    const across: N = positionWorld.x.mul(47).add(positionWorld.z.mul(61));
+    const grain: N = vnoise(vec2(across, positionWorld.y.mul(2.2))).mul(0.55).add(vnoise(vec2(across.mul(0.23), positionWorld.y.mul(0.6)).add(7.7)).mul(0.45));
+    c.rgb.mulAssign(mix(float(1), grain.mul(0.36).add(0.82), smoothstep(0.04, 0.14, c.r.sub(c.b))));
+  }
   If(uSnow.greaterThan(0.01), () => {
     const cover: N = smoothstep(boughs ? 0.5 : 0.3, boughs ? 0.9 : 0.8, normalWorldGeometry.y).mul(smoothstep(0.2, 0.8, uSnow)).toVar();
     if (boughs) cover.mulAssign(smoothstep(0.4, 0.62, vnoise(positionWorld.xz.mul(1.7).add(positionWorld.y.mul(0.9)))).mul(0.6));
