@@ -4692,7 +4692,8 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   game's terrain is smoother than the survey, so each flight is shifted to follow the
   ground under it, averaged over a few treads so the risers stay even. For isolated
   rectangular flights on straight paths, `src/map/stairFit.ts` uses the path direction
-  and width to cut full treads across the walk. It levels a metre of paving at each end
+  and width to cut full treads across the walk. Where both paving edges run alongside
+  the flight, each tread follows them. It levels a metre of paving at each end
   and joins them with the same slope used for walking. Complex flights keep their
   original outlines. Stair faces and nosings use depth testing and writes so the nearest
   stone hides the faces behind it from either approach. Ground tiles carry them as `flights`

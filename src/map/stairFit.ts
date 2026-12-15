@@ -4,6 +4,7 @@ import type { SurveyedStair } from './stairs.ts';
 type Read = (x: number, y: number, side?: number | boolean) => number;
 type Path = { pts: Point2[]; width?: number; hw?: string; bridge?: boolean; tunnel?: boolean; level?: number };
 export interface StairFit {
+  edges?: Point2[]; // signed offsets at the front and back of each tread
   index: number; x: number; y: number; dx: number; dy: number;
   length: number; half: number; low: number; high: number; count: number;
 }
@@ -11,7 +12,7 @@ export interface StairFit {
 // The survey records the outline, not the individual steps. A transverse error in
 // its heights can slice both ends into wedges. Only square up compact rectangular
 // flights where a single mapped path segment confirms the direction and width.
-export function fitStairs(flights: SurveyedStair[], paths: Path[], box: Bounds, read: Read, ref: number, blocked?: (x: number, y: number) => boolean) {
+export function fitStairs(flights: SurveyedStair[], paths: Path[], box: Bounds, read: Read, ref: number, blocked?: (x: number, y: number) => boolean, paved?: (x: number, y: number) => boolean) {
   const fits: StairFit[] = [];
   flights.forEach(({ t, n }, index) => {
     if (t.length < 3 || t.length > 32 || n.length !== t.length - 1) return;
@@ -69,6 +70,7 @@ export function fitStairs(flights: SurveyedStair[], paths: Path[], box: Bounds, 
       }
     }
     if (!best) return;
+    if (paved) matchPaving(best, paved);
     const { x, y, dx, dy, length, half } = best;
     // Keep the approaches off carriageways, including the end of the blend.
     for (let s = -3; s <= length + 3; s += .5) {
@@ -87,15 +89,50 @@ export function fitStairs(flights: SurveyedStair[], paths: Path[], box: Bounds, 
   ) < radius(f) + radius(g)));
 }
 
-export function squareFlight({x,y,dx,dy,length,half,low,high,count}: StairFit): SurveyedStair {
-  const at = (i: number, w: number) => [x+dx*length*i/count-dy*w, y+dy*length*i/count+dx*w];
-  const t = [], n = [];
-  for (let i=0; i<count; i++) {
-    const h = low+(high-low)*(i+1)/count;
-    t.push([h,...at(i,-half),...at(i,half),...at(i+1,half),...at(i+1,-half)]);
-    n.push([h,...at(i+.03*count/length,-half),...at(i+.03*count/length,half)]);
+// A simplified walk line can drift across the paved strip. Measure each side
+// independently and reject the whole adjustment if the paving opens into a
+// plaza, branches, or stops short. Adjacent steps share exactly the same cut.
+function matchPaving(f: StairFit, paved: (x: number, y: number) => boolean) {
+  const { x, y, dx, dy, length, count, half } = f;
+  const limit = Math.min(.4, half * .3);
+  const edges: Point2[] = [];
+  for (let i = 0; i <= count; i++) {
+    const s = length * i / count;
+    const inside = (w: number) => paved(x + dx * s - dy * w, y + dy * s + dx * w);
+    if (!inside(0)) return;
+    const pair: Point2 = [0, 0];
+    for (const side of [0, 1]) {
+      const sign = side ? 1 : -1;
+      let lo = half - limit, hi = half + limit;
+      if (!inside(sign * lo) || inside(sign * hi)) return;
+      while (hi - lo > .0005) {
+        const mid = (lo + hi) / 2;
+        if (inside(sign * mid)) lo = mid;
+        else hi = mid;
+      }
+      pair[side] = sign * hi;
+      if (i && Math.abs(pair[side] - edges[i - 1][side]) > .2 * length / count) return;
+    }
+    edges.push(pair);
   }
-  return { t,n };
+  f.edges = edges;
+  // The level landing must cover even the widest corner of the stone.
+  f.half = Math.max(half, ...edges.map(([a, b]) => Math.max(-a, b)));
+}
+
+export function squareFlight({x, y, dx, dy, length, half, low, high, count, edges}: StairFit): SurveyedStair {
+  const at = (s: number, w: number) => [x + dx*s - dy*w, y + dy*s + dx*w];
+  const t = [], n = [];
+  const run = length / count;
+  for (let i = 0; i < count; i++) {
+    const h = low + (high - low) * (i + 1) / count;
+    const [a, b] = edges?.[i] ?? [-half, half];
+    const [c, d] = edges?.[i + 1] ?? [-half, half];
+    const s = i * run, end = (i + 1) * run;
+    t.push([h, ...at(s, a), ...at(s, b), ...at(end, d), ...at(end, c)]);
+    n.push([h, ...at(s + .03, a + (c - a) * .03 / run), ...at(s + .03, b + (d - b) * .03 / run)]);
+  }
+  return { t, n };
 }
 
 export function withStairs(read: Read, fits: StairFit[] | undefined, ref: number): Read {

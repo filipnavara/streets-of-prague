@@ -45,3 +45,18 @@ test('reject offset and elevated paths, nearby roads and competing landings', ()
   assert.deepEqual(fit([path], (_,y) => y < 16), []);
   assert.deepEqual(fitStairs([flight, flight], [path], box, raw, 100), []);
 });
+
+test('treads meet both drifting pavement edges without widening into junctions', () => {
+  const left = y => 18.4 + .05 * (y - 18);
+  const right = y => 21.4 + .03 * (y - 18);
+  const paved = (x, y) => x >= left(y) && x <= right(y);
+  const match = inside => fitStairs([flight], [path], box, raw, 100, undefined, inside)[0];
+  const f = match(paved);
+  const { t, n } = squareFlight(f);
+  for (const [,a,y,b,,c,v,d] of t) {
+    assert.ok(Math.abs(a - right(y)) < .001 && Math.abs(b - left(y)) < .001);
+    assert.ok(Math.abs(c - left(v)) < .001 && Math.abs(d - right(v)) < .001);
+  }
+  for (const [,a,y,b] of n) assert.ok(Math.abs(a - right(y)) < .001 && Math.abs(b - left(y)) < .001);
+  assert.equal(match((x,y) => y > 21 || paved(x,y)).edges, undefined);
+});

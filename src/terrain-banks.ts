@@ -1187,7 +1187,8 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.roadGrades) fit.roadGrades = tile.roadGrades;
   if (tile.flights?.length && tile.walk?.length) {
     const blocked = onPolygons([...(tile.roads?.road ?? []), ...(tile.roads?.sett ?? []), ...(tile.areas?.water ?? [])]);
-    const stairs = fitStairs(tile.flights, tile.walk, mesh.box, fittedHeight(sample, fit, ref), ref, blocked);
+    const paved = onPolygons([...(tile.roads?.path ?? []), ...(tile.roads?.pavement ?? []), ...(tile.roads?.pavement_asphalt ?? [])]);
+    const stairs = fitStairs(tile.flights, tile.walk, mesh.box, fittedHeight(sample, fit, ref), ref, blocked, paved);
     if (stairs.length) fit.stairs = stairs;
   }
   return fit;
