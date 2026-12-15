@@ -770,7 +770,7 @@ footpaths so that passers-by and tour groups keep their ways; on the Old Town Sq
 Václavské náměstí a path runs between the two rows. A stall is a plank hut 3 m wide with
 its gable to the customers, an open counter, shelves of wares, a red board roof edged
 with bulbs and a star; roofs are red, green or bare boards, and a stall sells gingerbread
-hearts, hot drinks (its stove pipe steams above the roof, as the chimneys do) or boxed wares.
+hearts, hot drinks (its stove pipe steams above the roof, as the chimneys do) or glass tree ornaments, under a lamp on its flex.
 They are solid, after dark they are lit from inside and by the
 street lamps, and snow lies on their roofs and on the tree's boughs. From ten in the
 morning till ten at night a seller stands behind each counter, and passers-by stop there

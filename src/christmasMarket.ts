@@ -38,6 +38,7 @@ const board = (w: number, h: number, d: number, x: number, y: number, z: number,
 
 // One stall about its own middle, the counter towards +z. `glow`: triangles of light to add
 // after dark, each corner x, y, z and how strong.
+const BALLS = ['#b3251e', '#c9a227', '#c8ccd2', '#2d5f9a', '#2f6b3f', '#8d1f4f'];
 function hut(r: () => number) {
   const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [];
   let flue: [number, number, number] | null = null;
@@ -79,7 +80,9 @@ function hut(r: () => number) {
   for (let i = 0; i < 18; i++) {
     const level = i % 3, s = .08 + .07 * r(), x = (r() - .5) * (W - 1);
     const y = [SILL + .045, 1.27, 1.77][level], z = level ? -D / 2 + .2 : D / 2 + .1;
-    solid.push(board(s, s * (1 + r()), s, x, y + s * .5, z + (r() - .5) * .12, WARES[Math.floor(r() * WARES.length)]));
+    // (The third trade is tree ornaments: glass balls on its shelves.)
+    if (trade === 2 && level) solid.push(painted(new THREE.IcosahedronGeometry(s * .55, 1).translate(x, y + s * .55, z + (r() - .5) * .12), BALLS[Math.floor(r() * BALLS.length)]));
+    else solid.push(board(s, s * (1 + r()), s, x, y + s * .5, z + (r() - .5) * .12, WARES[Math.floor(r() * WARES.length)]));
   }
   if (trade === 0) {
     // Gingerbread hearts on ribbons, hung in a row from the beam over the counter.
@@ -101,6 +104,18 @@ function hut(r: () => number) {
       painted(new THREE.ConeGeometry(.13, .07, 8).translate(px, top + .09, pz), '#3d3e41'));
     flue = [px, top + .1, pz];
   }
+  if (trade === 2) {
+    // More of them on threads from the beam over the counter.
+    for (let x = -W / 2 + .45; x < W / 2 - .4; x += .16 + .1 * r()) {
+      const drop = .06 + .2 * r(), s = .04 + .035 * r();
+      solid.push(board(.006, drop, .006, x, HEAD - drop / 2, D / 2 - .04, '#d9d4c6'),
+        painted(new THREE.IcosahedronGeometry(s, 1).translate(x, HEAD - drop - s, D / 2 - .04), BALLS[Math.floor(r() * BALLS.length)]));
+    }
+  }
+  // A lamp on its flex under the roof, behind whoever serves.
+  const lamp = (r() - .5) * 1.2;
+  solid.push(board(.012, RIDGE - 2.12, .012, lamp, (RIDGE + 2.04) / 2, -.25, '#2a2a2c'));
+  bulbs.push(new THREE.OctahedronGeometry(.065).translate(lamp, 2.02, -.25));
   // A swag of fir along the front of the counter, with a red bow at each end.
   for (let x = -W / 2 + .32; x <= W / 2 - .3; x += .16) {
     const sag = .07 * Math.sin(Math.PI * (x + W / 2 - .3) / (W - .6));
