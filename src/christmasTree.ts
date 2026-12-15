@@ -17,23 +17,19 @@ import { marketStalls, painted, stampStalls, starShape, type Stall } from './chr
 import { lampLit } from './lamps.ts';
 
 // [longitude, latitude] and height in metres.
-// `stalls`: the market's stalls round it (christmasMarket.ts).
+// `stalls`: the market's stalls by it (christmasMarket.ts), in rows set clear of the
+// square's footpaths, so that passers-by and tour groups keep their ways (on the Old Town
+// Square and Václavské náměstí a path runs between the two rows).
+// A row of `count` stalls 3.6 m apart from (east, north) along a compass bearing, facing `facing`.
+const row = (east: number, north: number, along: number, count: number, facing: number): Stall[] => Array.from({ length: count }, (_, i) =>
+  [east + Math.sin(along * Math.PI / 180) * 3.6 * i, north + Math.cos(along * Math.PI / 180) * 3.6 * i, facing] as Stall);
 const TREES: { name: string; at: [number, number]; height: number; stalls?: Stall[] }[] = [
-  { name: 'Staroměstské náměstí', at: [14.42154, 50.08739], height: 22,
-    // Two rows of five, facing each other across the tree.
-    stalls: [0, 1, 2, 3, 4].flatMap((i): Stall[] => [[-4.5 + 3.6 * i, 14, 180], [-1.5 + 3.6 * i, -13, 0]]) },
-  { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14,
-    stalls: [0, 1, 2, 3].flatMap((i): Stall[] => [[-5.4 + 3.6 * i, 9, 180], [-5.4 + 3.6 * i, -11, 0]]) },
-  // The tree at the head of two rows that run down the middle of the square's lower half
-  // (its axis runs south-east), 7 m apart.
-  { name: 'Václavské náměstí', at: [14.42530, 50.08290], height: 15,
-    stalls: [0, 1, 2, 3, 4, 5].flatMap((i): Stall[] => {
-      const along = (8 + 3.6 * i) * Math.SQRT1_2, across = 5 * Math.SQRT1_2;
-      return [[along + across, -along + across, 225], [along - across, -along - across, 45]];
-    }) },
-  // Before the church, a row on either side (benches stand along the lawn to the south).
-  { name: 'náměstí Jiřího z Poděbrad', at: [14.44998, 50.07790], height: 12,
-    stalls: [0, 1, 2, 3].flatMap((i): Stall[] => [[-8, -5.4 + 3.6 * i, 90], [8, -5.4 + 3.6 * i, 270]]) },
+  { name: 'Staroměstské náměstí', at: [14.42154, 50.08739], height: 22, stalls: [...row(5.7, 5.6, 165, 5, 75), ...row(13.4, 7.7, 165, 5, 255)] },
+  { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14, stalls: [...row(-7.8, 0.2, 45, 4, 135), ...row(4.2, -8.1, 30, 3, 300)] },
+  // (In the middle of the pedestrian lower half; the rows run up the square from it.)
+  { name: 'Václavské náměstí', at: [14.42530, 50.08290], height: 15, stalls: [...row(-7.8, 16.3, 135, 6, 45), ...row(0.7, 24.7, 135, 6, 225)] },
+  // (Before the church, a row on either side.)
+  { name: 'náměstí Jiřího z Poděbrad', at: [14.44998, 50.07790], height: 12, stalls: [...row(-8, -5.4, 0, 4, 90), ...row(8, -5.4, 0, 4, 270)] },
 ];
 export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[] }
 
