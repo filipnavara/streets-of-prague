@@ -106,6 +106,7 @@ export interface Run {
   limit: number;
   spare: number[]; // for each timed step done: the share of its time that was left
   choice?: string;
+  finishLine?: string;
   deadline?: number; // one clock shared by the remaining steps
   away: number; // seconds out of the vehicle the job needs
   cargo: Car | null; // the car your passenger sits in, or the car you are to bring
@@ -119,6 +120,7 @@ export interface Step {
   goal: Text | ((w: MissionWorld, run: Run) => Text);
   at?: (w: MissionWorld, run: Run) => { x: number; y: number } | null;
   limit?: number;
+  meter?: () => { fill: number; target?: number } | null;
   cycleLabel?: string;
   cycle?: (run: Run) => void; // preview another destination
   handoff?: { label: string; near: (w: MissionWorld) => boolean; take: (w: MissionWorld) => void };
@@ -638,7 +640,7 @@ export class Missions {
     this.progress.earned += paid;
     if (run.choice) (this.progress.choices ??= {})[run.def.id] = run.choice;
     this.say(['Job done: {pay}', { pay: kc(paid) }], true);
-    this.w.banner(`${t('Job done')} · ${t(run.def.title)}: +${kc(paid)}`);
+    this.w.banner(`${t(run.finishLine ?? 'Job done')} · ${t(run.def.title)}: +${kc(paid)}`);
     this.onDone?.(run.def, paid);
     if (run.def.again) this.next = { def: run.def, t: 4 };
   }
@@ -789,10 +791,13 @@ export class Missions {
       at ? (this.handoff && d < 20 ? `${Math.ceil(d)} m` : d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`) : '',
       kc(run.pay),
     ].filter(Boolean).join(' · ');
+    const meter = run.steps[run.i].meter?.();
+    const pct = (v:number) => Math.round(Math.max(0,Math.min(1,v))*100);
+    const gauge = meter ? `<div class="job-meter" aria-hidden="true">${meter.target===undefined?'':`<i style="left:${pct(meter.target)}%"></i>`}<b style="width:${pct(meter.fill)}%"></b></div>` : '';
     const out = run.away > 1 ? `<div class="job-note">${esc(t(run.cargo ? 'Get back in the car: {secs} s' : 'Get back in: {secs} s', { secs: Math.ceil(GRACE - run.away) }))}</div>` : '';
     return `<div class="job-from">${esc(t(run.def.title))}</div>`
       + `<div class="job-text">${esc(this.objective())}</div>`
-      + `<div class="job-meta">${meta}</div>${out}`
+      + `<div class="job-meta">${meta}</div>${gauge}${out}`
       + (run.steps[run.i].cycle ? `<div class="job-keys"><span class="job-no">${touch ? '' : padLabels('<b>K</b> ')}${t(run.steps[run.i].cycleLabel ?? 'Next destination')}</span></div>` : '')
       + `<div class="job-keys">${this.sure > 0 ? key(t('again to give the job up')) : key(t('give up'))}</div>`;
   }

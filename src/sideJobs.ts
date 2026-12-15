@@ -1,3 +1,4 @@
+import { filmTake } from './filmTake.ts';
 import { apart, lose, placeCar, type MissionDef, type Spot, type Step } from './missions.ts';
 import { allowance, begin, board, call, chapter, check, choose, clock, deliver, drive, film, follow, fofr, fragile, jarka, lada, parcel, pursued, rank, stop, take, unload } from './storySteps.ts';
 import { shoppingList } from './setPieces.ts';
@@ -112,8 +113,8 @@ export const encounters: MissionDef[] = [
       const nearby = w.places().filter(p => apart(a, p) > 45).sort((x, y) => apart(a, x) - apart(a, y))[0] ?? b;
       return [board(a, 'Collect the billionaire at {name}'), unload(nearby, 'Find the sausage stand at {name}')];
     }),
-  chapter('film-crew', 'Accidental Extra', film, 'You drove into our shot. Do that again, only faster.',
-    2, 700, (_, [a, b]) => [drive(a, 'Enter the shot at {name}'), clock(drive(b, 'Finish the take at {name}'), allowance(a, [b], 9, 36))]),
+  chapter('film-crew', 'Accidental Extra', film, 'One take. Hold 25–45 km/h, swing round a corner and stop on my cue. You pick the street.',
+    0, 700, () => [filmTake()]),
   chapter('lost-tourist', 'Lost Tourist', stranger, 'Do you know the way? My phone just died.',
     2, 500, (_, [a, b]) => [board(a, 'Collect the visitor at {name}'), unload(b, 'Drop the tourist at {name}')]),
   chapter('old-acquaintance', 'Small World', stranger, 'Remember that briefcase? We remember you.',

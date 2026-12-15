@@ -56,6 +56,14 @@ export default {
         if (run.mark && !run.cargo && run.mark !== car) car = run.mark;
         if (def.id === 'garage' && parked[0]) car = parked[0];
         if (def.id === 'derby') for (const c of parked) c.damage = 20;
+        if (def.id === 'film-crew' && car) {
+          // A continuous take, with no destination. Drive a quarter turn.
+          car.h = Math.min(Math.PI/2, Math.max(0,n-4)*Math.PI/6);
+          const speed = n<11 ? 10 : 0;
+          car.vx = speed*Math.cos(car.h);
+          car.vy = speed*Math.sin(car.h);
+          car.x += car.vx*.5; car.y += car.vy*.5;
+        }
         const to = m.target();
         const me = world.me();
         if (to) { me.x = to.x; me.y = to.y; }

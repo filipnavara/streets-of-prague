@@ -15,7 +15,7 @@ export default {
       t.check(id + ' avoids an impossible offer at dawn', !m.start(job,undefined,false));
     }
     t.time('22:00');
-    for (const id of ['gone-in-60','chop-shop','thirty-minutes','historical-accident','quiet-on-set','night-race','parking-inspector','film-crew','red-light']) {
+    for (const id of ['gone-in-60','chop-shop','thirty-minutes','historical-accident','quiet-on-set','night-race','parking-inspector','red-light']) {
       let longestRound = 0, tightest = Infinity;
       for (let n=0; n<12; n++) {
         t.startJob(id);
