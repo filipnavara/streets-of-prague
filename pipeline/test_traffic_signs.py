@@ -45,6 +45,8 @@ class TrafficSigns(unittest.TestCase):
         self.assertEqual(row(lanes="3", **{"lanes:forward": "1", "lanes:backward": "2"}), [[[2, 5], None, None, None, [1, 2]]])
         self.assertEqual(row(lanes="3", **{"lanes:backward": "2"}), [[[2, 5], None, None, None, [1, 2]]])
         self.assertEqual(row(lanes="2", **{"lanes:backward": "2"}), [])
+        # Counts that disagree with the total (Dvořákovo nábřeží) give no split.
+        self.assertEqual(row(lanes="2", **{"lanes:forward": "1", "lanes:backward": "2"}), [])
         self.assertEqual(row(oneway="yes", lanes="2", **{"lanes:forward": "2"}), [])
 
 
