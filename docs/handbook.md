@@ -432,6 +432,18 @@ The player, tile workers and offline street checks share the fitted heights.
 The map files stay unchanged. Use `--banks off` in the road, deck,
 rail or step-edge check to measure the original mesh.
 
+After the last full mesh assembly, run
+`uv run --project pipeline python pipeline/road_grades.py praha` on the
+candidate map. With `--data DIR`, DIR contains the area’s `praha_now`
+folder. The first pass samples the road through neighbouring tiles, fits
+the median carriageway height and eases the grade through sharp bends.
+The second pass checks how the proposed surfaces affect nearby streets.
+Tiles that share a profile are accepted or skipped together. The game,
+tile workers and offline checks read the resulting `roadGrades` from the
+tile JSON. Rerunning the fit ignores previous profiles. A fresh assembly
+replaces them, so repeat this step before running the release checks.
+The final road gate still checks the saved tiles against the live map.
+
 Regenerate both road reports with the same version of
 `scripts/check-road-flatness.mjs` before comparing them. It keeps the
 strongest sample first, then skips neighbours within 40 m for that

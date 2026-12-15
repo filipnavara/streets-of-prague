@@ -1,3 +1,4 @@
+import { withMagistrala, type RoadGrade as StreetGrade } from './magistrala.ts';
 import { railBed, railEnds, withRailBed } from './map/railBed.ts';
 import { dividedSlabs, jointHeight, type Joint, tramJoints, tramJointHeight, type TramJoint } from './map/deckJoints.ts';
 // Recover roadside walls from the tile's ground mesh, before the game and
@@ -64,6 +65,7 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
 type Read = (x: number, y: number, side?: number | boolean) => number;
 interface Way { pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
+  roadGrades?: StreetGrade[];
   areas?: {water?: Terrace['polys']};
   deckRails?: {level: number; pts: Point2[]; cut?: boolean}[];
   drive?: Way[]; walk?: Way[]; rails?: Way[]; terraces?: Terrace[];
@@ -986,6 +988,7 @@ function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
 }
 
 export interface TerrainFit {
+  roadGrades?: StreetGrade[];
   railEnds?: ReturnType<typeof railEnds>;
   railBed?: ReturnType<typeof railBed>;
   joints?: RoadJoint[]; floors?: Ramp[];
@@ -1045,6 +1048,7 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.rails?.length) fit.railEnds = railEnds(tile.rails, mesh.box, sample, ref);
   if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref, tile.drive);
   if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
+  if (tile.roadGrades) fit.roadGrades = tile.roadGrades;
   return fit;
 }
 
@@ -1085,6 +1089,10 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 }
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
+  return withMagistrala(localHeight(raw, fit, ref), fit?.roadGrades, 0, ref);
+}
+
+function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const ground = approachGround(raw, fit, ref);
   const roads = withRailBed(fit?.box ? withRoadSections(ground, fit.sections, fit.box, ref) : ground, fit?.railBed, ref, fit?.railEnds, fit?.box);
   const apron: Read = fit?.deckJoints?.length && fit.box ? (x,y,side) =>

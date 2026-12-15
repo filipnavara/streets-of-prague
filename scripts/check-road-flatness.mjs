@@ -50,8 +50,10 @@ import { withMagistrala } from '../src/magistrala.ts';
 import { distinctPeaks } from './road-peaks.mjs';
 import { meshGround } from './tin-ground.mjs';
 import { DriveGraph } from '../src/network.ts';
+import { fitGrades, groupGrades, protectNeighbours } from './road-grades.mjs';
 
 const args = {}, pos = [];
+const grades = [];
 const rest = process.argv.slice(2);
 for (let i = 0; i < rest.length; i++) {
   if (rest[i].startsWith('--')) args[rest[i].slice(2)] = rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true;
@@ -61,6 +63,9 @@ if (args.lines === 'off') sampling.lines = false; // the steps' lattice ramps, w
 const root = new URL('..', import.meta.url).pathname;
 const area = pos[0] || 'praha', dir = join(args.data || join(root, 'public/data'), `${area}_now`);
 const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
+// The two build passes are private to pipeline/road_grades.py.
+if (args.grades && args['fit-grades']) throw new Error('Choose a single road fitting pass');
+const trialGrades = args.grades ? JSON.parse(readFileSync(args.grades)) : {};
 const withMesh = meshGround(dir, index, args); // (the tile's mesh where the map has one; --tin off: the lattice)
 const { tile: T, origin: [ox, oy], terrain } = index;
 const pilot = args.roadprofiles
@@ -148,6 +153,8 @@ function tileOf(i, j) {
   const path = join(dir, 'tiles', `${k}.json`);
   if (existsSync(path)) {
     const t = bridgeSurfaceTile(JSON.parse(readFileSync(path, 'utf8')), k, preview);
+    // Both fitting passes start from the unmodified mesh, even on a rerun.
+    if (args['fit-grades'] || args.grades) t.roadGrades = trialGrades[k];
     const structures = t.structures || [];
     const { height, levels } = bridgeSurfaceBuffers(t, k, terrain.n, binary(`${k}.height.bin`),
       structures.length ? binary(`${k}.levels.bin`) : null, preview);
@@ -524,6 +531,12 @@ for (const e of edges.values()) {
   const length = prof.length ? prof[prof.length - 1].s : 0;
   // (--end given: exactly that, junctions in with --end 0; else END or the width.)
   const end = args.end !== undefined ? END : Math.max(END, e.width || 0), inner = (p) => p.s >= end && p.s <= length - end;
+  if (args['fit-grades'] && MAIN.has(e.hw) && !e.bridge && !e.tunnel && !e.levels) {
+    for (const part of fitGrades(prof, end, REF)) {
+      part.edge = e.id;
+      grades.push(part);
+    }
+  }
   const worst = { step: [0, null], bump: [0, null], lean: [0, null], crown: [0, null], twist: [0, null], off: [0, null],
     ...Object.fromEntries(WAVES.map((h) => [`wave${h}`, [0, null]])) };
   const places = placesNear(e);
@@ -792,3 +805,5 @@ if (args.strict) {
     process.exit(1);
   }
 }
+
+if (args['fit-grades']) writeFileSync(args['fit-grades'], JSON.stringify(groupGrades(protectNeighbours(grades, edges.values()), index)));

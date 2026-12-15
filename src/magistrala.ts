@@ -1,8 +1,10 @@
 import type { Bounds } from './map/geo.ts';
 
+// Survey profiles have ten entries. Fitted segments add a blend percentage
+// at each end. Negative percentages reserve the neighbouring street's grade.
 export type RoadGrade = [level: number, halfWidth: number,
   ax: number, ay: number, azCm: number, aCross: number,
-  bx: number, by: number, bzCm: number, bCross: number];
+  bx: number, by: number, bzCm: number, bCross: number, aWeight?: number, bWeight?: number];
 type Height = (x: number, y: number, side?: number | boolean) => number;
 
 const cellSize = 24;
@@ -46,12 +48,32 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
   return (x, y, side) => {
     const list = bins.get(cellKey(Math.floor(x / cellSize), Math.floor(y / cellSize)));
     if (!list || side === true || side === 1) return base(x, y, side);
-    let closest = Infinity, height = 0, weight = 0;
-    for (const [, halfWidth, ax, ay, az, ac, bx, by, bz, bc] of list) {
+    let closest = Infinity, height = 0, weight = 0, sum = 0, total = 0, peak = 0, guard = 10, inside = -10;
+    for (const part of list) {
+      const [, halfWidth, ax, ay, az, ac, bx, by, bz, bc, start, end] = part;
       const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
       const along = ((x - ax) * dx + (y - ay) * dy) / length2;
       const u = Math.max(0, Math.min(1, along));
       const ex = x - ax - u * dx, ey = y - ay - u * dy, distance2 = ex * ex + ey * ey;
+      if (start !== undefined && end !== undefined) {
+        const d = Math.sqrt(distance2);
+        if (start < 0) {
+          guard = Math.min(guard, d - halfWidth);
+          continue;
+        }
+        if (d >= halfWidth + 1.15) continue;
+        const w = Math.min(1, (halfWidth + 1.15 - d) / 1.15);
+        // Blend the local planes instead of snapping to the nearest
+        // segment. The latter makes a step on the inside of a bend.
+        inside = Math.max(inside, halfWidth - d);
+        const influence = w * w * (3 - 2 * w) * (start + u * (end - start)) * .01;
+        const factor = influence * Math.exp(-.4 * distance2 - (along - u) ** 2 * length2);
+        const lateral = (dy * ex - dx * ey) / Math.sqrt(length2);
+        sum += factor * ((az + along * (bz - az)) * .01 - ref + lateral * (ac + u * (bc - ac)) * .001);
+        total += factor;
+        peak = Math.max(peak, influence);
+        continue;
+      }
       // At a merge prefer the segment spanning this point over the tip of the wider road.
       const beyond = (along - u) ** 2 * length2;
       const score = (distance2 + 16 * beyond) / (halfWidth * halfWidth);
@@ -64,6 +86,8 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
     }
     if (weight === 1) return height;
     const original = base(x, y, side);
-    return weight ? original + (height - original) * weight : original;
+    const share = Math.max(0, Math.min(1, .5 + (inside + guard + .25) / 2.5));
+    const fitted = total ? original + share * peak * (sum / total - original) : original;
+    return weight ? fitted + (height - fitted) * weight : fitted;
   };
 }

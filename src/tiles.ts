@@ -2501,7 +2501,7 @@ export class TileWorld {
     if (this.streetFurniture) surfaces.bridgeView(true);
     // Under a tunnel, the ground hides what's below it (the tunnel, the cars in it)
     // except round you (CUTAWAY): the ground's own layers are drawn without depth.
-    const boxes = [...(s.ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(t.magistrala)];
+    const boxes = [...(s.ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(t.magistrala), ...gradeBoxes(t.roadGrades)];
     const hidden = shade && terrain && tile.levels.some((l) => l.level < 0) ? depthOnlyGround(shade.hm, t.box, terrain.n, terrain.step,
       boxes.length ? { sample: shade.sample, boxes } : undefined) : null;
     if (hidden) group.add(hidden);

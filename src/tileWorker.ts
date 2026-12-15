@@ -633,7 +633,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         const started = performance.now();
         // (The layers take the terrain's own heights, and the kerbs beside them: a layer is
         // street or pavement as a whole, right up to its edge.)
-        const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala)];
+        const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala), ...gradeBoxes(ground?.tin?.fit?.roadGrades)];
         if (ground?.underpass) boxes.push(ground.underpass.box);
         if (ground?.stepLines) d.channelBanks = ground.stepLines.filter(l => l.channel)
           .map(l => l.pts.map(([x, y]): [number, number] => [x, y]));
