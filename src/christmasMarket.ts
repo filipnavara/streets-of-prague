@@ -40,7 +40,9 @@ const board = (w: number, h: number, d: number, x: number, y: number, z: number,
 // after dark, each corner x, y, z and how strong.
 function hut(r: () => number) {
   const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [];
-  const wood = '#9b7347', dark = '#5d4429', roof = '#7a2e24';
+  const wood = '#9b7347', dark = '#5d4429';
+  // Most roofs are red, some dark green or bare boards; and each stall sells its own thing.
+  const roofed = r(), roof = roofed < .6 ? '#7a2e24' : roofed < .85 ? '#2f4a35' : '#6b5238', trade = Math.floor(r() * 3);
   // Walls of upright boards: along x at a depth z, then the two sides along z.
   const wall = (x0: number, x1: number, y0: number, y1: number, z: number) => {
     const n = Math.max(1, Math.round((x1 - x0) / .17)), w = (x1 - x0) / n;
@@ -78,6 +80,27 @@ function hut(r: () => number) {
     const y = [SILL + .045, 1.27, 1.77][level], z = level ? -D / 2 + .2 : D / 2 + .1;
     solid.push(board(s, s * (1 + r()), s, x, y + s * .5, z + (r() - .5) * .12, WARES[Math.floor(r() * WARES.length)]));
   }
+  if (trade === 0) {
+    // Gingerbread hearts on ribbons, hung in a row from the beam over the counter.
+    for (let x = -W / 2 + .5; x < W / 2 - .45; x += .2 + .12 * r()) {
+      const drop = .1 + .16 * r(), s = .1 + .05 * r();
+      solid.push(board(.012, drop, .012, x, HEAD - drop / 2, D / 2 - .04, '#b3251e'),
+        painted(new THREE.BoxGeometry(s, s, .03).rotateZ(Math.PI / 4).translate(x, HEAD - drop - s * .6, D / 2 - .04), r() < .7 ? '#8a5a2b' : '#b3251e'));
+    }
+  } else if (trade === 1) {
+    // Hot drinks: a steel urn on the counter and a stack of cups beside it.
+    const x = (r() - .5) * (W - 1.4);
+    solid.push(painted(new THREE.CylinderGeometry(.17, .17, .42, 10).translate(x, SILL + .045 + .21, D / 2 + .08), '#9a9c9f'),
+      painted(new THREE.CylinderGeometry(.19, .19, .03, 10).translate(x, SILL + .045 + .435, D / 2 + .08), '#5f6164'),
+      board(.03, .05, .09, x, SILL + .16, D / 2 + .08 + .2, '#2a2a2c'));
+    for (let i = 0; i < 3; i++) solid.push(board(.075, .1 + .09 * i, .075, x + .32 + .1 * i, SILL + .045 + (.1 + .09 * i) / 2, D / 2 + .16, '#e9e2d0'));
+  }
+  // A swag of fir along the front of the counter, with a red bow at each end.
+  for (let x = -W / 2 + .32; x <= W / 2 - .3; x += .16) {
+    const sag = .07 * Math.sin(Math.PI * (x + W / 2 - .3) / (W - .6));
+    solid.push(board(.17, .09 + .03 * r(), .07, x, SILL - .06 - sag, D / 2 + .345, '#27452f', .8 + .4 * r()));
+  }
+  for (const x of [-W / 2 + .3, W / 2 - .3]) solid.push(board(.14, .1, .05, x, SILL - .04, D / 2 + .36, '#b3251e'));
   // The painted board in the gable: two lines of lettering, no words.
   solid.push(board(1.3, .26, .03, 0, WALL + .2, D / 2 + .035, '#e6dcc0'),
     board(.9, .04, .01, 0, WALL + .245, D / 2 + .055, '#5b2a1e'), board(.6, .03, .01, 0, WALL + .15, D / 2 + .055, '#5b2a1e'));
