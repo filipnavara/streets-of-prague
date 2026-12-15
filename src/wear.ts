@@ -25,6 +25,9 @@ export interface Wear {
 // weathers (the mottle), splashed darker from the road up to knee height.
 export const GALVANISED = '#959a99';
 export const POLE_WEAR: Wear = { world: true, foot: 0.8, grime: 0.85, streaks: 0.6, mottle: 0.2 };
+// Street lamps' galvanised shafts, far and near (lamps.ts, closeLanterns.ts): the zinc
+// patchy, rain run down from the arm and the clamps, road dirt splashed up the foot.
+export const LAMP_POLE_WEAR: Wear = { world: true, foot: 0.7, grime: 0.8, streaks: 0.5, dust: 0.15, mottle: 0.1 };
 
 // Trams and the funicular: brake dust and grime along the skirts, dust on the roof.
 export const VEHICLE_WEAR: Wear = { foot: 0.9, grime: 0.75, streaks: 0.35, dust: 0.45, mottle: 0.08, glass: true };

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { sendInstances } from './gpu.ts';
+import { LAMP_POLE_WEAR, worn } from './wear.ts';
+import { galvanised } from './zinc.ts';
 
 // Twenty nearby fixtures share their source models, with one instanced draw
 // per shape and light colour. Only gas lanterns need a second, clear-glass pass.
@@ -34,6 +36,10 @@ export class CloseLanterns {
       }
       material = new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.52, metalness:.18,
         emissive:colour, emissiveMap:this.mask, emissiveIntensity:this.level });
+      // Weathered as the far poles are: the zinc mottled, rain streaks down the shaft and
+      // grime kicked up round the foot, in world space so no two poles match.
+      material.customProgramCacheKey = () => 'close-lamp-worn';
+      worn(galvanised(material), LAMP_POLE_WEAR);
       this.bodies.set(colour, material);
     }
     return material;

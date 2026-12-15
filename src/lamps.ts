@@ -1,7 +1,8 @@
 import { byLevel, spanLevel } from './roadLevels.ts';
 import type { CarSpec } from './car.ts';
 import type { WallMount } from './terrain-banks.ts';
-import { worn } from './wear.ts';
+import { LAMP_POLE_WEAR, worn } from './wear.ts';
+import { galvanised } from './zinc.ts';
 import { dataUrl } from './data.ts';
 import * as THREE from 'three';
 import { bannerMeshes, bannerAt } from './lampBanners.ts';
@@ -695,7 +696,8 @@ export class Lamps {
     poleMaterial.onBeforeCompile = (sh) => lampLit(sh);
     // (Its own key: banners, terraces and umbrellas share lamp-pole's program, unworn.)
     poleMaterial.customProgramCacheKey = () => 'lamp-pole-worn';
-    worn(poleMaterial, { world: true, foot: 0.6, grime: 0.7, streaks: 0.3, dust: 0.2, mottle: 0.1 });
+    worn(galvanised(poleMaterial), LAMP_POLE_WEAR);
+    poleMaterial.userData.zinc = true;
     this.models = MODELS.map((m, index) => {
       const mesh = mirrored(new THREE.InstancedMesh(m.make(), poleMaterial, MAX_POLES));
       if (index === modelOf(ON_PARAPET,0)) mesh.layers.enable(RIVER_MODEL_LAYER);

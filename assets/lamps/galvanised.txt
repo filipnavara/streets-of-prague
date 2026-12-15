@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless tileable photographic texture for a real-time 3D game, square, one image
+Request: the surface of an old hot-dip galvanised steel street lamp post, seen straight on, filling the frame edge to edge
+Look: photographic texture scan; flat even overcast light, no cast shadows, no reflections; dull matte grey zinc with faint crystalline spangle, patchy darker and lighter grey oxidation, a few small chalky white zinc spots, very faint vertical rain streaks
+Constraints: orthographic, flat surface (no curvature), no rust holes, no stickers, no text, no bolts, no frame, no border, no objects

@@ -16,6 +16,7 @@ import { STRIPS, STRIPS_ON, onStrips, KINDS } from '../reflections.ts';
 import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as BAY_WIDTH, F_UP as UP, F_DOOR as DOOR, F_WALL as WALL, F_MOD as MOD, F_ELEVATION, INTERWAR_BAY, F_PANEL, F_STREET_WIDTH, F_GROUND as GROUND, F_STOREY as STOREY, STOREY_FIT, ROWS_STEP, FLOWERS } from '../facades.ts';
 import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
 import { lampLit } from './lamps.ts';
+import { galvanisedNode } from './zinc.ts';
 import { EDGE, EDGE_STEP } from '../map/roofEdges.ts';
 import { FESTIVE_GLOW, GOODS_GLOW } from '../christmasTree.ts';
 import { type N, follow, followColor, followVec, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
@@ -1444,4 +1445,8 @@ addPort(/^landmark-roof$/, (node) => {
   lampLit(node, positionWorld, false, true);
 });
 
-addPort(/^lamp-pole(-worn)?$/, (node) => { lampLit(node); });
+addPort(/^lamp-pole(-worn)?$/, (node, legacy) => {
+  if (legacy.userData.zinc) galvanisedNode(node);
+  lampLit(node);
+});
+addPort(/^close-lamp-worn$/, (node) => galvanisedNode(node));

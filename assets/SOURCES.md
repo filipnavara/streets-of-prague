@@ -636,9 +636,14 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
 - **Fair-weather clouds** (`sky/clouds.py` → `public/cloud-bank.webp`): an original
   procedural volume built from the game's cloud-shadow field. The atlas records the
   light passing through it at twelve compass headings and seven elevations.
-- **Street furniture surfaces** (`furniture/build.py` → `public/furniture-surfaces.webp`):
-  authored timber grain, cast aggregate and public telephone lettering, with the leaf
-  spray from `trees/leaf.webp` reused on small courtyard shrubs.
+- **Street furniture surfaces** (`furniture/build.py` → `public/furniture-surfaces.webp`
+  and `public/furniture-normal.webp`): a planed bench slat (`furniture/slat.webp`) and
+  exposed-aggregate concrete (`furniture/aggregate.webp`), generated with Codex from the
+  briefs beside them and tiled grey, public telephone lettering, and the leaf spray from
+  `trees/leaf.webp` reused on small courtyard shrubs.
+- **Galvanised lamp shafts** (`lamps/galvanised.webp` → `public/galvanised.webp`):
+  weathered zinc, generated with Codex from `lamps/galvanised.txt`; `lamps/build.py` makes
+  it tile.
 - The close fence atlas (`furniture/fences.py` → `public/street-fences.webp`) uses the
   same timber grain. Its wire, ironwork, folded steel slats and fittings are drawn to scale.
 - **Leaves, twigs, needles and bark** (`trees/leaf.webp`, `trees/twig.webp`,
