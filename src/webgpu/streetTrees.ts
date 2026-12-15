@@ -1,3 +1,4 @@
+import { setRootBark } from '../map/treeRoots.ts';
 // The trees seen from the street (map/streetTree.ts) in TSL: bark on the trunk and boughs,
 // and on the cards a spray of leaves in the tree's own colour, turning in autumn as the
 // crowns seen from above do, then falling card by card to leave bare twigs. The tree pool
@@ -51,6 +52,7 @@ export function loadStreetTrees() {
     t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
     t.anisotropy = 4;
     bark.value = t;
+    setRootBark(t);
     done();
   });
 }

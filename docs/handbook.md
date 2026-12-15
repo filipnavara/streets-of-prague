@@ -1808,6 +1808,9 @@ The metro ride uses its overhead cutaway camera.
   around its bends. Thick trunks flare into rounded ridges at the roots. On High
   and above the base has 24 sides, reducing to nine up the trunk. The bottom
   ring extends below the soil so the downhill side stays planted on a bank.
+  On High and above, up to eight nearby mature deciduous trees on grass
+  also have exposed roots and a fringe of shaded soil. The roots follow the
+  slope, taper into the ground and stop at paving (`src/map/treeRoots.ts`).
   Younger branches taper into smoother twigs. The two broadleaf forms share branch centre lines across
   detail levels (`src/map/broadleaf.ts`). Larger trees carry two additional
   upright leaders. Some sprays grow from forks closer to the trunk.

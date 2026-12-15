@@ -1,3 +1,4 @@
+import { StreetRoots } from './map/treeRoots.ts';
 import * as THREE from 'three';
 import { STREET_QUALITY } from './streetQuality.ts';
 import { ParkPerennials } from './map/parkPerennials.ts';
@@ -72,6 +73,7 @@ function uploadTrees(mesh: THREE.InstancedMesh, count: number) {
 // binding when that tile leaves; only the used ranges and bounds change on reuse.
 export class TreePool {
   readonly group = new THREE.Group();
+  private readonly roots = new StreetRoots();
   readonly litter = new StreetLitter();
   readonly pages: Page[] = [];
   readonly leases = new Map<string, Page[]>();
@@ -91,7 +93,7 @@ export class TreePool {
     this.group.updateMatrix();
     this.group.updateMatrixWorld(true);
     scene.add(this.group);
-    this.group.add(this.litter.group, this.perennials.group);
+    this.group.add(this.roots.group, this.litter.group, this.perennials.group);
   }
 
   private create(kind: TreeKind, overflow: boolean) {
@@ -250,6 +252,7 @@ export class TreePool {
 
   street(on: boolean, x = 0, z = 0, camera?: THREE.PerspectiveCamera, ground?: LitterGround, revision = 0) {
     on &&= STREET_TREES.value;
+    this.roots.street(on && STREET_QUALITY.treeWood === 1, x, -z, ground, revision, this.litter.sourceRevision, () => this.litter.nearby(x, -z));
     this.litter.street(on, x, -z, ground, revision);
     if (!on && !this.streetOn) return;
     this.streetOn = on;
@@ -426,6 +429,7 @@ export class TreePool {
     if (this.disposed) return;
     this.disposed = true;
     this.group.removeFromParent();
+    this.roots.dispose();
     this.litter.dispose();
     this.perennials.dispose();
     for (const page of this.pages) {

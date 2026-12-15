@@ -529,6 +529,8 @@ async function main() {
     height: (x, y) => world.heightAt(x, y),
   };
   const litterGround: LitterGround = {
+    // Root collars include occupied trunk cells, unlike scattered blades.
+    grass: (x, y) => world.footSurface(x, y) === 'grass' && !world.lowestBridge(x, y) && !world.waterAt(x, y),
     open: (x, y) => { const tile = world.tileAt(x, y); return !!tile && tile.grid.at(x, y) !== 255 && !world.waterAt(x, y); },
     height: grassGround.height,
   };
