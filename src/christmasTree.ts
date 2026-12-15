@@ -259,7 +259,7 @@ export function stampChristmasTree(tree: ChristmasTree, grid: Grid, trunks: Map<
 export function showChristmasTrees(festive: boolean, night: number) {
   const dark = Math.min(1, night * 3);
   for (const m of lit) m.color.copy(DAY).lerp(NIGHT, dark);
-  FESTIVE_GLOW.value = .15 * dark;
+  FESTIVE_GLOW.value = .07 * dark;
   for (const m of pools) m.material.color.setScalar(.13 * dark);
   for (const m of shown) m.visible = festive && (!pools.has(m as never) || dark > 0);
 }

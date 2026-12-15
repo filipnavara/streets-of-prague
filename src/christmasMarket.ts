@@ -90,7 +90,10 @@ function hut(r: () => number) {
   const quad = (a: number[], b: number[], c: number[], d: number[]) => glow.push(...a, ...b, ...c, ...a, ...c, ...d);
   quad([-W / 2 + .05, .9, -D / 2 + .03, .5], [W / 2 - .05, .9, -D / 2 + .03, .5], [W / 2 - .05, WALL, -D / 2 + .03, 1], [-W / 2 + .05, WALL, -D / 2 + .03, 1]);
   quad([-W / 2 + .25, SILL + .05, D / 2 - .1, .8], [W / 2 - .25, SILL + .05, D / 2 - .1, .8], [W / 2 - .25, SILL + .05, D / 2 + .33, .8], [-W / 2 + .25, SILL + .05, D / 2 + .33, .8]);
-  quad([-W / 2, .05, D / 2 + .05, .8], [W / 2, .05, D / 2 + .05, .8], [W / 2 + 1.2, .05, D / 2 + 4, 0], [-W / 2 - 1.2, .05, D / 2 + 4, 0]);
+  // (On the paving a soft fan: brightest under the counter's middle, nothing at its edges.)
+  const z0 = D / 2 + .05, a = [-W / 2 - .5, .05, z0, 0], b = [0, .05, z0, 1], c = [W / 2 + .5, .05, z0, 0], mid = [0, .05, z0 + 1.5, .5];
+  const d = [W / 2 + 1.4, .05, z0 + 4, 0], e = [0, .05, z0 + 4.4, 0], f = [-W / 2 - 1.4, .05, z0 + 4, 0];
+  for (const [p, q, s] of [[a, b, mid], [b, c, mid], [a, mid, f], [mid, c, d], [mid, d, e], [mid, e, f]]) glow.push(...p, ...q, ...s);
   return { solid, bulbs, glow };
 }
 
