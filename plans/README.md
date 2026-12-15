@@ -22,6 +22,7 @@
 | [040: Knockable furniture, own physics](040-knockable-furniture-own-physics.md) | Bins, containers, benches, poster cases, glass bells, bike stands, parking machines and cabinets come loose when hit and tumble as rigid boxes in a small simulation of our own; sounds by material, bins and bells spill; pieces hit cars and each other, traffic and people go round them, kicked on foot | BUILT, merged (also signs, chalkboards, small trees, shrubs, bollards, post boxes, planters, shelter glass; lamps and signs fall as loose bodies; swinging lids open) |
 | [041: Knockable furniture with Rapier](041-knockable-furniture-rapier.md) | The same with the Rapier physics engine: a patch of static world built round moving pieces, cars as kinematic proxies, pieces that stack and hit each other | NOT NEEDED FOR NOW (040 was built instead) |
 | [042: Praha je malá](042-praha-je-mala.md) | Story campaign, faction arcs, encounters and repeatable work | PLAYABLE LOCALLY · 28 chapters, three branches, encounters and repeatable jobs |
+| [043: Mission gameplay](043-mission-gameplay.md) | Distinct driving challenges, beginning with Accidental Extra | IN PROGRESS |
 
 ### Overnight status, 3 October 2026
 
