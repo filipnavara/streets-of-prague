@@ -770,8 +770,9 @@ with bulbs and a star; roofs are red, green or bare boards, and a stall sells gi
 hearts, hot drinks (its stove pipe steams above the roof, as the chimneys do) or boxed wares.
 They are solid, after dark they are lit from inside and by the
 street lamps, and snow lies on their roofs and on the tree's boughs. From ten in the
-morning till ten at night passers-by stop at the counters for half a minute or so and
-walk on (`src/marketCustomers.ts`), more of them at the busier squares. The markets are
+morning till ten at night a seller stands behind each counter, and passers-by stop there
+for half a minute or so and walk on (`src/marketCustomers.ts`), more of them at the busier
+squares. The markets are
 held there every Advent; the number of stalls and where each stands are made up.
 
 All year, about a third of the main roads' arm lamp posts fly a banner (`src/lampBanners.ts`):
