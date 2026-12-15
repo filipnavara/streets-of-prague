@@ -272,6 +272,7 @@ export class StreetFacades {
       g.setAttribute(k, new THREE.BufferAttribute(data[k as keyof FacadeGeometry], size));
     g.computeBoundingSphere();
     const mesh = mirrored(new THREE.Mesh(g, material)); mesh.castShadow = mesh.receiveShadow = true;
+    mesh.renderOrder = .8; // same ground occlusion as the building shell
     mesh.name = 'Street façade'; mesh.userData.streetFacade = true; mesh.matrixAutoUpdate = false;
     if (data.footShade.length) {
       const n = data.footShade.length / 4, at = new Float32Array(n * 3), dark = new Float32Array(n * 4);

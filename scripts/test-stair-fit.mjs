@@ -60,3 +60,18 @@ test('treads meet both drifting pavement edges without widening into junctions',
   for (const [,a,y,b] of n) assert.ok(Math.abs(a - right(y)) < .001 && Math.abs(b - left(y)) < .001);
   assert.equal(match((x,y) => y > 21 || paved(x,y)).edges, undefined);
 });
+
+test('surveyed stair sides meet the slope at every corner', () => {
+  const fits = fit();
+  const height = withStairs(raw, fits, 100);
+  const { layers } = groundLayers({ areas: {}, roads: {}, rails: [], flights: [squareFlight(fits[0])], ref: 100 }, { box, height });
+  const { position, normal } = layers.find(l => l.pattern === 'stairStone').geometry;
+  let bottoms = 0;
+  for (let i = 0; i < position.length; i += 3) {
+    if (normal[i+1]) continue;
+    const clearance = position[i+1] - height(position[i], -position[i+2]);
+    assert.ok(clearance >= -.006, 'stone below the landing would show from the side');
+    if (clearance <= 0) bottoms++;
+  }
+  assert.equal(bottoms, fits[0].count * 8);
+});

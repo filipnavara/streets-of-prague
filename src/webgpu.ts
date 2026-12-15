@@ -241,7 +241,11 @@ function stairCoords(p: N) {
   const along = u.add(vnoise(vec2(id, 1.3)).mul(len));
   const block = floor(along.div(len)).add(id.mul(7));
   const wear = float(1).sub(smoothstep(.3, .85, abs(u))).mul(riser.oneMinus());
-  return { id, u, y, riser, len, along, block, wear, at: mix(p, vec2(u, y), riser) };
+  // u locates block joints, but is constant along the side of a step.
+  // Project the granite grain along each vertical face's own tangent.
+  const tangent = vec2(normalWorldGeometry.z.negate(), normalWorldGeometry.x.negate());
+  const at = mix(p, vec2(dot(p, tangent), y), riser);
+  return { id, u, y, riser, len, along, block, wear, at };
 }
 function stairHeight(p: N) {
   const { u, len, along, block, at } = stairCoords(p);
@@ -275,14 +279,9 @@ function closeRoughness(id: number, p: N): N {
 // each tread is worn smoother and paler, and the risers are darker and streaked.
 function stairStone(c: N, p: N) {
   // trackCoord is the step's number times 16, plus 8 m plus the metres across (stoneCoord in map/stairs.ts).
-  const id = floor(trackCoord.div(16)), u = trackCoord.sub(id.mul(16)).sub(8), y = positionWorld.y;
-  const riser = float(1).sub(smoothstep(.45, .85, abs(normalWorldGeometry.y)));
-  const len = vnoise(vec2(id, 5.7)).mul(.6).add(1.15);
-  const along = u.add(vnoise(vec2(id, 1.3)).mul(len));
-  const block = floor(along.div(len)).add(id.mul(7));
+  const { u, y, riser, len, along, block, wear, at } = stairCoords(p);
   const tone = vnoise(vec2(block, 3.1)).mul(.2).add(.89);
   const tint = mix(vec3(1.03, 1, .96), vec3(.97, 1, 1.03), vnoise(vec2(block, 8.9)));
-  const wear = float(1).sub(smoothstep(.3, .85, abs(u))).mul(riser.oneMinus());
   const stone = c.mul(tone).mul(tint).mul(mix(1, .76, riser)).mul(wear.mul(.07).add(1)).toVar();
   // Lichen and old dirt in patches, as on a garden flight under trees.
   const patch = smoothstep(.56, .78, fbm2(p.mul(.45).add(vec2(u, y).mul(.3)))).mul(wear.mul(.7).oneMinus());
@@ -294,7 +293,6 @@ function stairStone(c: N, p: N) {
     const fade = float(1).sub(smoothstep(.025, .15, aa));
     // Quartz and dark mica, finer than the stone; on a riser the grain is laid out
     // across and up its face instead of over the ground.
-    const at = mix(p, vec2(u, y), riser);
     const grain = aggregate(at.mul(3.1)).r.sub(.5).mul(wear.mul(.4).oneMinus());
     stone.mulAssign(vec3(grain.mul(1.9).add(1), grain.mul(1.75).add(1), grain.mul(1.55).add(1)));
     // Dark mica and pale feldspar specks, and a cloudy mottle over each block.
@@ -302,7 +300,7 @@ function stairStone(c: N, p: N) {
     stone.mulAssign(float(1).sub(smoothstep(.7, .86, vnoise(fine)).mul(.28)).add(smoothstep(.74, .9, vnoise(fine.add(17.3))).mul(.16)));
     stone.mulAssign(fbm2(at.mul(1.7).add(vec2(block, block.mul(.37)))).mul(.16).add(.92));
     // Rain runs down the risers and leaves darker streaks.
-    stone.mulAssign(float(1).sub(riser.mul(smoothstep(.45, .8, vnoise(vec2(u.mul(7), y.mul(.6))))).mul(.12)));
+    stone.mulAssign(float(1).sub(riser.mul(smoothstep(.45, .8, vnoise(vec2(at.x.mul(7), y.mul(.6))))).mul(.12)));
     stone.mulAssign(float(1).sub(joint.mul(.5).mul(fade)));
   });
   return grit(stone, p);

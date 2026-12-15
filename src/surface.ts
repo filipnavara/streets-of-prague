@@ -275,7 +275,9 @@ export class Surfaces {
       // whichever triangle came first. Let depth pick the nearest stone instead.
       if (l.stair) {
         mat.depthWrite = true;
-        m.renderOrder = -2 + (l.pattern === 'stairStone' ? 0 : 1);
+        // After the close ground depth pass (.5), before vegetation (1).
+        // The earlier depth pass leaves 30 cm of buried stone visible.
+        m.renderOrder = l.pattern === 'stairStone' ? .6 : .7;
       } else if (!l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
       if (l.shade === undefined && !l.tunnel) m.receiveShadow = true;
       if (l.slab) m.castShadow = true;

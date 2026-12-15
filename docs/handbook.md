@@ -2102,6 +2102,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   the city's cut limestone mosaic. Where a mosaic path meets grass, a 13 cm row of
   granite stones follows the inside edge. A broken strip of soil and contact shading
   soften the lawn side. The bevel is shaded, so walking height stays unchanged.
+  The IPR ground footprints exclude grass even where the lawn outline overlaps
+  the building. A street running within 1.15 m along a wall gets a strip of paving
+  that reaches under recessed doors (`frontagePaving` in `src/map/footing.ts`).
   Cut granite blocks follow the bends of the kerb,
   with narrow joints across it. On High and Ultra, in first and third person, the kerbs, stone
   steps and tram rails are lit as though they had depth (`kerbHeight`, `stairHeight` and
@@ -4702,7 +4705,9 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   the flight, each tread follows them. It levels a metre of paving at each end
   and joins them with the same slope used for walking. Complex flights keep their
   original outlines. Stair faces and nosings use depth testing and writes so the nearest
-  stone hides the faces behind it from either approach. Ground tiles carry them as `flights`
+  stone hides the faces behind it from either approach. Side faces meet the slope
+  at their corners. At street level the ground masks buried parts of the stairs
+  and building walls before the grass is drawn. Ground tiles carry them as `flights`
   (top height and outline of each tread, and the nosing lines).
   Walking follows the smooth profile beneath the treads. A flight drawn in the map over
   the top of a wall beside it keeps to its own side of the wall (narrower, `WALL`), and up

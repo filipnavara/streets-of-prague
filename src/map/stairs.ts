@@ -48,8 +48,8 @@ export function notSurveyed(stairs: MappedStair[], flights: SurveyedStair[] = []
   });
 }
 
-// The surveyed flights' treads: each tread a block from the ground (or a step below its
-// top) up to its surveyed height, `ref` the game's zero in m a.s.l.; the front edges as
+// The surveyed flights' treads: each tread a block from the ground
+// up to its surveyed height, `ref` the game's zero in m a.s.l.; the front edges as
 // thin strips on top. Heights are the survey's, not moved onto the terrain.
 export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, height: (x: number, y: number) => number) {
   const mesh = () => ({ position: [] as number[], normal: [] as number[], index: [] as number[], across: [] as number[] });
@@ -109,7 +109,12 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
       const ccw = area > 0;
       const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), []);
       for (const [a, b, c] of tris) face(body, [a, b, c].map((k) => [ring[k][0], top, ring[k][1]] as [number, number, number]), [0, 1, 0]);
-      const bottom = ring.map(([x, y]) => { const g = height(x, y); return Math.min(Number.isFinite(g) ? g : top - 0.3, top - 0.2); });
+      // Meet the slope at each corner. Extending a full riser below the back
+      // edge exposes a second, inverted staircase when viewed from the lawn.
+      const bottom = ring.map(([x, y]) => {
+        const g = height(x, y);
+        return Number.isFinite(g) ? Math.min(g, top) - .005 : top - .3;
+      });
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const [ax, ay] = ring[j], [bx, by] = ring[i], l = Math.hypot(bx - ax, by - ay);
         if (l < 1e-3) continue;
@@ -249,8 +254,8 @@ export function stairGeometry(stairs: MappedStair[], box: Bounds, height: (x: nu
       const h = next.hi + 0.025;
       quad(body, [[previous.left, h], [previous.right, h], [next.right, h], [next.left, h]], 0, 1, 0, [half, -half, -half, half]);
       quad(body, [[previous.right, top], [previous.right, h], [previous.left, h], [previous.left, top]], -ux, 0, -uy, [-half, -half, half, half]);
-      quad(body, [[previous.left, previous.lo], [previous.left, h], [next.left, h], [next.left, next.lo]], -uy, 0, ux, [half, half, half, half]);
-      quad(body, [[next.right, next.lo], [next.right, h], [previous.right, h], [previous.right, previous.lo]], uy, 0, -ux, [-half, -half, -half, -half]);
+      quad(body, [[previous.left, height(...previous.left)], [previous.left, h], [next.left, h], [next.left, height(...next.left)]], -uy, 0, ux, [half, half, half, half]);
+      quad(body, [[next.right, height(...next.right)], [next.right, h], [previous.right, h], [previous.right, height(...previous.right)]], uy, 0, -ux, [-half, -half, -half, -half]);
       const edge = Math.min(previous.s + 0.055, next.s), line = h + 0.003;
       quad(edges, [[previous.left, line], [previous.right, line], [point(edge, -half), line], [point(edge, half), line]], 0, 1, 0);
       previous = next;

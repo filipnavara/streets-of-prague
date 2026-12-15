@@ -1,5 +1,5 @@
 // Ground cover shared by foot contacts and street lawn placement.
-import type { Point2, Polygons } from './geo.ts';
+import { onPolygons, signedArea, type Bounds, type Point2, type Polygons } from './geo.ts';
 import { PITCH_LOOKS } from './pitches.ts';
 
 export type Footing = 'hard' | 'grass' | 'gravel' | 'snow';
@@ -37,7 +37,37 @@ function contains(ring: BandRing, x: number, y: number, band: number) {
   return inside;
 }
 
-export function footSurfaces(areas: Areas, roads: Areas) {
+// Close narrow slivers between a long building face and a parallel road.
+// Require a road all along the wall, not just at a corner or a crossing.
+export function frontagePaving(solids: Polygons, roads: Areas, box: Bounds): Polygons {
+  const strips: Polygons = [];
+  if (!solids.length || !(roads.road?.length || roads.sett?.length)) return strips;
+  const street = onPolygons([...(roads.road ?? []), ...(roads.sett ?? [])]);
+  for (const [ring] of solids) {
+    const sign = Math.sign(signedArea(ring));
+    for (let i = 0; i < ring.length; i++) {
+      const [x,y] = ring[i], [u,v] = ring[(i+1)%ring.length];
+      const len = Math.hypot(u-x,v-y);
+      if (len < 3) continue;
+      const nx = sign*(v-y)/len, ny = sign*(x-u)/len;
+      const point = (s: number, d: number): Point2 => [x+(u-x)*s+nx*d, y+(v-y)*s+ny*d];
+      const steps = Math.ceil(len/2);
+      let clear = false;
+      for (let j = 0; j < steps; j++) {
+        const s = (j+.5)/steps;
+        const [a,b] = point(s,1.15);
+        if (a <= box[0] || b <= box[1] || a >= box[2] || b >= box[3] || !street(a,b)) {
+          clear = false; break;
+        }
+        if (!street(...point(s,.1))) clear = true;
+      }
+      if (clear) strips.push([[point(0,-.65), point(1,-.65), point(1,1.15), point(0,1.15)]]);
+    }
+  }
+  return strips;
+}
+
+export function footSurfaces(areas: Areas, roads: Areas, solids?: Polygons) {
   const bands = new Map<number, { outer: BandRing; holes: BandRing[]; sound: Footing }[]>();
   function add(source: Areas, keys: string, sound: Footing) {
     const polys = keys.split(' ').flatMap((k) => source[k] ?? []);
@@ -52,6 +82,7 @@ export function footSurfaces(areas: Areas, roads: Areas) {
   }
   // Surface paint order, from the exposed top down. A paved path through a
   // park still sounds paved; the park may in turn lie over older aerial imagery.
+  if (solids) add({ solids }, 'solids', 'hard');
   add(roads, 'trambed', 'gravel');
   add(roads, 'road sett pavement pavement_asphalt path', 'hard');
   add(roads, 'dirt', 'gravel');

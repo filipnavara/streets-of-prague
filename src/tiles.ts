@@ -6,7 +6,7 @@ import { gradeBoxes, withMagistrala } from './magistrala.ts';
 import { landingCanopy, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
 import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
-import { footSurfaces, type Footing } from './map/footing.ts';
+import { footSurfaces, frontagePaving, type Footing } from './map/footing.ts';
 import { liningMesh, passageView } from './passageMaterial.ts';
 import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
@@ -464,6 +464,7 @@ function buildingMesh(arrays: BuildingArrays, sky: Float32Array | null) {
   g.setAttribute('sky', new THREE.BufferAttribute(sky ?? new Float32Array(arrays.position.length / 3).fill(1), 1));
   if (arrays.parts) g.userData.parts = { ...arrays.parts, end: arrays.position.length / 3 };
   const mesh = mirrored(new THREE.Mesh(g, buildingMaterial()));
+  mesh.renderOrder = .8; // after street ground depth, before grass
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -1001,7 +1002,7 @@ export class TileWorld {
   footSurface(x: number, y: number, level = 0): Footing {
     const tile = this.tileAt(x,y);
     if (!tile || level || this.passageAt(x,y)) return 'hard';
-    tile.footing ??= footSurfaces(withPatches(tile.source.t), tile.source.t.roads);
+    tile.footing ??= footSurfaces(withPatches(tile.source.t), tile.source.t.roads, tile.source.withIpr ? tile.source.t.solid : undefined);
     return tile.footing(x,y);
   }
 
@@ -2114,6 +2115,10 @@ export class TileWorld {
     const iprSolid = withIpr && t.solid ? t.solid : null;
     const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings })),
       ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
+    if (iprSolid) {
+      const strips = frontagePaving(iprSolid, t.roads, t.box);
+      if (strips.length) t = { ...t, areas: { ...t.areas, square: [...(t.areas.square ?? []), ...strips] } };
+    }
     const reservedAll = base ? null : await this.furnitureReserved, reserved: number[] = [];
     for (let n = 0; reservedAll && n < reservedAll.length; n += 2) {
       const x = reservedAll[n], y = reservedAll[n + 1];
