@@ -1889,6 +1889,12 @@ export class TileWorld {
     // and the street graph built with them stays when the tile is built again in full.
     const survey = t.drive || t.rails.some(r => r.kind === 'tram') ? await this.nearSurvey(t) : null;
     if (t.drive && survey) measureStreets(t.drive, survey, this.measured);
+    // Each way's lanes on a two-way street that has more one way than the other, for the
+    // traffic and the lane paint alike (laneMiddle.ts, lanesEachWay).
+    if (t.drive) {
+      const signs = await this.trafficSigns;
+      if (signs) for (const e of t.drive) if (!e.oneway && e.split === undefined) e.split = signs.paint(e.u, e.v)?.split ?? null;
+    }
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
@@ -2067,7 +2073,7 @@ export class TileWorld {
     // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
     // edge's first piece.)
     const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts, n) => (
-      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
+      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, split: e.split, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
         ...(e.carriageway?.pts ? { carriageway: { width: e.carriageway.width, middle: 0 }, centre: n ? [] : clipLine(e.carriageway.pts, t.box) } : {}) }))));
     // Paid-parking colour of each parking area's bay lines.
     // (And the line along each kerbside row in a paid zone: kerbPaint, at the job below.)

@@ -47,6 +47,9 @@ export const MEET_WIDTH = 5.6;
 export interface CarriagewayEdge {
   width: number;
   lanes?: number | null;
+  // A two-way street's lanes this way and the other way, where OSM counts them each way
+  // (`lanes:forward`/`lanes:backward`, from traffic-signs.json's paint rows).
+  split?: [number, number] | null;
   oneway?: boolean;
   kerb?: [number | null, number | null];
   park?: [string | null, string | null];
@@ -78,6 +81,21 @@ export function twinsOf<T extends CarriagewayEdge & { u: string; v: string }>(ed
 }
 
 const middleOf = (e: CarriagewayEdge) => measure(e).middle;
+
+// A two-way street's lanes [this way, the other way]: as OSM counts them each way, or
+// half its lanes each (at least one). The lanes share the carriageway evenly, so the
+// middle line between the two directions lies `divide` right of the carriageway's middle
+// (Lípová before Ječná: one lane south, two north, the line a third of the way across).
+export function lanesEachWay(e: CarriagewayEdge): [number, number] {
+  const s = e.split;
+  if (s && s[0] >= 1 && s[1] >= 1) return s;
+  const per = Math.max(1, Math.floor(Math.max(2, e.lanes || 2) / 2));
+  return [per, per];
+}
+export function divide(e: CarriagewayEdge, W = carriagewayWidth(e)) {
+  const [mine, other] = lanesEachWay(e);
+  return W / 2 - mine * W / (mine + other);
+}
 
 function measure(e: CarriagewayEdge) {
   if (e.carriageway) return e.carriageway;

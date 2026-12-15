@@ -784,9 +784,28 @@ def street_paint(ways):
 
         left, right = cycle("left"), cycle("right")
         marks = {"yes": True, "no": False}.get(tags.get("lane_markings"))
-        if marks is not None or left or right:
-            rows.append([way.nodes, marks, right, left])
+        split = lanes_each_way(way)
+        if marks is not None or left or right or split:
+            rows.append([way.nodes, marks, right, left, *([split] if split else [])])
     return rows
+
+
+def lanes_each_way(way):
+    """A two-way street's lanes [along the way, against it] where OSM counts each way
+    (`lanes:forward`, `lanes:backward`, one of them and `lanes`); None otherwise."""
+    tags = way.tags
+    if way.oneway:
+        return None
+    total, fwd, bwd = number(tags.get("lanes")), number(tags.get("lanes:forward")), number(tags.get("lanes:backward"))
+    if fwd is None and bwd is None:
+        return None
+    if fwd is None and total:
+        fwd = total - bwd
+    if bwd is None and total:
+        bwd = total - fwd
+    if not fwd or not bwd or fwd < 1 or bwd < 1 or fwd != int(fwd) or bwd != int(bwd) or fwd + bwd > 8:
+        return None
+    return [int(fwd), int(bwd)]
 
 
 def powered_signs(tf):

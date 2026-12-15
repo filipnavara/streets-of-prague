@@ -3,7 +3,7 @@
 
 import type { Point2, Polygons } from './map/geo.ts';
 import { laneLevels } from './roadLevels.ts';
-import { type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, reversed } from './laneMiddle.ts';
+import { type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, lanesEachWay, reversed } from './laneMiddle.ts';
 
 export interface RawStreetEdge {
   id: string;
@@ -14,6 +14,7 @@ export interface RawStreetEdge {
   pts: Point2[];
   width: number;
   lanes?: number | null;
+  split?: [number, number] | null; // a two-way street's lanes [this way, the other] (laneMiddle.ts)
   oneway?: boolean;
   maxspeed?: number | null;
   bridge?: boolean;
@@ -226,8 +227,10 @@ function laneOffset(e: RawStreetEdge & { carriageway?: Carriageway }, middle: nu
     const lanes = Math.max(1, n || 1), lw = W / lanes;
     off = W / 2 - lw * (Math.floor((lanes - 1) / 2) + 0.5);
   } else {
-    const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
-    off = e.carriageway ? clamp(lw * (per - 0.5), 0.5, side) : clamp(lw * (per - 0.5), 1.6, side);
+    // (The outermost lane on the right: where a street has more lanes one way than the
+    // other, they share the width evenly, as the paint lays them.)
+    const [mine, other] = lanesEachWay(e), lw = W / (mine + other), out = W / 2 - lw / 2;
+    off = e.carriageway ? clamp(out, 0.5, side) : clamp(out, 1.6, side);
   }
   off += middle;
   // A car's side stays off the kerb on the right, wherever the middle is (measured along

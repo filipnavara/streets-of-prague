@@ -287,19 +287,21 @@ export function signGeometry(posts: SignPost[], names: string[], cols: number) {
 export type SignArrays = NonNullable<ReturnType<typeof signGeometry>>;
 
 type Cycle = 'lane' | 'advisory' | 'shared' | null;
-export interface StreetTags { divider: boolean | null; cycle: Cycle; opposite: Cycle }
+// (`split`: a two-way street's lanes [this way, the other way], where OSM counts them each way.)
+export interface StreetTags { divider: boolean | null; cycle: Cycle; opposite: Cycle; split?: [number, number] }
 
 // A routing edge can skip intermediate OSM nodes. Require both ends on the
 // same way. A side street touching just one node cannot inherit its cycle lane.
 export function paintIndex(rows: unknown) {
-  type Way = [number[], boolean | null, Cycle, Cycle];
+  type Way = [number[], boolean | null, Cycle, Cycle, [number, number]?];
   const at = new Map<number, Way[]>();
   const valid = (c: unknown) => c === null || c === 'lane' || c === 'advisory' || c === 'shared';
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!Array.isArray(row)) continue;
-    const [nodes, divider, right, left] = row;
+    const [nodes, divider, right, left, split] = row;
     if (!Array.isArray(nodes) || !nodes.every(Number.isSafeInteger) ||
         !(divider === null || typeof divider === 'boolean') || !valid(right) || !valid(left)) continue;
+    if (split !== undefined && !(Array.isArray(split) && split.length === 2 && split.every((n) => Number.isInteger(n) && n >= 1))) continue;
     for (const id of nodes) {
       const list = at.get(id) ?? [];
       list.push(row as Way);
@@ -310,12 +312,13 @@ export function paintIndex(rows: unknown) {
     const list = at.get(+u);
     if (!list || u === v) return;
     let hit: StreetTags | undefined;
-    for (const [ids, divider, right, left] of list) {
+    for (const [ids, divider, right, left, split] of list) {
       const j = ids.indexOf(+v);
       if (j < 0) continue;
       if (hit) return; // two ways share both ends
       const forward = ids.indexOf(+u) < j;
       hit = { divider, cycle: forward ? right : left, opposite: forward ? left : right };
+      if (split) hit.split = forward ? [split[0], split[1]] : [split[1], split[0]];
     }
     return hit;
   };

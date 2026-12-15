@@ -15,23 +15,30 @@
 // lies between the arrows and the junction), and so does the end of the street: none
 // where they would run off it. None on setts, bridges or tunnels.
 //
-// Across the street the lanes are those the lane paint draws (laneMiddle.ts). Where OSM
+// Across the street the lanes are those the lane paint draws (laneMiddle.ts: on a two-way
+// street with more lanes one way than the other, the line between them off the middle). Where OSM
 // gives the junction more lanes than the street's own lane lines show and they would come
 // out narrower than a car, the street widens for them there (an extra turning lane), so
 // they're spread over the surveyed asphalt, up to the kerb or a parking bay; but never
 // past a painted edge line.
 import type { Bounds, Point2, Polygons } from './map/geo.ts';
-import { PARKED, Survey, carriagewayWidth, middleLine, twinsOf, type CarriagewayEdge } from './laneMiddle.ts';
+import { offsetLine } from './network.ts';
+import { PARKED, Survey, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf, type CarriagewayEdge } from './laneMiddle.ts';
 
 export const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5; // m
 const SHAFT = 0.15, HEAD = 0.6, HEAD_LONG = 1.3; // m: the shaft's width, the straight head's width and length
 const BEND = 0.65, REACH = 0.25, TURN_HEAD = 0.85, TURN_WIDE = 0.6; // m: the turn's curve, the straight after it, its head
 const FORK = 0.4; // of the arrow's length: where a turn leaves a straight shaft
+// How big a turn's bend and head are beside a straight shaft, against a turn's own arrow:
+// on Prague's streets the branch of a straight-and-turn arrow keeps close to its shaft
+// (Ječná before Lípová), where a turn alone sweeps out wider.
+const BRANCH = 0.65;
 const SLIGHT = 40 * Math.PI / 180;
 const MARGIN = 0.3; // m: clear of the lane's lines each side
 const NARROWEST = 1.4; // m: a lane narrower than this gets no arrow
 const NARROW_LANE = 2.5, WIDE_LANE = 3; // m: when to spread the lanes over the asphalt, and how wide at most
 const ZEBRA_CLEAR = 1.5 + 1.2; // m: half a zebra bar's length, and a gap before it
+const LINE = 0.13, LEAD = 10; // m: a lane line's width (ground.ts), and how far before the arrows the solid lines begin
 const COBBLED = new Set(['sett', 'cobblestone', 'unhewn_cobblestone', 'paving_stones']);
 // Which streets roadPaint (ground.ts) gives solid edge lines: the lanes stay inside them.
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -83,7 +90,8 @@ export function arrowShape(tokens: string, k = 1): FR[][] | null {
   const sides = [...want].flatMap((t) => t === 'left' ? [[-1, Math.PI / 2]] : t === 'right' ? [[1, Math.PI / 2]] :
     t === 'slight_left' ? [[-1, SLIGHT]] : t === 'slight_right' ? [[1, SLIGHT]] : []) as [number, number][];
   if (!through && !sides.length) return null;
-  const R = BEND * k, S = REACH * k, HL = TURN_HEAD * k, HW = Math.max(SHAFT * 2.5, TURN_WIDE * k);
+  const kb = through ? k * BRANCH : k;
+  const R = BEND * kb, S = REACH * kb, HL = TURN_HEAD * kb, HW = Math.max(SHAFT * 2.5, TURN_WIDE * kb);
   const out: FR[][] = [];
   // Without "through", the shaft rises to where the highest turn bends away; that turn's head
   // comes level with the top of the arrow.
@@ -175,6 +183,22 @@ function asphaltReach(survey: Survey | null, x: number, y: number, rx: number, r
   return bay ? Math.min(edge, bay[0]) : edge;
 }
 
+// The part of a line from s0 to s1 m along it.
+function piece(pts: Point2[], s0: number, s1: number): Point2[] {
+  const out: Point2[] = [];
+  let s = 0;
+  for (let i = 1; i < pts.length && s < s1; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], seg = Math.hypot(bx - ax, by - ay);
+    const at = (d: number): Point2 => [ax + (bx - ax) * d / seg, ay + (by - ay) * d / seg];
+    if (seg > 1e-6 && s + seg > s0) {
+      if (!out.length) out.push(at(Math.max(0, s0 - s)));
+      out.push(at(Math.min(seg, s1 - s)));
+    }
+    s += seg;
+  }
+  return out.length > 1 ? out : [];
+}
+
 // Polygons for the paint, the arrows whose tip is in `box`. `road`: the tile's surveyed
 // carriageway surfaces, `bays`: its parking, `crossings`: its crossings' lines.
 export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds,
@@ -197,8 +221,8 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
       right = mid + W / 2; left = e.carriageway ? right - W : Math.max(right - W, -(e.kerb?.[1] ?? Infinity));
       painted = Math.max(1, nl || 1);
     } else {
-      right = mid + W / 2; left = mid;
-      painted = Math.max(1, Math.floor(Math.max(2, nl || 2) / 2));
+      right = mid + W / 2; left = mid + divide(e, W);
+      painted = lanesEachWay(e)[0];
     }
     const lined = painted === m && m > 1;
     let length = 0;
@@ -247,13 +271,23 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
         }
       }
       const lw = (r0 - l0) / m;
-      lanes.forEach((tokens, i) => {
+      const drawn = lanes.map((tokens, i) => {
         const fit = fittedArrow(tokens, lw);
-        if (!fit) return;
+        if (!fit) return false;
         const across = l0 + (i + 0.5) * lw + fit.shift;
         for (const ring of fit.shape) out.push([ring.map(([f, r]): Point2 =>
           [at![0] + dx * (f - ARROW) + rx * (across + r), at![1] + dy * (f - ARROW) + ry * (across + r)])]);
+        return true;
       });
+      // Solid lines between the lanes, from a little before the arrows nearest the
+      // junction up to the zebra or the junction (V1a: no changing lanes there).
+      if (back === first && m > 1 && drawn.some(Boolean)) {
+        const end = length - (mouth.get(e.v) ?? 0);
+        const ahead = zebras.filter((z) => z > s1 && z < end + ZEBRA_CLEAR);
+        const s2 = ahead.length ? Math.min(...ahead) - 2 : end;
+        const line = piece(pts, Math.max(0, s0 - LEAD), s2);
+        if (line.length > 1) for (let i = 1; i < m; i++) out.push([stroke(offsetLine(line, l0 + i * lw), LINE) as Point2[]]);
+      }
     }
   }
   return out;

@@ -28,11 +28,30 @@ const turns = new Map([['j', [[0, 'left|through;right']]]]);
 const zebra = [[112, -6], [112, 6]];
 const polys = turnArrows(edges, turns, [-200, -200, 200, 200], { crossings: [zebra] });
 assert.ok(polys.length > 0, 'arrows drawn');
+// (The solid line between the lanes: the one ring longer than an arrow.)
+const long = ([ring]) => Math.max(...ring.map(([x]) => x)) - Math.min(...ring.map(([x]) => x)) > ARROW + 1;
+const lines = polys.filter(long);
+assert.equal(lines.length, 1, 'one solid line between the two lanes');
 let ahead = -Infinity;
-for (const [ring] of polys) for (const [x, y] of ring) {
+for (const [ring] of polys.filter((p) => !long(p))) for (const [x, y] of ring) {
   assert.ok(Math.abs(y) <= 3.5 - 0.3 + 1e-6, `inside the carriageway (${y.toFixed(2)})`);
   if (x < 100) continue;
   ahead = Math.max(ahead, x);
 }
 assert.ok(ahead < 112 - 1.5 - 1, `the nearest arrow ends ${(112 - ahead).toFixed(1)} m before the zebra's middle`);
-console.log(`Lane arrows passed: none in lanes ${narrowest} m wide, nearest ${(112 - ahead).toFixed(1)} m behind the zebra`);
+const [line] = lines[0], ys = line.map(([, y]) => y), xs = line.map(([x]) => x);
+assert.ok(Math.abs((Math.min(...ys) + Math.max(...ys)) / 2) < 0.05, 'the line between the lanes is in the middle of the street');
+assert.ok(Math.max(...xs) <= 112 - 1.5 + 1e-6, `the line stops before the zebra (${Math.max(...xs).toFixed(1)})`);
+
+// A two-way street with one lane one way and two the other (Lípová before Ječná): the
+// two arrows each in their own lane, which share the width with the lane the other way.
+const two = [{ u: 'a', v: 'j', pts, width: 9, lanes: 3, split: [2, 1] }, { u: 'j', v: 'a', pts: [[120, 0], [0, 0]], width: 9, lanes: 3, split: [1, 2] },
+  { u: 'j', v: 'b', pts: [[120, 0], [120, 50]], width: 7 }];
+const parts = turnArrows(two, new Map([['j', [[0, 'through;right|right']]]]), [-200, -200, 200, 200]);
+const sideLine = parts.filter(long);
+assert.equal(sideLine.length, 1, 'a solid line between the two lanes coming up to the junction');
+const lineY = sideLine[0][0].reduce((a, [, y]) => a + y, 0) / sideLine[0][0].length;
+assert.ok(Math.abs(lineY + 1.5) < 0.05, `the line a lane in from the kerb (${lineY.toFixed(2)} m)`);
+for (const [ring] of parts.filter((p) => !long(p))) for (const [, y] of ring)
+  assert.ok(y < 1.5 - 0.3 + 1e-6 && y > -4.5 + 0.3 - 1e-6, `the arrows in the two lanes on the right (${y.toFixed(2)})`);
+console.log(`Lane arrows passed: none in lanes ${narrowest} m wide, nearest ${(112 - ahead).toFixed(1)} m behind the zebra, lanes split two to one`);

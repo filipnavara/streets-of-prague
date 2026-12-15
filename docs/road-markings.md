@@ -22,7 +22,9 @@ before deploying if the map predates this layer.
 The optional `paint` array in `traffic-signs.json` contains one row per tagged
 way. Each row holds the ordered node IDs, a nullable boolean for
 `lane_markings`, and the right and left cycling treatment in way order
-(`lane`, `advisory`, `shared` or null). Both endpoints of the routing edge must
+(`lane`, `advisory`, `shared` or null). A two-way way where OSM counts the lanes
+each way (`lanes:forward`, `lanes:backward`) adds a fifth item, `[along, against]`.
+Both endpoints of the routing edge must
 belong to one unambiguous way. The reader swaps sides for a reversed edge.
 Older files still draw procedural markings. They lack the cycle symbols and
 explicit divider overrides. A simplified edge spanning several ways may lose
@@ -38,6 +40,13 @@ its tags. Separate paths and contraflow layouts need their own geometry.
 - Where both mapped crossing ends agree with the surveyed kerbs, the zebra
   can extend across a flared junction mouth. Outer stripes shorten at curved
   kerbs. An open side street without a matching kerb retains the width limit.
+- A two-way street with more lanes one way than the other (Lípová before Ječná:
+  one lane south, two north) shares its width evenly between all its lanes.
+  The line between the two directions moves off the middle and is solid where
+  there are three lanes; the lanes going the same way get a dashed line. The
+  traffic keeps to the outermost lane on its side by the same split
+  (`lanesEachWay` and `divide` in `src/laneMiddle.ts`). Without a count each
+  way, each direction takes half the lanes as before.
 - The ground pass in `src/streetPaint.ts` cuts the actual paint around zebra
   bars and tram beds. It preserves dash phase through interruptions and adds
   solid ends where there is room. At a split into opposing carriageways,

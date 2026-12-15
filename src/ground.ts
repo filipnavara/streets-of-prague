@@ -31,7 +31,7 @@ import { KERB_HEIGHT, KERB_WIDTH, dropAt, streetDepth, type KerbDrop } from './k
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, PAINT_ON_SETTS, layMosaic, layingAngles } from './laying.ts';
-import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
+import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
   tramTips?: TramTip[];
@@ -70,6 +70,7 @@ export interface GroundRoadEdge {
   deckWidths?: number[]; // Width at each point of a flaring slip lane.
   u: string; v: string; hw: string; pts: Point2[]; width: number;
   lanes?: number | null; oneway?: boolean; bridge?: boolean; tunnel?: boolean; surface?: string;
+  split?: [number, number] | null; // a two-way street's lanes [this way, the other] (laneMiddle.ts)
   maxspeed?: number | null;
   named?: boolean; // false: the map gives it no street name (true or unknown otherwise)
   name?: string; // on a bridge: the street's name (for BALUSTRADES)
@@ -459,7 +460,7 @@ function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds): Shading 
     const W = e.width, n = e.lanes || 0;
     const offsets: number[] = [];
     if (e.oneway) { const lanes = Math.max(1, n || 1), lw = W / lanes; for (let k = 0; k < lanes; k++) offsets.push(-W / 2 + (k + 0.5) * lw); }
-    else { const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per); for (let k = 0; k < per; k++) offsets.push((k + 0.5) * lw, -(k + 0.5) * lw); }
+    else { const [mine, other] = lanesEachWay(e), lw = W / (mine + other); for (let k = 0; k < mine + other; k++) offsets.push(W / 2 - (k + 0.5) * lw); }
     // The centre line at even steps, with how far along each point is.
     const pts: Point2[] = [], at: number[] = [];
     let total = 0;
@@ -3227,7 +3228,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
     if (e.oneway) junctions?.sides.set(e, sides);
   };
   for (const e of edges) {
-    const n = e.lanes || 0;
+    const n = e.split ? e.split[0] + e.split[1] : e.lanes || 0;
     if (COBBLED.has(e.surface ?? '') || omitDivider(e) || (!MAJOR.has(e.hw) && n < 2 && !e.tags?.divider)) continue;
     if (!e.oneway && e.u > e.v) continue; // a two-way street has an edge each way: paint it once
     if (box && junctionTail(e, edges, box)) continue;
@@ -3243,16 +3244,23 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
         if (EDGE_LINES.has(e.hw) || lanes > 1 || e.hw.endsWith('_link') || (MAJOR.has(e.hw) && ((e.maxspeed ?? 0) >= FAST || e.named === false))) edgeLines(e, pts, right, left);
         continue;
       }
-      const per = Math.max(1, Math.floor(Math.max(2, n || 2) / 2)), lw = W / (2 * per);
+      // (Each way's lanes from its own kerb in; with more lanes one way than the other,
+      // the line between the two directions lies off the middle: laneMiddle.ts, divide.)
+      const [mine, other] = lanesEachWay(e), lw = W / (mine + other), centre = mid + divide(e, W);
       if (![pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]].some(near)) {
-        if (per >= 2) solid.push(offsetLine(pts, mid + 0.15), offsetLine(pts, mid - 0.15));
+        if (mine >= 2 && other >= 2) solid.push(offsetLine(pts, centre + 0.15), offsetLine(pts, centre - 0.15));
         else {
-          const line = mid ? offsetLine(pts, mid) : pts;
-          if (n === 2 && ['primary', 'secondary', 'tertiary'].includes(e.hw)) junctions?.centres.set(e, dashed.length);
-          dashed.push(line);
+          const line = centre ? offsetLine(pts, centre) : pts;
+          // (Three lanes, two one way: a solid line between the directions.)
+          if (mine + other >= 3) solid.push(line);
+          else {
+            if (n === 2 && ['primary', 'secondary', 'tertiary'].includes(e.hw)) junctions?.centres.set(e, dashed.length);
+            dashed.push(line);
+          }
         }
       }
-      for (let k = 1; k < per; k++) dashed.push(offsetLine(pts, mid + k * lw), offsetLine(pts, mid - k * lw));
+      for (let k = 1; k < mine; k++) dashed.push(offsetLine(pts, centre + k * lw));
+      for (let k = 1; k < other; k++) dashed.push(offsetLine(pts, centre - k * lw));
       if (EDGE_LINES.has(e.hw)) edgeLines(e, pts, mid + W / 2, mid - W / 2);
     }
   }

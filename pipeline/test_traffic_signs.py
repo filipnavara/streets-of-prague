@@ -41,6 +41,11 @@ class TrafficSigns(unittest.TestCase):
                          [[[2, 5], None, None, "shared"]])
         self.assertEqual(row(**{"cycleway:right": "track", "cycleway:left": "separate"}), [])
         self.assertEqual(row(**{"cycleway:right": "lane", "cycleway:right:oneway": "-1"}), [])
+        # Lanes counted each way (Lípová before Ječná: one along the way, two against it).
+        self.assertEqual(row(lanes="3", **{"lanes:forward": "1", "lanes:backward": "2"}), [[[2, 5], None, None, None, [1, 2]]])
+        self.assertEqual(row(lanes="3", **{"lanes:backward": "2"}), [[[2, 5], None, None, None, [1, 2]]])
+        self.assertEqual(row(lanes="2", **{"lanes:backward": "2"}), [])
+        self.assertEqual(row(oneway="yes", lanes="2", **{"lanes:forward": "2"}), [])
 
 
     def test_one_way_street_between_junctions(self):

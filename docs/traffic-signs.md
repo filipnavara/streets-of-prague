@@ -147,20 +147,24 @@ narrow sans, narrowed to fit), one draw per tile with a material of its own.
 The arrows painted in the lanes before a junction come from `turn:lanes`
 (`turnArrows` in `src/laneArrows.ts`). They are in the lanes `roadPaint` divides the
 carriageway into: on a one-way street between the kerb less its parking and the left
-kerb, on a two-way street in the right half. Where OSM gives the junction more lanes than
+kerb, on a two-way street on the right of the line between the directions (off the
+middle where OSM counts more lanes one way than the other). Where OSM gives the junction more lanes than
 the street's lane lines show and they would be narrower than 2.5 m, the street has
 widened for a turning lane, so they spread over the surveyed asphalt up to the kerb or a
 parking bay (3 m a lane at most), but never past a painted edge line.
 
 Each arrow is 5 m long. A turn bends out of the shaft in a curve and ends in a head
 pointing the way of the turn: sideways for left and right, at 40° for a slight turn.
-With "through" too, the bend leaves the shaft partway up. The whole symbol keeps 0.3 m
+With "through" too, the bend leaves the shaft partway up and stays closer to it, at
+two thirds of the size, as the arrows on Ječná have it. The whole symbol keeps 0.3 m
 clear of its lane's lines; in a narrow lane the bend and its head are drawn smaller, and
 a lane under 1.4 m gets none.
 
 The first arrow is 6 m short of where the junction's widest street begins, a second
 25 m further back if the street is long enough. A zebra in the way pushes them back
-behind it. A street too short for them (a link between dual carriageways) has none,
+behind it. With more than one lane, solid lines part the lanes from 10 m before the
+nearer arrows up to the zebra or the junction, even where the street's own lines are
+dashed or missing. A street too short for them (a link between dual carriageways) has none,
 nor do setts, bridges and tunnels. `node scripts/check-lane-arrows.mjs` checks the fit
 and the zebras.
 
