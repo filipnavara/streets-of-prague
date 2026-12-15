@@ -483,7 +483,7 @@ function container(body: string, lid = body, slot = '#0d0e0e') {
   // labels do.)
   return join(parts).rotateY(Math.PI);
 }
-export const CONTAINER_COLOURS = ['#2f6b3a', '#e6e6dc', '#2a5aa8', '#e8c22a', '#e27a24', '#7b8180'];
+export const CONTAINER_COLOURS = ['#36683f', '#e2e2d8', '#30599c', '#dcbb35', '#d87a2e', '#7b8180'];
 
 // The three-faced clock has the powder-blue Pulkrabka housing. Two dials sit back to
 // back in a shallow case; four dials wrap a square head. The pole alone meets the ground.

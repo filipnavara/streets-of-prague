@@ -26,6 +26,7 @@ import {
 } from './webgpu/common.ts';
 import { lampLight, paleLit, uLampOn } from './webgpu/lamps.ts';
 import { wearNode } from './webgpu/wear.ts';
+import { triplanarNode } from './webgpu/triplanar.ts';
 import { MIRROR, MIRROR_BRIGHT, MIRROR_K, MIRROR_MAP, MIRROR_MATRIX } from './mirror.ts';
 import './webgpu/buildings.ts';
 import './webgpu/trees.ts';
@@ -1013,6 +1014,8 @@ export function configureRenderer(renderer: WebGPURenderer) {
       const key = legacy.customProgramCacheKey();
       for (const p of ports) if (p.match.test(key)) p.port(node, legacy);
       // Wear on flat paint (wear.ts), over whatever colour the ports gave it.
+      // A photographic surface over the flat paint (triplanar.ts), before the wear.
+      if (legacy.userData?.detail) triplanarNode(node, legacy.userData.detail);
       if (legacy.userData?.wear) wearNode(node, legacy.userData.wear);
       // The shadow pass reads the scene's own (legacy) material, not this one: a port's
       // shadow position (the people's animation, the trees' crowns) goes on it too, and

@@ -2174,7 +2174,7 @@ record the measurements, merge decisions and pending landmark asset activation.
   metal collars. These are representative models. The map supplies the locations.
   The steel shafts, far and near, are galvanised: a photographic zinc texture with its
   spangle and pale oxide patches, projected from the world's axes so no two poles match
-  (`src/zinc.ts`, `src/webgpu/zinc.ts`), under the same wear as other poles, with road dirt
+  (`src/zinc.ts`, through `src/triplanar.ts`), under the same wear as other poles, with road dirt
   splashed up the foot and rain run down the shaft (`LAMP_POLE_WEAR` in `src/wear.ts`).
   Where there are still none, the game adds its own on lit
   streets and paths: hung on cables between houses that stand close, on poles

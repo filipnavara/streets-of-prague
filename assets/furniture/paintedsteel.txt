@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless tileable photographic texture for a real-time 3D game, square, one image
+Request: the door of an old powder-coated steel street utility cabinet, seen straight on, filling the frame edge to edge, light grey paint
+Look: photographic texture scan; flat even overcast light, no cast shadows, no reflections; slightly orange-peel powder coat, faded and chalky in patches, small chips showing darker metal, fine scratches, ghost outlines and torn paper remnants of removed stickers and posters, glue residue, faint grime, light rain streaks
+Constraints: orthographic, flat surface, no edges, no hinges, no locks, no readable text, no graffiti, no frame, no border, no objects

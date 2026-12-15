@@ -53,6 +53,11 @@ the early 2020s. The kinds have names (`KIND` in `src/map/furniture.ts`). Switch
 The atlas is 1024 px. Its timber is a photo of a planed, oiled slat and its stone is a photo of exposed-aggregate concrete,
 both made grey so the slats' and castings' own colours tint them. A normal map from the same photos
 (`public/furniture-normal.webp`) gives the stone its pits and the wood a faint grain.
+The flat-painted parts carry a photographed surface too, projected onto the model without
+texture coordinates (`src/triplanar.ts`): cabinets, machines, bollards and castings worn
+powder coat with chips and the ghosts of torn-off stickers (`public/painted-steel.webp`), the
+recycling bells and containers scuffed, scratched plastic (`public/plastic-scuffs.webp`).
+It moves with a knocked piece. The containers' colours are a little sun-faded.
 
 For another engine, run `node assets/furniture/export.mjs /tmp/park-furniture`
 with ImageMagick 7. The bench, bin and tree grate each have a standalone GLB with

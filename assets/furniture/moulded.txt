@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless tileable photographic texture for a real-time 3D game, square, one image
+Request: the side of an old, much used municipal recycling container of moulded HDPE plastic, seen straight on, filling the frame edge to edge, light grey plastic
+Look: photographic texture scan; flat even overcast light, no cast shadows, no reflections; slightly matte plastic with a fine moulded stipple, many fine scratches and scuffs from lorries and bins, a few deeper gouges, faint grey dirt in the scratches, faded patches, very light rain streaks running down
+Constraints: orthographic, flat surface, no ribs, no edges, no labels, no stickers, no text, no graffiti, no frame, no border, no objects

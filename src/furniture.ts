@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cutAway } from './shading.ts';
 import { worn } from './wear.ts';
+import { triplanar } from './triplanar.ts';
 import { sendInstances } from './gpu.ts';
 import { furnitureAtlas, furnitureModel, furnitureRelief } from './furnitureModels.ts';
 import { parcelLockerMaterial } from './parcelLockerModel.ts';
@@ -18,11 +19,16 @@ function prepareStreet() {
   // Most of their parts are flat colours (furnitureModels.ts: the atlas's plain swatch):
   // grime round the foot, streaks and dust (wear.ts), fixed to the model, since a knocked
   // bollard or bin moves.
-  const solid = worn(cutAway(new THREE.MeshStandardMaterial({ map, normalMap: furnitureRelief(), vertexColors: true, roughness: 0.86 }), 'furniture-street'),
+  // The painted parts (cabinets, machines, bollards, castings) carry worn powder coat and
+  // the plastic scuffed moulding (triplanar.ts), in the model's own space.
+  // (After cutAway, which sets onBeforeCompile afresh; triplanar and worn chain on it.)
+  const solid = worn(triplanar(cutAway(new THREE.MeshStandardMaterial({ map, normalMap: furnitureRelief(), vertexColors: true, roughness: 0.86 }), 'furniture-street'),
+    { file: 'painted-steel.webp', tile: 0.8, plain: true, strength: 0.85 }),
     { foot: 0.45, grime: 0.7, streaks: 0.35, dust: 0.3, mottle: 0.12 });
   // The recycling bells and containers: moulded plastic and fibreglass with a little sheen,
   // dirtier than the rest (grime kicked up to the knee, rain run down from the lids).
-  const plastic = worn(cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.58 }), 'furniture-plastic'),
+  const plastic = worn(triplanar(cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.58 }), 'furniture-plastic'),
+    { file: 'plastic-scuffs.webp', tile: 0.9, plain: true }),
     { foot: 0.55, grime: 0.8, streaks: 0.55, dust: 0.35, mottle: 0.1 });
   const shrub = cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.96, alphaTest: 0.42, side: THREE.DoubleSide }), 'furniture-leaves');
   const leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide });

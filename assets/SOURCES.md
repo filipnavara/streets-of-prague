@@ -641,6 +641,10 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
   exposed-aggregate concrete (`furniture/aggregate.webp`), generated with Codex from the
   briefs beside them and tiled grey, public telephone lettering, and the leaf spray from
   `trees/leaf.webp` reused on small courtyard shrubs.
+- **Worn paint and scuffed plastic** (`furniture/paintedsteel.webp`, `furniture/moulded.webp`
+  → `public/painted-steel.webp`, `public/plastic-scuffs.webp`): a street cabinet's powder
+  coat and a recycling container's side, generated with Codex from the briefs beside them;
+  `furniture/details.py` makes them tile.
 - **Galvanised lamp shafts** (`lamps/galvanised.webp` → `public/galvanised.webp`):
   weathered zinc, generated with Codex from `lamps/galvanised.txt`; `lamps/build.py` makes
   it tile.

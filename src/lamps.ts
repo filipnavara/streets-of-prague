@@ -697,7 +697,6 @@ export class Lamps {
     // (Its own key: banners, terraces and umbrellas share lamp-pole's program, unworn.)
     poleMaterial.customProgramCacheKey = () => 'lamp-pole-worn';
     worn(galvanised(poleMaterial), LAMP_POLE_WEAR);
-    poleMaterial.userData.zinc = true;
     this.models = MODELS.map((m, index) => {
       const mesh = mirrored(new THREE.InstancedMesh(m.make(), poleMaterial, MAX_POLES));
       if (index === modelOf(ON_PARAPET,0)) mesh.layers.enable(RIVER_MODEL_LAYER);
