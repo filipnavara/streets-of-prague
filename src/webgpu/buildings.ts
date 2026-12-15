@@ -924,7 +924,26 @@ addPort(/^street-ironwork$/, node => lampLit(node));
 // The Christmas trees and market stalls (christmasTree.ts): lit by the street lamps, and
 // after dark by their own bulbs, which add some of whatever colour is there, warmed.
 const uFestiveGlow = follow(FESTIVE_GLOW);
-addPort(/^christmas-tree$/, node => { node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow); lampLit(node); });
+// Snow lies on what faces up: the stalls' roofs and counters, and in patches the upper
+// sides of the boughs (never a whole bough: its card would show as a white cut-out).
+const festiveColor = (boughs: boolean) => Fn(() => {
+  const c = vec4(materialColor as N).toVar();
+  c.rgb.mulAssign(vertexColor().rgb);
+  If(uSnow.greaterThan(0.01), () => {
+    const cover: N = smoothstep(boughs ? 0.5 : 0.3, boughs ? 0.9 : 0.8, normalWorldGeometry.y).mul(smoothstep(0.2, 0.8, uSnow)).toVar();
+    if (boughs) cover.mulAssign(smoothstep(0.4, 0.62, vnoise(positionWorld.xz.mul(1.7).add(positionWorld.y.mul(0.9)))).mul(0.6));
+    else cover.mulAssign(0.8);
+    c.rgb.assign(mix(c.rgb, vec3(0.78, 0.8, 0.84), cover));
+  });
+  return c;
+})();
+const festiveBoughs = festiveColor(true), festiveBoards = festiveColor(false);
+addPort(/^christmas-tree$/, (node, legacy) => {
+  node.vertexColors = false; // the colour node multiplies the vertex colour in itself
+  node.colorNode = (legacy as THREE.MeshLambertMaterial).map ? festiveBoughs : festiveBoards;
+  node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow);
+  lampLit(node);
+});
 
 const passageMap = texture(passageAtlas.value).onRenderUpdate(() => { passageMap.value = passageAtlas.value; });
 addPort(/^passage-lining$/, node => {
