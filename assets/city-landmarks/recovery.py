@@ -11,8 +11,9 @@ from pathlib import Path
 import bartolomejska
 import hospital_fronts as hospital
 import numpy as np
+import pankrac
 from andel_karlovo import ribbon
-from craft import COLORS, Atlas, rod
+from craft import COLORS, Atlas
 from masonry import arch
 from PIL import Image, ImageDraw, ImageFont
 from shapely.geometry import Polygon
@@ -46,7 +47,7 @@ class Entrance:
 
     def textures(self):
         images = {}
-        accent = (51, 61, 65) if self.name == "pankrac" else (16, 94, 116)
+        accent = (16, 94, 116)
         ink = (251, 248, 227)
         if self.name in hospital.FRONTS:
             accent, ink, _, _ = hospital.FRONTS[self.name]
@@ -54,6 +55,8 @@ class Entrance:
         font = ImageFont.truetype(
             str(Path(__file__).resolve().parents[2] / "trailer/media/DMSans-Medium.ttf"), 32
         )
+        if self.name == "pankrac":
+            return pankrac.atlas(font, self.colour)
         if font.getlength(self.label.upper()) > 460:
             font = font.font_variant(size=int(32 * 460 / font.getlength(self.label.upper())))
         d = ImageDraw.Draw(sign)
@@ -66,16 +69,13 @@ class Entrance:
             for y in range(128):
                 c = int(20 * (1 - y / 128) + 10 * math.cos(i * 1.9))
                 d.line((0, y, 83, y), (57 + c, 77 + c, 86 + c))
-            frame = (207, 207, 191) if self.name != "pankrac" else (94, 104, 104)
+            frame = (207, 207, 191)
             d.rectangle((0, 0, 83, 127), outline=frame, width=4)
             d.rectangle((39, 1, 44, 126), fill=frame)
             d.rectangle((0, 36, 83, 41), fill=frame)
             if not self.modern:
                 for y in (67, 97):
                     d.line((0, y, 83, y), frame, width=2)
-            if self.name == "pankrac":
-                for x in range(7, 84, 10):
-                    d.line((x, 0, x, 127), (44, 48, 50), width=2)
             images[f"pane{i}"] = im
         im = Image.new("RGB", (96, 160), (42, 71, 79))
         d = ImageDraw.Draw(im)
@@ -83,14 +83,7 @@ class Entrance:
             d.rectangle((0, y, 95, y + 18), (58 + y // 6, 82 + y // 7, 91 + y // 7))
         d.rectangle((0, 90, 95, 96), (183, 204, 208))
         d.rectangle((0, 0, 95, 159), outline=(58, 65, 66), width=5)
-        if self.name == "pankrac":
-            d.rectangle((0, 0, 95, 159), fill=(59, 72, 72), outline=(35, 44, 47), width=5)
-            for x in range(10, 95, 10):
-                d.line((x, 4, x, 155), fill=(46, 51, 55), width=2)
-            d.rectangle((10, 26, 85, 61), fill=(26, 33, 38), outline=(129, 133, 126), width=3)
-            for x in range(17, 85, 10):
-                d.line((x, 27, x, 60), fill=(105, 109, 102), width=3)
-        images["entry-metal" if self.name == "pankrac" else "entry-glass"] = im
+        images["entry-glass"] = im
         if self.name in bartolomejska.FRONTS:
             return bartolomejska.atlas(images, font, self.colour, self.name)
         return Atlas(
@@ -111,37 +104,6 @@ class Entrance:
             },
         )
 
-    def portal(self, f, x):
-        # The return is behind the face. Keep the pavement clear of columns.
-        w = 4.65
-        opening = arch(x, 0.12, w, 2.77, "square")
-        if not f.shape.covers(Polygon(opening)):
-            raise ValueError(f"{self.name}: door does not fit its survey face")
-        f.cuts.append(Polygon(opening))
-        f.strip(opening, opening, 0, -0.56, "fascia")
-        for side in (-1, 1):
-            for cx, width in [(0.6, 1.2), ((w / 2 + 1.2) / 2, w / 2 - 1.2)]:
-                f.mesh.face(
-                    f.lift(arch(x + side * cx, 0.12, width, 2.77, "square"), -0.56),
-                    "entry-metal" if self.name == "pankrac" else "entry-glass",
-                )
-            f.relief(arch(x + side * 1.2, 0.12, 0.1, 2.77, "square"), -0.36, "aluminium", -0.56)
-            rod(
-                f.mesh, *f.lift([[x + side * 0.17, 0.87], [x + side * 0.17, 1.91]], -0.42), 0.038, "aluminium"
-            )
-            f.ledge(
-                x + side * (w / 2 + 0.18), 0.08, 0.36, 2.88, 0.21, "carving" if not self.modern else "fascia"
-            )
-        f.ledge(x, 0.016, w + 0.6, 0.10, 0.46, "granite")
-        for side in (-1, 1):
-            for i in range(7):
-                f.ledge(x + side * (w / 2 + 0.24), 0.12 + i * 0.4, 0.56, 0.38, 0.32, "carving")
-            f.ledge(x + side * (w / 2 + 0.24), 2.79, 0.74, 0.18, 0.44, "cream")
-        f.ledge(x, 2.92, w + 0.88, 0.18, 0.48, "carving")
-        f.ledge(x, 3.10, w + 0.74, 0.65, 0.26, "accent")
-        f.mesh.face(f.lift(arch(x, 3.10, w + 0.66, 0.65, "square"), 0.29), "entrance-sign")
-        f.ledge(x, 3.76, w + 1, 0.22, 0.46, "carving")
-
     def decorate(self, f, index, kind, ring, ident):
         if self.name == "thomayerova" and ident == self.buildings[0]:
             return  # Replaced by the open gate and clock in finish().
@@ -152,16 +114,15 @@ class Entrance:
         width = b - a
         entry = ident == self.buildings[0] and index == self.face
         x = f.flat(np.array([[0, self.setback, 0]]))[0, 0]
+        if self.name == "pankrac":
+            return pankrac.decorate(f, x, entry, ident, index)
         if self.name in bartolomejska.FRONTS and bartolomejska.front(f, index, x, self.name):
             return
         if entry:
-            if self.name in ("bulovka", "pankrac", "motol", "uvn"):
+            if self.name in ("bulovka", "motol", "uvn"):
                 for i in range(-3, 4):
                     f.ledge(x + i * 0.79, -0.23, 0.783, 0.32, self.setback + 0.45, "carving")
-            if self.name in hospital.FRONTS:
-                hospital.entrance(f, x, self.name)
-            else:
-                self.portal(f, x)
+            hospital.entrance(f, x, self.name)
         if width > 1.5 and high - low > 2.25:
             # One set of floor levels across the separate wings and sloping street.
             clearance = {"motol": 8.4, "na-homolce": 6.4, "uvn": 5.4}.get(self.name, 4.25)
@@ -196,6 +157,8 @@ class Entrance:
         f.finish("render")
 
     def finish(self, mesh):
+        if self.name == "pankrac":
+            return pankrac.approach(mesh, self.setback)
         if self.name == "thomayerova":
             return hospital.gate(mesh, self.setback)
         return None
@@ -221,16 +184,16 @@ ENTRANCES = [
         "pankrac",
         "Vazební věznice Pankrác",
         "6-3",
-        (136697,),
-        26,
-        (-2009.8, -194.8),
-        -139,
-        247.66,
-        (208, 202, 182),
+        (135647, 136697),
+        2,
+        (-2017.86, -167.35),
+        -139.6,
+        248.11,
+        (226, 214, 193),
         3.34,
         4.1,
         "tile",
-        setback=1.28,
+        setback=1.85,
     ),
     Entrance(
         "vfn",

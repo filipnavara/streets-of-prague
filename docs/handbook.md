@@ -1595,7 +1595,8 @@ The metro ride uses its overhead cutaway camera.
   after a few quiet seconds. When it runs out you're wasted: you fall where you are
   and come round outside the nearest hospital, no longer wanted (`src/guns.ts`).
   After an arrest you leave Bartolomějská 14 on foot. At three stars or more
-  you leave Pankrác if it's on the map. Both releases and all eight hospital
+  you leave through the Soudní entrance at Pankrác if it's on the map.
+  Both releases and all eight hospital
   exits face away from the door. Ambulance jobs use the same hospital entrances.
 - **Your pistol** (developers only). Players have none: the developer panel's Pistol
   box hands it out, and that browser keeps it (the controls card and the touch Shoot
@@ -2621,6 +2622,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   against traffic, kerbs and steps when moving a door.
   Both Bartolomějská street façades are built in `bartolomejska.py`. Only
   No. 14 is a release point. No. 7 is a separate landmark on the opposite side.
+  At Pankrác, `pankrac.py` places the entrance on the long Soudní wing
+  (135647) and adds the low fences along the mapped footpath. The adjoining
+  building (136697) is part of the same model.
   The eight hospital frontages are built in `hospital_fronts.py`. At Thomayerova
   the drive passes under three brick arches. The model supplies the walkable
   passage and pier footprints, and both clock faces follow the game clock.
