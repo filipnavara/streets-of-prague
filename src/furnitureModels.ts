@@ -23,6 +23,15 @@ export function furnitureAtlas() {
   }
   return atlas;
 }
+// The relief of the atlas's timber and aggregate (assets/furniture/build.py); flat elsewhere.
+let relief: THREE.Texture | undefined;
+export function furnitureRelief() {
+  if (!relief) {
+    relief = new THREE.TextureLoader().load(import.meta.env.BASE_URL + 'furniture-normal.webp');
+    relief.anisotropy = 4;
+  }
+  return relief;
+}
 function planter() {
   const pot = spun([[.001, .04], [.70, .04], [.74, .10], [.88, .48], [.90, .49], [.90, .545], [.84, .55], [.80, .535], [.77, .445]], 4, '#b5aaa0', stone, true).rotateY(Math.PI / 4);
   const parts = [pot, box(1.11, .035, 1.11, 0, .474, 0, '#514337', stone)];

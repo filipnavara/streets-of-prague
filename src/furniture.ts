@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { cutAway } from './shading.ts';
 import { worn } from './wear.ts';
 import { sendInstances } from './gpu.ts';
-import { furnitureAtlas, furnitureModel } from './furnitureModels.ts';
+import { furnitureAtlas, furnitureModel, furnitureRelief } from './furnitureModels.ts';
 import { parcelLockerMaterial } from './parcelLockerModel.ts';
 import { textileContainerMaterial } from './textileContainerModel.ts';
 import { furnitureOverview } from './furnitureOverview.ts';
@@ -18,7 +18,7 @@ function prepareStreet() {
   // Most of their parts are flat colours (furnitureModels.ts: the atlas's plain swatch):
   // grime round the foot, streaks and dust (wear.ts), fixed to the model, since a knocked
   // bollard or bin moves.
-  const solid = worn(cutAway(new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.86 }), 'furniture-street'),
+  const solid = worn(cutAway(new THREE.MeshStandardMaterial({ map, normalMap: furnitureRelief(), vertexColors: true, roughness: 0.86 }), 'furniture-street'),
     { foot: 0.45, grime: 0.7, streaks: 0.35, dust: 0.3, mottle: 0.12 });
   // The recycling bells and containers: moulded plastic and fibreglass with a little sheen,
   // dirtier than the rest (grime kicked up to the knee, rain run down from the lids).

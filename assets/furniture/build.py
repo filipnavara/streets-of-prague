@@ -45,6 +45,50 @@ for i, label in enumerate('123456789*0#'):
     cx, cy = 286 + i % 3 * 45, 398 + i // 3 * 26
     d.rounded_rectangle((cx-13, cy-10, cx+14, cy+9), 4, fill='#d3d4cd', outline='#6a6f70', width=2)
     d.text((cx, cy-1), label, font=ImageFont.load_default(size=15), fill='#242a2b', anchor='mm')
+# The atlas is laid out in 512 pixels (furnitureParts.ts) and saved at twice that, with the
+# timber and the aggregate from photographic textures generated with Codex (slat.webp,
+# aggregate.webp, briefs beside them). Their colour is divided out to a neutral grey with a
+# little of its own variation left, since every part is tinted by its vertex colour.
+from scipy.ndimage import sobel
+big = np.asarray(atlas.convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS), float)
+def neutral_photo(name, box, mean, keep, contrast, scale, mirror=True):
+    w, h = box[2] - box[0], box[3] - box[1]
+    # The photograph shows about 0.6 m of wood or stone; the strip is about 1.9 m by 0.5 m
+    # (a bench slat's length), so it is laid end to end, the timber's every other copy
+    # mirrored (the stone tiles as it is), the joins cross-faded.
+    tile = np.asarray(Image.open(HERE / name).convert("RGB").resize((scale, scale), Image.Resampling.LANCZOS), float)
+    top = (scale - h) // 2
+    tile = tile[top:top + h]
+    fade = 32
+    a = tile.copy()
+    k = 1
+    while a.shape[1] < w:
+        nxt = tile[:, ::-1] if k % 2 and mirror else tile
+        ramp = np.linspace(0, 1, fade)[None, :, None]
+        a = np.concatenate([a[:, :-fade], a[:, -fade:] * (1 - ramp) + nxt[:, :fade] * ramp, nxt[:, fade:]], 1)
+        k += 1
+    a = a[:, :w]
+    lum = a.mean(2, keepdims=True)
+    tint = a / np.maximum(lum, 1) / (a.reshape(-1, 3).mean(0) / lum.mean())
+    out = (1 + contrast * (lum / lum.mean() - 1)) * mean * (1 + keep * (tint - 1))
+    big[box[1]:box[3], box[0]:box[2]] = np.clip(out, 0, 255)
+    return lum[..., 0]
+heights = np.zeros((1024, 1024))
+heights[0:256] = neutral_photo("slat.webp", (0, 0, 1024, 256), 205, .3, .6, 520) * .25  # (planed: hardly any relief)
+heights[264:500] = neutral_photo("aggregate.webp", (0, 264, 1024, 500), 210, .5, .8, 300, False) * .7
+big = Image.fromarray(np.uint8(big)).convert("RGBA")
 out = HERE.parent.parent / 'public' / 'furniture-surfaces.webp'
-atlas.save(out, quality=88, method=6, exact=True)
+big.save(out, quality=88, method=6, exact=True)
 print(out, out.stat().st_size)
+
+# Its relief, from the same shading: the slats' checks and grain, the aggregate's stones;
+# flat everywhere else.
+h = gaussian_filter(heights / 255, .8)
+h -= gaussian_filter(h, 12)
+n = np.dstack([-sobel(h, 1) * 3.5, sobel(h, 0) * 3.5, np.ones_like(h)])
+n /= np.linalg.norm(n, axis=2, keepdims=True)
+flat = heights == 0
+n[flat] = (0, 0, 1)
+normal = HERE.parent.parent / 'public' / 'furniture-normal.webp'
+Image.fromarray(np.uint8((n * .5 + .5) * 255)).save(normal, quality=88, method=6)
+print(normal, normal.stat().st_size)

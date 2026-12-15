@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless photographic texture for a real-time 3D game, square, one image
+Request: the planed top surface of a long oiled larch park bench slat a few years old, seen straight down, filling the whole frame edge to edge with wood only
+Look: photographic texture scan; flat even overcast light, no cast shadows, no vignette; smooth planed wood with fine straight grain running exactly left to right, soft growth-ring stripes, one or two small tight knots, a few fine hairline checks, light sun bleaching and faint grey weathering, warm mid-brown oiled colour
+Constraints: orthographic, no deep cracks, no board edges, no screws, no bolts, no text, no frame, no border, no other objects

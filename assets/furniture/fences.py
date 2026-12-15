@@ -72,7 +72,7 @@ def boards(img, draw):
     for z in (.224,.891):
         rect(draw,0,z-.039,WIDTH,z+.039,'#4a4034')
         rect(draw,0,z+.035,WIDTH,z+.039,'#6d5f4e')
-    grain = np.asarray(Image.open(PUBLIC/'furniture-surfaces.webp').convert('RGB'))[:127,:,:3].mean(2)
+    grain = np.asarray(Image.open(PUBLIC/'furniture-surfaces.webp').convert('RGB').resize((512,512),Image.Resampling.LANCZOS))[:127,:,:3].mean(2)
     rng = np.random.default_rng(738)
     stains = Image.new('RGBA',img.size); rust = ImageDraw.Draw(stains); nails = []
     for i in range(20):

@@ -64,7 +64,7 @@ const bolt = (x: number, y: number, z: number, tilt = 0) =>
 
 export function bench() {
   const parts: THREE.BufferGeometry[] = [];
-  const wood = ['#ad8255', '#bd956a', '#a67b54', '#ae8962', '#a6835e', '#b68f65', '#b28a5b'];
+  const wood = ['#9e7a55', '#ab8964', '#977352', '#a0805f', '#987b5c', '#a58562', '#a1805a'];
   const feet = [-.701, .701];
   // From the rounded front edge to the shallow hollow against the back.
   const boards = [[-.191, .471, .131], [-.069, .454, .083], [.053, .445, -.022], [.175, .454, -.126]];

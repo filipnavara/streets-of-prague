@@ -50,6 +50,9 @@ draw per populated tile. The survey's standing hydrants and phone boxes are left
 standing model looked American, and Prague's hydrants are mostly underground (their
 covers are drawn with the street's ironwork); nearly all its phone boxes were removed in
 the early 2020s. The kinds have names (`KIND` in `src/map/furniture.ts`). Switching cameras reuses the instance placements. The models are built on first use and shared across tiles. Timber, stone and foliage share a surface atlas, and printed signs and book spines share a second atlas.
+The atlas is 1024 px. Its timber is a photo of a planed, oiled slat and its stone is a photo of exposed-aggregate concrete,
+both made grey so the slats' and castings' own colours tint them. A normal map from the same photos
+(`public/furniture-normal.webp`) gives the stone its pits and the wood a faint grain.
 
 For another engine, run `node assets/furniture/export.mjs /tmp/park-furniture`
 with ImageMagick 7. The bench, bin and tree grate each have a standalone GLB with

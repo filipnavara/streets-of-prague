@@ -1,0 +1,5 @@
+$imagegen
+Asset: seamless tileable photographic texture for a real-time 3D game, square, one image
+Request: weathered precast concrete with exposed fine aggregate, as on city planters and bollards, seen straight on, filling the frame edge to edge
+Look: photographic texture scan; flat even overcast light, no cast shadows; small rounded pebbles 3 to 8 mm in grey, beige and dark brown set in light grey cement, a few tiny pores, faint rain-darkened patches
+Constraints: orthographic, no edges, no cracks across the whole image, no text, no frame, no objects
