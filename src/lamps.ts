@@ -425,6 +425,7 @@ export class Lamps {
   // Each lamp near the camera: how far over the ground its light falls (on a bridge's deck,
   // or a floodlight's up the walls), and whether it's on a bridge.
   private spots: BridgeSpot[] = [];
+  private poleScale: number[] = [];
   private rise: number[] = [];
   private high: boolean[] = [];
   readonly fx: LightFx;
@@ -1130,6 +1131,9 @@ export class Lamps {
       if (pole && !pole.down && i < this.surveyed) pole.z = deck ?? NaN;
       this.rise[i] = k.raise ? (deck === null ? k.raise : 0) : z - below;
       this.high[i] = z - below > DECK;
+      // The street below owns the pole. Keep its luminaire below the soffit.
+      const roof = pole && !mount && deck === null && k.head >= 3 && !k.raise ? this.deck(lx,ly,0) : null;
+      const scale = this.poleScale[i] = roof !== null && roof-z > 2 ? Math.min(1,(roof-z-1.2)/k.head) : 1;
       if (!k.head) continue;
       const walls = this.hung.get(i);
       const partner = this.cablePairs.get(i);
@@ -1158,7 +1162,7 @@ export class Lamps {
         const ang = mount?.angle ?? this.face(i, lx, ly), co = Math.cos(ang), si = Math.sin(ang);
         d.position.set(lx, z, -ly);
         d.rotation.set(0, ang, 0);
-        d.scale.set(1, 1, 1);
+        d.scale.set(1, scale, 1);
         // Knocked over: where its body has taken it (looseFurniture.launch).
         const post = this.posts[i];
         d.updateMatrix();
@@ -1169,14 +1173,14 @@ export class Lamps {
           (lx - x)**2 + (ly - y)**2, model.electric ? colour : undefined);
         if (!close) this.models[m].setMatrixAt(used[m]++, d.matrix);
         // A main road's arm lamp may fly a banner (lampBanners.ts), not one knocked over.
-        const design = m === 0 && !post?.down ? bannerAt(lx, ly) : -1;
+        const design = scale === 1 && m === 0 && !post?.down ? bannerAt(lx, ly) : -1;
         if (design >= 0) this.banners[design].setMatrixAt(flown[design]++, d.matrix);
         d.rotation.set(0, 0, 0);
         if (post?.down) continue; // (and its light is out)
         for (const [gx, gy, gz] of model.glows) {
           if (g >= this.glows.instanceMatrix.count) break;
           // (a local x along the arm is (cos, -sin) in world x, z; z across it, (sin, cos).)
-          d.position.set(lx + gx * co + gz * si, z + gy, -ly - gx * si + gz * co);
+          d.position.set(lx + gx * co + gz * si, z + gy*scale, -ly - gx * si + gz * co);
           // A close fixture has its own luminous optics. Keep the halo small
           // enough to see the housing and the unlit edges from below.
           const halo = close ? GLOW*.56 : GLOW;
@@ -1387,6 +1391,7 @@ export class Lamps {
       // (Only the lamps up on poles and walls: not the floodlights or those in tunnels.)
       const post = this.posts[i];
       const z = mount?.z ?? this.height(lx, ly) + (this.rise[i] ?? 0);
+      const head = k.head * (this.poleScale[i] ?? 1);
       // Facing its street (once the street is known), a lamp on an arm or a wall lights the
       // street from the end of its arm, more of it along than across.
       const towards = mount?.angle ?? ((this.kind[i] === 0 || this.kind[i] === 1) && this.facing.has(i) ? this.facing.get(i)! : null);
@@ -1394,14 +1399,14 @@ export class Lamps {
       if (this.kind[i] === 4 && FLOOD_ON.value <= 0.01) continue;
       const slot = this.slots.findIndex((s) => s.lamp === i);
       if (towards === null) {
-        add(lx, ly, z, 0, 1, 0, k.r, k.r, colour, this.kind[i] === 4 ? k.i * FLOOD_ON.value : k.i, k.raise || k.head < 3 ? 0 : k.head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
-        if (slot >= 0 && n > 0) { this.aim(slot, lx, ly, z, 1, 0, k.r, k.r, colour, k.i, k.head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
+        add(lx, ly, z, 0, 1, 0, k.r, k.r, colour, this.kind[i] === 4 ? k.i * FLOOD_ON.value : k.i, k.raise || head < 3 ? 0 : head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
+        if (slot >= 0 && n > 0) { this.aim(slot, lx, ly, z, 1, 0, k.r, k.r, colour, k.i, head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
       } else {
         const dx = Math.cos(towards), dy = Math.sin(towards), arm = POOL.arm[this.kind[i]];
-        add(lx + dx * arm, ly + dy * arm, z, 0, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, k.head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
-        if (slot >= 0 && n > 0) { this.aim(slot, lx + dx * arm, ly + dy * arm, z, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, k.head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
+        add(lx + dx * arm, ly + dy * arm, z, 0, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, head, (post && this.postIndex.get(post)) ?? -1, this.high[i]);
+        if (slot >= 0 && n > 0) { this.aim(slot, lx + dx * arm, ly + dy * arm, z, dx, dy, k.r * POOL.across, k.r * POOL.along, colour, k.i, head); aimed |= 1 << slot; slotAt[slot] = n - 1; }
       }
-      if (fx && k.head >= 3) fx.lamp(lx, ly, z, k.head, colour, k.i, this.carGrid, this.blockAt, cars, this.carZ);
+      if (fx && head >= 3) fx.lamp(lx, ly, z, head, colour, k.i, this.carGrid, this.blockAt, cars, this.carZ);
     }
     const d = this.dummy;
     cars.forEach((c, ci) => {

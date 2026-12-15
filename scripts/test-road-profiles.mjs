@@ -1,3 +1,5 @@
+import { fitGrades, groupGrades } from './road-grades.mjs';
+import { fittedHeight } from '../src/terrain-banks.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withMagistrala } from "../src/magistrala.ts";
@@ -66,4 +68,48 @@ test('the magistrála follows its own deck and the continuing carriageway at a w
   assert.equal(at(11, 3, true), -1);
   assert.equal(at(60, 60), -1);
   assert.equal(withMagistrala(base, [wide, narrow], 0, 190), base);
+});
+
+
+test('a short cutting at a tile seam cannot pull down the outside tyre line', () => {
+  const clean = x => 20 + .06 * x;
+  const raw = (x, y) => clean(x) - (Math.abs(x - 50) <= 1 && y < -1 ? 3 : 0);
+  const points = Array.from({ length: 101 }, (_, x) => {
+    const hs = [-2,-1,0,1,2].map(y => raw(x,y));
+    return { x, y: 0, s: x, ux: 1, uy: 0, left: 2, width: 4, road: true, hs,
+      on: {l:true,r:true}, ons: hs.map(() => true), l: hs[4], r: hs[0] };
+  });
+  const parts = fitGrades(points, 6, 100);
+  const tiles = groupGrades(parts, {tile: 50, origin: [0,25]});
+  for (const key of ['0_0', '1_0']) {
+    const sample = fittedHeight(raw, {roadGrades: structuredClone(tiles[key]), portals: [], ramps: []}, 100);
+    // Keep the centre on grade. Allow up to 1.5% residual crossfall.
+    assert.ok(Math.abs(sample(50, 0) - clean(50)) < .005);
+    assert.ok(Math.abs(sample(50, -2) - sample(50, 0)) / 2 < .015);
+    assert.equal(sample(50,-2,true), raw(50,-2));
+    assert.equal(sample(50,-2,1), raw(50,-2));
+    assert.equal(sample(50,-7), raw(50,-7));
+    assert.equal(sample(12,0), clean(12));
+  }
+  assert.deepEqual(fitGrades(points.map(p => ({...p,level:1})),6,100), []);
+});
+
+test('an uphill parallel street keeps its own surface outside the fitted lane', () => {
+  const lower = [0, 3, 0, 0, 12000, 0, 1, 0, 12000, 0, 100, 100];
+  const upper = [0, 3, 0, 6, 0, 0, 1, 6, 0, 0, -1, -1];
+  const sample = withMagistrala(() => 25, [lower, upper], 0, 100);
+  assert.equal(sample(.5, 0), 20);
+  assert.equal(sample(.5, 4), 25);
+  assert.ok(sample(.5, 3) > 20 && sample(.5, 3) < 25);
+});
+
+test('a hillside road keeps its crossfall to the kerb on both sides', () => {
+  const raw = (x, y) => 20 + Math.max(0, Math.abs(y) - 2) * 2;
+  const fitted = withMagistrala(raw, [[0, 2.12, 0, 0, 12000, -40, 1, 0, 12000, -40, 100, 100]], 0, 100);
+  for (const sign of [-1, 1]) {
+    const at = d => fitted(.5, sign * d);
+    assert.ok(Math.abs(at(2.75) - (20 + sign * .11)) < 1e-6);
+    assert.ok(at(3.5) > at(2.75) && at(3.5) < raw(.5, 3.5));
+    assert.equal(at(5), raw(.5, 5));
+  }
 });

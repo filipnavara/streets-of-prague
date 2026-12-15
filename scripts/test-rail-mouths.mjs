@@ -27,11 +27,11 @@ const track = { level: -1, pts: [[0, 0], [0, 30]] };
   assert.deepEqual(drawn[0].pts[drawn[0].pts.length - 1], [0, 30]);
 }
 // The tunnel's floor in the open from y = 1.2: its track is drawn from the first whole
-// sleeper (0.85 m apart from the track's end) past the first metre found on the floor,
+// sleeper (0.60 m apart from the track's end) past the first metre found on the floor,
 // and the ground's still runs to the face.
 {
   const { open, drawn } = underCover([track], hill, floor, (level, x, y) => y >= 1.2);
-  assert.ok(Math.abs(drawn[0].pts[0][1] - 2.55) < 1e-9, `${drawn[0].pts[0][1]}`);
+  assert.ok(Math.abs(drawn[0].pts[0][1] - 2.4) < 1e-9, `${drawn[0].pts[0][1]}`);
   assert.ok(open[0][open[0].length - 1][1] > 3.1);
   assert.ok(drawn[0].pts.every((p, i, a) => !i || p[1] > a[i - 1][1]));
 }
@@ -39,7 +39,7 @@ const track = { level: -1, pts: [[0, 0], [0, 30]] };
 {
   const { open, drawn } = underCover([track], (x, y) => y > 25.5 ? 10 : 16, floor, (level, x, y) => y <= 28);
   assert.deepEqual(open[0][0], [0, 30]);
-  assert.ok(Math.abs(drawn[0].pts[0][1] - (30 - 2.55)) < 1e-9, `${drawn[0].pts[0][1]}`);
+  assert.ok(Math.abs(drawn[0].pts[0][1] - (30 - 2.4)) < 1e-9, `${drawn[0].pts[0][1]}`);
   assert.deepEqual(drawn[0].pts[drawn[0].pts.length - 1], [0, 0]);
 }
 // Open at both ends.

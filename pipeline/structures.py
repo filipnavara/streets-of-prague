@@ -71,6 +71,7 @@ SAME = 3.0  # m: two structures further apart in height than this can't share a 
 # it): Wilsonova's viaduct falls 10 m along its outline (0 for the old rule, to compare).
 OUTLINE_ALONG = True
 DECK_BESIDE = 15.0  # m
+TUNNEL_SAME = 0.5  # m: a larger offset can tilt a lane into an adjacent pedestrian tunnel
 STAIRS_SAME = 1.0  # m: the same for stairs (which have their own profile) and what's beside them
 NO_HIGHWAY = {"proposed", "construction", "elevator", "platform", "bus_stop", "abandoned", "razed", "planned"}
 STATION_FOOT = {"footway", "steps", "corridor", "pedestrian", "path"}  # a station's ways inside
@@ -3336,7 +3337,11 @@ def assign_levels(groups, companions=frozenset()):
                 raise ValueError("survey companion overlaps a bridge whose height is unknown")
             # (Stairs lie over or under the deck they leave in plan, a metre or two off its
             # height: they share its level only where they're at its height.)
-            same = STAIRS_SAME if stairs or info[o][6] else SAME
+            # A separate tunnel floor can win a lattice corner at a nearby
+            # portal. A 3 m difference there becomes a ramp over a single
+            # cell. Preserve the shared floor at actual tunnel junctions.
+            separate_bores = kind == "tunnel" and nodes.isdisjoint(info[o][5])
+            same = STAIRS_SAME if stairs or info[o][6] else TUNNEL_SAME if separate_bores else SAME
             if np.nanmax(np.abs(difference), initial=0) > same:
                 taken.add(level[o])
                 if companion:
@@ -4098,13 +4103,15 @@ def rail_deck_ends(all_pieces, ground, tracks):
 RAIL_KEEP = 0.1  # m: a railway tunnel's track shorter than this past its outline is nothing
 
 
-def rail_tunnel_pieces(rail_ways, bridges, ground, floors=(), faces=(), tracks=None):
+def rail_tunnel_pieces(rail_ways, bridges, ground, floors=(), faces=(), tracks=None, streets=(), scan=None):
     """The railway's tunnels as pieces (rail_tunnels.py has the rule): (pieces, groups,
     stretches of track on the ground), each piece with its stretches of track (`tracks`:
     the tunnel's own, and the open track's from its portal out to where its outline ends).
     `rail_ways`: rail_tunnels.load's; `bridges`: the bridge pieces so far, whose decks a
     portal's track may run onto (those with tracks); `tracks`: the railway's lines joined
-    up, with their STRtree (build's `joined`). A tunnel never SHALLOW under the ground is
+    up, with their STRtree (build's `joined`). `streets`: ground car streets, checked
+    against the agreed survey (`scan`) or the terrain on both sides of the bore.
+    A tunnel never SHALLOW under the ground or an intersecting street is
     track on the ground (a short way under a road bridge, mapped as a tunnel). A railway
     tunnel's outline covers its whole way (not back inside a portal, open_reach)."""
     import rail_tunnels
@@ -4160,14 +4167,36 @@ def rail_tunnel_pieces(rail_ways, bridges, ground, floors=(), faces=(), tracks=N
         for n in w["nodes"][1:]:
             parent[find(n)] = find(w["nodes"][0])
     deepest = defaultdict(lambda: -math.inf)
+    crossings = STRtree(streets) if streets else None
     for w, (s, h) in kept:
         line = LineString(w["pts"])
         d = np.arange(0.0, line.length + 0.1, DENSE)
         xy = shapely.get_coordinates(shapely.line_interpolate_point(line, d))
         depth = np.asarray(ground(xy[:, 0], xy[:, 1]), dtype=float) - np.interp(d, s, h)
+        c = find(w["nodes"][0])
         if np.isfinite(depth).any():
-            c = find(w["nodes"][0])
             deepest[c] = max(deepest[c], float(np.nanmax(depth)))
+        # Bare earth can follow the trench straight through a short
+        # underpass. Check both approaches of a crossing ground street.
+        if crossings is not None and deepest[c] < SHALLOW:
+            for i in crossings.query(line, predicate="crosses"):
+                street = streets[i]
+                for point in shapely.get_parts(street.intersection(line)):
+                    if point.geom_type != "Point":
+                        continue
+                    along = street.project(point)
+                    # A junction can split the road at the crossing.
+                    # Sample along its local tangent beyond the bore.
+                    a, b = shapely.get_coordinates(shapely.line_interpolate_point(
+                        street, np.clip(along + np.array([-3., 3.]), 0, street.length)))
+                    if np.linalg.norm(b - a) < 1:
+                        continue
+                    probes = np.array(point.coords[0]) + np.array([[-8.], [8.]]) * (b - a) / np.linalg.norm(b - a)
+                    road = np.asarray(ground(*probes.T), float)
+                    if scan is not None:
+                        measured = scan(*probes.T)
+                        road = np.where(np.isfinite(measured), measured, road)
+                    deepest[c] = max(deepest[c], float(road.min() - np.interp(line.project(point), s, h)))
     on_ground = [LineString(w["pts"]) for w, _ in kept if deepest[find(w["nodes"][0])] < SHALLOW]
     kept = [(w, p) for w, p in kept if deepest[find(w["nodes"][0])] >= SHALLOW]
     if not kept:
@@ -4285,7 +4314,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
                                 (list(tops), STRtree(list(tops))) if tops else None, track_scan,
                                 bores=[LineString(w["pts"]) for w in rail_tunnels if len(w["pts"]) > 1], deck_tracks=joined(deck_tracks))
     # The railway's tunnels, with their portals on the decks just worked out (rail_tunnels.py).
-    rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines)
+    rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines, streets, track_scan)
     all_pieces += rail_pieces
     groups += rail_groups
     # (And the railway's decks on to where their embankments meet them.)

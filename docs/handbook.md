@@ -46,6 +46,10 @@ with given controls, read back the numbers (`t.probe()`), look from anywhere wit
 `t.camera()`, and take screenshots. `t.look(car)` takes a car, a person, a post or a spot
 from above, in third person, close up and from several sides at eye height in one
 labelled sheet (`src/lookSheet.ts`), with `rows` for before and after side by side.
+Eye-height views move closer if the camera lands in a hedge or tall fence.
+The label records the adjustment. They keep the roof intact under a bridge. Elevated views use the
+same cutaway as overhead play. Walk into a passage as well, since moving
+onto the tunnel level can change which surfaces are visible.
 
 `t.go(...)` pauses simulation while the new tiles load, then restores the previous
 pause setting. Actors cannot choose routes while the walking graph is being replaced.
@@ -409,6 +413,13 @@ shoulder away from lower tram tracks. At a bridge leading into a tunnel,
 the deck, short apron and tunnel floor must meet. A pair of incoming
 decks can share a fitted floor where their tunnels merge. The lining
 opens on both sides only at a connected road merge at the same height.
+For a short straight road mapped both as a tunnel and under a separate
+deck, check whether the surveyed banks climb into the lane. Where the
+centre stays near the floor and the deck spans the passage, fit retaining
+walls along the road and carry the underside of the deck out to them.
+Keep the fitted terrain visible when the player enters the tunnel level.
+Blend into an approach only where its continuation and height agree.
+
 Run the `bridge-portals` scene for both approaches and the street below.
 It also checks the actual car body's height above the road in chase view.
 
@@ -419,8 +430,37 @@ room for a street below. Under a bridge, an intact parallel tram track
 can supply the grade of a buried rail. Keep wire supports clear of the deck.
 
 The player, tile workers and offline street checks share the fitted heights.
+The fitted road stores its width to 12 cm beyond the wheel samples,
+which sit 75 cm inside the kerb. Continue the fitted crossfall across
+the remaining 63 cm before blending into the bank. Keep the existing
+protection for adjacent roads and the taper at junctions.
+At steep, curved road edges the ground layers can subdivide down to half a
+metre to keep the underlying bank from showing through asphalt.
 The map files stay unchanged. Use `--banks off` in the road, deck,
 rail or step-edge check to measure the original mesh.
+
+Where a narrow uphill branch splits from a wider fitted street, an
+existing steep bank can supply the line of a retaining wall. Trace the
+fork from its shared junction, even across a tile edge, and keep the
+wall inside the tile with room for both carriageways. Fit the wall
+after the road profile so the lower street cannot flatten its upper edge.
+Aim for no more than 50 cm of exposed asphalt rise at the foot of the
+wall. Where the roads meet, spread the remaining rise over the shoulder
+so the last metre can join the two surfaces without a step.
+At the ends, taper the upper surface more gradually than the lower one
+and refine both ground layers within 3.5 m to keep the asphalt continuous.
+
+After the last full mesh assembly, run
+`uv run --project pipeline python pipeline/road_grades.py praha` on the
+candidate map. With `--data DIR`, DIR contains the area’s `praha_now`
+folder. The first pass samples the road through neighbouring tiles, fits
+the median carriageway height and eases the grade through sharp bends.
+The second pass checks how the proposed surfaces affect nearby streets.
+Tiles that share a profile are accepted or skipped together. The game,
+tile workers and offline checks read the resulting `roadGrades` from the
+tile JSON. Rerunning the fit ignores previous profiles. A fresh assembly
+replaces them, so repeat this step before running the release checks.
+The final road gate still checks the saved tiles against the live map.
 
 Regenerate both road reports with the same version of
 `scripts/check-road-flatness.mjs` before comparing them. It keeps the
@@ -450,6 +490,59 @@ the live map's and stops a map with new breaks on car streets; `tin_tiles.py
 ground, all the tracks round a tile in one solve: see
 [the railway's findings](track-and-structure-findings.md#rail-ribbons-10-december).
 [The road model and the road gate](road-model.md).
+
+For a full map on a machine with limited disk space, add `--compact` to
+`tin_tiles.py`. It keeps the target grids compressed and removes each temporary
+surface once its mesh has been fitted. Leave the flag off when you need to
+inspect intermediate surfaces. Both modes keep the rail heights, report and
+mesh input records for subsequent assembly.
+
+Where neither survey sees any part of a street segment, the road fit uses the terrain
+height along the centreline. It favours a level cross-section at forks and skips water,
+terraces and points beneath decks. For a local check, rebuild the tiles on both sides
+of each crossing and check the outer seams against the untouched map.
+
+At a short railway tunnel the ground model can follow the trench through a road.
+The build checks both approaches to the crossing before treating the track as open.
+After changing a tunnel, refresh the neighbouring track heights and tunnel levels
+together. The terrain window also updates the levels of single-level tunnel streets
+and paths. Disconnected tunnels with more than half a metre between floors use
+separate height grids so a footway cannot pull a lane up or down. At a skew bridge
+landing the game can fill a notch in the road edge when the approach centreline
+agrees with the deck height.
+
+The game fits short, opposite one-way motorway spans to their outer lanes
+before building the deck masks. On straight spans the asphalt is clipped
+to the slab outline. Where a wide divided highway crosses a tile edge
+nearly squarely and the bank tilts it by over 10%, both tiles calculate
+the road height from the same centre and cross-section samples.
+At a tile edge a clipped corner needs both
+a matching approach and a drop beneath the outside lane. Check both directions
+and the road below. On surveyed tram decks a low end can be eased up when the
+street beyond and the inner deck agree. Road bridges use open steel rails
+where a solid stone parapet isn't specified.
+
+At a steep level crossing, parallel tracks share a bed and the street bends
+onto it. Residential kerbs follow the lane's crossfall before the bank starts.
+A rail that continues beyond a mapped bridge way stays on the slab until
+its edge. Run `node scripts/check-rails.mjs praha --data public/data --near LAT,LON,130`
+to check the joins. The report covers whole intersecting tiles.
+
+Check each location against IPR's photo mesh (see `pipeline/mesh_colours.py`),
+Google Maps 3D or Street View. Compare the upper and lower routes separately.
+A smooth road profile can still hide an omitted track or a hole in the outer lane.
+On divided bridges, drive both directions across the tile join. The deck and
+approaches share a marking layout from the median, and both tiles use the
+same sampled height at a clipped node. Poles beneath the road have to clear it.
+
+Open metro depot sidings use the mapped railway alignment. Re-extract the
+affected OSM chunks when testing a change to that filter. A single exposed
+track through a measured cutting under a short road bridge guides the walls
+and floor. At tilted double-track crossings, the rails share a smoothed
+formation with crossing panels. Rail heads are 72 mm wide, with 1,435 mm
+between their inner edges. Sleepers repeat every 600 mm. Run
+`node --test scripts/test-bridge-rail.mjs` for the geometry checks.
+
 The gate's saved JSON includes `blockingQueue`, which groups nearby
 measurements within 40 m and ranks groups by the largest multiple of a
 limit. `blockingItems` retains every failure, including separate coverage
@@ -2724,6 +2817,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   each direction follows its own smoothed height profile through junctions and over
   bridges. The profiles preserve the climb and the slope towards the kerbs.
   Ground and bridge decks use separate profiles wherever the roads cross at different levels.
+  At a slip road on a shared deck, a three-lane road can divide into two
+  through lanes and one exit lane. Where the lane counts agree and the slab
+  has room, the through lanes continue straight and the outer lane fans out
+  alongside painted chevrons. The reverse layout handles an entrance ramp.
 - **Roads joining bridges.** A short piece of the upper carriageway can disappear where
   the approach meets a bridge at an angle over another street. During assembly,
   `pipeline/bridge_joins.py` checks the approach across its width against the deck,
@@ -2787,6 +2884,15 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Terrain.** IPR's bare-earth model on a 4 m grid per tile: the ground, buildings,
   walls, trees, cars, people, trams and the camera sit at their real height, cars
   pitch, roll and roll downhill, and the ground is hill-shaded.
+  Missing samples after the city survey and optional LiDAR come from ČÚZK DMR 5G.
+  The first build downloads the required 4 km blocks at 2 m spacing into
+  `pipeline/.cache/dmr5g`. Each block overlaps its neighbours by a sample on
+  either side for interpolation. Use `--no-dmr-gaps` with `ipr_terrain.py` or
+  `window.py` to reproduce the older extrapolation offline. Rebuild adjacent
+  tiles together when switching sources to avoid steps along the old map.
+  Railway profiles use the terrain lattice where the city scan ends, skipping
+  terraces and water. At level crossings, paired through tracks keep their
+  crossing panels and kerb openings even on flat ground.
   On exposed carriageways the terrain mesh also checks short dips against the 2023 LiDAR.
   Where the road on both sides meets the scan and the scan follows a smooth grade
   through the dip, the mesh uses the scanned surface across the affected lanes.
@@ -3754,7 +3860,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   hedge: its body wears the photographed face of a clipped one, and over it stand
   clusters of hornbeam leaves, some half sunk and dark, some standing proud, stirring in
   the wind (`src/streetHedges.ts`, `src/webgpu/streetHedges.ts`; the two pictures are
-  generated, `assets/hedges/`). They are made a 20 m patch at a time as you come near
+  generated, `assets/hedges/`). The skin and leaves follow the same cross sections
+  as the body, including bends and changes in slope. Where a mapped hedge just
+  overlaps a road beside a rising verge, the hedge and its collision line move
+  together onto the verge. The leaves are made a 20 m patch at a time as you come near
   and thinned with distance. A hedge a car has flattened loses them. The leaves are a
   hornbeam's whatever the hedge really is, and every cluster's place is made up.
 - **Grass from the street.** On Medium and up with WebGPU, the lawn within 24 m of

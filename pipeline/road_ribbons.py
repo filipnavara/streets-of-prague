@@ -242,12 +242,13 @@ def others(pieces, cws, tree, k):
     return out
 
 
-def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, carriage=None):
+def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, carriage=None, fallback=None):
     """Each piece's profile: a list, per piece, of dict(xy, u, n, z, c, seen) or None
     (too little seen). `lidar_at`, `dsm_at`, `city_at`: (xs, ys) -> heights (NaN none);
     `under_at(xs, ys)`: True under one of the map's decks; `decks_at(x, y)`: the heights
     of the map's levels there; `carriage`: the carriageways' outline (`carriageway`), which
-    each station's width is read off (`station_widths`)."""
+    each station's width is read off (`station_widths`). `fallback(xs, ys)` supplies
+    centreline heights for pieces entirely outside both surveys."""
     if not pieces:
         return []
     geo = [stations(p) for p in pieces]
@@ -341,7 +342,18 @@ def fit_network(pieces, lidar_at, dsm_at=None, under_at=None, decks_at=None, cit
             if not (-(kr[m] - INSET) <= t <= kl[m] - INSET) and abs(t) > 1e-6:
                 continue
             add([a, m, N + m], [1.0, -1.0, -t], CROSSING)
-    # The first surface: the plainly seen samples alone.
+    # Outside both surveys, fit the longitudinal profile from the coarse
+    # terrain at the centre only. Its sideways slope is the hillside's.
+    if fallback is not None:
+        surveyed = np.bincount(owner[qk], weights=np.isfinite(L) | np.isfinite(D_all), minlength=len(pieces))
+        take = (surveyed[owner[qk]] == 0) & (qt == 0) & ~beneath
+        if take.any():
+            L = L.copy()
+            L[take] = fallback(*qxy[take].T)
+            # At a fork the other branch can otherwise tilt this road
+            # to match the hillside. Supply the missing crossfall prior.
+            for k in qk[take & np.isfinite(L)]:
+                add([N + k], [1.0], CROSSING)
     obs_z = np.where(plain, L, np.nan)
 
     def solve(obs, wobs, pins):
@@ -464,7 +476,7 @@ def overhead(tile_of, i, j):
     return over
 
 
-def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, with_under=False, survey=True):
+def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, city_at=None, with_under=False, survey=True, fallback=None):
     """The fitted ribbons round tile (i, j) (`fit_network`'s, the Nones left out), the
     surface model not read under the map's decks (`under_at`) nor under what is on one
     (`overhead`). With `with_under`, (ribbons, that test of where it isn't read, the
@@ -475,7 +487,7 @@ def ribbons(tile_of, i, j, lidar_at, dsm_at=None, under_at=None, decks_at=None, 
         inner = under_at
         under_at = lambda xs, ys: shapely.contains_xy(over, xs, ys) | (inner(xs, ys) if inner is not None else False)  # noqa: E731
     carriage = carriageway(tile_of, i, j) if survey else None
-    ribs = [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at, carriage) if r is not None]
+    ribs = [r for r in fit_network(pieces, lidar_at, dsm_at, under_at, decks_at, city_at, carriage, fallback) if r is not None]
     return (ribs, under_at, carriage) if with_under else ribs
 
 

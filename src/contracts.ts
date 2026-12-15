@@ -110,6 +110,7 @@ export interface TilePassage { hw?: string; pts: Point2[]; w: number }
 export interface TileStructure { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; ramps?: Ramp[]; deckSurface?: DeckSurface; roads?: boolean }
 
 export interface TileJSON extends GroundTileData {
+  roadGrades?: import('./magistrala.ts').RoadGrade[];
   magistrala?: import('./magistrala.ts').RoadGrade[];
   i: number;
   j: number;

@@ -15,6 +15,7 @@ import proj4 from 'proj4';
 import { groundLayers } from '../src/ground.ts';
 import { decodeLevels, decodeHeights, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { buildTin, decodeTin, tinSampler, TIN_FORMAT } from '../src/tin.ts';
+import { gradeBoxes } from '../src/magistrala.ts';
 import { fitTerrain, fittedHeight, repairWallGaps, portalRoads } from '../src/terrain-banks.ts';
 
 const { values, positionals } = parseArgs({
@@ -52,7 +53,7 @@ function measure(t, raw, mesh, levels, lattice) {
   if (banks) steps.push(banks.terrace);
   const roads = fit?.portals.length ? { ...t.roads, road: [...(t.roads.road ?? []), ...portalRoads(fit.portals)] } : t.roads;
   const { layers } = groundLayers({ areas: t.areas, roads, rails: [] },
-    { box: t.box, height, steps, tin: mesh, fine, flat: 8, paint: false });
+    { box: t.box, height, steps, tin: mesh, roadSurfaceBoxes: gradeBoxes(fit?.roadGrades), fine, flat: 8, paint: false });
   result.ms = Math.round(performance.now() - start);
   const [x0, y0, x1, y1] = t.box;
   let worst, worstPaved;

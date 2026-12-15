@@ -116,7 +116,13 @@ worktree with its own copies of the data (APFS clones: `public/data/praha_now`,
 
        uv run tin_tiles.py praha --data /tmp/w --tiles 17_57,18_57,…,19_59 --work /tmp/w-tin
 
-   or delete the window's `*.tin.bin.gz` to compare the lattices alone. `t.follow`'s `kink` is the
+   Beyond the city survey both builds fill missing samples from ČÚZK DMR 5G
+   (`--no-dmr-gaps` reproduces the older extrapolation). When elevations change,
+   regenerate `railReach` and `bridgeTracks` from the new mesh's `rail-heights`
+   before reviewing trains. Check joins within the rebuilt group separately
+   from its rim, where old ground can be many metres off.
+
+   Alternatively, delete the window's `*.tin.bin.gz` to compare the lattices alone. `t.follow`'s `kink` is the
    drive's measure of a step or a dip. Don't put a copy of the map under `public/`:
    51,000 new files there stalled the shared dev server for many minutes.
 
@@ -809,6 +815,14 @@ first street cut) came out identical to the pixel because they were all of main'
 Start this checkout's server on its own port (`PORT=5192 npm run dev`), check that
 `curl $GAME_URL/data/praha_now/index.json` shows this checkout's `built`, and distrust a
 "before" and "after" that don't differ at all.
+
+When a window adds a tile's first `.levels.bin.gz`, restart the preview you
+started before taking pictures. Vite excludes `public/data` from its watcher
+and can serve the game's HTML for the new file. Check the scene log for
+`invalid levels data` if a tile disappears. The window updates single-level
+tunnel edges. When a railway changes level, refresh the neighbouring
+`railReach` entries too, including any that disappear at the new portal.
+Check both `check-rails.mjs --near` and the road over it from street height.
 
 The free camera's `height` is above the terrain at its target (`main.ts`), so a
 height correction there moves the eye and look-at point even with identical

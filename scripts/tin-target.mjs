@@ -13,7 +13,7 @@
 //
 //   node scripts/tin-target.mjs [area, ujezd] [--data public/data] [--out pipeline/.cache/tin/target] [--tiles i_j,…]
 import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { decodeHeights, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach } from '../src/terrain.ts';
 import { stepSides } from '../src/stepEdges.ts';
 import { clipLine, onPolygons } from '../src/map/geo.ts';
@@ -166,7 +166,9 @@ for (const f of selected ? selected.map((k) => `${k}.json`) : readdirSync(`${dir
     }
     if (m) lengths.push(m);
   }
-  writeFileSync(`${out}/${k}.grid.bin`, Buffer.concat([Buffer.from(grid.buffer), Buffer.from(side.buffer), Buffer.from(paved.buffer)]));
+  const gridBytes = Buffer.concat([Buffer.from(grid.buffer), Buffer.from(side.buffer), Buffer.from(paved.buffer)]);
+  if (options['--compress-grid'] === 'yes') writeFileSync(`${out}/${k}.grid.bin.gz`, gzipSync(gridBytes, {level: 1}));
+  else writeFileSync(`${out}/${k}.grid.bin`, gridBytes);
   writeFileSync(`${out}/${k}.lines.bin`, Buffer.from(new Float32Array(lines).buffer));
   writeFileSync(`${out}/${k}.json`, JSON.stringify({ k, i: t.i, j: t.j, box: t.box, grid: GRID, nx, ny, lengths }));
   count++;

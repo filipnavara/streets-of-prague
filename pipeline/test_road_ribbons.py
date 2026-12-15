@@ -15,6 +15,17 @@ def plane(a=0.0, b=0.0, h=200.0):
 
 
 class Fit(unittest.TestCase):
+    def test_unsurveyed_hillside_uses_only_the_centreline(self):
+        pieces = [street([[0, 0], [60, 0]])]
+        missing = plane(h=np.nan)
+        coarse = plane(a=.04, b=.45)
+        rib, = rr.fit_network(pieces, missing, missing, fallback=coarse)
+        np.testing.assert_allclose(rib["z"], 200 + .04 * rib["xy"][:, 0], atol=.01)
+        np.testing.assert_allclose(rib["c"], 0, atol=.001)
+        measured, = rr.fit_network(pieces, plane(h=205), fallback=coarse)
+        np.testing.assert_allclose(measured["z"], 205, atol=.01)
+        self.assertEqual(rr.fit_network(pieces, missing, missing, fallback=missing), [None])
+
     def test_a_street_over_an_underpass_takes_the_surface_model_over_the_scans_trench(self):
         # Jeremiášova: the bare-earth LiDAR has the underpass's floor across the street, 3 m
         # under it, 4 m wide; IPR's surface model has the street.

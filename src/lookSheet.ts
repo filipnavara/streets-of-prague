@@ -11,6 +11,7 @@
 // label says so). (Kept out of testkit.ts so that changing it reloads no game until one
 // has used t.look.)
 
+import { fences } from './fences.ts';
 import type { FreeCam, Where } from './testkit.ts';
 
 type Point2 = [number, number];
@@ -130,7 +131,7 @@ function subjectOf(kit: LookKit, g: LookGame, s: LookSubject | undefined, opt: L
 // The free camera that sees the subject from `v`. main.ts draws it tilted back from the
 // point it looks at, `height` above that point and facing `heading`; past 90° of tilt
 // (`height` below zero) it looks up, at a post's top from the pavement, say.
-function poseOf(s: Subject, v: LookView, aspect: number, ground: (x: number, y: number) => number, walled: (x: number, y: number) => boolean): FreeCam & { nearer?: boolean } {
+function poseOf(s: Subject, v: LookView, aspect: number, ground: (x: number, y: number) => number, walled: (x: number, y: number) => boolean): FreeCam & { nearer?: string } {
   const { L, W, H } = s.box;
   const middle = s.base + H / 2;
   if (v.top) return { x: s.x, y: s.y, targetY: s.base, height: v.top, tilt: 0, heading: 0, street: v.street ?? false, ...(v.fov ? { fov: v.fov } : {}) };
@@ -170,14 +171,24 @@ function poseOf(s: Subject, v: LookView, aspect: number, ground: (x: number, y: 
   }
   // Not from inside a building: in to just short of the first wall on the way out from
   // the subject (and never past the point looked at).
-  let nearer = false;
+  let nearer: string | undefined;
   const out = Math.hypot(ex - s.x, ey - s.y), ux = (ex - s.x) / out, uy = (ey - s.y) / out;
   const least = Math.max(1, (ax - s.x) * ux + (ay - s.y) * uy + 0.8);
   for (let r = Math.min(1.5, out); r <= out; r += 0.25) {
     if (!walled(s.x + ux * r, s.y + uy * r)) continue;
     const k = Math.max(least, r - 0.6);
-    if (k < out) { ex = s.x + ux * k; ey = s.y + uy * k; nearer = true; }
+    if (k < out) { ex = s.x + ux * k; ey = s.y + uy * k; nearer = 'a wall'; }
     break;
+  }
+  // Eye-height inspection views can land among leaves on a bend. Move
+  // only the eye, keeping its bearing and the point being inspected.
+  if (!v.chase && v.elev === undefined) {
+    for (let r = Math.hypot(ex - s.x, ey - s.y); r > least; r -= .25) {
+      if (!fences.blocks(ex, ey, .5, v.eye ?? 1.6, Math.max(s.base, ground(ex, ey)))) break;
+      const next = Math.max(least, r - .25);
+      ex = s.x + ux * next; ey = s.y + uy * next;
+      nearer = 'a hedge or fence';
+    }
   }
   const dist = Math.hypot(ax - ex, ay - ey);
   // (Standing on the ground there, or on the subject's own level: a bridge's deck.)
@@ -219,7 +230,7 @@ export async function lookSheet(kit: LookKit, g: LookGame, subject?: LookSubject
   const walled = (x: number, y: number) => g.grid.at(x, y) === 255;
   const poses = views.map((v) => {
     const { nearer, ...cam } = poseOf(s, v, aspect, ground, walled);
-    return { label: nearer ? `${v.label} (nearer: a wall)` : v.label, cam };
+    return { label: nearer ? `${v.label} (nearer: ${nearer})` : v.label, cam };
   });
   const [lon, lat] = g.toLonLat(s.x, s.y);
   const about = {

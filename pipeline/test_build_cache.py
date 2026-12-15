@@ -357,6 +357,13 @@ class ChunkBuildTests(unittest.TestCase):
 <gml:posList>-100 -100 180 400 -100 182 -100 400 184 -100 -100 180</gml:posList>
 </gml:Triangle></root>''', encoding="utf-8")
 
+        # The synthetic triangle only covers part of the tile. Supply an
+        # offline block and exercise its identity through strict assembly.
+        self.stack.enter_context(patch.object(dmr5g, "CACHE", self.root / "ground"))
+        block = dmr5g.raster_path("fixture")
+        block.parent.mkdir()
+        block.write_bytes(b"fixture")
+        self.stack.enter_context(patch.object(dmr5g, "fill_missing", return_value=(0, [block])))
         for obj, attr, value in [(building_age, "CACHE", ages),
                                  (ipr_buildings, "OUT", self.out), (ipr_buildings, "CACHE", cache),
                                  (ipr_buildings, "MESH_COLOURS", self.root / "colours"),
@@ -393,6 +400,7 @@ class ChunkBuildTests(unittest.TestCase):
         layers.assemble("ujezd", strict=True)
         expected = {p.relative_to(self.out): p.read_bytes() for p in self.out.rglob("*") if p.is_file()}
 
+        self.assertIn(str(block.resolve()), layers.read_layer("ujezd", "terrain")["sources"])
         # A warm staged run does not even read sheets. A warm immediate run assembles.
         with patch.object(ipr_buildings, "read_sheet") as b, patch.object(ipr_terrain, "read_sheet") as t, \
                 patch.object(layers, "assemble", wraps=layers.assemble) as assemble:

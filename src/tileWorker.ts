@@ -467,7 +467,27 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   const crossing = cuts?.length && ground?.tin && fit ? { cuts, upper: groundAt({ ...ground,
     tin: { ...ground.tin, fit: { ...fit, sections: fit.sections?.filter(p => !p.underpass) } },
   }) } : undefined;
-  const fences = fenceArrays({ fences: streetRailings({ ...data, fences: data.fences ?? [], box }) }, hAt, levelAt, crossing, edges);
+  const railings = streetRailings({ ...data, fences: data.fences ?? [], box });
+  // An unlabelled bridge railing crossing a cutting belongs to the road
+  // overhead. The deck outline can end just inside the surveyed railing.
+  for (const p of fit?.boxes ?? []) {
+    if (p.level) continue;
+    for (const line of railings) {
+      if (line.level || line.kind !== 'railing') continue;
+      const across = line.pts.some(([x,y],i) => {
+        if (!i) return false;
+        const [u,v] = line.pts[i-1], dx = x-u, dy = y-v;
+        const cross = dy*p.dx-dx*p.dy;
+        if (Math.abs(cross) < .35*Math.hypot(dx,dy) || !cross) return false;
+        const t = ((p.y-v)*p.dx-(p.x-u)*p.dy)/cross;
+        const along = (u+dx*t-p.x)*p.dx+(v+dy*t-p.y)*p.dy;
+        return t>=0 && t<=1 && along>=0 && along<=p.length;
+      });
+      if (across) line.level = p.deck;
+    }
+  }
+  const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
+  const fences = fenceArrays({ fences: railings, onRoad }, hAt, levelAt, crossing, edges);
   const sheds = shedArrays(data.sheds, hAt);
   const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
@@ -476,7 +496,6 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   // survey's standing hydrants are left out: Prague's hydrants are underground.)
   if (ground && data.furnitureEnabled && (data.mapped?.length || data.trees?.length || data.plannedFurniture?.length)) {
     // (Not one the game's carriageway covers: its streets are not always as wide as the real ones.)
-    const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     if (data.mapped?.length) {
       // Where the map has its own benches and bins, the inferred ones near them go.
       let cabinetObstruction: ((x: number, y: number) => boolean) | undefined;
@@ -507,7 +526,6 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   // and which part of it it holds up, -1 a gantry's, that can't be knocked over.)
   const posts: { x: number; y: number; z: number; mesh: number; part: number }[] = [];
   if (ground && (data.signs?.points.length || data.directions?.length)) {
-    const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     const inside = onPolygons(data.buildings.map(b => b.rings));
     if (data.signs?.points.length) {
       const standing = signPosts(data.signs.points, data.signs.names, onRoad, inside, hAt);
@@ -614,7 +632,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         const started = performance.now();
         // (The layers take the terrain's own heights, and the kerbs beside them: a layer is
         // street or pavement as a whole, right up to its edge.)
-        const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala)];
+        const boxes = [...(ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(ground?.magistrala), ...gradeBoxes(ground?.tin?.fit?.roadGrades)];
         if (ground?.underpass) boxes.push(ground.underpass.box);
         if (ground?.stepLines) d.channelBanks = ground.stepLines.filter(l => l.channel)
           .map(l => l.pts.map(([x, y]): [number, number] => [x, y]));

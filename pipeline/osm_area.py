@@ -365,6 +365,13 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
         on_bridge = col(row, "bridge") not in (None, "no") and isinstance(g, (LineString, MultiLineString))
         if on_bridge and col(row, "highway"):
             street_bridges.append(g)
+        # Open metro depot sidings share the ordinary track geometry. Exclude
+        # covered sections and negative levels even without a tunnel tag.
+        if (rw == "subway" and col(row, "service") in ("yard", "siding")
+                and all(col(row, key) in (None, "no") for key in ("covered", "tunnel", "indoor"))
+                and col(row, "location") not in ("underground", "indoor")
+                and all(_ground_level(col(row, key)) for key in ("layer", "level"))):
+            rw = "rail"
         if rw in ("tram", "funicular", "rail") and isinstance(g, (LineString, MultiLineString)) and col(row, "tunnel") != "yes":
             for ls in _lines(g.intersection(clip)):
                 rails.append({"kind": rw, "pts": _coords(ls), **({"bridge": True} if on_bridge else {})})

@@ -23,7 +23,7 @@ seconds.
 
 Source: IPR Praha, 3D model terénu (datový podklad © IPR Praha, CC BY), SMO-5
 sheets TER_<block>_<X>-<Y>, downloaded once into pipeline/.cache/ipr/. Past the edge
-of the model (outside the city) the ground carries on at the nearest known height.
+of the model, fill missing heights from ČÚZK DMR 5G before interpolating any residual gaps.
 """
 
 import argparse
@@ -520,6 +520,7 @@ def source_paths(area, options):
     paths.extend(rail_tunnels.source_paths())
     if not options.get("no_survey"):
         paths.extend(dtm_heights.survey_packages())
+    paths.extend(dmr5g.raster_path(name) for name in options.get("ground_blocks", ()))
     if options.get("dmr5g"):
         paths.extend(dmr5g.raster_path(name) for name in dmr5g.BOXES)
     if directory := options.get("ipr_lidar"):
@@ -572,6 +573,7 @@ def main() -> None:
     raster.add_argument("--ipr-lidar", type=Path, metavar="CACHE_DIR", help="use IPR's 2023 bare-earth raster where available")
     ap.add_argument("--shoulder", action="store_true", help="trial: the ground within 5 m of a surveyed street level with it")
     ap.add_argument("--walls-on-streets", action="store_true", help="retaining walls' terraces over car streets as they come (to compare)")
+    ap.add_argument("--no-dmr-gaps", action="store_true", help="use only the nearest terrain for missing heights, without ČÚZK DMR 5G")
     ap.add_argument("--valley-nearest", action="store_true", help="made-up land beside water from the nearest water alone, cliffs and all (to compare)")
     ap.add_argument("--cut-streets", action="store_true", help="trial: a surveyed street under or over a steep bank is a terrace, cut along its outline")
     ap.add_argument("--no-cuttings", action="store_true", help="no walls along a street in a cutting under a bridge (to compare)")
@@ -663,6 +665,11 @@ def main() -> None:
         if not args.step_lines:
             ap.error("--step-lines-scan needs --step-lines")
         options["step_lines_scan"] = True
+    # The required DMR blocks depend on gaps in the IPR sheets. Check
+    # precisely the previous build's blocks when trying to reuse it.
+    if not args.no_dmr_gaps:
+        previous = layers.read_layer(area, "terrain") if args.resume else None
+        options["ground_blocks"] = (previous or {}).get("options", {}).get("ground_blocks", [])
     inputs = layers.stage_inputs(area, "terrain", options, meta)
     if args.resume and layers.resume_stage(area, "terrain", inputs, args.no_assemble):
         return
@@ -683,6 +690,8 @@ def main() -> None:
             for name in dmr5g.BOXES:
                 if not dmr5g.raster_path(name).exists():
                     dmr5g.raster(name)
+    if not args.no_dmr_gaps:
+        options["ground_blocks"] = []
     inputs["sources"] = layers.stage_sources(area, "terrain", options)
     if args.ipr_lidar:
         try:
@@ -779,6 +788,15 @@ def main() -> None:
             ap.exit(1, f"{area}: no valid IPR LiDAR samples in the map tiles\n")
         print(f"  IPR LiDAR at {sampled:,} of {len(tiles) * (N + 1)**2:,} tile lattice points")
         timings.lap("lidar_raster")
+    if not args.no_dmr_gaps:
+        count, paths = dmr5g.fill_missing(tiles, local, gx0, gy0, step)
+        options["ground_blocks"] = [p.stem for p in paths]
+        inputs["sources"].update(build_cache.sources(paths))
+        if count:
+            lo = min(lo, min(float(np.nanmin(a)) for a in tiles.values() if np.isfinite(a).any()))
+            hi = max(hi, max(float(np.nanmax(a)) for a in tiles.values() if np.isfinite(a).any()))
+            print(f"  DMR 5G filled {count:,} missing heights in {len(paths)} blocks")
+        timings.lap("dmr_gaps")
     if lo == math.inf:
         print("no terrain")
         return

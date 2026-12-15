@@ -11,7 +11,7 @@ import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chain
 
 // `look`: a fence's texture row (else by place, fenceLook), a railing's paint (railings.ts).
 // `level`: a crash barrier along a bridge's or a tunnel's carriageway, on its level (pipeline/barrier_levels.py).
-export interface FenceTile { fences?: { kind: string; h?: number; s?: number; look?: number; level?: number; pts: Point2[] }[] }
+export interface FenceTile { onRoad?: (x: number, y: number) => boolean; fences?: { kind: string; h?: number; s?: number; look?: number; level?: number; pts: Point2[] }[] }
 
 export const FENCE_H = 1.2; // m: a fence no one tagged a height on
 export const HEDGE_H = 1.5;
@@ -49,6 +49,13 @@ const HEDGE_ROUND = HEDGE_OUTLINE.map((_, k) => {
   return d;
 });
 const HEDGE_VERTS = (HEDGE_OUTLINE.length - 1) * 6 * 2 + (HEDGE_OUTLINE.length - 1) * 3 * 2; // two slices round, and the two ends
+// First vertex for a point of the end, middle or final ring in the two
+// strips of non-indexed quads below (triangles 012 and 023).
+export function hedgeVertex(ring: number, k: number) {
+  const edges = HEDGE_OUTLINE.length - 1;
+  return (Math.min(ring, 1) * edges + Math.min(k, edges - 1)) * 6
+    + (k === edges ? (ring === 2 ? 2 : 5) : (ring === 2 ? 1 : 0));
+}
 // How a hedge has grown at a place (0-1), the same from whichever section asks.
 export function hedgeNoise(x: number, y: number, salt: number) {
   const s = Math.sin(Math.round(x * 4) * 12.9898 + Math.round(y * 4) * 78.233 + salt * 37.719) * 43758.5453;
@@ -97,6 +104,30 @@ function railHeights(pts: Point2[], height: (x: number, y: number) => number) {
   return posts;
 }
 
+// A surveyed carriageway can include a hedge drawn along its edge.
+// Move shallow incursions out along the normal of the longer adjacent
+// stretch. Keep the centreline used for collisions and foliage identical.
+function vergeHedge(pts: Point2[], road: NonNullable<FenceTile['onRoad']>, ground: (x: number, y: number) => number): Point2[] {
+  return pts.map(([x, y], i): Point2 => {
+    if (!road(x, y)) return [x, y];
+    let dx = 0, dy = 0, len = 0;
+    for (const p of [pts[i - 1], pts[i + 1]]) {
+      if (!p) continue;
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d > len) { len = d; dx = (p[1] - y) / d; dy = (x - p[0]) / d; }
+    }
+    if (len >= 2) for (const d of [.2, .4, .6, .8]) for (const sign of [-1, 1]) {
+      const u = dx * sign, v = dy * sign;
+      if (road(x + u * d, y + v * d)) continue;
+      const shift = d + HEDGE_W / 2;
+      const a = x + u * shift, b = y + v * shift;
+      const rise = ground(a, b) - ground(x, y);
+      if (rise > .2 && rise < 2 && !road(a, b)) return [a, b];
+    }
+    return [x, y];
+  });
+}
+
 // Ready to run in the tile workers: `height(x, y)` is the terrain.
 // `levels(level)`: the heights of a bridge or tunnel level in the tile (NaN off it).
 const ON_TOP = 0.4; // m either side of a railing's line where the ground it stands on is read
@@ -135,6 +166,8 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
           const x1 = ax + (bx - ax) * s / n, y1 = ay + (by - ay) * s / n;
           const x2 = ax + (bx - ax) * (s + 1) / n, y2 = ay + (by - ay) * (s + 1) / n;
           const z1 = z(x1, y1), z2 = z(x2, y2);
+          // A railing cannot run vertically over the end of a retaining wall.
+          if (Math.abs(z2-z1) > .7*len/n) continue;
           sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, chain ? 4 : 3, m.pos.length / 3);
           if (chain) chainSection(m, x1, y1, z1, x2, y2, z2, along + len * s / n);
           else railingSection(m, x1, y1, z1, x2, y2, z2, h, line.look ?? 0);
@@ -156,7 +189,7 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
     // Where the line bends, a hedge's two sides meet on the bisector of the bend, so no
     // wedge is left open on the outside of a plot's corner: `mitre(i)` is the offset of
     // the right-hand side at point i, as a multiple of half the hedge's width.
-    const pts = line.pts;
+    const pts = hedge && !line.level && data.onRoad ? vergeHedge(line.pts, data.onRoad, ground) : line.pts;
     // A motorway barrier crossing a recovered underpass stays at the
     // old upper surface. A barrier along the lower street follows the cut.
     const over = rail && !line.level && crossing && crossing.cuts.some(p => pts.some(([x, y], i) => {

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
-import { fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
+import { gradedForks, fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
 import { stepEdges, separateWalls, stampEdges } from '../src/stepEdges.ts';
 import { groundLayers } from '../src/ground.ts';
-import { fenceArrays, SECTION_STRIDE } from '../src/map/fences.ts';
+import { fenceArrays, hedgeVertex, SECTION_STRIDE } from '../src/map/fences.ts';
 import { wallArrays } from '../src/map/buildings.ts';
 
 const box = [0, 0, 40, 40], road = { pts: [[12, 0], [12, 40]], width: 7 };
@@ -429,4 +429,67 @@ test('unassigned motorway barriers stay above a recovered underpass while the lo
   close(height([[20, 10], [20, 30]]), 25);
   close(height([[10, 20], [30, 20]]), 20);
   close(height([[10, 10], [10, 30]]), 20);
+});
+
+test('extend a measured bank at a split-level fork whose junction is in the next tile', () => {
+  const main = { width: 12, pts: [[-5, 30], [80, 30]] };
+  const branch = { width: 5.5, pts: [[80, 47], [-5, 30]] };
+  const tile = {
+    drive: [main, branch],
+    roadGrades: [[0, 5.37, 40, 30, 20000, 0, 41, 30, 20000, 0, 100, 100],
+      [0, 2.75, -5, 30, 0, 0, 80, 47, 0, 0, -1, -1]]
+  };
+  const measured = Array.from({ length: 7 }, (_, i) => ({ x: 43 + i, y: 37, lo: 200, hi: 203 }));
+  const infer = (extra = {}, bank = measured, rise = 3) => {
+    const runs = [bank];
+    gradedForks({ ...tile, ...extra }, [0, 0, 90, 90], (x, y) => y > 36 ? 20 + rise : 20, 180, runs);
+    return runs[0];
+  };
+  const wall = infer();
+  assert.ok(wall.length >= 18);
+  // Carry the face into the narrowing verge, stopping before either lane.
+  assert.ok(wall[0].x >= 30 && wall[0].x <= 31);
+  for (const p of wall) {
+    assert.ok(p.graded && p.y > 35 && p.y < 38);
+    close(p.lo, 200);
+    close(p.hi, 203);
+  }
+  assert.equal(infer({ rails: [{ pts: [[20, 36], [60, 36]] }] }), measured);
+  assert.equal(infer({}, measured, 0), measured);
+  assert.equal(infer({ roadGrades: tile.roadGrades.slice(0, 1) }), measured);
+  const remote = measured.map(p => ({ ...p, y: 50 }));
+  assert.equal(infer({}, remote), remote);
+});
+
+test('fork shoulder spreads the last half metre and both ends meet the original ground', () => {
+  const line = Array.from({ length: 10 }, (_, x) => ({ x, y: 0, lo: 200, hi: 203, graded: true, forkTip: x === 0 }));
+  for (const run of [line, [...line].reverse()]) {
+    const banks = { runs: [run], terrace: { label: 3, polys: [] } };
+    const h = fittedHeight((x, y) => 21 + Math.min(0, y), { banks, roadGrades: [], portals: [], ramps: [] }, 180);
+    close(h(0, 0, 0), 21);
+    close(h(0, 0, 0) - h(0, -1, 0), .5);
+    close(h(1, 0, 0), 20.5);
+    for (const side of [0, 3]) {
+      close(h(0, 1, side), 21);
+      close(h(9, 0, side), 21);
+    }
+  }
+});
+
+test('street hedge rings follow a sloping verge and share the collision line', () => {
+  const line = { kind: 'hedge', pts: [[0, 0], [3, 0]] };
+  const tile = { fences: [line], onRoad: (x, y) => y < .15 };
+  const { hedge, sections } = fenceArrays(tile, (x, y) => x * .3 + y);
+  close(sections[1], .6);
+  close(sections[3], .6);
+  for (let ring = 0; ring < 3; ring++) {
+    const point = k => hedgeVertex(ring, k) * 3;
+    close(hedge.position[point(4)], ring * 1.5);
+    close(-hedge.position[point(4) + 2], .6);
+    close(hedge.position[point(8) + 1], .55 + ring * .45);
+    assert.ok(hedge.position[point(0) + 1] < hedge.position[point(8) + 1]);
+  }
+  close(fenceArrays(tile).sections[1], 0);
+  close(fenceArrays(tile, (x, y) => y * 5).sections[1], 0);
+  assert.deepEqual(line.pts, [[0, 0], [3, 0]]);
 });
