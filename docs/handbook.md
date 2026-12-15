@@ -1940,9 +1940,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   triangulated from OSM and coloured by world-space GLSL patterns (`src/shading.ts`,
   `src/surface.ts`): asphalt, granite setts, slabs, grass,
   water. Rails, zebras, lane markings and parking-bay outlines are thin strips on top.
-  The paint is worn (the `paint` pattern, `pPaint` in `src/shading.ts` and `src/webgpu.ts`):
-  dulled and uneven, worn through in patches to the grey of the road, flaking in clusters
-  and specked with grit up close, and under the street's grime; from above it still reads.
+  Nearby markings look repainted together. The `paint` pattern (`pPaint` in `src/shading.ts`
+  and `src/webgpu.ts`) samples world-space noise at a 140 m scale, so wear stays consistent
+  across tiles and visits. Roughly 30% of the area gets fresh paint, 40% lightly worn,
+  20% weathered and 10% old, with gradual transitions. Local chips and tyre marks vary
+  along each line. Even fresh paint follows the texture of the surface underneath.
   At each zebra's kerbs lies Prague's red tactile paving (`tactile` in `src/ground.ts`, the
   `tactileStuds` and `tactileRibs` patterns): a warning strip of studs 0.4 m deep along the
   kerb, the zebra's width (shortened where a corner's kerb curves away), and a ribbed guide

@@ -290,10 +290,14 @@ vec3 grit(vec3 c, vec2 p) {
   vec2 g = texture(uGrit, p * ${1 / GRIT_M}).rg;
   return c * (1. - .22 * g.r) * (1. - .12 * g.g * detail(p, .6));
 }
-// Road paint after a few winters: dulled and uneven, worn through in patches to the grey of
-// the road under it, chipped up close, with the street's grime over it (as PAINT_WEAR in
-// webgpu.ts). From above the lines still read; from the pavement they're no longer new.
+// The 30th, 70th and 90th percentiles of the interpolated noise lattice,
+// with short transitions between repaint ages. Keep in sync with webgpu.ts.
 vec3 pPaint(vec3 c, vec2 p) {
+  float section = vnoise(p / 140.);
+  float age = .04 + .19 * smoothstep(.34, .40, section)
+                  + .35 * smoothstep(.60, .66, section)
+                  + .42 * smoothstep(.765, .825, section);
+  vec3 fresh = c;
   c *= vec3(.93, .92, .88) * (.88 + .14 * fbm(p * .35));
   float wear = smoothstep(.5, .8, fbm(p * 1.1 + 13.) * .7 + vnoise(p * 4.3) * .3);
   float near = detail(p, .04);
@@ -303,7 +307,7 @@ vec3 pPaint(vec3 c, vec2 p) {
   float specks = near > 0. ? smoothstep(.86, .95, vnoise(p * 61. + 7.)) * near : 0.;
   c = mix(c, vec3(.3, .3, .29), clamp(wear * .72 + chips * .7, 0., .85));
   c *= 1. - specks * .35;
-  return grit(grit(c, p), p + 41.);
+  return mix(fresh, grit(grit(c, p), p + 41.), age);
 }
 // Tactile paving (p in its laying's axes, x along the strip): 40 cm concrete tiles, studs
 // 6 cm apart (23) or ribs across the strip's width running along it (24), lit from above

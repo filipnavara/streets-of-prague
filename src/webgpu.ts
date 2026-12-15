@@ -643,9 +643,13 @@ function grit(c0: N, p: N) {
   });
   return c;
 }
-// Road paint after a few winters (pPaint in shading.ts): dulled and uneven, worn through in
-// patches to the grey of the road under it, chipped up close, with the street's grime.
+// Neighbouring lines and crossings share a repaint age. The ramps straddle
+// the 30th, 70th and 90th percentiles of vnoise (pPaint in shading.ts).
 function pPaint(c0: N, p: N) {
+  const section = vnoise(p.div(140)).toVar();
+  const age = smoothstep(.34, .40, section).mul(.19).add(.04)
+    .add(smoothstep(.60, .66, section).mul(.35))
+    .add(smoothstep(.765, .825, section).mul(.42)).toVar();
   const c = vec3(c0).mul(vec3(.93, .92, .88)).mul(fbm(p.mul(.35)).mul(.14).add(.88)).toVar();
   const wear = smoothstep(.5, .8, fbm(p.mul(1.1).add(13)).mul(.7).add(vnoise(p.mul(4.3)).mul(.3)));
   const near = detail(p, .04);
@@ -655,6 +659,7 @@ function pPaint(c0: N, p: N) {
   const specks = smoothstep(.86, .95, vnoise(p.mul(61).add(7))).mul(near);
   c.assign(mix(c, vec3(.3, .3, .29), clamp(wear.mul(.72).add(chips.mul(.7)), 0, .85)));
   c.mulAssign(float(1).sub(specks.mul(.35)));
+  c.assign(mix(c0, c, age));
   // Paint on setts lies on the stones and not in the joints between them, which stay dark
   // with dirt, and it takes the stones' humps and hollows (the setts' scan, laid as the setts
   // under it are: `lay` less PAINT_ON_SETTS; 0 where the paint isn't on setts).
@@ -681,11 +686,11 @@ function pPaint(c0: N, p: N) {
     const stone = aggregate(p.mul(1.4)).r;
     c.assign(mix(c, c.mul(vec3(.5, .5, .49)), smoothstep(.48, .4, stone).mul(near.mul(.6).add(.4))));
     const film = vnoise(p.mul(.6).add(31));
-    c.assign(mix(c, vec3(.36, .35, .33), smoothstep(.3, .8, film).mul(.35).add(.12)));
+    c.assign(mix(c, vec3(.36, .35, .33), smoothstep(.3, .8, film).mul(.35).add(.12).mul(age)));
     // (Smears a few metres long and a hand or two wide, at the angle traffic crosses them.)
     const q = vec2(dot(p, vec2(.8, .6)), dot(p, vec2(-.6, .8)));
     const smear = smoothstep(.62, .82, vnoise(q.mul(vec2(.35, 6)).add(7))).mul(smoothstep(.45, .75, film));
-    c.assign(mix(c, vec3(.06, .06, .065), smear.mul(.55).mul(mid)));
+    c.assign(mix(c, vec3(.06, .06, .065), smear.mul(.55).mul(mid).mul(age)));
     // Old paint's edges: lines and bars aren't cut clean after a few winters but eaten in by
     // a few centimetres, raggedly, the road showing where the paint has gone, and what is
     // left at the edge thin and grey. (`hold`: the strip's offset from its centre line and
@@ -693,17 +698,17 @@ function pPaint(c0: N, p: N) {
     const hold = attribute('hold', 'vec3');
     If(hold.z.greaterThan(0), () => {
       const edge = hold.z.mul(.5).sub(length(hold.xy)).max(0);
-      const age = smoothstep(.2, .7, vnoise(p.mul(.13).add(57)));
+      const localWear = smoothstep(.2, .7, vnoise(p.mul(.13).add(57)));
       // (Mostly a straight edge a little worn back, broken by sharp chips a few centimetres
       // long, now and then a deeper one: not a wave.)
       const chip = smoothstep(.58, .66, vnoise(p.mul(16).add(11))), fleck = smoothstep(.55, .62, vnoise(p.mul(47).add(3)));
-      const eaten = age.mul(.008).add(chip.mul(age.mul(.045).add(.01))).add(fleck.mul(.01)).mul(mid);
+      const eaten = localWear.mul(.008).add(chip.mul(localWear.mul(.045).add(.01))).add(fleck.mul(.01)).mul(mid).mul(age);
       If(edge.lessThan(eaten), () => { Discard(); });
       const thin = float(1).sub(smoothstep(eaten, eaten.add(.04), edge)).mul(mid);
-      c.assign(mix(c, vec3(.33, .33, .32), thin.mul(.6)));
+      c.assign(mix(c, vec3(.33, .33, .32), thin.mul(.6).mul(age)));
     });
   });
-  return grit(grit(c, p), p.add(41));
+  return mix(c, grit(grit(c, p), p.add(41)), age);
 }
 // A planted flower bed (pFlowerbed in shading.ts): bedding plants grown into a cover over the
 // earth, flowering in one colour a bed, the season's; from afar the bed's green and colour mixed.
