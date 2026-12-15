@@ -2090,6 +2090,25 @@ Optional encounters arrive as phone offers while free and unwanted.
 Try `runaway-bride`, `suitcase`, `red-light`, `last-tram`, `parking-inspector`,
 `imposter`, `billionaire`, `film-crew`, `lost-tourist` or `old-acquaintance`.
 
+**Accidental Extra** (`?mission=film-crew&car=coupe`). Pick a straight
+with room to turn. Drive straight at 25–45 km/h for two seconds, then
+turn at least 65° in either direction without stopping. The director calls
+for a stop 18 metres along your path from the bend. The green band on
+the meter is the stopping window. Brake and hold still within four metres
+of the mark for 700 Kč. Land within 1.5 metres for another 300 Kč.
+The brake prompt estimates stopping distance, so allow for hills and
+the way your vehicle handles. Press K or tap **Retake here** to start a
+new take where you are. Damage and missed cues also trigger retakes.
+
+**Parking Inspector** (`?mission=parking-inspector`). Reach the blue
+hatchback on Na Bělidle before the inspector does. After you get in,
+you have 100 seconds to park. Use K or **Next space** to compare gaps.
+The markings follow the selected row of parked vehicles. Approach from
+either end, straighten up to within 10°, leave at least 35 cm of clearance
+at both ends and keep all four corners inside the lines. Hold still for a
+second. Base pay is 600 Kč, with 150 Kč for no new damage and 250 Kč for
+a marked tight space.
+
 **Testing and tuning.** With the development server running, use
 `node scripts/mission-playtest.mjs moving-day surge-pricing` for selected
 jobs or omit IDs for the whole roster. Run this in the scene test browser,

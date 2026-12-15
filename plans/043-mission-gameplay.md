@@ -19,14 +19,22 @@ turn and brake on a distance cue. The camera cares about continuous forward
 motion. An impact, a broken turn or a missed stop earns a specific direction
 and a local retake. A precise stop earns extra pay. No reset of the world.
 
+## Second cut — Parking Inspector
+
+An inspector approaches the blue hatch on Na Bělidle. The player chooses
+among gaps built from the parked cars on the loaded streets. The lines show
+the available space after reserving bumper clearance. Allow a forward or
+reverse park. Reward a tighter fit and undamaged bodywork separately.
+
+For live checks run `node scripts/scene.mjs run job-film-take job-parking`.
+The film test stages the approach speed. The parking test positions the
+car in the lane, then uses reverse, steering, braking and a forward correction.
+
 ## Candidates for the next playtests
 
 - **Red Light Rival.** Stage side by side at a real light. Let the player read
   the cross traffic. A jump loses the heat. Let an actual rival choose a
   longer clear street or a shorter congested one and judge finish order.
-- **Parking Inspector.** Offer several gaps between parked cars. The easy one
-  is farther away. Judge the full car footprint, kerb angle and clearance
-  for both neighbours while the inspector walks the block.
 - **Lost Tourist.** Give the player a photo from a Prague street corner.
   Identify the view by lining up two landmarks. The passenger offers more
   clues for a smaller tip. Supply text directions for accessible play.
