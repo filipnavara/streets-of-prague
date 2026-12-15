@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Check that setts, mosaic, slabs and concrete are laid along the edges of what they cover.
 import assert from 'node:assert/strict';
-import { layingAngles } from '../src/laying.ts';
+import { layingAngles, layMosaic } from '../src/laying.ts';
 import { groundLayers, layerBuffers } from '../src/ground.ts';
 
 const deg = (a) => (a * 180) / Math.PI;
@@ -62,4 +62,32 @@ const ell = [[0, 0], [30, 0], [30, 3], [3, 3], [3, 25], [0, 25]];
   }
   assert.ok(result.layers.filter((l) => l.pattern === 'asphalt' || l.pattern === 'flat').every((l) => !l.geometry.lay), 'only laid surfaces carry it');
 }
-console.log('Laying: strips, an L, tile-cut pieces and the ground layers passed');
+// A tapering pavement. The street side is a single straight kerb even
+// when the terrain builder has cut it into metre pieces.
+{
+  const outline = [[10,10],[30,11],[30,14.4],[10,14],[10,10]];
+  const kerb = Array.from({ length: 21 }, (_,i) => [10+i,10+i*.05]);
+  const g = mesh([outline.slice(0,-1)]);
+  g.normal = new Float32Array(g.position.length);
+  layMosaic(g, [outline], [kerb.reverse()], [0,0,50,50]);
+  assert.ok(g.lay.every(a => near(a, Math.atan(.05), .13)), 'kerb wins over the opposite edge');
+}
+
+// A bend shares two corners. The stone grid must turn without interpolating
+// an angle across the join, and the extra corners must retain the same normals.
+{
+  const g = mesh([[[10,10],[22,10],[22,13],[10,13],[32,15],[32,18]]]);
+  g.index = new Uint32Array([0,1,2, 0,2,3, 1,4,5, 1,5,2]);
+  g.normal = g.position.map((_,i) => i%3 === 1 ? 1 : 0);
+  const old = g.index.map(i => i);
+  const pos = g.position;
+  layMosaic(g, [[[10,10],[22,10],[32,15]], [[10,13],[22,13],[32,18]]], [], [0,0,50,50]);
+  assert.equal(g.lay.length, 8);
+  g.index.forEach((v,i) => {
+    assert.equal(g.lay[v], g.lay[g.index[i-i%3]]);
+    assert.ok(near(g.lay[v], i < 6 ? 0 : Math.atan(.5), .13));
+    assert.deepEqual(g.position.slice(v*3,v*3+3), pos.slice(old[i]*3,old[i]*3+3));
+    assert.equal(g.normal[v*3+1], 1);
+  });
+}
+console.log('Laying: strips, corners, tile cuts, ground layers, kerbs and bends passed');

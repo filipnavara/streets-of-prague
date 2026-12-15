@@ -30,7 +30,7 @@ import type { StationTracks } from './stationTracks.ts';
 import { KERB_HEIGHT, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
-import { LAID_PATTERNS, PAINT_ON_SETTS, layingAngles } from './laying.ts';
+import { LAID_PATTERNS, PAINT_ON_SETTS, layMosaic, layingAngles } from './laying.ts';
 import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
@@ -915,7 +915,7 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
 export function groundLayers(d: GroundTileData, options: Parameters<typeof builtGround>[1]): GroundResult {
   const result = builtGround(d, options);
   for (const l of result.layers) {
-    if (!l.wall && l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
+    if (!l.wall && !l.geometry.lay && l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
   }
   // Road paint on setts lets their joints show through (pPaint in webgpu.ts): it carries
   // the laying of the setts under it, plus PAINT_ON_SETTS, or 0 off them.
@@ -2846,14 +2846,20 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
 
     add(street(() => polygons(A.parking || [])), COLORS.parking, 'asphalt');
     add(polygons(R.dirt || []), COLORS.dirt, 'dirt');
-    add(polygons(R.path || []), COLORS.path, 'mosaic');
+    const kerb = kerbs();
+    const mosaic = (polys: Polygons, pattern: string) => {
+      const g = polygons(polys);
+      if (g.index.length) layMosaic(g, outlines(polys), kerb?.lines ?? [], box);
+      add(g, COLORS.path, pattern);
+    };
+    mosaic(R.path ?? [], 'mosaic');
     const lawns = ['park', 'meadow', 'lawn', 'dtm_green', 'cover_grass', 'ipr_lawn', 'ipr_grove', 'ipr_meadow', 'verge'];
     const hard = ['road', 'sett', 'pavement', 'pavement_asphalt', 'dirt'];
     add(pathBorder(R.path ?? [], lawns.flatMap(k => A[k] ?? []), hard.flatMap(k => R[k] ?? []), cut), '#b7afa0', 'pathBorder');
     // Pavements and traffic islands as the technical map surveyed them, kerb to wall
     // (pipeline/pavements.py): asphalt like the unmapped ground, or Prague's mosaic.
     add(polygons(R.pavement_asphalt || []), COLORS.pavement, 'asphalt');
-    add(polygons(R.pavement || []), COLORS.path, 'pavement');
+    mosaic(R.pavement ?? [], 'pavement');
     // The zebras (drawn with the road's paint below), and the tactile paving at their kerbs.
     const crossingEnds: CrossingEnd[] = [];
     const zebraBars = zebras(d.crossings || [], edges, [...(R.road || []), ...(R.sett || [])], box, crossingEnds);
@@ -2870,7 +2876,6 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     } else add(street(() => polygons(R.road || [])), COLORS.asphalt, 'asphalt');
     // The gutter: what the rain leaves along the kerb darkens the carriageway's edge; then the kerb.
     // (With it, in the same mesh, what traffic leaves on the asphalt: streetWear.)
-    const kerb = kerbs();
     const worn = joinShading([...(kerb ? [skirtParts(kerb.edged, GUTTER_WIDTH, false, kerb.plain, GUTTER_PEAK)] : []), ...(paintRoads ? [streetWear(edges, box)] : [])]);
     shade(onStreet(() => finish(worn.pos, worn.idx, worn.alpha)), WEAR_SHADE);
     order++; // (the kerb's stones were here; now they go on top of all that lies on the street, below)

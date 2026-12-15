@@ -2007,7 +2007,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   and colours are `NEON_WORDS` and `SIGN_COLOURS`. The street facade's fragment stage is at
   WebGPU's limit of 12 uniform buffers, so the styles are shader constants.)
   Setts, mosaic, slabs and concrete are laid along the edges of what they cover, not along
-  the map's north (`src/laying.ts`): each joined piece of the surface takes one direction from
+  the map's north (`src/laying.ts`). On mosaic paths and pavements, rows follow nearby
+  straight edges at least five metres long, preferring a kerb running alongside.
+  At bends, adjacent triangles can have different directions with separate texture
+  coordinates so the stones keep their shape. Elsewhere each joined piece takes one direction from
   its outline (its long sides weigh most; a square grid fits both arms of an L round a block
   corner), leaving out where the tile's edge cut it. Where pieces meet at an angle their
   joints meet at a seam. A surface merged across a junction of streets at other than right

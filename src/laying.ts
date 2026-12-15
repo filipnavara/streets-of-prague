@@ -74,3 +74,104 @@ export function layingAngles(position: Float32Array, index: Uint32Array, box?: r
   for (let i = 0; i < n; i++) out[i] = angle.get(root(at[i])) ?? 0;
   return out;
 }
+
+// A connected mosaic often follows several streets. Pick a straight run locally,
+// preferring a kerb to the garden or building side. Never interpolate different
+// rotations within a triangle: UVs rotate about the map origin, kilometres away.
+type Point = [number, number];
+type Run = { x: number; y: number; dx: number; dy: number; len: number; angle: number; kerb: boolean };
+type Mosaic = { position: Float32Array; normal: Float32Array; index: Uint32Array; lay?: Float32Array };
+
+export function layMosaic(mesh: Mosaic, outlines: Point[][], kerbs: Point[][], box: readonly number[]) {
+  const { position, normal, index } = mesh;
+  const fallback = layingAngles(position, index, box);
+  mesh.lay = fallback;
+  if (!index.length) return;
+  const cells = new Map<number, Run[]>(), cell = 12;
+  const key = (x: number, y: number) => x * 100003 + y;
+  function collect(lines: Point[][], kerb: boolean) {
+    for (const line of lines) for (let i = 0; i + 1 < line.length; i++) {
+      const [x,y] = line[i];
+      let [u,v] = line[i+1];
+      // The kerb maker can subdivide a straight side into metre pieces.
+      // Rejoin collinear fragments before testing the minimum useful length.
+      while (i + 2 < line.length) {
+        const [a,b] = line[i+2];
+        if ((u-x)*(a-u) + (v-y)*(b-v) <= 0 ||
+            Math.abs((u-x)*(b-y) - (v-y)*(a-x)) > .002 * Math.hypot(a-x,b-y)) break;
+        u = a; v = b; i++;
+      }
+      const len = Math.hypot(u-x, v-y);
+      if (len < 5) continue;
+      if ([box[0],box[2]].some(a => Math.abs(x-a)<.05 && Math.abs(u-a)<.05) ||
+          [box[1],box[3]].some(a => Math.abs(y-a)<.05 && Math.abs(v-a)<.05)) continue;
+      const dx = (u-x)/len, dy = (v-y)/len;
+      const angle = Math.round(Math.atan2(dy,dx) / STEP * 4);
+      const run = { x, y, dx, dy, len, angle: ((angle + 720) % 720) * STEP / 4, kerb };
+      for (let a = Math.floor((Math.min(x,u)-6)/cell); a <= Math.floor((Math.max(x,u)+6)/cell); a++)
+        for (let b = Math.floor((Math.min(y,v)-6)/cell); b <= Math.floor((Math.max(y,v)+6)/cell); b++) {
+          const k = key(a,b), list = cells.get(k);
+          if (list) list.push(run); else cells.set(k,[run]);
+        }
+    }
+  }
+  collect(outlines, false);
+  collect(kerbs, true);
+  function direction(x: number, y: number, original: number) {
+    const runs = cells.get(key(Math.floor(x/cell), Math.floor(y/cell)));
+    if (!runs) return original;
+    let best: Run | undefined, cost = Infinity;
+    for (const r of runs) {
+      if (r.kerb) continue;
+      const s = (x-r.x)*r.dx + (y-r.y)*r.dy;
+      const d = Math.abs((x-r.x)*r.dy - (y-r.y)*r.dx);
+      const score = d + 2*Math.max(0,-s,s-r.len);
+      if (score < cost && score <= 5) { best = r; cost = score; }
+    }
+    if (!best) return original;
+    // Both sides of a gently tapering strip should select the same axis.
+    let guide = best;
+    for (const r of runs) {
+      if (Math.abs(r.dx*best.dy - r.dy*best.dx) > (r.kerb ? .14 : .055)) continue;
+      const s = (x-r.x)*r.dx + (y-r.y)*r.dy;
+      if (s < -1 || s > r.len+1 || Math.abs((x-r.x)*r.dy - (y-r.y)*r.dx) > 5) continue;
+      if (r.kerb !== guide.kerb ? r.kerb : r.len > guide.len) guide = r;
+    }
+    return Math.fround(guide.angle);
+  }
+
+  const lay = new Float32Array(fallback.length).fill(NaN);
+  const copies = new Map<number, Map<number, number>>(), extra: number[] = [], angles: number[] = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i]*3, b = index[i+1]*3, c = index[i+2]*3;
+    const angle = direction((position[a]+position[b]+position[c])/3,
+      -(position[a+2]+position[b+2]+position[c+2])/3, fallback[index[i]]);
+    for (let j = i; j < i+3; j++) {
+      const v = index[j];
+      if (Number.isNaN(lay[v])) lay[v] = angle;
+      if (lay[v] === angle) continue;
+      let byAngle = copies.get(v);
+      if (!byAngle) copies.set(v, byAngle = new Map());
+      if (!byAngle.has(angle)) {
+        byAngle.set(angle, lay.length + extra.length);
+        extra.push(v);
+        angles.push(angle);
+      }
+      index[j] = byAngle.get(angle)!;
+    }
+  }
+  for (let i = 0; i < lay.length; i++) if (Number.isNaN(lay[i])) lay[i] = fallback[i];
+  mesh.lay = lay;
+  if (!extra.length) return;
+  const extend = (source: Float32Array) => {
+    const out = new Float32Array(source.length + extra.length*3);
+    out.set(source);
+    extra.forEach((v,i) => out.set(source.subarray(v*3,v*3+3),source.length+i*3));
+    return out;
+  };
+  mesh.position = extend(position);
+  mesh.normal = extend(normal);
+  mesh.lay = new Float32Array(lay.length + angles.length);
+  mesh.lay.set(lay);
+  mesh.lay.set(angles, lay.length);
+}
