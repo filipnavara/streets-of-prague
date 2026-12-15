@@ -432,6 +432,12 @@ The player, tile workers and offline street checks share the fitted heights.
 The map files stay unchanged. Use `--banks off` in the road, deck,
 rail or step-edge check to measure the original mesh.
 
+Where a narrow uphill branch splits from a wider fitted street, an
+existing steep bank can supply the line of a retaining wall. Trace the
+fork from its shared junction, even across a tile edge, and keep the
+wall inside the tile with room for both carriageways. Fit the wall
+after the road profile so the lower street cannot flatten its upper edge.
+
 After the last full mesh assembly, run
 `uv run --project pipeline python pipeline/road_grades.py praha` on the
 candidate map. With `--data DIR`, DIR contains the area’s `praha_now`

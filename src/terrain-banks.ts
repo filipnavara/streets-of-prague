@@ -73,7 +73,7 @@ interface Tile {
   structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
   walls?: { kind: string; pts: Point2[] }[];
 }
-interface Station { x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number; depth: number } }
+interface Station { graded?: boolean; x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number; depth: number } }
 interface Banks { terrace: Terrace; runs: Station[][] }
 
 // Surveyed wall brackets are near the wall in plan. Mount them on its
@@ -549,6 +549,105 @@ function forkWalls(tile: Tile, runs: Station[][], box: TinMesh['box'], read: Rea
   }
 }
 
+// Wide through streets can share a junction with a much narrower uphill
+// branch. The junction itself may be in the next tile. Use perpendicular
+// sections of the lower road so a bend in the upper one cannot kink the wall.
+export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: number, runs: Station[][]) {
+  if (!runs.length || !tile.roadGrades?.length) return;
+  const guards = tile.roadGrades.filter((p) => p[10] === -1);
+  if (!guards.length) return;
+  const streets = (tile.drive ?? []).filter((e) => !e.bridge && !e.level && !e.tunnel && e.pts.length >= 2);
+  const mapped = onPolygons(tile.terraces?.flatMap((t) => t.polys) ?? []);
+  const inside = (x: number, y: number) => Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) > REACH + 0.5;
+  for (const main of streets) {
+    if (!main.width || main.width <= 9) continue;
+    for (const branch of streets) {
+      if (!branch.width || branch.width > main.width * 0.7 || branch.width < 3) continue;
+      const start = [main.pts[0], main.pts.at(-1)!].find(
+        (p) => distance(p, branch.pts[0]) < 0.1 || distance(p, branch.pts.at(-1)!) < 0.1
+      );
+      if (!start) continue;
+      if (
+        !guards.some((g) =>
+          branch.pts.some((p, j) => {
+            if (!j) return false;
+            const q = branch.pts[j - 1];
+            return (
+              (p[0] === g[6] && p[1] === g[7] && q[0] === g[2] && q[1] === g[3]) ||
+              (q[0] === g[6] && q[1] === g[7] && p[0] === g[2] && p[1] === g[3])
+            );
+          })
+        )
+      )
+        continue;
+      const points = resample(start === main.pts[0] ? main.pts : [...main.pts].reverse(), 60);
+      const half = main.width / 2;
+      for (const sign of [-1, 1]) {
+        const run: Station[] = [];
+        for (let i = 6; i + 1 < points.length; i++) {
+          const [a, b] = points[i],
+            [nx, ny] = normal(points, i);
+          const dx = sign * nx,
+            dy = sign * ny;
+          let gap = Infinity;
+          for (let j = 1; j < branch.pts.length; j++) {
+            const [u, v] = branch.pts[j - 1],
+              ex = branch.pts[j][0] - u,
+              ey = branch.pts[j][1] - v;
+            const cross = dx * ey - dy * ex;
+            if (Math.abs(cross) < 0.8 * Math.hypot(ex, ey) || !cross) continue;
+            const t = ((u - a) * dy - (v - b) * dx) / cross;
+            const d = ((u - a) * ey - (v - b) * ex) / cross;
+            if (t >= 0 && t <= 1 && d > 0) gap = Math.min(gap, d);
+          }
+          if (
+            gap < half + branch.width / 2 - 0.8 ||
+            gap > half + branch.width / 2 + 5 ||
+            !inside(a, b) ||
+            !inside(a + dx * gap, b + dy * gap)
+          ) {
+            if (run.length) break;
+            continue;
+          }
+          const offset = Math.min(half + 1.5, Math.max(half - 0.55, (gap + half - branch.width / 2) / 2));
+          const x = a + dx * offset,
+            y = b + dy * offset;
+          const lo = read(a + dx * (half - 2), b + dy * (half - 2)) + ref,
+            hi = read(a + dx * gap, b + dy * gap) + ref;
+          if (
+            !(hi - lo > 0.6 && hi - lo < 7) ||
+            mapped(x, y) ||
+            (tile.rails ?? []).some((e) => e.pts.some((v, j) => j && segDist(x, y, e.pts[j - 1], v) < 3))
+          )
+            break;
+          run.push({ x, y, lo, hi, graded: true });
+        }
+        if (run.length < 14 || !run.some((p) => p.hi - p.lo > 2)) continue;
+        if (
+          !tile.roadGrades.some(
+            (g) =>
+              g[10] !== undefined &&
+              g[10] >= 0 &&
+              main.pts.some((p, i) => i && segDist(g[2], g[3], main.pts[i - 1], p) < 0.1) &&
+              run.some((p) => Math.hypot(p.x - g[2], p.y - g[3]) < half + 2)
+          )
+        )
+          continue;
+        // Continue a face already visible farther up the bank. Avoid
+        // introducing walls along an ordinary grassy slope.
+        const match = runs.findIndex(
+          (r) =>
+            !r.some((p) => p.graded || p.joined || p.back || p.shoulder) &&
+            r.filter((p) => run.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 2 && Math.abs(p.hi - q.hi) < 1))
+              .length >= Math.max(4, r.length / 2)
+        );
+        if (match < 0) continue;
+        runs[match] = sign > 0 ? run : run.reverse();
+      }
+    }
+  }
+}
+
 function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[], cuts: BoxPass[] = []) {
   if (!tile.drive?.length) return;
   const steep = steepGround(mesh);
@@ -642,9 +741,10 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
   forkWalls(tile, banks.runs, mesh.box, sample, ref);
   if (cuts.length) banks.runs = banks.runs.filter(run => !cuts.some(p =>
     run.every(q => Math.hypot(q.x-p.x-p.dx*p.length/2,q.y-p.y-p.dy*p.length/2)<16)));
+  gradedForks(tile, mesh.box, withMagistrala(sample, tile.roadGrades, 0, ref), ref, banks.runs);
   const mapped = banks.runs.length && tile.terraces?.length ? onPolygons(tile.terraces.flatMap(t => t.polys)) : null;
   for (const run of banks.runs) {
-    if (mapped && run.length >= RUN) for (const sign of [-1, 1]) joinTerrace(run, sign, mesh, tile, sample, ref, beside, mapped);
+    if (!run[0].graded && mapped && run.length >= RUN) for (const sign of [-1, 1]) joinTerrace(run, sign, mesh, tile, sample, ref, beside, mapped);
     const face = run.map(({ x, y }): Point2 => [x, y]);
     const back = face.map(([x, y], i): Point2 => {
       if (run[i].back) return run[i].back!;
@@ -716,7 +816,9 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
     const s = raised || (side === false && high(x, y)) ? 'hi' : 'lo';
     const target = a[s] + (b[s] - a[s]) * t - ref;
     const d = Math.sqrt(dist2);
-    const blend = Math.min(1, (REACH - d) / .6, s === 'hi' ? 1 : Math.min(start + t, end - t) / 2);
+    const along = a.graded ? Math.min(start + t, end - 1 - t) / 3.5
+      : s === 'hi' ? 1 : Math.min(start + t, end - t) / 2;
+    const blend = Math.min(1, (REACH - d) / .6, along);
     return h + (target - h) * blend;
   };
   const corners = runs.flatMap(run => [run[0], run.at(-1)!].flatMap((a, i) => {
@@ -1089,7 +1191,12 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
 }
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
-  return withMagistrala(localHeight(raw, fit, ref), fit?.roadGrades, 0, ref);
+  const road = withMagistrala(localHeight(raw, fit, ref), fit?.roadGrades, 0, ref);
+  // Both sides must survive the final crossfall blend on the wider road.
+  const banks = fit?.banks;
+  if (!banks || !fit.roadGrades) return road;
+  const runs = banks.runs.filter(r => r[0].graded);
+  return runs.length ? withBanks(road, { terrace: banks.terrace, runs }, ref) : road;
 }
 
 function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
@@ -1115,7 +1222,9 @@ function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read 
 }
 
 function approachGround(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
-  const ground = withBanks(withRoadGrade(raw, fit?.grade, ref), fit?.banks, ref);
+  const banks = fit?.banks;
+  const local = banks?.runs.some(r => r[0].graded) ? { ...banks, runs: banks.runs.filter(r => !r[0].graded) } : banks;
+  const ground = withBanks(withRoadGrade(raw, fit?.grade, ref), local, ref);
   if (!fit || !(fit.flyover || fit.portals.length || fit.ramps.length || fit.pair || fit.landings?.length || fit.joints?.length || fit.boxes?.length || fit.seams?.length)) return ground;
   return (x, y, side = false) => {
     const h = ground(x, y, side);

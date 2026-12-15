@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
-import { fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
+import { gradedForks, fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
 import { stepEdges, separateWalls, stampEdges } from '../src/stepEdges.ts';
 import { groundLayers } from '../src/ground.ts';
 import { fenceArrays, SECTION_STRIDE } from '../src/map/fences.ts';
@@ -429,4 +429,32 @@ test('unassigned motorway barriers stay above a recovered underpass while the lo
   close(height([[20, 10], [20, 30]]), 25);
   close(height([[10, 20], [30, 20]]), 20);
   close(height([[10, 10], [10, 30]]), 20);
+});
+
+test('extend a measured bank at a split-level fork whose junction is in the next tile', () => {
+  const main = { width: 12, pts: [[-5, 30], [80, 30]] };
+  const branch = { width: 5.5, pts: [[80, 47], [-5, 30]] };
+  const tile = {
+    drive: [main, branch],
+    roadGrades: [[0, 5.37, 40, 30, 20000, 0, 41, 30, 20000, 0, 100, 100],
+      [0, 2.75, -5, 30, 0, 0, 80, 47, 0, 0, -1, -1]]
+  };
+  const measured = Array.from({ length: 7 }, (_, i) => ({ x: 43 + i, y: 37, lo: 200, hi: 203 }));
+  const infer = (extra = {}, bank = measured, rise = 3) => {
+    const runs = [bank];
+    gradedForks({ ...tile, ...extra }, [0, 0, 90, 90], (x, y) => y > 36 ? 20 + rise : 20, 180, runs);
+    return runs[0];
+  };
+  const wall = infer();
+  assert.ok(wall.length >= 18);
+  for (const p of wall) {
+    assert.ok(p.graded && p.y > 35 && p.y < 38);
+    close(p.lo, 200);
+    close(p.hi, 203);
+  }
+  assert.equal(infer({ rails: [{ pts: [[20, 36], [60, 36]] }] }), measured);
+  assert.equal(infer({}, measured, 0), measured);
+  assert.equal(infer({ roadGrades: tile.roadGrades.slice(0, 1) }), measured);
+  const remote = measured.map(p => ({ ...p, y: 50 }));
+  assert.equal(infer({}, remote), remote);
 });
