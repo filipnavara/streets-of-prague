@@ -93,7 +93,10 @@ const shaped = (): N => {
   // low tree with a wide crown has almost no room between its crown base and TREE_FROM, and
   // sprays squeezed as their stems are lay flat there, half the crown's leaves in one sheet.
   const crownY: N = fitted(root.y).add(p.y.sub(root.y).mul(clamp(rise, 0.6, 1.1)));
-  const y: N = select(part.y.greaterThanEqual(0), mix(stem.negate().sub(STEM.under), fitted(float(CROWN_FOOT)), part.y), select(tree, crownY, p.y));
+  // Sink just the bottom ring far enough to meet the downhill side
+  // of a bank. Keep the rest of the stem and its fork at survey height.
+  const burial: N = select(part.y.equal(0), .09, STEM.under);
+  const y: N = select(part.y.greaterThanEqual(0), mix(stem.negate().sub(burial), fitted(float(CROWN_FOOT)), part.y), select(tree, crownY, p.y));
   // The wind: boughs and sprays lean with it and swing back, more the further out from the
   // trunk they are, in gusts that cross the street from tree to tree; each spray of leaves
   // also flutters on its own. (The trunk stands still: it is at the middle.)

@@ -1805,8 +1805,10 @@ The metro ride uses its overhead cutaway camera.
   with its tips pointing away from the wood. The atlas centres each stem rather
   than the whole fan. Sprays fit the surveyed crown and sway around their wooden
   attachment; their free ends flutter independently. Bark grain follows each bough
-  around its bends. Thick trunks broaden at the roots, and the younger branches taper into
-  smoother twigs. The two broadleaf forms share branch centre lines across
+  around its bends. Thick trunks flare into rounded ridges at the roots. On High
+  and above the base has 24 sides, reducing to nine up the trunk. The bottom
+  ring extends below the soil so the downhill side stays planted on a bank.
+  Younger branches taper into smoother twigs. The two broadleaf forms share branch centre lines across
   detail levels (`src/map/broadleaf.ts`). Larger trees carry two additional
   upright leaders. Some sprays grow from forks closer to the trunk.
   To export the two summer broadleaf models and a spruce with embedded bark and foliage, run

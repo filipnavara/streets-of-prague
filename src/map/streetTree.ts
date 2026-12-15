@@ -46,6 +46,14 @@ export function streetTreeGeometry(seed: number, boughs: number, sprays: number,
     sides = Math.max(3, Math.round(sides * woodDetail));
     let last: number[] = [];
     const trunk = points[0][2] >= 0;
+    // Spend the street model's detail at eye level. On cheaper tiers borrow
+    // sides from the thin leader among the leaves, keeping every fork.
+    const profile = woodDetail === 1 ? [24, 24, 24, 18]
+      : woodDetail >= .75 ? [12, 12, 10, 8, 7, 5, 4, 4, 4, 4] : [8, 8, 7, 5, 4, 4, 3, 3, 3, 3];
+    if (trunk && woodDetail === 1) {
+      const [base] = points[0], [next] = points[1];
+      points.splice(1, 0, [base.clone().lerp(next, .4), .061, .0184]);
+    }
     let along = Math.abs(points[0][0].y) * 1.7;
     const u = new THREE.Vector3(), w = new THREE.Vector3(), dir = new THREE.Vector3(), n = new THREE.Vector3(), p = new THREE.Vector3();
     points.forEach(([at, radius, rise], i) => {
@@ -60,16 +68,41 @@ export function streetTreeGeometry(seed: number, boughs: number, sprays: number,
       u.normalize();
       w.crossVectors(dir, u);
       const ring: number[] = [];
-      for (let j = 0; j <= sides; j++) {
-        const th = (j / sides) * Math.PI * 2;
-        n.copy(u).multiplyScalar(Math.cos(th)).addScaledVector(w, Math.sin(th));
-        const flare = trunk && rise >= 0 ? Math.max(0, 1 - rise / .275) ** 2 : 0;
-        const width = radius * (1 + flare * (.205 * Math.cos(3 * th + .5) + .139 * Math.cos(2 * th - .7)));
+      const count = trunk ? profile[i] ?? sides : sides;
+      const flare = trunk && rise >= 0 ? Math.max(0, 1 - rise / .24) ** 2 : 0;
+      for (let j = 0; j <= count; j++) {
+        const th = (j / count) * Math.PI * 2;
+        const cos = Math.cos(th), sin = Math.sin(th);
+        n.copy(u).multiplyScalar(cos).addScaledVector(w, sin);
+        // Rounded ridges run up the root collar. Tilt the normal across
+        // each ridge as well as up the flare so the highlights follow it.
+        const a = 3 * th + .5, b = 5 * th - .7;
+        const scale = 1 + flare * (.10 * Math.cos(a) + .065 * Math.cos(b));
+        const width = (trunk && !i ? .066 : radius) * scale;
         p.copy(at).addScaledVector(n, width);
+        if (flare) {
+          const slope = flare * (.30 * Math.sin(a) + .325 * Math.sin(b)) / scale;
+          n.addScaledVector(u, -sin * slope).addScaledVector(w, cos * slope)
+            .addScaledVector(dir, i ? .42 * flare : 0).normalize();
+        }
         const mature = Math.min(1, radius / .024);
-        ring.push(v(p, n, (j / sides) * turns, trunk ? -1 : along, 1, rise, 0, mature));
+        ring.push(v(p, n, (j / count) * turns, trunk ? -1 : along, 1, rise, 0, mature));
       }
-      if (last.length) for (let j = 0; j < sides; j++) idx.push(last[j], last[j + 1], ring[j], last[j + 1], ring[j + 1], ring[j]);
+      // Join rings of unequal resolution in angular order. Each has a
+      // duplicate seam vertex so no triangle wraps across the bark UVs.
+      if (last.length) {
+        const prev = last.length - 1;
+        let lo = 0, hi = 0;
+        while (lo < prev || hi < count) {
+          if ((lo + 1) * count <= (hi + 1) * prev) {
+            idx.push(last[lo], last[lo + 1], ring[hi]);
+            lo++;
+          } else {
+            idx.push(last[lo], ring[hi + 1], ring[hi]);
+            hi++;
+          }
+        }
+      }
       last = ring;
     });
   };
