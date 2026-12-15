@@ -3352,6 +3352,9 @@ export interface CrossingEnd { at: Point2; out: Point2; along: Point2; width: nu
 export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Polygons, box: Bounds, ends: CrossingEnd[] = []): Point2[][] {
   const bars: Point2[][] = [];
   const done: Point2[] = [];
+  // The zebras laid so far: a hit on one of them is the same crossing over another line
+  // mapped within the street (a bus lane, a tram way), drawn a second time at its angle.
+  const laid: { p: Point2; a: Point2; r: Point2; lo: number; hi: number }[] = [];
   const inRoad = onPolygons(road);
   for (const pts of crossings) {
     // At a lane change both ways meet the crossing. Prefer the wider
@@ -3360,6 +3363,10 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
     hits.sort((a, b) => b.width - a.width || a.road[0] - b.road[0] || a.road[1] - b.road[1]);
     for (const hit of hits) {
       if (done.some((q) => Math.hypot(q[0] - hit.at[0], q[1] - hit.at[1]) < 2.5)) continue; // a two-way street's other edge
+      if (laid.some(({ p, a, r, lo, hi }) => {
+        const dx = hit.at[0] - p[0], dy = hit.at[1] - p[1], u = dx * a[0] + dy * a[1];
+        return u > lo - 0.5 && u < hi + 0.5 && Math.abs(dx * r[0] + dy * r[1]) < BAR_LEN / 2 + 1;
+      })) continue;
       done.push(hit.at);
       const [px, py] = hit.at, [rx, ry] = hit.road, nx = -ry, ny = rx;
       // Across the street, or along the crossing where it's mapped well off square.
@@ -3388,6 +3395,7 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
         Math.max(from, to) >= hi - REACH_SLACK && Math.max(from, to) <= hi + TACTILE_REACH;
       const reach = confirmed ? Math.max(-lo, hi) : (hit.width / 2 + REACH_SLACK) / k;
       lo = Math.max(lo, -reach); hi = Math.min(hi, reach);
+      laid.push({ p: hit.at, a: [ax, ay], r: [rx, ry], lo, hi });
       // Bars evened out between the kerbs, a little in from each.
       const width = (hi - lo) * k - 2 * KERB_GAP;
       if (width < BAR || width > 40) continue;
