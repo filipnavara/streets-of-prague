@@ -36,6 +36,13 @@ assert.equal(original.lots.length,2,'input tile is not mutated');
 assert.equal(technicalParking(original,new Zones({sections:[section]})),original,'old tiles retain previous behaviour');
 assert.equal(technicalParking(original,new Zones({sections:[{...section,bays:[]}]})).lots.length,1,
   'an explicitly empty detailed section must not resurrect mapped parking');
+// A strip running on past the angled lot over it (Lípová before Ječná): the angled bays
+// only where the lot is, the rest of the strip inferred from its own width.
+const past = technicalParking({ areas:{parking:[rect(4,10,6,70)]}, lots:[{ o:'diagonal', rings:rect(1,10,6,70) }], rails:[] }, zones);
+assert.equal(past.lots.find(l=>inPoly(5,40,l.rings)).o,'diagonal','the stretch under the lot keeps its layout');
+assert.equal(past.lots.find(l=>inPoly(5,85,l.rings)).o,null,'the stretch beyond it is inferred');
+assert.equal(technicalParking({ areas:{parking:[rect(4,10,6,88)]}, lots:[{ o:'diagonal', rings:rect(1,10,6,88) }], rails:[] }, zones).lots.length,1,
+  'a short leftover joins the lot');
 const graph = new DriveGraph();
 const edges = graph.add([{ id:'a>b',u:'a',v:'b',hw:'residential',name:'test',oneway:true,width:7,lanes:1,
   pts:[[0,0],[0,100]],kerb:[6,6] }]);

@@ -5,7 +5,7 @@ import type { DriveEdge, ParkingOrientation } from './network.ts';
 import type { Point2, Polygons, Bounds } from './map/geo.ts';
 import { clearanceSteps, finish, parkingObstacleClearance, type ParkingObstacle } from './parkingClearance.ts';
 import { Demand, occupancy } from './parkingDemand.ts';
-import { difference } from 'polyclip-ts';
+import { difference, intersection } from 'polyclip-ts';
 import type { DemandBuilding, Floors } from './parkingDemand.ts';
 
 type BayOrientation = Exclude<ParkingOrientation, 'no'>;
@@ -93,11 +93,63 @@ export function technicalParking<T extends ParkingData>(data: T, zones: Zones): 
     // The public feed omits orientation. Preserve the overlapping lot's tagged
     // or inferred layout: splitting a wide perpendicular lot into 5 m strips
     // must not turn its cars diagonally. Otherwise infer from the new strip.
-    const r = rings[0], x = r.reduce((a, p) => a + p[0], 0) / r.length, y = r.reduce((a, p) => a + p[1], 0) / r.length;
-    const mapped = original.find(lot => inPoly(x, y, lot.rings));
-    lots.push({ o: mapped ? mapped.o ?? guess(stripWidth(mapped.rings[0])) : null, rings });
+    // (Only along the stretch the lot covers: a strip running on past it, where the
+    // cars stand otherwise, infers the rest. Lípová's angled bays end some 10 m short of
+    // Ječná, where the strip goes on to a parallel space.)
+    for (const part of alongLots(rings, original)) lots.push(part);
   }
   return { ...data, lots, areas: { ...data.areas, parking: lots.map(lot => lot.rings) } };
+}
+
+// A technical strip cut where the mapped lots over it begin and end along it: each
+// stretch with the lot's layout, the rest with none (inferred from its own width).
+// Stretches shorter than LEFTOVER join the lot next to them.
+const LEFTOVER = 4; // m
+function alongLots(rings: Point2[][], original: { o: BayOrientation | null; rings: Point2[][] }[]): { o: BayOrientation | null; rings: Point2[][] }[] {
+  const r = rings[0], n = r.length;
+  const cx = r.reduce((a, p) => a + p[0], 0) / n, cy = r.reduce((a, p) => a + p[1], 0) / n;
+  // The strip's long axis (its points' principal direction).
+  let sxx = 0, sxy = 0, syy = 0;
+  for (const [x, y] of r) { sxx += (x - cx) ** 2; sxy += (x - cx) * (y - cy); syy += (y - cy) ** 2; }
+  const a = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(a), uy = Math.sin(a);
+  const along = (p: Point2) => (p[0] - cx) * ux + (p[1] - cy) * uy;
+  const lo = Math.min(...r.map(along)), hi = Math.max(...r.map(along));
+  const spans: [number, number, BayOrientation][] = [];
+  for (const lot of original) {
+    const common = intersection([rings], [lot.rings]) as Polygons;
+    const area = common.reduce((sum, poly) => sum + Math.abs(ringArea(poly[0])), 0);
+    if (area < 4) continue;
+    const pts = common.flatMap((poly) => poly[0]);
+    spans.push([Math.min(...pts.map(along)), Math.max(...pts.map(along)), lot.o ?? guess(stripWidth(lot.rings[0]))]);
+  }
+  if (!spans.length) return [{ o: null, rings }];
+  spans.sort((p, q) => p[0] - q[0]);
+  // Stretches end to end from lo to hi: each lot's, and those between with no lot.
+  const cuts: [number, number, BayOrientation | null][] = [];
+  let at = lo;
+  for (const [b0, s1, o] of spans) {
+    if (s1 <= at) continue;
+    const s0 = Math.max(b0, at);
+    if (s0 - at >= LEFTOVER) cuts.push([at, s0, null]);
+    cuts.push([s0 - at >= LEFTOVER ? s0 : at, s1, o]);
+    at = s1;
+  }
+  if (hi - at >= LEFTOVER) cuts.push([at, hi, null]);
+  else cuts[cuts.length - 1][1] = hi;
+  if (cuts.length === 1) return [{ o: cuts[0][2], rings }];
+  const out: { o: BayOrientation | null; rings: Point2[][] }[] = [];
+  const far = hi - lo + 100, vx = -uy, vy = ux;
+  for (const [s0, s1, o] of cuts) {
+    const p = (s: number, t: number): Point2 => [cx + ux * s + vx * t, cy + uy * s + vy * t];
+    const slab = [[p(s0, -far), p(s1, -far), p(s1, far), p(s0, far), p(s0, -far)]];
+    for (const poly of intersection([rings], [slab]) as Polygons) out.push({ o, rings: poly });
+  }
+  return out;
+}
+function ringArea(ring: Point2[]) {
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  return a / 2;
 }
 
 // Angled bays: how far the cars turn from the kerb, and their spacing along it.

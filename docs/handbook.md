@@ -4186,7 +4186,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   for perpendicular ones. The parking comes from OSM's tags or from TSK's survey of
   the paid zones where its bays run along that edge; the survey only says which kind
   of bay lines the kerb, not how deep it is, since its polygons are drawn a few
-  decimetres either way. Jumps at side streets and driveways are left out and the
+  decimetres either way. A survey strip takes the layout OSM tags on the parking
+  over it only along the stretch that parking covers; where the strip runs on
+  past it (Lípová's angled bays end some 10 m before Ječná, where a parallel space
+  follows), the rest is judged by its own width. Jumps at side streets and driveways are left out and the
   line is smoothed, so it drifts no faster than 10 cm a metre. Where a divided
   road continues with the same lanes and width, the paint joins the two surveyed
   lines gradually over the last and first 16 m of the adjoining sections. This keeps
