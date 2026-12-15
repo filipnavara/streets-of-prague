@@ -2609,6 +2609,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   In `recovery.py`, the doorway, outward angle and pavement setback determine
   the origin and exit heading read by `src/recovery.ts`. Check the landing
   against traffic, kerbs and steps when moving a door.
+  The eight hospital frontages are built in `hospital_fronts.py`. At Thomayerova
+  the drive passes under three brick arches. The model supplies the walkable
+  passage and pier footprints, and both clock faces follow the game clock.
   At Emauzy on Slovany, the church and its gilded concrete spires load beside the
   surveyed cloister. Rebuild the church alone with
   `uv run --project pipeline python assets/city-landmarks/emauzy_church.py`.

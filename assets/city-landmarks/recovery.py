@@ -8,13 +8,13 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import hospital_fronts as hospital
 import numpy as np
+from andel_karlovo import ribbon
+from craft import COLORS, Atlas, rod
+from masonry import arch
 from PIL import Image, ImageDraw, ImageFont
 from shapely.geometry import Polygon
-
-from andel_karlovo import ribbon
-from craft import Atlas, COLORS, rod
-from masonry import arch
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,9 @@ class Entrance:
             if self.name == "pankrac"
             else (16, 94, 116)
         )
+        ink = (251, 248, 227)
+        if self.name in hospital.FRONTS:
+            accent, ink, _, _ = hospital.FRONTS[self.name]
         sign = Image.new("RGB", (480, 64), accent)
         font = ImageFont.truetype(
             str(Path(__file__).resolve().parents[2] / "trailer/media/DMSans-Medium.ttf"), 32
@@ -59,8 +62,9 @@ class Entrance:
         if font.getlength(self.label.upper()) > 460:
             font = font.font_variant(size=int(32 * 460 / font.getlength(self.label.upper())))
         d = ImageDraw.Draw(sign)
-        d.text((240, 32), self.label.upper(), anchor="mm", font=font, fill=(251, 248, 227))
+        d.text((240, 32), self.label.upper(), anchor="mm", font=font, fill=ink)
         images["entrance-sign"] = sign
+        hospital.details(self.name, images, font)
         for i in range(4):
             im = Image.new("RGB", (84, 128))
             d = ImageDraw.Draw(im)
@@ -102,6 +106,10 @@ class Entrance:
             {
                 **COLORS,
                 "render": self.colour,
+                "oak-frame": (107, 65, 41),
+                "pharmacy": (21, 142, 68),
+                "brick": (158, 90, 64),
+                "foliage": (64, 99, 51),
                 "accent": accent,
                 "fascia": (53, 67, 70),
                 "aluminium": (181, 189, 193),
@@ -112,7 +120,7 @@ class Entrance:
 
     def portal(self, f, x):
         # The return is behind the face. Keep the pavement clear of columns.
-        w = 3.2 if self.name == "vinohrady-hospital" else 4.65
+        w = 4.65
         opening = arch(x, 0.12, w, 2.77, "square")
         if not f.shape.covers(Polygon(opening)):
             raise ValueError(f"{self.name}: door does not fit its survey face")
@@ -132,43 +140,21 @@ class Entrance:
                 x + side * (w / 2 + 0.18), 0.08, 0.36, 2.88, 0.21, "carving" if not self.modern else "fascia"
             )
         f.ledge(x, 0.016, w + 0.6, 0.10, 0.46, "granite")
-        # Extend the stone landing where the mapped pavement pinches out.
-        if self.name in ("bulovka", "pankrac", "motol", "uvn"):
-            for i in range(-3, 4):
-                f.ledge(x + i * 0.79, -0.23, 0.783, 0.32, self.setback + 0.45, "carving")
-        civic = self.name in ("bartolomejska", "pankrac")
-        if civic:
-            for side in (-1, 1):
-                for i in range(7):
-                    f.ledge(x + side * (w / 2 + 0.24), 0.12 + i * 0.4, 0.56, 0.38, 0.32, "carving")
-                f.ledge(x + side * (w / 2 + 0.24), 2.79, 0.74, 0.18, 0.44, "cream")
-            if self.name == "bartolomejska":
-                f.relief(np.array([[x - 3, 3.98], [x + 3, 3.98], [x, 4.97]]), 0.33, "carving")
-                f.relief(np.array([[x - 2.25, 4.13], [x + 2.25, 4.13], [x, 4.84]]), 0.35, "accent")
-        f.ledge(x, 2.92, w + 0.88, 0.18, 0.48 if civic else 1.6, "carving" if civic else "fascia")
-        # Put the lettering on the leading edge so it stays visible under the canopy.
-        sign_depth = 0.26 if civic else 1.6
-        f.relief(arch(x, 3.10, w + 0.74, 0.65, "square"), sign_depth, "accent", sign_depth - 0.14)
-        f.mesh.face(f.lift(arch(x, 3.10, w + 0.66, 0.65, "square"), sign_depth + 0.03), "entrance-sign")
-        if not self.modern:
-            f.ledge(x, 3.76, w + 1, 0.22, 0.46, "carving")
-        for dx in () if civic else (-1, 1):
-            rod(
-                f.mesh,
-                *f.lift([[x + dx * w * 0.44, 3.09]], 1.53),
-                *f.lift([[x + dx * w * 0.44, 3.78]], 0.18),
-                0.039,
-                "iron",
-            )
-        if self.name not in ("pankrac", "bartolomejska", "vinohrady-hospital"):
-            # A projecting hospital H, readable along the pavement.
-            a = x + w / 2 + 0.86
-            f.ledge(a, 2.14, 0.9, 0.95, 0.27, "accent")
-            for dx in (-0.22, 0.22):
-                f.ledge(a + dx, 2.30, 0.14, 0.64, 0.31, "cream")
-            f.ledge(a, 2.56, 0.48, 0.12, 0.31, "cream")
+        for side in (-1, 1):
+            for i in range(7):
+                f.ledge(x + side * (w / 2 + 0.24), 0.12 + i * 0.4, 0.56, 0.38, 0.32, "carving")
+            f.ledge(x + side * (w / 2 + 0.24), 2.79, 0.74, 0.18, 0.44, "cream")
+        if self.name == "bartolomejska":
+            f.relief(np.array([[x - 3, 3.98], [x + 3, 3.98], [x, 4.97]]), 0.33, "carving")
+            f.relief(np.array([[x - 2.25, 4.13], [x + 2.25, 4.13], [x, 4.84]]), 0.35, "accent")
+        f.ledge(x, 2.92, w + 0.88, 0.18, 0.48, "carving")
+        f.ledge(x, 3.10, w + 0.74, 0.65, 0.26, "accent")
+        f.mesh.face(f.lift(arch(x, 3.10, w + 0.66, 0.65, "square"), 0.29), "entrance-sign")
+        f.ledge(x, 3.76, w + 1, 0.22, 0.46, "carving")
 
     def decorate(self, f, index, kind, ring, ident):
+        if self.name == "thomayerova" and ident == self.buildings[0]:
+            return  # Replaced by the open gate and clock in finish().
         if kind == 1 or abs(f.normal[2]) > 0.06:
             f.finish(self.roof if f.normal[2] > 0.1 else "lead")
             return
@@ -177,9 +163,16 @@ class Entrance:
         entry = ident == self.buildings[0] and index == self.face
         x = f.flat(np.array([[0, self.setback, 0]]))[0, 0]
         if entry:
-            self.portal(f, x)
+            if self.name in ("bulovka", "pankrac", "motol", "uvn"):
+                for i in range(-3, 4):
+                    f.ledge(x + i * 0.79, -0.23, 0.783, 0.32, self.setback + 0.45, "carving")
+            if self.name in hospital.FRONTS:
+                hospital.entrance(f, x, self.name)
+            else:
+                self.portal(f, x)
         if width > 1.5 and high - low > 2.25:
             # One set of floor levels across the separate wings and sloping street.
+            clearance = {"motol": 8.4, "na-homolce": 6.4, "uvn": 5.4}.get(self.name, 4.25)
             start = 1.04 + math.ceil((low + 0.13 - 1.04) / self.storey) * self.storey
             n = max(1, round(width / self.pitch))
             pitch = width / n
@@ -190,12 +183,14 @@ class Entrance:
                     continue
                 for j in range(n):
                     mid = a + (j + 0.5) * pitch
-                    if entry and z < 4 and abs(mid - x) < 4.25:
+                    if entry and z < 4 and abs(mid - x) < clearance:
                         continue
                     w = min(pitch * 0.52, 1.96)
-                    if f.opening(mid, z, w, h, frame=0.11, depth=0.24, trim="cream", infill=f"pane{j % 4}"):
-                        if z < 8:
-                            f.ledge(mid, z - 0.1, w + 0.23, 0.12, 0.22, "carving")
+                    if (
+                        f.opening(mid, z, w, h, frame=0.11, depth=0.24, trim="cream", infill=f"pane{j % 4}")
+                        and z < 8
+                    ):
+                        f.ledge(mid, z - 0.1, w + 0.23, 0.12, 0.22, "carving")
             if not self.modern and width > 3:
                 for z in (4.11, high - 0.6):
                     if z > low and f.shape.covers(
@@ -209,6 +204,8 @@ class Entrance:
         f.finish("render")
 
     def finish(self, mesh):
+        if self.name == "thomayerova":
+            return hospital.gate(mesh, self.setback)
         return None
 
 
@@ -252,7 +249,7 @@ ENTRANCES = [
         (-3138, 1543),
         96,
         217.18,
-        (209, 210, 195),
+        (219, 218, 209),
         3.44,
         4.21,
         "roof-green",
@@ -267,14 +264,14 @@ ENTRANCES = [
         (-3163, 3687.5),
         100,
         189.64,
-        (226, 204, 160),
+        (224, 214, 189),
         3.25,
         4.25,
         "tile",
     ),
     Entrance(
         "motol",
-        "FN Motol",
+        "Fakultní nemocnice Motol",
         "9-1",
         (91822,),
         155,
@@ -290,14 +287,14 @@ ENTRANCES = [
     ),
     Entrance(
         "vinohrady-hospital",
-        "FN Královské Vinohrady",
+        "Fakultní nemocnice Královské Vinohrady",
         "5-2",
         (110503,),
         1,
         (708.4, 1846.05),
         95,
         248.04,
-        (221, 218, 191),
+        (239, 211, 142),
         2.65,
         4.4,
         "lead",
@@ -305,7 +302,7 @@ ENTRANCES = [
     ),
     Entrance(
         "bulovka",
-        "FN Bulovka",
+        "Fakultní nemocnice Bulovka",
         "5-0",
         (40149,),
         250,
