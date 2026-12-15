@@ -668,3 +668,7 @@ up and packed by the scripts beside them. The prompts are kept with the sources.
 ## Anděl and Karlovo náměstí
 
 Zlatý Anděl, Nový Smíchov, Charles Square Center, Novoměstská radnice and the Church of St Ignatius use [IPR Praha’s 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) (sheets 7-1 and 7-2) and the [2023 photo mesh](https://tiles.arcgis.com/tiles/SBTXIEUGWbqzUecw/arcgis/rest/services/praha2023_merged_WM/SceneServer/layers/0) for reference. © IPR Praha, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The window layouts, gold angel motif, roof details and statuary are original approximations. The material samples are procedural and the signs use DM Sans.
+
+## Police, prison and hospital entrances
+
+The entrance buildings on Bartolomějská and Soudní and at VFN, Na Františku, Motol, Královské Vinohrady, Bulovka, Thomayerova, Na Homolce and ÚVN use the [IPR Praha 3D city model](https://geoportalpraha.cz/data-a-sluzby/clanky-a-projekty/3D-model) and [2023 photo mesh](https://tiles.arcgis.com/tiles/SBTXIEUGWbqzUecw/arcgis/rest/services/praha2023_merged_WM/SceneServer/layers/0) (© IPR Praha, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The approaches use [OpenStreetMap](https://www.openstreetmap.org/copyright) data © OpenStreetMap contributors. Doors, signs, windows and street-level details are stylised reconstructions. The signs use DM Sans.

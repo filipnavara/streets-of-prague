@@ -1,6 +1,7 @@
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
 import { StartPreparation, StartupTiming } from './startup.ts';
+import { HOSPITALS, STATION, PRISON } from './recovery.ts';
 import { DriverExit } from './driverExit.ts';
 import { ROOFTOP } from './roofSurface.ts';
 import { headingUpOn } from './headingup.ts';
@@ -1140,8 +1141,7 @@ async function main() {
     fade: (on) => $('fade').classList.toggle('on', on),
     taken: () => {
       // Three stars or more: the prison in Pankrác (if the map reaches that far), else the station in Bartolomějská.
-      const inMap = (lon: number, lat: number) => lon > w0 && lon < e0 && lat > s0 && lat < n0;
-      const cell = police.stars >= 3 && inMap(14.43747, 50.05786) ? [14.43747, 50.05786] : [14.41636, 50.08256];
+      const cell = police.stars >= 3 && inMap(PRISON.lon, PRISON.lat) ? PRISON : STATION;
       // You come out of the cell on foot, whatever you got into on the way (the move
       // below would take it along).
       getIn.cancel();
@@ -1150,10 +1150,7 @@ async function main() {
       kept = null;
       police.forgive();
       clock.advance((3 + seeded() * 5) * 3600); // hours in a cell
-      if (inMap(cell[0], cell[1])) {
-        const [cx, cy] = proj4('EPSG:4326', `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`, cell);
-        moved = teleportTo(cx, cy);
-      }
+      if (inMap(cell.lon, cell.lat)) moved = releaseAt(cell);
     },
     done: () => { frozen = 0.3; },
   });
@@ -1161,11 +1158,11 @@ async function main() {
   // Wasted: you drop where you are, and a few seconds later you come round outside the
   // nearest hospital, patched up and no longer wanted.
   const health = new Health(), tracers = new Tracers(scene);
-  const HOSPITALS = [
-    [14.42275, 50.07468], [14.4217, 50.09185], [14.3412, 50.0753], [14.4745, 50.0737], // VFN, Na Františku, Motol, Vinohrady
-    [14.463, 50.1163], [14.4604, 50.0306], [14.368, 50.072], [14.366, 50.093], // Bulovka, Thomayer, Homolka, ÚVN
-  ];
-  const HOSPITAL_NAMES = ['Všeobecná fakultní nemocnice', 'Nemocnice Na Františku', 'Nemocnice Motol', 'Nemocnice Vinohrady', 'Nemocnice Bulovka', 'Thomayerova nemocnice', 'Nemocnice Na Homolce', 'Ústřední vojenská nemocnice'];
+  const releaseAt = async (exit: typeof STATION) => {
+    await teleportTo(...dev.toLocal(exit.lon, exit.lat));
+    walker.h = (90 - exit.heading) * Math.PI / 180;
+    walker.sync();
+  };
   let wastedT = 0;
   // The last move to a hospital or a cell (the test kit waits for it to finish).
   let moved: Promise<void> = Promise.resolve();
@@ -1194,14 +1191,13 @@ async function main() {
     showBanner(t('Wasted'), true);
   };
   const comeRound = () => {
-    const tm = `+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
-    const near = HOSPITALS.filter(([lon, lat]) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map((ll) => proj4('EPSG:4326', tm, ll) as [number, number])
-      .sort((a, b) => Math.hypot(a[0] - px(), a[1] - py()) - Math.hypot(b[0] - px(), b[1] - py()))[0];
+    const distance = (site: Spot) => Math.hypot(site.x - px(), site.y - py());
+    const near = hospitals.slice().sort((a, b) => distance(a) - distance(b))[0];
     health.reset();
     clock.advance((4 + seeded() * 8) * 3600); // a night or a day in hospital
     walker.down = 0;
     walker.anim.play('idle', true);
-    if (near) moved = teleportTo(near[0], near[1]);
+    if (near) moved = releaseAt(near);
   };
   let testkit: Testkit | null = null;
   let photo: ReturnType<typeof setupPhoto> | null = null;
@@ -2035,7 +2031,7 @@ async function main() {
   let jobPlaces: Spot[] | null = null, jobSights: Spot[] | null = null;
   const inMap = (lon: number, lat: number) => lon > w0 && lon < e0 && lat > s0 && lat < n0;
   const spotAt = (name: string, lon: number, lat: number): Spot => { const [x, y] = dev.toLocal(lon, lat); return { name, x, y }; };
-  const hospitals = HOSPITALS.flatMap(([lon, lat], i) => (inMap(lon, lat) ? [spotAt(HOSPITAL_NAMES[i], lon, lat)] : []));
+  const hospitals = HOSPITALS.filter(h => inMap(h.lon, h.lat)).map(h => ({ ...h, ...spotAt(h.name, h.lon, h.lat) }));
   const footpaths: Footpaths = { graph: walk, near: walkNear, accessible: (a, b, level) => world.walkAccess(a, b, level) };
   const onFootAtStreetLevel = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
     !walker.flight && !walker.onRoof && !walker.level && walker.down <= 0 && walker.z + walker.perch < 1 && inspector.phase !== 'decide' && !getIn.active && !dialog.active && !arrest.active && wastedT <= 0;

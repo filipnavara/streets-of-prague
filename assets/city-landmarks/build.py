@@ -56,10 +56,12 @@ import svaty_prokop
 import vysehrad
 import zbraslav
 import andel_karlovo
+from recovery import ENTRANCES
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
 SITES = [
     *andel_karlovo.SITES,
+    *(entry.site for entry in ENTRANCES),
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
@@ -91,6 +93,7 @@ SITES = [
     vinohradska_vodarenska_vez.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS.update({entry.name: entry for entry in ENTRANCES})
 DESIGNS.update({site[0]: andel_karlovo for site in andel_karlovo.SITES})
 DESIGNS[branicky_pivovar.SITE[0]] = branicky_pivovar
 DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
@@ -253,6 +256,7 @@ def build(site, textures, crs):
     )
     outline = union_all(projected).buffer(0.48, join_style="mitre").simplify(0.10)
     return dict(
+        **({"exitHeading": (90 - design.outward) % 360} if design in ENTRANCES else {}),
         name=name,
         origin=np.round(geo.transform(*centre), 9).tolist(),
         axis=np.round(geo.transform(*(centre + 100 * axes[:, 0])), 9).tolist(),
@@ -268,6 +272,13 @@ if __name__ == "__main__":
     index = json.loads((ROOT / "public/data/praha_now/index.json").read_text(encoding="utf-8"))
     w, s, e, n = index["bbox_wgs84"]
     crs = f"+proj=tmerc +lat_0={(s + n) / 2} +lon_0={(w + e) / 2} +ellps=WGS84 +units=m"
+    if sys.argv[1:] == ["--recovery"]:
+        path = HERE / "placement.json"
+        existing = {s["name"]: s for s in json.loads(path.read_text())}
+        for entry in ENTRANCES:
+            existing[entry.name] = build(entry.site, entry.textures(), crs)
+        path.write_text(json.dumps(list(existing.values()), separators=(",", ":")) + "\n")
+        sys.exit()
     textures = atlas()
     sites = []
     for site in SITES:

@@ -1594,6 +1594,9 @@ The metro ride uses its overhead cutaway camera.
   stars shows how much you have left once you're hurt, and it comes back by itself
   after a few quiet seconds. When it runs out you're wasted: you fall where you are
   and come round outside the nearest hospital, no longer wanted (`src/guns.ts`).
+  After an arrest you leave Bartolomějská on foot. At three stars or more
+  you leave Pankrác if it's on the map. Both releases and all eight hospital
+  exits face away from the door. Ambulance jobs use the same hospital entrances.
 - **Your pistol** (developers only). Players have none: the developer panel's Pistol
   box hands it out, and that browser keeps it (the controls card and the touch Shoot
   button show only then). Hold the mouse button over the map to shoot where it points, or F
@@ -2453,6 +2456,13 @@ record the measurements, merge decisions and pending landmark asset activation.
 - **Landmarks** (so far Mánes with Šítkovská vodárenská věž, the Týn Church, the Old Town Hall with its tower, St Nicholas at Old Town Square, the Jan Hus memorial and the Marian column on the square, the National Theatre, the Rudolfinum, the Municipal House with the Powder Tower, House Okamura in Břevnov, and the Dancing House) are cut out of IPR's
   photorealistic 3D model instead: a textured mesh of the whole city from oblique aerial
   photographs (summer 2023, about 5 cm/px), published as an I3S scene layer.
+  Custom landmark windows use the street panoramas and sky from the reflection
+  shader in both WebGPU and WebGL. Modern glass gets four times the reflection
+  of historic panes. The Dancing House and O2 arena keep their full-strength glass.
+  `pipeline/landmark_glass.py` picks the pane tiles by name when exporting a GLB.
+  `src/landmarkGlass.ts` marks the matching vertices once at load time, using
+  `assets/landmark-glass.json` for older atlases. Rebuild a landmark after changing
+  its atlas and remove its old fallback entry when the GLB carries `glassPanes`.
   At the Dancing House, you can walk between the inclined columns on Resslova and
   the curved lobby windows behind them. The outer ribs stand clear of the inner
   glazing, and the panes reflect the sky and riverbank as the viewing angle changes.
@@ -2589,9 +2599,16 @@ record the measurements, merge decisions and pending landmark asset activation.
   At Anděl, Zlatý Anděl faces the tram junction and Nový Smíchov runs north
   along the block behind Plzeňská. Around Karlovo náměstí, Charles Square Center,
   Novoměstská radnice and the Church of St Ignatius have custom exteriors.
+  The three commercial buildings have recessed storefronts, glazed doors and
+  canopies, with thresholds set from the pavement along each frontage.
   Rebuild these five models and their placement records from IPR sheets
   `BD3_Prah_7-1.gml` and `BD3_Prah_7-2.gml` with
   `uv run --project pipeline python assets/city-landmarks/andel_karlovo.py`.
+  For the station, prison and hospital entrance buildings, run
+  `uv run --project pipeline python assets/city-landmarks/build.py --recovery`.
+  In `recovery.py`, the doorway, outward angle and pavement setback determine
+  the origin and exit heading read by `src/recovery.ts`. Check the landing
+  against traffic, kerbs and steps when moving a door.
   At Emauzy on Slovany, the church and its gilded concrete spires load beside the
   surveyed cloister. Rebuild the church alone with
   `uv run --project pipeline python assets/city-landmarks/emauzy_church.py`.

@@ -1,3 +1,4 @@
+import { HOSPITALS } from '../src/recovery.ts';
 import type { Scenario } from '../src/testkit.ts';
 import type { Walker } from '../src/people.ts';
 import type { TileWorld } from '../src/tiles.ts';
@@ -26,5 +27,9 @@ export default {
     t.check('an unopened chute on a high fall triggers death', await land(28) === 0 && walker.down > 0);
     await t.wait(4);
     await t.settled();
+    const hospital = HOSPITALS.find(h => h.id === 'na-frantisku')!;
+    const [hx, hy] = t.toLocal([hospital.lat, hospital.lon]);
+    const distance = Math.hypot(walker.x - hx, walker.y - hy);
+    t.check('recover at the Na Františku entrance', distance < 2 && t.where().mode === 'foot', `${distance.toFixed(1)} m from it`);
   },
 } satisfies Scenario;
