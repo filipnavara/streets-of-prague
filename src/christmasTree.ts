@@ -13,13 +13,19 @@ import proj4 from 'proj4';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng, type Grid } from './map/geo.ts';
 import type { TreeTrunk } from './contracts.ts';
+import { marketStalls, painted, stampStalls, starShape, type Stall } from './christmasMarket.ts';
+import { lampLit } from './lamps.ts';
 
 // [longitude, latitude] and height in metres.
-const TREES: { name: string; at: [number, number]; height: number }[] = [
-  { name: 'Staroměstské náměstí', at: [14.42154, 50.08742], height: 22 },
-  { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14 },
+// `stalls`: the market's stalls round it (christmasMarket.ts).
+const TREES: { name: string; at: [number, number]; height: number; stalls?: Stall[] }[] = [
+  { name: 'Staroměstské náměstí', at: [14.42154, 50.08739], height: 22,
+    // Two rows of five, facing each other across the tree.
+    stalls: [0, 1, 2, 3, 4].flatMap((i): Stall[] => [[-4.5 + 3.6 * i, 14, 180], [-1.5 + 3.6 * i, -13, 0]]) },
+  { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14,
+    stalls: [0, 1, 2, 3].flatMap((i): Stall[] => [[-5.4 + 3.6 * i, 9, 180], [-5.4 + 3.6 * i, -11, 0]]) },
 ];
-export interface ChristmasTree { name: string; x: number; y: number; height: number }
+export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[] }
 
 const LOWEST = 2.3;           // where the boughs begin, above the stand
 const SPREAD = .19;           // the lowest boughs' reach, of the tree's height
@@ -27,20 +33,31 @@ const FENCE_H = 1.05;         // the fence round the foot: its height…
 // …and its radius: just inside the tips of the lowest boughs.
 const fenceOf = (H: number) => SPREAD * H - .3;
 const DAY = new THREE.Color('#b8b09c'), NIGHT = new THREE.Color('#ffd28a').multiplyScalar(2.4);
-const GLOW = new THREE.Color('#b9a558');
+// After dark the bulbs light what they hang on: this much of a surface's own colour, warmed,
+// is added to it (0 by day). The street lamps light the tree and the stalls as well.
+export const FESTIVE_GLOW = { value: 0 };
+function festiveLit<M extends THREE.Material>(material: M) {
+  material.customProgramCacheKey = () => 'christmas-tree'; // (its WebGPU port: webgpu/buildings.ts)
+  material.onBeforeCompile = (sh) => {
+    sh.uniforms.uFestive = FESTIVE_GLOW;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uFestive;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vec3(1., .75, .45) * uFestive;');
+    lampLit(sh);
+  };
+  return material;
+}
 const POOL = .7;              // how far the lights' glow reaches over the paving, of the tree's height
 
 const shown = new Set<THREE.Mesh>();
 const lit = new Set<THREE.MeshBasicMaterial>();
 const pools = new Set<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
-const needles = new Set<THREE.MeshLambertMaterial>();
 let atlas: THREE.Texture | null = null;
 
 export function placeChristmasTrees([w0, s0, e0, n0]: [number, number, number, number]): ChristmasTree[] {
   const local = `+proj=tmerc +lat_0=${(s0 + n0) / 2} +lon_0=${(w0 + e0) / 2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
-  return TREES.filter(({ at: [lon, lat] }) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map(({ name, at, height }) => {
+  return TREES.filter(({ at: [lon, lat] }) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map(({ name, at, height, stalls = [] }) => {
     const [x, y] = proj4('EPSG:4326', local, at) as [number, number];
-    return { name, x, y, height };
+    return { name, x, y, height, stalls };
   });
 }
 
@@ -101,16 +118,6 @@ function boughs(H: number, r: () => number) {
   return g;
 }
 
-const painted = (g: THREE.BufferGeometry, colour: string, shade = 1) => {
-  const c = new THREE.Color(colour).multiplyScalar(shade), flat = g.index ? g.toNonIndexed() : g, n = flat.getAttribute('position').count;
-  if (flat !== g) g.dispose();
-  flat.deleteAttribute('uv');
-  const col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
-  flat.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return flat;
-};
-
 // The trunk, the dark core inside the boughs, the fence and the baubles.
 function solids(H: number, r: () => number) {
   const parts: THREE.BufferGeometry[] = [], FENCE = fenceOf(H);
@@ -144,7 +151,7 @@ function solids(H: number, r: () => number) {
 }
 
 // The strings of lights from the top down, and the star.
-function lights(H: number, r: () => number) {
+function lights(H: number, r: () => number, more: THREE.BufferGeometry[]) {
   const parts: THREE.BufferGeometry[] = [];
   const strings = Math.round(H * 1.4);
   for (let s = 0; s < strings; s++) {
@@ -156,16 +163,13 @@ function lights(H: number, r: () => number) {
   }
   // The star: five points, a hand thick, on a spike above the leader; two of them crossed,
   // so that it shows from every side of the square.
-  const star = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? .24 : .58;
-    star[i ? 'lineTo' : 'moveTo'](Math.cos(a) * d, Math.sin(a) * d);
-  }
+  const star = starShape(.58, .24);
   for (const turn of [0, Math.PI / 2]) {
     const body = new THREE.ExtrudeGeometry(star, { depth: .1, bevelEnabled: false }).translate(0, H + .5, -.05).rotateY(turn);
     parts.push(body.index ? body.toNonIndexed() : body);
   }
   parts.push(new THREE.CylinderGeometry(.02, .03, .5, 5).translate(0, H + .05, 0).toNonIndexed());
+  for (const g of more) parts.push(g.index ? g.toNonIndexed() : g);
   for (const p of parts) { p.deleteAttribute('uv'); p.deleteAttribute('normal'); }
   const g = mergeGeometries(parts);
   parts.forEach(p => p.dispose());
@@ -175,7 +179,7 @@ function lights(H: number, r: () => number) {
 
 // The glow of the lights on the paving round the tree: a sheet on the ground, brightest by
 // the fence and gone 0.7 of the tree's height out, added to what is under it.
-function pool(tree: ChristmasTree, ground: (x: number, y: number) => number) {
+function pool(tree: ChristmasTree, ground: (x: number, y: number) => number, more: number[]) {
   const pos: number[] = [], col: number[] = [], idx: number[] = [], FENCE = fenceOf(tree.height), far = POOL * tree.height;
   const rings = 7, around = 40;
   for (let i = 0; i <= rings; i++) {
@@ -188,6 +192,12 @@ function pool(tree: ChristmasTree, ground: (x: number, y: number) => number) {
         idx.push(b - around, c - around, b, b, c - around, c);
       }
     }
+  }
+  // The stalls' light (x, y, z about the tree's foot, and how strong).
+  const foot = ground(tree.x, tree.y);
+  for (let i = 0; i < more.length; i += 4) {
+    idx.push(pos.length / 3);
+    pos.push(tree.x + more[i], foot + more[i + 1], -tree.y + more[i + 2]); col.push(more[i + 3], more[i + 3] * .66, more[i + 3] * .3);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -207,15 +217,18 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
     atlas.colorSpace = THREE.SRGBColorSpace;
     atlas.anisotropy = 4;
   }
-  const foliage = new THREE.Mesh(boughs(H, r), new THREE.MeshLambertMaterial({ map: atlas, emissiveMap: atlas, emissive: 0, alphaTest: .32, vertexColors: true }));
-  const solid = new THREE.Mesh(solids(H, r), new THREE.MeshLambertMaterial({ vertexColors: true }));
-  const bulbs = new THREE.Mesh(lights(H, r), new THREE.MeshBasicMaterial({ color: DAY }));
-  const glow = pool(tree, ground), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow];
-  const on = () => { lit.add(bulbs.material); needles.add(foliage.material); pools.add(glow); for (const m of meshes) shown.add(m); };
-  const off = () => { lit.delete(bulbs.material); needles.delete(foliage.material); pools.delete(glow); for (const m of meshes) shown.delete(m); };
+  const foliage = new THREE.Mesh(boughs(H, r), festiveLit(new THREE.MeshLambertMaterial({ map: atlas, alphaTest: .32, vertexColors: true })));
+  const foot = ground(tree.x, tree.y), market = marketStalls(tree.stalls, r, (east, north) => ground(tree.x + east, tree.y + north) - foot);
+  const body = solids(H, r), all = market.solid.length ? mergeGeometries([body, ...market.solid]) : body;
+  if (all !== body) for (const g of [body, ...market.solid]) g.dispose();
+  const solid = new THREE.Mesh(all, festiveLit(new THREE.MeshLambertMaterial({ vertexColors: true })));
+  const bulbs = new THREE.Mesh(lights(H, r, market.bulbs), new THREE.MeshBasicMaterial({ color: DAY }));
+  const glow = pool(tree, ground, market.glow), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow];
+  const on = () => { lit.add(bulbs.material); pools.add(glow); for (const m of meshes) shown.add(m); };
+  const off = () => { lit.delete(bulbs.material); pools.delete(glow); for (const m of meshes) shown.delete(m); };
   for (const m of meshes) {
     m.name = 'Christmas tree'; m.visible = false;
-    if (m !== glow) m.position.set(tree.x, ground(tree.x, tree.y), -tree.y);
+    if (m !== glow) m.position.set(tree.x, foot, -tree.y);
     m.updateMatrixWorld();
     m.castShadow = m.receiveShadow = m === foliage || m === solid;
     // (A tile taken down and drawn again takes its tree out and puts it back.)
@@ -227,7 +240,7 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
 }
 
 // The fence and what is inside it are solid: the tile's cells under them, each with the
-// tree as its trunk (as a street tree's cells have theirs).
+// tree as its trunk (as a street tree's cells have theirs). So are the market's stalls.
 export function stampChristmasTree(tree: ChristmasTree, grid: Grid, trunks: Map<number, TreeTrunk>) {
   const FENCE = fenceOf(tree.height), trunk = { x: tree.x, y: tree.y, radius: FENCE + .1 };
   const step = .5 / grid.res;
@@ -238,14 +251,15 @@ export function stampChristmasTree(tree: ChristmasTree, grid: Grid, trunks: Map<
     grid.cells[cell] = 255;
     trunks.set(cell, trunk);
   }
+  stampStalls(tree.x, tree.y, tree.stalls, grid);
 }
 
 // Every frame: up in the festive season; after dark the lights glow and warm the needles
-// round them (`night`: 0 by day, 1 at night).
+// and boards round them (`night`: 0 by day, 1 at night).
 export function showChristmasTrees(festive: boolean, night: number) {
   const dark = Math.min(1, night * 3);
   for (const m of lit) m.color.copy(DAY).lerp(NIGHT, dark);
-  for (const m of needles) m.emissive.copy(GLOW).multiplyScalar(.05 * dark);
+  FESTIVE_GLOW.value = .15 * dark;
   for (const m of pools) m.material.color.setScalar(.13 * dark);
   for (const m of shown) m.visible = festive && (!pools.has(m as never) || dark > 0);
 }

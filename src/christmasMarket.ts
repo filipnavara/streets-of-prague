@@ -1,0 +1,123 @@
+// The wooden stalls of the Christmas market round a square's tree (christmasTree.ts): a
+// plank hut 3 m wide with its gable to the customers, an open counter under a painted
+// board, shelves of wares, a red board roof with a string of bulbs along its front edges
+// and a star in the gable. After dark the inside is lit and throws its light over the
+// counter onto the paving. There is a market on these squares every Advent; how many stalls
+// there are and where each stands is made up, in rows as they are usually set out.
+import * as THREE from 'three';
+import type { Grid } from './map/geo.ts';
+
+// Metres east and north of the tree, and the compass direction the counter faces.
+export type Stall = [east: number, north: number, facing: number];
+const W = 3, D = 2.2, WALL = 2.25, RIDGE = 3.05, SILL = .95, HEAD = 2, OVER = .22, PORCH = .6;
+const WARES = ['#b3251e', '#e9e2d0', '#c99a2a', '#7a4a22', '#2f6b3a', '#d9d2c0', '#8c1d2a'];
+
+// A geometry in one flat colour, as the tree's solid parts are (position, normal, colour).
+export const painted = (g: THREE.BufferGeometry, colour: string, shade = 1) => {
+  const c = new THREE.Color(colour).multiplyScalar(shade), flat = g.index ? g.toNonIndexed() : g, n = flat.getAttribute('position').count;
+  if (flat !== g) g.dispose();
+  flat.deleteAttribute('uv');
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  flat.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return flat;
+};
+// A five-pointed star standing in the xy plane.
+export function starShape(outer: number, inner: number) {
+  const star = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? inner : outer;
+    star[i ? 'lineTo' : 'moveTo'](Math.cos(a) * d, Math.sin(a) * d);
+  }
+  return star;
+}
+
+const board = (w: number, h: number, d: number, x: number, y: number, z: number, colour: string, shade = 1) =>
+  painted(new THREE.BoxGeometry(w, h, d).translate(x, y, z), colour, shade);
+
+// One stall about its own middle, the counter towards +z. `glow`: triangles of light to add
+// after dark, each corner x, y, z and how strong.
+function hut(r: () => number) {
+  const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [];
+  const wood = '#9b7347', dark = '#5d4429', roof = '#7a2e24';
+  // Walls of upright boards: along x at a depth z, then the two sides along z.
+  const wall = (x0: number, x1: number, y0: number, y1: number, z: number) => {
+    const n = Math.max(1, Math.round((x1 - x0) / .17)), w = (x1 - x0) / n;
+    for (let i = 0; i < n; i++) solid.push(board(w + .002, y1 - y0, .03, x0 + (i + .5) * w, (y0 + y1) / 2, z, wood, .85 + .25 * r()));
+  };
+  wall(-W / 2, W / 2, 0, WALL, -D / 2);
+  wall(-W / 2, W / 2, 0, SILL, D / 2);
+  wall(-W / 2, -W / 2 + .3, SILL, WALL, D / 2);
+  wall(W / 2 - .3, W / 2, SILL, WALL, D / 2);
+  wall(-W / 2 + .3, W / 2 - .3, HEAD, WALL, D / 2);
+  for (const s of [-1, 1]) {
+    const n = Math.round(D / .17), w = D / n;
+    for (let i = 0; i < n; i++) solid.push(board(.03, WALL, w + .002, s * W / 2, WALL / 2, -D / 2 + (i + .5) * w, wood, .85 + .25 * r()));
+    for (const z of [-D / 2, D / 2]) solid.push(board(.09, WALL, .09, s * W / 2, WALL / 2, z, dark));
+  }
+  // The gables.
+  for (const out of [-1, 1]) {
+    const g = new THREE.BufferGeometry(), z = out * (D / 2 + .016);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(out > 0 ? [-W / 2, WALL, z, W / 2, WALL, z, 0, RIDGE, z] : [W / 2, WALL, z, -W / 2, WALL, z, 0, RIDGE, z], 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, out, 0, 0, out, 0, 0, out], 3));
+    solid.push(painted(g, wood, .92));
+  }
+  // The roof: two slabs of boards out over the counter, and a ridge board.
+  const slope = Math.atan2(RIDGE - WALL, W / 2), half = W / 2 + OVER, depth = D + PORCH + .16, forward = (PORCH - .16) / 2;
+  for (const s of [-1, 1]) {
+    solid.push(painted(new THREE.BoxGeometry(half / Math.cos(slope), .05, depth).rotateZ(-s * slope)
+      .translate(s * half / 2, RIDGE + .03 - Math.tan(slope) * half / 2, forward), roof, .88 + .2 * r()));
+  }
+  solid.push(board(.12, .05, depth + .02, 0, RIDGE + .06, forward, dark));
+  // The counter, two shelves at the back, and wares on all three.
+  solid.push(board(W - .5, .05, .42, 0, SILL + .02, D / 2 + .12, '#b58a58'));
+  for (const y of [1.25, 1.75]) solid.push(board(W - .3, .04, .3, 0, y, -D / 2 + .2, dark));
+  for (let i = 0; i < 18; i++) {
+    const level = i % 3, s = .08 + .07 * r(), x = (r() - .5) * (W - 1);
+    const y = [SILL + .045, 1.27, 1.77][level], z = level ? -D / 2 + .2 : D / 2 + .1;
+    solid.push(board(s, s * (1 + r()), s, x, y + s * .5, z + (r() - .5) * .12, WARES[Math.floor(r() * WARES.length)]));
+  }
+  // The painted board in the gable: two lines of lettering, no words.
+  solid.push(board(1.3, .26, .03, 0, WALL + .2, D / 2 + .035, '#e6dcc0'),
+    board(.9, .04, .01, 0, WALL + .245, D / 2 + .055, '#5b2a1e'), board(.6, .03, .01, 0, WALL + .15, D / 2 + .055, '#5b2a1e'));
+  // Bulbs along the roof's front edges and a star over the board.
+  const front = D / 2 + PORCH - .03;
+  for (const s of [-1, 1]) for (let d = .1; d < half; d += .2) {
+    bulbs.push(new THREE.OctahedronGeometry(.03).translate(s * d, RIDGE - .05 - Math.tan(slope) * d, front));
+  }
+  bulbs.push(new THREE.ExtrudeGeometry(starShape(.17, .07), { depth: .03, bevelEnabled: false }).translate(0, WALL + .56, D / 2 + .03));
+  // The light inside: on the back wall, on the counter, and out over the paving.
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => glow.push(...a, ...b, ...c, ...a, ...c, ...d);
+  quad([-W / 2 + .05, .9, -D / 2 + .03, .5], [W / 2 - .05, .9, -D / 2 + .03, .5], [W / 2 - .05, WALL, -D / 2 + .03, 1], [-W / 2 + .05, WALL, -D / 2 + .03, 1]);
+  quad([-W / 2 + .25, SILL + .05, D / 2 - .1, .8], [W / 2 - .25, SILL + .05, D / 2 - .1, .8], [W / 2 - .25, SILL + .05, D / 2 + .33, .8], [-W / 2 + .25, SILL + .05, D / 2 + .33, .8]);
+  quad([-W / 2, .05, D / 2 + .05, .8], [W / 2, .05, D / 2 + .05, .8], [W / 2 + 1.2, .05, D / 2 + 4, 0], [-W / 2 - 1.2, .05, D / 2 + 4, 0]);
+  return { solid, bulbs, glow };
+}
+
+// The stalls of one market, about the tree's foot in three's axes (x east, y up, z south).
+// `height`: the ground at a stall, above the tree's foot.
+export function marketStalls(stalls: Stall[], r: () => number, height: (east: number, north: number) => number) {
+  const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [];
+  for (const [east, north, facing] of stalls) {
+    const one = hut(r), turn = Math.PI - facing * Math.PI / 180, c = Math.cos(turn), s = Math.sin(turn), up = height(east, north);
+    for (const g of [...one.solid, ...one.bulbs]) g.rotateY(turn).translate(east, up, -north);
+    solid.push(...one.solid); bulbs.push(...one.bulbs);
+    for (let i = 0; i < one.glow.length; i += 4) {
+      const x = one.glow[i], z = one.glow[i + 2];
+      glow.push(east + x * c + z * s, up + one.glow[i + 1], -north - x * s + z * c, one.glow[i + 3]);
+    }
+  }
+  return { solid, bulbs, glow };
+}
+
+// The stalls are solid, as a shed is: the tile's cells under each.
+export function stampStalls(x: number, y: number, stalls: Stall[], grid: Grid) {
+  const step = .5 / grid.res;
+  for (const [east, north, facing] of stalls) {
+    const a = facing * Math.PI / 180, nx = Math.sin(a), ny = Math.cos(a);
+    for (let u = -W / 2 - .1; u <= W / 2 + .1; u += step) for (let v = -D / 2 - .1; v <= D / 2 + .1; v += step) {
+      const cell = grid.indexAt(x + east + ny * u + nx * v, y + north - nx * u + ny * v);
+      if (cell >= 0) grid.cells[cell] = 255;
+    }
+  }
+}

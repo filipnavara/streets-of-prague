@@ -17,6 +17,7 @@ import { FACADE_ATLAS, FACADE_ON, STREET_FACADE, F_SURFACE as S, BLANK, F_BAY as
 import { WINDOWS, SHOP_LIGHTS, ROOF_DETAIL, ROOF_CLUTTER, LANDMARK_ROOF as R, SUN_DIR, SUN_LIGHT, SKY_REF, STREET_REF, BARE } from '../shading.ts';
 import { lampLit } from './lamps.ts';
 import { EDGE, EDGE_STEP } from '../map/roofEdges.ts';
+import { FESTIVE_GLOW } from '../christmasTree.ts';
 import { type N, follow, followColor, followVec, addPort, uCut, uDirt, uWet, uSnow, vnoise, fbm, fbm2, blocks, hash12, colourSeed, skyAmbient } from './common.ts';
 import { DOME } from '../sky.ts';
 import { CLOSE_RELIEF } from '../streetSurface.ts';
@@ -920,6 +921,10 @@ addPort(/^buildings-procedural$/, (node) => {
 });
 
 addPort(/^street-ironwork$/, node => lampLit(node));
+// The Christmas trees and market stalls (christmasTree.ts): lit by the street lamps, and
+// after dark by their own bulbs, which add some of whatever colour is there, warmed.
+const uFestiveGlow = follow(FESTIVE_GLOW);
+addPort(/^christmas-tree$/, node => { node.emissiveNode = diffuseColor.rgb.mul(vec3(1, .75, .45)).mul(uFestiveGlow); lampLit(node); });
 
 const passageMap = texture(passageAtlas.value).onRenderUpdate(() => { passageMap.value = passageAtlas.value; });
 addPort(/^passage-lining$/, node => {

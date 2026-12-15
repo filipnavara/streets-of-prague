@@ -759,6 +759,13 @@ dark the lights glow and warm the paving round the tree. The exact spots and hei
 are estimates, since the city moves the trees a little every year; more trees go in the `TREES`
 list at the top of that file.
 
+Each tree has its Christmas market: two rows of wooden stalls facing each other across it,
+five a row on the Old Town Square and four on náměstí Míru (`src/christmasMarket.ts`, the
+`stalls` of a tree in `TREES`). A stall is a plank hut 3 m wide with its gable to the
+customers, an open counter, shelves of wares, a red board roof edged with bulbs and a star.
+They are solid, and after dark they are lit from inside and by the street lamps. The
+markets are held there every Advent; the number of stalls and where each stands are made up.
+
 All year, about a third of the main roads' arm lamp posts fly a banner (`src/lampBanners.ts`):
 a 0.75 × 2.2 m cloth on two rods, standing out from the pole towards the road so that it
 faces whoever comes along the street, in one made-up design a 120 m stretch (the city's
