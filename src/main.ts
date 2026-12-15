@@ -3901,6 +3901,7 @@ async function main() {
     // At street level you're a life-size person too, like everyone round you (rocketbox.ts).
     // (Not in the headset, where your eyes are inside your own head.)
     walker.fig.lifeSize = walker.fig.self = (!!eyes || above) && !underway && !vr?.active;
+    walker.fig.firstPerson = !!eyes && !!eyes.onFoot && !free;
     if (vr?.active) walker.fig.commit(0);
     else if (walker.mesh.visible) walker.drawFigure();
     carOutline.update(eyeStreet ? null : inCar, carPool);

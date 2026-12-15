@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { LIFE_SIZE, LAMP_CAST_LAYER, WARDROBE } from './figures.ts';
+import { CAST_LAYER, LIFE_SIZE, LAMP_CAST_LAYER, WARDROBE } from './figures.ts';
 import { MOST_AVATARS, STREET_QUALITY, STREET_TIERS } from './streetQuality.ts';
 import { AvatarBatches, AVATAR_BATCHING } from './avatarBatches.ts';
 import { cutAway } from './shading.ts';
@@ -84,6 +84,7 @@ interface Person {
   speed: number;
   seen: boolean;
   self: boolean;
+  headHidden?: boolean;
   mounted: boolean;
   yieldSlot: boolean;
   nozzle?: THREE.Mesh;
@@ -327,6 +328,8 @@ export class LifeSize {
           o.morphTargetDictionary = undefined;
           o.castShadow = o.receiveShadow = true;
           o.layers.enable(LAMP_CAST_LAYER);
+          // Identify hair, glasses and the face before batching replaces their materials.
+          o.userData.head = /_(head|opacity|glasses)$/.test(o.material.name);
           // (Lit by the street lamps at night, like the rest of the street.)
           for (const m of Array.isArray(o.material) ? o.material : [o.material]) cutAway(m, 'rocketbox');
           o.frustumCulled = false; // (their bounds are of the bind pose)
@@ -508,6 +511,15 @@ export class LifeSize {
       for (const c in p.w) p.w[c] = p.want[c] ?? 0;
     } else if (!fig.self && (d > (anim.driverExit ? STREET_QUALITY.avatarReach : this.reach) + SLACK ||
       (this.live.size > STREET_QUALITY.avatars && !this.kinds[p.kind].role && !anim.driverExit))) return false;
+    // Keep the full shadow. Restore the head on a view change or reuse by a pedestrian.
+    if (!!p.headHidden !== fig.firstPerson) {
+      p.headHidden = fig.firstPerson;
+      p.root.traverse((part) => {
+        if (!part.userData.head) return;
+        if (fig.firstPerson) { part.layers.disable(0); part.layers.enable(CAST_LAYER); }
+        else { part.layers.enable(0); part.layers.disable(CAST_LAYER); }
+      });
+    }
     p.pos.copy(pos);
     p.wear = anim.bag;
     matrix.decompose(_v, p.turn, _s);

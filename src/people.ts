@@ -1302,7 +1302,9 @@ export class Walker {
   drawFigure() {
     if (this.fig.lifeSize) {
       this.mesh.updateMatrixWorld();
-      this.fig.set(0, _m.multiplyMatrices(this.body.matrixWorld, this.base), this.anim, -1, this.base);
+      const claimed = this.fig.set(0, _m.multiplyMatrices(this.body.matrixWorld, this.base), this.anim, -1, this.base);
+      // The one-piece stand-in would put its face inside the camera while the avatar loads.
+      if (!claimed && this.fig.firstPerson) return this.fig.commit(0);
     } else this.fig.set(0, this.base, this.anim);
     this.fig.commit(1);
   }

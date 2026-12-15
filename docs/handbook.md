@@ -1758,8 +1758,9 @@ The metro ride uses its overhead cutaway camera.
   third-person footfalls are another 6 dB quieter. They stay silent from above.
   Stone, grass, gravel and settled snow have different footfalls. A paved path across a
   lawn sounds like pavement, even while the grass on either side crunches under snow.
-  The
-  view rises slightly between steps and settles on landing. As you approach a wall,
+  In first person you can see your body when you look down. Your head and hair
+  stay out of view but still cast a shadow. The view rises slightly between
+  steps and settles on landing. As you approach a wall,
   the camera draws closer to your body so you can look into a shop window at arm’s length. The walking camera follows the system’s reduced-motion
   setting unless you choose Gentle movement or Keep steady. Nearby traffic, bells and sirens move across the stereo
   field as you turn. It loads 400 m round
