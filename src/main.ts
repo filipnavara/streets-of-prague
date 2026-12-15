@@ -1,5 +1,6 @@
 import { Towing } from './towing.ts';
 import { TowView } from './towView.ts';
+import { BayMarker } from './bayMarker.ts';
 import { pubSign } from './pubSign.ts';
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
@@ -741,6 +742,7 @@ async function main() {
   traffic.scheduled227 = busPilot.trips.length > 0;
   const pavementDrivers = new PavementDrivers(traffic, seeded);
   const carPool = new CarPool(scene);
+  const bayMarker = new BayMarker(scene,ground);
   const missionRack = new MissionRack(scene);
   const carOutline = new CarOutline(scene);
   // What the cars mirror (plan 037): the street of their kind of area, the riverbank where
@@ -3831,6 +3833,7 @@ async function main() {
     towView.update(carPool,px(),py(),world.terrainRevision);
     refuse.render(carPool);
     missionRack.update(missions.run, carPool);
+    bayMarker.update(missions.run?.steps[missions.run.i].bay?.());
     blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null, carPool);
     skids.update(dt * scale, drawn, ground);
     steerGuide.update(dt, inCar, inCar && guideOn && !usingPad() ? held : null, (x, y) => ground(x, y, inCar), clamp(height / 120, 1, 3));
@@ -4459,7 +4462,7 @@ async function main() {
     show('job', jobCard, 'html');
     if (shown.jobOn !== (jobCard ? 1 : 0)) { shown.jobOn = jobCard ? 1 : 0; $('job').hidden = !jobCard; }
     const wanted_ = metro.active ? null : missions.target();
-    if (wanted_) marker.show(wanted_.x, wanted_.y, !!missions.handoff); else marker.hide();
+    if (wanted_) marker.show(wanted_.x, wanted_.y, !!missions.handoff || !!missions.run?.steps[missions.run.i].bay); else marker.hide();
     marker.update(dt, { x: px(), y: py() });
     satnav.update(dt, inCar, { x: px(), y: py(), level: walker.level }, wanted_, !!eyes && !!eyes.onFoot && !walker.flight && !walker.onRoof,
       handoff ? 'exchange' : missions.handoff ? 'approach' : false);

@@ -26,8 +26,8 @@ export default {
       let car: Car | null = def.id === 'mind-the-gap' ? null : new Car('sedan', () => .5);
       const people: { x: number; y: number; kept?: boolean }[] = [];
       const crowd = {
-        people,
-        spawnAt(x: number, y: number) { const p = { x, y }; people.push(p); return p; },
+        people, walk:{edges:[{}]},
+        spawnAt(x: number, y: number) { const p = { x, y, i:people.length }; people.push(p); return p; },
         retire(person: typeof people[number]) { people.splice(people.indexOf(person), 1); },
       };
       const world = {
@@ -35,7 +35,8 @@ export default {
         wallet, crowd: () => crowd, standAt: (x: number, y: number) => [x, y],
         passengerKerb: () => null, free: () => true, offscreen: () => false, loaded: () => true, inMap: () => true,
         location: () => null, places: () => stops, sights: () => stops,
-        parked: () => [], addCar: (c: Car) => parked.push(c), removeCar() {},
+        parked: (x:number,y:number,r:number) => def.id==='parking-inspector' && r>100
+          ? [30,42].map(offset=>new Car('sedan',()=>.5,x+offset,y,0)) : [], addCar: (c: Car) => parked.push(c), removeCar() {},
         trams: () => trams.list, tram: () => null, riding: () => null, railMetres: () => 0, transit: () => true,
         onFoot: () => !car, traffic: () => agents, route() {},
         send(type: string) {

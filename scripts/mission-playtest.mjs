@@ -95,6 +95,7 @@ async function play(t, id) {
 
 const args = process.argv.slice(2);
 const dedicated = {
+  'parking-inspector': 'job-parking',
   'film-crew': 'job-film-take',
   'beer-run': 'job-beer-run',
   'prague-marathon': 'job-marathon', 'tram-heist': 'job-tram-heist', 'wrong-skoda': 'job-wrong-skoda',

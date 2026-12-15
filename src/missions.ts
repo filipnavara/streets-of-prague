@@ -120,6 +120,7 @@ export interface Step {
   goal: Text | ((w: MissionWorld, run: Run) => Text);
   at?: (w: MissionWorld, run: Run) => { x: number; y: number } | null;
   limit?: number;
+  bay?: () => import('./parkingJob.ts').Bay | undefined;
   meter?: () => { fill: number; target?: number } | null;
   cycleLabel?: string;
   cycle?: (run: Run) => void; // preview another destination

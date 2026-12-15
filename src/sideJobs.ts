@@ -1,3 +1,4 @@
+import { parkingJob } from './parkingJob.ts';
 import { filmTake } from './filmTake.ts';
 import { apart, lose, placeCar, type MissionDef, type Spot, type Step } from './missions.ts';
 import { allowance, begin, board, call, chapter, check, choose, clock, deliver, drive, film, follow, fofr, fragile, jarka, lada, parcel, pursued, rank, stop, take, unload } from './storySteps.ts';
@@ -103,8 +104,8 @@ export const encounters: MissionDef[] = [
         check(unload(p, 'Catch tram {n} at {name}', tip.tram.line.ref), () =>
           !tip.tram.line.trams.includes(tip.tram) || !tip.stops.slice(0, tip.first + 1).some(x => x.halt === tip.tram.halt) ? ['The tram left'] : undefined)];
     }),
-  chapter('parking-inspector', 'Parking Inspector', stranger, 'The inspector is coming. Move the car before the ticket lands.',
-    2, 600, (w, [a, b]) => [clock(take(a, 'hatch', '#334468', 'Move the blue car at {name}'), allowance(w.me(), [a], 4, 35) + allowance(a, [b], 8, 12)), deliver(b, 'Park legally at {name}')]),
+  chapter('parking-inspector', 'Parking Inspector', stranger, 'Beat the inspector to my blue hatchback. Find a gap and leave both neighbours room to get out.',
+    1, 600, (w,[a]) => parkingJob(w,a)),
   chapter('imposter', 'The Double', stranger, 'Someone in a matching car is running up your wanted level. Catch up.',
     2, 1100, (_, [a, b]) => [take(a, 'taxi', '#e9c62f', 'Collect the yellow cab at {name}'),
       begin(follow(b, 'taxi', 'Identify the double near {name} for {n} s', 6, 20), (_, w) => w.wanted(1)), escape(2)]),
