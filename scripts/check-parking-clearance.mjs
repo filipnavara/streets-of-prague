@@ -19,8 +19,8 @@ globalThis.location = { search: '' };
 globalThis.self = globalThis;
 Object.defineProperty(globalThis,'localStorage',{value:{getItem:()=>null,setItem:()=>{}},configurable:true});
 const { DriveGraph, junctionCurve, junctionTrim, Route, segDist } = await import('../src/network.ts');
-const { parkingAisles, parkingClearance, tramIslands } = await import('../src/parkingClearance.ts');
-const { parkCars, Zones } = await import('../src/parking.ts');
+const { parkingAisles, parkingClearance, parkingRailings, tramIslands } = await import('../src/parkingClearance.ts');
+const { parkCars, Zones, onPavement } = await import('../src/parking.ts');
 const { TileWorld } = await import('../src/tiles.ts');
 const { rng } = await import('../src/map/geo.ts');
 const { stairGeometry, stairLandings } = await import('../src/map/stairs.ts');
@@ -76,6 +76,14 @@ assert.ok(besideTree.length > 0, 'a planting pocket leaves the rest of the lot u
 assert.ok(besideTree.every((car) => car.x !== treeX || car.y !== treeY),
   'a trunk under the centre of a candidate car blocks that spot even when its outline is clear');
 reports.push('tree trunks inside parked car footprints are rejected');
+
+const acrossBay = (z) => parkingRailings([
+  { kind: 'railing', x1: treeX, y1: treeY - 3, x2: treeX, y2: treeY + 3, z },
+], () => 10);
+const besideRail = (z) => park([], [], hillLot, 10, { obstacles: acrossBay(z) }).cars;
+assert.ok(besideRail(10).every(c => c.x !== treeX || c.y !== treeY), 'railing between posts blocks the spot');
+assert.deepEqual(positions(besideRail(15)), positions(ordinaryLot), 'bridge railing leaves parking below available');
+reports.push('street railings block parking only at their own level');
 
 const flight = { pts: [[treeX, treeY + 1], [treeX, treeY + 7]], width: 2 };
 const besideStairs = park([], [], hillLot, 10, { obstacles: stairLandings([flight]) }).cars;
@@ -268,6 +276,20 @@ reports.push('parking occupancy follows the buildings round it');
 assert.equal(parkingClearance(graph([{...foreign,bridge:true}]).edges)(-.5,0,1),true);
 assert.equal(parkingClearance(graph([{...foreign,tunnel:true}]).edges)(-.5,0,1),true);
 const kerb=raw('kerb','a','b',[[0,0],[50,0]],{width:4,kerb:[3.5,null]});
+const pavementCount = (hw) => {
+  const edges = graph([{ ...kerb, hw, pts: [[0,0],[550,0]] }]).edges;
+  const buildings = houseRow('apartments', 24);
+  let count = 0;
+  for (let seed = 0; seed < 8; seed++)
+    count += park(edges, edges, [], seed, { buildings }).cars.filter(c => onPavement.has(c)).length;
+  return count;
+};
+const residential = pavementCount('residential');
+for (const hw of ['secondary', 'tertiary']) {
+  const occasional = pavementCount(hw);
+  assert.ok(occasional > 0 && occasional < residential / 4, hw + ' keeps occasional pavement cars without residential rows');
+}
+reports.push('dense pavement parking is reserved for narrow residential streets');
 let pavementCars=0;
 for(let seed=0;seed<40;seed++) {
  const base=graph([kerb]).edges;

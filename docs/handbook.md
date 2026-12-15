@@ -4108,14 +4108,18 @@ record the measurements, merge decisions and pending landmark asset activation.
   perpendicular. Angled bays slant forwards along the lane beside them, so cars nose
   in. Sides tagged as having no parking (or parking mapped separately) get
   no kerbside cars, and no car is left sticking out into a traffic lane. Underground, multi-storey and rooftop car parks stay empty.
-  A parked car's whole footprint must clear any tree trunks within its bay.
+  A parked car's whole footprint must clear tree trunks, street railings, chains and crash barriers at street level.
   Parking also stays clear of the approaches to mapped outdoor stairways.
   Mapped service aisles inside a lot stay clear even when the traffic graph
   does not route through the lot.
   The ground must also support the corners of the car. A normal kerb is fine,
   but a corner hanging over a retaining step rules out the spot.
   As in Prague, some cars stand half or fully on the pavement, often vans and often
-  at corners or where the kerb is otherwise empty. Every half minute or so, one in
+  at corners or where the kerb is otherwise empty. Only on residential streets
+  too narrow for kerbside parking do residents park in rows on the pavement.
+  On other eligible streets, including Resslova, each pavement spot has a 7% chance
+  of a car (20% at corners), with a 45% chance of choosing a delivery van.
+  Every half minute or so, one in
   view sets off along the pavement at walking pace before it bumps down into the
   street (`src/pavement.ts`).
 - **Roads** are marked from OSM `lanes`: dashed dividers, double centre lines on four

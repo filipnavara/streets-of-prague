@@ -2,10 +2,23 @@ import { junctionCurve, junctionTrim, segDist, SpatialHash } from './network.ts'
 import type { DriveEdge, RawStreetEdge } from './network.ts';
 import { onPolygons, signedArea, type Point2, type Bounds, type Polygons } from './map/geo.ts';
 import { TYPES } from './car.ts';
+import type { FenceSection } from './fences.ts';
 import type { Car } from './car.ts';
 import { distanceToCarBody } from './treeEscape.ts';
 
 export interface ParkingObstacle { x: number; y: number; radius: number }
+
+// Use the finished sections so this includes railings added beside crossings.
+// Overlap the discs along each span to catch a bumper between two posts.
+export function* parkingRailings(sections: FenceSection[], ground: (x: number, y: number) => number): Generator<ParkingObstacle> {
+  for (const { kind, x1, y1, x2, y2, z } of sections) {
+    if (kind !== 'railing' && kind !== 'rail' && kind !== 'chain') continue;
+    if (Math.abs(z - ground((x1 + x2) / 2, (y1 + y2) / 2)) > 2.5) continue;
+    const dx = x2 - x1, dy = y2 - y1;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.4));
+    for (let i = 0; i <= steps; i++) yield { x: x1 + dx * i / steps, y: y1 + dy * i / steps, radius: 0.25 };
+  }
+}
 
 // A raised tram island can look like an empty kerb to the parking fallback.
 // Trace the strip from the bed out to the first carriageway, stopping there

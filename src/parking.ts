@@ -415,7 +415,7 @@ const PAVED_OVER = new Set(['residential', 'unclassified', 'tertiary', 'secondar
 // Spots up on the pavement beside the kerb, on streets whose kerbs are known: a few
 // metres from the corners, and every 12 m along the way (taken only where nobody has
 // parked at the kerb, see parkCars). Half on (two wheels up) or right up on it.
-// `only`: the street is too narrow for a car at the kerb beside its lane, so the
+// `only`: a residential street is too narrow for a car at the kerb beside its lane, so the
 // pavement is where the people living there park.
 function pavementSlots(edges: DriveEdge[], r: () => number) {
   const out: (ParkingSlot & { corner: boolean; only: boolean; edge: DriveEdge; s: number })[] = [];
@@ -424,7 +424,7 @@ function pavementSlots(edges: DriveEdge[], r: () => number) {
     for (const side of e.oneway ? [1, -1] : [1]) {
       const edge = e.kerb?.[side > 0 ? 0 : 1];
       if (edge == null) continue;
-      const only = !e.park?.[side > 0 ? 0 : 1] && Math.abs(side * (edge - 1.05) - e.laneOffset) < 2.3;
+      const only = e.hw === 'residential' && !e.park?.[side > 0 ? 0 : 1] && Math.abs(side * (edge - 1.05) - e.laneOffset) < 2.3;
       const line = new Polyline(e.pts);
       const along = [4 + r() * 2, line.length - 6 - r() * 2];
       // In a row along a narrow street, one car's length and a gap apart.
@@ -595,7 +595,7 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
   };
   for (const s of shuffle(free)) { if (r() < taken(s)) place(s); yield; }
   // Up on the pavement, where there's room beside it at the kerb: more often at a
-  // corner, and as often as not a delivery van. Where the street is too narrow for
+  // corner, and as often as not a delivery van. Where a residential street is too narrow for
   // the kerb, the residents' cars stand there in a row, as many as the buildings call for.
   for (const s of pavementSlots(edges, r)) {
     if (zones.detailedAt(s.x, s.y)) continue;

@@ -37,7 +37,7 @@ import { loadFacadeAtlas } from './facades.ts';
 import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
-import { finish, parkingAisles, tramIslands } from './parkingClearance.ts';
+import { finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
 import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from './roadSurfaces.ts';
@@ -2289,6 +2289,7 @@ export class TileWorld {
       terrace: (x, y) => !!this.terrace?.(x, y),
       obstacles: (function* () {
         yield* land.trunkCells.values();
+        yield* parkingRailings(fenceSections, hAt);
         yield* tramIslands(t.roads.trambed ?? [], roads, (t.sections ?? []).flatMap(s => s.bays ?? []));
         yield* stairLandings(notSurveyed(groundStairs(t.walk), t.flights));
         yield* parkingAisles(t.walk ?? [], t.drive ?? [], t.lots?.map((lot) => lot.rings) ?? t.areas.parking ?? []);
