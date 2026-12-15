@@ -265,6 +265,7 @@ export class Survey {
 // How deep the cars stand from the kerb in a bay this wide across the street: a parallel
 // one (TSK's are mostly 2.0-2.2 m, and the cars stand in them as drawn), an angled one or
 // one straight in.
+const BAY_SLACK = 0.5; // m
 const bayDepth = (across: number) => (across < 3 ? 2.1 : across < 4.75 ? 4.5 : PARKED.perpendicular);
 
 const STEP = 4, END = 6; // m: across the street this often, clear of its ends where other streets join
@@ -319,9 +320,12 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
     // The bays along either edge.
     let right = hi - parked[0], left = -lo - parked[1];
     survey.bays.across(p.x, p.y, p.rx, p.ry, lo - 3, hi + 3, hits);
+    // (A bay takes its kind's usual depth off the surface, but no more than it reaches
+    // onto it, give or take how loosely the bays are drawn: Lípová's angled bays lie
+    // half on the pavement, 2.2 m onto the asphalt, where the full 5 m left lanes of 2 m.)
     for (const [a, b] of spans(hits, lo - 3, hi + 3)) {
-      if (b >= hi - 1 && a < hi) right = Math.min(right, hi - bayDepth(b - a));
-      else if (a <= lo + 1 && b > lo) left = Math.min(left, -lo - bayDepth(b - a));
+      if (b >= hi - 1 && a < hi) right = Math.min(right, hi - Math.min(bayDepth(b - a), hi - a + BAY_SLACK));
+      else if (a <= lo + 1 && b > lo) left = Math.min(left, -lo - Math.min(bayDepth(b - a), b - lo + BAY_SLACK));
     }
     rights[rights.length - 1] = right; lefts[lefts.length - 1] = left; whole[whole.length - 1] = hi - lo;
     his[his.length - 1] = hi; los[los.length - 1] = -lo;

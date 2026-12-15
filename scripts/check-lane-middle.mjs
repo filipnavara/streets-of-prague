@@ -125,6 +125,14 @@ for (const [what, over] of [
     const m = new Map(), off = new DriveGraph().add((measureStreets(raw, survey, m), raw), m);
     assert.equal(off[0].carriageway, undefined, `${what}: OSM's line and the kerbs`);
   }
+  // Angled bays (5 m across) lying half on the pavement, as on Lípová: only the 2.5 m on
+  // the asphalt (and half a metre for how loosely bays are drawn) come off it, not an
+  // angled bay's full 4.5 m.
+  {
+    const deep = [quad(0, LENGTH, at(0, -9, -6), at(0, -4, -1), at(LENGTH, -9, -6), at(LENGTH, -4, -1)).map((r) => r.map(([x, y]) => [x, y - 2.5]))];
+    const m = new Map(), [e] = new DriveGraph().add((measureStreets(raw, { roads, bays: [...deep, bays[1]], box }, m), raw), m);
+    near(e.carriageway.width, 10.5 - 3 - 2.1, 0.1, 'angled bays half on the pavement: only their part on the asphalt off');
+  }
   console.log(`Surveyed street: middle ${east.carriageway.pts[3][1].toFixed(2)} m at x = ${east.carriageway.pts[3][0].toFixed(0)}, ${east.carriageway.pts.at(-4)[1].toFixed(2)} m at x = ${east.carriageway.pts.at(-4)[0].toFixed(0)}, ${east.carriageway.width.toFixed(2)} m wide`);
 }
 
