@@ -8,6 +8,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import bartolomejska
 import hospital_fronts as hospital
 import numpy as np
 from andel_karlovo import ribbon
@@ -45,13 +46,7 @@ class Entrance:
 
     def textures(self):
         images = {}
-        accent = (
-            (32, 63, 105)
-            if self.name == "bartolomejska"
-            else (51, 61, 65)
-            if self.name == "pankrac"
-            else (16, 94, 116)
-        )
+        accent = (51, 61, 65) if self.name == "pankrac" else (16, 94, 116)
         ink = (251, 248, 227)
         if self.name in hospital.FRONTS:
             accent, ink, _, _ = hospital.FRONTS[self.name]
@@ -95,11 +90,9 @@ class Entrance:
             d.rectangle((10, 26, 85, 61), fill=(26, 33, 38), outline=(129, 133, 126), width=3)
             for x in range(17, 85, 10):
                 d.line((x, 27, x, 60), fill=(105, 109, 102), width=3)
-        if self.name == "bartolomejska":
-            for y in (0, 82, 123):
-                d.rectangle((0, y, 95, y + 37), fill=(70, 47, 37), outline=(103, 74, 51), width=4)
-            d.rectangle((0, 0, 95, 159), outline=(73, 53, 43), width=7)
         images["entry-metal" if self.name == "pankrac" else "entry-glass"] = im
+        if self.name in bartolomejska.FRONTS:
+            return bartolomejska.atlas(images, font, self.colour, self.name)
         return Atlas(
             1024,
             images,
@@ -144,9 +137,6 @@ class Entrance:
             for i in range(7):
                 f.ledge(x + side * (w / 2 + 0.24), 0.12 + i * 0.4, 0.56, 0.38, 0.32, "carving")
             f.ledge(x + side * (w / 2 + 0.24), 2.79, 0.74, 0.18, 0.44, "cream")
-        if self.name == "bartolomejska":
-            f.relief(np.array([[x - 3, 3.98], [x + 3, 3.98], [x, 4.97]]), 0.33, "carving")
-            f.relief(np.array([[x - 2.25, 4.13], [x + 2.25, 4.13], [x, 4.84]]), 0.35, "accent")
         f.ledge(x, 2.92, w + 0.88, 0.18, 0.48, "carving")
         f.ledge(x, 3.10, w + 0.74, 0.65, 0.26, "accent")
         f.mesh.face(f.lift(arch(x, 3.10, w + 0.66, 0.65, "square"), 0.29), "entrance-sign")
@@ -162,6 +152,8 @@ class Entrance:
         width = b - a
         entry = ident == self.buildings[0] and index == self.face
         x = f.flat(np.array([[0, self.setback, 0]]))[0, 0]
+        if self.name in bartolomejska.FRONTS and bartolomejska.front(f, index, x, self.name):
+            return
         if entry:
             if self.name in ("bulovka", "pankrac", "motol", "uvn"):
                 for i in range(-3, 4):
@@ -219,7 +211,7 @@ ENTRANCES = [
         (-3416, 2611.7),
         135,
         193.36,
-        (214, 187, 154),
+        (190, 113, 95),
         3.24,
         4.22,
         "slate",
@@ -359,5 +351,25 @@ ENTRANCES = [
         "roof-white",
         True,
         setback=1.58,
+    ),
+]
+
+# No. 7 is a neighbouring landmark, without a release point.
+RECOVERY_BUILDINGS = [
+    *ENTRANCES,
+    Entrance(
+        "bartolomejska-7",
+        "Policie ČR – Bartolomějská 7",
+        "7-1",
+        (87525,),
+        71,
+        (-3523.72, 2552.39),
+        -59.45,
+        192.1,
+        (222, 214, 190),
+        2.28,
+        3.8,
+        "lead",
+        setback=1.55,
     ),
 ]

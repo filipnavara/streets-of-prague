@@ -56,12 +56,12 @@ import svaty_prokop
 import vysehrad
 import zbraslav
 import andel_karlovo
-from recovery import ENTRANCES
+from recovery import ENTRANCES, RECOVERY_BUILDINGS
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
 SITES = [
     *andel_karlovo.SITES,
-    *(entry.site for entry in ENTRANCES),
+    *(entry.site for entry in RECOVERY_BUILDINGS),
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
@@ -93,7 +93,7 @@ SITES = [
     vinohradska_vodarenska_vez.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
-DESIGNS.update({entry.name: entry for entry in ENTRANCES})
+DESIGNS.update({entry.name: entry for entry in RECOVERY_BUILDINGS})
 DESIGNS.update({site[0]: andel_karlovo for site in andel_karlovo.SITES})
 DESIGNS[branicky_pivovar.SITE[0]] = branicky_pivovar
 DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
@@ -275,7 +275,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--recovery"]:
         path = HERE / "placement.json"
         existing = {s["name"]: s for s in json.loads(path.read_text())}
-        for entry in ENTRANCES:
+        for entry in RECOVERY_BUILDINGS:
             existing[entry.name] = build(entry.site, entry.textures(), crs)
         path.write_text(json.dumps(list(existing.values()), separators=(",", ":")) + "\n")
         sys.exit()
