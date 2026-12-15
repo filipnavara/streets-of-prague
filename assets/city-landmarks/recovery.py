@@ -13,6 +13,7 @@ import hospital_elevations as elevations
 import hospital_fronts as hospital
 import numpy as np
 import pankrac
+import vinohrady_pharmacy
 from andel_karlovo import ribbon
 from craft import COLORS, Atlas
 from masonry import arch
@@ -88,6 +89,8 @@ class Entrance:
             return bartolomejska.atlas(images, font, self.colour, self.name)
         hospital.details(self.name, images, font)
         elevations.textures(self.name, images, font)
+        if self.name == "vinohrady-hospital":
+            vinohrady_pharmacy.textures(images, font)
         return Atlas(
             1024,
             images,
@@ -118,6 +121,8 @@ class Entrance:
         entry = ident == self.buildings[0] and index == self.face
         x = f.flat(np.array([[0, self.setback, 0]]))[0, 0]
         if self.name == "vinohrady-hospital":
+            if ident == 110548:
+                return vinohrady_pharmacy.decorate(f, index)
             if index == 16:
                 hospital.wicket(f)
                 return
@@ -260,7 +265,7 @@ ENTRANCES = [
         "vinohrady-hospital",
         "Fakultní nemocnice Královské Vinohrady",
         "5-2",
-        (110503,),
+        (110503, 110548),
         1,
         (703.94, 1845.68),
         94.65,
