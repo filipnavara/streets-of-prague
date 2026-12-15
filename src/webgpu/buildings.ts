@@ -1378,14 +1378,13 @@ addPort(/^street-facade$/, node => {
 // before the general cutaway port adds light reflected from the street.
 addPort(/^cut-street-citylight$/, node => { node.emissiveNode = materialEmissive; });
 
-// River and sky on the Dancing House's glazed tower. The following cutaway port
+// Street and sky on custom landmark windows. The following cutaway port
 // adds the landmark floodlights to this, just as it does on the solid walls.
-const glassRect: N = materialReference('userData.glassUV', 'vec4');
+const glassKind: N = materialReference('userData.glassStreet', 'float');
 const glassSky: N = followColor(SKY_REF), glassStreet: N = followColor(STREET_REF);
-const dancingGlassLight = Fn(() => {
-  const result = vec3(0).toVar(), at = uv();
-  If(at.x.greaterThanEqual(glassRect.x).and(at.y.greaterThanEqual(glassRect.y))
-    .and(at.x.lessThanEqual(glassRect.z)).and(at.y.lessThanEqual(glassRect.w)), () => {
+const landmarkGlassLight = Fn(() => {
+  const result = vec3(0).toVar(), strength = attribute('landmarkGlass', 'float');
+  If(strength.greaterThan(0), () => {
     const ray = cameraWorldMatrix.mul(vec4(reflect(positionViewDirection.negate(), normalView), 0)).xyz.toVar();
     const daylight = dot(glassSky, vec3(.3, .59, .11)).toVar();
     const haze = mix(glassSky, vec3(daylight), .64);
@@ -1394,7 +1393,7 @@ const dancingGlassLight = Fn(() => {
     const v = float(.806).mul(float(1).sub(ray.y.div(max(length(ray.xz), .001)).div(.7))).toVar();
     If(reflectStreetOn.greaterThan(.5).and(v.greaterThanEqual(0)).and(v.lessThanEqual(1)), () => {
       const st = vec2(atan(ray.z, ray.x).div(2 * Math.PI).add(.5),
-        float(1).sub(v.clamp(.01, .99).add(KINDS.indexOf('river')).div(KINDS.length)));
+        float(1).sub(v.clamp(.01, .99).add(glassKind).div(KINDS.length)));
       const strip = reflectedStreet.sample(st).level(float(2)).toVar();
       glaze.assign(mix(glaze, strip.rgb.mul(dot(glassStreet, vec3(.3, .59, .11))).mul(18), strip.a));
     });
@@ -1402,11 +1401,11 @@ const dancingGlassLight = Fn(() => {
     const silver = smoothstep(.59, .97, sunward).mul(smoothstep(-.42, -.02, ray.y));
     glaze.addAssign(vec3(1, .99, .94).mul(daylight).mul(24).mul(silver).mul(smoothstep(.003, .018, daylight)));
     const slant = abs(dot(positionViewDirection, normalView)).clamp(0, 1).oneMinus();
-    result.assign(glaze.mul(slant.mul(slant).mul(.74).add(.46)));
+    result.assign(glaze.mul(strength).mul(slant.mul(slant).mul(.74).add(.46)));
   });
   return result;
 })();
-addPort(/^cut-landmark-dancing-glass$/, node => { node.emissiveNode = dancingGlassLight; });
+addPort(/^cut-landmark-glass$/, node => { node.emissiveNode = landmarkGlassLight; });
 
 // The same hole in the landmarks, trees and the ground's depth pass (cutAway in shading.ts).
 addPort(/^cut-/, (node, legacy) => {

@@ -23,7 +23,8 @@ import { onPolygons, type Point2 } from './map/geo.ts';
 import type { Landmark, LandmarkFloor, MapIndex, TileJSON } from './contracts.ts';
 import type { StepLine } from './terrain.ts';
 import { stairWallSurface, walkwaySurface } from './roadSurfaces.ts';
-import { cutAway, shadeDancingGlass } from './shading.ts';
+import { cutAway } from './shading.ts';
+import { landmarkGlass } from './landmarkGlass.ts';
 import { landmarkTube } from './surface.ts';
 
 // Geographic origin, a point 100 m along local +X, and base elevation in metres.
@@ -347,9 +348,8 @@ async function load(model: { file: string; elevation: number; origin: number[]; 
     const material = new THREE.MeshLambertMaterial({ map: original.map, side: original.side,
       transparent: original.transparent, opacity: original.opacity, depthWrite: !original.transparent });
     if (original.transparent) material.forceSinglePass = true;
-    mesh.material = root.userData.glassUV
-      ? shadeDancingGlass(material, new THREE.Vector4().fromArray(root.userData.glassUV))
-      : cutAway(material, 'landmark-plain');
+    mesh.material = landmarkGlass(model.file, root.userData, mesh.geometry, material)
+      ?? cutAway(material, 'landmark-plain');
     mesh.castShadow = !original.transparent;
     mesh.receiveShadow = true;
     // The museum steps and pool replace the ground here. Use the same

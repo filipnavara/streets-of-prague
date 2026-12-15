@@ -841,25 +841,28 @@ export function cutAway<M extends THREE.Material>(material: M, key: string): M {
   return material;
 }
 
-// Ginger's curved panes share the authored landmark's atlas with its steel, concrete
-// and plaster. Only their rectangle reflects the Vltava panorama used by the cars.
-export function shadeDancingGlass(material: THREE.MeshLambertMaterial, glassUV: THREE.Vector4) {
-  cutAway(material, 'landmark-dancing-glass');
-  material.userData.glassUV = glassUV;
+// The panes share a draw with the masonry. The loader marks their vertices once.
+export function shadeLandmarkGlass(material: THREE.MeshLambertMaterial, street: number) {
+  cutAway(material, 'landmark-glass');
+  material.userData.glassStreet = street;
   const cut = material.onBeforeCompile;
   material.onBeforeCompile = (sh, renderer) => {
     cut(sh, renderer);
-    Object.assign(sh.uniforms, { uGlassUV: { value: glassUV }, uGlassSky: SKY_REF, uGlassStreet: STREET_REF,
+    Object.assign(sh.uniforms, { uGlassKind: { value: street }, uGlassSky: SKY_REF, uGlassStreet: STREET_REF,
       uGlassStrip: STRIPS, uGlassStripOn: STRIPS_ON, uGlassSun: SUN_DIR });
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float landmarkGlass; varying float vLandmarkGlass;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLandmarkGlass = landmarkGlass;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-uniform vec4 uGlassUV;
+varying float vLandmarkGlass;
+uniform float uGlassKind;
 uniform vec3 uGlassSky, uGlassStreet, uGlassSun;
 uniform sampler2D uGlassStrip;
 uniform float uGlassStripOn;`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #ifdef USE_MAP
-  if (all(greaterThanEqual(vMapUv, uGlassUV.xy)) && all(lessThanEqual(vMapUv, uGlassUV.zw))) {
+  if (vLandmarkGlass > 0.) {
     vec3 eye = isOrthographic ? vec3(0., 0., 1.) : normalize(vViewPosition);
     vec3 ray = (vec4(reflect(-eye, normal), 0.) * viewMatrix).xyz;
     float daylight = dot(uGlassSky, vec3(.3, .59, .11));
@@ -868,7 +871,7 @@ uniform float uGlassStripOn;`)
     vec3 glaze = mix(uGlassStreet, sky, smoothstep(-.12, .14, ray.y));
     float v = .806 * (1. - ray.y / max(length(ray.xz), .001) / .7);
     if (uGlassStripOn > .5 && v >= 0. && v <= 1.) {
-      vec2 at = vec2(atan(ray.z, ray.x) / 6.2831853 + .5, 1. - (${KINDS.indexOf('river')}. + clamp(v, .01, .99)) / ${KINDS.length}.);
+      vec2 at = vec2(atan(ray.z, ray.x) / 6.2831853 + .5, 1. - (uGlassKind + clamp(v, .01, .99)) / ${KINDS.length}.);
       vec4 strip = textureLod(uGlassStrip, at, 2.);
       glaze = mix(glaze, strip.rgb * dot(uGlassStreet, vec3(.3, .59, .11)) * 18., strip.a);
     }
@@ -878,7 +881,7 @@ uniform float uGlassStripOn;`)
     float silver = smoothstep(.59, .97, sunward) * smoothstep(-.42, -.02, ray.y);
     glaze += vec3(1., .99, .94) * daylight * 24. * silver * smoothstep(.003, .018, daylight);
     float slant = 1. - clamp(abs(dot(eye, normal)), 0., 1.);
-    totalEmissiveRadiance += glaze * (.46 + .74 * slant * slant);
+    totalEmissiveRadiance += glaze * vLandmarkGlass * (.46 + .74 * slant * slant);
   }
 #endif`);
   };

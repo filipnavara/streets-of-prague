@@ -6,6 +6,7 @@ import math
 import numpy as np
 
 from landmark_colours import pack_glb
+from landmark_glass import glass_rects
 
 FULL = [(0, 1), (1, 1), (1, 0), (0, 0)]
 
@@ -180,8 +181,9 @@ class Building:
             bufferViews=views,
             buffers=[dict(byteLength=len(raw))],
         )
-        if extras:
-            doc["nodes"][0]["extras"] = extras
+        panes = glass_rects(out.stem, self.atlas)
+        if panes or extras:
+            doc["nodes"][0]["extras"] = {**(extras or {}), "glassPanes": panes}
         out.write_bytes(pack_glb(doc, bytes(raw)))
         print(
             f"{out.name}: {len(indices) // 3:,} triangles, {len(vertices):,} vertices, {out.stat().st_size:,} bytes"

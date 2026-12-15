@@ -113,7 +113,11 @@ def textures():
         images[key] = Image.fromarray(np.uint8(np.clip(sample + base, 0, 255)))
         SCALE[key] = (6, 6) if key == "sedum" else (4, 3.2)
 
-    for name, title in [("mall", "NOVÝ SMÍCHOV"), ("atrium", "CHARLES SQUARE CENTER")]:
+    for name, title in [
+        ("golden", "ZLATÝ ANDĚL"),
+        ("mall", "NOVÝ SMÍCHOV"),
+        ("atrium", "CHARLES SQUARE CENTER"),
+    ]:
         im = Image.new("RGB", (448, 54), (45, 70, 78))
         ImageDraw.Draw(im).text(
             (224, 27),
@@ -171,6 +175,89 @@ def ribbon(f, a, b, low, high, key, pitch=1.6):
             )
 
 
+def storefront(f, index, ident):
+    # The two main streets climb past the shops. The survey bases on Resslova
+    # are well below the pavement, so the shop thresholds have their own datum.
+    a, low, b, _ = f.shape.bounds
+    mid, width = (a + b) / 2, b - a
+    mall = ident == 100623
+    atrium = ident == 100599
+    bronze = "aluminium" if atrium or mall else "bronze"
+    sign = "atrium" if atrium else "mall" if mall else "golden"
+    floor = 2.45 if atrium else 1.5 if mall else max(low + 0.01, 0.06)
+    door = b - 10 if atrium else mid
+    main = (ident, index) in ((100599, 4), (100623, 116), (105785, 95))
+    top = floor + (3.65 if atrium else 3.94)
+    count = max(1, round(width / 4.65))
+
+    def panel(x, z, w, h, depth, key):
+        f.mesh.face(f.lift(arch(x, z, w, h, "square"), depth), key)
+
+    for i in range(count):
+        pitch = width / count
+        x = a + (i + 0.5) * pitch
+        z = floor
+        if atrium and index == 4:
+            z += 0.012 * (x - door)
+        if atrium and index in (5, 6):
+            z -= 0.03 * (x - a) + (0 if index == 5 else 0.6)
+        is_door = abs(x - door) < 6.7 if main else (index == 84 and i in (2, 7))
+        base = z + 0.04 if is_door else z + 0.29
+        w = pitch - 0.24
+        cut = arch(x, base, w, top - base, "square")
+        if not f.shape.covers(Polygon(cut)):
+            continue
+        f.cuts.append(Polygon(cut))
+        depth = -0.88 if is_door else -0.34
+        f.strip(cut, cut, 0, depth, "fascia")
+        if is_door:
+            # Framed pairs with sidelights, fixed transom and twin pull bars.
+            for side in (-1, 1):
+                leaf = x + side * 0.59
+                panel(leaf, base, 1.18, 2.57, depth, "shop1")
+                panel(x + side * (w / 4 + 0.59), base, w / 2 - 1.18, 2.57, depth, "shop2")
+                for offset in (0.044, 1.18):
+                    f.relief(
+                        arch(x + side * offset, base, 0.084, 2.62, "square"), depth + 0.12, bronze, depth
+                    )
+                f.relief(arch(leaf, base, 0.99, 0.19, "square"), depth + 0.08, "aluminium", depth)
+                rod(
+                    f.mesh,
+                    *f.lift([[x + side * 0.19, base + 0.77], [x + side * 0.19, base + 1.68]], depth + 0.19),
+                    0.032,
+                    "aluminium",
+                )
+                for height in (0.86, 1.6):
+                    pt = [[x + side * 0.19, base + height]]
+                    rod(f.mesh, f.lift(pt, depth)[0], f.lift(pt, depth + 0.19)[0], 0.023, "aluminium")
+            panel(x, base + 2.57, w, top - base - 2.57, depth, "shop0")
+            f.relief(arch(x, base + 2.55, w, 0.12, "square"), depth + 0.12, bronze, depth)
+            f.ledge(x, base - 0.12, w, 0.12, 0.17, "granite")
+        else:
+            for j in range(3):
+                panel(x + (j - 1) * w / 3, base, w / 3, top - base, depth, "shop" + str((i + j) % 4))
+            for side in (-1, 1):
+                f.relief(arch(x + side * w / 6, base, 0.068, top - base, "square"), -0.13, bronze, depth)
+            f.relief(arch(x, top - 0.87, w, 0.1, "square"), -0.13, bronze, depth)
+            f.ledge(x, base - 0.3, w, 0.3, 0.11, "granite")
+        f.ledge(x - pitch / 2 + 0.11, z, 0.22, top - z, 0.23, bronze)
+
+    f.ledge(mid, top, width, 0.51, 0.25, "fascia")
+    if main:
+        # Projecting glazed canopy with a deep fascia and tapered stainless stays.
+        f.ledge(door, top, 15.8, 0.13, 2.57, "frit")
+        f.relief(arch(door, top, 16, 0.91, "square"), 2.66, "fascia", 2.48)
+        panel(door, top + 0.06, 10, 0.79, 2.69, sign)
+        for dx in (-7.6, -4.6, -1.6, 1.6, 4.6, 7.6):
+            p = [[door + dx, top + 0.07]]
+            rod(f.mesh, f.lift(p, 0.03)[0], f.lift(p, 2.53)[0], 0.087, bronze)
+            rod(f.mesh, f.lift([[door + dx, top + 1.87]], 0.04)[0], f.lift(p, 2.44)[0], 0.036, "aluminium")
+            f.relief(arch(door + dx, top - 0.16, 0.16, 0.17, "square"), 2.44, "aluminium", 0)
+        for dx in (-7.55, 7.55):
+            rod(f.mesh, *f.lift([[door + dx, floor - 0.2], [door + dx, top]], 2.03), 0.14, bronze, 12)
+    return top + 0.54
+
+
 def modern(f, index, ident):
     a, low, b, high = f.shape.bounds
     width, mid = b - a, (a + b) / 2
@@ -183,10 +270,20 @@ def modern(f, index, ident):
     curved = andel and 32 <= index <= 42
     material = "bronze" if curved else "frit" if andel else "aluminium"
     if width > 0.7 and high - low > 3:
-        if low < 2:
+        start = 5.0
+        if (ident, index) in (
+            (100599, 4),
+            (100599, 5),
+            (100599, 6),
+            (105785, 95),
+            (105785, 84),
+            (100623, 116),
+        ):
+            start = storefront(f, index, ident)
+        elif low < 2:
             ribbon(f, a + 0.12, b - 0.12, low + 0.16, min(4.55, high - 0.2), "shop", 1.8)
         step = 5.3 if mall else 3.55 if andel else 3.85
-        for z in np.arange(5.0, high - 0.8, step):
+        for z in np.arange(start, high - 0.8, step):
             if z < low:
                 continue
             edge = 0.06 if andel else 0.24
@@ -205,22 +302,6 @@ def modern(f, index, ident):
                 and f.shape.covers(Polygon(arch(mid, z - 0.1, width - 0.1, 0.18, "square")))
             ):
                 f.ledge(mid, z - 0.1, width - 0.1, 0.18, 0.24, material)
-        if (ident, index) in ((100623, 116), (100599, 4), (105785, 95)):
-            x = b - 10 if ident == 100599 else mid
-            f.ledge(x, 4.65, 17, 0.24, 2.5, "fascia")
-            if not andel:
-                f.mesh.face(
-                    f.lift(arch(x, 5, 14, 1.62, "square"), 0.32),
-                    "mall" if mall else "atrium",
-                )
-            for offset in (-7.7, 7.7):
-                rod(
-                    f.mesh,
-                    *f.lift([[x + offset, low], [x + offset, 4.7]], 2),
-                    0.16,
-                    "aluminium",
-                    10,
-                )
     f.finish(material)
 
 
@@ -321,9 +402,9 @@ def church_front(f, x, width):
     outer = circle * 2.48 + [x, 24]
     inner = circle * 2 + [x, 24]
     f.cuts.append(Polygon(outer))
-    f.strip(outer, inner, 0, .31, "carving")
-    f.strip(inner, inner, .31, -.38, "sandstone")
-    f.fill(Polygon(inner), "leaded1", -.38, (x-2, 22, 4, 4))
+    f.strip(outer, inner, 0, 0.31, "carving")
+    f.strip(inner, inner, 0.31, -0.38, "sandstone")
+    f.fill(Polygon(inner), "leaded1", -0.38, (x - 2, 22, 4, 4))
     for side in (-1, 1):
         rod(
             f.mesh,
@@ -422,8 +503,8 @@ def decorate(f, index, kind, ring, ident):
                     f.ledge(cx - pitch / 2 + 0.5, low, 0.86, high - low - 0.5, 0.28, "cream")
             # Stop the cornice below the lower eave on gables and sloping aisles.
             eave = min(z for _, z in f.flat(ring) if z > low + 7) if high - low > 7 else low
-            if eave > low and f.shape.covers(Polygon(arch(x, eave-.7, width-.04, .42, "square"))):
-                f.ledge(x, eave - .7, width, .42, .4, "carving")
+            if eave > low and f.shape.covers(Polygon(arch(x, eave - 0.7, width - 0.04, 0.42, "square"))):
+                f.ledge(x, eave - 0.7, width, 0.42, 0.4, "carving")
         f.bands.append((low, low + 1.6, "sandstone"))
         f.finish("plaster" if church else "cream")
 
