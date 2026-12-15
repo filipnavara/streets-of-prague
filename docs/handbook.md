@@ -4690,8 +4690,12 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   landings. Flights that bend, branch or don't fit one plane are left out, as are sills
   under 12 cm, and the mapped stairs stay where no surveyed flight covers them. The
   game's terrain is smoother than the survey, so each flight is shifted to follow the
-  ground under it, averaged over a few treads so the risers stay even. The flights are
-  only drawn: walking still follows the ground. Ground tiles carry them as `flights`
+  ground under it, averaged over a few treads so the risers stay even. For isolated
+  rectangular flights on straight paths, `src/map/stairFit.ts` uses the path direction
+  and width to cut full treads across the walk. It levels a metre of paving at each end
+  and joins them with the same slope used for walking. Complex flights keep their
+  original outlines. Stair faces and nosings use depth testing and writes so the nearest
+  stone hides the faces behind it from either approach. Ground tiles carry them as `flights`
   (top height and outline of each tread, and the nosing lines).
   Walking follows the smooth profile beneath the treads. A flight drawn in the map over
   the top of a wall beside it keeps to its own side of the wall (narrower, `WALL`), and up

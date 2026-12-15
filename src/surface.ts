@@ -21,6 +21,7 @@ export interface GroundLayer {
   pattern?: string;
   blend?: number | null;
   shade?: number;
+  stair?: boolean;
   slab?: boolean;
   parapetStart?: number; // first vertex of the plain parapet's outside, inside and cap quads
   charlesStone?: boolean;
@@ -270,7 +271,12 @@ export class Surfaces {
         depth.renderOrder = -3001;
         this.group.add(depth);
       }
-      if (!l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
+      // A tread and the riser behind it share a rank. The stencil would keep
+      // whichever triangle came first. Let depth pick the nearest stone instead.
+      if (l.stair) {
+        mat.depthWrite = true;
+        m.renderOrder = -2 + (l.pattern === 'stairStone' ? 0 : 1);
+      } else if (!l.slab && !l.deck && !l.tunnel && l.order >= -1000 && l.order < -800) onceAPixel(m, l);
       if (l.shade === undefined && !l.tunnel) m.receiveShadow = true;
       if (l.slab) m.castShadow = true;
       this.group.add(m);
