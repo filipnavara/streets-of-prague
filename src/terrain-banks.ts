@@ -73,7 +73,7 @@ interface Tile {
   structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
   walls?: { kind: string; pts: Point2[] }[];
 }
-interface Station { graded?: boolean; x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number; depth: number } }
+interface Station { graded?: boolean; forkTip?: boolean; x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number; depth: number } }
 interface Banks { terrace: Terrace; runs: Station[][] }
 
 // Surveyed wall brackets are near the wall in plan. Mount them on its
@@ -97,6 +97,7 @@ export function bankMount(banks: Banks | undefined, x: number, y: number, ref: n
   return mount;
 }
 
+const MAX_ASPHALT_RISE = 0.5;
 const REACH = 1.6; // measured towards either side from the middle of the face
 const RISE = 2;
 const RUN = 9;
@@ -601,7 +602,9 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
             if (t >= 0 && t <= 1 && d > 0) gap = Math.min(gap, d);
           }
           if (
-            gap < half + branch.width / 2 - 1.25 ||
+            // The mapped widths can overlap before the two roads diverge.
+            // Keep at least 1.8 m to the uphill centre at the narrowest tip.
+            gap < half + Math.max(1.15, branch.width / 2 - 1.6) ||
             gap > half + branch.width / 2 + 5 ||
             !inside(a, b) ||
             !inside(a + dx * gap, b + dy * gap)
@@ -609,13 +612,14 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
             if (run.length) break;
             continue;
           }
-          const offset = Math.min(half + 1.5, Math.max(half - 0.55, (gap + half - branch.width / 2) / 2));
+          const offset = Math.min(half + 1.5, Math.max(half - 0.65, (gap + half - branch.width / 2) / 2));
           const x = a + dx * offset,
             y = b + dy * offset;
           const lo = read(a + dx * (half - 2), b + dy * (half - 2)) + ref,
             hi = read(a + dx * gap, b + dy * gap) + ref;
+          if (!run.length && hi - lo <= MAX_ASPHALT_RISE) continue;
           if (
-            !(hi - lo > 0.6 && hi - lo < 7) ||
+            !(hi - lo > MAX_ASPHALT_RISE && hi - lo < 7) ||
             mapped(x, y) ||
             (tile.rails ?? []).some((e) => e.pts.some((v, j) => j && segDist(x, y, e.pts[j - 1], v) < 3))
           )
@@ -642,6 +646,7 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
               .length >= Math.max(4, r.length / 2)
         );
         if (match < 0) continue;
+        run[0].forkTip = true;
         runs[match] = sign > 0 ? run : run.reverse();
       }
     }
@@ -816,10 +821,23 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
     const s = raised || (side === false && high(x, y)) ? 'hi' : 'lo';
     const target = a[s] + (b[s] - a[s]) * t - ref;
     const d = Math.sqrt(dist2);
-    const along = a.graded ? Math.min(start + t, end - 1 - t) / (s === 'lo' ? 3.5 : 7)
+    const along = a.graded ? Math.min(start + t, end - t) / (s === 'lo' ? 3.5 : 7)
       : s === 'hi' ? 1 : Math.min(start + t, end - t) / 2;
     const blend = Math.min(1, (REACH - d) / .6, along);
-    return h + (target - h) * blend;
+    const fitted = h + (target - h) * blend;
+    if (!a.graded || s !== 'lo') return fitted;
+    // At the junction the two surfaces must meet. Spread any remaining
+    // rise over the shoulder, then let the wall take the full difference.
+    const weight = Math.min(1, (REACH - d) / .6);
+    const excess = Math.max(0, fitted - target - MAX_ASPHALT_RISE);
+    const foot = fitted - excess * Math.min(weight, start + t, end - t);
+    const tip = a.forkTip ? a : b.forkTip ? b : undefined;
+    if (!tip) return foot;
+    const lip = raw(tip.x, tip.y, 0) - target - MAX_ASPHALT_RISE;
+    if (lip <= 0) return foot;
+    const u = tip === a ? t : 1 - t;
+    const slope = target + MAX_ASPHALT_RISE * (1 - d) + lip * (1 - u);
+    return foot + Math.max(0, slope - foot) * weight;
   };
   const corners = runs.flatMap(run => [run[0], run.at(-1)!].flatMap((a, i) => {
     if (!a.back || a.shoulder === undefined) return [];

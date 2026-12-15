@@ -448,7 +448,7 @@ test('extend a measured bank at a split-level fork whose junction is in the next
   const wall = infer();
   assert.ok(wall.length >= 18);
   // Carry the face into the narrowing verge, stopping before either lane.
-  assert.ok(wall[0].x >= 32 && wall[0].x <= 34);
+  assert.ok(wall[0].x >= 30 && wall[0].x <= 31);
   for (const p of wall) {
     assert.ok(p.graded && p.y > 35 && p.y < 38);
     close(p.lo, 200);
@@ -459,4 +459,19 @@ test('extend a measured bank at a split-level fork whose junction is in the next
   assert.equal(infer({ roadGrades: tile.roadGrades.slice(0, 1) }), measured);
   const remote = measured.map(p => ({ ...p, y: 50 }));
   assert.equal(infer({}, remote), remote);
+});
+
+test('fork shoulder spreads the last half metre and both ends meet the original ground', () => {
+  const line = Array.from({ length: 10 }, (_, x) => ({ x, y: 0, lo: 200, hi: 203, graded: true, forkTip: x === 0 }));
+  for (const run of [line, [...line].reverse()]) {
+    const banks = { runs: [run], terrace: { label: 3, polys: [] } };
+    const h = fittedHeight((x, y) => 21 + Math.min(0, y), { banks, roadGrades: [], portals: [], ramps: [] }, 180);
+    close(h(0, 0, 0), 21);
+    close(h(0, 0, 0) - h(0, -1, 0), .5);
+    close(h(1, 0, 0), 20.5);
+    for (const side of [0, 3]) {
+      close(h(0, 1, side), 21);
+      close(h(9, 0, side), 21);
+    }
+  }
 });
