@@ -2320,10 +2320,12 @@ export function carriedRails(lines: Point2[][], height: ((x: number, y: number) 
     const top = z.map(() => -Infinity), from = [...z], anchored = new Set<number>();
     // (A deck's height at a track's end only if the track runs along it: not a viaduct crossing over.)
     const endDeck = (k: number, o: number) => deckAt?.(all[k][0], all[k][1], all[k][0] - all[o][0], all[k][1] - all[o][1]) ?? NaN;
+    const startDeck = !before && m > 1 ? endDeck(0, 1) : NaN;
+    const finishDeck = !after && m > 1 ? endDeck(m - 1, m - 2) : NaN;
     if (before?.deck) anchored.add(0);
-    else if (!before && m > 1) { const deck = endDeck(0, 1); if (deck - z[0] > RAIL_EASE) { from[0] = deck; anchored.add(0); } }
+    else if (startDeck - z[0] > RAIL_EASE) { from[0] = startDeck; anchored.add(0); }
     if (after?.deck) anchored.add(m - 1);
-    else if (!after && m > 1) { const deck = endDeck(m - 1, m - 2); if (deck - z[m - 1] > RAIL_EASE) { from[m - 1] = deck; anchored.add(m - 1); } }
+    else if (finishDeck - z[m - 1] > RAIL_EASE) { from[m - 1] = finishDeck; anchored.add(m - 1); }
     // (At a switch, as high as the highest track that meets it there: see below.)
     for (const [i, h] of [[i0, at0], [i1, at1]] as [number, number | undefined][]) {
       if (h !== undefined && h - z[i] > RAIL_EASE && h > from[i]) { from[i] = h; anchored.add(i); }
@@ -2366,7 +2368,15 @@ export function carriedRails(lines: Point2[][], height: ((x: number, y: number) 
         if (Math.min(eased,room)>top[j]) { top[j] = Math.min(eased,room); easedRun.add(j); }
       }
     }
-    const upAll = top.map((t, i) => t - z[i] > RAIL_LIFT || anchored.has(i)), liftedAll = [...upAll];
+    // A short bed between decks is sampled every 2 m locally and 4 m beyond
+    // the tile edge. One side can miss a shallow dip next to the abutment.
+    // Where the bed meets the local deck flush and both grades reach the
+    // middle, follow the grade across the seam even for a shallow dip.
+    const betweenDecks = d[m - 1] <= 2 * RAIL_REACH &&
+      ((before?.deck && (after?.deck || Math.abs(finishDeck - z[m - 1]) <= RAIL_EASE)) ||
+       (after?.deck && Math.abs(startDeck - z[0]) <= RAIL_EASE));
+    const lift = betweenDecks ? RAIL_EASE : RAIL_LIFT;
+    const upAll = top.map((t, i) => t - z[i] > lift || anchored.has(i)), liftedAll = [...upAll];
     for (let i = 0; i < m; i++) {
       if (!upAll[i]) continue;
       for (let j = i - 1; j >= 0 && !liftedAll[j] && top[j] - z[j] > (easedRun.has(j) ? .03 : RAIL_EASE); j--) liftedAll[j] = true;
