@@ -1132,8 +1132,16 @@ def _lower_humps(grid, street, streets, bridges, x_of, y_of, step):
             while b < len(d) - 1 and (near[b] or under[b]):
                 b += 1
             k = b + 1
-            if near[a] or near[b] or d[b] - d[a] > HUMP_SPAN or not (np.isfinite(h[a]) and np.isfinite(h[b])):
+            if d[b] - d[a] > HUMP_SPAN or not (np.isfinite(h[a]) and np.isfinite(h[b])):
                 continue
+            if near[a] or near[b]:
+                # A slip road can start inside the margin of a broad bridge.
+                # Trust that end only for a clear, isolated rise that falls
+                # back to the same grade on the far side of the crossing.
+                if (under[a] or under[b] or near[a] == near[b] or
+                        abs(h[b] - h[a]) > 0.06 * (d[b] - d[a]) or
+                        not np.any(h[a:b] > max(h[a], h[b]) + 2.0)):
+                    continue
             piece = shapely.LineString(xy[a:b + 1])
             area = piece.buffer(half + HUMP_SIDE, cap_style="flat")
             x0, y0, x1, y1 = area.bounds
@@ -1289,6 +1297,10 @@ def own_lane(lane, line, own, u, walking):
     middle, and the face ran across its carriageway as a wall 6 m high (December 2026)."""
     if walking or not lane.intersects(own):
         return False
+    # An aligned slip road can pass beside the mouth on the upper bank.
+    # Require the centreline itself to reach the bore.
+    if not line.intersects(own):
+        return False
     s = line.project(own.centroid)
     a = shapely.get_coordinates(line.interpolate(max(0.0, s - 1.0)))[0]
     b = shapely.get_coordinates(line.interpolate(min(line.length, s + 1.0)))[0]
@@ -1411,7 +1423,9 @@ def _faces(portals, at, floors=(), streets=(), zones=None):
                     continue
                 face = min(parts, key=lambda g: g.distance(shapely.Point(p)))
         walking = bool(walk)
-        mine = [lanes[o] for o in lane_tree.query(own, predicate="intersects")
+        # mark() protects round end caps too. Include the same cap here or
+        # it bites a semicircular hole out of the face behind the portal.
+        mine = [kept[o][0].buffer(kept[o][1]) for o in lane_tree.query(own, predicate="intersects")
                 if own_lane(lanes[o], kept[o][0], own, u, walking)] if lane_tree is not None and not rail else []
         mine = shapely.union_all(mine) if mine else None
         if mine is not None:
@@ -2665,6 +2679,25 @@ def apply(area, bbox, to_local, tiles, N, step, gx0, gy0, water, boxes, roads=()
         if zone:
             covers.update(range(n_strips, len(strips)))
             cover_top.update({k + 1: mouth_tops[n] for k in range(n_strips, len(strips))})
+        elif foot and lifts == "top" and own is not None and len(gi):
+            # A retaining wall at the side of a cutting can already have
+            # lowered a point behind the portal. Only where the new terrace
+            # actually owns it, keep the roof above its approach.
+            roof = ~below & mine & (terrace[gj, gi] == len(strips))
+            if roof.any():
+                grid[gj[roof], gi[roof]] = np.fmax(grid[gj[roof], gi[roof]], h[roof])
+                covers.add(n_strips)
+            # A narrow cutting beside an upper road can share a lattice
+            # cell with it. Separate the last stretch at the foot of the
+            # face when the hillside intrudes across the lane itself.
+            approach = below & mine & np.isfinite(h)
+            if approach.sum() >= 2 and np.ptp(h[approach]) >= 2.0:
+                floor = np.min(h[approach])
+                lip = line.buffer(low * ramp.strip, single_sided=True).intersection(own.buffer(.5))
+                if mark(lip, streets_too=True):
+                    here = below & (terrace[gj, gi] == len(strips))
+                    grid[gj[here], gi[here]] = np.minimum(grid[gj[here], gi[here]], floor + .06 * d[here])
+                    covers.add(len(strips) - 1)
         if foot:
             wall_length += line.length
         if TOP_STRIP and not top and not lifts:
