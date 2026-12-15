@@ -164,22 +164,23 @@ function graniteKerb(c: N, p: N) {
 // What the street does to a kerb (High and Ultra): its edge worn round and paler, chipped
 // here and there by wheels and snowploughs, the face grimier the lower down, with black
 // rubber where tyres scraped it, and sand and dirt in the joint behind the top.
-const kerbChip = (id: N) => {
-  // (Chips a few centimetres deep, now and then, along the edge.)
-  const n = vnoise(vec2(trackCoord.mul(4.3), id.mul(.37)));
-  return smoothstep(.62, .9, n).mul(.045).add(smoothstep(.55, .9, vnoise(vec2(trackCoord.mul(19), 3.1))).mul(.006));
+// Allow one small nick in about 2% of metre intervals. Use the same position
+// on the cap and face, independent of the noise that shifts the stone joints.
+const kerbChip = () => {
+  const cell = floor(trackCoord);
+  const nick = step(.98, vnoise(vec2(cell, 7)));
+  const centre = vnoise(vec2(cell, 13)).mul(.8).add(.1);
+  const distance = abs(fract(trackCoord).sub(centre));
+  return smoothstep(0, .024, distance).oneMinus().mul(.009).mul(nick);
 };
 function kerbWear(c: N, id: N, fade: N) {
   const k = kerbAt, ka = max(fwidth(k), .0015), face = k.lessThan(0);
-  const edge = abs(k), chipD = kerbChip(id);
-  const chipped = float(1).sub(smoothstep(chipD.sub(ka), chipD.add(ka), edge)).mul(step(.007, chipD)).mul(fade);
+  const edge = abs(k), chipD = kerbChip();
+  const chipped = smoothstep(chipD.sub(ka), chipD.add(ka), edge).oneMinus().mul(smoothstep(0, .005, chipD)).mul(fade);
   // Worn round and polished by feet and tyres.
   const round = float(1).sub(smoothstep(0, max(.025, ka.mul(2)), edge)).mul(fade);
   const out = c.mul(float(1).add(round.mul(.3))).toVar();
-  // Broken stone is paler and coarser, with a dark lip where dirt has got in.
-  const lip = float(1).sub(smoothstep(chipD.add(ka), chipD.add(ka).add(.006), edge)).sub(chipped).max(0).mul(step(.007, chipD)).mul(fade);
-  out.assign(mix(out, out.mul(vec3(1.3, 1.26, 1.18)), chipped.mul(.85)));
-  out.mulAssign(float(1).sub(lip.mul(.35)));
+  out.mulAssign(chipped.mul(.12).add(1));
   If(face, () => {
     const down = smoothstep(.01, .13, k.negate());
     out.mulAssign(mix(vec3(.8, .79, .78), vec3(.46, .43, .38), down));
@@ -230,7 +231,7 @@ function kerbHeight(p: N) {
   const grain = aggregate(vec2(trackCoord, positionWorld.y).add(p).mul(3.1)).r.sub(.5);
   // The edge worn round, and the chips out of it (kerbWear).
   const fromEdge = abs(kerbAt), round = smoothstep(.03, 0, fromEdge).mul(smoothstep(.03, 0, fromEdge)).mul(-.007);
-  const chipD = kerbChip(id), chip = smoothstep(chipD, chipD.sub(.004), fromEdge).mul(step(.007, chipD)).mul(-.008);
+  const chip = kerbChip().sub(fromEdge).max(0).mul(-.2);
   return joint.mul(-.005).add(lean.mul(q.sub(1.5))).add(grain.mul(.0007)).add(round).add(chip).mul(closeFade(aa));
 }
 // (stairStone's own coordinates: the step, metres across, the block, how worn.)
