@@ -769,7 +769,10 @@ markets are held there every Advent; the number of stalls and where each stands 
 All year, about a third of the main roads' arm lamp posts fly a banner (`src/lampBanners.ts`):
 a 0.75 × 2.2 m cloth on two rods, standing out from the pole towards the road so that it
 faces whoever comes along the street, in one made-up design a 120 m stretch (the city's
-colours, an exhibition, a summer music festival, a museum), drawn with the poles near you.
+colours, an exhibition, a music festival, a museum), drawn with the poles near you. The
+festival's cloth follows the calendar (`bannerSeason`): a summer festival from May to
+September, a concert season for the rest of the year, and from Advent to Epiphany the
+Christmas markets; the exhibition's dates change with it.
 
 Stand under a street tree on a windy day. The boughs and sprays lean with the wind and
 swing back, in gusts that pass from tree to tree, about three times as hard in a storm.

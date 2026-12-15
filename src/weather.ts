@@ -5,6 +5,7 @@ import { LAMP_GLSL, LAMP_MAP, LAMP_BOX, LAMP_ON } from './lamps.ts';
 import { t } from './i18n.ts';
 import { SEASONS } from './season.ts';
 import { shareGroundSeason } from './groundSeason.ts';
+import { bannerSeason } from './lampBanners.ts';
 import type { Season, SeasonName } from './season.ts';
 import { LocalMistVolume, MIST_MODE } from './localmist.ts';
 
@@ -166,7 +167,7 @@ export class Weather {
     // The broadleaf trees are bare while their leaves aren't out, and under snow any time.
     BARE.value = Math.max(1 - this.season.leaf, this.now.cover);
     SEASON.value.set(this.season.turn, this.season.blossom, this.season.fresh, this.season.festive);
-    shareGroundSeason(this.season);
+    shareGroundSeason(this.season); bannerSeason(this.season.day);
   }
 
   set(kind: Kind, instantly = false) {

@@ -4,12 +4,16 @@
 // some STRETCH metres of a street carries them on its arm lamps or not (about one in three),
 // all in one design; the designs are made up (no real event or organisation). Drawn with
 // the poles, near the camera (lamps.ts), one InstancedMesh a design, lit by the street lamps
-// like the poles.
+// like the poles. Two of them follow the calendar (bannerSeason): the exhibition's dates,
+// and the music festival, which is a summer one from May to September, a concert season
+// for the rest of the year, and from Advent to Epiphany gives way to the Christmas markets.
 import * as THREE from 'three';
 
 export const BANNER = { from: 0.1, width: 0.75, bottom: 3.3, height: 2.2 };
 const STRETCH = 120, SHARE = 0.36;
 const W = 256, H = 750;
+// The time of year the cloths are printed for (bannerSeason).
+let phase: 'summer' | 'season' | 'advent' = 'summer';
 // (Designs: background, ink, accent, and what's written top to bottom.)
 const DESIGNS: { bg: string; ink: string; accent: string; draw: (g: CanvasRenderingContext2D) => void }[] = [
   { bg: '#b3202a', ink: '#f6efe2', accent: '#f2c230', draw: (g) => {
@@ -26,17 +30,38 @@ const DESIGNS: { bg: string; ink: string; accent: string; draw: (g: CanvasRender
     for (const r of [44, 78]) { g.beginPath(); g.arc(W / 2, H * 0.3, r, 0, Math.PI * 2); g.stroke(); }
     g.fillStyle = '#eef2ef'; g.beginPath(); g.arc(W / 2 + 30, H * 0.3 - 26, 22, 0, Math.PI * 2); g.fill();
     text(g, 'VÝSTAVA', H * 0.58, 46, '#eef2ef'); text(g, 'SVĚTLO', H * 0.66, 40, '#e8875a'); text(g, 'A STÍN', H * 0.72, 40, '#e8875a');
-    text(g, '12/3 — 30/8', H * 0.84, 28, '#eef2ef');
+    text(g, phase === 'summer' ? '12/3 — 30/8' : '18/9 — 22/2', H * 0.84, 28, '#eef2ef');
   } },
   { bg: '#6a2d7c', ink: '#fbeef6', accent: '#f4b6d2', draw: (g) => {
-    // A music festival: notes, its name, the summer.
+    if (phase === 'advent') {
+      // The Christmas markets: a spruce under a star on dark green.
+      g.fillStyle = '#17402c'; g.fillRect(0, 16, W, H - 32);
+      g.fillStyle = '#e9c25a';
+      g.beginPath();
+      for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? 13 : 32; g.lineTo(W / 2 + Math.cos(a) * d, 96 + Math.sin(a) * d); }
+      g.fill();
+      g.fillStyle = '#f3ead6';
+      for (const [y, w, h] of [[130, 82, 92], [190, 116, 100], [256, 150, 106]]) { g.beginPath(); g.moveTo(W / 2, y); g.lineTo(W / 2 + w / 2, y + h); g.lineTo(W / 2 - w / 2, y + h); g.fill(); }
+      g.fillRect(W / 2 - 11, 360, 22, 30);
+      g.fillStyle = '#b3202a';
+      for (const [x, y] of [[112, 208], [146, 262], [98, 312], [158, 330], [128, 348]]) { g.beginPath(); g.arc(x, y, 8, 0, Math.PI * 2); g.fill(); }
+      text(g, 'VÁNOČNÍ', H * 0.6, 44, '#f3ead6'); text(g, 'TRHY', H * 0.68, 60, '#e9c25a');
+      text(g, 'NA NÁMĚSTÍCH', H * 0.76, 24, '#f3ead6'); text(g, 'ADVENT — TŘI KRÁLOVÉ', H * 0.85, 21, '#e9c25a');
+      return;
+    }
+    // A music festival: notes, its name, the summer (or the concert season).
     g.fillStyle = '#f4b6d2';
     for (const [x, y, s] of [[80, 150, 1], [160, 230, 0.8], [110, 300, 0.65]]) {
       g.beginPath(); g.ellipse(x, y, 26 * s, 19 * s, -0.4, 0, Math.PI * 2); g.fill();
       g.fillRect(x + 20 * s, y - 120 * s, 7 * s, 120 * s);
     }
-    text(g, 'HUDEBNÍ', H * 0.58, 40, '#fbeef6'); text(g, 'LÉTO', H * 0.66, 58, '#fbeef6');
-    text(g, 'NA NÁBŘEŽÍ', H * 0.74, 26, '#f4b6d2'); text(g, 'ČERVEN — ZÁŘÍ', H * 0.84, 24, '#fbeef6');
+    if (phase === 'summer') {
+      text(g, 'HUDEBNÍ', H * 0.58, 40, '#fbeef6'); text(g, 'LÉTO', H * 0.66, 58, '#fbeef6');
+      text(g, 'NA NÁBŘEŽÍ', H * 0.74, 26, '#f4b6d2'); text(g, 'ČERVEN — ZÁŘÍ', H * 0.84, 24, '#fbeef6');
+    } else {
+      text(g, 'KONCERTNÍ', H * 0.58, 36, '#fbeef6'); text(g, 'SEZÓNA', H * 0.66, 52, '#fbeef6');
+      text(g, 'V SÁLECH MĚSTA', H * 0.74, 24, '#f4b6d2'); text(g, 'ŘÍJEN — KVĚTEN', H * 0.84, 24, '#fbeef6');
+    }
   } },
   { bg: '#d9a43b', ink: '#2a2118', accent: '#7a2e1d', draw: (g) => {
     // A museum's new display: an arch over a vase.
@@ -53,8 +78,8 @@ function text(g: CanvasRenderingContext2D, s: string, y: number, size: number, c
   g.translate(W / 2, y); g.scale(k, 1); g.fillText(s, 0, 0); g.restore();
 }
 
-function atlas() {
-  const c = document.createElement('canvas'); c.width = W * DESIGNS.length; c.height = H;
+let cloth: { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture } | null = null;
+function paint(c: HTMLCanvasElement) {
   const g = c.getContext('2d')!;
   DESIGNS.forEach((d, k) => {
     g.save(); g.translate(k * W, 0);
@@ -64,9 +89,21 @@ function atlas() {
     d.draw(g);
     g.restore();
   });
+}
+function atlas() {
+  const c = document.createElement('canvas'); c.width = W * DESIGNS.length; c.height = H;
+  paint(c);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  cloth = { canvas: c, texture: t };
   return t;
+}
+// The day of the year (1–365): the cloths are printed again when the time of year changes.
+export function bannerSeason(day: number) {
+  const now = day >= 330 || day <= 6 ? 'advent' : day >= 121 && day <= 273 ? 'summer' : 'season';
+  if (now === phase) return;
+  phase = now;
+  if (cloth) { paint(cloth.canvas); cloth.texture.needsUpdate = true; }
 }
 
 // One design's banner (with its two brackets), in the lamp's frame: x out along its arm,
