@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { LIFE_SIZE, LAMP_CAST_LAYER } from './figures.ts';
+import { LIFE_SIZE, LAMP_CAST_LAYER, WARDROBE } from './figures.ts';
 import { MOST_AVATARS, STREET_QUALITY, STREET_TIERS } from './streetQuality.ts';
 import { AvatarBatches, AVATAR_BATCHING } from './avatarBatches.ts';
 import { cutAway } from './shading.ts';
@@ -95,8 +95,17 @@ interface Person {
 // Same two donors as assets/cars/build.py. Keep the identity after the
 // doorway handoff and through later changes of renderer detail.
 const DRIVER_KINDS=['male-adult-13','female-adult-05'].map(name=>AVATARS.findIndex(([model])=>model===name));
+// In the cold months nobody is out in shorts, a strappy top, a T-shirt or rolled sleeves: the
+// four who wear them come as someone dressed for the weather (WARDROBE.cold, as the small figures'
+// coats). The player keeps the character they chose, and a rider who gets off stays the
+// person who rode.
+const WINTER: Record<string, string> = { 'male-adult-01': 'male-adult-04', 'female-adult-01': 'female-adult-11', 'female-adult-03': 'female-adult-14',
+  'female-adult-08': 'female-adult-05' };
+const DRESSED = AVATARS.map(([name], i) => name in WINTER ? AVATARS.findIndex(([model]) => model === WINTER[name]) : i);
 function appearance(fig: Figures, anim: Anim, group: number, id: number) {
-  return anim.driverDonor===undefined ? avatarIndex(anim.riderSeed ?? fig.avatarSeed,group,id) : DRIVER_KINDS[anim.driverDonor];
+  if (anim.driverDonor !== undefined) return DRIVER_KINDS[anim.driverDonor];
+  const kind = avatarIndex(anim.riderSeed ?? fig.avatarSeed, group, id);
+  return WARDROBE.cold > .5 && anim.riderSeed === undefined && fig.avatarSeed === undefined ? DRESSED[kind] : kind;
 }
 
 export class LifeSize {

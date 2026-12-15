@@ -3266,6 +3266,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   colours their overhead figure wears, mostly the ones nearest its top, so winter's dark
   coats bring out dark colourways. They wear the same one on the close model and the
   street model. Skin, shoes, belts, inner layers and white stripes keep their texture.
+  In the cold months (`WARDROBE.cold` above a half, December to February) the four outfits
+  with shorts, a strappy top, a T-shirt or rolled sleeves aren't worn by passers-by: those
+  people come in a jacket, a cardigan, a blazer or a long-sleeved dress instead (`WINTER` in
+  `src/rocketbox.ts`). The models have no winter coats. The player keeps the character they chose.
   Drivers and uniformed crews keep their outfits. To add a colourway or an outfit, mark
   the garment's rects in the body texture (512 units, rows from the top) and list its
   colours there; the shader has a GLSL and a TSL copy (`src/webgpu/avatars.ts`). Every
