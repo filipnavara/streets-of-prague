@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, normalize, sep } from 'node:path';
 import { defineConfig } from 'vite';
 import { runningBench } from './scripts/game-lock.mjs';
 import { betaNotes } from './scripts/beta-notes.mjs';
@@ -56,6 +56,37 @@ function licences(emit) {
         type: 'asset',
         fileName: 'licenses.txt',
         source: `Streets of Prague uses these open-source libraries. Their licences follow.${rule}${parts.join(rule)}\n`,
+      });
+    },
+  };
+}
+
+// The map's files straight from public/data. The folder isn't watched (above), and Vite
+// only serves the public files it saw at start or heard of from its watcher: a file a map
+// rebuild adds later (a tile's first levels file, say) came back as the game's page, and
+// the tile failed to load until the dev server was restarted. (Range requests, for the
+// countryside's PMTiles, still go to Vite.)
+const DATA_ROOT = join(import.meta.dirname, 'public', 'data');
+const DATA_TYPES = { '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ktx2': 'image/ktx2', '.glb': 'model/gltf-binary', '.txt': 'text/plain' };
+function mapData() {
+  return {
+    name: 'map-data',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/data/', (req, res, next) => {
+        if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.range) return next();
+        let rel;
+        try { rel = decodeURIComponent((req.url ?? '').split('?')[0]); } catch { return next(); }
+        const file = normalize(join(DATA_ROOT, rel));
+        if (!file.startsWith(DATA_ROOT + sep)) return next();
+        let stat;
+        try { stat = statSync(file); } catch { return next(); }
+        if (!stat.isFile()) return next();
+        res.setHeader('content-type', DATA_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream');
+        res.setHeader('content-length', stat.size);
+        res.setHeader('cache-control', 'no-cache');
+        if (req.method === 'HEAD') return res.end();
+        createReadStream(file).on('error', () => res.destroy()).pipe(res);
       });
     },
   };
@@ -126,6 +157,6 @@ export default defineConfig({
     },
   },
   preview: { allowedHosts },
-  plugins: [licences(true), benchWatch()],
+  plugins: [licences(true), mapData(), benchWatch()],
   worker: { plugins: () => [licences(false)] },
 });

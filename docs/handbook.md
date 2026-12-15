@@ -27,7 +27,8 @@ Use `npm.cmd` if PowerShell blocks `npm.ps1`. The default port is 5191; set the
 worktree's dev server has a port of its own (see "Scenes in a busy checkout" below).
 Vite watches browser source, leaving `pipeline/`, `trailer/`, `public/data/` and
 other checkouts under `.claude/worktrees/` unwatched. Rebuild map data as usual;
-reload the page to see it. Dependency discovery starts from the game's `index.html`.
+reload the page to see it: the dev server reads files under `public/data/` from disk
+on every request, so a tile file a rebuild adds is served without a restart. Dependency discovery starts from the game's `index.html`.
 
 ### Testing
 
@@ -4186,7 +4187,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   for perpendicular ones. The parking comes from OSM's tags or from TSK's survey of
   the paid zones where its bays run along that edge; the survey only says which kind
   of bay lines the kerb, not how deep it is, since its polygons are drawn a few
-  decimetres either way. A survey strip takes the layout OSM tags on the parking
+  decimetres either way. A bay drawn partly on the pavement takes off no more than it
+  reaches onto the asphalt, plus half a metre: Lípová's angled bays lie half on the
+  pavement. A survey strip takes the layout OSM tags on the parking
   over it only along the stretch that parking covers; where the strip runs on
   past it (Lípová's angled bays end some 10 m before Ječná, where a parallel space
   follows), the rest is judged by its own width. Jumps at side streets and driveways are left out and the
