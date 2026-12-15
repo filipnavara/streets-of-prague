@@ -753,15 +753,18 @@ the street is 5–30 m wide: Na Příkopě, Celetná, Karlova, Pařížská, Ná
 after dark. Václavské náměstí is too wide for them.
 
 For the same weeks a 22 m spruce stands on the Old Town Square, east of the Marian column,
-and a 14 m one before St Ludmila's on náměstí Míru (`src/christmasTree.ts`): strings of warm lights from the top down, red and gold baubles, a
+a 15 m one in the lower half of Václavské náměstí, a 14 m one before St Ludmila's on
+náměstí Míru and a 12 m one before the church on náměstí Jiřího z Poděbrad
+(`src/christmasTree.ts`): strings of warm lights from the top down, red and gold baubles, a
 star, and a board fence round its foot. People and cars can't pass through the fence. After
 dark the lights glow and warm the paving round the tree. The exact spots and heights
 are estimates, since the city moves the trees a little every year; more trees go in the `TREES`
 list at the top of that file.
 
-Each tree has its Christmas market: two rows of wooden stalls facing each other across it,
-five a row on the Old Town Square and four on náměstí Míru (`src/christmasMarket.ts`, the
-`stalls` of a tree in `TREES`). A stall is a plank hut 3 m wide with its gable to the
+Each tree has its Christmas market: two rows of four to six wooden stalls facing each
+other, across the tree or, on Václavské náměstí, running down the square from it
+(`src/christmasMarket.ts`, the `stalls` of a tree in `TREES`). Snow lies on their roofs
+and on the boughs. A stall is a plank hut 3 m wide with its gable to the
 customers, an open counter, shelves of wares, a red board roof edged with bulbs and a star.
 They are solid, and after dark they are lit from inside and by the street lamps. The
 markets are held there every Advent; the number of stalls and where each stands are made up.

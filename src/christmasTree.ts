@@ -24,6 +24,16 @@ const TREES: { name: string; at: [number, number]; height: number; stalls?: Stal
     stalls: [0, 1, 2, 3, 4].flatMap((i): Stall[] => [[-4.5 + 3.6 * i, 14, 180], [-1.5 + 3.6 * i, -13, 0]]) },
   { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14,
     stalls: [0, 1, 2, 3].flatMap((i): Stall[] => [[-5.4 + 3.6 * i, 9, 180], [-5.4 + 3.6 * i, -11, 0]]) },
+  // The tree at the head of two rows that run down the middle of the square's lower half
+  // (its axis runs south-east), 7 m apart.
+  { name: 'Václavské náměstí', at: [14.42530, 50.08290], height: 15,
+    stalls: [0, 1, 2, 3, 4, 5].flatMap((i): Stall[] => {
+      const along = (8 + 3.6 * i) * Math.SQRT1_2, across = 5 * Math.SQRT1_2;
+      return [[along + across, -along + across, 225], [along - across, -along - across, 45]];
+    }) },
+  // Before the church, a row on either side (benches stand along the lawn to the south).
+  { name: 'náměstí Jiřího z Poděbrad', at: [14.44998, 50.07790], height: 12,
+    stalls: [0, 1, 2, 3].flatMap((i): Stall[] => [[-8, -5.4 + 3.6 * i, 90], [8, -5.4 + 3.6 * i, 270]]) },
 ];
 export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[] }
 
