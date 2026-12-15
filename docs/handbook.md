@@ -430,6 +430,10 @@ room for a street below. Under a bridge, an intact parallel tram track
 can supply the grade of a buried rail. Keep wire supports clear of the deck.
 
 The player, tile workers and offline street checks share the fitted heights.
+The fitted road stores its width to 12 cm beyond the wheel samples,
+which sit 75 cm inside the kerb. Continue the fitted crossfall across
+the remaining 63 cm before blending into the bank. Keep the existing
+protection for adjacent roads and the taper at junctions.
 At steep, curved road edges the ground layers can subdivide down to half a
 metre to keep the underlying bank from showing through asphalt.
 The map files stay unchanged. Use `--banks off` in the road, deck,

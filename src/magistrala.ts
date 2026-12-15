@@ -9,6 +9,12 @@ type Height = (x: number, y: number, side?: number | boolean) => number;
 
 const cellSize = 24;
 const shoulder = 3;
+// The fitted half width ends 12 cm beyond the wheel line, sampled 75 cm
+// inside the kerb. Carry the plane through the kerb before easing into the bank.
+export const WHEEL_INSET = .75;
+export const PROFILE_MARGIN = .12;
+const toKerb = WHEEL_INSET - PROFILE_MARGIN;
+const bankBlend = 1.65;
 const cellKey = (i: number, j: number) => i * 65536 + j;
 
 function bounds([, halfWidth, ax, ay, , , bx, by]: RoadGrade): Bounds {
@@ -61,8 +67,9 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
           guard = Math.min(guard, d - halfWidth);
           continue;
         }
-        if (d >= halfWidth + 1.15) continue;
-        const w = Math.min(1, (halfWidth + 1.15 - d) / 1.15);
+        const beyondKerb = d - halfWidth - toKerb;
+        if (beyondKerb >= bankBlend) continue;
+        const w = 1 - Math.max(0, beyondKerb) / bankBlend;
         // Blend the local planes instead of snapping to the nearest
         // segment. The latter makes a step on the inside of a bend.
         inside = Math.max(inside, halfWidth - d);

@@ -46,7 +46,7 @@ import { readRoadProfile, withRoadProfile } from '../src/roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { withMagistrala } from '../src/magistrala.ts';
+import { withMagistrala, WHEEL_INSET } from '../src/magistrala.ts';
 import { distinctPeaks } from './road-peaks.mjs';
 import { meshGround } from './tin-ground.mjs';
 import { DriveGraph } from '../src/network.ts';
@@ -85,7 +85,6 @@ if (preview) {
 const REF = 100; // heights here are metres above 100 m a.s.l.
 const STEP = 1;     // m between samples
 const END = args.end !== undefined ? Number(args.end) : 4; // m at each end left out, or the street's width if more (a junction); --end 0 keeps junctions in
-const INSET = 0.75; // m in from each edge (the kerb itself is the pavement's)
 const TWIST = 4;    // m over which the lean's change is measured
 const BUMP = 3;     // m either side of a point its bump is measured against
 const LEAN = 5;     // m (odd) over which the lean is taken
@@ -254,7 +253,7 @@ function across(left, right) {
 function walk(e) {
   const half = Math.max(1, (e.width || 6) / 2);
   const [kr, kl] = e.kerb || [half, half]; // (the map writes them [right, left], ground.ts)
-  const left = Math.max(0.5, Math.min(kl, half) - INSET), right = Math.max(0.5, Math.min(kr, half) - INSET);
+  const left = Math.max(0.5, Math.min(kl, half) - WHEEL_INSET), right = Math.max(0.5, Math.min(kr, half) - WHEEL_INSET);
   const offs = across(left, right), M = offs.indexOf(0), L = offs.length - 1;
   const out = [], living = e.hw === 'living_street';
   let s = 0;

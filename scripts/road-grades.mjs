@@ -1,3 +1,5 @@
+import { PROFILE_MARGIN } from '../src/magistrala.ts';
+
 // Fit the carriageway after meshing, when both sides of every tile seam are
 // available. Samples run along the whole way, including the junctions.
 const clamp = (x, max) => Math.max(-max, Math.min(max, x));
@@ -108,7 +110,7 @@ export function fitGrades(points, end, ref) {
     if (previous && (node[0] !== previous.node[0] || node[1] !== previous.node[1])) {
       result.push([
         0,
-        Math.max(p.left, p.width - p.left) + 0.12,
+        Math.max(p.left, p.width - p.left) + PROFILE_MARGIN,
         ...previous.node,
         ...node,
         previous.weight,

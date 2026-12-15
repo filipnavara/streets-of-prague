@@ -102,3 +102,14 @@ test('an uphill parallel street keeps its own surface outside the fitted lane', 
   assert.equal(sample(.5, 4), 25);
   assert.ok(sample(.5, 3) > 20 && sample(.5, 3) < 25);
 });
+
+test('a hillside road keeps its crossfall to the kerb on both sides', () => {
+  const raw = (x, y) => 20 + Math.max(0, Math.abs(y) - 2) * 2;
+  const fitted = withMagistrala(raw, [[0, 2.12, 0, 0, 12000, -40, 1, 0, 12000, -40, 100, 100]], 0, 100);
+  for (const sign of [-1, 1]) {
+    const at = d => fitted(.5, sign * d);
+    assert.ok(Math.abs(at(2.75) - (20 + sign * .11)) < 1e-6);
+    assert.ok(at(3.5) > at(2.75) && at(3.5) < raw(.5, 3.5));
+    assert.equal(at(5), raw(.5, 5));
+  }
+});
