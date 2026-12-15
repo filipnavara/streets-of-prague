@@ -229,6 +229,7 @@ in compass degrees (0 north, 90 east), speeds in km/h.
   inside the stalls, and the `people` at
   the counters, each with `at`: whether they've reached theirs). A market in the way of a
   footpath stops tours: after moving stalls (`TREES` in `src/christmasTree.ts`) run `tour-group`.
+  Scenario `christmas-market`.
 - Jobs (`src/missions.ts`): `t.job()` says what is on (`idle`, `offer`, `on`), the job, its
   step and objective, seconds left, pay, where it wants you, seconds out of the vehicle
   (`out`), the last outcome and the books (`done`, `failed`, `earned`, `rep`).
