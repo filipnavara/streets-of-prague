@@ -40,6 +40,7 @@ const board = (w: number, h: number, d: number, x: number, y: number, z: number,
 // after dark, each corner x, y, z and how strong.
 function hut(r: () => number) {
   const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [];
+  let flue: [number, number, number] | null = null;
   const wood = '#9b7347', dark = '#5d4429';
   // Most roofs are red, some dark green or bare boards; and each stall sells its own thing.
   const roofed = r(), roof = roofed < .6 ? '#7a2e24' : roofed < .85 ? '#2f4a35' : '#6b5238', trade = Math.floor(r() * 3);
@@ -94,6 +95,11 @@ function hut(r: () => number) {
       painted(new THREE.CylinderGeometry(.19, .19, .03, 10).translate(x, SILL + .045 + .435, D / 2 + .08), '#5f6164'),
       board(.03, .05, .09, x, SILL + .16, D / 2 + .08 + .2, '#2a2a2c'));
     for (let i = 0; i < 3; i++) solid.push(board(.075, .1 + .09 * i, .075, x + .32 + .1 * i, SILL + .045 + (.1 + .09 * i) / 2, D / 2 + .16, '#e9e2d0'));
+    // Its stove's pipe comes out through the roof at the back, under a tin hat, and steams.
+    const px = (r() < .5 ? -1 : 1) * W / 4, pz = -D / 4, from = (WALL + RIDGE) / 2 - .1, top = RIDGE + .42;
+    solid.push(painted(new THREE.CylinderGeometry(.055, .055, top - from, 8).translate(px, (top + from) / 2, pz), '#3d3e41'),
+      painted(new THREE.ConeGeometry(.13, .07, 8).translate(px, top + .09, pz), '#3d3e41'));
+    flue = [px, top + .1, pz];
   }
   // A swag of fir along the front of the counter, with a red bow at each end.
   for (let x = -W / 2 + .32; x <= W / 2 - .3; x += .16) {
@@ -118,13 +124,14 @@ function hut(r: () => number) {
   const z0 = D / 2 + .05, a = [-W / 2 - .5, .05, z0, 0], b = [0, .05, z0, 1], c = [W / 2 + .5, .05, z0, 0], mid = [0, .05, z0 + 1.5, .5];
   const d = [W / 2 + 1.4, .05, z0 + 4, 0], e = [0, .05, z0 + 4.4, 0], f = [-W / 2 - 1.4, .05, z0 + 4, 0];
   for (const [p, q, s] of [[a, b, mid], [b, c, mid], [a, mid, f], [mid, c, d], [mid, d, e], [mid, e, f]]) glow.push(...p, ...q, ...s);
-  return { solid, bulbs, glow };
+  return { solid, bulbs, glow, flue };
 }
 
 // The stalls of one market, about the tree's foot in three's axes (x east, y up, z south).
-// `height`: the ground at a stall, above the tree's foot.
+// `height`: the ground at a stall, above the tree's foot. `flues`: the tops of the stove
+// pipes that steam (x, y, z each).
 export function marketStalls(stalls: Stall[], r: () => number, height: (east: number, north: number) => number) {
-  const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [];
+  const solid: THREE.BufferGeometry[] = [], bulbs: THREE.BufferGeometry[] = [], glow: number[] = [], flues: number[] = [];
   for (const [east, north, facing] of stalls) {
     const one = hut(r), turn = Math.PI - facing * Math.PI / 180, c = Math.cos(turn), s = Math.sin(turn), up = height(east, north);
     for (const g of [...one.solid, ...one.bulbs]) g.rotateY(turn).translate(east, up, -north);
@@ -133,8 +140,9 @@ export function marketStalls(stalls: Stall[], r: () => number, height: (east: nu
       const x = one.glow[i], z = one.glow[i + 2];
       glow.push(east + x * c + z * s, up + one.glow[i + 1], -north - x * s + z * c, one.glow[i + 3]);
     }
+    if (one.flue) flues.push(east + one.flue[0] * c + one.flue[2] * s, up + one.flue[1], -north - one.flue[0] * s + one.flue[2] * c);
   }
-  return { solid, bulbs, glow };
+  return { solid, bulbs, glow, flues };
 }
 
 // The stalls are solid, as a shed is: the tile's cells under each.

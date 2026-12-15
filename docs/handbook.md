@@ -766,7 +766,9 @@ Each tree has its Christmas market: two rows of three to six wooden stalls besid
 footpaths so that passers-by and tour groups keep their ways; on the Old Town Square and
 Václavské náměstí a path runs between the two rows. A stall is a plank hut 3 m wide with
 its gable to the customers, an open counter, shelves of wares, a red board roof edged
-with bulbs and a star. They are solid, after dark they are lit from inside and by the
+with bulbs and a star; roofs are red, green or bare boards, and a stall sells gingerbread
+hearts, hot drinks (its stove pipe steams above the roof, as the chimneys do) or boxed wares.
+They are solid, after dark they are lit from inside and by the
 street lamps, and snow lies on their roofs and on the tree's boughs. From ten in the
 morning till ten at night passers-by stop at the counters for half a minute or so and
 walk on (`src/marketCustomers.ts`), more of them at the busier squares. The markets are

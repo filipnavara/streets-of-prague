@@ -31,7 +31,8 @@ const TREES: { name: string; at: [number, number]; height: number; stalls?: Stal
   // (Before the church, a row on either side.)
   { name: 'náměstí Jiřího z Poděbrad', at: [14.44998, 50.07790], height: 12, stalls: [...row(-8, -5.4, 0, 4, 90), ...row(8, -5.4, 0, 4, 270)] },
 ];
-export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[] }
+// (`flues`: where its market's stove pipes steam, in three's axes, once its meshes are made.)
+export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[]; flues?: Float32Array }
 
 const LOWEST = 2.3;           // where the boughs begin, above the stand
 const SPREAD = .19;           // the lowest boughs' reach, of the tree's height
@@ -225,6 +226,7 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
   }
   const foliage = new THREE.Mesh(boughs(H, r), festiveLit(new THREE.MeshLambertMaterial({ map: atlas, alphaTest: .32, vertexColors: true })));
   const foot = ground(tree.x, tree.y), market = marketStalls(tree.stalls, r, (east, north) => ground(tree.x + east, tree.y + north) - foot);
+  tree.flues = Float32Array.from(market.flues, (v, i) => v + [tree.x, foot, -tree.y][i % 3]);
   const body = solids(H, r), all = market.solid.length ? mergeGeometries([body, ...market.solid]) : body;
   if (all !== body) for (const g of [body, ...market.solid]) g.dispose();
   const solid = new THREE.Mesh(all, festiveLit(new THREE.MeshLambertMaterial({ vertexColors: true })));
