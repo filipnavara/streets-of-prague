@@ -3,7 +3,7 @@ import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
-import { landingCanopy, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
+import { landingCanopy, motolFootbridge, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
 import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
 import { footSurfaces, frontagePaving, type Footing } from './map/footing.ts';
@@ -1821,6 +1821,12 @@ export class TileWorld {
 
   private async buildWithLandmarks(k: string, files: TileFiles, sliced: boolean) {
     const marks = this.landmarks ? (await this.landmarks).filter(l => l.tiles.includes(k)) : [];
+    // A cold hospital release calls nearestWalkable before the first draw.
+    // The base tiles still have a solid gate at Krč and no terrace at Motol.
+    if (marks.some(l => l.name === 'motol' || l.name === 'thomayerova')) {
+      await Promise.all(marks.map(l => this.loadLandmark(l)));
+      return this.make(k, files, sliced, marks);
+    }
     if (marks.every(l => this.landmarkResults.has(l.name) &&
       !l.tiles.some(key => this.loaded.get(key)?.base))) return this.make(k, files, sliced, marks);
     const base = { files, marks, ready: false };
@@ -2015,7 +2021,8 @@ export class TileWorld {
       const hm = heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN);
       const join = underpass?.charlesJoin?.level === s.level
         ? charlesDeckRamp(underpass, s.level, heightSampler(hm, t.box, terrain.n, terrain.step), this.ref) : undefined;
-      const ramps = join ? [...(s.ramps ?? []), join] : s.ramps;
+      const profile = join ?? motolFootbridge(paths, s.level);
+      const ramps = profile ? [...(s.ramps ?? []), profile] : s.ramps;
       return { ...s, ramps, heights: { magistrala: t.magistrala, roadLevel: s.level, hm, box: t.box, n: terrain.n, step: terrain.step, ramps, ref: this.ref } };
     }) : null;
     const landings = t.pathBridges && tileLevels && ground && shade && !underpass ? pathLandings(t.pathBridges,

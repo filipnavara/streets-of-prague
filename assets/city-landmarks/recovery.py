@@ -106,7 +106,7 @@ class Entrance:
 
     def decorate(self, f, index, kind, ring, ident):
         if self.name == "thomayerova" and ident == self.buildings[0]:
-            return  # Replaced by the open gate and clock in finish().
+            return  # Replaced by the open gate in finish().
         if kind == 1 or abs(f.normal[2]) > 0.06:
             f.finish(self.roof if f.normal[2] > 0.1 else "lead")
             return
@@ -114,12 +114,19 @@ class Entrance:
         width = b - a
         entry = ident == self.buildings[0] and index == self.face
         x = f.flat(np.array([[0, self.setback, 0]]))[0, 0]
+        if self.name == "vinohrady-hospital":
+            if index == 16:
+                hospital.wicket(f)
+                return
+            if entry:
+                # The arched lettering belongs on the lodge beside the wicket.
+                x = (a + b) / 2
         if self.name == "pankrac":
             return pankrac.decorate(f, x, entry, ident, index)
         if self.name in bartolomejska.FRONTS and bartolomejska.front(f, index, x, self.name):
             return
         if entry:
-            if self.name in ("bulovka", "motol", "uvn"):
+            if self.name in ("bulovka", "uvn"):
                 for i in range(-3, 4):
                     f.ledge(x + i * 0.79, -0.23, 0.783, 0.32, self.setback + 0.45, "carving")
             hospital.entrance(f, x, self.name)
@@ -161,6 +168,8 @@ class Entrance:
             return pankrac.approach(mesh, self.setback)
         if self.name == "thomayerova":
             return hospital.gate(mesh, self.setback)
+        if self.name == "motol":
+            return hospital.terrace(mesh, self.setback)
         return None
 
 
@@ -201,9 +210,9 @@ ENTRANCES = [
         "7-2",
         (105681,),
         51,
-        (-3138, 1543),
-        96,
-        217.18,
+        (-3181.9, 1538.59),
+        95.66,
+        216.57,
         (219, 218, 209),
         3.44,
         4.21,
@@ -229,16 +238,16 @@ ENTRANCES = [
         "Fakultní nemocnice Motol",
         "9-1",
         (91822,),
-        155,
-        (-8998.3, 1574.04),
-        112,
-        303.55,
+        66,
+        (-8998.6, 1562.29),
+        112.57,
+        308.76,
         (211, 221, 223),
         3.6,
         3.65,
         "roof-white",
         True,
-        setback=1.85,
+        setback=2.6,
     ),
     Entrance(
         "vinohrady-hospital",
@@ -246,9 +255,9 @@ ENTRANCES = [
         "5-2",
         (110503,),
         1,
-        (708.4, 1846.05),
-        95,
-        248.04,
+        (703.94, 1845.68),
+        94.65,
+        248.09,
         (239, 211, 142),
         2.65,
         4.4,
@@ -260,15 +269,15 @@ ENTRANCES = [
         "Fakultní nemocnice Bulovka",
         "5-0",
         (40149,),
-        250,
-        (-260.4, 6209.7),
-        91,
-        234.74,
-        (216, 189, 164),
+        330,
+        (-273.2, 6188.36),
+        -88.4,
+        232.23,
+        (216, 179, 125),
         3.38,
         4.15,
         "tile",
-        setback=1.24,
+        setback=1.48,
     ),
     Entrance(
         "thomayerova",
@@ -276,9 +285,9 @@ ENTRANCES = [
         "6-4",
         (178187, 178021, 178367),
         4,
-        (-661.8, -3291.6),
+        (-661.64, -3296.26),
         182,
-        233.45,
+        233.47,
         (222, 206, 171),
         3.17,
         4.04,
@@ -307,7 +316,7 @@ ENTRANCES = [
         110,
         (-7373, 3273.8),
         93,
-        351.89,
+        352.04,
         (220, 223, 221),
         3.65,
         3.74,

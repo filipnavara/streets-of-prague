@@ -2625,9 +2625,15 @@ record the measurements, merge decisions and pending landmark asset activation.
   At Pankrác, `pankrac.py` places the entrance on the long Soudní wing
   (135647) and adds the low fences along the mapped footpath. The adjoining
   building (136697) is part of the same model.
-  The eight hospital frontages are built in `hospital_fronts.py`. At Thomayerova
-  the drive passes under three brick arches. The model supplies the walkable
-  passage and pier footprints, and both clock faces follow the game clock.
+  The eight hospital frontages are built in `hospital_fronts.py`. VFN uses the
+  pedestrian door beside the vehicle gate on U Nemocnice, Vinohrady the gate
+  beside the Šrobárova lodge and Bulovka the south entrance of Building 3.
+  At Thomayerova the pedestrian lane runs through the right opening when
+  facing the gate from the street. At Motol the adult entrance opens onto
+  the terrace at 308.76 m. Footbridge 107440106 connects it to the bank
+  above the parking area. Both sites load their walking surfaces before
+  choosing the nearest walkable spawn. Check all eight releases with
+  `node scripts/scene.mjs run hospital-entrances` on the full-city map.
   At Emauzy on Slovany, the church and its gilded concrete spires load beside the
   surveyed cloister. Rebuild the church alone with
   `uv run --project pipeline python assets/city-landmarks/emauzy_church.py`.

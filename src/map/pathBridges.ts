@@ -1,10 +1,22 @@
 import { onPolygons, type Bounds, type Point2, type Polygons } from './geo.ts';
-import type { Terrace } from '../terrain.ts';
+import type { Ramp, Terrace } from '../terrain.ts';
 import type { Crosser } from '../stepEdges.ts';
 
 // The full OSM way, even where it crosses a tile border. Only terminal
 // nodes can be landings. An internal join high over another path is not one.
 export interface PathBridge { id: number; hw: string; pts: Point2[]; ends: number[]; level: number }
+// This footbridge lands on the adult hospital terrace (IPR 91822, face 152).
+// The ground sampler at that end measures the parking spaces one floor below.
+export function motolFootbridge(paths: PathBridge[] | undefined, level: number): Ramp | undefined {
+  const path = paths?.find(p => p.level === level && p.id === 107440106);
+  if (!path || path.pts.length !== 2) return;
+  const [a, b] = path.pts;
+  const [bank, door] = a[1] > b[1] ? [a, b] : [b, a];
+  const dx = (door[0] - bank[0]) * .04, dy = (door[1] - bank[1]) * .04;
+  return { w: 4, pts: [[bank[0] - dx, bank[1] - dy, 307.73], [...bank, 307.73],
+    [...door, 308.76], [door[0] + dx, door[1] + dy, 308.76]] };
+}
+
 export interface Landing {
   x: number; y: number; dx: number; dy: number; half: number; level: number;
   z: number; inside: number; outside: number; length: number; approach: boolean; pad?: number;
