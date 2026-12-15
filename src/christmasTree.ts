@@ -23,16 +23,17 @@ import { lampLit } from './lamps.ts';
 // A row of `count` stalls 3.6 m apart from (east, north) along a compass bearing, facing `facing`.
 const row = (east: number, north: number, along: number, count: number, facing: number): Stall[] => Array.from({ length: count }, (_, i) =>
   [east + Math.sin(along * Math.PI / 180) * 3.6 * i, north + Math.cos(along * Math.PI / 180) * 3.6 * i, facing] as Stall);
-const TREES: { name: string; at: [number, number]; height: number; stalls?: Stall[] }[] = [
+// `lit`: the street trees within so many metres carry lights in their crowns too.
+const TREES: { name: string; at: [number, number]; height: number; stalls?: Stall[]; lit?: number }[] = [
   { name: 'Staroměstské náměstí', at: [14.42154, 50.08739], height: 22, stalls: [...row(5.7, 5.6, 165, 5, 75), ...row(13.4, 7.7, 165, 5, 255)] },
   { name: 'náměstí Míru', at: [14.43626, 50.07542], height: 14, stalls: [...row(-7.8, 0.2, 45, 4, 135), ...row(4.2, -8.1, 30, 3, 300)] },
   // (In the middle of the pedestrian lower half; the rows run up the square from it.)
-  { name: 'Václavské náměstí', at: [14.42530, 50.08290], height: 15, stalls: [...row(-7.8, 16.3, 135, 6, 45), ...row(0.7, 24.7, 135, 6, 225)] },
+  { name: 'Václavské náměstí', at: [14.42530, 50.08290], height: 15, lit: 70, stalls: [...row(-7.8, 16.3, 135, 6, 45), ...row(0.7, 24.7, 135, 6, 225)] },
   // (Before the church, a row on either side.)
   { name: 'náměstí Jiřího z Poděbrad', at: [14.44998, 50.07790], height: 12, stalls: [...row(-8, -5.4, 0, 4, 90), ...row(8, -5.4, 0, 4, 270)] },
 ];
 // (`flues`: where its market's stove pipes steam, in three's axes, once its meshes are made.)
-export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[]; flues?: Float32Array }
+export interface ChristmasTree { name: string; x: number; y: number; height: number; stalls: Stall[]; lit: number; flues?: Float32Array }
 
 const LOWEST = 2.3;           // where the boughs begin, above the stand
 const SPREAD = .19;           // the lowest boughs' reach, of the tree's height
@@ -62,9 +63,9 @@ let atlas: THREE.Texture | null = null;
 
 export function placeChristmasTrees([w0, s0, e0, n0]: [number, number, number, number]): ChristmasTree[] {
   const local = `+proj=tmerc +lat_0=${(s0 + n0) / 2} +lon_0=${(w0 + e0) / 2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
-  return TREES.filter(({ at: [lon, lat] }) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map(({ name, at, height, stalls = [] }) => {
+  return TREES.filter(({ at: [lon, lat] }) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map(({ name, at, height, stalls = [], lit = 0 }) => {
     const [x, y] = proj4('EPSG:4326', local, at) as [number, number];
-    return { name, x, y, height, stalls };
+    return { name, x, y, height, stalls, lit };
   });
 }
 
@@ -217,7 +218,25 @@ function pool(tree: ChristmasTree, ground: (x: number, y: number) => number, mor
 }
 
 // The tree's meshes, standing on the ground (`ground`: its height in metres at a point).
-export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number) => number) {
+// Lights in the bare crowns of the street trees round a Christmas tree: bulbs scattered
+// through each crown's outer half, where its twigs are (the crown as vegetation.ts places
+// it: the matrix's middle, as wide and deep as its scale). About the Christmas tree's foot.
+function crownLights(tree: ChristmasTree, foot: number, trees: StreetTrees, r: () => number) {
+  const out: THREE.BufferGeometry[] = [], e = trees.matrices;
+  for (let i = 0; i < trees.count - trees.shrubs - trees.conifers; i++) {
+    const o = i * 16, x = e[o + 12] - tree.x, z = e[o + 14] + tree.y, wide = Math.hypot(e[o], e[o + 1], e[o + 2]), deep = Math.hypot(e[o + 4], e[o + 5], e[o + 6]);
+    if (wide < 2 || Math.hypot(x, z) > tree.lit || Math.hypot(x, z) < fenceOf(tree.height) + 2) continue;
+    for (let n = Math.min(150, Math.round(50 + wide * 20)); n > 0; n--) {
+      const a = r() * Math.PI * 2, up = r() * 1.5 - .75, at = (.5 + .45 * r()) * Math.sqrt(Math.max(0, 1 - (up / .8) ** 2));
+      out.push(new THREE.TetrahedronGeometry(.055).translate(x + Math.cos(a) * at * wide, e[o + 13] - foot + up * deep * .7, z + Math.sin(a) * at * wide));
+    }
+  }
+  return out;
+}
+
+export interface StreetTrees { matrices: Float32Array; count: number; shrubs: number; conifers: number }
+// (`trees`: the tile's own, for the lights in their crowns.)
+export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number) => number, trees?: StreetTrees) {
   const r = rng(Math.round(tree.x * 7 + tree.y * 13) >>> 0 || 1), H = tree.height;
   if (!atlas) {
     atlas = new THREE.TextureLoader().load('street-trees.webp');
@@ -230,7 +249,7 @@ export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number
   const body = solids(H, r), all = market.solid.length ? mergeGeometries([body, ...market.solid]) : body;
   if (all !== body) for (const g of [body, ...market.solid]) g.dispose();
   const solid = new THREE.Mesh(all, festiveLit(new THREE.MeshLambertMaterial({ vertexColors: true })));
-  const bulbs = new THREE.Mesh(lights(H, r, market.bulbs), new THREE.MeshBasicMaterial({ color: DAY }));
+  const bulbs = new THREE.Mesh(lights(H, r, [...market.bulbs, ...(trees && tree.lit ? crownLights(tree, foot, trees, r) : [])]), new THREE.MeshBasicMaterial({ color: DAY }));
   const glow = pool(tree, ground, market.glow), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow];
   const on = () => { lit.add(bulbs.material); pools.add(glow); for (const m of meshes) shown.add(m); };
   const off = () => { lit.delete(bulbs.material); pools.delete(glow); for (const m of meshes) shown.delete(m); };

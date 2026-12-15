@@ -2289,7 +2289,7 @@ export class TileWorld {
     // A Christmas tree on this tile's square: solid if the tile is built in the weeks it stands.
     const firs = this.christmasTrees.filter((c) => inside(c.x, c.y)).flatMap((c) => {
       if (SEASON.value.w > .5) stampChristmasTree(c, grid, land.trunkCells);
-      return christmasTree(c, hAt);
+      return christmasTree(c, hAt, land.trees);
     });
     const stairwells = stationStairwells(own, shade?.sample, this.ref);
     Object.assign(tile, {

@@ -761,6 +761,9 @@ dark the lights glow and warm the paving round the tree. The exact spots and hei
 are estimates, since the city moves the trees a little every year; more trees go in the `TREES`
 list at the top of that file.
 
+On Václavské náměstí the street trees within 70 m of the tree carry lights in their bare
+crowns as well (`lit` in `TREES`; bulbs scattered where the twigs are, lit with the tree's).
+
 Each tree has its Christmas market: two rows of three to six wooden stalls beside it
 (`src/christmasMarket.ts`, the `stalls` of a tree in `TREES`), set clear of the square's
 footpaths so that passers-by and tour groups keep their ways; on the Old Town Square and
