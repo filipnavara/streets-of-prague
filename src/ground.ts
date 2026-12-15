@@ -542,14 +542,17 @@ function bender(pos: number[]) {
   const of = (i: number) => (cache[i] ??= heights(pos[i * 3], -pos[i * 3 + 2], sideAt(i)));
   // (Asked again for the same edge on every pass and by both its triangles: answered once.
   // An edge across a step is split anyway, so its samples take one end's side.)
-  return (i: number, j: number, bank = false, tolerance = .12) => {
+  return (i: number, j: number, bank: boolean | 'shoulder' = false, tolerance = .12) => {
     const key = i < j ? i * 4194304 + j : j * 4194304 + i;
     let bent = said.get(key);
     if (bent !== undefined) return bent;
     const a = of(i), b = of(j), side = sideAt(i), ax = pos[i * 3], ay = -pos[i * 3 + 2], bx = pos[j * 3], by = -pos[j * 3 + 2];
+    // A fitted road can turn sharply up a bank within a single triangle.
+    // Reuse the cached endpoints and only probe short edges on a slope.
+    if (bank === 'shoulder' && Math.abs(a[0] - b[0]) <= .2) return false;
     // On short edges at steep banks, catch only large errors in the ground
     // itself. Crossings of actual steps are already cut on their outline.
-    if (bank) {
+    if (bank === true) {
       bent = side === sideAt(j) && Math.abs(H((ax + bx) / 2, (ay + by) / 2, side) - (a[0] + b[0]) / 2) > tolerance;
       said.set(key, bent);
       return bent;
@@ -623,8 +626,8 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
   };
 }
 
-function refineRoad(pos: number[], i: number, j: number, d2: number) {
-  if (!roadBoxes || d2 <= ROAD_FINE * ROAD_FINE) return false;
+function nearRoad(pos: number[], i: number, j: number) {
+  if (!roadBoxes) return false;
   const ax = pos[i * 3], ay = -pos[i * 3 + 2], bx = pos[j * 3], by = -pos[j * 3 + 2];
   for (const [x0, y0, x1, y1] of roadBoxes) {
     if (Math.min(ax, bx) <= x1 && Math.max(ax, bx) >= x0
@@ -776,7 +779,7 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
     let side: number[] | null = null;
     const refineRaster = raster ? refineRasterRoad(pos, raster, groundHeight, sideOf) : null;
     const road = !afloat && (roadBoxes || refineRaster)
-      ? (i: number, j: number, d2: number) => refineRoad(pos, i, j, d2) || !!refineRaster?.(i, j, d2) : null;
+      ? (i: number, j: number, d2: number) => (d2 > ROAD_FINE * ROAD_FINE && nearRoad(pos, i, j)) || !!refineRaster?.(i, j, d2) : null;
     let refine = road, max = groundMax;
     if (flatMax > groundMax || ((steepCells || abutments || forkTips) && !afloat)) {
       // Longer edges, split where the ground bends (the road surfaces' finer spacing too).
@@ -791,6 +794,7 @@ function finish(pos: number[], idx: number[], extra: number[] | null = null, ras
           for (const [u, v] of forkTips) if ((u - x) ** 2 + (v - y) ** 2 < 3.5 ** 2) return true;
         }
         if (d2 > fine2 || road?.(i, j, d2)) return bends(i, j);
+        if (!afloat && d2 > .5 ** 2 && nearRoad(pos, i, j) && bends(i, j, 'shoulder')) return true;
         // A short abutment can rise a full storey in one metre on
         // previously flat ground. Check the fitted edge here even
         // when there was no steep triangle in the original survey.

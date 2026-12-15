@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { fences, type FenceSection } from './fences.ts';
-import { HEDGE_OUTLINE, HEDGE_W, hedgeNoise } from './map/fences.ts';
+import { HEDGE_OUTLINE, HEDGE_W, hedgeNoise, hedgeVertex } from './map/fences.ts';
 
 export const HEDGE_REACH = 60, HEDGE_FADE = 46; // m from the eye: where the last sprays end, and begin to shrink
 export const HEDGE_THIN = 14; // m: from here on fewer sprays are drawn, each larger
@@ -43,7 +43,7 @@ function onOutline(o: ReturnType<typeof outline>, t: number) {
   while (i < o.at.length - 1 && o.at[i] < d) i++;
   const k = (d - o.at[i - 1]) / (o.at[i] - o.at[i - 1] || 1), a = o.pts[i - 1], b = o.pts[i];
   const ta = b[0] - a[0], tu = b[1] - a[1], l = Math.hypot(ta, tu) || 1;
-  return { across: a[0] + ta * k, up: a[1] + tu * k, outAcross: tu / l, outUp: -ta / l };
+  return { i, k, across: a[0] + ta * k, up: a[1] + tu * k, outAcross: tu / l, outUp: -ta / l };
 }
 // How far out the hedge reaches at a height (for its ends).
 function reachAt(o: ReturnType<typeof outline>, up: number) {
@@ -172,17 +172,30 @@ class StreetHedges {
       const first = centre.length / 3, skinFirst = skinAt.length / 3;
       // The skin: the body's own shape (map/fences.ts), a finger's width outside it, the
       // face's picture laid on in metres along the hedge and round it.
-      {
-        const rings = [0, 0.5, 1].map((f) => {
-          const [g, wide] = grownAt(f), o = outline(wide + 0.015, s.h * g + 0.015), x = s.x1 + dx * f, y = s.y1 + dy * f;
-          return o.pts.map(([across, high], k) => {
-            const a = o.pts[Math.max(0, k - 1)], b = o.pts[Math.min(o.pts.length - 1, k + 1)];
-            let ta = b[0] - a[0], tu = b[1] - a[1];
-            if (k === 0 || k === o.pts.length - 1) { ta = 0; tu = k === 0 ? 1 : -1; }
-            const l = Math.hypot(ta, tu) || 1, na = tu / l, nu = -ta / l;
-            return { p: [x + nx * across, s.z + high - 0.04, -(y + ny * across)], n: [nx * na, nu, -ny * na], u: (at * 3 + f * len) / FACE_M, v: o.at[k] / FACE_M, across, h: high / (s.h * g) };
-          });
+      const body = s.mesh.geometry.getAttribute('position');
+      const rings = [0, 0.5, 1].map((f, ring) => {
+        let arc = 0;
+        return HEDGE_OUTLINE.map(([across, up], k) => {
+          const v = s.first + hedgeVertex(ring, k);
+          const x = body.getX(v), y = body.getY(v), z = body.getZ(v);
+          const prev = s.first + hedgeVertex(ring, Math.max(0, k - 1));
+          const next = s.first + hedgeVertex(ring, Math.min(HEDGE_OUTLINE.length - 1, k + 1));
+          arc += Math.hypot(x - body.getX(prev), y - body.getY(prev), z - body.getZ(prev));
+          const ta = (body.getX(next) - body.getX(prev)) * nx - (body.getZ(next) - body.getZ(prev)) * ny;
+          const tu = body.getY(next) - body.getY(prev);
+          const l = Math.hypot(ta, tu) || 1, na = tu / l, nu = -ta / l;
+          return { p: [x + nx * na * .015, y + nu * .015, z - ny * na * .015],
+            n: [nx * na, nu, -ny * na], u: (at * 3 + f * len) / FACE_M, v: arc / FACE_M,
+            across: across * grown[ring][1], h: up };
         });
+      });
+      // Measure along the bank, including the rise between rings.
+      for (let r = 1; r < rings.length; r++) {
+        const a = rings[r - 1][4], b = rings[r][4];
+        const u = a.u + Math.hypot(len / 2, b.p[1] - a.p[1]) / FACE_M;
+        for (const q of rings[r]) q.u = u;
+      }
+      {
         const put = (q: { p: number[]; n: number[]; h: number }, u: number, v: number, n?: number[]) => { skinAt.push(...q.p); skinNormal.push(...(n ?? q.n)); skinUv.push(u, v); skinShade.push(q.h); };
         for (let r = 0; r < 2; r++) for (let k = 0; k < rings[r].length - 1; k++) {
           const Q = [rings[r][k], rings[r + 1][k], rings[r + 1][k + 1], rings[r][k + 1]];
@@ -195,7 +208,7 @@ class StreetHedges {
           const n = [ax * sign, 0.25, -ay * sign];
           for (let k = 0; k < R.length - 1; k++) for (const t of sign < 0 ? [c, R[k], R[k + 1]] : [c, R[k + 1], R[k]]) {
             const full = t as typeof R[number];
-            put(t, (full.across ?? 0) / FACE_M + 0.37, ((full.h ?? 0) * s.h) / FACE_M, n);
+            put(t, (full.across ?? 0) / FACE_M + 0.37, (t.p[1] - c.p[1]) / FACE_M, n);
           }
         }
       }
@@ -225,8 +238,13 @@ class StreetHedges {
         const past = 0.4 * HEDGE_W / len, f = -past + (1 + 2 * past) * rand(), [g, wide] = grownAt(Math.min(1, Math.max(0, f))), o = outline(wide, tall * g);
         const p = onOutline(o, 0.03 + 0.94 * rand()), depth = rand(), off = -0.03 + 0.14 * depth; // (some half sunk in the body, some standing proud of it)
         O.set(nx * p.outAcross, p.outUp, -ny * p.outAcross).normalize();
-        const x = s.x1 + dx * f + nx * p.across, y = s.y1 + dy * f + ny * p.across;
-        spray(x + O.x * off, y - O.z * off, s.z + p.up + O.y * off, O, depth, p.up / (tall * g));
+        // Follow the same sloping and mitred cross sections as the skin.
+        const r = f < .5 ? 0 : 1, t = f * 2 - r;
+        const coord = (axis: number) => {
+          const edge = (j: number) => rings[j][p.i - 1].p[axis] * (1 - p.k) + rings[j][p.i].p[axis] * p.k;
+          return edge(r) * (1 - t) + edge(r + 1) * t;
+        };
+        spray(coord(0) + O.x * off, -coord(2) - O.z * off, coord(1) + O.y * off, O, depth, p.up / (tall * g));
       }
       const own = e.ends.get(s)!;
       for (const [ex, ey, sign] of [[s.x1, s.y1, -1], [s.x2, s.y2, 1]]) {
@@ -237,7 +255,7 @@ class StreetHedges {
           // The end is rounded like the sides: towards its edges the leaves face more and more sideways and up.
           const rise = (h / (tall * g) - 0.5) * 1.1;
           O.set(ax * sign + nx * side * 0.9, 0.1 + Math.max(0, rise), -(ay * sign + ny * side * 0.9)).normalize();
-          spray(ex + nx * a + O.x * off, ey + ny * a - O.z * off, s.z + h, O, depth, h / (tall * g));
+          spray(ex + nx * a + O.x * off, ey + ny * a - O.z * off, rings[sign < 0 ? 0 : 2][4].p[1] - tall * g * 1.04 + h, O, depth, h / (tall * g));
         }
       }
       e.ranges.set(s, [first, centre.length / 3 - first, skinFirst, skinAt.length / 3 - skinFirst]);

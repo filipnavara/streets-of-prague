@@ -486,7 +486,8 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
       if (across) line.level = p.deck;
     }
   }
-  const fences = fenceArrays({ fences: railings }, hAt, levelAt, crossing, edges);
+  const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
+  const fences = fenceArrays({ fences: railings, onRoad }, hAt, levelAt, crossing, edges);
   const sheds = shedArrays(data.sheds, hAt);
   const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
@@ -495,7 +496,6 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   // survey's standing hydrants are left out: Prague's hydrants are underground.)
   if (ground && data.furnitureEnabled && (data.mapped?.length || data.trees?.length || data.plannedFurniture?.length)) {
     // (Not one the game's carriageway covers: its streets are not always as wide as the real ones.)
-    const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     if (data.mapped?.length) {
       // Where the map has its own benches and bins, the inferred ones near them go.
       let cabinetObstruction: ((x: number, y: number) => boolean) | undefined;
@@ -526,7 +526,6 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   // and which part of it it holds up, -1 a gantry's, that can't be knocked over.)
   const posts: { x: number; y: number; z: number; mesh: number; part: number }[] = [];
   if (ground && (data.signs?.points.length || data.directions?.length)) {
-    const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
     const inside = onPolygons(data.buildings.map(b => b.rings));
     if (data.signs?.points.length) {
       const standing = signPosts(data.signs.points, data.signs.names, onRoad, inside, hAt);

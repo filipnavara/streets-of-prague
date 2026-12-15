@@ -4,7 +4,7 @@ import { buildTin, tinSampler } from '../src/tin.ts';
 import { gradedForks, fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
 import { stepEdges, separateWalls, stampEdges } from '../src/stepEdges.ts';
 import { groundLayers } from '../src/ground.ts';
-import { fenceArrays, SECTION_STRIDE } from '../src/map/fences.ts';
+import { fenceArrays, hedgeVertex, SECTION_STRIDE } from '../src/map/fences.ts';
 import { wallArrays } from '../src/map/buildings.ts';
 
 const box = [0, 0, 40, 40], road = { pts: [[12, 0], [12, 40]], width: 7 };
@@ -474,4 +474,22 @@ test('fork shoulder spreads the last half metre and both ends meet the original 
       close(h(9, 0, side), 21);
     }
   }
+});
+
+test('street hedge rings follow a sloping verge and share the collision line', () => {
+  const line = { kind: 'hedge', pts: [[0, 0], [3, 0]] };
+  const tile = { fences: [line], onRoad: (x, y) => y < .15 };
+  const { hedge, sections } = fenceArrays(tile, (x, y) => x * .3 + y);
+  close(sections[1], .6);
+  close(sections[3], .6);
+  for (let ring = 0; ring < 3; ring++) {
+    const point = k => hedgeVertex(ring, k) * 3;
+    close(hedge.position[point(4)], ring * 1.5);
+    close(-hedge.position[point(4) + 2], .6);
+    close(hedge.position[point(8) + 1], .55 + ring * .45);
+    assert.ok(hedge.position[point(0) + 1] < hedge.position[point(8) + 1]);
+  }
+  close(fenceArrays(tile).sections[1], 0);
+  close(fenceArrays(tile, (x, y) => y * 5).sections[1], 0);
+  assert.deepEqual(line.pts, [[0, 0], [3, 0]]);
 });

@@ -262,3 +262,24 @@ test('the foot and top of the retaining wall follow the actual cut in a curved b
   assert.ok(base.length > 10);
   assert.deepEqual(profile(layers.find(l => l.wall)), base);
 });
+
+test('roadside triangles follow a steep shoulder without refining flat streets', () => {
+  const box = [0, 0, 16, 16];
+  function mesh(height, near) {
+    return groundLayers({ roads: {}, areas: {}, rails: [] }, {
+      box, height, flat: 8, fine: 2, roadSurfaceBoxes: near ? [box] : [],
+    }).layers.find(l => l.base).geometry;
+  }
+  const bank = x => Math.max(0, x - 6.2);
+  function error({ index, position }) {
+    let worst = 0;
+    for (let i = 0; i < index.length; i += 3) {
+      const centre = axis => (position[3 * index[i] + axis] + position[3 * index[i + 1] + axis]
+        + position[3 * index[i + 2] + axis]) / 3;
+      worst = Math.max(worst, Math.abs(bank(centre(0)) - centre(1)));
+    }
+    return worst;
+  }
+  assert.ok(error(mesh(bank, true)) < error(mesh(bank, false)));
+  assert.equal(mesh(() => 0, true).index.length, mesh(() => 0, false).index.length);
+});

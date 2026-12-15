@@ -46,7 +46,8 @@ with given controls, read back the numbers (`t.probe()`), look from anywhere wit
 `t.camera()`, and take screenshots. `t.look(car)` takes a car, a person, a post or a spot
 from above, in third person, close up and from several sides at eye height in one
 labelled sheet (`src/lookSheet.ts`), with `rows` for before and after side by side.
-Eye-height views keep the roof intact under a bridge. Elevated views use the
+Eye-height views move closer if the camera lands in a hedge or tall fence.
+The label records the adjustment. They keep the roof intact under a bridge. Elevated views use the
 same cutaway as overhead play. Walk into a passage as well, since moving
 onto the tunnel level can change which surfaces are visible.
 
@@ -429,6 +430,8 @@ room for a street below. Under a bridge, an intact parallel tram track
 can supply the grade of a buried rail. Keep wire supports clear of the deck.
 
 The player, tile workers and offline street checks share the fitted heights.
+At steep, curved road edges the ground layers can subdivide down to half a
+metre to keep the underlying bank from showing through asphalt.
 The map files stay unchanged. Use `--banks off` in the road, deck,
 rail or step-edge check to measure the original mesh.
 
@@ -3732,7 +3735,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   hedge: its body wears the photographed face of a clipped one, and over it stand
   clusters of hornbeam leaves, some half sunk and dark, some standing proud, stirring in
   the wind (`src/streetHedges.ts`, `src/webgpu/streetHedges.ts`; the two pictures are
-  generated, `assets/hedges/`). They are made a 20 m patch at a time as you come near
+  generated, `assets/hedges/`). The skin and leaves follow the same cross sections
+  as the body, including bends and changes in slope. Where a mapped hedge just
+  overlaps a road beside a rising verge, the hedge and its collision line move
+  together onto the verge. The leaves are made a 20 m patch at a time as you come near
   and thinned with distance. A hedge a car has flattened loses them. The leaves are a
   hornbeam's whatever the hedge really is, and every cluster's place is made up.
 - **Grass from the street.** On Medium and up with WebGPU, the lawn within 24 m of
