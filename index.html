@@ -55,6 +55,10 @@
       #radio button { font: inherit; line-height: 1; color: var(--ink); background: var(--key); border: 0; padding: 3px 7px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
       #radio button:hover { background: var(--ink); color: #140d0c; }
       #hint { margin-top: 4px; min-height: 18px; }
+      #hint:has(.ticket-offer) { width: min(300px, calc(100vw - 64px)); }
+      .ticket-offer { display: block; }
+      .fares { display: grid; grid-template-columns: repeat(auto-fit, minmax(134px, 1fr)); gap: 4px 8px; margin: 4px 0; }
+      .fares > span { white-space: nowrap; }
       #speedo[hidden] ~ #hint:empty { display: none; } /* (on foot the line comes and goes; in a car it keeps its room, so the panel doesn't jump) */
       /* What asks for an answer comes up at the bottom of the screen, near where you're looking:
          the one thing to do here on foot, and above it an offer of work. The corner panel is for

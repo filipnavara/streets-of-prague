@@ -4034,10 +4034,19 @@ async function main() {
     const ferryHere = onFoot && !ferries.me ? ferries.near(walker.x, walker.y, true) : null;
     const canEnter = !walker.flight && !inCar && !inHeli && !ride.on && !metro.active && (!!enterable || !!boat || choppers.some((c) => Math.hypot(c.x - walker.x, c.y - walker.y) < 4 && Math.abs(c.z - walker.mesh.position.y) < 2.5 && c.landed));
     const enterHint = t(enterable?.two ? '<b>E</b> get on' : !enterable && boat ? (boat.kind === 'swan' ? '<b>E</b> get in the swan' : '<b>E</b> get in the pedal boat') : '<b>E</b> get in');
-    const fareKeys = () => TICKETS.map((k, i) => `<b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}`).join(' · ');
-    const ticketHint = () => pid.state === 'grace'
-      ? `${touch.active ? t('Buy a ticket ({price})', { price: kc(TICKET.price) }) : usingPad() ? `<b>B</b> ${t('Buy a ticket ({price})', { price: kc(TICKET.price) })}` : fareKeys()} · ${t('{secs} s left', { secs: Math.ceil(pid.left) })}`
-      : pid.state === 'dodging' ? t('No ticket') : '';
+    const fareKeys = (timer = '') => {
+      const fares = TICKETS.map((k, i) => `<span><b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}</span>`).join('');
+      return `<span class="ticket-offer">${t('Buy a ticket')}${timer}<span class="fares">${fares}</span></span>`;
+    };
+    const withTicket = (rideHint: string) => {
+      if (pid.state === 'grace') {
+        const timer = ` · ${t('{secs} s left', { secs: Math.ceil(pid.left) })}`;
+        if (!touch.active && !usingPad()) return fareKeys(timer) + rideHint;
+        const offer = t('Buy a ticket ({price})', { price: kc(TICKET.price) });
+        return [rideHint, (touch.active ? '' : '<b>B</b> ') + offer + timer].filter(Boolean).join(' · ');
+      }
+      return pid.state === 'dodging' ? [rideHint, t('No ticket')].filter(Boolean).join(' · ') : rideHint;
+    };
     let hint = '';
     if (metro.active) hint = '';
     else if (inHeli) {
@@ -4058,8 +4067,8 @@ async function main() {
       // While the assist is on, the panel stays empty so it doesn't grow.
     }
     else if (boats.me) hint = touch.active ? '' : t('<b>W</b>/<b>S</b> pedal · <b>A</b>/<b>D</b> turn · <b>E</b> get out by the bank');
-    else if (funicular.me) hint = [funicular.hint(touch.active, scale), ticketHint()].filter(Boolean).join(' · ');
-    else if (ferries.me) hint = [ferries.hint(touch.active, scale), ticketHint()].filter(Boolean).join(' · ');
+    else if (funicular.me) hint = withTicket(funicular.hint(touch.active, scale));
+    else if (ferries.me) hint = withTicket(ferries.hint(touch.active, scale));
     else if (ride.driving) {
       const d = ride.drive!, parts: string[] = [];
       if (touch.active) { if (d.junction < 400 && d.options.length > 1) parts.push(t('Junction in {m} m', { m: Math.max(0, Math.round(d.junction / 10) * 10) })); }
@@ -4084,8 +4093,7 @@ async function main() {
         if (!dest) parts.push(t('<b>W</b>/<b>S</b> pick a stop'), t('hold <b>Shift</b> to speed up'));
         parts.push(t('<b>F</b> take over the tram'));
       }
-      parts.push(ticketHint());
-      hint = parts.filter(Boolean).join(' · ');
+      hint = withTicket(parts.filter(Boolean).join(' · '));
     } else if (busRide.on) {
       const r = busRide.run!, dest = busRide.dest !== null ? r.line.stops[busRide.dest]?.[1] : null;
       const next = busRide.off || (busRide.dest !== null && busRide.dest === busRide.upcoming()[0]);
@@ -4101,8 +4109,7 @@ async function main() {
         if (busRide.dest === null) parts.push(t('<b>W</b>/<b>S</b> pick a stop'), t('hold <b>Shift</b> to speed up'));
         parts.push(t('<b>F</b> take over the bus'));
       }
-      parts.push(ticketHint());
-      hint = parts.filter(Boolean).join(' · ');
+      hint = withTicket(parts.filter(Boolean).join(' · '));
     } else if (canBus && !touch.active) hint = tHtml('<b>E</b> get on the {line} to {name}', { line: canBus.bus!.line.ref, name: canBus.bus!.line.to });
     else if (canBoard && !touch.active) hint = tHtml('<b>E</b> get on the {line} to {name}', { line: canBoard.line.ref, name: ride.headsign(canBoard) });
     else if (station && !touch.active) hint = station.train ? tHtml('<b>E</b> take the train from {name}', { name: station.name }) : tHtml('<b>E</b> take the metro from {name}', { name: station.name });
@@ -4135,9 +4142,11 @@ async function main() {
     const machineSale = canBuyAtMachine();
     if (machineSale) {
       const price = kc(TICKET.price);
-      const offer = touch.active ? t('Buy a ticket ({price})', { price })
-        : usingPad() ? t('<b>B</b> buy a ticket ({price})', { price }) : `${t('Buy a ticket')} · ${fareKeys()}`;
-      hint = [offer, hint].filter(Boolean).join(' · ');
+      if (!touch.active && !usingPad()) hint = fareKeys() + hint;
+      else {
+        const offer = touch.active ? t('Buy a ticket ({price})', { price }) : t('<b>B</b> buy a ticket ({price})', { price });
+        hint = [offer, hint].filter(Boolean).join(' · ');
+      }
     }
     if (inspector.phase === 'decide') hint = touch.active ? t('Ticket inspection! Pay the fine ({fine}) or get off and run · {secs} s', { fine: kc(FINE), secs: Math.ceil(inspector.left) }) : t('Ticket inspection! <b>B</b> pay the fine ({fine}) · <b>E</b> get off and run · {secs} s', { fine: kc(FINE), secs: Math.ceil(inspector.left) });
     taxi.render(touch.active, usingPad());
