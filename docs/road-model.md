@@ -305,7 +305,7 @@ What a Street View picture of Poděbradská over the Rokytka showed against the 
   keeps its own strip. What is taken off is bare earth (`cover_dirt`), since a verge put
   grass blades through the road at the deck's ends. `layers.py` and `window.py` read the
   deck's height over the ground from the terrain's lattices. The turn arrows (`turnArrows`
-  in `src/ground.ts`) skip a street's stretch on a deck: they lay on the ground under it;
+  in `src/laneArrows.ts`) skip a street's stretch on a deck: they lay on the ground under it;
 - a side of the deck across a street or a tram track on it is the deck's end, at any angle
   short of running along it (that deck crosses the Rokytka at 45° to the street). A low lip
   with railings had stood across the carriageways there, and the end's face, 0.6 m deep,

@@ -55,7 +55,8 @@ import { type Carriageway, measureStreets } from './laneMiddle.ts';
 import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
 import type { LevelMask, TunnelWay } from './ground.ts';
-import { splitTrams, tramTips, withTramTips, turnArrows, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
+import { turnArrows } from './laneArrows.ts';
+import { splitTrams, tramTips, withTramTips, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
 import type { Rim } from './physicalHandling.ts';
 import { isTileJSON } from './contracts.ts';
 import { TileWorkers } from './tileWorkers.ts';
@@ -107,7 +108,7 @@ interface TileSource {
   withIpr: boolean; ipr: ArrayBuffer | null;
   extrude: (TileJSON['buildings'][number] & { base: number })[];
   clipped: WorkerJobs['ground']['edges']; tunnelWays: TunnelWay[]; parkingZones: (string | null)[]; kerbPaint: { cat: string; pts: Point2[] }[];
-  arrows: Polygons; // the lanes' arrows (ground.ts turnArrows)
+  arrows: Polygons; // the lanes' arrows (laneArrows.ts)
   standing: { rings: Point2[][] }[]; // the buildings that stand on the ground
   footprints: Footprint[]; // the same and those round the tile, not their parts, for the party walls
   shapes: Shadower[]; trees: LandResult['trees'];
@@ -2166,7 +2167,7 @@ export class TileWorld {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
-      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box) : [], standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
+      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [] }) : [], standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
     // A tile that's in view as soon as it's loaded: its meshes' jobs go to the workers

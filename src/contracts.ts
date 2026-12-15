@@ -209,7 +209,7 @@ export interface WorkerJobs {
     tunnelWays?: TunnelWay[]; // the footways and paths in tunnels (ground.ts tunnelDoors: their mouths open too)
     buildings: { rings: Point2[][] }[]; parkingZones: (string | null)[];
     kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
-    arrows?: Polygons; // the lanes' arrows (ground.ts turnArrows)
+    arrows?: Polygons; // the lanes' arrows (laneArrows.ts)
     ground: HeightGrid | null; levels: LevelInput[] | null; paint?: boolean; rasterRoads?: boolean;
     fine?: number; // maximum ground triangle edge; step cuts and road refinement stay finer
     flat?: number; // draping by error: longer edges, split down to `fine` only where the ground bends (0: off)

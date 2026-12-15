@@ -1,7 +1,7 @@
 // Where the cars drive across a street: how wide its carriageway is and where its middle
 // lies, in metres from the edge's OSM centre line (positive to the right, the way the edge
 // runs). One rule for the traffic lanes (network.ts, laneOffset) and the lane paint
-// (ground.ts, roadPaint and turnArrows), so the cars keep to the lanes painted for them.
+// (ground.ts roadPaint, laneArrows.ts), so the cars keep to the lanes painted for them.
 //
 // OSM's line is often not in the middle of the street: at Na Petynce it runs 2.3 m from
 // the middle, and the cars drove with their wheels on the pavement. Where the survey has

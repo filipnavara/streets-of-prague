@@ -1027,7 +1027,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   tunnelWays?: TunnelWay[]; // the footways and paths in tunnels: their mouths open too (Žižkovský tunel)
   parkingZones?: (string | null)[]; height?: HeightAt | null; levels?: GroundLevel[] | null; steps?: Terrace[] | null;
   kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
-  arrows?: Polygons; // the lanes' arrows (turnArrows)
+  arrows?: Polygons; // the lanes' arrows (laneArrows.ts)
   // false: no lane lines (see TILE_LOOK in tiles.ts)
   paint?: boolean;
   roadProfile?: RoadProfile;
@@ -3258,74 +3258,6 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
   }
   junctions?.approaches(dashed, solid);
   return { dashed, solid, hatching: junctions?.hatching() ?? [] };
-}
-
-// The arrows painted in the lanes coming up to a junction (V9a), from OSM's turn:lanes
-// (pipeline/build_traffic_signs.py; `turns` by the junction's node: the heading of each
-// street into it and its lanes' arrows, left to right). In the lanes roadPaint draws,
-// TURN_AT m short of where the junction's widest street begins (its middle less half that
-// street's width), and on a longer street TURN_AT2 m further back; on setts none.
-// Polygons for the paint, the arrows whose tip is in `box`.
-const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5, SHAFT = 0.16, HEAD = 0.62, HEAD_LONG = 1.3;
-type TurnEdge = Pick<GroundRoadEdge, 'u' | 'v' | 'pts' | 'width' | 'lanes' | 'oneway' | 'kerb' | 'park' | 'carriageway' | 'bridge' | 'tunnel'> & { surface?: string | null; levels?: [number, number][] };
-export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds): Polygons {
-  const out: Polygons = [];
-  const mouth = new Map<string, number>(), twin = twinsOf(edges);
-  for (const e of edges) for (const node of [e.u, e.v]) mouth.set(node, Math.max(mouth.get(node) ?? 0, e.width / 2));
-  for (const e of edges) {
-    const list = turns.get(e.v), { pts, middle: mid } = middleLine(e, twin(e)), n = pts.length;
-    if (!list || n < 2 || COBBLED.has(e.surface ?? '') || e.bridge || e.tunnel) continue;
-    const [ax, ay] = pts[n - 2], [bx, by] = pts[n - 1], heading = Math.atan2(by - ay, bx - ax);
-    const hit = list.find(([h]) => Math.abs(((h - heading) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < 0.6);
-    if (!hit) continue;
-    const lanes = hit[1].split('|'), m = lanes.length, W = carriagewayWidth(e);
-    // Each lane's middle, left to right, from the centre line (positive to the right).
-    let mids: number[];
-    if (e.oneway) {
-      const right = mid + W / 2, left = e.carriageway ? right - W : Math.max(right - W, -(e.kerb?.[1] ?? Infinity)), lw = (right - left) / m;
-      mids = lanes.map((_, i) => left + (i + 0.5) * lw);
-    } else {
-      const lw = W / 2 / m;
-      mids = lanes.map((_, i) => mid + (i + 0.5) * lw);
-    }
-    let length = 0;
-    for (let i = 1; i < n; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-    const first = TURN_AT + (mouth.get(e.v) ?? 0), second = first + TURN_AT2;
-    for (const back of length >= second + ARROW + 10 ? [first, second] : length >= first + ARROW + 4 ? [first] : []) {
-      // The point `back` m short of the edge's end, and the way the street runs there.
-      let left = back, at: Point2 | null = null, dir: Point2 = [1, 0];
-      for (let i = n - 1; i > 0 && !at; i--) {
-        const [px, py] = pts[i], [qx, qy] = pts[i - 1], seg = Math.hypot(px - qx, py - qy);
-        if (seg >= left && seg > 1e-6) { dir = [(px - qx) / seg, (py - qy) / seg]; at = [px - dir[0] * left, py - dir[1] * left]; }
-        else left -= seg;
-      }
-      if (!at || at[0] < box[0] || at[0] >= box[2] || at[1] < box[1] || at[1] >= box[3]) continue;
-      // Not on a stretch of the street that is up on a deck: the arrows are painted on the
-      // ground, and lay in the hollow under Poděbradská's deck.
-      const s1 = length - back, s0 = s1 - ARROW;
-      if (e.levels?.some(([s, l], k) => l !== 0 && s < s1 && (e.levels![k + 1]?.[0] ?? Infinity) > s0)) continue;
-      const [dx, dy] = dir, rx = dy, ry = -dx;
-      lanes.forEach((tokens, i) => {
-        const p = (f: number, r: number): Point2 => [at![0] + dx * (f - ARROW) + rx * (mids[i] + r), at![1] + dy * (f - ARROW) + ry * (mids[i] + r)];
-        const want = new Set(tokens.split(';').map(t => t.trim()));
-        const through = want.has('through'), sides = [...want].flatMap(t => t === 'left' ? [-1] : t === 'right' ? [1] : t === 'slight_left' ? [-.5] : t === 'slight_right' ? [.5] : []);
-        if (!through && !sides.length) return;
-        const fork = ARROW * 0.5, shaft = through ? ARROW - HEAD_LONG : fork + SHAFT;
-        out.push([[p(0, -SHAFT / 2), p(0, SHAFT / 2), p(shaft, SHAFT / 2), p(shaft, -SHAFT / 2)]]);
-        if (through) out.push([[p(shaft, -HEAD / 2), p(shaft, HEAD / 2), p(ARROW, 0)]]);
-        for (const s of sides) {
-          // A branch out of the shaft, bent to the side, its head pointing on that way.
-          const a = Math.abs(s) < 1 ? 0.45 : 1.0, ux = Math.sin(a) * Math.sign(s), uf = Math.cos(a);
-          const f0 = fork, l = 1.1, f1 = f0 + uf * l, r1 = ux * l;
-          const nx = -uf, nf = ux; // across the branch
-          const w = SHAFT / 2, hw = HEAD / 2;
-          out.push([[p(f0 - nf * w, -nx * w), p(f1 - nf * w, r1 - nx * w), p(f1 + nf * w, r1 + nx * w), p(f0 + nf * w, nx * w)]]);
-          out.push([[p(f1 - nf * hw, r1 - nx * hw), p(f1 + uf * 1.0, r1 + ux * 1.0), p(f1 + nf * hw, r1 + nx * hw)]]);
-        }
-      });
-    }
-  }
-  return out;
 }
 
 // The parts of an edge line of road `own` that lie on no other road's lanes: off every
