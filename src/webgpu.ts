@@ -24,7 +24,7 @@ import type { RasterGroundInput } from './shading.ts';
 import {
   type N, follow, uDirt, uWet, uSnow, uStreetSnow, uRain, uCut, uDig, timeOf, followColor, followVec, addPort, hash12, hash32, vnoise, fbm, fbm2, detail, blocks, stones, ports, skyAmbient,
 } from './webgpu/common.ts';
-import { lampLight, uLampOn } from './webgpu/lamps.ts';
+import { lampLight, paleLit, uLampOn } from './webgpu/lamps.ts';
 import { wearNode } from './webgpu/wear.ts';
 import { MIRROR, MIRROR_BRIGHT, MIRROR_K, MIRROR_MAP, MIRROR_MATRIX } from './mirror.ts';
 import './webgpu/buildings.ts';
@@ -933,7 +933,7 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
       const l = day ? vec3(0) : lampLight(slope ? positionWorld.add(vec3(slope.x, 0, slope.y).mul(6)) : positionWorld, normalView).toVar();
       const sky = !isWater && !sheltered && !day ? mirrorOf(g.a, timeOf(time)) : uSkyRef;
       const e: N = day ? uSkyRef.mul(g.a).toVar()
-        : g.rgb.mul(l).add(sky.add(l.mul(smoothstep(LAMP_MIRROR[0], LAMP_MIRROR[1], dot(l, vec3(0.3, 0.59, 0.11))).mul(0.85))).mul(g.a)).toVar();
+        : paleLit(g.rgb, l).add(sky.add(l.mul(smoothstep(LAMP_MIRROR[0], LAMP_MIRROR[1], dot(l, vec3(0.3, 0.59, 0.11))).mul(0.85))).mul(g.a)).toVar();
       // Seen at a slant (from the street), wet ground mirrors far more than from above: the
       // sky low over the far end of the street, on what is wet enough to shine.
       if (!isWater && !sheltered) {

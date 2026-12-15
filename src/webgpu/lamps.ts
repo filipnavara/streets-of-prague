@@ -181,6 +181,15 @@ function closeShade(w: N, n: N | null) {
 // lit ground it gets no lamplight (m; a doorstep or a low plinth below that still does).
 const ROOF = { facing: [0.34, 0.57], over: [1.2, 2.2] };
 const WALL_MOST = 0.85; // the most lamplight a wall takes (its roll-off's ceiling)
+// Snow (and anything else nearly white) right under a lamp gave back two or three times
+// what the frame can show: the pavement burnt out to a blank sheet. What a pale surface
+// gives back rolls off towards PALE_MOST; ordinary paving, asphalt and grass are untouched.
+const PALE = [0.45, 0.75], PALE_MOST = 0.9;
+export const paleLit = (albedo: N, light: N) => {
+  const lit: N = albedo.mul(light).toVar();
+  const pale = smoothstep(PALE[0], PALE[1], dot(albedo, LUMA));
+  return lit.div(dot(lit, LUMA).div(PALE_MOST).mul(pale).add(1));
+};
 
 // The lamps' light at a point in the world (0 by day and off the map); with a normal,
 // what faces up and is well above the lamp gets none (lampLightOn).
@@ -296,7 +305,7 @@ export function lampLit(node: N, world: N = positionWorld, roofs = false, tall =
     const wall: N = smoothstep(0.3, 0.7, dot(normalView, cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz)).oneMinus();
     if (tall) light.divAssign(dot(light, LUMA).div(TALL.most).add(1)); // (its ceiling, whichever way a face looks)
     else light.divAssign(dot(light, LUMA).div(WALL_MOST).mul(wall).add(1));
-    e.addAssign(diffuseColor.rgb.mul(light));
+    e.addAssign(paleLit(diffuseColor.rgb, light));
     return e;
   })();
   byWorld.set(world, graph);
