@@ -1,0 +1,247 @@
+// The city's Christmas trees, up with the garlands from Advent to Epiphany (Season.festive):
+// a tall spruce on the Old Town Square, as one is put up there every year, with strings of
+// warm lights from the top down, red and gold baubles, a star, and a board fence round its
+// foot. The tree's boughs are cards with the needle picture of the street trees' atlas
+// (public/street-trees.webp); a dark core keeps the sky from showing through.
+//
+// Where exactly a tree stands and how tall it is are estimates: the city moves it a little
+// from year to year. Built with the tile it stands in; shown or hidden every frame
+// (showChristmasTrees), and solid while it stands (stampChristmasTree).
+import * as THREE from 'three';
+import proj4 from 'proj4';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { rng, type Grid } from './map/geo.ts';
+import type { TreeTrunk } from './contracts.ts';
+
+// [longitude, latitude] and height in metres.
+const TREES: { name: string; at: [number, number]; height: number }[] = [
+  { name: 'Staroměstské náměstí', at: [14.42154, 50.08742], height: 22 },
+];
+export interface ChristmasTree { name: string; x: number; y: number; height: number }
+
+const LOWEST = 2.3;           // where the boughs begin, above the stand
+const SPREAD = .19;           // the lowest boughs' reach, of the tree's height
+export const FENCE = 3.9;     // the fence round the foot: its radius…
+const FENCE_H = 1.05;         // …and height
+const DAY = new THREE.Color('#b8b09c'), NIGHT = new THREE.Color('#ffd28a').multiplyScalar(2.4);
+const GLOW = new THREE.Color('#b9a558');
+const POOL = 15;              // how far the lights' glow reaches over the paving
+
+const shown = new Set<THREE.Mesh>();
+const lit = new Set<THREE.MeshBasicMaterial>();
+const pools = new Set<THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>>();
+const needles = new Set<THREE.MeshLambertMaterial>();
+let atlas: THREE.Texture | null = null;
+
+export function placeChristmasTrees([w0, s0, e0, n0]: [number, number, number, number]): ChristmasTree[] {
+  const local = `+proj=tmerc +lat_0=${(s0 + n0) / 2} +lon_0=${(w0 + e0) / 2} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m`;
+  return TREES.filter(({ at: [lon, lat] }) => lon > w0 && lon < e0 && lat > s0 && lat < n0).map(({ name, at, height }) => {
+    const [x, y] = proj4('EPSG:4326', local, at) as [number, number];
+    return { name, x, y, height };
+  });
+}
+
+// How far the boughs reach at a height.
+const reachAt = (y: number, H: number) => SPREAD * H * Math.max(0, (H - y) / (H - LOWEST)) ** .85;
+
+function boughs(H: number, r: () => number) {
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
+  const green = new THREE.Color();
+  // A card from `a` along `dir`, `width` across `side`, lit as if it faced `n`: both faces.
+  const card = (a: THREE.Vector3, dir: THREE.Vector3, side: THREE.Vector3, length: number, width: number, n: THREE.Vector3, shade: number) => {
+    const first = pos.length / 3, flip = r() < .5 ? 1 : -1;
+    green.setRGB(.27 + .05 * r(), .45 + .07 * r(), .28 + .04 * r(), THREE.SRGBColorSpace).multiplyScalar(shade);
+    for (const v of [0, 1]) for (const u of [-1, 1]) {
+      const p = a.clone().addScaledVector(dir, v * length).addScaledVector(side, u * width * .5);
+      pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z);
+      uv.push(5 / 6 + flip * u * (1 / 6 - .004), v);
+      // (Lighter towards the tip, where this year's growth is.)
+      col.push(green.r * (.8 + .3 * v), green.g * (.8 + .3 * v), green.b * (.8 + .3 * v));
+    }
+    idx.push(first, first + 1, first + 3, first, first + 3, first + 2, first, first + 3, first + 1, first, first + 2, first + 3);
+  };
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let y = LOWEST; y < H - .5; y += .5) {
+    const t = (y - LOWEST) / (H - LOWEST), R = reachAt(y, H);
+    const count = Math.max(5, Math.round(R * 4.8)), turn = r() * Math.PI * 2;
+    // The lower boughs hang, the upper ones reach up; every tip turns up a little.
+    const droop = .32 - .65 * t;
+    for (let j = 0; j < count; j++) {
+      const angle = turn + (j + (r() - .5) * .5) / count * Math.PI * 2, y0 = y + (r() - .5) * .3, reach = R * (.9 + .2 * r());
+      const out = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)), across = new THREE.Vector3(-out.z, 0, out.x);
+      const at = (d: number) => out.clone().multiplyScalar(d).setY(y0 - droop * d + .14 * reach * (d / reach) ** 2.4);
+      const n = Math.max(1, Math.ceil(reach / .95)), seg = reach / n;
+      for (let k = 0; k < n; k++) {
+        const d0 = Math.max(0, k * seg - .3), d1 = Math.min(reach, (k + 1) * seg + .3);
+        const a = at(d0), dir = at(d1).sub(a), length = dir.length();
+        dir.normalize();
+        const side = across.clone().applyAxisAngle(dir, (r() - .5) * .5);
+        card(a, dir, side, length, Math.min(1.15, length * .95), up.clone().multiplyScalar(.8).addScaledVector(out, .6), .5 + .5 * (d1 / reach) ** 1.5);
+      }
+      // The sprays that hang from the bough: they are what is seen from the side.
+      for (let d = reach; d > .5; d -= .6 + .25 * r()) {
+        const a = at(d).addScaledVector(out, -.15), dir = out.clone().multiplyScalar(.3 + .25 * r()).setY(-1).normalize();
+        const side = across.clone().applyAxisAngle(up, (r() - .5) * .7), length = Math.min(1.05, .55 + .4 * r() + .08 * R);
+        card(a, dir, side, length, length * (.95 + .2 * r()), out.clone().multiplyScalar(.85).addScaledVector(up, .5), (.42 + .58 * (d / reach) ** 1.5) * (.9 + .2 * r()));
+      }
+    }
+  }
+  // The leader.
+  card(new THREE.Vector3(0, H - 1.5, 0), up, new THREE.Vector3(1, 0, 0), 1.5, .9, new THREE.Vector3(0, .5, .86), 1);
+  card(new THREE.Vector3(0, H - 1.5, 0), up, new THREE.Vector3(0, 0, 1), 1.5, .9, new THREE.Vector3(.86, .5, 0), 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+const painted = (g: THREE.BufferGeometry, colour: string, shade = 1) => {
+  const c = new THREE.Color(colour).multiplyScalar(shade), flat = g.index ? g.toNonIndexed() : g, n = flat.getAttribute('position').count;
+  if (flat !== g) g.dispose();
+  flat.deleteAttribute('uv');
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  flat.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return flat;
+};
+
+// The trunk, the dark core inside the boughs, the fence and the baubles.
+function solids(H: number, r: () => number) {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(painted(new THREE.CylinderGeometry(.05, .3, H - 1, 8, 1, true).translate(0, (H - 1) / 2, 0), '#4b3b2e'));
+  // The core: a cone a little over half as wide as the boughs reach.
+  const profile: THREE.Vector2[] = [];
+  for (let k = 0; k <= 8; k++) { const y = LOWEST + .4 + (H - LOWEST - 1.6) * k / 8; profile.push(new THREE.Vector2(Math.max(.05, reachAt(y, H) * .56), y)); }
+  parts.push(painted(new THREE.LatheGeometry(profile, 10), '#15261a'));
+  // The fence: eight panels of upright boards between posts, with a rail on top.
+  const sides = 8, half = FENCE * Math.tan(Math.PI / sides);
+  for (let i = 0; i < sides; i++) {
+    const a = (i + .5) / sides * Math.PI * 2;
+    const place = (g: THREE.BufferGeometry, along: number, y: number, outwards = 0) =>
+      g.translate(along, y, FENCE + outwards).rotateY(a);
+    for (let b = 0; b < 12; b++) {
+      const w = half * 2 / 12;
+      parts.push(painted(place(new THREE.BoxGeometry(w - .015, FENCE_H - .08, .03), -half + (b + .5) * w, (FENCE_H - .08) / 2 + .04), '#8a6a45', .82 + .3 * r()));
+    }
+    parts.push(painted(place(new THREE.BoxGeometry(half * 2 + .08, .06, .09), 0, FENCE_H), '#6f5436'));
+    parts.push(painted(place(new THREE.BoxGeometry(.1, FENCE_H + .08, .1), half, (FENCE_H + .08) / 2), '#5e4730'));
+  }
+  // Baubles hang under the tips of the boughs.
+  for (let i = 0; i < 170; i++) {
+    const y = LOWEST - .2 + (H - LOWEST - 2.4) * r() ** 1.25, a = r() * Math.PI * 2, d = reachAt(y + .5, H) * (.86 + .1 * r()) + .12;
+    parts.push(painted(new THREE.IcosahedronGeometry(.105 + .03 * r(), 1).translate(Math.cos(a) * d, y, Math.sin(a) * d), i % 3 ? '#b0171c' : '#c99a2a'));
+  }
+  const g = mergeGeometries(parts);
+  parts.forEach(p => p.dispose());
+  return g;
+}
+
+// The strings of lights from the top down, and the star.
+function lights(H: number, r: () => number) {
+  const parts: THREE.BufferGeometry[] = [];
+  const strings = 30;
+  for (let s = 0; s < strings; s++) {
+    const a0 = (s + r() * .4) / strings * Math.PI * 2, wander = (r() - .5) * .5;
+    for (let y = H - 1.1 - r() * .3; y > LOWEST - .5; y -= .34) {
+      const a = a0 + wander * (H - y) / H + .05 * Math.sin(y * 2.1 + s), d = reachAt(y + .45, H) * .97 + .1;
+      parts.push(new THREE.OctahedronGeometry(.042).translate(Math.cos(a) * d, y, Math.sin(a) * d));
+    }
+  }
+  // The star: five points, a hand thick, on a spike above the leader; two of them crossed,
+  // so that it shows from every side of the square.
+  const star = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + i * Math.PI / 5, d = i % 2 ? .24 : .58;
+    star[i ? 'lineTo' : 'moveTo'](Math.cos(a) * d, Math.sin(a) * d);
+  }
+  for (const turn of [0, Math.PI / 2]) {
+    const body = new THREE.ExtrudeGeometry(star, { depth: .1, bevelEnabled: false }).translate(0, H + .5, -.05).rotateY(turn);
+    parts.push(body.index ? body.toNonIndexed() : body);
+  }
+  parts.push(new THREE.CylinderGeometry(.02, .03, .5, 5).translate(0, H + .05, 0).toNonIndexed());
+  for (const p of parts) { p.deleteAttribute('uv'); p.deleteAttribute('normal'); }
+  const g = mergeGeometries(parts);
+  parts.forEach(p => p.dispose());
+  g.computeVertexNormals();
+  return g;
+}
+
+// The glow of the lights on the paving round the tree: a sheet on the ground, brightest by
+// the fence and gone POOL metres out, added to what is under it.
+function pool(tree: ChristmasTree, ground: (x: number, y: number) => number) {
+  const pos: number[] = [], col: number[] = [], idx: number[] = [];
+  const rings = 7, around = 40;
+  for (let i = 0; i <= rings; i++) {
+    const d = FENCE - .6 + (POOL - FENCE + .6) * i / rings, fall = (1 - i / rings) ** 2 * (i ? 1 : .5);
+    for (let j = 0; j < around; j++) {
+      const a = j / around * Math.PI * 2, x = tree.x + Math.cos(a) * d, y = tree.y + Math.sin(a) * d;
+      pos.push(x, ground(x, y) + .05, -y); col.push(fall, fall * .66, fall * .3);
+      if (i) {
+        const b = i * around + j, c = i * around + (j + 1) % around;
+        idx.push(b - around, c - around, b, b, c - around, c);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, color: 0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+    side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  mesh.renderOrder = 3;
+  return mesh;
+}
+
+// The tree's meshes, standing on the ground (`ground`: its height in metres at a point).
+export function christmasTree(tree: ChristmasTree, ground: (x: number, y: number) => number) {
+  const r = rng(Math.round(tree.x * 7 + tree.y * 13) >>> 0 || 1), H = tree.height;
+  if (!atlas) {
+    atlas = new THREE.TextureLoader().load('street-trees.webp');
+    atlas.colorSpace = THREE.SRGBColorSpace;
+    atlas.anisotropy = 4;
+  }
+  const foliage = new THREE.Mesh(boughs(H, r), new THREE.MeshLambertMaterial({ map: atlas, emissiveMap: atlas, emissive: 0, alphaTest: .32, vertexColors: true }));
+  const solid = new THREE.Mesh(solids(H, r), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const bulbs = new THREE.Mesh(lights(H, r), new THREE.MeshBasicMaterial({ color: DAY }));
+  const glow = pool(tree, ground), meshes: THREE.Mesh[] = [foliage, solid, bulbs, glow];
+  const on = () => { lit.add(bulbs.material); needles.add(foliage.material); pools.add(glow); for (const m of meshes) shown.add(m); };
+  const off = () => { lit.delete(bulbs.material); needles.delete(foliage.material); pools.delete(glow); for (const m of meshes) shown.delete(m); };
+  for (const m of meshes) {
+    m.name = 'Christmas tree'; m.visible = false;
+    if (m !== glow) m.position.set(tree.x, ground(tree.x, tree.y), -tree.y);
+    m.updateMatrixWorld();
+    m.castShadow = m.receiveShadow = m === foliage || m === solid;
+    // (A tile taken down and drawn again takes its tree out and puts it back.)
+    m.addEventListener('removed', off);
+    m.addEventListener('added', on);
+  }
+  on();
+  return meshes;
+}
+
+// The fence and what is inside it are solid: the tile's cells under them, each with the
+// tree as its trunk (as a street tree's cells have theirs).
+export function stampChristmasTree(tree: ChristmasTree, grid: Grid, trunks: Map<number, TreeTrunk>) {
+  const trunk = { x: tree.x, y: tree.y, radius: FENCE + .1 };
+  const step = .5 / grid.res;
+  for (let dy = -FENCE; dy <= FENCE; dy += step) for (let dx = -FENCE; dx <= FENCE; dx += step) {
+    if (Math.hypot(dx, dy) > FENCE) continue;
+    const cell = grid.indexAt(tree.x + dx, tree.y + dy);
+    if (cell < 0) continue;
+    grid.cells[cell] = 255;
+    trunks.set(cell, trunk);
+  }
+}
+
+// Every frame: up in the festive season; after dark the lights glow and warm the needles
+// round them (`night`: 0 by day, 1 at night).
+export function showChristmasTrees(festive: boolean, night: number) {
+  const dark = Math.min(1, night * 3);
+  for (const m of lit) m.color.copy(DAY).lerp(NIGHT, dark);
+  for (const m of needles) m.emissive.copy(GLOW).multiplyScalar(.05 * dark);
+  for (const m of pools) m.material.color.setScalar(.13 * dark);
+  for (const m of shown) m.visible = festive && (!pools.has(m as never) || dark > 0);
+}

@@ -29,6 +29,7 @@ import { bankGrid, bankMount, fitTerrain, fittedHeight, repairWallGaps, portalRo
 import { buildTin, decodeTin, tinGrid, tinNearSteps, tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
 import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRasterEnabled, SEASON, WINDOWS } from './shading.ts';
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
+import { christmasTree, placeChristmasTrees, showChristmasTrees, stampChristmasTree, type ChristmasTree } from './christmasTree.ts';
 import { loadFacadeAtlas } from './facades.ts';
 import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
@@ -710,6 +711,8 @@ export class TileWorld {
   bare: Set<string>; leveled: boolean; structures: Set<string>;
   // Charles Bridge's piers and statues (statues.ts).
   charles: Bridge;
+  // The Christmas trees on the squares (christmasTree.ts).
+  christmasTrees: ChristmasTree[] = [];
   loaded: Map<string, Tile>; byIndex: Map<number, Tile>;
   // Goes up whenever a tile's heights or levels come or go (see insert and drop), so a
   // height worked out from the loaded tiles can be kept until then (CarPool.render).
@@ -870,6 +873,7 @@ export class TileWorld {
     this.leveled = !!index.terrain?.structures;
     // Charles Bridge's piers and statues (?nostatues: the deck as the map has it, to compare).
     this.charles = query.has('nostatues') ? NO_BRIDGE : placeBridge(index.bbox_wgs84);
+    this.christmasTrees = placeChristmasTrees(index.bbox_wgs84);
     if (this.charles.bounds && this.charles.archFrame) {
       this.arches = new BridgeArches(scene, this.charles.bounds, this.charles.archFrame, index.iprRef ?? 180);
     }
@@ -1683,6 +1687,7 @@ export class TileWorld {
     this.turns.shift()?.();
     this.street = !!view;
     showChristmasLights(SEASON.value.w > .5, WINDOWS.value);
+    showChristmasTrees(SEASON.value.w > .5, WINDOWS.value);
     lightSigns(WINDOWS.value);
     for (let n = 0; n < 6 && this.reveal.length; n++) this.reveal.shift()!.visible = true;
     const far = view ? FAR_GROUND.value : 0;
@@ -2281,10 +2286,15 @@ export class TileWorld {
     if (sliced) { ms.parkingWait = ms.parking - Math.round(busy); ms.parking = Math.round(busy); }
     for (const c of cars) c.level = 0; // (nobody parks on a bridge or in a tunnel)
     const handrails = underpass ? bridgeStairRails(underpass, this.ref) : null;
+    // A Christmas tree on this tile's square: solid if the tile is built in the weeks it stands.
+    const firs = this.christmasTrees.filter((c) => inside(c.x, c.y)).flatMap((c) => {
+      if (SEASON.value.w > .5) stampChristmasTree(c, grid, land.trunkCells);
+      return christmasTree(c, hAt);
+    });
     const stairwells = stationStairwells(own, shade?.sample, this.ref);
     Object.assign(tile, {
       trunkCells: land.trunkCells, cars,
-      fixtures: [walls, ...(handrails ? [handrails] : []), fenceRows.fence, fenceRows.hedge, fenceRows.rail, fenceRows.railing, fenceRows.chain, ...(sheds ? [sheds] : []), ...wires, ...lights, ...statues, ...stairwells],
+      fixtures: [walls, ...(handrails ? [handrails] : []), fenceRows.fence, fenceRows.hedge, fenceRows.rail, fenceRows.railing, fenceRows.chain, ...(sheds ? [sheds] : []), ...wires, ...lights, ...firs, ...statues, ...stairwells],
       ticketMachines: land.furniture.spots.filter(p => p.kind === KIND.ticketMachine || p.kind === KIND.touchTicketMachine),
       poles, fences: fenceSections, furniture, signs, directions,
     } satisfies Partial<Tile>);
