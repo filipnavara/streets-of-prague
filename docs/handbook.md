@@ -2585,6 +2585,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   `uv run --project pipeline python assets/old-town-square/<side>/build.py`
   with `north`, `east`, `south` or `west`. Each builder writes its meshes to
   `public/old-town-square/` and its own geographic placement file.
+  At Anděl, Zlatý Anděl faces the tram junction and Nový Smíchov runs north
+  along the block behind Plzeňská. Around Karlovo náměstí, Charles Square Center,
+  Novoměstská radnice and the Church of St Ignatius have custom exteriors.
+  Rebuild these five models and their placement records from IPR sheets
+  `BD3_Prah_7-1.gml` and `BD3_Prah_7-2.gml` with
+  `uv run --project pipeline python assets/city-landmarks/andel_karlovo.py`.
   At Emauzy on Slovany, the church and its gilded concrete spires load beside the
   surveyed cloister. Rebuild the church alone with
   `uv run --project pipeline python assets/city-landmarks/emauzy_church.py`.

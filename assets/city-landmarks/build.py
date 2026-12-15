@@ -55,9 +55,11 @@ import sacred_heart
 import svaty_prokop
 import vysehrad
 import zbraslav
+import andel_karlovo
 
 # Horizontal axes follow the façades. Origins are in the full-city tile projection.
 SITES = [
+    *andel_karlovo.SITES,
     ("zizkov", "Žižkov Television Tower", "6-2", [95923], (-1034.965, 2378.725), 0, 253.706),
     ("prumyslovy-palac", "Průmyslový palác", "6-0", [45845, 46428], (-2557.55, 5219.87), 24.093, 190.604),
     ("podolska-vodarna", "Podolská vodárna", "7-3", [136116, 133575], (-3277.10, -349.57), 79.856, 193.463),
@@ -89,6 +91,7 @@ SITES = [
     vinohradska_vodarenska_vez.SITE,
 ]
 DESIGNS = {module.SITE[0]: module for module in (chodovska_tvrz, hotel, sacred_heart, ambrozova, hvezda, ludmila)}
+DESIGNS.update({site[0]: andel_karlovo for site in andel_karlovo.SITES})
 DESIGNS[branicky_pivovar.SITE[0]] = branicky_pivovar
 DESIGNS[hvezda_rink.SITE[0]] = hvezda_rink
 DESIGNS[invalidovna.SITE[0]] = invalidovna
