@@ -1,6 +1,4 @@
-import { fitStrahovGrades } from './map/strahovGrades.ts';
-import { fitHrebenkyBend } from './map/hrebenky.ts';
-import { fitHoleckova, fitHoleckovaKerb } from './map/holeckova.ts';
+import { stairPortals } from './map/stairPortal.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
@@ -10,7 +8,7 @@ import { landingCanopy, motolFootbridge, pathLandings, landingCrossers, withLand
 import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
 import { footSurfaces, frontagePaving, type Footing } from './map/footing.ts';
-import { withoutWalkwayDeck } from './map/strahovWalkway.ts';
+import { enclosedWalkways, type ShellLift } from './map/enclosedWalkway.ts';
 import { liningMesh, passageView } from './passageMaterial.ts';
 import { reachPassages, type OpenPassage } from './map/passageOpenings.ts';
 import { StreetFacades } from './streetFacades.ts';
@@ -112,6 +110,7 @@ interface TileSource {
   ground: HeightGrid | null; levels: LevelInput[] | null; masks: LevelMask[];
   marks: Landmark[]; hide: Point2[][][];
   // IPR's buildings as fetched, until a worker has taken them (then they're fetched again).
+  lifts?: ShellLift[];
   withIpr: boolean; ipr: ArrayBuffer | null;
   extrude: (TileJSON['buildings'][number] & { base: number })[];
   crossingInfo?: import('./crossingInfo.ts').CrossingRecord[];
@@ -1063,7 +1062,7 @@ export class TileWorld {
       const [x0, y0, x1, y1] = t.box;
       if (x < x0 - r || x > x1 + r || y < y0 - r || y > y1 + r || !t.sample) continue;
       for (const e of stepEdges(t.source.t.terraces, t.source.t.areas.water ?? [], t.sample, t.box, t.crossers,
-        (w, cx, cy, drop, dx, dy) => { if (Math.hypot(cx - x, cy - y) <= r) crossings.push({ x: cx, y: cy, dx, dy, drop, hw: w.hw ?? '' }); })) {
+        (w, cx, cy, drop, dx, dy) => { if (Math.hypot(cx - x, cy - y) <= r) crossings.push({ x: cx, y: cy, dx, dy, drop, hw: w.hw ?? '' }); }, t.source.ground?.tin?.fit?.stairPortals)) {
         if (Math.hypot((e.a[0] + e.b[0]) / 2 - x, (e.a[1] + e.b[1]) / 2 - y) <= r) edges.push(e);
       }
     }
@@ -2003,7 +2002,10 @@ export class TileWorld {
     const around = shared ? (di: number, dj: number) => this.byIndex.get((t.i + di) * 65536 + t.j + dj)?.relief?.hm ?? null : null;
     const shade = height && terrain ? relief(height, bare, t.box, terrain.n, terrain.step, this.ref, around, t.terraces, terrain.unit, this.stepLines ? t.stepLines : undefined) : null;
     const heights = levels && terrain ? decodeLevels(levels, terrain.n, t.structures?.length ?? 0, this.ref) : [];
-    t = fitHoleckova(withoutWalkwayDeck(t, heights));
+    let lifts: ShellLift[] | undefined;
+    if (ipr && shade && this.index.iprRef != null && heights.length) {
+      ({ tile: t, lifts } = enclosedWalkways(t, heights, ipr, shade.sample));
+    }
     let tin: TinMesh | null = null;
     if (shade && this.tins && (await this.tins).has(k)) {
       const file = this.tinJson ? await fetch(dataUrl(this.area, `tin/${k}.json`)).then((r) => (r.ok ? r.json() as Promise<TinFile> : null))
@@ -2013,11 +2015,14 @@ export class TileWorld {
         tin = buildTin(file);
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
         repairWallGaps(tin, t, sample, this.ref);
-        fitHoleckovaKerb(tin);
-        fitHrebenkyBend(tin);
-        fitStrahovGrades(tin);
+        // Fitting can replace individual slab outlines. Keep the cached
+        // survey intact for the next detail level or visit to this tile.
+        if (t.structures?.length) t = { ...t, structures: t.structures.map(s => ({ ...s, polys: s.polys.slice() })) };
+        const stairs = stairPortals(t, tin, heights, sample, this.ref);
+        t = stairs.tile;
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
+        if (stairs.portals.length) tin.fit.stairPortals = stairs.portals;
         if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };
         if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
         if (tin.fit.portals.length || tin.fit.deckJoints?.length) {
@@ -2241,7 +2246,7 @@ export class TileWorld {
     const bounds: Bounds = [geo.minX, geo.minY, geo.maxX, geo.maxY];
     const source: TileSource = {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
-      withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, crossingInfo, parkingZones,
+      lifts, withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, crossingInfo, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
       arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
@@ -2476,6 +2481,10 @@ export class TileWorld {
     if (s.withIpr && !buffer) {
       buffer = await this.binary(k, 'ipr');
       validateTileBinary('ipr', buffer, { key: k, url: this.binaryUrl(k, 'ipr'), n: this.index.terrain?.n, tile: t });
+    }
+    if (buffer && s.lifts?.length) {
+      const positions = new Int16Array(buffer, 8, new DataView(buffer).getUint32(0, true)*9);
+      for (const { feet, height } of s.lifts) for (const i of feet) positions[i] = height;
     }
     const station = this.stationTracks ? (await this.stationTracks)?.[k] : undefined;
     return Promise.all([

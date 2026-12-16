@@ -4,7 +4,6 @@ import { gradeBoxes, withMagistrala } from './magistrala.ts';
 import { withLandings } from './map/pathBridges.ts';
 import { withBridgeWalk } from './map/bridgeWalk.ts';
 import { openPassages } from './map/passageOpenings.ts';
-import { raiseStrahovWalkway } from './map/strahovWalkway.ts';
 import { passageLining } from './map/passageLining.ts';
 import { buildStreetWall, packStreetWalls } from './map/streetFacade.ts';
 // Builds a tile off the main thread, which then only turns the arrays into meshes:
@@ -246,7 +245,6 @@ function ipr({ buffer, box: [x0, y0], absolute, ground, bbox, hide, clutter, foo
       col[i] = c.r * k; col[i + 1] = c.g * k; col[i + 2] = c.b * k;
     }
   }
-  if (absolute && ground) raiseStrahovWalkway(pos, ground.box);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.computeVertexNormals();
@@ -438,7 +436,7 @@ function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['
 
 function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
   const geo = new Geo(data);
-  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers) : [];
+  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers, null, ground.tin?.fit?.stairPortals) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
@@ -456,7 +454,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     return r;
   };
   const trees = treeInstances(geo, hAt, room);
-  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
+  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers, null, ground.tin?.fit?.stairPortals) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   // (No parapet up through a low deck over a step: underDecks.)
   const overSteps = edges.length ? structures.flatMap((s, i) => {
