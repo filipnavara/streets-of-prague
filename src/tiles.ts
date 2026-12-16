@@ -1,3 +1,4 @@
+import { fitStrahovGrades } from './map/strahovGrades.ts';
 import { fitHrebenkyBend } from './map/hrebenky.ts';
 import { fitHoleckova, fitHoleckovaKerb } from './map/holeckova.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
@@ -2008,6 +2009,7 @@ export class TileWorld {
         repairWallGaps(tin, t, sample, this.ref);
         fitHoleckovaKerb(tin);
         fitHrebenkyBend(tin);
+        fitStrahovGrades(tin);
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };

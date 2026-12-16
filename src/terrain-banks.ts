@@ -1162,7 +1162,14 @@ function motoristicka(tile: Tile, box: TinMesh['box'], levels: Float32Array[], r
       if (!profile.every(z => top - z > 3 && top - z < 6) || Math.abs(profile[0] - profile[1]) > 1) continue;
       // The old slab is only the width of one lane. Carry the entire
       // measured carriageway around the bend, including both shoulders.
-      const ring = [...offsetLine(way.pts, right), ...offsetLine(way.pts, -left).reverse()];
+      // The downhill end of the mapped way stops over the retaining
+      // lip. Continue along its tangent to meet intact asphalt.
+      const centre = way.pts.slice();
+      const last = centre.at(-1)!, prev = centre.at(-2)!;
+      const ex = last[0] - prev[0], ey = last[1] - prev[1];
+      const scale = 2.4 / (Math.hypot(ex, ey) || 1);
+      centre.push([last[0] + ex * scale, last[1] + ey * scale]);
+      const ring = [...offsetLine(centre, right), ...offsetLine(centre, -left).reverse()];
       slab.polys[index] = [ring];
       return { x: x - 10 * dx, y: y - 10 * dy, dx, dy, length: 20, half: 1.8, level: 0,
         profile, top, deck: way.level, before: 3, after: 3 };
