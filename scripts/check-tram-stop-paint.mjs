@@ -16,7 +16,7 @@ assert.ok(paint.length > 40, `the line, the zigzag and the words (${paint.length
 assert.equal(area.length, 1, 'one lane kept clear of other paint');
 for (const [ring] of paint) for (const [x, y] of ring) {
   assert.ok(x <= .5 && x >= -60, `behind the stop (${x.toFixed(2)})`);
-  assert.ok(y <= -1.2 && y >= -5.8, `in the lane, short of the kerb (${y.toFixed(2)})`);
+  assert.ok(y <= -1.2 && y >= -6.2, `in the lane, up to the kerb (${y.toFixed(2)})`);
 }
 
 // Pieces belong to the tile their middle is in: two tiles split it between them.

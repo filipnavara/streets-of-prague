@@ -31,7 +31,7 @@ export function tramHalts(lines: { pts: Point2[]; stops: [number, string, string
 
 const LINE_AT = 1.5; // m from the track's middle: the line between the tram and the lane
 const LINE = .15, ZIG = .2; // m: the line's and the zigzag's width
-const KERB_GAP = .4; // m: the zigzag's points this far short of the kerb
+const KERB_GAP = -.05; // m: the zigzag's points and the frames' far side this far in from the kerb (out: up under its stone)
 const LANE = [2.5, 6]; // m: the lane between the line and the kerb, at least and at most
 const ZONE = [20, 52]; // m: the zigzag's length behind the stop, at least and at most
 const PEAK = 11; // m: about this far from one point of the zigzag to the next
@@ -100,6 +100,7 @@ export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads
       let d = 1.1;
       while (d < LINE_AT + LANE[1] + .25 && free(at(s, d + .5))) d += .5;
       if (free(at(s, d + .25))) d += .25;
+      for (let k = 0; k < 4 && free(at(s, d + .05)); k++) d += .05;
       return d - LINE_AT >= LANE[0] && d - LINE_AT <= LANE[1] && !near(at(s, (d + LINE_AT) / 2), 1.6, others) ? d : null;
     };
     if (kerb(-BEHIND - BOX / 2) == null) continue;
