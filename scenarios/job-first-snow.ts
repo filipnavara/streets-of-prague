@@ -52,10 +52,10 @@ export default {
       await t.go([50.07617, 14.39881], { heading: 48 });
       await t.frames(55);
       await t.go([50.07818, 14.40215], { heading: 48 });
-      const [rx, ry] = t.toLocal([50.078, 14.4076]);
+      const [rx, ry] = t.toLocal([50.078146, 14.408148]);
       const atRiver = () => {
         const end = t.navLine()?.pts.at(-1);
-        return !!end && Math.hypot(end[0] - rx, end[1] - ry) <= 20;
+        return !!end && Math.hypot(end[0] - rx, end[1] - ry) < 5;
       };
       for (let i = 0; i < 80 && !atRiver(); i++) await t.frames(2);
       t.check('last block reaches the delivery radius', atRiver(), t.nav());

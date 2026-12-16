@@ -20,7 +20,7 @@ export function snowRoute(w: MissionWorld): Guide | undefined {
   }
   const line = new Polyline(pts);
   return {
-    line,
+    line, arrival: 20,
     turns: [
       { at: line.cum[5], kind: 'keep-right', onto: null },
       { at: line.cum[9], kind: 'right', onto: 'Atletická' },

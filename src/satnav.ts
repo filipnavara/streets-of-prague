@@ -37,6 +37,7 @@ export interface Way {
   reached: boolean;
 }
 export interface Guide {
+  arrival: number;
   line: Polyline;
   turns: Turn[];
   clear: (x: number, y: number) => boolean;
@@ -199,7 +200,10 @@ function lay(g: DriveGraph, edges: DriveEdge[], s0: number, s1: number, reached:
     put(b.x, b.y, levelOnLane(e, to) ?? 0);
     if (!f) return;
     joins.push(pts.length - 1);
-    for (const [x, y] of junctionCurve(b, f.path.at(trim)).pts) put(x, y, levelOnLane(e, to) ?? 0);
+    // A junction curve can enter a short bridge before the next lane
+    // starts. Sample the deck where it exists and the approach elsewhere.
+    const level = levelOnLane(e, to) || (f.bridge ? levelOnLane(f, trim) : 0) || 0;
+    for (const [x, y] of junctionCurve(b, f.path.at(trim)).pts) put(x, y, level);
     from = trim;
   });
   if (pts.length < 2) { const q = pts[0] ?? [0, 0]; put(q[0] + 0.01, q[1], lv[0] ?? 0); }
@@ -262,8 +266,7 @@ export class Satnav {
   private here = false; // at the job's spot: the job takes over
 
   constructor(scene: THREE.Scene, private g: DriveGraph, private near: (x: number, y: number, r: number) => DriveEdge[],
-    private height: (x: number, y: number, level: number) => number, private pin: Marker, private say: (text: string) => void, private footpaths?: Footpaths,
-    private loaded?: (x: number, y: number) => boolean) {
+    private height: (x: number, y: number, level: number) => number, private pin: Marker, private say: (text: string) => void, private footpaths?: Footpaths) {
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
       map: chevrons(), color: PICKED, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, fog: false,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
@@ -336,7 +339,7 @@ export class Satnav {
     if (walking !== this.walking) this.drop();
     this.walking = walking;
     this.driving = !!car;
-    const arrive = walking ? 7 : ARRIVE;
+    const arrive = walking ? 7 : to?.job && this.guide ? this.guide.arrival : ARRIVE;
     this.toPin = to ? Math.hypot(to.x - me.x, to.y - me.y) : 0;
     const wFoot = this.footWay, end = wFoot?.line.pts.at(-1);
     const atPathEnd = !!wFoot?.nearestPath && !!end && Math.hypot(me.x - end[0], me.y - end[1]) < 2.5 && wFoot.line.length - this.s < 5;
@@ -405,7 +408,10 @@ export class Satnav {
     this.way = custom || route(to);
     // A street in the last loaded tile can be inside the 200 m goal
     // search even when the actual destination street hasn't streamed in.
-    if (this.way?.reached && this.loaded && !this.loaded(to.x, to.y)) this.way.reached = false;
+    if (this.way?.reached && this.guide && !this.goal) {
+      const [x, y] = this.way.line.pts.at(-1)!;
+      if (Math.hypot(x - to.x, y - to.y) > this.guide.arrival) this.way.reached = false;
+    }
     this.planned = { x: to.x, y: to.y };
     this.learnt = this.g.count;
     this.s = this.off = this.age = 0;

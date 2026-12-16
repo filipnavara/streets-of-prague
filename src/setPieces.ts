@@ -159,7 +159,7 @@ export const setPieces: MissionDef[] = [
       const walkway = w.location('Zátopkova', 14.385219, 50.080446);
       return [
         takeCar(lot, { type: 'coupe', paint: '#33539a', goal: pickup, near: pickup, face: walkway }),
-        { guide, ...begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.4076, 50.078) ?? b, 'Reach the river at {name}'), 30, 45), run => {
+        { guide, ...begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.408148, 50.078146) ?? b, 'Reach the river at {name}'), 30, 45), run => {
           const car = run.cargo!, original = car.spec, thaw = w.snow(guide?.clear);
           car.spec = { ...original, weather: 1.65 };
           return () => { car.spec = original; thaw(); };
