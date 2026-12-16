@@ -830,7 +830,7 @@ junctions, and boards or gantries over the lanes before them, show where each wa
 (`docs/traffic-signs.md`).
 A tram stop island (a long, narrow surveyed pavement with the tracks along one side and
 the cars' lane along the other) has a red-and-white keep-right board (Z 4a) on the nose
-the cars come up to, and, where the asphalt in front is clear of crossings, a tapered
+the cars come up to, and, where the carriageway in front (asphalt or setts) is clear of crossings, a tapered
 hatched wedge (V 13a) from the line along the tracks out to the island's kerb
 (`src/tramIslands.ts`; `?noislandboards` leaves the boards out).
 Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
