@@ -58,7 +58,9 @@ export default {
       });
       await t.enter(car);
       await t.wait(1.8, { move: 1 });
-      t.check(sign < 0 ? 'west gate' : 'east gate', sign * (car.x - x) > 11 && y - car.y > 8 && car.damage === 0);
+      const dx = car.x - x, south = y - car.y;
+      t.check(sign < 0 ? 'west gate' : 'east gate', sign * dx > 11 && south > 8 && car.damage === 0,
+        { dx, south, damage: car.damage });
       await t.onFoot();
     }
     await t.go(bend[0], { heading: 90 });

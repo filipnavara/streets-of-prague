@@ -143,7 +143,7 @@ import { isMapIndex } from './contracts.ts';
 import type { MapIndex } from './contracts.ts';
 import type { RawTramLine, TramBody } from './trams.ts';
 import type { MetroLine, MetroTransfer } from './metro.ts';
-import { BikeShare } from './bikeshare.ts';
+import { BikeShare, canParkTwoWheeler } from './bikeshare.ts';
 import { rentalCost } from './pricing.ts';
 import { Wallet, PidRide, TICKET, TICKETS, validity, FINE, CHECK_STOP, CHECK_METRO, kc } from './money.ts';
 import { Inspector } from './inspector.ts';
@@ -1079,6 +1079,14 @@ async function main() {
   };
   scatterPeople(false);
 
+  // Shared bikes at their stations (src/bikeshare.ts), stood there as you come near.
+  const bikeShare = new BikeShare(AREA);
+  const bikeWorld = {
+    loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
+    onRoad: (x: number, y: number) => world.onRoad(x, y),
+    standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
+  };
+
   // Bikes and motorbikes left on the pavements around you, topped up out of sight as you
   // move (far ones go with the rest of the loose cars).
   const parkTwoWheelers = (onlyOffscreen: boolean) => {
@@ -1091,19 +1099,12 @@ async function main() {
       if (onlyOffscreen && !offscreen(x, y)) continue;
       if (loose.some((c) => Math.abs(c.x - x) < 4 && Math.abs(c.y - y) < 4)) continue;
       const c = new Car(seeded() < 0.6 ? 'bike' : 'moto', seeded, x, y, q.ang + (seeded() < 0.5 ? Math.PI : 0));
-      if (!c.worldSamples().every(([sx, sy]) => grid.at(sx, sy) === 0)) continue;
+      if (!canParkTwoWheeler(c, bikeWorld)) continue;
       loose.push(c);
       n++;
     }
   };
   parkTwoWheelers(false);
-  // Shared bikes at their stations (src/bikeshare.ts), stood there as you come near.
-  const bikeShare = new BikeShare(AREA);
-  const bikeWorld = {
-    loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
-    onRoad: (x: number, y: number) => world.onRoad(x, y),
-    standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
-  };
 
   // Busted: out of the car (the police keep it), and a moment before you can move again.
   const stats = { knocked: 0, wrecked: 0, busted: 0, wasted: 0 };

@@ -9,7 +9,7 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.document = { querySelectorAll: () => [], documentElement: {} };
 const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, ws: false } });
 try {
-  const { BikeShare } = await server.ssrLoadModule('/src/bikeshare.ts');
+  const { BikeShare, canParkTwoWheeler } = await server.ssrLoadModule('/src/bikeshare.ts');
   const { Wallet } = await server.ssrLoadModule('/src/money.ts');
   const { rentalCost } = await server.ssrLoadModule('/src/pricing.ts');
   const WEEK = 7 * 86400;
@@ -31,6 +31,15 @@ try {
     try { await run(); checked++; }
     catch (error) { failures.push(`${name}: ${error.message}`); }
   };
+
+  await check('two-wheeler parking keeps the whole vehicle clear of the carriageway', () => {
+    const candidate = { x: 0, y: 0, worldSamples: () => [[-1, 0], [1, 0], [0, .4]] };
+    const open = { free: () => true, onRoad: () => false };
+    assert.ok(canParkTwoWheeler(candidate, open));
+    assert.ok(!canParkTwoWheeler(candidate, { ...open, onRoad: (x, y) => x === 0 && y === 0 }));
+    assert.ok(!canParkTwoWheeler(candidate, { ...open, onRoad: x => x > .8 }));
+    assert.ok(!canParkTwoWheeler(candidate, { ...open, free: (_, y) => y < .3 }));
+  });
 
   await check('rental elapsed time survives multiple weekly clock cycles', async () => {
     const rental = await share(), car = bike(), paid = wallet(100000);
