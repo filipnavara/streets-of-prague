@@ -6,7 +6,7 @@ import { activities, encounters } from './sideJobs.ts';
 import { setPieces } from './setPieces.ts';
 import { tramHeist } from './tramHeist.ts';
 import { t } from './i18n.ts';
-import type { MissionDef, Plan } from './missions.ts';
+import type { MissionDef, MissionWorld, Plan, Spot } from './missions.ts';
 
 // The odd jobs: repeatable work made up from the map, each picking its places when it
 // is offered. Everything about a job is here as data (who offers it, what they say,
@@ -35,6 +35,24 @@ const RATES = {
   // Three sights and back where they started: a tourist pays a fixed price.
   tour: { base: 500, perSight: 150, tip: 200, sights: 3, speed: 5, slack: 180 },
 };
+
+// A named stop may be on a tram platform or inside a pedestrian square.
+// Resolve it once the streets load. Keep a private point so navigation and
+// boarding/alighting agree without moving the shared place for other jobs.
+function taxiMeeting(w: MissionWorld, spot: Spot) {
+  const point = { ...spot };
+  let resolved = false;
+  return () => {
+    if (!resolved && apart(w.me(), spot) < 180) {
+      const kerb = w.passengerKerb(spot.x, spot.y);
+      if (kerb && w.loaded(...kerb)) {
+        [point.x, point.y] = kerb;
+        resolved = true;
+      }
+    }
+    return point;
+  };
+}
 
 // Sights a tourist wants to drive past, [name, lon, lat], each from a street a car can
 // use (the Castle and the Old Town Square from the nearest drivable street).
@@ -129,8 +147,8 @@ export const JOBS: MissionDef[] = [
       return {
         vars: { from: a.name, to: b.name }, pay: tens(r.base + (d * STREETS / 1000) * r.perKm), bonus: r.tip,
         steps: [
-          pickUp(a, { goal: ['Pick up your fare at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 60) }),
-          dropOff(b, { goal: ['Drive your fare to {name}', { name: b.name }], limit: allow(d, r.speed, r.slack) }),
+          pickUp(a, { meeting: taxiMeeting(w, a), goal: ['Pick up your fare at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 60) }),
+          dropOff(b, { meeting: taxiMeeting(w, b), goal: ['Drive your fare to {name}', { name: b.name }], limit: allow(d, r.speed, r.slack) }),
         ],
       };
     },
@@ -217,16 +235,7 @@ export const JOBS: MissionDef[] = [
       const a = pick.spot(me, 100, 450);
       const sights = a ? round(a, w.sights(), r.sights, 2600) : [];
       if (!a || sights.length < r.sights) return null;
-      // Offers can arrive before the streets at the pickup have loaded.
-      // Keep the same meeting point for the return trip.
-      let kerb: typeof a | undefined;
-      const meeting = () => {
-        if (!kerb && apart(w.me(),a)<180) {
-          const at=w.passengerKerb(a.x,a.y);
-          if (at && w.loaded(at[0],at[1])) kerb={name:a.name,x:at[0],y:at[1]};
-        }
-        return kerb ?? a;
-      };
+      const meeting = taxiMeeting(w, a);
       let d = 0, at: { x: number; y: number } = a;
       for (const s of [...sights, a]) { d += apart(at, s); at = s; }
       return {
