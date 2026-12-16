@@ -113,7 +113,9 @@ export function passageLining(
         }
       }
     }
-    return cos > .7;
+    // A diagonal entrance (including the fork at Zátopkova) still crosses
+    // the façade. Only nearly parallel edges can be lining side walls.
+    return cos > .92;
   };
   const pos: number[] = [], colors: number[] = [], uv: number[] = [], finish: number[] = [];
   const portalPosition: number[] = [], portalColor: number[] = [];

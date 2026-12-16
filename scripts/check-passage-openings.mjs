@@ -75,11 +75,24 @@ assert.equal(rays([-7, 1.7, 0], [1, 0, 0], 14), 0, 'the cross passage stays open
 assert(rays([0, 1.7, 0], [0, 1, 0], 2) > 0 && rays([0, 1.7, 0], [0, -1, 0], 2) > 0);
 assert.equal(rays([0, 1.7, 7], [0, 1, 0], 2), 0, 'the ceiling ends at the building');
 
+// Two diagonal driveways fan out under the Zátopkova building.
+const fork = passageLining([-1, 1].map(side => ({ hw: 'service', w: 5, pts: [[0, 0], [side * 12, -9]] })),
+  [{ rings: [[[-20, -7], [20, -7], [20, -1], [-20, -1]]] }], [-25, -25, 25, 25], () => 0);
+for (const positions of [fork.position, fork.portalPosition]) {
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.BufferAttribute(positions, 3));
+  const mesh = new T.Mesh(geo, wall.material);
+  for (const sign of [-1, 1]) {
+    const ray = new T.Raycaster(new T.Vector3(0, 1.6, 0), new T.Vector3(sign * .8, 0, .6), 0, 15);
+    assert.equal(ray.intersectObject(mesh).length, 0, 'both diagonal driveways stay open');
+  }
+}
+
 // Different panel widths crop the same life-size stock. Include enough windows
 // to catch a display finish accidentally being sent to the portal-stone mesh.
-for (const length of [95, 98]) {
+for (const length of [195, 198]) {
   const end = length / 2, hall = [{ rings: [[[-5,-end],[5,-end],[5,end],[-5,end]]] }];
-  const cases = passageLining([{ ...path, pts: [[0,-end-1],[0,end+1]] }], hall, [-60,-60,60,60], () => 0);
+  const cases = passageLining([{ ...path, pts: [[0,-end-1],[0,end+1]] }], hall, [-120,-120,120,120], () => 0);
   const slots = new Set();
   for (let i = 0; i < cases.finish.length; i += 3) {
     if (cases.finish[i] < 5) continue;
