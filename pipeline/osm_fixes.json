@@ -1,0 +1,23 @@
+[
+ {
+  "way": 335024354,
+  "name": "Lípová, northbound up to Ječná",
+  "was": {"turn:lanes:backward": "through;right|right"},
+  "set": {"turn:lanes:backward": "through|right"},
+  "seen": "IPR leaf-off orthophoto, March 2025, and Google's aerial, December 2026: the left lane's arrow points straight on"
+ },
+ {
+  "way": 22743726,
+  "name": "Vinohradská, westbound up to Legerova",
+  "was": {"turn:lanes:backward": "through;right|right"},
+  "set": {"turn:lanes:backward": "through|through"},
+  "seen": "Google's aerial, December 2026 (newer than IPR's March 2025 orthophoto, which shows the street being rebuilt): all four arrows point straight on"
+ },
+ {
+  "way": 220643330,
+  "name": "Holbova, eastbound up to Lodní mlýny",
+  "was": {"turn:lanes:forward": "left|through|right"},
+  "set": {"turn:lanes:forward": "through;left|through|through;right"},
+  "seen": "IPR leaf-off orthophoto, March 2025: the outer lanes' arrows each have a turn and straight on"
+ }
+]

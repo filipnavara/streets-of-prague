@@ -51,6 +51,7 @@ import math
 import re
 import sys
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from pyproj import Transformer
 from shapely import STRtree
@@ -58,6 +59,8 @@ from shapely.geometry import LineString
 
 from build_tiles import PBF, cut
 from osm_area import AREAS, OUT, road_width
+
+FIXES = Path(__file__).with_name("osm_fixes.json")
 
 # The streets' classes, most important first: a give-way sign goes on the lesser street.
 RANK = {"trunk": 6, "trunk_link": 6, "primary": 5, "primary_link": 5, "secondary": 4, "secondary_link": 4,
@@ -762,6 +765,23 @@ def read(pbf, tf):
     return ways, nodes, restrictions, gantries
 
 
+def apply_fixes(ways, fixes):
+    """Our own corrections to OSM's tags (osm_fixes.json), where the street seen from
+    above says otherwise. A fix holds only while the way still has the tags it corrects:
+    once OSM changes them, it is left out and named, to be looked at again."""
+    by_id = {w.id: w for w in ways}
+    stale = []
+    for f in fixes:
+        w = by_id.get(f["way"])
+        if w is None:
+            continue
+        if any(w.tags.get(k) != v for k, v in f["was"].items()):
+            stale.append(f["name"])
+            continue
+        w.tags.update(f["set"])
+    return stale
+
+
 def street_paint(ways):
     """Preserve the order of the OSM nodes so a reversed edge sees the correct cycle lane."""
     rows = []
@@ -830,6 +850,9 @@ def build(area):
             sys.exit(f"needs the OSM extract {PBF} (see 'Building the map' in docs/handbook.md)")
         pbf = cut((w - 0.01, s - 0.01, e + 0.01, n + 0.01), pbf)
     ways, nodes, restrictions, gantries = read(pbf, tf)
+    stale = apply_fixes(ways, json.loads(FIXES.read_text(encoding="utf-8")))
+    if stale:
+        print("OSM has changed where osm_fixes.json corrects it, so those fixes are left out:", "; ".join(stale))
     signs, turns = traffic_signs(ways, nodes, restrictions, powered_signs(tf))
     # The city's parts (build_districts.py), for the white plates of local destinations.
     districts = OUT / f"{area}_now" / "districts.json"

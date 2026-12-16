@@ -145,7 +145,10 @@ narrow sans, narrowed to fit), one draw per tile with a material of its own.
 ## Lane arrows
 
 The arrows painted in the lanes before a junction come from `turn:lanes`
-(`turnArrows` in `src/laneArrows.ts`). They are in the lanes `roadPaint` divides the
+(`turnArrows` in `src/laneArrows.ts`). Where the street seen from above has other arrows
+than OSM says, `pipeline/osm_fixes.json` corrects the way's tags for the game alone: each
+fix names the tags it replaces, what showed otherwise and when, and holds only while OSM
+still has those tags (the build names a fix it leaves out, to be looked at again). They are in the lanes `roadPaint` divides the
 carriageway into: on a one-way street between the kerb less its parking and the left
 kerb, on a two-way street on the right of the line between the directions (off the
 middle where OSM counts more lanes one way than the other). Where OSM gives the junction more lanes than

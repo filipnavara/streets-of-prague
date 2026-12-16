@@ -4,7 +4,7 @@ street plans: where each stands, which way it faces, and which junctions get non
 import math
 import unittest
 
-from build_traffic_signs import KERB_GAP, Way, direction_signs, street_paint, traffic_signs
+from build_traffic_signs import KERB_GAP, Way, apply_fixes, direction_signs, street_paint, traffic_signs
 
 
 def way(osm_id, pts, nodes, **tags):
@@ -163,6 +163,16 @@ class TrafficSigns(unittest.TestCase):
         ways[0].tags["turn:lanes:forward"] = "left|through;right"
         _, turns = traffic_signs(ways, {}, [])
         self.assertEqual([(n, round(math.degrees(h)), lanes, xy) for n, h, lanes, xy in turns], [(2, 0, "left|through;right", (100, 0))])
+
+    def test_a_fix_holds_only_while_osm_still_says_what_it_corrects(self):
+        ways = cross()
+        ways[0].tags["turn:lanes:forward"] = "through;right|right"
+        fix = {"way": ways[0].id, "name": "a", "was": {"turn:lanes:forward": "through;right|right"}, "set": {"turn:lanes:forward": "through|right"}}
+        self.assertEqual(apply_fixes(ways, [fix]), [])
+        self.assertEqual(ways[0].tags["turn:lanes:forward"], "through|right")
+        ways[0].tags["turn:lanes:forward"] = "left|right"
+        self.assertEqual(apply_fixes(ways, [fix]), ["a"])
+        self.assertEqual(ways[0].tags["turn:lanes:forward"], "left|right")
 
 
 class DirectionSigns(unittest.TestCase):
