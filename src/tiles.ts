@@ -1,3 +1,4 @@
+import { fitHrebenkyBend } from './map/hrebenky.ts';
 import { fitHoleckova, fitHoleckovaKerb } from './map/holeckova.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
 import { railFootprint } from './map/railBed.ts';
@@ -2012,6 +2013,7 @@ export class TileWorld {
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
         repairWallGaps(tin, t, sample, this.ref);
         fitHoleckovaKerb(tin);
+        fitHrebenkyBend(tin);
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };
