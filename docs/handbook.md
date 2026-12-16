@@ -2120,6 +2120,32 @@ objectives, stages pursuit spacing and derby damage, and clears heat.
 These checks exercise live traffic, passenger boarding, transit and payment.
 They cannot measure the time or difficulty of an uninterrupted drive.
 
+**Citywide stop checks.** With the Prague development server running, use
+`npm run check:mission-stops`. The checker reads the game's named job pool,
+hospital list, tram lines, sights, tow sites and fixed mission locations.
+It streams the built map in batches in the scene browser without advancing
+the simulation. Each street check uses the game's kerb finder. The report
+keeps both the original and resolved coordinates. Same-name stops on
+different streets or platforms stay separate.
+
+- `npm run check:mission-stops -- --filter Újezd` checks matching names,
+  stop types, tile keys and job labels. Use `--filter hospital` for hospital
+  entrances. Filtered runs have their own output by default.
+- `--url http://localhost:5203/ --port 5273` selects a development server
+  and scene server. Use a fresh scene port with `--map` for a staged map.
+- See `docs/evidence/mission-stops.md` for links to flagged locations and
+  `docs/evidence/mission-stops.json` for every check, saved after each batch.
+  Coordinates are latitude then longitude and distances are metres.
+  `--out path/to/report.json` changes the output paths.
+- Exit code 0 means the selected checks passed, 1 means findings need review,
+  and 2 means the scan could not finish or some map data was unavailable.
+
+These checks cover local access, including lane distance, passenger
+boarding range, handoffs on foot and fixed vehicle spawns. They cannot
+establish a route from every origin or model traffic, temporary blockages
+or procedurally chosen contacts and parking gaps. Reproduce findings in
+the relevant live scenarios before moving a marker.
+
 For timing, `node scripts/scene.mjs run job-balance` samples twelve plans
 each for nine distance-sensitive jobs. It estimates road distance using
 the same 1.3 factor as the service jobs. The time checks allow for stops.
