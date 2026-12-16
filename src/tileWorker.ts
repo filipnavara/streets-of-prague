@@ -4,6 +4,7 @@ import { gradeBoxes, withMagistrala } from './magistrala.ts';
 import { withLandings } from './map/pathBridges.ts';
 import { withBridgeWalk } from './map/bridgeWalk.ts';
 import { openPassages } from './map/passageOpenings.ts';
+import { raiseStrahovWalkway } from './map/strahovWalkway.ts';
 import { passageLining } from './map/passageLining.ts';
 import { buildStreetWall, packStreetWalls } from './map/streetFacade.ts';
 // Builds a tile off the main thread, which then only turns the arrays into meshes:
@@ -245,6 +246,7 @@ function ipr({ buffer, box: [x0, y0], absolute, ground, bbox, hide, clutter, foo
       col[i] = c.r * k; col[i + 1] = c.g * k; col[i + 2] = c.b * k;
     }
   }
+  if (absolute && ground) raiseStrahovWalkway(pos, ground.box);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.computeVertexNormals();
