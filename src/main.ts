@@ -2759,6 +2759,25 @@ async function main() {
     if (inspector.person) person(inspector.person);
     const tramBodies = trams.bodies(px(), py(), LIFE_RADIUS + 100, tramList);
     for (const t of tramBodies) for (const [x, y] of t.circles) hash.add(obstacle(x, y, undefined, 1.25, t.vx, t.vy, 'tram'));
+    // At a stop without an island the passengers step off into the lane beside the tram:
+    // the cars stop behind it until it goes (tramStopPaint.ts).
+    for (const t of tramBodies) {
+      if (t.v.speed > 0.5) continue;
+      for (const l of world.tramLanes.values()) {
+        if (Math.abs(l.x - t.x) > 40 || Math.abs(l.y - t.y) > 40) continue;
+        const fx = Math.cos(l.ang), fy = Math.sin(l.ang);
+        // Standing at this stop, on its track: its front by the halt, its body in line with the lane.
+        let back = 0, front = -Infinity, onTrack = true;
+        for (const [x, y] of t.circles) {
+          const s = (x - l.x) * fx + (y - l.y) * fy, d = (x - l.x) * fy - (y - l.y) * fx;
+          if (Math.abs(d) > 1 || s > 6) { onTrack = false; break; }
+          back = Math.min(back, s); front = Math.max(front, s);
+        }
+        if (!onTrack || back > -5 || front < -8) continue;
+        const r = Math.min(1.25, (l.far - l.near) / 2), mid = (l.near + l.far) / 2;
+        for (let s = -l.from; s > Math.max(-l.to, back - 2); s -= 2) hash.add(obstacle(l.x + fx * s + fy * mid, l.y + fy * s - fx * mid, undefined, r, 0, 0, 'stop'));
+      }
+    }
     const funiBodies = funicular.bodies(px(), py(), LIFE_RADIUS + 100);
     for (const f of funiBodies) for (const [x, y] of f.circles) hash.add(obstacle(x, y, f.gz, f.line.spec.w / 2, f.vx, f.vy, 'tram'));
     looseFurniture.each(pieceObstacle);

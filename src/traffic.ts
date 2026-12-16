@@ -686,7 +686,7 @@ export class Traffic {
         if (a.ignore > 0 && o.kind !== 'person' && o.kind !== 'player') {
           // (One beside it, not ahead of its front, is no queue it is in: two cars that met
           // side by side in a junction would each wait for the other for ever.)
-          const queue = o.kind === 'tram' || (o.car?.mode === 'traffic' && Math.cos(o.car.h - c.h) > 0.5 && ahead > L / 2 - o.r);
+          const queue = o.kind === 'tram' || o.kind === 'stop' || (o.car?.mode === 'traffic' && Math.cos(o.car.h - c.h) > 0.5 && ahead > L / 2 - o.r);
           if (!queue || !inPath || ahead - L / 2 - o.r > 2) {
             // A leader round a sharp bend can face across this car while already on
             // the lane it is turning into. Keep ordinary braking for it; escaping

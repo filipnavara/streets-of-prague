@@ -59,10 +59,15 @@ function stroke(a: Point2, b: Point2, w: number, ends = 0): Point2[][] {
   return [[[p[0] + nx, p[1] + ny], [q[0] + nx, q[1] + ny], [q[0] - nx, q[1] - ny], [p[0] - nx, p[1] - ny]]];
 }
 
-export interface TramStopPaint { paint: Polygons; area: Polygons }
+// A stop's lane: at the halt (x, y, the trams heading `ang`), `near` to `far` m out to the
+// trams' right, from `from` to `to` m behind the halt. Cars keep out of it while a tram
+// stands at the stop.
+export interface TramStopLane extends TramHaltPoint { near: number; far: number; from: number; to: number }
+
+export interface TramStopPaint { paint: Polygons; area: Polygons; lanes: TramStopLane[] }
 
 export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads: Polygons, trams: Point2[][], crossings: Point2[][] = [], box?: Bounds): TramStopPaint {
-  const out: TramStopPaint = { paint: [], area: [] };
+  const out: TramStopPaint = { paint: [], area: [], lanes: [] };
   if (!halts.length || !roads.length) return out;
   const reach = ZONE[1] + 10;
   const here = box ? halts.filter(h => h.x > box[0] - reach && h.y > box[1] - reach && h.x < box[2] + reach && h.y < box[3] + reach) : halts;
@@ -155,6 +160,7 @@ export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads
     }
     // The lane through the stop, for other paint to keep out of.
     out.area.push([[at(-(BEHIND - .5), LINE_AT - .3), at(-(end + BOX + .5), LINE_AT - .3), at(-(end + BOX + .5), edge), at(-(BEHIND - .5), edge)]]);
+    out.lanes.push({ x: h.x, y: h.y, ang: h.ang, near: LINE_AT, far: edge, from: BEHIND, to: end + BOX });
   }
   return out;
 }

@@ -37,7 +37,7 @@ import { loadFacadeAtlas } from './facades.ts';
 import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
-import { type TramHaltPoint } from './tramStopPaint.ts';
+import type { TramHaltPoint, TramStopLane } from './tramStopPaint.ts';
 import { finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
 import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
@@ -799,6 +799,8 @@ export class TileWorld {
   signalStops: Promise<{ stops: Map<string, number>; boxes: Map<string, number> }>;
   // Where the trams halt (main.ts gives them from lines.json), for the paint at the stops.
   tramHalts: Promise<TramHaltPoint[]> = Promise.resolve([]);
+  // The stop lanes of the tiles loaded so far (tramStopPaint.ts), by halt.
+  readonly tramLanes = new Map<string, TramStopLane>();
   private roadSurfaces: Promise<ReturnType<typeof readRoadSurfaces>> | null;
   private roadProfiles: Promise<ReturnType<typeof readRoadProfile>> | null;
   private stationTracks: Promise<ReturnType<typeof readStationTracks>> | null;
@@ -2184,6 +2186,7 @@ export class TileWorld {
       if (sign >= 0) signPoints.push(sign, n.x, n.y, n.ang - Math.PI / 2);
     }
     if (TILE_LOOK.roadPaint) stopCuts.push(...islands.flatMap((n) => n.area), ...stopLanes.area);
+    for (const l of stopLanes.lanes) this.tramLanes.set(`${Math.round(l.x)},${Math.round(l.y)},${Math.round(l.ang * 10)}`, l);
     const directionsHere = (signsAll?.directions ?? []).filter(s => s.x >= x0 && s.x < x1 && s.y >= y0 && s.y < y1);
     for (let n = 0; mappedAll && n < mappedAll.length; n += 4) {
       const x = mappedAll[n + 1], y = mappedAll[n + 2];
@@ -2467,7 +2470,7 @@ export class TileWorld {
     const tramsOf = (a: TileJSON) => (a.rails ?? []).filter((r) => r.kind === 'tram').map((r) => r.pts);
     const trams = tramsOf(t), [x0, y0, x1, y1] = box;
     const halts = TILE_LOOK.roadPaint ? (await this.tramHalts).filter((h) => h.x > x0 - 60 && h.y > y0 - 60 && h.x < x1 + 60 && h.y < y1 + 60) : [];
-    if (!trams.length && !halts.length) return { islands: [], stopLanes: { paint: [], area: [] } };
+    if (!trams.length && !halts.length) return { islands: [], stopLanes: { paint: [], area: [], lanes: [] } };
     const around: TileJSON[] = [];
     if (halts.length) for (const r of await Promise.allSettled([-1, 0, 1].flatMap((di) => [-1, 0, 1].map((dj) => [t.i + di, t.j + dj]))
       .filter(([i, j]) => (i !== t.i || j !== t.j) && this.has(i, j)).map(([i, j]) => this.fetchJSON(`${i}_${j}`)))) if (r.status === 'fulfilled') around.push(r.value);

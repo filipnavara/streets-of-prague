@@ -836,7 +836,12 @@ hatched wedge (V 13a) from the line along the tracks out to the island's kerb
 At a tram stop without an island, where the passengers step off into the cars' lane
 between the track and the kerb, that lane is painted for the length of a tram behind the
 stop: a solid line along the track, a white zigzag out to just short of the kerb, and TRAM
-across the lane at each end (`src/tramStopPaint.ts`; Vítězná at Újezd).
+across the lane at each end (`src/tramStopPaint.ts`; Vítězná at Újezd). The lane may be
+as narrow as 1.5 m, where the cars go partly on the rails. While a tram stands at such a
+stop, the cars stop behind it (no-entry spots in the lane, kind `stop`, in `src/main.ts`)
+and the people waiting walk across to its doors (scenario `tram-stop-lane`). A tile worker
+finds the islands and the lanes (`tramPaint` job). `node scripts/survey-tram-stops.mjs`
+lists all of them across the map, with a link to each for checking against the aerial photo.
 Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
 and panel fronts (`satelliteDish`). Wall air conditioners are modelled (`airConditioner`)
 but hidden for now, being rarely seen in Prague (`SHOW_AIR_CONDITIONERS`).
