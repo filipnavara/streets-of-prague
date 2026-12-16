@@ -176,10 +176,9 @@ where the cars stop for red: `signals.json`'s stop distance for that street
 the line between the directions (the far kerb on a one-way street) to 0.35 m short of the
 near kerb, ends at the edge of a tram bed beside the lanes, and keeps 1 m off a zebra.
 Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
-the lanes end at it. A street the survey gives only pedestrians' lights (Lípová into
-Ječná) has no car light in `signals.json`, so no stop line either. The street's own lane
-lines still run on past it into the junction. `node scripts/check-lane-arrows.mjs` checks
-the fit, the zebras and the stop lines.
+the lanes end at it, and so do the street's own lines between its lanes (`cutOut` in
+`src/streetPaint.ts`; the line between the directions and the edge lines run on).
+`node scripts/check-lane-arrows.mjs` checks the fit, the zebras and the stop lines.
 
 The other junction markings are inferred at tile load time (`src/junctionPaint.ts`).
 On a two-lane main street with a clear continuation, the centre line becomes solid

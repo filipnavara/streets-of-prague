@@ -9,8 +9,10 @@ POLE_BEFORE before the junction) and faces the traffic coming along that street;
 stop at the nearest pole of the street, or, where it stands on the junction itself, short of
 the streets crossing there. Poles no street claims are left out, and so are junctions with
 too few poles (below). A street into such a junction with no pole of its own has no light
-(the survey has none there). OSM's traffic_signals nodes are not used: they are not
-reliable.
+(the survey has none there), unless a crossing with lights runs over it just before the
+junction: the pole on its right at that crossing carries the cars' light too (Lípová into
+Ječná, a single pole by the zebra for both). OSM's traffic_signals nodes are not used:
+they are not reliable.
 
 The map gives a pole's place only, not what kind of light it is or which way it faces.
 A pole at an end of a zebra crossing (the ground layer's crossings, met with the streets'
@@ -210,6 +212,28 @@ def build(area: str):
         key = (frozenset((edges[k][x] for x in "uv")), round(c["at"][0]), round(c["at"][1]))
         if k in stop and c["to_v"] <= WALK_NEAR and key in lit_crossings:
             stop[k] = max(stop[k], c["to_v"] + ZEBRA)
+
+    # A street whose only light is on the pole of a crossing over it just before the
+    # junction, on its right, has the cars' light on that pole too (Lípová into Ječná: one
+    # pole by the zebra carries both).
+    for k in sorted(phantom):
+        e, line = edges[k], lines[k]
+        best = None
+        for m, (i, _) in walk_of.items():
+            c = ends[i]
+            if {edges[c["k"]]["u"], edges[c["k"]]["v"]} != {e["u"], e["v"]}:
+                continue
+            pt = poles[m]
+            along = line.project(pt)
+            if line.length - along > WALK_NEAR:
+                continue
+            h, q = heading(line, along), line.interpolate(along)
+            side = (pt.x - q.x) * math.sin(h) - (pt.y - q.y) * math.cos(h)
+            if side > 0 and (best is None or line.length - along < best[0]):
+                best = (line.length - along, m)
+        if best:
+            phantom.discard(k)
+            pole_of[k] = [best[1]]
 
     # Junction nodes whose lights work together.
     nodes = sorted({edges[k]["v"] for k in stop})
