@@ -262,7 +262,8 @@ export class Satnav {
   private here = false; // at the job's spot: the job takes over
 
   constructor(scene: THREE.Scene, private g: DriveGraph, private near: (x: number, y: number, r: number) => DriveEdge[],
-    private height: (x: number, y: number, level: number) => number, private pin: Marker, private say: (text: string) => void, private footpaths?: Footpaths) {
+    private height: (x: number, y: number, level: number) => number, private pin: Marker, private say: (text: string) => void, private footpaths?: Footpaths,
+    private loaded?: (x: number, y: number) => boolean) {
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
       map: chevrons(), color: PICKED, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, fog: false,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
@@ -402,6 +403,9 @@ export class Satnav {
     const route = (target: { x: number; y: number }) => findWay(this.g, this.near, car, target);
     const custom = this.guide && !this.goal && guided(this.g, car, this.guide, route);
     this.way = custom || route(to);
+    // A street in the last loaded tile can be inside the 200 m goal
+    // search even when the actual destination street hasn't streamed in.
+    if (this.way?.reached && this.loaded && !this.loaded(to.x, to.y)) this.way.reached = false;
     this.planned = { x: to.x, y: to.y };
     this.learnt = this.g.count;
     this.s = this.off = this.age = 0;

@@ -2232,7 +2232,8 @@ async function main() {
   const marker = new Marker(scene, camera, $('mark'), (x, y) => ground(x, y));
   // Directions: to a spot picked on the map, or else to the job's (src/satnav.ts).
   const satnav = new Satnav(scene, drive, (x, y, r) => edgesNear(x, y, r), (x, y, level) => world.surfaceAt(x, y, level),
-    new Marker(scene, camera, $('navmark'), (x, y) => ground(x, y), '#6cc4ff'), (text) => showBanner(text), footpaths);
+    new Marker(scene, camera, $('navmark'), (x, y) => ground(x, y), '#6cc4ff'), (text) => showBanner(text), footpaths,
+    (x, y) => world.loaded.has(world.keyAt(x, y)));
   for(let i=loose.length-1;i>=0;i--) if(tileCars.has(loose[i]) && towing.reserved(loose[i])) loose.splice(i,1);
   const towView = new TowView(scene,(x,y)=>ground(x,y),towing);
   const towButton = $('tow-action') as HTMLButtonElement;

@@ -47,6 +47,18 @@ export default {
       await t.frames(55);
       const bend = index(50.074146, 14.389301);
       t.check('Zapova hairpin to Holečkova', bend >= 0 && index(50.073161, 14.392086) > bend, t.nav());
+      // Malátova enters the search radius one tile before the river loads.
+      // Keep that provisional route live until its last block is visible.
+      await t.go([50.07617, 14.39881], { heading: 48 });
+      await t.frames(55);
+      await t.go([50.07818, 14.40215], { heading: 48 });
+      const [rx, ry] = t.toLocal([50.078, 14.4076]);
+      const atRiver = () => {
+        const end = t.navLine()?.pts.at(-1);
+        return !!end && Math.hypot(end[0] - rx, end[1] - ry) <= 20;
+      };
+      for (let i = 0; i < 80 && !atRiver(); i++) await t.frames(2);
+      t.check('last block reaches the delivery radius', atRiver(), t.nav());
       t.clearJobs();
       t.check('cancellation restores the tyres', car.spec === original);
     } finally {
