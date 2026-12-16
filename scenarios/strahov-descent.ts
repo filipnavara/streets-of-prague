@@ -1,3 +1,5 @@
+import { Mesh, Raycaster, Vector3, type Scene } from 'three';
+import type { TileWorld } from '../src/tiles.ts';
 import type { Point2 } from '../src/map/geo.ts';
 import type { Scenario } from '../src/testkit.ts';
 
@@ -13,9 +15,38 @@ const bend: Point2[] = [
 ];
 
 export default {
-  title: 'Both Zátopkova gates and the Motoristická bridge over the footpath',
+  title: 'The stadium walkway, both Zátopkova gates and the Motoristická bridge over the footpath',
   async run(t) {
     await t.onFoot();
+    // The first crossing has no collision wall even when IPR renders
+    // shopfronts through the street. Probe the actual rendered surfaces.
+    await t.go([50.08058, 14.385213], { heading: 178 });
+    t.empty();
+    t.weather('clear');
+    const { scene, world } = window.__drive as { scene: Scene; world: TileWorld };
+    const [gx, gy] = t.toLocal([50.080446, 14.385219]);
+    const floorZ = world.heightAt(gx, gy);
+    const buildings: Mesh[] = [];
+    scene.traverseVisible(o => {
+      if (o instanceof Mesh && o.geometry.attributes.facade) buildings.push(o);
+    });
+    const ray = new Raycaster();
+    const hit = (x: number, height: number, side: number) => {
+      ray.set(new Vector3(gx + x, floorZ + height, -gy - side * 6), new Vector3(0, 0, side));
+      ray.far = 12;
+      return ray.intersectObjects(buildings, false).length > 0;
+    };
+    for (const side of [-1, 1]) {
+      t.check('stadium walkway remains overhead', hit(0, 6, side));
+      t.check('first gate clear across both lanes', [-2, 0, 2].every(x => !hit(x, 1.5, side) && !hit(x, 3.8, side)));
+    }
+    t.check('no duplicate deck on the asphalt', t.heights([50.080446, 14.385219])[1] === undefined);
+    const coupe = t.car('coupe', { ahead: 0, at: [50.08058, 14.385213], heading: 178 });
+    await t.enter(coupe);
+    await t.wait(2.1, { move: 1 });
+    t.check('drive under the stadium walkway', coupe.y < gy - 6 && coupe.damage === 0);
+    await t.onFoot();
+
     await t.go([50.079108, 14.385452]);
     t.empty();
     t.weather('clear');
