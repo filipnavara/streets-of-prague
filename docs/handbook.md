@@ -4224,7 +4224,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   carriageway of a divided road beside it, a car park with no kerb between), that side
   is taken the street's width from the kerb on the other, and not counted as a kerb;
   before, such samples were dropped and a one-way carriageway beside its pair (Wilsonova,
-  Legerova) wasn't measured at all. A piece too short to measure (under 16 m: between two junctions
+  Legerova) wasn't measured at all. A two-way street is measured up to WIDER past its
+  width or past its kerbs, whichever lie further apart: OSM's width comes from its lanes
+  alone, and Vinohradská above the Museum, Prokopova and Husitská, 14-15 m from kerb to
+  kerb with parking along them, used to come out too wide to be theirs. A piece too short to measure (under 16 m: between two junctions
   close together, in a junction's mouth where the asphalt widens round the corners)
   carries on the street before and after it, the same way within 30°: their measured
   middle and width, going over from the one to the other along it (`carriedOn`).

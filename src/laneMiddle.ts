@@ -339,7 +339,7 @@ const SMOOTH = 2; // samples either side, for the running median and then the me
 // the street side or on the pavement), smoothed along the street. Null where under half
 // the street has the survey, or a bridge, a tunnel or a street too short to tell.
 export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: number | null; oneway?: boolean; park?: [string | null, string | null];
-  bridge?: boolean; tunnel?: boolean; levels?: [number, number][] }, survey: Survey): Carriageway | null {
+  bridge?: boolean; tunnel?: boolean; levels?: [number, number][]; kerb?: [number | null, number | null] }, survey: Survey): Carriageway | null {
   const pts = e.pts;
   if (e.bridge || e.tunnel || (e.levels?.length ?? 0) > 1 || pts.length < 2) return null;
   // The points to measure at: the line's corners, and every STEP m between them.
@@ -360,6 +360,14 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
   }
   if (length < 2 * END + STEP) return null;
   const oneway = !!e.oneway && (e.lanes ?? 1) >= 2, reach = e.width / 2 + WIDER + PARKED.perpendicular;
+  // The widest the surface across may be and still be this street's, not a square's: WIDER
+  // past its width, or past its kerbs where those are further apart (OSM's width comes from
+  // its lanes, without the parking along them: Vinohradská above the Museum and Prokopova
+  // are 14-15 m kerb to kerb, their lanes 7 m).
+  // (Not on a one-way street of one lane: on 15 m of asphalt with the parking not tagged,
+  // where its lane lies is anyone's guess, Anglická's.)
+  const kerbs = !e.oneway && e.kerb?.[0] != null && e.kerb?.[1] != null ? e.kerb[0] + e.kerb[1] : 0;
+  const widest = Math.max(e.width, kerbs) + WIDER;
   const parked = [PARKED[e.park?.[0] ?? ''] ?? 0, PARKED[e.park?.[1] ?? ''] ?? 0];
   // Each side's edge at each point (less its parking), and the surface's width there.
   const rights: (number | null)[] = [], lefts: (number | null)[] = [], whole: (number | null)[] = [], his: (number | null)[] = [], los: (number | null)[] = [], hits: [number, number, number][] = [];
@@ -408,7 +416,7 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
     if (right == null || left == null) continue;
     const width = right + left, W = Math.min(e.width, whole[i]!);
     const middle = oneway ? right - W / 2 : (right - left) / 2;
-    if (width < 2.5 || (!oneway && width > e.width + WIDER) || Math.abs(middle) > SHIFT) continue;
+    if (width < 2.5 || (!oneway && width > widest) || Math.abs(middle) > SHIFT) continue;
     mids[i] = middle;
     widths[i] = oneway ? W : width;
     if (H[i] != null && Lo[i] != null) { kerbR.push(H[i]! - middle); kerbL.push(Lo[i]! + middle); }
