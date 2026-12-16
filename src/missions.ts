@@ -329,11 +329,12 @@ export function dropOff(spot: Spot, o: { goal: Text; limit?: number; r?: number;
 }
 
 // A car on clear ground near a spot, for a mission to use.
-export function placeCar(w: MissionWorld, type: string, x: number, y: number, paint?: string) {
+export function placeCar(w: MissionWorld, type: string, x: number, y: number, paint?: string, face?: Spot) {
   for (let r = 0; r <= 48; r += 4) for (let a = 0; a < (r ? 8 : 1); a++) {
     const cx = x + Math.cos((a * Math.PI) / 4) * r, cy = y + Math.sin((a * Math.PI) / 4) * r;
     if (!w.free(cx, cy) || far({ x: cx, y: cy }, w.me()) < 6 || w.parked(cx, cy, 5).length) continue;
-    const c = new Car(type, w.rng, cx, cy, w.rng() * Math.PI * 2, paint);
+    const h = face ? Math.atan2(face.y - cy, face.x - cx) : w.rng() * Math.PI * 2;
+    const c = new Car(type, w.rng, cx, cy, h, paint);
     if (!c.worldSamples().every(([sx, sy]) => w.free(sx, sy)) || posts.touches(c)) continue;
     c.mode = 'loose';
     w.addCar(c);
@@ -384,9 +385,16 @@ export function putOut(spot: Spot, o: { goal: Text; near: Text; limit?: number }
 // The car a job is about, near a spot: one parked there that isn't anybody's in
 // particular (no taxi, police or rescue), or, with none, one of `type` put there. It is
 // found only once you're near and its tiles are in.
-function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string) {
+function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string, face?: Spot) {
   if (far(w.me(), spot) > 170 || !w.loaded(spot.x, spot.y)) return null;
   const mine = w.car();
+  // A directed pickup can reuse its parked car on a retry, but never
+  // substitute a nearby car facing the wrong way.
+  if (face) {
+    const parked = w.parked(spot.x, spot.y, 1).find(c => c !== mine && c.type === type && c.paint === paint &&
+      !c.burnt && c.damage < 30 && c.speed < .1 && Math.cos(c.h - Math.atan2(face.y - c.y, face.x - c.x)) > .9999);
+    return parked ?? placeCar(w, type, spot.x, spot.y, paint, face);
+  }
   const found = w.parked(spot.x, spot.y, 45)
     .filter((c) => (!paint || (c.type === type && c.paint === paint)) && !c.two && !c.burnt && c !== mine && c.damage < 30 && !['fire', 'ambulance', 'police', 'taxi', 'bus', 'truck'].includes(c.type) && far(c, w.me()) > 25)
     .sort((a, b) => far(a, spot) - far(b, spot))[0];
@@ -395,13 +403,13 @@ function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string) {
 
 // Find the car the job is about near a spot and get into it. From then on it is the
 // car you have to stay in (as with a passenger, out of it too long and the job fails).
-export function takeCar(spot: Spot, o: { goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
+export function takeCar(spot: Spot, o: { face?: Spot | null; goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
   return {
     begin: run => { run.mark = null; },
     goal: (_w, run) => (run.mark ? o.near : o.goal), limit: o.limit, at: (_w, run) => run.mark ?? spot,
     tick: (run, w) => {
       if (!run.mark) {
-        run.mark = carNear(w, spot, o.type, o.paint);
+        run.mark = carNear(w, spot, o.type, o.paint, o.face ?? undefined);
         if (run.mark) run.owned.add(run.mark);
         return false;
       }

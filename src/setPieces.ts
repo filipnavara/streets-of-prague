@@ -1,5 +1,5 @@
-import { apart, lose, type MissionDef, type Spot, type Step } from './missions.ts';
-import { allowance, accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
+import { apart, lose, takeCar, type MissionDef, type Spot, type Step } from './missions.ts';
+import { allowance, accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, goal, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
 import { t } from './i18n.ts';
 
 const escape = (n: number) => lose(n, { goal: ['Lose the police'] });
@@ -151,14 +151,19 @@ export const setPieces: MissionDef[] = [
     }, ['tram-heist']),
   chapter('first-snow', 'The First Snow', lada,
     'Summer tyres. Rear-wheel drive. First snow. Get the coupé downhill from Strahov without a scratch.',
-    2, 2300, (w, [a, b]) => [
-      { ...take(w.location('Strahov', 14.385073, 50.082325) ?? a, 'coupe', '#33539a', 'Take the blue coupé at {name}'), limit: undefined },
-      begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.4076, 50.078) ?? b, 'Reach the river at {name}'), 30, 45), run => {
-        const car = run.cargo!, original = car.spec, thaw = w.snow();
-        car.spec = { ...original, weather: 1.65 };
-        return () => { car.spec = original; thaw(); };
-      }),
-    ]),
+    2, 2300, (w, [a, b]) => {
+      const lot = w.location('Strahov', 14.385073, 50.082325) ?? a;
+      const pickup = goal('Take the blue coupé at {name}', lot);
+      const walkway = w.location('Zátopkova', 14.385219, 50.080446);
+      return [
+        takeCar(lot, { type: 'coupe', paint: '#33539a', goal: pickup, near: pickup, face: walkway }),
+        begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.4076, 50.078) ?? b, 'Reach the river at {name}'), 30, 45), run => {
+          const car = run.cargo!, original = car.spec, thaw = w.snow();
+          car.spec = { ...original, weather: 1.65 };
+          return () => { car.spec = original; thaw(); };
+        }),
+      ];
+    }),
   chapter('presidential-treatment', 'The Presidential Treatment', developer,
     'Stand in for a missing chauffeur. Stay close to the escort. Ignore your friends.',
     4, 2700, (_, [a, b, c, d]) => [

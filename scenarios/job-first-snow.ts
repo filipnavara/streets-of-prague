@@ -16,6 +16,16 @@ export default {
       const car = t.jobCar();
       if (!car) throw Error('Missing First Snow coupé');
       t.check('blue coupé at the Strahov pin', car.type === 'coupe' && car.paint === '#33539a' && Math.hypot(car.x - x, car.y - y) < 1);
+      const [gateX, gateY] = t.toLocal([50.080446, 14.385219]);
+      const facing = () => {
+        const c = t.jobCar();
+        return !!c && Math.cos(c.h - Math.atan2(gateY - c.y, gateX - c.x)) > .9999;
+      };
+      t.check('faces the stadium walkway', facing());
+      t.clearJobs();
+      t.startJob('first-snow');
+      await t.wait(.5);
+      t.check('retry keeps the same downhill-facing coupé', t.jobCar() === car && facing());
       const original = car.spec;
       await t.enter(car);
       await t.wait(.6);
