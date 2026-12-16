@@ -23,6 +23,7 @@
 | [041: Knockable furniture with Rapier](041-knockable-furniture-rapier.md) | The same with the Rapier physics engine: a patch of static world built round moving pieces, cars as kinematic proxies, pieces that stack and hit each other | NOT NEEDED FOR NOW (040 was built instead) |
 | [042: Praha je malá](042-praha-je-mala.md) | Story campaign, faction arcs, encounters and repeatable work | PLAYABLE LOCALLY · 28 chapters, three branches, encounters and repeatable jobs |
 | [043: Mission gameplay](043-mission-gameplay.md) | Distinct driving challenges, beginning with Accidental Extra | IN PROGRESS |
+| [044: Prague as a playground](044-city-play.md) | City interactions, standalone towing and story ideas | IN PROGRESS |
 
 ### Overnight status, 3 October 2026
 
