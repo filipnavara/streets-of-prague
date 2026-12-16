@@ -1,11 +1,57 @@
 import unittest
 
-from shapely.geometry import Point
+import numpy as np
+from shapely.geometry import LineString, Point
 
-from tin_tiles import held_ground
+from tin_tiles import fit_portals, fit_walks, held_ground
 
 
 class TinLandings(unittest.TestCase):
+    def test_portal_hump_needs_support_across_the_lane(self):
+        road = LineString([(0, 0), (20, 0)])
+        gx, gy = np.arange(21), np.arange(-5, 6)
+        ground = lambda x, y: 190. + np.maximum(0., 3 - abs(x - 5))
+        for wall in (False, True):
+            new = ground(*np.meshgrid(gx, gy))
+            scan = lambda x, y: np.where(((y > 0) & wall) | (y < -3), 195., 190.)
+            lines = np.array([[5., 0, 193., 193., 0, 1]])
+            fit_portals(new, lines, gx, gy, [road], scan, ground, np.zeros_like(new, bool))
+            self.assertEqual(new[5, 5], 193. if wall else 190.)
+            self.assertEqual(lines[0, 2], new[5, 5])
+            self.assertEqual(new[0, 5], 193.)
+            self.assertEqual(new[-1, 5], 193. if wall else 190.)
+
+    def test_high_path_needs_a_surveyed_drop_and_leaves_the_lower_street_alone(self):
+        path = [(LineString([(0, 0), (12, 0)]), 3)]
+        gx, gy = np.arange(13), np.arange(-5, 6)
+        for drop in (0., 4.):
+            new = np.full((11, 13), 193.)
+            fit_walks(new, np.empty((0, 6)), gx, gy, path,
+                      lambda x, y: np.where(y < -2, 196. - drop, 196.),
+                      lambda x, y: np.full_like(x, 193.), np.zeros_like(new, bool), steps=False)
+            np.testing.assert_allclose(new[5], 196. if drop else 193.)
+            np.testing.assert_allclose(new[1], 193.)
+
+    def test_scanned_steps_cross_the_wall_on_both_sides_of_a_tile_seam(self):
+        stairs = [(LineString([(0, 0), (12, 0)]), 3)]
+        ground = lambda x, y: np.where(x < 6, 200., 204.)
+        scan = lambda x, y: 200 + x / 3
+        for start in [0, 6]:
+            gx, gy = np.arange(start, start + 7), np.arange(-5, 6)
+            new = ground(*np.meshgrid(gx, gy))
+            lines = np.array([[6., 0, 200, 204, 0, 2], [6., 5, 200, 204, 0, 2]])
+            fit_walks(new, lines, gx, gy, stairs, scan, ground, np.zeros_like(new, bool))
+            np.testing.assert_allclose(new[5], scan(gx, 0))
+            np.testing.assert_allclose(lines[:, 2:4], [[202, 202], [200, 204]])
+            np.testing.assert_allclose(new[-1], ground(gx, 0))
+
+    def test_a_vertical_scan_face_is_not_a_stair_profile(self):
+        stairs = [(LineString([(0, 0), (12, 0)]), 3)]
+        new = np.full((5, 13), 200.)
+        fit_walks(new, np.empty((0, 6)), np.arange(13), np.arange(5), stairs,
+                      lambda x, y: np.where(x < 6, 200., 204.), lambda x, y: x * 0 + 200, new == 0)
+        self.assertTrue((new == 200).all())
+
     def test_internal_bridge_landing_holds_all_lanes_at_its_new_position(self):
         tile = dict(drive=[dict(u="a", v="b", pts=[[0, 0], [40, 0]], width=12, levels=[[0, 1], [11, 0]])])
         result = held_ground(lambda k: tile if k == "0_0" else None, 0, 0)

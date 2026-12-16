@@ -517,6 +517,14 @@ def tunnel_tracks(tracks, tile):
     return below, down
 
 
+def add_tram_tunnels(t, tracks, tile):
+    """Trams follow rails for routing and deckRails for rendering, including below grade."""
+    below, down = tunnel_tracks(tracks, tile)
+    if below or down:
+        t.setdefault("deckRails", []).extend(below)
+        t["rails"].extend({"kind": "tram", "tunnel": True, "pts": r["pts"]} for r in below + down)
+
+
 def in_tunnel(shape, pts):
     """Whether a street (its points in local metres) runs along a tunnel level."""
     if shape is None:
@@ -745,6 +753,7 @@ def put_together(area: str, strict=False) -> dict:
         from rail_reach import RailReach
         # (With the railway tunnels' tracks the terrain left on the ground: tunnel_tracks.)
         rails += [{"kind": "rail", "tunnel": True, "pts": t["pts"]} for t in terrain.get("tracks", []) if t["level"] == 0]
+        rails += [{"kind": "tram", "pts": t["pts"]} for t in terrain.get("tramTunnels", [])]
         # (Beyond an edge the ground as the tile there has it: its mesh's where it has one,
         # from what tin_tiles.py kept of it. So after new meshes, assemble again.)
         reach = RailReach(rails, meta, terrain, out_dir / "tiles", on_levels,
@@ -855,6 +864,7 @@ def put_together(area: str, strict=False) -> dict:
                 # (And the railway tunnels' tracks on their levels, structures.rail_tunnel_pieces.)
                 t["bridgeTracks"] = on_levels.rails(k, t["rails"], kind="rail", heights=reach) + below_ground
                 reach.platform_roofs(k, t["buildings"], t["bridgeTracks"])
+            add_tram_tunnels(t, terrain.get("tramTunnels", []), shape_box(*tile_box(meta, i, j)))
             # (The game doesn't read a track's bridge tag: only deckRails above need it.)
             t["rails"] = [{x: v for x, v in r.items() if x != "bridge"} for r in t["rails"]]
             # (And the ground under those decks without the street's own surfaces, now its

@@ -66,6 +66,13 @@ def own(tile: dict, heights: bytes | None) -> str:
         "edges": sorted(edges, key=json.dumps),
         "heights": build_cache.digest(heights) if heights is not None else None,
     }
+    portals = [e["pts"] for e in tile.get("drive") or [] if e.get("tunnel")]
+    if portals:
+        parts["road_tunnels"] = sorted(portals, key=json.dumps)
+    paths = [[e["pts"], e.get("width"), e.get("hw")] for e in tile.get("walk") or []
+              if e.get("hw") in ("steps", "footway") and not any(e.get(k) for k in ("bridge", "tunnel", "level", "levels"))]
+    if paths:
+        parts["paths"] = sorted(paths, key=json.dumps)
     return build_cache.key(parts)
 
 

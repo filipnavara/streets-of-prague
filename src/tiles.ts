@@ -25,7 +25,7 @@ import { difference } from 'polyclip-ts';
 import { Geo, Grid, rng, hash, clipLine, centroid } from './map/geo.ts';
 import { wallMesh } from './map/buildings.ts';
 import { TreePool } from './trees.ts';
-import { bridgeStairRails, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
+import { bridgeStairRails, deckStairs, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
 import { powerMesh, readPowerGrid, type PowerGrid } from './map/powerGrid.ts';
 import { Surfaces, tunnelDepthMesh, disposeTileMaterial } from './surface.ts';
 import { bankGrid, bankMount, fitTerrain, fittedHeight, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
@@ -165,7 +165,7 @@ interface Tile {
   water: { rings: Point2[][]; box: Bounds }[];
   weirs: Point2[][];
   base?: { files: TileFiles; marks: Landmark[]; ready: boolean };
-  // Which bridge level the tram track at a point is on (deckRailLevel), on a map that says.
+  // Which bridge or tunnel level the tram track at a point is on (deckRailLevel), on a map that says.
   railLevel?: (x: number, y: number) => number;
 }
 export interface Tracked {
@@ -1314,7 +1314,14 @@ export class TileWorld {
   // Cut away surveyed earth inside a bore, except where the bridge
   // already has an open passage with its own continuous walls.
   needsTunnelCut(who: Tracked) {
-    const level = who.level ?? 0;
+    let level = who.level ?? 0;
+    // At a tram portal the street and the floor coincide. A pedestrian
+    // can still be on level zero looking into the bore. Keep the terrain
+    // cut there too, but never when looking down from the road above.
+    if (level === 0) {
+      const rail = this.railLevelAt(who.x, who.y) ?? 0;
+      if (rail < 0 && Math.abs(this.levelAt(who.x, who.y, rail, false) - this.terrainAt(who.x, who.y)) < 1) level = rail;
+    }
     return level < 0 && !this.tileAt(who.x, who.y)?.source.ground?.tin?.fit?.boxes
       ?.some(p => inBoxPass(p, who.x, who.y, level));
   }
@@ -2330,7 +2337,7 @@ export class TileWorld {
       }
       return hAt(x, y);
     };
-    const { meshes: wires, posts: poles } = overheadWires(t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), outlines.map((b) => b.rings[0]), trackAt, hAt, (x, y) => roads.some((rings) => inPoly(x, y, rings)),
+    const { meshes: wires, posts: poles } = overheadWires(t.rails.filter((r) => r.kind === 'tram' && !r.tunnel).map((r) => r.pts), outlines.map((b) => b.rings[0]), trackAt, hAt, (x, y) => roads.some((rings) => inPoly(x, y, rings)),
       (x, y) => x >= x0 && x < x1 && y >= y0 && y < y1, survey?.nearbyTrams, decks.length ? (x, y, z) => {
         let roof = Infinity;
         for (const l of decks) if (l.grid.at(x, y)) {
@@ -2467,6 +2474,7 @@ export class TileWorld {
       w.run('ground', {
         d: { areas: withPatches(t), roads: t.roads, rails: t.rails, pathBridges: t.pathBridges, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
           railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], crossingInfo: s.crossingInfo, bbox: this.index.bbox_wgs84, marks: t.marks, utility: t.utility,
+          deckStairs: deckStairs(t.walk),
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, boxPaint: s.boxPaint, ground: s.ground, levels: s.levels,
       }),

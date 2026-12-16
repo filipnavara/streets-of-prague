@@ -155,6 +155,27 @@ export function groundStairs(ways: RawStreetEdge[] = []): MappedStair[] {
   return ways.filter((e) => e.hw === 'steps' && !e.bridge && !e.tunnel && !e.level && !e.levels);
 }
 
+// A resolved positive level takes precedence over the original tunnel tag
+// on flights that the pipeline joined to a bridge landing.
+export function deckStairs(ways: RawStreetEdge[] = []) {
+  const flights = ways.filter(e => e.hw === 'steps' && (e.level ?? 0) > 0 && !e.levels?.length);
+  if (!flights.length) return;
+  const nodes = new Set(flights.flatMap(e => [e.u, e.v]));
+  // A short footway can join the stairs to a different deck level.
+  // Leave the railing open across the landing on both levels.
+  const openings = [];
+  for (const e of ways) {
+    if (e.hw !== 'footway' || !e.level || e.level < 0 || e.pts.length !== 2) continue;
+    const node = nodes.has(e.u) ? e.v : nodes.has(e.v) ? e.u : undefined;
+    if (!node) continue;
+    const [a, b] = e.pts;
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 8) continue;
+    const host = ways.find(w => (w.u === node || w.v === node) && (w.level ?? 0) > 0 && w.level !== e.level);
+    if (host?.level) openings.push({ pts: e.pts, width: e.width, levels: [e.level, host.level] });
+  }
+  return { flights: flights.map(({ pts, width, level }) => ({ pts, width, level })), openings };
+}
+
 // The clear approach extends past the mapped end of each flight onto the landing.
 export function stairLandings(stairs: MappedStair[]) {
   return stairs.flatMap(({ pts, width }) => {
@@ -175,7 +196,7 @@ export function stairLandings(stairs: MappedStair[]) {
 const WALL = 1, LEAN = 0.22, LANDING = 3.5;
 
 export function stairGeometry(stairs: MappedStair[], box: Bounds, height: (x: number, y: number) => number,
-  blocked: (x: number, y: number) => boolean): { body: GroundLayer['geometry']; edges: GroundLayer['geometry'] } {
+  blocked: (x: number, y: number) => boolean, interpolate = false): { body: GroundLayer['geometry']; edges: GroundLayer['geometry'] } {
   const mesh = () => ({ position: [] as number[], normal: [] as number[], index: [] as number[], across: [] as number[] });
   const body = mesh(), edges = mesh();
   let steps = 0;
@@ -249,8 +270,19 @@ export function stairGeometry(stairs: MappedStair[], box: Bounds, height: (x: nu
     for (let k = 1; k <= count; k++) {
       steps = k;
       const target = start.hi + rise * k / count;
-      const next = k === count ? end : sections.find((p) => p.s > previous.s && p.hi >= target);
-      if (!next || next === previous) continue;
+      const i = k === count ? sections.length - 1 : sections.findIndex(p => p.s > previous.s && p.hi >= target);
+      if (i <= 0) continue;
+      let next = sections[i];
+      if (next === previous) continue;
+      // Deck ramps are continuous. Interpolate each riser's position so
+      // the sample spacing doesn't quantise the height of the steps.
+      const before = sections[i - 1];
+      if (interpolate && k < count && next.hi > before.hi) {
+        const f = (target - before.hi) / (next.hi - before.hi);
+        const s = before.s + f * (next.s - before.s);
+        next = { s, left: point(s, half), right: point(s, -half), hi: target,
+          lo: before.lo + f * (next.lo - before.lo), ok: true };
+      }
       const h = next.hi + 0.025;
       quad(body, [[previous.left, h], [previous.right, h], [next.right, h], [next.left, h]], 0, 1, 0, [half, -half, -half, half]);
       quad(body, [[previous.right, top], [previous.right, h], [previous.left, h], [previous.left, top]], -ux, 0, -uy, [-half, -half, half, half]);

@@ -17,6 +17,51 @@ def branch():
 
 
 class PadTests(unittest.TestCase):
+    def test_short_landing_descends_on_the_connected_flights_only(self):
+        from shapely.geometry import LineString
+        way = dict(kind="bridge", hw="footway", pts=[[0, 0], [3, 0]], grade=[True, False], nodes=[1, 2])
+        edges = [dict(id="a", u="1", v="3", hw="steps", pts=[[0, 0], [-5, 0]]),
+                 dict(id="b", u="4", v="3", hw="steps", pts=[[-10, 0], [-5, 0]], tunnel=True),
+                 dict(id="c", u="4", v="5", hw="footway")]
+        for branched in (True, False):
+            p = structures.Piece("bridge", LineString(way["pts"]).buffer(1), None)
+            p.ramp = dict(w=2, pts=[[0, 0, 191], [3, 0, 196]])
+            extra = [dict(id="d", u="3", v="6", hw="steps")] if branched else []
+            structures.extend_stair_landings([way], [p], edges + extra, lambda x, y: x * 0 + 191.)
+            if branched:
+                self.assertEqual(len(p.ramp["pts"]), 2)
+            else:
+                self.assertEqual([q[2] for q in p.ramp["pts"][1:-1]], [196, 196, 193.5, 191])
+                self.assertEqual(way["stair_edges"], ["a", "b"])
+                deck = structures.Piece("bridge", p.shape, None)
+                deck.level = 2
+                heights = {(0, 0): {2: np.full((5, 5), 196.3)}}
+                structures.settle_stair_landings([way, {"nodes": [2, 8]}], [p, deck], heights, 4, 1, 0, 0)
+                self.assertEqual([q[2] for q in p.ramp["pts"][1:-1]], [196.3, 196.3, 193.65, 191])
+                levels = structures.OnLevels([dict(way, level=1)], {})
+                self.assertEqual(levels.edge(edges[0]), 1)
+
+    def test_only_the_built_bore_is_excluded_from_open_streets(self):
+        from shapely.geometry import LineString, box
+        road = LineString([(-10, 0), (10, 0)])
+        street = LineString([(0, -10), (0, 10)])
+        bore = structures.Piece("tunnel", box(-6, -2, 6, 2), None)
+        streets = {"under": (road, 2), "over": (street, 3)}
+        edges = {"under": {"tunnel": True}, "over": {}}
+        protected = structures.pad_streets(streets, edges, [bore])
+        self.assertEqual([(line.length, half) for line, half in protected], [(4, 2), (4, 2), (20, 3)])
+        self.assertEqual(structures.pad_streets(streets, edges, []), list(streets.values()))
+
+    def test_surveyed_footway_keeps_the_path_but_clears_the_road_below(self):
+        import shapely
+        from shapely.geometry import LineString
+        way = {"pts": [(0., 0.), (20., 0.)], "w": 3., "hw": "footway",
+               "raised": {0: (6., 197.)}, "survey_landings": {0: 197.}}
+        street = (LineString([(-10., 4.), (10., 4.)]), 2.)
+        (pad, _), = structures.pads([way], [street], ground=lambda x, y: [191.])
+        self.assertEqual(shapely.contains_xy(pad, [-3., -3., -3.], [0., 1.8, 2.2]).tolist(),
+                         [True, False, False])
+
     def test_a_street_s_pad_reaches_a_little_under_its_bridge(self):
         # A bridge from (0, 0) east, drawn from 5 m past its wall's edge: the pad is the
         # street's last 5 m west of it at the bridge's height, and PAD_INTO under the deck.

@@ -250,5 +250,33 @@ class TileTracksTests(unittest.TestCase):
         self.assertEqual([t["level"] for t in on.tracks], [1])
 
 
+class TramPassages(unittest.TestCase):
+    def test_reverse_track_shares_road_tunnel_without_a_wall_between(self):
+        road = way(1, [(0, 0), (60, 0)])
+        companion = way(2, [(60, 3.5), (0, 3.5)])
+        other = way(3, [(60, 10), (0, 10)])
+        bore = structures.Piece("tunnel", box(12, -2, 48, 2), lambda x, y: x * 0 + 92, [1])
+        ground = lambda x, y: x * 0 + 100
+        pairs = rail_tunnels.tram_passages([road, companion, other], [bore], ground)
+        self.assertEqual(pairs, [(road, bore), (companion, bore)])
+        self.assertTrue(bore.shape.covers(box(0, -1, 60, 4.5)))
+        np.testing.assert_allclose(bore.height(np.array([0, 30, 60]), np.zeros(3)), [100, 97.9, 100])
+
+    def test_tram_at_grade_only_below_a_clear_deck(self):
+        tram = way(1, [(0, 0), (50, 0)])
+        deck = structures.Piece("bridge", box(5, -10, 45, 10), lambda x, y: x * 0 + 106)
+        ground = lambda x, y: x * 0 + 100
+        self.assertEqual(rail_tunnels.tram_passages([tram], [deck], ground), [(tram, None)])
+        self.assertFalse(rail_tunnels.tram_passages([tram], [], ground))
+        self.assertFalse(rail_tunnels.tram_passages([tram], [deck], lambda x, y: np.where(x < 20, 100, 106)))
+
+    def test_tile_boundary_preserves_tram_levels(self):
+        tracks = [{"level": level, "pts": [[-5, y], [5, y]]} for level, y in [(-1, 2), (0, 8)]]
+        tile = {"rails": []}
+        layers.add_tram_tunnels(tile, tracks, box(0, 0, 10, 10))
+        self.assertEqual([r["kind"] for r in tile["rails"]], ["tram", "tram"])
+        self.assertEqual(tile["deckRails"], [{"level": -1, "pts": [[0, 2], [5, 2]]}])
+
+
 if __name__ == "__main__":
     unittest.main()
