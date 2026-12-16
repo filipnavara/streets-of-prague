@@ -18,7 +18,10 @@ The map gives a pole's place only, not what kind of light it is or which way it 
 A pole at an end of a zebra crossing (the ground layer's crossings, met with the streets'
 centre lines; beside it along the street, at its kerb) is the pedestrians' light, facing
 across to the crossing's other end; the cars' lights stand further back, before the stop
-line. A crossing's light belongs to the junction within WALK_NEAR of it and is green
+line. A node where a two-way street only parts into its two one-way carriageways is no
+junction: a pole on the carriageway beyond it belongs to the junction that one runs into
+(Vinohradská: the light, its cyclists' box and its zebra are 20 m on, at Legerova), and
+the cars stop there. A crossing's light belongs to the junction within WALK_NEAR of it and is green
 while the street it crosses has red; the cars stop before it. Crossings with lights and
 no such junction (a crossing of their own) are left out. A junction has lights with
 MIN_POLES poles, at least one a car's, or with lights at crossings over two of its
@@ -37,7 +40,8 @@ degrees anticlockwise from east, then the same for the next light] for the cross
 lights over that edge}, "boxes": {edge id: metres}}: where the street has a cyclists' box
 (OSM's `cycleway=asl`, from traffic-signs.json: run build_traffic_signs.py first) within
 BOX_NEAR of where its cars stop, heading its way, they stop BOX m further back and the
-box lies between (src/laneArrows.ts paints it); not where that would put the cars' stop
+box lies between (src/laneArrows.ts paints it), or where it's mapped, where that's more than
+BOX_MOVE further on (not on a crossing); not where that would put the cars' stop
 off the street's own stretch. src/signals.ts reads it.
 """
 
@@ -61,6 +65,7 @@ WALK_ALONG, WALK_IN, WALK_OUT = 2.5, 2.5, 4.0
 ZEBRA = 3.0  # how far before a crossing's middle line cars stop (m)
 BOX = 4.0  # how deep a cyclists' box is (m)
 BOX_NEAR = 12.0  # how far from where the cars stop the box's mapped point may be (m)
+BOX_MOVE = 5.0  # how far on from there it may be before the box is put where it's mapped (m)
 WALK_NEAR = 30.0  # how far from a junction a crossing with lights is that junction's (m)
 CLUSTER = 40.0  # junction nodes with lights this close work together (m)
 RANK = ["motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link", "trunk_link", "primary_link",
@@ -121,9 +126,62 @@ def build(area: str):
     for e in edges:
         near.setdefault(e["u"], set()).add(e["v"])
         near.setdefault(e["v"], set()).add(e["u"])
-    into = {}
+    into, out_of = {}, {}
     for k, e in enumerate(edges):
         into.setdefault(e["v"], []).append(k)
+        out_of.setdefault(e["u"], []).append(k)
+
+    def split(n):
+        """Whether node n is where a two-way street parts into its two one-way carriageways
+        (Vinohradská at its node 524680898, short of Legerova): one street both ways, one
+        only in, one only out, nothing else. That's no junction: the junction is further on."""
+        if len(near[n]) != 3:
+            return False
+        ins = {edges[k]["u"] for k in into.get(n, [])}
+        outs = {edges[k]["v"] for k in out_of.get(n, [])}
+        if not (len(ins & outs) == 1 and len(ins - outs) == 1 and len(outs - ins) == 1):
+            return False
+        # Both carriageways go on the same way, away from the two-way street (a one-way
+        # street with a two-way one into its side is a junction: in and out run on opposite).
+        both, = ins & outs
+        lead = lambda w: next(heading(lines[k], 0.0) for k in out_of[n] if edges[k]["v"] == w)
+        back = next(heading(lines[k], lines[k].length) + math.pi for k in into[n] if edges[k]["u"] in ins - outs)
+        gap = lambda a, b: abs(math.remainder(a - b, 2 * math.pi))
+        out, street = lead(next(iter(outs - ins))), lead(both)
+        return gap(out, back) < 1.2 and gap(out, street) > 2.0 and gap(back, street) > 2.0
+
+    def junction(n):
+        return len(near[n]) >= 3 and not split(n)
+
+    def onward(k):
+        """The one edge a car on edge k drives on along its street where its end is no
+        junction (the street parts there, or just goes on), or None."""
+        v = edges[k]["v"]
+        if junction(v):
+            return None
+        h = heading(lines[k], lines[k].length)
+        nxt = [m for m in out_of.get(v, []) if edges[m]["v"] != edges[k]["u"]
+               and abs(math.remainder(heading(lines[m], 0.0) - h, 2 * math.pi)) < 1.0]
+        return nxt[0] if len(nxt) == 1 else None
+
+    def ahead(k):
+        """The junction edge k runs into, along its street, and how far beyond k's end it
+        is: (node, metres, the edges after k up to it); None beyond POLE_BEFORE, and where
+        the way there doesn't run through a place the street parts (k's start, for one of
+        the carriageways): elsewhere a node that just joins two edges ends a street that
+        has no junction there, and a light by it is the junction's behind."""
+        rest, chain, m = 0.0, [], k
+        parted = split(edges[k]["u"]) and bool(edges[k].get("oneway"))
+        while not junction(edges[m]["v"]):
+            parted = parted or split(edges[m]["v"])
+            m = onward(m)
+            if m is None or m == k or len(chain) > 6 or not parted:
+                return None
+            chain.append(m)
+            rest += lines[m].length
+            if rest > POLE_BEFORE:
+                return None
+        return edges[m]["v"], rest, chain
 
     def clearance(k):
         """How far short of its end a car on edge k stops for a light on the junction:
@@ -160,6 +218,7 @@ def build(area: str):
     # claims (a tram's, a crossing's far from any junction) are left out.
     ltree = STRtree(lines)
     claims = {}  # edge index → [(metres before its end, pole index)]
+    jn = {}  # a claiming edge's junction (its end, or further on along its street)
     for m, pt in enumerate(poles):
         if m in walk_of:
             continue
@@ -170,18 +229,26 @@ def build(area: str):
             before, d = line.length - along, line.distance(pt)
             h, q = heading(line, along), line.interpolate(along)
             side = (pt.x - q.x) * math.sin(h) - (pt.y - q.y) * math.cos(h)
-            if len(near[edges[k]["v"]]) >= 3 and d <= POLE_REACH and before <= POLE_BEFORE and side > -1.0:
+            # (Not past the end of a street that goes on beyond it: that's the next edge's. On
+            # one of the carriageways just after the street parts, on the island on its left too.)
+            e = edges[k]
+            past = before < 0.5 and not junction(e["v"])
+            island = split(e["u"]) and e.get("oneway")
+            left = -((e.get("kerb") or [0, e["width"] / 2])[1] + 1.0) if island else -1.0
+            got = ahead(k) if d <= POLE_REACH and side > left and not past else None
+            if got and before + got[1] <= POLE_BEFORE:
                 if best is None or d < best[0]:
                     best = (d, k, before)
         if best:
             claims.setdefault(best[1], []).append((best[2], m))
+            jn[best[1]] = ahead(best[1])[0]
     # The crossings' lights by the junction they're at: a crossing on a street into or out
     # of it, within WALK_NEAR of it.
     walk_at = {}  # junction node → [pole index]
     for m, (i, _) in walk_of.items():
         c = ends[i]
         for n, d in ((edges[c["k"]]["v"], c["to_v"]), (edges[c["k"]]["u"], c["to_u"])):
-            if len(near[n]) >= 3 and d <= WALK_NEAR:
+            if junction(n) and d <= WALK_NEAR:
                 walk_at.setdefault(n, []).append(m)
                 break
     # A junction has lights where it has at least MIN_POLES of them, a car's among them, or
@@ -189,28 +256,32 @@ def build(area: str):
     # a crossing's pair on its own may be a crossing with lights of its own nearby.
     count, cars, over = {}, {}, {}
     for k, c in claims.items():
-        count[edges[k]["v"]] = count.get(edges[k]["v"], 0) + len(c)
-        cars[edges[k]["v"]] = cars.get(edges[k]["v"], 0) + len(c)
+        count[jn[k]] = count.get(jn[k], 0) + len(c)
+        cars[jn[k]] = cars.get(jn[k], 0) + len(c)
     for n, ms in walk_at.items():
         count[n] = count.get(n, 0) + len(ms)
         over[n] = {frozenset((edges[ends[walk_of[m][0]]["k"]][x] for x in "uv")) for m in ms}
     lit = {n for n in count if (count[n] >= MIN_POLES and cars.get(n, 0)) or len(over.get(n, ())) >= 2}
     stop = {}  # edge index → metres before its end
     pole_of = {}
+    on_way = set()  # the edges after a street's stop on its way into the junction
     for k, c in claims.items():
-        if edges[k]["v"] in lit:
+        if jn[k] in lit:
             pole_of[k] = [m for _, m in sorted(c)]
-            stop[k] = max(min(b for b, _ in c), clearance(k))
+            # (Short of a junction further on, at the pole: the streets crossing are ahead.)
+            stop[k] = max(min(b for b, _ in c), clearance(k) if edges[k]["v"] == jn[k] else 1.0)
+            on_way.update(ahead(k)[2])
 
     # A junction with lights has phases for all its streets, those with no pole of their own
     # too; they just get no light (the survey has none there).
     phantom = set()
     for v in lit:
         for k in into.get(v, []):
-            if k not in stop and lines[k].length > 5:
+            if k not in stop and k not in on_way and lines[k].length > 5:
                 stop[k] = clearance(k)
                 phantom.add(k)
     # And the cars stop before a crossing with lights on their way in, not on it.
+    short = {}  # edge index → the least the cars stop short of its end, before a crossing
     lit_crossings = {(frozenset((edges[ends[i]["k"]][x] for x in "uv")), round(ends[i]["at"][0]), round(ends[i]["at"][1]))
                      for i, _ in walk_of.values()}
     for c in ends:
@@ -218,6 +289,7 @@ def build(area: str):
         key = (frozenset((edges[k][x] for x in "uv")), round(c["at"][0]), round(c["at"][1]))
         if k in stop and c["to_v"] <= WALK_NEAR and key in lit_crossings:
             stop[k] = max(stop[k], c["to_v"] + ZEBRA)
+            short[k] = max(short.get(k, 0.0), c["to_v"] + ZEBRA)
 
     # A street whose only light is on the pole of a crossing over it just before the
     # junction, on its right, has the cars' light on that pole too (Lípová into Ječná: one
@@ -257,6 +329,12 @@ def build(area: str):
                         and stop[k] + BOX < line.length - 2):
                     boxed[k] = BOX
                     stop[k] += BOX
+                    # Where the box is mapped well on from the pole (Vinohradská's, 10 m on, by
+                    # the zebra before Legerova), it lies there: the cars stop behind it.
+                    mapped = line.length - line.project(Point(x, y))
+                    if stop[k] - BOX / 2 - mapped > BOX_MOVE:
+                        clear = clearance(k) if junction(edges[k]["v"]) else 1.0
+                        stop[k] = min(stop[k], max(mapped + BOX / 2, short.get(k, clear) + BOX, clear + BOX))
                     break
 
     # Junction nodes whose lights work together.

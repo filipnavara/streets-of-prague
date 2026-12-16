@@ -192,11 +192,23 @@ the traffic it is for), `build_traffic_signs.py` lists it under `boxes` in
 `traffic-signs.json`, and `build_signals.py` gives it to the street into a junction with
 lights whose stop it lies within 12 m of, going its way: the cars stop 4 m further back
 (the street's `boxes` entry in `signals.json`), unless that would put them off the
-street's own stretch. The stop line moves back with them; ahead of it each lane is red
+street's own stretch. Where the box is mapped more than 5 m further on than that, it lies
+where it is mapped and the cars stop behind it, still short of a crossing and clear of
+the streets crossing at the junction (8 streets in Prague, Vinohradská before Legerova
+among them). The stop line moves back with them; ahead of it each lane is red
 with a white bicycle, up to a thin front line where the cyclists stop, and the lines
 between the lanes run on through the box to that line. About 1 550 boxes are mapped in
 Prague; some 620 of them fit a street with lights.
 `node scripts/check-lane-arrows.mjs` checks the fit, the zebras and the stop lines.
+
+Where a two-way street parts into its two one-way carriageways short of the junction
+(Vinohradská, 30 m before Legerova), the place it parts is no junction: a light on the
+carriageway beyond it, or on the island on that carriageway's left, belongs to the
+junction it runs into, and the cars stop there (`split` and `ahead` in
+`build_signals.py`). Before, the stop line stood where the street parts, 20 m short of the
+real one by the zebra. A one-way street with no lane count in OSM but `turn:lanes` has as
+many lanes as that names (`lanes_each_way` in `build_traffic_signs.py`; that link has two,
+each with its own box), for its paint and its traffic alike.
 
 The other junction markings are inferred at tile load time (`src/junctionPaint.ts`).
 On a two-lane main street with a clear continuation, the centre line becomes solid
