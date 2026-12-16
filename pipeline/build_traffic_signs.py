@@ -43,7 +43,9 @@ traffic-signs.json: {"signs": [name, ...], "points": [[x, y, sign, angle], ...],
 metres (+x east, +y north), the angle in whole degrees anticlockwise from east as
 street-furniture.json has it (the sign's local x to the traffic's right, its face to
 the traffic), the heading the way the traffic drives up to the junction. The game draws
-the signs by name (src/signs.ts).
+the signs by name (src/signs.ts). "boxes": [[x, y, heading], ...]: the cyclists' boxes
+OSM maps (`cycleway=asl`), the heading the way the traffic drives up to them, for
+build_signals.py (run it after this).
 """
 
 import json
@@ -731,7 +733,7 @@ def read(pbf, tf):
     class Handler(osmium.SimpleHandler):
         def node(self, n):
             t = n.tags
-            if t.get("highway") in ("give_way", "stop", "crossing", "traffic_signals") or "traffic_calming" in t:
+            if t.get("highway") in ("give_way", "stop", "crossing", "traffic_signals") or "traffic_calming" in t or t.get("cycleway") == "asl":
                 nodes[n.id] = ({tag.k: tag.v for tag in t}, tf.transform(n.location.lon, n.location.lat))
 
         def way(self, w):
@@ -780,6 +782,30 @@ def apply_fixes(ways, fixes):
             continue
         w.tags.update(f["set"])
     return stale
+
+
+def bike_boxes(ways, nodes):
+    """The cyclists' boxes (V19) OSM maps: a `cycleway=asl` node on the street, for the
+    traffic its `direction` says (forward or backward along the way; either way where it
+    says neither, or the way's own on a one-way street). [x, y, heading in whole degrees
+    anticlockwise from east] each; build_signals.py gives them to the streets into
+    junctions with lights."""
+    out = set()
+    for w in ways:
+        if w.hw not in PUBLIC:
+            continue
+        for i, n in enumerate(w.nodes):
+            tags = nodes.get(n, ({},))[0]
+            if tags.get("cycleway") != "asl":
+                continue
+            (ax, ay), (bx, by) = w.pts[max(0, i - 1)], w.pts[min(len(w.pts) - 1, i + 1)]
+            h = math.atan2(by - ay, bx - ax)
+            d = tags.get("direction")
+            ways_on = [1] if d == "forward" else [-1] if d == "backward" else [w.oneway] if w.oneway else [1, -1]
+            for s in ways_on:
+                x, y = w.pts[i]
+                out.add((round(x, 1), round(y, 1), round(math.degrees(h if s > 0 else h + math.pi)) % 360))
+    return sorted([list(b) for b in out])
 
 
 def street_paint(ways):
@@ -867,6 +893,7 @@ def build(area):
           "plates", dict(Counter(b[4] for d in directions if d[2] != "gantry" for b in d[4])))
     return {"signs": names, "points": points, "paint": street_paint(ways),
             "directions": sorted([round(x, 1), round(y, 1), round(math.degrees(a)) % 360, kind, [list(b) for b in bs], *extra] for x, y, kind, a, bs, *extra in directions),
+            "boxes": bike_boxes(ways, nodes),
             "turns": sorted([str(n), round(math.degrees(h)) % 360, lanes, round(x, 1), round(y, 1)] for n, h, lanes, (x, y) in turns)}
 
 

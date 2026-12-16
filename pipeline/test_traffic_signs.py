@@ -4,7 +4,7 @@ street plans: where each stands, which way it faces, and which junctions get non
 import math
 import unittest
 
-from build_traffic_signs import KERB_GAP, Way, apply_fixes, direction_signs, street_paint, traffic_signs
+from build_traffic_signs import KERB_GAP, Way, apply_fixes, bike_boxes, direction_signs, street_paint, traffic_signs
 
 
 def way(osm_id, pts, nodes, **tags):
@@ -173,6 +173,15 @@ class TrafficSigns(unittest.TestCase):
         ways[0].tags["turn:lanes:forward"] = "left|right"
         self.assertEqual(apply_fixes(ways, [fix]), ["a"])
         self.assertEqual(ways[0].tags["turn:lanes:forward"], "left|right")
+
+    def test_bike_boxes_for_the_traffic_their_direction_says(self):
+        w = way(20, [(0, 0), (50, 0), (100, 0)], [1, 5, 2], highway="tertiary")
+        boxes = lambda **t: bike_boxes([w], {5: ({"cycleway": "asl", **t}, (50, 0))})
+        self.assertEqual(boxes(direction="forward"), [[50.0, 0.0, 0]])
+        self.assertEqual(boxes(direction="backward"), [[50.0, 0.0, 180]])
+        self.assertEqual(boxes(), [[50.0, 0.0, 0], [50.0, 0.0, 180]])
+        w.oneway = -1
+        self.assertEqual(boxes(), [[50.0, 0.0, 180]])
 
 
 class DirectionSigns(unittest.TestCase):

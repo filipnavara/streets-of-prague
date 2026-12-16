@@ -178,6 +178,15 @@ near kerb, ends at the edge of a tram bed beside the lanes, and keeps 1 m off a 
 Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
 the lanes end at it, and so do the street's own lines between its lanes (`cutOut` in
 `src/streetPaint.ts`; the line between the directions and the edge lines run on).
+Where OSM maps a cyclists' box (V19, a `cycleway=asl` node on the street, its `direction`
+the traffic it is for), `build_traffic_signs.py` lists it under `boxes` in
+`traffic-signs.json`, and `build_signals.py` gives it to the street into a junction with
+lights whose stop it lies within 12 m of, going its way: the cars stop 4 m further back
+(the street's `boxes` entry in `signals.json`), unless that would put them off the
+street's own stretch. The stop line moves back with them; ahead of it each lane is red
+with a white bicycle, up to a thin front line where the cyclists stop, and the lines
+between the lanes run on through the box to that line. About 1 550 boxes are mapped in
+Prague; some 620 of them fit a street with lights.
 `node scripts/check-lane-arrows.mjs` checks the fit, the zebras and the stop lines.
 
 The other junction markings are inferred at tile load time (`src/junctionPaint.ts`).

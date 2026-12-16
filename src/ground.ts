@@ -117,7 +117,7 @@ export const COLORS = {
   field: '#b9b27a', yard: '#a9a69e', dtmYard: '#85837e', ballast: '#99948a', bare: '#bba888',
   water: '#4d7680', pool: '#62aec2', asphalt: '#626264', sett: '#8a847a', parking: '#6a6968',
   bed: '#6f5b43', shrubBed: '#5d6b3c', iron: '#3f3d3b',
-  bridge: '#6d6c6a', steel: '#3a3b3d', paint: '#efede4', tactile: '#8e4a3e', kerb: '#aba79e', granite: '#9a9893',
+  bridge: '#6d6c6a', steel: '#3a3b3d', paint: '#efede4', cycleBox: '#b24c3c', tactile: '#8e4a3e', kerb: '#aba79e', granite: '#9a9893',
   quay: '#7c776c', retainingWall: '#9d988c', funicular: '#6e6a62', slab: '#8e8b84', stairStone: '#aca596', stairNose: '#bdb6a8', tunnel: '#46484c', tunnelWall: '#a59f93',
 };
 // Paint of parking bays by paid-parking zone: [zone, colour, dashes].
@@ -1023,13 +1023,14 @@ export function bridgeAprons(roads: GroundTileData['roads'], streets: GroundRoad
   return result;
 }
 
-function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], stopCuts = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null, tin }: {
+function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buildings = [], parkingZones = [], kerbPaint = [], arrows = [], stopCuts = [], boxPaint = [], height = null, levels = null, steps = null, roadProfile, roadSurfaceBoxes, paint = true, rasterRoads = false, fine, flat = 0, kerbs = null, tin }: {
   box: Bounds; edges?: GroundRoadEdge[]; buildings?: { rings: Point2[][] }[];
   tunnelWays?: TunnelWay[]; // the footways and paths in tunnels: their mouths open too (Žižkovský tunel)
   parkingZones?: (string | null)[]; height?: HeightAt | null; levels?: GroundLevel[] | null; steps?: Terrace[] | null;
   kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
   arrows?: Polygons; // the lanes' arrows (laneArrows.ts)
   stopCuts?: Polygons; // beyond each stop line, where the lines between its lanes end (laneArrows.ts)
+  boxPaint?: Polygons; // the cyclists' boxes' red (laneArrows.ts)
   // false: no lane lines (see TILE_LOOK in tiles.ts)
   paint?: boolean;
   roadProfile?: RoadProfile;
@@ -1096,7 +1097,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     kerbField = height && !rasterRoads ? kerbs : null;
     try { return build(); } finally { finePoints = undefined; abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
   };
-  if (!levels) return { layers: stepped(() => layers(d, { box, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges, buildings, parkingZones, kerbPaint, arrows, stopCuts, rasterRoads })), masks: [] };
+  if (!levels) return { layers: stepped(() => layers(d, { box, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges, buildings, parkingZones, kerbPaint, arrows, stopCuts, boxPaint, rasterRoads })), masks: [] };
   let T = height || (() => 0);
   // (A street on the ground with a level is on a bridge over an underpass's cutting
   // there, pipeline/structures.py's cuttings: painted on its deck.)
@@ -1212,7 +1213,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   const surfaced = levels.filter((l) => l.kind === 'bridge' && (l.deckSurface || joints.length)).flatMap((l) => l.polys);
   deckEdge = surfaced.length ? nearOutline(surfaced) : null;
   try {
-    lower = stepped(() => layers(base, { box, junction, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges: approaches, buildings, parkingZones, kerbPaint, arrows, stopCuts, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
+    lower = stepped(() => layers(base, { box, junction, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges: approaches, buildings, parkingZones, kerbPaint, arrows, stopCuts, boxPaint, bridges: false, rasterRoads, railways: onGround, trams: tramsDown, railDecks, mouthFloors: openTracks }));
     if (doorFill?.dark.idx.length) {
       const order = Math.max(...lower.map((l) => l.order)) + 1;
       lower.push({ order, geometry: joined(polygons([]), doorFill.dark), color: DOOR_DARK, pattern: 'flat', blend: null, aboveOnly: true, oneSided: true });
@@ -2668,9 +2669,9 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
 // `railways`: the railway's tracks on the ground (all of them, without levels).
 // `trams`: the tram tracks on the ground (all of them, without levels).
 // `railDecks`: the decks' heights where the railway runs onto them heading dx, dy (carriedRails).
-function layers(d: GroundTileData, { box, junction, formation, edges, buildings, parkingZones, kerbPaint = [], arrows = [], stopCuts = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
+function layers(d: GroundTileData, { box, junction, formation, edges, buildings, parkingZones, kerbPaint = [], arrows = [], stopCuts = [], boxPaint = [], bridges: withBridges = true, rasterRoads = false, railways = railLines(d),
   trams = d.rails.filter((r) => r.kind === 'tram').map((r) => r.pts), railDecks, mouthFloors = [] }: {
-  formation?: boolean; junction?: { x: number; y: number; radius: number }; box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons; stopCuts?: Polygons;
+  formation?: boolean; junction?: { x: number; y: number; radius: number }; box: Bounds; edges: GroundRoadEdge[]; buildings: { rings: Point2[][] }[]; arrows?: Polygons; stopCuts?: Polygons; boxPaint?: Polygons;
   parkingZones: (string | null)[]; kerbPaint?: { cat: string; pts: Point2[] }[]; bridges?: boolean; rasterRoads?: boolean;
   railways?: Point2[][]; trams?: Point2[][]; railDecks?: (x: number, y: number, dx: number, dy: number) => number;
   mouthFloors?: Point2[][]; // the railway's track in front of its tunnels' faces (underCover's `open`)
@@ -2988,6 +2989,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     add(onStreet(() => strips(bays.bars, .3, null, true)), COLORS.paint, 'paint');
     add(onStreet(() => strips([...lines, ...bays.borders, ...cycles.dividers], 0.13, null, true)), COLORS.paint, 'paint');
     add(onStreet(() => strips(cycles.symbols, 0.078, null, true)), COLORS.paint, 'paint');
+    if (paintRoads && boxPaint.length) add(onStreet(() => polygons(boxPaint)), COLORS.cycleBox, 'paint');
     if (paintRoads && arrows.length) add(onStreet(() => polygons(arrows)), COLORS.paint, 'paint');
     add(onStreet(() => strips(zebraBars, 0.5, null, true)), COLORS.paint, 'paint');
     // Manhole covers and storm drains: all of the tile's in one mesh.

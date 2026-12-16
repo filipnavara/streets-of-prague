@@ -110,6 +110,7 @@ interface TileSource {
   clipped: WorkerJobs['ground']['edges']; tunnelWays: TunnelWay[]; parkingZones: (string | null)[]; kerbPaint: { cat: string; pts: Point2[] }[];
   arrows: Polygons; // the lanes' arrows (laneArrows.ts)
   stopCuts: Polygons; // beyond each stop line, where the lines between its lanes end
+  boxPaint: Polygons; // the cyclists' boxes' red (laneArrows.ts)
   standing: { rings: Point2[][] }[]; // the buildings that stand on the ground
   footprints: Footprint[]; // the same and those round the tile, not their parts, for the party walls
   shapes: Shadower[]; trees: LandResult['trees'];
@@ -791,7 +792,7 @@ export class TileWorld {
   // The traffic signs (signs.ts), or none.
   trafficSigns: Promise<TrafficSigns | null>;
   // By street id, how far short of its end the cars stop for the lights (signals.json): its stop line.
-  signalStops: Promise<Map<string, number>>;
+  signalStops: Promise<{ stops: Map<string, number>; boxes: Map<string, number> }>;
   private roadSurfaces: Promise<ReturnType<typeof readRoadSurfaces>> | null;
   private roadProfiles: Promise<ReturnType<typeof readRoadProfile>> | null;
   private stationTracks: Promise<ReturnType<typeof readStationTracks>> | null;
@@ -929,8 +930,9 @@ export class TileWorld {
     // A stable survey source, independent of the live post index and load order.
     this.furnitureReserved = furnitureSurvey(dataUrl(area, 'lamps.bin.gz'));
     this.trafficSigns = loadTrafficSigns(dataUrl(area, 'traffic-signs.json'));
-    this.signalStops = fetch(dataUrl(area, 'signals.json')).then((r) => (r.ok ? r.json() as Promise<{ edges: Record<string, number[]> }> : null))
-      .then((d) => new Map(Object.entries(d?.edges ?? {}).map(([id, [stop]]) => [id, stop]))).catch(() => new Map<string, number>());
+    this.signalStops = fetch(dataUrl(area, 'signals.json')).then((r) => (r.ok ? r.json() as Promise<{ edges: Record<string, number[]>; boxes?: Record<string, number> }> : null))
+      .then((d) => ({ stops: new Map(Object.entries(d?.edges ?? {}).map(([id, [stop]]) => [id, stop])), boxes: new Map(Object.entries(d?.boxes ?? {})) }))
+      .catch(() => ({ stops: new Map<string, number>(), boxes: new Map<string, number>() }));
     // Collision lookups across tiles; anywhere not loaded counts as solid.
     // Game y = 0 is this height above sea level (IPR buildings are stored against it).
     this.ref = index.iprRef ?? 180;
@@ -2146,7 +2148,7 @@ export class TileWorld {
     // Each item belongs to the one tile its point is in; so does each traffic sign.
     const mappedAll = base ? null : await this.furnitureMapped, mapped: number[] = [], kioskSites: number[] = [];
     const mappedSizes = new Map<number, Point2>();
-    const signsAll = await this.trafficSigns, signPoints: number[] = [], stops = await this.signalStops, stopCuts: Polygons = [];
+    const signsAll = await this.trafficSigns, signPoints: number[] = [], { stops, boxes } = await this.signalStops, stopCuts: Polygons = [], boxPaint: Polygons = [];
     if (TILE_LOOK.roadPaint && signsAll) for (const e of clipped) {
       const tags = signsAll.paint(e.u, e.v);
       if (tags) Object.assign(e, { tags });
@@ -2185,7 +2187,7 @@ export class TileWorld {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
-      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, tramBed: t.roads.trambed ?? [], cuts: stopCuts }) : [], stopCuts, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
+      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
     // A tile that's in view as soon as it's loaded: its meshes' jobs go to the workers
@@ -2425,7 +2427,7 @@ export class TileWorld {
         d: { areas: withPatches(t), roads: t.roads, rails: t.rails, pathBridges: t.pathBridges, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
           railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
-        paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, ground: s.ground, levels: s.levels,
+        paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, boxPaint: s.boxPaint, ground: s.ground, levels: s.levels,
       }),
       buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide: s.hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
       !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,

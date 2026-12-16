@@ -211,6 +211,7 @@ export interface WorkerJobs {
     kerbPaint?: { cat: string; pts: Point2[] }[]; // the zone lines along kerbside parking rows (parking.ts kerbPaint)
     arrows?: Polygons; // the lanes' arrows (laneArrows.ts)
     stopCuts?: Polygons; // beyond each stop line, where the lines between its lanes end
+    boxPaint?: Polygons; // the cyclists' boxes' red
     ground: HeightGrid | null; levels: LevelInput[] | null; paint?: boolean; rasterRoads?: boolean;
     fine?: number; // maximum ground triangle edge; step cuts and road refinement stay finer
     flat?: number; // draping by error: longer edges, split down to `fine` only where the ground bends (0: off)

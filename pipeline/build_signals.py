@@ -34,7 +34,11 @@ green0, amber, all red, green1, amber, all red from its offset), "edges": {edge 
 [metres before the edge's end where cars stop, junction, phase, then the x and y of each of
 its surveyed poles]}, "walk": {edge id: [junction, phase, x, y, the way it faces in
 degrees anticlockwise from east, then the same for the next light] for the crossings'
-lights over that edge}}. src/signals.ts reads it.
+lights over that edge}, "boxes": {edge id: metres}}: where the street has a cyclists' box
+(OSM's `cycleway=asl`, from traffic-signs.json: run build_traffic_signs.py first) within
+BOX_NEAR of where its cars stop, heading its way, they stop BOX m further back and the
+box lies between (src/laneArrows.ts paints it); not where that would put the cars' stop
+off the street's own stretch. src/signals.ts reads it.
 """
 
 import json
@@ -55,6 +59,8 @@ MIN_POLES = 2  # the fewest poles at a junction for it to have lights
 # in from the kerb towards the centre line, as far out over the pavement) is its light.
 WALK_ALONG, WALK_IN, WALK_OUT = 2.5, 2.5, 4.0
 ZEBRA = 3.0  # how far before a crossing's middle line cars stop (m)
+BOX = 4.0  # how deep a cyclists' box is (m)
+BOX_NEAR = 12.0  # how far from where the cars stop the box's mapped point may be (m)
 WALK_NEAR = 30.0  # how far from a junction a crossing with lights is that junction's (m)
 CLUSTER = 40.0  # junction nodes with lights this close work together (m)
 RANK = ["motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link", "trunk_link", "primary_link",
@@ -235,6 +241,24 @@ def build(area: str):
             phantom.discard(k)
             pole_of[k] = [best[1]]
 
+    # The cyclists' boxes: the cars stop behind them.
+    signs = OUT / f"{area}_now" / "traffic-signs.json"
+    marks = json.loads(signs.read_text(encoding="utf-8")).get("boxes", []) if signs.exists() else []
+    boxed = {}
+    if marks:
+        btree = STRtree([Point(x, y) for x, y, _ in marks])
+        for k in sorted(stop):
+            line = lines[k]
+            at = line.interpolate(max(0.0, line.length - stop[k]))
+            h = heading(line, line.length - stop[k])
+            for i in btree.query(at.buffer(BOX_NEAR)):
+                x, y, deg = marks[i]
+                if (abs(math.remainder(math.radians(deg) - h, 2 * math.pi)) < math.pi / 4 and line.distance(Point(x, y)) < 4
+                        and stop[k] + BOX < line.length - 2):
+                    boxed[k] = BOX
+                    stop[k] += BOX
+                    break
+
     # Junction nodes whose lights work together.
     nodes = sorted({edges[k]["v"] for k in stop})
     pos = {n: edges[into[n][0]]["pts"][-1] for n in nodes}
@@ -256,7 +280,7 @@ def build(area: str):
         groups.setdefault(root(edges[k]["v"]), []).append(k)
 
     rank = lambda k: RANK.index(edges[k]["hw"]) if edges[k]["hw"] in RANK else len(RANK)
-    junctions, out, axes = [], {}, []
+    junctions, out, axes, boxes = [], {}, [], {}
     for key in sorted(groups):
         ks = sorted(groups[key], key=lambda k: (rank(k), -lines[k].length, edges[k]["id"]))
         axis = heading(lines[ks[0]], lines[ks[0]].length - stop[ks[0]])
@@ -275,6 +299,8 @@ def build(area: str):
             if k in phantom:
                 continue
             out[edges[k]["id"]] = [round(stop[k], 1), len(junctions) - 1, phase[k]]
+            if k in boxed:
+                boxes[edges[k]["id"]] = boxed[k]
             for m in pole_of.get(k, []):
                 out[edges[k]["id"]] += [round(poles[m].x, 1), round(poles[m].y, 1)]
 
@@ -300,8 +326,9 @@ def build(area: str):
         walk.setdefault(e["id"], []).extend([j, 1 if turn < math.pi / 4 else 0, round(poles[m].x, 1), round(poles[m].y, 1),
                                              round(math.degrees(face)) % 360])
     dest = OUT / f"{area}_now" / "signals.json"
-    layers.write(dest, layers.dumps({"junctions": junctions, "edges": out, "walk": walk}))
+    layers.write(dest, layers.dumps({"junctions": junctions, "edges": out, "walk": walk, "boxes": boxes}))
     cars = sum(map(len, pole_of.values()))
+    print(f"{area}: {len(boxes)} streets with a cyclists' box of {len(marks)} mapped")
     print(f"{area}: {len(out)} streets into {len(junctions)} junctions; of {len(poles)} surveyed poles {cars} cars' lights, "
           f"{len(walk_of) - unlit} crossings' ({unlit} more at crossings without a junction with lights), "
           f"{len(poles) - cars - len(walk_of)} left out → {dest}")

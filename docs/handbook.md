@@ -4504,7 +4504,8 @@ uv run --group cover ground_cover.py build centrum --no-assemble   # what the un
 uv run ipr_greenery.py build centrum --no-assemble       # IPR's surveyed lawns, shrubs, hedges and flower beds
 uv run ipr_utility.py build centrum --no-assemble        # manhole covers, storm drains, traffic-light poles
 uv run layers.py centrum --strict  # puts the tiles together → public/data/centrum_now/
-uv run build_signals.py centrum    # traffic lights at junctions from OSM → signals.json
+uv run --with osmium build_traffic_signs.py centrum  # traffic signs and lane arrows from OSM's rules → traffic-signs.json
+uv run build_signals.py centrum    # traffic lights at junctions from OSM (and cyclists' boxes, from traffic-signs.json) → signals.json
 uv run build_river.py centrum      # the river's fairway, weirs and ferries → river.json
 uv run build_lines.py centrum      # tram lines from OSM's route relations → lines.json
 uv run build_metro.py centrum      # the metro from PID's timetables → metro.json
@@ -4517,7 +4518,6 @@ uv run build_terraces.py centrum   # cafés, restaurants and pubs with tables ou
 uv run --with osmium build_shops.py centrum      # ground-floor shops, cafés and pubs (OSM) for the shopfronts → shops.json
 uv run --with osmium build_addresses.py centrum  # house numbers (RÚIAN via OSM) for the plates by the doors → addresses.json, addresses/
 uv run --with osmium build_street_furniture.py centrum  # benches, bins, bike stands, bollards, cabinets, plaques … (OSM) → street-furniture.json
-uv run --with osmium build_traffic_signs.py centrum  # traffic signs and lane arrows from OSM's rules → traffic-signs.json
 uv run build_districts.py centrum  # parts of town from OSM's cadastral areas → districts.json
 uv run build_power.py centrum      # transmission towers and overhead lines (OSM); skipped without .cache/osm/centrum.osm.pbf
 uv run landmarks.py centrum        # landmarks from IPR's photorealistic mesh → landmarks/

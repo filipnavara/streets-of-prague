@@ -212,6 +212,7 @@ function bicycle(shared: boolean) {
   return strokes;
 }
 const bike = bicycle(false), sharedBike = bicycle(true);
+export const BIKE = bike; // (the strokes, about 1.2 by 1.15 m: across the bicycle, and up it)
 
 // Continue a parallel bay into a short painted wedge only where the same
 // kerb leads to a zebra. Reject the entire wedge at a footway, track or bay.

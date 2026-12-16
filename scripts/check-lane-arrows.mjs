@@ -74,6 +74,18 @@ assert.equal(cuts.length, 1, 'one stretch beyond the stop line');
 const kept = cutOut([[[0, 0], [120, 0]], [[0, -3.1], [120, -3.1]]], cuts);
 assert.ok(Math.max(...kept.filter((l) => l[0][1] === 0).flatMap((l) => l.map(([x]) => x))) <= 109.31, 'the divider ends at the stop line');
 assert.ok(kept.some((l) => l[0][1] === -3.1 && l.at(-1)[0] === 120), 'the edge line runs on');
+// A cyclists' box 4 m deep: the cars' stop line 4 m back (105), the box's front line where
+// the stop line was (109), red in each lane, the arrows behind and the lane line on to the front.
+const red = [], boxCuts = [];
+const boxed = turnArrows(edges.map((e, i) => ({ ...e, id: 'e' + i })), turns, [-200, -200, 200, 200],
+  { crossings: [zebra], stops: new Map([['e0', 15]]), boxes: new Map([['e0', 4]]), red, cuts: boxCuts });
+const across = boxed.filter(isBar).map(([ring]) => ring.reduce((a, [x]) => a + x, 0) / ring.length).sort((a, b) => a - b);
+assert.ok(across.length === 2 && Math.abs(across[0] - 105) < 0.05 && Math.abs(across[1] - 109) < 0.05, `the stop line and the box's front (${across.map((x) => x.toFixed(2))})`);
+assert.equal(red.length, 2, 'red in both lanes');
+for (const [ring] of red) for (const [x] of ring) assert.ok(x > 105 + 0.25 && x < 109 - 0.125, `the red between the lines (${x.toFixed(2)})`);
+for (const [ring] of boxed.filter((p) => !isBar(p) && !long(p))) for (const [x] of ring) assert.ok(x <= 105 - 0.25 - 1.5 + 1e-6 || (x > 105 && x < 109), `arrows behind the stop line, the bicycles in the box (${x.toFixed(2)})`);
+assert.ok(Math.abs(Math.max(...boxed.filter(long)[0][0].map(([x]) => x)) - (109 - 0.125)) < 0.01, 'the line between the lanes runs on to the box\'s front');
+assert.ok(Math.min(...boxCuts[0][0].map(([x]) => x)) > 109, 'the lane lines end at the front');
 // A two-way street with lights and no arrows: from the centre line to the kerb; a stop on
 // the zebra goes back off it.
 const plain = turnArrows(two.map((e, i) => ({ ...e, id: 'p' + i })), new Map(), [-200, -200, 200, 200], { crossings: [zebra], stops: new Map([['p0', 8]]) });
