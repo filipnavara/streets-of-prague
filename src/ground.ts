@@ -31,7 +31,7 @@ import { KERB_HEIGHT, KERB_WIDTH, dropAt, streetDepth, type KerbDrop } from './k
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, PAINT_ON_SETTS, layMosaic, layingAngles } from './laying.ts';
-import { type Carriageway, Survey, carriagewayMiddle, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf } from './laneMiddle.ts';
+import { type Carriageway, Survey, besideBeds, carriagewayMiddle, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
   tramTips?: TramTip[];
@@ -2970,7 +2970,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
 
     const markings = junction ? edges.filter(e => !e.oneway ||
       e.pts.some(([x, y]) => Math.hypot(x - junction.x, y - junction.y) > junction.radius + 1.5)) : edges;
-    const { dashed, solid, hatching } = roadPaint(markings, trams, R.road, box, zebraBars);
+    const { dashed, solid, hatching } = roadPaint(markings, trams, R.road, box, zebraBars, R.trambed ?? []);
     add(onStreet(() => strips(hatching, 0.32, null, true)), COLORS.paint, 'paint');
     if (junction && paintRoads) {
       const ring = (x: number, y: number, r: number, n = 60): Point2[] => Array.from({ length: n + 1 },
@@ -3207,7 +3207,7 @@ function junctionTail(e: GroundRoadEdge, edges: GroundRoadEdge[], box: Bounds) {
     && edges.some(o => o.v === e.v && o.u !== e.u && o.oneway && !o.bridge && !o.tunnel);
 }
 
-export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Polygons, box?: Bounds, zebraBars: Point2[][] = []) {
+export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Polygons, box?: Bounds, zebraBars: Point2[][] = [], beds: Polygons = []) {
   if (!paintRoads) return { dashed: [] as Point2[][], solid: [] as Point2[][], hatching: [] as Point2[][] };
   edges = joinedPaintEdges(edges);
   const junctions = road?.length && box ? junctionPaint(edges, road, box, [...trams, ...zebraBars]) : null;
@@ -3216,7 +3216,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
   // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed
   // middle line where it has one. The lanes lie round the carriageway's middle, as the
   // traffic drives them: laneMiddle.ts.)
-  let survey: Survey | undefined;
+  let survey: Survey | undefined, onBed: ((x: number, y: number) => boolean) | false | undefined;
   const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
     const sides: Point2[][] = [];
     for (const offset of [right - .4, left + .4]) {
@@ -3249,6 +3249,14 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
       // (Each way's lanes from its own kerb in; with more lanes one way than the other,
       // the line between the two directions lies off the middle: laneMiddle.ts, divide.)
       const [mine, other] = lanesEachWay(e), lw = W / (mine + other), centre = mid + divide(e, W);
+      // (With the tram on its own bed down the middle, each way's lanes between the bed and its kerb.)
+      const sides = !e.carriageway && !e.centre ? besideBeds(e, pts, onBed ??= beds.length ? onPolygons(beds) : false) : null;
+      if (sides) {
+        for (const side of sides) if (side) for (let k = 1; k < side.lanes; k++)
+          dashed.push(offsetLine(side.pts, side.left.map((l) => l + k * (side.right - l) / side.lanes)));
+        if (EDGE_LINES.has(e.hw)) edgeLines(e, pts, mid + W / 2, mid - W / 2);
+        continue;
+      }
       if (![pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]].some(near)) {
         if (mine >= 2 && other >= 2) solid.push(offsetLine(pts, centre + 0.15), offsetLine(pts, centre - 0.15));
         else {

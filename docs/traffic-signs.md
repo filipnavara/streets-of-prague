@@ -178,6 +178,13 @@ near kerb, ends at the edge of a tram bed beside the lanes, and keeps 1 m off a 
 Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
 the lanes end at it, and so do the street's own lines between its lanes (`cutOut` in
 `src/streetPaint.ts`; the line between the directions and the edge lines run on).
+Where the tram runs down the middle of a two-way street on a bed of its own and OSM
+draws one line for both directions over it (Vinohradská at Legerova), each direction's
+lanes, arrows and stop line lie between the bed and that side's kerb (`besideBeds` in
+`src/laneMiddle.ts`), not round the line between the directions, which put a lane on the
+tracks and drew the line between the lanes askew across them. The traffic still drives
+the lane the street's width gives it, which there lies in the lane nearer the tracks.
+
 Where OSM maps a cyclists' box (V19, a `cycleway=asl` node on the street, its `direction`
 the traffic it is for), `build_traffic_signs.py` lists it under `boxes` in
 `traffic-signs.json`, and `build_signals.py` gives it to the street into a junction with

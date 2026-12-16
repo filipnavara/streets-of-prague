@@ -33,7 +33,7 @@
 import { onPolygons, type Bounds, type Point2, type Polygons } from './map/geo.ts';
 import { offsetLine } from './network.ts';
 import { BIKE } from './streetPaint.ts';
-import { PARKED, Survey, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf, type CarriagewayEdge } from './laneMiddle.ts';
+import { PARKED, Survey, besideBeds, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf, type CarriagewayEdge } from './laneMiddle.ts';
 
 export const TURN_AT = 6, TURN_AT2 = 25, ARROW = 5; // m
 const SHAFT = 0.15, HEAD = 0.6, HEAD_LONG = 1.3; // m: the shaft's width, the straight head's width and length
@@ -261,6 +261,18 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
     }
     let length = 0;
     for (let i = 1; i < n; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    // With the tram on its own bed down the middle of a two-way street, its lanes this way
+    // lie between the bed and the kerb, a little wider or narrower along it (laneMiddle.ts):
+    // [right, left] `s` m along.
+    const bed = !e.oneway && !e.carriageway && tramBed.length ? besideBeds(e, pts, onTrack ??= onPolygons(tramBed))?.[0] ?? null : null;
+    const bedAlong = bed ? bed.pts.map((_, i) => i ? Math.hypot(bed.pts[i][0] - bed.pts[i - 1][0], bed.pts[i][1] - bed.pts[i - 1][1]) : 0) : [];
+    for (let i = 1; i < bedAlong.length; i++) bedAlong[i] += bedAlong[i - 1];
+    const bedAt = (s: number): [number, number] => {
+      let i = 0;
+      while (i < bedAlong.length - 1 && bedAlong[i + 1] <= s) i++;
+      return [bed!.right, bed!.left[i]];
+    };
+    if (bed) { [right, left] = bedAt(length / 2); painted = bed.lanes; }
     const zebras = crossingsAlong(pts, crossings);
     // The stop line, `stopBack` m short of the end: off a zebra, before it.
     let stopBack: number | null = null;
@@ -278,6 +290,7 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
     }
     const stopLine = (r0: number, l0: number, lanes: number) => {
       if (stopBack == null) return;
+      if (bed) [r0, l0] = bedAt(length - stopBack);
       const p = fromEnd(pts, stopBack);
       if (!p || p.at[0] < box[0] || p.at[0] >= box[2] || p.at[1] < box[1] || p.at[1] >= box[3]) return;
       const s = length - stopBack;
@@ -349,8 +362,8 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
       // Where the junction has more lanes than the street's lines, spread them over the asphalt.
       // (Only where the lanes would otherwise be too narrow for a car, and no wider than
       // WIDE_LANE each: beyond that the asphalt is more likely a parking lane than a lane.)
-      let r0 = right, l0 = left;
-      if (!lined && !edgeLined(e) && (right - left) / m < NARROW_LANE) {
+      let [r0, l0] = bed ? bedAt(s1 - ARROW / 2) : [right, left];
+      if (!bed && !lined && !edgeLined(e) && (right - left) / m < NARROW_LANE) {
         const cx = at[0] - dx * ARROW / 2, cy = at[1] - dy * ARROW / 2, reach = W / 2 + Math.abs(mid) + 6;
         const kr = asphaltReach(survey, cx, cy, rx, ry, reach);
         if (kr != null) r0 = Math.max(right, Math.min(left + m * WIDE_LANE, kr - (PARKED[e.park?.[0] ?? ''] ?? 0)));
@@ -376,7 +389,10 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
         const ahead = zebras.filter((z) => z > s1 && z < end + ZEBRA_CLEAR);
         const s2 = stopBack != null ? length - stopBack + deep - (deep ? BOX_FRONT : STOP_WIDE) / 2 : ahead.length ? Math.min(...ahead) - 2 : end;
         const line = piece(pts, Math.max(0, s0 - LEAD), s2);
-        if (line.length > 1) for (let i = 1; i < m; i++) out.push([stroke(offsetLine(line, l0 + i * lw), LINE) as Point2[]]);
+        if (bed) for (let i = 1; i < m; i++) {
+          const along = piece(offsetLine(bed.pts, bed.left.map((l) => l + i * (bed.right - l) / m)), Math.max(0, s0 - LEAD), s2);
+          if (along.length > 1) out.push([stroke(along, LINE) as Point2[]]);
+        } else if (line.length > 1) for (let i = 1; i < m; i++) out.push([stroke(offsetLine(line, l0 + i * lw), LINE) as Point2[]]);
       }
     }
     if (!stopped) stopLine(right, left, painted);
