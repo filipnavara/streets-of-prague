@@ -175,6 +175,14 @@ where the cars stop for red: `signals.json`'s stop distance for that street
 (`pipeline/build_signals.py`), the same place `src/signals.ts` stops them. It runs from
 the line between the directions (the far kerb on a one-way street) to 0.35 m short of the
 near kerb, ends at the edge of a tram bed beside the lanes, and keeps 1 m off a zebra.
+A street with no light of its own stops 3 m short of the kerb of the street it crosses,
+on its own side, reached along it at the angle the two meet: the kerbs the survey has
+for that street (`kerbs.py`), the narrower of its pieces either side of the junction.
+Before, it was half the crossing street's width from OSM's lanes, which leaves out the
+parking along it: Křížová northbound stopped 10 m past its lights. Where that would put
+the stop within 2 m of the start of a short piece (Ječná at I. P. Pavlova, where the real
+line is 20 m out on a 13 m piece) the old figure stays; the stop line belongs on the
+piece before, which the stops don't reach yet.
 Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
 the lanes end at it, and so do the street's own lines between its lanes (`cutOut` in
 `src/streetPaint.ts`; the line between the directions and the edge lines run on).
