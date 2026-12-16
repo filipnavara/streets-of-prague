@@ -4,6 +4,7 @@ export default {
   title: 'Collect the blue coupé in the Strahov parking lot and start the snowy descent',
   async run(t) {
     t.clearJobs();
+    t.navTo();
     await t.onFoot();
     await t.go([50.082325, 14.38521]);
     t.stand([50.082325, 14.38521]);
@@ -30,6 +31,22 @@ export default {
       await t.enter(car);
       await t.wait(.6);
       t.check('pickup starts the slippery drive to the river', car.spec.weather === 1.65 && t.job().objective.includes('Janáčkovo'));
+      const index = (lat: number, lon: number) => {
+        const [a, b] = t.toLocal([lat, lon]);
+        return t.navLine()?.pts.findIndex(([u, v]) => Math.hypot(u - a, v - b) < 6) ?? -1;
+      };
+      const first = index(50.080446, 14.385219);
+      t.check('guidance crosses the walkway then the west gate', first >= 0 && index(50.079044, 14.385322) > first);
+      await t.go([50.079108, 14.385428]);
+      t.empty();
+      await t.frames(55);
+      const bridge = index(50.078305, 14.38689);
+      t.check('over Motoristická then down Pod Stadiony', bridge >= 0 && index(50.077164, 14.387879) > bridge);
+      await t.go([50.074836, 14.391367]);
+      t.empty();
+      await t.frames(55);
+      const bend = index(50.074146, 14.389301);
+      t.check('Zapova hairpin to Holečkova', bend >= 0 && index(50.073161, 14.392086) > bend, t.nav());
       t.clearJobs();
       t.check('cancellation restores the tyres', car.spec === original);
     } finally {

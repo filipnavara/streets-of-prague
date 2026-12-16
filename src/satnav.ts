@@ -36,6 +36,50 @@ export interface Way {
   // It ends at the goal, not merely as near to it as the loaded streets go.
   reached: boolean;
 }
+export interface Guide {
+  line: Polyline;
+  turns: Turn[];
+  clear: (x: number, y: number) => boolean;
+  nodes: number[];
+}
+
+// Join an uncharted approach to the contiguous part of the itinerary
+// currently loaded. Behind the car entire tiles may already be gone.
+function guided(g: DriveGraph, car: Driver, guide: Guide, route: (to: Driver) => Way | null): Way | null {
+  const { line, nodes } = guide;
+  const lanes = nodes.slice(1).map((v, i) => g.byId.get(`${nodes[i]}>${v}>0`));
+  let nearest = project(line, car.x, car.y), start = -1;
+  lanes.forEach((e, i) => {
+    if (!e) return;
+    const p = project(e.path, car.x, car.y);
+    if (p.d < nearest.d) { nearest = p; start = i; }
+  });
+  // Once on Holečkova resume ordinary routing to the river.
+  if (start === lanes.length - 1 || nearest.d > 120) return null;
+  if (nearest.d > OFF) {
+    const path = lanes[start]?.path ?? line;
+    const p = path.at(Math.min(nearest.s + 12, path.length));
+    const back = route({ x: p.x, y: p.y, h: p.ang });
+    if (back) back.reached = false;
+    return back;
+  }
+  const edges: DriveEdge[] = [];
+  for (const e of lanes.slice(Math.max(0, start))) {
+    if (!e) break;
+    edges.push(e);
+  }
+  const last = edges.at(-1);
+  const road = last && lay(g, edges, start < 0 ? 0 : nearest.s, last.path.length, false);
+  if (start >= 0) return road ?? null;
+  const pts = road?.line.pts ?? [];
+  const offset = line.length + (pts.length ? Math.hypot(pts[0][0] - line.pts.at(-1)![0], pts[0][1] - line.pts.at(-1)![1]) : 0);
+  return {
+    edges, reached: false, line: new Polyline([...line.pts, ...pts]),
+    lv: [...line.pts.map(() => 0), ...road?.lv ?? []],
+    turns: [...guide.turns, ...(road?.turns ?? []).map(t => ({ ...t, at: t.at + offset }))],
+  };
+}
+
 export interface Goal { x: number; y: number; name: string }
 interface Driver { x: number; y: number; h: number }
 
@@ -276,7 +320,9 @@ export class Satnav {
   }
 
   // Once a frame: `car`, what you're driving (null on foot); `job`, where the job wants you.
-  update(dt: number, car: Driver | null, me: { x: number; y: number; level?: number }, job: { x: number; y: number } | null, onFoot = false, walkJob: false | 'approach' | 'exchange' = false) {
+  private guide?: Guide;
+  update(dt: number, car: Driver | null, me: { x: number; y: number; level?: number }, job: { x: number; y: number } | null, onFoot = false, walkJob: false | 'approach' | 'exchange' = false, guide?: Guide) {
+    if (this.guide !== guide) { this.guide = guide; this.drop(); }
     this.walkJob = !!walkJob;
     const moved = job && this.job ? Math.hypot(job.x - this.job.x, job.y - this.job.y) > 5 : job !== this.job;
     if (moved) { this.job = job; this.quiet = false; this.here = false; }
@@ -353,11 +399,14 @@ export class Satnav {
   }
 
   private plan(car: Driver, to: { x: number; y: number }) {
-    this.way = findWay(this.g, this.near, car, to);
+    const route = (target: { x: number; y: number }) => findWay(this.g, this.near, car, target);
+    const custom = this.guide && !this.goal && guided(this.g, car, this.guide, route);
+    this.way = custom || route(to);
     this.planned = { x: to.x, y: to.y };
     this.learnt = this.g.count;
     this.s = this.off = this.age = 0;
     this.wait = this.way ? 1 : 2;
+    if (custom) this.s = project(custom.line, car.x, car.y).s;
     if (this.way) this.build(this.way);
   }
 

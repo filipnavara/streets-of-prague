@@ -1,3 +1,4 @@
+import { snowRoute } from './snowRoute.ts';
 import { apart, lose, takeCar, type MissionDef, type Spot, type Step } from './missions.ts';
 import { allowance, accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, goal, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
 import { t } from './i18n.ts';
@@ -154,14 +155,15 @@ export const setPieces: MissionDef[] = [
     2, 2300, (w, [a, b]) => {
       const lot = w.location('Strahov', 14.385073, 50.082325) ?? a;
       const pickup = goal('Take the blue coupé at {name}', lot);
+      const guide = snowRoute(w);
       const walkway = w.location('Zátopkova', 14.385219, 50.080446);
       return [
         takeCar(lot, { type: 'coupe', paint: '#33539a', goal: pickup, near: pickup, face: walkway }),
-        begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.4076, 50.078) ?? b, 'Reach the river at {name}'), 30, 45), run => {
-          const car = run.cargo!, original = car.spec, thaw = w.snow();
+        { guide, ...begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.4076, 50.078) ?? b, 'Reach the river at {name}'), 30, 45), run => {
+          const car = run.cargo!, original = car.spec, thaw = w.snow(guide?.clear);
           car.spec = { ...original, weather: 1.65 };
           return () => { car.spec = original; thaw(); };
-        }),
+        }) },
       ];
     }),
   chapter('presidential-treatment', 'The Presidential Treatment', developer,

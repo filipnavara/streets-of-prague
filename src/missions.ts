@@ -52,7 +52,7 @@ export interface MissionWorld {
   route: (agent: TrafficAgent, to: { x: number; y: number }) => void;
   night: () => boolean;
   untilDawn: () => number;
-  snow: () => () => void;
+  snow: (clear?: (x: number, y: number) => boolean) => () => void;
   transit: () => boolean;
   railMetres: () => number;
   chair: (x: number, y: number, angle: number) => () => void;
@@ -117,6 +117,7 @@ export interface Run {
 type Outcome = boolean | Text; // true: done; a text: failed, and why
 
 export interface Step {
+  guide?: import('./satnav.ts').Guide;
   goal: Text | ((w: MissionWorld, run: Run) => Text);
   at?: (w: MissionWorld, run: Run) => { x: number; y: number } | null;
   limit?: number;

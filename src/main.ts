@@ -604,8 +604,23 @@ async function main() {
   // Only suspend map parking, never a vehicle the player left here.
   const suspended = new Set<Car>();
   let closure: StreetEvent | undefined;
-  const clearBay = (c:Car) => closure?.course.some(s => s.distance(c.x,c.y)<s.width/2+3.1)
+  let snowExit: ((x: number, y: number) => boolean) | undefined;
+  const clearBay = (c:Car) => (snowExit?.(c.x,c.y) || closure?.course.some(s => s.distance(c.x,c.y)<s.width/2+3.1))
     && c.settled && !c.damage && !c.level;
+  function refreshParking() {
+    for (const c of suspended) {
+      if (clearBay(c)) continue;
+      loose.push(c);
+      suspended.delete(c);
+    }
+    if (closure || snowExit) {
+      for (let i = loose.length - 1; i >= 0; i--) {
+        const c = loose[i];
+        if (tileCars.has(c) && clearBay(c)) { suspended.add(c); loose.splice(i, 1); }
+      }
+    }
+    restingStale = true;
+  }
   const standing = new Map<Car, number>(); // loose wrecks and left cars out of sight: seconds so far
   const TOW_AFTER = 60; // s
   let restingStale = true; // see syncResting
@@ -2090,16 +2105,7 @@ async function main() {
       event.set(on);
       race.elapsed=0;
       closure = on ? event : undefined;
-      if(on) {
-        for(let i=loose.length-1;i>=0;i--) {
-          const c=loose[i];
-          if(tileCars.has(c) && clearBay(c)) { suspended.add(c); loose.splice(i,1); }
-        }
-      } else {
-        for(const c of suspended) loose.push(c);
-        suspended.clear();
-      }
-      restingStale = true;
+      refreshParking();
       minimap.course = on ? event.course : undefined;
       satnav.invalidate();
     },
@@ -2136,11 +2142,13 @@ async function main() {
     untilDawn: () => (6 * 3600 - clock.t % 86400 + 86400) % 86400,
     railMetres: () => railMetres,
     transit: () => (ride.on && !ride.driving) || busRide.on || !!funicular.me || !!ferries.me,
-    snow: () => {
+    snow: (clear) => {
+      snowExit = clear;
+      refreshParking();
       const { kind, fixed } = weather;
       forecast = { kind, fixed };
       weather.set('snow', true);
-      return () => { forecast = null; if (weather.kind === 'snow') { weather.set(kind, true); weather.fixed = fixed; } };
+      return () => { snowExit = undefined; refreshParking(); forecast = null; if (weather.kind === 'snow') { weather.set(kind, true); weather.fixed = fixed; } };
     },
     chair: (x, y, angle) => {
       const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
@@ -4465,7 +4473,7 @@ async function main() {
     if (wanted_) marker.show(wanted_.x, wanted_.y, !!missions.handoff || !!missions.run?.steps[missions.run.i].bay); else marker.hide();
     marker.update(dt, { x: px(), y: py() });
     satnav.update(dt, inCar, { x: px(), y: py(), level: walker.level }, wanted_, !!eyes && !!eyes.onFoot && !walker.flight && !walker.onRoof,
-      handoff ? 'exchange' : missions.handoff ? 'approach' : false);
+      handoff ? 'exchange' : missions.handoff ? 'approach' : false, missions.run?.steps[missions.run.i]?.guide);
     const navCard = metro.active ? '' : satnav.card();
     show('nav', navCard, 'html');
     if (shown.navOn !== (navCard ? 1 : 0)) { shown.navOn = navCard ? 1 : 0; $('nav').hidden = !navCard; }
