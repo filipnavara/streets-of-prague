@@ -222,7 +222,7 @@ export interface WorkerJobs {
   // A tile's tram stop paint (tramIslands.ts, tramStopPaint.ts): its own streets, and for
   // the halts near it those of the tiles round about too.
   tramPaint: { box: Bounds; pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][];
-    halts: import('./tramStopPaint.ts').TramHaltPoint[]; around: { pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][] } };
+    halts: import('./tramStopPaint.ts').TramHaltPoint[]; bays: Point2[][][]; around: { pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][]; bays: Point2[][][] } };
   baseLand: Pick<WorkerJobs['land'], 'seeds' | 'ground' | 'box' | 'structures'> & {
     data: Pick<WorkerJobs['land']['data'], 'size' | 'origin' | 'areas' | 'roads' | 'buildings' | 'walls' | 'sheds' | 'passages' | 'levels' | 'stepEdges' | 'crossers'>;
   };

@@ -30,7 +30,7 @@ function tile(i, j) {
   if (existsSync(path)) {
     const d = JSON.parse(readFileSync(path, 'utf8'));
     t = { i: d.i, j: d.j, box: d.box, pav: [...(d.roads?.pavement ?? []), ...(d.roads?.pavement_asphalt ?? [])],
-      roads: [...(d.roads?.road ?? []), ...(d.roads?.sett ?? [])], trams: (d.rails ?? []).filter(r => r.kind === 'tram').map(r => r.pts), crossings: d.crossings ?? [] };
+      roads: [...(d.roads?.road ?? []), ...(d.roads?.sett ?? [])], trams: (d.rails ?? []).filter(r => r.kind === 'tram').map(r => r.pts), crossings: d.crossings ?? [], bays: d.areas?.parking ?? [] };
   }
   cache.set(k, t);
   return t;
@@ -57,7 +57,7 @@ for (const h of halts) {
   const [i, j] = keyOf(h.x, h.y), near = [];
   for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { const t = tile(i + di, j + dj); if (t) near.push(t); }
   if (!near.length) continue;
-  const r = tramStopPaint([h], near.flatMap(t => t.pav), near.flatMap(t => t.roads), near.flatMap(t => t.trams), near.flatMap(t => t.crossings));
+  const r = tramStopPaint([h], near.flatMap(t => t.pav), near.flatMap(t => t.roads), near.flatMap(t => t.trams), near.flatMap(t => t.crossings), undefined, near.flatMap(t => t.bays));
   if (!r.area.length) continue;
   const [a, b] = r.area[0][0];
   lanes.push({ x: Math.round(h.x), y: Math.round(h.y), heading: compass(h.ang), lane: Math.round(Math.hypot(b[0] - a[0], b[1] - a[1])), ...where(h.x, h.y) });

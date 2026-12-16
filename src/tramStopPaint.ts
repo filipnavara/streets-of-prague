@@ -66,7 +66,8 @@ export interface TramStopLane extends TramHaltPoint { near: number; far: number;
 
 export interface TramStopPaint { paint: Polygons; area: Polygons; lanes: TramStopLane[] }
 
-export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads: Polygons, trams: Point2[][], crossings: Point2[][] = [], box?: Bounds): TramStopPaint {
+// (`bays`: the parking along the kerbs, TSK's: a lane cars park in is no stop lane, Spálená's.)
+export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads: Polygons, trams: Point2[][], crossings: Point2[][] = [], box?: Bounds, bays: Polygons = []): TramStopPaint {
   const out: TramStopPaint = { paint: [], area: [], lanes: [] };
   if (!halts.length || !roads.length) return out;
   const reach = ZONE[1] + 10;
@@ -81,7 +82,7 @@ export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads
     for (const [x, y] of ring) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     return x1 > sx0 && y1 > sy0 && x0 < sx1 && y0 < sy1;
   });
-  const onRoad = onPolygons(nearby(roads)), onPavement = onPolygons(nearby(pavements));
+  const onRoad = onPolygons(nearby(roads)), onPavement = onPolygons(nearby(pavements)), parked = onPolygons(nearby(bays));
   const free = (p: Point2) => onRoad(...p) && !onPavement(...p);
   const near = (p: Point2, r: number, lines: Point2[][]) => lines.some(l => l.some((a, i) => i + 1 < l.length && segDist(p[0], p[1], a, l[i + 1]) < r));
   const inBox = (p: Point2) => !box || (p[0] >= box[0] && p[1] >= box[1] && p[0] < box[2] && p[1] < box[3]);
@@ -106,7 +107,8 @@ export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads
       while (d < LINE_AT + LANE[1] + .25 && free(at(s, d + .5))) d += .5;
       if (free(at(s, d + .25))) d += .25;
       for (let k = 0; k < 4 && free(at(s, d + .05)); k++) d += .05;
-      return d - LINE_AT >= LANE[0] && d - LINE_AT <= LANE[1] && !near(at(s, (d + LINE_AT) / 2), 1.6, others) ? d : null;
+      const mid = at(s, (d + LINE_AT) / 2);
+      return d - LINE_AT >= LANE[0] && d - LINE_AT <= LANE[1] && !near(mid, 1.6, others) && !parked(...mid) && !parked(...at(s, d - .8)) ? d : null;
     };
     if (kerb(-BEHIND - BOX / 2) == null) continue;
     // Back from the stop for as long as the lane runs on (to a junction, a crossing).

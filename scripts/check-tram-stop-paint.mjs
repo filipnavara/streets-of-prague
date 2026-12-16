@@ -29,6 +29,7 @@ assert.equal(west + east, paint.length, 'split between tiles without loss or ove
 assert.ok(tramStopPaint([halt], [rect(-100, -9, 100, -3.6)], [rect(-100, -3.6, 100, 4)], trams, [], box).paint.length > 40, 'a narrow lane too');
 
 // An island beside the track, a bed of its own, a crossing at the stop: nothing.
+assert.equal(tramStopPaint([halt], [kerb], [road], trams, [], box, [rect(-80, -6, 20, -4)]).paint.length, 0, 'not where cars park along the kerb');
 assert.equal(tramStopPaint([halt], [kerb, rect(-60, -3.5, 10, -1.8)], [road], trams, [], box).paint.length, 0, 'not at an island');
 assert.equal(tramStopPaint([halt], [kerb], [rect(-100, -6, 100, -2)], trams, [], box).paint.length, 0, 'not beside a bed of its own');
 assert.equal(tramStopPaint([halt], [kerb], [road], trams, [[[-8, -10], [-8, 4]]], box).paint.length, 0, 'not across a crossing');

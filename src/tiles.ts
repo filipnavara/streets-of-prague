@@ -2479,9 +2479,10 @@ export class TileWorld {
     const hx1 = Math.max(...halts.map((h) => h.x)) + reach, hy1 = Math.max(...halts.map((h) => h.y)) + reach;
     const byHalts = <T,>(lines: T[], ring: (l: T) => Point2[]) => lines.filter((l) => ring(l).some(([x, y]) => x > hx0 && y > hy0 && x < hx1 && y < hy1));
     return this.workers.run('tramPaint', {
-      box, pavements: pavementsOf(t), roads: roadsOf(t), trams, crossings: t.crossings ?? [], halts,
+      box, pavements: pavementsOf(t), roads: roadsOf(t), trams, crossings: t.crossings ?? [], halts, bays: halts.length ? t.areas?.parking ?? [] : [],
       around: { pavements: byHalts(around.flatMap(pavementsOf), (p) => p[0]), roads: byHalts(around.flatMap(roadsOf), (p) => p[0]),
-        trams: byHalts(around.flatMap(tramsOf), (l) => l), crossings: byHalts(around.flatMap((a) => a.crossings ?? []), (l) => l) },
+        trams: byHalts(around.flatMap(tramsOf), (l) => l), crossings: byHalts(around.flatMap((a) => a.crossings ?? []), (l) => l),
+        bays: byHalts(around.flatMap((a) => a.areas?.parking ?? []), (p) => p[0]) },
     });
   }
 

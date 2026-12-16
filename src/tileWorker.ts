@@ -659,9 +659,9 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         break;
       }
       case 'tramPaint': {
-        const { box, pavements, roads, trams, crossings, halts, around } = event.data.data;
+        const { box, pavements, roads, trams, crossings, halts, bays, around } = event.data.data;
         const islands = tramIslandNoses(pavements, roads, trams, crossings, box);
-        const stopLanes = halts.length ? tramStopPaint(halts, pavements.concat(around.pavements), roads.concat(around.roads), trams.concat(around.trams), crossings.concat(around.crossings), box) : { paint: [], area: [], lanes: [] };
+        const stopLanes = halts.length ? tramStopPaint(halts, pavements.concat(around.pavements), roads.concat(around.roads), trams.concat(around.trams), crossings.concat(around.crossings), box, bays.concat(around.bays)) : { paint: [], area: [], lanes: [] };
         worker.postMessage({ id, result: { islands, stopLanes } } satisfies WorkerResponse);
         break;
       }
