@@ -10,7 +10,7 @@ import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { onPolygons, type Point2 } from './map/geo.ts';
 import { segDist } from './network.ts';
 import {
-  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, deckLandings, dividedLandings, landingHeight, type Landing,
+  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, bridgeShoulders, deckLandings, dividedLandings, landingHeight, type Landing,
   openCuttings, boxPasses, boxWalls, boxHeight, type BoxPass, railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
 import { roadSections, withRoadSections, type RoadSection, roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
@@ -1185,6 +1185,8 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref, tile.drive);
   if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
   if (tile.roadGrades) fit.roadGrades = tile.roadGrades;
+  if (levels?.length && tile.drive && tile.structures)
+    landings.unshift(...bridgeShoulders(tile.drive, tile.structures, levels, mesh.box, fittedHeight(sample, fit, ref), ref, tile.walk, tile.deckRails, tile.rails));
   if (tile.flights?.length && tile.walk?.length) {
     const blocked = onPolygons([...(tile.roads?.road ?? []), ...(tile.roads?.sett ?? []), ...(tile.areas?.water ?? [])]);
     const paved = onPolygons([...(tile.roads?.path ?? []), ...(tile.roads?.pavement ?? []), ...(tile.roads?.pavement_asphalt ?? [])]);
@@ -1287,11 +1289,16 @@ function approachGround(raw: Read, fit: TerrainFit | undefined, ref: number): Re
     }
     // A mapped terrace may cover part of the asphalt. Apply the same
     // landing to labelled triangles and the unlabelled driving sample.
+    // Staggered road, pavement and tram approaches overlap. Do not let
+    // the taper of the first one suppress the next one's full height.
+    let supported = h;
     for (const p of fit.landings ?? []) {
       if (p.cover && side) continue;
       const raised = landingHeight(p, x, y, h, ref);
-      if (raised !== h) return raised;
+      if (p.shoulder) supported = Math.max(supported, raised);
+      else if (raised !== h) return supported > h ? Math.max(supported, raised) : raised;
     }
+    if (supported > h) return supported;
     const terrace = side !== 0 && side !== false;
     if (!terrace || side === fit.banks?.terrace.label) for (const p of fit.seams ?? []) {
       const z = seamHeight(p, x, y, h, ref, side === false ? undefined : terrace);

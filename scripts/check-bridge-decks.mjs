@@ -7,6 +7,7 @@
 //   node scripts/check-bridge-decks.mjs [area, praha] [--data public/data] [--worst 25]
 //        [--save now.json] [--against before.json] [--profile <edge id or part of a name>]
 //        [--zigzags] report repeated alternating bends and changes of pitch
+//        [--shoulders] screen short road bridges for unsupported lane edges
 //        [--junctions] inspect connected driving levels and short approaches
 //        [--ride-joins] rank changes in vehicle pitch through road-to-bridge joins
 //        [--max-break 1.0] [--max-join 1.0] [--named-only] [--near lat,lon[,metres]]
@@ -197,6 +198,38 @@ const endHeight = (e, node, profs) => {
 // structures.ipr_bridges), which carry only their `levels`, or a `level` when all of it
 // is on the deck. Until December 2026 only the map's bridges were walked, and a footway
 // leaving Poděbradská's new deck 1.4 m over the path it runs on into went unseen.
+// Screen for missing deck corners even when both centreline joins pass.
+// Use exact coverage at the kerb (no NEAR tolerance). A large drop needs
+// inspection: the road width may include a verge above a lower route.
+function shoulderDrop(e) {
+  let along = 0, drop = 0, place;
+  for (let j = 1; j < e.pts.length; j++) {
+    const [a, b] = e.pts[j - 1], [u, v] = e.pts[j];
+    const length = Math.hypot(u - a, v - b);
+    if (!length) continue;
+    const dx = (u - a) / length, dy = (v - b) / length, steps = Math.ceil(length / STEP);
+    for (let i = 0; i <= steps; i++) {
+      const d = length * i / steps, x = a + d * dx, y = b + d * dy;
+      const level = e.levels?.findLast(([s]) => s <= along + d)?.[1] ?? e.level;
+      if (!(level > 0)) continue;
+      const z = levelAt(x, y, level, false);
+      if (!Number.isFinite(z)) continue;
+      for (const sign of [-1, 1]) {
+        const width = Math.min(e.width / 2, e.kerb?.[sign > 0 ? 1 : 0] ?? Infinity) - .4;
+        if (width < .75) continue;
+        for (const offset of [sign * width * .65, sign * width]) {
+          const px = x - dy * offset, py = y + dx * offset, tile = at(px, py);
+          if (!tile || tile.levels.some(l => l.level === level && l.on(px, py))) continue;
+          const delta = z - tile.ground(px, py);
+          if (delta > drop) { drop = delta; place = toWgs(px, py); }
+        }
+      }
+    }
+    along += length;
+  }
+  return { drop: +drop.toFixed(2), place };
+}
+
 const onDeck = (e) => e.bridge || e.level > 0 || (e.levels || []).some(([, l]) => l > 0);
 const profs = new Map();
 for (const e of edges.values()) if (onDeck(e)) profs.set(e, walk(e));
@@ -237,6 +270,7 @@ for (const [e, prof] of profs) {
   const end = handAt > length / 2 ? 1 : 0;
   if (Math.abs(hand) > Math.abs(joins[end])) joins[end] = +hand.toFixed(2);
   rows.push({ id: `${e.net}:${e.id}`, name: e.name || '', hw: e.hw, level: e.level, length, break: +worst.toFixed(2), breakAt: where,
+    ...(args.shoulders && e.net === 'drive' && length < 100 ? { shoulder: shoulderDrop(e) } : {}),
     breakPlace: toWgs(prof[where][0], prof[where][1]), joins, ends: [toWgs(prof[0][0], prof[0][1]), toWgs(prof[length][0], prof[length][1])],
     mid: [prof[length >> 1][0], prof[length >> 1][1]] });
 }
@@ -388,6 +422,13 @@ const result = { built: index.built, summary, rows, tunnels,
   ...(args.zigzags ? { zigzags: zigzags(profs) } : {}),
   ...(bridgeTrial ? { bridgeDigest: createHash('sha256').update(bridgeTrial).digest('hex') } : {}),
   ...(trial ? { patchDigest: createHash('sha256').update(trial).digest('hex') } : {}) };
+if (args.shoulders) {
+  const checked = rows.filter(r => r.shoulder);
+  const flagged = checked.filter(r => r.shoulder.drop > 1 && r.joins.every(j => Math.abs(j) < .5));
+  console.log(`Unsupported edges with sound joins: ${flagged.length} of ${checked.length} short road segments need review`);
+  flagged.sort((a, b) => b.shoulder.drop - a.shoulder.drop);
+  for (const r of flagged.slice(0, Number(args.worst || 25))) console.log(r.id, r.name, r.shoulder);
+}
 if (args.junctions) {
   const projection = proj4(`+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +ellps=WGS84 +units=m`, 'EPSG:4326');
   const locate = (x, y) => projection.forward([x, y]).reverse().map(v => +v.toFixed(7));

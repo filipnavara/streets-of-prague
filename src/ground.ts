@@ -2171,7 +2171,9 @@ function deckSlab(polys: Polygons, box: Bounds, mask: LevelMask, D: HeightAt, T:
     }
     run += len;
   }, fitted, (a, b, ha, hb, ox, oy) => {
-    if (surveyed) return end(a, b, ha, hb, ox, oy);
+    // A mapped road also needs the flush taper and depth curtain where
+    // it runs off a slab without surveyed paving.
+    if (surveyed || across(a, b)) return end(a, b, ha, hb, ox, oy);
     // Ground writes depth below the visible surface. A buried vertical
     // face would otherwise show as a grey bar across a flush approach.
     // Keep it where the bank drops away and the underside is exposed.

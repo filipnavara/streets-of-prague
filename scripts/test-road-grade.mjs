@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight, steepGround } from '../src/terrain-banks.ts';
 import { roadSections, withRoadSections, roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { boxPasses, boxWalls, boxHeight, inBoxPass, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { boxPasses, boxWalls, boxHeight, inBoxPass, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, bridgeShoulders, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { bridgeAprons, buriedEdge, deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
@@ -757,4 +757,75 @@ test('a short tunnel under a separate deck keeps its fitted walls when the walke
   assert.deepEqual(fit(bridge, () => 20), []);
   assert.deepEqual(fit(bridge, () => 26), []);
   assert.deepEqual(fit(bridge, raw, 22), []);
+});
+
+test('a skew partial bridge supports the uncovered kerb but leaves the channel open', () => {
+  const way = { ...street, levels: [[0, 0], [40, 1], [70, 0]] };
+  const deck = { kind: 'bridge', level: 1, polys: [[[[43, 55], [70, 55], [70, 65], [37, 65]]]] };
+  const ground = (x, y) => x > 45 && x < 65 ? 14 : x >= 38 && x < 45 && y < 59 ? 18 : 20;
+  const fit = (road, raw) => bridgeShoulders([road], [deck], [gridAt(() => 20)], box, raw, 180);
+  const [p] = fit(way, ground);
+  close(landingHeight(p, 41, 57, 18, 180), 20);
+  close(landingHeight(p, 46, 57, 14, 180), 14);
+  close(landingHeight(p, 41, 50, 15, 180), 15);
+  assert.deepEqual(fit(way, () => 14), []);
+  assert.deepEqual(fit(way, (x, y) => y < 59 ? 13 : 20), []);
+  assert.deepEqual(fit({ ...way, levels: [[0, 0], [40, -1]] }, ground), []);
+});
+
+test('a hollow needs a straight, level continuation beyond the bridge', () => {
+  const deck = { kind: 'bridge', level: 1, polys: [[[[40, 55], [80, 55], [80, 65], [40, 65]]]] };
+  const span = { ...street, bridge: true, level: 1, pts: [[40, 60], [80, 60]] };
+  const road = { ...street, pts: [[80, 60], [115, 60]] };
+  const ground = x => x >= 86 && x <= 96 ? 19 : 20;
+  const fit = ways => bridgeShoulders(ways, [deck], [gridAt(() => 20)], box, ground, 180);
+  assert.deepEqual(fit([span]), []);
+  assert.deepEqual(fit([span, { ...road, pts: [[80, 60], [80, 105]] }]), []);
+  const [p] = fit([span, road]);
+  close(landingHeight(p, 90, 60, 19, 180), 20);
+  close(landingHeight(p, 90, 60, 21, 180), 21);
+});
+
+test('staggered tram landings share support without filling the underpass', () => {
+  const deck = { kind: 'bridge', level: 1, polys: [[[[40, 55], [80, 55], [80, 65], [40, 65]]]] };
+  const tracks = [59, 62].map((y, i) => ({ level: 1, pts: [[40, y], [80 - i*4, y]] }));
+  const rails = tracks.map(({ pts }) => ({ kind: 'tram', pts: [pts[1], [115, pts[1][1]]] }));
+  const raw = x => x < 84 ? 17 : 20;
+  const fit = lines => bridgeShoulders([], [deck], [gridAt(() => 20)], box, raw, 180, [], tracks, lines);
+  assert.deepEqual(fit([]), []);
+  const landings = fit(rails);
+  assert.equal(landings.length, 2);
+  for (const order of [landings, [...landings].reverse()]) {
+    const read = fittedHeight(raw, { landings: order, portals: [], ramps: [] }, 180);
+    close(read(80, 62), 20);
+    close(read(60, 62), 17);
+  }
+});
+
+test('a sunken parallel pavement meets its approach without moving the tile seam', () => {
+  const deck = { kind: 'bridge', level: 1, polys: [[[[40, 55], [80, 55], [80, 67], [40, 67]]]] };
+  const span = { ...street, bridge: true, level: 1, pts: [[40, 60], [80, 60]] };
+  const road = { ...street, pts: [[80, 60], [115, 60]] };
+  const walk = { ...span, hw: 'footway', pts: [[40, 66], [82, 66]] };
+  const grid = gridAt((x, y) => y >= 64 ? 19 : 20);
+  const raw = x => x >= 86 && x <= 96 ? 19 : 20;
+  const landings = bridgeShoulders([span, road], [deck], [grid], box, raw, 180, [walk]);
+  const top = heightSampler(grid, box, 61, 2);
+  const ground = fittedHeight(raw, { landings, portals: [], ramps: [] }, 180);
+  close(top(82, 66), 20);
+  close(ground(90, 66), 20);
+  close(top(82, 120), 19);
+  close(top(40, 66), 19);
+});
+
+test('a surveyed tram cut can land inside a continuous track but not across another line', () => {
+  const deck = { kind: 'bridge', level: 1, polys: [[[[40, 55], [80, 55], [80, 65], [40, 65]]]] };
+  const tracks = [{ level: 1, cut: true, pts: [[40, 60], [80, 60]] }];
+  const raw = x => Math.abs(x - 80) < 3 ? 18.8 : 20;
+  const fit = pts => bridgeShoulders([], [deck], [gridAt(() => 20)], box, raw, 180,
+    [], tracks, [{ kind: 'tram', pts }]);
+  assert.deepEqual(fit([[80, 20], [80, 90]]), []);
+  const [landing] = fit([[20, 60], [82, 60], [110, 60]]);
+  close(landingHeight(landing, 80, 60, 18.8, 180), 20);
+  close(landingHeight(landing, 75, 60, 15, 180), 15);
 });
