@@ -16,7 +16,7 @@ assert.ok(Math.abs(nose.ang) < .05, `the cars run east past it (${nose.ang.toFix
 assert.ok(nose.x > 0 && nose.x < 1 && nose.y < -1 && nose.y > -3, `the board on the island's west end (${nose.x.toFixed(2)}, ${nose.y.toFixed(2)})`);
 assert.ok(nose.hatch.length > 4, 'the wedge has its lines and bars');
 for (const [ring] of nose.hatch) for (const [x, y] of ring) {
-  assert.ok(x <= .3 && x >= -15.5, `the wedge in front of the island (${x.toFixed(2)})`);
+  assert.ok(x <= .3 && x >= -25.5, `the wedge in front of the island (${x.toFixed(2)})`);
   assert.ok(y <= -.8 && y >= -3.2, `the wedge as wide as the island (${y.toFixed(2)})`);
 }
 

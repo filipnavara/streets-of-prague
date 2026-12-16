@@ -21,8 +21,11 @@ const LONG = [12, 140], WIDE = [1.2, 5]; // m: an island's length and width
 const SLIM = 5; // length at least this many times the width
 const TRAM_OUT = 1.3, TRAM_NEAR = 1.6; // m: a track's middle this near a point this far out
 const ROAD_OUT = 1.5, ROAD_CLEAR = 2.6; // m: carriageway this far out, no track this near it
-const TAPER = [6, 15]; // m: the hatched wedge's length, at least and at most
-const LINE = .25, BAR = .5, BAR_STEP = 1.6; // m: the wedge's edge lines, its bars and their spacing
+const TAPER = [6, 25]; // m: the hatched wedge's length, at least and at most
+// m: the wedge's edge lines, its bars (across them; they run at 45°, the kerb side's end
+// nearer the island) and their spacing along the street.
+const LINE = .15, BAR = .4, BAR_STEP = 1.1;
+const BAR_ROOM = .6; // m: no bars where the wedge is narrower than this, only its lines
 const BOARD_IN = .5; // m: the board this far in from the nose
 const EDGE = 1; // m: an end this near the tile's edge may be where the tile cut the island
 
@@ -113,11 +116,16 @@ export function tramIslandNoses(pavements: Polygons, roads: Polygons, trams: Poi
         return [[[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]]];
       };
       nose.hatch.push(quad(inWedge(0, 0), inWedge(len, 0), LINE), quad(inWedge(0, 1), inWedge(len, 1), LINE));
-      for (let s = BAR_STEP / 2; s < len - 1; s += BAR_STEP) {
-        // Across the wedge, the bar between the lines' inner edges.
-        const k = 1 - s / len, inner = LINE / 2 / Math.max(Math.abs(vRoad - vTram) * k, LINE);
-        if (inner >= .45) break;
-        nose.hatch.push(quad(inWedge(s, inner), inWedge(s, 1 - inner), BAR));
+      // A bar from s back on the tracks' line, at 45° forward to the kerb side's line: `a`
+      // across from the tracks' line, (s - a) along. It meets the kerb side's line where
+      // a = W(1 - (s - a)/len).
+      const W = Math.abs(vRoad - vTram), sign = Math.sign(vRoad - vTram) || 1, h = LINE / 2 * Math.SQRT2, b = BAR * Math.SQRT2;
+      const P = (s: number, a: number) => at(tip - dir * s, vTram + sign * a);
+      const reach = (s: number) => W * (1 - s / len) / (1 - W / len);
+      for (let s = .3 + reach(.3); s + b < len; s += BAR_STEP) {
+        const a0 = reach(s), a1 = reach(s + b);
+        if (a1 < BAR_ROOM || s - a0 < .3) { if (a1 < BAR_ROOM) break; continue; }
+        nose.hatch.push([[P(s - h, h), P(s + b - h, h), P(s + b - a1 + h, a1 - h), P(s - a0 + h, a0 - h)]]);
       }
       // A little wider than the wedge, so lines running into it stop at its edges.
       const pad = Math.sign(vRoad - vTram) * .3;
