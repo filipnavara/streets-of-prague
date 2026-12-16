@@ -3876,7 +3876,10 @@ async function main() {
     const [hx, hy] = underway ? [underway.x, underway.y] : [px(), py()];
     // Eye-height inspection views need the same intact vault as gameplay.
     // Elevated views still look through the cutaway to the player below.
-    const insideView = !!eyes || (!!free?.street && camera.position.y < camGround + 3);
+    // A low, oblique free camera also needs the street depth pass.
+    // Otherwise moving the player under a deck toggles occlusion for
+    // the entire view, exposing the ground beneath distant spans.
+    const insideView = !!eyes || ((streetCam || eyeStreet) && camera.position.y < camGround + 3);
     CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(insideView && !underway) ? cutR : 0);
     DIG.value.set(hx, -hy, (underway || (deep && !insideView)) && cutR > 0.3 ? cutR : 0, 0);
 
@@ -3912,7 +3915,7 @@ async function main() {
     if (camera.near !== nearPlane) { camera.near = nearPlane; camera.updateProjectionMatrix(); }
     // From street level the ground hides what's behind it (see GROUND_DEPTH).
     const cutThroughDeck = cutR > .3 && !deep && !underway;
-    groundDepthView(streetCam || cutThroughDeck || (POST.ao && POST.on));
+    groundDepthView(streetCam || eyeStreet || cutThroughDeck || (POST.ao && POST.on));
     tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView || cutThroughDeck);
     // …and the trees near you are the ones made to be stood under (map/streetTree.ts).
     // (The free camera too, once it is tilted well off straight down.)
