@@ -317,6 +317,31 @@ def utility_processing() -> list:
     return [build_cache.digest(Path(__file__).with_name("ipr_utility.py").read_bytes())]
 
 
+def beds_processing() -> list:
+    return [build_cache.digest(Path(__file__).with_name("tram_beds.py").read_bytes())]
+
+
+BED_KINDS = ("bed_gravel", "bed_grass", "bed_sett")
+RAISED_KINDS = ("raised_gravel", "raised_grass")  # beds on a strip the map has as pavement
+
+
+def merge_beds(t: dict, beds: dict | None):
+    """Put what the trams' beds are made of (tram_beds.py) into a tile's roads: the beds of
+    ballast or grass it found in the carriageway join the survey's `trambed`, and every tile
+    with a bed says which of it is ballast, grass or setts (the rest is asphalt), even when
+    none is: the game takes a tile with none of these keys for one from before, all ballast."""
+    roads = dict(t["roads"])
+    if beds and beds.get("trambed"):
+        roads["trambed"] = [*roads.get("trambed", []), *beds["trambed"]]
+    if roads.get("trambed"):
+        for k in BED_KINDS:
+            roads[k] = (beds or {}).get(k, [])
+    for k in RAISED_KINDS:
+        if beds and beds.get(k):
+            roads[k] = beds[k]
+    t["roads"] = roads
+
+
 SKIPPED: list[str] = []  # what the last assembly left out (put_together lists it again at the end)
 
 
@@ -647,6 +672,7 @@ def put_together(area: str, strict=False) -> dict:
         young = None
     greenery = surveyed_layer(area, "greenery", greenery_processing(), meta, "ipr_greenery.py", strict)
     utility = surveyed_layer(area, "utility", utility_processing(), meta, "ipr_utility.py", strict)
+    beds = surveyed_layer(area, "beds", beds_processing(), meta, "tram_beds.py", strict)
     treesize = surveyed_layer(area, "treesize", treesize_processing(), meta, "tree_sizes.py", strict)
     for name, layer in (("ipr", ipr), ("terrain", terrain)):
         options = layer.get("options")
@@ -767,6 +793,9 @@ def put_together(area: str, strict=False) -> dict:
         # What lies in and stands on its streets (ipr_utility.py): [x, y, kind].
         if utility and utility["tiles"].get(k):
             t["utility"] = utility["tiles"][k]
+        # What the trams' beds are made of (tram_beds.py).
+        if beds:
+            merge_beds(t, beds["tiles"].get(k))
         got = ipr and ipr["tiles"].get(k)
         if got:
             missing = set(got["noIpr"])

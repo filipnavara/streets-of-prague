@@ -37,7 +37,8 @@ def steps(area, quick):
     out += [["ipr_terrain.py", area, "--resume", "--no-assemble"],
             ["--group", "cover", "ground_cover.py", "build", area, "--no-assemble"],
             ["ipr_greenery.py", "build", area, "--no-assemble"],
-            ["ipr_utility.py", "build", area, "--no-assemble"]]
+            ["ipr_utility.py", "build", area, "--no-assemble"],
+            ["--group", "cover", "tram_beds.py", "build", area, "--no-assemble"]]
     if area == "praha":
         # The tree sizes are measured on assembled tiles.
         out += [["--group", "cover", "young_woods.py", "build", area, "--no-assemble"],

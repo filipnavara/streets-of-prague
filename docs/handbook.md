@@ -2053,7 +2053,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   underpass's roof and the underpass's own pavement on the ground under it: there the
   roof is the street's surface, and that pavement (with the median's, between two
   carriageways) is left out, or it lay across the street as a pale band.
-  Where the trams have a bed of their own beside the street it is ballast. `DERIVED_PAVEMENTS=1` builds the
+  Where the trams have a bed of their own beside the street, what it is made of comes from
+  the aerial photographs (`tram_beds.py`, below). `DERIVED_PAVEMENTS=1` builds the
   ground without any of this, to compare. Rebuild the `ground` layer for these changes; use
   `pipeline/beige_report.py` to measure the remaining unmapped ground in an area's tiles.
   Land that OSM gives a use but no surface still gets one: fields with crop rows
@@ -3869,9 +3870,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   finished or allow a second compile to overlap the first.
 - Embedded tram rails show a polished running head and a dark flange groove on the
   inside. They are let into whatever the street is paved with there, as the survey has it
-  (asphalt or setts run on between and beside the rails, as they mostly do in Prague; on a
-  bed of their own, ballast), with no concrete strip of their own: the survey doesn't say
-  where a track lies in concrete panels. At walking height the asphalt picks up the aggregate
+  (asphalt or setts run on between and beside the rails, as they mostly do in Prague), with
+  no concrete strip of their own: the survey doesn't say where a track lies in concrete
+  panels. In a bed of ballast the track lies on concrete sleepers, its rails standing
+  their whole height (`formedRailway` without its own ballast strip), and a granite kerb
+  edges a bed of ballast or grass. At walking height the asphalt picks up the aggregate
   and small surface normals of a four-metre road scan.
 - **Tram tracks** are OSM's `railway=tram` ways, including those mapped on the same way
   as a street or a bus lane (`highway=busway` or `service` with `railway=tram`, as on
@@ -4522,6 +4525,7 @@ uv run ipr_terrain.py centrum --resume --no-assemble     # IPR's terrain, bridge
 uv run --group cover ground_cover.py build centrum --no-assemble   # what the unmapped ground is made of, from aerial photos
 uv run ipr_greenery.py build centrum --no-assemble       # IPR's surveyed lawns, shrubs, hedges and flower beds
 uv run ipr_utility.py build centrum --no-assemble        # manhole covers, storm drains, traffic-light poles
+uv run --group cover tram_beds.py build centrum --no-assemble   # what the trams' beds are made of, from aerial photos
 uv run layers.py centrum --strict  # puts the tiles together → public/data/centrum_now/
 uv run --with osmium build_traffic_signs.py centrum  # traffic signs and lane arrows from OSM's rules → traffic-signs.json
 uv run build_signals.py centrum    # traffic lights at junctions from OSM (and cyclists' boxes, from traffic-signs.json) → signals.json
@@ -5005,6 +5009,27 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   prototype's other commands (`classify --method model|jev`, `train`, `sheet`, `score`
   against hand labels, and `ortho`, the painted photo shown with `?ortho`, not
   convincing yet).
+- **Tram beds.** `tram_beds.py build <area>` (`cover` group, after `ground_cover.py`, whose
+  photographs it reads) decides what every tram track lies in. Where a track has a bed of
+  its own comes only from the technical map: its beds (`tramvajová dráha`), its bed edges
+  between kerbs (`ZPS_KR` transport edges of kind 9, read once into
+  `.cache/dtm/tram_bed_edges.pkl`), or a narrow strip of pavement a track runs along.
+  Elsewhere the tracks lie in the street's own paving, whatever the photographs show:
+  granite round the rails in Národní or Korunní is as warm as ballast. What a bed is made of
+  comes from the 2024 photographs, in 8 m pieces of a strip 1.8 m either side of the track,
+  compared with the carriageway beside it: greener in the infrared photograph, and not as
+  low as weedy ballast, is grass; warmer, lighter, or light in the sun whatever the street
+  (grey granite ballast below the Museum on Vinohradská) is ballast; like the street, the
+  bed is the street's asphalt. Where an OSM car road runs through a bed (Legerova across
+  the bed at the Museum, Bělohorská's bus lane on the tracks), its width is asphalt; the
+  grass and ballast are cut to the bed's outline, and a strip of it narrower than 2.5 m
+  left between them goes to its neighbour. The numbers are averaged over 20 m of track first; the
+  crowns of trees over a track (the surface model) are left out, and a piece in a house's
+  shadow takes the class of the nearest piece of its bed in the sun. `layers.py` puts the
+  layer into the tiles (`merge_beds`): beds found between bed edges join `roads.trambed`,
+  every tile with a bed gets `bed_gravel`, `bed_grass` and `bed_sett` (the rest of a bed is
+  asphalt), and a bed on a pavement strip comes as `raised_gravel` or `raised_grass`, drawn
+  at the pavement's height. A map without the layer draws every bed as ballast, as before.
 - **Young woods.** `young_woods.py build <area>` (same `cover` group; it needs the ground
   and terrain layers and IPR's surface model, not the ground cover) finds where a mapped
   wood is still low: inside a wood, where the canopy top (80th percentile over 9 m, surface
