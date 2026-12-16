@@ -48,6 +48,7 @@ const MARGIN = 0.3; // m: clear of the lane's lines each side
 const NARROWEST = 1.4; // m: a lane narrower than this gets no arrow
 const NARROW_LANE = 2.5, WIDE_LANE = 3; // m: when to spread the lanes over the asphalt, and how wide at most
 const ZEBRA_CLEAR = 1.5 + 1.2; // m: half a zebra bar's length, and a gap before it
+const JUNCTION_LINK = 40; // m
 const STOP_WIDE = 0.5, STOP_GAP = 1.5; // m: a stop line's width, and the gap from it back to the arrows' tips
 const KERB_CLEAR = 0.35; // m: a stop line ends this far short of the kerb
 // A cyclists' box: its front line's width, the red's margin inside each lane and from the lines, the bicycle's size and stroke.
@@ -197,6 +198,18 @@ function asphaltReach(survey: Survey | null, x: number, y: number, rx: number, r
   return bay ? Math.min(edge, bay[0]) : edge;
 }
 
+// A strip `half` m either side of a line, a quad a segment.
+function corridor(pts: Point2[], half: number): Polygons {
+  const out: Polygons = [];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], len = Math.hypot(bx - ax, by - ay);
+    if (len < 1e-6) continue;
+    const ux = (bx - ax) / len, uy = (by - ay) / len, nx = uy * half, ny = -ux * half, ex = ux * 0.5, ey = uy * 0.5;
+    out.push([[[ax - ex + nx, ay - ey + ny], [bx + ex + nx, by + ey + ny], [bx + ex - nx, by + ey - ny], [ax - ex - nx, ay - ey - ny]]]);
+  }
+  return out;
+}
+
 // The part of a line from s0 to s1 m along it.
 function piece(pts: Point2[], s0: number, s1: number): Point2[] {
   const out: Point2[] = [];
@@ -289,6 +302,16 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
       }
       s -= deep;
       if (s > 2) stopBack = length - s;
+    }
+    // Past the stop line, a short link on from the street's end (OSM's piece of it through
+    // the junction, up to the street it crosses: Vinohradská at Legerova) is the inside of
+    // the junction: no lines on it, neither between its lanes nor along its kerbs.
+    if (stopBack != null && cuts) for (const o of edges) {
+      if (o.u !== e.v || !o.oneway || !o.hw?.endsWith('_link') || o.pts.length < 2) continue;
+      let run = 0;
+      for (let i = 1; i < o.pts.length; i++) run += Math.hypot(o.pts[i][0] - o.pts[i - 1][0], o.pts[i][1] - o.pts[i - 1][1]);
+      // (Short of its end, where it may meet the crossing street's own lines.)
+      if (run <= JUNCTION_LINK && run > 6) cuts.push(...corridor(piece(o.pts, 0, run - 4), Math.max(o.width / 2, o.kerb?.[0] ?? 0, o.kerb?.[1] ?? 0) + 1));
     }
     const stopLine = (r0: number, l0: number, lanes: number) => {
       if (stopBack == null) return;
