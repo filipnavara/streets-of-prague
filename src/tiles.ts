@@ -37,6 +37,7 @@ import { loadFacadeAtlas } from './facades.ts';
 import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
+import { tramIslandNoses } from './tramIslands.ts';
 import { finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
 import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
@@ -2165,6 +2166,15 @@ export class TileWorld {
     }
     // The paid zones' signs, put up from TSK's sections as the tile loads.
     if (signsAll && !location.search.includes('noparkingsigns')) signPoints.push(...parkingSigns(edges, zones, [x0, y0, x1, y1], t.crossings ?? [], (name) => signIndex(signsAll, name)));
+    // Tram stop islands: the keep-right board on the nose the cars come up to, and the
+    // hatched wedge in front of it (tramIslands.ts).
+    const islands = tramIslandNoses([...(t.roads.pavement ?? []), ...(t.roads.pavement_asphalt ?? [])], [...(t.roads.road ?? []), ...(t.roads.sett ?? [])],
+      (t.rails ?? []).filter((r) => r.kind === 'tram').map((r) => r.pts), t.crossings ?? [], [x0, y0, x1, y1]);
+    if (signsAll && !location.search.includes('noislandboards')) for (const n of islands) {
+      const sign = signIndex(signsAll, 'keep right board');
+      if (sign >= 0) signPoints.push(sign, n.x, n.y, n.ang - Math.PI / 2);
+    }
+    if (TILE_LOOK.roadPaint) stopCuts.push(...islands.flatMap((n) => n.area));
     const directionsHere = (signsAll?.directions ?? []).filter(s => s.x >= x0 && s.x < x1 && s.y >= y0 && s.y < y1);
     for (let n = 0; mappedAll && n < mappedAll.length; n += 4) {
       const x = mappedAll[n + 1], y = mappedAll[n + 2];
@@ -2192,7 +2202,7 @@ export class TileWorld {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
-      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
+      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch)) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
     // A tile that's in view as soon as it's loaded: its meshes' jobs go to the workers

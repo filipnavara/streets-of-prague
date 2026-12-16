@@ -828,6 +828,11 @@ where IPR's survey has a powered sign), zones, speed and vehicle limits and turn
 lanes before a junction have their painted arrows. On the main roads, arrow plates at the
 junctions, and boards or gantries over the lanes before them, show where each way leads
 (`docs/traffic-signs.md`).
+A tram stop island (a long, narrow surveyed pavement with the tracks along one side and
+the cars' lane along the other) has a red-and-white keep-right board (Z 4a) on the nose
+the cars come up to, and, where the asphalt in front is clear of crossings, a tapered
+hatched wedge (V 13a) from the line along the tracks out to the island's kerb
+(`src/tramIslands.ts`; `?noislandboards` leaves the boards out).
 Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
 and panel fronts (`satelliteDish`). Wall air conditioners are modelled (`airConditioner`)
 but hidden for now, being rarely seen in Prague (`SHOW_AIR_CONDITIONERS`).

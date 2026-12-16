@@ -288,6 +288,18 @@ function drawFace(c: Ctx, name: string, w: number, h: number, s: number) {
     if (m[2]) fitText(c, `OBLAST ${m[2]}`, 0, H / 2 - s * .04 - band / 2, band * .8, W * .7, WHITE, 'center');
     return;
   }
+  if (name === 'keep right board') {
+    // Z 4a: red and white bands sloping down towards the side to pass on (the right).
+    c.save(); c.beginPath(); c.rect(-W / 2, -H / 2, W, H); c.clip();
+    c.fillStyle = WHITE; c.fillRect(-W / 2, -H / 2, W, H);
+    c.fillStyle = RED;
+    const band = H / 10;
+    for (let k = -12; k < 12; k += 2) {
+      const y0 = k * band;
+      c.beginPath(); c.moveTo(-W / 2, y0); c.lineTo(W / 2, y0 + W); c.lineTo(W / 2, y0 + W + band); c.lineTo(-W / 2, y0 + band); c.closePath(); c.fill();
+    }
+    c.restore(); return;
+  }
   if (name === 'except access') {
     field(c, W, H, WHITE, BLACK, s * .015, s * .012);
     fitText(c, 'MIMO DOPRAVNÍ', 0, -H * .2, s * .07, W * .86, BLACK, 'center'); fitText(c, 'OBSLUHY', 0, H * .22, s * .07, W * .86, BLACK, 'center'); return;

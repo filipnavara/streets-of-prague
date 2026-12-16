@@ -18,7 +18,9 @@ import type { DirectionSign } from './directions.ts';
 
 export type SignShape = 'disc' | 'square' | 'give' | 'octagon' | 'diamond' | 'rect' | 'plate' | 'box';
 // w × h in metres; rank: 0 priority, 1 prohibitions and zones, 2 orders, 3 information, 9 plates.
-export interface SignStyle { shape: SignShape; w: number; h: number; rank: number }
+// `bottom`: its lower edge this high, where it isn't BOTTOM; `alone`: it stands on a post of
+// its own exactly where it was put (on a traffic island, not moved to the kerb).
+export interface SignStyle { shape: SignShape; w: number; h: number; rank: number; bottom?: number; alone?: boolean }
 
 const PROHIBITIONS = new Set(['no entry', 'no lorries', 'no motor vehicles', 'no left turn', 'no right turn']);
 const ORDERS = new Set(['roundabout', 'ahead only', 'left only', 'right only']);
@@ -28,6 +30,8 @@ export function signStyle(name: string): SignStyle | null {
   if (name === 'stop') return { shape: 'octagon', w: .6, h: .6, rank: 0 };
   if (name === 'main road') return { shape: 'diamond', w: .6, h: .6, rank: 0 };
   if (name === 'crossing lit') return { shape: 'box', w: .7, h: .7, rank: 3 };
+  // Z 4a, the red-and-white keep-right board on a tram island's nose (tramIslands.ts).
+  if (name === 'keep right board') return { shape: 'rect', w: .25, h: 1, rank: 2, bottom: .45, alone: true };
   if (name === 'except access') return { shape: 'plate', w: .55, h: .25, rank: 9 };
   if (INFORMATION.has(name)) return { shape: 'square', w: .5, h: .5, rank: 3 };
   if (ORDERS.has(name)) return { shape: 'disc', w: .6, h: .6, rank: 2 };
@@ -119,6 +123,11 @@ export function signPosts(points: Float32Array, names: string[], onRoad: (x: num
   for (const i of order) {
     const sign = points[i], angle = points[i + 3], style = signStyle(names[sign] ?? '');
     if (!style) continue;
+    if (style.alone) {
+      const x = points[i + 1], y = points[i + 2], z = height(x, y);
+      if (Number.isFinite(z)) posts.push({ x, y, z, angle, wall: false, signs: [sign], from: [NaN] });
+      continue;
+    }
     const at = stand(points[i + 1], points[i + 2], angle, onRoad, inside);
     if (!at) continue;
     const { x, y, wall } = at;
@@ -128,7 +137,7 @@ export function signPosts(points: Float32Array, names: string[], onRoad: (x: num
     const plate = style.rank === PLATE, src = points[i + 1] * 1e5 + points[i + 2];
     const signs = (p: SignPost) => p.signs.filter(s => signStyle(names[s])!.rank !== PLATE).length;
     const post = plate ? posts.find(p => p.from!.includes(src) && !p.signs.includes(sign))
-      : posts.find(p => p.wall === wall && signs(p) < PER_POST && Math.hypot(p.x - x, p.y - y) < JOIN && turnBetween(p.angle, angle) < .5 && !p.signs.includes(sign));
+      : posts.find(p => p.wall === wall && !signStyle(names[p.signs[0]])!.alone && signs(p) < PER_POST && Math.hypot(p.x - x, p.y - y) < JOIN && turnBetween(p.angle, angle) < .5 && !p.signs.includes(sign));
     if (post) { post.signs.push(sign); post.from!.push(src); }
     else if (!plate) posts.push({ x, y, z, angle, wall, signs: [sign], from: [src] });
   }
@@ -259,7 +268,7 @@ export function signGeometry(posts: SignPost[], names: string[], cols: number) {
     const styles = post.signs.map(s => signStyle(names[s])!);
     // Bottom up from BOTTOM: each sign's middle height.
     const mids: number[] = [];
-    let y = BOTTOM;
+    let y = styles.length === 1 ? styles[0].bottom ?? BOTTOM : BOTTOM;
     for (let k = styles.length - 1; k >= 0; k--) { mids[k] = y + styles[k].h / 2; y += styles[k].h + GAP; }
     const widest = Math.max(...styles.map(s => s.w));
     // A wall sign stands out from the house front on two arms, its edge to the wall (the wall
