@@ -833,6 +833,10 @@ the cars' lane along the other) has a red-and-white keep-right board (Z 4a) on t
 the cars come up to, and, where the carriageway in front (asphalt or setts) is clear of crossings, a tapered
 hatched wedge (V 13a) from the line along the tracks out to the island's kerb
 (`src/tramIslands.ts`; `?noislandboards` leaves the boards out).
+At a tram stop without an island, where the passengers step off into the cars' lane
+between the track and the kerb, that lane is painted for the length of a tram behind the
+stop: a solid line along the track, a white zigzag out to just short of the kerb, and TRAM
+across the lane at each end (`src/tramStopPaint.ts`; Vítězná at Újezd).
 Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
 and panel fronts (`satelliteDish`). Wall air conditioners are modelled (`airConditioner`)
 but hidden for now, being rarely seen in Prague (`SHOW_AIR_CONDITIONERS`).

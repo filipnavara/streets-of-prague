@@ -88,6 +88,7 @@ import { TramStops } from './tramstops.ts';
 import { Districts } from './districts.ts';
 import { kindAt, loadStrips, setCentre } from './reflections.ts';
 import { TileWorld } from './tiles.ts';
+import { tramHalts } from './tramStopPaint.ts';
 import { facadeFinishes, loadFacadeFinishes } from './facadeFinishes.ts';
 import { loadFacadeAtlas } from './facades.ts';
 import { groundSamples, groundDepthView, tunnelEarthView, retainTilePrograms } from './surface.ts';
@@ -513,6 +514,7 @@ async function main() {
   scene.add(streetHedges.group);
   scene.add(streetGrass.group);
   const world = new TileWorld({ area: AREA, index, scene, drive, walk, time, night: params.has('night') || clock.night, osmBuildings: params.has('osm'), ortho: params.has('ortho'), countryside: anywhere || params.get('countryside') === 'live' ? 'live' : params.has('countryside') });
+  world.tramHalts = lines.then((d) => tramHalts(d.lines));
   // Leaving out what the buildings hide in the street views (docs/occlusion-culling.md);
   // ?cull=0 draws everything.
   const culler = params.get('cull') !== '0' ? new Culler(scene, world) : null;

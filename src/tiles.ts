@@ -38,6 +38,7 @@ import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
 import { tramIslandNoses } from './tramIslands.ts';
+import { tramStopPaint, type TramHaltPoint } from './tramStopPaint.ts';
 import { finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
 import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
@@ -797,6 +798,8 @@ export class TileWorld {
   trafficSigns: Promise<TrafficSigns | null>;
   // By street id, how far short of its end the cars stop for the lights (signals.json): its stop line.
   signalStops: Promise<{ stops: Map<string, number>; boxes: Map<string, number> }>;
+  // Where the trams halt (main.ts gives them from lines.json), for the paint at the stops.
+  tramHalts: Promise<TramHaltPoint[]> = Promise.resolve([]);
   private roadSurfaces: Promise<ReturnType<typeof readRoadSurfaces>> | null;
   private roadProfiles: Promise<ReturnType<typeof readRoadProfile>> | null;
   private stationTracks: Promise<ReturnType<typeof readStationTracks>> | null;
@@ -2180,6 +2183,16 @@ export class TileWorld {
       if (sign >= 0) signPoints.push(sign, n.x, n.y, n.ang - Math.PI / 2);
     }
     if (TILE_LOOK.roadPaint) stopCuts.push(...islands.flatMap((n) => n.area));
+    // At a stop without an island, the lane the passengers step into (tramStopPaint.ts).
+    // (The lane runs on into the tiles round about: their streets too, where a stop is near.)
+    const halts = TILE_LOOK.roadPaint ? (await this.tramHalts).filter((h) => h.x > x0 - 60 && h.y > y0 - 60 && h.x < x1 + 60 && h.y < y1 + 60) : [];
+    const nearTiles = [t];
+    if (halts.length) for (const r of await Promise.allSettled([-1, 0, 1].flatMap((di) => [-1, 0, 1].map((dj) => [t.i + di, t.j + dj]))
+      .filter(([i, j]) => (i !== t.i || j !== t.j) && this.has(i, j)).map(([i, j]) => this.fetchJSON(`${i}_${j}`)))) if (r.status === 'fulfilled') nearTiles.push(r.value);
+    const stopLanes = halts.length ? tramStopPaint(halts, nearTiles.flatMap((a) => [...(a.roads.pavement ?? []), ...(a.roads.pavement_asphalt ?? [])]),
+      nearTiles.flatMap((a) => [...(a.roads.road ?? []), ...(a.roads.sett ?? [])]), nearTiles.flatMap((a) => (a.rails ?? []).filter((r) => r.kind === 'tram').map((r) => r.pts)),
+      nearTiles.flatMap((a) => a.crossings ?? []), [x0, y0, x1, y1]) : { paint: [], area: [] };
+    stopCuts.push(...stopLanes.area);
     const directionsHere = (signsAll?.directions ?? []).filter(s => s.x >= x0 && s.x < x1 && s.y >= y0 && s.y < y1);
     for (let n = 0; mappedAll && n < mappedAll.length; n += 4) {
       const x = mappedAll[n + 1], y = mappedAll[n + 2];
@@ -2207,7 +2220,7 @@ export class TileWorld {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
-      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch)) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
+      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
     // A tile that's in view as soon as it's loaded: its meshes' jobs go to the workers
