@@ -30,7 +30,7 @@ export class Towing {
     const rollback=(name:string,lon:number,lat:number,h:number)=>site(name,lon,lat,h,0,'recovery','#f4ac17',true);
     // SSHMP locations and nearby drivable handover bays, see plans/044-city-play.md.
     this.yards=[
-      rollback('OP Kundratka',14.4836214,50.1137793,3.589),
+      rollback('OP Kundratka',14.483017,50.113882,2.12),
       site('OP Pátkova',14.447886,50.115384,0),
       site('OP Jankovcova',14.4431944,50.10925,0),
       rollback('OP Těšnov',14.4355838,50.0937497,2.436),
