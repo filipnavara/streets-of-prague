@@ -138,6 +138,67 @@ export function measureStreets(list: Measurable[], survey: { roads: Polygons; ba
     measured.set(e.id, c);
     if (twin && !twin.oneway && !measured.has(twin.id)) measured.set(twin.id, c && reversed(c));
   }
+  // A street too short to measure (a stretch between two junctions close together, in a
+  // junction's mouth where the asphalt widens round the corners) carries on the street it
+  // is part of: the measurement of the street before it and after it, the same way within
+  // ALONG, its middle going over from the one to the other. (Measured directly, half came
+  // out more than 1.5 m wider than the street round them.) A few passes: a row of them
+  // fills in from the ends.
+  const into = new Map<string, Measurable[]>(), from = new Map<string, Measurable[]>();
+  for (const e of list) {
+    into.set(e.v, [...(into.get(e.v) ?? []), e]);
+    from.set(e.u, [...(from.get(e.u) ?? []), e]);
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    let got = 0;
+    for (const e of list) {
+      if (measured.get(e.id) || !shortStreet(e) || !e.pts.every(([x, y]) => x > x0 + MARGIN && x < x1 - MARGIN && y > y0 + MARGIN && y < y1 - MARGIN)) continue;
+      const c = carriedOn(e, into.get(e.u) ?? [], from.get(e.v) ?? [], measured);
+      if (!c) continue;
+      measured.set(e.id, c); got++;
+      const twin = e.oneway ? null : by.get(`${e.v}>${e.u}`);
+      if (twin && !twin.oneway && !measured.get(twin.id)) measured.set(twin.id, reversed(c));
+    }
+    if (!got) break;
+  }
+}
+
+const ALONG = Math.PI / 6;
+const shortStreet = (e: { pts: Point2[]; bridge?: boolean; tunnel?: boolean; levels?: [number, number][] }) =>
+  !e.bridge && !e.tunnel && (e.levels?.length ?? 0) <= 1 && e.pts.length >= 2 && lineLength(e.pts) < 2 * END + STEP;
+function lineLength(pts: Point2[]) {
+  let n = 0;
+  for (let i = 1; i < pts.length; i++) n += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return n;
+}
+// Edge e's carriageway from the measured streets that come into its start (`before`) and go
+// on from its end (`after`) the way it runs; null with neither.
+function carriedOn(e: { u: string; v: string; pts: Point2[]; oneway?: boolean }, before: { u: string; pts: Point2[]; oneway?: boolean; id: string }[],
+  after: { v: string; pts: Point2[]; oneway?: boolean; id: string }[], measured: Map<string, Carriageway | null>): Carriageway | null {
+  const P = e.pts, n = P.length;
+  const dir = (a: Point2, b: Point2) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const near = (a: number, b: number) => Math.abs((((a - b) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < ALONG;
+  // The middle's offset (right of the line, + ) where the line's end `p` is, heading `h`.
+  const off = (q: Point2, p: Point2, h: number) => (q[0] - p[0]) * Math.sin(h) - (q[1] - p[1]) * Math.cos(h);
+  const one = <T>(xs: T[]) => (xs.length === 1 ? xs[0] : null);
+  const b = one(before.filter((o) => o.u !== e.v && !!o.oneway === !!e.oneway && o.pts.length > 1 && measured.get(o.id)?.pts && near(dir(o.pts[o.pts.length - 2], o.pts[o.pts.length - 1]), dir(P[0], P[1]))));
+  const a = one(after.filter((o) => o.v !== e.u && !!o.oneway === !!e.oneway && o.pts.length > 1 && measured.get(o.id)?.pts && near(dir(o.pts[0], o.pts[1]), dir(P[n - 2], P[n - 1]))));
+  const cb = b && measured.get(b.id)!, ca = a && measured.get(a.id)!;
+  if (!cb && !ca) return null;
+  const m0 = cb ? off(cb.pts![cb.pts!.length - 1], b!.pts[b!.pts.length - 1], dir(b!.pts[b!.pts.length - 2], b!.pts[b!.pts.length - 1])) : null;
+  const m1 = ca ? off(ca.pts![0], a!.pts[0], dir(a!.pts[0], a!.pts[1])) : null;
+  const w0 = cb?.width ?? ca!.width, w1 = ca?.width ?? w0, L = lineLength(P) || 1;
+  const start = m0 ?? m1!, end = m1 ?? m0!;
+  let s = 0;
+  const pts = P.map((p, i) => {
+    if (i) s += Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1]);
+    // (At a corner, square to the bend: halfway between the two directions.)
+    const h0 = dir(P[Math.max(0, i - 1)], P[Math.max(1, i)]), h1 = dir(P[Math.min(n - 2, i)], P[Math.min(n - 1, i + 1)]);
+    const rx = Math.sin(h0) + Math.sin(h1), ry = -Math.cos(h0) - Math.cos(h1), r = Math.hypot(rx, ry) || 1;
+    const m = start + (end - start) * (s / L);
+    return [p[0] + rx / r * m, p[1] + ry / r * m] as Point2;
+  });
+  return { pts, width: (w0 + w1) / 2, middle: (start + end) / 2, ...((cb ?? ca)!.kerbs ? { kerbs: (cb ?? ca)!.kerbs } : {}) };
 }
 
 // The same carriageway seen from the edge the other way.

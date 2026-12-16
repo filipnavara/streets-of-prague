@@ -4212,7 +4212,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   centre line follow that measured line, the same for both directions, and parked
   cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
   street as its tile loads, from the survey of the tile and the tiles round it, so
-  every tile agrees). Elsewhere (bridges, tunnels, short pieces, the edge of the
+  every tile agrees). A piece too short to measure (under 16 m: between two junctions
+  close together, in a junction's mouth where the asphalt widens round the corners)
+  carries on the street before and after it, the same way within 30°: their measured
+  middle and width, going over from the one to the other along it (`carriedOn`).
+  Measured on its own, half of such pieces came out more than 1.5 m wider than the
+  street round them. Elsewhere (bridges, tunnels, a short piece with no measured street
+  on either side, the edge of the
   loaded map, a survey that doesn't cover the street) the middle is halfway between
   the kerbs measured once for the whole street, less any parking OSM tags along
   them. A one-way street of several lanes has them laid out from its surveyed
