@@ -32,7 +32,7 @@ export function tramHalts(lines: { pts: Point2[]; stops: [number, string, string
 const LINE_AT = 1.5; // m from the track's middle: the line between the tram and the lane
 const LINE = .15, ZIG = .2; // m: the line's and the zigzag's width
 const KERB_GAP = -.05; // m: the zigzag's points and the frames' far side this far in from the kerb (out: up under its stone)
-const LANE = [2.5, 6]; // m: the lane between the line and the kerb, at least and at most
+const LANE = [1.5, 6]; // m: the lane between the line and the kerb, at least and at most (cars use the rails beside a narrow one)
 const ZONE = [20, 52]; // m: the zigzag's length behind the stop, at least and at most
 const PEAK = 11; // m: about this far from one point of the zigzag to the next
 const WORD = { h: 1.6, w: .48, gap: .14, stroke: .16 }; // m: TRAM's letters: length, width, the gaps, strokes

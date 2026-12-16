@@ -24,6 +24,10 @@ const west = tramStopPaint([halt], [kerb], [road], trams, [], [-100, -100, -30, 
 const east = tramStopPaint([halt], [kerb], [road], trams, [], [-30, -100, 100, 100]).paint.length;
 assert.equal(west + east, paint.length, 'split between tiles without loss or overlap');
 
+// A narrow lane, the kerb 3.6 m from the track: the cars go partly on the rails, and the
+// lane is painted all the same (Nábřeží Edvarda Beneše, Bělehradská).
+assert.ok(tramStopPaint([halt], [rect(-100, -9, 100, -3.6)], [rect(-100, -3.6, 100, 4)], trams, [], box).paint.length > 40, 'a narrow lane too');
+
 // An island beside the track, a bed of its own, a crossing at the stop: nothing.
 assert.equal(tramStopPaint([halt], [kerb, rect(-60, -3.5, 10, -1.8)], [road], trams, [], box).paint.length, 0, 'not at an island');
 assert.equal(tramStopPaint([halt], [kerb], [rect(-100, -6, 100, -2)], trams, [], box).paint.length, 0, 'not beside a bed of its own');
