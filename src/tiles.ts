@@ -51,7 +51,7 @@ import type { Shadower } from './map/skyView.ts';
 import type { Point2, Bounds, Polygons } from './map/geo.ts';
 import { DriveGraph, segDist } from './network.ts';
 import type { DriveEdge, WalkEdge, WalkGraph } from './network.ts';
-import { type Carriageway, measureStreets } from './laneMiddle.ts';
+import { type BedSide, type Carriageway, bedStreets, measureStreets } from './laneMiddle.ts';
 import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
 import type { LevelMask, TunnelWay } from './ground.ts';
@@ -599,6 +599,7 @@ interface TileSky { shapes: Shadower[]; texture: THREE.DataTexture | null; tileB
 // own piece of them.
 const surveyOf = (tiles: TileJSON[]) => ({
   roads: tiles.flatMap((tile) => [...(tile.roads.road ?? []), ...(tile.roads.sett ?? [])]),
+  beds: tiles.flatMap((tile) => tile.roads.trambed ?? []),
   bays: tiles.flatMap((tile) => (tile.sections ?? []).flatMap((s) => s.bays ?? [])),
   box: [Math.min(...tiles.map((t) => t.box[0])), Math.min(...tiles.map((t) => t.box[1])),
     Math.max(...tiles.map((t) => t.box[2])), Math.max(...tiles.map((t) => t.box[3]))] as [number, number, number, number],
@@ -731,6 +732,8 @@ export class TileWorld {
   // Each street's carriageway as surveyed along it (laneMiddle.ts), by edge id: measured
   // once, for the street graph and the parked cars' graphs alike.
   measured = new Map<string, Carriageway | null>();
+  // Each two-way street's lanes this way beside a tram bed down its middle, by edge id (laneMiddle.ts, bedStreets).
+  beside = new Map<string, BedSide | null>();
   jsonRange: { i: number; j: number; reach: number } | null;
   // Each loaded tile's buildings as shadow casters, and its sky-view texture (see map/skyView.ts).
   sky: Map<number, TileSky>;
@@ -1528,7 +1531,7 @@ export class TileWorld {
     }
     const tiles = await Promise.all(keys.map((key) => this.fetchJSON(key)));
     const graph = new DriveGraph();
-    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), this.measured);
+    graph.add(tiles.flatMap((tile) => tile.drive || []).sort((a, b) => a.id.localeCompare(b.id)), this.measured, this.beside);
     return graph.edges;
   }
 
@@ -1902,6 +1905,8 @@ export class TileWorld {
       const signs = await this.trafficSigns;
       if (signs) for (const e of t.drive) if (!e.oneway && e.split === undefined) e.split = signs.paint(e.u, e.v)?.split ?? null;
     }
+    // (After the split: the lanes beside a tram bed are counted each way.)
+    if (t.drive && survey) bedStreets(t.drive, survey, this.measured, this.beside);
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
     const nearBuildings = base ? [] : await this.parkingBuildings(t);
     // (A tunnel portal only with its face in this tile: on a map without, it would be buried.)
@@ -1950,7 +1955,7 @@ export class TileWorld {
       this.builtUp.set(k, t.buildings.reduce((sum, b) => sum + (b.own ? ring(b.rings[0]) : 0), 0) / (this.T * this.T));
     }
     if (t.drive && !this.driveBy.has(k)) {
-      this.driveBy.set(k, this.drive.add(t.drive, this.measured));
+      this.driveBy.set(k, this.drive.add(t.drive, this.measured, this.beside));
       this.walkBy.set(k, this.walk.add(t.walk ?? []));
       this.onEdges(this.driveBy.get(k)!, this.walk.fresh, t.buildings.filter(grounded).map((b) => b.rings[0]), k, this.walkBy.get(k)!,
         t.rails.filter((r) => r.kind === 'tram').map((r) => r.pts));

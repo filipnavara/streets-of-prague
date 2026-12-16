@@ -23,7 +23,7 @@
 // street is wide, are not this street's kerbs (a lay-by, a square or a car park beside it,
 // a service road measured against a main road's kerbs): there OSM's line stays the
 // middle, as it does where the survey is missing a kerb.
-import type { Point2, Polygons } from './map/geo.ts';
+import { onPolygons, type Point2, type Polygons } from './map/geo.ts';
 
 export const PARKED: Record<string, number> = { parallel: 2, diagonal: 5, perpendicular: 5 }; // m (pipeline/kerbs.py)
 export const LANE_SHIFT = 2.5; // m
@@ -474,4 +474,20 @@ export function besideBeds(e: CarriagewayEdge, pts: Point2[], onBed: ((x: number
   const a = besideBed(pts, off(kr, 0), mine, onBed, onRoad), b = besideBed([...pts].reverse(), off(kl, 1), other, onBed, onRoad);
   if (!a && !b) return null;
   return [a && { ...a, lanes: mine }, b && { ...b, lanes: other }] as [BedSide | null, BedSide | null];
+}
+
+// The lanes beside a tram bed (besideBeds) for the traffic, by edge id, from the survey
+// round the tile each street first comes in (as measureStreets does): this way's side, or
+// null. Only for the streets the survey hasn't measured a carriageway for, as the paint.
+export function bedStreets(list: (CarriagewayEdge & { id: string; pts: Point2[] })[],
+  survey: { roads: Polygons; beds?: Polygons; box: [number, number, number, number] },
+  measured: Map<string, Carriageway | null>, beds: Map<string, BedSide | null>) {
+  const [x0, y0, x1, y1] = survey.box;
+  let onBed: ((x: number, y: number) => boolean) | undefined, onRoad: ((x: number, y: number) => boolean) | undefined;
+  for (const e of list) {
+    if (beds.has(e.id)) continue;
+    const inside = e.pts.every(([x, y]) => x > x0 + MARGIN && x < x1 - MARGIN && y > y0 + MARGIN && y < y1 - MARGIN);
+    if (!inside || e.oneway || measured.get(e.id) || !survey.beds?.length) { if (inside) beds.set(e.id, null); continue; }
+    beds.set(e.id, besideBeds(e, e.pts, onBed ??= onPolygons(survey.beds), onRoad ??= onPolygons(survey.roads))?.[0] ?? null);
+  }
 }

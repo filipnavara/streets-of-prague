@@ -3,7 +3,7 @@
 
 import type { Point2, Polygons } from './map/geo.ts';
 import { laneLevels } from './roadLevels.ts';
-import { type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, lanesEachWay, reversed } from './laneMiddle.ts';
+import { type BedSide, type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, lanesEachWay, reversed } from './laneMiddle.ts';
 
 export interface RawStreetEdge {
   id: string;
@@ -299,7 +299,9 @@ export class DriveGraph {
   // Adds raw edges; returns the graph's own edge objects (new or already known).
   // `measured`: each street's carriageway as the survey has it along it, by edge id
   // (laneMiddle.ts, measureStreets).
-  add(list: RawStreetEdge[], measured?: Map<string, Carriageway | null>): DriveEdge[] {
+  // `beside`: the lanes this way beside a tram bed down a two-way street's middle
+  // (laneMiddle.ts, bedStreets): the cars keep to the right one, as it is painted.
+  add(list: RawStreetEdge[], measured?: Map<string, Carriageway | null>, beside?: Map<string, BedSide | null>): DriveEdge[] {
     const fresh: DriveEdge[] = [];
     const out = list.map((raw) => {
       const known = this.byId.get(raw.id);
@@ -332,7 +334,13 @@ export class DriveGraph {
       const twin = e.twin, c = e.carriageway, base = e.speed;
       e.middle = twin && !added.has(twin) && !twin.oneway && !e.oneway ? -twin.middle : carriagewayMiddle(e, twin);
       e.laneOffset = laneOffset(e, e.middle);
-      if (c?.pts && c.stretches) stretchLanes(e, c.pts, c.stretches, base);
+      const bed = !c ? beside?.get(e.id) : null;
+      if (bed) {
+        const rels = bed.left.map((l, i) => bed.right[i] - (bed.right[i] - l) / bed.lanes / 2);
+        e.path = new Polyline(offsetLine(bed.pts, rels));
+        e.rels = rels.map((r) => r - e.middle);
+        e.laneOffset = rels[rels.length >> 1];
+      } else if (c?.pts && c.stretches) stretchLanes(e, c.pts, c.stretches, base);
       else {
         if (narrow(e)) e.speed = Math.min(e.speed, narrowSpeed(carriagewayWidth(e)));
         e.path = new Polyline(c?.pts ? offsetLine(c.pts, e.laneOffset - e.middle) : offsetLine(e.pts, e.laneOffset));

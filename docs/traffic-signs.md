@@ -183,8 +183,9 @@ draws one line for both directions over it (Vinohradská at Legerova), each dire
 lanes, arrows and stop line lie between the bed and where the asphalt ends on that side,
 no further than its surveyed kerb (`besideBeds` in
 `src/laneMiddle.ts`), not round the line between the directions, which put a lane on the
-tracks and drew the line between the lanes askew across them. The traffic still drives
-the lane the street's width gives it, which there lies in the lane nearer the tracks.
+tracks and drew the line between the lanes askew across them. The traffic keeps to the
+right one of those lanes, as painted (`bedStreets`, measured once per street from the
+survey round its tile, like the carriageway).
 
 Where OSM maps a cyclists' box (V19, a `cycleway=asl` node on the street, its `direction`
 the traffic it is for), `build_traffic_signs.py` lists it under `boxes` in
