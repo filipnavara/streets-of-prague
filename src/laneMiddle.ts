@@ -377,7 +377,13 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
     for (k = 0; k < hits.length && hits[k][0] <= 0; k++) { depth += hits[k][1]; if (depth <= 0) lo = -Infinity; else if (lo === -Infinity) lo = hits[k][0]; }
     if (depth <= 0) continue; // not on the surface
     for (; k < hits.length; k++) { depth += hits[k][1]; if (depth <= 0) { hi = hits[k][0]; break; } }
-    if (lo === -Infinity || hi === Infinity) continue;
+    // (Where the surface runs on past one side, the other carriageway of a divided road or a
+    // car park beside it with no kerb between, that side lies the street's width from the
+    // kerb on the other: its edge isn't a kerb, so it isn't counted as one below.)
+    const openLeft = lo === -Infinity, openRight = hi === Infinity;
+    if (openLeft && openRight) continue;
+    if (openLeft) lo = hi - e.width;
+    else if (openRight) hi = lo + e.width;
     // The bays along either edge.
     let right = hi - parked[0], left = -lo - parked[1];
     survey.bays.across(p.x, p.y, p.rx, p.ry, lo - 3, hi + 3, hits);
@@ -389,7 +395,7 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
       else if (a <= lo + 1 && b > lo) left = Math.min(left, -lo - Math.min(bayDepth(b - a), b - lo + BAY_SLACK));
     }
     rights[rights.length - 1] = right; lefts[lefts.length - 1] = left; whole[whole.length - 1] = hi - lo;
-    his[his.length - 1] = hi; los[los.length - 1] = -lo;
+    his[his.length - 1] = openRight ? null : hi; los[los.length - 1] = openLeft ? null : -lo;
   }
   // Where a side road, a driveway or a car park opens off one side, that side's edge
   // jumps out for a few metres: it keeps to what the edge does round it instead.

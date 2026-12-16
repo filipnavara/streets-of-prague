@@ -4212,7 +4212,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   centre line follow that measured line, the same for both directions, and parked
   cars keep clear of a lane band that narrows to fit (`measureStreets`, run once per
   street as its tile loads, from the survey of the tile and the tiles round it, so
-  every tile agrees). A piece too short to measure (under 16 m: between two junctions
+  every tile agrees). Where the surface runs on past one side of a sample (the other
+  carriageway of a divided road beside it, a car park with no kerb between), that side
+  is taken the street's width from the kerb on the other, and not counted as a kerb;
+  before, such samples were dropped and a one-way carriageway beside its pair (Wilsonova,
+  Legerova) wasn't measured at all. A piece too short to measure (under 16 m: between two junctions
   close together, in a junction's mouth where the asphalt widens round the corners)
   carries on the street before and after it, the same way within 30°: their measured
   middle and width, going over from the one to the other along it (`carriedOn`).
