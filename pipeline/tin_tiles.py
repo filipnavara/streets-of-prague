@@ -381,13 +381,14 @@ def held_ground(tile_of, i, j):
     - "car_lines" (not a geometry): the car streets' stretches on the ground, as (points, kerb left,
       kerb right, width), for the road model to measure its changes along."""
     bridges, tunnels, cars, ways, sides, span_landings, bores, feet = [], [], [], [], [], [], [], []
+    stairways, footways = {}, {}
     rail_roofs = []
     abutments = []  # the first metres of a deck on IPR's bridge, under it (see held_patches)
     cut_decks, cut_rails, paths = [], [], []  # a track's own deck over a footway's cutting (structures.cuttings)
     overs, car_lines, road_sides, joins = [], [], [], []
     car_deck, car_ground = set(), set()
     on_deck, on_ground, at = set(), set(), {}
-    in_tunnel = set()
+    in_tunnel, road_tunnels, open_roads = set(), set(), {}
     for a in (-1, 0, 1):
         for b in (-1, 0, 1):
             tj = tile_of(f"{i + a}_{j + b}")
@@ -418,6 +419,8 @@ def held_ground(tile_of, i, j):
                         for node, p in ((e.get("u"), e["pts"][0]), (e.get("v"), e["pts"][-1])):
                             if node is not None:
                                 in_tunnel.add(node)
+                                if kind == "drive":
+                                    road_tunnels.add(node)
                                 at[node] = p
                     if len(e["pts"]) < 2 or (e.get("level") or 0) < 0:
                         continue
@@ -425,6 +428,10 @@ def held_ground(tile_of, i, j):
                     ways.append(line)
                     if kind == "walk" and not e.get("bridge") and not e.get("level"):
                         paths.append((line, e.get("width") or 3.0))
+                        if e.get("hw") == "steps" and not e.get("tunnel") and not e.get("levels"):
+                            stairways[line.wkb] = (line, e.get("width") or 3.)
+                        if e.get("hw") == "footway" and not e.get("tunnel") and not e.get("levels"):
+                            footways[line.wkb] = (line, e.get("width") or 3.)
                     deck = bool(e.get("bridge") or e.get("level"))
                     spans = e.get("levels") or [[0, e.get("level") or int(bool(e.get("bridge")))]]
                     # Each stretch on its own: an edge that rises onto a deck partway
@@ -447,6 +454,8 @@ def held_ground(tile_of, i, j):
                     if not e.get("tunnel"):
                         feet += [p.buffer((max(kl, kr) if kind == "drive" else MIDDLE) + FOOT_EDGE) for p, level in parts if level == 0]
                     if kind == "drive" and not deck:
+                        if not e.get("tunnel") and not e.get("levels"):
+                            open_roads[line.wkb] = (line, e.get("u"), e.get("v"))
                         cars.append(line)
                         carriage = [shapely.buffer(line, kl, single_sided=True), shapely.buffer(line, -kr, single_sided=True)]
                         sides += carriage
@@ -514,6 +523,13 @@ def held_ground(tile_of, i, j):
     for g in out.values():
         if g is not None:
             shapely.prepare(g)
+    out["stairways"] = [stairways[k] for k in sorted(stairways)]
+    out["approaches"] = [line if u in road_tunnels else shapely.reverse(line)
+                         for line, u, v in (open_roads[k] for k in sorted(open_roads))
+                         if (u in road_tunnels) != (v in road_tunnels)]
+    if mouths:
+        portals = shapely.multipoints(mouths)
+        out["high_paths"] = [footways[k] for k in sorted(footways) if footways[k][0].distance(portals) <= 30]
     out["cut_paths"] = under
     out["car_lines"] = car_lines
     out["joins"] = joins + [tuple(at[n]) for n in car_deck & car_ground]
@@ -1250,6 +1266,11 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
     cut_rows = []
     if held_at and held_at.get("cut_paths"):
         new, cut_rows = path_cuttings(new, gx, gy, held_at["cut_paths"], rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None, side, lines)
+    if scan_at is not None and held_at and (held_at.get("stairways") or held_at.get("high_paths") or held_at.get("approaches")):
+        fit_portals(new, lines, gx, gy, held_at.get("approaches", ()), scan_at, held_at["path_ground"], side == WATER)
+        for key in ("stairways", "high_paths"):
+            fit_walks(new, lines, gx, gy, held_at.get(key, ()), scan_at, held_at["path_ground"],
+                      side == WATER, steps=key == "stairways")
     flat = was_flat | (np.abs(lines[:, 2] - lines[:, 3]) < STEP_REAL)
     if flat.any():
         at = own_ground(new, side, lines[flat], x0, y0, g)
@@ -1278,6 +1299,119 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
                  kerbs=len(runs), wall_sided=sided, ribbon_cells=rib_cells, road_ribbon_cells=road_cells, rail_ribbon_cells=rail_cells, kerb_m=round(sum((len(p) - 1) * KERB_EVERY for p, _ in runs)),
                  moved=float(np.median(np.abs(new - h)[ws > 0])) if (ws > 0).any() else 0.0)
     return new.astype(np.float32), lines, kerb_rows, stats
+
+
+def fit_portals(new, lines, gx, gy, approaches, scan, ground, water):
+    """Remove isolated humps on the open side of a road tunnel. Only use
+    a smooth scan which rejoins the ground at both ends and is supported
+    across the lane, not the roof visible over a cutting."""
+    for line in approaches:
+        length = min(20., line.length)
+        if length < 12:
+            continue
+        s = np.linspace(0, length, 1 + int(np.ceil(length)))
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+        h = np.asarray(scan(*xy.T), float)
+        if not np.isfinite(h).all() or np.max(abs(np.diff(h) / np.diff(s))) > .12:
+            continue
+        delta = ground(*xy.T) - h
+        if not (np.isfinite(delta).all() and abs(delta[0]) < .75 and
+                np.max(abs(delta[-3:])) < .4 and delta.min() > -.5 and delta.max() > 1.):
+            continue
+        t = np.gradient(xy, axis=0)
+        n = t[:, ::-1] * [-1., 1.] / np.maximum(np.linalg.norm(t, axis=1)[:, None], .01)
+        if any(not np.all(abs(scan(*(xy + off * n).T) - h) < .35) for off in (-1., 1.)):
+            continue
+        approach = shapely.LineString(xy)
+        # The mapped way can be centred on just one lane. Widen toward
+        # adjacent lanes only while the whole strip agrees with the scan.
+        widths = []
+        for side in (-1, 1):
+            width = 2.
+            for off in (2., 3., 4., 5., 6.):
+                if not np.all(abs(scan(*(xy + side * off * n).T) - h) < .25):
+                    break
+                width = off
+            widths.append(width)
+        right, left = widths
+        centre = shapely.LineString(xy + (left - right) / 2 * n)
+        reach = (left + right) / 2 + 1
+        x0, y0, x1, y1 = centre.bounds
+        a, b = np.searchsorted(gx, [x0 - reach, x1 + reach])
+        c, d = np.searchsorted(gy, [y0 - reach, y1 + reach])
+
+        def fit(x, y, z):
+            points = shapely.points(x, y)
+            at = shapely.line_locate_point(approach, points)
+            target = np.interp(at, s, h)
+            blend = np.clip(reach - shapely.distance(points, centre), 0, 1) * np.clip((length - at) / 3, 0, 1)
+            return z + blend * np.minimum(0, target - z)
+
+        patch = new[c:d, a:b]
+        np.copyto(patch, fit(*np.meshgrid(gx[a:b], gy[c:d]), patch), where=~water[c:d, a:b])
+        x, y = lines[:, 0], lines[:, 1]
+        near = (x > x0 - reach) & (x < x1 + reach) & (y > y0 - reach) & (y < y1 + reach)
+        for col in (2, 3):
+            lines[near, col] = fit(x[near], y[near], lines[near, col])
+
+
+def fit_walks(new, lines, gx, gy, paths, scan, ground, water, *, steps=True):
+    """Fit surveyed steps across a wall or a footway along its upper edge.
+    Adjust the breaklines too, so the wall cannot cut across the path."""
+    for line, width in paths:
+        if not 6 <= line.length <= 80:
+            continue
+        half = min(width / 2, 2.)
+        # Leave one grid cell beyond the treads before blending into the
+        # bank, so the mesh triangles at their edges stay on the flight.
+        reach = half + 2. if steps else 2.25
+        x0, y0, x1, y1 = line.bounds
+        a, b = np.searchsorted(gx, [x0 - reach, x1 + reach])
+        c, d = np.searchsorted(gy, [y0 - reach, y1 + reach])
+        if a == b or c == d:
+            continue
+        s = np.linspace(0, line.length, 1 + int(np.ceil(line.length)))
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+        h = np.asarray(scan(*xy.T), float)
+        # Require full coverage. Steps also need a consistent climb.
+        if not np.isfinite(h).all():
+            continue
+        grade = np.diff(h) * np.sign(h[-1] - h[0]) / np.diff(s)
+        if steps and (abs(h[-1] - h[0]) < 2 or grade.min() < -.12 or grade.max() > .65):
+            continue
+
+        # Decide on the whole path, even when only its end is in
+        # this tile. Neighbours must make the same choice at their seam.
+        before = ground(*xy.T)
+        if not np.isfinite(before).all() or np.max(abs(before - h)) < .75:
+            continue
+
+        if not steps:
+            # At tunnel mouths the lattice averages a retaining wall into
+            # the footway. Require a smooth upper path, with surveyed ground
+            # at its height on one side and a clear drop on the other.
+            if np.max(abs(np.diff(h) / np.diff(s))) > .15 or np.median(h - before) < .75:
+                continue
+            t = np.gradient(xy, axis=0)
+            n = t[:, ::-1] * [-1., 1.] / np.maximum(np.linalg.norm(t, axis=1)[:, None], .01)
+            sides = [scan(*(xy + off * n).T) - h for off in (-4., 4.)]
+            if not any(np.mean((abs(a) < .4) & (b < -1.)) > .7 for a, b in (sides, sides[::-1])):
+                continue
+
+        def fit(x, y, z):
+            points = shapely.points(x, y)
+            distance = shapely.distance(points, line)
+            profile = np.interp(shapely.line_locate_point(line, points), s, h)
+            return z + np.clip((reach - distance) / (1.5 if steps else 1.), 0, 1) * (profile - z)
+
+        x, y = np.meshgrid(gx[a:b], gy[c:d])
+        patch = new[c:d, a:b]
+        placed = fit(x, y, patch)
+        np.copyto(patch, placed, where=~water[c:d, a:b])
+        x, y = lines[:, 0], lines[:, 1]
+        near = (x > x0 - reach) & (x < x1 + reach) & (y > y0 - reach) & (y < y1 + reach)
+        for col in (2, 3):
+            lines[near, col] = fit(x[near], y[near], lines[near, col])
 
 
 CUT_FACE = 1.5  # m: a footway's cutting under a track's deck has a face where its sides stand this much over it
@@ -1505,8 +1639,8 @@ class Pass:
             self.tile_json[key] = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
         return self.tile_json[key]
 
-    def centre_heights(self, x, y):
-        """Read the street centre across tile seams, excluding water and terraces."""
+    def centre_heights(self, x, y, terraces=False):
+        """Read across tile seams, excluding water and, for roads, terraces."""
         _, _, size, (ox, oy) = self.lattice
         keys = np.floor(np.c_[x + ox, y + oy] / size).astype(int)
         out = np.full(len(x), np.nan)
@@ -1518,7 +1652,8 @@ class Pass:
             x0, y0 = t["meta"]["box"][:2]
             rc = np.array([y[at] - y0, x[at] - x0]) / t["meta"]["grid"]
             z = map_coordinates(t["h"], rc, order=1, mode="nearest")
-            z[map_coordinates(t["side"], rc, order=0, mode="nearest") != 0] = np.nan
+            label = map_coordinates(t["side"], rc, order=0, mode="nearest")
+            z[label == WATER if terraces else label != 0] = np.nan
             out[at] = z
         return out
 
@@ -1587,6 +1722,8 @@ class Pass:
                     covers = [int(x["label"]) for x in (self.tile_of(f"{i + a}_{j + b}") or {}).get("terraces") or [] if x.get("cover")]
                     n["cover"] = np.isin(n["side"], covers)
         held_at = held_ground(self.tile_of, i, j) if self.scan_at is not None else None
+        if held_at and (held_at.get("stairways") or held_at.get("high_paths") or held_at.get("approaches")):
+            held_at["path_ground"] = lambda x, y: self.centre_heights(x, y, terraces=True)
         if held_at and held_at.get("joins") and self.deck_joins:
             held_at["joins"] = [(x, y, self.decks_at(x, y)) for x, y in held_at["joins"]]
         forced = refused_round(self.refused_from, i, j, t["meta"]) if self.refused_from else None

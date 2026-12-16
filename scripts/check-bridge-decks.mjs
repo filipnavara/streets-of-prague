@@ -6,6 +6,7 @@
 //
 //   node scripts/check-bridge-decks.mjs [area, praha] [--data public/data] [--worst 25]
 //        [--save now.json] [--against before.json] [--profile <edge id or part of a name>]
+//        [--zigzags] report repeated alternating bends and changes of pitch
 //        [--junctions] inspect connected driving levels and short approaches
 //        [--ride-joins] rank changes in vehicle pitch through road-to-bridge joins
 //        [--max-break 1.0] [--max-join 1.0] [--named-only] [--near lat,lon[,metres]]
@@ -351,7 +352,40 @@ if (args.profile) {
     }
   }
 }
+// Four alternating changes of heading or pitch on the same deck. Look three
+// samples either side to ignore centimetre rounding. Use actual run lengths
+// because walk() divides each source segment into whole intervals.
+function zigzags(profs) {
+  const found = [];
+  for (const [e, prof] of profs) {
+    if (e.hw === 'steps') continue;
+    const stride = 3;
+    for (let i = 0; i + 5 * stride < prof.length; i++) {
+      if (!prof.slice(i, i + 5 * stride + 1).every(p => p[3])) continue;
+      const yaw = [], pitch = [];
+      for (let j = i; j < i + 5 * stride; j += stride) {
+        const [x, y, z] = prof[j], [u, v, h] = prof[j + stride];
+        yaw.push(Math.atan2(v - y, u - x));
+        pitch.push(Math.atan2(h - z, Math.hypot(u - x, v - y)));
+      }
+      for (const [axis, angles, limit] of [['horizontal', yaw, 5], ['vertical', pitch, 3]]) {
+        const turns = angles.slice(1).map((a, k) => {
+          const d = a - angles[k];
+          return Math.atan2(Math.sin(d), Math.cos(d)) * 180 / Math.PI;
+        });
+        if (!turns.every((t, k) => Math.abs(t) >= limit && (!k || t * turns[k - 1] < 0))) continue;
+        const [x, y] = prof[i + 2 * stride];
+        found.push({ edge: `${e.net}:${e.id}`, axis, at: toWgs(x, y), degrees: turns.map(t => +t.toFixed(1)) });
+        i += 5 * stride - 1;
+        break;
+      }
+    }
+  }
+  return found;
+}
+
 const result = { built: index.built, summary, rows, tunnels,
+  ...(args.zigzags ? { zigzags: zigzags(profs) } : {}),
   ...(bridgeTrial ? { bridgeDigest: createHash('sha256').update(bridgeTrial).digest('hex') } : {}),
   ...(trial ? { patchDigest: createHash('sha256').update(trial).digest('hex') } : {}) };
 if (args.junctions) {
@@ -372,6 +406,7 @@ if (args['ride-joins']) {
   });
   console.log('Road-to-bridge joins by change in pitch (degrees):', result.rides.slice(0, Number(args.worst || 25)));
 }
+if (result.zigzags) console.log('Alternating bends and pitch changes', result.zigzags);
 if (args.save) writeFileSync(args.save, JSON.stringify(result));
 const bad = summary.filter((s) => s.break > BREAK || s.join > JOIN);
 if (args['strict-regressions']) {

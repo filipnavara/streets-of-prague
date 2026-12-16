@@ -2,6 +2,7 @@
 // Check the fixed ground order, surfaces, and the asphalt-grey pavement choice.
 import assert from 'node:assert/strict';
 import { COLORS, groundLayers, layerBuffers } from '../src/ground.ts';
+import { deckStairs, groundStairs } from '../src/map/stairs.ts';
 import { PITCH_LOOKS } from '../src/map/pitches.ts';
 
 const poly = [[[[1, 1], [9, 1], [9, 9], [1, 9]]]];
@@ -103,6 +104,33 @@ globalThis.OffscreenCanvas = class {
 };
 try {
   const levelPoly = [[[[0, 0], [100, 0], [100, 100], [0, 100]]]];
+  // At a split stairway the lower flight can retain its original tunnel
+  // tag. Both flights belong on the ramp, clear of the street below.
+  {
+    const walk = [
+      { hw: 'steps', level: 1, tunnel: true, u: 'a', v: 'b', width: 3, pts: [[20, 50], [24, 50]] },
+      { hw: 'steps', level: 1, u: 'c', v: 'b', width: 3, pts: [[30, 50], [24, 50]] },
+      { hw: 'footway', level: 1, u: 'c', v: 'd', width: 3, pts: [[30, 50], [33, 50]] },
+      { hw: 'footway', level: 2, u: 'd', v: 'e', width: 3, pts: [[33, 50], [33, 60]] },
+    ];
+    const stairs = deckStairs(walk);
+    assert.deepEqual(stairs.openings.map(o => o.levels), [[1, 2]]);
+    assert.equal(groundStairs(walk).length, 0);
+    const { layers } = groundLayers({ ...data(), deckStairs: stairs }, {
+      box: [0, 0, 100, 100], height: () => 0,
+      levels: [{ kind: 'bridge', level: 1, polys: levelPoly, height: x => 5 + .52 * (x - 20) }],
+    });
+    const stone = layer(layers, COLORS.stairStone, 'stairStone');
+    assert.equal(stone.level, 1);
+    const { position, index } = stone.geometry;
+    const count = Math.round(4 * .52 / .17) + Math.round(6 * .52 / .17);
+    assert.equal(index.length, count * 24, 'one top, riser and two sides per step');
+    assert.equal(layer(layers, COLORS.stairNose, 'concrete').geometry.index.length, count * 6);
+    for (let i = 1; i < position.length; i += 48) {
+      assert.equal(position[i], position[i + 6], 'level tread');
+      if (i > 1) assert.ok(Math.abs(position[i] - position[i - 48] - .17) < .01, 'even risers');
+    }
+  }
   const railway = { kind: 'rail', pts: [[10, 50], [90, 50]] };
   const railwayOpts = { box: [0, 0, 100, 100], height: () => 0,
     levels: [{ kind: 'bridge', level: 1, polys: levelPoly, height: () => 10 }] };
@@ -136,6 +164,23 @@ try {
     const economy = groundLayers(data(), { ...levelOpts, fine: 4 }).layers.filter(l => l.level === 1);
     assert.ok(detailed.length, `${kind} fixture has a raised/underground level`);
     assert.deepEqual(economy, detailed, `${kind} keeps full geometry precision on economy ground`);
+  }
+  // Both tram tracks have grooves at the entrance and on the shared tunnel floor.
+  {
+    const rails = [18, 22].map(x => ({ kind: 'tram', tunnel: true, pts: [[x, 0], [x, 40]] }));
+    const deckRails = rails.map(({ pts }) => ({ level: -1, pts }));
+    const { layers } = groundLayers({ areas: {}, roads: {}, rails, deckRails }, {
+      box: [0, 0, 40, 40], height: (x, y) => y < 10 ? 0 : 6,
+      levels: [{ kind: 'tunnel', level: -1, height: () => 0, polys: [[[[15, 0], [25, 0], [25, 40], [15, 40]]]] }],
+    });
+    const grooves = layers.filter(l => l.pattern === 'groovedRail');
+    for (const below of [false, true]) {
+      const layer = grooves.find(l => !!l.tunnel === below);
+      assert.ok(layer);
+      const xs = layer.geometry.position.filter((_, i) => i % 3 === 0);
+      assert.ok(Math.min(...xs) < 18 && Math.max(...xs) > 22);
+      if (below) assert.equal(layer.level, -1);
+    }
   }
   // A 10 m wide bore passing under a transverse wall. A jamb snapped
   // to the nearest ground vertex can leave daylight beside the lining.

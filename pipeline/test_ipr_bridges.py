@@ -26,6 +26,11 @@ def deck(x0, x1, y0, y1, h):
 
 
 class IprBridges(unittest.TestCase):
+    def test_lower_stair_landing_survives_opening_the_ground_under_a_deck(self):
+        keep, _ = ipr_terrain.deck_ends([], [], levels=[{"stair_foot": [6., 2.]}])
+        self.assertTrue(keep.contains(Point(6., 2.)))
+        self.assertFalse(keep.contains(Point(11., 2.)))
+
     def test_street_over_ipr_deck_goes_on_a_bridge(self):
         # Sekaninova over Na Slupi: the street at 240 m runs north across a trench 5 m
         # deep, IPR's deck at the street's height over it.

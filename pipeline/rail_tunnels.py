@@ -53,8 +53,8 @@ def _opl(path):
                           check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
-def parse(opl):
-    """The railway=rail ways in an OPL dump: ({node: (lon, lat)}, [(way id, tags, nodes)])."""
+def parse(opl, kind="rail"):
+    """The requested railway ways in an OPL dump: ({node: (lon, lat)}, [(way id, tags, nodes)])."""
     nodes, ways = {}, []
     for line in opl.splitlines():
         head, *fields = line.split(" ")
@@ -63,7 +63,7 @@ def parse(opl):
             nodes[int(head[1:])] = (float(f["x"]), float(f["y"]))
         elif head[0] == "w":
             tags = dict(t.split("=", 1) for t in f.get("T", "").split(",") if "=" in t)
-            if tags.get("railway") != "rail":
+            if tags.get("railway") != kind:
                 continue
             ways.append((int(head[1:]), tags, [int(n[1:]) for n in f.get("N", "").split(",") if n]))
     return nodes, ways
@@ -130,13 +130,13 @@ def bridge_lines(nodes, ways, to_local, bbox=None, moves=None):
     return out
 
 
-def load(crs, bbox=None, bridges=False):
+def load(crs, bbox=None, bridges=False, kind="rail"):
     """tunnel_ways from di_tracks' extract, in the local metres of `crs`; [] without it.
     With `bridges`, (tunnel ways, bridge_lines)."""
     import di_tracks
     if not di_tracks.SOURCE.exists():
         return ([], []) if bridges else []
-    nodes, ways = parse(_opl(di_tracks.SOURCE))
+    nodes, ways = parse(_opl(di_tracks.SOURCE), kind)
     to_local = Transformer.from_crs(4326, crs, always_xy=True).transform
     moves = di_tracks.moved()
     tunnels = tunnel_ways(nodes, ways, to_local, bbox, moves)
@@ -389,3 +389,67 @@ def profiles(ways, fixed):
         s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(pts, axis=0).T))]
         out.append((s, hs))
     return out
+
+
+def tram_passages(ways, pieces, ground):
+    """Match portal-to-portal trams omitted from the ground layer by osm_area.
+    Where just one of two parallel tracks is also a highway, give both its bore.
+    Elsewhere require a deck over a continuous street before laying surface rails.
+    """
+    axes = {w["id"]: (w, LineString(w["pts"])) for w in ways if w["grade"][0] and w["grade"][-1]}
+    if not axes:
+        return []
+    bores = {i: p for p in pieces if p.kind == "tunnel" for i in p.members if i in axes}
+    result = []
+    used = set()
+    for wid, piece in bores.items():
+        w, line = axes[wid]
+        for j, (v, other) in axes.items():
+            if j in bores or j in used or v["layer"] != w["layer"] or line.hausdorff_distance(other) > WIDTH:
+                continue
+            if line.project(shapely.Point(other.coords[0])) > line.length / 2:
+                other = other.reverse()
+            if shared_tram_floor(piece, line, other, ground):
+                result.extend([(w, piece), (v, piece)])
+                used.add(j)
+                break
+
+    decks = [p for p in pieces if p.kind == "bridge"]
+    tree = STRtree([p.shape for p in decks])
+    for wid, (w, line) in axes.items():
+        if wid in bores or wid in used or not line.length:
+            continue
+        s = np.linspace(0, line.length, 1 + int(np.ceil(line.length / 2)))
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+        h = ground(*xy.T)
+        # Allow survey noise at the abutments, but never follow a rise onto the roof.
+        if not np.isfinite(h).all() or np.max(abs(h - np.interp(s, [0, line.length], h[[0, -1]]))) > 2:
+            continue
+        for i in tree.query(line, predicate="intersects"):
+            deck = decks[i]
+            on = shapely.contains_xy(deck.shape, *xy.T)
+            if on.mean() >= .5 and np.all(deck.height(*xy[on].T) > h[on] + 3.5):
+                result.append((w, None))
+                break
+    return result
+
+
+def shared_tram_floor(piece, line, other, ground):
+    """One curved floor, wide enough for both tracks, meeting the open street
+    at each end. Limit the descent to the solved mid-bore height to 7%."""
+    u = np.linspace(0, 1, 1 + 2 * max(1, int(np.ceil(line.length / 8))))
+    a, b = [shapely.get_coordinates(shapely.line_interpolate_point(axis, u, normalized=True))
+            for axis in (line, other)]
+    if np.max(np.linalg.norm(a - b, axis=1)) > WIDTH:
+        return False
+    centre = LineString((a + b) / 2)
+    ends = ground(*np.array([centre.coords[0], centre.coords[-1]]).T)
+    mid = piece.height(*a[[len(u) // 2]].T)[0]
+    if not np.isfinite([*ends, mid]).all() or abs(ends[1] - ends[0]) > .07 * centre.length:
+        return False
+    half = centre.length / 2
+    floor = max(mid, max(ends) - .07 * half)
+    piece.shape = shapely.union_all([axis.buffer(WIDTH / 2, cap_style="flat") for axis in (line, other)])
+    piece.height = lambda x, y: np.interp(shapely.line_locate_point(centre, shapely.points(x, y)),
+                                          [0, half, centre.length], [ends[0], floor, ends[1]])
+    return True
