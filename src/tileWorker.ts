@@ -1,3 +1,5 @@
+import { tramIslandNoses } from './tramIslands.ts';
+import { tramStopPaint } from './tramStopPaint.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
 import { withLandings } from './map/pathBridges.ts';
 import { withBridgeWalk } from './map/bridgeWalk.ts';
@@ -581,7 +583,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
 function isRequest(value: unknown): value is WorkerRequest {
   if (typeof value !== 'object' || value === null) return false;
   const message = value as Record<string, unknown>;
-  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'baseLand', 'sky', 'streetFacade', 'passage', 'kerbs'].includes(String(message.type))
+  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'baseLand', 'sky', 'streetFacade', 'passage', 'kerbs', 'tramPaint'].includes(String(message.type))
     && typeof message.data === 'object' && message.data !== null;
 }
 
@@ -654,6 +656,13 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         const { box, low, joins } = event.data.data;
         const result = kerbDrop(box, low, joins);
         worker.postMessage({ id, result } satisfies WorkerResponse, result ? [result.drop.buffer, ...(result.fade ? [result.fade.cells.buffer] : [])] as ArrayBuffer[] : []);
+        break;
+      }
+      case 'tramPaint': {
+        const { box, pavements, roads, trams, crossings, halts, around } = event.data.data;
+        const islands = tramIslandNoses(pavements, roads, trams, crossings, box);
+        const stopLanes = halts.length ? tramStopPaint(halts, pavements.concat(around.pavements), roads.concat(around.roads), trams.concat(around.trams), crossings.concat(around.crossings), box) : { paint: [], area: [] };
+        worker.postMessage({ id, result: { islands, stopLanes } } satisfies WorkerResponse);
         break;
       }
       case 'sky': {

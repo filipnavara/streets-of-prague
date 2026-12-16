@@ -37,8 +37,7 @@ import { loadFacadeAtlas } from './facades.ts';
 import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
-import { tramIslandNoses } from './tramIslands.ts';
-import { tramStopPaint, type TramHaltPoint } from './tramStopPaint.ts';
+import { type TramHaltPoint } from './tramStopPaint.ts';
 import { finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
 import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
@@ -2159,6 +2158,8 @@ export class TileWorld {
       const x = reservedAll[n], y = reservedAll[n + 1];
       if (x > x0 - 4 && x < x1 + 4 && y > y0 - 4 && y < y1 + 4) reserved.push(x, y);
     }
+    const tramPaint = this.tramPaint(t, [x0, y0, x1, y1]);
+    tramPaint.catch(() => {}); // awaited below
     // Each item belongs to the one tile its point is in; so does each traffic sign.
     const mappedAll = base ? null : await this.furnitureMapped, mapped: number[] = [], kioskSites: number[] = [];
     const mappedSizes = new Map<number, Point2>();
@@ -2175,24 +2176,14 @@ export class TileWorld {
     // The paid zones' signs, put up from TSK's sections as the tile loads.
     if (signsAll && !location.search.includes('noparkingsigns')) signPoints.push(...parkingSigns(edges, zones, [x0, y0, x1, y1], t.crossings ?? [], (name) => signIndex(signsAll, name)));
     // Tram stop islands: the keep-right board on the nose the cars come up to, and the
-    // hatched wedge in front of it (tramIslands.ts).
-    const islands = tramIslandNoses([...(t.roads.pavement ?? []), ...(t.roads.pavement_asphalt ?? [])], [...(t.roads.road ?? []), ...(t.roads.sett ?? [])],
-      (t.rails ?? []).filter((r) => r.kind === 'tram').map((r) => r.pts), t.crossings ?? [], [x0, y0, x1, y1]);
+    // hatched wedge in front of it (tramIslands.ts); at a stop without an island, the lane
+    // the passengers step into (tramStopPaint.ts). Worked out by a tile worker.
+    const { islands, stopLanes } = await tramPaint;
     if (signsAll && !location.search.includes('noislandboards')) for (const n of islands) {
       const sign = signIndex(signsAll, 'keep right board');
       if (sign >= 0) signPoints.push(sign, n.x, n.y, n.ang - Math.PI / 2);
     }
-    if (TILE_LOOK.roadPaint) stopCuts.push(...islands.flatMap((n) => n.area));
-    // At a stop without an island, the lane the passengers step into (tramStopPaint.ts).
-    // (The lane runs on into the tiles round about: their streets too, where a stop is near.)
-    const halts = TILE_LOOK.roadPaint ? (await this.tramHalts).filter((h) => h.x > x0 - 60 && h.y > y0 - 60 && h.x < x1 + 60 && h.y < y1 + 60) : [];
-    const nearTiles = [t];
-    if (halts.length) for (const r of await Promise.allSettled([-1, 0, 1].flatMap((di) => [-1, 0, 1].map((dj) => [t.i + di, t.j + dj]))
-      .filter(([i, j]) => (i !== t.i || j !== t.j) && this.has(i, j)).map(([i, j]) => this.fetchJSON(`${i}_${j}`)))) if (r.status === 'fulfilled') nearTiles.push(r.value);
-    const stopLanes = halts.length ? tramStopPaint(halts, nearTiles.flatMap((a) => [...(a.roads.pavement ?? []), ...(a.roads.pavement_asphalt ?? [])]),
-      nearTiles.flatMap((a) => [...(a.roads.road ?? []), ...(a.roads.sett ?? [])]), nearTiles.flatMap((a) => (a.rails ?? []).filter((r) => r.kind === 'tram').map((r) => r.pts)),
-      nearTiles.flatMap((a) => a.crossings ?? []), [x0, y0, x1, y1]) : { paint: [], area: [] };
-    stopCuts.push(...stopLanes.area);
+    if (TILE_LOOK.roadPaint) stopCuts.push(...islands.flatMap((n) => n.area), ...stopLanes.area);
     const directionsHere = (signsAll?.directions ?? []).filter(s => s.x >= x0 && s.x < x1 && s.y >= y0 && s.y < y1);
     for (let n = 0; mappedAll && n < mappedAll.length; n += 4) {
       const x = mappedAll[n + 1], y = mappedAll[n + 2];
@@ -2465,6 +2456,30 @@ export class TileWorld {
       buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide: s.hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
       !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,
     ]);
+  }
+
+  // A tile's tram stop paint, from a tile worker: the island noses (their boards and
+  // wedges) and the stop lanes. A lane runs on into the tiles round about, so where a halt
+  // is near, their streets go too.
+  private async tramPaint(t: TileJSON, box: Bounds): Promise<WorkerResults['tramPaint']> {
+    const pavementsOf = (a: TileJSON) => [...(a.roads.pavement ?? []), ...(a.roads.pavement_asphalt ?? [])];
+    const roadsOf = (a: TileJSON) => [...(a.roads.road ?? []), ...(a.roads.sett ?? [])];
+    const tramsOf = (a: TileJSON) => (a.rails ?? []).filter((r) => r.kind === 'tram').map((r) => r.pts);
+    const trams = tramsOf(t), [x0, y0, x1, y1] = box;
+    const halts = TILE_LOOK.roadPaint ? (await this.tramHalts).filter((h) => h.x > x0 - 60 && h.y > y0 - 60 && h.x < x1 + 60 && h.y < y1 + 60) : [];
+    if (!trams.length && !halts.length) return { islands: [], stopLanes: { paint: [], area: [] } };
+    const around: TileJSON[] = [];
+    if (halts.length) for (const r of await Promise.allSettled([-1, 0, 1].flatMap((di) => [-1, 0, 1].map((dj) => [t.i + di, t.j + dj]))
+      .filter(([i, j]) => (i !== t.i || j !== t.j) && this.has(i, j)).map(([i, j]) => this.fetchJSON(`${i}_${j}`)))) if (r.status === 'fulfilled') around.push(r.value);
+    // Of the tiles round about, only what lies by these halts (tramStopPaint looks no further).
+    const reach = 75, hx0 = Math.min(...halts.map((h) => h.x)) - reach, hy0 = Math.min(...halts.map((h) => h.y)) - reach;
+    const hx1 = Math.max(...halts.map((h) => h.x)) + reach, hy1 = Math.max(...halts.map((h) => h.y)) + reach;
+    const byHalts = <T,>(lines: T[], ring: (l: T) => Point2[]) => lines.filter((l) => ring(l).some(([x, y]) => x > hx0 && y > hy0 && x < hx1 && y < hy1));
+    return this.workers.run('tramPaint', {
+      box, pavements: pavementsOf(t), roads: roadsOf(t), trams, crossings: t.crossings ?? [], halts,
+      around: { pavements: byHalts(around.flatMap(pavementsOf), (p) => p[0]), roads: byHalts(around.flatMap(roadsOf), (p) => p[0]),
+        trams: byHalts(around.flatMap(tramsOf), (l) => l), crossings: byHalts(around.flatMap((a) => a.crossings ?? []), (l) => l) },
+    });
   }
 
   // Give a loaded tile its meshes (once, however many ask). If the tile has been left

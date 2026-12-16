@@ -219,6 +219,10 @@ export interface WorkerJobs {
   sky: SkyJob;
   // The tile's raised kerbs (kerbDrop.ts): its carriageway, and its bridges and tunnels.
   kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][] };
+  // A tile's tram stop paint (tramIslands.ts, tramStopPaint.ts): its own streets, and for
+  // the halts near it those of the tiles round about too.
+  tramPaint: { box: Bounds; pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][];
+    halts: import('./tramStopPaint.ts').TramHaltPoint[]; around: { pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][] } };
   baseLand: Pick<WorkerJobs['land'], 'seeds' | 'ground' | 'box' | 'structures'> & {
     data: Pick<WorkerJobs['land']['data'], 'size' | 'origin' | 'areas' | 'roads' | 'buildings' | 'walls' | 'sheds' | 'passages' | 'levels' | 'stepEdges' | 'crossers'>;
   };
@@ -244,6 +248,7 @@ export interface WorkerResults {
   land: LandResult;
   sky: SkyResult;
   kerbs: import('./kerbDrop.ts').KerbDrop | null;
+  tramPaint: { islands: import('./tramIslands.ts').IslandNose[]; stopLanes: import('./tramStopPaint.ts').TramStopPaint };
 }
 
 export type WorkerKind = keyof WorkerJobs;
