@@ -168,8 +168,18 @@ The first arrow is 6 m short of where the junction's widest street begins, a sec
 behind it. With more than one lane, solid lines part the lanes from 10 m before the
 nearer arrows up to the zebra or the junction, even where the street's own lines are
 dashed or missing. A street too short for them (a link between dual carriageways) has none,
-nor do setts, bridges and tunnels. `node scripts/check-lane-arrows.mjs` checks the fit
-and the zebras.
+nor do setts, bridges and tunnels.
+
+At traffic lights a stop line (V5, 0.5 m wide) runs across the lanes into the junction
+where the cars stop for red: `signals.json`'s stop distance for that street
+(`pipeline/build_signals.py`), the same place `src/signals.ts` stops them. It runs from
+the line between the directions (the far kerb on a one-way street) to 0.35 m short of the
+near kerb, ends at the edge of a tram bed beside the lanes, and keeps 1 m off a zebra.
+Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
+the lanes end at it. A street the survey gives only pedestrians' lights (Lípová into
+Ječná) has no car light in `signals.json`, so no stop line either. The street's own lane
+lines still run on past it into the junction. `node scripts/check-lane-arrows.mjs` checks
+the fit, the zebras and the stop lines.
 
 The other junction markings are inferred at tile load time (`src/junctionPaint.ts`).
 On a two-lane main street with a clear continuation, the centre line becomes solid

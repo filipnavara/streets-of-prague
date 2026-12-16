@@ -15,13 +15,19 @@
 // lies between the arrows and the junction), and so does the end of the street: none
 // where they would run off it. None on setts, bridges or tunnels.
 //
+// At traffic lights a stop line (V5, STOP_WIDE m) runs across the lanes into the junction
+// where the cars stop for red (pipeline/build_signals.py, signals.json; src/signals.ts
+// stops them there): from the line between the directions, or the far kerb on a one-way
+// street, to the near kerb, kept off a zebra. The arrows then stand behind it, and the
+// solid lines between the lanes end at it.
+//
 // Across the street the lanes are those the lane paint draws (laneMiddle.ts: on a two-way
 // street with more lanes one way than the other, the line between them off the middle). Where OSM
 // gives the junction more lanes than the street's own lane lines show and they would come
 // out narrower than a car, the street widens for them there (an extra turning lane), so
 // they're spread over the surveyed asphalt, up to the kerb or a parking bay; but never
 // past a painted edge line.
-import type { Bounds, Point2, Polygons } from './map/geo.ts';
+import { onPolygons, type Bounds, type Point2, type Polygons } from './map/geo.ts';
 import { offsetLine } from './network.ts';
 import { PARKED, Survey, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf, type CarriagewayEdge } from './laneMiddle.ts';
 
@@ -38,6 +44,8 @@ const MARGIN = 0.3; // m: clear of the lane's lines each side
 const NARROWEST = 1.4; // m: a lane narrower than this gets no arrow
 const NARROW_LANE = 2.5, WIDE_LANE = 3; // m: when to spread the lanes over the asphalt, and how wide at most
 const ZEBRA_CLEAR = 1.5 + 1.2; // m: half a zebra bar's length, and a gap before it
+const STOP_WIDE = 0.5, STOP_GAP = 1.5; // m: a stop line's width, and the gap from it back to the arrows' tips
+const KERB_CLEAR = 0.35; // m: a stop line ends this far short of the kerb
 const LINE = 0.13, LEAD = 10; // m: a lane line's width (ground.ts), and how far before the arrows the solid lines begin
 const COBBLED = new Set(['sett', 'cobblestone', 'unhewn_cobblestone', 'paving_stones']);
 // Which streets roadPaint (ground.ts) gives solid edge lines: the lanes stay inside them.
@@ -199,21 +207,40 @@ function piece(pts: Point2[], s0: number, s1: number): Point2[] {
   return out.length > 1 ? out : [];
 }
 
-// Polygons for the paint, the arrows whose tip is in `box`. `road`: the tile's surveyed
-// carriageway surfaces, `bays`: its parking, `crossings`: its crossings' lines.
-export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string][]>, box: Bounds,
-  { road = [], bays = [], crossings = [] }: { road?: Polygons; bays?: Polygons; crossings?: Point2[][] } = {}): Polygons {
+// The point `back` m short of a line's end, and the way it runs there.
+function fromEnd(pts: Point2[], back: number): { at: Point2; dir: Point2 } | null {
+  let rest = back;
+  for (let i = pts.length - 1; i > 0; i--) {
+    const [px, py] = pts[i], [qx, qy] = pts[i - 1], seg = Math.hypot(px - qx, py - qy);
+    if (seg >= rest && seg > 1e-6) {
+      const dir: Point2 = [(px - qx) / seg, (py - qy) / seg];
+      return { at: [px - dir[0] * rest, py - dir[1] * rest], dir };
+    }
+    rest -= seg;
+  }
+  return null;
+}
+
+// Polygons for the paint, the arrows whose tip is in `box` and the stop lines whose middle
+// is. `road`: the tile's surveyed carriageway surfaces, `bays`: its parking, `crossings`:
+// its crossings' lines, `stops`: by the id of each street into a junction with lights, how
+// far short of its end the cars stop.
+export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<string, [number, string][]>, box: Bounds,
+  { road = [], bays = [], crossings = [], stops, tramBed = [] }: { road?: Polygons; bays?: Polygons; crossings?: Point2[][]; stops?: Map<string, number>; tramBed?: Polygons } = {}): Polygons {
+  let onTrack: ((x: number, y: number) => boolean) | undefined;
   const out: Polygons = [];
   const mouth = new Map<string, number>(), twin = twinsOf(edges);
   const survey = road.length ? new Survey(road, bays) : null;
   for (const e of edges) for (const node of [e.u, e.v]) mouth.set(node, Math.max(mouth.get(node) ?? 0, e.width / 2));
   for (const e of edges) {
-    const list = turns.get(e.v), { pts, middle: mid } = middleLine(e, twin(e)), n = pts.length;
-    if (!list || n < 2 || COBBLED.has(e.surface ?? '') || e.bridge || e.tunnel) continue;
+    const list = turns.get(e.v), stop = e.id != null ? stops?.get(e.id) : undefined;
+    if ((!list && stop == null) || e.pts.length < 2 || COBBLED.has(e.surface ?? '') || e.bridge || e.tunnel) continue;
+    const { pts, middle: mid } = middleLine(e, twin(e)), n = pts.length;
+    if (n < 2) continue;
     const [ax, ay] = pts[n - 2], [bx, by] = pts[n - 1], heading = Math.atan2(by - ay, bx - ax);
-    const hit = list.find(([h]) => Math.abs(((h - heading) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < 0.6);
-    if (!hit) continue;
-    const lanes = hit[1].split('|'), m = lanes.length, W = carriagewayWidth(e), nl = e.lanes || 0;
+    const hit = list?.find(([h]) => Math.abs(((h - heading) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < 0.6);
+    if (!hit && stop == null) continue;
+    const W = carriagewayWidth(e), nl = e.lanes || 0;
     // The lanes as the lane paint lays them: one-way from the right kerb leftwards, two-way
     // each direction's half; and how many of them it marks out with lines.
     let right: number, left: number, painted: number;
@@ -224,10 +251,44 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
       right = mid + W / 2; left = mid + divide(e, W);
       painted = lanesEachWay(e)[0];
     }
-    const lined = painted === m && m > 1;
     let length = 0;
     for (let i = 1; i < n; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
     const zebras = crossingsAlong(pts, crossings);
+    // The stop line, `stopBack` m short of the end: off a zebra, before it.
+    let stopBack: number | null = null;
+    if (stop != null && stop < length - 2) {
+      let s = length - stop;
+      for (let pass = 0; pass < 3; pass++) {
+        const z = zebras.filter((q) => Math.abs(q - s) < ZEBRA_CLEAR - 1.2 + STOP_WIDE / 2 + 0.5);
+        if (!z.length) break;
+        s = Math.min(...z) - (ZEBRA_CLEAR - 1.2) - 1 - STOP_WIDE / 2;
+      }
+      if (s > 2) stopBack = length - s;
+    }
+    const stopLine = (r0: number, l0: number) => {
+      if (stopBack == null) return;
+      const p = fromEnd(pts, stopBack);
+      if (!p || p.at[0] < box[0] || p.at[0] >= box[2] || p.at[1] < box[1] || p.at[1] >= box[3]) return;
+      const s = length - stopBack;
+      if (e.levels?.some(([q, l], k) => l !== 0 && q < s && (e.levels![k + 1]?.[0] ?? Infinity) > s)) return;
+      const [dx, dy] = p.dir, rx = dy, ry = -dx;
+      let far = e.oneway ? l0 + KERB_CLEAR : l0 + LINE / 2, near = r0 - KERB_CLEAR;
+      const across = (r: number): Point2 => [p.at[0] + rx * r, p.at[1] + ry * r];
+      // (Not over a tram bed beside the lanes: it ends at its edge.)
+      if (tramBed.length) {
+        onTrack ??= onPolygons(tramBed);
+        const on = (r: number) => [-STOP_WIDE / 2, STOP_WIDE / 2].some((f) => onTrack!(across(r)[0] + dx * f, across(r)[1] + dy * f));
+        while (far < near && on(far)) far += 0.1;
+        while (near > far && on(near)) near -= 0.1;
+        if (on(far)) return;
+        if (far > (e.oneway ? l0 + KERB_CLEAR : l0 + LINE / 2)) far += 0.2;
+      }
+      if (near - far < 1.5) return;
+      out.push([stroke([[0, far], [0, near]], STOP_WIDE).map(([f, r]): Point2 => [across(r)[0] + dx * f, across(r)[1] + dy * f])]);
+    };
+    if (!hit) { stopLine(right, left); continue; }
+    const lanes = hit[1].split('|'), m = lanes.length;
+    const lined = painted === m && m > 1;
     // How far back from the street's end an arrow `back` m back must go to clear the zebras.
     const clear = (back: number) => {
       for (let pass = 0; pass < 4; pass++) {
@@ -238,7 +299,8 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
       }
       return back;
     };
-    const first = clear(TURN_AT + (mouth.get(e.v) ?? 0));
+    const first = clear(Math.max(TURN_AT + (mouth.get(e.v) ?? 0), stopBack != null ? stopBack + STOP_WIDE / 2 + STOP_GAP : 0));
+    let stopped = false;
     const backs = [first];
     const second = clear(first + TURN_AT2);
     if (length >= second + ARROW + 10) backs.push(second);
@@ -279,16 +341,18 @@ export function turnArrows(edges: TurnEdge[], turns: Map<string, [number, string
           [at![0] + dx * (f - ARROW) + rx * (across + r), at![1] + dy * (f - ARROW) + ry * (across + r)])]);
         return true;
       });
+      if (back === first) { stopLine(r0, l0); stopped = true; }
       // Solid lines between the lanes, from a little before the arrows nearest the
-      // junction up to the zebra or the junction (V1a: no changing lanes there).
+      // junction up to the stop line, the zebra or the junction (V1a: no changing lanes there).
       if (back === first && m > 1 && drawn.some(Boolean)) {
         const end = length - (mouth.get(e.v) ?? 0);
         const ahead = zebras.filter((z) => z > s1 && z < end + ZEBRA_CLEAR);
-        const s2 = ahead.length ? Math.min(...ahead) - 2 : end;
+        const s2 = stopBack != null ? length - stopBack - STOP_WIDE / 2 : ahead.length ? Math.min(...ahead) - 2 : end;
         const line = piece(pts, Math.max(0, s0 - LEAD), s2);
         if (line.length > 1) for (let i = 1; i < m; i++) out.push([stroke(offsetLine(line, l0 + i * lw), LINE) as Point2[]]);
       }
     }
+    if (!stopped) stopLine(right, left);
   }
   return out;
 }

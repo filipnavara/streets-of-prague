@@ -54,4 +54,24 @@ const lineY = sideLine[0][0].reduce((a, [, y]) => a + y, 0) / sideLine[0][0].len
 assert.ok(Math.abs(lineY + 1.5) < 0.05, `the line a lane in from the kerb (${lineY.toFixed(2)} m)`);
 for (const [ring] of parts.filter((p) => !long(p))) for (const [, y] of ring)
   assert.ok(y < 1.5 - 0.3 + 1e-6 && y > -4.5 + 0.3 - 1e-6, `the arrows in the two lanes on the right (${y.toFixed(2)})`);
+// Traffic lights: a stop line across the lanes where the cars stop (11 m short of the end,
+// 1.25 m before the zebra), the arrows behind it and the solid line ending at it.
+const extent = (ring, k) => Math.max(...ring.map((p) => p[k])) - Math.min(...ring.map((p) => p[k]));
+const isBar = ([ring]) => extent(ring, 0) < 0.6 && extent(ring, 1) > 2;
+const lit = turnArrows(edges.map((e, i) => ({ ...e, id: 'e' + i })), turns, [-200, -200, 200, 200], { crossings: [zebra], stops: new Map([['e0', 11]]) });
+const bars = lit.filter(isBar);
+assert.equal(bars.length, 1, 'one stop line');
+const bar = bars[0][0], barX = bar.reduce((a, [x]) => a + x, 0) / bar.length;
+assert.ok(Math.abs(barX - 109) < 0.05 && Math.abs(extent(bar, 0) - 0.5) < 0.01, `the stop line where the cars stop, 0.5 m wide (${barX.toFixed(2)})`);
+assert.ok(Math.abs(Math.min(...bar.map(([, y]) => y)) + 3.15) < 0.01 && Math.abs(Math.max(...bar.map(([, y]) => y)) - 3.15) < 0.01, 'kerb to kerb on a one-way street, short of each kerb');
+for (const [ring] of lit.filter((p) => !isBar(p) && !long(p))) for (const [x] of ring) assert.ok(x <= 109 - 0.25 - 1.5 + 1e-6, `the arrows behind the stop line (${x.toFixed(2)})`);
+assert.ok(Math.max(...lit.filter(long)[0][0].map(([x]) => x)) <= 109 - 0.25 + 1e-6, 'the line between the lanes ends at the stop line');
+// A two-way street with lights and no arrows: from the centre line to the kerb; a stop on
+// the zebra goes back off it.
+const plain = turnArrows(two.map((e, i) => ({ ...e, id: 'p' + i })), new Map(), [-200, -200, 200, 200], { crossings: [zebra], stops: new Map([['p0', 8]]) });
+assert.equal(plain.length, 1, 'just the stop line');
+const pb = plain[0][0], pbX = pb.reduce((a, [x]) => a + x, 0) / pb.length;
+assert.ok(Math.abs(pbX - (112 - 2.75)) < 0.05, `off the zebra (${pbX.toFixed(2)})`);
+assert.ok(Math.max(...pb.map(([, y]) => y)) < 1.5 - 0.06 + 1e-6 && Math.max(...pb.map(([, y]) => y)) > 1.5 - 0.07 && Math.min(...pb.map(([, y]) => y)) > -4.5 + 0.3,
+  `from the line between the directions to the kerb (${Math.min(...pb.map(([, y]) => y)).toFixed(2)} to ${Math.max(...pb.map(([, y]) => y)).toFixed(2)})`);
 console.log(`Lane arrows passed: none in lanes ${narrowest} m wide, nearest ${(112 - ahead).toFixed(1)} m behind the zebra, lanes split two to one`);
