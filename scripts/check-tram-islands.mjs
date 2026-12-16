@@ -24,6 +24,12 @@ for (const [ring] of nose.hatch) for (const [x, y] of ring) {
 const [crossed] = tramIslandNoses([island], [road], trams, [[[-2, -8], [-2, 4]]], box);
 assert.ok(crossed && !crossed.hatch.length, 'no wedge over a crossing');
 
+// The kerb comes out 6 m before the island (Újezd, platform A): the wedge stops short
+// enough to leave a lane's width between its line and the kerb.
+const [narrow] = tramIslandNoses([island, rect(-30, -8, -6, -4.5)], [road], trams, [], box);
+assert.ok(narrow?.hatch.length, 'a shorter wedge still');
+for (const [ring] of narrow.hatch) for (const [x] of ring) assert.ok(x >= -8.5, `the wedge clear of the narrower lane (${x.toFixed(2)})`);
+
 // An island between two tracks (no cars beside it), and a wide pavement: no nose.
 assert.equal(tramIslandNoses([island], [road], [...trams, [[-100, -4], [100, -4]]], [], box).length, 0, 'no board between two tracks');
 assert.equal(tramIslandNoses([rect(0, -9, 40, -1)], [road], trams, [], box).length, 0, 'no board on a wide pavement');

@@ -21,7 +21,8 @@ const LONG = [12, 140], WIDE = [1.2, 5]; // m: an island's length and width
 const SLIM = 5; // length at least this many times the width
 const TRAM_OUT = 1.3, TRAM_NEAR = 1.6; // m: a track's middle this near a point this far out
 const ROAD_OUT = 1.5, ROAD_CLEAR = 2.6; // m: carriageway this far out, no track this near it
-const TAPER = [6, 15]; // m: the hatched wedge's length, at least and at most
+const TAPER = [4, 15]; // m: the hatched wedge's length, at least and at most
+const LANE = 3; // m: room for the cars between the wedge and the kerb (or as much as beside the island)
 // m: the wedge's edge lines, its bars (across them; they run at 45°, the kerb side's end
 // nearer the island) and their spacing along the street.
 const LINE = .15, BAR = .4, BAR_STEP = 1.1;
@@ -97,8 +98,19 @@ export function tramIslandNoses(pavements: Polygons, roads: Polygons, trams: Poi
     // line in to meet it. As long as the carriageway is clear for it.
     const inWedge = (s: number, k: number) => at(tip - dir * s, vTram + (vRoad - vTram) * k * (1 - s / taperLen));
     let taperLen = TAPER[1];
+    // How much carriageway there is beyond the wedge's kerb-side line, s back from the nose.
+    const out1 = Math.sign(vRoad - vTram) || 1;
+    const room = (s: number) => {
+      const u = tip - dir * s, v = vTram + (vRoad - vTram) * (1 - s / taperLen);
+      let d = 0;
+      while (d < LANE + .25) { const p = at(u, v + out1 * (d + .25)); if (!onRoad(...p) || onPavement(...p)) break; d += .25; }
+      return d;
+    };
+    // (Where the lane beside the island is narrower than LANE itself, no narrower than that.)
+    const lane = Math.min(LANE, room(0) - .25);
     const clear = (len: number) => {
       taperLen = len;
+      for (let s = .5; s <= len; s += 1) if (room(s) < lane) return false;
       for (let s = .3; s <= len; s += .5) for (const k of [0, .5, 1]) {
         const p = inWedge(s, k);
         if (!onRoad(...p) || onPavement(...p) || near(...p, 1.5, crossingBoxes)) return false;
