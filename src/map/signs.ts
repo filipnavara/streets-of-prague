@@ -296,7 +296,8 @@ export function signGeometry(posts: SignPost[], names: string[], cols: number) {
 export type SignArrays = NonNullable<ReturnType<typeof signGeometry>>;
 
 type Cycle = 'lane' | 'advisory' | 'shared' | null;
-// (`split`: a two-way street's lanes [this way, the other way], where OSM counts them each way.)
+// (`split`: a street's lanes [this way, the other way], where OSM counts them each way; for a
+// one-way street with no lane count, its `turn:lanes`, none the other way.)
 export interface StreetTags { divider: boolean | null; cycle: Cycle; opposite: Cycle; split?: [number, number] }
 
 // A routing edge can skip intermediate OSM nodes. Require both ends on the
@@ -310,7 +311,8 @@ export function paintIndex(rows: unknown) {
     const [nodes, divider, right, left, split] = row;
     if (!Array.isArray(nodes) || !nodes.every(Number.isSafeInteger) ||
         !(divider === null || typeof divider === 'boolean') || !valid(right) || !valid(left)) continue;
-    if (split !== undefined && !(Array.isArray(split) && split.length === 2 && split.every((n) => Number.isInteger(n) && n >= 1))) continue;
+    // (A one-way street's lanes the other way are none.)
+    if (split !== undefined && !(Array.isArray(split) && split.length === 2 && split.every((n) => Number.isInteger(n) && n >= 0) && split.some((n) => n >= 1))) continue;
     for (const id of nodes) {
       const list = at.get(id) ?? [];
       list.push(row as Way);

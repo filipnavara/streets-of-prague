@@ -839,10 +839,16 @@ def street_paint(ways):
 def lanes_each_way(way):
     """A two-way street's lanes [along the way, against it] where OSM counts each way
     (`lanes:forward`, `lanes:backward`, one of them and `lanes`); None otherwise, and
-    where the counts disagree (Dvořákovo nábřeží: `lanes=2`, one forward and two back)."""
+    where the counts disagree (Dvořákovo nábřeží: `lanes=2`, one forward and two back).
+    A one-way street with no `lanes` but `turn:lanes` has as many lanes as that names
+    (Vinohradská's link from its stop line to Legerova: two), the other way none."""
     tags = way.tags
     if way.oneway:
-        return None
+        turns = tags.get("turn:lanes")
+        if tags.get("lanes") or not turns:
+            return None
+        n = len(turns.split("|"))
+        return None if n < 2 else [n, 0] if way.oneway > 0 else [0, n]
     total, fwd, bwd = number(tags.get("lanes")), number(tags.get("lanes:forward")), number(tags.get("lanes:backward"))
     if fwd is None and bwd is None:
         return None

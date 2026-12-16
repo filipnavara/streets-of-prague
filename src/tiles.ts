@@ -1904,7 +1904,11 @@ export class TileWorld {
     // traffic and the lane paint alike (laneMiddle.ts, lanesEachWay).
     if (t.drive) {
       const signs = await this.trafficSigns;
-      if (signs) for (const e of t.drive) if (!e.oneway && e.split === undefined) e.split = signs.paint(e.u, e.v)?.split ?? null;
+      if (signs) for (const e of t.drive) {
+        if (!e.oneway && e.split === undefined) e.split = signs.paint(e.u, e.v)?.split ?? null;
+        // (A one-way street OSM gives no lane count but turn lanes has that many.)
+        else if (e.oneway && !e.lanes) e.lanes = signs.paint(e.u, e.v)?.split?.[0] || e.lanes;
+      }
     }
     // (After the split: the lanes beside a tram bed are counted each way.)
     if (t.drive && survey) bedStreets(t.drive, survey, this.measured, this.beside);

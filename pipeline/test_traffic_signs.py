@@ -48,6 +48,12 @@ class TrafficSigns(unittest.TestCase):
         # Counts that disagree with the total (Dvořákovo nábřeží) give no split.
         self.assertEqual(row(lanes="2", **{"lanes:forward": "1", "lanes:backward": "2"}), [])
         self.assertEqual(row(oneway="yes", lanes="2", **{"lanes:forward": "2"}), [])
+        # A one-way street with no lane count has as many as its turn lanes (Vinohradská's link
+        # to Legerova), none the other way; not where `lanes` says.
+        self.assertEqual(row(oneway="yes", **{"turn:lanes": "through|through;right"}), [[[2, 5], None, None, None, [2, 0]]])
+        self.assertEqual(row(oneway="-1", **{"turn:lanes": "left|through"}), [[[2, 5], None, None, None, [0, 2]]])
+        self.assertEqual(row(oneway="yes", lanes="3", **{"turn:lanes": "left|through"}), [])
+        self.assertEqual(row(oneway="yes", **{"turn:lanes": "through"}), [])
 
 
     def test_one_way_street_between_junctions(self):
