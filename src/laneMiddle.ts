@@ -419,20 +419,24 @@ function smooth(v: number[]): number[] {
 // lie between the bed and that side's kerb, not round the line between the directions,
 // which would put a lane on the tracks. Along `pts`, resampled every BED_STEP m: the
 // lanes' near edge, BED_ROOM past where the bed ends to the right, and their far edge,
-// the right kerb (`kerbRight`), in metres right of the line. Null where the line isn't on
-// a bed for most of its length or the room left is too narrow for `lanes` lanes.
-const BED_STEP = 2, BED_ROOM = 0.3, BED_REACH = 8, BED_LANE = 2.6; // m
+// where the carriageway (`onRoad`) ends past it, KERB_ROOM short of the kerb (no further
+// than the surveyed kerb, `kerbRight`), in metres right of the line. Null where the line
+// isn't on a bed for most of its length or the room left is too narrow for `lanes` lanes.
+const BED_STEP = 2, BED_ROOM = 0.3, BED_REACH = 8, BED_LANE = 2.6, KERB_ROOM = 0.3; // m
 export function besideBed(pts: Point2[], kerbRight: number | null | undefined, lanes: number,
-  onBed: ((x: number, y: number) => boolean) | null): { pts: Point2[]; left: number[]; right: number } | null {
+  onBed: ((x: number, y: number) => boolean) | null, onRoad?: ((x: number, y: number) => boolean) | null): { pts: Point2[]; left: number[]; right: number[] } | null {
   if (!onBed || kerbRight == null || pts.length < 2) return null;
   const line: Point2[] = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
     const [ax, ay] = pts[i - 1], [bx, by] = pts[i], n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / BED_STEP));
     for (let k = 1; k <= n; k++) line.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
   }
-  const edge: (number | null)[] = line.map(([x, y], i) => {
+  const normal = (i: number) => {
     const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const rx = (b[1] - a[1]) / len, ry = -(b[0] - a[0]) / len;
+    return [(b[1] - a[1]) / len, -(b[0] - a[0]) / len];
+  };
+  const edge: (number | null)[] = line.map(([x, y], i) => {
+    const [rx, ry] = normal(i);
     if (!onBed(x, y)) return null;
     for (let d = 0.1; d < BED_REACH; d += 0.1) if (!onBed(x + rx * d, y + ry * d)) return d + BED_ROOM;
     return null;
@@ -445,19 +449,29 @@ export function besideBed(pts: Point2[], kerbRight: number | null | undefined, l
     for (let k = 1; k < line.length; k++) { const v = edge[i - k] ?? edge[i + k]; if (v != null) return v; }
     return known[0];
   });
-  const left = filled.map((_, i) => [filled[i - 1], filled[i], filled[i + 1]].filter((v) => v != null).sort((a, b) => a! - b!)[1] ?? filled[i]);
-  if (left.some((l) => (kerbRight - l) / Math.max(1, lanes) < BED_LANE)) return null;
-  return { pts: line, left, right: kerbRight };
+  const median = (v: number[]) => v.map((_, i) => [v[i - 1], v[i], v[i + 1]].filter((x) => x != null).sort((a, b) => a! - b!)[1] ?? v[i]);
+  const left = median(filled);
+  // (Out from the bed across the asphalt to where it ends; where it doesn't, the kerb.)
+  const right = median(line.map(([x, y], i) => {
+    if (!onRoad) return kerbRight;
+    const [rx, ry] = normal(i);
+    let d = left[i];
+    while (d < kerbRight + 1 && onRoad(x + rx * (d + 0.1), y + ry * (d + 0.1))) d += 0.1;
+    return Math.min(kerbRight, d - KERB_ROOM);
+  }));
+  if (left.some((l, i) => (right[i] - l) / Math.max(1, lanes) < BED_LANE)) return null;
+  return { pts: line, left, right };
 }
 
 // besideBed for both directions of a two-way street: [this way, the other way] (the other
 // way's along the reversed line), each with its lane count; null where neither has the bed.
-export type BedSide = { pts: Point2[]; left: number[]; right: number; lanes: number };
-export function besideBeds(e: CarriagewayEdge, pts: Point2[], onBed: ((x: number, y: number) => boolean) | false) {
+export type BedSide = { pts: Point2[]; left: number[]; right: number[]; lanes: number };
+export function besideBeds(e: CarriagewayEdge, pts: Point2[], onBed: ((x: number, y: number) => boolean) | false,
+  onRoad?: ((x: number, y: number) => boolean) | null) {
   if (!onBed || e.oneway) return null;
   const [mine, other] = lanesEachWay(e), [kr, kl] = e.kerb ?? [null, null];
   const off = (k: number | null | undefined, side: number) => k == null ? null : k - (PARKED[e.park?.[side] ?? ''] ?? 0);
-  const a = besideBed(pts, off(kr, 0), mine, onBed), b = besideBed([...pts].reverse(), off(kl, 1), other, onBed);
+  const a = besideBed(pts, off(kr, 0), mine, onBed, onRoad), b = besideBed([...pts].reverse(), off(kl, 1), other, onBed, onRoad);
   if (!a && !b) return null;
   return [a && { ...a, lanes: mine }, b && { ...b, lanes: other }] as [BedSide | null, BedSide | null];
 }

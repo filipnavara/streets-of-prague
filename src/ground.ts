@@ -3216,7 +3216,7 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
   // (Offsets from OSM's centre line, positive to the right, or from the street's surveyed
   // middle line where it has one. The lanes lie round the carriageway's middle, as the
   // traffic drives them: laneMiddle.ts.)
-  let survey: Survey | undefined, onBed: ((x: number, y: number) => boolean) | false | undefined;
+  let survey: Survey | undefined, onBed: ((x: number, y: number) => boolean) | false | undefined, onAsphalt: ((x: number, y: number) => boolean) | null | undefined;
   const edgeLines = (e: GroundRoadEdge, pts: Point2[], right: number, left: number) => {
     const sides: Point2[][] = [];
     for (const offset of [right - .4, left + .4]) {
@@ -3250,10 +3250,10 @@ export function roadPaint(edges: GroundRoadEdge[], trams: Point2[][], road?: Pol
       // the line between the two directions lies off the middle: laneMiddle.ts, divide.)
       const [mine, other] = lanesEachWay(e), lw = W / (mine + other), centre = mid + divide(e, W);
       // (With the tram on its own bed down the middle, each way's lanes between the bed and its kerb.)
-      const sides = !e.carriageway && !e.centre ? besideBeds(e, pts, onBed ??= beds.length ? onPolygons(beds) : false) : null;
+      const sides = !e.carriageway && !e.centre ? besideBeds(e, pts, onBed ??= beds.length ? onPolygons(beds) : false, onAsphalt ??= road?.length ? onPolygons(road) : null) : null;
       if (sides) {
         for (const side of sides) if (side) for (let k = 1; k < side.lanes; k++)
-          dashed.push(offsetLine(side.pts, side.left.map((l) => l + k * (side.right - l) / side.lanes)));
+          dashed.push(offsetLine(side.pts, side.left.map((l, j) => l + k * (side.right[j] - l) / side.lanes)));
         if (EDGE_LINES.has(e.hw)) edgeLines(e, pts, mid + W / 2, mid - W / 2);
         continue;
       }

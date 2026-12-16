@@ -235,7 +235,9 @@ function fromEnd(pts: Point2[], back: number): { at: Point2; dir: Point2 } | nul
 // to the junction where the lines between its lanes end (ground.ts: streetPaint.cutOut).
 export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<string, [number, string][]>, box: Bounds,
   { road = [], bays = [], crossings = [], stops, boxes, tramBed = [], cuts, red }: { road?: Polygons; bays?: Polygons; crossings?: Point2[][]; stops?: Map<string, number>; boxes?: Map<string, number>; tramBed?: Polygons; cuts?: Polygons; red?: Polygons } = {}): Polygons {
-  let onTrack: ((x: number, y: number) => boolean) | undefined;
+  let onTrack: ((x: number, y: number) => boolean) | undefined, onAsphalt: ((x: number, y: number) => boolean) | null | undefined;
+  // (The carriageway without the tram bed: what the lanes beside a bed reach across.)
+  const asphalt = tramBed.length ? road.filter((p) => !tramBed.includes(p)) : [];
   const out: Polygons = [];
   const mouth = new Map<string, number>(), twin = twinsOf(edges);
   const survey = road.length ? new Survey(road, bays) : null;
@@ -264,13 +266,13 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
     // With the tram on its own bed down the middle of a two-way street, its lanes this way
     // lie between the bed and the kerb, a little wider or narrower along it (laneMiddle.ts):
     // [right, left] `s` m along.
-    const bed = !e.oneway && !e.carriageway && tramBed.length ? besideBeds(e, pts, onTrack ??= onPolygons(tramBed))?.[0] ?? null : null;
+    const bed = !e.oneway && !e.carriageway && tramBed.length ? besideBeds(e, pts, onTrack ??= onPolygons(tramBed), onAsphalt ??= asphalt.length ? onPolygons(asphalt) : null)?.[0] ?? null : null;
     const bedAlong = bed ? bed.pts.map((_, i) => i ? Math.hypot(bed.pts[i][0] - bed.pts[i - 1][0], bed.pts[i][1] - bed.pts[i - 1][1]) : 0) : [];
     for (let i = 1; i < bedAlong.length; i++) bedAlong[i] += bedAlong[i - 1];
     const bedAt = (s: number): [number, number] => {
       let i = 0;
       while (i < bedAlong.length - 1 && bedAlong[i + 1] <= s) i++;
-      return [bed!.right, bed!.left[i]];
+      return [bed!.right[i], bed!.left[i]];
     };
     if (bed) { [right, left] = bedAt(length / 2); painted = bed.lanes; }
     const zebras = crossingsAlong(pts, crossings);
@@ -390,7 +392,7 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
         const s2 = stopBack != null ? length - stopBack + deep - (deep ? BOX_FRONT : STOP_WIDE) / 2 : ahead.length ? Math.min(...ahead) - 2 : end;
         const line = piece(pts, Math.max(0, s0 - LEAD), s2);
         if (bed) for (let i = 1; i < m; i++) {
-          const along = piece(offsetLine(bed.pts, bed.left.map((l) => l + i * (bed.right - l) / m)), Math.max(0, s0 - LEAD), s2);
+          const along = piece(offsetLine(bed.pts, bed.left.map((l, j) => l + i * (bed.right[j] - l) / m)), Math.max(0, s0 - LEAD), s2);
           if (along.length > 1) out.push([stroke(along, LINE) as Point2[]]);
         } else if (line.length > 1) for (let i = 1; i < m; i++) out.push([stroke(offsetLine(line, l0 + i * lw), LINE) as Point2[]]);
       }

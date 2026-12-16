@@ -96,17 +96,18 @@ assert.ok(Math.max(...pb.map(([, y]) => y)) < 1.5 - 0.06 + 1e-6 && Math.max(...p
   `from the line between the directions to the kerb (${Math.min(...pb.map(([, y]) => y)).toFixed(2)} to ${Math.max(...pb.map(([, y]) => y)).toFixed(2)})`);
 // A two-way street with the tram on a bed of its own down the middle (OSM's one line on
 // it, Vinohradská at Legerova): the two lanes this way lie between the bed (2 m right of the
-// line) and the kerb (9 m), not round the line between the directions.
+// line) and where the asphalt ends (8 m, short of the surveyed kerb at 9 m), not round the
+// line between the directions.
 {
   const bed = [[[[-10, -2], [70, -2], [70, 2], [-10, 2]]]];
   const two = [{ id: 'w', u: 'a', v: 'k', pts: [[0, 0], [60, 0]], width: 10, lanes: 3, split: [2, 1], kerb: [9, 5] }, { u: 'k', v: 'c', pts: [[60, 0], [60, 50]], width: 7 }];
-  const out = turnArrows(two, new Map([['k', [[0, 'through|through']]]]), [-200, -200, 200, 200], { stops: new Map([['w', 6]]), tramBed: bed });
+  const out = turnArrows(two, new Map([['k', [[0, 'through|through']]]]), [-200, -200, 200, 200], { stops: new Map([['w', 6]]), tramBed: bed, road: [[[[-10, -8], [70, -8], [70, 8], [-10, 8]]], ...bed] });
   const mean = ([ring]) => ring.reduce((a, [, y]) => a + y, 0) / ring.length;
   const divider = out.filter(long);
   assert.equal(divider.length, 1, 'one line between the two lanes');
-  assert.ok(Math.abs(mean(divider[0]) + 5.65) < 0.1, `the line halfway between the bed and the kerb (${mean(divider[0]).toFixed(2)})`);
+  assert.ok(Math.abs(mean(divider[0]) + 5) < 0.1, `the line halfway between the bed and the asphalt's edge (${mean(divider[0]).toFixed(2)})`);
   const arrows = out.filter((p) => !long(p) && !isBar(p)).map(mean);
-  assert.ok(arrows.every((y) => y < -2.3 && y > -9), `the arrows off the bed (${arrows.map((y) => y.toFixed(1))})`);
+  assert.ok(arrows.every((y) => y < -2.3 && y > -7.7), `the arrows on the asphalt beside the bed (${arrows.map((y) => y.toFixed(1))})`);
   const bar = out.filter(isBar)[0][0];
   assert.ok(Math.max(...bar.map(([, y]) => y)) < -2.3 + 0.01, 'the stop line ends at the bed');
 }
