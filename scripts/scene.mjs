@@ -377,7 +377,7 @@ if (cmd === 'serve') {
 } else if (cmd === 'eval') {
   const [r] = await withGame([{ cmd: 'eval', code: args.stdin ? readFileSync(0, 'utf8') : pos.join(' ') }]);
   if (r.value !== undefined) console.log(JSON.stringify(r.value, null, 2));
-  process.exit(report(r) ? 0 : 1);
+  process.exitCode = report(r) ? 0 : 1; // Let large JSON reports drain before exiting.
 } else if (cmd === 'shot') {
   const [r] = await withGame([{ cmd: 'shot', name: pos[0] }]);
   process.exit(report(r) ? 0 : 1);
