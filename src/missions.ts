@@ -118,6 +118,7 @@ type Outcome = boolean | Text; // true: done; a text: failed, and why
 
 export interface Step {
   guide?: import('./satnav.ts').Guide;
+  liveDamagePay?: boolean; // This step has already priced damage in the displayed pay.
   goal: Text | ((w: MissionWorld, run: Run) => Text);
   at?: (w: MissionWorld, run: Run) => { x: number; y: number } | null;
   limit?: number;
@@ -432,7 +433,9 @@ export function bringCar(spot: Spot, o: { goal: Text; limit?: number; r?: number
       if (!c || c.burnt) return ['The car is a wreck'];
       if (w.car() !== c || c.speed > STILL || far(c, spot) > (o.r ?? 15)) return false;
       if (o.stopover) return true; // Keep the car and assess damage only at delivery.
-      run.pay = Math.round(run.pay * Math.max(0.3, Math.min(1, 1 - c.damage / 120)) / 10) * 10;
+      if (!run.steps[run.i].liveDamagePay) {
+        run.pay = Math.round(run.pay * Math.max(0.3, Math.min(1, 1 - c.damage / 120)) / 10) * 10;
+      }
       run.cargo = null;
       return true;
     },

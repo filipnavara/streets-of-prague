@@ -117,18 +117,23 @@ export function parcel(step: Step): Step {
 
 // Damage is cumulative, so remember the baseline at the start of this leg.
 export function fragile(step: Step, loss: number, failAt = 85): Step {
-  let damage = 0;
-  return begin(check(step, (run, w) => {
+  let initial = 0, charged = 0;
+  const priced = check(step, (run, w) => {
     const car = run.cargo ?? w.car();
     if (!car) return;
     if (car.damage >= failAt) return ['Too much damage'];
-    if (car.damage > damage) {
-      const cost = Math.ceil((car.damage - damage) * loss);
-      run.pay = Math.max(100, run.pay - cost);
-      w.banner(t('Damage. Pay down to {n} Kč', { n: run.pay }), true);
-      damage = car.damage;
-    }
-  }), (run, w) => { damage = (run.cargo ?? w.car())?.damage ?? 0; });
+    // Round the total once so a scrape spread over many frames costs
+    // the same as a single impact with the same damage.
+    const total = Math.ceil((car.damage - initial) * loss);
+    if (total <= charged) return;
+    run.pay = Math.max(100, run.pay - (total - charged));
+    charged = total;
+    w.banner(t('Damage. Pay down to {n} Kč', { n: run.pay }), true);
+  });
+  return begin({ ...priced, liveDamagePay: true }, (run, w) => {
+    initial = (run.cargo ?? w.car())?.damage ?? 0;
+    charged = 0;
+  });
 }
 
 // A hired vehicle stays in the normal traffic simulation. Give it a new
