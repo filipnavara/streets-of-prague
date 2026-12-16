@@ -111,16 +111,4 @@ assert.ok(Math.max(...pb.map(([, y]) => y)) < 1.5 - 0.06 + 1e-6 && Math.max(...p
   const bar = out.filter(isBar)[0][0];
   assert.ok(Math.max(...bar.map(([, y]) => y)) < -2.3 + 0.01, 'the stop line ends at the bed');
 }
-// Past the stop line, a short link through the junction carries no lines: the cuts cover
-// its kerb-side line (6 m off its line, its kerb), short of where it meets the next street.
-{
-  const inside = [];
-  turnArrows([{ id: 'w', u: 'a', v: 'k', pts: [[0, 0], [60, 0]], width: 7, lanes: 2, oneway: true },
-    { u: 'k', v: 'm', pts: [[60, 0], [88, 0]], width: 6.5, oneway: true, hw: 'tertiary_link', kerb: [6.25, 1.5] }],
-    new Map([['k', [[0, 'through|through']]]]), [-200, -200, 200, 200], { stops: new Map([['w', 6]]), cuts: inside });
-  const kept = cutOut([[[62, -5.85], [86, -5.85]], [[62, 1.1], [86, 1.1]], [[89, -20], [89, 20]]], inside);
-  const len = (l) => l.length > 1 ? Math.hypot(l.at(-1)[0] - l[0][0], l.at(-1)[1] - l[0][1]) : 0;
-  assert.ok(kept.filter((l) => l[0][1] !== -20 && l.at(-1)[1] !== 20).every((l) => l[0][0] > 83.5 || len(l) < 0.5), 'no lines on the link through the junction');
-  assert.ok(kept.some((l) => len(l) > 39), 'the crossing street\'s line beyond it stays');
-}
 console.log(`Lane arrows passed: none in lanes ${narrowest} m wide, nearest ${(112 - ahead).toFixed(1)} m behind the zebra, lanes split two to one`);

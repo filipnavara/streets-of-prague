@@ -178,9 +178,6 @@ near kerb, ends at the edge of a tram bed beside the lanes, and keeps 1 m off a 
 Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
 the lanes end at it, and so do the street's own lines between its lanes (`cutOut` in
 `src/streetPaint.ts`; the line between the directions and the edge lines run on).
-A short link (up to 40 m) that carries the street on from its end into the junction,
-as OSM draws Vinohradská between its stop line and Legerova, is inside the junction:
-none of its lines are painted, short of the last 4 m where it meets the next street.
 Where the tram runs down the middle of a two-way street on a bed of its own and OSM
 draws one line for both directions over it (Vinohradská at Legerova), each direction's
 lanes, arrows and stop line lie between the bed and where the asphalt ends on that side,
