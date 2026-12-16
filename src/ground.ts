@@ -117,6 +117,8 @@ export const COLORS = {
   field: '#b9b27a', yard: '#a9a69e', dtmYard: '#85837e', ballast: '#99948a', bare: '#bba888',
   water: '#4d7680', pool: '#62aec2', asphalt: '#626264', sett: '#8a847a', parking: '#6a6968',
   bed: '#6f5b43', shrubBed: '#5d6b3c', iron: '#3f3d3b',
+  // (A tram's ballast: brown stone stained by the rails' rust, darker than the asphalt beside it.)
+  trackBallast: '#6c6258',
   bridge: '#6d6c6a', steel: '#3a3b3d', paint: '#efede4', cycleBox: '#b24c3c', tactile: '#8e4a3e', kerb: '#aba79e', granite: '#9a9893',
   quay: '#7c776c', retainingWall: '#9d988c', funicular: '#6e6a62', slab: '#8e8b84', stairStone: '#aca596', stairNose: '#bdb6a8', tunnel: '#46484c', tunnelWall: '#a59f93',
 };
@@ -2466,8 +2468,9 @@ function liftedRailway(carried: CarriedRail[], add: (g: GroundGeometry, color: s
 
 // A paired bed is flat across both tracks. Build the sleeper faces and
 // rail webs from that centre height, with flush panels through the street.
+// `ballast`: its own strip of ballast under it (not where it lies in a tram's bed).
 function formedRailway(lines: Point2[][], read: HeightAt, roads: GroundRoadEdge[],
-  add: (g: GroundGeometry, color: string, pattern?: string) => void) {
+  add: (g: GroundGeometry, color: string, pattern?: string) => void, ballast = true) {
   const ties = quads(true), steel = quads(true), heads = quads(true), panels = quads(true);
   const up = [0,1,0];
   const streets = roads.filter(e => !e.bridge && !e.tunnel && !e.level);
@@ -2509,7 +2512,7 @@ function formedRailway(lines: Point2[][], read: HeightAt, roads: GroundRoadEdge[
       next -= len;
     }
   }
-  add(strips(lines,RAIL_BED),'#56534f','gravel');
+  add(strips(ballast ? lines : [],RAIL_BED),'#56534f','gravel');
   add(joined(polygons([]),ties),'#837d76','concrete');
   add(joined(polygons([]),steel),'#493e38');
   add(joined(polygons([]),panels),'#494746','asphalt');
@@ -2517,7 +2520,8 @@ function formedRailway(lines: Point2[][], read: HeightAt, roads: GroundRoadEdge[
 }
 
 // Three batches for a railway's track bed, sleepers and standard-gauge rails.
-function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string, pattern?: string) => void) {
+// (`ballast`: as formedRailway's; with it the same five batches, two of them empty.)
+function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string, pattern?: string) => void, ballast?: boolean) {
   const sleepers: Point2[][] = [];
   for (const line of lines) {
     let next = 0.4;
@@ -2533,10 +2537,63 @@ function railwayLayers(lines: Point2[][], add: (g: GroundGeometry, color: string
       next -= len;
     }
   }
-  add(strips(lines, RAIL_BED), '#5d5750', 'gravel');
+  add(strips(ballast === false ? [] : lines, RAIL_BED), '#5d5750', 'gravel');
   add(strips(sleepers, 0.26), '#81796f', 'concrete');
+  if (ballast !== undefined) { add(strips([], 1), '#493e38'); add(strips([], 1), '#494746', 'asphalt'); }
   // (The rails' own pattern: snow never lies on their heads.)
   add(strips(lines.flatMap(pts => [offsetLine(pts, RAIL_OFFSET), offsetLine(pts, -RAIL_OFFSET)]), RAIL_HEAD), '#aaa9a4', 'railHead');
+}
+
+// The ballast of the trams' own beds: what pipeline/tram_beds.py found in the photographs,
+// or on a map from before it, every bed.
+function trackBallast(R: Record<string, Polygons | undefined>): Polygons {
+  return [...(R.bed_gravel ?? R.trambed ?? []), ...(R.raised_gravel ?? [])];
+}
+
+// The lines cut where they go in and out of a shape: [the pieces on it, the pieces off it].
+// (Judged every STEP metres or so: the rails are laid as ribbons, and a bed's end a few
+// decimetres off doesn't show.)
+function splitLines(lines: Point2[][], on: (x: number, y: number) => boolean, STEP = 0.5): [Point2[][], Point2[][]] {
+  const inside: Point2[][] = [], outside: Point2[][] = [];
+  for (const pts of lines) {
+    let cur: Point2[] = [pts[0]], state: boolean | null = null;
+    for (let i = 1; i < pts.length; i++) {
+      const [x, y] = pts[i - 1], [u, v] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(u - x, v - y) / STEP));
+      for (let k = 1; k <= n; k++) {
+        const s = on(x + (u - x) * (k - .5) / n, y + (v - y) * (k - .5) / n);
+        if (state !== null && s !== state) {
+          // (Cut at the start of the step that changed.)
+          const cutAt: Point2 = [x + (u - x) * (k - 1) / n, y + (v - y) * (k - 1) / n];
+          const last = cur[cur.length - 1];
+          if (last[0] !== cutAt[0] || last[1] !== cutAt[1]) cur.push(cutAt);
+          if (cur.length > 1) (state ? inside : outside).push(cur);
+          cur = [cutAt];
+        }
+        state = s;
+      }
+      cur.push(pts[i]);
+    }
+    if (cur.length > 1) (state ? inside : outside).push(cur);
+  }
+  return [inside, outside];
+}
+
+// A bed's edges that get a granite kerb: not along the tile's border, nor across its tracks
+// where the bed ends at a junction or a stop.
+function bedEdges(beds: Polygons, cut: (a: Point2, b: Point2) => boolean, trams: Point2[][]): Point2[][] {
+  const lines: Point2[][] = [];
+  for (const rings of beds) for (const ring of rings) {
+    let cur: Point2[] = [];
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const across = trams.some((pts) => pts.some((p, k) => k > 0 && segCross(a, b, pts[k - 1], p)));
+      if (cut(a, b) || across || (a[0] === b[0] && a[1] === b[1])) { if (cur.length > 1) lines.push(cur); cur = []; continue; }
+      if (!cur.length) cur.push(a);
+      cur.push(b);
+    }
+    if (cur.length > 1) lines.push(cur);
+  }
+  return lines;
 }
 
 // How far a street on a bridge reaches to its [right, left] kerb at each point of its
@@ -2895,6 +2952,10 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     // (pipeline/pavements.py): asphalt like the unmapped ground, or Prague's mosaic.
     add(polygons(R.pavement_asphalt || []), COLORS.pavement, 'asphalt');
     mosaic(R.pavement ?? [], 'pavement');
+    // A tram's bed on a strip the technical map has as pavement (Patočkova): as high as it,
+    // inside its kerbs (pipeline/tram_beds.py).
+    add(polygons(R.raised_grass ?? []), COLORS.park, 'lawn');
+    add(polygons(R.raised_gravel ?? []), COLORS.trackBallast, 'gravel');
     // The zebras (drawn with the road's paint below), and the tactile paving at their kerbs.
     const crossingEnds: CrossingEnd[] = [];
     const zebraBars = zebras(d.crossings || [], edges, [...(R.road || []), ...(R.sett || [])], box, crossingEnds);
@@ -2914,8 +2975,16 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     const worn = joinShading([...(kerb ? [skirtParts(kerb.edged, GUTTER_WIDTH, false, kerb.plain, GUTTER_PEAK)] : []), ...(paintRoads ? [streetWear(edges, box)] : [])]);
     shade(onStreet(() => finish(worn.pos, worn.idx, worn.alpha)), WEAR_SHADE);
     order++; // (the kerb's stones were here; now they go on top of all that lies on the street, below)
-    // Where the trams have a bed of their own beside the street: ballast under the tracks.
-    add(street(() => polygons(R.trambed || [])), COLORS.ballast, 'gravel');
+    // Where the trams have a bed of their own, what the aerial photographs show it is
+    // (pipeline/tram_beds.py): ballast or grass, edged with granite, or the street's own
+    // setts or asphalt with the tracks let into it. A map from before them says nothing:
+    // ballast, as it was drawn then.
+    const bedGravel = R.bed_gravel ?? R.trambed ?? [], bedGreen = R.bed_grass ?? [];
+    add(street(() => polygons(R.bed_gravel ? R.trambed ?? [] : [])), COLORS.asphalt, 'asphalt');
+    add(street(() => polygons(R.bed_sett ?? [])), COLORS.sett, 'setts');
+    add(street(() => polygons(bedGreen)), COLORS.park, 'lawn');
+    add(street(() => polygons(bedGravel)), COLORS.trackBallast, 'gravel');
+    add(onStreet(() => kerbRibbon(bedEdges([...bedGravel, ...bedGreen], cut, trams), 0.25)), COLORS.kerb, 'graniteKerb');
     // Bay lines as Prague paints them: a solid blue line in residents' zones, white
     // dashes in the mixed (violet) and visitors' (orange) ones, plain white elsewhere.
     // Kerbside rows with no mapped area under them get the zone's line along their
@@ -2965,7 +3034,11 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     // Tram tracks: two rails at standard gauge, let into whatever the street is paved
     // with there (the survey's asphalt or setts run on between the rails, as they mostly
     // do in Prague); on a bed of their own, into the ballast.
-    add(onStreet(() => tramRails(trams)), COLORS.steel, 'groovedRail');
+    // In ballast, on sleepers, their whole height showing.
+    const [onBallast, inStreet] = splitLines(trams, onPolygons(trackBallast(R)));
+    add(onStreet(() => tramRails(inStreet)), COLORS.steel, 'groovedRail');
+    if (groundHeight) formedRailway(onBallast, groundHeight, [], add, false);
+    else railwayLayers(onBallast, add, false);
     add(strips(d.rails.filter((r) => r.kind === 'funicular').map((r) => r.pts), 3), COLORS.funicular, 'concrete');
 
     const markings = junction ? edges.filter(e => !e.oneway ||
