@@ -224,9 +224,10 @@ function fromEnd(pts: Point2[], back: number): { at: Point2; dir: Point2 } | nul
 // Polygons for the paint, the arrows whose tip is in `box` and the stop lines whose middle
 // is. `road`: the tile's surveyed carriageway surfaces, `bays`: its parking, `crossings`:
 // its crossings' lines, `stops`: by the id of each street into a junction with lights, how
-// far short of its end the cars stop.
+// far short of its end the cars stop. `cuts` gets, for each stop line, the stretch beyond it
+// to the junction where the lines between its lanes end (ground.ts: streetPaint.cutOut).
 export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<string, [number, string][]>, box: Bounds,
-  { road = [], bays = [], crossings = [], stops, tramBed = [] }: { road?: Polygons; bays?: Polygons; crossings?: Point2[][]; stops?: Map<string, number>; tramBed?: Polygons } = {}): Polygons {
+  { road = [], bays = [], crossings = [], stops, tramBed = [], cuts }: { road?: Polygons; bays?: Polygons; crossings?: Point2[][]; stops?: Map<string, number>; tramBed?: Polygons; cuts?: Polygons } = {}): Polygons {
   let onTrack: ((x: number, y: number) => boolean) | undefined;
   const out: Polygons = [];
   const mouth = new Map<string, number>(), twin = twinsOf(edges);
@@ -285,6 +286,10 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
       }
       if (near - far < 1.5) return;
       out.push([stroke([[0, far], [0, near]], STOP_WIDE).map(([f, r]): Point2 => [across(r)[0] + dx * f, across(r)[1] + dy * f])]);
+      // Beyond it up to the junction, the lines between its lanes end; not the line between
+      // the directions, nor an edge line along the kerb.
+      const f0 = STOP_WIDE / 2 + 0.05, f1 = stopBack + (mouth.get(e.v) ?? 0) + 2, r0c = far + 0.2, r1c = near - 0.2;
+      cuts?.push([[[f0, r0c], [f1, r0c], [f1, r1c], [f0, r1c]].map(([f, r]): Point2 => [across(r)[0] + dx * f, across(r)[1] + dy * f])]);
     };
     if (!hit) { stopLine(right, left); continue; }
     const lanes = hit[1].split('|'), m = lanes.length;

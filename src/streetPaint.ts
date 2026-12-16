@@ -78,6 +78,30 @@ export function finishLines(dashed: Point2[][], solid: Point2[][], zebras: Point
   return out;
 }
 
+// The lines with the parts inside `areas` taken out (beyond a stop line: laneArrows.ts).
+export function cutOut(lines: Point2[][], areas: Polygons) {
+  if (!areas.length) return lines;
+  const inside = onPolygons(areas);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [ring] of areas) for (const [x, y] of ring) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const out: Point2[][] = [];
+  for (const line of lines) {
+    if (line.length < 2 || line.every(([x, y]) => x < x0 || x > x1 || y < y0 || y > y1)) { out.push(line); continue; }
+    const path = new Polyline(line), length = path.length, n = Math.max(1, Math.ceil(length / .2));
+    let start: number | null = null;
+    for (let i = 0; i <= n; i++) {
+      const s = length * i / n, p = path.at(s), free = !inside(p.x, p.y);
+      if (free && start == null) start = s;
+      if ((!free || i === n) && start != null) {
+        const end = free ? s : s - length / n / 2;
+        if (end - start > .3) out.push(piece(path, start, end));
+        start = null;
+      }
+    }
+  }
+  return out;
+}
+
 function dashes(lines: Point2[][]) {
   const out: Point2[][] = [];
   for (const line of lines) {

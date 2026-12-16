@@ -109,6 +109,7 @@ interface TileSource {
   extrude: (TileJSON['buildings'][number] & { base: number })[];
   clipped: WorkerJobs['ground']['edges']; tunnelWays: TunnelWay[]; parkingZones: (string | null)[]; kerbPaint: { cat: string; pts: Point2[] }[];
   arrows: Polygons; // the lanes' arrows (laneArrows.ts)
+  stopCuts: Polygons; // beyond each stop line, where the lines between its lanes end
   standing: { rings: Point2[][] }[]; // the buildings that stand on the ground
   footprints: Footprint[]; // the same and those round the tile, not their parts, for the party walls
   shapes: Shadower[]; trees: LandResult['trees'];
@@ -2145,7 +2146,7 @@ export class TileWorld {
     // Each item belongs to the one tile its point is in; so does each traffic sign.
     const mappedAll = base ? null : await this.furnitureMapped, mapped: number[] = [], kioskSites: number[] = [];
     const mappedSizes = new Map<number, Point2>();
-    const signsAll = await this.trafficSigns, signPoints: number[] = [], stops = await this.signalStops;
+    const signsAll = await this.trafficSigns, signPoints: number[] = [], stops = await this.signalStops, stopCuts: Polygons = [];
     if (TILE_LOOK.roadPaint && signsAll) for (const e of clipped) {
       const tags = signsAll.paint(e.u, e.v);
       if (tags) Object.assign(e, { tags });
@@ -2184,7 +2185,7 @@ export class TileWorld {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
-      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, tramBed: t.roads.trambed ?? [] }) : [], standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
+      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, tramBed: t.roads.trambed ?? [], cuts: stopCuts }) : [], stopCuts, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
     // A tile that's in view as soon as it's loaded: its meshes' jobs go to the workers
@@ -2424,7 +2425,7 @@ export class TileWorld {
         d: { areas: withPatches(t), roads: t.roads, rails: t.rails, pathBridges: t.pathBridges, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
           railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], marks: t.marks, utility: t.utility,
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
-        paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, ground: s.ground, levels: s.levels,
+        paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, ground: s.ground, levels: s.levels,
       }),
       buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide: s.hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
       !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,

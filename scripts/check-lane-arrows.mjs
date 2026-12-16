@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { ARROW, arrowShape, fittedArrow, turnArrows } from '../src/laneArrows.ts';
+import { cutOut } from '../src/streetPaint.ts';
 
 // Every symbol OSM's turn:lanes give, in lanes from roomy to narrow, stays inside its lane
 // (0.3 m clear of each line) and within the arrow's 5 m.
@@ -66,6 +67,13 @@ assert.ok(Math.abs(barX - 109) < 0.05 && Math.abs(extent(bar, 0) - 0.5) < 0.01, 
 assert.ok(Math.abs(Math.min(...bar.map(([, y]) => y)) + 3.15) < 0.01 && Math.abs(Math.max(...bar.map(([, y]) => y)) - 3.15) < 0.01, 'kerb to kerb on a one-way street, short of each kerb');
 for (const [ring] of lit.filter((p) => !isBar(p) && !long(p))) for (const [x] of ring) assert.ok(x <= 109 - 0.25 - 1.5 + 1e-6, `the arrows behind the stop line (${x.toFixed(2)})`);
 assert.ok(Math.max(...lit.filter(long)[0][0].map(([x]) => x)) <= 109 - 0.25 + 1e-6, 'the line between the lanes ends at the stop line');
+// Beyond the stop line the street's own line between the lanes ends; the edge lines go on.
+const cuts = [];
+turnArrows(edges.map((e, i) => ({ ...e, id: 'e' + i })), turns, [-200, -200, 200, 200], { crossings: [zebra], stops: new Map([['e0', 11]]), cuts });
+assert.equal(cuts.length, 1, 'one stretch beyond the stop line');
+const kept = cutOut([[[0, 0], [120, 0]], [[0, -3.1], [120, -3.1]]], cuts);
+assert.ok(Math.max(...kept.filter((l) => l[0][1] === 0).flatMap((l) => l.map(([x]) => x))) <= 109.31, 'the divider ends at the stop line');
+assert.ok(kept.some((l) => l[0][1] === -3.1 && l.at(-1)[0] === 120), 'the edge line runs on');
 // A two-way street with lights and no arrows: from the centre line to the kerb; a stop on
 // the zebra goes back off it.
 const plain = turnArrows(two.map((e, i) => ({ ...e, id: 'p' + i })), new Map(), [-200, -200, 200, 200], { crossings: [zebra], stops: new Map([['p0', 8]]) });
