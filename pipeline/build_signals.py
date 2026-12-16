@@ -56,6 +56,8 @@ from shapely.geometry import LineString, Point
 import layers
 from osm_area import OUT
 
+ALONG = math.radians(35)  # a street within this of another at a junction carries it on
+FIT = 2.0  # how far from a piece's start its stop may stand (m)
 POLE_REACH = 14.0  # how far off a street's centre line a light's surveyed pole may be (m)
 POLE_BEFORE = 40.0  # how far before its junction (m)
 MIN_POLES = 2  # the fewest poles at a junction for it to have lights
@@ -185,10 +187,42 @@ def build(area: str):
 
     def clearance(k):
         """How far short of its end a car on edge k stops for a light on the junction:
-        clear of the streets crossing there and the zebra before them."""
-        e = edges[k]
-        other = [edges[m]["width"] for m in into[e["v"]] if edges[m]["u"] != e["u"] and m != k]
-        return min(20.0, max(5.0, max(other, default=6.0) / 2 + 3))
+        clear of the streets crossing there and the zebra before them. Each crossing
+        street's kerb on this street's side, as the survey has it (kerbs.py), reached
+        along this street at the angle the two meet; OSM's width from the lanes alone
+        stopped cars on a street with parking along it (most of them) a car's length or
+        so inside the junction. Streets carrying on within ALONG of this one don't cross.
+        A kerb figure holds for a whole piece of street, widening further along and all, so
+        where a street goes on across the junction the narrower of its two pieces counts
+        (Sokolská at I. P. Pavlova: 10 m on its piece south, 7 m north)."""
+        e, line = edges[k], lines[k]
+        v, h = e["v"], heading(line, line.length)
+        dx, dy = math.cos(h), math.sin(h)
+        back = line.interpolate(max(0.0, line.length - 10))
+        vx, vy = line.coords[-1]
+        near = []  # (heading away from v, the kerb's reach along this street)
+        for m in into.get(v, []) + out_of.get(v, []):
+            em = edges[m]
+            if m == k or {em["u"], em["v"]} == {e["u"], v}:
+                continue
+            t = heading(lines[m], lines[m].length) if em["v"] == v else heading(lines[m], 5.0)
+            tx, ty = math.cos(t), math.sin(t)
+            across = abs(dx * ty - dy * tx)
+            if across < math.sin(ALONG):
+                continue
+            right = (back.x - vx) * ty - (back.y - vy) * tx > 0  # this street on m's right
+            kerb = em.get("kerb") or [em["width"] / 2] * 2
+            near.append((t + math.pi if em["v"] == v else t, (kerb[0] if right else kerb[1]) / across))
+        turn = lambda a, b: abs((a - b + math.pi) % (2 * math.pi) - math.pi)
+        reach = max((min([r] + [r2 for t2, r2 in near if turn(t2, t + math.pi) < ALONG]) for t, r in near), default=None)
+        other = [edges[m]["width"] for m in into[v] if edges[m]["u"] != e["u"] and m != k]
+        lanes = max(other, default=6.0) / 2
+        # (Where the kerbs put the stop within FIT of the piece's start or past it, the real
+        # one stands on the piece before, out of this one's reach (Ječná at I. P. Pavlova,
+        # 20 m out on a 13 m piece): such a piece keeps the figure from the lanes.)
+        if reach is None or reach + 3 > line.length - FIT:
+            reach = lanes
+        return min(20.0, max(5.0, reach + 3))
 
     # The surveyed poles are where the lights stand. One at an end of a zebra crossing is
     # the pedestrians' light, facing across to the other end: the car network's lights
