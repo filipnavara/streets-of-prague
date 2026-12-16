@@ -348,7 +348,12 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
     found++;
   }
   if (!inner || found * 2 < inner) return null;
-  const mid = gentle(smooth(filled(mids)), at.map((p) => p.s)), wide = smooth(filled(widths));
+  const ss = at.map((p) => p.s);
+  // (A short one-way stretch, a link off a junction, may run askew to its kerbs, as OSM
+  // draws Vinohradská's from where it parts in the middle of the street over to the kerb:
+  // its middle follows the measurements' straight trend right to its ends, which aren't
+  // measured, instead of levelling off there.)
+  const mid = oneway && length <= SHORT_LINK ? trend(mids, ss) ?? gentle(smooth(filled(mids)), ss) : gentle(smooth(filled(mids)), ss), wide = smooth(filled(widths));
   const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
   return {
     pts: at.map((p, i) => [p.x + p.rx * mid[i], p.y + p.ry * mid[i]] as Point2),
@@ -369,6 +374,17 @@ function steady(v: (number | null)[]): (number | null)[] {
     const med = round[round.length >> 1];
     return Math.abs(x - med) > JUMP ? med : x;
   });
+}
+
+// The least-squares straight line through the measured middles, at every point; null with
+// fewer than three, or where it would slant more than TREND m a metre.
+const SHORT_LINK = 40, TREND = 0.25; // m, m/m
+function trend(v: (number | null)[], s: number[]): number[] | null {
+  const k = v.flatMap((x, i) => (x == null ? [] : [i]));
+  if (k.length < 3) return null;
+  const ms = k.reduce((a, i) => a + s[i], 0) / k.length, mv = k.reduce((a, i) => a + v[i]!, 0) / k.length;
+  const b = k.reduce((a, i) => a + (s[i] - ms) * (v[i]! - mv), 0) / k.reduce((a, i) => a + (s[i] - ms) ** 2, 0);
+  return Math.abs(b) > TREND ? null : s.map((x) => mv + b * (x - ms));
 }
 
 // The middle eased so that it moves across the street at most SLANT m for each metre along it.

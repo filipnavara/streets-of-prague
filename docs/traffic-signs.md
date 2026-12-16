@@ -209,7 +209,11 @@ junction it runs into, and the cars stop there (`split` and `ahead` in
 real one by the zebra. A one-way street with no lane count in OSM but `turn:lanes` has as
 many lanes as that names (`lanes_each_way` in `build_traffic_signs.py`; that link has two,
 each with its own box), for its paint and its traffic alike, its lanes laid from its right
-kerb (counted before the street is measured). Its `turn:lanes` give it arrows, and the
+kerb (counted before the street is measured). OSM draws that link askew to its kerbs, from
+the middle of the street where it parts over to the kerb; a one-way street up to 40 m
+long takes the straight trend of its measured middle right to its ends (`trend` in
+`src/laneMiddle.ts`), which aren't measured, rather than levelling off there, so its lanes
+run along the kerb. Its `turn:lanes` give it arrows, and the
 solid line between them, though it ends at a node that only joins it to the next way, 10 m
 short of the junction: `traffic-signs.json` lists such an end of a one-way way with lights
 within 25 m of it, flagged, and the game paints it only where its cars have a stop line.
