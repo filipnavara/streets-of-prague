@@ -2,7 +2,7 @@
 // track and the kerb, so the lane at the stop is painted against driving into it (Vítězná,
 // Újezd platform D): a solid line along the track, a white zigzag from it to just short of
 // the kerb for the length of a tram behind the stop, and TRAM across the lane at each end,
-// reading for the cars coming up to it.
+// reading for the cars coming up to it, framed.
 import { onPolygons, type Bounds, type Point2, type Polygons } from './map/geo.ts';
 import { segDist } from './network.ts';
 
@@ -36,6 +36,7 @@ const LANE = [2.5, 6]; // m: the lane between the line and the kerb, at least an
 const ZONE = [20, 52]; // m: the zigzag's length behind the stop, at least and at most
 const PEAK = 11; // m: about this far from one point of the zigzag to the next
 const WORD = { at: 1, h: 1.6, w: .48, gap: .14, stroke: .16 }; // m: TRAM: in from the zigzag's ends, letters' length, width, the gaps, strokes
+const FRAME = { across: .25, along: .3, w: .12 }; // m: the frame round TRAM: its margin across and along, its line
 const PIECE = 1; // m: the lines in pieces this long, each painted by the tile its middle is in
 
 // The letters as strokes, x across (0 to 1, the lane's left to right as the driver sees
@@ -120,21 +121,24 @@ export function tramStopPaint(halts: TramHaltPoint[], pavements: Polygons, roads
       const c: Point2 = [ring.reduce((a, p) => a + p[0], 0) / ring.length, ring.reduce((a, p) => a + p[1], 0) / ring.length];
       if (inBox(c)) out.paint.push(poly);
     };
-    lines.forEach((line, n) => {
+    const pieces = (line: Point2[], w: number, ends: number) => {
       for (let i = 1; i < line.length; i++) {
         const a = line[i - 1], b = line[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]), parts = Math.max(1, Math.ceil(l / PIECE));
         for (let j = 0; j < parts; j++) {
           const p: Point2 = [a[0] + (b[0] - a[0]) * j / parts, a[1] + (b[1] - a[1]) * j / parts];
           const q: Point2 = [a[0] + (b[0] - a[0]) * (j + 1) / parts, a[1] + (b[1] - a[1]) * (j + 1) / parts];
-          keep(stroke(p, q, n ? ZIG : LINE, n ? ZIG / 2 : 0));
+          keep(stroke(p, q, w, ends));
         }
       }
-    });
-    // TRAM at each end, across the lane, as wide as there's room for.
-    const room = edge - LINE_AT - .6, natural = 4 * WORD.w + 3 * WORD.gap, scale = Math.min(1, room / natural);
+    };
+    lines.forEach((line, n) => pieces(line, n ? ZIG : LINE, n ? ZIG / 2 : 0));
+    // TRAM at each end, across the lane, as wide as there's room for, in its frame.
+    const room = edge - LINE_AT - .6 - 2 * FRAME.across, natural = 4 * WORD.w + 3 * WORD.gap, scale = Math.min(1, room / natural);
     for (const s0 of [-(start - WORD.at), -(end + WORD.at + WORD.h)]) {
       // s0: the letters' foot (the end nearer the cars coming up).
-      const left = LINE_AT + .3 + (room - natural * scale) / 2;
+      const left = LINE_AT + .3 + FRAME.across + (room - natural * scale) / 2, right = left + natural * scale;
+      const f0 = s0 - FRAME.along, f1 = s0 + WORD.h + FRAME.along, l0 = left - FRAME.across, r0 = right + FRAME.across;
+      pieces([at(f0, l0), at(f0, r0), at(f1, r0), at(f1, l0), at(f0, l0)], FRAME.w, FRAME.w / 2);
       [...'TRAM'].forEach((ch, k) => {
         const x0 = left + k * (WORD.w + WORD.gap) * scale;
         for (const line of LETTERS[ch]) for (let i = 1; i < line.length; i++) {
