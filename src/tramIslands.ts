@@ -21,11 +21,11 @@ const LONG = [12, 140], WIDE = [1.2, 5]; // m: an island's length and width
 const SLIM = 5; // length at least this many times the width
 const TRAM_OUT = 1.3, TRAM_NEAR = 1.6; // m: a track's middle this near a point this far out
 const ROAD_OUT = 1.5, ROAD_CLEAR = 2.6; // m: carriageway this far out, no track this near it
-const TAPER = [6, 25]; // m: the hatched wedge's length, at least and at most
+const TAPER = [6, 15]; // m: the hatched wedge's length, at least and at most
 // m: the wedge's edge lines, its bars (across them; they run at 45°, the kerb side's end
 // nearer the island) and their spacing along the street.
 const LINE = .15, BAR = .4, BAR_STEP = 1.1;
-const BAR_ROOM = .6; // m: no bars where the wedge is narrower than this, only its lines
+const BAR_ROOM = .3; // m: no bars where the wedge is narrower than this, only its lines
 const BOARD_IN = .5; // m: the board this far in from the nose
 const EDGE = 1; // m: an end this near the tile's edge may be where the tile cut the island
 
