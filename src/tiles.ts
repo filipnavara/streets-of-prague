@@ -1,3 +1,4 @@
+import { fitHoleckova, fitHoleckovaKerb } from './map/holeckova.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
@@ -1994,7 +1995,7 @@ export class TileWorld {
     const around = shared ? (di: number, dj: number) => this.byIndex.get((t.i + di) * 65536 + t.j + dj)?.relief?.hm ?? null : null;
     const shade = height && terrain ? relief(height, bare, t.box, terrain.n, terrain.step, this.ref, around, t.terraces, terrain.unit, this.stepLines ? t.stepLines : undefined) : null;
     const heights = levels && terrain ? decodeLevels(levels, terrain.n, t.structures?.length ?? 0, this.ref) : [];
-    t = withoutWalkwayDeck(t, heights);
+    t = fitHoleckova(withoutWalkwayDeck(t, heights));
     let tin: TinMesh | null = null;
     if (shade && this.tins && (await this.tins).has(k)) {
       const file = this.tinJson ? await fetch(dataUrl(this.area, `tin/${k}.json`)).then((r) => (r.ok ? r.json() as Promise<TinFile> : null))
@@ -2004,6 +2005,7 @@ export class TileWorld {
         tin = buildTin(file);
         const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
         repairWallGaps(tin, t, sample, this.ref);
+        fitHoleckovaKerb(tin);
         const grid = bankGrid(tin);
         tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
         if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };

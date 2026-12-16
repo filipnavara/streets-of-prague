@@ -1,3 +1,4 @@
+import { holeckovaLanding, holeckovaPortal } from './map/holeckova.ts';
 import { squareFlight } from './map/stairFit.ts';
 import { deckForks } from './map/deckFork.ts';
 import { intersection } from 'polyclip-ts';
@@ -704,7 +705,9 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
           if (d < best) { best = d; const len = Math.sqrt(len2); wx = dx / len; wy = dy / len; }
         }
       }
-      if (best === Infinity || Math.abs(ux * wx + uy * wy) >= DOOR_ACROSS) continue;
+      if (best === Infinity) continue;
+      if (!t.rail && holeckovaLanding(x, y)) return { rail: false, floor, wx, wy, height: 3.2 };
+      if (Math.abs(ux * wx + uy * wy) >= DOOR_ACROSS) continue;
       // Intersect this face with the bore. The jambs sit just inside the
       // lining, the lintel just below its lowest panel. Otherwise daylight
       // shows between them, especially where the road slopes down.
@@ -1440,6 +1443,12 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // These faces were already cut to the lining. Clipping them a
   // second time to the larger earth prism opens the headwall to sky
   // while the car is inside and its chase camera is still outside.
+  if (panels) holeckovaPortal(box, levels, (a, b, c, d, normal) => {
+    panels.frame.quad(a, b, c, d, normal);
+    const u = Math.hypot(b[0] - a[0], b[2] - a[2]) / 6;
+    const v = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) / 4.5;
+    panels.uv.push(0, 0, u, 0, u, v, 0, v);
+  });
   if (panels?.frame.idx.length) {
     const geometry = { ...joined(polygons([]), panels.frame), uv: new Float32Array(panels.uv) };
     lower.push({ order: -1000, geometry, color: COLORS.retainingWall, pattern: 'concrete', blend: null, wall: true });
