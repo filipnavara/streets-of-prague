@@ -39,7 +39,8 @@ for, KERB_GAP beyond half the street's width, facing that traffic:
   arrows on its own lanes.
 
 traffic-signs.json: {"signs": [name, ...], "points": [[x, y, sign, angle], ...],
-"turns": [[junction node id, heading, "left|through;right", x, y], ...]}: in the area's local
+"turns": [[junction node id, heading, "left|through;right", x, y(, 1 where the node is short
+of the junction: a one-way way with lights on it, painted only before a stop line)], ...]}: in the area's local
 metres (+x east, +y north), the angle in whole degrees anticlockwise from east as
 street-furniture.json has it (the sign's local x to the traffic's right, its face to
 the traffic), the heading the way the traffic drives up to the junction. The game draws
@@ -461,9 +462,16 @@ def traffic_signs(ways, nodes, restrictions, lit=()):
                 continue
             lanes = w.tags.get("turn:lanes") if w.oneway else w.tags.get("turn:lanes:forward" if d > 0 else "turn:lanes:backward")
             e = w.end(d)
-            if lanes and junction(w.nodes[e]) and len(w.nodes) > 1:
+            # (Or where a one-way way with traffic lights on it ends short of the junction, as
+            # Vinohradská's link from its stop line does, 10 m before Legerova.)
+            # The game paints those only where its cars stop there (flagged: elsewhere OSM often
+            # just splits a way at its lights, and the arrows belong before the junction).
+            short = not junction(w.nodes[e]) and bool(w.oneway) and ends[w.nodes[e]] == 2 and any(
+                nodes.get(n, ({},))[0].get("highway") == "traffic_signals" and math.dist(nodes[n][1], w.pts[e]) < 25
+                for n in w.nodes)
+            if lanes and len(w.nodes) > 1 and (junction(w.nodes[e]) or short):
                 (ax, ay), (bx, by) = w.pts[e - d], w.pts[e]
-                turns.append((w.nodes[e], math.atan2(by - ay, bx - ax), lanes, (bx, by)))
+                turns.append((w.nodes[e], math.atan2(by - ay, bx - ax), lanes, (bx, by), short))
 
     # The same sign for the same traffic once.
     kept, cells = [], defaultdict(list)
@@ -900,7 +908,8 @@ def build(area):
     return {"signs": names, "points": points, "paint": street_paint(ways),
             "directions": sorted([round(x, 1), round(y, 1), round(math.degrees(a)) % 360, kind, [list(b) for b in bs], *extra] for x, y, kind, a, bs, *extra in directions),
             "boxes": bike_boxes(ways, nodes),
-            "turns": sorted([str(n), round(math.degrees(h)) % 360, lanes, round(x, 1), round(y, 1)] for n, h, lanes, (x, y) in turns)}
+            "turns": sorted([str(n), round(math.degrees(h)) % 360, lanes, round(x, 1), round(y, 1), *([1] if short else [])]
+                            for n, h, lanes, (x, y), short in turns)}
 
 
 if __name__ == "__main__":

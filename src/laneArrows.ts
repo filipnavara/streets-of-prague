@@ -233,7 +233,7 @@ function fromEnd(pts: Point2[], back: number): { at: Point2; dir: Point2 } | nul
 // far short of its end the cars stop, `boxes`: how deep the cyclists' box before them is.
 // `red` gets the boxes' red. `cuts` gets, for each stop line, the stretch beyond it
 // to the junction where the lines between its lanes end (ground.ts: streetPaint.cutOut).
-export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<string, [number, string][]>, box: Bounds,
+export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<string, [number, string, boolean?][]>, box: Bounds,
   { road = [], bays = [], crossings = [], stops, boxes, tramBed = [], cuts, red }: { road?: Polygons; bays?: Polygons; crossings?: Point2[][]; stops?: Map<string, number>; boxes?: Map<string, number>; tramBed?: Polygons; cuts?: Polygons; red?: Polygons } = {}): Polygons {
   let onTrack: ((x: number, y: number) => boolean) | undefined, onAsphalt: ((x: number, y: number) => boolean) | null | undefined;
   // (The carriageway without the tram bed: what the lanes beside a bed reach across.)
@@ -248,7 +248,8 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
     const { pts, middle: mid } = middleLine(e, twin(e)), n = pts.length;
     if (n < 2) continue;
     const [ax, ay] = pts[n - 2], [bx, by] = pts[n - 1], heading = Math.atan2(by - ay, bx - ax);
-    const hit = list?.find(([h]) => Math.abs(((h - heading) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < 0.6);
+    // (A row short of the junction only before a stop line there: Vinohradská's link to Legerova.)
+    const hit = list?.find(([h, , short]) => (!short || stop != null) && Math.abs(((h - heading) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < 0.6);
     if (!hit && stop == null) continue;
     const W = carriagewayWidth(e), nl = e.lanes || 0;
     // The lanes as the lane paint lays them: one-way from the right kerb leftwards, two-way

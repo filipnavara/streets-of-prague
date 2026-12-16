@@ -340,7 +340,7 @@ export interface TrafficSigns {
   paint: ReturnType<typeof paintIndex>;
   names: string[]; cols: number;
   points: Float32Array; // [sign, x, y, angle (radians)] per sign
-  turns: Map<string, [number, string][]>; // junction node → [heading (radians), turn:lanes] of the streets into it
+  turns: Map<string, [number, string, boolean?][]>; // junction node → [heading (radians), turn:lanes, short of the junction] of the streets into it
   directions: DirectionSign[]; // the direction plates and boards (map/directions.ts)
 }
 
@@ -359,11 +359,11 @@ export async function loadTrafficSigns(url: string, timeout = 3000, fetcher: typ
         const [x, y, sign, degrees] = row as number[];
         if (names[sign] !== undefined && Number.isFinite(x) && Number.isFinite(y)) out.push(sign, x, y, (degrees || 0) * Math.PI / 180);
       }
-      const byNode = new Map<string, [number, string][]>();
+      const byNode = new Map<string, [number, string, boolean?][]>();
       for (const row of Array.isArray(turns) ? turns : []) {
         if (!Array.isArray(row) || typeof row[2] !== 'string') continue;
         const key = String(row[0]), list = byNode.get(key) ?? [];
-        list.push([Number(row[1]) * Math.PI / 180, row[2]]); byNode.set(key, list);
+        list.push([Number(row[1]) * Math.PI / 180, row[2], row[5] === 1]); byNode.set(key, list);
       }
       return { names, cols: atlasCols(names.length + SPARE_CELLS), points: new Float32Array(out), turns: byNode, paint: paintIndex(paint), directions: readDirections(directions) };
     } catch { return null; }

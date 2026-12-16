@@ -168,7 +168,17 @@ class TrafficSigns(unittest.TestCase):
         ways = cross()
         ways[0].tags["turn:lanes:forward"] = "left|through;right"
         _, turns = traffic_signs(ways, {}, [])
-        self.assertEqual([(n, round(math.degrees(h)), lanes, xy) for n, h, lanes, xy in turns], [(2, 0, "left|through;right", (100, 0))])
+        self.assertEqual([(n, round(math.degrees(h)), lanes, xy) for n, h, lanes, xy, _ in turns], [(2, 0, "left|through;right", (100, 0))])
+
+    def test_lane_arrows_before_lights_short_of_the_junction(self):
+        # A one-way link with lights on it, ending at a node that only joins it to the next
+        # way (Vinohradská before Legerova); without the lights, none.
+        def turns(lit):
+            ways = [way(1, [(0, 0), (20, 0), (30, 0)], [2, 3, 5], oneway="yes", **{"turn:lanes": "through|through;right"}),
+                    way(2, [(30, 0), (40, 0)], [5, 6], oneway="yes")]
+            return [(n, lanes, short) for n, _, lanes, _, short in traffic_signs(ways, {3: ({"highway": "traffic_signals"}, (20, 0))} if lit else {}, [])[1]]
+        self.assertEqual(turns(True), [(5, "through|through;right", True)])
+        self.assertEqual(turns(False), [])
 
     def test_a_fix_holds_only_while_osm_still_says_what_it_corrects(self):
         ways = cross()

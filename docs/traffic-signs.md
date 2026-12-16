@@ -208,7 +208,11 @@ junction it runs into, and the cars stop there (`split` and `ahead` in
 `build_signals.py`). Before, the stop line stood where the street parts, 20 m short of the
 real one by the zebra. A one-way street with no lane count in OSM but `turn:lanes` has as
 many lanes as that names (`lanes_each_way` in `build_traffic_signs.py`; that link has two,
-each with its own box), for its paint and its traffic alike.
+each with its own box), for its paint and its traffic alike, its lanes laid from its right
+kerb (counted before the street is measured). Its `turn:lanes` give it arrows, and the
+solid line between them, though it ends at a node that only joins it to the next way, 10 m
+short of the junction: `traffic-signs.json` lists such an end of a one-way way with lights
+within 25 m of it, flagged, and the game paints it only where its cars have a stop line.
 
 The other junction markings are inferred at tile load time (`src/junctionPaint.ts`).
 On a two-lane main street with a clear continuation, the centre line becomes solid

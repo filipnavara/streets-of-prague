@@ -1899,9 +1899,9 @@ export class TileWorld {
     // measured from its own tile alone, the streets near its edge were kept unmeasured,
     // and the street graph built with them stays when the tile is built again in full.
     const survey = t.drive || t.rails.some(r => r.kind === 'tram') ? await this.nearSurvey(t) : null;
-    if (t.drive && survey) measureStreets(t.drive, survey, this.measured);
     // Each way's lanes on a two-way street that has more one way than the other, for the
-    // traffic and the lane paint alike (laneMiddle.ts, lanesEachWay).
+    // traffic and the lane paint alike (laneMiddle.ts, lanesEachWay). (Before the
+    // streets are measured: a one-way street's lanes lie from its right kerb.)
     if (t.drive) {
       const signs = await this.trafficSigns;
       if (signs) for (const e of t.drive) {
@@ -1910,6 +1910,7 @@ export class TileWorld {
         else if (e.oneway && !e.lanes) e.lanes = signs.paint(e.u, e.v)?.split?.[0] || e.lanes;
       }
     }
+    if (t.drive && survey) measureStreets(t.drive, survey, this.measured);
     // (After the split: the lanes beside a tram bed are counted each way.)
     if (t.drive && survey) bedStreets(t.drive, survey, this.measured, this.beside);
     const clearanceEdges = base ? [] : await this.parkingEdges(t);
