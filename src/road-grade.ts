@@ -862,7 +862,7 @@ export function roadJoints(tile: Roads, box: Bounds, raw: Read, lattice: Read, r
 // longitudinal reference and blend overlapping sections at bends.
 export interface RoadSection {
   x: number; y: number; dx: number; dy: number; left: number; right: number;
-  z: number; slope: number; grade: number; rough: boolean; bankRise?: number; steady?: boolean; underpass?: boolean; dip?: boolean; shoulder?: boolean; rail?: boolean; crossing?: boolean; shared?: boolean;
+  z: number; slope: number; grade: number; rough: boolean; bankRise?: number; steady?: boolean; underpass?: boolean; dip?: boolean; shoulder?: boolean; rail?: boolean; crossing?: boolean; chord?: boolean; shared?: boolean;
 }
 
 export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, lattice?: Read) {
@@ -1002,6 +1002,31 @@ export function roadSections(tile: Roads, box: Bounds, read: Read, ref: number, 
       const slope = (l - r) / (left + right - 1.3);
       return { x, y, dx, dy, s, l, r, z, slope };
     });
+    // A trench across a bend, or a short ridge on a continuous
+    // descent, can evade the two-metre roughness check. Compare the
+    // centre with both approaches. Keep genuine crests and valleys.
+    if (!e.levels && half >= 3 && !e.oneway) {
+      for (let i = 7; i + 7 < profile.length; i++) {
+        const a = profile[i-7], b = profile[i+7], p = profile[i];
+        if (b.s-a.s !== 14) continue;
+        const grade = (b.z-a.z)/14, mid = (a.z+b.z)/2;
+        if (!(Math.abs(grade) > .025 && Math.abs(grade) < .1)) continue;
+        const trench = mid-p.z > .45 && mid-p.z < 1.2 && Math.max(p.l,p.r) < mid-.12 &&
+          a.dx*b.dx + a.dy*b.dy < .92;
+        const ridge = p.z-mid > .18 && p.z-mid < .45 && Math.abs(p.l-p.r) < .25 &&
+          (profile[i-4].z-p.z)*(profile[i+4].z-p.z) < 0;
+        if (!trench && !ridge) continue;
+        const before = (profile[i-5].z-a.z)/2, after = (b.z-profile[i+5].z)/2;
+        if (!(before*grade > 0 && after*grade > 0 && Math.max(Math.abs(before),Math.abs(after)) < (trench ? .23 : .12))) continue;
+        const slope = clamp(Number.isFinite(a.slope+b.slope) ? (a.slope+b.slope)/2 : p.slope,.035);
+        if (!Number.isFinite(slope)) continue;
+        for (let j = -4; j <= 4; j++) {
+          const {x,y,dx,dy} = profile[i+j];
+          sections.push({x,y,dx,dy,left,right,z:mid+j*grade,grade,slope,rough:true,chord:true});
+        }
+        i += 10;
+      }
+    }
     if (rails.length && !e.levels) {
       // Carry the shared rail grade onto the road with a vertical curve.
       // Using a narrow blend here makes a step on a steep approach.
@@ -1144,6 +1169,13 @@ export function withRoadSections(raw: Read, sections: RoadSection[] | undefined,
         // labels. Align both near the road, leaving the level below alone.
         const w = ease((6-Math.abs(d))/5)*ease((2.5-extra)/2.5)*ease((2.5-Math.abs(delta))/.8);
         if (w) return h + delta*w;
+        continue;
+      }
+      if (p.chord) {
+        const weight = Math.exp(-d*d/6);
+        road += delta*weight;
+        count += weight;
+        share = Math.max(share, ease((2.5-extra)/2.5)*ease(edge)*ease((6-Math.abs(d))/5)*ease((1.6-Math.abs(delta))/.6));
         continue;
       }
       if (p.crossing) {

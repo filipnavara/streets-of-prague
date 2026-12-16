@@ -1,4 +1,4 @@
-import { holeckovaLanding, holeckovaPortal } from './map/holeckova.ts';
+import { stairFrame, stairOpening, STAIR_HEADROOM, type StairPortal } from './map/stairPortal.ts';
 import { squareFlight } from './map/stairFit.ts';
 import { deckForks } from './map/deckFork.ts';
 import { intersection } from 'polyclip-ts';
@@ -7,7 +7,7 @@ import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
 import { tunnelClearance, tunnelInterior } from './map/tunnelInterior.ts';
 import * as THREE from 'three';
-import { onPolygons, signedArea } from './map/geo.ts';
+import { segCross, onPolygons, signedArea } from './map/geo.ts';
 import { WATER } from './terrain.ts';
 import { roadProfileBounds } from './roadProfiles.ts';
 import type { RoadProfile } from './roadProfiles.ts';
@@ -675,16 +675,16 @@ const WALL_MIN = 0.03; // m: a step lower than this gets no wall
 // (map/tunnelInterior.ts), and only the lintel above is drawn. Set with the steps:
 // the tunnel's floor and opening at a point of a wall running (ux, uy).
 const DOOR_H = 4.4, DOOR_FOOT = 1.5, DOOR_ACROSS = 0.42; // m, m, cosine
-let doorAt: ((x: number, y: number, ux: number, uy: number) => { rail: boolean; floor: number; height: number; wx: number; wy: number } | undefined) | null = null;
+let doorAt: ((x: number, y: number, ux: number, uy: number) => { rail: boolean; floor: number; height: number; wx: number; wy: number; framed?: boolean } | undefined) | null = null;
 // The openings themselves, as the tunnel's dark (DOOR_DARK), for the views from above
 // (`aboveOnly`): there the tunnel isn't drawn behind them and they showed the sky.
 const DOOR_DARK = '#1e1f21';
 type DoorPanels = { dark: ReturnType<typeof quads>; frame: ReturnType<typeof quads>; uv: number[] };
 let doorFill: DoorPanels | null = null;
 
-function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
+function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[], portals?: StairPortal[]): typeof doorAt {
   const tunnels = levels.filter((l) => l.kind === 'tunnel').map((l) => ({
-    on: onPolygons(l.polys), polys: l.polys, height: l.height,
+    level: l.level, on: onPolygons(l.polys), polys: l.polys, height: l.height,
     ways: edges.filter((e) => e.tunnel && (e.level === undefined || e.level === l.level)).map((e) => e.pts),
     rail: edges.some((e) => e.tunnel && e.rail && e.level === l.level),
   })).filter((t) => t.ways.length);
@@ -706,7 +706,7 @@ function tunnelDoors(levels: GroundLevel[], edges: TunnelWay[]): typeof doorAt {
         }
       }
       if (best === Infinity) continue;
-      if (!t.rail && holeckovaLanding(x, y)) return { rail: false, floor, wx, wy, height: 3.2 };
+      if (!t.rail && portals?.some(p => p.level === t.level && Math.hypot(p.x-x,p.y-y) < p.half+2)) return { rail: false, floor, wx, wy, height: 3.2, framed: true };
       if (Math.abs(ux * wx + uy * wy) >= DOOR_ACROSS) continue;
       // Intersect this face with the bore. The jambs sit just inside the
       // lining, the lintel just below its lowest panel. Otherwise daylight
@@ -825,7 +825,7 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
             // Return the jamb into the hillside to meet the lining,
             // which starts only once the roof has enough cover.
             const depth = (nx * door.wx + ny * door.wy) * out > 0 ? -1.6 : 1.6;
-            for (const [a, b, sign] of [[D0, D1, 1], [E0, E1, -1]] as const) {
+            if (!door.framed) for (const [a, b, sign] of [[D0, D1, 1], [E0, E1, -1]] as const) {
               const ux = sign * dx / len, uy = sign * dy / len;
               if (doorAt?.(a[0] - ux * .01, -a[2] - uy * .01, ux, uy)) continue;
               const back = (v: number[]) => [v[0] + depth * door.wx, v[1], v[2] - depth * door.wy];
@@ -841,7 +841,13 @@ function stepWalls(lines: Point2[][], owners: number[]): { quay: GroundGeometry;
         const post = doorAt && !door && ([[p, -1], [r, 1]] as const).some(([v, sign]) =>
           doorAt!(v[0] + sign * .02 * dx / len, v[1] + sign * .02 * dy / len, dx / len, dy / len));
         const frame = (open || post) && !quay ? doorFill : null;
-        panel(p0, r0, p1, r1, frame);
+        // Where a return tapers to zero height, clamping each end to
+        // its own wall top leaves a triangular fin below the lintel.
+        // Collapse the low end at the header of the framed opening.
+        if (open && door.framed) {
+          const header = door.floor + door.height;
+          panel(Math.max(p0, header), Math.max(r0, header), Math.max(p1, header), Math.max(r1, header), frame);
+        } else panel(p0, r0, p1, r1, frame);
 
         function panel(p0: number, r0: number, p1: number, r1: number, frame: DoorPanels | null) {
           const P0 = [p[0], p0, -p[1]], P1 = [p[0], p1, -p[1]];
@@ -1220,7 +1226,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // (A railway tunnel's mouth opens over its track, as a street's over its carriageway.)
   const railTunnels = bridgeTracks.filter((r) => r.level < 0).map((r) => ({ pts: r.pts, tunnel: true, level: r.level, rail: true }));
   doorAt = height ? tunnelDoors(levels, [...edges, ...tunnelWays, ...railTunnels,
-    ...tramBores.map(r => ({ ...r, tunnel: true }))]) : null;
+    ...tramBores.map(r => ({ ...r, tunnel: true }))], tin?.fit?.stairPortals) : null;
   const panels: DoorPanels | null = doorAt ? { dark: quads(), frame: quads(true), uv: [] } : null;
   doorFill = panels;
   const approaches = edges.filter(e => !onDeck(e) && !e.tunnel);
@@ -1436,6 +1442,16 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
       }
     });
   } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; deckEdge = null; }
+  // Cut draped triangles that climb the retaining face inside the
+  // doorway permanently. Keep the pavement underfoot and roof above.
+  if (tin?.fit?.stairPortals?.length) {
+    const openings = new TunnelIndex(tin.fit.stairPortals.flatMap(p =>
+      tunnelPrisms(stairOpening(p), () => p.floor, .12, STAIR_HEADROOM + .1)));
+    for (const { geometry } of lower) {
+      const outside = splitTunnelEarth(geometry, openings);
+      if (outside !== undefined) geometry.index = geometry.index.slice(0, outside);
+    }
+  }
   if (bores.length) {
     const index = new TunnelIndex(bores);
     for (const layer of lower) layer.outsideTunnel = splitTunnelEarth(layer.geometry, index);
@@ -1443,7 +1459,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   // These faces were already cut to the lining. Clipping them a
   // second time to the larger earth prism opens the headwall to sky
   // while the car is inside and its chase camera is still outside.
-  if (panels) holeckovaPortal(box, levels, (a, b, c, d, normal) => {
+  if (panels) for (const portal of tin?.fit?.stairPortals ?? []) stairFrame(portal, levels, (a, b, c, d, normal) => {
     panels.frame.quad(a, b, c, d, normal);
     const u = Math.hypot(b[0] - a[0], b[2] - a[2]) / 6;
     const v = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) / 4.5;
@@ -3680,14 +3696,6 @@ function crossingHits(pts: Point2[], edges: GroundRoadEdge[]) {
     }
   }
   return best ? [best] : [];
-}
-
-function segCross(a: Point2, b: Point2, c: Point2, d: Point2): Point2 | null {
-  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
-  const den = rx * sy - ry * sx;
-  if (Math.abs(den) < 1e-9) return null;
-  const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den, u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
-  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + rx * t, a[1] + ry * t] : null;
 }
 
 // How far the road surface reaches from (px, py) along (ax, ay), both ways, as

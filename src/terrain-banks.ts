@@ -7,7 +7,7 @@ import { dividedSlabs, jointHeight, type Joint, tramJoints, tramJointHeight, typ
 // the workers sample it. The input files stay untouched. Heights in a fit
 // are absolute so every consumer can choose its own zero (ref).
 import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
-import { onPolygons, type Point2 } from './map/geo.ts';
+import { segCross, onPolygons, type Point2 } from './map/geo.ts';
 import { offsetLine, segDist } from './network.ts';
 import {
   type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, bridgeShoulders, deckLandings, dividedLandings, landingHeight, type Landing,
@@ -76,7 +76,7 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
 }
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
-interface Way { kerb?: [number | null, number | null]; name?: string | null; pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
+interface Way { kerb?: [number | null, number | null]; pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface Tile {
   flights?: SurveyedStair[];
   roadGrades?: StreetGrade[];
@@ -1123,6 +1123,7 @@ function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
 }
 
 export interface TerrainFit {
+  stairPortals?: import('./map/stairPortal.ts').StairPortal[];
   stairs?: StairFit[];
   roadGrades?: StreetGrade[];
   railEnds?: ReturnType<typeof railEnds>;
@@ -1132,12 +1133,13 @@ export interface TerrainFit {
   tramJoints?: TramJoint[]; deckJoints?: Joint[]; slabCaps?: Ramp[]; sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
 }
 
-// Motoristická bends over an unlevelled footway. The terrain triangles
-// under this narrow span include samples from the road above. Use the
-// path on either side for its floor and the bridge for the retaining lips.
-function motoristicka(tile: Tile, box: TinMesh['box'], levels: Float32Array[], read: Read, ref: number): BoxPass | undefined {
-  const way = tile.drive?.find(e => e.name === 'Motoristická' && e.bridge && e.level);
-  if (!way?.level || way.pts.length < 2 || !tile.structures || !tile.walk) return;
+// A single-lane slab can leave the outer kerbs unsupported over an
+// unlevelled path. Require a short span, measured kerbs and two low
+// approaches on the same transverse path before replacing its outline.
+function footwayPass(way: Way, tile: Tile, box: TinMesh['box'], levels: Float32Array[], read: Read, ref: number): BoxPass | undefined {
+  if (!way.bridge || !way.level || !way.width || way.pts.length < 2 || !tile.structures || !tile.walk) return;
+  const length = way.pts.reduce((d, [x, y], i, p) => i ? d + Math.hypot(x-p[i-1][0], y-p[i-1][1]) : d, 0);
+  if (length < 6 || length > 24) return;
   const k = tile.structures.findIndex(s => s.kind === 'bridge' && s.level === way.level);
   if (!levels[k]) return;
   const n = Math.sqrt(levels[k].length);
@@ -1145,33 +1147,44 @@ function motoristicka(tile: Tile, box: TinMesh['box'], levels: Float32Array[], r
   const slab = tile.structures[k];
   const [right, left] = way.kerb ?? [];
   if (!slab.polys || !right || !left || Math.min(left, right) < 2 || Math.max(left, right) > 4) return;
-  const [cx, cy] = way.pts[Math.floor(way.pts.length / 2)];
+  if (left + right < way.width * 1.5) return;
   for (const path of tile.walk) {
     if (path.hw !== 'footway' || path.level) continue;
     for (let i = 1; i < path.pts.length; i++) {
       const [a, b] = path.pts[i - 1], [u, v] = path.pts[i];
       const len = Math.hypot(u - a, v - b);
-      if (len < 14 || segDist(cx, cy, [a, b], [u, v]) > 2) continue;
+      if (len < 14) continue;
+      const j = way.pts.findIndex((p, j) => j > 0 && segCross(p, way.pts[j-1], [a,b], [u,v]));
+      if (j < 1) continue;
+      const p = way.pts[j-1], q = way.pts[j];
+      const [x, y] = segCross(p, q, [a,b], [u,v])!;
       const dx = (u - a) / len, dy = (v - b) / len;
-      const s = (cx - a) * dx + (cy - b) * dy;
-      const x = a + s * dx, y = b + s * dy;
+      if (Math.abs((q[0]-p[0])*dx + (q[1]-p[1])*dy) > .6*Math.hypot(q[0]-p[0], q[1]-p[1])) continue;
       const index = slab.polys.findIndex(poly => onPolygons([poly])(x, y));
       if (index < 0 || Math.min(x - box[0], box[2] - x, y - box[1], box[3] - y) < 14) continue;
+      const poly = slab.polys[index];
+      if (poly.length !== 1 || poly[0].some(([x,y]) => !way.pts.some((p,i) =>
+        i && segDist(x,y,way.pts[i-1],p) <= way.width! / 2 + .3))) continue;
       const top = deck(x, y) + ref;
       const profile = [-9, 9].map(t => read(x + t * dx, y + t * dy) + ref);
       if (!profile.every(z => top - z > 3 && top - z < 6) || Math.abs(profile[0] - profile[1]) > 1) continue;
-      // The old slab is only the width of one lane. Carry the entire
-      // measured carriageway around the bend, including both shoulders.
-      // The downhill end of the mapped way stops over the retaining
-      // lip. Continue along its tangent to meet intact asphalt.
+      // Carry either end past the retaining lip by a shoulder width.
       const centre = way.pts.slice();
-      const last = centre.at(-1)!, prev = centre.at(-2)!;
-      const ex = last[0] - prev[0], ey = last[1] - prev[1];
-      const scale = 2.4 / (Math.hypot(ex, ey) || 1);
-      centre.push([last[0] + ex * scale, last[1] + ey * scale]);
+      const half = (path.width ?? 3) / 2 + .3;
+      for (const sign of [-1, 1]) {
+        const last = sign > 0 ? way.pts.at(-1)! : way.pts[0];
+        const prev = sign > 0 ? way.pts.at(-2)! : way.pts[1];
+        const gap = Math.abs((last[0]-x)*dy - (last[1]-y)*dx);
+        const extra = half + Math.max(left,right) - gap;
+        if (extra <= 0) continue;
+        const ex = last[0] - prev[0], ey = last[1] - prev[1];
+        const scale = extra / (Math.hypot(ex, ey) || 1);
+        const end: Point2 = [last[0] + ex * scale, last[1] + ey * scale];
+        if (sign > 0) centre.push(end); else centre.unshift(end);
+      }
       const ring = [...offsetLine(centre, right), ...offsetLine(centre, -left).reverse()];
       slab.polys[index] = [ring];
-      return { x: x - 10 * dx, y: y - 10 * dy, dx, dy, length: 20, half: 1.8, level: 0,
+      return { x: x - 10 * dx, y: y - 10 * dy, dx, dy, length: 20, half, level: 0,
         profile, top, deck: way.level, before: 3, after: 3 };
     }
   }
@@ -1211,8 +1224,10 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   let banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams, cuts);
   const boxes = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
     ? boxPasses(tile.drive, tile.structures, levels, mesh.box, sample, ref) : [];
-  const footway = levels?.length && wallLabel <= 255 ? motoristicka(tile, mesh.box, levels, sample, ref) : undefined;
-  if (footway) boxes.push(footway);
+  if (levels?.length && wallLabel <= 255) for (const way of tile.drive ?? []) {
+    const pass = footwayPass(way, tile, mesh.box, levels, sample, ref);
+    if (pass) boxes.push(pass);
+  }
   boxes.push(...cuts);
   if (boxes.length) {
     banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };

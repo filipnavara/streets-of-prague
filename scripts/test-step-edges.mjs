@@ -84,3 +84,14 @@ test('overlapping terrace outlines still supply one face on the visible edge', (
     assert.ok(faces.every(e => e.drop === 6));
   }
 });
+
+test('an abrupt wall return cannot carry a parapet down through a stair opening', () => {
+  const stairs = [{ x: 49, y: 50, dx: 1, dy: 0, half: 3, floor: 0 }];
+  const profile = height(y => Math.abs(y-50) < 1 ? 0 : 8);
+  const runs = openings => stepEdges(terrace, [], profile, box, [], null, openings);
+  const hanging = e => Math.min(e.ha, e.hb) === 0;
+  assert.ok(runs([]).some(hanging));
+  const clear = runs(stairs);
+  assert.ok(!clear.some(hanging));
+  assert.ok(clear.some(e => e.parapet && e.ha === 8 && Math.abs(e.a[1]-50) < 3));
+});

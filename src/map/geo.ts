@@ -216,3 +216,11 @@ export function clipLine(pts: Point2[], [x0, y0, x1, y1]: Bounds): Point2[][] {
   if (cur) out.push(cur);
   return out.filter((l) => l.length > 1);
 }
+
+export function segCross(a: Point2, b: Point2, c: Point2, d: Point2): Point2 | null {
+  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den, u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + rx * t, a[1] + ry * t] : null;
+}
