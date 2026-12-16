@@ -11,6 +11,7 @@ export default {
     await t.wait(2);
     t.takeTram();
     await t.wait(0.5);
+    t.check('offer includes the five guaranteed stop payments', t.offerJob('tram') && t.job().pay === 300);
     let j = t.startJob('tram');
     t.check('the shift starts in the cab', j.state === 'on' && !!t.tram(), j);
     // (More than the shift's 4 minutes: queued behind a tram that waits for a car parked

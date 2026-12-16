@@ -175,7 +175,7 @@ export const JOBS: MissionDef[] = [
     plan: (w) => {
       const r = RATES.tram;
       if (!w.tram()) return null;
-      return { vars: { n: r.stops }, pay: 0, bonus: 0, steps: [serve(r.stops, { perStop: r.perStop, perHead: r.perHead, limit: r.limit })] };
+      return { vars: { n: r.stops }, pay: 0, estimate: r.stops * r.perStop, steps: [serve(r.stops, { perStop: r.perStop, perHead: r.perHead, limit: r.limit })] };
     },
   },
   {

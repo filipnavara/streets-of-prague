@@ -28,13 +28,15 @@ export default {
       j = t.job();
       if (!t.check('the fare gets in when you stop beside them', j.step === 1, j)) return;
       await t.shot('job-taxi');
+      t.empty(); // Keep traffic from moving the cab off the drop-off point.
       await t.toJob(4);
       await t.wait(1.5);
       j = t.job();
       const got = t.probe().money - 1000;
-      t.check('at the address they get out and pay', j.state === 'idle' && j.done.taxi === 1 && got >= 60, { got, note: j.note });
+      t.check('at the address they get out and pay', j.state === 'idle' && j.done.taxi === 1 && got >= 60 && got === j.earned, { got, j });
       t.check('the taxi drivers think better of you', j.rep.taxis > 0, j.rep);
 
+      t.empty(false);
       // Failed: you leave the car with the fare in it.
       t.startJob('taxi');
       await t.toJob(6);

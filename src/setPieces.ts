@@ -21,6 +21,7 @@ function stolen(at: Spot): Step {
     tick(run, w, dt) {
       if (run.mark && w.car() === run.mark) {
         run.cargo = run.mark;
+        run.pricedDamage = run.mark.damage;
         return true;
       }
       if (run.mark?.burnt) return ['The car is a wreck'];

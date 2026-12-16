@@ -128,6 +128,7 @@ export function fragile(step: Step, loss: number, failAt = 85): Step {
     if (total <= charged) return;
     run.pay = Math.max(100, run.pay - (total - charged));
     charged = total;
+    if (car === run.mark) run.pricedDamage = car.damage;
     w.banner(t('Damage. Pay down to {n} Kč', { n: run.pay }), true);
   });
   return begin({ ...priced, liveDamagePay: true }, (run, w) => {

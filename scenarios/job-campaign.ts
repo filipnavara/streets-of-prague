@@ -17,6 +17,8 @@ export default {
       for (const pre of prereqs) m.progress.done[pre] = 1;
       if (def.requiresChoice) m.progress.choices = { [def.requiresChoice[0]]: def.requiresChoice[1] };
       if (!t.check(id + ' has a route', t.offerJob(id))) { t.clearJobs(); continue; }
+      const plan = m.offered!.plan;
+      if (!plan.steps.some(step => step.limit)) t.check(id + ' quotes no time bonus', t.job().pay === plan.pay);
       t.startJob(id);
       m.onBusted();
       t.check(id + ' can be retried', m.progress.failed === 1 && t.offerJob(id) && !bags.worn);

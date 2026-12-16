@@ -111,6 +111,7 @@ export interface Run {
   away: number; // seconds out of the vehicle the job needs
   cargo: Car | null; // the car your passenger sits in, or the car you are to bring
   owned: Set<Car>; // cars the mission put there or set burning
+  pricedDamage?: number; // Damage at pickup or already billed on an earlier leg of this car.
   mark: Car | null; // the car the job is about (to bring somewhere, or to wreck)
 }
 
@@ -134,10 +135,16 @@ export interface Step {
 }
 
 export interface Plan {
+  estimate?: number; // For jobs that accrue their pay during the shift.
   // A dispatch with several destinations can cycle within the same job.
   nextOffer?: () => Plan | null;
   valid?: (w: MissionWorld) => boolean;
   offer?: string; brief?: string[]; steps: Step[]; pay: number; bonus?: number; vars?: Record<string, string | number> }
+
+function estimatePay(plan: Plan) {
+  const timed = plan.steps.some(step => (step.limit ?? 0) > 0);
+  return plan.estimate ?? Math.round(plan.pay + (timed ? (plan.bonus ?? 0) / 2 : 0));
+}
 
 export interface Contact { who: string; name: string }
 
@@ -418,6 +425,7 @@ export function takeCar(spot: Spot, o: { face?: Spot | null; goal: Text; near: T
       if (run.mark.burnt) return ['The car is a wreck'];
       if (w.car() !== run.mark) return false;
       run.cargo = run.mark;
+      run.pricedDamage = run.mark.damage;
       return true;
     },
   };
@@ -426,16 +434,21 @@ export function takeCar(spot: Spot, o: { face?: Spot | null; goal: Text; near: T
 // Bring the car you took to a place and stop there. What it pays goes down with the
 // damage the car took on the way.
 export function bringCar(spot: Spot, o: { goal: Text; limit?: number; r?: number; stopover?: boolean }): Step {
+  let fullPay: number;
   return {
     goal: o.goal, limit: o.limit, at: () => spot,
+    begin(run) { fullPay = run.pay; },
     tick: (run, w) => {
       const c = run.mark;
       if (!c || c.burnt) return ['The car is a wreck'];
-      if (w.car() !== c || c.speed > STILL || far(c, spot) > (o.r ?? 15)) return false;
-      if (o.stopover) return true; // Keep the car and assess damage only at delivery.
-      if (!run.steps[run.i].liveDamagePay) {
-        run.pay = Math.round(run.pay * Math.max(0.3, Math.min(1, 1 - c.damage / 120)) / 10) * 10;
+      // Quote the return continuously from the same base, including the arrival frame.
+      if (!o.stopover && !run.steps[run.i].liveDamagePay) {
+        const damage = c.damage - (run.pricedDamage ?? 0);
+        const value = fullPay * Math.max(0.3, 1 - damage / 120);
+        run.pay = damage <= 0 ? fullPay : Math.min(fullPay, Math.round(value / 10) * 10);
       }
+      if (w.car() !== c || c.speed > STILL || far(c, spot) > (o.r ?? 15)) return false;
+      if (o.stopover) return true;
       run.cargo = null;
       return true;
     },
@@ -791,7 +804,7 @@ export class Missions {
       const { def, plan, left } = this.offered!;
       return `<div class="job-from">${esc(t(def.from.name))} · ${t('job offer')}</div>`
         + `<div class="job-text">${esc(say([plan.offer ?? def.offer, plan.vars]))}</div>`
-        + `<div class="job-meta">${t('Pay: about {pay}', { pay: kc(plan.pay + (plan.bonus ?? 0) / 2) })}</div>`
+        + `<div class="job-meta">${t('Pay: about {pay}', { pay: kc(estimatePay(plan)) })}</div>`
         + `<div class="job-keys">${key(t('take the job'))} · ${touch ? `<span class="job-no">${t('Tap here: {what}', { what: t('another one') })}</span>` : padLabels(`<b>K</b> ${t('another one')}`)} · ${Math.ceil(left)} s</div>`;
     }
     const run = this.run;
@@ -824,7 +837,7 @@ export class Missions {
     const { def, plan, left } = this.offered!;
     return `<div class="job-from"><span>${esc(t(def.from.name))} · ${t('job offer')}</span><span>${Math.ceil(left)} s</span></div>`
       + `<div class="job-text">${esc(say([plan.offer ?? def.offer, plan.vars]))}</div>`
-      + `<div class="job-meta">${t('Pay: about {pay}', { pay: kc(plan.pay + (plan.bonus ?? 0) / 2) })}</div>`
+      + `<div class="job-meta">${t('Pay: about {pay}', { pay: kc(estimatePay(plan)) })}</div>`
       + `<div class="job-keys"><span class="job-yes">${padLabels(`<b>J</b> ${t('take the job')}`)}</span><span class="job-no">${padLabels(`<b>K</b> ${t('another one')}`)}</span></div>`
       + `<div class="job-time"><i style="animation-duration:${OFFER}s;animation-delay:${(Math.ceil(left) - OFFER).toFixed(0)}s"></i></div>`;
   }
@@ -835,7 +848,7 @@ export class Missions {
     return {
       state: this.state, id: run?.def.id ?? this.offered?.def.id ?? null,
       step: run ? run.i : -1, steps: run ? run.steps.length : 0, objective: this.objective(),
-      left: run?.deadline !== undefined ? Math.round(run.deadline) : run?.left == null ? null : Math.round(run.left), pay: run ? Math.round(run.pay) : this.offered ? this.offered.plan.pay : 0,
+      left: run?.deadline !== undefined ? Math.round(run.deadline) : run?.left == null ? null : Math.round(run.left), pay: run ? Math.round(run.pay) : this.offered ? estimatePay(this.offered.plan) : 0,
       at: at ? { x: at.x, y: at.y } : null, away: run ? Math.round(run.away) : 0,
       note: this.note?.text ?? null, done: { ...this.progress.done }, failed: this.progress.failed, earned: this.progress.earned,
     };
