@@ -365,14 +365,21 @@ export function surveyedCarriageway(e: { pts: Point2[]; width: number; lanes?: n
 }
 
 // A side's edge along the street with its jumps taken out: a point further than JUMP from
-// the median of the points round it (STEADY either side) takes that median.
+// the line through the points round it (STEADY either side; the median slope between
+// pairs of them and the median offset, so a jump doesn't tilt it) takes that line's value.
+// (Against a line, not their median: where the kerb steadily closes in on OSM's line, as
+// along Vinohradská's link to Legerova, its last points aren't jumps.)
 const STEADY = 6, JUMP = 0.8; // samples, m
 function steady(v: (number | null)[]): (number | null)[] {
+  const median = (w: number[]) => { const o = [...w].sort((a, b) => a - b); return o[o.length >> 1]; };
   return v.map((x, i) => {
     if (x == null) return null;
-    const round = v.slice(Math.max(0, i - STEADY), i + STEADY + 1).filter((y): y is number => y != null).sort((a, b) => a - b);
-    const med = round[round.length >> 1];
-    return Math.abs(x - med) > JUMP ? med : x;
+    const round: [number, number][] = [];
+    for (let j = Math.max(0, i - STEADY); j <= Math.min(v.length - 1, i + STEADY); j++) if (v[j] != null) round.push([j, v[j]!]);
+    const slopes: number[] = [];
+    for (let a = 0; a < round.length; a++) for (let b = a + 1; b < round.length; b++) slopes.push((round[b][1] - round[a][1]) / (round[b][0] - round[a][0]));
+    const k = slopes.length ? median(slopes) : 0, at = median(round.map(([j, y]) => y - k * (j - i)));
+    return Math.abs(x - at) > JUMP ? at : x;
   });
 }
 
