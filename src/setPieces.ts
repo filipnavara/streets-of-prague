@@ -152,7 +152,7 @@ export const setPieces: MissionDef[] = [
   chapter('first-snow', 'The First Snow', lada,
     'Summer tyres. Rear-wheel drive. First snow. Get the coupé downhill from Strahov without a scratch.',
     2, 2300, (w, [a, b]) => [
-      { ...take(w.location('Strahov', 14.3873, 50.0805) ?? a, 'coupe', '#33539a', 'Take the blue coupé at {name}'), limit: undefined },
+      { ...take(w.location('Strahov', 14.385073, 50.082325) ?? a, 'coupe', '#33539a', 'Take the blue coupé at {name}'), limit: undefined },
       begin(fragile(deliver(w.location('Janáčkovo nábřeží', 14.4076, 50.078) ?? b, 'Reach the river at {name}'), 30, 45), run => {
         const car = run.cargo!, original = car.spec, thaw = w.snow();
         car.spec = { ...original, weather: 1.65 };

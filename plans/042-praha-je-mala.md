@@ -100,7 +100,7 @@ completions for story unlocks until a choice needs its own saved state.
 
 - **The Italian Job, Czech Edition** — Three tiny colourful cars, courtyard shortcuts and a moving freight truck rendezvous.
 - **Mind the Gap** — Three stars and a suitcase. Cross town on public transport.
-- **The First Snow** — Deliver a rear-wheel-drive car on summer tyres from Strahov to the river.
+- **The First Snow** — Deliver a rear-wheel-drive car on summer tyres from the Strahov parking lot (50.082325, 14.385073) to the river.
 - **The Presidential Treatment** — Hold convoy formation while criminal friends keep calling.
 - **Moving Day** — Recover fallen furniture or endure the owner's increasingly furious calls.
 
