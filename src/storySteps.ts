@@ -10,6 +10,42 @@ export const developer = { who: 'boss', name: 'Mr Patra' };
 export const film = { who: 'rocker', name: 'The director' };
 export const lada = { who: 'mechanic', name: 'Jarka’s cousin Láďa' };
 
+// Keep each plan's coordinates private. A return trip reuses the same
+// resolved kerb without changing the map, another offer or a tram platform.
+export function streetSteps(places: Spot[], build: (...stops: Spot[]) => Step[]) {
+  const stops = places.map(place => ({ ...place }));
+  const steps = build(...stops);
+  resolveStreetStops(stops, steps);
+  return steps;
+}
+
+// Consult the same point for guidance and arrival. Only named stops move,
+// never a spawned vehicle, walking passenger or fixed set piece.
+function resolveStreetStops(stops: Spot[], steps: Step[]) {
+  const pending = new Set<{ x: number; y: number }>(stops);
+  for (const step of steps) {
+    const at = step.at;
+    if (!at) continue;
+    const resolve = (world: MissionWorld, run: Run) => {
+      const point = at(world, run);
+      if (point && pending.has(point) && apart(point, world.me()) < 180) {
+        const kerb = world.passengerKerb(point.x, point.y);
+        if (kerb && world.loaded(...kerb)) {
+          [point.x, point.y] = kerb;
+          pending.delete(point);
+        }
+      }
+      return point;
+    };
+    step.at = resolve;
+    const tick = step.tick;
+    step.tick = (run, world, dt) => {
+      if (pending.size) resolve(world, run);
+      return tick(run, world, dt);
+    };
+  }
+}
+
 type Script = (w: MissionWorld, stops: Spot[]) => Step[] | Plan | null;
 export function chapter(id: string, title: string, from: Contact, offer: string, count: number, pay: number, script: Script, after: string[] = []): MissionDef {
   const faction = from === jarka || from === lada ? 'pubs' : from === rank ? 'taxis' : from === fofr ? 'couriers' : undefined;
@@ -31,34 +67,7 @@ export function chapter(id: string, title: string, from: Contact, offer: string,
       const result = script(w, stops);
       if (!result) return null;
       const plan = Array.isArray(result) ? { pay, bonus: 200, steps: result } : result;
-      // Named squares and tram stops can be well off the road. Resolve
-      // each shared stop once, using the loaded streets on approach. The
-      // return leg then points to the same kerb. Leave fixed set pieces,
-      // moving actors and exact boarding platforms alone.
-      const pending = new Set(stops);
-      for (const step of plan.steps) {
-        const at = step.at;
-        if (!at) continue;
-        const resolve = (world: MissionWorld, run: Run) => {
-          const point = at(world, run);
-          if (!point) return null;
-          const spot = stops.find(s => s === point);
-          if (spot && pending.has(spot) && apart(spot, world.me()) < 175) {
-            const kerb = world.passengerKerb(spot.x, spot.y);
-            if (kerb && world.loaded(...kerb)) {
-              [spot.x, spot.y] = kerb;
-              pending.delete(spot);
-            } else if (world.loaded(spot.x, spot.y)) pending.delete(spot);
-          }
-          return point;
-        };
-        step.at = resolve;
-        const tick = step.tick;
-        step.tick = (run, world, dt) => {
-          if (pending.size) resolve(world, run);
-          return tick(run, world, dt);
-        };
-      }
+      resolveStreetStops(stops, plan.steps);
       return plan;
     },
   };

@@ -266,21 +266,20 @@ export function handParcel(spot: Spot, pickup: boolean, limit: number): Step {
 }
 
 // Somebody waits at a place for you to stop the car beside them, and gets in.
-export function pickUp(spot: Spot, o: { goal: Text; limit?: number; r?: number; meeting?: () => Spot }): Step {
+export function pickUp(spot: Spot, o: { goal: Text; limit?: number; r?: number }): Step {
   let p: Pedestrian | null = null, stand: Point2 | null = null, boarding = 0;
   return {
-    goal: o.goal, limit: o.limit, at: () => p ?? o.meeting?.() ?? spot,
+    goal: o.goal, limit: o.limit, at: () => p ?? spot,
     tick: (run, w, dt) => {
-      const at = o.meeting?.() ?? spot;
-      const m = w.me(), crowd = w.crowd(), d0 = far(m, at);
+      const m = w.me(), crowd = w.crowd(), d0 = far(m, spot);
       if (p && (!p.kept || !crowd.people.includes(p))) { p = null; boarding = 0; }
       // They are only there while you're near enough to see them.
-      if (d0 > 110 || !w.loaded(at.x, at.y)) {
+      if (d0 > 110 || !w.loaded(spot.x, spot.y)) {
         if (p && d0 > 140) { crowd.retire(p); p = null; }
         return false;
       }
       if (crowd.walk?.edges.length === 0) return false;
-      stand ??= w.standAt(at.x, at.y);
+      stand ??= w.standAt(spot.x, spot.y);
       // Keep the passenger out of crowd redistribution and other groups
       // while the player approaches or the surrounding tiles change.
       if (!p) {
@@ -318,12 +317,12 @@ export function pickUp(spot: Spot, o: { goal: Text; limit?: number; r?: number; 
 }
 
 // Stop at a place with your passenger: they get out on the side where there's room.
-export function dropOff(spot: Spot, o: { goal: Text; limit?: number; r?: number; meeting?: () => Spot }): Step {
+export function dropOff(spot: Spot, o: { goal: Text; limit?: number; r?: number }): Step {
   return {
-    goal: o.goal, limit: o.limit, at: () => o.meeting?.() ?? spot,
+    goal: o.goal, limit: o.limit, at: () => spot,
     tick: (run, w) => {
       const c = w.car();
-      if (!c || c !== run.cargo || c.speed > STILL || far(c, o.meeting?.() ?? spot) > (o.r ?? 14)) return false;
+      if (!c || c !== run.cargo || c.speed > STILL || far(c, spot) > (o.r ?? 14)) return false;
       const lx = -Math.sin(c.h), ly = Math.cos(c.h), off = c.spec.W / 2 + 0.8;
       for (const s of [-1, 1]) {
         const x = c.x + lx * s * off, y = c.y + ly * s * off;

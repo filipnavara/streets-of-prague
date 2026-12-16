@@ -96,10 +96,12 @@ export const encounters: MissionDef[] = [
   chapter('red-light', 'Red Light Rival', stranger, 'Hear that engine? First to the next two gates wins.',
     2, 650, (_, [a, b]) => [race(a, 0), clock(pursued(race(b, 1), 'coupe'), allowance(a, [b], 10, 33))]),
   chapter('last-tram', 'Last Tram Home', stranger, 'My last tram is coming. Catch it and the cash is yours.',
-    1, 850, (w, [a]) => {
+    1, 850, (w, stops) => {
       const tip = findTram(w);
       if (!tip) return null;
-      const p = tip.stops[tip.first];
+      const [a] = stops;
+      const p = { ...tip.stops[tip.first] };
+      stops.push(p); // Only the cab pulls over. Keep the actual platform fixed.
       return [board(a, 'Collect the passenger at {name}'),
         check(unload(p, 'Catch tram {n} at {name}', tip.tram.line.ref), () =>
           !tip.tram.line.trams.includes(tip.tram) || !tip.stops.slice(0, tip.first + 1).some(x => x.halt === tip.tram.halt) ? ['The tram left'] : undefined)];
@@ -112,7 +114,7 @@ export const encounters: MissionDef[] = [
   chapter('billionaire', 'The Drunk Billionaire', stranger, 'Two thousand crowns if you take me across the street for a sausage.',
     2, 2000, (w, [a, b]) => {
       const nearby = w.places().filter(p => apart(a, p) > 45).sort((x, y) => apart(a, x) - apart(a, y))[0] ?? b;
-      return [board(a, 'Collect the billionaire at {name}'), unload(nearby, 'Find the sausage stand at {name}')];
+      return [board(a, 'Collect the billionaire at {name}'), unload(Object.assign(b, nearby), 'Find the sausage stand at {name}')];
     }),
   chapter('film-crew', 'Accidental Extra', film, 'One take. Hold 25–45 km/h, swing round a corner and stop on my cue. You pick the street.',
     0, 700, () => [filmTake()]),

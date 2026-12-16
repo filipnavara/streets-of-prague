@@ -264,19 +264,28 @@ export class Taxis {
     return best;
   }
 
-  // A named square can sit well inside a pedestrian area. Keep a stop near
-  // a lane as mapped. Otherwise meet on the pavement beside the nearest lane.
+  // A named square can sit well inside a pedestrian area. Meet beside the nearest lane.
   meetingPoint(x: number, y: number): [number, number] | null {
     // Old Town Square's centre can be more than 85 m from the first
     // usable lane. Keep looking out to the surrounding streets.
     const stop = this.stopNear(x, y, 165);
     if (!stop) return null;
     const p = stop.edge.path.at(stop.s);
-    if (Math.hypot(p.x-x,p.y-y)<7) return [x,y];
-    const nx=-Math.sin(p.ang), ny=Math.cos(p.ang);
-    const side=(x-p.x)*nx+(y-p.y)*ny >= 0 ? 1 : -1;
-    const offset=side*Math.min(4.5,stop.edge.width*.5+.65);
-    return this.o.standAt(p.x+nx*offset,p.y+ny*offset);
+    // A lane can stream in before its pavement. A walkable point found
+    // across the tile boundary may be too far from the lane to board.
+    const { world } = this.o;
+    const ready = (x: number, y: number) => world.loaded.has(world.keyAt(x, y));
+    if (!ready(p.x, p.y) || !ready(x, y)) return null;
+    const nx = -Math.sin(p.ang), ny = Math.cos(p.ang);
+    const side = (x - p.x) * nx + (y - p.y) * ny >= 0 ? 1 : -1;
+    const offset = side * Math.min(4.5, stop.edge.width * .5 + .65);
+    for (const d of [offset, -offset]) {
+      const sx = p.x + nx * d, sy = p.y + ny * d;
+      if (!ready(sx, sy)) return null;
+      const kerb = this.o.standAt(sx, sy);
+      if (Math.hypot(kerb[0] - p.x, kerb[1] - p.y) <= 8) return kerb;
+    }
+    return null;
   }
 
   // Plan the way to `stop` (or as close to it as the loaded streets go) and set off.

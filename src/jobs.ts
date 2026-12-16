@@ -6,7 +6,8 @@ import { activities, encounters } from './sideJobs.ts';
 import { setPieces } from './setPieces.ts';
 import { tramHeist } from './tramHeist.ts';
 import { t } from './i18n.ts';
-import type { MissionDef, MissionWorld, Plan, Spot } from './missions.ts';
+import { streetSteps } from './storySteps.ts';
+import type { MissionDef, Plan } from './missions.ts';
 
 // The odd jobs: repeatable work made up from the map, each picking its places when it
 // is offered. Everything about a job is here as data (who offers it, what they say,
@@ -35,24 +36,6 @@ const RATES = {
   // Three sights and back where they started: a tourist pays a fixed price.
   tour: { base: 500, perSight: 150, tip: 200, sights: 3, speed: 5, slack: 180 },
 };
-
-// A named stop may be on a tram platform or inside a pedestrian square.
-// Resolve it once the streets load. Keep a private point so navigation and
-// boarding/alighting agree without moving the shared place for other jobs.
-function taxiMeeting(w: MissionWorld, spot: Spot) {
-  const point = { ...spot };
-  let resolved = false;
-  return () => {
-    if (!resolved && apart(w.me(), spot) < 180) {
-      const kerb = w.passengerKerb(spot.x, spot.y);
-      if (kerb && w.loaded(...kerb)) {
-        [point.x, point.y] = kerb;
-        resolved = true;
-      }
-    }
-    return point;
-  };
-}
 
 // Sights a tourist wants to drive past, [name, lon, lat], each from a street a car can
 // use (the Castle and the Old Town Square from the nearest drivable street).
@@ -120,10 +103,10 @@ export const JOBS: MissionDef[] = [
       const d = apart(a, b), limit = allow(d, r.speed, r.slack), pay = tens(r.base + (d * STREETS / 1000) * r.perKm);
       return {
         vars: { from: a.name, to: b.name, min: Math.ceil(limit / 60) }, pay, bonus: tens(pay * r.bonus),
-        steps: [
+        steps: streetSteps([a, b], (a, b) => [
           goTo(a, { goal: ['Pick up the parcel at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 90), carry: '#f2a51a' }),
           goTo(b, { goal: ['Bring the parcel to {name}', { name: b.name }], limit, carry: null }),
-        ],
+        ]),
       };
     },
   },
@@ -146,10 +129,10 @@ export const JOBS: MissionDef[] = [
       const d = apart(a, b);
       return {
         vars: { from: a.name, to: b.name }, pay: tens(r.base + (d * STREETS / 1000) * r.perKm), bonus: r.tip,
-        steps: [
-          pickUp(a, { meeting: taxiMeeting(w, a), goal: ['Pick up your fare at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 60) }),
-          dropOff(b, { meeting: taxiMeeting(w, b), goal: ['Drive your fare to {name}', { name: b.name }], limit: allow(d, r.speed, r.slack) }),
-        ],
+        steps: streetSteps([a, b], (a, b) => [
+          pickUp(a, { goal: ['Pick up your fare at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 60) }),
+          dropOff(b, { goal: ['Drive your fare to {name}', { name: b.name }], limit: allow(d, r.speed, r.slack) }),
+        ]),
       };
     },
   },
@@ -172,10 +155,10 @@ export const JOBS: MissionDef[] = [
       const d = apart(a, b), pay = tens(r.base + (d * STREETS / 1000) * r.perKm);
       return {
         vars: { from: a.name, to: b.name }, pay, bonus: tens(pay * r.bonus),
-        steps: [
+        steps: streetSteps([a, b], (a, b) => [
           pickUp(a, { goal: ['Pick up the patient at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 60) }),
           dropOff(b, { goal: ['Take the patient to {name}', { name: b.name }], limit: allow(d, r.speed, r.slack), r: 30 }),
-        ],
+        ]),
       };
     },
   },
@@ -213,10 +196,10 @@ export const JOBS: MissionDef[] = [
       if (!at) return null;
       return {
         vars: { at: at.name }, pay: r.base, bonus: r.bonus,
-        steps: [putOut(at, {
+        steps: streetSteps([at], (at) => [putOut(at, {
           goal: ['Drive to the fire near {name}', { name: at.name }], near: ['Put the fire out with the water cannon'],
           limit: allow(apart(me, at), r.speed, r.slack),
-        })],
+        })]),
       };
     },
   },
@@ -235,17 +218,16 @@ export const JOBS: MissionDef[] = [
       const a = pick.spot(me, 100, 450);
       const sights = a ? round(a, w.sights(), r.sights, 2600) : [];
       if (!a || sights.length < r.sights) return null;
-      const meeting = taxiMeeting(w, a);
       let d = 0, at: { x: number; y: number } = a;
       for (const s of [...sights, a]) { d += apart(at, s); at = s; }
       return {
         vars: { from: a.name, a: sights[0].name, b: sights[1].name, c: sights[2].name },
         pay: r.base + r.perSight * sights.length, bonus: r.tip,
-        steps: [
-          pickUp(a, { meeting, goal: ['Pick up the tourist at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 90) }),
+        steps: streetSteps([a], (a) => [
+          pickUp(a, { goal: ['Pick up the tourist at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 90) }),
           ...sights.map((s, i) => pass(s, { goal: ['Drive past {name} ({n} of {of})', { name: s.name, n: i + 1, of: sights.length }] })),
-          dropOff(a, { meeting, goal: ['Bring the tourist back to {name}', { name: a.name }], limit: allow(d, r.speed, r.slack) }),
-        ],
+          dropOff(a, { goal: ['Bring the tourist back to {name}', { name: a.name }], limit: allow(d, r.speed, r.slack) }),
+        ]),
       };
     },
   },
@@ -266,7 +248,7 @@ export const JOBS: MissionDef[] = [
       const limit = allow(apart(a, b), 5, 90);
       return {
         vars: { from: a.name, to: b.name }, pay: 900, bonus: 200,
-        steps: [
+        steps: streetSteps([a, b], (a, b) => [
           takeCar(a, { goal: ['Find the silver car near {name}', { name: a.name }], near: ['Get into the marked car'],
             type: 'sedan', paint: '#b8bec4', limit: allow(apart(me, a), 3.5, 120) }),
           bringCar(b, { goal: ['Stop outside the pub at {name}', { name: b.name }], limit, stopover: true }),
@@ -276,7 +258,7 @@ export const JOBS: MissionDef[] = [
           ], ['The Wrong Škoda']),
           lose(2, { goal: ['Lose the police'] }),
           bringCar(a, { goal: ['Put the car back near {name}', { name: a.name }], limit: limit * 2 }),
-        ],
+        ]),
       };
     },
   },
@@ -298,10 +280,10 @@ export const JOBS: MissionDef[] = [
       const d = apart(a, b), pay = tens(r.base + (d * STREETS / 1000) * r.perKm);
       return {
         vars: { from: a.name, to: b.name }, pay, bonus: tens(pay * r.bonus),
-        steps: [
+        steps: streetSteps([a, b], (a, b) => [
           takeCar(a, { goal: ['Find the car near {name}', { name: a.name }], near: ['Get into the marked car'], type: 'sedan', limit: allow(apart(me, a), 3.5, 120) }),
           bringCar(b, { goal: ['Bring the car to the yard at {name}', { name: b.name }], limit: allow(d, r.speed, r.slack) }),
-        ],
+        ]),
       };
     },
   },
@@ -321,10 +303,10 @@ export const JOBS: MissionDef[] = [
       if (!at) return null;
       return {
         vars: { at: at.name }, pay: r.base, bonus: r.bonus,
-        steps: [wreck(at, {
+        steps: streetSteps([at], (at) => [wreck(at, {
           goal: ['Find the debtor’s car near {name}', { name: at.name }], near: ['Wreck the marked car: ram it until it catches fire'],
           type: 'suv', limit: allow(apart(me, at), r.speed, r.slack),
-        })],
+        })]),
       };
     },
   },
@@ -344,11 +326,11 @@ export const JOBS: MissionDef[] = [
       if (!a || !b) return null;
       return {
         vars: { from: a.name, to: b.name }, pay: r.base + r.perStar * r.stars, bonus: r.bonus,
-        steps: [
+        steps: streetSteps([a, b], (a, b) => [
           pickUp(a, { goal: ['Pick up Venca at {name}', { name: a.name }], limit: allow(apart(me, a), r.speed, 60) }),
           lose(r.stars, { goal: ['Lose the police'] }),
           dropOff(b, { goal: ['Drop Venca at {name}', { name: b.name }], limit: allow(apart(a, b), r.speed, r.slack) }),
-        ],
+        ]),
       };
     },
   },
