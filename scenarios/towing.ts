@@ -13,8 +13,8 @@ export default {
       Object.assign(c,{x:p.x+along*Math.cos(p.h),y:p.y+along*Math.sin(p.h),h:p.h,vx:0,vy:0,w:0});
     };
     const key=()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyY',bubbles:true}));
-    const visit=async(s:{x:number;y:number})=>{
-      const [lon,lat]=dev.toLonLat(s.x+12,s.y+3);
+    const visit=async(s:{x:number;y:number},east=12)=>{
+      const [lon,lat]=dev.toLonLat(s.x+east,s.y+3);
       await t.go([lat,lon]);
       t.stand([lat,lon]);
       t.empty();
@@ -24,8 +24,10 @@ export default {
     t.time('14:00');
     t.weather('clear');
     const [z,l]=u.yards, site=u.wrecks[2];
-    await visit(z);
+    await visit(z,7);
     t.check('Kundratka has a stationary truck',!!z.car && z.car.speed<.2);
+    const [truckLon,truckLat]=dev.toLonLat(z.car!.x,z.car!.y);
+    t.check('Kundratka truck is inside the yard',Math.abs(truckLon-14.483017)<.00001 && Math.abs(truckLat-50.113882)<.000008);
     await visit(l);
     const c=l.car!;
     t.check('Pátkova has a stationary truck',!!c && c.speed<.2);
@@ -75,10 +77,12 @@ export default {
     await t.onFoot();
     t.check('dispatch records only the completed recovery',t.job().done.towing===1 && t.job().earned===site.fee);
     // The second truck uses its own approach, controls and bed animation.
-    await visit(z);
+    await visit(z,7);
     const rollback=z.car!;
     t.check('Kundratka supplies a winch and Pátkova a crane',u.winch(rollback) && !l.winch);
     await t.enter(rollback);
+    await t.wait(3,{move:1});
+    t.check('winch truck can drive straight out of the yard',rollback.y-z.y>15 && rollback.damage===0);
     const other=u.wrecks[0];
     const remaining=new Set([t.pressJ().pay,t.pressK().pay,t.pressK().pay]);
     t.check('K skips the delivered car',remaining.size===3 && !remaining.has(site.fee));
