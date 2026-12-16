@@ -1966,6 +1966,35 @@ The metro ride uses its overhead cutaway camera.
   gamepad's axes and pressed buttons. Run any small listener that prints POST bodies, and
   pass the port through with `adb reverse tcp:<port> tcp:<port>`.
 
+### Towing in free roam
+
+Open the map with N and zoom out to find the gold **TOW** buttons. Pick a
+[municipal tow yard](https://www.sshmp.cz/stranky/odtahova-parkoviste) and
+enter the yellow recovery truck with E. No story progress is required.
+
+Press **J** for the nearest available wreck. Dispatch also offers a job
+automatically after a few seconds in the cab. **K** cycles through the
+remaining wrecks, and **J** accepts the one shown. On touch, use the same
+offer card as for a taxi fare. You can also select an orange payout on
+the map to preview that wreck. Each offer gives the street, district,
+distance, equipment and pay.
+
+Once you accept, follow the job marker. Press **J** twice to give up.
+Use **Y** or tap the HUD action for the truck equipment.
+
+- **Crane** at Pátkova, Jankovcova, Lublaňská, Motol and Chodov. Park
+  parallel, 3–5 m away, with the bed alongside the wreck. Press Y to
+  deploy stabilisers and wheel slings. Press again to lift and stow.
+- **Winch** at Kundratka, Těšnov, Jinonice, Dubeč and Písnice. Line up
+  directly ahead of the wreck, leaving about 5 m between bumpers. Press
+  Y to tilt the bed and attach the cable. Press again to winch it aboard.
+
+The truck stays parked while the equipment is deployed. Follow the
+directions or choose another yard. Stop at the green bay and press Y
+to unload. Collect 700–1,250 Kč after the car is off the truck.
+Each site takes ten minutes of play to restock. Saves retain the truck and earnings. Loads and cooldowns
+last for the current session.
+
 ## How it works
 
 The [findings for optimisation plans 007–012](optimisation-findings-007-012.md)

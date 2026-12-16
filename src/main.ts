@@ -1,3 +1,5 @@
+import { Towing } from './towing.ts';
+import { TowView } from './towView.ts';
 // (First: it sets every texture's filtering, so it must come before any texture is made.)
 import './textureQuality.ts';
 import { StartPreparation, StartupTiming } from './startup.ts';
@@ -156,7 +158,7 @@ import { getLang, onLang, t, tHtml, tn, translatePage } from './i18n.ts';
 const BACKDROP = '#2a2622';
 const VEHICLE_NAMES: Record<string, string> = {
   van: 'Van', taxi: 'Taxi', police: 'Police car', bike: 'Bicycle', moto: 'Motorbike',
-  truck: 'Lorry', artic: 'Articulated lorry', bus: 'Bus', minibus: 'Minibus', fire: 'Fire engine', garbage: 'Dustcart',
+  truck: 'Lorry', recovery: 'Recovery truck', artic: 'Articulated lorry', bus: 'Bus', minibus: 'Minibus', fire: 'Fire engine', garbage: 'Dustcart',
 };
 import { haptic, hapticCrash, hapticBlast } from './haptics.ts';
 import { tunnelHole } from './tunnelView.ts';
@@ -595,7 +597,8 @@ async function main() {
   const TOW_AFTER = 60; // s
   let restingStale = true; // see syncResting
   // (The map's parked cars stand clear of each other: no need to look them over.)
-  world.onCars = (cars) => { for (const c of cars) { c.settled = true; loose.push(c); tileCars.add(c); } restingStale = true; };
+  let towing:Towing;
+  world.onCars = (cars) => { for (const c of cars) { if(towing?.reserved(c)) continue; c.settled = true; loose.push(c); tileCars.add(c); } restingStale = true; };
   world.onDrop = (tile) => {
     const gone = new Set(tile.cars.filter((c) => c.mode === 'loose'));
     for (let i = loose.length - 1; i >= 0; i--) if (gone.has(loose[i])) { tileCars.delete(loose[i]); loose.splice(i, 1); }
@@ -1589,7 +1592,7 @@ async function main() {
     }
     let best = null, bestD = Infinity;
     for (const c of allCars()) {
-      if (c.burnt || c.overturned || apartOnFoot(c) || (only && c !== only)) continue;
+      if (c.burnt || c.overturned || towing.isWreck(c) || apartOnFoot(c) || (only && c !== only)) continue;
       const d = c.gap(walker.x, walker.y);
       if (d < bestD) { bestD = d; best = c; }
     }
@@ -1913,7 +1916,7 @@ async function main() {
     const [lon, lat] = dev.toLonLat(who.x, who.y);
     return {
       v: 2, area: AREA, at: Date.now(), lat, lon, heading: ((((90 - (who.h * 180) / Math.PI) % 360) + 360) % 360), street,
-      car: c ? { type: c.type, paint: c.paint, box: c.courier, variant: c.modelName, damage: c.damage, radio: c.radio, broken: c.broken, blows: c.blows.map((b) => ({ ...b })), ram: c.ram } : null,
+      car: c ? { towHome: towing.yards.find(y=>y.car===c)?.street, type: c.type, paint: c.paint, box: c.courier, variant: c.modelName, damage: c.damage, radio: c.radio, broken: c.broken, blows: c.blows.map((b) => ({ ...b })), ram: c.ram } : null,
       money: wallet.balance, ticket: wallet.held, health: health.value, heat: police.heat,
       clock: clock.t, season: season.day, weather: { kind: weather.kind, fixed: weather.fixed },
       jobs: structuredClone(missions.progress), rep: repute.saved,
@@ -1962,6 +1965,7 @@ async function main() {
     police.heat = Math.max(0, Math.min(40, s.heat));
     if (!s.car || !Object.hasOwn(TYPES, s.car.type)) return;
     const car = new Car(s.car.type, seeded, x, y, h, s.car.paint, s.car.box);
+    towing.restore(car,s.car.towHome);
     if (s.car.variant) car.setVariant(s.car.variant);
     car.damage = s.car.damage;
     car.radio = s.car.radio;
@@ -2044,6 +2048,8 @@ async function main() {
   const onFootAtStreetLevel = () => !inCar && !inHeli && !ride.on && !passenger() && !metro.active && !boats.me && !funicular.me && !ferries.me &&
     !walker.flight && !walker.onRoof && !walker.level && walker.down <= 0 && walker.z + walker.perch < 1 && inspector.phase !== 'decide' && !getIn.active && !dialog.active && !arrest.active && wastedT <= 0;
   const canBuyAtMachine = () => onFootAtStreetLevel() && !wallet.hasTicket(clock.t) && world.atTicketMachine(walker.x, walker.y);
+  towing = new Towing((lon,lat)=>dev.toLocal(lon,lat),inMap(14.447886,50.115384),loose,()=>{restingStale=true;},
+    (x,y)=>grid.at(x,y)===0 && !world.waterAt(x,y),()=>satnav.pick(null));
   const missions = new Missions({
     courierWalk: () => (testkit ? cameraChoice.get() : initialView(params)) === 'first' && onFootAtStreetLevel()
       ? courierWalk(footpaths, walker, (x, y) => names.at(x, y, 35), seeded) : null,
@@ -2080,7 +2086,7 @@ async function main() {
     hospitals: () => hospitals,
     get fires() { return fires; },
     wallet, dialog, banner: (text, alert) => showBanner(text, alert), rng: seeded,
-  }, JOBS);
+  }, [...JOBS,towing.job]);
   missions.auto = !params.has('go'); // test runs get no offers they didn't ask for
   missions.allowed = (d) => !d.faction || d.minRep === undefined || repute.of(d.faction) >= d.minRep;
   missions.onDone = (d) => { if (d.faction && d.rep) repute.add(d.faction, d.rep); telemetry.did('finished a job'); };
@@ -2090,6 +2096,15 @@ async function main() {
   // Directions: to a spot picked on the map, or else to the job's (src/satnav.ts).
   const satnav = new Satnav(scene, drive, (x, y, r) => edgesNear(x, y, r), (x, y, level) => world.surfaceAt(x, y, level),
     new Marker(scene, camera, $('navmark'), (x, y) => ground(x, y), '#6cc4ff'), (text) => showBanner(text), footpaths);
+  for(let i=loose.length-1;i>=0;i--) if(tileCars.has(loose[i]) && towing.reserved(loose[i])) loose.splice(i,1);
+  const towView = new TowView(scene,(x,y)=>ground(x,y),towing);
+  const towButton = $('tow-action') as HTMLButtonElement;
+  const towKey = towButton.querySelector('b')!;
+  const towText = towButton.querySelector('span')!;
+  const canTow = () => missions.run?.def===towing.job && missions.run.cargo===inCar
+    && !mapOpen() && !settingsPanel.open && !dialog.active && !arrest.active && frozen<=0;
+  const towAction = () => { if(canTow()) towing.action(inCar,true); };
+  towButton.onclick=towAction;
   assist.prefer = (e) => satnav.next(e);
   const blinkers = new Blinkers(scene); // the indicators before the directions' turns
   // The map of where to drive; the game waits while it's up.
@@ -2100,6 +2115,15 @@ async function main() {
     const goal = satnav.goal, at = goal ? dev.toLonLat(goal.x, goal.y) : null;
     const walking = !!streetEyes()?.onFoot;
     const spot = await pickSpot(document.body, {
+      wrecks: towing.isTruck(inCar) && !missions.run ? towing.available().map(w=>{
+        const {x,y}=w.car??w;
+        const [lon,lat]=dev.toLonLat(x,y);
+        return {lon,lat,name:w.street+' · '+kc(w.fee),fee:w.fee,street:w.street};
+      }) : undefined,
+      yards: towing.yards.map(y=>{
+        const [lon,lat]=dev.toLonLat(y.x,y.y);
+        return {lon,lat,name:towing.yardName(y),equipment:towing.equipment(y)};
+      }),
       title: t(walking ? 'Where do you want to walk?' : 'Where do you want to drive?'), go: t(walking ? 'Walk here' : 'Drive here'),
       hint: t(walking ? 'Click or tap where you want to walk.' : 'Click or tap a street where you want to go.'),
       current: goal && at ? { lon: at[0], lat: at[1], name: goal.name } : null,
@@ -2108,7 +2132,13 @@ async function main() {
     if (spot === 'stop') satnav.pick(null);
     else if (spot) {
       const [x, y] = dev.toLocal(spot.lon, spot.lat);
-      satnav.pick({ x, y, name: spot.name });
+      const goal = { x, y, name: spot.name };
+      if ('street' in spot && typeof spot.street==='string') {
+        const plan=towing.plan(inCar,spot.street);
+        if(plan) missions.propose(towing.job,false,plan);
+        return;
+      }
+      satnav.pick(goal);
       telemetry.did(walking ? 'picked a place to walk to' : 'picked a place to drive to');
     }
   };
@@ -2153,6 +2183,7 @@ async function main() {
     if (e.code === 'Escape') { if (!e.repeat && !settingsPanel.open) settingsPanel.show(); e.preventDefault(); return; }
     if (e.code === 'KeyN' && !e.repeat) { void openMap(); e.preventDefault(); return; }
     if (taxi.key(e.code, !inCar && !inHeli && !ride.on && !boats.me && !funicular.me && !ferries.me)) { e.preventDefault(); return; }
+    if (!e.repeat && e.code === 'KeyY' && towing.isTruck(inCar)) { towAction(); e.preventDefault(); return; }
     if (!e.repeat && taxi.state !== 'menu' && missions.key(e.code)) { e.preventDefault(); return; }
     if (keymap[e.code]) { input[keymap[e.code]] = true; e.preventDefault(); }
     if (e.shiftKey) input.run = true;
@@ -2370,7 +2401,7 @@ async function main() {
   const brigade: Brigade = new Brigade({
     scene, police, grid, fires, kit, height: ground, rng: seeded, edgesNear, offscreen, viewRadius,
     bodyAt: (x, y, r, skip) => police.bodyAt(x, y, r, skip),
-    reserved: (c) => missions.owns(c),
+    reserved: (c) => missions.owns(c) || towing.owns(c),
   });
   const ambulances: Ambulances = new Ambulances({
     scene, police, grid, kit, height: ground, rng: seeded, edgesNear, offscreen, viewRadius,
@@ -2626,7 +2657,7 @@ async function main() {
       inCar.touchDriving = touch.active;
       const upright = !car.roll && !car.physics?.tipped;
       // (A bus stands still while its doors are open, and until they've shut.)
-      const doorsOpen = stopWaiting.doorsOpen(inCar) || (isBus(inCar) && !!inCar.door && inCar.door[2] + inCar.door[3] > 0.02);
+      const doorsOpen = towing.locked(inCar) || stopWaiting.doorsOpen(inCar) || (isBus(inCar) && !!inCar.door && inCar.door[2] + inCar.door[3] > 0.02);
       const hit = car.update(dt, { throttle: doorsOpen ? 0 : ctl.move, steer, handbrake: doorsOpen || ctl.brake, cap }, grid, handling);
       // Rolling over (rollover.ts, or physicalHandling.ts): each landing on a new corner
       // knocks you about.
@@ -2703,6 +2734,7 @@ async function main() {
       }
     }
 
+    towing.update(dt,inCar || inHeli || walker,inCar);
     const movers = moverList;
     movers.length = 0;
     // A car that has just stopped, or was just put down, takes one more step (out of any
@@ -3184,6 +3216,7 @@ async function main() {
       for (let i = loose.length - 1; i >= 0; i--) {
         const c = loose[i];
         const d = Math.hypot(c.x - px(), c.y - py());
+        if (towing.owns(c)) continue;
         if (!tileCars.has(c) && d > 600) { loose.splice(i, 1); continue; }
         // A wreck, or a car somebody left in the street, is towed once it has stood out of
         // sight for a minute, so it doesn't block the traffic for good.
@@ -3621,7 +3654,9 @@ async function main() {
       for (const r of ambulances.rigs) see(r.car);
     }
     VR_SEAT.car = vr?.active ? inCar : null; VR_SEAT.frames++;
+    if(towing.load?.car && towing.truck && drawn.includes(towing.truck)) drawn.push(towing.load.car);
     carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
+    towView.update(carPool,px(),py(),world.terrainRevision);
     refuse.render(carPool);
     blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null, carPool);
     skids.update(dt * scale, drawn, ground);
@@ -4050,7 +4085,7 @@ async function main() {
     const station = streetLevel && !inCar && !inHeli && !ride.on && !metro.active ? metro.near(walker.x, walker.y) : null;
     const gap = (c: Car) => c.gap(walker.x, walker.y);
     const enterable = streetLevel && !inCar && !inHeli && !ride.on
-      ? [...carsNear(walker.x, walker.y, 5)].filter((c) => gap(c) < 1.8 && !c.burnt && !c.overturned && !apartOnFoot(c)).sort((a, b) => gap(a) - gap(b))[0]
+      ? [...carsNear(walker.x, walker.y, 5)].filter((c) => gap(c) < 1.8 && !c.burnt && !c.overturned && !towing.isWreck(c) && !apartOnFoot(c)).sort((a, b) => gap(a) - gap(b))[0]
       : undefined;
     const boat = !inCar && !inHeli && !ride.on && !boats.me ? boats.near(walker.x, walker.y, world.groundFor(walker, walker.x, walker.y) + walker.z + walker.perch) : null;
     const onFoot = streetLevel && !inCar && !inHeli && !ride.on && !metro.active && !boats.me && !passenger();
@@ -4230,6 +4265,14 @@ async function main() {
 
     // Work: the offer or the objective in its card, and the marker where the job wants you.
     // (An offer is a card of its own at the bottom of the screen, except on a touch screen.)
+    const towPrompt = canTow() ? towing.action(inCar) : '';
+    if (towButton.hidden !== !towPrompt) towButton.hidden = !towPrompt;
+    if (towPrompt) {
+      if (towButton.disabled !== !towing.canAct) towButton.disabled = !towing.canAct;
+      const hideKey = touch.active || !towing.canAct;
+      if (towKey.hidden !== hideKey) towKey.hidden = hideKey;
+      if (towText.textContent !== towPrompt) towText.textContent = towPrompt;
+    }
     const offer = metro.active || touch.active ? '' : missions.offerCard();
     show('offer', offer, 'html');
     const jobCard = metro.active || offer ? '' : missions.card(touch.active);
@@ -4245,6 +4288,11 @@ async function main() {
     if (shown.navOn !== (navCard ? 1 : 0)) { shown.navOn = navCard ? 1 : 0; $('nav').hidden = !navCard; }
     const goTo = satnav.target, meNow = inCar || inHeli || walker;
     const dots = police.cars.map((p) => ({ x: p.car.x, y: p.car.y, colour: '#5b8cff' }));
+    for(const y of towing.yards) dots.push({x:y.x,y:y.y,colour:'#ffbf40'});
+    if(towing.isTruck(inCar) && !missions.run) for(const w of towing.available()) {
+      const {x,y}=w.car??w;
+      dots.push({x,y,colour:'#f27951'});
+    }
     if (wanted_ && goTo && !goTo.job) dots.push({ x: wanted_.x, y: wanted_.y, colour: '#5ee6a8' });
     minimap.update(dt, minimapOn() && !vr?.active && !metro.active && !mapOpen(), { x: meNow.x, y: meNow.y, h: meNow.h }, satnav.drawn(),
       goTo ? { x: goTo.x, y: goTo.y, colour: goTo.job ? '#5ee6a8' : '#6cc4ff' } : null, dots);
@@ -4338,7 +4386,7 @@ async function main() {
     get heli() { return inHeli; },
     choppers, addChopper, crashCam,
     teleport: (x: number, y: number) => { (inCar || inHeli || walker).x = x; (inCar || inHeli || walker).y = y; camPos.set(x, 0, -y); },
-    enterOrExit, teleportTo, dev, touch, dialog, missions, repute,
+    enterOrExit, teleportTo, dev, touch, dialog, missions, repute, towing, capture,
     // One step of the world with these controls (for tests, and while the tab is hidden).
     simulate: (dt: number, ctl: Partial<Controls> = {}) => simulate(dt, { move: 0, turn: 0, run: false, brake: false, jump: false, aim: null, ...ctl }),
     view: (z: number) => { zoom = z; height = (inCar ? CAR_CAMERA_HEIGHT : WALK_CAMERA_HEIGHT) * z; },

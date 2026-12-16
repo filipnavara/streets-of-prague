@@ -36,7 +36,7 @@ export const say = ([en, vars]: Text) => {
 export interface Spot { name: string; x: number; y: number }
 
 // What you have to be driving for a job ('tram': one you've taken over).
-export type Vehicle = 'taxi' | 'fire' | 'ambulance' | 'tram';
+export type Vehicle = 'recovery' | 'taxi' | 'fire' | 'ambulance' | 'tram';
 
 // The game, as far as a mission needs it (main.ts hands this in).
 export interface MissionWorld {
@@ -104,7 +104,11 @@ export interface Step {
   end?: (run: Run, w: MissionWorld) => void;
 }
 
-export interface Plan { offer?: string; brief?: string[]; steps: Step[]; pay: number; bonus?: number; vars?: Record<string, string | number> }
+export interface Plan {
+  // A dispatch with several destinations can cycle within the same job.
+  nextOffer?: () => Plan | null;
+  valid?: (w: MissionWorld) => boolean;
+  offer?: string; brief?: string[]; steps: Step[]; pay: number; bonus?: number; vars?: Record<string, string | number> }
 
 export interface Contact { who: string; name: string }
 
@@ -479,7 +483,7 @@ export class Missions {
   vehicle(): Vehicle | null {
     if (this.w.tram()) return 'tram';
     const type = this.w.car()?.type;
-    return type === 'taxi' || type === 'fire' || type === 'ambulance' ? type : null;
+    return type === 'recovery' || type === 'taxi' || type === 'fire' || type === 'ambulance' ? type : null;
   }
 
   owns(c: Car) { return !!this.run?.owned.has(c); }
@@ -487,9 +491,9 @@ export class Missions {
   private say(text: Text, good = false) { this.note = { text: say(text), good, t: NOTE }; }
 
   // Puts a job on the phone. False when there's nowhere to do it from here.
-  propose(def: MissionDef, quiet = false) {
+  propose(def: MissionDef, quiet = false, selected?: Plan) {
     if (this.state === 'on') return false;
-    const plan = this.allowed(def) ? def.plan(this.w, this.pick) : null;
+    const plan = this.allowed(def) ? selected ?? def.plan(this.w, this.pick) : null;
     if (!plan) {
       if (!quiet) this.say(['No work around here right now']);
       return false;
@@ -511,13 +515,13 @@ export class Missions {
   accept() {
     const o = this.offered;
     if (!o) return false;
-    this.start(o.def, o.plan);
+    if (!this.start(o.def, o.plan)) { this.stop(); return false; }
     return true;
   }
 
   // Starts a mission (straight away, for ?mission= and tests; `brief` false skips the talk).
   start(def: MissionDef, plan = def.plan(this.w, this.pick), brief = true) {
-    if (!plan) return false;
+    if (!plan || plan.valid?.(this.w) === false) return false;
     this.stop();
     const steps = [...plan.steps];
     const briefing = plan.brief ?? def.brief;
@@ -589,9 +593,12 @@ export class Missions {
   // Turns the offer down and gets the next one at once, so there is no waiting for the old one to run out.
   decline() {
     if (this.state !== 'offer') return false;
+    const current = this.offered!;
+    const next = current.plan.nextOffer?.();
     this.offered = null;
     this.state = 'idle';
-    this.ask();
+    if (next) this.propose(current.def, false, next);
+    else this.ask();
     return true;
   }
 
@@ -618,7 +625,7 @@ export class Missions {
     if (this.state === 'offer') {
       const o = this.offered!;
       // An offer for a vehicle goes when you leave it.
-      if ((o.left -= dt) <= 0 || (o.def.needs && o.def.needs !== veh)) { this.offered = null; this.state = 'idle'; }
+      if (o.plan.valid?.(w) === false || (o.left -= dt) <= 0 || (o.def.needs && o.def.needs !== veh)) { this.offered = null; this.state = 'idle'; }
       return;
     }
     if (this.state === 'idle') {

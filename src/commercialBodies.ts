@@ -419,7 +419,8 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
   const cab = L - (artic ? 2.65 : 1.96), top = artic ? 3.15 : 2.76;
   const frontAxle = L - 1.1, bodyFront = cab - (artic ? 0.92 : 0.40);
   const cargoFloor = 1.13, roof = S.H, bodyWidth = W - 0.04;
-  const coldChain = artic ? null : letteringGeometry(['POLÁR'], 0.048);
+  const recovery = type === 'recovery';
+  const coldChain = artic || recovery ? null : letteringGeometry(['POLÁR'], 0.048);
   box(dark, -L + 0.07, artic ? bodyFront : cab, 0.66, cargoFloor, W - 0.85);
   box(dark, artic ? cab - 2.5 : cab - 0.5, L - 0.04, 0.43, 0.92, W - 0.64);
   if (street) lorryCab(builder, L, cab, W, artic);
@@ -441,71 +442,86 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
     box('#e8e7db', L + 0.064, L + 0.078, 0.46, 0.60, 0.53);
   }
 
-  // The reefer has smooth insulated panels; the semitrailer has a flexible
-  // curtain with shallow vertical folds between the tension buckles.
-  box('#dedfd9', -L, bodyFront, cargoFloor, roof, bodyWidth - (artic ? 0.13 : 0));
-  if (artic) {
-    const folds = 14, pitch = (bodyFront + L - 0.22) / folds;
-    for (const side of [-1, 1]) {
-      const edge = side * (bodyWidth / 2 - 0.048);
-      // Each strap pulls the hem in; the fabric bellies out between straps.
-      // The folds die away where the curtain hangs from the straight top rail.
-      const fabric: number[] = [], indices: number[] = [];
-      for (let column = 0; column <= folds * 4; column++) {
-        const u = column / 4, x = -L + 0.10 + u * pitch;
-        const swell = Math.sin((u % 1) * Math.PI);
-        for (const [y, bulge] of [[cargoFloor + 0.13 - 0.055 * swell, 0.042],
-          [cargoFloor + 0.55, 0.097], [roof - 0.49, 0.035], [roof - 0.08, 0.012]]) {
-          const tension = street ? .57 + .16 * Math.sin(u * 3.2) + .21 * Math.sin(u * .97 + y) : 1;
-          const skew = street ? Math.sin(u * 2.8 + y * .92) * .064 * Math.min(1, roof - y) * swell : 0;
-          fabric.push(x + skew, y, edge + side * bulge * swell * tension);
-        }
-        if (column === 0) continue;
-        for (let row = 0; row < 3; row++) {
-          const a = (column - 1) * 4 + row;
-          if (side > 0) indices.push(a, a + 4, a + 5, a, a + 5, a + 1);
-          else indices.push(a, a + 5, a + 4, a, a + 1, a + 5);
-        }
+  if (recovery) {
+    for(const side of [-1,1]) {
+      const z=side*1.04;
+      box(paint,-1.82,1.73,.42,1.06,.34,z);
+      for(const x of [-1.76,-.62,.52]) {
+        box('#dfaa12',x,x+1.1,.48,1.02,.04,side*1.22);
+        box(dark,x+.46,x+.64,.87,.94,.045,side*1.25);
       }
-      const cloth = new THREE.BufferGeometry();
-      cloth.setAttribute('position', new THREE.Float32BufferAttribute(fabric, 3));
-      cloth.setIndex(indices);
-      cloth.computeVertexNormals();
-      add(cloth, '#416883', 0, 0, 0);
-      for (let i = 0; i < folds; i++) {
-        const x = -L + 0.10 + i * pitch;
-        if (street) {
-          const z = side * bodyWidth / 2;
-          sideStrip(add, dark, x - .033, x + .033, 1.22, 1.57, z);
-          sideStrip(add, alloy, x - .049, x + .049, 1.28, 1.36, z + side * .019);
-          sideStrip(add, '#44484a', x - .021, x + .021, 1.149, 1.335, z + side * .037);
-          box('#bac0c1', x - .041, x + .041, 1.133, 1.178, .052, z + side * .035);
-        } else {
-          box(dark, x - 0.033, x + 0.033, 1.22, 1.57, 0.032, side * bodyWidth / 2);
-          box(alloy, x - 0.049, x + 0.049, 1.28, 1.36, 0.041, side * bodyWidth / 2);
-        }
-      }
+      box(alloy,-3.96,-3.28,.53,1.05,.48,z*.93);
+      box(TAIL_LAMP,-L-.07,-L+.04,.80,1.01,.30,side*.95);
+      box('#ffa000',L-1.11,L-.69,2.95,3.16,.33,side*.86);
     }
-    for (let x = -L + 1.20; x < bodyFront - 0.28; x += 1.38) {
-      box('#cbcdc7', x, x + 0.052, roof - 0.004, roof + 0.012, bodyWidth - 0.17);
-    }
-    // Tractor catwalk and turntable, visible through the gap ahead of the curtain.
-    box('#7d8384', bodyFront - 0.15, cab, 0.94, 1.01, W - 0.58);
-    add(new THREE.CylinderGeometry(0.50, 0.50, 0.09, 12), dark, bodyFront - 0.26, 1.06, 0);
+    box(dark,L-1.16,L-.65,2.88,2.97,2.16);
   } else {
-    rounded('#e8e9df', bodyFront - 0.18, bodyFront + 0.39, roof - 0.71, roof - 0.03, W - 0.44, 0.12, 0.07);
-    if (street) {
-      box('#33393a', bodyFront + .391, bodyFront + .408, roof - .588, roof - .138, W - .71);
-      for (let i = 0; i < 6; i++) add(new THREE.BoxGeometry(.061, .031, W-.77).rotateZ(-.354), '#bbc1bc',
-        bodyFront + .41, roof - .55 + i * .074, 0);
-    } else for (let i = 0; i < 5; i++) box(dark, bodyFront + 0.38, bodyFront + 0.40, roof - 0.54 + i * 0.075,
-      roof - 0.50 + i * 0.075, W - 0.76);
-    // Paired condenser fans inside the shallow roof housing.
-    rounded('#d4d8d4', bodyFront - 0.99, bodyFront - 0.01, roof, roof + 0.12, 1.65, 0.09, 0.04);
-    for (const z of [-0.40, 0.40]) {
-      add(new THREE.CylinderGeometry(0.29, 0.29, 0.024, 16), dark, bodyFront - 0.52, roof + 0.12, z);
-      for (let i = 0; i < 3; i++) {
-        add(new THREE.BoxGeometry(0.54, 0.025, 0.033).rotateY(i * Math.PI / 3), alloy, bodyFront - 0.52, roof + 0.14, z);
+    // The reefer has smooth insulated panels; the semitrailer has a flexible
+    // curtain with shallow vertical folds between the tension buckles.
+    box('#dedfd9', -L, bodyFront, cargoFloor, roof, bodyWidth - (artic ? 0.13 : 0));
+    if (artic) {
+      const folds = 14, pitch = (bodyFront + L - 0.22) / folds;
+      for (const side of [-1, 1]) {
+        const edge = side * (bodyWidth / 2 - 0.048);
+        // Each strap pulls the hem in; the fabric bellies out between straps.
+        // The folds die away where the curtain hangs from the straight top rail.
+        const fabric: number[] = [], indices: number[] = [];
+        for (let column = 0; column <= folds * 4; column++) {
+          const u = column / 4, x = -L + 0.10 + u * pitch;
+          const swell = Math.sin((u % 1) * Math.PI);
+          for (const [y, bulge] of [[cargoFloor + 0.13 - 0.055 * swell, 0.042],
+            [cargoFloor + 0.55, 0.097], [roof - 0.49, 0.035], [roof - 0.08, 0.012]]) {
+            const tension = street ? .57 + .16 * Math.sin(u * 3.2) + .21 * Math.sin(u * .97 + y) : 1;
+            const skew = street ? Math.sin(u * 2.8 + y * .92) * .064 * Math.min(1, roof - y) * swell : 0;
+            fabric.push(x + skew, y, edge + side * bulge * swell * tension);
+          }
+          if (column === 0) continue;
+          for (let row = 0; row < 3; row++) {
+            const a = (column - 1) * 4 + row;
+            if (side > 0) indices.push(a, a + 4, a + 5, a, a + 5, a + 1);
+            else indices.push(a, a + 5, a + 4, a, a + 1, a + 5);
+          }
+        }
+        const cloth = new THREE.BufferGeometry();
+        cloth.setAttribute('position', new THREE.Float32BufferAttribute(fabric, 3));
+        cloth.setIndex(indices);
+        cloth.computeVertexNormals();
+        add(cloth, '#416883', 0, 0, 0);
+        for (let i = 0; i < folds; i++) {
+          const x = -L + 0.10 + i * pitch;
+          if (street) {
+            const z = side * bodyWidth / 2;
+            sideStrip(add, dark, x - .033, x + .033, 1.22, 1.57, z);
+            sideStrip(add, alloy, x - .049, x + .049, 1.28, 1.36, z + side * .019);
+            sideStrip(add, '#44484a', x - .021, x + .021, 1.149, 1.335, z + side * .037);
+            box('#bac0c1', x - .041, x + .041, 1.133, 1.178, .052, z + side * .035);
+          } else {
+            box(dark, x - 0.033, x + 0.033, 1.22, 1.57, 0.032, side * bodyWidth / 2);
+            box(alloy, x - 0.049, x + 0.049, 1.28, 1.36, 0.041, side * bodyWidth / 2);
+          }
+        }
+      }
+      for (let x = -L + 1.20; x < bodyFront - 0.28; x += 1.38) {
+        box('#cbcdc7', x, x + 0.052, roof - 0.004, roof + 0.012, bodyWidth - 0.17);
+      }
+      // Tractor catwalk and turntable, visible through the gap ahead of the curtain.
+      box('#7d8384', bodyFront - 0.15, cab, 0.94, 1.01, W - 0.58);
+      add(new THREE.CylinderGeometry(0.50, 0.50, 0.09, 12), dark, bodyFront - 0.26, 1.06, 0);
+    } else {
+      rounded('#e8e9df', bodyFront - 0.18, bodyFront + 0.39, roof - 0.71, roof - 0.03, W - 0.44, 0.12, 0.07);
+      if (street) {
+        box('#33393a', bodyFront + .391, bodyFront + .408, roof - .588, roof - .138, W - .71);
+        for (let i = 0; i < 6; i++) add(new THREE.BoxGeometry(.061, .031, W-.77).rotateZ(-.354), '#bbc1bc',
+          bodyFront + .41, roof - .55 + i * .074, 0);
+      } else for (let i = 0; i < 5; i++) box(dark, bodyFront + 0.38, bodyFront + 0.40, roof - 0.54 + i * 0.075,
+        roof - 0.50 + i * 0.075, W - 0.76);
+      // Paired condenser fans inside the shallow roof housing.
+      rounded('#d4d8d4', bodyFront - 0.99, bodyFront - 0.01, roof, roof + 0.12, 1.65, 0.09, 0.04);
+      for (const z of [-0.40, 0.40]) {
+        add(new THREE.CylinderGeometry(0.29, 0.29, 0.024, 16), dark, bodyFront - 0.52, roof + 0.12, z);
+        for (let i = 0; i < 3; i++) {
+          add(new THREE.BoxGeometry(0.54, 0.025, 0.033).rotateY(i * Math.PI / 3), alloy, bodyFront - 0.52, roof + 0.14, z);
+        }
       }
     }
   }
@@ -523,6 +539,7 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
       box(dark, cab + pillar + 0.01, cab + pillar + 0.035, 0.82, 1.60, 0.025, z - side * 0.04);
       box(HEADLAMP, L - 0.02, L + 0.074, 0.62, 0.82, 0.35, side * 0.97);
     }
+    if (recovery) continue;
     box(alloy, -L, bodyFront, roof - 0.10, roof + 0.025, 0.065, boxEdge);
     box(alloy, -L, bodyFront, cargoFloor - 0.05, cargoFloor + 0.09, 0.065, boxEdge);
     if (coldChain) {
@@ -554,7 +571,7 @@ export function truckGeometry(type: string, S: CarSpec, street = false): THREE.B
   // The twin tyres sit inside the cargo width with their steel rims outboard.
   const axles = artic ? [frontAxle, cab - 1.63, -L + 1.55, -L + 2.76, -L + 3.97] : [frontAxle, -L + 1.43];
   if (street) {
-    cargoFittings(builder, L, W, roof, bodyFront, artic);
+    if(!recovery) cargoFittings(builder, L, W, roof, bodyFront, artic);
     axles.forEach((x, i) => haulageAxle(builder, x, W, i === 0 ? 'steer' : i === 1 ? 'drive' : 'trailer'));
   } else for (const axle of axles) roadWheel(axle, W, axle !== frontAxle);
   return done();

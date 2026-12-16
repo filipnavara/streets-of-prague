@@ -49,7 +49,7 @@ export const VR_SEAT = { car: null as Car | null, eye: new THREE.Vector3(), fram
 // The box-built vehicles have no seat to read: how far behind the front the driver's eyes
 // are, and how high above the road (from the cabs built below; the driver sits on the left).
 export const VR_CAB: Record<string, [number, number]> = {
-  bus: [1.1, 1.95], minibus: [1.63, 1.85], truck: [0.95, 2.3], artic: [1, 2.45],
+  bus: [1.1, 1.95], minibus: [1.63, 1.85], truck: [0.95, 2.3], recovery: [0.95, 2.3], artic: [1, 2.45],
   garbage: [1, 2.35], fire: [0.95, 2.4], ambulance: [1.85, 1.95],
 };
 // The car you drive in VR leaves out its glass when seen from inside it: where it stands
@@ -133,6 +133,7 @@ export const TYPES: Record<string, CarSpec> = {
   // parked or in the ordinary mix: Traffic.buses keeps a few on their lines.
   // Lorries: only on the motorways and out in the suburbs (Traffic.spawn), never parked.
   truck: { ...commercialSizes.truck, mass: 7500, accel: 3.2, vmax: 25, grip: 7, turn: 1.4, weight: 0, traffic: 0, heavy: true, wheelbase: 4.6, drive: 'rwd', radius: 8, response: 5, brake: 9, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 5, weather: 1.15 },
+  recovery: { ...commercialSizes.truck, H: 3.2, mass: 6100, accel: 4.1, vmax: 25, grip: 7, turn: 1.4, weight: 0, traffic: 0, heavy: true, wheelbase: 4.6, drive: 'rwd', radius: 8, response: 5, brake: 9, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 5, weather: 1.15 },
   artic: { ...commercialSizes.artic, mass: 30000, accel: 2, vmax: 24, grip: 6.5, turn: 1.1, weight: 0, traffic: 0, heavy: true, wheelbase: 9, drive: 'rwd', radius: 12, response: 3.5, brake: 7, fade: 0.25, drag: 0.35, reverse: 0.15, tough: 6, weather: 1.2 },
   bus: { ...commercialSizes.bus, headlights: { forward: 6.02, across: .81, height: .725, glow: .34 }, mass: 12000, accel: 2.6, vmax: 24, grip: 7, turn: 1.25, weight: 0, heavy: true, drive: 'rwd', radius: 10, response: 4, brake: 8, fade: 0.3, drag: 0.4, reverse: 0.2, tough: 5, weather: 1.15 },
   // The small buses of the centre's lines (194, 207): the same build, 7.5 m long.
@@ -395,7 +396,7 @@ function carGeometry(type: string, box?: string): THREE.BufferGeometry {
     cache.set(k, geometry);
     return geometry;
   }
-  const geometry = type === 'truck' || type === 'artic' ? truckGeometry(type, S)
+  const geometry = type === 'truck' || type === 'recovery' || type === 'artic' ? truckGeometry(type, S)
     : type === 'bus' || type === 'minibus' ? busGeometry(S)
     : type === 'fire' ? fireGeometry(S)
     : type === 'ambulance' ? ambulanceGeometry(S)
@@ -450,7 +451,7 @@ function prepareFleetBody(type: string, box?: string): string | undefined {
       g.userData = { ...bare.userData };
     } else g = twoWheelerStreet(spec.two);
   } else if (type === 'bus' || type === 'minibus') g = busGeometry(spec, true);
-  else if (type === 'truck' || type === 'artic') g = truckGeometry(type, spec, true);
+  else if (type === 'truck' || type === 'recovery' || type === 'artic') g = truckGeometry(type, spec, true);
   else if (type === 'garbage') g = garbageGeometry(spec, true);
   else return;
   cache.set(street, g);
@@ -2295,6 +2296,16 @@ export class CarPool {
       if (key === 'ambulance|burnt') return STREET_AMBULANCE + '|burnt';
     }
     return key;
+  }
+
+  // Reposition a carried vehicle after the carrier's ground pose is known.
+  carry(c:Car, pose:THREE.Matrix4) {
+    const key=this.closeCars.get(c) ?? this.renderKey(c.key);
+    const i=this.groups.get(key)?.indexOf(c) ?? -1;
+    if(i<0) return;
+    const page=this.meshes.get(key)![Math.floor(i/CarPool.pageCapacity)];
+    page.setMatrixAt(i%CarPool.pageCapacity,pose);
+    page.instanceMatrix.needsUpdate=true;
   }
 
   // Where the last render put `c` (on the ground, tilted with it), into `out`; false if it wasn't drawn.
