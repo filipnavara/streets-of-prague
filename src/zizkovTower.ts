@@ -23,20 +23,35 @@ const FILE = 'city-landmarks/zizkov.glb';
 // beside the mast.
 const LASER: [number, number, number] = [5.1, 138, 5.2];
 const TALL = 222; // m, foot to the mast's tip
-// Red obstruction lamps up the mast and on the shafts' tops (photos; positions approximate).
-const AVIATION: [number, number, number][] = [[-5.6, 217, 1.9], [-5.6, 192, 1.9], [-5.6, 165, 1.9],
-  [5.1, 138.5, 5.2], [-3, 124.5, -4.8], [-5.6, 140, 1.9]];
-
-// The floodlighting, by height up the tower: blue at the feet, red up the shafts and round
-// the pods, the white mast lit from below (photos of the tower at night; approximate).
-const BLUE = new THREE.Color('#1f3cff'), RED = new THREE.Color('#ff2418'), WHITE = new THREE.Color('#dfe4ff');
+// The tower at night, as photos show it: the shafts lit in the flag's colours, blue from
+// the ground to the lower pod, red between the pods, and the white ribbed cladding at the
+// mast's foot; the pods themselves dark but for a line of light along their lower edges,
+// and red obstruction lamps on their corners and up the mast, a white one at the tip.
+// Heights from the model: the lower pod 66.9–75.2, the upper pods 97.4–116, the cladding
+// 141–195 with ribs at 148, 157, 167, 177 and 188.
+const BLUE = new THREE.Color('#1d3bff'), RED = new THREE.Color('#ff2a16'), WHITE = new THREE.Color('#e8ecff');
+const RIBS = [148.3, 157.3, 167.3, 177.3, 188.3];
+const band = (y: number, from: number, to: number, soft = .4) => step(y, from - soft, from + soft) * (1 - step(y, to - soft, to + soft));
 const nightColour = (y: number, out: THREE.Color) => {
-  if (y < 22) return out.copy(BLUE).multiplyScalar(.36);
-  if (y < 40) return out.copy(BLUE).multiplyScalar(.36 * (1 - (y - 22) / 18));
-  if (y > 64 && y < 80 || y > 94 && y < 122) return out.copy(RED).multiplyScalar(.5);
-  if (y < 140) return out.copy(RED).multiplyScalar(y > 54 ? .14 : .06);
-  return out.copy(WHITE).multiplyScalar(.32 * (1 - (y - 140) / 110));
+  out.setRGB(0, 0, 0);
+  // Each wash is brightest at its lamps, at the foot of its stretch.
+  out.add(BLUE.clone().multiplyScalar(.42 * band(y, -1, 66.9) * (1 - .25 * y / 66.9)));
+  out.add(BLUE.clone().lerp(WHITE, .35).multiplyScalar(.9 * band(y, 66.6, 67.6, .15)));
+  out.add(RED.clone().multiplyScalar(.5 * band(y, 75.2, 97.4) * (1 - .2 * (y - 75.2) / 22)));
+  out.add(RED.clone().multiplyScalar(.85 * band(y, 97.2, 98.1, .15)));
+  const rib = RIBS.reduce((d, r) => Math.min(d, Math.abs(y - r)), 9);
+  // (The cladding is ribbed every metre and a half or so between its joints: fine lines of shade.)
+  const fine = .82 + .18 * Math.cos((y - 141) / 1.55 * Math.PI * 2);
+  out.add(WHITE.clone().multiplyScalar(.5 * band(y, 141, 195) * (1 - .3 * (y - 141) / 54) * (rib < .45 ? .4 : fine)));
+  return out;
 };
+// Which way the floodlights mostly face, in the model's east and south: faces turned that
+// way catch more of them, so the shafts read as solid.
+const TOWARD = new THREE.Vector2(-.6, .8).normalize();
+// The obstruction lamps up the mast (east, height, south in the model), white at the tip;
+// the pods' are found on their corners when the model loads.
+const MAST_LAMPS: [number, number, number][] = [[-5.6, 141.5, 5.6], [-1.9, 176, 1.9], [-9.3, 176, 1.9], [-5.6, 196, 5.4], [-5.6, 210, 3.2]];
+const TIP: [number, number, number] = [-5.6, 222.3, 1.9];
 
 const BEAM = new THREE.Color('#4a3dff');
 const CLEAR_REACH = 2600; // m: how high the beam reads on a clear night
@@ -47,7 +62,7 @@ const shine = (m: { color: THREE.Color; opacity: number }, base: THREE.Color, le
   m.color.copy(base).multiplyScalar(level);
   m.opacity = 1;
 };
-const LAMP = new THREE.Color('#ff2a1a'), FULL = new THREE.Color(1, 1, 1);
+const LAMP = new THREE.Color('#ff2a1a'), TIP_LAMP = new THREE.Color('#fff2e0'), FULL = new THREE.Color(1, 1, 1);
 
 // Across the beam: a narrow core in a soft scattered halo. Along it: brightest at the
 // lasers, thinning out as the air does.
@@ -169,26 +184,45 @@ export class ZizkovTower {
         o.frustumCulled = false;
       });
       // The floodlights' colours as a strip up the tower, looked up by height (the shafts
-      // are single faces from foot to top: colours at their corners would blend all the way up).
-      // Across the strip, how much a face looks up: the lamps light the walls, not the roofs.
-      const strip = document.createElement('canvas');
-      strip.width = 8; strip.height = 256;
+      // are single faces from foot to top: colours at their corners would blend all the way
+      // up). Across the strip, how much of the light a face catches: the lamps light the
+      // walls, not the roofs.
+      const H = 1024, strip = document.createElement('canvas');
+      strip.width = 8; strip.height = H;
       const sctx = strip.getContext('2d')!;
-      for (let i = 0; i < 256; i++) for (let j = 0; j < 8; j++) {
-        nightColour((255 - i) / 255 * TALL, colour).multiplyScalar((1 - j / 7) ** 2).convertLinearToSRGB();
+      for (let i = 0; i < H; i++) for (let j = 0; j < 8; j++) {
+        nightColour((H - 1 - i) / (H - 1) * TALL, colour).multiplyScalar(1 - j / 7).convertLinearToSRGB();
         sctx.fillStyle = `rgb(${Math.round(Math.min(1, colour.r) * 255)},${Math.round(Math.min(1, colour.g) * 255)},${Math.round(Math.min(1, colour.b) * 255)})`;
         sctx.fillRect(j, i, 1, 1);
       }
       const map = new THREE.CanvasTexture(strip);
       map.colorSpace = THREE.SRGBColorSpace;
       map.magFilter = THREE.LinearFilter;
+      const podCorners: [number, number, number][] = [];
       lights.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return;
         const g = (o.geometry as THREE.BufferGeometry).clone(), p = g.attributes.position, n = g.attributes.normal;
         const uv = new Float32Array(p.count * 2);
-        for (let i = 0; i < p.count; i++) { uv[i * 2] = (.5 + 6.5 * Math.max(0, n.getY(i))) / 8; uv[i * 2 + 1] = p.getY(i) * o.scale.y / TALL; }
+        for (let i = 0; i < p.count; i++) {
+          const up = n.getY(i), side = Math.hypot(n.getX(i), n.getZ(i)) || 1;
+          const facing = Math.max(0, (n.getX(i) * TOWARD.x + n.getZ(i) * TOWARD.y) / side);
+          const catches = (1 - Math.max(0, up)) * (.62 + .38 * facing);
+          uv[i * 2] = (.5 + 6.5 * (1 - catches)) / 8;
+          uv[i * 2 + 1] = p.getY(i) * o.scale.y / TALL;
+        }
         g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
         o.geometry = g;
+        // The pods' outer corners, at the top of each: the farthest point in each sixth round.
+        for (const [y0, y1] of [[74.6, 75.4], [115.2, 116.2]]) {
+          const best: ([number, number, number, number] | null)[] = Array(6).fill(null);
+          for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i) * o.scale.x, y = p.getY(i) * o.scale.y, z = p.getZ(i) * o.scale.z;
+            if (y < y0 || y > y1) continue;
+            const r = Math.hypot(x, z), k = Math.floor((Math.atan2(z, x) + Math.PI) / (2 * Math.PI) * 6) % 6;
+            if (r > 9 && (!best[k] || r > best[k]![3])) best[k] = [x, y + .6, z, r];
+          }
+          for (const b of best) if (b) podCorners.push([b[0], b[1], b[2]]);
+        }
         // (Just outside the walls it lights, so it never fights them for depth.)
         const m = glowing(map, null, { side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
         this.lightMaterials.push([m, FULL]);
@@ -198,12 +232,17 @@ export class ZizkovTower {
         o.frustumCulled = false;
       });
       const corona = coronaTexture();
-      const lamp = new THREE.SpriteMaterial({ map: corona, color: LAMP, fog: false, transparent: true, depthWrite: false,
-        blending: THREE.AdditiveBlending, toneMapped: false });
-      for (const [e, up, s] of AVIATION) {
-        const sprite = new THREE.Sprite(lamp);
-        sprite.position.set(e, up, s);
-        sprite.scale.setScalar(5);
+      const lampMaterial = (c: THREE.Color) => {
+        const m = new THREE.SpriteMaterial({ map: corona, color: c, fog: false, transparent: true, depthWrite: false,
+          blending: THREE.AdditiveBlending, toneMapped: false });
+        this.lightMaterials.push([m, c]);
+        return m;
+      };
+      const red = lampMaterial(LAMP), white = lampMaterial(TIP_LAMP);
+      for (const [at, m, size] of [...[...podCorners, ...MAST_LAMPS].map(at => [at, red, 3.2] as const), [TIP, white, 3.6] as const]) {
+        const sprite = new THREE.Sprite(m);
+        sprite.position.set(...at);
+        sprite.scale.setScalar(size);
         lights.add(sprite);
       }
       for (const [group, name] of [[model, 'Žižkov tower far off'], [lights, 'Žižkov tower floodlights']] as const) {
@@ -213,7 +252,6 @@ export class ZizkovTower {
         group.visible = false;
         this.scene.add(group);
       }
-      this.lightMaterials.push([lamp, LAMP]);
       this.far = model;
       this.lights = lights;
     } catch { this.retryAt = performance.now() + 60000; }
