@@ -242,6 +242,24 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
   const mouth = new Map<string, number>(), twin = twinsOf(edges);
   const survey = road.length ? new Survey(road, bays) : null;
   for (const e of edges) for (const node of [e.u, e.v]) mouth.set(node, Math.max(mouth.get(node) ?? 0, e.width / 2));
+  // Where a stop stands on the piece before a short one (build_signals.py moves it there,
+  // before the zebra at Ječná into I. P. Pavlova), the junction is further on: through
+  // nodes that only join two pieces of the street, how far, and its node.
+  const near = new Map<string, Set<string>>(), from = new Map<string, typeof edges>();
+  for (const e of edges) {
+    for (const [a, b] of [[e.u, e.v], [e.v, e.u]]) { if (!near.has(a)) near.set(a, new Set()); near.get(a)!.add(b); }
+    from.set(e.u, [...(from.get(e.u) ?? []), e]);
+  }
+  const lengthOf = (e: { pts: Point2[] }) => e.pts.reduce((a, p, i) => i ? a + Math.hypot(p[0] - e.pts[i - 1][0], p[1] - e.pts[i - 1][1]) : 0, 0);
+  const onTo = (e: (typeof edges)[number]): [number, string] => {
+    let rest = 0, cur = e;
+    for (let i = 0; i < 4 && near.get(cur.v)?.size === 2; i++) {
+      const nxt = (from.get(cur.v) ?? []).filter((m) => m.v !== cur.u);
+      if (nxt.length !== 1 || rest + lengthOf(nxt[0]) > 25) break;
+      cur = nxt[0]; rest += lengthOf(cur);
+    }
+    return [rest, cur.v];
+  };
   for (const e of edges) {
     const list = turns.get(e.v), stop = e.id != null ? stops?.get(e.id) : undefined;
     if ((!list && stop == null) || e.pts.length < 2 || COBBLED.has(e.surface ?? '') || e.bridge || e.tunnel) continue;
@@ -326,7 +344,8 @@ export function turnArrows(edges: (TurnEdge & { id?: string })[], turns: Map<str
       }
       // Beyond it (or its box) up to the junction, the lines between its lanes end; not the
       // line between the directions, nor an edge line along the kerb.
-      const f0 = deep ? deep + BOX_FRONT / 2 + 0.05 : STOP_WIDE / 2 + 0.05, f1 = stopBack + (mouth.get(e.v) ?? 0) + 2, r0c = far + 0.2, r1c = near - 0.2;
+      const [on, at] = onTo(e);
+      const f0 = deep ? deep + BOX_FRONT / 2 + 0.05 : STOP_WIDE / 2 + 0.05, f1 = stopBack + on + (mouth.get(at) ?? 0) + 2, r0c = far + 0.2, r1c = near - 0.2;
       cuts?.push([[[f0, r0c], [f1, r0c], [f1, r1c], [f0, r1c]].map(([f, r]): Point2 => [across(r)[0] + dx * f, across(r)[1] + dy * f])]);
     };
     if (!hit) { stopLine(right, left, painted); continue; }

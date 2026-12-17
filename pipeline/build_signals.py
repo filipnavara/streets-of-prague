@@ -185,6 +185,8 @@ def build(area: str):
                 return None
         return edges[m]["v"], rest, chain
 
+    beyond = {}  # edge index → where its stop should be, past its start (see clearance)
+
     def clearance(k):
         """How far short of its end a car on edge k stops for a light on the junction:
         clear of the streets crossing there and the zebra before them. Each crossing
@@ -218,9 +220,13 @@ def build(area: str):
         other = [edges[m]["width"] for m in into[v] if edges[m]["u"] != e["u"] and m != k]
         lanes = max(other, default=6.0) / 2
         # (Where the kerbs put the stop within FIT of the piece's start or past it, the real
-        # one stands on the piece before, out of this one's reach (Ječná at I. P. Pavlova,
-        # 20 m out on a 13 m piece): such a piece keeps the figure from the lanes.)
-        if reach is None or reach + 3 > line.length - FIT:
+        # one stands on the piece before (Ječná at I. P. Pavlova, 20 m out on a 13 m piece):
+        # this piece keeps the figure from the lanes, and `beyond` says how far the stop
+        # should be, for it to move back there.)
+        if reach is not None and reach + 3 > line.length - FIT:
+            beyond[k] = min(20.0, reach + 3)
+            reach = None
+        if reach is None:
             reach = lanes
         return min(20.0, max(5.0, reach + 3))
 
@@ -347,6 +353,51 @@ def build(area: str):
             phantom.discard(k)
             pole_of[k] = [best[1]]
 
+    # Where a street's stop belongs past the start of its last piece (a short one, after a
+    # node that only splits the street, often at the zebra), it moves to the piece before,
+    # as for a light that stands there: before the kerbs of the streets crossing, and before
+    # a zebra with lights at the end of that piece (Ječná at I. P. Pavlova, the line 20 m out
+    # before the zebra, on a 13 m piece).
+    def before(k):
+        u = edges[k]["u"]
+        if junction(u):
+            return None
+        h = heading(lines[k], 0.0)
+        prev = [m for m in into.get(u, []) if edges[m]["u"] != edges[k]["v"]
+                and abs(math.remainder(heading(lines[m], lines[m].length) - h, 2 * math.pi)) < 1.0]
+        return prev[0] if len(prev) == 1 else None
+
+    zebra_at = {}  # edge index → metres before its end of a crossing with lights near it
+    for c in ends:
+        key = (frozenset((edges[c["k"]][x] for x in "uv")), round(c["at"][0]), round(c["at"][1]))
+        if key in lit_crossings and c["to_v"] <= 6.0:
+            zebra_at[c["k"]] = max(zebra_at.get(c["k"], 0.0), c["to_v"])
+    moved = 0
+    for k in sorted(stop):
+        if edges[k]["v"] != jn.get(k, edges[k]["v"]):
+            continue
+        p = before(k)
+        if p is None or p in stop or p in on_way:
+            continue
+        # (A stop already pushed back past the start, behind a zebra at it, goes too.)
+        want = max(beyond.get(k, 0.0), lines[k].length + zebra_at[p] + ZEBRA if p in zebra_at else 0.0,
+                   stop[k] if stop[k] > lines[k].length - FIT else 0.0)
+        rest = want - lines[k].length
+        if want <= lines[k].length - FIT or rest > lines[p].length - FIT:
+            continue
+        stop[p] = max(rest, 1.0)
+        jn[p] = edges[k]["v"]
+        if k in pole_of:
+            pole_of[p] = pole_of.pop(k)
+        if k in phantom:
+            phantom.discard(k)
+            phantom.add(p)
+        if k in short:
+            short[p] = max(0.0, short.pop(k) - lines[k].length)
+        del stop[k]
+        on_way.add(k)
+        moved += 1
+
     # The cyclists' boxes: the cars stop behind them.
     signs = OUT / f"{area}_now" / "traffic-signs.json"
     marks = json.loads(signs.read_text(encoding="utf-8")).get("boxes", []) if signs.exists() else []
@@ -440,6 +491,7 @@ def build(area: str):
     dest = OUT / f"{area}_now" / "signals.json"
     layers.write(dest, layers.dumps({"junctions": junctions, "edges": out, "walk": walk, "boxes": boxes}))
     cars = sum(map(len, pole_of.values()))
+    print(f"{area}: {moved} stops moved back to the piece before")
     print(f"{area}: {len(boxes)} streets with a cyclists' box of {len(marks)} mapped")
     print(f"{area}: {len(out)} streets into {len(junctions)} junctions; of {len(poles)} surveyed poles {cars} cars' lights, "
           f"{len(walk_of) - unlit} crossings' ({unlit} more at crossings without a junction with lights), "

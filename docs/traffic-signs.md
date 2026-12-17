@@ -179,10 +179,15 @@ A street with no light of its own stops 3 m short of the kerb of the street it c
 on its own side, reached along it at the angle the two meet: the kerbs the survey has
 for that street (`kerbs.py`), the narrower of its pieces either side of the junction.
 Before, it was half the crossing street's width from OSM's lanes, which leaves out the
-parking along it: Křížová northbound stopped 10 m past its lights. Where that would put
-the stop within 2 m of the start of a short piece (Ječná at I. P. Pavlova, where the real
-line is 20 m out on a 13 m piece) the old figure stays; the stop line belongs on the
-piece before, which the stops don't reach yet.
+parking along it: Křížová northbound stopped 10 m past its lights. Where that, or a
+zebra with lights at the start of the street's last piece, puts the stop within 2 m of
+that piece's start or past it (a short piece after a node that only splits the street,
+Ječná at I. P. Pavlova: the line 16 m out, before the zebra, on a 13 m piece), the stop
+moves to the piece before, as for a light standing there (246 streets in Prague). The
+lines between the lanes then end at the stop line up to the junction itself, past the
+short piece (`onTo` in `src/laneArrows.ts`). Such moved stops come within reach of more
+of OSM's cyclists' boxes (V Botanice and Karlovo náměstí westbound, as the aerial has
+them).
 Where there is one, the arrows stand at least 1.5 m behind it and the solid lines between
 the lanes end at it, and so do the street's own lines between its lanes (`cutOut` in
 `src/streetPaint.ts`; the line between the directions and the edge lines run on).
@@ -206,7 +211,7 @@ the streets crossing at the junction (8 streets in Prague, Vinohradská before L
 among them). The stop line moves back with them; ahead of it each lane is red
 with a white bicycle, up to a thin front line where the cyclists stop, and the lines
 between the lanes run on through the box to that line. About 1 550 boxes are mapped in
-Prague; some 620 of them fit a street with lights.
+Prague; some 740 of them fit a street with lights.
 `node scripts/check-lane-arrows.mjs` checks the fit, the zebras and the stop lines.
 
 Where a two-way street parts into its two one-way carriageways short of the junction
