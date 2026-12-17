@@ -2075,7 +2075,7 @@ async function main() {
   // ---- Input -------------------------------------------------------------
   const input: Record<InputKey, boolean> = { up: false, down: false, left: false, right: false, run: false, brake: false, jump: false };
   const keymap: Record<string, InputKey> = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'brake' };
-  const dialog = new Dialog();
+  const dialog = new Dialog(world);
   // ---- Work (missions.ts, jobs.ts) and the factions (factions.ts) ---------------
   const repute = new Standing();
   // Places a job can send you to wherever the loaded tiles are: the tram stops and the taxi's named places.

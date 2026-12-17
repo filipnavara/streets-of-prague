@@ -111,6 +111,7 @@ export interface Line {
 
 // A conversation: one line at a time at the bottom of the screen, E (or a tap) for the
 // next. Takes the keys while it's up, like the metro screen.
+export interface FilmPlace { x:number; y:number; name?:string; heading?:number; ref?:string; direction?:string }
 export class Dialog {
   private endFilm?: () => void;
   private showing = 0;
@@ -118,7 +119,7 @@ export class Dialog {
   lines: Line[] = [];
   done: (() => void) | null = null;
 
-  constructor() {
+  constructor(private world?: import('./tiles.ts').TileWorld) {
     this.root = el('div', 'dlg');
     this.root.hidden = true;
     this.root.addEventListener('pointerup', () => this.next());
@@ -127,10 +128,10 @@ export class Dialog {
 
   get active() { return !this.root.hidden; }
 
-  play(lines: Line[], reel?: string, title = ''): Promise<void> {
+  play(lines: Line[], reel?: string, title = '', at?: FilmPlace): Promise<void> {
     const showing = ++this.showing;
     if (reel) void import('./missionFilm.ts').then(({ project }) => {
-      if (this.active && this.showing === showing) this.endFilm = project(reel, title);
+      if (this.active && this.showing === showing) this.endFilm = project(reel, title, this.world, at);
     }).catch(error => console.warn('Mission preview unavailable', error));
     this.lines = [...lines];
     return new Promise((resolve) => {

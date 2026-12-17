@@ -12,7 +12,7 @@ import { padLabels } from './gamepad.ts';
 import type { Fires } from './fire.ts';
 import type { Crowd, Pedestrian } from './people.ts';
 import type { Wallet } from './money.ts';
-import type { Dialog, Line } from './portraits.ts';
+import type { Dialog, FilmPlace, Line } from './portraits.ts';
 import type { Point2 } from './map/geo.ts';
 import type { StopAhead } from './passengers.ts';
 
@@ -119,6 +119,7 @@ export interface Run {
 type Outcome = boolean | Text; // true: done; a text: failed, and why
 
 export interface Step {
+  filmAt?: FilmPlace;
   guide?: import('./satnav.ts').Guide;
   liveDamagePay?: boolean; // This step has already priced damage in the displayed pay.
   goal: Text | ((w: MissionWorld, run: Run) => Text);
@@ -136,6 +137,7 @@ export interface Step {
 }
 
 export interface Plan {
+  filmAt?: FilmPlace;
   estimate?: number; // For jobs that accrue their pay during the shift.
   // A dispatch with several destinations can cycle within the same job.
   nextOffer?: () => Plan | null;
@@ -203,11 +205,11 @@ export class Picker {
 // ---- Steps ---------------------------------------------------------------
 
 // A conversation; the clock waits.
-export function talk(lines: Line[], goal: Text, reel?: string): Step {
+export function talk(lines: Line[], goal: Text, reel?: string, at?: FilmPlace): Step {
   let over = false;
   return {
     goal,
-    begin: (_run, w) => { void w.dialog.play(lines, reel, t(_run.def.title)).then(() => { over = true; }); },
+    begin: (_run, w) => { void w.dialog.play(lines, reel, t(_run.def.title), at ?? w.me()).then(() => { over = true; }); },
     tick: () => over,
     // Called off in the middle of it: the conversation goes too.
     end: (_run, w) => { if (!over && w.dialog.active) { w.dialog.lines = []; w.dialog.next(); } },
@@ -415,6 +417,7 @@ function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string, face
 export function takeCar(spot: Spot, o: { kerb?: boolean; face?: Spot | null; goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
   let retry = 0, radius = 80;
   return {
+    filmAt: o.face ? { ...spot, heading: Math.atan2(o.face.y-spot.y, o.face.x-spot.x) } : spot,
     begin: run => { run.mark = null; retry = 0; radius = 80; },
     goal: (_w, run) => (run.mark ? o.near : o.goal), limit: o.limit, at: (_w, run) => run.mark ?? spot,
     tick: (run, w, dt) => {
@@ -614,7 +617,7 @@ export class Missions {
     const steps = [...plan.steps];
     const briefing = plan.brief ?? def.brief;
     if (brief && briefing && !this.progress.done[def.id]) {
-      steps.unshift(talk(briefing.map((text) => ({ who: def.from.who, name: t(def.from.name), text: t(text, plan.vars) })), [def.title], def.id));
+      steps.unshift(talk(briefing.map((text) => ({ who: def.from.who, name: t(def.from.name), text: t(text, plan.vars) })), [def.title], def.id, steps[0]?.filmAt ?? plan.filmAt));
     }
     this.run = { def, steps, i: 0, pay: plan.pay, bonus: plan.bonus ?? 0, left: null, limit: 0, spare: [], away: 0, cargo: null, owned: new Set(), mark: null };
     this.state = 'on';

@@ -94,6 +94,7 @@ export const tramHeist: MissionDef = {
     const at = tip.stops[tip.first], drop = pick.spot(at, 400, 950, [at.name]);
     if (!drop) return null;
     return {
+      filmAt: { ...at, ref: tip.tram.line.ref, direction: tip.direction },
       vars: { ref: tip.tram.line.ref, direction: tip.direction, name: at.name },
       pay: 1400, bonus: 350,
       steps: [

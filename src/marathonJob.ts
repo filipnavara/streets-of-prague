@@ -64,7 +64,7 @@ export const marathonJob: MissionDef = {
     };
     const line = (text:string) => ({who:client.who,name:t(client.name),text:t(text)});
     const lines = [line('How do I look? Good. Send me the invoice.')];
-    const arrival = talk(lines,['The Meeting'],'marathon-arrival');
+    const arrival = talk(lines,['The Meeting'],'marathon-arrival',finish);
     const ride: Step = {
       goal: () => [separated>2 ? 'Go back for Mr Vorel · {n}% calm'
         : apart(w.me(),finish)<155 ? 'Finish together on foot · {n}% calm'
@@ -134,10 +134,10 @@ export const marathonJob: MissionDef = {
       },
     };
     let warnedWalk = false;
-    return { pay:6000, steps:[pickup,talk([
+    return { pay:6000, filmAt:start, steps:[pickup,talk([
       line('I paid for the best driver in Prague.'),
       {who:'marek',name:'Marek',text:t('You should have paid for a helicopter.')},
       line('Tram, metro, boat. Whatever it takes. Just stay close.'),
-    ],['The Starting Gun'],'marathon-start'),ride,arrival] };
+    ],['The Starting Gun'],'marathon-start',{x:street.a[0],y:street.a[1],name:street.road,heading:street.angle}),ride,arrival] };
   },
 };

@@ -4,13 +4,15 @@ import * as T from 'three';
 import { carGeometry, filmBody, TYPES } from './car.ts';
 import { filmTram } from './trams.ts';
 import { tramDestination } from './tramStreet.ts';
+import type { TileWorld } from './tiles.ts';
+import type { FilmPlace } from './portraits.ts';
+import { filmLocation } from './filmLocation.ts';
 import { filmCast } from './filmCast.ts';
 import { chairX, chairY, chairZ, slideLength } from './movingDay.ts';
 import { fittings, openRearDoors, rentalLivery, Parts } from './missionModels.ts';
 import { costume, type Role } from './missionCast.ts';
 
-// Cast, featured vehicle, action, paint. The opener is a miniature street
-// set, independent of how much of the mission destination has streamed in.
+// Cast, featured vehicle, action and paint for each briefing.
 type Cue = 'run' | 'board' | 'miss' | 'reveal' | 'toast' | 'case' | 'chase' | 'slate' | 'drop' | 'rally' | 'deal' | 'snow' | 'hail' | 'count';
 const reels: Record<string, [Role, string, Cue, number]> = {
   'wrong-skoda':['publican','sedan','reveal',0xb8bec4],
@@ -222,13 +224,13 @@ function paintedBody(source:T.BufferGeometry, paint:number) {
 
 type Body = Awaited<ReturnType<typeof filmBody>>;
 type Tram = Awaited<ReturnType<typeof filmTram>>;
-export function vehicle(id: string, type: string, paint: number, detail?:Body, tram?:Tram) {
+export function vehicle(id: string, type: string, paint: number, detail?:Body, tram?:Tram, at?:FilmPlace) {
   const root = new T.Group();
   if (tram) {
     const body = new T.Mesh(tram.body.clone(),new T.MeshPhongMaterial({vertexColors:true,shininess:28}));
     body.castShadow = body.receiveShadow = true;
     root.add(body,new T.Mesh(tram.glass.clone(),glass()));
-    for (const display of tram.displays) root.add(new T.Mesh(display.clone(),tramDestination('22','Bílá Hora',true).clone()));
+    for (const display of tram.displays) root.add(new T.Mesh(display.clone(),tramDestination(at?.ref ?? '22',at?.direction ?? 'Bílá Hora',true).clone()));
     if (id!=='mind-the-gap') {
       // The case is on the window seat behind the glass.
       const seat = new Parts();
@@ -438,19 +440,21 @@ function insert(scene:T.Scene, id:string, bag:T.Mesh, actor:ActorFactory) {
 
 // The same table fills up as the quiz team grows. Each newcomer raises
 // the first glass, then the others answer down the line.
-function pubTable(scene:T.Scene, team:Role[], actor:ActorFactory) {
+function pubTable(scene:T.Scene, team:Role[], actor:ActorFactory, terrace:boolean) {
   const b=new Parts(), oak=0x86462b, green=0x185144;
-  b.box(oak,0,-.055,0,16,.1,18);
-  b.box(green,0,2,-2.4,16,5,.14);
-  for(let i=-16;i<=16;i++) b.box(i%2?0x5d301e:0x68351c,i*.4,.65,-2.28,.39,1.3,.12);
-  b.box(gold,0,1.29,-2.25,14,.035,.15);
-  for(const x of [-4,-2,0,2,4]) {
-    b.box(oak,x,2.1,-2.25,1.52,1.19,.12);
-    b.box(ink,x,2.1,-2.17,1.38,1.06,.08);
-    for(let i=-3;i<=3;i++) b.box(ivory,x+i*.14,2.14,-2.12,.025,.41,.026,-.1);
-    b.drum(gold,x,3.54,-.63,.02,1.6);
-    b.drum(green,x,2.76,-.63,.37,.31,'y',.11);
-    b.drum(0xffdf8b,x,2.58,-.63,.27,.12);
+  if (!terrace) {
+    b.box(oak,0,-.055,0,16,.1,18);
+    b.box(green,0,2,-2.4,16,5,.14);
+    for(let i=-16;i<=16;i++) b.box(i%2?0x5d301e:0x68351c,i*.4,.65,-2.28,.39,1.3,.12);
+    b.box(gold,0,1.29,-2.25,14,.035,.15);
+    for(const x of [-4,-2,0,2,4]) {
+      b.box(oak,x,2.1,-2.25,1.52,1.19,.12);
+      b.box(ink,x,2.1,-2.17,1.38,1.06,.08);
+      for(let i=-3;i<=3;i++) b.box(ivory,x+i*.14,2.14,-2.12,.025,.41,.026,-.1);
+      b.drum(gold,x,3.54,-.63,.02,1.6);
+      b.drum(green,x,2.76,-.63,.37,.31,'y',.11);
+      b.drum(0xffdf8b,x,2.58,-.63,.27,.12);
+    }
   }
   b.box(oak,0,.91,.85,7,.13,.78);
   b.box(0x5d301e,0,.44,.85,6.85,.88,.68);
@@ -483,26 +487,31 @@ function pubTable(scene:T.Scene, team:Role[], actor:ActorFactory) {
 
 const companion = (id:string,cue:Cue,type:string) => id==='keg-almighty' ? 'van' : cue==='chase' ? 'sedan' : type;
 let renderer:T.WebGLRenderer | undefined;
-export function project(id: string, title: string) {
+type Location = Awaited<ReturnType<typeof filmLocation>>;
+export function project(id: string, title: string, world?:TileWorld, at?:FilmPlace) {
   const round = id==='beer-team' ? beerCast.length : id.startsWith('beer-') ? beerCast.findIndex(r=>'beer-'+r===id)+1 : 0;
   const reel: typeof reels[string] = round ? [beerCast[round-1],'','toast',0] : reels[id];
   if (!reel) return;
   const [role,type,cue] = reel;
-  const r = renderer ??= new T.WebGLRenderer({antialias:true,alpha:false});
+  const r = renderer ??= new T.WebGLRenderer({antialias:true,alpha:false,stencil:true});
   r.shadowMap.enabled=true;
   const team = beerCast.slice(0,round);
   const roles = round ? team : id==='marathon-start' ? runnersCast : [role,...(lineups[id] ?? [])];
   const other = companion(id,cue,type);
   const types = !type || type==='tram' || id.startsWith('marathon-') ? [] : [...new Set([type,other])];
-  let closed = false, stop: (()=>void) | undefined;
+  const controller = new AbortController();
+  let stop: (()=>void) | undefined;
   // Don't start the action clock until the cast and the featured body are in.
   // Skipping a briefing while a model is decoding must never reopen its film.
   void Promise.all([
     filmCast(r,roles),
     Promise.all(types.map(async key => [key,await filmBody(key,id==='moving-day')] as const)),
     type==='tram' ? filmTram() : undefined,
-  ]).then(([cast,bodies,tram])=>{
-    if (closed) { cast.dispose(); return; }
+    world && at ? filmLocation(world,at,type==='tram',controller.signal,cue==='snow').catch(error=>{
+      if (!controller.signal.aborted) console.warn('Film location unavailable',error);
+    }) : undefined,
+  ]).then(([cast,bodies,tram,location])=>{
+    if (controller.signal.aborted) { cast.dispose(); location?.dispose(); return; }
     const models = new Map(bodies);
     const makeActor = (role:Role,cue:Cue) => {
       const {prop,bar} = handProp(role,cue);
@@ -513,30 +522,35 @@ export function project(id: string, title: string) {
         if (bar) bar.rotation.z = .51*(1-ease((t-2.15)*6));
       }};
     };
-    const end = play(r,id,title,reel,team,makeActor,models,tram);
+    const end = play(r,id,title,reel,team,makeActor,models,tram,location || undefined,at);
     stop = () => { end(); cast.dispose(); };
   }).catch(error => console.warn('Mission film unavailable',error));
-  return () => { closed = true; stop?.(); };
+  return () => { controller.abort(); stop?.(); };
 }
 
 function play(r:T.WebGLRenderer,id:string,title:string,reel:typeof reels[string],team:Role[],
-  actor:ActorFactory,models:Map<string,Body>,tram:Tram) {
+  actor:ActorFactory,models:Map<string,Body>,tram:Tram,location:Location,at?:FilmPlace) {
   const [role,type,cue,paint] = reel;
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera(33,1,.04,80);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(33,1,.04,location ? 155 : 80);
   scene.background = new T.Color(cue==='snow'?0xbacbdf:0xf9aa79);
   scene.fog = new T.FogExp2(cue==='snow'?0xbacbdf:0xad706d,.047);
   scene.add(new T.HemisphereLight(0xfff0ec,0xa79bbe,1.68));
-  const sun = new T.DirectionalLight(0xffd79c,2.32);
+  const sun = new T.DirectionalLight(cue==='snow'?0xebf5ff:0xffd79c,2.32);
   sun.position.set(6,9,3);
   sun.castShadow = true;
   Object.assign(sun.shadow.camera,{left:-7,right:7,bottom:-5,top:6,near:1,far:28});
   sun.shadow.mapSize.set(1024,1024);
   sun.shadow.normalBias=.018;
   scene.add(sun);
-  const toast = team.length ? pubTable(scene,team,actor) : null;
-  if (!toast) street(scene,cue==='snow',type==='tram',id);
+  if (location) {
+    scene.background = new T.Color(cue==='snow' ? 0xcbd6e1 : 0xb5d5ef);
+    scene.fog = new T.Fog(scene.background, cue==='snow' ? 65 : 28, cue==='snow' ? 150 : 90);
+    scene.add(location.root);
+  }
+  const toast = team.length ? pubTable(scene,team,actor,!!location) : null;
+  if (!toast && !location) street(scene,cue==='snow',type==='tram',id);
   const lead = toast || id==='marathon-start' ? {root:new T.Group(),pose() {}} : actor(role,cue);
-  const hero = toast || id.startsWith('marathon-') ? new T.Group() : vehicle(id,type,paint,models.get(type),tram);
+  const hero = toast || id.startsWith('marathon-') ? new T.Group() : vehicle(id,type,paint,models.get(type),tram,at);
   scene.add(lead.root,hero);
   const convoy = cue==='rally'||cue==='chase'||cue==='reveal'||cue==='count';
   const cars = convoy ? Array.from({length:cue==='count'?4:cue==='rally'?2:1},(_,i)=>{
@@ -580,6 +594,7 @@ function play(r:T.WebGLRenderer,id:string,title:string,reel:typeof reels[string]
   const snow = cue==='snow'?mount(scene,flakes):null;
   const frame = document.createElement('div'), label=document.createElement('span');
   frame.className='job-film';
+  if (location) frame.dataset.location=location.name ?? at?.name ?? 'Praha';
   label.textContent=title;
   frame.append(r.domElement,label);
   document.body.append(frame);
@@ -661,6 +676,11 @@ function play(r:T.WebGLRenderer,id:string,title:string,reel:typeof reels[string]
       camera.position.set(4.3-zoom*3,wide?5.7:2.24-zoom*.7,(wide?12:8.9-zoom*1.62)*narrow);
       camera.lookAt(wide?-2.8:cue==='deal'?.55:-.49,1.18,wide?-2:.53);
     }
+    if (location && cue==='snow' && (t<1.86 || t>=3.36)) {
+      // Look southeast from the parking lot towards the stadium facade.
+      camera.position.set(-5.4+t*.28,1.2+arrive*.65,7.3*narrow);
+      camera.lookAt(.15,1.3,-1);
+    }
     if(runners.length) {
       camera.position.set(6-t*.55,1.24+t*.38,6*narrow);
       camera.lookAt(0,1.32,-1.3);
@@ -701,15 +721,30 @@ function play(r:T.WebGLRenderer,id:string,title:string,reel:typeof reels[string]
       }
     }
     if(toast) { lead.root.visible=false; toast(t,camera); }
-    r.render(scene,camera);
+    // Retain the authored movements above the local ground on sloping streets.
+    if (location) {
+      const lifted: [T.Object3D,number][] = [];
+      for (const obj of scene.children) {
+        if (obj===location.root || obj instanceof T.Light || !obj.visible) continue;
+        const {x,y,z}=obj.position;
+        lifted.push([obj,y]);
+        obj.position.y += location.height(x,z);
+        if (obj===hero || cars.some(car=>obj===car))
+          obj.rotation.z = Math.atan2(location.height(x+1.6,z)-location.height(x-1.6,z),3.2);
+      }
+      r.render(scene,camera);
+      for (const [obj,y] of lifted) obj.position.y=y;
+    } else r.render(scene,camera);
   }
   function resize() { last = -100; cancelAnimationFrame(raf); draw(performance.now()); }
   window.addEventListener('resize',resize);
-  draw(start);
-  return () => {
+  try { draw(start); } catch (error) { close(); throw error; }
+  return close;
+  function close() {
     cancelAnimationFrame(raf);
     window.removeEventListener('resize',resize);
     frame.remove();
+    location?.dispose();
     scene.traverse(obj=>{
       if (obj instanceof T.SkinnedMesh) {
         obj.skeleton.dispose();

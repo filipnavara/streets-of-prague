@@ -20,8 +20,9 @@ export default {
     for (const id of ['moving-day', 'quiet-on-set', 'tram-heist']) {
       const def = missions.defs.find(d => d.id === id)!;
       if (!t.check(id + ' starts', missions.start(def))) continue;
-      for (let i=0; i<120 && !screen(); i++) await t.frames(1);
+      for (let i=0; i<300 && !screen(); i++) await t.frames(1);
       t.check(id + ' projects into the briefing', !!screen() && dialog.active);
+      t.check(id + ' uses the Prague map', !!document.querySelector('.job-film[data-location]'));
       t.check('only the current reel can use the screen', document.querySelectorAll('.job-film').length === 1
         && document.querySelector('.job-film span')?.textContent !== 'Skipped');
       if (id === 'tram-heist') {

@@ -466,7 +466,7 @@ export function lowerUnder(hm: Float32Array, x0: number, y0: number, n: number, 
 
 // Buildings from a worker's arrays: IPR's or extruded from OSM footprints, with their
 // facade coordinates (facades.ts).
-function buildingMesh(arrays: BuildingArrays, sky: Float32Array | null) {
+export function buildingMesh(arrays: BuildingArrays, sky: Float32Array | null) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(arrays.position, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(arrays.normal, 3));

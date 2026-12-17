@@ -45,6 +45,7 @@ export interface GroundLayer {
 interface SurfaceTexture { texture: THREE.DataTexture; box: number[]; sky?: { texture: THREE.Texture; box: number[] } | null }
 // `photo`: prototype (?ortho): the tile's painted aerial photograph on the plain ground.
 interface SurfaceOptions {
+  material?: (layer: GroundLayer) => THREE.Material;
   time?: { value: number }; relief?: SurfaceTexture | null; masks?: Map<number, SurfaceTexture>;
   photo?: { texture: THREE.Texture; box: number[] } | null;
 }
@@ -177,7 +178,7 @@ export class Surfaces {
     }
   }
 
-  constructor(layers: GroundLayer[], { time = { value: 0 }, relief = null, masks = new Map(), photo = null }: SurfaceOptions = {}) {
+  constructor(layers: GroundLayer[], { material, time = { value: 0 }, relief = null, masks = new Map(), photo = null }: SurfaceOptions = {}) {
     this.group = new THREE.Group();
     this.masks = [...masks.values()].map((m) => m.texture);
     const hasTunnel = [...masks.keys()].some(level => level < 0);
@@ -202,7 +203,7 @@ export class Surfaces {
         continue;
       }
       const raster = l.raster ? this.coverageTexture(l.raster) : null;
-      const mat = surfaceMaterial(l, time, relief, l.level === undefined ? null : masks.get(l.level) ?? null, l.base ? photo : null, raster);
+      const mat = material?.(l) ?? surfaceMaterial(l, time, relief, l.level === undefined ? null : masks.get(l.level) ?? null, l.base ? photo : null, raster);
       const m = new THREE.Mesh(g, mat);
       if (l.pattern === 'water') m.onBeforeRender = () => { RIVER_MIRROR.waterDrawn = true; };
       if (l.slab) m.layers.enable(RIVER_MODEL_LAYER);
@@ -220,7 +221,7 @@ export class Surfaces {
       if (l.tunnelFinish) m.name = 'Tunnel ' + l.tunnelFinish;
       // (Shown and hidden with the coarse depth that hides the tunnel behind it.)
       if (l.aboveOnly) tunnelDepthMesh(m);
-      if (l.geometry.hold) {
+      if (!material && l.geometry.hold) {
         g.setAttribute('hold', new THREE.BufferAttribute(l.geometry.hold, 3));
         held(mat as THREE.MeshLambertMaterial, m);
       }
@@ -230,7 +231,13 @@ export class Surfaces {
       // it: the walls' backs go into the depth first, and the layers are tested against
       // that (so is everything else: a boat by the quay is hidden from the street).
       if (!l.slab && !l.deck && !l.tunnel) mat.depthTest = true;
-      if (l.base) {
+      if (l.base && material) {
+        // The separate film camera needs street depth even during overhead gameplay.
+        const cover = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
+        cover.position.y = -0.015;
+        cover.renderOrder = -0.5;
+        this.group.add(cover);
+      } else if (l.base) {
         const depth = new THREE.Mesh(g, groundDepth);
         depth.position.y = -GROUND_DEPTH_DROP;
         depth.renderOrder = -3001;

@@ -2021,7 +2021,9 @@ starts a chapter directly, bypassing story locks.
 | Independent | `moving-day`, `first-snow` |
 
 The first briefing of each chapter and encounter includes a short animated
-street scene. It loads the featured vehicles and animated Rocketbox cast at
+street scene. The camera uses the Prague map around the pickup or featured
+location without moving the player. A staged street stands in if the map
+tiles are unavailable. The scene loads the featured vehicles and animated Rocketbox cast at
 street-level detail even when you play from above. Advance the dialogue to
 skip the scene, including while its models load. The system setting
 for reduced motion selects a still frame. Repeatable work goes straight to

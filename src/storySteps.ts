@@ -68,7 +68,7 @@ export function chapter(id: string, title: string, from: Contact, offer: string,
       if (!result) return null;
       const plan = Array.isArray(result) ? { pay, bonus: 200, steps: result } : result;
       resolveStreetStops(stops, plan.steps);
-      return plan;
+      return { filmAt: stops[0], ...plan };
     },
   };
 }

@@ -102,7 +102,7 @@ export const encounters: MissionDef[] = [
       const [a] = stops;
       const p = { ...tip.stops[tip.first] };
       stops.push(p); // Only the cab pulls over. Keep the actual platform fixed.
-      return [board(a, 'Collect the passenger at {name}'),
+      return [{ ...board(a, 'Collect the passenger at {name}'), filmAt: { ...p, ref: tip.tram.line.ref, direction: tip.direction } },
         check(unload(p, 'Catch tram {n} at {name}', tip.tram.line.ref), () =>
           !tip.tram.line.trams.includes(tip.tram) || !tip.stops.slice(0, tip.first + 1).some(x => x.halt === tip.tram.halt) ? ['The tram left'] : undefined)];
     }),
