@@ -2,6 +2,7 @@ import type { Scenario } from '../src/testkit.ts';
 import type { Walker } from '../src/people.ts';
 import type { Missions } from '../src/missions.ts';
 import type { Dialog } from '../src/portraits.ts';
+import type { LifeSize } from '../src/lifesize.ts';
 import type { Bags } from '../src/bags.ts';
 import { Polyline } from '../src/network.ts';
 import { project } from '../src/assist.ts';
@@ -9,7 +10,7 @@ import { project } from '../src/assist.ts';
 export default {
   title: 'Walk a neighbourhood delivery and hand the parcel over in person',
   async run(t) {
-    const { walker, missions, bags, dialog } = window.__drive as { walker: Walker; missions: Missions; bags: Bags; dialog: Dialog };
+    const { walker, missions, bags, dialog, lifeSize } = window.__drive as { walker: Walker; missions: Missions; bags: Bags; dialog: Dialog; lifeSize: LifeSize };
     const saved = t.eyes;
     await t.go([50.08084206, 14.42449525], { heading: 127 });
     try {
@@ -57,10 +58,12 @@ export default {
         await t.shot(i ? 'foot-courier-recipient' : 'foot-courier-sender');
         t.press();
         await t.wait(.1);
-        if (!i) t.check('taking the parcel starts the delivery', t.job().step === 2 && bags.back.visible && t.probe().money === money);
+        // The life-size avatar replaces the small figure's bag after it loads.
+        if (!i) t.check('taking the parcel starts the delivery', t.job().step === 2 &&
+          !!bags.worn && (bags.back.visible || lifeSize.wearing) && t.probe().money === money);
       }
       const j = t.job();
-      t.check('handing it over pays once and clears the walking route', j.done.courier === 1 && j.earned === t.probe().money - money && j.earned > 0 && !t.navLine() && !bags.back.visible, j);
+      t.check('handing it over pays once and clears the walking route', j.done.courier === 1 && j.earned === t.probe().money - money && j.earned > 0 && !t.navLine() && !bags.worn && !bags.back.visible && !lifeSize.wearing, j);
     } finally {
       missions.stop();
       t.eyes = saved;
