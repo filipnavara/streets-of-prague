@@ -342,12 +342,13 @@ def main():
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if args.step_lines_scan or args.wall_walk else None,
                   args.wall_walk, ids, soft,
                   ipr_lidar.sampler(ipr_lidar.CACHE, local)[0] if step_lines.STRAIGHT_CROWN else None,
-                  way_levels, tile_rails, rail_levels, ground_rails, plazas, tram_levels)
+                  way_levels, tile_rails, rail_levels, ground_rails, plazas, tram_levels,
+                  {k for k, e in ground_edges.items() if e.get("tunnel")})
     print(f"{len(tiles)} tiles round {ti}_{tj} in {time.perf_counter() - started:.0f} s")
 
 
 def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, channels, boxes, streets, N, T, step, gx0, gy0, ti, tj, reach, decks=(), scan_at=None, wall_walk=False, ids=None, soft=None, crown_at=None,
-              way_levels=(), tile_rails=None, rail_levels=None, ground_rails=None, plazas=(), tram_levels=()):
+              way_levels=(), tile_rails=None, rail_levels=None, ground_rails=None, plazas=(), tram_levels=(), mapped_tunnels=()):
     """A map folder for the offline checks: the window's tiles as built here (their
     heights and labels, bridge and tunnel levels, terraces and step lines, as
     ipr_terrain.main and layers.assemble write them), and a ring of tiles round them and
@@ -373,8 +374,10 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, cha
     # (And the streets on IPR's bridges the map has on the ground, structures.ipr_bridges:
     # their levels as layers.assemble gives them, which the built map's can't know.)
     ipr_ways = [LineString(w["pts"]) for w in way_levels if w.get("ipr")]
-    on_levels = structures.OnLevels(list(way_levels), {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in got]
-                                                         for (i, j), got in found.items()}) if way_levels else None
+    level_tiles = {f"{i}_{j}": [{"level": lv, "kind": kind, "polys": polys} for lv, kind, _, polys in got]
+                   for (i, j), got in found.items()}
+    on_levels = structures.OnLevels(list(way_levels), level_tiles) if way_levels else None
+    tunnels = layers.tunnel_shapes({"tiles": level_tiles})
     lines_at = {}
     for key in tiles:
         if terraces.get(key) or key in channels:
@@ -416,6 +419,11 @@ def write_map(out, built, tiles, labels, terraces, found, steep, tile_water, cha
                 t["structures"] = [{"level": lv, "kind": kind, "polys": polys, **({"ramps": steep[(i, j)][lv]} if steep.get((i, j), {}).get(lv) else {})}
                                    for lv, kind, _, polys in found[(i, j)]]
                 structures.plaza_surfaces(t["structures"], plazas, boxes[(i, j)])
+            # Assembly stripped the tunnel flag from ways the previous build
+            # deemed shallow. Recover it from the source for newly kept bores.
+            for e in (t.get("drive") or []) + (t.get("walk") or []):
+                if e["id"] in mapped_tunnels and layers.in_tunnel(tunnels, e["pts"]):
+                    e["tunnel"] = True
             # The built map still has tunnel flags at streets newly open on the ground.
             for p in plazas:
                 for e in (t.get("drive") or []) + (t.get("walk") or []):

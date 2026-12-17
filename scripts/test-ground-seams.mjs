@@ -1,7 +1,7 @@
 // Exercise the complete subdivision/cutting/draping path, not only the cut helper.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groundLayers, splitTrams, tramApproaches, tramTips, withTramTips, ballastJoints } from '../src/ground.ts';
+import { walkBore, groundLayers, splitTrams, tramApproaches, tramTips, withTramTips, ballastJoints } from '../src/ground.ts';
 import { edgeHeightSampler, conformTerrainEdges } from '../src/terrain-edges.ts';
 
 const leftPolys=[[[[3,0],[8,0],[8,3.1],[4,6],[3,6]]]],rightPolys=[[[[8,0],[16,0],[16,4],[10,4],[8,3.1]]]];
@@ -282,4 +282,28 @@ test('roadside triangles follow a steep shoulder without refining flat streets',
   }
   assert.ok(error(mesh(bank, true)) < error(mesh(bank, false)));
   assert.equal(mesh(() => 0, true).index.length, mesh(() => 0, false).index.length);
+});
+
+test('a short pedestrian underpass cuts the embankment and keeps the road above', () => {
+  const box = [-10,-10,40,40], ring = [[0,0],[6,0],[6,24],[0,24]];
+  const walks = [{level:-1,pts:[[3,3],[3,21]]}];
+  const ground = (x,y) => Math.min(3.6, y*.4, (24-y)*.4);
+  const cuts = [], layers = [];
+  const build = (bounds, traffic = [], height = ground) =>
+    walkBore([ring], walks, traffic, -1, bounds, () => 0, height, cuts, layers);
+  assert.equal(build([0,0,40,40]), false, 'a tile seam is not a portal');
+  assert.equal(build(box, [[[3,2],[3,20]]]), false, 'keep vehicle tunnels');
+  assert.equal(build(box, [], () => 0), false, 'no raised crossing');
+  assert.equal(build(box, [[[15,3],[15,21]]]), true, 'unrelated tracks on the level are allowed');
+  const inside = (x,h,y) => cuts.some(p => p.sides.every(f => f(x,h,y) >= -1e-6));
+  for (const y of [2,12,22]) assert.ok(inside(3,1.8,y));
+  assert.ok(!inside(3,3.6,12) && !inside(7,1,2));
+  for (const {geometry:g} of layers) {
+    assert.ok([...g.position, ...g.normal, ...g.uv ?? []].every(Number.isFinite));
+    assert.ok(g.index.length && Math.max(...g.index) < g.position.length/3);
+  }
+  const [floor, walls] = layers.map(l => l.geometry.position);
+  for (let i=0; i<floor.length; i+=3) {
+    assert.ok(walls.some((x,j) => j%3===0 && x===floor[i] && walls[j+2]===floor[i+2] && walls[j+1]<=floor[i+1]));
+  }
 });

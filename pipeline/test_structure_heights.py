@@ -16,6 +16,32 @@ def branch():
             way(3,[10,30],[[0,0],[1305,0]])]
 
 
+class PedestrianTunnelTests(unittest.TestCase):
+    def solve_crossing(self, street, rise=2.):
+        path = dict(id=1, kind="tunnel", hw="footway", layer=-1, w=3,
+                    pts=[[-8, 0], [8, 0]], grade=[True, True], nodes=[1, 2])
+
+        def ground(x, y, **kwargs):
+            return np.where(abs(x) <= 10, 200. + rise, 200.)
+
+        net, profiles = structures.solve([path], ground, {}, streets=[structures.LineString(street)])
+        self.assertEqual(list(profiles[0][1][[0, -1]]), [200., 200.])
+        if path.get("underpass"):
+            for end in (0, -1):
+                self.assertEqual(structures.open_reach(path, end, 200., 12., ground, profiles[0]), 3.)
+        return structures.drop_shallow([path], net, profiles, ground)[1]
+
+    def test_short_underpass_keeps_headroom_after_smoothing(self):
+        profile, = self.solve_crossing([(0, -10), (0, 10)])
+        self.assertGreaterEqual(202 - np.interp(8, *profile), 3.)
+
+    def test_street_at_portal_does_not_make_a_tunnel(self):
+        self.assertFalse(self.solve_crossing([(7.9, -10), (7.9, 10)]))
+
+    def test_flat_passage_is_left_on_the_ground(self):
+        self.assertFalse(self.solve_crossing([(0, -10), (0, 10)], rise=0.))
+
+
 class PadTests(unittest.TestCase):
     def test_short_landing_descends_on_the_connected_flights_only(self):
         from shapely.geometry import LineString

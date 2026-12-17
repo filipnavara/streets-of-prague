@@ -245,7 +245,7 @@ export class Surfaces {
         g.addEventListener('dispose', () => streetDepth.delete(cover));
         this.group.add(cover);
       }
-      if (l.wall) {
+      if (l.wall && !l.tunnel) {
         const back = new THREE.Mesh(g, WALL_BACK);
         back.renderOrder = -3000;
         this.group.add(back);
@@ -351,6 +351,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   // behind anything in front of it (a higher deck, a parapet).
   // A tunnel is solid too, and under the ground (see TileWorld's depth-only ground):
   // it shows only round you, when you're in it. Its paint lies on its floor.
+  if (l.tunnel && l.wall) return new THREE.MeshLambertMaterial({ map: concreteMap(), side: THREE.DoubleSide });
   if (l.tunnel) {
     const paint = l.pattern === 'flat' || l.pattern === 'paint';
     const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: THREE.DoubleSide, depthWrite: !paint }), PATTERN[l.pattern ?? 'flat'], time, null, null, false, null, true);

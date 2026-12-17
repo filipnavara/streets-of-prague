@@ -61,7 +61,7 @@ import type { Car } from './car.ts';
 import type { Landmark, TileJSON, MapIndex, TilePassage, BuildingArrays, HeightGrid, LevelInput, LandResult, TreeTrunk, WorkerJobs, WorkerResults } from './contracts.ts';
 import type { LevelMask, TunnelWay } from './ground.ts';
 import { turnArrows } from './laneArrows.ts';
-import { splitTrams, tramTips, withTramTips, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
+import { walkBoreProfile, splitTrams, tramTips, withTramTips, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
 import type { Rim } from './physicalHandling.ts';
 import { isTileJSON } from './contracts.ts';
 import { TileWorkers } from './tileWorkers.ts';
@@ -2163,10 +2163,30 @@ export class TileWorld {
     // the step there, through the opening in its wall, and the parapet above stays.
     // Divadelní's mouths under Národní; the tunnel's level lets you through below.)
     const walks = this.walkBy.get(k) || [];
+    // The lining replaces the bank on the open approaches. Do not leave
+    // the bank's parapet, collision or ironwork suspended across them.
+    const mouths: Crosser[] = [];
+    const tunnelWays = walks.filter(e => e.tunnel && e.pts.length > 1).map(e => ({pts:e.pts,tunnel:true,level:e.level ?? undefined}));
+    if (tunnelWays.length) for (const l of tileLevels ?? []) {
+      if (l.kind !== 'tunnel') continue;
+      const traffic = [...clipped, ...t.bridgeTracks ?? [], ...t.deckRails ?? []].filter(e => e.level === l.level).map(e => e.pts);
+      const floor = withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref);
+      for (const rings of l.polys) {
+        const profile = walkBoreProfile(rings, tunnelWays, traffic, l.level, t.box, floor, hAt);
+        if (!profile) continue;
+        const {sections, width, n, start, end} = profile;
+        for (const [i,j] of [[0,start],[n,end]]) mouths.push({
+          pts: [sections[i].at(.5), sections[j].at(.5)], half: width / 2, hw: 'footway',
+        });
+      }
+    }
+    if (mouths.length && t.utility) t = { ...t, utility: t.utility.filter(([x,y]) =>
+      !mouths.some(m => segDist(x,y,m.pts[0],m.pts[1]) < m.half)) };
     const tunnelEnds = [...clipped, ...walks].filter((e) => e.tunnel && e.pts.length > 1).flatMap((e) => [e.pts[0], e.pts[e.pts.length - 1]]);
     const short = (pts: Point2[]) => tunnelEnds.length ? shortenInto(pts, tunnelEnds, INTO_TUNNEL) : [pts];
     const railMouths = (t.bridgeTracks ?? []).filter((r) => r.level < 0 && r.pts.length > 1).flatMap((r) => [r.pts[0], r.pts[r.pts.length - 1]]);
     const crossers = [
+      ...mouths,
       ...landingCrossers(landings),
       ...(cycleBridge?.crossers ?? []),
       ...clipped.filter((e) => !e.bridge && !e.tunnel).flatMap((e) => short(e.pts).map((pts) => ({ pts, half: e.width / 2 + 2.5, hw: 'drive' }))),
@@ -2247,7 +2267,7 @@ export class TileWorld {
     const source: TileSource = {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       lifts, withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, crossingInfo, parkingZones,
-      tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
+      tunnelWays, kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
       arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
