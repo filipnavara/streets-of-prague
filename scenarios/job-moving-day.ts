@@ -21,6 +21,8 @@ export default {
     const rack = scene.getObjectByName('mission-rack')!;
     const chairs = [0,1,2].map(i => rack.getObjectByName('moving-chair-' + i)!);
     const door = rack.getObjectByName('moving-door-1')!;
+    const logos = [-1,1].map(side => rack.getObjectByName('moving-logo-' + side)!);
+    t.check('both halves of the logo are visible with the doors shut', logos.every(o => o?.visible && o.rotation.y === 0));
     t.check('stock van with closed rear panels', van.key === 'van' && !door.visible && door.rotation.y === 0);
     t.check('three seats inside', chairs.every(c => c?.parent === rack));
     const red = chairs[0], x = red.position.x;
@@ -28,6 +30,9 @@ export default {
     await t.wait(.3);
     t.check('doors open first', door.visible && door.rotation.y > .9 && Math.abs(red.position.x-x)<.01);
     await t.wait(.35);
+    t.check('each half swings with its door', logos.every((o,i) =>
+      o.quaternion.equals(rack.getObjectByName('moving-door-' + (i ? 1 : -1))!.quaternion)) &&
+      logos[0].rotation.y < 0 && logos[1].rotation.y > 0);
     t.check('slides before falling', red.parent === rack && red.position.x < x - .1);
     await t.wait(.28);
     const height = red.position.y;
@@ -59,6 +64,7 @@ export default {
     t.check('lifts over the sill', red.position.y > held.y + .17 && red.parent === scene);
     await t.wait(1.1);
     t.check('doors latch again', !door.visible && door.rotation.y === 0 && van.key === 'van');
+    t.check('rear lettering returns to the seam', logos.every(o => o.visible && o.rotation.y === 0));
     t.check('same chair secured for free', red.parent === rack && red.position.x === x && t.job().pay === 1600);
     await t.enter(van);
     await t.wait(.4);

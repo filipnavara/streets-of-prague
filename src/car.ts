@@ -2345,7 +2345,10 @@ export class CarPool {
   }
 
   bodyOf(c: Car) {
-    return cache.get(this.closeCars.get(c) ?? this.renderKey(c.key))!;
+    // Decals and moving panels need the original, uncut faces even if
+    // the camera switches detail levels while the rear doors are open.
+    const key = this.closeCars.get(c) ?? this.renderKey(c.key);
+    return cache.get(key.startsWith('open|') ? key.slice(5) : key)!;
   }
 
   // Where the last render put `c` (on the ground, tilted with it), into `out`; false if it wasn't drawn.

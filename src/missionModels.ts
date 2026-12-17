@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { LAMP_CAST_LAYER } from './figures.ts';
+import { rearDoors } from './removalDoors.ts';
 import { rentalSign } from './removalSigns.ts';
 import { looseFurniture } from './looseFurniture.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -169,21 +170,6 @@ export function fittings(id: string) {
     const surround = lining.mesh();
     surround.name = 'moving-lining';
     mesh.add(surround);
-    for (const side of [-1,1]) {
-      const door = new Parts(), z = -side*.417;
-      door.rounded(0xf8f6ee,0,1.409,z,.088,1.505,.832,.028);
-      door.box(0x56493f,.048,1.41,z,.018,1.364,.764);
-      for (const y of [1.02,1.72]) door.rounded(0x97683f,.062,y,z,.022,.608,.675,.01);
-      door.box(rubber,-.05,1.024,-side*.718,.028,.075,.155);
-      door.box(steel,.094,1.4,-side*.748,.019,1.26,.025);
-      for (const y of [.817,1.91]) door.drum(0x393938,0,y,0,.043,.115);
-      door.box(0xd53826,.081,.794,z,.015,.048,.22);
-      const leaf = door.mesh();
-      leaf.name = 'moving-door-' + side;
-      leaf.layers.enable(LAMP_CAST_LAYER);
-      leaf.position.set(-2.586,0,side*.837);
-      mesh.add(leaf);
-    }
     upholstery.forEach((fabric, i) => {
       const chair = new Parts();
       for (const z of [-.214,.214]) {
@@ -218,16 +204,44 @@ export function fittings(id: string) {
   return mesh;
 }
 
+export function rentalLivery(body: T.BufferGeometry) {
+  const group = rearDoors(body);
+  group.add(rentalSign(body));
+  for (const side of [-1,1]) {
+    const door = group.getObjectByName('moving-door-' + side)!;
+    const trim = new Parts(), w = Math.abs(door.position.z);
+    const latch = -side*(w-.08);
+    trim.rounded(rubber,-.018,1.076,latch,.035,.064,.125,.015);
+    trim.rounded(steel,.113,1.235,latch,.028,.14,.037,.012);
+    trim.rounded(rubber,.122,1.233,latch+side*.061,.031,.042,.153,.015);
+    trim.rounded(0xc33825,.093,.764,-side*w*.5,.014,.042,.185,.006);
+    for (const y of [.79,1.61]) {
+      const axle = door.userData.axis as T.Vector3;
+      trim.drum(0x343338,axle.x*y,y,axle.z*y,.03,.095);
+      trim.drum(steel,axle.x*y,y,axle.z*y,.032,.025);
+    }
+    const hardware = trim.mesh();
+    hardware.layers.enable(LAMP_CAST_LAYER);
+    door.add(hardware);
+  }
+  return group;
+}
+
 export function openRearDoors(mesh: T.Object3D, amount: number) {
   const turn = amount*amount*(3-2*amount) * 1.99;
-  for (const side of [-1,1]) mesh.getObjectByName('moving-door-' + side)!.rotation.y = side*turn;
+  for (const side of [-1,1]) {
+    const door = mesh.getObjectByName('moving-door-' + side)!;
+    door.visible = amount > 0;
+    door.quaternion.setFromAxisAngle(door.userData.axis,side*turn);
+    mesh.getObjectByName('moving-logo-' + side)!.quaternion.copy(door.quaternion);
+  }
 }
 
 // Follow the exact pitched, banked and suspended matrix of the rendered car.
 // The chairs can leave the cargo bay and become independent world objects.
 export class MissionRack {
   private chairs: T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>[] = [];
-  private livery?: ReturnType<typeof rentalSign>;
+  private livery?: T.Group;
   private body?: T.BufferGeometry;
   private shadows: ReturnType<typeof contactShadow>[] = [];
   private seat = new T.Vector3();
@@ -305,27 +319,21 @@ export class MissionRack {
       const body = pool.bodyOf(car);
       if (body && this.body?.attributes.position !== body.attributes.position) {
         this.livery?.removeFromParent();
-        this.livery?.material.dispose();
-        this.livery?.geometry.dispose();
+        this.livery?.traverse(o => {
+          if (o instanceof T.Mesh) { o.material.dispose(); o.geometry.dispose(); }
+        });
         this.body = body;
-        this.livery = rentalSign(body);
+        this.livery = rentalLivery(body);
         mesh.add(this.livery);
       }
       const open = !!run?.moving?.doors;
       mesh.material.visible = open;
       const detailed = !!body?.userData.lacquer;
       mesh.getObjectByName('moving-lining')!.visible = open && !detailed;
-      for (const side of [-1,1]) {
-        const door = mesh.getObjectByName('moving-door-' + side)!;
-        door.visible = open;
-        // The street model has a fixed high roof above shorter doors.
-        door.scale.set(1,detailed ? .85 : 1,detailed ? .94 : 1);
-        door.position.set(detailed ? -2.49 : -2.586,detailed ? .1 : 0,side*(detailed ? .787 : .837));
-      }
+      if (this.livery) openRearDoors(this.livery,run?.moving?.doors ?? 0);
     }
     const load = run?.moving;
     if (!load) return;
-    openRearDoors(mesh,load.doors);
     this.chairs.forEach((chair, i) => {
       chair.visible = i >= load.lost && load.doors > 0;
       const shadow = this.shadows[i];

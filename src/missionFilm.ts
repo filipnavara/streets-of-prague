@@ -1,10 +1,9 @@
-import { rentalSign } from './removalSigns.ts';
 import { beerCast } from './beerRun.ts';
 import './missionFilm.css';
 import * as T from 'three';
 import { carGeometry, movingVanGeometry, TYPES } from './car.ts';
 import { chairX, chairY, chairZ, slideLength } from './movingDay.ts';
-import { fittings, openRearDoors, Parts } from './missionModels.ts';
+import { fittings, openRearDoors, rentalLivery, Parts } from './missionModels.ts';
 import { costume, type Role } from './missionCast.ts';
 
 // Cast, featured vehicle, action, paint. The opener is a miniature street
@@ -236,7 +235,7 @@ export function vehicle(id: string, type: string, paint: number) {
     shell.castShadow = shell.receiveShadow = true;
     root.add(shell);
     if (id === 'moving-day') {
-      root.add(rentalSign(g));
+      root.add(rentalLivery(g));
       // The briefing and gameplay both start with the regular closed van.
       shell.name = 'van-closed';
       const open = shell.clone();
@@ -595,7 +594,7 @@ export function project(id: string, title: string) {
       openRearDoors(hero,doors);
       hero.getObjectByName('van-closed')!.visible = !doors;
       hero.getObjectByName('van-open')!.visible = doors > 0;
-      hero.getObjectByName('moving-door-1')!.parent!.visible = doors > 0;
+      hero.getObjectByName('moving-chair-1')!.parent!.visible = doors > 0;
       chair.visible = doors > 0;
       const launch = 3.25, air = Math.max(0,t-launch), skid = Math.max(0,air-.43);
       const slip = clamp((t-launch+.62)/.62);
