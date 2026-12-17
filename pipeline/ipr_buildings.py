@@ -248,10 +248,13 @@ REGION_SHARE = 0.5  # of a roof triangle's area (from above) inside a region for
 LEVEL = math.cos(math.radians(3))
 # The ground IPR's buildings stand on, for the collision grid (solid_ground). A street or
 # path that goes right through a building (in at one side, out at another, at least
-# SOLID_THROUGH inside) is an archway or a house over the street, and stays open as wide
-# as it is, within SOLID_DRIVE or SOLID_WALK; one that only clips a corner, or ends
-# inside, as a driveway at a gate does, doesn't.
+# SOLID_THROUGH inside, and at some point SOLID_DEEP from every wall) is an archway or a
+# house over the street, and stays open as wide as it is, within SOLID_DRIVE or
+# SOLID_WALK; one that only clips a corner, ends inside, as a driveway at a gate does, or
+# runs along a front just inside the wall, as a pavement mapped against a house can
+# (Vítězná), doesn't. That last one cut a strip out of the wall you could walk into.
 SOLID_THROUGH = 3.0
+SOLID_DEEP = 1.0  # m
 SOLID_DRIVE = (3.0, 8.0)  # m, the narrowest and the widest
 SOLID_WALK = (2.0, 5.0)
 NOT_SHALLOW = ("", "slate", "bitumen", "membrane", "gravel")
@@ -345,13 +348,16 @@ def solid_ground(box, footprints, drive, walk):
             for k in tree.query(g, predicate="dwithin", distance=0.05):
                 if k < m:
                     group[root(m)] = root(int(k))
-        ends, length = {}, {}
+        ends, length, deep = {}, {}, {}
         for k, (g, _) in enumerate(parts):
             r = root(k)
             ends.setdefault(r, []).extend(q for q in (Point(g.coords[0]), Point(g.coords[-1])) if q.distance(edge) < 0.05)
             length[r] = length.get(r, 0) + g.length
+            if not deep.get(r):
+                along = shapely.line_interpolate_point(g, np.linspace(0, g.length, max(2, int(g.length / 0.5) + 1)))
+                deep[r] = bool((shapely.distance(along, edge) >= SOLID_DEEP).any())
         through = [g.buffer(width / 2) for k, (g, width) in enumerate(parts)
-                   if length[root(k)] >= SOLID_THROUGH and any(q.distance(r) > 2 for q in ends[root(k)] for r in ends[root(k)])]
+                   if length[root(k)] >= SOLID_THROUGH and deep[root(k)] and any(q.distance(r) > 2 for q in ends[root(k)] for r in ends[root(k)])]
         if through:
             rest = rest.difference(shapely.union_all(through))
     out = []

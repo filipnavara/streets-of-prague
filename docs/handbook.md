@@ -2414,9 +2414,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   Before this, a house IPR draws in a gap between two OSM footprints (the hospital front
   on Sokolská) could be driven through, and OSM outlines larger than the drawn walls
   (a church's buttresses) stopped you short of them. A mapped street or path that goes
-  right through a building, at least 3 m inside, stays open as wide as it is. That covers
-  an archway OSM didn't tag, or a house over a street. A way that only clips a corner, or
-  ends inside, as a driveway at a gate does, doesn't. Tiles built before this have no
+  right through a building, at least 3 m inside and somewhere at least 1 m from every
+  wall, stays open as wide as it is. That covers an archway OSM didn't tag, or a house
+  over a street. A way that only clips a corner, ends inside, as a driveway at a gate
+  does, or runs along a front just inside the wall, doesn't. (A pavement mapped 0.3 m
+  inside the front on Vítězná once cut a 9 m strip out of the wall: you and the parked
+  cars went into a facade that was still drawn.) Tiles built before this have no
   `solid` and keep OSM's footprints, and so does `?osm`.
 - **Trees** are IPR's surveyed ones (`pipeline/ipr_trees.py`)
   plus OSM's; where both have a tree within 2.5 m, IPR's stands. The build also drops
