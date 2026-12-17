@@ -2,10 +2,10 @@
 
 <!-- read_when: rebuilding praha, centrum or ujezd after pipeline changes; swapping a new map in; going back to the previous map -->
 
-For rebuilding a map that is already in use: keeping the previous one, the order of
-the layer steps, timings and checks. For a first build, `uv run pipeline/build_map.py <area>`
-runs the same steps (and the area's other files) in one go; see "Your first build" in
-the handbook (`docs/handbook.md`), which also has the background.
+For rebuilding a map that is already in use: keeping the previous one, what the
+build runs, timings and checks. The build itself is one command per area,
+`uv run pipeline/build_map.py <area>`, for a first build and a rebuild alike; see "Your
+first build" in the handbook (`docs/handbook.md`), which also has the background.
 
 Written in the night of 5–6 October 2026 and kept up to date since; the timings are
 dated where they were measured.
@@ -61,7 +61,24 @@ frame-time checks before release. Rebuild outputs keyed by street IDs, including
   Never keep copies inside `public/data`: `scripts/upload-data.sh` and the beta deploy
   send everything in that folder.
 
-## The steps, in order, for one area
+## The build
+
+    uv run pipeline/build_map.py praha              # then centrum and ujezd
+    uv run pipeline/build_map.py praha --no-fetch   # with the sources already downloaded
+
+It takes the terrain and mesh options from the area's current map (`index.json`'s
+`terrainOptions` and `tin`) and prints them at the start, so a rebuild comes out made
+the same way. A map built with options it can't repeat (a trial's raster, say) stops it
+with a message: build that terrain by hand. To change an option for good, build once by
+hand with the new one; the next `build_map.py` run takes it from the map.
+
+On 17 December 2026, on a quiet machine, `praha`'s tiles took 16 min, the terrain 23–25 min
+and the meshes with the road model about 3 h 10 min, all of them made again (the earlier
+ones were made without it); the road fit took 7–9 min. With most meshes still fitting
+their ground, `--stale` takes minutes.
+
+What it runs, for `praha` (for `centrum` and `ujezd` without the young woods, the tree
+sizes, the first assembly, the meshes and the road fit, as their maps have no meshes):
 
     cd pipeline
     uv run fetch_sources.py          # this month's technical map and parking counts
@@ -79,8 +96,15 @@ frame-time checks before release. Rebuild outputs keyed by street IDs, including
     uv run layers.py praha --strict
     uv run tin_tiles.py praha --stale --road-model --road-refused --road-ribbons   # praha: the meshes whose ground changed; road options as index.json's tin.road
     uv run python road_grades.py praha   # praha: fits the roads across tile edges; after every assembly, or the road gate blocks
-    uv run build_signals.py praha
+    uv run build_signals.py praha    # and the area's other files (lines, metro, shops…)
     uv run build_power.py praha      # optional, from the cached OSM extract and built terrain
+    uv run landmarks.py praha        # not with --quick
+
+`tin_tiles.py` ending with exit code 3 (a few tiles' road model still at odds with a
+neighbour's) is accepted: the road fit and the road gate judge the result. The road fit
+leaves out a group of tiles where fitting them would make a nearby road worse; on 17
+December 2026 that left three spots on Statenická over the gate's limits that the
+15 December map had fitted.
 
 `--resume` reuses completed OSM chunk layers and whole IPR stages when their
 grid, inputs, processing code, runtime versions and output hashes match. The IPR
@@ -95,7 +119,7 @@ without its comments, docstrings and line layout, so tidying the notes in
 itself still does: a whole file such as `osm_area.py` counts as one piece. The IPR,
 terrain and cover layers still count every byte of their code.
 
-The mesh options must be the map's own too: a map whose `index.json` has `"road": true`
+`build_map.py` keeps the options the same; by hand, they must be the map's own. A map whose `index.json` has `"road": true`
 under `tin` was meshed with the road model and ribbons, and every mesh made without them
 counts as changed, so `--stale` remakes all of them (about two and a half hours) and the
 roads come out far rougher (17 December 2026: 621 places over a hard limit on car streets

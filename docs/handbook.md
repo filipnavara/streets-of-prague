@@ -4563,7 +4563,12 @@ uv run landmarks.py centrum        # landmarks from IPR's photorealistic mesh â†
 For `praha` two more layers come before the strict assembly: `young_woods.py build`,
 then a plain `layers.py praha` and `tree_sizes.py build` (the tree sizes are measured
 on assembled tiles). `--no-assemble` keeps the game's tiles as they were until
-`layers.py --strict` checks every layer and writes them all at once.
+`layers.py --strict` checks every layer and writes them all at once. `praha` also takes
+its terrain options from its current map (`--survey-scan --scan-deck-ends --tin
+--step-lines` on a first build), and after the strict assembly gets its ground meshes
+(`tin_tiles.py praha --stale --road-model --road-refused --road-ribbons`) and the road
+fit across tile edges (`road_grades.py praha`). `--no-fetch` skips `fetch_sources.py`.
+`docs/rebuilding-the-map.md` has the details.
 
 Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
 
