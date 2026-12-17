@@ -1,4 +1,6 @@
 import type { Scenario } from '../src/testkit.ts';
+import type { Missions } from '../src/missions.ts';
+import type { Walker } from '../src/people.ts';
 import type { TramRide } from '../src/ride.ts';
 
 export default {
@@ -9,7 +11,7 @@ export default {
     await t.wait(1);
     t.clearJobs();
     const id = 'tram-heist';
-    const { ride, bags } = window.__drive as { ride: TramRide; bags: { worn: string | null } };
+    const { ride, bags, missions, walker } = window.__drive as { ride: TramRide; missions: Missions; walker: Walker; bags: { worn: string | null } };
     t.startJob(id);
     t.jobTime(.01);
     await t.wait(.1);
@@ -18,6 +20,13 @@ export default {
     await t.toJob();
     for (let i = 0; i < 180 && !t.job().objective.startsWith('Board'); i++) await t.wait(2);
     if (!t.check('the actual service stops at the marker', t.job().objective.startsWith('Board'), t.job())) return;
+    // Waiting traffic can nudge the player away from the door. Walk back
+    // to the marked door once the tram stops, with collisions still active.
+    const door = missions.target()!;
+    for (let i = 0; i < 20 && !ride.boardable(walker.x, walker.y); i++) {
+      walker.h = Math.atan2(door.y - walker.y, door.x - walker.x);
+      await t.wait(.1, { move: 1, run: true });
+    }
     t.press();
     await t.wait(.1);
     if (!t.check('boarding reveals the case', ride.on && !t.job().at, t.job())) return;
