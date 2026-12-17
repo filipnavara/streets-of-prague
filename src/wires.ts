@@ -23,6 +23,8 @@ const REACH = 11; // m from the outermost track to a building front it may be an
 const POLE_OUT = 3.3, POLE_H = 8.2; // a pole: how far out from the outermost track, how tall
 const TRACK_CLEAR = 2.2; // m from a tram centre line, including on the inside of a bend
 const POLE_MAX_OUT = 40; // m from the outermost track a pole may be moved to get off the carriageway; beyond it the span wire is left out
+const ISLAND = 4; // m: a strip of pavement narrower than this between road and tracks is an island, no place for a pole
+const KERB_SET = 0.8; // m a pole stands back from the kerb
 const SLIDE = [0, 3, -3, 6, -6, 9, -9]; // m along the track a span may move to find room for its poles
 const ANCHOR_H = 7; // m up a building front
 const SAG = 0.35; // m the span wire sags in the middle
@@ -174,10 +176,26 @@ export function overheadWires(rails: Point2[][], buildings: Point2[][], ground: 
               return { x, y, z: h, build: () => rosette(x, y, h) };
             }
             // Beside the tracks, but not in the carriageway: out to the pavement when the street is wide.
-            for (let out = POLE_OUT; out <= POLE_MAX_OUT; out += .5) {
-              const x = ox + nx * s * out, y = oy + ny * s * out;
-              if (!own(x, y) || (roof && roof(x, y, z) < terrain(x, y) + POLE_H)) break;
-              if (onRoad(x, y) || onTrack(x, y)) continue;
+            // A narrow island between the tracks and the road (a tram stop's platform) has no poles in
+            // Prague; they stand on the pavement beyond, set back from its kerb.
+            const at = (out: number) => [ox + nx * s * out, oy + ny * s * out] as const;
+            const clear = (out: number) => { const [x, y] = at(out); return !onRoad(x, y) && !onTrack(x, y); };
+            for (let out = POLE_OUT; out <= POLE_MAX_OUT; out += .25) {
+              const [x0, y0] = at(out);
+              if (!own(x0, y0) || (roof && roof(x0, y0, z) < terrain(x0, y0) + POLE_H)) break;
+              if (!clear(out)) continue;
+              // How wide this strip is: to the next road or track, a building, the tile's edge or out of reach.
+              const wall = cast(walls, x0, y0, nx * s, ny * s, POLE_MAX_OUT);
+              let w = 0;
+              while (out + w + .25 <= POLE_MAX_OUT && w + .25 < wall) {
+                const [x, y] = at(out + w + .25);
+                if (!own(x, y) || !clear(out + w + .25)) break;
+                w += .25;
+              }
+              const [ex, ey] = at(out + w + .25);
+              const pavement = !own(ex, ey) || w + .25 >= wall || out + w + .25 > POLE_MAX_OUT || w >= ISLAND;
+              if (!pavement) { out += w; continue; }
+              const set = Math.min(KERB_SET, w / 2), [x, y] = at(out + set);
               return { x, y, z: Math.max(terrain(x, y) + POLE_H - 0.6, z + WIRE + 0.6), build: () => pole(x, y) };
             }
             return null;
