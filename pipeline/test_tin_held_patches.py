@@ -30,6 +30,30 @@ def read(h_over):
 
 
 class HeldPatchTests(unittest.TestCase):
+    def test_road_spans_lower_footpath_only_between_stable_approaches(self):
+        path = dict(hw="footway", pts=[[30, 20], [30, 40]], tunnel=True, level=-1)
+        tile = dict(box=[0, 0, 250, 250], walk=[path], drive=[
+            dict(pts=[[0, 30], [60, 30]], kerb=[3, 5])])
+        def crossings():
+            return tin_tiles.held_ground(lambda k: tile if k == "0_0" else None, 0, 0)["foot_crossings"]
+
+        X, Y = np.meshgrid(np.arange(61.), np.arange(61.))
+        grade = 100 + .05 * X
+        low = grade - 3 * (np.abs(X - 30) < 6) + .4 * (X == 38)
+        def scan(x, y):
+            return 100 + .05 * x - 3 * (np.abs(x - 30) < 6)
+
+        road = low.copy()
+        tin_tiles.span_foot_tunnels(road, X, Y, crossings(), scan)
+        np.testing.assert_allclose(road[27:36], grade[27:36])
+        np.testing.assert_equal(road[[20, 40]], low[[20, 40]])
+        for sample in (lambda x, y: scan(x, y) + (x > 48), lambda x, y: 100 + .05 * x):
+            road = low.copy()
+            tin_tiles.span_foot_tunnels(road, X, Y, crossings(), sample)
+            np.testing.assert_equal(road, low)
+        path.update(level=0, tunnel=False)
+        self.assertEqual(crossings(), [])
+
     def test_only_overhead_tracks_hide_the_surface_survey(self):
         tile = dict(box=[0, 0, 250, 250], bridgeTracks=[
             dict(level=-1, pts=[[10, 20], [90, 20]]),

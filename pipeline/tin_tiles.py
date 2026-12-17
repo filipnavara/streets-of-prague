@@ -378,10 +378,13 @@ def held_ground(tile_of, i, j):
       for the road model;
     - "joins" (not a geometry): where a car street comes off a deck onto the ground, as
       (x, y), for the road model to keep its decks' ends meeting the ground;
+    - "foot_crossings": ground roads over pedestrian tunnels, as (road, distance along
+      the road, kerb left, kerb right);
     - "car_lines" (not a geometry): the car streets' stretches on the ground, as (points, kerb left,
       kerb right, width), for the road model to measure its changes along."""
     bridges, tunnels, cars, ways, sides, span_landings, bores, feet = [], [], [], [], [], [], [], []
     stairways, footways = {}, {}
+    foot_tunnels = {}
     rail_roofs = []
     abutments = []  # the first metres of a deck on IPR's bridge, under it (see held_patches)
     cut_decks, cut_rails, paths = [], [], []  # a track's own deck over a footway's cutting (structures.cuttings)
@@ -416,6 +419,8 @@ def held_ground(tile_of, i, j):
                 for e in tj.get(kind) or []:
                     if len(e["pts"]) >= 2 and (e.get("tunnel") or (e.get("level") or 0) < 0):
                         bores.append(shapely.LineString(e["pts"]))
+                        if kind == "walk" and e.get("tunnel") and e.get("hw") in ("path", "footway", "cycleway"):
+                            foot_tunnels[bores[-1].wkb] = bores[-1]
                         for node, p in ((e.get("u"), e["pts"][0]), (e.get("v"), e["pts"][-1])):
                             if node is not None:
                                 in_tunnel.add(node)
@@ -531,6 +536,16 @@ def held_ground(tile_of, i, j):
         portals = shapely.multipoints(mouths)
         out["high_paths"] = [footways[k] for k in sorted(footways) if footways[k][0].distance(portals) <= 30]
     out["cut_paths"] = under
+    crossings = {}
+    if foot_tunnels:
+        for pts, left, right, _ in car_lines:
+            road = shapely.LineString(pts)
+            for path in foot_tunnels.values():
+                if road.crosses(path):
+                    for point in shapely.get_parts(road.intersection(path)):
+                        if point.geom_type == "Point":
+                            crossings[road.wkb, point.wkb] = (road, road.project(point), left, right)
+    out["foot_crossings"] = [crossings[k] for k in sorted(crossings)]
     out["car_lines"] = car_lines
     out["joins"] = joins + [tuple(at[n]) for n in car_deck & car_ground]
     return out
@@ -569,6 +584,38 @@ def kerbs_in(kerbs, box, lines, side, g):
                     out.append((p[start:m], int(s[start])))
                 start = m if m < len(p) and ok[m] else None
     return out
+
+
+def span_foot_tunnels(ground, X, Y, crossings, scan_at):
+    """Where bare-earth samples follow the lower path, carry the road grade across.
+    Read beyond the smeared trench on both sides, requiring each approach to
+    continue that grade. Replace both the trough and its raised shoulders, fading past the kerbs."""
+    for road, centre, left, right in crossings:
+        reach = 16.
+        if min(centre, road.length - centre) < reach + 3:
+            continue
+        stations = np.array([-reach - 3, -reach, 0., reach, reach + 3])
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(road, centre + stations))
+        x, y = xy[2]
+        radius = reach + max(left, right) + 2
+        if not (X.min() - radius < x < X.max() + radius and Y.min() - radius < y < Y.max() + radius):
+            continue
+        heights = np.asarray(scan_at(*xy.T))
+        grade = (heights[3] - heights[1]) / (2 * reach)
+        mid = (heights[1] + heights[3]) / 2
+        if not (abs(grade) < .10 and mid - heights[2] > 1.5
+                and np.all(np.abs(heights[::4] - mid - grade * stations[::4]) < .25)):
+            continue
+        # Work in road coordinates even on a bend. Limit the fill to the
+        # crossing's approaches so the lower path keeps its original landings.
+        cells = (np.abs(X - x) < radius) & (np.abs(Y - y) < radius)
+        points = shapely.points(X[cells], Y[cells])
+        along = shapely.line_locate_point(road, points) - centre
+        across = shapely.distance(road, points)
+        width = np.where(shapely.contains_xy(road.buffer(left + 2, single_sided=True),
+                                              X[cells], Y[cells]), left, right)
+        weight = np.clip((reach - np.abs(along)) / 5, 0, 1) * np.clip((width + 2 - across) / 2, 0, 1)
+        ground[cells] += weight * (mid + grade * along - ground[cells])
 
 
 def scanned_road_dips(base, scan, road, grid):
@@ -1263,6 +1310,8 @@ def surface(t, targets, dense, scan_at, pads, kerbs, held_at=None, dsm_at=None, 
             out = out[PAD:-PAD, PAD:-PAD]
         rail_cells = int((np.abs(out - new) > 0.05).sum())
         new = out
+    if scan_at is not None and held_at and held_at.get("foot_crossings"):
+        span_foot_tunnels(new, X, Y, held_at["foot_crossings"], scan_at)
     cut_rows = []
     if held_at and held_at.get("cut_paths"):
         new, cut_rows = path_cuttings(new, gx, gy, held_at["cut_paths"], rd.sp[PAD:-PAD, PAD:-PAD] if scan_at is not None else None, side, lines)
