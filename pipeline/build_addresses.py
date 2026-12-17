@@ -58,7 +58,9 @@ def addresses(area):
         cp, co = tags.get("addr:conscriptionnumber", "").strip(), tags.get("addr:streetnumber", "").strip()
         if not cp and not co:
             continue
-        c = g if g.geom_type == "Point" else g.representative_point() if g.is_closed else g.interpolate(.5, normalized=True)
+        # An open way's middle; an area (closed way, polygon or relation) its inside.
+        c = g if g.geom_type == "Point" else (g.interpolate(.5, normalized=True) if g.geom_type == "LineString" and not g.is_closed
+                                              else g.representative_point())
         if not (w <= c.x <= e and s <= c.y <= n):
             continue
         p = transform(tf.transform, c)
