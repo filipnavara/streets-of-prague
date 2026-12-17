@@ -2099,7 +2099,7 @@ async function main() {
   const hotelAt = site(hotel,(lon,lat) => dev.toLocal(lon,lat));
   const inPrague = inMap(hotel.lon,hotel.lat) && inMap(meeting.lon,meeting.lat);
   const race: Marathon = {
-    clock, event, elapsed:0, guest:null, open: () => inPrague && !missions.progress.done[marathonId],
+    clock, event, elapsed:0, guest:null, open: () => inPrague,
     riding: () => !!(inCar || inHeli || ride.on || passenger() || boats.me || funicular.me || ferries.me),
     clearRoute: () => satnav.pick(null),
     set(on) {
@@ -2191,7 +2191,7 @@ async function main() {
   reception.style.cssText = 'position:fixed;bottom:22%;left:50%;transform:translateX(-50%);z-index:12;padding:10px 18px;font:bold 16px system-ui;color:#192034;background:#ffd276;border:2px solid #192034;border-radius:6px;cursor:pointer';
   reception.hidden = true;
   document.body.append(reception);
-  const hotelOpen = race.open;
+  const hotelOpen = () => race.open() && !missions.progress.done[marathonId];
   const atHotel = () => hotelOpen() && missions.state==='idle' && !police.stars && onFootAtStreetLevel()
     && !mapOpen() && Math.hypot(walker.x-hotelAt.x,walker.y-hotelAt.y)<55;
   reception.onclick = () => {
@@ -3546,7 +3546,7 @@ async function main() {
 
   // ?mission=<id> starts a job straight away (courier, taxi, ambulance, tram, fire), for trying one out.
   const asked = JOBS.find((d) => d.id === params.get('mission'));
-  if (asked && !missions.start(asked)) showBanner(t('No work around here right now'));
+  if (asked && !missions.startLinked(asked)) showBanner(t('No work around here right now'));
 
   graphics.started(performance.now());
   // Anonymous statistics (src/telemetry.ts): what the game runs on, then once a frame

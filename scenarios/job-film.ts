@@ -19,7 +19,14 @@ export default {
     cancel?.();
     for (const id of ['moving-day', 'quiet-on-set', 'tram-heist']) {
       const def = missions.defs.find(d => d.id === id)!;
-      if (!t.check(id + ' starts', missions.start(def))) continue;
+      const replay = id === 'moving-day';
+      if (replay) {
+        missions.progress.done[id] = 1;
+        t.check('normal repeat skips the briefing', missions.start(def) && !dialog.active);
+        missions.stop();
+      }
+      if (!t.check(id + ' starts', replay ? missions.startLinked(def) : missions.start(def))) continue;
+      if (replay) t.check('link preserves completion', missions.progress.done[id] === 1);
       for (let i=0; i<300 && !screen(); i++) await t.frames(1);
       t.check(id + ' projects into the briefing', !!screen() && dialog.active);
       t.check(id + ' uses the Prague map', !!document.querySelector('.job-film[data-location]'));

@@ -2006,7 +2006,8 @@ one, J to accept. On touch, use the job card. Story chapters retire after
 success in this save. Failure and cancellation leave them available. Several
 contacts can offer work at once. Within each chain finish one job to open
 the next. The order below also gives the IDs for `?mission=<id>`, which
-starts a chapter directly, bypassing story locks.
+starts a chapter directly, bypassing story locks and replaying its opening
+cinematic even if you have already completed it.
 
 | Contact | Chapters in order |
 | --- | --- |

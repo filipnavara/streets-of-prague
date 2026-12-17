@@ -610,13 +610,17 @@ export class Missions {
     return true;
   }
 
-  // Starts a mission (straight away, for ?mission= and tests; `brief` false skips the talk).
-  start(def: MissionDef, plan = def.plan(this.w, this.pick), brief = true) {
+  // Direct links always show the briefing, even on a completed save.
+  startLinked(def: MissionDef) {
+    return this.start(def, undefined, true);
+  }
+
+  start(def: MissionDef, plan = def.plan(this.w, this.pick), brief = !this.progress.done[def.id]) {
     if (!plan || def.available?.(this.w) === false || plan.valid?.(this.w) === false) return false;
     this.stop();
     const steps = [...plan.steps];
     const briefing = plan.brief ?? def.brief;
-    if (brief && briefing && !this.progress.done[def.id]) {
+    if (brief && briefing) {
       steps.unshift(talk(briefing.map((text) => ({ who: def.from.who, name: t(def.from.name), text: t(text, plan.vars) })), [def.title], def.id, steps[0]?.filmAt ?? plan.filmAt));
     }
     this.run = { def, steps, i: 0, pay: plan.pay, bonus: plan.bonus ?? 0, left: null, limit: 0, spare: [], away: 0, cargo: null, owned: new Set(), mark: null };

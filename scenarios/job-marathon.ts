@@ -85,6 +85,7 @@ export default {
       t.check('meeting stops clock',w.dialog.active && m.run?.deadline===undefined);
       await skip();
       t.check('clean, early and calm',t.job().earned===7500 && !event.active && !t.offerJob(id),t.job());
+      t.check('completed Sunday link replays the briefing', m.startLinked(m.defs.find(d=>d.id===id)!) && w.dialog.active);
     } finally { t.clearJobs(); clock.t=old; }
   },
 } satisfies Scenario;
