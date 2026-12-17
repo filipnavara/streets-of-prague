@@ -27,9 +27,9 @@ export const PLACES: [string, number, number][] = [
   ['Charles Square', 14.4185, 50.0760],
   ['Náměstí Míru', 14.4378, 50.0754],
   ['Anděl', 14.4036, 50.0712],
-  ['Újezd', 14.4052, 50.0808],
+  ['Újezd', 14.4052233, 50.0805881], // Plaská pavement
   ['Prague Castle', 14.3975, 50.0898],
-  ['Letná', 14.4250, 50.0975],
+  ['Letná', 14.4251235, 50.0972142], // Kostelní pavement
   ['Vyšehrad', 14.4200, 50.0650],
 ];
 

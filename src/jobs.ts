@@ -40,7 +40,7 @@ const RATES = {
 // Sights a tourist wants to drive past, [name, lon, lat], each from a street a car can
 // use (the Castle and the Old Town Square from the nearest drivable street).
 export const SIGHTS: [string, number, number][] = [
-  ['Pražský hrad', 14.4012, 50.0922],
+  ['Pražský hrad', 14.4007622, 50.0935023], // Mariánské hradby
   ['Karlův most', 14.4136, 50.0863],
   ['Staroměstské náměstí', 14.4199, 50.0882],
   ['Národní muzeum', 14.4307, 50.0790],
@@ -49,10 +49,10 @@ export const SIGHTS: [string, number, number][] = [
   ['Rudolfinum', 14.4155, 50.0899],
   ['Obecní dům', 14.4280, 50.0875],
   ['Malostranské náměstí', 14.4034, 50.0880],
-  ['Vyšehrad', 14.4178, 50.0644],
+  ['Vyšehrad', 14.4192175, 50.065415], // Vratislavova
   ['Žižkovská věž', 14.4513, 50.0809],
-  ['Strahovský klášter', 14.3893, 50.0861],
-  ['Výstaviště', 14.4302, 50.1062],
+  ['Strahovský klášter', 14.3884854, 50.087246], // Pohořelec
+  ['Výstaviště', 14.4322076, 50.1039818], // Strojnická
 ];
 
 const tens = (n: number) => Math.round(n / 10) * 10;
