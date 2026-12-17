@@ -233,7 +233,10 @@ export class StopWaiting {
       q.arrived = this.clock;
       q.leaving = 0;
       if (at) {
-        if (at.off && !this.w.offscreen(s.x, s.y)) {
+        // (Also just past the edge of the view, where the vehicles standing are looked at:
+        // they walk off into it. Decided only as it arrives, a tram stopped just out of
+        // sight would leave as full as it came.)
+        if (at.off) {
           const n = at.end ? 3 + r() * 6 : (0.4 + r() * 1.8) * (1 + 8 * this.w.busy(s.x, s.y)) * (0.4 + this.w.demand());
           q.leaving = Math.min(at.end ? 9 : 6, Math.floor(n));
         }

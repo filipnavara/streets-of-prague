@@ -11,9 +11,11 @@ export default {
     t.time('08:00');
     t.weather('clear');
     await t.go([50.07153, 14.40276], { heading: 0 });
-    // (The stops' signs, and the people at them, come with the frames drawn.)
-    for (let i = 0; i < 40 && !t.busWaiting().some((q) => q.waiting > 1); i++) await t.frames();
-    const queues = t.busWaiting();
+    // (The stops' signs, and the people at them, come with the frames drawn. Until the
+    // first, the stops are still those of wherever the last scenario ended.)
+    const near = () => t.busWaiting().filter((q) => q.away < 150);
+    for (let i = 0; i < 40 && !near().some((q) => q.waiting > 1); i++) await t.frames();
+    const queues = near();
     const waiting = queues.reduce((n, q) => n + q.waiting, 0);
     if (!t.check('people wait at the stops near you', waiting >= 2, `${waiting} at ${queues.length} stops`)) return;
     const q = [...queues].sort((a, b) => a.away - b.away)[0];

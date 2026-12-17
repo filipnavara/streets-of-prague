@@ -6,8 +6,9 @@ export default {
     t.time('08:00');
     t.weather('clear');
     await t.go([50.07090, 14.40350], { heading: 0 });
-    for (let i = 0; i < 40 && !t.stopWaiting('tram').some((q) => q.waiting > 1); i++) await t.frames();
-    const queues = t.stopWaiting('tram');
+    const near = () => t.stopWaiting('tram').filter((q) => q.away < 200);
+    for (let i = 0; i < 40 && !near().some((q) => q.waiting > 1); i++) await t.frames();
+    const queues = near();
     const waiting = queues.reduce((n, q) => n + q.waiting, 0);
     if (!t.check('people wait at the tram stops near you', waiting >= 3, `${waiting} at ${queues.length} stops`)) return;
     const before = t.busPassengers('tram');

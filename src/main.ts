@@ -915,22 +915,26 @@ async function main() {
   const onCarriageway = (x: number, y: number) => !!crowd!.road?.(x, y);
   const waitStops: WaitStop[] = [], busWait = new Map<object, WaitStop>(), tramWait = new Map<object, WaitStop>();
   const funicularWait = funicularStops(funicular);
+  // (The signs shown are those of the last frame drawn: after a jump, until the next one,
+  // they're still the old place's, so the ones now far from the view are left out.)
   const nearStops = () => {
     waitStops.length = 0;
+    const cx = camPos.x, cy = -camPos.z, r = viewRadius() + 60;
+    const near = (s: { x: number; y: number }) => Math.abs(s.x - cx) < r && Math.abs(s.y - cy) < r;
     for (const s of busStops.shown) {
+      if (!near(s)) continue;
       let w = busWait.get(s);
       if (!w) busWait.set(s, w = { kind: 'bus', x: s.x, y: s.y, ang: s.ang, name: s.name, refs: [...new Set(s.lines.map((l) => l.line.ref))], along: [-11, 2.5], out: [0.5, 3.2] });
       waitStops.push(w);
     }
     // (A tram is some 30 m long: people stand along more of the platform.)
     for (const s of tramStops.signs) {
-      if (!s.shown) continue;
+      if (!s.shown || !near(s)) continue;
       let w = tramWait.get(s);
       if (!w) tramWait.set(s, w = { kind: 'tram', x: s.x, y: s.y, ang: s.ang, name: s.name, refs: [...new Set(s.routes.map((r) => r.ref))], along: [-22, 3], out: [0.4, 2.6] });
       waitStops.push(w);
     }
-    const cx = camPos.x, cy = -camPos.z, r = viewRadius() + 60;
-    for (const s of funicularWait) if (Math.abs(s.x - cx) < r && Math.abs(s.y - cy) < r) waitStops.push(s);
+    for (const s of funicularWait) if (near(s)) waitStops.push(s);
     return waitStops;
   };
   const stopWaiting = new StopWaiting({
