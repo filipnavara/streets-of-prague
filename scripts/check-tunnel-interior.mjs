@@ -98,3 +98,22 @@ for (let i = 0; i < g.alpha.length; i++) {
   assert.ok(Math.abs(g.alpha[i] - g.position[i * 3] / 10) < 1e-6, 'surface paint interpolates across cuts');
 }
 console.log('Tunnel portals, winding, legacy maps, tile seams, ground area and paint interpolation passed');
+
+// A rail bore has upright jambs and a half-round crown, even if the
+// input floor has vertices only along the two walls. A road stays flat.
+const coveredRail = tunnelInterior(polys,mesh,[],[0,0,10,30],
+  (x,y)=>floor(x,y)+10,floor,undefined,[[[5,0],[5,30]]]);
+assertGeometry(coveredRail.roof);
+const profile = new Map();
+for (let i=0;i<coveredRail.roof.position.length;i+=3) {
+  const [x,z,y] = coveredRail.roof.position.subarray(i,i+3);
+  if (Math.abs(y+15)<.01) profile.set(x,z-floor(x,-y));
+}
+assert.ok(profile.size>=7);
+assert.ok(Math.abs(profile.get(5)-6.2)<.01);
+for (const x of [2,8]) assert.ok(Math.abs(profile.get(x)-3.2)<.01);
+const shallowRail = tunnelInterior(polys,mesh,[],[0,0,10,30],ground,floor,undefined,[[[5,0],[5,30]]]);
+for (let i=0;i<shallowRail.roof.position.length;i+=3) {
+  const [x,z,y] = shallowRail.roof.position.subarray(i,i+3);
+  assert.ok(z<=ground(x,-y)-.49,'vault stays beneath the surface');
+}

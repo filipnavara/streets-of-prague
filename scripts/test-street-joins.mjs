@@ -67,6 +67,15 @@ test('the approach and deck share one end, even when the map stops the bridge ea
   assert.ok(track.onGround.some(run => run[0][0] === 0) || track.carried.some(run => run.pts[0][0] === 0 && run.h[0] === 20));
 });
 
+test('a skew deck ends the extension where the first rail head loses support', async () => {
+  const {railContinuations} = await import('../src/ground.ts');
+  const deck = [{level:1,pts:[[0,0],[4,0]]}];
+  const {extensions,onGround} = railContinuations([[[4,0],[8,0]]], deck, (_,x,y) => x + y <= 7);
+  const end = extensions[0].pts.at(-1);
+  assert.ok(Math.abs(end[0] - 6.2) < .005);
+  assert.equal(end,onGround[0][0]);
+});
+
 test('a triangular tile fragment needs both a matching road and a drop beneath the outer lane', () => {
   const way = {...road,hw:'motorway',width:10,oneway:true,pts:[[40,60],[0,60]]};
   const stub = {...level,polys:[[[[0,60],[0,56],[2,60]]]]};

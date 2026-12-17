@@ -1,3 +1,5 @@
+import { HEAD } from './map/railway.ts';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import type { Track } from './underground.ts';
 
@@ -25,6 +27,14 @@ function carParts(cab: -1 | 0 | 1, pantograph: boolean): [THREE.BufferGeometry, 
     [box(3.2, 0.45, 1.7, 4.85, RAIL_CAR / 4), 'kit'], // air conditioning
     [box(3.2, 0.45, 1.7, 4.85, -RAIL_CAR / 4), 'kit'],
   ];
+  const runningGear: THREE.BufferGeometry[] = [];
+  for (const x of [-BOGIE, BOGIE]) {
+    runningGear.push(box(3.3, .32, 1.35, .39, x));
+    for (const axle of [x-1.25, x+1.25]) for (const side of [-1,1]) {
+      runningGear.push(new THREE.CylinderGeometry(.42,.42,.14,16).rotateX(Math.PI/2).translate(axle,.42,side*.755));
+    }
+  }
+  parts.push([mergeGeometries(runningGear)!, 'glass']);
   if (pantograph) parts.push([box(2.6, 0.35, 1.5, 4.85), 'glass']);
   if (cab) {
     const end = cab * (RAIL_CAR / 2 - 0.55);
@@ -68,7 +78,7 @@ export function railCar(material: (part: keyof typeof RAIL_COLOURS) => THREE.Mat
 export function poseCar(car: THREE.Object3D, p: CarPose, visible: boolean) {
   car.visible = visible;
   if (!visible) return;
-  car.position.set(p.x, p.z, -p.y);
+  car.position.set(p.x, p.z + HEAD, -p.y);
   car.rotation.set(0, p.ang, p.pitch, 'YZX');
 }
 

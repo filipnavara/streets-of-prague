@@ -30,6 +30,7 @@ export function meshGround(dir, index, args) {
     if (!fit) return sample;
     if (fit.portals.length && t.roads) t.roads.road = [...(t.roads.road ?? []), ...portalRoads(fit.portals)];
     if (fit.banks) t.terraces = [...(t.terraces ?? []), fit.banks.terrace];
+    if (fit.cutting) t.terraces = [fit.cutting, ...(t.terraces ?? [])];
     return fittedHeight(sample, fit, ref);
   };
 }

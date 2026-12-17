@@ -22,6 +22,8 @@ interface Slice {
   ceiling: number;
   along: number;
   across: number;
+  nx: number;
+  ny: number;
   inside: number;
 }
 interface Buffers {
@@ -77,6 +79,7 @@ function clip(points: Slice[], ground: Height, minCover: number) {
       ceiling: floor + (cover >= minCover - .001 ? Math.min(clearance, cover - .5) : clearance),
       along: lerp('along'),
       across: lerp('across'),
+      nx: covered.nx, ny: covered.ny,
       inside: 0,
     });
   }
@@ -85,6 +88,15 @@ function clip(points: Slice[], ground: Height, minCover: number) {
 const MIDDLE = 1; // m from a tunnel's way within which a wall across it is its way out
 export const tunnelClearance = (width: number, across: number) =>
   Math.min(4.95, 3.3 + width * .105) - .14 * (2 * across - 1) ** 2;
+// Semmering's railway portals spring from upright jambs. Keep the
+// existing profile in broad galleries and pinch points. A normal single
+// bore is 5 m wide, a pair sharing a floor roughly 9–10 m.
+export const RAIL_SPRING = 3.2;
+export function railClearance(width: number, across: number) {
+  if (width < 4 || width > 12) return tunnelClearance(width, across);
+  const x = 2 * across - 1;
+  return RAIL_SPRING + Math.min(5.1, width / 2) * Math.sqrt(Math.max(0, 1 - x * x));
+}
 const buffers = (): Buffers => ({ position: [], normal: [], index: [], uv: [] });
 const result = (g: Buffers): Geometry => ({
   position: Float32Array.from(g.position),
@@ -102,8 +114,11 @@ export function tunnelInterior(
   floorAt: Height,
   // Where another tunnel level runs at this one's height: no wall there (ground.ts).
   shared?: (x: number, y: number) => boolean,
+  railway: Point2[][] = [],
 ) {
   const roof = buffers(), walls = buffers(), axes = frames(lines, box);
+  const tracks = new Set(frames(railway, box));
+  axes.push(...tracks);
   // Older maps can have a tunnel floor but no named network level for its paint.
   const fallback = frames(polys.flatMap((poly) => poly.map((r) => [...r, r[0]]))).sort((a, b) => b.length - a.length)[0];
   if (!fallback) return { roof: result(roof), walls: result(walls) };
@@ -137,20 +152,49 @@ export function tunnelInterior(
       }
     }
     cuts.sort((p, q) => p - q);
-    let offset = 0, across = .5, width = 7;
+    let offset = 0, across = .5, width = 7, matched = false;
     for (let i = 1; i < cuts.length; i += 2) {
       const lo = cuts[i - 1], hi = cuts[i];
       if (lo <= .08 && hi >= -.08 && hi - lo > .05) {
+        matched = true;
         width = hi - lo;
         offset = (lo + hi) / 2;
         across = Math.max(0, Math.min(1, -lo / (hi - lo)));
         break;
       }
     }
-    const cx = x + offset * nx, cy = y + offset * ny, h = floorAt(x, y), depth = ground(cx, cy) - floorAt(cx, cy);
     const along = (x - a.x) * ux + (y - a.y) * uy;
+    const center = (a.x - x) * nx + (a.y - y) * ny;
+    // Adjacent passages may share a level. The guide must run through
+    // this section, except where the tile boundary cuts away its axis.
+    const seam = Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y) < .1;
+    const onTrack = matched && Math.abs(center - offset) <= width / 2 + .08;
+    const rail = tracks.has(a) && (onTrack || ((!matched || seam) && Math.abs(center) <= 3.5))
+      && along >= -.1 && along <= a.length + .1;
+    if (rail) {
+      // A section along a tile clip or exactly at a portal can miss
+      // one or both walls. Recover the 2.5 m shoulder of each parallel
+      // axis from the same track widths used by rail_tunnels.py.
+      let lo = Infinity, hi = -Infinity;
+      for (const f of tracks) {
+        const dot = ux*f.dx + uy*f.dy;
+        if (Math.abs(dot)<.97) continue;
+        const t = ((x-f.x)*ux+(y-f.y)*uy)/dot;
+        if (t<-.1 || t>f.length+.1) continue;
+        const side = (f.x+t*f.dx-x)*nx + (f.y+t*f.dy-y)*ny;
+        if (Math.abs(side-center)>5.05) continue;
+        lo = Math.min(lo,side-2.5);
+        hi = Math.max(hi,side+2.5);
+      }
+      if (hi > lo && (width < hi - lo - .1 || !matched || (seam && width < hi - lo))) {
+        width = hi-lo;
+        offset = (hi+lo)/2;
+        across = Math.max(0,Math.min(1,-lo/width));
+      }
+    }
+    const cx = x + offset * nx, cy = y + offset * ny, h = floorAt(x, y), depth = ground(cx, cy) - floorAt(cx, cy);
     const covered = axes.length ? Math.min(a.before + along, a.after + a.length - along) : Infinity;
-    const clearance = axes.length ? tunnelClearance(width, across) :
+    const clearance = axes.length ? (rail ? railClearance : tunnelClearance)(width, across) :
       Math.max(2.65, Math.min(5.05, depth - .52)) - .14 * (2 * across - 1) ** 2;
     // A mapped centreline can extend into an open ramp. Keep both the crown
     // and its outer panels under the actual surface above this part of the bore.
@@ -162,23 +206,62 @@ export function tunnelInterior(
       ceiling: h + Math.min(clearance, cover - .5),
       along: along + a.x * ux + a.y * uy,
       across,
+      nx: rail ? nx : 0, ny: rail ? ny : 0,
       inside: Math.min(covered, cover - minCover),
     };
   }
   const pos = floorMesh.position, ids = floorMesh.index, samples: Slice[] = [];
   for (let i = 0; i < pos.length; i += 3) samples.push(slice(pos[i], -pos[i + 2]));
+  const vertices = new Map<Slice, number>();
+  const vertex = (p: Slice) => {
+    const known = vertices.get(p);
+    if (known !== undefined) return known;
+    const id = roof.position.length / 3;
+    vertices.set(p, id);
+    roof.position.push(p.x, p.ceiling, -p.y);
+    roof.normal.push(0, -1, 0);
+    roof.uv.push(p.along / 6.4, p.across);
+    return id;
+  };
   const emit = (a: Slice, b: Slice, c: Slice) => {
     const cut = clip([a, b, c], ground, minCover);
-    const first = roof.position.length / 3;
-    for (const p of cut) {
-      roof.position.push(p.x, p.ceiling, -p.y);
-      roof.normal.push(0, -1, 0);
-      roof.uv.push(p.along / 6.4, p.across);
-    }
     // Ground triangles face up. The ceiling faces the people underneath it.
-    for (let j = 1; j < cut.length - 1; j++) roof.index.push(first, first + j + 1, first + j);
+    for (let j = 1; j < cut.length - 1; j++) roof.index.push(vertex(cut[0]), vertex(cut[j + 1]), vertex(cut[j]));
   };
-  for (let i = 0; i < ids.length; i += 3) emit(samples[ids[i]], samples[ids[i + 1]], samples[ids[i + 2]]);
+  // A floor triangle may span the whole bore. Split long transverse
+  // edges before lifting the ceiling, with tighter spacing at the spring.
+  // Cache shared midpoints so adjacent panels meet along the same curve.
+  const halves = new Map<number, number>();
+  const panels = (i: number, j: number, k: number, depth = 0) => {
+    const a = samples[i], b = samples[j], c = samples[k];
+    if (tracks.size && depth < 8) {
+      const length = (p: Slice, q: Slice) => {
+        const dx = p.x - q.x, dy = p.y - q.y;
+        const d = Math.max(Math.abs(dx*p.nx + dy*p.ny), Math.abs(dx*q.nx + dy*q.ny));
+        // Adjacent tracks can run in opposite directions, reversing
+        // their UVs. Measure the physical chord, independent of direction.
+        const edge = Math.max(Math.abs(p.across-.5), Math.abs(q.across-.5));
+        return d / (edge > .39 ? 1.15 : 1.6);
+      };
+      const ab = length(a,b), bc = length(b,c), ca = length(c,a);
+      if (Math.max(ab,bc,ca) > 1) {
+        if (bc>ab && bc>=ca) [i,j,k] = [j,k,i];
+        else if (ca>ab) [i,j,k] = [k,i,j];
+        const key = Math.min(i,j)*0x100000000+Math.max(i,j);
+        let m = halves.get(key);
+        if (m === undefined) {
+          const p = samples[i], q = samples[j];
+          m = samples.push(slice((p.x+q.x)/2,(p.y+q.y)/2))-1;
+          halves.set(key,m);
+        }
+        panels(i,m,k,depth+1);
+        panels(m,j,k,depth+1);
+        return;
+      }
+    }
+    emit(a,b,c);
+  };
+  for (let i = 0; i < ids.length; i += 3) panels(ids[i], ids[i+1], ids[i+2]);
   for (const poly of polys) {
     for (const ring of poly) {
       for (let i = 0; i < ring.length; i++) {
