@@ -1,3 +1,4 @@
+import { historicCore } from './facades.ts';
 import { squareFlight } from './map/stairFit.ts';
 import { deckForks } from './map/deckFork.ts';
 import { intersection } from 'polyclip-ts';
@@ -54,6 +55,10 @@ export interface GroundTileData {
   channelBanks?: Point2[][]; // river edges inferred from a centre line, without a paved quay
   weirs?: Point2[][];
   crossings?: Point2[][];
+  // For each of the crossings, whether OSM says it has tactile paving at its kerbs (1), has
+  // none (0) or doesn't say (null). Not in older maps.
+  crossingTactile?: (0 | 1 | null)[];
+  bbox?: Bounds; // the area's, in WGS84: where the historic core is (its tactile paving is stone)
   marks?: Point2[][];
   utility?: UtilityMark[]; // surveyed covers and drains (pipeline/ipr_utility.py)
   stairs?: MappedStair[];
@@ -119,7 +124,7 @@ export const COLORS = {
   bed: '#6f5b43', shrubBed: '#5d6b3c', iron: '#3f3d3b',
   // (A tram's ballast: brown stone stained by the rails' rust, darker than the asphalt beside it.)
   trackBallast: '#6c6258',
-  bridge: '#6d6c6a', steel: '#3a3b3d', paint: '#efede4', cycleBox: '#b24c3c', tactile: '#8e4a3e', kerb: '#aba79e', granite: '#9a9893',
+  bridge: '#6d6c6a', steel: '#3a3b3d', paint: '#efede4', cycleBox: '#b24c3c', tactile: '#8e4a3e', tactileStone: '#a9a49a', kerb: '#aba79e', granite: '#9a9893',
   quay: '#7c776c', retainingWall: '#9d988c', funicular: '#6e6a62', slab: '#8e8b84', stairStone: '#aca596', stairNose: '#bdb6a8', tunnel: '#46484c', tunnelWall: '#a59f93',
 };
 // Paint of parking bays by paid-parking zone: [zone, colour, dashes].
@@ -2958,10 +2963,13 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     add(polygons(R.raised_gravel ?? []), COLORS.trackBallast, 'gravel');
     // The zebras (drawn with the road's paint below), and the tactile paving at their kerbs.
     const crossingEnds: CrossingEnd[] = [];
-    const zebraBars = zebras(d.crossings || [], edges, [...(R.road || []), ...(R.sett || [])], box, crossingEnds);
-    const touch = paintRoads ? tactile(crossingEnds, onPolygons([...(R.road ?? []), ...(R.sett ?? []), ...(A.parking ?? []), ...(R.trambed ?? []), ...(A.water ?? []), ...buildings.map((b) => b.rings)])) : { studs: [], ribs: [] };
+    const zebraBars = zebras(d.crossings || [], edges, [...(R.road || []), ...(R.sett || [])], box, crossingEnds, d.crossingTactile);
+    const core = d.bbox ? historicCore(d.bbox).inCore : () => false;
+    const touch = paintRoads ? tactile(crossingEnds, onPolygons([...(R.road ?? []), ...(R.sett ?? []), ...(A.parking ?? []), ...(R.trambed ?? []), ...(A.water ?? []), ...buildings.map((b) => b.rings)]), core) : { studs: [], ribs: [], stoneStuds: [], stoneRibs: [] };
     add(polygons(touch.studs), COLORS.tactile, 'tactileStuds');
     add(polygons(touch.ribs), COLORS.tactile, 'tactileRibs');
+    add(polygons(touch.stoneStuds), COLORS.tactileStone, 'tactileStuds');
+    add(polygons(touch.stoneRibs), COLORS.tactileStone, 'tactileRibs');
     add(street(() => polygons(R.sett || [])), COLORS.sett, 'setts');
     if (rasterRoads) {
       if (roadRaster) {
@@ -3403,19 +3411,24 @@ function offOtherRoads(line: Point2[], own: GroundRoadEdge, edges: GroundRoadEdg
 // far as the road surface goes on each side, with the bars evened out between them.
 const BAR = 0.5, PITCH = 1, BAR_LEN = 3, KERB_GAP = 0.3, REACH_SLACK = 2, SQUARE = Math.cos(Math.PI / 6);
 
-// Tactile paving at a zebra, as Prague lays it on the pavement each side: a warning strip
-// of studs along the kerb the zebra's width (varovný pás, 0.4 m deep, behind the kerb
-// stone), and a guide strip of ribs (signální pás, 0.8 m wide) from it straight back across
-// the pavement, to the house front or TACTILE_REACH. None where there's no pavement behind
-// the kerb (a house or another road there). Rings for `studs` and `ribs`.
-const KERB_STONE = 0.25, WARN = 0.4, GUIDE = 0.8, TACTILE_REACH = 4;
-function tactile(ends: CrossingEnd[], blocked: (x: number, y: number) => boolean) {
-  const studs: Polygons = [], ribs: Polygons = [];
+// Tactile paving at a zebra, as the rules (vyhláška 398/2009) have it on the pavement each
+// side: a warning strip of studs along the kerb the zebra's width (varovný pás, 0.4 m deep,
+// behind the kerb stone), and a guide strip of ribs (signální pás, 0.8 m wide) from it
+// straight back across the pavement, to the house front or TACTILE_REACH. None where there's
+// no pavement behind the kerb (a house or another road there), nor where OSM says the
+// crossing has none. In the historic core (`core`) it's laid in stone the colour of the
+// pavement, which the rules allow there, and where OSM doesn't say, an older crossing there
+// is taken to have only the warning strip. Rings for `studs` and `ribs`, red or stone.
+const KERB_STONE = 0.25, WARN = 0.4, GUIDE = 0.8, TACTILE_REACH = 3;
+function tactile(ends: CrossingEnd[], blocked: (x: number, y: number) => boolean, core: (x: number, y: number) => boolean = () => false) {
+  const red = { studs: [] as Polygons, ribs: [] as Polygons }, stone = { studs: [] as Polygons, ribs: [] as Polygons };
   const rect = (cx: number, cy: number, ux: number, uy: number, len: number, wid: number): Point2[] => {
     const vx = -uy, vy = ux, a = len / 2, b = wid / 2;
     return [[cx - ux * a - vx * b, cy - uy * a - vy * b], [cx + ux * a - vx * b, cy + uy * a - vy * b], [cx + ux * a + vx * b, cy + uy * a + vy * b], [cx - ux * a + vx * b, cy - uy * a + vy * b], [cx - ux * a - vx * b, cy - uy * a - vy * b]];
   };
-  for (const { at: [kx, ky], out: [ox, oy], along: [rx, ry], width } of ends) {
+  for (const { at: [kx, ky], out: [ox, oy], along: [rx, ry], width, tactile: mapped } of ends) {
+    if (mapped === 0) continue;
+    const old = core(kx, ky), { studs, ribs } = old ? stone : red;
     const at = (d: number, s = 0): Point2 => [kx + ox * d + rx * s, ky + oy * d + ry * s];
     // Past a parking lane or bay mapped across the crossing's end, to where the pavement
     // begins (its kerb); the warning strip's whole length must lie on the pavement.
@@ -3429,25 +3442,26 @@ function tactile(ends: CrossingEnd[], blocked: (x: number, y: number) => boolean
     while (right > 0 && !clear(right)) right -= 0.1;
     if (left + right < 1.2 || !clear(0)) continue;
     studs.push([rect(...at((w0 + w1) / 2, (right - left) / 2), rx, ry, left + right, WARN)]);
+    if (old && mapped == null) continue;
     let reach = w1;
     while (reach < TACTILE_REACH && !blocked(...at(reach + 0.25)) && !blocked(...at(reach + 0.25, GUIDE / 2)) && !blocked(...at(reach + 0.25, -GUIDE / 2))) reach += 0.25;
     if (reach - w1 >= 0.75) ribs.push([rect(...at((w1 + reach) / 2), ox, oy, reach - w1, GUIDE)]);
   }
-  return { studs, ribs };
+  return { studs: red.studs, ribs: red.ribs, stoneStuds: stone.studs, stoneRibs: stone.ribs };
 }
 // Where a zebra meets each kerb: the point on the road's edge, the way out onto the
 // pavement, the street's direction and the zebra's width (for the tactile paving).
 // (`hw`: the class of the street it crosses.)
-export interface CrossingEnd { at: Point2; out: Point2; along: Point2; width: number; hw: string }
+export interface CrossingEnd { at: Point2; out: Point2; along: Point2; width: number; hw: string; tactile?: 0 | 1 | null }
 // (Exported for the railings beside a zebra, map/railings.ts, which want only the `ends`.)
-export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Polygons, box: Bounds, ends: CrossingEnd[] = []): Point2[][] {
+export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Polygons, box: Bounds, ends: CrossingEnd[] = [], tactile?: (0 | 1 | null)[]): Point2[][] {
   const bars: Point2[][] = [];
   const done: Point2[] = [];
   // The zebras laid so far: a hit on one of them is the same crossing over another line
   // mapped within the street (a bus lane, a tram way), drawn a second time at its angle.
   const laid: { p: Point2; a: Point2; r: Point2; lo: number; hi: number }[] = [];
   const inRoad = onPolygons(road);
-  for (const pts of crossings) {
+  for (const [ci, pts] of crossings.entries()) {
     // At a lane change both ways meet the crossing. Prefer the wider
     // approach, independently of the order the tile loaded its edges.
     const hits = crossingHits(pts, edges);
@@ -3495,7 +3509,7 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
       for (const [t0, sx] of [[lo, -1], [hi, 1]] as const) {
         let t = t0 * k;
         while (t * sx < t0 * k * sx + 4 && inRoad(px + ax * t / k, py + ay * t / k)) t += sx * 0.1;
-        if (!offTile(t / k) && !inRoad(px + ax * t / k, py + ay * t / k)) ends.push({ at: [px + ax * t / k, py + ay * t / k], out: [sx * ax, sx * ay], along: [rx, ry], width: BAR_LEN, hw: hit.hw });
+        if (!offTile(t / k) && !inRoad(px + ax * t / k, py + ay * t / k)) ends.push({ at: [px + ax * t / k, py + ay * t / k], out: [sx * ax, sx * ay], along: [rx, ry], width: BAR_LEN, hw: hit.hw, tactile: tactile?.[ci] });
       }
       const n = Math.floor((width - BAR) / PITCH) + 1;
       const first = lo * k + KERB_GAP + (width - (BAR + (n - 1) * PITCH)) / 2 + BAR / 2;

@@ -61,7 +61,8 @@ EMPTY = {
     "streets": {"drive": [], "walk": []},
     "parking": {"sections": []},
 }
-ORDER = ["areas", "lots", "roads", "buildings", "walls", "fences", "rails", "passages", "weirs", "crossings", "marks", "trees", "drives", "plots", "patches", "sheds", "flights", "drive", "walk", "sections"]
+# (crossingTactile only where OSM says anything about a tile's crossings.)
+ORDER = ["areas", "lots", "roads", "buildings", "walls", "fences", "rails", "passages", "weirs", "crossings", "crossingTactile", "marks", "trees", "drives", "plots", "patches", "sheds", "flights", "drive", "walk", "sections"]
 
 
 def gzip_bytes(raw: bytes) -> bytes:
@@ -429,7 +430,7 @@ def tiles(area: str, meta: dict | None = None):
                 t.setdefault(key, empty)
             if not (t["buildings"] or t["areas"] or t["roads"] or t["walk"]):
                 continue
-            yield i, j, {"i": i, "j": j, "box": [round(v, 2) for v in tile_box(meta, i, j)], **{key: t[key] for key in ORDER}}
+            yield i, j, {"i": i, "j": j, "box": [round(v, 2) for v in tile_box(meta, i, j)], **{key: t[key] for key in ORDER if key in t}}
 
 
 class DeckRoads:
