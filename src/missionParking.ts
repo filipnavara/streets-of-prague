@@ -17,9 +17,9 @@ export function atTramStop(x: number, y: number, halt: TramHaltPoint) {
 
 // Use the same mapped parallel bays and kerb rows as the city's parked cars.
 // Work from the loaded tiles, never from the position of a tram currently in service.
-export function parkAtKerb(w: MissionWorld, world: TileWorld, halts: TramHaltPoint[], car: Car, at: Spot) {
-  const {x,y} = at, radius = 420;
-  const keys = world.around(x,y,radius+15);
+export function parkAtKerb(w: MissionWorld, world: TileWorld, halts: TramHaltPoint[], car: Car, at: Spot, tileCars: Set<Car>, radius: number) {
+  const {x,y} = at;
+  const keys = world.around(x,y,radius+40);
   const edges = keys.flatMap(k => world.driveBy.get(k) ?? []);
   const tiles = keys.flatMap(k => world.loaded.get(k) ?? []);
   const stops = halts.filter(h => Math.hypot(h.x-x,h.y-y) < radius+65);
@@ -44,11 +44,19 @@ export function parkAtKerb(w: MissionWorld, world: TileWorld, halts: TramHaltPoi
     .filter(p => Math.hypot(p.x-x,p.y-y) <= radius && Math.hypot(p.x-w.me().x,p.y-w.me().y) > 7)
     .sort((a,b) => Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y));
   for (const p of spaces) {
-    if (stops.some(h => atTramStop(p.x,p.y,h)) || w.parked(p.x,p.y,5.7).length) continue;
+    if (stops.some(h => atTramStop(p.x,p.y,h))) continue;
     if (w.traffic().some(a => Math.hypot(a.car.x-p.x,a.car.y-p.y) < (a.car.spec.L+car.spec.L)/2)) continue;
     car.x = p.x; car.y = p.y; car.h = p.h;
-    const clear = forBlock(p.x,p.y);
     const circles = car.circles();
+    // Test the actual footprint so a neighbouring car doesn't rule out a
+    // usable space. Only replace the original map car in this exact bay.
+    const blockers = w.parked(p.x,p.y,10).filter(other => other.circles().some(([u,v]) =>
+      circles.some(([a,b]) => Math.hypot(u-a,v-b) < other.r+car.r+.35)));
+    const occupant = blockers[0];
+    if (occupant && (blockers.length > 1 || !tileCars.has(occupant) || !occupant.settled ||
+        occupant.damage || occupant.level || occupant.mode !== 'loose' ||
+        Math.hypot(occupant.x-p.x,occupant.y-p.y) > .25)) continue;
+    const clear = forBlock(p.x,p.y);
     if (circles.some(([cx,cy]) => !clear(cx,cy,car.r)) || posts.touches(car)) continue;
     const outline = car.worldOutline();
     if (outline.some(([cx,cy]) => !w.free(cx,cy) || world.noParking?.(cx,cy) || stops.some(h => atTramStop(cx,cy,h)))) continue;
@@ -56,6 +64,10 @@ export function parkAtKerb(w: MissionWorld, world: TileWorld, halts: TramHaltPoi
       circles.some(([cx,cy]) => segDist(cx,cy,r.pts[i-1],b) < car.r+1.65)))) continue;
     // Leave room to approach the driver's door on foot.
     if (!w.free(p.x-Math.sin(p.h)*1.6,p.y+Math.cos(p.h)*1.6)) continue;
+    if (occupant) {
+      w.removeCar(occupant);
+      tileCars.delete(occupant);
+    }
     car.level = 0;
     return true;
   }

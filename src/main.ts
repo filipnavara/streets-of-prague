@@ -2163,7 +2163,7 @@ async function main() {
     free: (x, y) => grid.at(x, y) === 0,
     standAt: (x, y) => nearestWalkable(grid, x, y, 20),
     crowd: () => crowd,
-    parkAtKerb(c,at) { return parkAtKerb(this,world,halts,c,at); },
+    parkAtKerb(c,at,radius) { return parkAtKerb(this,world,halts,c,at,tileCars,radius); },
     parked: (x, y, r) => loose.filter((c) => Math.abs(c.x - x) < r && Math.abs(c.y - y) < r && Math.hypot(c.x - x, c.y - y) < r),
     addCar: (c) => { loose.push(c); restingStale = true; },
     removeCar: (c) => { const i = loose.indexOf(c); if (i >= 0) { loose.splice(i, 1); restingStale = true; } },

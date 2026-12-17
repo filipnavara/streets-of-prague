@@ -69,7 +69,7 @@ export interface MissionWorld {
   standAt: (x: number, y: number) => Point2;
   passengerKerb: (x: number, y: number) => Point2 | null;
   crowd: () => Crowd;
-  parkAtKerb: (car: Car, at: Spot) => boolean;
+  parkAtKerb: (car: Car, at: Spot, radius: number) => boolean;
   // Cars standing about within r of a spot (parked, left, wrecked).
   parked: (x: number, y: number, r: number) => Car[];
   addCar: (c: Car) => void;
@@ -413,16 +413,22 @@ function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string, face
 // Find the car the job is about near a spot and get into it. From then on it is the
 // car you have to stay in (as with a passenger, out of it too long and the job fails).
 export function takeCar(spot: Spot, o: { kerb?: boolean; face?: Spot | null; goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
-  let retry = 0;
+  let retry = 0, radius = 80;
   return {
-    begin: run => { run.mark = null; },
+    begin: run => { run.mark = null; retry = 0; radius = 80; },
     goal: (_w, run) => (run.mark ? o.near : o.goal), limit: o.limit, at: (_w, run) => run.mark ?? spot,
     tick: (run, w, dt) => {
       if (!run.mark) {
         if (o.kerb) {
           if (far(w.me(),spot)>170 || !w.loaded(spot.x,spot.y) || (retry -= dt)>0) return false;
           const car = new Car(o.type,w.rng,spot.x,spot.y,0,o.paint);
-          if (!w.parkAtKerb(car,spot)) { retry = 1; return false; }
+          // Nearby tiles can still be loading. Give them time before settling
+          // for a space farther down the street.
+          if (!w.parkAtKerb(car,spot,radius)) {
+            retry = radius < 420 ? .75 : 1;
+            radius = Math.min(420, radius * 2);
+            return false;
+          }
           w.addCar(car);
           run.mark = car;
         } else run.mark = carNear(w, spot, o.type, o.paint, o.face ?? undefined);

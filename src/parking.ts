@@ -657,7 +657,11 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
     if (terrace(s.x, s.y)) continue;
     if (!inside(s.x, s.y) || r() > (s.only && !s.corner ? taken(s) : s.corner ? 0.2 : 0.07) || crowded(s.x, s.y, s.only ? 4.8 : 5.5)) continue;
     const n = cars.length;
-    if (place(s, r() < (s.only ? 0.08 : 0.45) ? (r() < 0.4 ? 'smallvan' : 'van') : randomType(r))) onPavement.set(cars[n], { edge: s.edge, s: s.s });
+    if (place(s, r() < (s.only ? 0.08 : 0.45) ? (r() < 0.4 ? 'smallvan' : 'van') : randomType(r))) {
+      onPavement.set(cars[n], { edge: s.edge, s: s.s });
+      // Straight kerbside rows also occur on narrow streets without marked bays.
+      if (!s.corner) kerbSpaces.push({ x: s.x, y: s.y, h: s.h });
+    }
     yield;
   }
   // On a drive: where the house has a place for one, as often as people are at home.

@@ -1,5 +1,6 @@
 import type { Scene } from 'three';
-import { atTramStop } from '../src/missionParking.ts';
+import { Car } from '../src/car.ts';
+import { atTramStop, parkAtKerb } from '../src/missionParking.ts';
 import type { TileWorld } from '../src/tiles.ts';
 import type { Missions } from '../src/missions.ts';
 import type { Scenario } from '../src/testkit.ts';
@@ -21,6 +22,19 @@ export default {
       tile.kerbSpaces.some(p => Math.hypot(van.x-p.x, van.y-p.y) < .5 && Math.cos(van.h-p.h) > .99)));
     t.check('whole van clear of tram stops', van.worldOutline().every(([x,y]) =>
       !stops.some(h => atTramStop(x,y,h))));
+    // Replay the same bay with a city car, then a car left by the player.
+    const spot = { x: van.x, y: van.y, name: 'Pickup' };
+    const parked = new Car('hatch', () => .5, van.x, van.y, van.h);
+    parked.settled = true;
+    const trial = new Car('van', () => .5);
+    const removed: Car[] = [];
+    const w = { ...missions['w'], parked: () => [parked], removeCar: (c: Car) => removed.push(c),
+      me: () => ({ x: van.x + 15, y: van.y, h: 0 }), traffic: () => [] };
+    const cityCars = new Set([parked]);
+    t.check('use the occupied bay without moving the pickup', parkAtKerb(w,world,stops,trial,spot,cityCars,1)
+      && removed.length === 1 && removed[0] === parked && !cityCars.has(parked));
+    t.check('never replace a car the player left here', !parkAtKerb(w,world,stops,trial,spot,cityCars,1)
+      && removed.length === 1);
     await t.enter(van);
     // A flat open car park gives room for the fall and the return walk.
     await t.go([50.082325,14.385073], { heading: 178 });
