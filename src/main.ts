@@ -21,6 +21,7 @@ import { FramePhotos, captureFrame, png, thumbnail } from './frameCapture.ts';
 import { streetSurfaceView } from './streetSurface.ts';
 import { riverBanks } from './riverReflection.ts';
 import { CastleHorizon } from './castleHorizon.ts';
+import { TowerBeam } from './towerBeam.ts';
 import { wantCloudBank } from './cloudBank.ts';
 import { DOME_NODE } from './sky.ts';
 import { Streaks } from './streaks.ts';
@@ -464,6 +465,7 @@ async function main() {
   // The sun and the sky's light follow the clock (see Sky).
   const sky = new Sky(scene, renderer);
   const castleHorizon = new CastleHorizon(scene,index.bbox_wgs84,index.iprRef ?? 180);
+  const towerBeam = new TowerBeam(scene, index.bbox_wgs84, index.iprRef ?? 180);
   sky.hemi.layers.enable(RIVER_MODEL_LAYER); sky.sun.layers.enable(RIVER_MODEL_LAYER);
   const sun = sky.sun;
   // How sharp the picture is and whether the costlier looks are on; Auto adapts.
@@ -3944,6 +3946,7 @@ async function main() {
     world.furnitureCamera(fromStreet, camera.position.x, camera.position.z);
     if (!fromStreet && performance.now() > streetWarmAt) { streetWarmAt = Infinity; warmStreetView(); }
     castleHorizon.update(eyeStreet && !vr?.active,camera,sky);
+    towerBeam.update(camera, sky, weather.now);
     world.passageCamera(fromStreet, camera.position.x, -camera.position.z);
     ironwork.update(fromStreet, near, weather.now.wet);
     world.trees.street(eyeStreet, free ? free.x : camera.position.x, free ? -free.y : camera.position.z, eyes && !vr?.active ? camera : undefined, underway ? undefined : litterGround, world.terrainRevision + world.joined);
