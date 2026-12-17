@@ -1,6 +1,10 @@
 {
   "after": "v0.14.0",
   "en": [
+    "Tram tracks lie in the same asphalt or setts as the street around them, with gravel and sleepers or grass where Prague has them",
+    "Junctions with traffic lights have stop lines, painted lanes, cyclists' boxes and correct turn arrows",
+    "Tram stops in the street have their painted lane, TRAM lettering and zigzag, and stop islands have a hatched wedge and keep-right sign",
+    "Cars wait behind a tram at a stop without an island, and drive beside the tracks where the street is wide enough",
     "Explore the new shopfronts at Anděl and Karlovo náměstí and see the street reflected in landmark windows",
     "After a hospital stay or an arrest, you return outside the entrance of the hospital, police station or Pankrác prison",
     "Lane arrows stay behind crossings, and zebra stripes no longer overlap at tram tracks",
@@ -18,6 +22,10 @@
     "If your device will run the game slowly, the game tells you why and lets you switch to Auto graphics"
   ],
   "cs": [
+    "Koleje leží ve stejném asfaltu nebo dlažbě jako okolní ulice, se štěrkem a pražci nebo trávou tam, kde je má Praha",
+    "Křižovatky se semafory mají stopčáry, vyznačené pruhy, prostory pro cyklisty a správné šipky",
+    "Tramvajové zastávky v ulici mají vyznačený pruh, nápis TRAM a klikatou čáru, ostrůvky šrafovaný klín a značku přikázaného objíždění",
+    "Auta čekají za tramvají na zastávce bez ostrůvku a jezdí vedle kolejí, kde je ulice dost široká",
     "Prohlédněte si nové výlohy na Andělu a Karlově náměstí i odrazy ulic v oknech známých budov",
     "Po propuštění z nemocnice, policejní stanice nebo pankrácké věznice se objevíte přímo před vchodem",
     "Šipky v jízdních pruzích končí před přechodem a na tramvajových kolejích se už nepřekrývají pruhy zebry",
