@@ -842,6 +842,12 @@ stop, the cars stop behind it (no-entry spots in the lane, kind `stop`, in `src/
 and the people waiting walk across to its doors (scenario `tram-stop-lane`). A tile worker
 finds the islands and the lanes (`tramPaint` job). `node scripts/survey-tram-stops.mjs`
 lists all of them across the map, with a link to each for checking against the aerial photo.
+On a two-way street with tram tracks in its carriageway, the cars' lane keeps a car clear
+of a tram wherever there's 2.4 m or more between the tram's side and the carriageway's
+edge (less its parking), in the middle of that room (`src/tramLanes.ts`, from the
+surveyed carriageway; `?nobesidetrams` turns it off). On Vítězná the cars now drive past
+the trams between them and the kerb rather than on the rail; where the street is
+narrower they keep to the rails and wait behind a tram as before.
 Higher up, once in a while a satellite dish hangs beside a window, more on functionalist
 and panel fronts (`satelliteDish`). Wall air conditioners are modelled (`airConditioner`)
 but hidden for now, being rarely seen in Prague (`SHOW_AIR_CONDITIONERS`).

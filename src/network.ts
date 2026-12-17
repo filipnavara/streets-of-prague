@@ -1,6 +1,7 @@
 // Street graphs from pipeline/build_tiles.py: a directed car network with lanes
 // offset to the right, and an undirected pedestrian network.
 
+import type { BesideTrams } from './tramLanes.ts';
 import type { Point2, Polygons } from './map/geo.ts';
 import { laneLevels } from './roadLevels.ts';
 import { type BedSide, type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, lanesEachWay, reversed } from './laneMiddle.ts';
@@ -301,7 +302,10 @@ export class DriveGraph {
   // (laneMiddle.ts, measureStreets).
   // `beside`: the lanes this way beside a tram bed down a two-way street's middle
   // (laneMiddle.ts, bedStreets): the cars keep to the right one, as it is painted.
-  add(list: RawStreetEdge[], measured?: Map<string, Carriageway | null>, beside?: Map<string, BedSide | null>): DriveEdge[] {
+  // `trams`: where a two-way street's lane keeps beside the trams on the tracks in it
+  // (tramLanes.ts, tramStreets).
+  add(list: RawStreetEdge[], measured?: Map<string, Carriageway | null>, beside?: Map<string, BedSide | null>,
+    trams?: Map<string, BesideTrams | null>): DriveEdge[] {
     const fresh: DriveEdge[] = [];
     const out = list.map((raw) => {
       const known = this.byId.get(raw.id);
@@ -344,6 +348,12 @@ export class DriveGraph {
       else {
         if (narrow(e)) e.speed = Math.min(e.speed, narrowSpeed(carriagewayWidth(e)));
         e.path = new Polyline(c?.pts ? offsetLine(c.pts, e.laneOffset - e.middle) : offsetLine(e.pts, e.laneOffset));
+      }
+      const tram = c?.pts && !e.oneway && !bed ? trams?.get(e.id) : null;
+      if (tram) {
+        const rel = e.laneOffset - e.middle, rels = c!.pts!.map((_, i) => Math.max(e.rels?.[i] ?? rel, tram[i] ?? -Infinity));
+        e.rels = rels;
+        e.path = new Polyline(offsetLine(c!.pts!, rels));
       }
       if (e.levels?.length) e.laneLevels = laneLevels(e, e.path);
     }
