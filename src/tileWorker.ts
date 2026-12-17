@@ -35,11 +35,11 @@ import { roofClutter, smokingChimneys } from './map/roofClutter.ts';
 import { roofEdges } from './map/roofEdges.ts';
 import { crownRoofs } from './map/crownRoofs.ts';
 import { shelterLightbox, shelterOf, shelterParts } from './map/stopShelters.ts';
-import { withTramTips, groundLayers, layerBuffers, levelMask } from './ground.ts';
+import { withTramTips, groundLayers, layerBuffers, levelMask, zebras, type CrossingEnd } from './ground.ts';
 import { flatTerraces, heightSampler, lineReach, stepLineIndex, terraceAt, withRamps } from './terrain.ts';
 import { withRoadProfile } from './roadProfiles.ts';
 import { withRoadSurfaces } from './roadSurfaces.ts';
-import { kerbDrop, withKerbs } from './kerbDrop.ts';
+import { kerbDrop, withKerbs, type Lowered } from './kerbDrop.ts';
 import { skyView } from './map/skyView.ts';
 import { stepEdges, stampEdges, parapetArrays, underDecks, separateWalls } from './stepEdges.ts';
 import type { StepEdge } from './stepEdges.ts';
@@ -656,8 +656,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         break;
       }
       case 'kerbs': {
-        const { box, low, joins } = event.data.data;
-        const result = kerbDrop(box, low, joins);
+        const { box, low, joins, crossings, info, edges, road } = event.data.data;
+        const result = kerbDrop(box, low, joins, loweredKerbs(box, low, crossings, info, edges, road));
         worker.postMessage({ id, result } satisfies WorkerResponse, result ? [result.drop.buffer, ...(result.fade ? [result.fade.cells.buffer] : [])] as ArrayBuffer[] : []);
         break;
       }
@@ -694,3 +694,22 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
     worker.postMessage({ id, error: String(err instanceof Error ? err.stack || err.message : err) } satisfies WorkerResponse);
   }
 };
+
+// The kerbs lowered at the tile's zebras: at each end ground.ts lays out (past a parking
+// lane or bay mapped across it, to the pavement's kerb), unless OSM says the kerb there is
+// raised (crossingInfo.ts). Most of Prague's marked crossings have their kerbs lowered.
+function loweredKerbs(box: Bounds, low: Point2[][][], crossings: Point2[][] = [], info?: import('./crossingInfo.ts').CrossingRecord[],
+  edges: Parameters<typeof zebras>[1] = [], road: Point2[][][] = []): Lowered[] {
+  if (!crossings.length || !edges.length) return [];
+  const ends: CrossingEnd[] = [];
+  zebras(crossings, edges, road, box, ends, info);
+  const blocked = onPolygons(low), out: Lowered[] = [];
+  for (const e of ends) {
+    if (e.kerb === 0) continue;
+    let kerb = 0;
+    while (kerb < 3 && blocked(e.at[0] + e.out[0] * (kerb + 0.05), e.at[1] + e.out[1] * (kerb + 0.05))) kerb += 0.1;
+    if (kerb >= 3) continue;
+    out.push({ at: [e.at[0] + e.out[0] * kerb, e.at[1] + e.out[1] * kerb], out: e.out, along: e.along, half: e.width / 2 + 0.5 });
+  }
+  return out;
+}

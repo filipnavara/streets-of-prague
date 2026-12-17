@@ -382,10 +382,7 @@ def build_chunk(job):
         # Lines looked up by tile through a tree; sorted hits keep the order they came in.
         lines = {key: [LineString(item["pts"]) for item in x[key]] for key in ("walls", "fences", "rails", "passages")}
         lines["weirs"] = [LineString(wr) for wr in x["weirs"]]
-        kept = [k for k, c in enumerate(x["crossings"]) if len(c) > 1]
-        crossings = [x["crossings"][k] for k in kept]
-        tactile = x.get("crossing_tactile") or [None] * len(x["crossings"])
-        crossing_tactile = [tactile[k] for k in kept]
+        crossings = [c for c in x["crossings"] if len(c) > 1]
         lines["crossings"] = [LineString(c) for c in crossings]
         lines["marks"] = [LineString(m) for m in x["marks"] if len(m) > 1]
         trees = {key: STRtree(v) for key, v in lines.items()}
@@ -424,11 +421,7 @@ def build_chunk(job):
                 for n, m in enumerate(dtm_walls.replace(t, bx, surveyed, survey_tree, open_ground)):
                     survey_m[n] += m
             t["weirs"] = [_coords(ls) for k in sorted(trees["weirs"].query(bx)) for ls in _lines(lines["weirs"][k].intersection(bx))]
-            pieces = [(k, _coords(ls)) for k in sorted(trees["crossings"].query(bx)) for ls in _lines(lines["crossings"][k].intersection(bx))]
-            t["crossings"] = [c for _, c in pieces]
-            # Whether each has tactile paving at its kerbs, as OSM says (1, 0, or null not mapped).
-            if any(crossing_tactile[k] is not None for k, _ in pieces):
-                t["crossingTactile"] = [crossing_tactile[k] for k, _ in pieces]
+            t["crossings"] = [_coords(ls) for k in sorted(trees["crossings"].query(bx)) for ls in _lines(lines["crossings"][k].intersection(bx))]
             t["marks"] = [_coords(ls) for k in sorted(trees["marks"].query(bx)) for ls in _lines(lines["marks"][k].intersection(bx))]
             t["trees"] = [x["trees"][k] for k in shapely.contains(bx, tree_xy).nonzero()[0]] if tree_xy is not None else []
             # Places for a car on a drive (plan 029), each in the tile that holds its middle.

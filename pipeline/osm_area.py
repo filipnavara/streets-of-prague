@@ -226,9 +226,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
         if cls == "path" and hw in ("pedestrian", "footway") and _square_surface(col(row, "surface")) == "square_setts":
             cls = "sett"  # a cobbled walking street has the same stones as its neighbours
         if hw == "footway" and col(row, "footway") == "crossing":
-            pieces = [_coords(ls) for ls in _lines(g.intersection(clip))]
-            crossings.extend(pieces)
-            crossing_tactile.extend([(g, _tactile(col(row, "tactile_paving")))] * len(pieces))
+            crossings.extend(_coords(ls) for ls in _lines(g.intersection(clip)))
             return
         if hw not in CAR_ROADS and cls != "bridge":
             # What the surveyed pavement under it is paved with (pavements.py).
@@ -260,8 +258,6 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
     walking_widths = []  # for each of those: (half width, tagged as a street's pavement)
     paved_ways = []  # (line, surface tag, a walking street?) of the ways for walking
     rails, walls, fences, trees, weirs, crossings, passages = [], [], [], [], [], [], []
-    crossing_tactile = []  # for each of the crossings: (its whole way, what its own tactile_paving says)
-    crossing_nodes = []  # (point, tactile_paving) of the crossing nodes that say whether there is any
     marks = []  # painted lines on pitches, courts and tracks (sports.py), as polylines
     lots = []  # each parking area on its own, with how the cars stand in it
     homes = []  # landuse=residential, where gardens may be (see _gardens)
@@ -357,8 +353,6 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
 
         if buildings_only:
             continue
-        if isinstance(g, Point) and col(row, "highway") == "crossing" and _tactile(col(row, "tactile_paving")) is not None:
-            crossing_nodes.append((g, _tactile(col(row, "tactile_paving"))))
         if isinstance(g, Point) and col(row, "entrance") in worn_paths.DOORS:
             entrances.append((g.x, g.y))
             continue
@@ -562,7 +556,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
         return {
             "area": area, "bbox": (w, s, e, n), "box": (x0, y0, x1, y1), "clip": clip,
             "buildings": buildings, "parts": parts, "areas": {}, "roads": {}, "rails": rails,
-            "walls": walls, "fences": fences, "trees": trees, "weirs": weirs, "crossings": crossings, "crossing_tactile": _crossing_tactile(crossing_tactile, crossing_nodes), "passages": passages,
+            "walls": walls, "fences": fences, "trees": trees, "weirs": weirs, "crossings": crossings, "passages": passages,
             "ground_ways": ground_ways, "marks": [], "ways": [],
             "lots": lots, "kerbs": kerbs, "drives": [], "setting": setting, "plots": [], "patches": {}, "sheds": [],
         }
@@ -788,7 +782,7 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
         "area": area, "bbox": (w, s, e, n), "box": (x0, y0, x1, y1), "clip": clip,
         "buildings": buildings, "parts": parts, "areas": area_polys, "roads": road_polys, "rails": rails,
         "tree_road": carriageway, "surveyed_surface": surface,
-        "walls": walls, "fences": fences, "trees": trees, "weirs": weirs, "crossings": crossings, "crossing_tactile": _crossing_tactile(crossing_tactile, crossing_nodes), "passages": passages,
+        "walls": walls, "fences": fences, "trees": trees, "weirs": weirs, "crossings": crossings, "passages": passages,
             "ground_ways": ground_ways, "marks": marks,
         # Every street and path on the ground with half its width: what a surveyed wall
         # or fence mustn't close (dtm_walls.py).
@@ -815,26 +809,6 @@ SQUARE_SURFACES = {
 def _square_surface(value):
     """The drawn surface of one square or of a line that crosses it."""
     return SQUARE_SURFACES.get(str(value).strip().lower()) if value is not None else None
-
-
-def _tactile(value):
-    """OSM's tactile_paving: 1 there is some (yes, or laid wrong or only in part), 0 none, None not said."""
-    if value is None:
-        return None
-    return 0 if value == "no" else 1 if value in ("yes", "incorrect", "partial", "contrasted", "primitive") else None
-
-
-def _crossing_tactile(crossings, nodes):
-    """For each crossing: 1 with tactile paving, 0 without, None not mapped. The crossing
-    way's own tag, else that of the crossing node on it (most of Prague's are on the node)."""
-    tree = STRtree([p for p, _ in nodes]) if nodes else None
-    out = []
-    for way, own in crossings:
-        if own is None and tree is not None:
-            said = [nodes[k][1] for k in tree.query(way, predicate="dwithin", distance=0.5)]
-            own = max(said) if said else None
-        out.append(own)
-    return out
 
 
 def _ground_level(value):

@@ -112,7 +112,8 @@ def steps(area, quick, fetch=True, options=None):
     for step, osmium in (("build_signals", 0), ("build_river", 0), ("build_lines", 0), ("build_metro", 0),
                          ("build_trains", 1), ("build_buses", 0), ("build_footfall", 0), ("build_lamps", 0),
                          ("build_bikes", 0), ("build_terraces", 0), ("build_shops", 1), ("build_addresses", 1),
-                         ("build_street_furniture", 1), ("build_traffic_signs", 1), ("build_districts", 0)):
+                         ("build_street_furniture", 1), ("build_traffic_signs", 1), ("build_crossings", 1),
+                         ("build_districts", 0)):
         out.append([*(["--with", "osmium"] if osmium else []), f"{step}.py", area])
     if (HERE / ".cache" / "osm" / f"{area}.osm.pbf").exists():
         out.append(["build_power.py", area])

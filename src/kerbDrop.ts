@@ -32,6 +32,26 @@ type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 export interface KerbDrop {
   box: Bounds; w: number; h: number; drop: Uint8Array;
   fade: { w: number; h: number; cells: Uint8Array } | null;
+  lowered?: Lowered[]; // the kerbs lowered at crossings
+}
+
+// A kerb lowered at a crossing (vyhláška 398/2009: to 2 cm above the street, the width of
+// the crossing): the pavement behind it ramps down to the street, LOWER_RAMP back from the
+// kerb stone and LOWER_SIDE either side. `at` is the kerb's street edge, `out` the way
+// onto the pavement, `along` the kerb's direction, `half` half the lowered width.
+export interface Lowered { at: [number, number]; out: [number, number]; along: [number, number]; half: number }
+const LOWER_LEFT = 0.02, LOWER_RAMP = 1.2, LOWER_SIDE = 1; // m
+
+// How far a lowered kerb brings the pavement down at a point (m), 0 away from them.
+export function lowerAt(k: KerbDrop | null | undefined, x: number, y: number) {
+  let low = 0;
+  for (const { at: [kx, ky], out: [ox, oy], along: [rx, ry], half } of k?.lowered ?? []) {
+    const dx = x - kx, dy = y - ky, d = dx * ox + dy * oy, s = Math.abs(dx * rx + dy * ry);
+    if (d > KERB_WIDTH + LOWER_RAMP || d < -1 || s > half + LOWER_SIDE) continue;
+    const f = Math.min(1, (KERB_WIDTH + LOWER_RAMP - d) / LOWER_RAMP) * Math.min(1, (half + LOWER_SIDE - s) / LOWER_SIDE);
+    low = Math.max(low, f);
+  }
+  return low ? low * (KERB_HEIGHT - LOWER_LEFT) * streetDepth(k, x, y) : 0;
 }
 
 // Which cells of a picture of `box` (plus `pad` metres round it) the polygons cover.
@@ -86,9 +106,10 @@ function fadeFrom(joins: Polygons, box: Bounds) {
 }
 
 // A tile's kerbs: `low` is its carriageway (asphalt, setts, parking bays, the trams' own
-// bed), `joins` its bridges and tunnels. null with no carriageway, or with no canvas to
-// draw on (the tests outside a browser: the ground stays flat there).
-export function kerbDrop(box: Bounds, low: Polygons, joins: Polygons): KerbDrop | null {
+// bed), `joins` its bridges and tunnels, `lowered` the kerbs lowered at its crossings. null
+// with no carriageway, or with no canvas to draw on (the tests outside a browser: the
+// ground stays flat there).
+export function kerbDrop(box: Bounds, low: Polygons, joins: Polygons, lowered: Lowered[] = []): KerbDrop | null {
   if (typeof OffscreenCanvas === 'undefined' || !low.length) return null;
   const pic = covered(low, box, RES, 0);
   if (!pic || !pic.cells.includes(255)) return null;
@@ -97,7 +118,7 @@ export function kerbDrop(box: Bounds, low: Polygons, joins: Polygons): KerbDrop 
   // own), which spreads the step over half a metre. Then the street's half of the ramp is
   // taken as street, so a wheel by the kerb is down on the asphalt and the ramp lies on
   // the pavement's last quarter metre.
-  const row = new Uint16Array(w * h), k: KerbDrop = { box, w, h, drop: new Uint8Array(w * h), fade };
+  const row = new Uint16Array(w * h), k: KerbDrop = { box, w, h, drop: new Uint8Array(w * h), fade, ...(lowered.length ? { lowered } : {}) };
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const at = j * w + i;
     row[at] = cells[at - (i ? 1 : 0)] + 2 * cells[at] + cells[at + (i < w - 1 ? 1 : 0)];
@@ -121,8 +142,12 @@ export function streetDepth(k: KerbDrop | null | undefined, x: number, y: number
   return ((c[at] * (1 - a) + c[at + 1] * a) * (1 - b) + (c[at + f.w] * (1 - a) + c[at + f.w + 1] * a) * b) / 255;
 }
 
-// How far the ground at a point lies below the terrain (m).
+// How far the ground at a point lies below the terrain (m): the street, or a pavement
+// behind a lowered kerb.
 export function dropAt(k: KerbDrop, x: number, y: number) {
+  return Math.max(rasterDrop(k, x, y), k.lowered ? lowerAt(k, x, y) : 0);
+}
+function rasterDrop(k: KerbDrop, x: number, y: number) {
   const u = Math.min(k.w - 1, Math.max(0, (x - k.box[0]) * RES - 0.5)), v = Math.min(k.h - 1, Math.max(0, (y - k.box[1]) * RES - 0.5));
   const i = Math.min(k.w - 2, Math.floor(u)), j = Math.min(k.h - 2, Math.floor(v)), a = u - i, b = v - j, at = j * k.w + i, c = k.drop;
   return ((c[at] * (1 - a) + c[at + 1] * a) * (1 - b) + (c[at + k.w] * (1 - a) + c[at + k.w + 1] * a) * b) * (KERB_HEIGHT / 255);

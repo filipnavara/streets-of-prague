@@ -1,4 +1,5 @@
 import { historicCore } from './facades.ts';
+import { crossingAt, type CrossingRecord } from './crossingInfo.ts';
 import { squareFlight } from './map/stairFit.ts';
 import { deckForks } from './map/deckFork.ts';
 import { intersection } from 'polyclip-ts';
@@ -28,7 +29,7 @@ import { PITCH_LOOKS } from './map/pitches.ts';
 import { coverGeometry } from './map/utility.ts';
 import type { UtilityMark } from './map/utility.ts';
 import type { StationTracks } from './stationTracks.ts';
-import { KERB_HEIGHT, KERB_WIDTH, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
+import { KERB_HEIGHT, KERB_WIDTH, dropAt, lowerAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
 import { LAID_PATTERNS, PAINT_ON_SETTS, layMosaic, layingAngles } from './laying.ts';
@@ -55,9 +56,9 @@ export interface GroundTileData {
   channelBanks?: Point2[][]; // river edges inferred from a centre line, without a paved quay
   weirs?: Point2[][];
   crossings?: Point2[][];
-  // For each of the crossings, whether OSM says it has tactile paving at its kerbs (1), has
-  // none (0) or doesn't say (null). Not in older maps.
-  crossingTactile?: (0 | 1 | null)[];
+  // What OSM says about the crossings' ends round the tile: tactile paving and the kerb
+  // (crossingInfo.ts). Not with older maps.
+  crossingInfo?: CrossingRecord[];
   bbox?: Bounds; // the area's, in WGS84: where the historic core is (its tactile paving is stone)
   marks?: Point2[][];
   utility?: UtilityMark[]; // surveyed covers and drains (pipeline/ipr_utility.py)
@@ -262,7 +263,11 @@ const kerbRibbon = (lines: Point2[][], width: number) => surfaceRibbon(lines, [[
 // the face has a second side: seen from the pavement it shows as more of the granite's
 // top, over the strip of gutter the kerb would hide.
 function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
-  if (groundHeight && kerbField) return raisedKerbs(lines, right, groundHeight, (x,y) => kerbDepth(x,y,STREET));
+  if (groundHeight && kerbField) {
+    // Where the kerb is lowered at a crossing, the stone comes down with the pavement.
+    const H = groundHeight, k = kerbField;
+    return raisedKerbs(lines, right, (x, y) => H(x, y) - lowerAt(k, x, y), (x, y) => Math.max(0, kerbDepth(x, y, STREET) - lowerAt(k, x, y)));
+  }
   const top = joinRibbons([surfaceRibbon(lines.filter((_, k) => right[k]), [[0, KERB_WIDTH]], false), surfaceRibbon(lines.filter((_, k) => !right[k]), [[-KERB_WIDTH, 0]], false)]);
   return { ...top, kerbAt: arrisDistance(top.position, lines) };
 }
@@ -612,7 +617,9 @@ const TERRAIN = 0, STREET = 1, ON_STREET = 2;
 let lies = TERRAIN;
 const street = <T>(build: () => T): T => { lies = STREET; try { return build(); } finally { lies = TERRAIN; } };
 const onStreet = <T>(build: () => T): T => { lies = ON_STREET; try { return build(); } finally { lies = TERRAIN; } };
-const kerbDepth = (x: number, y: number, how = lies) => (!kerbField || how === TERRAIN ? 0 : how === STREET ? KERB_HEIGHT * streetDepth(kerbField, x, y) : dropAt(kerbField, x, y));
+// (The pavement is at the terrain's height, but behind a lowered kerb at a crossing, which
+// comes down to the street: lowerAt.)
+const kerbDepth = (x: number, y: number, how = lies) => (!kerbField ? 0 : how === TERRAIN ? lowerAt(kerbField, x, y) : how === STREET ? KERB_HEIGHT * streetDepth(kerbField, x, y) : dropAt(kerbField, x, y));
 const STEP_FINE = 2; // m between a layer's points along a step, so the cut follows its bends
 // Draping by error (STREET_QUALITY.groundFlat; docs/terrain-tin-plan.md): when set, the
 // ordinary ground's triangles may be this long (m), and an edge is split below it, down to
@@ -2963,7 +2970,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     add(polygons(R.raised_gravel ?? []), COLORS.trackBallast, 'gravel');
     // The zebras (drawn with the road's paint below), and the tactile paving at their kerbs.
     const crossingEnds: CrossingEnd[] = [];
-    const zebraBars = zebras(d.crossings || [], edges, [...(R.road || []), ...(R.sett || [])], box, crossingEnds, d.crossingTactile);
+    const zebraBars = zebras(d.crossings || [], edges, [...(R.road || []), ...(R.sett || [])], box, crossingEnds, d.crossingInfo);
     const core = d.bbox ? historicCore(d.bbox).inCore : () => false;
     const touch = paintRoads ? tactile(crossingEnds, onPolygons([...(R.road ?? []), ...(R.sett ?? []), ...(A.parking ?? []), ...(R.trambed ?? []), ...(A.water ?? []), ...buildings.map((b) => b.rings)]), core) : { studs: [], ribs: [], stoneStuds: [], stoneRibs: [] };
     add(polygons(touch.studs), COLORS.tactile, 'tactileStuds');
@@ -3452,16 +3459,17 @@ function tactile(ends: CrossingEnd[], blocked: (x: number, y: number) => boolean
 // Where a zebra meets each kerb: the point on the road's edge, the way out onto the
 // pavement, the street's direction and the zebra's width (for the tactile paving).
 // (`hw`: the class of the street it crosses.)
-export interface CrossingEnd { at: Point2; out: Point2; along: Point2; width: number; hw: string; tactile?: 0 | 1 | null }
+// `tactile` and `kerb`: what OSM says about this end (crossingInfo.ts), undefined where it says nothing.
+export interface CrossingEnd { at: Point2; out: Point2; along: Point2; width: number; hw: string; tactile?: 0 | 1 | null; kerb?: 0 | 1 | 2 | null }
 // (Exported for the railings beside a zebra, map/railings.ts, which want only the `ends`.)
-export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Polygons, box: Bounds, ends: CrossingEnd[] = [], tactile?: (0 | 1 | null)[]): Point2[][] {
+export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Polygons, box: Bounds, ends: CrossingEnd[] = [], info?: CrossingRecord[]): Point2[][] {
   const bars: Point2[][] = [];
   const done: Point2[] = [];
   // The zebras laid so far: a hit on one of them is the same crossing over another line
   // mapped within the street (a bus lane, a tram way), drawn a second time at its angle.
   const laid: { p: Point2; a: Point2; r: Point2; lo: number; hi: number }[] = [];
   const inRoad = onPolygons(road);
-  for (const [ci, pts] of crossings.entries()) {
+  for (const pts of crossings) {
     // At a lane change both ways meet the crossing. Prefer the wider
     // approach, independently of the order the tile loaded its edges.
     const hits = crossingHits(pts, edges);
@@ -3509,7 +3517,8 @@ export function zebras(crossings: Point2[][], edges: GroundRoadEdge[], road: Pol
       for (const [t0, sx] of [[lo, -1], [hi, 1]] as const) {
         let t = t0 * k;
         while (t * sx < t0 * k * sx + 4 && inRoad(px + ax * t / k, py + ay * t / k)) t += sx * 0.1;
-        if (!offTile(t / k) && !inRoad(px + ax * t / k, py + ay * t / k)) ends.push({ at: [px + ax * t / k, py + ay * t / k], out: [sx * ax, sx * ay], along: [rx, ry], width: BAR_LEN, hw: hit.hw, tactile: tactile?.[ci] });
+        const ex = px + ax * t / k, ey = py + ay * t / k, said = crossingAt(info, ex, ey);
+        if (!offTile(t / k) && !inRoad(ex, ey)) ends.push({ at: [ex, ey], out: [sx * ax, sx * ay], along: [rx, ry], width: BAR_LEN, hw: hit.hw, tactile: said?.[2], kerb: said?.[3] });
       }
       const n = Math.floor((width - BAR) / PITCH) + 1;
       const first = lo * k + KERB_GAP + (width - (BAR + (n - 1) * PITCH)) / 2 + BAR / 2;

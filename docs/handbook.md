@@ -1980,12 +1980,18 @@ record the measurements, merge decisions and pending landmark asset activation.
   across tiles and visits. Roughly 30% of the area gets fresh paint, 40% lightly worn,
   20% weathered and 10% old, with gradual transitions. Local chips and tyre marks vary
   along each line. Even fresh paint follows the texture of the surface underneath.
-  At each zebra's kerbs lies Prague's red tactile paving (`tactile` in `src/ground.ts`, the
-  `tactileStuds` and `tactileRibs` patterns): a warning strip of studs 0.4 m deep along the
-  kerb, the zebra's width (shortened where a corner's kerb curves away), and a ribbed guide
-  strip 0.8 m wide from it back across the pavement to the house front or 4 m. The kerb is
-  where the road's surface stops past the zebra's end, beyond a parking lane mapped across
-  it; none where a house, another road or water is behind it.
+  At a zebra's kerbs lies the tactile paving of vyhláška 398/2009 (`tactile` in
+  `src/ground.ts`, the `tactileStuds` and `tactileRibs` patterns): a warning strip of studs
+  0.4 m deep along the kerb, the zebra's width (shortened where a corner's kerb curves away),
+  and a ribbed guide strip 0.8 m wide from it back across the pavement to the house front
+  or 3 m. The kerb is where the road's surface stops past the zebra's end, beyond a parking
+  lane mapped across it; none where a house, another road or water is behind it. Whether
+  an end has any comes from OSM (`tactile_paving` on the kerb node, the crossing way or the
+  crossing node on it: `pipeline/build_crossings.py`, `crossings.json`, matched to the zebra
+  ends within 5 m by `src/crossingInfo.ts`); none where OSM says no. In the historic core
+  (`historicCore` in `src/facades.ts`), where the rules let it do without contrast, it is
+  stone the colour of the pavement instead of red, and an end OSM says nothing about gets
+  only the warning strip. Without `crossings.json` every zebra gets it, as before.
   IPR's flower beds are planted through the season (the `flowerbed` pattern, `BED_SEASON`
   in `src/groundSeason.ts`): bare earth from late October to mid-April, tulips and pansies
   into May, the summer's bedding from June to September, each bed in one colour (red,
@@ -2114,8 +2120,13 @@ record the measurements, merge decisions and pending landmark asset activation.
   gets a picture of its carriageway, the ground's height is the terrain's less the kerb
   there (with a ramp a quarter of a metre wide on the pavement's edge), and the ground's
   layers are built to match, so cars, trams and people stand on the lowered street. The
-  12 cm is the same everywhere and is not surveyed; there are no dropped kerbs at
-  crossings or driveways. Within 24 m of a bridge or a tunnel the street comes back up
+  12 cm is the same everywhere and is not surveyed. At each zebra's end the kerb is lowered
+  to 2 cm (`lowerAt` in `src/kerbDrop.ts`, the ends worked out as for the tactile paving in
+  the tile worker's `loweredKerbs`): the stone and the pavement behind it come down, back
+  up over 1.2 m behind the stone and 1 m either side of the crossing's 4 m, unless OSM's
+  `kerb` says raised at that end (`crossings.json`). A lowered patch reaching over a tile's
+  edge stops there. `?raisedcrossings` leaves them all raised, to compare. There are no
+  dropped kerbs at driveways. Within 24 m of a bridge or a tunnel the street comes back up
   level with the pavement, as their decks and floors have no step. `?flatkerbs` shows the
   ground as it was, to compare.
   The carriageway itself is worn (`streetWear`, in the gutter's own mesh): a dark stripe of
@@ -4545,6 +4556,7 @@ uv run ipr_utility.py build centrum --no-assemble        # manhole covers, storm
 uv run --group cover tram_beds.py build centrum --no-assemble   # what the trams' beds are made of, from aerial photos
 uv run layers.py centrum --strict  # puts the tiles together → public/data/centrum_now/
 uv run --with osmium build_traffic_signs.py centrum  # traffic signs and lane arrows from OSM's rules → traffic-signs.json
+uv run --with osmium build_crossings.py centrum  # tactile paving and kerbs at the crossings' ends from OSM → crossings.json
 uv run build_signals.py centrum    # traffic lights at junctions from OSM (and cyclists' boxes, from traffic-signs.json) → signals.json
 uv run build_river.py centrum      # the river's fairway, weirs and ferries → river.json
 uv run build_lines.py centrum      # tram lines from OSM's route relations → lines.json

@@ -43,6 +43,7 @@ import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from './roadSurfaces.ts';
 import { withKerbs } from './kerbDrop.ts';
+import { loadCrossingInfo, type CrossingInfo } from './crossingInfo.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from './bridgeSurfacePreview.ts';
 import { readStationTracks } from './stationTracks.ts';
 import { decodeHeights, decodeLevels, flatTerraces, heightSampler, lineReach, pointLabels, stepLineIndex, terraceAt, fetchBinary, withRamps } from './terrain.ts';
@@ -109,6 +110,7 @@ interface TileSource {
   // IPR's buildings as fetched, until a worker has taken them (then they're fetched again).
   withIpr: boolean; ipr: ArrayBuffer | null;
   extrude: (TileJSON['buildings'][number] & { base: number })[];
+  crossingInfo?: import('./crossingInfo.ts').CrossingRecord[];
   clipped: WorkerJobs['ground']['edges']; tunnelWays: TunnelWay[]; parkingZones: (string | null)[]; kerbPaint: { cat: string; pts: Point2[] }[];
   arrows: Polygons; // the lanes' arrows (laneArrows.ts)
   stopCuts: Polygons; // beyond each stop line, where the lines between its lanes end
@@ -211,6 +213,8 @@ export const TILE_LOOK = { roadPaint: true };
 export const FAR_GROUND = { value: typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('farground')) || 0 };
 // ?flatkerbs: the ground as it was, street and pavement level with each other (to compare).
 const KERBS = typeof location === 'undefined' || !location.search.includes('flatkerbs');
+// ?raisedcrossings: no kerbs lowered at the zebras (to compare).
+const LOWERED = typeof location === 'undefined' || !location.search.includes('raisedcrossings');
 const RAISED = 3; // a building whose underside is this high (m) or more doesn't block the way under it
 // Metres a car or a walker can go up or down between the ground and a bridge or a
 // tunnel, or between two levels: where a bridge is that close to the ground (at its
@@ -799,6 +803,7 @@ export class TileWorld {
   private furnitureSizes = new Map<number, Point2>();
   // The traffic signs (signs.ts), or none.
   trafficSigns: Promise<TrafficSigns | null>;
+  crossingInfo: Promise<CrossingInfo | null>; // what OSM says about the crossings' ends (crossingInfo.ts)
   // By street id, how far short of its end the cars stop for the lights (signals.json): its stop line.
   signalStops: Promise<{ stops: Map<string, number>; boxes: Map<string, number> }>;
   // Where the trams halt (main.ts gives them from lines.json), for the paint at the stops.
@@ -942,6 +947,7 @@ export class TileWorld {
     // A stable survey source, independent of the live post index and load order.
     this.furnitureReserved = furnitureSurvey(dataUrl(area, 'lamps.bin.gz'));
     this.trafficSigns = loadTrafficSigns(dataUrl(area, 'traffic-signs.json'));
+    this.crossingInfo = loadCrossingInfo(dataUrl(area, 'crossings.json'));
     this.signalStops = fetch(dataUrl(area, 'signals.json')).then((r) => (r.ok ? r.json() as Promise<{ edges: Record<string, number[]>; boxes?: Record<string, number> }> : null))
       .then((d) => ({ stops: new Map(Object.entries(d?.edges ?? {}).map(([id, [stop]]) => [id, stop])), boxes: new Map(Object.entries(d?.boxes ?? {})) }))
       .catch(() => ({ stops: new Map<string, number>(), boxes: new Map<string, number>() }));
@@ -2038,9 +2044,19 @@ export class TileWorld {
     };
     const underpass = cycleBridge?.walk ?? (shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined);
     if (shade && underpass) shade.sample = withBridgeWalk(shade.sample, underpass, this.ref);
+    const edges = this.driveBy.get(k) || [];
+    // (An edge that changes level along itself is painted stretch by stretch.)
+    // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
+    // edge's first piece.)
+    const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts, n) => (
+      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, split: e.split, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
+        ...(e.carriageway?.pts ? { carriageway: { width: e.carriageway.width, middle: 0 }, centre: n ? [] : clipLine(e.carriageway.pts, t.box) } : {}) }))));
+    const crossingInfo = (await this.crossingInfo)?.within(t.box, 10);
     // Raised kerbs: the carriageway a kerb's height below the terrain (kerbDrop.ts), for
-    // all that stands on the ground here and, in the workers, for the ground itself.
+    // all that stands on the ground here and, in the workers, for the ground itself; lowered
+    // at the zebras.
     const kerbs = shade && KERBS ? await this.workers.run('kerbs', {
+      crossings: LOWERED ? t.crossings ?? [] : [], info: crossingInfo, edges: clipped, road: [...(t.roads.road ?? []), ...(t.roads.sett ?? [])],
       box: t.box, low: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(withPatches(t).parking ?? []), ...(t.roads.trambed ?? [])],
       joins: [...railFootprint(tin?.fit?.railBed), ...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
     }) : null;
@@ -2095,13 +2111,6 @@ export class TileWorld {
     // under its footprint. In a tile with IPR buildings, the OSM ones IPR doesn't have
     // (noIpr, see ipr_buildings.py) are still extruded.
     const withIpr = !!(!base && t.ipr && !this.osmBuildings && ipr);
-    const edges = this.driveBy.get(k) || [];
-    // (An edge that changes level along itself is painted stretch by stretch.)
-    // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
-    // edge's first piece.)
-    const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts, n) => (
-      { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, split: e.split, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
-        ...(e.carriageway?.pts ? { carriageway: { width: e.carriageway.width, middle: 0 }, centre: n ? [] : clipLine(e.carriageway.pts, t.box) } : {}) }))));
     // Paid-parking colour of each parking area's bay lines.
     // (And the line along each kerbside row in a paid zone: kerbPaint, at the job below.)
     const parkingZones = (t.areas.parking || []).map((rs) => {
@@ -2217,7 +2226,7 @@ export class TileWorld {
     const bounds: Bounds = [geo.minX, geo.minY, geo.maxX, geo.maxY];
     const source: TileSource = {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
-      withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
+      withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, crossingInfo, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
       arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
@@ -2457,7 +2466,7 @@ export class TileWorld {
     return Promise.all([
       w.run('ground', {
         d: { areas: withPatches(t), roads: t.roads, rails: t.rails, pathBridges: t.pathBridges, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
-          railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], crossingTactile: t.crossingTactile, bbox: this.index.bbox_wgs84, marks: t.marks, utility: t.utility,
+          railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], crossingInfo: s.crossingInfo, bbox: this.index.bbox_wgs84, marks: t.marks, utility: t.utility,
           stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, boxPaint: s.boxPaint, ground: s.ground, levels: s.levels,
       }),
