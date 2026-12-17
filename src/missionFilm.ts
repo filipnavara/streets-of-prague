@@ -1,14 +1,17 @@
 import { beerCast } from './beerRun.ts';
 import './missionFilm.css';
 import * as T from 'three';
-import { carGeometry, movingVanGeometry, TYPES } from './car.ts';
+import { carGeometry, filmBody, TYPES } from './car.ts';
+import { filmTram } from './trams.ts';
+import { tramDestination } from './tramStreet.ts';
+import { filmCast } from './filmCast.ts';
 import { chairX, chairY, chairZ, slideLength } from './movingDay.ts';
 import { fittings, openRearDoors, rentalLivery, Parts } from './missionModels.ts';
 import { costume, type Role } from './missionCast.ts';
 
 // Cast, featured vehicle, action, paint. The opener is a miniature street
 // set, independent of how much of the mission destination has streamed in.
-type Cue = 'board' | 'miss' | 'reveal' | 'toast' | 'case' | 'chase' | 'slate' | 'drop' | 'rally' | 'deal' | 'snow' | 'hail' | 'count';
+type Cue = 'run' | 'board' | 'miss' | 'reveal' | 'toast' | 'case' | 'chase' | 'slate' | 'drop' | 'rally' | 'deal' | 'snow' | 'hail' | 'count';
 const reels: Record<string, [Role, string, Cue, number]> = {
   'wrong-skoda':['publican','sedan','reveal',0xb8bec4],
   'tram-heist':['conductor','tram','miss',0xcc3023],
@@ -66,8 +69,38 @@ function mount(parent: T.Object3D, b: Parts, x=0, y=0, z=0) {
   return mesh;
 }
 
+function handProp(role:Role,cue:Cue) {
+  const held = new Parts();
+  if (cue === 'toast') {
+    held.drum(gold,0,.075,.121,.092,.238);
+    held.drum(ivory,0,.211,.121,.1,.065);
+    held.box(ivory,0,.08,.021,.054,.15,.044);
+  } else if (cue === 'slate') {
+    held.box(ink,0,0,.045,.58,.313,.048);
+    for (let i=-2;i<3;i++) held.box(ivory,i*.106,.108,.073,.064,.057,.01,.32);
+    held.box(ivory,0,-.041,.071,.47,.018,.01);
+  } else if (cue === 'deal' || cue === 'reveal') {
+    held.box(ivory,0,.063,.046,.265,.333,.021);
+    for (let i=0;i<4;i++) held.box(ink,0,.16-i*.04,.06,.19,.011,.01);
+    held.drum(crimson,.06,-.033,.061,.045,.01,'z');
+  } else {
+    held.box(ink,0,-.083,0,.157,.16,.045);
+    held.box(role === 'courier'?gold:0x853c2a,0,-.267,0,.493,.314,.18);
+    for (const x of [-.156,.156]) held.box(ink,x,-.267,0,.035,.329,.186);
+  }
+  const prop = held.mesh();
+  if(role==='tycoon' && cue==='hail') prop.rotation.y=Math.PI/2;
+  // The conductor has already left the money on board.
+  prop.visible = ['toast','deal','reveal','slate','hail','board'].includes(cue);
+  const clapper = new Parts();
+  clapper.box(ink,.29,0,0,.58,.062,.053);
+  for (let i=0;i<5;i++) clapper.box(ivory,.06+i*.107,0,.031,.058,.058,.01,-.32);
+  const bar = cue === 'slate' ? mount(prop,clapper,-.29,.19,.047) : null;
+  return {prop,bar};
+}
+
 // Joint origins are in metres from the floor. Local forward is +Z.
-export function actor(role: Role, cue: Cue) {
+export function actor(role: Role, cue: Cue, held = handProp(role,cue)) {
   const look = costume(role), color = (s:string) => parseInt(s.slice(1),16);
   const shirt = color(look.shirt), hair = color(look.hair), skin = color(look.skin), pants = color(look.trousers);
   const root = new T.Group(), body = new Parts(), head = new Parts();
@@ -138,32 +171,9 @@ export function actor(role: Role, cue: Cue) {
     const upper = mount(root,arm,s*.285,1.418);
     return {s,leg,knee:mount(leg,shin,0,-.432),upper,hand:mount(upper,fore,0,-.295)};
   });
-  const held = new Parts();
-  if (cue === 'toast') {
-    held.drum(gold,0,.075,.121,.092,.238);
-    held.drum(ivory,0,.211,.121,.1,.065);
-    held.box(ivory,0,.08,.021,.054,.15,.044);
-  } else if (cue === 'slate') {
-    held.box(ink,0,0,.045,.58,.313,.048);
-    for (let i=-2;i<3;i++) held.box(ivory,i*.106,.108,.073,.064,.057,.01,.32);
-    held.box(ivory,0,-.041,.071,.47,.018,.01);
-  } else if (cue === 'deal' || cue === 'reveal') {
-    held.box(ivory,0,.063,.046,.265,.333,.021);
-    for (let i=0;i<4;i++) held.box(ink,0,.16-i*.04,.06,.19,.011,.01);
-    held.drum(crimson,.06,-.033,.061,.045,.01,'z');
-  } else {
-    held.box(ink,0,-.083,0,.157,.16,.045);
-    held.box(role === 'courier'?gold:0x853c2a,0,-.267,0,.493,.314,.18);
-    for (const x of [-.156,.156]) held.box(ink,x,-.267,0,.035,.329,.186);
-  }
-  const prop = mount(limbs[1].hand,held,0,-.318,0);
-  if(role==='tycoon' && cue==='hail') prop.rotation.y=Math.PI/2;
-  // The conductor has already left the money on board.
-  prop.visible = ['toast','deal','reveal','slate','hail','board'].includes(cue);
-  const clapper = new Parts();
-  clapper.box(ink,.29,0,0,.58,.062,.053);
-  for (let i=0;i<5;i++) clapper.box(ivory,.06+i*.107,0,.031,.058,.058,.01,-.32);
-  const bar = cue === 'slate' ? mount(prop,clapper,-.29,.19,.047) : null;
+  const {prop,bar} = held;
+  limbs[1].hand.add(prop);
+  prop.position.y = -.318;
   function pose(t: number, walk: number, gesture: number) {
     const phase = t*8.2, swing = Math.sin(phase)*walk;
     skull.rotation.y = Math.sin(t*1.35)*.28 - .49*gesture;
@@ -196,9 +206,38 @@ export function actor(role: Role, cue: Cue) {
   return {root,pose};
 }
 
-export function vehicle(id: string, type: string, paint: number) {
+function glass() {
+  return new T.MeshPhongMaterial({color:0x50687a, transparent:true, opacity:.38, depthWrite:false,
+    side:T.DoubleSide, shininess:95, specular:0xcccccc});
+}
+function paintedBody(source:T.BufferGeometry, paint:number) {
+  const g = source.clone(), c = new T.Color(paint);
+  const {color,painted} = g.attributes;
+  for (let i=0;i<color.count;i++) if (Math.floor(painted.getX(i))%16===1) color.setXYZ(i,c.r,c.g,c.b);
+  const finish = new T.MeshPhongMaterial({vertexColors:true, shininess:35, specular:0x393939});
+  const shell = new T.Mesh(g,g.groups.length ? [finish,glass()] : finish);
+  shell.castShadow = shell.receiveShadow = true;
+  return shell;
+}
+
+type Body = Awaited<ReturnType<typeof filmBody>>;
+type Tram = Awaited<ReturnType<typeof filmTram>>;
+export function vehicle(id: string, type: string, paint: number, detail?:Body, tram?:Tram) {
   const root = new T.Group();
-  if (type === 'tram') {
+  if (tram) {
+    const body = new T.Mesh(tram.body.clone(),new T.MeshPhongMaterial({vertexColors:true,shininess:28}));
+    body.castShadow = body.receiveShadow = true;
+    root.add(body,new T.Mesh(tram.glass.clone(),glass()));
+    for (const display of tram.displays) root.add(new T.Mesh(display.clone(),tramDestination('22','Bílá Hora',true).clone()));
+    if (id!=='mind-the-gap') {
+      // The case is on the window seat behind the glass.
+      const seat = new Parts();
+      seat.rounded(0x802523,1.66,1.73,.79,.96,.14,.64,.06);
+      seat.rounded(0xa03731,1.66,2,.52,.96,.63,.1,.05);
+      seat.drum(0x353238,1.66,1.28,.79,.055,.82);
+      mount(root,seat);
+    }
+  } else if (type === 'tram') {
     const b = new Parts();
     b.box(crimson,0,.81,0,10.6,1.03,2.4);
     b.box(ivory,0,2.14,0,10.6,1.66,2.4);
@@ -228,18 +267,13 @@ export function vehicle(id: string, type: string, paint: number) {
     mount(root,b);
   } else {
     // Geometry belongs to the city pool. Only tint a private copy.
-    const g = carGeometry(type).clone(), c = new T.Color(paint);
-    const {color,painted} = g.attributes;
-    for (let i=0;i<color.count;i++) if (painted.getX(i) === 1) color.setXYZ(i,c.r,c.g,c.b);
-    const shell = new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));
-    shell.castShadow = shell.receiveShadow = true;
+    const shell = paintedBody(detail?.body ?? carGeometry(type),paint);
     root.add(shell);
-    if (id === 'moving-day') {
-      root.add(rentalLivery(g));
+    if (id === 'moving-day' && detail?.open) {
+      root.add(rentalLivery(shell.geometry));
       // The briefing and gameplay both start with the regular closed van.
       shell.name = 'van-closed';
-      const open = shell.clone();
-      open.geometry = g.clone().setIndex(movingVanGeometry().index!.clone());
+      const open = paintedBody(detail.open,paint);
       open.name = 'van-open';
       root.add(open);
     }
@@ -319,10 +353,15 @@ function street(scene:T.Scene, snowy:boolean, tram:boolean, id:string) {
 }
 
 // Shots that depend on the exact story, separate from the shared street blocking.
-function insert(scene:T.Scene, id:string, bag:T.Mesh) {
-  if (id==='last-delivery' || id==='luxury-living' || id==='suitcase') {
-    const roles:Role[] = id==='last-delivery' ? ['publican','driver','courier']
-      : id==='luxury-living' ? ['publican','mechanic','tycoon'] : ['tourist','witness','inspector'];
+type ActorFactory = (role: Role, cue: Cue) => ReturnType<typeof actor>;
+const lineups: Record<string,Role[]> = {
+  'last-delivery':['publican','driver','courier'], 'luxury-living':['publican','mechanic','tycoon'],
+  suitcase:['tourist','witness','inspector'],
+};
+const runnersCast: Role[] = ['driver','tourist','courier','conductor'];
+function insert(scene:T.Scene, id:string, bag:T.Mesh, actor:ActorFactory) {
+  const roles = lineups[id];
+  if (roles) {
     const line = roles.map(role => actor(role,'count'));
     for (const a of line) scene.add(a.root);
     return (t:number) => {
@@ -399,7 +438,7 @@ function insert(scene:T.Scene, id:string, bag:T.Mesh) {
 
 // The same table fills up as the quiz team grows. Each newcomer raises
 // the first glass, then the others answer down the line.
-function pubTable(scene:T.Scene, team:Role[]) {
+function pubTable(scene:T.Scene, team:Role[], actor:ActorFactory) {
   const b=new Parts(), oak=0x86462b, green=0x185144;
   b.box(oak,0,-.055,0,16,.1,18);
   b.box(green,0,2,-2.4,16,5,.14);
@@ -442,11 +481,46 @@ function pubTable(scene:T.Scene, team:Role[]) {
   };
 }
 
+const companion = (id:string,cue:Cue,type:string) => id==='keg-almighty' ? 'van' : cue==='chase' ? 'sedan' : type;
 let renderer:T.WebGLRenderer | undefined;
 export function project(id: string, title: string) {
   const round = id==='beer-team' ? beerCast.length : id.startsWith('beer-') ? beerCast.findIndex(r=>'beer-'+r===id)+1 : 0;
   const reel: typeof reels[string] = round ? [beerCast[round-1],'','toast',0] : reels[id];
   if (!reel) return;
+  const [role,type,cue] = reel;
+  const r = renderer ??= new T.WebGLRenderer({antialias:true,alpha:false});
+  r.shadowMap.enabled=true;
+  const team = beerCast.slice(0,round);
+  const roles = round ? team : id==='marathon-start' ? runnersCast : [role,...(lineups[id] ?? [])];
+  const other = companion(id,cue,type);
+  const types = !type || type==='tram' || id.startsWith('marathon-') ? [] : [...new Set([type,other])];
+  let closed = false, stop: (()=>void) | undefined;
+  // Don't start the action clock until the cast and the featured body are in.
+  // Skipping a briefing while a model is decoding must never reopen its film.
+  void Promise.all([
+    filmCast(r,roles),
+    Promise.all(types.map(async key => [key,await filmBody(key,id==='moving-day')] as const)),
+    type==='tram' ? filmTram() : undefined,
+  ]).then(([cast,bodies,tram])=>{
+    if (closed) { cast.dispose(); return; }
+    const models = new Map(bodies);
+    const makeActor = (role:Role,cue:Cue) => {
+      const {prop,bar} = handProp(role,cue);
+      const person = cast.actor(role,cue,prop);
+      if (!person) return actor(role,cue,{prop,bar});
+      return {root:person.root, pose(t:number,walk:number,gesture:number) {
+        person.pose(t,walk,gesture);
+        if (bar) bar.rotation.z = .51*(1-ease((t-2.15)*6));
+      }};
+    };
+    const end = play(r,id,title,reel,team,makeActor,models,tram);
+    stop = () => { end(); cast.dispose(); };
+  }).catch(error => console.warn('Mission film unavailable',error));
+  return () => { closed = true; stop?.(); };
+}
+
+function play(r:T.WebGLRenderer,id:string,title:string,reel:typeof reels[string],team:Role[],
+  actor:ActorFactory,models:Map<string,Body>,tram:Tram) {
   const [role,type,cue,paint] = reel;
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(33,1,.04,80);
   scene.background = new T.Color(cue==='snow'?0xbacbdf:0xf9aa79);
@@ -459,14 +533,15 @@ export function project(id: string, title: string) {
   sun.shadow.mapSize.set(1024,1024);
   sun.shadow.normalBias=.018;
   scene.add(sun);
-  const toast = round ? pubTable(scene,beerCast.slice(0,round)) : null;
+  const toast = team.length ? pubTable(scene,team,actor) : null;
   if (!toast) street(scene,cue==='snow',type==='tram',id);
-  const lead = actor(role,cue), hero=toast ? new T.Group() : vehicle(id,type,paint);
+  const lead = toast || id==='marathon-start' ? {root:new T.Group(),pose() {}} : actor(role,cue);
+  const hero = toast || id.startsWith('marathon-') ? new T.Group() : vehicle(id,type,paint,models.get(type),tram);
   scene.add(lead.root,hero);
   const convoy = cue==='rally'||cue==='chase'||cue==='reveal'||cue==='count';
   const cars = convoy ? Array.from({length:cue==='count'?4:cue==='rally'?2:1},(_,i)=>{
-    const car = vehicle(id, id==='keg-almighty'?'van':cue==='chase'?'sedan':type,
-      id==='italian-job'?[ivory,0x2257c1][i]:cue==='chase'?ink:paint);
+    const key = companion(id,cue,type);
+    const car = vehicle(id,key,id==='italian-job'?[ivory,0x2257c1][i]:cue==='chase'?ink:paint,models.get(key));
     scene.add(car);
     return car;
   }):[];
@@ -478,9 +553,9 @@ export function project(id: string, title: string) {
   for(const x of [-.215,.215]) baggage.box(gold,x,.23,0,.044,.48,.255);
   const bag = mount(scene,baggage);
   bag.visible=!chair && ['drop','case','miss','deal'].includes(cue);
-  const action = insert(scene,id,bag);
+  const action = insert(scene,id,bag,actor);
   const runners = id==='marathon-start' ? Array.from({length:15},(_,i)=>{
-    const runner=actor((['regular','tourist','mechanic'] as const)[i%3],'chase');
+    const runner=actor(runnersCast[i%runnersCast.length],'run');
     scene.add(runner.root);
     return runner;
   }) : [];
@@ -506,8 +581,6 @@ export function project(id: string, title: string) {
   const frame = document.createElement('div'), label=document.createElement('span');
   frame.className='job-film';
   label.textContent=title;
-  const r = renderer ??= new T.WebGLRenderer({antialias:true,alpha:false});
-  r.shadowMap.enabled=true;
   frame.append(r.domElement,label);
   document.body.append(frame);
   const start = performance.now(), still=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -536,6 +609,11 @@ export function project(id: string, title: string) {
       hero.rotation.y=.64*Math.sin(arrive*Math.PI);
       snow!.position.set(.42*t,-.73*t,0);
     }
+    if (tram && cue==='board') {
+      const open = ease((t-2.2)/.7)*(1-ease((t-5.15)/.55));
+      for (const part of hero.children) if (part instanceof T.Mesh && part.morphTargetInfluences)
+        part.morphTargetInfluences[0] = open;
+    }
     cars.forEach((car,i)=>{
       car.position.set(hero.position.x-(i+1)*5.45,0,cue==='reveal'?-1.5:-4.43);
     });
@@ -562,8 +640,8 @@ export function project(id: string, title: string) {
     }
     const fall=clamp((t-1.46)/.67);
     bag.position.set(cue==='drop'?-.32+fall*1.4:cue==='miss'?hero.position.x+1.66:.32,
-      cue==='drop'?1.91*(1-fall*fall)+Math.abs(Math.sin((t-2.13)*12))*.24*fall*Math.exp(-4*Math.max(0,t-2.13)):cue==='miss'?1.84:0,
-      cue==='miss'?-.098:1.04);
+      cue==='drop'?1.91*(1-fall*fall)+Math.abs(Math.sin((t-2.13)*12))*.24*fall*Math.exp(-4*Math.max(0,t-2.13)):cue==='miss'?1.8:0,
+      cue==='miss'?hero.position.z+(tram ? .86 : 1.4):1.04);
     bag.rotation.z=cue==='drop'?Math.PI*2*fall:0;
     action?.(t);
     const narrow=Math.max(1,1.85/camera.aspect);
@@ -633,7 +711,14 @@ export function project(id: string, title: string) {
     window.removeEventListener('resize',resize);
     frame.remove();
     scene.traverse(obj=>{
-      if(obj instanceof T.Mesh){obj.geometry.dispose();obj.material.dispose();}
+      if (obj instanceof T.SkinnedMesh) {
+        obj.skeleton.dispose();
+        if (obj.userData.dye) obj.material.dispose();
+      }
+      else if (obj instanceof T.Mesh) {
+        obj.geometry.dispose();
+        for (const material of Array.isArray(obj.material) ? obj.material : [obj.material]) material.dispose();
+      }
     });
     sun.shadow.dispose();
     r.renderLists.dispose();

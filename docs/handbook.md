@@ -2021,7 +2021,9 @@ starts a chapter directly, bypassing story locks.
 | Independent | `moving-day`, `first-snow` |
 
 The first briefing of each chapter and encounter includes a short animated
-street scene. Advance the dialogue normally to skip it. The system setting
+street scene. It loads the featured vehicles and animated Rocketbox cast at
+street-level detail even when you play from above. Advance the dialogue to
+skip the scene, including while its models load. The system setting
 for reduced motion selects a still frame. Repeatable work goes straight to
 the objective. Look for the film camera, luggage, kegs, skis or furniture
 on the assigned car. They follow it through turns and over hills.

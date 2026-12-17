@@ -437,9 +437,14 @@ function openVan(key: string) {
   return name;
 }
 
-export function movingVanGeometry() {
-  carGeometry('van');
-  return cache.get(openVan('van'))!;
+// The briefing has its own renderer. Share the street mesh cache, including
+// the matching open rear panel, but leave paint and materials to the film.
+export async function filmBody(type: string, opening = false) {
+  const close = prepareStreetCar(type);
+  if (close && !closeBodies.get(type)?.formed) await requestStreetForm(type);
+  const key = closeBodies.get(type)?.formed ?? close ?? prepareFleetBody(type) ?? type;
+  const body = cache.get(key) ?? carGeometry(type);
+  return { body, open: opening ? cache.get(openVan(key)) : undefined };
 }
 
 // Keep the original GLB body in the overhead view and at a distance. Only
@@ -498,13 +503,13 @@ function prepareFleetBody(type: string, box?: string): string | undefined {
 // Request one body type at a time. A patrol's ordinary and armoured pages
 // share a download. The already-prepared body works while loading or retrying.
 const STREET_SEDAN = 'sedan|coachwork|street-wheels';
-const loadingForms = new Set<string>(), retryFormAt = new Map<string, number>();
+const loadingForms = new Map<string, Promise<void>>(), retryFormAt = new Map<string, number>();
 let carAssetUrl = '';
 function requestStreetForm(type: string) {
-  if (!carAssetUrl || loadingForms.has(type) || performance.now() < (retryFormAt.get(type) ?? 0)) return;
-  loadingForms.add(type);
+  if (loadingForms.has(type)) return loadingForms.get(type);
+  if (!carAssetUrl || performance.now() < (retryFormAt.get(type) ?? 0)) return;
   const url = new URL(type + '-street.glb', carAssetUrl).href;
-  void new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then(({ scene }) => {
+  const loading = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then(({ scene }) => {
     scene.updateMatrixWorld(true);
     const sedan = type === 'sedan';
     const shell = scene.getObjectByName(sedan ? 'sedan_coachwork' : type);
@@ -526,6 +531,8 @@ function requestStreetForm(type: string) {
     retryFormAt.set(type, performance.now() + 60000);
     console.warn('Could not load street car body', type, error);
   }).finally(() => loadingForms.delete(type));
+  loadingForms.set(type, loading);
+  return loading;
 }
 
 const STREET_FIRE = 'fire|street';

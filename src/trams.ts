@@ -104,7 +104,7 @@ interface SectionSpec {
 }
 interface TramType {
   sections: SectionSpec[]; length: number; sign: [number, number];
-  preparing?: boolean; fittings?: TramFittings[];
+  preparing?: Promise<void>; fittings?: TramFittings[];
   warmup?: ModelWarmup;
 }
 const pendingFittings: (() => void)[] = [];
@@ -118,16 +118,26 @@ function prepareOneSection() {
   else setTimeout(run, 0);
 }
 function prepareFittings(kind: string, type: TramType) {
-  if (type.preparing || !type.sections[0].layout) return;
-  type.preparing = true;
+  if (type.preparing || !type.sections[0].layout) return type.preparing;
+  let ready!: () => void;
+  type.preparing = new Promise<void>(resolve => { ready = resolve; });
   const idle = !pendingFittings.length, made: TramFittings[] = [];
   type.sections.forEach((s, i) => pendingFittings.push(() => {
     made.push(tramFittings(kind, i, s.length, s.layout!, s.surfaces));
     s.surfaces = [];
     // The compact shell stays in place until the whole articulated vehicle is ready.
-    if (made.length === type.sections.length) type.fittings = made;
+    if (made.length === type.sections.length) { type.fittings = made; ready(); }
   }));
   if (idle) prepareOneSection();
+  return type.preparing;
+}
+
+// A single, rigid T3 fits the briefing set without an articulated track.
+export async function filmTram() {
+  const type = types.get('T3');
+  if (!type) return;
+  await prepareFittings('T3', type);
+  return type.fittings?.[0];
 }
 const types = new Map<string, TramType>();
 
