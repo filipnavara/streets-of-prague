@@ -49,8 +49,8 @@ major one.
 
     scripts/deploy-cloudflare-beta.sh
 
-It builds the current commit and deploys it as the assets-only Worker
-`streets-of-prague-beta`, with the local map uploaded to R2 under its fingerprint
+It builds the current commit and deploys it as the Worker `streets-of-prague-beta`
+(the files, and `worker/beta.js` for those it doesn't have), with the local map uploaded to R2 under its fingerprint
 (`beta-<id>`). When the local map is file for file the one in `deploy/data-version`
 (after `upload-data.sh`), it uses that one by name instead. An unchanged map isn't sent again; a changed one is a whole new upload
 (about 1.4 GB, some minutes), and an interrupted one is finished by running it again.
@@ -204,6 +204,11 @@ which requests the Worker takes or what the old address does.
 
 ## Things that go wrong
 
+- **The game stays on "Loading…" for one player right after a deploy.** Their browser asked
+  for a new file before every Cloudflare location had it. Both Workers answer a missing
+  file with `no-store` (`worker/assets.js`, checked by `node scripts/check-worker-404.mjs`),
+  so a reload fixes it. Before 17 December 2026 that 404 was kept for a year, and a
+  browser that got one needs its cache cleared.
 - **"This map lacks what the live map has."** `scripts/check-map-against-live.mjs`
   (in the beta deploy and `upload-data.sh`) compares Prague's map with the one production
   serves: index flags, the files in `praha_now/` and the fields of a sample of tiles. A

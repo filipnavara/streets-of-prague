@@ -33,6 +33,7 @@
 
 import { report, OTHER_ORIGINS } from './stats.js';
 import { weather } from './weather.js';
+import { fromAssets } from './assets.js';
 
 const BREVO = 'https://api.brevo.com/v3/contacts/doubleOptinConfirmation';
 const SITEVERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -218,6 +219,6 @@ export default {
     const handle = FORMS[path];
     if (handle) return form(request, env, handle);
     if (env.GAME_MOVED === 'yes' && OLD_HOSTS.includes(url.hostname) && !path.startsWith('/api/')) return moved(url);
-    return env.ASSETS.fetch(request);
+    return fromAssets(request, env);
   },
 };

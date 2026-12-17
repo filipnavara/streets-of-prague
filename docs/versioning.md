@@ -160,7 +160,8 @@ built for.
 
 **The beta** (<https://beta.streetsofprague.com>) has been on Cloudflare since 8 November
 2026: `scripts/deploy-cloudflare-beta.sh` deploys any commit, no release needed, as the
-assets-only Worker `streets-of-prague-beta`. Its map is the local `public/data`,
+Worker `streets-of-prague-beta` (the game's files, and `worker/beta.js` for the ones it
+doesn't have). Its map is the local `public/data`,
 uploaded to R2 as `beta-<id>`, where the id is a fingerprint of the files' paths, sizes
 and modification times; there is no entry in `deploy/data-version`. A changed map gets a
 new name, so open tabs keep the map they started with, and an unchanged one isn't sent

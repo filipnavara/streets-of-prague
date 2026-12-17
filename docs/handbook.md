@@ -5091,7 +5091,8 @@ JSON the content type Cloudflare needs for compression.
 
 Since 8 November 2026 the beta runs on Cloudflare, which is where
 beta.streetsofprague.com points now: `scripts/deploy-cloudflare-beta.sh` deploys any
-committed code (no release) as the assets-only Worker `streets-of-prague-beta`, and
+committed code (no release) as the Worker `streets-of-prague-beta` (the game's files,
+and `worker/beta.js` for the ones it doesn't have), and
 uploads the local map to R2 as `beta-<id>`, with the same fingerprint as on mbxp, unless
 it's the map production serves (`deploy/data-version`), which it then uses by name. An
 unchanged map isn't sent again; a changed one is a new upload of the whole map (about

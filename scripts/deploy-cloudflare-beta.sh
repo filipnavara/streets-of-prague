@@ -89,9 +89,12 @@ mkdir -p "$OUTPUT/workers/default/assets"
 cat > "$OUTPUT/config.json" <<'CONFIG'
 {"buildContext":{"isPreview":false}}
 CONFIG
-# Assets only: no Worker code runs.
+# The assets answer everything they have; the Worker (worker/beta.js) only marks a
+# missing file's 404 as not to be kept by browsers.
+mkdir -p "$OUTPUT/workers/default/bundle"
+cp worker/beta.js worker/assets.js "$OUTPUT/workers/default/bundle/"
 cat > "$OUTPUT/workers/default/worker.config.json" <<'CONFIG'
-{"name":"streets-of-prague-beta","compatibilityDate":"2026-10-01","workersDev":true,"domains":["beta.streetsofprague.com"],"env":{"ASSETS":{"type":"assets"}}}
+{"name":"streets-of-prague-beta","compatibilityDate":"2026-10-01","workersDev":true,"domains":["beta.streetsofprague.com"],"manifest":{"type":"partial","mainModule":"beta.js","modules":{}},"env":{"ASSETS":{"type":"assets"}}}
 CONFIG
 cp -R "$OUT/." "$OUTPUT/workers/default/assets/"
 export CLOUDFLARE_ACCOUNT_ID=7756b12931ecfb3900a31049e157d706
