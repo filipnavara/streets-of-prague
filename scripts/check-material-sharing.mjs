@@ -43,6 +43,34 @@ const check = `(async () => {
     return { legacy, node };
   };
   if ('${selected}' !== 'bindings') {
+    // Compare real street meshes to the startup samples with the same clock.
+    // Recreating even a constant node changes the material's program key.
+    const surfaceURL = performance.getEntriesByType('resource').findLast(e => new URL(e.name).pathname === '/src/surface.ts').name;
+    const { groundSamples } = await import(surfaceURL);
+    const samples = groundSamples(window.__drive.world.time, true);
+    try {
+      const prepared = new Map();
+      const layout = mesh => Object.keys(mesh.geometry.attributes).sort().join(',');
+      samples.group.traverse(mesh => {
+        if (!mesh.material?.userData?.flatten) return;
+        assert(!mesh.frustumCulled, 'sample can be culled at startup');
+        assert(!mesh.geometry.attributes.alpha, 'extra alpha attribute changes the ground cache key');
+        const m = mesh.material;
+        if (!m.roughnessNode) return;
+        prepared.set([m.colorNode.id, layout(mesh)].join('/'), m);
+      });
+      let matched = 0;
+      window.__drive.scene.traverse(mesh => {
+        const m = mesh.material;
+        if (!m?.userData?.flatten || !m.roughnessNode) return;
+        const sample = prepared.get([m.colorNode.id, layout(mesh)].join('/'));
+        if (!sample) return;
+        assert(sample.metalnessNode === m.metalnessNode, 'glossy ground metalness node is duplicated');
+        assert(sample.customProgramCacheKey() === m.customProgramCacheKey(), 'ground sample graph differs from street');
+        matched++;
+      });
+      assert(matched > 0, 'no live glossy ground matches the prepared geometry and graph');
+    } finally { samples.dispose(); }
     const [a, b] = [converted('buildings-procedural'), converted('buildings-procedural')];
     for (const property of ['colorNode', 'aoNode', 'emissiveNode'])
       assert(a.node[property] === b.node[property], 'building ' + property + ' is duplicated');

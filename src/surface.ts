@@ -399,17 +399,22 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
 // A mesh of every kind of ground, with and without hill shading: added to the scene
 // while the game loads, to have all their shaders compiled up front (compiling one the
 // first time a tile has, say, water would hold up that frame).
-export function groundSamples(time: { value: number }) {
-  const plane = (pattern?: string) => {
+export function groundSamples(time: { value: number }, webgpu = false) {
+  // Three keys the builder by vertex layout, material state and graph identity.
+  // Only soft shade uses alpha. Share the live clock (and thus groundGraphs),
+  // match the texture samplers and include the stencil used on ordered layers.
+  const plane = (pattern?: string): GroundLayer['geometry'] => {
     const position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1]);
     return { position, ...(['groovedRail', 'graniteKerb', 'stairStone', 'pathBorder'].includes(pattern ?? '') ? { trackCoord: new Float32Array(3) } : {}),
       ...(pattern === 'graniteKerb' || pattern === 'pathBorder' ? { kerbAt: new Float32Array(3) } : {}),
-      normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), alpha: new Float32Array(3), ...(LAID_PATTERNS.has(pattern ?? '') || pattern === 'paint' ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
+      normal: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), ...(LAID_PATTERNS.has(pattern ?? '') || pattern === 'paint' ? { lay: new Float32Array(3) } : {}), index: new Uint32Array([0, 1, 2]) };
   };
   const texture = new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(1)]), 1, 1, THREE.RedFormat, THREE.HalfFloatType);
-  const relief = { texture, box: [0, 0, 1, 1] };
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  const relief = { texture, box: [0, 0, 1, 1], sky: null };
   const layers: GroundLayer[] = Object.keys(PATTERN).map((pattern, order) => ({ order, geometry: plane(pattern), color: '#ffffff', pattern, blend: null }));
-  layers.push({ order: layers.length, geometry: plane(), shade: 0.5 });
+  layers.push({ order: layers.length, geometry: { ...plane(), alpha: new Float32Array(3) }, shade: 0.5 });
   // The walls at the steps (ground.ts, stepWalls).
   const wallPlane = () => ({ ...plane(), uv: new Float32Array(6) });
   for (const pattern of ['slabs', 'concrete']) layers.push({ order: layers.length, geometry: wallPlane(), color: '#ffffff', pattern, blend: null, wall: true });
@@ -422,11 +427,45 @@ export function groundSamples(time: { value: number }) {
     ...Object.keys(PATTERN).map((pattern, order) => ({ order, geometry: plane(pattern), color: '#ffffff', pattern, blend: null, deck: true, level: 1 })),
     { order: 0, geometry: plane(), color: '#ffffff', pattern: 'concrete', blend: null, slab: true, level: 1 },
   ];
-  const mask = { texture: new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType), box: [0, 1, 1, 0] };
+  const white = () => new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
+  const mask = { texture: white(), box: [0, 1, 1, 0] };
   mask.texture.needsUpdate = true;
-  const flat = new Surfaces(layers, {}), shaded = new Surfaces(layers.filter(l => !l.wall).map(l => ({ ...l, geometry: plane(l.pattern) })), { relief });
-  const decked = new Surfaces(decks, { masks: new Map([[1, mask]]) });
+  const ground: GroundLayer[] = layers.filter(l => !l.wall && l.shade === undefined).map(l => ({
+    ...l, order: l.order - 999, oneSided: l.pattern === 'graniteKerb', stair: l.pattern === 'stairStone',
+  }));
+  if (webgpu) {
+    const paint = { ...plane('paint'), hold: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]) };
+    ground.push({ ...ground.find(l => l.pattern === 'paint')!, geometry: paint });
+    ground.push({ ...ground.find(l => l.pattern === 'concrete')!, stair: true });
+    decks.push({ ...decks.find(l => l.pattern === 'paint')!, geometry: paint });
+    // Surveyed decks have already been clipped and skip the mask texture.
+    for (const pattern of ['flat', 'asphalt', 'concrete', 'gravel', 'lawn', 'groovedRail']) {
+      decks.push({ ...decks.find(l => l.pattern === pattern)!, exact: true });
+    }
+    // The ribbons on a bridge have no separate kerb face.
+    const ribbon = plane('graniteKerb');
+    delete ribbon.kerbAt;
+    decks.push({ ...decks.find(l => l.pattern === 'graniteKerb')!, geometry: ribbon });
+    layers.push({ order: -697, geometry: paint, color: '#ffffff', pattern: 'paint', tunnel: true });
+    for (const pattern of ['asphalt', 'concrete']) {
+      layers.push({ order: -699, geometry: plane(pattern), color: '#ffffff', pattern, tunnel: true });
+    }
+  }
+  const sets = [
+    new Surfaces(layers, { time }),
+    new Surfaces(ground, { time, relief }),
+    new Surfaces(decks, { time, masks: new Map([[1, mask]]) }),
+  ];
+  const sky = webgpu ? { texture: white(), box: relief.box } : null;
+  if (sky) {
+    // Tiles with a sky-view map use an additional ambient occlusion node.
+    sky.texture.magFilter = sky.texture.minFilter = THREE.LinearFilter;
+    sky.texture.needsUpdate = true;
+    sets.push(new Surfaces(ground, { time, relief: { ...relief, sky } }));
+  }
   const group = new THREE.Group();
-  group.add(flat.group, shaded.group, decked.group);
-  return { group, dispose: () => { flat.dispose(); shaded.dispose(); decked.dispose(); texture.dispose(); } };
+  for (const set of sets) group.add(set.group);
+  // Samples sit at the map origin, often far outside the starting camera.
+  if (webgpu) group.traverse(o => { o.frustumCulled = false; });
+  return { group, dispose: () => { for (const set of sets) set.dispose(); texture.dispose(); sky?.texture.dispose(); } };
 }

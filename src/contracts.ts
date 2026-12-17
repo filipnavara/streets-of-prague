@@ -198,6 +198,7 @@ export interface LandResult {
 }
 
 export interface WorkerJobs {
+  tin: import('./prepareTin.ts').TinJob;
   passage: { paths: TilePassage[]; houses: { rings: Point2[][] }[]; landmarks: Point2[][][]; box: Bounds; ground: HeightGrid | null; facades?: Float32Array };
   streetFacade: Pick<BuildingArrays, 'position' | 'color' | 'facade'> & { sky: Float32Array; shops?: Float32Array };
   // water: the tile's water polygons, so what stands on them is built as a boat (map/buildings.ts).
@@ -239,6 +240,7 @@ export interface WorkerJobs {
 }
 
 export interface WorkerResults {
+  tin: ReturnType<typeof import('./prepareTin.ts').prepareTin>;
   passage: import('./map/passageLining.ts').PassageLining | null;
   streetFacade: import('./map/streetFacade.ts').FacadeGeometry | null;
   roofs: BuildingArrays;

@@ -2573,3 +2573,274 @@ the ordinary build's public-data copy was blocked by an existing dangling
 `.DS_Store` link in `bridge-joins-preview_now`, so bundling used
 `copyPublicDir: false`. The full pipeline suite and mobile runs were not repeated.
 Raw records and images are under `docs/evidence/street-stutter-2026-11-29/` (ignored).
+
+## 17 December 2026 — Third-person frame pacing
+
+Apple M5, Chrome WebGPU, High at 2×, clear at 14:00, local Prague map,
+revision `d751f8f2` with measurement changes. No graphics defaults changed.
+These are diagnostic runs with instrumentation overhead and variable host load.
+
+The old hitch recorder ended records only on a direct outer render of the game
+scene. With post-processing, a 24 s drive produced just 17 reported intervals
+and negative pre-render times. Discard that trace. The recorder now groups outer
+passes by animation callback and checks timestamps against the timed sample.
+A/B results pool intervals within windows, excluding switch and settling gaps.
+Tile assembly, waiting for insertion and insertion itself now have separate
+timers. In older traces the insertion lap can include hundreds of milliseconds
+of waiting, so its attribution to main-thread work is unreliable.
+
+### Driving from Újezd
+
+```sh
+node scripts/bench.mjs --view third --graphics high --dpr 2 --vehicle sedan \
+  --scenes drive --seconds 24 --paced --require-webgpu --loading-frames \
+  --hitches --raw /tmp/third.json
+node scripts/hitch-report.mjs /tmp/third.json
+```
+
+Intervals from the seated marker, milliseconds. The first run preceded the
+timestamp cross-check, and only the last separates the tile queue delay.
+
+| Run | Intervals | Median | p95 | p99 | Max | Over 100 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 1165 | 16.7 | 33.4 | 66.7 | 483.2 | 8 |
+| 2 | 1190 | 16.7 | 33.4 | 66.7 | 683.2 | 4 |
+| 3 | 986 | 16.7 | 49.9 | 83.3 | 133.4 | 5 |
+
+Ground shader node builds took 397, 461 and 315 ms across these traces,
+peaking at 107, 157 and 80 ms in a single frame. In the last drive, ten new
+tiles took at most 5 ms each to assemble and 2 ms to insert, with up to 68 ms
+in the queue. The player's tile was present throughout. GPU utilization sampled
+before and after the session rose from 24% to 78%. Treat these as repeated
+observations under changing load, not a speed comparison across drives.
+
+1. **Prepare the ground shaders seen on the road.** Compare startup
+   `groundSamples` with the first live `Surfaces` builds by geometry attributes,
+   material key and post target. Chrome warned about missing `hold` and
+   `kerbAt` attributes. Check whether these variants miss warm-up. Prepare
+   missing combinations through the existing compile queue ahead of visibility.
+   Track startup, cache size, tile arrival and the worst build per frame.
+2. **Spread first draws across frames.** The street reveal loop in
+   `TileWorld.update` exposes six meshes at a time regardless of shader cost.
+   Test separating unprepared materials while keeping nearby geometry ready.
+   Check for pop-in during motion and repeat with a warm return trip.
+3. **Trace the unexplained gaps separately.** The largest pauses in runs 1
+   and 2 had 483 and 626 ms between callbacks. The JavaScript counters cannot
+   establish their cause. Capture Chrome compositor, GPU and worker activity
+   alongside the frame timestamps before attributing these to shader builds.
+
+### Stationary controls
+
+Old Town Square, uncapped, `--scenes stand --settle 4 --ab-order abba-baab
+--seconds 16 --window 2` with both states warmed. Same view and graphics as
+above. Each row is a separate page. Values are FPS by two-second window in
+each state, followed by pooled p99 intervals in ms.
+
+| Change | Baseline FPS | Test FPS | p99 before → after |
+|---|---|---|---|
+| Renderer pixel ratio 2 → 1.5 | 117 105 110 107 | 119 116 106 120 | 12.5 → 12.2 |
+| Sun shadow minimum interval 24 → 48 ms | 112 109 103 86 | 99 112 103 91 | 15.3 → 13.7 |
+| Unchanged 2× control | 87 80 75 70 | 86 80 67 72 | 32.5 → 32.1 |
+
+Reducing resolution saved 5% mean frame time in this short run. Fewer shadow
+updates reduced draw calls but cost 0.5% more frame time. An unchanged control
+drifted 3.1% between states under heavier background load. Neither change
+establishes smoother driving. Repeat under stable load before trading sharpness
+or moving shadow accuracy for these results.
+
+### Ground shader and mesh reveal results, 17 December
+
+Startup samples now share the game clock and the glossy surfaces' zero
+metalness node. Capture of Three's keys showed different node IDs even for
+two otherwise identical kerbs. Warm-up uses the street vertex layouts,
+stencil, texture filters, sky occlusion, deck, tunnel and paint variants.
+Only the samples bypass frustum culling. Their meshes and textures are
+disposed after loading. The existing WebGPU builder cache retains shared graphs.
+
+Distant street tiles now reveal at most six ordinary meshes, three patterned
+ground meshes or two large meshes per update, sharing one budget in traversal
+order. A tile within 100 m bypasses the queue. Switching overhead or loading a
+destination immediately flushes it. Undressing restores pending visibility
+before reusable objects leave the group. No changes to shader math, resolution,
+draw distance, mesh detail or shadow settings.
+
+The same paced command above with `--seconds 30`, four fresh Chrome processes,
+in the order below. Baseline used the same corrected recorder and tile timers.
+Ground counts and times sum synchronous builder cache misses tagged `ground`
+from the seated marker. Peak is the largest sum in a frame. All times except
+loading are in milliseconds.
+
+| Run | FPS | Mean | p95 | p99 | >100 ms | Ground builds | Ground total | Peak | Load (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Updated 1 | 34.7 | 28.7 | 50.0 | 100.0 | 9 | 8 | 100.7 | 31.5 | 10.9 |
+| Baseline 1 | 30.3 | 33.0 | 66.6 | 116.7 | 13 | 25 | 401.9 | 63.9 | 11.5 |
+| Baseline 2 | 32.5 | 30.7 | 50.1 | 116.6 | 12 | 27 | 403.9 | 115.6 | 11.0 |
+| Updated 2 | 31.3 | 32.0 | 50.1 | 116.7 | 13 | 8 | 120.2 | 32.2 | 11.0 |
+
+Synchronous ground builds took 73% less time across the drives. Glossy ground
+misses went from 15 and 17 to zero in both runs. The builder cache ended at
+379 and 380 entries versus 377 and 381. No player tile was missing. Longest
+tile arrival was 8.1 s updated versus 6.1 s baseline. This measures time to
+insertion including worker waits, before the final staged mesh becomes visible.
+
+Traffic varied. On the common section from the seat to the first recorded
+local y ≤ 2290 (all four reached x = −4197), baseline ground build totals
+were 402 and 404 ms versus 61 and 78 ms updated. FPS was 30.8 and 32.7 versus
+34.9 and 32.5. With variable host load and opposite FPS results by order,
+the reduction in synchronous work is clear but a consistent overall frame
+rate or p99 improvement remains unproven. These runs test both changes together.
+
+A separate 24-second live drive staged 448 meshes across nine tiles. Four
+batches waited at peak. The longest observed wait to finish a batch was 1.94 s
+and the nearest pending tile was 250 m away. No pending batch was within
+100 m of the camera after an update. This checks proximity on that route.
+Fast turns and more distant pop-in still merit observation.
+
+The startup suite, tile selection, material sharing (including warm and live
+ground keys), third-person framing and street tile retirement passed. The
+production bundle built with public asset copying disabled. Timing captures
+and screenshots are local in `docs/evidence/third-person-dec17/ground/`.
+
+WebGPU and WebGL graphics checks passed. The updated third-person, eye-height
+and overhead captures showed matching paving, kerbs, rails and lighting at
+Vodičkova. The first baseline capture logged a WebGPU sampler error. A repeat
+had no logged errors but the avatar was only partly drawn. The updated capture
+had a complete avatar. The comparison supports a ground detail check only.
+Chrome still warned about missing optional hold and kerbAt attributes in both
+builds. All four timed drives finished without reported renderer errors.
+
+### Third-person callback gaps and detailed cars, 17 December 2026
+
+A browser frame timestamp can lag behind a delayed callback. In the previous
+captures five gaps of 101–134 ms were almost entirely occupied by terrain
+work. The timestamp jump could land one frame later and look unexplained.
+`scripts/hitch-report.mjs` now measures gaps from the end of one callback
+to entry into the next and lists Chrome's long scripts in gaps over 100 ms.
+It also counts long callbacks separately. The three counts overlap and
+must not be added together. An unexplained gap alone cannot identify GPU work.
+
+* Streamed tiles use the existing tile workers for decoding the triangulation,
+  fitting slopes, stairs and deck heights and baking relief texels. The worker
+  returns the fitted mesh, adjusted outlines and levels as well as the pixels.
+  Loading and urgent moves use the same calculation inline.
+* WebGPU retains the fixed ground sample set off-scene until renderer disposal
+  to keep the compiled programs alive. In two exploratory drives a tile
+  replacement caused 19 pipelines and 37 programs in one frame. A similar
+  replacement with retention still needed 17 pipelines but only one program.
+* A separate instrumented drive found first draws of detailed coachwork and
+  glass taking 25–33 ms apiece. These instanced meshes have object-specific
+  shader builds that don't appear as shared node cache misses. WebGPU starts
+  in first and third person now request the detailed types parked within
+  250 m and include ready pages in the existing compilation. This moves some
+  downloads earlier. The extra wait for downloads is capped at one second,
+  with the usual on-demand path for late or distant cars.
+
+Final comparison against the previous ground warm-up and staged reveals,
+using the Újezd command above with `--seconds 30`. One fresh Chrome process
+at a time, in the order shown. Frame intervals come from the seated marker
+in the hitch trace. All times except load are in ms.
+
+| Run | FPS | p95 | p99 | Max frame | Frames >100 | Max gap | Gaps >100 | Callbacks >100 | Load (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Updated 1 | 47.7 | 33.4 | 66.6 | 83.4 | 0 | 29.2 | 0 | 0 | 9.2 |
+| Baseline 1 | 41.7 | 33.4 | 83.4 | 166.7 | 7 | 156.5 | 3 | 3 | 8.6 |
+| Baseline 2 | 37.0 | 50.0 | 100.0 | 150.0 | 7 | 146.6 | 3 | 3 | 9.7 |
+| Updated 2 | 38.5 | 50.0 | 83.3 | 133.3 | 3 | 51.8 | 0 | 3 | 11.3 |
+
+All six long baseline gaps contained terrain work. The two longest each
+included two back-to-back terrain continuations. Pooled p99 gap fell from
+40.3 to 16.8 ms and pooled p99 frame time from 83.4 to 66.7 ms. Time in
+frames over 100 ms fell from 1817 to 383 ms. Mean loading rose from 9.17
+to 10.25 s. Host load, traffic and tile arrival varied. Two runs per build
+show the effects on this route, with limited precision for average FPS.
+
+The three remaining long frames followed callbacks with 101, 92 and 92 ms
+of rendering. The first included a 70 ms street façade shader build. The
+other two coincided with tile insertions, with no shared builder misses.
+The trace cannot assign their entire cost to insertion. No player tile was
+missing. Maximum time to tile insertion rose from 5.24 to 5.36 s.
+
+All four drives finished without renderer errors. Hashes of relief texels,
+triangle indices, terrain heights and deck grids matched across all 21 tiles.
+The live collision grid on 50_60 had two hashes depending on whether the
+tile had been drawn once or twice. Both occurred in earlier baseline runs
+and each matched the updated run with the same draw count. Raw captures
+are local in `docs/evidence/third-person-dec17/gaps/`.
+
+Third-person, eye-height and overhead captures at Vodičkova showed matching
+paving, rails, façade detail and lighting. Avatars and pedestrian positions
+varied. The car pool checks passed on WebGPU and WebGL, along with startup,
+tile selection, terrain banks, survey crossings, TypeScript and the production
+build without copying public assets. Chrome still warned about optional hold
+and kerbAt attributes in the ground samples.
+
+### Street façade and instanced shader builds, 17 December 2026
+
+The shared node cache missed an important part of the cost. Three.js can
+build a shader for one instanced mesh, binding that mesh's matrix buffer,
+without adding a shared cache entry. The hitch recorder now detects builder
+creation too. These entries are labelled `uncached` and excluded from shared
+cache rebuild counts. Use the same recorder for both builds. Earlier totals
+of synchronous builds in this log omit those per-object builds.
+
+On WebGPU first- and third-person starts, request the wall finishes and
+street tree textures while the map loads. Once the actual plaster and masks
+are ready, the loading scene includes a degenerate wall and pavement shade
+made by the live mesh factory. It uses the same shadow flags and vertex
+attributes, skips frustum culling and stays off-scene after warm-up. A slow
+download can still leave this work to the first ready wall.
+
+One draw behind the loading screen now uses the post-processing pass when
+active. Keep the actual vehicle and tree instance buffers visible for that
+draw, including the street meshes, then restore counts and culling. On the
+test route 28 shrub pages and 18 large broadleaf pages were in use. The
+street reserve for these kinds rose from 20 and 12 to 30 and 20. It can
+still grow outside the tested route. No changes to the shaders, LOD ranges,
+tree density, resolution, shadows or post-processing during play.
+
+Final runs used the same paced Újezd drive with the sedan, WebGPU High,
+DPR 2 and `--seconds 30`. One fresh Chrome process at a time. Baseline
+includes the terrain worker, retained ground samples and detailed car
+downloads from the preceding test. Intervals start at the seated marker.
+
+| Run | FPS | p99 ms | Max ms | Frames >100 ms | Callbacks >100 ms | Façade ms | Tree ms | Load s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Baseline 1 | 40.0 | 83.3 | 116.6 | 3 | 3 | 57.6 | 567.9 | 10.1 |
+| Updated 1 | 30.9 | 66.7 | 133.3 | 1 | 0 | 0 | 0 | 12.4 |
+| Updated 2 | 33.2 | 66.7 | 83.4 | 0 | 0 | 0 | 0 | 13.6 |
+| Baseline 2 | 36.5 | 83.3 | 166.6 | 2 | 2 | 0 | 597.4 | 11.6 |
+
+Façade includes the pavement strip. Tree is synchronous builder time for
+retained tree pages. First draws sometimes precede seating. The first
+baseline built the main wall shader in 55.2 ms, the second spent 65.5 ms on it
+136 ms before seating. The two updated runs had no synchronous wall
+builds even before seating in the recorded callbacks. No player tile was
+missing and no callback gap exceeded 100 ms in any run. The one remaining
+133 ms interval came during crowd warm-up, when an 87 ms callback drawing
+avatars was followed by a 68 ms gap including a 65 ms Three.js compilation
+continuation. No interval exceeded 100 ms after warm-up in either updated run.
+
+The updated drives used about 10 MB for tree instance arrays versus 5.9 MB
+before. All four ended with identical active tree counts per kind. Mean
+loading rose from 10.9 to 13.0 s. Mean FPS fell from 38.2 to 32.1. The
+updated runs covered more ground and averaged 6.22 million triangles per
+frame versus 5.58 million. Host load also varied. These runs show a
+reduction in stalls and do not establish a throughput improvement.
+
+A separate 10 s stationary third-person check at Old Town Square averaged
+312 calls and 2.53 million triangles in both builds. Both ran at about 60 FPS
+in the last five seconds, with mean render time of 4.15 ms before and 4.17 ms
+after. This checks steady rendering at one location only.
+
+Façade layout and material identity, tree pool, shop displays, balcony,
+startup, TypeScript and production bundle checks passed. The façade test
+now reads the trade from the integer part of the sign attribute and checks
+it against the current atlas. No authored sign or building data changed.
+Timing records and screenshots are local under
+`docs/evidence/third-person-dec17/facades/`.
+
+Vodičkova third-person, eye-height and overhead captures and the Petřín
+tree view showed matching static detail after streaming. The initial baseline
+capture missed close geometry, so it was repeated with 90 frames to settle.
+Pedestrians, avatar and camera offsets varied. Both runs retained the earlier
+optional ground attribute warnings.

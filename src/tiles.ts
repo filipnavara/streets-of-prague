@@ -1,5 +1,5 @@
-import { stairPortals } from './map/stairPortal.ts';
-import { clearLawnKerb } from './map/lawnPavement.ts';
+import { prepareTin, reliefPixels, type TinJob } from './prepareTin.ts';
+import { clearLawnKerb, lawnLayers } from './map/lawnPavement.ts';
 import { gradeSampler, railData } from './map/railGrades.ts';
 import { isShed, openPlatforms, stationAt, depotTurntables, bufferStops, stationSheds, STATION_ROOF } from './map/stationSheds.ts';
 import { platformFloor, platformGrade } from './map/railway.ts';
@@ -33,8 +33,8 @@ import { TreePool } from './trees.ts';
 import { bridgeStairRails, deckStairs, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
 import { powerMesh, readPowerGrid, type PowerGrid } from './map/powerGrid.ts';
 import { Surfaces, tunnelDepthMesh, disposeTileMaterial } from './surface.ts';
-import { bankGrid, bankMount, fitTerrain, fittedHeight, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
-import { buildTin, decodeTin, tinGrid, tinNearSteps, tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
+import { bankMount, fittedHeight, portalRoads } from './terrain-banks.ts';
+import { tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
 import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRasterEnabled, SEASON, WINDOWS } from './shading.ts';
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
 import { christmasTree, placeChristmasTrees, showChristmasTrees, stampChristmasTree, type ChristmasTree } from './christmasTree.ts';
@@ -302,50 +302,15 @@ function relief(buffer: ArrayBuffer, bareBuffer: ArrayBuffer | null, box: Bounds
   return { texture: tex, box: [x0 - half, y0 - half, x0 + (n - 1) * step + half, y0 + (n - 1) * step + half], sample: heightSampler(hm, box, n, step, labels, terraceAt(terraces), flatTerraces(terraces, ref), stepLineIndex(stepLines, ref, lineReach(step), unit)), hm, labels, edges };
 }
 
-// Trial (tin.ts): the hill shading from the TIN, a texel a metre, each texel's slope on
-// its own side of a step.
-// The hill shade of a tile drawn from its mesh: each texel lit by the slope across it,
-// the heights half a texel either side of its middle, across and along, read on the side
-// its middle lies on. Those points make three grids, which tinGrid fills in one pass
-// over the triangles each. Where a texel's points don't all lie in triangles of its
-// side, or near a wall or the water's edge, where the sampler reads the step's line
-// rather than the triangles (and past the tile's edge), it reads them from the sampler,
-// as every texel did before (`fast` false: all of them, for checking).
-export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true, grid?: ReturnType<typeof bankGrid>) {
-  const [x0, y0, x1] = box, m = Math.round((x1 - x0) / res) + 1, d = res / 2;
-  const L = [-110, 80, 190], ll = Math.hypot(...L), lx = L[0] / ll, ly = L[1] / ll, lz = L[2] / ll;
-  const px = new Uint16Array(m * m);
-  const mid = fast ? grid ?? tinGrid(mesh, 0, 0, m, m, res) : null;
-  const across = fast ? tinGrid(mesh, -d, 0, m + 1, m, res) : null; // (i - ½, j): texel i has i and i + 1
-  const along = fast ? tinGrid(mesh, 0, -d, m, m + 1, res) : null; // (i, j - ½): texel j has j and j + 1
-  const lab = mesh.labels, walls = fast ? grid?.near ?? tinNearSteps(mesh, m, res, 0.3 + d) : null;
-  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
-    const x = x0 + i * res, y = y0 + j * res;
-    let dx = NaN, dy = NaN;
-    const c = mid ? mid.tri[j * m + i] : -1, s = c >= 0 ? lab[c] : -1;
-    if (c >= 0 && across && along && !walls![j * m + i]) {
-      const w = j * (m + 1) + i, e = w + 1, n0 = j * m + i, n1 = n0 + m;
-      const tw = across.tri[w], te = across.tri[e], ts = along.tri[n0], tn = along.tri[n1];
-      if (tw >= 0 && te >= 0 && ts >= 0 && tn >= 0 && lab[tw] === s && lab[te] === s && lab[ts] === s && lab[tn] === s) {
-        dx = (across.h[e] - across.h[w]) / (2 * d);
-        dy = (along.h[n1] - along.h[n0]) / (2 * d);
-      }
-    }
-    if (!(Number.isFinite(dx) && Number.isFinite(dy))) {
-      const s = labelAt(x, y), side = s >= 0 ? s : false;
-      dx = (sample(x + d, y, side) - sample(x - d, y, side)) / (2 * d);
-      dy = (sample(x, y + d, side) - sample(x, y - d, side)) / (2 * d);
-    }
-    const ok = Number.isFinite(dx) && Number.isFinite(dy);
-    const nl = Math.hypot(ok ? dx : 0, ok ? dy : 0, 1);
-    const lit = ok ? (-dx * lx - dy * ly + lz) / nl / lz : 1;
-    const shade = Math.round(128 * Math.max(0.55, Math.min(1.35, 1 + 1.1 * (lit - 1)))) / 127.5;
-    px[j * m + i] = THREE.DataUtils.toHalfFloat(shade * broad(x, y));
-  }
+function reliefTexture({ px, m, box }: ReturnType<typeof reliefPixels>) {
   const tex = new THREE.DataTexture(px, m, m, THREE.RedFormat, THREE.HalfFloatType);
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
-  return { texture: tex, box: [x0 - res / 2, y0 - res / 2, x0 + (m - 1) * res + res / 2, y0 + (m - 1) * res + res / 2] };
+  return { texture: tex, box };
+}
+
+export function tinRelief(...args: Parameters<typeof reliefPixels>) {
+  return reliefTexture(reliefPixels(...args));
 }
 
 const shadowerBox = new WeakMap<Shadower, Bounds>();
@@ -791,7 +756,43 @@ export class TileWorld {
   // At street level a tile joins in view, so even one tile's buffers at once stalled a
   // frame: there, its meshes start hidden and show a few a frame (far off, in the haze).
   private street = false;
-  private reveal: THREE.Object3D[] = [];
+  private reveal: { group: THREE.Group; box: Bounds; meshes: THREE.Mesh[]; next: number }[] = [];
+
+  private stageMeshes(group: THREE.Group, box: Bounds) {
+    const meshes: THREE.Mesh[] = [];
+    group.traverse(o => {
+      if (o.visible && (o as THREE.Mesh).geometry) {
+        o.visible = false;
+        meshes.push(o as THREE.Mesh);
+      }
+    });
+    if (meshes.length) this.reveal.push({ group, box, meshes, next: 0 });
+  }
+
+  private revealMeshes(x: number, y: number) {
+    // Keep layer order. First draws upload buffers and can build a new shader.
+    // Allow six ordinary draws, three patterned layers or two large uploads.
+    let budget = 6;
+    for (let i = 0; i < this.reveal.length;) {
+      const batch = this.reveal[i], [x0, y0, x1, y1] = batch.box;
+      // Never let a backlog of distant tiles hold up the immediate surroundings.
+      const close = !this.street || this.urgent || Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)) < 100;
+      while (batch.next < batch.meshes.length) {
+        const mesh = batch.meshes[batch.next];
+        if (!close) {
+          const g = mesh.geometry, m = mesh.material;
+          const cost = g.attributes.position?.count >= 8192 || (g.index?.count ?? 0) >= 32768 ? 3
+            : !Array.isArray(m) && m.userData.flatten ? 2 : 1;
+          if (budget < cost) { budget = 0; break; }
+          budget -= cost;
+        }
+        mesh.visible = true;
+        batch.next++;
+      }
+      if (batch.next === batch.meshes.length) this.reveal.splice(i, 1);
+      else i++;
+    }
+  }
   sliceMs = 8;
   // Tiles that have joined the scene so far (the frame after draws them for the first time).
   joined = 0;
@@ -1673,6 +1674,7 @@ export class TileWorld {
   // (`progress` hears how many of the tiles are in so far, for the loading screen.)
   async loadNow(x: number, y: number, r: number, drawn = r, progress?: (done: number, total: number) => void) {
     this.urgent++;
+    if (this.reveal.length) this.revealMeshes(x, y);
     try { await this.loadAround(x, y, r, drawn, progress); } finally { this.urgent--; }
   }
 
@@ -1744,7 +1746,7 @@ export class TileWorld {
     showChristmasLights(SEASON.value.w > .5, WINDOWS.value);
     showChristmasTrees(SEASON.value.w > .5, WINDOWS.value);
     lightSigns(WINDOWS.value);
-    for (let n = 0; n < 6 && this.reveal.length; n++) this.reveal.shift()!.visible = true;
+    if (this.reveal.length) this.revealMeshes(x, y);
     const far = view ? FAR_GROUND.value : 0;
     for (const tile of this.loaded.values()) {
       const g = tile.drawn?.surfaces.group;
@@ -2009,41 +2011,48 @@ export class TileWorld {
     const shared = !!terrain && Math.abs((terrain.n - 1) * terrain.step - (x1 - x0)) < 0.01;
     const around = shared ? (di: number, dj: number) => this.byIndex.get((t.i + di) * 65536 + t.j + dj)?.relief?.hm ?? null : null;
     const shade = height && terrain ? relief(height, bare, t.box, terrain.n, terrain.step, this.ref, around, t.terraces, terrain.unit, this.stepLines ? t.stepLines : undefined) : null;
-    const heights = levels && terrain ? decodeLevels(levels, terrain.n, t.structures?.length ?? 0, this.ref) : [];
+    let heights = levels && terrain ? decodeLevels(levels, terrain.n, t.structures?.length ?? 0, this.ref) : [];
     let lifts: ShellLift[] | undefined;
     if (ipr && shade && this.index.iprRef != null && heights.length) {
       ({ tile: t, lifts } = enclosedWalkways(t, heights, ipr, shade.sample));
     }
     let tin: TinMesh | null = null;
-    if (shade && this.tins && (await this.tins).has(k)) {
+    if (shade && terrain && this.tins && (await this.tins).has(k)) {
       const file = this.tinJson ? await fetch(dataUrl(this.area, `tin/${k}.json`)).then((r) => (r.ok ? r.json() as Promise<TinFile> : null))
-        : await fetchBinary(dataUrl(this.area, `tiles/${k}.tin.bin.gz`), true).then((b) => (b ? decodeTin(b, t.box) : null));
+        : await fetchBinary(dataUrl(this.area, `tiles/${k}.tin.bin.gz`), true);
       if (file) {
-        const t1 = performance.now();
-        tin = buildTin(file);
-        const { sample, labelAt } = tinSampler(tin, this.ref, shade.sample);
-        repairWallGaps(tin, t, sample, this.ref);
-        // Fitting can replace individual slab outlines. Keep the cached
-        // survey intact for the next detail level or visit to this tile.
-        if (t.structures?.length) t = { ...t, structures: t.structures.map(s => ({ ...s, polys: s.polys.slice() })) };
-        const stairs = stairPortals(t, tin, heights, sample, this.ref);
-        t = stairs.tile;
-        const grid = bankGrid(tin);
-        tin.fit = fitTerrain(tin, t, sample, this.ref, grid, heights, shade.sample);
-        if (stairs.portals.length) tin.fit.stairPortals = stairs.portals;
-        if (tin.fit.sections) t = { ...t, trees: clearLawnKerb(t, tin.fit.sections) };
-        if (tin.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), tin.fit.banks.terrace] };
-        if (tin.fit.cutting) t = { ...t, terraces: [tin.fit.cutting, ...(t.terraces ?? [])] };
-        if (tin.fit.portals.length || tin.fit.deckJoints?.length) {
-          const road = [...(t.roads.road ?? []), ...portalRoads(tin.fit.portals), ...jointAprons(tin.fit.deckJoints ?? [], t.box, t.drive)];
+        const { box, structures, drive, walk, rails, deckRails, flights, roadGrades, walls, pathBridges, terraces } = t;
+        const { road, sett, path, pavement, pavement_asphalt } = t.roads;
+        // roadSections follows the paving to the lawn at the edge of the road.
+        const areas = Object.fromEntries(['water', ...lawnLayers].map(key => [key, t.areas[key]]));
+        const job: TinJob = {
+          file, heights, ref: this.ref,
+          tile: { box, structures, drive, walk, rails, deckRails, flights, roadGrades, walls, pathBridges, terraces,
+            areas, roads: { road, sett, path, pavement, pavement_asphalt } },
+          lattice: { hm: shade.hm, labels: shade.labels, n: terrain.n, step: terrain.step, unit: terrain.unit,
+            box, terraces, stepLines: this.stepLines ? t.stepLines : undefined },
+        };
+        // A streamed file can finish just before a frame. Keep fitting and
+        // lighting off that callback. Only transfer the privately fetched file.
+        const prepared = sliced && !this.urgent
+          ? await this.workers.run('tin', job, file instanceof ArrayBuffer ? [file] : [])
+          : prepareTin(job, shade.sample);
+        const { mesh, pixels, ms } = prepared;
+        tin = mesh;
+        heights = prepared.heights;
+        if (prepared.structures) t = { ...t, structures: prepared.structures };
+        if (mesh.fit.sections) t = { ...t, trees: clearLawnKerb(t, mesh.fit.sections) };
+        if (mesh.fit.banks) t = { ...t, terraces: [...(t.terraces ?? []), mesh.fit.banks.terrace] };
+        if (mesh.fit.cutting) t = { ...t, terraces: [mesh.fit.cutting, ...(t.terraces ?? [])] };
+        if (mesh.fit.portals.length || mesh.fit.deckJoints?.length) {
+          const road = [...(t.roads.road ?? []), ...portalRoads(mesh.fit.portals), ...jointAprons(mesh.fit.deckJoints ?? [], t.box, t.drive)];
           t = { ...t, roads: { ...t.roads, road } };
         }
-        shade.sample = fittedHeight(sample, tin.fit, this.ref);
+        shade.sample = fittedHeight(tinSampler(mesh, this.ref, shade.sample).sample, mesh.fit, this.ref);
         shade.texture.dispose();
-        const side = shadeFit(tin.fit, grid, t.box, labelAt);
-        Object.assign(shade, tinRelief(tin, shade.sample, side, t.box, 1, true, grid), { edges: () => {} });
-        ((globalThis as unknown as { __tin?: unknown[] }).__tin ??= []).push({ k, triangles: tin.tri.length / 3, kept: tin.kept, lost: tin.lost, ms: Math.round(performance.now() - t1), texture: (shade.texture.image as { width: number }).width });
-        console.info(`tin ${k}: ${tin.tri.length / 3} triangles, steps kept ${tin.kept}, lost ${tin.lost}, ${Math.round(performance.now() - t1)} ms`);
+        Object.assign(shade, reliefTexture(pixels), { edges: () => {} });
+        ((globalThis as unknown as { __tin?: unknown[] }).__tin ??= []).push({ k, triangles: tin.tri.length / 3, kept: tin.kept, lost: tin.lost, ms, texture: pixels.m });
+        console.info(`tin ${k}: ${tin.tri.length / 3} triangles, steps kept ${tin.kept}, lost ${tin.lost}, ${ms} ms`);
       }
     }
     const pilot = this.roadProfiles && this.available.has(k) && shade ? await this.roadProfiles : null;
@@ -2686,9 +2695,13 @@ export class TileWorld {
     group.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); });
     group.updateMatrixWorld(true);
     group.updateMatrixWorld = () => {};
+    // Assembly and insertion can land in different frames. Keep the queue
+    // delay out of the insertion cost used for hitch attribution.
+    lap('assembly');
     // Its turn to join the scene (at once while loading at the start or after a jump).
     if (!this.urgent && !replacement) {
       await new Promise<void>((go) => this.turns.push(go));
+      lap('turnWait');
       // Left behind meanwhile: thrown away the way it would have been once drawn.
       if (gone()) { tile.drawn = { group, surfaces, own, smoke, shelterPrints }; this.undress(tile); return; }
     }
@@ -2702,7 +2715,7 @@ export class TileWorld {
       this.lastPassage.z = -2;
     }
     if (!tile.base) this.trees.add(k, s.trees);
-    if (this.street && !this.urgent && !replacement && !tile.base) group.traverse((o) => { if (o !== group && o.visible && (o as THREE.Mesh).geometry) { o.visible = false; this.reveal.push(o); } });
+    if (this.street && !this.urgent && !replacement && !tile.base) this.stageMeshes(group, tile.box);
     this.scene.add(group);
     buildings.forEach((m, i) => this.facades.register(m, arraysOf[i].streetWalls, tile.box));
     this.joined++;
@@ -2721,6 +2734,12 @@ export class TileWorld {
     this.trees.remove(tile.k);
     this.scene.remove(drawn.group);
     // (The landmarks and what stays with the tile go into a new group next time.)
+    const staged = this.reveal.findIndex(b => b.group === drawn.group);
+    if (staged >= 0) {
+      // Fixtures can move into the next group. Restore only pending visibility.
+      const [batch] = this.reveal.splice(staged, 1);
+      for (let i = batch.next; i < batch.meshes.length; i++) batch.meshes[i].visible = true;
+    }
     drawn.group.clear();
     drawn.shelterPrints?.dispose();
     drawn.shelterPrints?.geometry.dispose();

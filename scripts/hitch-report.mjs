@@ -79,6 +79,24 @@ for (const file of files) {
     console.log(`${label.padEnd(8)} ${set.length} frames in ${f1(s)} s: median ${f1(pct(dts, 0.5))}, p95 ${f1(pct(dts, 0.95))}, p99 ${f1(pct(dts, 0.99))}, max ${f1(Math.max(...dts))} ms; hitches >${f1(limit)} ms: ${h.length} (${f1(h.length / (s / 60))}/min, ${Math.round(sum(h, 'dt'))} ms in all, mean ${f1(sum(h, 'dt') / (h.length || 1))}), >100 ms: ${h100.length}`);
   };
   describe(ivs, 'all');
+  // RAF timestamps describe the browser's frame clock. A task can delay
+  // callback entry and only show up in the *next* timestamp interval.
+  const gaps = [], callbacks = [];
+  for (let n = 1; n < fs.length; n++) {
+    const a = fs[n - 1], b = fs[n];
+    if (!Number.isFinite(b.start) || b.start < from) continue;
+    callbacks.push(b.end - b.start);
+    if (a.end >= from) gaps.push({ start: a.end, end: b.start, ms: b.start - a.end });
+  }
+  if (gaps.length) {
+    const long = gaps.filter(g => g.ms > 100);
+    console.log(`callback gaps: max ${f1(Math.max(...gaps.map(g => g.ms)))} ms, >100 ms: ${long.length} (${f1(sum(long, 'ms'))} ms total); callbacks >100 ms: ${callbacks.filter(ms => ms > 100).length}`);
+    for (const g of long) {
+      const tasks = raw.loaf.flatMap(l => l.scripts).filter(s => s.s >= g.start - 1 && s.s < g.end && s.d >= 5);
+      const detail = tasks.map(s => `${s.fn || s.inv}@${s.url} ${f1(s.d)} ms`).join(', ');
+      console.log(`  gap at ${f1((g.start - from) / 1000)} s: ${f1(g.ms)} ms, ${detail || 'no recorded long script'}`);
+    }
+  }
   // The loading screen's compileAsync can still be compiling into the drive (it is
   // raced against 10 s): the frames after its last piece are free of it.
   const warmEnd = fs.findLast((f) => f.asyncBuildsDone || f.asyncPipesDone)?.end ?? -Infinity;
@@ -107,8 +125,10 @@ for (const file of files) {
   for (const [k, t] of Object.entries(raw.tiles)) t.drawn.forEach((x, v) => { if (x.e >= from && x.wanted != null) arrivals.push({ k, v: v + 1, ms: x.e - x.wanted, laps: x.ms }); });
   const first = arrivals.filter((a) => a.v === 1).map((a) => a.ms), revisits = arrivals.filter((a) => a.v > 1).map((a) => a.ms);
   console.log(`tile arrival (wanted → drawn): first visits ${first.length}, median ${f1(pct(first, 0.5))}, max ${f1(Math.max(...first))} ms; return visits ${revisits.length}, median ${f1(pct(revisits, 0.5))}, max ${f1(revisits.length ? Math.max(...revisits) : NaN)} ms; frames with the player's tile undrawn ${win.filter((f) => f.drawnHere === false).length}/${win.length}`);
-  const meshLaps = arrivals.map((a) => a.laps?.meshes).filter((x) => x != null);
-  console.log(`  tile insertion on the main thread (assemble's meshes lap): median ${f1(pct(meshLaps, 0.5))}, max ${f1(Math.max(...meshLaps))} ms`);
+  for (const [key, label] of [['assembly', 'mesh assembly'], ['turnWait', 'waiting for insertion'], ['meshes', 'tile insertion']]) {
+    const laps = arrivals.map(a => a.laps?.[key]).filter(x => x != null);
+    if (laps.length) console.log(`  ${label}: median ${f1(pct(laps, 0.5))}, max ${f1(Math.max(...laps))} ms`);
+  }
 
   // Each hitch: work in the frame before, between, and in the frame itself.
   const hitches = ivs.filter((x) => x.dt > limit);
@@ -133,16 +153,12 @@ for (const file of files) {
     cause[explained] += h.dt;
     lines.push({ h, a, b, cbA, gap, parts, explained, scripts });
   }
-  // Hitches whose interval the main thread mostly sat out (no script ran for most of
-  // the gap): presentation waited on something else, such as the GPU process. How
-  // often new pipelines came in the three frames before, against all frames.
+  // Count only measured time outside callbacks without recorded scripts.
+  // A delayed RAF timestamp alone cannot establish that the main thread waited.
   const recentPipes = (n) => [1, 2, 3].some((d) => (fs[n - d]?.pipes || 0) > 0);
-  const idle = lines.filter(({ h, a, b, scripts }) => {
-    const busy = (b.start - a.start) - (b.start - a.end) + scripts.reduce((x, y) => x + y.d, 0);
-    return busy < 0.5 * h.dt;
-  });
+  const idle = lines.filter(({ h, gap, scripts }) => gap - sum(scripts, 'd') > 0.5 * h.dt);
   const base = ivs.filter((x) => recentPipes(x.n)).length / ivs.length;
-  console.log(`idle-gap hitches ${idle.length} (${Math.round(sum(idle.map((x) => x.h), 'dt'))} ms), ${idle.filter((x) => recentPipes(x.h.n)).length} with new pipelines in the 3 frames before (any frame: ${f1(base * 100)}%); over 100 ms: ${idle.filter((x) => x.h.dt > 100).length}, ${idle.filter((x) => x.h.dt > 100 && recentPipes(x.h.n)).length} after new pipelines`);
+  console.log(`unaccounted-gap hitches ${idle.length} (${Math.round(sum(idle.map((x) => x.h), 'dt'))} ms), ${idle.filter((x) => recentPipes(x.h.n)).length} with new pipelines in the 3 frames before (any frame: ${f1(base * 100)}%); over 100 ms: ${idle.filter((x) => x.h.dt > 100).length}, ${idle.filter((x) => x.h.dt > 100 && recentPipes(x.h.n)).length} after new pipelines`);
   console.log(`hitch time by largest recorded part (≥30% of the excess, else unknown): ${Object.entries(cause).map(([k, v]) => `${k} ${Math.round(v)} ms`).join(', ')}`);
   const big = lines.filter((x) => x.h.dt > 100), byCause = {};
   for (const x of big) { const c = `${x.explained}${x.h.ret ? ' (again)' : ''}${fs[x.h.n].end <= warmEnd + 1000 ? ' (warm-up)' : ''}`; byCause[c] = (byCause[c] || 0) + 1; }

@@ -881,6 +881,9 @@ type GroundInputs = {
 const groundGraphs = new Map<{ value: number }, Map<string, { color: N; ao: N | null; emissive: N; normal: N | null; mask: N | null; roughness: N | null }>>();
 
 // patterned() in shading.ts, as a node material.
+// Node identities enter the program key. One immutable zero lets glossy
+// ground reuse the prepared builder across tiles instead of rebuilding per mesh.
+const groundMetalness = float(0);
 function groundMaterial(
   base: THREE.MeshLambertMaterial, id: number, time: { value: number },
   relief: GroundInputs['relief'] = null, deck: GroundInputs['deck'] = null,
@@ -897,7 +900,7 @@ function groundMaterial(
   const shade = (n: N, pattern: number, seasonal = true, day = false) => {
     const g = groundGraph(pattern, time, inputs, dig, sheltered, seasonal, day, upright);
     Object.assign(n, {
-      colorNode: g.color, aoNode: g.ao, emissiveNode: g.emissive, normalNode: g.normal, ...(g.roughness ? { roughnessNode: g.roughness, metalnessNode: float(0) } : {}),
+      colorNode: g.color, aoNode: g.ao, emissiveNode: g.emissive, normalNode: g.normal, ...(g.roughness ? { roughnessNode: g.roughness, metalnessNode: groundMetalness } : {}),
       maskNode: g.mask, rasterMap: raster?.texture, rasterBox: raster && boxOf(raster.box),
       reliefMap: relief?.texture, reliefBox: relief && boxOf(relief.box), skyMap: relief?.sky?.texture, skyBox: relief?.sky && boxOf(relief.sky.box),
       maskMap: deck?.mask, maskBox: deck?.mask && boxOf(deck.box!), photoMap: photo?.texture, photoBox: photo && boxOf(photo.box),

@@ -250,18 +250,49 @@ export class TreePool {
     if (view.active) { view.active=false; view.revision++; }
   }
 
+  loadStreetShapes() {
+    if (!STREET_TREES.value || !streetMaterial) return;
+    this.streetMade ??= streetMaterial();
+    const detail = STREET_QUALITY.treeWood;
+    if (!this.streetLods.has(detail)) this.streetLods.set(detail, [streetTreeGeometry(5, 9, 3, detail), streetTreeGeometry(9, 13, 3, detail)]);
+    this.streetShapes = this.streetLods.get(detail)!;
+  }
+
+  // Instancing binds each page's own matrix buffer. Draw one instance per
+  // retained page through the street view's render target behind loading.
+  prepareStreet() {
+    const saved: { mesh: THREE.InstancedMesh; count: number; visible: boolean; culled: boolean }[] = [];
+    const show = (mesh: THREE.InstancedMesh) => {
+      saved.push({ mesh, count: mesh.count, visible: mesh.visible, culled: mesh.frustumCulled });
+      mesh.count = 1;
+      mesh.visible = true;
+      mesh.frustumCulled = false;
+    };
+    for (const page of this.pages) {
+      show(page.mesh);
+      if (!this.streetMade || !this.streetShapes || !streetReady.value) continue;
+      const tree = page.kind === 0 || page.kind === 3;
+      if (!tree) this.loadCanopyShapes();
+      const existing = tree ? page.street : page.canopy;
+      const mesh = tree ? (page.street ??= this.streetMesh(page, undefined, true, true))
+        : (page.canopy ??= this.streetMesh(page, this.canopyShapes![page.kind + 1], true));
+      if (!existing) { mesh.visible = false; mesh.count = 0; }
+      show(mesh);
+    }
+    return () => {
+      for (const { mesh, count, visible, culled } of saved) {
+        mesh.count = count; mesh.visible = visible; mesh.frustumCulled = culled;
+      }
+    };
+  }
+
   street(on: boolean, x = 0, z = 0, camera?: THREE.PerspectiveCamera, ground?: LitterGround, revision = 0) {
     on &&= STREET_TREES.value;
     this.roots.street(on && STREET_QUALITY.treeWood === 1, x, -z, ground, revision, this.litter.sourceRevision, () => this.litter.nearby(x, -z));
     this.litter.street(on, x, -z, ground, revision);
     if (!on && !this.streetOn) return;
     this.streetOn = on;
-    if (on && !this.streetMade && streetMaterial) {
-      this.streetMade = streetMaterial();
-    }
-    const detail = STREET_QUALITY.treeWood;
-    if (on && !this.streetLods.has(detail)) this.streetLods.set(detail, [streetTreeGeometry(5, 9, 3, detail), streetTreeGeometry(9, 13, 3, detail)]);
-    if (on) this.streetShapes = this.streetLods.get(detail)!;
+    if (on) this.loadStreetShapes();
     const ready = on && !!this.streetMade && streetReady.value;
     this.aimTrees(ready ? camera : undefined);
     for (const page of this.pages) {
@@ -371,6 +402,9 @@ export class TreePool {
   // the shrubs and conifers keep their sprays.
   private canopyShapes: THREE.BufferGeometry[] | null = null;
   private canopyOn = false;
+  private loadCanopyShapes() {
+    if (!this.canopyShapes) this.canopyShapes = [canopyGeometry(21, [1, 6, 11, 15]), canopyGeometry(23, [2, 8, 14, 20, 24]), shrubGeometry(27), coniferGeometry(31)];
+  }
   canopy(on: boolean, street = false) {
     this.perennials.season();
     on &&= CANOPY_LEAVES.value;
@@ -379,7 +413,7 @@ export class TreePool {
     if (!shrubs && !this.canopyOn) { CANOPY_SHOWN.value = 0; return; }
     this.canopyOn = shrubs;
     if (shrubs && !this.streetMade && streetMaterial) this.streetMade = streetMaterial();
-    if (shrubs && !this.canopyShapes) this.canopyShapes = [canopyGeometry(21, [1, 6, 11, 15]), canopyGeometry(23, [2, 8, 14, 20, 24]), shrubGeometry(27), coniferGeometry(31)];
+    if (shrubs) this.loadCanopyShapes();
     const ready = !!this.streetMade && streetReady.value;
     CANOPY_SHOWN.value = ready && on && !street ? 1 : 0;
     for (const page of this.pages) {

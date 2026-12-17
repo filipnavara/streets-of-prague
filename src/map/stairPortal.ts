@@ -13,7 +13,7 @@ export interface StairPortal {
 // A buried stair can emerge onto a pavement below several staggered
 // retaining faces. Require a transverse street, a matching lower floor
 // and actual cover uphill. Neither a tile cut nor a through stair qualifies.
-export function stairPortals(tile: TileJSON, mesh: TinMesh, heights: Float32Array[],
+export function stairPortals(tile: Pick<TileJSON, 'structures' | 'drive' | 'walk'>, mesh: TinMesh, heights: Float32Array[],
   read: (x: number, y: number) => number, ref: number) {
   const portals: StairPortal[] = [];
   const structures = tile.structures?.slice() ?? [];

@@ -1,3 +1,4 @@
+import { prepareTin } from './prepareTin.ts';
 import { tramIslandNoses } from './tramIslands.ts';
 import { tramStopPaint } from './tramStopPaint.ts';
 import { gradeBoxes, withMagistrala } from './magistrala.ts';
@@ -583,7 +584,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
 function isRequest(value: unknown): value is WorkerRequest {
   if (typeof value !== 'object' || value === null) return false;
   const message = value as Record<string, unknown>;
-  return typeof message.id === 'number' && ['roofs', 'ipr', 'ground', 'land', 'baseLand', 'sky', 'streetFacade', 'passage', 'kerbs', 'tramPaint'].includes(String(message.type))
+  return typeof message.id === 'number' && ['tin', 'roofs', 'ipr', 'ground', 'land', 'baseLand', 'sky', 'streetFacade', 'passage', 'kerbs', 'tramPaint'].includes(String(message.type))
     && typeof message.data === 'object' && message.data !== null;
 }
 
@@ -603,6 +604,14 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
   const { id } = event.data;
   try {
     switch (event.data.type) {
+      case 'tin': {
+        const job = event.data.data;
+        const result = prepareTin(job, groundAt({ ...job.lattice, ref: job.ref }));
+        const { coords, tri, labels, first, side, height, segs } = result.mesh;
+        const arrays = [coords, tri, labels, first, side, height, segs, result.pixels.px, ...result.heights];
+        worker.postMessage({ id, result } satisfies WorkerResponse, arrays.map(a => a.buffer) as ArrayBuffer[]);
+        break;
+      }
       case 'passage': {
         const { paths, houses, box, ground, landmarks, facades } = event.data.data;
         const result = passageLining(paths, houses, box, groundAt(ground), landmarks, facades);
