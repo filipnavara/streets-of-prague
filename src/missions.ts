@@ -55,7 +55,6 @@ export interface MissionWorld {
   snow: (clear?: (x: number, y: number) => boolean) => () => void;
   transit: () => boolean;
   railMetres: () => number;
-  chair: (x: number, y: number, angle: number) => () => void;
   trams: () => readonly TramVehicle[];
   riding: () => TramVehicle | null;
   inspecting: () => boolean;
@@ -97,6 +96,7 @@ export interface MissionWorld {
 
 // One mission under way.
 export interface Run {
+  moving?: import('./movingDay.ts').MovingLoad;
   def: MissionDef;
   steps: Step[];
   i: number;

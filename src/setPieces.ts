@@ -1,7 +1,7 @@
+import { movingDay } from './movingDay.ts';
 import { snowRoute } from './snowRoute.ts';
 import { apart, lose, takeCar, type MissionDef, type Spot, type Step } from './missions.ts';
 import { allowance, accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, goal, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
-import { t } from './i18n.ts';
 
 const escape = (n: number) => lose(n, { goal: ['Lose the police'] });
 const list = [
@@ -52,37 +52,6 @@ export function shoppingList(stops: Spot[], count: number): Step[] {
     steps.push(deliver(yard, 'Park car {n} in the yard at {name}', i + 1));
   }
   return steps;
-}
-
-function movingDay(to: Spot): Step {
-  let remove: (() => void) | null = null;
-  let damage = 0, dropped: Spot | null = null, losses = 0;
-  return {
-    at: () => dropped ?? to,
-    end: () => remove?.(),
-    goal: () => dropped ? ['Stop by the fallen furniture or drive on and lose 250 Kč']
-      : ['Deliver the furniture to {name}', { name: to.name }],
-    tick(run, w) {
-      const c = w.car();
-      if (!c || run.cargo !== c) return false;
-      if (dropped) {
-        const d = apart(c, dropped);
-        if (d < 8 && c.speed < 1) {
-          remove?.(); remove = null; dropped = null;
-          w.banner(t('Furniture loaded again'));
-        } else if (d > 70) {
-          remove?.(); remove = null; dropped = null;
-          run.pay = Math.max(100, run.pay - 250);
-          w.banner(t(['That was my chair!', 'The wardrobe too?!', 'I’m moving back in with Mum.'][Math.min(2, losses++)]), true);
-        }
-      } else if (c.damage > damage + 3 || Math.abs(c.w) * c.speed > 9) {
-        dropped = { name: '', x: c.x - 6 * Math.cos(c.h), y: c.y - 6 * Math.sin(c.h) };
-        remove = w.chair(dropped.x, dropped.y, c.h);
-        damage = c.damage;
-      }
-      return !dropped && apart(c, to) < 20 && c.speed < 1;
-    },
-  };
 }
 
 export const setPieces: MissionDef[] = [
@@ -178,7 +147,7 @@ export const setPieces: MissionDef[] = [
       deliver(d, 'Stop for the ceremony at {name}'),
     ], ['affordable-housing']),
   chapter('moving-day', 'Moving Day', jarka,
-    'The van is overloaded. Take corners gently. Go back for anything you drop or pay for it.',
+    'The wardrobe’s strapped down. Those three chairs on the roof? Take corners gently. Bring them back or pay 250 Kč each.',
     2, 1600, (_, [a, b]) => [
       take(a, 'van', '#bf8856', 'Take the removal van at {name}'), movingDay(b),
     ]),

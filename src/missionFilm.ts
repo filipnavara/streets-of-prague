@@ -2,6 +2,7 @@ import { beerCast } from './beerRun.ts';
 import './missionFilm.css';
 import * as T from 'three';
 import { carGeometry, TYPES } from './car.ts';
+import { chairX, chairY, chairZ, slideLength } from './movingDay.ts';
 import { fittings, Parts } from './missionModels.ts';
 import { costume, type Role } from './missionCast.ts';
 
@@ -461,17 +462,13 @@ export function project(id: string, title: string) {
     return car;
   }):[];
   const baggage = new Parts();
-  if (cue==='drop' && id==='moving-day') {
-    baggage.box(0x996430,0,.5,0,.55,.09,.55);
-    for(const x of [-.22,.22]) for(const z of [-.22,.22]) baggage.box(0x734424,x,z<0?.51:.25,z,.065,z<0?1.02:.5,.065);
-    baggage.box(0x996430,0,.9,-.22,.52,.21,.066);
-  } else {
-    baggage.box(0x76381f,0,.23,0,.73,.46,.24);
-    baggage.box(ink,0,.49,0,.24,.079,.049);
-    for(const x of [-.215,.215]) baggage.box(gold,x,.23,0,.044,.48,.255);
-  }
+  const chair = hero.getObjectByName('moving-chair-0');
+  if (chair) scene.add(chair);
+  baggage.box(0x76381f,0,.23,0,.73,.46,.24);
+  baggage.box(ink,0,.49,0,.24,.079,.049);
+  for(const x of [-.215,.215]) baggage.box(gold,x,.23,0,.044,.48,.255);
   const bag = mount(scene,baggage);
-  bag.visible=['drop','case','miss','deal'].includes(cue);
+  bag.visible=!chair && ['drop','case','miss','deal'].includes(cue);
   const action = insert(scene,id,bag);
   const runners = id==='marathon-start' ? Array.from({length:15},(_,i)=>{
     const runner=actor((['regular','tourist','mechanic'] as const)[i%3],'chase');
@@ -580,6 +577,35 @@ export function project(id: string, title: string) {
     if(runners.length) {
       camera.position.set(6-t*.55,1.24+t*.38,6*narrow);
       camera.lookAt(0,1.32,-1.3);
+    }
+    if (chair) {
+      // A low tracking shot, a close-up of the loose load, then the
+      // chair in the foreground as the van brakes further down the street.
+      const launch = 3.25, air = Math.max(0,t-launch), skid = Math.max(0,air-.74);
+      const slip = clamp((t-launch+.62)/.62);
+      const travel = Math.max(0,t-1.6);
+      hero.position.x = travel < 2 ? travel*travel : 4+4*(1-Math.exp(2-travel));
+      const roll = clamp(air/.74);
+      const jolt = Math.sin(skid*16)*Math.exp(-5*skid);
+      chair.position.set(
+        air ? 1.65**2 + chairX - slideLength + .55*roll + .34*(1-Math.exp(-4*skid))
+          : hero.position.x + chairX - slideLength*slip*slip,
+        TYPES.van.H + chairY - (TYPES.van.H + chairY - .25)*roll*roll + .41*Math.abs(jolt),
+        hero.position.z + chairZ(0) + .62*roll);
+      chair.rotation.set(0,.37*roll,Math.PI*.5*roll+.24*jolt);
+      lead.root.position.set(-1.6,0,1.3);
+      lead.root.rotation.y=2.3;
+      lead.pose(t,0,ease((t-3.68)/.5));
+      if (t < 2.3) {
+        camera.position.set(-6.3+t*1.25,1.15+t*1.11,hero.position.z+7*narrow);
+        camera.lookAt(-.6,1.8,-1);
+      } else if (t < 4.38) {
+        camera.position.set(chair.position.x-2.45,chair.position.y+1.23-roll*1.06,chair.position.z+2.96*narrow);
+        camera.lookAt(chair.position.x+.3,chair.position.y+.1,chair.position.z);
+      } else {
+        camera.position.set(-4.1,.38+(t-4.38)*.17,4.52*narrow);
+        camera.lookAt(.95,1.11,-.31);
+      }
     }
     if(toast) { lead.root.visible=false; toast(t,camera); }
     r.render(scene,camera);

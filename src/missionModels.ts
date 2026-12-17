@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Car, CarPool } from './car.ts';
+import { chairX, chairY, chairZ, slideLength, upholstery } from './movingDay.ts';
 import type { Run } from './missions.ts';
 
 const steel = 0xb9c4c6, rubber = 0x191c25, amber = 0xffae33, wood = 0x945232, red = 0xcb3330;
@@ -38,17 +39,24 @@ export function fittings(id: string) {
   }
   switch (id) {
     case 'moving-day':
+      // Steel bars and a plywood deck. Only the wardrobe is strapped.
       rack(1);
-      // A scuffed wardrobe and a chair tied down on its back.
-      b.box(wood, -.14, .44, -.28, 2.45, .64, .89);
-      for (const z of [-.49, -.07]) {
-        b.box(0xca8452, -.14, .78, z, 2.35, .045, .38);
-        b.box(amber, .58, .82, z, .16, .04, .035);
+      for (const z of [-.65,.65]) b.box(steel,-.54,.06,z,3.32,.08,.08);
+      b.box(0x86563d,-.52,.11,0,3.28,.05,1.81);
+      b.box(wood,-.04,.45,0,2.1,.64,1.29);
+      for (const z of [-.32,.32]) {
+        b.box(0xb87240,-.04,.78,z,2.04,.05,.62);
+        b.box(0xd69660,-.04,.81,z,1.88,.024,.48);
+        b.box(0x633521,-.04,.825,z,1.74,.01,.37);
+        b.box(0xb87240,-.04,.833,z,1.70,.015,.33);
+        b.drum(0xffcf6b,.34,.86,z*.25,.035,.075);
       }
-      b.box(wood, -.65, .49, .49, .08, .74, .55);
-      b.box(0x39716b, -.22, .2, .49, .8, .14, .57);
-      for (const z of [.27, .7]) for (const x of [-.52, -.02]) b.box(wood, x, .49, z, .066, .51, .066);
-      for (const x of [-.85, .72]) b.box(0x24455c, x, .46, -.28, .085, .73, .93);
+      for (const x of [-.78,.65]) {
+        b.box(0x133743,x,.85,0,.107,.03,1.35);
+        for (const z of [-.66,.66]) b.box(0x133743,x,.49,z,.107,.74,.03);
+        b.box(amber,x,.876,.47,.13,.035,.17);
+        b.box(steel,x,.9,.47,.074,.022,.11);
+      }
       break;
     case 'just-one-beer': case 'keg-almighty':
       rack(.68);
@@ -111,12 +119,37 @@ export function fittings(id: string) {
       break;
     default: return null;
   }
-  return b.mesh();
+  const mesh = b.mesh();
+  if (id === 'moving-day') {
+    upholstery.forEach((fabric, i) => {
+      const chair = new Parts();
+      for (const z of [-.214,.214]) {
+        // Rear legs continue up into the slatted dining chair.
+        chair.box(wood,-.21,0,z,.05,.95,.05);
+        chair.box(wood,.21,-.255,z,.05,.44,.05);
+        chair.box(wood,0,-.31,z,.43,.032,.032);
+        chair.box(wood,0,-.075,z,.47,.085,.045);
+      }
+      chair.box(wood,0,-.064,0,.5,.055,.5);
+      chair.box(fabric,0,0,0,.5,.09,.5);
+      for (const z of [-.105,0,.105]) chair.box(wood,-.21,.23,z,.031,.41,.035);
+      chair.box(0xad6c3e,-.21,.425,0,.057,.12,.52);
+      chair.box(fabric,-.175,.424,0,.021,.075,.38);
+      const seat = chair.mesh();
+      seat.name = 'moving-chair-' + i;
+      seat.position.set(chairX,chairY,chairZ(i));
+      mesh.add(seat);
+    });
+  }
+  return mesh;
 }
 
 // Follow the exact pitched, banked and suspended matrix of the rendered car.
-// A single merged mesh, released even when a job is cancelled mid-delivery.
+// The chairs can leave the rack and become independent world objects.
 export class MissionRack {
+  private chairs: T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>[] = [];
+  private seat = new T.Vector3();
+  private rotation = new T.Quaternion();
   private car?: Car;
   private id?: string;
   private mesh?: T.Mesh<T.BufferGeometry, T.MeshLambertMaterial> | null;
@@ -125,6 +158,12 @@ export class MissionRack {
     const car = run?.mark ?? undefined;
     if (car !== this.car || run?.def.id !== this.id) {
       if (this.mesh) {
+        for (const chair of this.chairs) {
+          chair.removeFromParent();
+          chair.geometry.dispose();
+          chair.material.dispose();
+        }
+        this.chairs = [];
         this.scene.remove(this.mesh);
         this.mesh.material.dispose();
         this.mesh.geometry.dispose();
@@ -133,6 +172,7 @@ export class MissionRack {
       this.id = run?.def.id;
       this.mesh = car && this.id ? fittings(this.id) : null;
       if (this.mesh) {
+        if (this.id === 'moving-day') this.chairs = [...this.mesh.children] as typeof this.chairs;
         this.mesh.matrixAutoUpdate = false;
         this.mesh.name = 'mission-rack';
         this.scene.add(this.mesh);
@@ -141,9 +181,34 @@ export class MissionRack {
     const mesh = this.mesh;
     if (!mesh || !car) return;
     mesh.visible = !car.burnt && !!pool.matrixOf(car, mesh.matrix);
-    if (!mesh.visible) return;
-    const a = mesh.matrix.elements, h = car.spec.H;
-    a[12] += a[4] * h; a[13] += a[5] * h; a[14] += a[6] * h;
-    mesh.matrixWorldNeedsUpdate = true;
+    if (mesh.visible) {
+      const a = mesh.matrix.elements, h = car.spec.H;
+      a[12] += a[4] * h; a[13] += a[5] * h; a[14] += a[6] * h;
+      mesh.matrixWorldNeedsUpdate = true;
+    }
+    const load = run?.moving;
+    if (!load) return;
+    this.chairs.forEach((chair, i) => {
+      chair.visible = i >= load.lost;
+      if (!chair.visible) return;
+      const active = i === load.lost;
+      if (active && load.body) {
+        if (chair.parent !== this.scene) this.scene.add(chair);
+        const t = load.reload, lift = t*t*(3-2*t);
+        chair.position.copy(load.body.p);
+        chair.quaternion.copy(load.body.q);
+        if (t) {
+          this.seat.set(chairX,chairY,chairZ(i)).applyMatrix4(mesh.matrix);
+          chair.position.lerp(this.seat, lift);
+          chair.position.y += 1.65 * Math.sin(Math.PI * lift);
+          chair.quaternion.slerp(this.rotation.setFromRotationMatrix(mesh.matrix),lift);
+        }
+      } else {
+        if (chair.parent !== mesh) mesh.add(chair);
+        const slip = active ? load.slide * load.slide : 0;
+        chair.position.set(chairX - slideLength * slip, chairY + .025*Math.abs(load.sway), chairZ(i) + .065*load.sway);
+        chair.rotation.set(-load.sway*.12,0,0);
+      }
+    });
   }
 }

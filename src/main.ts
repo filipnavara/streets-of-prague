@@ -54,8 +54,6 @@ import { Tours } from './tours.ts';
 import { roadHint } from './roadLevels.ts';
 import { preparePeople, pickPerson } from './spawn.ts';
 import { PavementDrivers } from './pavement.ts';
-import { furnitureModel } from './furnitureModels.ts';
-import { KIND as FURNITURE } from './map/furniture.ts';
 import { Bags } from './bags.ts';
 import { Crowd, Walker, nearestWalkable } from './people.ts';
 import { carriageways } from './carriageway.ts';
@@ -2149,15 +2147,6 @@ async function main() {
       forecast = { kind, fixed };
       weather.set('snow', true);
       return () => { snowExit = undefined; refreshParking(); forecast = null; if (weather.kind === 'snow') { weather.set(kind, true); weather.fixed = fixed; } };
-    },
-    chair: (x, y, angle) => {
-      const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
-      const chair = new THREE.Mesh(furnitureModel(FURNITURE.publicChair), material);
-      chair.castShadow = true;
-      chair.rotation.set(0, angle, Math.PI / 2);
-      chair.position.set(x, ground(x, y) + 0.27, -y);
-      scene.add(chair);
-      return () => { scene.remove(chair); material.dispose(); };
     },
     trams: () => trams.list,
     riding: () => ride.v,
