@@ -36,6 +36,8 @@ export default {
     t.check('never replace a car the player left here', !parkAtKerb(w,world,stops,trial,spot,cityCars,1)
       && removed.length === 1);
     await t.enter(van);
+    const distance = t.job().away!;
+    t.check('delivery is 1.3–2.2 km from the actual van', distance >= 1300 && distance <= 2200, distance);
     // A flat open car park gives room for the fall and the return walk.
     await t.go([50.082325,14.385073], { heading: 178 });
     await t.wait(.4);

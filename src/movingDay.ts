@@ -3,7 +3,7 @@ import type { Car } from './car.ts';
 import { BURNING } from './fire.ts';
 import { t } from './i18n.ts';
 import { looseFurniture } from './looseFurniture.ts';
-import { apart, type MissionWorld, type Run, type Spot, type Step, type Text } from './missions.ts';
+import { apart, Picker, type MissionWorld, type Run, type Spot, type Step, type Text } from './missions.ts';
 
 // Three dining chairs, one across each third of the cargo bay. The origin of
 // each model is its seat, roughly the centre of its collision box.
@@ -52,7 +52,7 @@ export function vanFailure(run: Run): Text | undefined {
   if (van.overturned) return ['The van overturned'];
 }
 
-export function movingDay(to: Spot): Step {
+export function movingDay(to: Spot, pickupName: string): Step {
   const load: MovingLoad = { lost: 0, sway: 0, doors: 0, slide: 0, held: false, lift: 0, reload: 0, unlatched: false };
   let damage = 0, elapsed = 0, speed = 0, slip = 0;
   let van: Car;
@@ -89,9 +89,13 @@ export function movingDay(to: Spot): Step {
       if (!load.body) return load.unlatched ? closeDoors : undefined;
       return load.held ? putBack : pickup;
     },
-    begin(run) {
+    begin(run,w) {
       run.moving = load;
       van = run.cargo!;
+      // The van can be a street away from its original marker. Choose the
+      // delivery from the actual bay and keep the spot used by kerb resolution.
+      const delivery = new Picker(w).spot(van,1300,2200,[pickupName]);
+      if (delivery) Object.assign(to,delivery);
       damage = van.damage;
     },
     at: w => load.held ? rear() : load.body ? fallen()

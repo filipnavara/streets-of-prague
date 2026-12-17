@@ -152,7 +152,7 @@ export const setPieces: MissionDef[] = [
       const pickup = goal('Take the removal van at {name}', a);
       return [
         check(takeCar(a, { type: 'van', paint: '#f8f6ee', kerb: true, goal: pickup, near: pickup, limit: 420 }), vanFailure),
-        movingDay(b),
+        movingDay(b,a.name),
       ];
     }),
 ];

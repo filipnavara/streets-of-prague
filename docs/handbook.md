@@ -2112,7 +2112,9 @@ second. Base pay is 600 Kč, with 150 Kč for no new damage and 250 Kč for
 a marked tight space.
 
 **Moving Day.** The white Půjč si VRAK van starts parked along the curb,
-clear of tram stops. Its rear latch is faulty.
+clear of tram stops. When you get in, the job picks a delivery 1.3–2.2 km
+from the parked van in a straight line, or the closest available match
+on smaller maps. Its rear latch is faulty.
 Hard cornering or a collision can throw the doors open and send one of
 three chairs sliding out. Park, get out and walk up to the fallen chair.
 Press **E** to pick it up, carry it to the rear of the van and press **E**
