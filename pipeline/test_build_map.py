@@ -51,7 +51,7 @@ class BuildMapTest(unittest.TestCase):
         (folder / "index.json").write_text(json.dumps({
             "terrainOptions": {"dense": True, "survey_scan": "2023", "scan_deck_ends": True, "tin": True,
                                "step_lines": True, "no_survey": False, "ground_blocks": ["x"]},
-            "tin": {"format": 1, "tol": 0.1, "loose": 0.25, "lidar": True, "road": True, "tiles": ["0_0"]}}))
+            "tin": {"format": 1, "tol": 0.1, "loose": 0.25, "lidar": True, "road": True, "tiles": ["0_0"]}}), encoding="utf-8")
         options = build_map.map_options("praha", self.tmp_path)
         steps = build_map.steps("praha", False, fetch=False, options=options)
         self.assertEqual(steps[0], ["build_parking.py", "praha"])
