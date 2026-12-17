@@ -2113,9 +2113,11 @@ a marked tight space.
 Hard cornering or a collision can throw the doors open and send one of
 three chairs sliding out. Park, get out and walk up to the fallen chair.
 Press **E** to pick it up, carry it to the rear of the van and press **E**
-again to load it. The doors close automatically. The vehicle countdown
-pauses while you fetch the chair. Drive more than 70 m away and Jarka
-deducts 250 Kč for the lost chair.
+again to load it. Once the chair is inside, press **E** at the back of the
+van to close both doors before getting back in. The vehicle countdown
+pauses while you fetch the chair and secure the doors. Drive more than
+70 m away and Jarka deducts 250 Kč for the lost chair. Wrecking or
+overturning the van ends the job without payment.
 
 **Testing and tuning.** With the development server running, use
 `node scripts/mission-playtest.mjs moving-day surge-pricing` for selected

@@ -1,4 +1,4 @@
-import { movingDay } from './movingDay.ts';
+import { movingDay, vanFailure } from './movingDay.ts';
 import { snowRoute } from './snowRoute.ts';
 import { apart, lose, takeCar, type MissionDef, type Spot, type Step } from './missions.ts';
 import { allowance, accompanied, begin, call, chapter, check, clock, deliver, developer, drive, film, follow, fragile, goal, guest, jarka, lada, parcel, stop, take } from './storySteps.ts';
@@ -149,6 +149,6 @@ export const setPieces: MissionDef[] = [
   chapter('moving-day', 'Moving Day', jarka,
     'The back latch sticks. Take corners gently or those three chairs will end up in the street. I’m docking 250 Kč for each one you lose.',
     2, 1600, (_, [a, b]) => [
-      take(a, 'van', '#f8f6ee', 'Take the removal van at {name}'), movingDay(b),
+      check(take(a, 'van', '#f8f6ee', 'Take the removal van at {name}'), vanFailure), movingDay(b),
     ]),
 ];

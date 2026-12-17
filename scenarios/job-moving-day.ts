@@ -63,6 +63,17 @@ export default {
     await t.wait(.55);
     t.check('lifts over the sill', red.position.y > held.y + .17 && red.parent === scene);
     await t.wait(1.1);
+    t.check('loading leaves the doors open', red.parent === rack && door.visible && door.rotation.y > .9);
+    t.check('manual closing prompt at the rear', missions.handoffLabel() === 'Close rear doors' && t.job().out === 0);
+    await t.toJob(5);
+    await t.wait(.35);
+    t.check('cannot shut from a distance', !missions.handoffLabel() && door.visible && t.job().out === 0);
+    await t.toJob(.45);
+    await t.wait(.25);
+    t.press();
+    await t.wait(.25);
+    t.check('closing animation starts on the third action', door.visible && door.rotation.y > 0 && door.rotation.y < 1);
+    await t.wait(.4);
     t.check('doors latch again', !door.visible && door.rotation.y === 0 && van.key === 'van');
     t.check('rear lettering returns to the seam', logos.every(o => o.visible && o.rotation.y === 0));
     t.check('same chair secured for free', red.parent === rack && red.position.x === x && t.job().pay === 1600);

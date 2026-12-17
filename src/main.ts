@@ -1482,8 +1482,12 @@ async function main() {
   // (`interact`) goes through the car's door instead, when there is one to use.
   // (`only`, for the test kit: into this car and nothing else that E could mean here.)
   let only: Car | null = null;
+  const handlingFurniture = () => {
+    const load = missions.run?.moving;
+    return load?.held || load?.needsClosing;
+  };
   const enterOrExit = (quick = true) => {
-    if (missions.run?.moving?.held) return;
+    if (handlingFurniture()) return;
     if (walker.flight) return;
     if (getIn.active) {
       if (!quick && getIn.walking) getIn.cancel();
@@ -4269,7 +4273,7 @@ async function main() {
     const cabin = onFoot ? funicular.near(walker.x, walker.y) : null;
     const shut = onFoot && !cabin ? funicular.near(walker.x, walker.y, true) : null;
     const ferryHere = onFoot && !ferries.me ? ferries.near(walker.x, walker.y, true) : null;
-    const canEnter = !walker.flight && !inCar && !inHeli && !ride.on && !metro.active && (!!enterable || !!boat || choppers.some((c) => Math.hypot(c.x - walker.x, c.y - walker.y) < 4 && Math.abs(c.z - walker.mesh.position.y) < 2.5 && c.landed));
+    const canEnter = !handlingFurniture() && !walker.flight && !inCar && !inHeli && !ride.on && !metro.active && (!!enterable || !!boat || choppers.some((c) => Math.hypot(c.x - walker.x, c.y - walker.y) < 4 && Math.abs(c.z - walker.mesh.position.y) < 2.5 && c.landed));
     const enterHint = t(enterable?.two ? '<b>E</b> get on' : !enterable && boat ? (boat.kind === 'swan' ? '<b>E</b> get in the swan' : '<b>E</b> get in the pedal boat') : '<b>E</b> get in');
     const fareKeys = (timer = '') => {
       const fares = TICKETS.map((k, i) => `<span><b>${i + 1}</b> ${validity(k.minutes)} ${kc(k.price)}</span>`).join('');
@@ -4389,7 +4393,7 @@ async function main() {
     taxi.render(touch.active, usingPad());
     busRide.render();
     const handoff = missions.handoffLabel();
-    if (missions.run?.moving?.held) hint = '';
+    if (handlingFurniture()) hint = '';
     if (handoff && !touch.active) hint = `<b>E</b> ${t(handoff)}`;
     // One thing to do on foot ("E get in") is asked at the bottom of the screen, near where
     // you're looking; anything longer, and everything in a vehicle, stays in the panel.

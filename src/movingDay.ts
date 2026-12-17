@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
 import type { Car } from './car.ts';
+import { BURNING } from './fire.ts';
 import { t } from './i18n.ts';
 import { looseFurniture } from './looseFurniture.ts';
-import { apart, type MissionWorld, type Spot, type Step } from './missions.ts';
+import { apart, type MissionWorld, type Run, type Spot, type Step, type Text } from './missions.ts';
 
 // Three dining chairs, one across each third of the cargo bay. The origin of
 // each model is its seat, roughly the centre of its collision box.
@@ -40,10 +41,19 @@ export interface MovingLoad {
   held: boolean;
   lift: number;
   reload: number;
+  needsClosing: boolean;
+}
+
+// Check the assigned van even before boarding and while retrieving a chair.
+export function vanFailure(run: Run): Text | undefined {
+  const van = run.cargo ?? run.mark;
+  if (!van) return;
+  if (van.burnt || van.damage >= BURNING) return ['The car is a wreck'];
+  if (van.overturned) return ['The van overturned'];
 }
 
 export function movingDay(to: Spot): Step {
-  const load: MovingLoad = { lost: 0, sway: 0, doors: 0, slide: 0, held: false, lift: 0, reload: 0 };
+  const load: MovingLoad = { lost: 0, sway: 0, doors: 0, slide: 0, held: false, lift: 0, reload: 0, needsClosing: false };
   let damage = 0, elapsed = 0;
   let van: Car;
   const rear = () => {
@@ -61,14 +71,21 @@ export function movingDay(to: Spot): Step {
       load.lift = 0;
     },
   };
+  const atRear = (w: MissionWorld) => van.speed < 1 &&
+    apart(w.me(), rear()) < 1.4 && w.canReachContact(rear());
   const putBack = {
     label: 'Load chair into van',
-    near: (w: MissionWorld) => load.lift === 1 && van.speed < 1 &&
-      apart(w.me(), rear()) < 1.4 && w.canReachContact(rear()),
+    near: (w: MissionWorld) => load.lift === 1 && atRear(w),
     take() { load.reload = .001; },
+  };
+  const closeDoors = {
+    label: 'Close rear doors',
+    near: atRear,
+    take() { load.needsClosing = false; },
   };
   return {
     get handoff() {
+      if (load.needsClosing) return closeDoors;
       if (!load.body || load.reload) return undefined;
       return load.held ? putBack : pickup;
     },
@@ -77,18 +94,21 @@ export function movingDay(to: Spot): Step {
       van = run.cargo!;
       damage = van.damage;
     },
-    at: () => load.held ? rear() : load.body ? fallen() : to,
+    at: () => load.held || load.needsClosing ? rear() : load.body ? fallen() : to,
     end: () => looseFurniture.dropBodies(key),
-    goal: w => load.reload ? ['Loading the chair…']
+    goal: w => load.needsClosing ? ['Close the rear doors of the van']
+      : load.reload ? ['Loading the chair…']
       : load.held ? ['Carry the chair to the back of the van']
       : load.body ? [w.onFoot() ? 'Walk to the fallen chair and pick it up' : 'Get out to collect the chair or drive on and lose 250 Kč']
       : ['Deliver the furniture to {name}', { name: to.name }],
     tick(run, w, dt) {
+      const failure = vanFailure(run);
+      if (failure) return failure;
       const c = run.cargo!;
       const corner = c.w * c.speed;
       load.sway += (Math.max(-1, Math.min(1, corner / 9)) - load.sway) * Math.min(1, dt * 8);
       const body = load.body;
-      const open = !!body || !!load.slide;
+      const open = !!body || !!load.slide || load.needsClosing;
       load.doors = Math.min(1,Math.max(0,load.doors + (open ? dt : -dt) / .42));
       if (body) {
         elapsed += dt;
@@ -99,6 +119,7 @@ export function movingDay(to: Spot): Step {
             load.body = undefined;
             load.reload = load.lift = 0;
             load.held = false;
+            load.needsClosing = true;
             damage = c.damage;
             w.banner(t('Furniture loaded again'));
           }
@@ -116,7 +137,7 @@ export function movingDay(to: Spot): Step {
           load.body = release(c, load.lost);
           load.slide = elapsed = 0;
         }
-      } else if (load.lost < upholstery.length && (c.damage > damage + 3 || Math.abs(corner) > 9)) {
+      } else if (!load.doors && load.lost < upholstery.length && (c.damage > damage + 3 || Math.abs(corner) > 9)) {
         load.slide = dt;
         damage = c.damage;
         w.banner(t('The back doors flew open!'), true);
