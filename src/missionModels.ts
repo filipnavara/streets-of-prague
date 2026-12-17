@@ -64,24 +64,19 @@ export function fittings(id: string) {
   }
   switch (id) {
     case 'moving-day':
-      // The rear jambs frame a plywood-lined bay. The wardrobe is secured
-      // against the cab partition, the three chairs sit just inside the doors.
-      b.box(0x372a22,-1.36,.62,0,2.44,.07,1.8);
-      for (let i=0; i<9; i++) b.box(i%2 ? 0x805031 : 0x986946,-1.36,.646,(i-4)*.194,2.38,.028,.19);
-      b.box(0x393736,-.22,1.41,0,.06,1.59,1.79);
-      b.box(0x454344,-1.39,2.18,0,2.35,.055,1.8);
-      b.box(0xffe6ad,-2.14,2.14,0,.16,.03,.55);
-      b.box(rubber,-2.57,.62,0,.17,.08,1.79);
-      b.box(steel,-2.585,.664,0,.12,.012,1.7);
-      b.box(0xf8f6ee,-2.54,2.2,0,.1,.11,1.81);
+      // Fit the lining inside the stock van's tapered shoulders. Leave
+      // the original pillars, lamp clusters and bumper exposed.
+      b.box(0x372a22,-1.34,.62,0,2.24,.07,1.66);
+      for (let i=0; i<9; i++) b.box(i%2 ? 0x805031 : 0x986946,-1.34,.646,(i-4)*.183,2.24,.028,.18);
+      b.box(0x393736,-.22,1.34,0,.06,1.42,1.59);
+      b.box(0x454344,-1.31,2.08,0,2.1,.055,1.56);
+      b.box(0xffe6ad,-2.14,2.04,0,.16,.03,.55);
+      b.box(rubber,-2.47,.62,0,.16,.08,1.65);
+      b.box(steel,-2.47,.664,0,.15,.012,1.62);
       for (const side of [-1,1]) {
-        b.box(0xf8f6ee,-2.53,1.4,side*.894,.13,1.63,.118);
-        b.box(0x94613c,-1.39,1.41,side*.876,2.29,1.5,.04);
-        for (const x of [-2.4,-1.75,-1.1,-.38]) b.box(steel,x,1.41,side*.85,.046,1.47,.025);
-        for (const y of [.76,1.56,2.08]) b.box(0x423930,-1.4,y,side*.836,2.28,.046,.023);
-        b.box(0x922226,-2.61,.948,side*.9,.05,.49,.108);
-        b.box(0xffaf3f,-2.64,1.06,side*.9,.015,.072,.097);
-        b.box(0xffede6,-2.64,.861,side*.9,.015,.057,.097);
+        b.box(0x94613c,-1.285,1.33,side*.811,2.1,1.36,.028);
+        for (const x of [-2.32,-1.75,-1.1,-.38]) b.box(steel,x,1.32,side*.797,.035,1.31,.016);
+        for (const y of [.76,1.74,1.93]) b.box(0x423930,-1.285,y,side*.795,2.1,.046,.023);
       }
       b.rounded(0x673821,-.63,1.36,0,.66,1.39,1.51,.026);
       for (const y of [.726,2.02]) {
@@ -164,6 +159,16 @@ export function fittings(id: string) {
   const mesh = b.mesh();
   if (id === 'moving-day') {
     mesh.layers.enable(LAMP_CAST_LAYER);
+    // The distant van has a taller opening and no inner faces on its shell.
+    const lining = new Parts();
+    lining.box(0x443935,-2.36,2.14,0,.37,.17,1.77);
+    for (const side of [-1,1]) {
+      lining.box(0x453731,-2.39,1.41,side*.859,.31,1.54,.105);
+      lining.box(0x684930,-1.34,2.087,side*.821,2.15,.202,.075);
+    }
+    const surround = lining.mesh();
+    surround.name = 'moving-lining';
+    mesh.add(surround);
     for (const side of [-1,1]) {
       const door = new Parts(), z = -side*.417;
       door.rounded(0xf8f6ee,0,1.409,z,.088,1.505,.832,.028);
@@ -177,8 +182,7 @@ export function fittings(id: string) {
       leaf.name = 'moving-door-' + side;
       leaf.layers.enable(LAMP_CAST_LAYER);
       leaf.position.set(-2.586,0,side*.837);
-      leaf.add(rentalSign(side,true));
-      mesh.add(leaf,rentalSign(side,false));
+      mesh.add(leaf);
     }
     upholstery.forEach((fabric, i) => {
       const chair = new Parts();
@@ -223,6 +227,8 @@ export function openRearDoors(mesh: T.Object3D, amount: number) {
 // The chairs can leave the cargo bay and become independent world objects.
 export class MissionRack {
   private chairs: T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>[] = [];
+  private livery?: ReturnType<typeof rentalSign>;
+  private body?: T.BufferGeometry;
   private shadows: ReturnType<typeof contactShadow>[] = [];
   private seat = new T.Vector3();
   private rotation = new T.Quaternion();
@@ -256,7 +262,8 @@ export class MissionRack {
           shadow.material.dispose();
         }
         this.shadows = [];
-        if (this.id === 'moving-day') this.car?.removalBody(false);
+        this.livery = undefined;
+        this.body = undefined;
         this.mesh.traverse(o => {
           if (o !== this.mesh && o instanceof T.Mesh) {
             o.geometry.dispose();
@@ -272,9 +279,13 @@ export class MissionRack {
       this.mesh = car && this.id ? fittings(this.id) : null;
       if (this.mesh) {
         if (this.id === 'moving-day') {
-          car!.removalBody(true);
           this.chairs = this.mesh.children.filter(o => o.name.startsWith('moving-chair-')) as typeof this.chairs;
-          this.shadows = this.chairs.map(() => contactShadow());
+          this.chairs.forEach(chair => { chair.visible = false; });
+          this.shadows = this.chairs.map(() => {
+            const shadow = contactShadow();
+            shadow.visible = false;
+            return shadow;
+          });
           this.mesh.add(...this.shadows);
         }
         this.mesh.matrixAutoUpdate = false;
@@ -290,14 +301,38 @@ export class MissionRack {
       a[12] += a[4] * h; a[13] += a[5] * h; a[14] += a[6] * h;
       mesh.matrixWorldNeedsUpdate = true;
     }
+    if (this.id === 'moving-day') {
+      const body = pool.bodyOf(car);
+      if (body && this.body?.attributes.position !== body.attributes.position) {
+        this.livery?.removeFromParent();
+        this.livery?.material.dispose();
+        this.livery?.geometry.dispose();
+        this.body = body;
+        this.livery = rentalSign(body);
+        mesh.add(this.livery);
+      }
+      const open = !!run?.moving?.doors;
+      mesh.material.visible = open;
+      const detailed = !!body?.userData.lacquer;
+      mesh.getObjectByName('moving-lining')!.visible = open && !detailed;
+      for (const side of [-1,1]) {
+        const door = mesh.getObjectByName('moving-door-' + side)!;
+        door.visible = open;
+        // The street model has a fixed high roof above shorter doors.
+        door.scale.set(1,detailed ? .85 : 1,detailed ? .94 : 1);
+        door.position.set(detailed ? -2.49 : -2.586,detailed ? .1 : 0,side*(detailed ? .787 : .837));
+      }
+    }
     const load = run?.moving;
     if (!load) return;
     openRearDoors(mesh,load.doors);
     this.chairs.forEach((chair, i) => {
-      chair.visible = i >= load.lost;
+      chair.visible = i >= load.lost && load.doors > 0;
       const shadow = this.shadows[i];
       shadow.visible = chair.visible;
-      if (!chair.visible) return;
+      // A long frame can skip straight from loading to fully shut. Still
+      // return the chair to its slot even when it is hidden behind the doors.
+      if (i < load.lost) return;
       const active = i === load.lost;
       if (active && load.body) {
         if (chair.parent !== this.scene) this.scene.add(chair);

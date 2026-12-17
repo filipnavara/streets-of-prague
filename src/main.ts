@@ -3827,7 +3827,8 @@ async function main() {
       void import('./raceView.ts').then(({RaceView}) => { raceView = new RaceView(scene,kit,ground,sound); });
     }
     raceView?.update(race,px(),py(),dt,graphics.crowd);
-    carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
+    carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near,
+      missions.run?.moving?.doors ? missions.run.cargo : null);
     towView.update(carPool,px(),py(),world.terrainRevision);
     refuse.render(carPool);
     missionRack.update(missions.run, carPool, walker);

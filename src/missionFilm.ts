@@ -1,3 +1,4 @@
+import { rentalSign } from './removalSigns.ts';
 import { beerCast } from './beerRun.ts';
 import './missionFilm.css';
 import * as T from 'three';
@@ -228,12 +229,21 @@ export function vehicle(id: string, type: string, paint: number) {
     mount(root,b);
   } else {
     // Geometry belongs to the city pool. Only tint a private copy.
-    const g = (id === 'moving-day' ? movingVanGeometry() : carGeometry(type)).clone(), c = new T.Color(paint);
+    const g = carGeometry(type).clone(), c = new T.Color(paint);
     const {color,painted} = g.attributes;
     for (let i=0;i<color.count;i++) if (painted.getX(i) === 1) color.setXYZ(i,c.r,c.g,c.b);
     const shell = new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));
     shell.castShadow = shell.receiveShadow = true;
     root.add(shell);
+    if (id === 'moving-day') {
+      root.add(rentalSign(g));
+      // The briefing and gameplay both start with the regular closed van.
+      shell.name = 'van-closed';
+      const open = shell.clone();
+      open.geometry = g.clone().setIndex(movingVanGeometry().index!.clone());
+      open.name = 'van-open';
+      root.add(open);
+    }
     const gear = fittings(id);
     if (gear) { gear.position.y = id === 'moving-day' ? 0 : TYPES[type].H; root.add(gear); }
   }
@@ -581,7 +591,12 @@ export function project(id: string, title: string) {
     if (chair) {
       // A low tracking shot, a close-up of the loose load, then the
       // chair in the foreground as the van brakes further down the street.
-      openRearDoors(hero,clamp((t-2.1)/.51));
+      const doors = clamp((t-2.1)/.51);
+      openRearDoors(hero,doors);
+      hero.getObjectByName('van-closed')!.visible = !doors;
+      hero.getObjectByName('van-open')!.visible = doors > 0;
+      hero.getObjectByName('moving-door-1')!.parent!.visible = doors > 0;
+      chair.visible = doors > 0;
       const launch = 3.25, air = Math.max(0,t-launch), skid = Math.max(0,air-.43);
       const slip = clamp((t-launch+.62)/.62);
       const travel = Math.max(0,t-1.6);

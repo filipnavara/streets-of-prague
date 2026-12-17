@@ -21,12 +21,12 @@ export default {
     const rack = scene.getObjectByName('mission-rack')!;
     const chairs = [0,1,2].map(i => rack.getObjectByName('moving-chair-' + i)!);
     const door = rack.getObjectByName('moving-door-1')!;
-    t.check('latched at the start', door.rotation.y === 0);
+    t.check('stock van with closed rear panels', van.key === 'van' && !door.visible && door.rotation.y === 0);
     t.check('three seats inside', chairs.every(c => c?.parent === rack));
     const red = chairs[0], x = red.position.x;
     van.damage += 4;
     await t.wait(.3);
-    t.check('doors open first', door.rotation.y > .9 && Math.abs(red.position.x-x)<.01);
+    t.check('doors open first', door.visible && door.rotation.y > .9 && Math.abs(red.position.x-x)<.01);
     await t.wait(.35);
     t.check('slides before falling', red.parent === rack && red.position.x < x - .1);
     await t.wait(.28);
@@ -58,7 +58,7 @@ export default {
     await t.wait(.55);
     t.check('lifts over the sill', red.position.y > held.y + .17 && red.parent === scene);
     await t.wait(1.1);
-    t.check('doors latch again', door.rotation.y === 0);
+    t.check('doors latch again', !door.visible && door.rotation.y === 0 && van.key === 'van');
     t.check('same chair secured for free', red.parent === rack && red.position.x === x && t.job().pay === 1600);
     await t.enter(van);
     await t.wait(.4);

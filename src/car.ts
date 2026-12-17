@@ -406,43 +406,40 @@ export function carGeometry(type: string, box?: string): THREE.BufferGeometry {
   return geometry;
 }
 
-// Only the removal van replaces the GLB tailgate with moving doors. Keep
-// its wheel mounts, cab, paint attributes and the street model's glass group.
-const MOVING_VAN = 'van|moving';
-export function movingVanGeometry() {
-  const cached = cache.get(MOVING_VAN);
-  if (cached) return cached;
-  const open = (source: THREE.BufferGeometry) => {
-    const shell = source.clone(), p = shell.attributes.position, index = shell.index!;
-    const triangles: number[] = [];
-    shell.clearGroups();
-    for (const group of source.groups.length ? source.groups : [{start:0,count:index.count,materialIndex:0}]) {
-      const start = triangles.length;
-      for (let i=group.start; i<group.start+group.count; i+=3) {
-        const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
-        // The panel across the rear and the horizontal cap under the windows
-        // normally seal the cargo space. Preserve the sill and corner lights.
-        const rear = Math.max(p.getX(a),p.getX(b),p.getX(c)) < -2.35 &&
-          Math.max(p.getY(a),p.getY(b),p.getY(c)) > .59 &&
-          Math.abs(p.getZ(a)+p.getZ(b)+p.getZ(c)) < 2.46;
-        const cap = Math.min(p.getX(a),p.getX(b),p.getX(c)) < -.3 &&
-          [a,b,c].every(j => Math.abs(p.getY(j)-1.25) < .04);
-        if (!rear && !cap) triangles.push(a,b,c);
-      }
-      if (source.groups.length) shell.addGroup(start,triangles.length-start,group.materialIndex);
+// A closed van always uses the stock mesh. While its rear doors are
+// swinging, omit the sealed tail panel from that same level of detail.
+function openVan(key: string) {
+  const name = 'open|' + key;
+  if (cache.has(name)) return name;
+  const source = cache.get(key)!;
+  const shell = new THREE.BufferGeometry(), p = source.attributes.position, index = source.index!;
+  for (const [name, attr] of Object.entries(source.attributes)) shell.setAttribute(name,attr);
+  shell.userData = source.userData;
+  const triangles: number[] = [];
+  for (const group of source.groups.length ? source.groups : [{start:0,count:index.count,materialIndex:0}]) {
+    const start = triangles.length;
+    for (let i=group.start; i<group.start+group.count; i+=3) {
+      const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+      // The panel across the rear and the horizontal cap under the windows
+      // normally seal the cargo space. Preserve the sill and corner lights.
+      const rear = Math.max(p.getX(a),p.getX(b),p.getX(c)) < -2.32 &&
+        Math.max(p.getY(a),p.getY(b),p.getY(c)) > .63 &&
+        Math.min(p.getY(a),p.getY(b),p.getY(c)) < 1.94 &&
+        Math.abs(p.getZ(a)+p.getZ(b)+p.getZ(c)) < 2.46;
+      const cap = !key.includes('formed') && Math.min(p.getX(a),p.getX(b),p.getX(c)) < -.3 &&
+        [a,b,c].every(j => Math.abs(p.getY(j)-1.25) < .04);
+      if (!rear && !cap) triangles.push(a,b,c);
     }
-    shell.setIndex(triangles);
-    return shell;
-  };
-  const geometry = open(carGeometry('van'));
-  cache.set(MOVING_VAN,geometry);
-  const street = prepareStreetCar('van'), fit = closeBodies.get('van');
-  if (street && fit) {
-    const key = MOVING_VAN + '|street-wheels';
-    cache.set(key,open(cache.get(street)!));
-    closeBodies.set(MOVING_VAN,{...fit,key,formed:key,fittedLamps:undefined});
+    if (source.groups.length) shell.addGroup(start,triangles.length-start,group.materialIndex);
   }
-  return geometry;
+  shell.setIndex(triangles);
+  cache.set(name,shell);
+  return name;
+}
+
+export function movingVanGeometry() {
+  carGeometry('van');
+  return cache.get(openVan('van'))!;
 }
 
 // Keep the original GLB body in the overhead view and at a distance. Only
@@ -2036,12 +2033,6 @@ export class Car {
     return -vn;
   }
 
-  removalBody(on: boolean) {
-    if (this.type !== 'van' || this.burnt) return;
-    if (on) movingVanGeometry();
-    this.key = on ? MOVING_VAN : 'van';
-  }
-
   // Takes the courier's box off, or puts one (a colour from COURIER_BOXES) on, a bike or moped.
   setBox(box?: string) {
     if (!this.spec.two || this.burnt) return;
@@ -2353,6 +2344,10 @@ export class CarPool {
     page.instanceMatrix.needsUpdate=true;
   }
 
+  bodyOf(c: Car) {
+    return cache.get(this.closeCars.get(c) ?? this.renderKey(c.key))!;
+  }
+
   // Where the last render put `c` (on the ground, tilted with it), into `out`; false if it wasn't drawn.
   matrixOf(c: Car, out: THREE.Matrix4) {
     const key = this.closeCars.get(c) ?? this.renderKey(c.key);
@@ -2436,7 +2431,7 @@ export class CarPool {
   // wheels; cars sit on it, pitched and rolled to the slope. `terrain` goes up whenever
   // what `height` reads changes (TileWorld.terrainRevision); with it, a parked car that
   // hasn't moved keeps its matrix instead of sampling the ground again every frame.
-  render(cars: Car[], height: ((x: number, y: number, car: Car) => number) | null = null, dt = 0, terrain?: number, streetView = false, eye?: { x: number; z: number }) {
+  render(cars: Car[], height: ((x: number, y: number, car: Car) => number) | null = null, dt = 0, terrain?: number, streetView = false, eye?: { x: number; z: number }, unloading?: Car | null) {
     this.streetView = streetView;
     CAR_STREET.value = streetView ? 1 : 0;
     for (const c of cars) {
@@ -2476,6 +2471,10 @@ export class CarPool {
           c.streetHeadlights = close.fittedLamps;
           this.closeCars.set(c, key);
         }
+      }
+      if (c === unloading && c.key === 'van') {
+        key = openVan(key);
+        this.closeCars.set(c,key);
       }
       if (!this.groups.has(key)) this.groups.set(key, []);
       this.groups.get(key)!.push(c);
