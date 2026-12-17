@@ -68,7 +68,7 @@ frame-time checks before release. Rebuild outputs keyed by street IDs, including
     uv run build_parking.py praha
     uv run build_tiles.py praha --resume --no-assemble
     uv run ipr_buildings.py praha --resume --no-assemble
-    uv run ipr_terrain.py praha --survey-scan --tin --step-lines --resume --no-assemble   # praha's options (index.json terrainOptions)
+    uv run ipr_terrain.py praha --survey-scan --tin --step-lines --scan-deck-ends --resume --no-assemble   # praha's options (index.json terrainOptions)
     uv run --group cover ground_cover.py build praha --no-assemble   # every area has this layer
     uv run ipr_greenery.py build praha --no-assemble
     uv run ipr_utility.py build praha --no-assemble
@@ -77,7 +77,7 @@ frame-time checks before release. Rebuild outputs keyed by street IDs, including
     uv run layers.py praha                                           # praha: not --strict yet (below)
     uv run --group cover tree_sizes.py build praha --no-assemble     # praha only
     uv run layers.py praha --strict
-    uv run tin_tiles.py praha --stale    # praha: the ground meshes whose ground changed
+    uv run tin_tiles.py praha --stale --road-model --road-refused --road-ribbons   # praha: the meshes whose ground changed; road options as index.json's tin.road
     uv run python road_grades.py praha   # praha: fits the roads across tile edges; after every assembly, or the road gate blocks
     uv run build_signals.py praha
     uv run build_power.py praha      # optional, from the cached OSM extract and built terrain
@@ -94,6 +94,12 @@ without its comments, docstrings and line layout, so tidying the notes in
 `osm_area.py` or `build_tiles.py` doesn't rebuild every chunk. Any change to the code
 itself still does: a whole file such as `osm_area.py` counts as one piece. The IPR,
 terrain and cover layers still count every byte of their code.
+
+The mesh options must be the map's own too: a map whose `index.json` has `"road": true`
+under `tin` was meshed with the road model and ribbons, and every mesh made without them
+counts as changed, so `--stale` remakes all of them (about two and a half hours) and the
+roads come out far rougher (17 December 2026: 621 places over a hard limit on car streets
+against 15, and the beta's road gate blocked).
 
 The terrain options must be the map's own: without `--survey-scan` the terrain loses
 the 2023 LiDAR and `road-fit.json`, without `--tin` and `--step-lines` the walls the
