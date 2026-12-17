@@ -165,6 +165,12 @@
       #money .paid { color: var(--accent); margin-left: 6px; }
       #money .got { color: #7fd98a; margin-left: 6px; }
       /* Work: the offer on your phone, or the job under way (missions.ts). */
+      #tow-action { display: block; text-wrap: balance; max-width: 280px; margin-top: 8px; padding: 7px 0 0; border: 0; border-top: 2px solid var(--key); background: none; color: var(--ink); text-align: left; font: inherit; }
+      #tow-action[hidden] { display: none; }
+      #tow-action:enabled { cursor: pointer; }
+      #tow-action:enabled:hover { text-decoration: underline; }
+      #tow-action b:not([hidden]) { display: inline-block; background: var(--ink); color: #140d0c; padding: 0 6px; margin-right: 8px; }
+      body.touch #tow-action:enabled { min-height: 44px; color: #ffd276; }
       #job { margin-top: 8px; max-width: 280px; padding-top: 7px; border-top: 2px solid var(--key); cursor: pointer; }
       #job .job-from { font: 16px/1 'Bebas Neue', sans-serif; letter-spacing: 0.06em; opacity: 0.7; }
       #job .job-text { margin-top: 4px; line-height: 1.25; }
@@ -867,6 +873,7 @@
       <div id="ride" hidden></div>
       <div id="busride" hidden></div>
       <div id="taxi" hidden></div>
+      <button type="button" id="tow-action" hidden><b>Y</b><span></span></button>
       <div id="nav" hidden></div>
       <div id="job" hidden></div>
       <div id="board" hidden></div>

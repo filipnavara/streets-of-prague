@@ -53,6 +53,8 @@ export interface PickOptions {
   // Where you are (lon, lat): a dot on the map, which opens round it.
   here?: [number, number] | null;
   // A second button, resolving with 'stop' (stop navigating), while there's something to stop.
+  yards?: (StartSpot & {equipment:string})[];
+  wrecks?: (StartSpot & { fee:number; street:string })[];
   stop?: string | null;
 }
 
@@ -123,6 +125,24 @@ export async function pickSpot(root: HTMLElement, o: PickOptions): Promise<Start
   const centre = o.here ?? (picked ? [picked.lon, picked.lat] as [number, number] : null);
   if (centre) m.jumpTo({ center: centre, zoom: Math.max(m.getZoom(), 15) });
 
+  const marks: Marker[] = [];
+  for (const spot of [...(o.yards ?? []), ...(o.wrecks ?? [])]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'fee' in spot ? String(spot.fee) : 'TOW · '+spot.equipment;
+    button.title = button.ariaLabel = spot.name;
+    button.style.cssText = 'background:#ffbf40;color:#192034;border:2px solid #fff4d8;border-radius:6px;padding:5px;font:bold 12px sans-serif;cursor:pointer;pointer-events:auto';
+    if ('fee' in spot) button.style.background = '#f27951';
+    const lib = await loadMapLibre();
+    marks.push(new lib.Marker({ element: button }).setLngLat([spot.lon, spot.lat]).addTo(m));
+    button.onclick = e => {
+      e.stopPropagation();
+      picked = spot;
+      marker!.setLngLat([spot.lon, spot.lat]).addTo(m);
+      describe();
+      go.focus();
+    };
+  }
   return new Promise((resolve) => {
     // The street under the tap (the nearest name within a few metres), and the part of
     // town whose name is nearest on screen.
@@ -153,6 +173,7 @@ export async function pickSpot(root: HTMLElement, o: PickOptions): Promise<Start
       m.off('click', onClick);
       document.removeEventListener('keydown', onKey, true);
       go.onclick = close.onclick = stop.onclick = null;
+      marks.forEach(mark => mark.remove());
       el.hidden = true;
       resolve(spot);
     };

@@ -27,7 +27,7 @@ export interface SaveData {
   // as the map's local metres, so a save survives a change to the map's origin.
   lat: number; lon: number; heading: number;
   street: string | null;
-  car: { type: string; paint: string; box?: string; variant: string | null; damage: number; radio?: number; broken?: number; crush?: number[]; blows?: Blow[]; ram?: boolean } | null;
+  car: { towHome?: string; type: string; paint: string; box?: string; variant: string | null; damage: number; radio?: number; broken?: number; crush?: number[]; blows?: Blow[]; ram?: boolean } | null;
   money: number;
   ticket: { from: number; minutes: number } | null;
   health: number;
