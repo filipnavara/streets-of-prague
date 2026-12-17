@@ -148,7 +148,11 @@ export const setPieces: MissionDef[] = [
     ], ['affordable-housing']),
   chapter('moving-day', 'Moving Day', jarka,
     'The back latch sticks. Take corners gently or those three chairs will end up in the street. I’m docking 250 Kč for each one you lose.',
-    2, 1600, (_, [a, b]) => [
-      check(take(a, 'van', '#f8f6ee', 'Take the removal van at {name}'), vanFailure), movingDay(b),
-    ]),
+    2, 1600, (_, [a, b]) => {
+      const pickup = goal('Take the removal van at {name}', a);
+      return [
+        check(takeCar(a, { type: 'van', paint: '#f8f6ee', kerb: true, goal: pickup, near: pickup, limit: 420 }), vanFailure),
+        movingDay(b),
+      ];
+    }),
 ];

@@ -69,6 +69,7 @@ export interface MissionWorld {
   standAt: (x: number, y: number) => Point2;
   passengerKerb: (x: number, y: number) => Point2 | null;
   crowd: () => Crowd;
+  parkAtKerb: (car: Car, at: Spot) => boolean;
   // Cars standing about within r of a spot (parked, left, wrecked).
   parked: (x: number, y: number, r: number) => Car[];
   addCar: (c: Car) => void;
@@ -411,13 +412,20 @@ function carNear(w: MissionWorld, spot: Spot, type: string, paint?: string, face
 
 // Find the car the job is about near a spot and get into it. From then on it is the
 // car you have to stay in (as with a passenger, out of it too long and the job fails).
-export function takeCar(spot: Spot, o: { face?: Spot | null; goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
+export function takeCar(spot: Spot, o: { kerb?: boolean; face?: Spot | null; goal: Text; near: Text; type: string; paint?: string; limit?: number }): Step {
+  let retry = 0;
   return {
     begin: run => { run.mark = null; },
     goal: (_w, run) => (run.mark ? o.near : o.goal), limit: o.limit, at: (_w, run) => run.mark ?? spot,
-    tick: (run, w) => {
+    tick: (run, w, dt) => {
       if (!run.mark) {
-        run.mark = carNear(w, spot, o.type, o.paint, o.face ?? undefined);
+        if (o.kerb) {
+          if (far(w.me(),spot)>170 || !w.loaded(spot.x,spot.y) || (retry -= dt)>0) return false;
+          const car = new Car(o.type,w.rng,spot.x,spot.y,0,o.paint);
+          if (!w.parkAtKerb(car,spot)) { retry = 1; return false; }
+          w.addCar(car);
+          run.mark = car;
+        } else run.mark = carNear(w, spot, o.type, o.paint, o.face ?? undefined);
         if (run.mark) run.owned.add(run.mark);
         return false;
       }
@@ -756,7 +764,7 @@ export class Missions {
     const mine = w.car();
     if (run.cargo?.burnt) { this.fail(['The car is a wreck']); return; }
     const out = run.cargo ? mine !== run.cargo : !!run.def.needs && veh !== run.def.needs;
-    // Retrieving furniture and securing the doors are required work on foot.
+    // Give the player time to retrieve furniture or secure the doors on foot.
     run.away = out && !(run.moving?.doors && w.onFoot()) ? run.away + dt : 0;
     if (run.away > GRACE) { this.fail(['You were out of the vehicle too long']); return; }
     if ((run.deadline !== undefined && (run.deadline -= dt) <= 0) || (run.left !== null && (run.left -= dt) <= 0)) { this.fail(['You ran out of time']); return; }

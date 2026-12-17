@@ -616,9 +616,12 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
   };
   const shuffle = <T>(a: T[]): T[] => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+  // Keep the street spaces for mission vehicles. Occupancy changes as cars move.
+  const kerbSpaces: { x: number; y: number; h: number }[] = [];
   const bySection = new Map<LocatedSection, ParkingSlot[]>(), free: ParkingSlot[] = [];
   for (const s of slots(data, edges)) {
     if (!inside(s.x, s.y) || !zones.allows(s.x, s.y)) continue;
+    if (s.withTraffic && !s.bay) kerbSpaces.push({ x: s.x, y: s.y, h: s.h });
     const z = zones.at(s.x, s.y);
     if (!z) { free.push(s); continue; }
     if (!bySection.has(z)) bySection.set(z, []);
@@ -665,5 +668,5 @@ export function* parkCarsSteps({ data, edges, clearanceEdges = edges, zones, sol
     place({ x: d.x, y: d.y, h: d.h, lot: false, bay: true, angled: false, perp: true });
     yield;
   }
-  return { cars, wanted, zoned: bySection.size };
+  return { cars, kerbSpaces, wanted, zoned: bySection.size };
 }

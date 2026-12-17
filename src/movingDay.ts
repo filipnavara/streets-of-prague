@@ -41,7 +41,7 @@ export interface MovingLoad {
   held: boolean;
   lift: number;
   reload: number;
-  needsClosing: boolean;
+  unlatched: boolean;
 }
 
 // Check the assigned van even before boarding and while retrieving a chair.
@@ -53,8 +53,8 @@ export function vanFailure(run: Run): Text | undefined {
 }
 
 export function movingDay(to: Spot): Step {
-  const load: MovingLoad = { lost: 0, sway: 0, doors: 0, slide: 0, held: false, lift: 0, reload: 0, needsClosing: false };
-  let damage = 0, elapsed = 0;
+  const load: MovingLoad = { lost: 0, sway: 0, doors: 0, slide: 0, held: false, lift: 0, reload: 0, unlatched: false };
+  let damage = 0, elapsed = 0, speed = 0, slip = 0;
   let van: Car;
   const rear = () => {
     const d = van.spec.L/2 + .65;
@@ -81,12 +81,12 @@ export function movingDay(to: Spot): Step {
   const closeDoors = {
     label: 'Close rear doors',
     near: atRear,
-    take() { load.needsClosing = false; },
+    take() { load.unlatched = false; },
   };
   return {
     get handoff() {
-      if (load.needsClosing) return closeDoors;
-      if (!load.body || load.reload) return undefined;
+      if (load.reload || load.slide) return undefined;
+      if (!load.body) return load.unlatched ? closeDoors : undefined;
       return load.held ? putBack : pickup;
     },
     begin(run) {
@@ -94,21 +94,25 @@ export function movingDay(to: Spot): Step {
       van = run.cargo!;
       damage = van.damage;
     },
-    at: () => load.held || load.needsClosing ? rear() : load.body ? fallen() : to,
+    at: w => load.held ? rear() : load.body ? fallen()
+      : load.unlatched && !load.slide && w.onFoot() ? rear() : to,
     end: () => looseFurniture.dropBodies(key),
-    goal: w => load.needsClosing ? ['Close the rear doors of the van']
-      : load.reload ? ['Loading the chair…']
+    goal: w => load.reload ? ['Loading the chair…']
       : load.held ? ['Carry the chair to the back of the van']
       : load.body ? [w.onFoot() ? 'Walk to the fallen chair and pick it up' : 'Get out to collect the chair or drive on and lose 250 Kč']
+      : load.unlatched && !load.slide && w.onFoot() ? ['Close the rear doors or get back in the van']
+      : load.unlatched && load.lost < upholstery.length ? ['Doors open! Drive gently to {name}', { name: to.name }]
       : ['Deliver the furniture to {name}', { name: to.name }],
     tick(run, w, dt) {
       const failure = vanFailure(run);
       if (failure) return failure;
       const c = run.cargo!;
       const corner = c.w * c.speed;
+      const acceleration = dt > 0 ? (c.forwardSpeed - speed) / dt : 0;
+      speed = c.forwardSpeed;
       load.sway += (Math.max(-1, Math.min(1, corner / 9)) - load.sway) * Math.min(1, dt * 8);
       const body = load.body;
-      const open = !!body || !!load.slide || load.needsClosing;
+      const open = !!body || !!load.slide || load.unlatched;
       load.doors = Math.min(1,Math.max(0,load.doors + (open ? dt : -dt) / .42));
       if (body) {
         elapsed += dt;
@@ -119,7 +123,7 @@ export function movingDay(to: Spot): Step {
             load.body = undefined;
             load.reload = load.lift = 0;
             load.held = false;
-            load.needsClosing = true;
+            load.unlatched = true;
             damage = c.damage;
             w.banner(t('Furniture loaded again'));
           }
@@ -128,6 +132,8 @@ export function movingDay(to: Spot): Step {
         } else if (distance > 70) {
           looseFurniture.dropBodies(key);
           load.body = undefined;
+          load.unlatched = true;
+          damage = c.damage;
           run.pay = Math.max(100, run.pay - 250);
           w.banner(t(['That was my chair!', 'Another chair?!', 'I’m moving back in with Mum.'][load.lost++]), true);
         }
@@ -137,12 +143,21 @@ export function movingDay(to: Spot): Step {
           load.body = release(c, load.lost);
           load.slide = elapsed = 0;
         }
-      } else if (!load.doors && load.lost < upholstery.length && (c.damage > damage + 3 || Math.abs(corner) > 9)) {
-        load.slide = dt;
-        damage = c.damage;
-        w.banner(t('The back doors flew open!'), true);
+      } else if (load.lost < upholstery.length && (!load.doors || load.unlatched)) {
+        // With no doors to catch the load, ordinary turns and pulling away
+        // briskly can shift it. Accumulate sustained motion, not single-frame
+        // spikes, so easing off can still save the chair.
+        const exposed = load.unlatched && w.car() === c;
+        const force = Math.max(Math.abs(corner), acceleration, c.forwardSpeed*.25);
+        slip = exposed ? Math.max(0, slip + dt * Math.min(4, force - 2.7)) : 0;
+        if (c.damage > damage + (exposed ? .6 : 3) || Math.abs(corner) > 9 || slip > 1) {
+          load.slide = dt;
+          slip = 0;
+          damage = c.damage;
+          w.banner(t(load.unlatched ? 'A chair slid out!' : 'The back doors flew open!'), true);
+        }
       }
-      return w.car() === c && !load.body && !load.slide && !load.doors && apart(c, to) < 20 && c.speed < 1;
+      return w.car() === c && !load.body && !load.slide && (!load.doors || load.unlatched) && apart(c, to) < 20 && c.speed < 1;
     },
   };
 }

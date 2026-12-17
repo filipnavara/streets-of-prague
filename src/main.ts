@@ -93,6 +93,7 @@ import { TramStops } from './tramstops.ts';
 import { Districts } from './districts.ts';
 import { kindAt, loadStrips, setCentre } from './reflections.ts';
 import { TileWorld } from './tiles.ts';
+import { parkAtKerb } from './missionParking.ts';
 import { tramHalts } from './tramStopPaint.ts';
 import { facadeFinishes, loadFacadeFinishes } from './facadeFinishes.ts';
 import { loadFacadeAtlas } from './facades.ts';
@@ -690,6 +691,7 @@ async function main() {
     ground: (x, y) => (world.loaded.has(world.keyAt(x, y)) ? world.terrainAt(x, y) : null),
   });
   const tramLines = (await lines).lines;
+  const halts = await world.tramHalts;
   const trams = new Trams(tramLines, scene, { clock, rng: seeded });
   if (gpuBackend?.isWebGPUBackend) {
     trams.compileKey = () => `${graphics.describe()}/${postTarget()?.texture.uuid ?? 'canvas'}`;
@@ -1482,10 +1484,7 @@ async function main() {
   // (`interact`) goes through the car's door instead, when there is one to use.
   // (`only`, for the test kit: into this car and nothing else that E could mean here.)
   let only: Car | null = null;
-  const handlingFurniture = () => {
-    const load = missions.run?.moving;
-    return load?.held || load?.needsClosing;
-  };
+  const handlingFurniture = () => missions.run?.moving?.held;
   const enterOrExit = (quick = true) => {
     if (handlingFurniture()) return;
     if (walker.flight) return;
@@ -2164,6 +2163,7 @@ async function main() {
     free: (x, y) => grid.at(x, y) === 0,
     standAt: (x, y) => nearestWalkable(grid, x, y, 20),
     crowd: () => crowd,
+    parkAtKerb(c,at) { return parkAtKerb(this,world,halts,c,at); },
     parked: (x, y, r) => loose.filter((c) => Math.abs(c.x - x) < r && Math.abs(c.y - y) < r && Math.hypot(c.x - x, c.y - y) < r),
     addCar: (c) => { loose.push(c); restingStale = true; },
     removeCar: (c) => { const i = loose.indexOf(c); if (i >= 0) { loose.splice(i, 1); restingStale = true; } },

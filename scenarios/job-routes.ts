@@ -49,7 +49,7 @@ export default {
       const world = {
         rng: () => .5, me: () => car ?? foot, car: () => car,
         wallet, crowd: () => crowd, standAt: (x: number, y: number) => [x, y],
-        passengerKerb: () => null, free: () => true, offscreen: () => false, loaded: () => true, inMap: () => true,
+        passengerKerb: () => null, parkAtKerb: () => true, free: () => true, offscreen: () => false, loaded: () => true, inMap: () => true,
         location: () => null, places: () => stops, sights: () => stops,
         parked: (x:number,y:number,r:number) => def.id==='parking-inspector' && r>100
           ? [30,42].map(offset=>new Car('sedan',()=>.5,x+offset,y,0)) : [], addCar: (c: Car) => parked.push(c), removeCar() {},

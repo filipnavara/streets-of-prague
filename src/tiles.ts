@@ -141,6 +141,7 @@ interface Tile {
   authoredPassages?: Polygons;
   grid: Grid; trunkCells: LandResult['trunkCells']; levels: TileLevel[];
   railDecks: { level: number; pts: Point2[] }[]; // (the railway's tracks on bridges: railDeckAt)
+  kerbSpaces: { x: number; y: number; h: number }[];
   cars: Car[]; ms: Record<string, number>;
   // Drawn only near the view (see TileWorld.update): `shown` says it should be,
   // `dressing` that its meshes are on the way, `drawn` holds them once they're in the scene.
@@ -2314,7 +2315,7 @@ export class TileWorld {
       // The pavement can extend into a courtyard hole in the building mask.
       // Leave that space open even when the older OSM passage ends inside it.
       authoredPassages: landmarkFloor && [...landmarkFloor.pavement, ...landmarkFloor.walls],
-      k, i: t.i, j: t.j, box: t.box, passages: t.passages || [], raised: t.buildings.filter((b) => !grounded(b)).map((b) => b.rings), grid, trunkCells: new Map(), levels: onLevels, railDecks: (t.bridgeTracks ?? []).filter((r) => r.level > 0), cars: [], ms,
+      k, i: t.i, j: t.j, box: t.box, passages: t.passages || [], raised: t.buildings.filter((b) => !grounded(b)).map((b) => b.rings), grid, trunkCells: new Map(), levels: onLevels, railDecks: (t.bridgeTracks ?? []).filter((r) => r.level > 0), cars: [], kerbSpaces: [], ms,
       source, shown: false, dressing: null, drawn: null, drawMs: {}, drawAfter: 0, fixtures: [], ticketMachines: [],
       roads, crossers, poles: [], fences: [], furniture: [], signs: null, directions: null,
       relief: shade, sample: floorModels.reduce((sample, model) => withEntranceSteps(model, sample), shade?.sample),
@@ -2396,7 +2397,7 @@ export class TileWorld {
     // A tile that update() asked for parks its cars a few milliseconds a frame (`jobs`);
     // the same cars as at once, only later. (`parking`: the time it took on the main
     // thread, `parkingWait`: the time between.)
-    const { value: { cars }, busy } = sliced ? await this.sliced(parking) : { value: finish(parking), busy: 0 };
+    const { value: { cars, kerbSpaces }, busy } = sliced ? await this.sliced(parking) : { value: finish(parking), busy: 0 };
     lap('parking');
     if (sliced) { ms.parkingWait = ms.parking - Math.round(busy); ms.parking = Math.round(busy); }
     for (const c of cars) c.level = 0; // (nobody parks on a bridge or in a tunnel)
@@ -2415,7 +2416,7 @@ export class TileWorld {
     if (railStops && stationGround) canopies.push(...bufferStops(railStops, stationGround, this.ref));
     const stairwells = stationStairwells(own, shade?.sample, this.ref);
     Object.assign(tile, {
-      trunkCells: land.trunkCells, cars,
+      trunkCells: land.trunkCells, cars, kerbSpaces,
       fixtures: [walls, ...(handrails ? [handrails] : []), fenceRows.fence, fenceRows.hedge, fenceRows.rail, fenceRows.railing, fenceRows.chain, ...(sheds ? [sheds] : []), ...wires, ...lights, ...firs, ...statues, ...stairwells, ...canopies],
       ticketMachines: land.furniture.spots.filter(p => p.kind === KIND.ticketMachine || p.kind === KIND.touchTicketMachine),
       poles, fences: fenceSections, furniture, signs, directions,
