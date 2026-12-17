@@ -11,8 +11,9 @@ export interface PavementTile {
   terraces?: { polys: Polygons }[];
 }
 
+export const lawnLayers = ['dtm_green', 'verge', 'lawn', 'ipr_lawn', 'park', 'meadow'];
 const lawn = (areas: Layers) =>
-  onPolygons(['dtm_green', 'verge', 'lawn', 'ipr_lawn', 'park', 'meadow'].flatMap((k) => areas[k] ?? []));
+  onPolygons(lawnLayers.flatMap((k) => areas[k] ?? []));
 
 // Walk from a straight carriageway edge through contiguous paving to grass.
 // Keep the road's longitudinal grade. The uphill bank starts past the stones.

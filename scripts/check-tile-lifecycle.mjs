@@ -173,4 +173,75 @@ for (const failed of [false, true]) {
     assert.equal((await done).value, 4);
   } finally { performance.now = now; }
 }
-console.log('Tile lifecycle: recovery clears old retry state; abandoned photos dispose on completion; overlapping same-key mesh work retains correct busy/scheduler counts; main-thread jobs run in slices, in order, and at once during loadNow.');
+
+// A new distant tile shares one frame budget with those already waiting.
+// Close geometry bypasses that queue, including when a camera jumps.
+{
+  const { Group, Mesh, BufferGeometry, BufferAttribute, MeshBasicMaterial } = await import('three');
+  const { world } = fixture();
+  world.street = true;
+  const group = (count, vertices, patterned = false) => {
+    const g = new Group(), geometry = new BufferGeometry(), material = new MeshBasicMaterial();
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array(vertices * 3), 3));
+    if (patterned) material.userData.flatten = () => {};
+    for (let i = 0; i < count; i++) g.add(new Mesh(geometry, material));
+    return g;
+  };
+  const heavy = group(4, 10000), layers = group(5, 3, true), nearby = group(9, 3);
+  const far = [200, 200, 400, 400];
+  const visible = g => g.children.filter(o => o.visible).length;
+  nearby.children[0].visible = false;
+  world.stageMeshes(heavy, far);
+  world.stageMeshes(layers, far);
+  world.stageMeshes(nearby, [0, 0, 200, 200]);
+  world.revealMeshes(0, 0);
+  assert.deepEqual([visible(heavy), visible(layers), visible(nearby)], [2, 0, 8]);
+  world.revealMeshes(0, 0);
+  world.revealMeshes(0, 0);
+  assert.deepEqual([visible(heavy), visible(layers)], [4, 3]);
+  world.revealMeshes(250, 250);
+  assert.equal(visible(layers), 5);
+  assert.equal(world.reveal.length, 0);
+
+  // Undressing must not leave a reusable fixture hidden, or re-show it later
+  // if its owner changes visibility after it has moved to another group.
+  world.trees = { remove() {} };
+  world.scene = new Group();
+  const retired = group(5, 10000), fixtureMesh = retired.children[4];
+  world.stageMeshes(retired, far);
+  world.revealMeshes(0, 0);
+  assert.equal(fixtureMesh.visible, false);
+  world.undress({ k: '0_0', fixtures: [], drawn: { group: retired, surfaces: { dispose() {} }, own: [] } });
+  assert.equal(fixtureMesh.visible, true);
+  assert.equal(world.reveal.length, 0);
+  fixtureMesh.visible = false;
+  world.revealMeshes(0, 0);
+  assert.equal(fixtureMesh.visible, false);
+}
+console.log('Tile lifecycle checks passed, including staged reveals, near geometry and retirement.');
+
+// Exercise both structured-clone boundaries, including the worker's transfer list.
+{
+  const { prepareTin } = await import('../src/prepareTin.ts');
+  const { heightSampler } = await import('../src/terrain.ts');
+  const box = [0, 0, 40, 40], xy = [], h = [];
+  for (const y of [0, 40]) for (const x of [0, 19, 21, 40]) {
+    xy.push([x, y]);
+    h.push([[0, 200 + .05 * y + (x > 20 ? 6 : 0)]]);
+  }
+  const lattice = { box, n: 2, step: 40, hm: new Float32Array([20, 26, 22, 28]) };
+  const job = {
+    file: { box, xy, h, segs: [] }, ref: 180, lattice, heights: [new Float32Array(4).fill(25)],
+    tile: { box, drive: [{ pts: [[12, 0], [12, 40]], width: 7 }], areas: {}, roads: {} },
+  };
+  const expected = prepareTin(structuredClone(job), heightSampler(lattice.hm, box, 2, 40));
+  await import('../src/tileWorker.ts');
+  let reply;
+  globalThis.postMessage = (data, transfer) => { reply = structuredClone(data, { transfer }); };
+  await globalThis.onmessage({ data: structuredClone({ type: 'tin', id: 1, data: job }) });
+  assert.ifError(reply.error);
+  assert.ok(expected.mesh.fit.banks);
+  assert.deepEqual(reply.result, { ...expected, ms: reply.result.ms });
+  assert.equal(lattice.hm.byteLength, 16);
+  console.log('Streamed terrain matches inline banks, mesh, levels and every lighting texel.');
+}

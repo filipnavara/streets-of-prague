@@ -5,9 +5,18 @@ import * as THREE from 'three';
 import { buildStreetWall, packStreetWalls, streetModule } from '../src/map/streetFacade.ts';
 import { FACADE_ON, F_SURFACE, F_BAY, F_STOREY, F_STREET_WIDTH, LOOK, finishWalls, facadeCoords, baysOf } from '../src/facades.ts';
 import apertures from '../src/map/facadeOpenings.json' with { type: 'json' };
-import { StreetFacades } from '../src/streetFacades.ts';
+import { STOCK_SIGNS } from '../src/facadeFinishes.ts';
+import { registerHooks } from 'node:module';
 import { STREET_QUALITY, STREET_TIERS } from '../src/streetQuality.ts';
 import { rainpipe } from '../src/map/rainpipe.ts';
+
+// Use the local map path for modules normally loaded through Vite.
+registerHooks({ load(url, context, next) {
+  const r = next(url, context);
+  return url.endsWith('/src/data.ts') ? { ...r, source: String(r.source).replaceAll('import.meta.env', '({})') } : r;
+} });
+globalThis.location = { search: '' };
+const { StreetFacades, streetFacadeSample } = await import('../src/streetFacades.ts');
 
 const pipe = rainpipe(.3, 15, 4);
 assert(pipe.some(f => f.finish === 'inside'), 'the outlet is hollow');
@@ -94,6 +103,17 @@ assert.equal(scene.children.length, 2); assert.equal(geom.index.array[1], 0);
 const flight = result.steps.subarray(0, 8), onStep = [(flight[0] + flight[2]) / 2, -flight[5] / 2];
 assert.ok(manager.stepAt(...onStep) && !manager.stepAt(onStep[0], -flight[5] - .2), 'the steps are solid, the paving in front of them is not');
 const fitted = scene.children.find(o => o.name === 'Street façade');
+const sample = streetFacadeSample();
+for (const warm of [sample.mesh, ...sample.mesh.children]) {
+  const live = fitted.getObjectByName(warm.name);
+  assert.equal(warm.material, live.material);
+  assert.equal(warm.castShadow, live.castShadow);
+  assert.equal(warm.receiveShadow, live.receiveShadow);
+  assert.equal(warm.frustumCulled, false);
+  const layout = mesh => Object.entries(mesh.geometry.attributes).map(([k, a]) => [k, a.itemSize, a.array.constructor]);
+  assert.deepEqual(layout(warm), layout(live));
+}
+sample.dispose();
 let disposedObject = false;
 fitted.addEventListener('dispose', () => { disposedObject = true; });
 manager.update(false, 4, 1, 4); assert.equal(scene.children.length, 1);
@@ -209,7 +229,7 @@ for (let i = 0; i < awningWall.detail.length; i += 4) {
   if (kind === F_SURFACE.shopPaint) frame++;
   if (kind === F_SURFACE.shopSign) {
     signs++;
-    assert.ok(awningWall.detail[i + 3] >= 0 && awningWall.detail[i + 3] < 4 && height < 4.4, 'a shop sign selects a display from the atlas');
+    assert.ok(STOCK_SIGNS.includes(Math.floor(awningWall.detail[i + 3])) && height < 4.4, 'a shop sign selects a display from the atlas');
   }
   if (kind !== F_SURFACE.canvas) continue;
   canvas++;

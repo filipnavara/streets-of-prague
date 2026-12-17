@@ -2573,3 +2573,39 @@ the ordinary build's public-data copy was blocked by an existing dangling
 `.DS_Store` link in `bridge-joins-preview_now`, so bundling used
 `copyPublicDir: false`. The full pipeline suite and mobile runs were not repeated.
 Raw records and images are under `docs/evidence/street-stutter-2026-11-29/` (ignored).
+
+## Third-person frame pacing during tile streaming
+
+- Prepare WebGPU ground variants during loading and retain their programs until renderer disposal. Warm nearby cars, tree instances and street façades through the post-processing pass on first- and third-person starts. If finish textures are still loading, the first ready wall can still compile during play.
+- Move streamed terrain fitting and relief generation to the tile worker. Spread first draws of distant meshes over successive frames, keeping geometry within 100 m and tile replacements immediate. Draw distances, materials and geometry detail stay the same.
+- Record callback gaps separately from rendering time and count per-object shader builds that bypass the shared cache.
+
+### Third-person drive benchmark
+
+Compared upstream `80617f96` with this change on an Apple M5, using the updated benchmark harness for both builds. Each build ran two paced 30 s sedan drives from Újezd on WebGPU High at 2× pixel ratio. An extra upstream run overlapped test execution and was excluded. Frame intervals and gaps are pooled from the seated marker. A gap runs from one callback's end to the next callback's start. FPS and loading time are means across drives.
+
+
+| Metric | Upstream | PR |
+| --- | ---: | ---: |
+| Frame intervals over 100 ms by run | 19 + 16 | 0 + 2 |
+| p99 frame interval | 133.4 ms | 66.6 ms |
+| Worst frame interval | 216.7 ms | 133.4 ms |
+| Callback gaps over 100 ms | 5 | 0 |
+| Longest callback gap | 151.4 ms | 83.5 ms |
+| Callbacks over 100 ms | 22 | 1 |
+| Main façade shader build time by run | 75.7 / 72.1 ms | 0 / 0 ms |
+| Mean FPS | 29.6 | 46.4 |
+| Mean load | 11.04 s | 11.56 s |
+
+The hitch report includes the interval crossing the seated marker. The timed summary alone counts 33 versus 2 intervals over 100 ms. Neither PR drive built a façade shader in a recorded callback or missed the player tile. The two remaining stalls lasted 133.4 and 116.6 ms. The longer one included 109.8 ms of rendering with ground and instance shader builds.
+
+Loading took about half a second longer. The larger tree reserve also uses more memory. Scene workload varied from 6.15–6.26 million triangles per frame upstream to 4.92–5.59 million on the PR. The excluded upstream run reached 55.5 FPS with two stalls and 4.80 million triangles per frame. These short drives support fewer long stalls, with substantial uncertainty about average FPS.
+
+Run twice per server with the updated harness, using separate output paths for each drive.
+
+```sh
+node scripts/bench.mjs --url "$URL" --require-webgpu --loading-frames \
+  --view third --graphics high --dpr 2 --vehicle sedan --scenes drive \
+  --seconds 30 --paced --hitches --raw "$RUN-frames.json" --json "$RUN-summary.json"
+node scripts/hitch-report.mjs "$RUN-frames.json" --table
+```

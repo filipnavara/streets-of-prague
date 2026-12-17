@@ -1,7 +1,7 @@
 // Hitch attribution for scripts/bench.mjs --hitches: evaluated in the page as soon as
 // the loading screen is gone, before the player gets into the car, so first-use work on
-// the drive is recorded rather than warmed away. One record per frame (the outermost
-// render of the game's scene), kept apart by kind of work:
+// the drive is recorded rather than warmed away. One record per animation callback
+// that renders, kept apart by kind of work:
 //   node graph builds (TSL → WGSL on the main thread; `re` = a cache key built before
 //     and since evicted), three.js pipeline and shader-program creation and release,
 //     time inside the device's createRenderPipeline / createShaderModule calls,
@@ -101,20 +101,26 @@
   // entry once no render object uses it, so a key seen before is a rebuild.
   const nodes = r._nodes, cache = nodes?.nodeBuilderCache, seenKeys = new Set(), evictedKeys = new Set();
   if (cache) {
+    // Object-specific builds (e.g. instanced uniform buffers) don't enter
+    // nodeBuilderCache. Count creation too, without timing cache hits as builds.
+    let created = 0;
+    const create = nodes._createNodeBuilder.bind(nodes);
+    nodes._createNodeBuilder = (...args) => { created++; return create(...args); };
     const get = nodes.getForRender.bind(nodes);
     nodes.getForRender = (ro, useAsync) => {
-      const before = cache.size, t = now();
+      const before = cache.size, serial = created, t = now();
       const out = get(ro, useAsync);
       // (compileAsync's builds yield between steps and finish later: counted apart.)
       if (out && typeof out.then === 'function') {
         H.acc.asyncBuilds++;
         out.then(() => { H.acc.asyncBuildsDone++; }, () => {});
-      } else if (cache.size > before) {
+      } else if (created !== serial) {
         const dt = now() - t, o = ro.object, key = nodes.getForRenderCacheKey(ro), a = H.acc;
-        const re = seenKeys.has(key) || evictedKeys.has(key);
-        seenKeys.add(key);
+        const shared = cache.size > before;
+        const re = shared && (seenKeys.has(key) || evictedKeys.has(key));
+        if (shared) seenKeys.add(key);
         a.builds++; a.buildMs += dt; if (re) a.rebuilds++;
-        const kind = `${ro.material.type}${ro.material.userData?.flatten ? ' ground' : ''}${o.isInstancedMesh ? ' instanced' : ''}${o.name ? ` ${o.name}` : ''} [${Object.keys(ro.geometry.attributes).join(',')}]${ro.context?.depth && !ro.context.textures?.length ? ' depth-only' : ''}`;
+        const kind = `${shared ? '' : 'uncached '}${ro.material.type}${ro.material.userData?.flatten ? ' ground' : ''}${o.isInstancedMesh ? ' instanced' : ''}${o.name ? ` ${o.name}` : o.parent?.name ? ` ${o.parent.name}` : ''} [${Object.keys(ro.geometry.attributes).join(',')}]${ro.context?.depth && !ro.context.textures?.length ? ' depth-only' : ''}`;
         (a.kinds ||= []).push({ kind, ms: Math.round(dt * 10) / 10, re });
       }
       return out;
@@ -181,35 +187,34 @@
     GPUTexture.prototype.destroy = function () { H.acc.texFree++; return td.call(this); };
   }
 
-  // A frame ends with the outermost render of the game's scene (three.js renders the
-  // shadow maps, and the lamps their light map, from inside or beside it).
+  // Post-processing can draw through a quad instead of rendering d.scene
+  // directly. Group all outer passes by callback, even before timing starts.
   const render = r.render.bind(r);
-  let depth = 0, renderMs = 0, renderStart = null;
+  let depth = 0;
   r.render = (s, c) => {
-    if (depth) return render(s, c);
+    const cb = b.cb;
+    if (depth || !cb) return render(s, c);
     depth++;
     const t = now();
-    renderStart ??= t;
+    cb.renderStart ??= t;
     try { return render(s, c); } finally {
       depth--;
-      const e = now();
-      renderMs += e - t;
-      if (s === d.scene) {
-        const car = d.car, actor = car || d.walker, cb = b?.cb;
-        const f = H.acc;
-        f.t = cb?.t ?? null; f.start = cb?.t0 ?? null; f.end = e; f.render = renderMs; f.pre = cb ? renderStart - cb.t0 : null;
-        f.x = actor ? Math.round(actor.x) : null; f.y = actor ? Math.round(actor.y) : null;
-        f.kmh = actor ? Math.round((car ? car.speed : Math.hypot(actor.vx, actor.vy)) * 3.6) : null;
-        f.mode = car ? 'car' : 'foot';
-        f.drawnHere = actor ? !!w.tileAt(actor.x, actor.y)?.drawn : null;
-        H.frames.push(f);
-        H.acc = blank();
-        renderMs = 0; renderStart = null;
-      }
+      cb.renderMs = (cb.renderMs ?? 0) + (now() - t);
     }
   };
+  b.finishHitch = (cb) => {
+    const car = d.car, actor = car || d.walker;
+    const f = H.acc;
+    f.t = cb.t; f.start = cb.t0; f.end = now(); f.render = cb.renderMs; f.pre = cb.renderStart - cb.t0;
+    f.x = actor ? Math.round(actor.x) : null; f.y = actor ? Math.round(actor.y) : null;
+    f.kmh = actor ? Math.round((car ? car.speed : Math.hypot(actor.vx, actor.vy)) * 3.6) : null;
+    f.mode = car ? 'car' : 'foot';
+    f.drawnHere = actor ? !!w.tileAt(actor.x, actor.y)?.drawn : null;
+    H.frames.push(f);
+    H.acc = blank();
+  };
 
-  H.dump = () => ({ t0: H.t0, frames: H.frames, loaf: H.loaf, marks: H.marks, tiles: H.tiles, loafSupported: H.loafSupported,
+  H.dump = () => ({ t0: H.t0, frames: H.frames.slice(), loaf: H.loaf.slice(), marks: H.marks, tiles: H.tiles, loafSupported: H.loafSupported,
     trees: w.trees?.stats?.() ?? null, cacheSize: cache?.size ?? null, pipelines: pipes?.caches.size ?? null });
   window.__hitches = H;
 })();

@@ -48,6 +48,12 @@ const checks = `(async () => {
       assert(now.length === pages.length && now.every((m, i) => m.uuid === pages[i][0] && m.instanceMatrix === pages[i][1] && m.instanceMatrix.count === pages[i][2]), k + ': page identity and capacity');
       if (before.has(k)) assert(now[0].uuid === before.get(k)[0][0], k + ': original page retained');
     }
+    const nearby = [new Car('hatch', () => .5, 0, 0, 0)];
+    await pool.prepareNearby(nearby, 0, 0);
+    const detailed = page('hatch|formed|street-wheels');
+    assert(detailed && !detailed.visible && !detailed.count, 'nearby detailed body starts hidden');
+    await pool.prepareNearby(nearby, 0, 0);
+    assert(page('hatch|formed|street-wheels') === detailed, 'retain the page with the warmed body and glass');
     assert(rngCalls === initialCalls, 'preparation advanced RNG');
     const retainedPages = [...pool.meshes.values()].reduce((n, pages) => n + pages.length, 0);
     report.push('prepare: ' + keys.length + ' explicit keys, ' + pool.meshes.size + ' retained keys / ' + retainedPages + ' pages, additional RNG calls ' + (rngCalls - initialCalls));

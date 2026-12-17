@@ -90,6 +90,7 @@ import { Districts } from './districts.ts';
 import { kindAt, loadStrips, setCentre } from './reflections.ts';
 import { TileWorld } from './tiles.ts';
 import { tramHalts } from './tramStopPaint.ts';
+import { streetFacadeSample } from './streetFacades.ts';
 import { facadeFinishes, loadFacadeFinishes } from './facadeFinishes.ts';
 import { loadFacadeAtlas } from './facades.ts';
 import { groundSamples, groundDepthView, tunnelEarthView, retainTilePrograms } from './surface.ts';
@@ -473,6 +474,8 @@ async function main() {
   if (graphicsPicked) graphics.set(graphicsPicked);
   pickGraphics = (choice) => graphics.set(choice);
   start?.autoTier(graphics.autoTier);
+  const streetStart = () => !vr && gpuBackend?.isWebGPUBackend && ['first', 'third'].includes(start ? start.view() : startView);
+  if (streetStart() && graphics.tier !== 'lowest') loadFacadeFinishes();
   sun.castShadow = true;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.4;
@@ -516,6 +519,7 @@ async function main() {
   scene.add(streetHedges.group);
   scene.add(streetGrass.group);
   const world = new TileWorld({ area: AREA, index, scene, drive, walk, time, night: params.has('night') || clock.night, osmBuildings: params.has('osm'), ortho: params.has('ortho'), countryside: anywhere || params.get('countryside') === 'live' ? 'live' : params.has('countryside') });
+  if (streetStart()) world.trees.loadStreetShapes();
   world.tramHalts = lines.then((d) => tramHalts(d.lines));
   // Leaving out what the buildings hide in the street views (docs/occlusion-culling.md);
   // ?cull=0 draws everything.
@@ -3216,7 +3220,7 @@ async function main() {
 
   // Every kind of ground's shader, compiled before the game starts.
   {
-    const samples = groundSamples(time);
+    const samples = groundSamples(time, gpuBackend?.isWebGPUBackend === true);
     // (And the metro's tunnels and train, for the first ride.)
     scene.add(samples.group, metro.under.group);
     // The facade pictures must be in first: on WebGPU a building that doesn't move binds
@@ -3225,25 +3229,49 @@ async function main() {
     status('Preparing the view…');
     await facadeLoad;
     // Keep tree variants prepared while warming the car meshes and scene.
-    const releaseTreeReserve = world.trees.prepare([30, 20, 24, 12]);
+    let wall: ReturnType<typeof streetFacadeSample> | undefined;
+    // A dense street drive used 28 shrub pages and 18 large broadleaf pages.
+    const streetWarm = streetStart();
+    const releaseTreeReserve = world.trees.prepare(streetWarm ? [30, 30, 24, 20] : [30, 20, 24, 12]);
     try {
       // Give the already-started optional bike feed a short chance to supply its
       // operator colours; a slow or missing feed must never hold the loading screen.
       await Promise.race([bikeShare.ready, new Promise<void>((resolve) => setTimeout(resolve, 250))]);
       carPool.prepare(ordinaryCarBodies(bikeShare.colours()));
+      if (streetWarm) {
+        await carPool.prepareNearby(loose, sx, sy);
+        // The shader binds the actual plaster and mask textures at build time.
+        // On a slow connection leave compilation to the first ready wall.
+        if (graphics.tier !== 'lowest' && facadeFinishes.masks) {
+          wall = streetFacadeSample();
+          samples.group.add(wall.mesh);
+        }
+      }
       // Limit only the loading screen's wait. The compilation queue still tracks
       // the real completion, so a slow compile cannot overlap another preparation.
-      await carPool.warm(() => Promise.race([
-        compileModel(scene), new Promise<void>(resolve => setTimeout(resolve, 10000)),
-      ])).catch((e) => console.warn(e));
-      // compileAsync prepares the main view, while tree shadows get their own
-      // renderer pass. Draw once behind the loading screen with every retained
-      // page visible, then hide the empty reserve again.
-      renderer.render(scene, camera);
+      await carPool.warm(async () => {
+        await Promise.race([
+          compileModel(scene), new Promise<void>(resolve => setTimeout(resolve, 10000)),
+        ]).catch((e) => console.warn(e));
+        // The post-processing scene pass uses a different render context.
+        // Draw the retained instances there before their counts are restored.
+        if (streetWarm) {
+          const restore = world.trees.prepareStreet();
+          try { if (!drawPost(scene, camera)) renderer.render(scene, camera); }
+          finally { restore(); }
+        }
+      });
+      if (!streetWarm) renderer.render(scene, camera);
     } finally { releaseTreeReserve(); }
     scene.remove(samples.group);
     metro.under.hide();
-    samples.dispose();
+    // Disposing the last mesh for a WebGPU pipeline releases its programs
+    // too. Keep this fixed set of tiny samples off-scene until shutdown so
+    // a streamed tile doesn't recreate an entire family in one frame.
+    if (gpuBackend?.isWebGPUBackend) {
+      const dispose = renderer.dispose.bind(renderer);
+      renderer.dispose = () => { wall?.dispose(); samples.dispose(); return dispose(); };
+    } else samples.dispose();
   }
   const loadMs = performance.now(); // the map is ready; what follows waits for the player
   mapLoaded();

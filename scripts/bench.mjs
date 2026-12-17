@@ -153,7 +153,11 @@ const INIT = (loadingFrames = false) => {
     b.rendering = 0;
     b.cb = { t, t0 };
     if (b.on && b.renderer) b.renderer.info.reset();
-    cb(t);
+    try { cb(t); } finally {
+      const frame = b.cb;
+      b.cb = null;
+      if (frame.renderStart != null) b.finishHitch(frame);
+    }
     // (render: all of renderer.render in the frame, e.g. the lamps' light map and the scene.)
     // Only the game's own callback is a frame: the page has other loops on
     // requestAnimationFrame (the gamepad's polling, the feedback form's frame counter),
@@ -342,16 +346,26 @@ async function runScene(browser, name, base = URL_BASE) {
     await page.keyboard.down('ShiftLeft');
     await page.waitForTimeout(Math.max(0, SECONDS - againAt) * 1000 - 200);
   } else await page.waitForTimeout(SECONDS * 1000);
-  const raw = args.hitches ? await page.evaluate(() => window.__hitches.dump()) : null;
   const res = await page.evaluate(() => {
     const b = window.__bench, d = window.__drive;
     b.on = false;
+    // End both samples together. Serializing the full trace can take several frames.
+    if (window.__hitches) b.trace = window.__hitches.dump();
     return { frames: b.frames, js: b.js, render: b.render, gpu: b.gpu, calls: b.calls, tris: b.tris, gpuAvailable: b.gpuAvailable,
       people: d.crowd.people.length, traffic: d.traffic.agents.length, loose: d.loose.length, tiles: d.world.loaded.size, building: d.world.inFlight.size,
       ratio: d.renderer.getPixelRatio(), tier: d.graphics.tier, speed: d.car ? d.car.speed * 3.6 : 0 };
   });
   if (res.frames.length < 2) { await close(); throw new Error(`[${name}] no game frames recorded; refusing a suspended benchmark`); }
   const wall = (Date.now() - t0) / 1000;
+  const raw = args.hitches ? await page.evaluate(() => window.__bench.trace) : null;
+  if (raw) {
+    // The recorder also covers car entry, before the timed sample begins.
+    const offset = raw.frames.length - res.frames.length;
+    if (offset < 0 || res.frames.some((t, i) => raw.frames[offset + i].t !== t)) {
+      await close();
+      throw new Error(`[${name}] hitch trace and timed frames disagree; refusing incomplete attribution`);
+    }
+  }
   if (args.stalls && !args.ab) for (const line of await page.evaluate(() => window.__stalls.report())) console.log(`[${name}] ${line}`);
   if (args['eval-after']) {
     const out = await page.evaluate(args['eval-after']);
@@ -399,6 +413,11 @@ async function abScene(page, ctx, name, close) {
     await page.waitForTimeout(Number(args.warmup || 2) * 1000);
   }
   const sums = { off: [], on: [] }, samples = [];
+  const intervals = { off: [], on: [] };
+  const pacing = (dt) => ({
+    frameMean: mean(dt), frameMed: pct(dt, 0.5), frame95: pct(dt, 0.95), frame99: pct(dt, 0.99),
+    over50: dt.filter(t => t > 50).length, over100: dt.filter(t => t > 100).length,
+  });
   for (let t = 0, k = 0; t < SECONDS * 1000; t += win, k++) {
     const on = pattern[k % pattern.length] === 'b';
     await page.evaluate(async (on) => { window.__bench.on = false; await window.__ab(on); }, on);
@@ -406,9 +425,14 @@ async function abScene(page, ctx, name, close) {
     await page.evaluate(() => { const b = window.__bench; for (const k of ['frames', 'js', 'render', 'gpu', 'calls', 'tris']) b[k] = []; b.on = true; });
     const t0 = Date.now();
     await page.waitForTimeout(win);
-    const res = await page.evaluate(() => { const b = window.__bench; b.on = false; return { n: b.frames.length, js: b.js, gpu: b.gpu, calls: b.calls, tris: b.tris }; });
+    const res = await page.evaluate(() => { const b = window.__bench; b.on = false; return { n: b.frames.length, frames: b.frames, render: b.render, js: b.js, gpu: b.gpu, calls: b.calls, tris: b.tris }; });
+    const wall = (Date.now() - t0) / 1000;
     if (res.n < 2) { await close(); throw new Error(`[${name}] no game frames in A/B window ${k}; refusing a suspended benchmark`); }
-    const sample = { fps: res.n / ((Date.now() - t0) / 1000), js: mean(res.js), gpu: res.gpu.length ? mean(res.gpu) : NaN, calls: mean(res.calls), tris: mean(res.tris) };
+    // Exclude the gap between windows, including the switch itself. Pool raw
+    // intervals for each state so a slow window survives in the tail statistics.
+    const dt = res.frames.slice(1).map((t, i) => t - res.frames[i]);
+    intervals[on ? 'on' : 'off'].push(...dt);
+    const sample = { fps: res.n / wall, ...pacing(dt), render: mean(res.render), js: mean(res.js), gpu: res.gpu.length ? mean(res.gpu) : NaN, calls: mean(res.calls), tris: mean(res.tris) };
     sums[on ? 'on' : 'off'].push(sample);
     samples.push({ on, ...sample });
   }
@@ -418,7 +442,8 @@ async function abScene(page, ctx, name, close) {
   }
   await close();
   const agg = (xs) => ({ fps: mean(xs.map((x) => x.fps)), ms: mean(xs.map((x) => 1000 / x.fps)), js: mean(xs.map((x) => x.js)), gpu: mean(xs.map((x) => x.gpu)), each: xs.map((x) => Math.round(x.fps)).join(' ') });
-  const off = agg(sums.off), on = agg(sums.on);
+  const off = { ...agg(sums.off), ...pacing(intervals.off) };
+  const on = { ...agg(sums.on), ...pacing(intervals.on) };
   return { name, ab: true, order, off, on, windows: samples };
 }
 
@@ -479,7 +504,7 @@ try {
     all.push(r);
     if (r.ab) {
       if (r.errors.length) console.warn(`[${r.name}] ${r.errors.length} errors: inspect before trusting these timings`);
-      const line = (k, x) => `${r.name.padEnd(7)} ${k.padEnd(4)} ${f1(x.fps).padStart(6)} fps  ${f1(x.ms)} ms/frame  js ${f1(x.js)} ms  gpu ${f1(x.gpu)} ms  [${x.each}]`;
+      const line = (k, x) => `${r.name.padEnd(7)} ${k.padEnd(4)} ${f1(x.fps).padStart(6)} fps  ${f1(x.ms)} ms/frame  p95/p99 ${f1(x.frame95)}/${f1(x.frame99)} ms  >50 ms ${x.over50}  js ${f1(x.js)} ms  gpu ${f1(x.gpu)} ms  [${x.each}]`;
       console.log(`${line('off', r.off)}\n${line('on', r.on)}\n${r.name.padEnd(7)} on is ${f1((r.off.ms - r.on.ms) / r.off.ms * 100)}% quicker a frame`);
       continue;
     }

@@ -2323,6 +2323,26 @@ export class CarPool {
     }
   }
 
+  // Detailed coachwork and glazing bind instance data specific to each page.
+  // Compile the actual pages for nearby bodies in the loading scene. Late
+  // downloads still use the ordinary on-demand path when they enter view.
+  async prepareNearby(cars: Car[], x: number, y: number) {
+    const types = new Set<string>();
+    for (const car of cars) {
+      const fit = closeBodies.get(car.key);
+      if (fit && !fit.formed && Math.hypot(car.x - x, car.y - y) < 250) types.add(fit.type);
+    }
+    if (types.size) await Promise.race([
+      Promise.all([...types].map(requestStreetForm)),
+      new Promise(resolve => setTimeout(resolve, 1000)),
+    ]);
+    for (const { formed } of closeBodies.values()) {
+      if (!formed || this.meshes.has(formed)) continue;
+      this.page(formed);
+      this.prepared.add(formed);
+    }
+  }
+
   private prepareBody(type: string, box: string | undefined, pages: number) {
     const key = bodyKey(type, box);
     carGeometry(type, box);

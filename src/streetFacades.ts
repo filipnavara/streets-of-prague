@@ -31,6 +31,33 @@ export { material as streetFacadeMaterial };
 // The shade on the pavement along a wall's foot (buildStreetWall): black, as dark as each corner says.
 const footShade = new THREE.MeshBasicMaterial({ color: 0, transparent: true, vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide });
 
+// A degenerate triangle during loading uses the same vertex layout, shadows
+// and materials as a real wall without publishing a wall to the simulation.
+function wallMesh(data?: FacadeGeometry) {
+  const g = new THREE.BufferGeometry();
+  for (const [k, size] of Object.entries({ position: 3, normal: 3, color: 3, facade: 4, sky: 1, detail: 4 }))
+    g.setAttribute(k, new THREE.BufferAttribute(data ? data[k as keyof FacadeGeometry] : new Float32Array(3 * size), size));
+  g.computeBoundingSphere();
+  const mesh = mirrored(new THREE.Mesh(g, material)); mesh.castShadow = mesh.receiveShadow = true;
+  mesh.renderOrder = .8; // same ground occlusion as the building shell
+  mesh.name = 'Street façade'; mesh.userData.streetFacade = true; mesh.matrixAutoUpdate = false;
+  if (!data || data.footShade.length) {
+    const n = data ? data.footShade.length / 4 : 3, at = new Float32Array(n * 3), dark = new Float32Array(n * 4);
+    if (data) for (let i = 0; i < n; i++) { at.set(data.footShade.subarray(i * 4, i * 4 + 3), i * 3); dark[i * 4 + 3] = data.footShade[i * 4 + 3]; }
+    const shade = new THREE.BufferGeometry();
+    shade.setAttribute('position', new THREE.BufferAttribute(at, 3)); shade.setAttribute('color', new THREE.BufferAttribute(dark, 4));
+    const strip = new THREE.Mesh(shade, footShade); strip.name = 'Shade at the wall foot'; strip.matrixAutoUpdate = false; strip.renderOrder = 2;
+    mesh.add(strip);
+  }
+  return mesh;
+}
+
+export function streetFacadeSample() {
+  const mesh = wallMesh();
+  mesh.traverse(o => { o.frustumCulled = false; });
+  return { mesh, dispose: () => mesh.traverse(o => (o as THREE.Mesh).geometry.dispose()) };
+}
+
 function ranges(src: Source) {
   const walls: Wall[] = [], p = src.base.geometry.attributes.position, n = src.base.geometry.attributes.normal;
   for (let at = 0; at < src.groups.length;) {
@@ -267,21 +294,7 @@ export class StreetFacades {
     }
   }
   private show(w: Wall, data: FacadeGeometry) {
-    const g = new THREE.BufferGeometry();
-    for (const [k, size] of Object.entries({ position: 3, normal: 3, color: 3, facade: 4, sky: 1, detail: 4 }))
-      g.setAttribute(k, new THREE.BufferAttribute(data[k as keyof FacadeGeometry], size));
-    g.computeBoundingSphere();
-    const mesh = mirrored(new THREE.Mesh(g, material)); mesh.castShadow = mesh.receiveShadow = true;
-    mesh.renderOrder = .8; // same ground occlusion as the building shell
-    mesh.name = 'Street façade'; mesh.userData.streetFacade = true; mesh.matrixAutoUpdate = false;
-    if (data.footShade.length) {
-      const n = data.footShade.length / 4, at = new Float32Array(n * 3), dark = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) { at.set(data.footShade.subarray(i * 4, i * 4 + 3), i * 3); dark[i * 4 + 3] = data.footShade[i * 4 + 3]; }
-      const shade = new THREE.BufferGeometry();
-      shade.setAttribute('position', new THREE.BufferAttribute(at, 3)); shade.setAttribute('color', new THREE.BufferAttribute(dark, 4));
-      const strip = new THREE.Mesh(shade, footShade); strip.name = 'Shade at the wall foot'; strip.matrixAutoUpdate = false; strip.renderOrder = 2;
-      mesh.add(strip);
-    }
+    const mesh = wallMesh(data);
     this.addDisplays(w, mesh, data.shopMounts);
     this.scene.add(mesh);
     this.addFlights(w, data.steps);

@@ -66,6 +66,12 @@ const check = `(async () => {
       const a = make(7,5,6), b = make(0,5,0,100);
       const ap = pool.add('A',a), bp = pool.add('B',b);
       inspect(ap,a,4); inspect(bp,b,4);
+      const beforeWarm = pool.pages.map(p => [p.mesh.count, p.mesh.visible, p.mesh.frustumCulled]);
+      const restoreStreet = pool.prepareStreet();
+      assert(pool.pages.every(p => p.mesh.count === 1 && p.mesh.visible && !p.mesh.frustumCulled), 'one instance per warm page');
+      restoreStreet();
+      assert(JSON.stringify(beforeWarm) === JSON.stringify(pool.pages.map(p => [p.mesh.count, p.mesh.visible, p.mesh.frustumCulled])), 'page state restored after warm-up');
+      inspect(ap,a,4); inspect(bp,b,4);
       assert(pool.add('A',a) === ap && pool.leases.size === 2, 'duplicate add');
       const before = pool.pages.map(p => [p.mesh.uuid,p.mesh.instanceMatrix,p.mesh.instanceColor,p.mesh.geometry.getAttribute('yearly')]);
       const versions = pool.pages.map(p => [p.mesh.instanceMatrix.version,p.mesh.instanceColor.version,p.mesh.geometry.getAttribute('yearly').version]);
