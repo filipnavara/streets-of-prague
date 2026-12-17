@@ -144,6 +144,7 @@ export class LifeSize {
   // The colour of the courier's bag on your back (main.ts, bags.ts), or null; and whether
   // your avatar wore it in the last frame (otherwise the overhead figure's is drawn).
   carrying: string | null = null;
+  chairGrip?: (hand: THREE.Vector3) => void;
   wearing = false;
   private umbrellas = new THREE.InstancedMesh(gripped(umbrellaShape()), umbrellaMaterial(), MOST);
 
@@ -565,7 +566,8 @@ export class LifeSize {
 
   private targets(p: Person, anim: Anim) {
     for (const c in p.want) p.want[c] = 0;
-    const up = p.umbrella >= 0;
+    // Reuse the left-hand grip while walking with the chair by its top rail.
+    const up = p.umbrella >= 0 || (p.self && !!this.chairGrip);
     if (anim.from && anim.w > 0 && this.figureActions[anim.from] && anim.from !== anim.name) {
       this.setActionTime(p, anim, anim.from, anim.ft);
     }
@@ -813,7 +815,9 @@ export class LifeSize {
         if (ground && grounded>.01) (p.footing ??= new PlayerFooting(p.root)).apply(dt,ground,p.pos.y,grounded,sampledPhase-k.contactPhase,plant);
         else p.footing?.release();
       }
-      if (p.umbrella >= 0 && held < MOST) {
+      if (p.self && this.chairGrip && !p.mounted && !p.exit) {
+        this.chairGrip(p.hand.getWorldPosition(_v));
+      } else if (p.umbrella >= 0 && held < MOST) {
         // In the left hand, leant in over the head, each a little their own way.
         p.root.updateMatrixWorld(true);
         p.hand.getWorldPosition(_v);

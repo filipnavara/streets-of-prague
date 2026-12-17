@@ -1,4 +1,8 @@
 import * as T from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { LAMP_CAST_LAYER } from './figures.ts';
+import { rentalSign } from './removalSigns.ts';
+import { looseFurniture } from './looseFurniture.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Car, CarPool } from './car.ts';
 import { chairX, chairY, chairZ, slideLength, upholstery } from './movingDay.ts';
@@ -17,6 +21,12 @@ export class Parts {
   box(c: number, x: number, y: number, z: number, l: number, h: number, w: number, roll = 0) {
     this.add(new T.BoxGeometry(l, h, w), c, x, y, z, roll);
   }
+  rounded(c: number, x: number, y: number, z: number, l: number, h: number, w: number, radius: number) {
+    const g = new RoundedBoxGeometry(l,h,w,2,radius);
+    // RoundedBoxGeometry expands its triangles, the other parts are indexed.
+    g.setIndex(Array.from({ length: g.attributes.position.count }, (_,i) => i));
+    this.add(g,c,x,y,z,0);
+  }
   drum(c: number, x: number, y: number, z: number, r: number, h: number, axis = 'y', top = r) {
     const g = new T.CylinderGeometry(top, r, h, 16);
     if (axis === 'z') g.rotateX(Math.PI / 2);
@@ -29,6 +39,21 @@ export class Parts {
   }
 }
 
+// A soft contact patch stays visible under diffuse light, where the small gaps
+// between chair legs are below the resolution of the city shadow map.
+function contactShadow() {
+  const shape = new T.PlaneGeometry(1,1,10,10).rotateX(-Math.PI/2);
+  const pos = shape.attributes.position, colours = [];
+  for (let i=0; i<pos.count; i++) {
+    const d = 4*(pos.getX(i)**2 + pos.getZ(i)**2);
+    colours.push(.022,.012,.008,Math.max(0,1-d)**2);
+  }
+  shape.setAttribute('color',new T.Float32BufferAttribute(colours,4));
+  return new T.Mesh(shape,new T.MeshBasicMaterial({
+    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1,
+  }));
+}
+
 export function fittings(id: string) {
   const b = new Parts();
   function rack(span: number) {
@@ -39,23 +64,40 @@ export function fittings(id: string) {
   }
   switch (id) {
     case 'moving-day':
-      // Steel bars and a plywood deck. Only the wardrobe is strapped.
-      rack(1);
-      for (const z of [-.65,.65]) b.box(steel,-.54,.06,z,3.32,.08,.08);
-      b.box(0x86563d,-.52,.11,0,3.28,.05,1.81);
-      b.box(wood,-.04,.45,0,2.1,.64,1.29);
-      for (const z of [-.32,.32]) {
-        b.box(0xb87240,-.04,.78,z,2.04,.05,.62);
-        b.box(0xd69660,-.04,.81,z,1.88,.024,.48);
-        b.box(0x633521,-.04,.825,z,1.74,.01,.37);
-        b.box(0xb87240,-.04,.833,z,1.70,.015,.33);
-        b.drum(0xffcf6b,.34,.86,z*.25,.035,.075);
+      // The rear jambs frame a plywood-lined bay. The wardrobe is secured
+      // against the cab partition, the three chairs sit just inside the doors.
+      b.box(0x372a22,-1.36,.62,0,2.44,.07,1.8);
+      for (let i=0; i<9; i++) b.box(i%2 ? 0x805031 : 0x986946,-1.36,.646,(i-4)*.194,2.38,.028,.19);
+      b.box(0x393736,-.22,1.41,0,.06,1.59,1.79);
+      b.box(0x454344,-1.39,2.18,0,2.35,.055,1.8);
+      b.box(0xffe6ad,-2.14,2.14,0,.16,.03,.55);
+      b.box(rubber,-2.57,.62,0,.17,.08,1.79);
+      b.box(steel,-2.585,.664,0,.12,.012,1.7);
+      b.box(0xf8f6ee,-2.54,2.2,0,.1,.11,1.81);
+      for (const side of [-1,1]) {
+        b.box(0xf8f6ee,-2.53,1.4,side*.894,.13,1.63,.118);
+        b.box(0x94613c,-1.39,1.41,side*.876,2.29,1.5,.04);
+        for (const x of [-2.4,-1.75,-1.1,-.38]) b.box(steel,x,1.41,side*.85,.046,1.47,.025);
+        for (const y of [.76,1.56,2.08]) b.box(0x423930,-1.4,y,side*.836,2.28,.046,.023);
+        b.box(0x922226,-2.61,.948,side*.9,.05,.49,.108);
+        b.box(0xffaf3f,-2.64,1.06,side*.9,.015,.072,.097);
+        b.box(0xffede6,-2.64,.861,side*.9,.015,.057,.097);
       }
-      for (const x of [-.78,.65]) {
-        b.box(0x133743,x,.85,0,.107,.03,1.35);
-        for (const z of [-.66,.66]) b.box(0x133743,x,.49,z,.107,.74,.03);
-        b.box(amber,x,.876,.47,.13,.035,.17);
-        b.box(steel,x,.9,.47,.074,.022,.11);
+      b.rounded(0x673821,-.63,1.36,0,.66,1.39,1.51,.026);
+      for (const y of [.726,2.02]) {
+        b.rounded(0x49261a,-.66,y,0,.74,.1,1.6,.02);
+        b.box(0xcb9153,-1.033,y,0,.016,.018,1.55);
+      }
+      for (const z of [-.375,.375]) {
+        b.box(0xae6535,-.98,1.37,z,.048,1.17,.73);
+        b.box(0x4e2c1f,-1.007,1.37,z,.015,1.07,.62);
+        b.rounded(0xc3854a,-1.02,1.37,z,.036,1.026,.582,.014);
+        b.drum(0xffcf6b,-1.07,1.44,z*.23,.041,.09,'x');
+      }
+      for (const y of [1.01,1.79]) {
+        b.box(0x193743,-1.053,y,0,.025,.089,1.72);
+        b.box(amber,-1.074,y,.43,.021,.12,.17);
+        b.box(steel,-1.09,y,.43,.012,.06,.12);
       }
       break;
     case 'just-one-beer': case 'keg-almighty':
@@ -121,6 +163,23 @@ export function fittings(id: string) {
   }
   const mesh = b.mesh();
   if (id === 'moving-day') {
+    mesh.layers.enable(LAMP_CAST_LAYER);
+    for (const side of [-1,1]) {
+      const door = new Parts(), z = -side*.417;
+      door.rounded(0xf8f6ee,0,1.409,z,.088,1.505,.832,.028);
+      door.box(0x56493f,.048,1.41,z,.018,1.364,.764);
+      for (const y of [1.02,1.72]) door.rounded(0x97683f,.062,y,z,.022,.608,.675,.01);
+      door.box(rubber,-.05,1.024,-side*.718,.028,.075,.155);
+      door.box(steel,.094,1.4,-side*.748,.019,1.26,.025);
+      for (const y of [.817,1.91]) door.drum(0x393938,0,y,0,.043,.115);
+      door.box(0xd53826,.081,.794,z,.015,.048,.22);
+      const leaf = door.mesh();
+      leaf.name = 'moving-door-' + side;
+      leaf.layers.enable(LAMP_CAST_LAYER);
+      leaf.position.set(-2.586,0,side*.837);
+      leaf.add(rentalSign(side,true));
+      mesh.add(leaf,rentalSign(side,false));
+    }
     upholstery.forEach((fabric, i) => {
       const chair = new Parts();
       for (const z of [-.214,.214]) {
@@ -131,11 +190,22 @@ export function fittings(id: string) {
         chair.box(wood,0,-.075,z,.47,.085,.045);
       }
       chair.box(wood,0,-.064,0,.5,.055,.5);
-      chair.box(fabric,0,0,0,.5,.09,.5);
+      // Piped cushion, button tufting and brass ferrules.
+      chair.rounded(0xf6d69d,0,-.013,0,.507,.035,.507,.016);
+      chair.rounded(fabric,0,.015,0,.505,.087,.505,.042);
+      for (const x of [-.21,.21]) for (const z of [-.214,.214]) {
+        chair.drum(0xd59b48,x,-.446,z,.037,.045);
+        chair.drum(0x693623,x*.56,.058,z*.56,.013,.008);
+        chair.drum(0xd8a567,x,-.105,z,.039,.022);
+      }
       for (const z of [-.105,0,.105]) chair.box(wood,-.21,.23,z,.031,.41,.035);
-      chair.box(0xad6c3e,-.21,.425,0,.057,.12,.52);
-      chair.box(fabric,-.175,.424,0,.021,.075,.38);
+      chair.rounded(0x69361f,-.21,.425,0,.071,.135,.53,.024);
+      for (const x of [-.249,-.171]) {
+        chair.rounded(0xe2ae67,x,.424,0,.016,.095,.425,.008);
+        chair.rounded(fabric,x + Math.sign(x+.21)*.009,.424,0,.016,.071,.397,.008);
+      }
       const seat = chair.mesh();
+      seat.layers.enable(LAMP_CAST_LAYER);
       seat.name = 'moving-chair-' + i;
       seat.position.set(chairX,chairY,chairZ(i));
       mesh.add(seat);
@@ -144,17 +214,33 @@ export function fittings(id: string) {
   return mesh;
 }
 
+export function openRearDoors(mesh: T.Object3D, amount: number) {
+  const turn = amount*amount*(3-2*amount) * 1.99;
+  for (const side of [-1,1]) mesh.getObjectByName('moving-door-' + side)!.rotation.y = side*turn;
+}
+
 // Follow the exact pitched, banked and suspended matrix of the rendered car.
-// The chairs can leave the rack and become independent world objects.
+// The chairs can leave the cargo bay and become independent world objects.
 export class MissionRack {
   private chairs: T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>[] = [];
+  private shadows: ReturnType<typeof contactShadow>[] = [];
   private seat = new T.Vector3();
   private rotation = new T.Quaternion();
   private car?: Car;
   private id?: string;
   private mesh?: T.Mesh<T.BufferGeometry, T.MeshLambertMaterial> | null;
   constructor(private scene: T.Scene) {}
-  update(run: Run | null, pool: CarPool) {
+  private hand = new T.Vector3();
+  private held?: T.Object3D;
+  private lift = 0;
+  private gripAt = (hand: T.Vector3) => {
+    // At street level the avatar gives us the animated hand after its pose is sampled.
+    // Replace the overhead hand estimate, preserving the pickup interpolation.
+    this.held!.position.addScaledVector(hand, this.lift).addScaledVector(this.hand, -this.lift);
+  };
+  get grip() { return this.held ? this.gripAt : undefined; }
+  update(run: Run | null, pool: CarPool, walker: {x:number; y:number; h:number; gz?:number; z:number; perch:number}) {
+    this.held = undefined;
     const car = run?.mark ?? undefined;
     if (car !== this.car || run?.def.id !== this.id) {
       if (this.mesh) {
@@ -164,6 +250,19 @@ export class MissionRack {
           chair.material.dispose();
         }
         this.chairs = [];
+        for (const shadow of this.shadows) {
+          shadow.removeFromParent();
+          shadow.geometry.dispose();
+          shadow.material.dispose();
+        }
+        this.shadows = [];
+        if (this.id === 'moving-day') this.car?.removalBody(false);
+        this.mesh.traverse(o => {
+          if (o !== this.mesh && o instanceof T.Mesh) {
+            o.geometry.dispose();
+            o.material.dispose();
+          }
+        });
         this.scene.remove(this.mesh);
         this.mesh.material.dispose();
         this.mesh.geometry.dispose();
@@ -172,7 +271,12 @@ export class MissionRack {
       this.id = run?.def.id;
       this.mesh = car && this.id ? fittings(this.id) : null;
       if (this.mesh) {
-        if (this.id === 'moving-day') this.chairs = [...this.mesh.children] as typeof this.chairs;
+        if (this.id === 'moving-day') {
+          car!.removalBody(true);
+          this.chairs = this.mesh.children.filter(o => o.name.startsWith('moving-chair-')) as typeof this.chairs;
+          this.shadows = this.chairs.map(() => contactShadow());
+          this.mesh.add(...this.shadows);
+        }
         this.mesh.matrixAutoUpdate = false;
         this.mesh.name = 'mission-rack';
         this.scene.add(this.mesh);
@@ -182,32 +286,67 @@ export class MissionRack {
     if (!mesh || !car) return;
     mesh.visible = !car.burnt && !!pool.matrixOf(car, mesh.matrix);
     if (mesh.visible) {
-      const a = mesh.matrix.elements, h = car.spec.H;
+      const a = mesh.matrix.elements, h = this.id === 'moving-day' ? 0 : car.spec.H;
       a[12] += a[4] * h; a[13] += a[5] * h; a[14] += a[6] * h;
       mesh.matrixWorldNeedsUpdate = true;
     }
     const load = run?.moving;
     if (!load) return;
+    openRearDoors(mesh,load.doors);
     this.chairs.forEach((chair, i) => {
       chair.visible = i >= load.lost;
+      const shadow = this.shadows[i];
+      shadow.visible = chair.visible;
       if (!chair.visible) return;
       const active = i === load.lost;
       if (active && load.body) {
         if (chair.parent !== this.scene) this.scene.add(chair);
-        const t = load.reload, lift = t*t*(3-2*t);
         chair.position.copy(load.body.p);
         chair.quaternion.copy(load.body.q);
-        if (t) {
+        if (shadow.parent !== this.scene) this.scene.add(shadow);
+        const {p,level} = load.body;
+        const ground = looseFurniture.world?.ground(p.x,-p.z,level) ?? p.y-.3;
+        shadow.position.set(p.x,ground+.052,p.z);
+        shadow.scale.set(1.85,1,1.57);
+        shadow.material.opacity = .85 * (1-load.lift) / Math.max(1,p.y-ground+.6);
+        if (!load.held) return;
+        const c = Math.cos(walker.h), s = Math.sin(walker.h);
+        this.hand.set(walker.x + .42*c - .05*s, (walker.gz ?? 0) + walker.z + walker.perch + 1.29,
+          -walker.y - .42*s - .05*c);
+        const t = load.lift;
+        this.lift = t*t*(3-2*t);
+        this.seat.copy(this.hand);
+        this.seat.x += .21*c;
+        this.seat.z -= .21*s;
+        this.seat.y -= .425;
+        chair.position.lerp(this.seat,this.lift);
+        this.rotation.setFromAxisAngle(T.Object3D.DEFAULT_UP,walker.h);
+        chair.quaternion.slerp(this.rotation,this.lift);
+        this.held = chair;
+        shadow.position.x = chair.position.x;
+        shadow.position.z = chair.position.z;
+        shadow.position.y += ((walker.gz ?? ground)-ground)*this.lift;
+        shadow.material.opacity += .41*this.lift*(1-load.reload);
+        if (load.reload) {
+          // Lift the feet over the sill, then slide the chair into the empty space.
+          const f = load.reload, reach = Math.min(1,Math.max(0,(f-.38)/.62));
           this.seat.set(chairX,chairY,chairZ(i)).applyMatrix4(mesh.matrix);
-          chair.position.lerp(this.seat, lift);
-          chair.position.y += 1.65 * Math.sin(Math.PI * lift);
-          chair.quaternion.slerp(this.rotation.setFromRotationMatrix(mesh.matrix),lift);
+          const up = Math.min(1,f/.68);
+          chair.position.x += (this.seat.x-chair.position.x)*reach;
+          chair.position.z += (this.seat.z-chair.position.z)*reach;
+          chair.position.y += (this.seat.y-chair.position.y)*up + .17*Math.sin(Math.PI*f);
+          this.lift = 1-up;
+          chair.quaternion.slerp(this.rotation.setFromRotationMatrix(mesh.matrix),up);
         }
       } else {
         if (chair.parent !== mesh) mesh.add(chair);
         const slip = active ? load.slide * load.slide : 0;
         chair.position.set(chairX - slideLength * slip, chairY + .025*Math.abs(load.sway), chairZ(i) + .065*load.sway);
         chair.rotation.set(-load.sway*.12,0,0);
+        if (shadow.parent !== mesh) mesh.add(shadow);
+        shadow.position.set(chair.position.x,.664,chair.position.z);
+        shadow.scale.set(.99,1,.75);
+        shadow.material.opacity = .78 * Math.max(0,1-slip*3);
       }
     });
   }

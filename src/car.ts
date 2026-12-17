@@ -406,6 +406,45 @@ export function carGeometry(type: string, box?: string): THREE.BufferGeometry {
   return geometry;
 }
 
+// Only the removal van replaces the GLB tailgate with moving doors. Keep
+// its wheel mounts, cab, paint attributes and the street model's glass group.
+const MOVING_VAN = 'van|moving';
+export function movingVanGeometry() {
+  const cached = cache.get(MOVING_VAN);
+  if (cached) return cached;
+  const open = (source: THREE.BufferGeometry) => {
+    const shell = source.clone(), p = shell.attributes.position, index = shell.index!;
+    const triangles: number[] = [];
+    shell.clearGroups();
+    for (const group of source.groups.length ? source.groups : [{start:0,count:index.count,materialIndex:0}]) {
+      const start = triangles.length;
+      for (let i=group.start; i<group.start+group.count; i+=3) {
+        const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+        // The panel across the rear and the horizontal cap under the windows
+        // normally seal the cargo space. Preserve the sill and corner lights.
+        const rear = Math.max(p.getX(a),p.getX(b),p.getX(c)) < -2.35 &&
+          Math.max(p.getY(a),p.getY(b),p.getY(c)) > .59 &&
+          Math.abs(p.getZ(a)+p.getZ(b)+p.getZ(c)) < 2.46;
+        const cap = Math.min(p.getX(a),p.getX(b),p.getX(c)) < -.3 &&
+          [a,b,c].every(j => Math.abs(p.getY(j)-1.25) < .04);
+        if (!rear && !cap) triangles.push(a,b,c);
+      }
+      if (source.groups.length) shell.addGroup(start,triangles.length-start,group.materialIndex);
+    }
+    shell.setIndex(triangles);
+    return shell;
+  };
+  const geometry = open(carGeometry('van'));
+  cache.set(MOVING_VAN,geometry);
+  const street = prepareStreetCar('van'), fit = closeBodies.get('van');
+  if (street && fit) {
+    const key = MOVING_VAN + '|street-wheels';
+    cache.set(key,open(cache.get(street)!));
+    closeBodies.set(MOVING_VAN,{...fit,key,formed:key,fittedLamps:undefined});
+  }
+  return geometry;
+}
+
 // Keep the original GLB body in the overhead view and at a distance. Only
 // assets that describe their wheel mounts can exchange the low-poly hubs.
 // Other cars change STREET_QUALITY.carReach from the camera, the tier's; the car you drive
@@ -1995,6 +2034,12 @@ export class Car {
     this.takeImpactDamage(Math.max(0, -vn - (this.spec.tough ?? 3)));
     this.knock(cx / hits, cy / hits, -vn, nx, ny);
     return -vn;
+  }
+
+  removalBody(on: boolean) {
+    if (this.type !== 'van' || this.burnt) return;
+    if (on) movingVanGeometry();
+    this.key = on ? MOVING_VAN : 'van';
   }
 
   // Takes the courier's box off, or puts one (a colour from COURIER_BOXES) on, a bike or moped.

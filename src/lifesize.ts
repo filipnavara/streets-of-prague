@@ -23,6 +23,7 @@ export class LifeSize {
   // A courier's bag on your back (its colour), worn by your avatar when it's showing:
   // `wearing` says whether it was in the last frame.
   carrying: string | null = null;
+  chairGrip?: (hand: THREE.Vector3) => void;
   get wearing() { return !!this.avatars?.wearing; }
   freeAfter = 120; // seconds out of first person (shorter in tests)
   // Compiles an object's shaders (renderer.compileAsync): the avatars' and the street
@@ -77,6 +78,7 @@ export class LifeSize {
       return;
     }
     this.avatars.carrying = this.carrying;
+    this.avatars.chairGrip = this.chairGrip;
     this.avatars.frame(dt, wanted, camera, this.footGround);
   }
 

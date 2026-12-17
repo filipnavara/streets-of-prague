@@ -1483,6 +1483,7 @@ async function main() {
   // (`only`, for the test kit: into this car and nothing else that E could mean here.)
   let only: Car | null = null;
   const enterOrExit = (quick = true) => {
+    if (missions.run?.moving?.held) return;
     if (walker.flight) return;
     if (getIn.active) {
       if (!quick && getIn.walking) getIn.cancel();
@@ -3829,7 +3830,7 @@ async function main() {
     carPool.render(drawn, ground, dt, world.terrainRevision, fromStreet, near);
     towView.update(carPool,px(),py(),world.terrainRevision);
     refuse.render(carPool);
-    missionRack.update(missions.run, carPool);
+    missionRack.update(missions.run, carPool, walker);
     bayMarker.update(missions.run?.steps[missions.run.i].bay?.());
     blinkers.update(dt, inCar, !eyeStreet && inCar ? satnav.signal(inCar.speed) : null, carPool);
     skids.update(dt * scale, drawn, ground);
@@ -4137,7 +4138,7 @@ async function main() {
     walker.fig.lifeSize = walker.fig.self = (!!eyes || above) && !underway && !vr?.active;
     walker.fig.firstPerson = !!eyes && !!eyes.onFoot && !free;
     if (vr?.active) walker.fig.commit(0);
-    else if (walker.mesh.visible) walker.drawFigure();
+    else if (walker.mesh.visible) walker.drawFigure(!!missionRack.grip);
     carOutline.update(eyeStreet ? null : inCar, carPool);
     streetSurfaceView(eyeStreet && !!DOME_NODE.value);
     riverBanks.view(eyeStreet && !vr?.active && !!DOME_NODE.value && graphics.water && graphics.tier !== 'lowest', camera.position.x, camera.position.z);
@@ -4387,6 +4388,7 @@ async function main() {
     taxi.render(touch.active, usingPad());
     busRide.render();
     const handoff = missions.handoffLabel();
+    if (missions.run?.moving?.held) hint = '';
     if (handoff && !touch.active) hint = `<b>E</b> ${t(handoff)}`;
     // One thing to do on foot ("E get in") is asked at the bottom of the screen, near where
     // you're looking; anything longer, and everything in a vehicle, stays in the panel.
@@ -4481,6 +4483,7 @@ async function main() {
     dev.update();
     // (Ultra: the street round the middle of the view, for the cars to mirror.)
     lifeSize.carrying = bags.worn;
+    lifeSize.chairGrip = missionRack.grip;
     lifeSize.frame(dt, fromStreet && !underway, camera);
     bags.wornByAvatar(lifeSize.wearing);
     if (!vr?.active) culler?.update(camera, !!eyes && !underway && !metro.active);

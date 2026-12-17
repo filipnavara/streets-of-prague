@@ -1,9 +1,9 @@
 import { beerCast } from './beerRun.ts';
 import './missionFilm.css';
 import * as T from 'three';
-import { carGeometry, TYPES } from './car.ts';
+import { carGeometry, movingVanGeometry, TYPES } from './car.ts';
 import { chairX, chairY, chairZ, slideLength } from './movingDay.ts';
-import { fittings, Parts } from './missionModels.ts';
+import { fittings, openRearDoors, Parts } from './missionModels.ts';
 import { costume, type Role } from './missionCast.ts';
 
 // Cast, featured vehicle, action, paint. The opener is a miniature street
@@ -43,7 +43,7 @@ const reels: Record<string, [Role, string, Cue, number]> = {
   'mind-the-gap':['courier','tram','board',0xcc3023],
   'first-snow':['mechanic','coupe','snow',0x33539a],
   'presidential-treatment':['tycoon','sedan','rally',0x101820],
-  'moving-day':['mechanic','van','drop',0xbf8856],
+  'moving-day':['mechanic','van','drop',0xf8f6ee],
   'runaway-bride':['bride','estate','hail',0xd6e0e8],
   'last-tram':['tourist','tram','miss',0xcc3023],
   'film-crew':['director','coupe','slate',0xdf5925],
@@ -228,14 +228,14 @@ export function vehicle(id: string, type: string, paint: number) {
     mount(root,b);
   } else {
     // Geometry belongs to the city pool. Only tint a private copy.
-    const g = carGeometry(type).clone(), c = new T.Color(paint);
+    const g = (id === 'moving-day' ? movingVanGeometry() : carGeometry(type)).clone(), c = new T.Color(paint);
     const {color,painted} = g.attributes;
     for (let i=0;i<color.count;i++) if (painted.getX(i) === 1) color.setXYZ(i,c.r,c.g,c.b);
     const shell = new T.Mesh(g,new T.MeshLambertMaterial({vertexColors:true}));
     shell.castShadow = shell.receiveShadow = true;
     root.add(shell);
     const gear = fittings(id);
-    if (gear) { gear.position.y = TYPES[type].H; root.add(gear); }
+    if (gear) { gear.position.y = id === 'moving-day' ? 0 : TYPES[type].H; root.add(gear); }
   }
   return root;
 }
@@ -581,16 +581,17 @@ export function project(id: string, title: string) {
     if (chair) {
       // A low tracking shot, a close-up of the loose load, then the
       // chair in the foreground as the van brakes further down the street.
-      const launch = 3.25, air = Math.max(0,t-launch), skid = Math.max(0,air-.74);
+      openRearDoors(hero,clamp((t-2.1)/.51));
+      const launch = 3.25, air = Math.max(0,t-launch), skid = Math.max(0,air-.43);
       const slip = clamp((t-launch+.62)/.62);
       const travel = Math.max(0,t-1.6);
       hero.position.x = travel < 2 ? travel*travel : 4+4*(1-Math.exp(2-travel));
-      const roll = clamp(air/.74);
+      const roll = clamp(air/.43);
       const jolt = Math.sin(skid*16)*Math.exp(-5*skid);
       chair.position.set(
         air ? 1.65**2 + chairX - slideLength + .55*roll + .34*(1-Math.exp(-4*skid))
           : hero.position.x + chairX - slideLength*slip*slip,
-        TYPES.van.H + chairY - (TYPES.van.H + chairY - .25)*roll*roll + .41*Math.abs(jolt),
+        chairY - (chairY - .25)*roll*roll + .41*Math.abs(jolt),
         hero.position.z + chairZ(0) + .62*roll);
       chair.rotation.set(0,.37*roll,Math.PI*.5*roll+.24*jolt);
       lead.root.position.set(-1.6,0,1.3);
@@ -600,8 +601,8 @@ export function project(id: string, title: string) {
         camera.position.set(-6.3+t*1.25,1.15+t*1.11,hero.position.z+7*narrow);
         camera.lookAt(-.6,1.8,-1);
       } else if (t < 4.38) {
-        camera.position.set(chair.position.x-2.45,chair.position.y+1.23-roll*1.06,chair.position.z+2.96*narrow);
-        camera.lookAt(chair.position.x+.3,chair.position.y+.1,chair.position.z);
+        camera.position.set(chair.position.x-3.13,chair.position.y+.43-roll*.17,hero.position.z+.32*narrow);
+        camera.lookAt(chair.position.x+.3,chair.position.y+.13,hero.position.z+roll*.81);
       } else {
         camera.position.set(-4.1,.38+(t-4.38)*.17,4.52*narrow);
         camera.lookAt(.95,1.11,-.31);

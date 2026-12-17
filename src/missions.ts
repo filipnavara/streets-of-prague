@@ -756,7 +756,8 @@ export class Missions {
     const mine = w.car();
     if (run.cargo?.burnt) { this.fail(['The car is a wreck']); return; }
     const out = run.cargo ? mine !== run.cargo : !!run.def.needs && veh !== run.def.needs;
-    run.away = out ? run.away + dt : 0;
+    // Fetching a lost chair is required work on foot.
+    run.away = out && !(run.moving?.body && w.onFoot()) ? run.away + dt : 0;
     if (run.away > GRACE) { this.fail(['You were out of the vehicle too long']); return; }
     if ((run.deadline !== undefined && (run.deadline -= dt) <= 0) || (run.left !== null && (run.left -= dt) <= 0)) { this.fail(['You ran out of time']); return; }
     const result = step.tick(run, w, dt);

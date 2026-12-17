@@ -2,13 +2,13 @@ import { Vector3 } from 'three';
 import type { Car } from './car.ts';
 import { t } from './i18n.ts';
 import { looseFurniture } from './looseFurniture.ts';
-import { apart, type Spot, type Step } from './missions.ts';
+import { apart, type MissionWorld, type Spot, type Step } from './missions.ts';
 
-// Three dining chairs, one across each third of the rear rack. The origin of
+// Three dining chairs, one across each third of the cargo bay. The origin of
 // each model is its seat, roughly the centre of its collision box.
 export const upholstery = [0xc84331, 0x278281, 0xedaa37];
-export const chairX = -1.76, chairY = .61, slideLength = 1.22;
-export const chairZ = (i: number) => [.61, -.61, 0][i];
+export const chairX = -2.13, chairY = 1.135, slideLength = .85;
+export const chairZ = (i: number) => [.55, -.55, 0][i];
 const key = 'moving-day-chair';
 
 function release(car: Car, index: number) {
@@ -16,7 +16,7 @@ function release(car: Car, index: number) {
   const cos = Math.cos(car.h), sin = Math.sin(car.h);
   const level = car.level ?? 0;
   const ground = car.gz ?? looseFurniture.world?.ground(car.x, car.y, level) ?? 0;
-  const middle = new Vector3(car.x + cos*x + sin*z, ground + car.spec.H + chairY, -(car.y + sin*x - cos*z));
+  const middle = new Vector3(car.x + cos*x + sin*z, ground + chairY, -(car.y + sin*x - cos*z));
   const body = looseFurniture.launch({
     tile: key, from: [middle.x, -middle.z], middle, level, ground,
     half: new Vector3(.26, .49, .26), mass: 8, sound: 'timber',
@@ -33,29 +33,63 @@ function release(car: Car, index: number) {
 export interface MovingLoad {
   lost: number;
   sway: number;
+  doors: number;
   slide: number;
   body?: ReturnType<typeof release>;
+  // Once lifted, the chair follows the player's hand until the second interaction.
+  held: boolean;
+  lift: number;
   reload: number;
 }
 
 export function movingDay(to: Spot): Step {
-  const load: MovingLoad = { lost: 0, sway: 0, slide: 0, reload: 0 };
+  const load: MovingLoad = { lost: 0, sway: 0, doors: 0, slide: 0, held: false, lift: 0, reload: 0 };
   let damage = 0, elapsed = 0;
+  let van: Car;
+  const rear = () => {
+    const d = van.spec.L/2 + .65;
+    return { name: '', x: van.x - d*Math.cos(van.h), y: van.y - d*Math.sin(van.h) };
+  };
+  const fallen = () => ({ name: '', x: load.body!.p.x, y: -load.body!.p.z });
+  const pickup = {
+    label: 'Pick up chair',
+    near: (w: MissionWorld) => elapsed > 1 && load.body!.v.length() < 2 &&
+      apart(w.me(), fallen()) < 2 && w.canReachContact(fallen()),
+    take() {
+      looseFurniture.dropBodies(key);
+      load.held = true;
+      load.lift = 0;
+    },
+  };
+  const putBack = {
+    label: 'Load chair into van',
+    near: (w: MissionWorld) => load.lift === 1 && van.speed < 1 &&
+      apart(w.me(), rear()) < 1.4 && w.canReachContact(rear()),
+    take() { load.reload = .001; },
+  };
   return {
+    get handoff() {
+      if (!load.body || load.reload) return undefined;
+      return load.held ? putBack : pickup;
+    },
     begin(run) {
       run.moving = load;
-      damage = run.cargo!.damage;
+      van = run.cargo!;
+      damage = van.damage;
     },
-    at: () => load.body ? { x: load.body.p.x, y: -load.body.p.z } : to,
+    at: () => load.held ? rear() : load.body ? fallen() : to,
     end: () => looseFurniture.dropBodies(key),
-    goal: () => load.reload ? ['Loading the chair…']
-      : load.body ? ['Stop by the fallen furniture or drive on and lose 250 Kč']
+    goal: w => load.reload ? ['Loading the chair…']
+      : load.held ? ['Carry the chair to the back of the van']
+      : load.body ? [w.onFoot() ? 'Walk to the fallen chair and pick it up' : 'Get out to collect the chair or drive on and lose 250 Kč']
       : ['Deliver the furniture to {name}', { name: to.name }],
     tick(run, w, dt) {
       const c = run.cargo!;
       const corner = c.w * c.speed;
       load.sway += (Math.max(-1, Math.min(1, corner / 9)) - load.sway) * Math.min(1, dt * 8);
       const body = load.body;
+      const open = !!body || !!load.slide;
+      load.doors = Math.min(1,Math.max(0,load.doors + (open ? dt : -dt) / .42));
       if (body) {
         elapsed += dt;
         const distance = Math.hypot(c.x - body.p.x, c.y + body.p.z);
@@ -63,20 +97,21 @@ export function movingDay(to: Spot): Step {
           load.reload = Math.min(1, load.reload + dt / .95);
           if (load.reload === 1) {
             load.body = undefined;
-            load.reload = 0;
+            load.reload = load.lift = 0;
+            load.held = false;
+            damage = c.damage;
             w.banner(t('Furniture loaded again'));
           }
+        } else if (load.held) {
+          load.lift = Math.min(1, load.lift + dt / .43);
         } else if (distance > 70) {
           looseFurniture.dropBodies(key);
           load.body = undefined;
           run.pay = Math.max(100, run.pay - 250);
           w.banner(t(['That was my chair!', 'Another chair?!', 'I’m moving back in with Mum.'][load.lost++]), true);
-        } else if (elapsed > 1 && distance < 8 && c.speed < 1 && w.car() === c && body.v.length() < 2) {
-          looseFurniture.dropBodies(key);
-          load.reload = dt;
         }
       } else if (load.slide > 0) {
-        load.slide = Math.min(1, load.slide + dt / .48);
+        if (load.doors === 1) load.slide = Math.min(1, load.slide + dt / .42);
         if (load.slide === 1) {
           load.body = release(c, load.lost);
           load.slide = elapsed = 0;
@@ -84,9 +119,9 @@ export function movingDay(to: Spot): Step {
       } else if (load.lost < upholstery.length && (c.damage > damage + 3 || Math.abs(corner) > 9)) {
         load.slide = dt;
         damage = c.damage;
-        w.banner(t('The chair’s slipping!'), true);
+        w.banner(t('The back doors flew open!'), true);
       }
-      return w.car() === c && !load.body && !load.slide && apart(c, to) < 20 && c.speed < 1;
+      return w.car() === c && !load.body && !load.slide && !load.doors && apart(c, to) < 20 && c.speed < 1;
     },
   };
 }

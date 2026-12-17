@@ -2109,11 +2109,13 @@ at both ends and keep all four corners inside the lines. Hold still for a
 second. Base pay is 600 Kč, with 150 Kč for no new damage and 250 Kč for
 a marked tight space.
 
-**Moving Day.** Watch the three chairs on the roof rack. Hard cornering
-or a collision can send one sliding off the back. Stop the van within
-8 m of the chair while it settles to load it again. Drive more than
-70 m away and Jarka deducts 250 Kč for the lost chair. The wardrobe
-stays strapped down.
+**Moving Day.** The white Půjč si VRAK van has a faulty rear latch.
+Hard cornering or a collision can throw the doors open and send one of
+three chairs sliding out. Park, get out and walk up to the fallen chair.
+Press **E** to pick it up, carry it to the rear of the van and press **E**
+again to load it. The doors close automatically. The vehicle countdown
+pauses while you fetch the chair. Drive more than 70 m away and Jarka
+deducts 250 Kč for the lost chair.
 
 **Testing and tuning.** With the development server running, use
 `node scripts/mission-playtest.mjs moving-day surge-pricing` for selected

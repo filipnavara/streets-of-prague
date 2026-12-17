@@ -1025,6 +1025,7 @@ export class Walker {
   // Standing on a car: how high its bonnet, roof or boot is under your feet.
   perch: number;
   anim: Anim;
+  private carryPose: Anim;
   look: Look;
   fig: Figures;
   base: THREE.Matrix4;
@@ -1049,6 +1050,7 @@ export class Walker {
     this.vx = this.vy = 0;
     this.perch = 0;
     this.anim = new Anim(kit, 'idle');
+    this.carryPose = new Anim(kit, 'hose');
     this.look = { shirt: '#d9612c', trousers: '#2f3a4f', skin: '#e3b99a', hair: '#3a2618', sleeves: false };
     this.fig = new Figures(kit, 1);
     this.fig.avatarSeed = Math.floor(Math.random() * 0x100000000);
@@ -1299,13 +1301,21 @@ export class Walker {
   }
 
   // The avatar pool releases anyone missing from a rendered frame, even between simulation steps.
-  drawFigure() {
+  drawFigure(carryChair = false) {
+    // The small figure uses the two-handed grip, with the walk cycle in step.
+    // The full avatar has its own hand attachment and arm pose.
+    const pose = this.carryPose;
+    if (carryChair) {
+      pose.play(Math.hypot(this.vx,this.vy) > .2 ? 'hosewalk' : 'hose',false,0);
+      pose.t = this.anim.phase * pose.duration;
+    }
     if (this.fig.lifeSize) {
       this.mesh.updateMatrixWorld();
       const claimed = this.fig.set(0, _m.multiplyMatrices(this.body.matrixWorld, this.base), this.anim, -1, this.base);
       // The one-piece stand-in would put its face inside the camera while the avatar loads.
       if (!claimed && this.fig.firstPerson) return this.fig.commit(0);
-    } else this.fig.set(0, this.base, this.anim);
+      if (!claimed && carryChair) this.fig.place(0, this.base, pose);
+    } else this.fig.set(0, this.base, carryChair ? pose : this.anim);
     this.fig.commit(1);
   }
 }

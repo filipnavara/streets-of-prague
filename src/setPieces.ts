@@ -147,8 +147,8 @@ export const setPieces: MissionDef[] = [
       deliver(d, 'Stop for the ceremony at {name}'),
     ], ['affordable-housing']),
   chapter('moving-day', 'Moving Day', jarka,
-    'The wardrobe’s strapped down. Those three chairs on the roof? Take corners gently. Bring them back or pay 250 Kč each.',
+    'The back latch sticks. Take corners gently or those three chairs will end up in the street. I’m docking 250 Kč for each one you lose.',
     2, 1600, (_, [a, b]) => [
-      take(a, 'van', '#bf8856', 'Take the removal van at {name}'), movingDay(b),
+      take(a, 'van', '#f8f6ee', 'Take the removal van at {name}'), movingDay(b),
     ]),
 ];

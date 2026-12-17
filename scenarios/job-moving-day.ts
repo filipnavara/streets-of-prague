@@ -1,40 +1,73 @@
 import type { Scene } from 'three';
+import type { Missions } from '../src/missions.ts';
 import type { Scenario } from '../src/testkit.ts';
 
 export default {
-  title: 'Moving Day drops, recovers and charges for the actual chairs on the roof',
+  title: 'Moving Day drops, recovers and charges for the actual chairs in the van',
   async run(t) {
     await t.onFoot();
     await t.go('ujezd');
     t.time('14:00');
     t.clearJobs();
-    const { scene } = window.__drive as { scene: Scene };
+    const { scene, missions } = window.__drive as { scene: Scene; missions: Missions };
     t.startJob('moving-day');
     await t.toJob(42);
     for (let i=0; i<12 && !t.jobCar(); i++) await t.wait(.25);
     const van = t.jobCar()!;
     await t.enter(van);
+    // A flat open car park gives room for the fall and the return walk.
+    await t.go([50.082325,14.385073], { heading: 178 });
     await t.wait(.4);
     const rack = scene.getObjectByName('mission-rack')!;
     const chairs = [0,1,2].map(i => rack.getObjectByName('moving-chair-' + i)!);
-    t.check('three seats on the roof', chairs.every(c => c?.parent === rack));
+    const door = rack.getObjectByName('moving-door-1')!;
+    t.check('latched at the start', door.rotation.y === 0);
+    t.check('three seats inside', chairs.every(c => c?.parent === rack));
     const red = chairs[0], x = red.position.x;
     van.damage += 4;
     await t.wait(.3);
+    t.check('doors open first', door.rotation.y > .9 && Math.abs(red.position.x-x)<.01);
+    await t.wait(.35);
     t.check('slides before falling', red.parent === rack && red.position.x < x - .1);
-    await t.wait(.4);
+    await t.wait(.28);
     const height = red.position.y;
-    t.check('same chair airborne', red.parent === scene && height > van.gz! + 1);
+    t.check('same chair airborne', red.parent === scene && height > van.gz! + .8);
     await t.wait(.45);
-    t.check('tumbles down', red.position.y < height - .5);
-    for (let i=0; i<24 && red.parent !== rack; i++) await t.wait(.25);
-    t.check('stopping recovers the original seat for free', red.parent === rack && red.position.x === x && t.job().pay === 1600);
+    t.check('tumbles down', red.position.y < height - .32);
+    await t.wait(4);
+    t.check('parking cannot recover a chair', red.parent === scene && !missions.handoffLabel());
+    // Park further up the street so the pickup and loading ranges cannot overlap.
+    await t.toJob(11);
+    await t.wait(.3);
+    await t.onFoot();
+    await t.wait(.8);
+    await t.toJob(.85);
+    await t.wait(.25);
+    t.check('walking up requires a pickup', missions.handoffLabel() === 'Pick up chair');
+    const onGround = red.position.clone();
+    t.press();
+    await t.wait(.65);
+    t.check('held above the street', red.position.y > onGround.y + .2 && missions.run?.moving?.held === true);
+    t.check('no remote reloading', !missions.handoffLabel());
+    const held = red.position.clone();
+    await t.toJob(.4);
+    await t.wait(.25);
+    t.check('carry to the rear without the vehicle countdown', red.position.distanceTo(held) > 1 && t.job().out === 0);
+    t.check('second action required', missions.handoffLabel() === 'Load chair into van' && red.parent === scene);
+    t.press();
+    await t.wait(.55);
+    t.check('lifts over the sill', red.position.y > held.y + .17 && red.parent === scene);
+    await t.wait(1.1);
+    t.check('doors latch again', door.rotation.y === 0);
+    t.check('same chair secured for free', red.parent === rack && red.position.x === x && t.job().pay === 1600);
+    await t.enter(van);
+    await t.wait(.4);
     for (const [i, chair] of chairs.entries()) {
       van.damage += 4;
-      await t.wait(.72);
+      await t.wait(1.05);
       t.check('chair ' + i + ' falls', chair.parent === scene && chair.visible);
       await t.toJob(90);
-      await t.wait(.2);
+      await t.wait(.7);
       t.check('one deduction per abandoned chair', !chair.visible && t.job().pay === 1600 - 250*(i+1));
     }
     van.damage += 4;
