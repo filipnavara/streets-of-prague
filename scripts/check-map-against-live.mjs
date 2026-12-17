@@ -13,6 +13,8 @@
 //   - a flag in index.json that is true there (ipr, graphs, parkingInTiles, …);
 //   - a file in praha_now/ (the list comes from --live-files, one name a line, when the
 //     live map is a URL: rclone lsf gives it);
+//   - a terrain or mesh option (index.json's terrainOptions, tin) it was built with;
+//   - road profiles (roadGrades) in no tile of a meshed map: the road fit didn't run;
 //   - a field of the tiles (sections, trees, shrubs, …) that some of a sample of the live
 //     map's tiles have and none of the same tiles in the new map.
 // A field the new map has much less of (under a third of the live map's in the sample)
@@ -40,6 +42,7 @@ const readLive = async (path) => {
   return res.json();
 };
 
+const keysOf = (ix) => (ix.tiles || []).map((t) => Array.isArray(t) ? `${t[0]}_${t[1]}` : String(t));
 const problems = [], warnings = [];
 const index = readLocal(base, 'index.json'), liveIndex = await readLive('index.json');
 if (!index) { console.error(`${base} has no ${area}_now/index.json`); process.exit(1); }
@@ -47,6 +50,19 @@ if (!liveIndex) { console.error(`the live map ${live} has no ${area}_now/index.j
 
 for (const [k, v] of Object.entries(liveIndex))
   if (v === true && index[k] !== true) problems.push(`index.json: the live map has ${k}, this one ${index[k] === undefined ? "doesn't say" : index[k]}`);
+// The build options the index records: a terrain or mesh option the live map was made with
+// and this one wasn't (the road model, `tin.road`, left out of a rebuild on 17 December).
+for (const group of ['terrainOptions', 'tin'])
+  for (const [k, v] of Object.entries(liveIndex[group] || {}))
+    if (v === true && index[group]?.[k] !== true) problems.push(`index.json: the live map was built with ${group}.${k}, this one wasn't`);
+
+// The road fit (road_grades.py) runs after the last assembly, which drops its profiles:
+// a meshed Prague map without any was assembled again and not fitted.
+if (index.tin) {
+  const dir = join(base, `${area}_now`, 'tiles');
+  if (!keysOf(index).some((k) => { const p = join(dir, `${k}.json`); return existsSync(p) && readFileSync(p, 'utf8').includes('"roadGrades"'); }))
+    problems.push('tiles: no tile has roadGrades; run road_grades.py after the last assembly');
+}
 
 const names = (dir) => readdirSync(dir).filter((f) => f !== '.DS_Store');
 let theirs = null;
@@ -58,7 +74,7 @@ if (theirs) {
 } else warnings.push(`no list of the live map's files (--live-files): files not compared`);
 
 // The same tiles from both: spread over the index's list, every n-th.
-const keys = (index.tiles || []).map((t) => Array.isArray(t) ? `${t[0]}_${t[1]}` : String(t));
+const keys = keysOf(index);
 const step = Math.max(1, Math.floor(keys.length / SAMPLE));
 const sample = keys.filter((_, n) => n % step === 0).slice(0, SAMPLE);
 const count = { ours: {}, theirs: {} };
