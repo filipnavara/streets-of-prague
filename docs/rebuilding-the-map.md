@@ -70,11 +70,15 @@ frame-time checks before release. Rebuild outputs keyed by street IDs, including
     uv run ipr_buildings.py praha --resume --no-assemble
     uv run ipr_terrain.py praha --survey-scan --tin --step-lines --resume --no-assemble   # praha's options (index.json terrainOptions)
     uv run --group cover ground_cover.py build praha --no-assemble   # every area has this layer
+    uv run ipr_greenery.py build praha --no-assemble
+    uv run ipr_utility.py build praha --no-assemble
+    uv run --group cover tram_beds.py build praha --no-assemble      # every area has these three too
     uv run --group cover young_woods.py build praha --no-assemble    # praha only
     uv run layers.py praha                                           # praha: not --strict yet (below)
     uv run --group cover tree_sizes.py build praha --no-assemble     # praha only
     uv run layers.py praha --strict
     uv run tin_tiles.py praha --stale    # praha: the ground meshes whose ground changed
+    uv run python road_grades.py praha   # praha: fits the roads across tile edges; after every assembly, or the road gate blocks
     uv run build_signals.py praha
     uv run build_power.py praha      # optional, from the cached OSM extract and built terrain
 
