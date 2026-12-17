@@ -246,8 +246,13 @@ export function withCastleLandmarks(survey: Landmark[], index: MapIndex): Landma
 
 export function customLandmark(name: string, index: MapIndex) {
   const model = models.get(name);
-  return model && load(model, index);
+  return model && load(model, index).then(scene => { loadedLandmarks.set(name, scene); return scene; });
 }
+
+// The custom models loaded so far, by name: one object each, put into the scene with its
+// tile and taken out again, so whether it's drawn can be read from its parents
+// (zizkovTower.ts shows a stand-in for the TV tower while it isn't).
+export const loadedLandmarks = new Map<string, THREE.Group>();
 
 // Set only on a successfully loaded custom model. A failed download falls
 // back to the survey mesh and its original mapped passages.

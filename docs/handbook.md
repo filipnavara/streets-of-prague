@@ -2601,6 +2601,11 @@ record the measurements, merge decisions and pending landmark asset activation.
   Žižkovský tunel's north portal is a custom model too, built from code (no photographs
   on it): `uv run --project pipeline python assets/zizkov-portal/build.py` writes
   `public/zizkov-portal.glb`. Scenario `zizkov-portal`.
+  The Žižkov TV tower (`src/zizkovTower.ts`) stays on the skyline beyond the streets that
+  are drawn: while its tile isn't, a second copy of `city-landmarks/zizkov.glb` stands in,
+  faded by the haze of the distance. At night both are floodlit (blue feet, red pods,
+  lit mast, red lamps), and from dusk to midnight the blue laser rises from a shaft top
+  beside the mast, ending in a glow on the cloud base that grows and drops with the cloud.
   The Pražský Semmering's lower viaduct in Hlubočepy is built from code the same way
   (`assets/semmering-viaduct/build.py` writes `public/semmering-viaduct.glb` and its
   `placement.json`): the stone arches, piers and steel span under the map's deck, from
