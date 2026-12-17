@@ -53,7 +53,7 @@ function print(rear: boolean) {
 }
 
 export function rentalSign(side: number, rear: boolean) {
-  const geometry = new T.PlaneGeometry(rear ? .79 : 2.45,rear ? .99 : 1.03);
+  const geometry = new T.PlaneGeometry(rear ? .79 : 2.45,rear ? .99 : .94);
   if (rear) {
     // Split the lettering at the latch so each half travels with its door.
     const uv = geometry.attributes.uv;
@@ -67,7 +67,7 @@ export function rentalSign(side: number, rear: boolean) {
   } else {
     sign.rotation.y = side<0 ? Math.PI : 0;
     sign.rotateX(side*.05);
-    sign.position.set(-1.19,1.665,side*.985);
+    sign.position.set(-1.19,1.716,side*.985);
   }
   return sign;
 }
