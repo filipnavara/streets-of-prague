@@ -804,3 +804,45 @@ Meziškolská drive started just 9 cm from the right kerb. Its peak lift
 varied from 61.9 to 111.5 cm in two runs. Centring reduced it to 0.45 cm
 in both, with identical terrain samples. The original failure remains
 recorded. Existing imagery and coverage limitations still apply.
+
+## Roadside visual regression
+
+The [roadside rendering pass](terrain-v2.md#roadside-rendering-checkpoint)
+reused the five sparse overlays from the narrow-fork run. Across all
+160 automatic routes, all 324,466 grid samples matched exactly, including
+the coordinates, heights and deck availability. All intermediate strips
+also matched. The full-width pass count remained 98. The comparison
+covers sampled lines and cannot establish that every mesh is watertight.
+
+| Primary run | Previous | Roadside pass |
+| --- | ---: | ---: |
+| Mapped drive | 159/160 | 158/160 |
+| Centre drive with nine mapped fallbacks | 160/160 | 159/160 |
+
+Keep the primary counts separate from these three fresh-browser repeats
+with collision recording.
+
+- Meziškolská failed the mapped drive every time, with wall contacts on
+  all three repeats. Every centred run passed.
+- Nebušická timed out on its first mapped drive with a maximum deviation
+  of 0.1 m. All six repeat drives passed. The cause remains unverified.
+- Zálužská failed the primary centre drive on a 20.8 cm vertical second
+  difference. All three centre repeats passed. One mapped repeat failed
+  at the same spot with an 11.5 cm second difference and no recorded
+  collision. About 53 m along the line, the DTM classifies the axis as
+  woodland with disconnected road beside it. Both paths pass within
+  12 cm of the reported peak. The same roughly 12 cm step exists in the
+  earlier grid. Tree cover limits photo verification. Investigate this
+  boundary before treating the outside-only classification as benign.
+
+All seven original scenarios and the holdout suite passed across completed
+runs. Browser network suspension interrupted one batch and the bridge
+edge scenario, and a holdout launch timed out. Resume from the last saved
+batch and rerun interrupted scenarios in a fresh browser. The crossings
+scenario needed three attempts. Sekaninova strayed 3.6 m on the first
+run, then Průmyslová north timed out on the second. Both passed together
+on the third. The tests used the original limits throughout.
+
+TypeScript checking, 184 Node tests and 53 Python tests passed. The
+local comparison is in `screenshots/v2-visual/index.html`, with primary
+results in `results.json` and repeated drives under `repeat/`.
