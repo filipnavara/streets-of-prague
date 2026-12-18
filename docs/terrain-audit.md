@@ -1,0 +1,806 @@
+# Terrain V2 across Prague
+
+We held the fitter and runtime fixed and selected 30 new routes from the
+original Prague graph. The control used the same game with its default map.
+Only the second run mounted the 119-tile V2 overlay.
+
+| Routes (six each) | Control drives | V2 drives | Control scans | V2 scans | V2 passed both |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mapped bridge approaches | 1 | 5 | 0 | 4 | 4 |
+| Junctions | 6 | 5 | 1 | 3 | 3 |
+| Hills | 2 | 6 | 1 | 1 | 1 |
+| Curves | 3 | 6 | 1 | 2 | 2 |
+| Other stretches | 6 | 6 | 1 | 5 | 5 |
+| **All** | **18** | **28** | **4** | **15** | **15** |
+
+The control passed both checks at three locations. V2 retained all three
+and added twelve. Twelve drives went from fail to pass and two went from
+pass to fail. All 60 initial drives arrived. Median peak lift fell from
+2.12 to 0.24 cm. The 90th percentile fell from 7.39 to 1.13 cm. Each map
+had 59,313 height samples. No passing scan became a failure.
+
+## What failed
+
+A second scan widened the strip in half-metre steps from ±1 m. All 30 full
+width measurements reproduced exactly. The first failing width depends on
+whether the failure is a steep grade or a sharp change in grade.
+
+| First breach of the 2.5 cm change-in-rise limit | Sites |
+| --- | --- |
+| Within ±1 m | P15 |
+| Wider than ±1 m, before the final half-metre | P04 at ±2 m, P08 at ±5.5 m, P27 at ±3 m |
+| Only in the final half-metre on either side | P01, P02, P11, P12, P16, P17, P19, P20, P24, P26, P28 |
+| No breach | Other 15 sites |
+
+At ±1 m, P04 and P24 failed only on rise, about 6.55 cm over half a metre.
+That can be a steady hill. The original pass criteria are unchanged.
+The strongest recurring signal is near the sides of the mapped carriageway.
+Inspect pavement coverage and the transition to kerbs before attributing
+every scan failure to the longitudinal road fit.
+
+- **Repeatable bridge landing defect.** At P15 Lidická the pedestrian view
+  shows a jagged transverse lip at the tram tracks. The sharpest longitudinal
+  change in rise was 32.61 cm on the centreline, 41.45 m into the scan.
+  Lift was 1.05 and 0.89 cm on the two control runs, 16.97 and 21.32 cm
+  with V2. The coarser 3 m centre profile alone misses the lip.
+- **Borderline ride at a junction.** At P04 Nad Havlem the ride kink rose
+  from 4.75 to 6.63 cm. The repeat measured 4.69 and 5.60 cm. Both V2
+  scans still failed. The patch of contrasting paving appears in both
+  versions and does not by itself explain the ride.
+- **Pavement coverage.** At P11 K Chaloupkám a pole appears in the road
+  where the control shows pavement. At P19 Nad Želivkou, P24 Litošická
+  and P26 Květová, asphalt covers part of the former pavement. These are
+  visible differences even where the car stays smooth.
+- **Bridge detail.** At P07 Bavorská the folded approach disappears but
+  a square pavement end remains. At P08 Radlická the wall across the road
+  disappears and lift drops from 67.01 to 0.29 cm. The scan still finds
+  a 29.08 cm transverse change in rise. At P18 Černokostelecká the lane
+  join improves but fewer barriers are visible. Check roadside detail
+  separately from smoothness.
+
+These categories can overlap. The original paired runs determine the totals.
+The two repeat pairs only test reproducibility. Moving actors, parking,
+vegetation and roof differences limit pixel comparisons.
+
+## Crossing evidence
+
+All 30 locations had IPR photo mesh coverage. The mesh was also a fitting
+input, so it is a visual reference rather than independent validation.
+The road graph and exposed approaches support Bavorská over Rozvadovská
+spojka, Radlická over rail, Lidická over Hořejší nábřeží, and
+Černokostelecká over Jižní spojka and a slip road. Dobříšská climbs beside
+the rail yard. Its farther crossings above tracks and a path extend beyond
+this drive. At P05 Türkova the graph indicates a bridge but neither the
+relief nor bare-earth heights resolve a lower crossing. Its order remains
+**unverified**. Hidden under-deck details also remain unverified. No
+grade-separated crossing was identified along the other 24 sampled lines.
+
+## How to repeat the comparison
+
+Use the [same prerequisites as the fitter](terrain-v2.md), Node with
+TypeScript stripping, and a running dev server. Use a fresh directory for
+each experiment. The runner resumes completed batches in that directory.
+
+```sh
+out=$(mktemp -d)
+cache="$out/cache"
+uv run --project pipeline python pipeline/terrain_audit.py "$out"
+uv run --project pipeline python pipeline/terrain_v2.py "$out/overlay" --regions "$out/regions.json" --cache "$cache"
+node scripts/terrain-audit.mjs "$out"
+node scripts/terrain-audit.mjs "$out" "$out/overlay"
+node scripts/terrain-audit.mjs "$out" "$out/overlay" --widths
+uv run --project pipeline python pipeline/terrain_audit_report.py "$out" --cache "$cache"
+```
+
+Open `index.html` in the output directory. The report pairs top-down and
+1.6 m eye-level views with IPR Praha photo mesh relief. The optional
+`review.json` maps route IDs to human observations. The raw scans, drives,
+camera positions, centre profiles and classifications are in `results.json`.
+For a repeat drive, put a subset of `routes.json` in a new directory and
+run the two drive commands with that directory and the original overlay.
+
+The selector assigns one route per point on a 6 × 5 grid, within 1 km.
+It minimises total distance with a 100 m penalty for unnamed roads while
+balancing the five groups. It excludes edges entering the earlier ten
+windows plus 80 m. Each route covers 42 m either side of the test point.
+Hills have at least 4% net ground slope. Curves have at least 20° heading
+range after hills are selected. Tunnels, very sharp turns and roads narrower
+than 3.5 m are excluded. This is a balanced stress test. Its pass rates
+cannot estimate the fraction of all Prague streets that are smooth.
+
+The existing approach test steers a sedan at a target of 40 km/h. It requires
+arrival, deviation below 3.5 m, lift below 6 cm, a change in vertical travel
+below 6 cm across successive sixth-second intervals and a change of grade
+below 0.01 per metre. The separate surface test uses approximately 0.5 m
+spacing, prefers the mapped deck where available and otherwise samples
+ground. It requires less than 6 cm rise per step and less than 2.5 cm change
+in rise along and across the road. The strip stops about 0.75–1 m inside the
+mapped road edge. It can miss kerbs and can include paving if mapped widths
+disagree with rendered widths. A passing drive only samples one path.
+
+## Comparing two fitted versions
+
+Keep the previous output folder with its overlay, measurements and images.
+Use the same built map, survey cache and routes. Start a fresh output folder.
+The current runner saves intermediate strip widths with each drive. The
+separate `--widths` command remains available for an independent rescan.
+
+```sh
+next=$(mktemp -d)
+cp "$out/routes.json" "$out/regions.json" "$next/"
+cp -R "$out/fitted" "$next/control"
+uv run --project pipeline python pipeline/terrain_v2.py "$next/overlay" --regions "$next/regions.json" --cache "$cache"
+node scripts/terrain-audit.mjs "$next" "$next/overlay"
+uv run --project pipeline python pipeline/terrain_audit_report.py "$next" --cache "$cache" --previous "$out"
+```
+
+The report measures the extra asphalt covering original pavement polygons
+within 3 m of either side of the scanned strip. It excludes places already
+mapped as both asphalt and pavement. This measures a change in material
+coverage. It does not determine the true kerb position or the usable width
+of a footway. The original scan widths and pass criteria stay fixed even
+when they extend over a restored kerb.
+
+## Second pass on the same 30 sites
+
+The comparison uses the previous V2 run as the control. We kept the
+routes, scan widths, 59,313 samples and pass limits fixed. We repeated
+affected drives as the fit and bridge sampler changed. These sites are now
+regression cases and cannot tell us how often the next unseen road will pass.
+
+| Measure | Previous V2 | Revised V2 |
+| --- | ---: | ---: |
+| Drive passes | 28 | 30 |
+| Full-width scan passes | 15 | 16 |
+| Median peak lift | 0.24 cm | 0.14 cm |
+| 90th percentile peak lift | 1.13 cm | 0.53 cm |
+| Worst peak lift | 16.97 cm | 1.54 cm |
+| New asphalt over mapped pavement | 685.2 m² | 131.8 m² |
+
+At Lidická the transverse lip across the tram tracks disappeared. The worst
+longitudinal change in rise fell from 32.61 to 0.10 cm. Peak lift was 0.12 cm.
+The approach and deck still differ in brightness. A separate 46 m drive on
+Hořejší nábřeží underneath passed with 0.20 cm lift. This extra drive used
+approximately 3.3 m waypoint spacing and is outside the paired figures.
+At Nad Havlem the ride kink fell from 6.63 to 3.72 cm, but the road edges
+still fail the scan.
+
+At K Chaloupkám the pole stands on pavement again. Bavorská still has a
+square kerb end. All six bridge windows passed the deck regression check.
+A 2.23 m footway join discrepancy remains at the other end of Palackého
+most outside the driven section. The lower crossing at Türkova remains
+unverified. Across four checked tiles the area of paved triangles whose
+centres lay more than 30 cm from the ground fell from 12.5 to 11.1 m².
+
+Fourteen full-width scans still fail. Only Nad Havlem and Litošická fail
+within ±1 m, both on steepness alone. Wider scans include restored kerbs
+in some places. The 90th percentile transverse change in rise actually
+increased from 9.79 to 11.72 cm. Compare each failing sample with the
+surveyed kerb and the usable carriageway before smoothing those edges.
+
+The separate regression runs covered the Strahov portals, the crossings,
+the station garage and the lane grids. The final Mozartova lane grid
+measured 1.90 cm against a 2.5 cm change-in-rise limit. All three separate
+holdout grids passed. Two of six holdout drives still failed. Dobrovolského
+reached 10.62 cm lift with the original waypoints and passed with denser
+ones. On 5. května the original drive passed, but the 4 m waypoint run
+strayed 3.7 m against a 3.5 m limit.
+
+## Surveyed carriageway audit
+
+The third run kept the second pass terrain, route geometry, starting lines,
+camera settings and limits. It reproduced every full-width peak exactly over
+59,313 samples. The same 14 strips failed and all 30 fresh drives passed.
+
+The independent boundary comes from the original IPR DTM ZPS set 2 road
+polygons, before smoothing or filling. On each scan row, intersect a normal
+with the road containing the axis. Take the first exit on each side. Do not
+cross an island or extend into a parking bay. The two distances in
+`kerbs.json` are left and right in metres. A null edge means no established
+boundary within the search, which extends 8 m beyond the original strip.
+The scan never expands past the old grid. It cannot certify unsampled lanes.
+
+Use the sampled road level. A continuous surveyed approach connected to
+the surveyed deck can change levels at a different station from the game.
+Align the mask to that first span only if it overlaps the game deck. Keep
+the original game heights, including at the join. Where a span has no
+survey support, retain the original result and flag unsupported failures.
+For example, only 1,596 of 3,230 samples on Dobříšská have matching road
+coverage. The lower crossing at Türkova remains unverified.
+
+47,767 samples fall on connected surveyed road. Require the complete
+two-point rise or three-point change in rise to lie on that road, including
+the line between points. Of 6,086 overlapping failed comparisons, 5,191
+include mapped non-road surfaces, 822 remain on the road and 73 have
+insufficient evidence. All 73 are on Litošická. Comparisons are not
+independent defects.
+
+| Outcome | Sites | Interpretation |
+| --- | --- | --- |
+| Outside only | Werichova, Na Výsluní, Nad Želivkou | All failures touch mapped pavement, parking or greenery. |
+| Kerb zone | Koterovská, K Chaloupkám, Milešovská, Pražákovská, Květová, K Bohnicím, Vršní | Every remaining failed comparison reaches within 14 cm of the surveyed edge. Keep these seven red for kerb and surface alignment. |
+| Interior grade | Nad Havlem, Litošická | At least 50 cm inside, peak rises are 7.06 and 6.51 cm per roughly half metre. Neither interior change in rise exceeds 2.5 cm. |
+| Interior kink | Radlická, Sklářská | Sharp longitudinal changes survive well inside the surveyed road. |
+
+The 50 cm inset is a sensitivity test at one grid interval. It never replaces
+the strict road result. Eleven sites still fail within the measured boundary.
+The same two interior kinks remain if the diagnostic inset is reduced to 15 cm.
+
+- **Radlická, P08.** On the approach over the railway, the game deck begins
+  about 8 m earlier than the surveyed span. The two offending lines are
+  5.5 and 6 m right of the axis. The larger change is 3.29 cm at
+  50.0555032, 14.3729778, with 67 cm minimum clearance. The other is 2.89 cm
+  with 1.17 m clearance. The IPR relief rises more gradually there.
+- **Sklářská, P12.** At 50.0564919, 14.5369701, 3 m left of the axis, one
+  2.94 cm change survives with 1.19 m clearance. The corresponding photo
+  mesh profile is smoother. Check the lateral extent before changing the fit.
+- **Grades and alignment.** Litošická's median rise near the centre over
+  the steep rows is 6.14 cm in the game and 6.08 cm in the photo mesh.
+  Vegetation obscures parts of Nad Havlem. The surveyed polygons put 36
+  axis samples on greenery there and 24 on pavement on Litošická. Treat
+  those conflicts as unresolved. A smooth grade alone is weak evidence
+  for flattening either hill.
+
+To repeat, use the same fitted overlay and mesh cache as the second pass,
+a running scene server and local DTM district packages in
+`pipeline/.cache/dtm/ZPS_OPL`. The output includes an offline gallery
+with hoverable sample rows and the exact coordinates of failed comparisons
+in the JSON file. The report checks route identity and the original pass
+flags against the previous run.
+
+```sh
+audit=$(mktemp -d)
+cp "$next/routes.json" "$next/regions.json" "$audit/"
+node scripts/terrain-audit.mjs "$audit" "$next/overlay" --grid
+uv run --project pipeline python pipeline/terrain_kerbs.py "$audit" --previous "$next" --cache "$cache"
+```
+
+## Separating the road profile from the kerb
+
+The follow-up used the same 30 routes, fitted tiles and game camera views.
+It kept the 6 cm rise and 2.5 cm change-in-rise limits. The middle run
+replayed the full grid with the profile change alone. The final run repeated
+the drives and images with the kerb change enabled. The report checks
+coordinates and sampled levels for every point in all three grids.
+
+### Fitted road profiles
+
+A wheel near a segment end was penalised twice for its distance beyond
+that end. The segment distance already includes this longitudinal component.
+Adding a second penalty made the weighting switch rapidly at two-metre
+stations. At Radlická the road bends at the landing. At Sklářská a narrow
+branch diverges from a wider road. Both arrangements put the outer wheel
+track near several segments with different grades and crossfalls.
+
+Separate the longitudinal and lateral distances. Only widen the lateral
+weighting on a wide road. Where a deck plane is also projected onto the
+ground, average the same planes on both levels. Apply the longitudinal
+taper to the reach of the projected fit after computing the mean. Retain
+the independent height gate for an underlying road. Removing the taper
+entirely regressed footways in two bridge windows. With it restored on
+the footprint, all six windows passed the strict bridge comparison.
+
+The longitudinal peak on the connected surveyed road at Radlická fell
+from 3.29 to 1.32 cm. Sklářská fell from 2.94 to 2.32 cm. These figures
+include the outermost valid measurements, without a kerb inset.
+The profile pass alone still left all seven kerb cases.
+
+### Kerb alignment
+
+For the seven cases, the road polygon already covered almost every sample
+in the offending comparisons. The raster was thresholded to whole 25 cm
+cells and clipped to a maximum 12 cm drop before bilinear interpolation.
+A wheel just inside the polygon could therefore ride partway up the ramp
+even though the asphalt mesh stayed at street height.
+
+Terrain V2 tiles now retain fractional coverage through the blur and
+interpolation. Half coverage puts the wheel at street height. A smooth
+ramp occupies the pavement side. Apply the bridge and tunnel fade at the
+actual sample position, independently of coverage. The legacy depth field
+and the road and pavement polygons are unchanged.
+
+| Measure | Before | Profile | Profile and kerbs |
+| --- | ---: | ---: | ---: |
+| Fixed-width grids passing | 16 | 17 | 19 |
+| Sites with failures on the surveyed road | 11 | 9 | 2 |
+| Sites with interior kinks | 2 | 0 | 0 |
+| Sites with failures confined to the kerb zone on the road | 7 | 7 | 0 |
+| Radlická peak longitudinal change in rise | 3.29 cm | 1.32 cm | 1.34 cm |
+| Sklářská peak longitudinal change in rise | 2.94 cm | 2.32 cm | 2.34 cm |
+
+All seven kerb sites now have peak changes in rise below 0.56 cm on the
+connected carriageway in both directions. All 30 final drives passed.
+Maximum lift fell from 1.54 to 1.22 cm. The original wide strip still
+fails at 11 sites. Nine have only off-road failures, including Sklářská.
+
+The 664 remaining failures entirely on surveyed roads are all rises on
+two hills. Peak rise on Nad Havlem increased from 7.65 to 7.97 cm and
+Litošická fell from 7.48 to 6.60 cm. Retain the grade warnings. The
+65 unresolved comparisons on Litošická include 19 transverse checks.
+The survey supported 47,767 of 59,313 samples. P25 has no matched road
+coverage and only its original grid and drive can be assessed. The
+lower crossing at Türkova remains unverified.
+
+To compare three runtime revisions, capture the initial and final runs
+with `--grid`, and the intermediate run with `--grid --widths`. Use the
+same fitted tiles each time. Each directory needs the original routes
+and region list. In the interactive comparison the first table shows
+the final run and the second compares the same road mask at each stage.
+
+```sh
+uv run --project pipeline python pipeline/terrain_kerbs.py "$final" \
+  --previous "$before" --intermediate "$profile" --cache "$cache"
+```
+
+### Additional outer-lane drives
+
+The standard drives aim near the axis. Two extra sedan drives at 40 km/h
+followed points about 4 m apart, 5 m right of the Radlická axis and 2 m
+left of the Sklářská axis. These are separate from the 30 paired runs.
+The initial Radlická edge ride reached 0.01087/m change in grade per
+metre, above the 0.01000/m limit even though the half-metre grid passed.
+
+At a two-arm level transition the fit penalises crossfall at the shared
+node because the lateral axes can point in opposite directions. A banked
+through road could flatten briefly at that node. For arms long enough to
+supply three stations clear of the joint, orient their slopes away from
+the node. Where both show a consistent bank in travel direction, use the
+average at the transition and interpolate back to the fitted bank on
+each side. Leave short arms, turns, opposing banks and junctions with
+more than two arms alone.
+
+Six of the 30 route windows had changed tiles. We drove and rescanned
+all six and retained the other 24 runs. All 30 normal drives still passed,
+as did the two additional edge drives. The final peaks on the surveyed
+road were 0.66 cm at Radlická and 2.29 cm at Sklářská. On the additional
+drives, the maximum change in grade per metre was 0.00210/m and 0.00144/m
+respectively. The car stayed within 0.2 and 0.4 m of the offset routes.
+The classifications in the table are unchanged by this fourth stage.
+To include that stage in the comparison above, set `$final` to the last
+run and supply the earlier kerb pass with `--aligned "$aligned"`.
+
+### Scenario checks
+
+All seven main scenarios had passing results. After rebuilding the
+landing profiles we reran lanes, crossings, approaches, station and
+edges. The Strahov portal and station garage walking checks passed
+in the kerb run. The earlier exit-ramp drive had strayed 2.6 m and
+reached 0.0150/m. The repeat strayed 1 m and reached 0.0018/m.
+The different paths limit how much of that improvement can be
+attributed to the fit.
+
+All three holdout surface scans passed. The same two driving failures
+remained. Dobrovolského recorded 9.35 cm lift with the original
+waypoints, falling to 0.12 cm on the 4 m repeat. On 5. května the
+original drive passed and the 4 m repeat strayed 3.7 m against a
+3.5 m limit.
+
+## Second independent set of 30 routes
+
+Route IDs below belong to this set only. The selector shifted the grid
+0.010° west and 0.006° north and rejected edges entering a 250 m buffer
+around the previous 85 m windows. It kept the original quotas and excluded
+the seven regression windows and three holdouts as before. No driving edge
+was reused. The nearest new route was 527 m from an earlier sampled route.
+The minimum separation within this set was 1.92 km. Selection used the
+source graph before any results were measured.
+
+We compared the default game map with the current V2 overlay in the same
+runtime. Each run used the same 84 m routes, sedan, 40 km/h target, scan
+limits and clear 11 am lighting. We compared the overhead and 1.6 m views
+against IPR Praha photo mesh relief. The mesh also contributes to the fit,
+so it is useful for checking the scene layout but cannot independently
+establish centimetre accuracy.
+
+### Paired results
+
+The table includes one assisted build at P04, detailed below. Counting
+only the 29 sites that built unassisted gives 17 → 29 passing drives and
+6 → 20 passing full-width scans. No passing route became a failure on
+either test. There were 56,861 identical sample positions per map, of
+which 48,995 lay on connected surveyed road. The median peak lift per
+route fell from 1.89 cm to 0.13 cm. The median change in vertical travel
+fell from 5.73 cm to 0.64 cm.
+
+| Six routes per group | Default drives | V2 drives | Default scans | V2 scans |
+| --- | ---: | ---: | ---: | ---: |
+| Bridge approaches | 0 | 6 | 0 | 6 |
+| Junctions | 4 | 6 | 2 | 4 |
+| Hills | 6 | 6 | 2 | 4 |
+| Curves | 4 | 6 | 2 | 4 |
+| Other stretches | 3 | 6 | 0 | 3 |
+| **All** | **17** | **30** | **6** | **21** |
+
+### Nine remaining full-width failures
+
+| Evidence on V2 | Sites | Interpretation |
+| --- | --- | --- |
+| Interior | P20 Horoměřická | 65 transverse failures entirely on surveyed asphalt |
+| Kerb and gaps | P11 Na Slatinách | Six on-road failures within 10 cm of a boundary, four uncertain and 120 outside |
+| Survey gaps | P19 K Šárce | 28 uncertain and 68 outside, none confirmed inside |
+| Outside only | P10 Na květnici, P13 Stochovská, P17 Zvěřinova, P21 Maďarská, P26 Štěpnice, P28 Hovorčovická | Every failing comparison included a mapped exclusion |
+
+The number of sites with any failure on connected road fell from 23
+to two. With 50 cm clearance it fell from 19 to one. The two sites
+without connected survey coverage, P07 Ke Konstruktivě and P25 Akátová,
+passed their original V2 strips and drives. Their kerbs are unverified.
+The survey only checks samples in the original strips. It cannot certify
+an entire road or the area below a deck.
+
+**P20** deserves a closer look. Over about 32 m near the fork the right
+side bends down. At the worst cross section, the heights at 1.5, 2 and
+2.5 m right of centre relative to the centre were +0.60, −0.94 and
+−7.62 cm. The change in rise was 5.13 cm against a 2.5 cm limit.
+The comparison was 1.46 m inside the surveyed boundary and each point
+was on the game's road polygon. At those same three positions the
+default heights were +0.17, +0.22 and +0.28 cm. The default failed
+elsewhere on the route. The route-level pass count hides this local
+regression.
+
+**P11** has the largest on-road change in rise at 20.86 cm near the
+edge. With 50 cm clearance the peak along the road is 0.25 cm. This
+warrants a separate kerb alignment investigation.
+
+### Visual review and crossings
+
+The transverse lips at P03 K Barrandovu and P04 Jižní spojka disappeared.
+The largest remaining visual seam is P23 Spojovací. Two rounded dark
+asphalt ends stop abruptly on a light slab. P22 Vrbenského still pinches
+at a rectangular apron. At P29 Vysočanská the divider changes width
+abruptly and a dash is interrupted. All three pass both numerical tests.
+
+We checked the map graph and IPR relief at all 30 sites. P04 carries
+Jižní spojka above Na strži. P22 carries Vrbenského over the footway and
+Argentinská beyond the end of the drive. P23 passes above Sokolovská
+and its tramway. P29 passes above Liberecká. P03 spans wooded terrain
+with the lower track farther along hidden by vegetation. P24 Kolbenova
+runs across a diagonal cutting beside the tramway. The lower track at
+P03 and use of the cutting at P24 remain unverified. The other 24 samples
+had no identified grade-separated crossing on their test lines.
+
+### Additional driving checks
+
+We repeated all six bridges plus P05, P09, P11 and P19. All ten failed
+again on the default map and passed again on V2. The grids reproduced
+exactly on each map. At K Barrandovu peak lift was 29.0 and 29.8 cm on
+the default map versus 0.46 and 1.13 cm on V2. At Jižní spojka it was
+20.36 and 20.37 cm versus 0.11 and 0.06 cm with the adapter.
+
+Three more V2 drives followed P20 through rows 56–160 of the scan at
+4 m waypoint spacing. Starting on the requested line, the sedan passed
+at the centre and at 2 and 2.5 m right. It strayed at most 0.4 m. Peak
+change in vertical travel was 0.74, 0.92 and 1.63 cm respectively. These
+drives ran along the depression. Crossing it laterally remains untested.
+
+### Build failure and control check
+
+The unmodified builder stopped on P04 Jižní spojka. Offsetting the lane
+guide produced a multipart line. The code both assembles the solid paint
+and cuts the dashes assuming a single line. P04 alone reproduced the
+exception. The other 29 windows built successfully together.
+
+For the comparison we used an audit-only adapter in the evidence bundle.
+It emits each solid piece separately and clips dashes by cumulative distance
+across the pieces, checking the length of every clip. It creates no connector
+across a gap. Only P04 generated multipart markings. Of the 113 tiles in
+the successful 29-site build, 111 matched the corresponding audit tiles
+exactly after JSON parsing. The other two differed in polygon representation
+with 0 m² symmetric difference for road and pavement. Treat P04 as a build
+failure with a separate assisted result. The production pipeline is unchanged.
+
+### Reproduce this sample
+
+The first command recreates the previous selection without building it.
+Use the same source map and local survey data as above. The paired report
+checks starting poses, camera positions and scan coordinates. Add a
+`review.json` keyed by route ID to include observations in the gallery.
+
+```sh
+previous=$(mktemp -d)
+out=$(mktemp -d)
+uv run --project pipeline python pipeline/terrain_audit.py "$previous"
+uv run --project pipeline python pipeline/terrain_audit.py "$out" --exclude "$previous"
+# Copy build_audit.py from the evidence bundle into $out first.
+PYTHONPATH=pipeline uv run --project pipeline python "$out/build_audit.py"
+node scripts/terrain-audit.mjs "$out" --grid
+node scripts/terrain-audit.mjs "$out" "$out/overlay" --grid
+uv run --project pipeline python pipeline/terrain_audit_report.py "$out" --cache "$out/cache" --survey
+```
+
+Open `index.html` for the paired images and `kerbs.html` for surveyed
+cross sections. The coloured grid shows V2. The table compares both maps.
+
+## Split markings and neighbouring hillside streets
+
+V2 still uses the original graph and survey windows. No site IDs or
+coordinates enter these decisions.
+
+A parallel offset can split into several disjoint lines at a tight bend.
+Solid stripes now emit each piece. Dashed stripes carry the same 3 m
+paint and 6 m gap schedule through the cumulative lengths of the pieces.
+A dash crossing a break is split, with no line drawn across the gap.
+For portals only the component beside the mouth can follow its tangent.
+The normal build now completes the second 30-site set including Jižní
+spojka. Its deck and paint data match the previous audit adapter.
+
+At Horoměřická the lower street's extended shoulder reached onto the upper
+street. The runtime also used this enlarged width to weight the adjoining
+planes. Inspecting fitted cross sections reproduced the 5.13 cm transverse
+change in rise even with a constant terrain grid underneath.
+
+The general check compares fitted ground stations across neighbouring
+streets. Their nominal carriageways must be apart, their graph endpoints
+distinct, and the optional shoulder must reach the other road's outer
+sample track. A single nearby station is insufficient. Two consecutive
+stations must see more height separation than the solver's maximum 3.5%
+crossfall can cover. Limit the extension for that edge while keeping
+support through the wider of the two measured kerbs and the nominal
+half-width. This preserves the ordinary transition to the bank. The
+sampler, terrain format and driving thresholds are unchanged.
+
+Applying a narrower weighting to all roads caused a regression at
+Výstavní. Removing the whole shoulder between separate roads got the
+upper route through its scan but raised peak lift on the lower road's
+right track to 6.77 cm. The final fit kept the measured width. On three
+repeats at 2.5 m right of centre on V Šáreckém údolí the sedan lifted
+5.25–5.45 cm, compared with 4.39–4.71 cm before this iteration. These
+are below the 6 cm threshold, with less headroom than before.
+
+On Horoměřická the original three samples at the defect changed from
++0.60, −0.94 and −7.62 cm relative to the centre to +0.74, +0.98
+and +1.20 cm. The largest transverse change over the whole route is now
+2.41 cm near the junction against a 2.5 cm limit. The regular drive and
+three drives along the centre and right tracks passed. An additional
+probe 3.5 m left on the next segment of V Šáreckém údolí strayed about
+4 m and failed on both versions. Its peak was outside the fit window.
+## Bridge asphalt and lane continuity
+
+A routing node can be metres from the end of the slab. The old asphalt
+ribbon ended in a round cap at that node, although the markings followed
+the whole chain. Continue the asphalt onto the adjoining ground section of
+the same chain, clipped to the connected upper footprint. Assemble the
+footprint across tiles first. A separate crossing on the same road receives
+no extension across the gap.
+
+For an undivided road with both measured kerbs beyond the nominal width,
+the span can be split into a central strip and separate footways. Restore
+missing road only where the measured corridor also intersects the mapped
+bridge and connects to the existing span. This runs after fitting the
+ground axes and repairing ground polygons to preserve the road below.
+
+On Spojovací the missing asphalt within the original scan strip on the
+deck fell from 78.9 m² to zero. At Vrbenského the extra width connected
+the central span to the wider approach. The first experiment also moved
+lane guides on Argentinská underneath. The final surface pass leaves
+all ground road polygons and drive axes unchanged. All six fresh bridge
+approaches passed their scans and drives, as did the separate crossing
+scenario including Průmyslová. Small gaps outside the deck remain in the
+ground polygon measurement at Vrbenského (0.28 m²) and Kolbenova
+(0.004 m²). The exact lower use at Kolbenova is still unverified.
+
+### Regression results
+
+We reran both 30-route sets with their original grids and drives. After
+the separate surface pass and last shoulder adjustment we rebuilt all four
+sets of windows and repeated affected checks, retaining the other runs.
+
+| Sample | Drives passing | Full strips passing | Interior kinks |
+| --- | ---: | ---: | ---: |
+| First 30 | 30 | 19 | 0 |
+| Second 30 | 30 | 22 | 0 |
+
+Only the Horoměřická grid differed from the previous V2 results across
+116,174 sample positions. Keep the two steady-grade warnings, incomplete
+survey coverage and the other edge findings above. All seven original
+scenarios passed the grade run. The crossing and edge scenarios also
+passed their respective reruns after the bridge and shoulder changes.
+All three holdout scans passed. The two
+previous holdout driving failures repeated. Dobrovolského recorded 9.13 cm
+lift on the original line and passed at 4 m spacing. The 5. května drive
+passed the original line and strayed 3.7 m at 4 m spacing. The independent
+holdout suite is still red. The original region build also still skips
+a portal whose tunnel profile cannot reach a valid floor.
+
+## Surveyed kerbs at tile corners
+
+Na Slatinách exposed a discontinuity in the height sampler. A grid point
+9 cm inside the surveyed road was 3 cm east and less than 1 cm south of
+a four-tile corner. The road polygon contained it. The tile clamped its
+blur and interpolation to its last cells, which covered mostly pavement.
+At the next sample, the adjoining tile saw asphalt again.
+
+The V2 builder now clips the eight neighbours’ asphalt, setts, tram beds
+and parking to a 50 cm border. The worker draws this coverage into two
+extra cells on each side, one for the blur and one for interpolation.
+The coarser bridge and tunnel fade retains its own origin. Older overlays
+without neighbour data still use their original boundary behaviour.
+No road or pavement outlines, test widths or pass limits changed.
+
+On the problem track 2.5 m left of centre, the height fell 10.43 cm at
+the spike. The peak longitudinal change in rise on connected road fell
+from 20.86 to 0.25 cm. All six on-road and four uncertain failures
+cleared. All 120 remaining failures include a surveyed exclusion.
+The original drive passed in both builds. At 40 km/h on paths sampled
+every 4 m, the centre and both 1.5 m offsets also passed in both builds
+with less than 3 mm of lift. The normal overhead and eye-level views show
+little change. The IPR photo mesh shows a tree-lined surface street here.
+
+To isolate this effect, compare the two independent kerb samplers at
+the same position every 10 cm along a shared tile edge. The browser
+check disables the bridge and tunnel fade and excludes base terrain.
+It rebuilds the earlier sampler from the same road polygons.
+
+```sh
+node scripts/check-kerb-seams.mjs "$fresh/overlay" "$kerbs/overlay" "$regions/overlay" "$holdouts/overlay"
+```
+
+| Overlay | Shared edges | Differences over 2.5 cm before | After | Largest after |
+| --- | ---: | ---: | ---: | ---: |
+| First 30 | 114 | 2,742 | 0 | 1.11 cm |
+| Second 30 | 113 | 2,671 | 0 | 1.56 cm |
+| Original regions | 66 | 2,105 | 0 | 1.36 cm |
+| Holdouts | 22 | 904 | 0 | 1.33 cm |
+
+The 787,815 comparisons include shared endpoints and repeated map areas
+across overlays. A comparison is a sample, not a separate road defect.
+
+### Replaying both route sets
+
+All 60 drives passed. The two fixed-width grids still passed on 19 and
+22 routes respectively. Of the 19 red strips, 16 have failures only
+outside the connected road, two have sustained steep grades and K Šárce
+has incomplete coverage at the failures. Three other routes passed their
+grids without connected survey coverage and remain unverified.
+
+Only 20 of 116,174 sample heights changed. The builder emitted identical
+tile data apart from the new neighbour polygons across 304 sparse tiles.
+
+| Route | Changed samples | Largest absolute change | Survey at changed points |
+| --- | ---: | ---: | --- |
+| Na Slatinách | 8 | 10.43 cm | One road, two unknown, five garden |
+| Vršní | 5 | 4.42 cm | Pavement |
+| Nad Želivkou | 3 | 0.55 cm | Pavement |
+| Sklářská | 1 | 0.11 cm | Green verge |
+| Nad Havlem | 3 | 0.09 cm | Green verge |
+
+The comparison count outside the surveyed road increased by one on
+Sklářská and decreased by four on Vršní. The peak change in rise on the
+road stayed the same on all four streets besides Na Slatinách. The largest
+increase in suspension lift among these drives was on Vršní, from 0.55 to
+2.75 mm. These runs do not establish a general ride improvement.
+
+The IPR relief and game views show surface streets at the changed
+locations. Tree cover obscures part of the junction at Nad Havlem.
+Reviewing the overhead and eye-level pairs revealed no new visible break.
+
+Six of the seven original scenarios passed together. In the last one
+the Mozartova exit-ramp drive missed the exit and strayed 47.3 m. The
+whole edge scenario passed in a fresh browser. Three additional ramp
+runs per build stayed within 1 m of the route and passed. The two
+builds returned identical heights at all 7,225 positions across a
+12 m strip. The cause of the intermittent departure remains unverified.
+
+All three holdout scans passed. The same two drives failed. Dobrovolského
+reached 9.34 cm lift on the original path. At 4 m spacing the car on
+5. května strayed 3.7 m. Both passed on the alternate path.
+The unsupported tunnel portal noted above was still skipped.
+
+## Driving the same line at different waypoint spacings
+
+The two recurring holdout failures had different causes in the shared
+scene driver. We kept the fitted map, sedan, 40 km/h target, route lines,
+sampling cadence and acceptance limits fixed. The following measurements
+come from instrumented replays. Small differences between runs are normal.
+
+**Dobrovolského.** The line enters a bend with three short segments, then
+runs straight for 112.35 m. Once the last vertex of the bend was within
+9 m, the driver aimed at the far end of that straight. The car centre
+missed the line by 3.01 m. Comparing tyre coordinates at 6 Hz with the IPR
+polygons placed 30 of 292 samples on pavement, as far as 94 cm outside
+the road. Two tyres were on the pavement at peak lift. The car really did
+climb the kerb. The IPR photo mesh shows a surface street by the sports
+ground.
+
+**5. května.** The IPR mesh and the game show the main road crossing
+above Na Veselí. The game reports 5.46 m between levels at the check.
+Subdividing the approach to a maximum interval of 4 m yielded many
+2 m segments. The deviation check started three segments behind the
+steering target. At one sample the first segment it considered began
+12 m into the route, while the car was only 8.32 m along it. This gave
+3.69 m of apparent deviation. Independently projecting the recorded
+positions onto the whole polyline gave a peak of 3.04 cm.
+
+The driver now projects the car onto the local polyline within 9 m along
+the route either side of its previous position. This keeps later crossings
+out of the search. It measures deviation at that projection and aims 9 m
+ahead along the line, interpolating inside long segments. The 6 m arrival
+radius is unchanged. This affects scenarios using `t.follow`. It changes
+neither player controls nor traffic or vehicle physics.
+
+| Instrumented drive | Peak lateral distance before → after | Peak lift before → after |
+| --- | ---: | ---: |
+| Dobrovolského, original | 3.01 → 0.97 m | 9.83 → 0.11 cm |
+| Dobrovolského, 4 m | 1.27 → 0.97 m | 0.12 → 0.12 cm |
+| 5. května, original | 2.85 → 3.19 cm | 0.20 → 0.20 cm |
+| 5. května, 4 m | 3.04 → 3.29 cm | 0.17 → 0.16 cm |
+
+Distances here use the recorded car centres and the entire line in both
+runs. After the change all 284 wheel positions on each Dobrovolského run
+fell on surveyed road. The uninstrumented holdout scenario passed all
+three surface scans, the crossing check and all six drives. Use
+`node --test scripts/test-follow-route.mjs` to check spacing, real
+departures, return legs, repeated points and arrival independently.
+
+All seven original scenarios passed together, including the Mozartova
+exit ramp. Both Prague samples passed all 60 drives on the unchanged
+overlays. All 116,174 grid positions and heights matched the kerb run
+exactly. The same 41 full strips passed. The 19 remaining wide-strip
+findings are unchanged. Reported deviations from the earlier driver
+should be remeasured before using them to judge a terrain change.
+
+## Paired drives on surveyed carriageways
+
+Generate a second driving path once from a completed reference run with
+`--grid`. Reuse the resulting file for every map under comparison. The
+first argument is the original route file, the second is a folder of
+measurement batches, and the output must be a new file.
+
+```sh
+pipeline/.venv/bin/python pipeline/terrain_drive_paths.py \
+  "$audit/routes.json" "$audit/fitted" "$paired/routes.json"
+node scripts/terrain-audit.mjs "$paired" "$overlay" --grid
+```
+
+The path generator uses the grid coordinates and deck presence to choose
+the matching IPR DTM carriageway. It ignores fitted heights, scores and
+vehicle telemetry. At each half-metre station it takes the midpoint of
+the connected road section containing the mapped axis. It rejects sudden
+widening into side streets and sections shorter than a car, smooths the
+lateral offsets and returns toward the mapped axis across long gaps.
+`centre.used` counts stations with accepted pairs, before interpolation.
+Zero means the whole drive used the mapped line. Partial coverage is
+common and should be reported separately from full coverage.
+
+The audit still scans and photographs the mapped line. It drives that
+line first and records `mappedDrive` and `mappedStart`, then drives
+`driveLine` and records `drive` and `start`. Files without `driveLine`
+retain the original single drive. Use a fresh results directory after
+changing any path or overlay. Both drives use the same car, target speed
+and thresholds. A centre drive tests the surface and does not model legal
+lane choice in traffic.
+
+## Narrow ground forks and the 160-route regression
+
+At the at-grade fork of Ke Kozím hřbetům and Starosuchdolská, both
+graph edges have a nominal width of 8 m. The kerb distances on the
+descending branch add up to 3.37 m. Its plane influenced the uphill
+road well beyond those kerbs. Reducing the entire contribution exposed
+the base surface on the descending arm and failed a separate drive.
+
+Terrain V2 now reduces the relative weight of a narrow two-way arm at an
+acute ground fork when the nominal width taper missed it. The initial
+weight uses the squared measured to nominal width ratio. It recovers as
+the two axes separate. The optional final RoadGrade field affects only
+the weighted average. Full fitted coverage is preserved on the branch.
+Older profiles default to unit weight.
+
+The worst connected crosswise second difference on Ke Kozím hřbetům
+fell from 2.58 to 1.36 cm at the same 0.5 m sample spacing. The original
+failing triple now measures 1.06 cm. The wider strip still has 445
+outside and 21 uncertain differences. The separate 38 m Starosuchdolská
+strip at ±1 m passed, as did its drive with 2.31 cm peak lift.
+
+All seven original scenarios and the holdout suite passed. The three
+automatic batches retained all 324,466 sample positions and level masks.
+Only Ke Kozím hřbetům and Litošická changed by more than 0.00000001 m.
+The latter changed by at most 0.013 mm. The independent survey classified
+98 strips as clear at full width, 53 as outside only, six as unresolved
+and three as interior grade. No interior kink remained. The interior
+grade findings were Skloněná, Nad Havlem and Litošická.
+
+Of 160 mapped drives, 159 passed. All 59 fully supported, 92 partly
+supported and nine mapped fallback replays passed. The mapped
+Meziškolská drive started just 9 cm from the right kerb. Its peak lift
+varied from 61.9 to 111.5 cm in two runs. Centring reduced it to 0.45 cm
+in both, with identical terrain samples. The original failure remains
+recorded. Existing imagery and coverage limitations still apply.

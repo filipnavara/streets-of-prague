@@ -829,3 +829,118 @@ test('a surveyed tram cut can land inside a continuous track but not across anot
   close(landingHeight(landing, 80, 60, 18.8, 180), 20);
   close(landingHeight(landing, 75, 60, 15, 180), 15);
 });
+
+test('bridge landing spans the kerbs, tapers along the road and leaves the lower street alone', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const profile = [
+    [0, 5, 0, 0, 21000, 0, 4, 0, 21000, 0, 100, 100, 1.2],
+    [0, 5, 4, 0, 21000, 0, 14, 0, 21000, 0, 100, 0, 1.2],
+  ];
+  const sample = withMagistrala((x, y) => y < -3 ? 22 : 29.6, profile, 0, 180);
+  close(sample(3, 5.5), 30);
+  close(sample(3, -4), 22);
+  close(sample(9, 0), 29.8);
+  close(sample(14, 0), 29.6);
+  close(sample(2, 0, 1), 29.6);
+  close(withMagistrala(() => 22, profile, 2, 180)(2, 0), 22);
+});
+
+test('a fitted exit peels away from the shared deck without inheriting the street below', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const deck = [3, 10, 0, 0, 20400, 0, 20, 0, 20400, 0];
+  const exit = [3, 3, 0, 0, 20300, 0, 20, 0, 20300, 0, 0, 100, 4, true];
+  for (const parts of [[deck, exit], [exit, deck]]) {
+    const sample = withMagistrala(() => 17, parts, 3, 180);
+    close(sample(0, 0), 24);
+    close(sample(10, 0), 23.5);
+    close(sample(20, 0), 23);
+    close(sample(20, 7), 24);
+    close(withMagistrala(() => 17, parts, 0, 180)(10, 0), 17);
+  }
+});
+
+test('a portal above another street cannot veto that street or lift it', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const street = [0, 3, 0, 0, 19600, 0, 20, 0, 19600, 0, 100, 100];
+  const portal = [0, 4, 10, -5, 20300, 0, 10, 5, 20300, 0, 100, 100, 2];
+  for (const parts of [[street, portal], [portal, street]]) {
+    close(withMagistrala(() => 15.5, parts, 0, 180)(10, 0), 16);
+  }
+});
+
+test('overlapping abutment and quay planes retain both levels and cover a recessed bank', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const approach = [0, 4, -6, 0, 20000, 0, 0, 0, 20000, 0, 100, 100];
+  const landing = [0, 4, 0, 0, 20000, 0, 6, 0, 20000, 0, 100, 100, 10, false, true];
+  const quay = [0, 4, 3, -6, 19400, 0, 3, 6, 19400, 0, 100, 100];
+  for (const parts of [[approach, landing, quay], [quay, landing, approach]]) {
+    const read = withMagistrala(x => x < -1 ? 20 : 14, parts, 0, 180, x => x >= 0);
+    close(read(-1.5, 0), 20);
+    close(read(-0.2, 0), 20);
+    close(read(0.5, 0), 14);
+    close(read(3, 0), 14);
+    close(read(-0.2, 0, 1), 14);
+  }
+});
+
+test('a tunnel roof uses its own height gate even in a tile with bridges', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const roof = [0, 5, 0, 0, 20600, 0, 10, 0, 20600, 0, 100, 100, 10];
+  const road = [0, 3, 0, 4, 20000, 0, 10, 4, 20000, 0, 100, 100];
+  const read = withMagistrala(() => 22, [roof, road], 0, 180, () => false);
+  assert.ok(read(5, 0) > 25);
+});
+
+function fittedArm(angle, grade, half, roll, level, apron = false) {
+  const station = i => [2*i*Math.cos(angle), 2*i*Math.sin(angle), 20000 + grade*2*i, roll*Math.min(i, 2)];
+  return Array.from({length: 6}, (_, i) =>
+    [level, half, ...station(i), ...station(i+1), 100, 100, ...(apron ? [10, false, true] : [])]);
+}
+
+function checkWheelLine(heights) {
+  for (let i = 1; i < heights.length - 1; i++) {
+    assert.ok(Math.abs(heights[i-1] - 2*heights[i] + heights[i+1]) < .025);
+  }
+}
+
+test('outside wheel line across a banked bend agrees on the deck and projected approach', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const surface = level => withMagistrala(() => 20, [
+    ...fittedArm(0, 6, 8, 17, level, !level),
+    ...fittedArm(Math.PI + .15, -6, 8, -17, level),
+  ], level, 180);
+  const approach = surface(0), deck = surface(1);
+  checkWheelLine(Array.from({length: 17}, (_, i) => {
+    const x = .5*i - 4;
+    close(approach(x, 6), deck(x, 6), 1e-6);
+    return deck(x, 6);
+  }));
+});
+
+test('grade of a narrow uphill branch eases out across the wider through road', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const fork = withMagistrala(() => 20, [
+    ...fittedArm(0, 0, 5, 0, 0),
+    ...fittedArm(.85, 5, 2, 0, 0),
+  ], 0, 180);
+  checkWheelLine(Array.from({length: 20}, (_, i) => fork(.5*i, 3)));
+});
+
+test('the projected approach cannot extend a deck-height lip past its end', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const approach = withMagistrala(() => 19, fittedArm(0, 0, 5, 0, 0, true), 0, 180);
+  close(approach(12, 0), 20);
+  close(approach(13, 0), 19.5);
+  close(approach(14, 0), 19);
+});
+
+test('fork confidence affects competing planes without exposing raw ground', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const main = [0, 4, -5, 0, 20000, 0, 5, 0, 20000, 0, 100, 100];
+  const arm = [0, 4, 0, -5, 19950, 0, 0, 5, 19950, 0, 100, 100, null, false, false, .25];
+  const read = parts => withMagistrala(() => 11, parts, 0, 180)(0, 0);
+  close(read([arm]), 19.5);
+  close(read([main, arm]), 19.9);
+  close(read([arm, main]), 19.9);
+  close(read([main, arm.slice(0, 12)]), 19.75);
+});

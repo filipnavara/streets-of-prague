@@ -115,6 +115,8 @@ export function tunnelInterior(
   // Where another tunnel level runs at this one's height: no wall there (ground.ts).
   shared?: (x: number, y: number) => boolean,
   railway: Point2[][] = [],
+  pedestrian = false,
+  caps?: { start: Point2; end: Point2; half: number }[],
 ) {
   const roof = buffers(), walls = buffers(), axes = frames(lines, box);
   const tracks = new Set(frames(railway, box));
@@ -134,7 +136,8 @@ export function tunnelInterior(
     }
     return guide;
   }
-  const minCover = axes.length ? 2.9 : 3.18;
+  // A shallow foot subway can have 2.2 m headroom below a 50 cm slab.
+  const minCover = pedestrian ? 2.7 : axes.length ? 2.9 : 3.18;
   function slice(x: number, y: number) {
     const a = nearest(x, y), ux = a.dx, uy = a.dy, nx = -uy, ny = ux;
     // Intersect the cross section with the actual tunnel polygon. OSM's road
@@ -194,6 +197,18 @@ export function tunnelInterior(
     }
     const cx = x + offset * nx, cy = y + offset * ny, h = floorAt(x, y), depth = ground(cx, cy) - floorAt(cx, cy);
     const covered = axes.length ? Math.min(a.before + along, a.after + a.length - along) : Infinity;
+    // A fitted roof covers the whole bore, including the outer edge
+    // where the terrain sampler can return the foot of the headwall.
+    // Use one cross section for the wall tops and ceiling at that edge.
+    for (const {start, end, half} of caps ?? []) {
+      const dx = end[0]-start[0], dy = end[1]-start[1], length = Math.hypot(dx,dy);
+      const d = ((x-start[0])*dx + (y-start[1])*dy)/length;
+      const side = ((x-start[0])*dy - (y-start[1])*dx)/length;
+      if (d < -2 || d > length+3 || Math.abs(side) > half+.75) continue;
+      const ceiling = h + tunnelClearance(half*2, .5 + side/(2*half));
+      return { x, y, floor: h, ceiling, along: along + a.x*ux + a.y*uy, across,
+        nx: 0, ny: 0, inside: d+.02 };
+    }
     const clearance = axes.length ? (rail ? railClearance : tunnelClearance)(width, across) :
       Math.max(2.65, Math.min(5.05, depth - .52)) - .14 * (2 * across - 1) ** 2;
     // A mapped centreline can extend into an open ramp. Keep both the crown
@@ -292,7 +307,9 @@ export function tunnelInterior(
             if (r) {
               const base = walls.position.length / 3;
               for (const [p, top] of [[l, false], [r, false], [r, true], [l, true]] as const) {
-                const h = top ? p.ceiling + .025 : p.floor + .01;
+                // Extend the footway lining through the floor. A positive
+                // offset exposes daylight at a sloping entrance.
+                const h = top ? p.ceiling + .025 : p.floor + (pedestrian ? -.05 : .01);
                 walls.position.push(p.x + .025 * nx, h, -p.y - .025 * ny);
                 walls.normal.push(nx, 0, -ny);
                 walls.uv.push(p.along / 4.8, Math.max(0, (h - p.floor) / 5.15));

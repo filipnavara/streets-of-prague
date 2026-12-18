@@ -112,7 +112,7 @@ class Map:
                 levels = np.where(levels <= 100.001, np.nan, levels)
                 up = [k for k, st in enumerate(t["structures"]) if st["level"] > 0]
                 if up:
-                    deck = np.nanmax(levels[up], axis=0) if len(up) > 1 else levels[up[0]]
+                    deck = np.fmax.reduce(levels[up], axis=0) if len(up) > 1 else levels[up[0]]
             self._lattice[(i, j)] = (ground, deck)
         return self._lattice[(i, j)]
 
@@ -220,14 +220,19 @@ def rasterise_top(tris, x0, y0, nx, ny, res, small=4):
     return top, bottom
 
 
-def mesh_raster(m: Map, box, res=PIXEL):
+def mesh_raster(m: Map, box, res=PIXEL, *, cached_only=False):
     """The photomesh over a local box, from above: (x0, y0, top, bottom, vertices per m²)."""
     x0, y0, x1, y1 = box
     to3857 = Transformer.from_crs(m.local, "EPSG:3857", always_xy=True)
     back = Transformer.from_crs("EPSG:3857", m.local, always_xy=True)
     xs, ys = to3857.transform([x0, x1, x0, x1], [y0, y0, y1, y1])
-    nodes = photomesh.nodes_over((min(xs), min(ys), max(xs), max(ys)), MESH_LEVEL)
-    photomesh.fetch_all([f"nodes/{n['id']}/geometries/0" for n in nodes])
+    nodes = photomesh.nodes_over((min(xs), min(ys), max(xs), max(ys)), MESH_LEVEL, cached_only=cached_only)
+    if cached_only:
+        nodes = [n for n in nodes if (photomesh.NODES / f"nodes_{n['id']}_geometries_0").exists()]
+        if not nodes:
+            raise FileNotFoundError("No cached photo mesh in window")
+    else:
+        photomesh.fetch_all([f"nodes/{n['id']}/geometries/0" for n in nodes])
     parts, levels = [], set()
     for n in nodes:
         pos, _ = photomesh.triangles(n)

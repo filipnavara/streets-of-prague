@@ -3,7 +3,7 @@ import { concreteMap, sandstoneMap } from './wallTextures.ts';
 import { LAID_PATTERNS } from './laying.ts';
 import { RIVER_MIRROR, RIVER_MODEL_LAYER } from './mirror.ts';
 import { tunnelFinish, isTunnelFinish } from './tunnelFinish.ts';
-import { PATTERN, patterned, held, DIG, roadRasterEnabled, cutAway } from './shading.ts';
+import { CUTAWAY, PATTERN, patterned, held, DIG, roadRasterEnabled, cutAway } from './shading.ts';
 import type { RoadRaster } from './roadRaster.ts';
 
 // A tile's ground as meshes, from the layers ground.ts worked out (in a tile worker):
@@ -197,8 +197,9 @@ export class Surfaces {
       tunnelRange(g, l.outsideTunnel);
       if (l.depthOnly) {
         const depth = new THREE.Mesh(g, ONE_SIDED_DEPTH);
-        depth.renderOrder = -3001;
-        depth.name = 'deck-end-depth';
+        depth.renderOrder = l.aboveOnly ? l.order : -3001;
+        if (l.aboveOnly) tunnelDepthMesh(depth);
+        depth.name = l.aboveOnly ? 'subway-cover-depth' : 'deck-end-depth';
         this.group.add(depth);
         continue;
       }
@@ -341,8 +342,8 @@ function onceAPixel(m: THREE.Mesh, l: GroundLayer) {
 }
 
 // The WebGPU trial's own version of the soft shading's material (webgpu/soft.ts).
-let softShadeBy: ((opacity: number) => THREE.Material) | null = null;
-export const setSoftShade = (f: (opacity: number) => THREE.Material) => { softShadeBy = f; };
+let softShadeBy: ((opacity: number, deck?: SurfaceTexture) => THREE.Material) | null = null;
+export const setSoftShade = (f: (opacity: number, deck?: SurfaceTexture) => THREE.Material) => { softShadeBy = f; };
 // The same soft dark shading for something that isn't a ground layer (the cars' contact shade), where there is one.
 export const softShade = (opacity: number) => softShadeBy?.(opacity) ?? null;
 
@@ -369,6 +370,28 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   }
   if (l.deck) {
     if (!mask) throw new Error('Deck surface requires a mask');
+    // Keep wear in the deck pass. The ground shade pass ignores depth and
+    // would darken the street below when the bridge is cut away.
+    if (l.shade !== undefined && softShadeBy) return softShadeBy(l.shade, mask);
+    if (l.shade !== undefined) return new THREE.ShaderMaterial({
+      blending: THREE.CustomBlending, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8,
+      uniforms: { opacity: { value: l.shade }, cut: CUTAWAY, deck: { value: mask.texture }, box: { value: mask.box } },
+      vertexShader: `attribute float alpha; varying float strength; varying vec3 world;
+        void main() {
+          strength = alpha;
+          world = (modelMatrix * vec4(position, 1.)).xyz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+        }`,
+      fragmentShader: `uniform float opacity; uniform vec4 cut, box; uniform sampler2D deck;
+        varying float strength; varying vec3 world;
+        void main() {
+          if (world.y > cut.y && distance(world.xz, cut.xz) < cut.w) discard;
+          vec2 uv = (vec2(world.x, -world.z) - box.xy) / (box.zw - box.xy);
+          if (texture2D(deck, uv).r < .5) discard;
+          gl_FragColor = vec4(.08, .07, .06, strength * strength * opacity);
+        }`,
+    });
     const mat = patterned(new THREE.MeshLambertMaterial({ color: l.color, side: l.topOnly ? THREE.FrontSide : THREE.DoubleSide, depthWrite: false }), PATTERN[l.pattern ?? 'flat'], time, null, { mask: l.exact ? null : mask.texture, box: mask.box });
     Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
     return mat;

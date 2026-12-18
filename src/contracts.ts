@@ -111,6 +111,8 @@ export interface TileStructure { level: number; kind: 'bridge' | 'tunnel'; polys
 
 export interface TileJSON extends GroundTileData {
   roadGrades?: import('./magistrala.ts').RoadGrade[];
+  kerbJoins?: Polygons;
+  kerbHalo?: Polygons;
   magistrala?: import('./magistrala.ts').RoadGrade[];
   i: number;
   j: number;
@@ -218,7 +220,7 @@ export interface WorkerJobs {
   };
   sky: SkyJob;
   // The tile's raised kerbs (kerbDrop.ts): its carriageway, and its bridges and tunnels.
-  kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][] };
+  kerbs: { box: Bounds; low: Point2[][][]; joins: Point2[][][]; align?: boolean; halo?: Polygons };
   // A tile's tram stop paint (tramIslands.ts, tramStopPaint.ts): its own streets, and for
   // the halts near it those of the tiles round about too.
   tramPaint: { box: Bounds; pavements: Point2[][][]; roads: Point2[][][]; trams: Point2[][]; crossings: Point2[][];

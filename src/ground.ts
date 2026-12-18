@@ -1,11 +1,10 @@
 import { stairFrame, stairOpening, STAIR_HEADROOM, type StairPortal } from './map/stairPortal.ts';
 import { squareFlight } from './map/stairFit.ts';
 import { crossoverJoint, crossoverTimbers, middleFace, onVinohradyFace, yardSide } from './map/vinohradyCutting.ts';
-import { union } from 'polyclip-ts';
+import { difference, intersection, union } from 'polyclip-ts';
 import { gradeSampler, type RailGrades } from './map/railGrades.ts';
 import { HEAD as RAIL_TOP, PLATFORM, platformGrade, TIE_SPACING, easeRailJog, trackLayout, tieSpan, type Platforms } from './map/railway.ts';
 import { deckForks } from './map/deckFork.ts';
-import { intersection } from 'polyclip-ts';
 import type { BoxPass } from './deck-approach.ts';
 import { cycleBridgeLayers, cycleSpan } from './map/rokytkaBridge.ts';
 import { splitTunnelEarth, tunnelPrisms, TunnelIndex } from './map/tunnelEarth.ts';
@@ -32,6 +31,7 @@ import { PITCH_LOOKS } from './map/pitches.ts';
 import { coverGeometry } from './map/utility.ts';
 import type { UtilityMark } from './map/utility.ts';
 import type { StationTracks } from './stationTracks.ts';
+import { edgeOffset } from './roadside-geometry.ts';
 import { KERB_HEIGHT, KERB_WIDTH, dropAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { type deckStairs, joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
@@ -41,6 +41,7 @@ import { type Carriageway, Survey, besideBeds, carriagewayMiddle, carriagewayWid
 type RailGrade = ReturnType<typeof gradeSampler>;
 
 export interface GroundTileData {
+  corridorPaint?: import('./terrain-banks.ts').TerrainFit['corridorPaint'];
   mapBounds?: Bounds;
   railGrades?: RailGrades;
   tramTips?: TramTip[];
@@ -51,7 +52,7 @@ export interface GroundTileData {
   rails: { kind: string; pts: Point2[]; tunnel?: boolean }[];
   // The stretches of tram track on a bridge, each with its level (pipeline/structures.py,
   // OnLevels), in a tile with bridges; not in older maps.
-  deckRails?: { level: number; pts: Point2[] }[];
+  deckRails?: { level: number; rail?: boolean; pts: Point2[] }[];
   // Railway stretches assigned to bridge levels by OnLevels or the survey overlay.
   bridgeTracks?: { level: number; pts: Point2[] }[];
   // The railway beyond the tile's edge, where a track leaves it on the ground (pipeline/
@@ -100,7 +101,7 @@ export interface TunnelWay { pts: Point2[]; tunnel?: boolean; level?: number; ra
 type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // A bridge or tunnel level of the tile, with its height at a point (NaN off it).
 // (`ballast` and `grass`: a deck on IPR's bridge carries its street's track bed and verges too.)
-export interface DeckSurface { road: Polygons; pavement: Polygons; ballast?: Polygons; grass?: Polygons }
+export interface DeckSurface { continuation?: [string, string]; paint?: Point2[][]; road: Polygons; pavement: Polygons; ballast?: Polygons; grass?: Polygons }
 export interface GroundLevel { level: number; kind: 'bridge' | 'tunnel'; polys: Polygons; height: HeightAt; deckSurface?: DeckSurface; roads?: boolean }
 type GroundGeometry = GroundLayer['geometry'];
 
@@ -268,7 +269,7 @@ const kerbRibbon = (lines: Point2[][], width: number) => surfaceRibbon(lines, [[
 // the face has a second side: seen from the pavement it shows as more of the granite's
 // top, over the strip of gutter the kerb would hide.
 function kerbStones(lines: Point2[][], right: boolean[]): GroundGeometry {
-  if (groundHeight && kerbField) return raisedKerbs(lines, right, groundHeight, (x,y) => kerbDepth(x,y,STREET));
+  if (groundHeight && kerbField) return raisedKerbs(lines, right, groundHeight, (x,y) => kerbDepth(x,y,STREET), !!kerbField.coverage);
   const top = joinRibbons([surfaceRibbon(lines.filter((_, k) => right[k]), [[0, KERB_WIDTH]], false), surfaceRibbon(lines.filter((_, k) => !right[k]), [[-KERB_WIDTH, 0]], false)]);
   return { ...top, kerbAt: arrisDistance(top.position, lines) };
 }
@@ -294,11 +295,14 @@ function kerbSamples(line: Point2[]) {
   return pts;
 }
 
-export function raisedKerbs(lines: Point2[][], right: boolean[], H: (x:number,y:number) => number, depth: (x:number,y:number) => number): GroundGeometry {
+export function raisedKerbs(lines: Point2[][], right: boolean[], H: (x:number,y:number) => number, depth: (x:number,y:number) => number, fitted = false): GroundGeometry {
   const pos: number[] = [], nor: number[] = [], idx: number[] = [], coord: number[] = [], face: number[] = [];
   for (const [k, line] of lines.entries()) {
     const pts = kerbSamples(line);
-    const back = offsetLine(pts, right[k] ? KERB_WIDTH : -KERB_WIDTH);
+    const back = (fitted ? edgeOffset : offsetLine)(pts, right[k] ? KERB_WIDTH : -KERB_WIDTH);
+    // Let the back of the stone meet the pavement on a bank. A vertical
+    // step behind the kerb must not pull the whole cap up the hillside.
+    const rearHeight = fitted ? back.map(([x, y]) => H(x, y)) : null;
     const dx0 = pts[1][0] - pts[0][0], dy0 = pts[1][1] - pts[0][1];
     let along = (pts[0][0] * dx0 + pts[0][1] * dy0) / (Math.hypot(dx0, dy0) || 1); // (as surfaceRibbon counts it: the joints run on down the face)
     for (let j = 0; j < pts.length - 1; j++) {
@@ -309,11 +313,13 @@ export function raisedKerbs(lines: Point2[][], right: boolean[], H: (x:number,y:
       const p = a, q = b, sp = along, sq = along + len;
       along = sq;
       const dp = depth(...p), dq = depth(...q), hp = H(...p), hq = H(...q);
-      // Level across each stone, following the street grade along its length.
       const top = pos.length / 3;
-      for (const [pt, rear, h, s] of [[p,back[j],hp,sp],[q,back[j+1],hq,sq]] as const) {
-        pos.push(pt[0],h,-pt[1], rear[0],h,-rear[1]);
-        nor.push(0,1,0, 0,1,0);
+      for (const [i, h, s] of [[j, hp, sp], [j+1, hq, sq]]) {
+        const pt = pts[i], rear = back[i];
+        const rise = rearHeight ? Math.max(-.04, Math.min(.04, rearHeight[i] - h)) : 0;
+        pos.push(pt[0],h,-pt[1], rear[0],h+rise,-rear[1]);
+        const slope = rise / KERB_WIDTH, up = 1 / Math.hypot(1, slope);
+        for (let k = 0; k < 2; k++) nor.push(nx*slope*up, up, nz*slope*up);
         coord.push(s,s);
         face.push(0,KERB_WIDTH);
       }
@@ -447,6 +453,23 @@ function skirtParts(ringsList: Polygons, width: number, outside: boolean, skip: 
   return { pos, idx, alpha };
 }
 
+// Follow the same exposed sections as the granite. A single midpoint
+// on a long polygon edge can carry a dark stripe across a side street.
+function edgeShade(lines: Point2[][], right: boolean[], from: number, to: number, peak: number): Shading {
+  const pos: number[] = [], alpha: number[] = [], idx: number[] = [];
+  lines.forEach((line, k) => {
+    const sign = right[k] ? 1 : -1;
+    const a = from ? edgeOffset(line, from * sign) : line, b = edgeOffset(line, to * sign);
+    for (let i = 0; i < line.length; i++) {
+      const v = pos.length / 3;
+      pos.push(a[i][0], 0, -a[i][1], b[i][0], 0, -b[i][1]);
+      alpha.push(peak, 0);
+      if (i) idx.push(v-2, v-1, v, v-1, v+1, v);
+    }
+  });
+  return { pos, alpha, idx };
+}
+
 // What traffic leaves on asphalt, as shading to go with the gutters': a dark stripe of oil
 // down the middle of every lane, heavier where cars wait before a junction, and here and
 // there a patch of newer, darker asphalt where the street was dug up: a rectangle laid along
@@ -459,7 +482,8 @@ function skirtParts(ringsList: Polygons, width: number, outside: boolean, skip: 
 const OIL = { half: 0.6, base: 0.62, vary: 0.26, wait: 0.34, queue: 24, step: 4 };
 const PATCH = { every: 46, long: [2, 9], wide: [0.8, 2.6], trench: 0.22, dark: [0.5, 0.74], laneMargin: 0.5 };
 const UNWORN = new Set(['service', 'pedestrian', 'living_street', 'track', 'footway', 'path', 'cycleway', 'steps']);
-function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds): Shading {
+function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds,
+  fitted?: true | [string, string][]): Shading {
   const pos: number[] = [], idx: number[] = [], alpha: number[] = [];
   const rnd = (x: number, y: number, k: number) => { const v = Math.sin(x * 127.1 + y * 311.7 + k * 74.7) * 43758.5453; return v - Math.floor(v); };
   const onBorder = (p: Point2) => Math.min(Math.abs(p[0] - x0), Math.abs(p[0] - x1), Math.abs(p[1] - y0), Math.abs(p[1] - y1)) < 0.05;
@@ -483,6 +507,9 @@ function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds): Shading 
       total += len;
     }
     if (pts.length < 2 || total < 6) continue;
+    // A fitted continuation is split only for rendering. Let the tyre
+    // traces reach the same intensity on either side of the split.
+    const continuous = fitted === true || fitted?.some(([u,v]) => u === e.u && v === e.v);
     const first = junction(e.u, e.pts[0]), last = junction(e.v, e.pts[e.pts.length - 1]);
     // (Lighter traffic leaves less: by how wide the street is.)
     const busy = Math.min(1, 0.55 + W / 16);
@@ -493,8 +520,10 @@ function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds): Shading 
       for (let i = 0; i < pts.length; i++) {
         const wait = Math.max(first ? 1 - at[i] / OIL.queue : 0, last ? 1 - (total - at[i]) / OIL.queue : 0, 0);
         const v = (OIL.base + (rnd(Math.round(mid[i][0]), Math.round(mid[i][1]), 1) - 0.5) * 2 * OIL.vary) * busy + OIL.wait * wait * wait;
+        const fade = continuous ? Math.min(1, at[i]/12, (total-at[i])/12) : 1;
+        const wear = OIL.base*busy + fade*(v-OIL.base*busy);
         pos.push(left[i][0], 0, -left[i][1], mid[i][0], 0, -mid[i][1], right[i][0], 0, -right[i][1]);
-        alpha.push(0, Math.min(0.95, Math.max(0, v)), 0);
+        alpha.push(0, Math.min(0.95, Math.max(0, wear)), 0);
       }
       for (let i = 0; i < pts.length - 1; i++) {
         const a = base + i * 3, b = a + 3;
@@ -522,7 +551,10 @@ function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds): Shading 
         const centre = offsets[Math.min(offsets.length - 1, Math.floor(rnd(seedX, seedY, 100 + k) * offsets.length))];
         side = centre + (rnd(seedX, seedY, 140 + k) - 0.5) * Math.max(0, lane - wide - 2 * PATCH.laneMargin);
       } else side = (rnd(seedX, seedY, 100 + k) - 0.5) * Math.max(0, W - wide - 0.6);
-      if (s + long > total - 3 || wide < 0.5) continue;
+      // Keep synthetic resurfacing rectangles out of the landing transition.
+      // Their straight ends look like a break in the fitted asphalt from above.
+      const margin = continuous ? OIL.queue : 3;
+      if (s < margin || s + long > total - margin || wide < 0.5) continue;
       const v = PATCH.dark[0] + rnd(seedX, seedY, 120 + k) * (PATCH.dark[1] - PATCH.dark[0]);
       // (In pieces along the street, so a patch follows a bend.)
       const pieces = Math.max(1, Math.round(long / 4)), base = pos.length / 3;
@@ -606,6 +638,7 @@ let groundBox: Bounds | null = null;
 let finePoints: Point2[] | undefined;
 let steepCells: ReturnType<typeof steepGround> = null;
 let abutments: Bounds[] | undefined;
+let landingBoxes: Bounds[] | undefined;
 let roadBoxes: Bounds[] | null = null;
 const ROAD_FINE = 2; // m between draped samples in the experimental corridor
 // Set while the water itself is built: all of it lies at the water's level.
@@ -657,7 +690,7 @@ function bender(pos: number[]) {
     const a = of(i), b = of(j), side = sideAt(i), ax = pos[i * 3], ay = -pos[i * 3 + 2], bx = pos[j * 3], by = -pos[j * 3 + 2];
     // A fitted road can turn sharply up a bank within a single triangle.
     // Reuse the cached endpoints and only probe short edges on a slope.
-    if (bank === 'shoulder' && Math.abs(a[0] - b[0]) <= .2) return false;
+    if (bank === 'shoulder' && Math.abs(a[0] - b[0]) <= (kerbField?.coverage ? .04 : .2)) return false;
     // On short edges at steep banks, catch only large errors in the ground
     // itself. Crossings of actual steps are already cut on their outline.
     if (bank === true) {
@@ -668,7 +701,8 @@ function bender(pos: number[]) {
     bent = false;
     for (const t of [0.5, 0.25, 0.75]) {
       const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, h = heights(x, y, side);
-      const tol = deckEdge?.(x, y) ? DECK_TOLERANCE : FLAT_TOLERANCE;
+      const tol = deckEdge?.(x, y) ? DECK_TOLERANCE :
+        kerbField?.coverage && bank === 'shoulder' ? .012 : FLAT_TOLERANCE;
       if (Math.abs(h[0] - (a[0] + (b[0] - a[0]) * t)) > tol || Math.abs(h[1] - (a[1] + (b[1] - a[1]) * t)) > tol
         || Math.abs(h[2] - (a[2] + (b[2] - a[2]) * t)) > tol) { bent = true; break; }
     }
@@ -1118,11 +1152,25 @@ function groundRefinement(pos: number[], raster: RoadRaster | null) {
     const steep = !afloat && steepCells?.near;
     const bankFine = groundMax > 2 ? 2 : 1;
     refine = (i, j, d2) => {
+      // A setback behind the slab can be narrower than the last road
+      // triangles. Split only edges that actually span a steep drop.
+      if (landingBoxes && !afloat && d2 > .125 ** 2 && d2 <= .5 ** 2) {
+        const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
+        for (const [x0, y0, x1, y1] of landingBoxes)
+          if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return bends(i, j, true, .3);
+      }
       // The street and underlying terrain bend together around the wall end.
       // Keep both meshes within half a metre here to avoid exposed wedges.
       if (finePoints && !afloat && d2 > 0.25) {
         const x = (pos[3 * i] + pos[3 * j]) / 2, y = -(pos[3 * i + 2] + pos[3 * j + 2]) / 2;
         for (const [u, v] of finePoints) if ((u - x) ** 2 + (v - y) ** 2 < 3.5 ** 2) return true;
+      }
+      // Fitted shoulders can turn from pavement to a steep bank in
+      // less than a metre. Split short chords only where the actual
+      // surface departs from the triangle, without crossing step labels.
+      if (kerbField?.coverage && !afloat && d2 <= fine2 && d2 > .25 ** 2 && nearRoad(pos, i, j)) {
+        if (d2 <= .5 ** 2) return bends(i, j, true, .025);
+        if (bends(i, j, 'shoulder')) return true;
       }
       if (steep && d2 <= fine2 && d2 > .5 ** 2 && steep((pos[3 * i] + pos[3 * j]) / 2, -(pos[3 * i + 2] + pos[3 * j + 2]) / 2, 2)) {
         return bends(i, j, true, .04);
@@ -1309,6 +1357,12 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     for (const f of tin?.fit?.stairs ?? []) {
       (finePoints ??= []).push([f.x, f.y], [f.x + f.dx * f.length, f.y + f.dy * f.length]);
     }
+    // Refine only where a ground projection meets the real deck.
+    for (const p of tin?.fit?.roadGrades ?? []) if (p[14]) {
+      const r = p[1] + 1;
+      (landingBoxes ??= []).push([Math.min(p[2], p[6]) - r, Math.min(p[3], p[7]) - r,
+        Math.max(p[2], p[6]) + r, Math.max(p[3], p[7]) + r]);
+    }
     steepCells = tin ? steepGround(tin, tin.fit?.grade) : null;
     for (const p of tin?.fit?.landings ?? []) if (p.shortSpan) {
       const w = Math.abs(p.dy) * p.half + 3, h = Math.abs(p.dx) * p.half + 3;
@@ -1341,7 +1395,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     }
     // (Not with the trial's roads drawn from a picture, ?roadraster: they have no outline to step down at.)
     kerbField = height && !rasterRoads ? kerbs : null;
-    try { return build(); } finally { finePoints = undefined; abutments = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
+    try { return build(); } finally { finePoints = undefined; abutments = landingBoxes = undefined; steepCells = null; kerbField = null; groundHeight = sideOf = null; terraceOutlines = []; terraceSides = null; stepIndex = null; groundBox = roadBoxes = null; }
   };
   if (!levels) return { layers: stepped(() => layers(d, { box, formation: !!tin?.fit?.railBed || !!tin?.fit?.boxes?.some(p => !p.level), edges, buildings, parkingZones, kerbPaint, arrows, stopCuts, boxPaint, rasterRoads })), masks: [] };
   let T = height || (() => 0);
@@ -1475,7 +1529,8 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
   const approaches = edges.filter(e => !onDeck(e) && !e.tunnel);
   const aprons = levels.flatMap((l, k) => l.kind === 'bridge' && !l.deckSurface
     ? bridgeAprons(d.roads, paintOn.get(k) ?? [], approaches, T, l.height, (x, y) => on(k, x, y)) : []);
-  const base = aprons.length ? { ...d, roads: { ...d.roads, road: [...(d.roads.road ?? []), ...aprons] } } : d;
+  const base = { ...d, corridorPaint: tin?.fit?.corridorPaint,
+    roads: aprons.length ? { ...d.roads, road: [...(d.roads.road ?? []), ...aprons] } : d.roads };
   const grade = d.railGrades && gradeSampler(d.railGrades,d.ref ?? 0);
   const railJoints = bridgeTracks.some(t => t.level > 0) ? new Map<string, number>() : undefined;
   let lower: GroundLayer[];
@@ -1668,7 +1723,7 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
           return { ...e, pts };
         });
         groundHeight = (x, y) => { const [lift, off] = meet(x, y); return H(x, y) + off + approachLift(x, y) * lift; };
-        upper.push(...deckLayers(ordinary, tramsOn.get(k) || [], streets, l.level, railway.get(l.level), l.deckSurface, !!l.roads, railJoints, grade));
+        upper.push(...deckLayers(ordinary, tramsOn.get(k) || [], streets, l.level, railway.get(l.level), l.deckSurface, !!l.roads, railJoints, grade, box));
         // Keep the ramp as the walking surface. Build the stone treads
         // above its paving, independent of streets or water underneath.
         const flights = d.deckStairs?.flights.filter(s => s.level === l.level);
@@ -1683,15 +1738,23 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
         const floor = portalHeight(H, l.level);
         groundHeight = floor;
         bores.push(...tunnelPrisms(l.polys, floor));
-        upper.push(...tunnelLayers(l.polys, box, masks[k], floor, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H), railway.get(l.level), laidRailway.get(l.level) ?? [], grade, tramsOn.get(k)));
+        const caps = tin?.fit?.tunnelCaps?.filter(c => c.level === l.level);
+        upper.push(...tunnelLayers(l.polys, box, masks[k], floor, T, paintOn.get(k) || [], l.level, sharedBore(l.level, H), railway.get(l.level), laidRailway.get(l.level) ?? [], grade, tramsOn.get(k),
+          tramBores.some(r => r.level === l.level && r.rail),
+          tin?.fit?.roadGrades ? tunnelWays.filter(w => w.level === l.level).map(w => w.pts) : [], caps));
       }
     });
   } finally { groundHeight = null; groundMax = lowerFine; flatMax = lowerFlat; deckEdge = null; }
   // Cut draped triangles that climb the retaining face inside the
   // doorway permanently. Keep the pavement underfoot and roof above.
-  if (tin?.fit?.stairPortals?.length) {
-    const openings = new TunnelIndex(tin.fit.stairPortals.flatMap(p =>
-      tunnelPrisms(stairOpening(p), () => p.floor, .12, STAIR_HEADROOM + .1)));
+  if (tin?.fit?.stairPortals?.length || tin?.fit?.tunnelCaps?.length) {
+    const cuts = (tin.fit.stairPortals ?? []).flatMap(p =>
+      tunnelPrisms(stairOpening(p), () => p.floor, .12, STAIR_HEADROOM + .1));
+    for (const cap of tin.fit.tunnelCaps ?? []) {
+      const bore = levels.find(l => l.level === cap.level);
+      if (bore) cuts.push(...tunnelPrisms([capStrip(cap, .02)], bore.height, .12, 5.1));
+    }
+    const openings = new TunnelIndex(cuts);
     for (const { geometry } of lower) {
       const outside = splitTunnelEarth(geometry, openings);
       if (outside !== undefined) geometry.index = geometry.index.slice(0, outside);
@@ -1715,6 +1778,30 @@ function builtGround(d: GroundTileData, { box, edges = [], tunnelWays = [], buil
     const v = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]) / 4.5;
     panels.uv.push(0, 0, u, 0, u, v, 0, v);
   });
+  // Staggered twin portals expose the side of the central pier. The
+  // earth cut removes its lower half, so continue the concrete frame
+  // along the bore until it intersects the neighbouring headwall.
+  const caps = tin?.fit?.tunnelCaps ?? [];
+  if (panels) for (const cap of caps) for (const other of caps) {
+    if (other === cap) continue;
+    const axis = (c: TunnelCap) => Math.atan2(c.end[1]-c.start[1], c.end[0]-c.start[0]);
+    const a = axis(cap), b = axis(other), dot = Math.cos(a-b);
+    if (dot < .99) continue;
+    const dx = other.start[0]-cap.start[0], dy = other.start[1]-cap.start[1];
+    const side = dx*Math.sin(a)-dy*Math.cos(a);
+    const gap = Math.abs(side)-cap.half-other.half;
+    if (gap < 0 || gap > 2.5) continue;
+    const nx = Math.sign(side)*Math.sin(a), ny = -Math.sign(side)*Math.cos(a);
+    const x = cap.start[0]+nx*cap.half, y = cap.start[1]+ny*cap.half;
+    const depth = ((other.start[0]-x)*Math.cos(b)+(other.start[1]-y)*Math.sin(b))/dot;
+    if (depth <= 0 || depth > 12) continue;
+    const floor = levels.find(l => l.level === cap.level)?.height;
+    if (!floor) continue;
+    const u = x+depth*Math.cos(a), v = y+depth*Math.sin(a);
+    const h = floor(...cap.start), k = floor(u,v);
+    panels.frame.quad([x,h-.2,-y],[u,k-.2,-v],[u,k+5.2,-v],[x,h+5.2,-y],[nx,0,-ny]);
+    panels.uv.push(0,0,depth/6,0,depth/6,1.2,0,1.2);
+  }
   if (panels?.frame.idx.length) {
     const geometry = { ...joined(polygons([]), panels.frame), uv: new Float32Array(panels.uv) };
     lower.push({ order: -1000, geometry, color: COLORS.retainingWall, pattern: 'concrete', blend: null, wall: true });
@@ -2672,7 +2759,7 @@ function coveredShare(piece: Polygons[number], covered: (x: number, y: number) =
   }
   return n ? on / n : 0;
 }
-function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false, railJoints?: Map<string, number>, grade?: RailGrade): GroundLayer[] {
+function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[], level: number, railway: Point2[][] = [], surveyed?: DeckSurface, roads = false, railJoints?: Map<string, number>, grade?: RailGrade, bounds?: Bounds): GroundLayer[] {
   const out: GroundLayer[] = [];
   let order = -599;
   // `exact`: cut to the deck's outline already, so drawn without the level's mask, whose
@@ -2683,7 +2770,9 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     if (geometry.index.length) out.push({ order: o, geometry, color, pattern, blend: null, deck: true, level,
       ...(topOnly ? { topOnly } : {}), ...(exact ? { exact } : {}) });
   };
-  const fork = !surveyed && !trams.length && edges.some(e => e.hw.endsWith('_link'))
+  const continuation = surveyed?.continuation;
+  const through = (e: GroundRoadEdge) => continuation && e.u === continuation[0] && e.v === continuation[1];
+  const fork = (!surveyed || continuation) && !trams.length && edges.some(e => e.hw.endsWith('_link'))
     ? deckForks(edges,onPolygons(polys)) : undefined;
   if (fork) edges = fork.edges;
   const streets = edges.filter((e) => e.pts.length > 1);
@@ -2705,7 +2794,8 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     const sides = streets.map((e) => deckSides(e, trams, onSlab));
     // A divided slab already carries asphalt across its whole width.
     // Avoid overlapping differently triangulated strips at its ends.
-    if (!divided) streets.forEach((e, k) => {
+    if (!divided && (!surveyed?.paint || continuation)) streets.forEach((e, k) => {
+      if (through(e)) return;
       // A straight ribbon has a simple footprint. Clip it against the
       // actual slab so a partial mask cell cannot expose the pale base.
       if (!surveyed && e.pts.length === 2) {
@@ -2731,7 +2821,7 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
     }
     // The kerbs, but not where they'd lie on another street's carriageway: a slip road
     // drawn over the motorway it joins (at Řepy) put its kerbs across the lanes.
-    if (!divided) add(kerbRibbon(streets.flatMap((e, k) => fork?.changed.has(e) ? [] : [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
+    if (!divided && (!surveyed?.paint || continuation)) add(kerbRibbon(streets.flatMap((e, k) => through(e) || fork?.changed.has(e) ? [] : [offsetBy(e.pts, sides[k].map((s) => s[0])), offsetBy(e.pts, sides[k].map((s) => -s[1]))]
       .flatMap((line) => offOtherRoads(line, e, streets))), 0.25), COLORS.kerb, 'graniteKerb');
   } else if (roads) base(COLORS.pavement, 'asphalt');
   else if (railway.length) add(polygons(polys), COLORS.ballast, 'gravel', true);
@@ -2751,6 +2841,16 @@ function deckLayers(polys: Polygons, trams: Point2[][], edges: GroundRoadEdge[],
   if (railway.length) railwayLayers(railway, (g, color, pattern) =>
     add(g, color, pattern, pattern === 'gravel', pattern !== 'gravel'), undefined, railJoints, grade, level);
   if (fork?.bars.length) add(strips(fork.bars,.38,null,true),COLORS.paint,'paint');
+  if (surveyed?.paint) {
+    if (paintRoads && bounds) {
+      const worn = streetWear(edges.map(e => ({ ...e, bridge: false })), bounds, true);
+      const geometry = finish(worn.pos, worn.idx, worn.alpha);
+      if (geometry.index.length) out.push({ order: order++, geometry, shade: WEAR_SHADE, deck: true, level });
+    }
+    if (paintRoads) add(strips(surveyed.paint, .13, null, true), COLORS.paint, 'paint', false, true);
+    if (!continuation) return out;
+    edges = edges.filter(e => !through(e));
+  }
   const { dashed, solid } = roadPaint(edges.map(e => e.divided ? {...e,level} : e), trams);
   add(strips(dashed, 0.13, [3, 6], true), COLORS.paint, 'paint');
   add(strips(solid, 0.13, null, true), COLORS.paint, 'paint');
@@ -3348,6 +3448,17 @@ function tramPortalHeights(tracks: { level: number; pts: Point2[] }[], box: Boun
   };
 }
 
+type TunnelCap = NonNullable<import('./terrain-banks.ts').TerrainFit['tunnelCaps']>[number];
+
+// Signed distances along the covered road, measured from its headwall.
+function capStrip({ start, end, half }: TunnelCap, from: number, to?: number): Point2[][] {
+  const length = Math.hypot(end[0]-start[0], end[1]-start[1]);
+  const dx = (end[0]-start[0])/length, dy = (end[1]-start[1])/length;
+  const corner = (d: number, u: number): Point2 =>
+    [start[0]+d*dx+u*dy, start[1]+d*dy-u*dx];
+  return [[corner(from,-half), corner(from,half), corner(to ?? length,half), corner(to ?? length,-half)]];
+}
+
 // A tunnel level: its floor, the walls along it and its road paint.
 // `shared`: where another tunnel level runs at this one's height, with no wall between.
 const SHARED_BORE = 1.5; // m
@@ -3355,14 +3466,20 @@ const SHARED_REACH = 1; // m
 // `railway`: a railway tunnel's tracks on this level (pipeline/rail_tunnels.py): ballast on
 // its floor, the track on it (`laid`: as it is drawn, underCover's `drawn`).
 function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt, T: HeightAt, edges: GroundRoadEdge[], level: number,
-  shared?: (x: number, y: number) => boolean, railway: Point2[][] = [], laid: Point2[][] = railway, grade?: RailGrade, trams: Point2[][] = []): GroundLayer[] {
+  shared?: (x: number, y: number) => boolean, railway: Point2[][] = [], laid: Point2[][] = railway, grade?: RailGrade, trams: Point2[][] = [], fittedTram = false, footways: Point2[][] = [], caps?: TunnelCap[]): GroundLayer[] {
   const out: GroundLayer[] = [];
   const add = (order: number, geometry: GroundGeometry, color: string, pattern = 'flat') => {
     if (geometry.index.length) out.push({ order, geometry, color, pattern, blend: null, tunnel: true, level });
   };
   const floor = polygons(polys);
   const rails = railway.length > 0 && !edges.some((e) => e.pts.length > 1);
-  add(-700, floor, rails ? COLORS.ballast : COLORS.tunnel, rails ? 'gravel' : 'asphalt');
+  if (caps?.length && !rails) {
+    // The tunnel slab starts before the wall. Keep the exposed part
+    // in the approach asphalt and start the dark floor under the roof.
+    const apron = caps.map(cap => capStrip(cap, -3, .1));
+    add(-700, polygons(intersection(polys, apron)), COLORS.asphalt, 'asphalt');
+    add(-700, polygons(difference(polys, apron)), COLORS.tunnel, 'asphalt');
+  } else add(-700, floor, rails ? COLORS.ballast : COLORS.tunnel, rails ? 'gravel' : 'asphalt');
   // A tram underpass often has a retaining wall on the centre of one
   // track in the terrain, and open air at the outside wall. Carry cover
   // across both tracks so the lining can't end between them.
@@ -3376,7 +3493,20 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
     if (covered.some(([u, v]) => (x - u) ** 2 + (y - v) ** 2 < 30)) return Math.max(h, floor + 4.8);
     return h;
   } : T;
-  const shell = tunnelInterior(polys, floor, [...edges.map(e => e.pts), ...trams], box, cover, H, shared, railway);
+  const pedestrian = !!footways.length && !edges.length && !trams.length && !railway.length;
+  // The coarse depth grid stores the lowest return in a cell. On a
+  // shallow subway it can expose the wall tops through the street.
+  // Follow the fitted surface over just the bore in the overhead pass.
+  if (pedestrian) {
+    const saved = groundHeight, spacing = groundMax;
+    try {
+      groundHeight = (x, y) => T(x, y) - .22;
+      groundMax = .6;
+      out.push({ order: -800, geometry: polygons(polys), depthOnly: true, aboveOnly: true });
+    } finally { groundHeight = saved; groundMax = spacing; }
+  }
+  const shell = tunnelInterior(polys, floor, [...edges.map(e => e.pts), ...trams, ...footways],
+    box, cover, H, shared, railway, pedestrian, caps);
   for (const [geometry, finish] of [[shell.roof, 'soffit'], [shell.walls, 'wall']] as const) {
     if (geometry.index.length) out.push({ order: -695, geometry, tunnel: true, level, tunnelFinish: finish });
   }
@@ -3387,15 +3517,21 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
   // drawn a kerb's height below the terrain and the mesh isn't the terrain to the
   // centimetre, and from inside the lining's soffit (tunnelInterior) is lower still.
   const top = (p: Point2, h: number) => {
-    const t = cover(p[0], p[1]);
-    if (besideTrack(...p)) return Math.min(h + TUNNEL_H, Math.max(h + .2, t + .2));
+    // Keep the fitted portal below the actual ramp, even beside the tracks.
+    const t = (fittedTram ? T : cover)(p[0], p[1]);
+    // Keep the side faces closed on the last riser, where the roof
+    // ends and the cover decreases to zero.
+    if (pedestrian) return Math.max(h, t - Math.min(.5, Math.max(.05, t - h - 2.2)));
+    if (!fittedTram && besideTrack(...p)) return Math.min(h + TUNNEL_H, Math.max(h + .2, t + .2));
     return Math.max(h, Math.min(h + TUNNEL_H, t - .5));
   };
   const side = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) =>
     q.quad([b[0], hb, -b[1]], [a[0], ha, -a[1]], [a[0], top(a, ha), -a[1]], [b[0], top(b, hb), -b[1]], [-ox, 0, oy]);
+  // The mapped way crosses the end face. Interpolating from the two
+  // high corners to its sunken centre would leave a V across the portal.
+  const openings = footways.length ? [...trams, ...footways] : trams;
   const wall = (a: Point2, b: Point2, ha: number, hb: number, ox: number, oy: number) => {
-    // At the end of the slab the lining must leave the track mouths open.
-    if (trams.some(pts => pts.some((p, i) => {
+    if (openings.some(pts => pts.some((p, i) => {
       const q = pts[i + 1];
       if (!q || segDist((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, p, q) > 2.5) return false;
       const dx = q[0] - p[0], dy = q[1] - p[1];
@@ -3413,7 +3549,7 @@ function tunnelLayers(polys: Polygons, box: Bounds, mask: LevelMask, H: HeightAt
     }
   };
   // Continue the retaining wall down to a kerb in the shallow approach.
-  openSides(polys, box, mask, H, cover, wall, undefined, trams.length ? (a, b, ha, hb, ox, oy) => {
+  openSides(polys, box, mask, H, cover, wall, undefined, pedestrian ? wall : trams.length ? (a, b, ha, hb, ox, oy) => {
     if (besideTrack((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) wall(a, b, ha, hb, ox, oy);
   } : undefined);
   add(-699, joined(polygons([]), q), COLORS.tunnelWall, 'concrete');
@@ -3497,7 +3633,9 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
   const kerbs = (): { lines: Point2[][]; right: boolean[]; edged: Polygons; plain: (a: Point2, b: Point2) => boolean } | null => {
     if (typeof OffscreenCanvas === 'undefined') return null;
     const kinds = [R.road || [], R.sett || [], A.parking || []], edged = kinds.flat();
-    const res = 2, w = Math.ceil((x1 - x0) * res) + 2, h = Math.ceil((y1 - y0) * res) + 2;
+    const fitted = !!kerbField?.coverage;
+    const reach = fitted ? KERB_WIDTH : KERB_REACH;
+    const res = fitted ? 4 : 2, w = Math.ceil((x1 - x0) * res) + 2, h = Math.ceil((y1 - y0) * res) + 2;
     const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.fillStyle = '#fff';
@@ -3520,7 +3658,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     const plain = (a: Point2, b: Point2) => {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (!len || cut(a, b)) return true;
-      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, nx = (-dy / len) * KERB_REACH, ny = (dx / len) * KERB_REACH;
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, nx = (-dy / len) * reach, ny = (dx / len) * reach;
       if (formation && railways.some(line => line.some((p,i) => i &&
         segDist(mx,my,line[i-1],p) < RAIL_BED/2+.5))) return true;
       return carriage(mx + nx, my + ny) === carriage(mx - nx, my - ny);
@@ -3530,14 +3668,26 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     const lines: Point2[][] = [], right: boolean[] = [];
     const pavedRight = ([a, b]: Point2[]) => {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
-      return carriage((a[0] + b[0]) / 2 - (dy / len) * KERB_REACH, (a[1] + b[1]) / 2 + (dx / len) * KERB_REACH);
+      return carriage((a[0] + b[0]) / 2 - (dy / len) * reach, (a[1] + b[1]) / 2 + (dx / len) * reach);
     };
-    const keep = (cur: Point2[]) => { if (cur.length > 1) { lines.push(cur); right.push(pavedRight(cur)); } };
+    const keep = (cur: Point2[]) => {
+      if (cur.length < 2) return;
+      // Probe at metre intervals but retain the original straight
+      // chords for draping. The face and asphalt then split in sync.
+      const line = fitted ? cur.filter((p, i) => {
+        if (!i || i === cur.length - 1) return true;
+        const a = cur[i-1], b = cur[i+1];
+        return (p[0]-a[0])*(b[0]-p[0]) + (p[1]-a[1])*(b[1]-p[1]) <= 0 ||
+          Math.abs((p[0]-a[0])*(b[1]-p[1]) - (p[1]-a[1])*(b[0]-p[0])) > 1e-8;
+      }) : cur;
+      lines.push(line);
+      right.push(pavedRight(cur));
+    };
     // (The trams' own bed lies as low as the street: its edges get a kerb's face too.)
     const tramBeds = new Set(R.trambed);
     const tracks = d.rails.filter(r => r.kind === 'tram');
     for (const rings of [...edged, ...tramBeds]) for (const outline of rings) {
-      const ring = !formation ? outline : outline.flatMap(([x,y],i) => {
+      const ring = !formation && !fitted ? outline : outline.flatMap(([x,y],i) => {
         const [u,v] = outline[(i+1)%outline.length];
         const n = Math.max(1,Math.ceil(Math.hypot(u-x,v-y)));
         return Array.from({length:n},(_,k): Point2 => [x+(u-x)*k/n,y+(v-y)*k/n]);
@@ -3661,6 +3811,19 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     // (pipeline/pavements.py): asphalt like the unmapped ground, or Prague's mosaic.
     add(polygons(R.pavement_asphalt || []), COLORS.pavement, 'asphalt');
     mosaic(R.pavement ?? [], 'pavement');
+    if (kerbField?.coverage) {
+      // At a grass bank, finish the back of the pavement with the same
+      // stone and soil course as footpaths. Never run it across asphalt.
+      const walks = [...(R.pavement ?? []), ...(R.pavement_asphalt ?? [])];
+      const green = [...lawns, 'wood', 'dtm_wood', 'garden'].flatMap(k => A[k] ?? []);
+      const blocked = ['road', 'sett', 'dirt', 'path', 'trambed', 'bridge'].flatMap(k => R[k] ?? []);
+      add(pathBorder(walks, green, [...blocked, ...(A.parking ?? []), ...(A.bridge ?? [])], cut), '#b7afa0', 'pathBorder');
+    }
+    if (kerb && kerbField?.coverage) {
+      // Narrow contact band at the joint between granite and paving.
+      const seam = edgeShade(kerb.lines, kerb.right, KERB_WIDTH, KERB_WIDTH + .16, 1);
+      shade(finish(seam.pos, seam.idx, seam.alpha), .26);
+    }
     // A tram's bed on a strip the technical map has as pavement (Patočkova): as high as it,
     // inside its kerbs (pipeline/tram_beds.py).
     add(polygons(R.raised_grass ?? []), COLORS.park, 'lawn');
@@ -3681,7 +3844,10 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     } else add(street(() => polygons(R.road || [])), COLORS.asphalt, 'asphalt');
     // The gutter: what the rain leaves along the kerb darkens the carriageway's edge; then the kerb.
     // (With it, in the same mesh, what traffic leaves on the asphalt: streetWear.)
-    const worn = joinShading([...(kerb ? [skirtParts(kerb.edged, GUTTER_WIDTH, false, kerb.plain, GUTTER_PEAK)] : []), ...(paintRoads ? [streetWear(edges, box)] : [])]);
+    const gutter = kerb && (kerbField?.coverage
+      ? edgeShade(kerb.lines, kerb.right, 0, -GUTTER_WIDTH, GUTTER_PEAK)
+      : skirtParts(kerb.edged, GUTTER_WIDTH, false, kerb.plain, GUTTER_PEAK));
+    const worn = joinShading([...(gutter ? [gutter] : []), ...(paintRoads ? [streetWear(edges, box, d.corridorPaint?.replaced)] : [])]);
     shade(onStreet(() => finish(worn.pos, worn.idx, worn.alpha)), WEAR_SHADE);
     order++; // (the kerb's stones were here; now they go on top of all that lies on the street, below)
     // Where the trams have a bed of their own, what the aerial photographs show it is
@@ -3780,7 +3946,9 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
 
     const markings = junction ? edges.filter(e => !e.oneway ||
       e.pts.some(([x, y]) => Math.hypot(x - junction.x, y - junction.y) > junction.radius + 1.5)) : edges;
-    const { dashed, solid, hatching } = roadPaint(markings, trams, R.road, box, zebraBars, R.trambed ?? []);
+    const automatic = d.corridorPaint ? markings.filter(e =>
+      !d.corridorPaint!.replaced.some(([u,v]) => u === e.u && v === e.v)) : markings;
+    const { dashed, solid, hatching } = roadPaint(automatic, trams, R.road, box, zebraBars, R.trambed ?? []);
     add(onStreet(() => strips(hatching, 0.32, null, true)), COLORS.paint, 'paint');
     if (junction && paintRoads) {
       const ring = (x: number, y: number, r: number, n = 60): Point2[] => Array.from({ length: n + 1 },
@@ -3794,6 +3962,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     const split = medianGuides(markings, dashed, R.road ?? [], box, zebraBars, trams, A.parking ?? [], arrows, solid);
     const keep = (l: Point2[]) => !split.replace.has(l);
     const lines = cutOut([...finishLines(dashed.filter(keep), solid.filter(keep), zebraBars, trams), ...split.guides], stopCuts);
+    if (paintRoads && d.corridorPaint) lines.push(...d.corridorPaint.lines);
     const bays = bayTapers(R.road ?? [], paintRoads ? A.parking ?? [] : [], zebraBars, trams, arrows, lines, box);
     const cycles = cyclePaint(paintRoads ? markings : [], R.road ?? [], A.parking ?? [], zebraBars, trams, arrows, lines, bays.areas, box);
     add(onStreet(() => strips(bays.bars, .3, null, true)), COLORS.paint, 'paint');

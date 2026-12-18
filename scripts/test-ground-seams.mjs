@@ -283,3 +283,26 @@ test('roadside triangles follow a steep shoulder without refining flat streets',
   assert.ok(error(mesh(bank, true)) < error(mesh(bank, false)));
   assert.equal(mesh(() => 0, true).index.length, mesh(() => 0, false).index.length);
 });
+test('fitted landings keep wheel traces but leave repair patches farther down the road', () => {
+  const edges = [{u: 'a', v: 'b', hw: 'primary', oneway: true, width: 10, lanes: 3, pts: [[0, 5], [200, 5]]}];
+  const road = [[[[0, 0], [200, 0], [200, 10], [0, 10]]]];
+  function repairs(fitted) {
+    const corridorPaint = fitted ? {replaced: [['a', 'b']], lines: []} : undefined;
+    const {layers} = groundLayers({roads: {road}, areas: {}, rails: [], corridorPaint},
+      {edges, box: [0, 0, 200, 200], height: () => 0});
+    const {position, alpha, index} = layers.find(l => l.shade).geometry;
+    const patches = [];
+    // The strips fade towards their sides. A repair has constant opacity.
+    for (let i = 0; i < index.length; i += 3) {
+      const [a, b, c] = index.subarray(i, i + 3);
+      if (alpha[a] > 0 && alpha[a] === alpha[b] && alpha[b] === alpha[c]) {
+        patches.push(position[3*a], position[3*b], position[3*c]);
+      }
+    }
+    assert.ok(alpha.some((v, i) => v > 0 && position[3*i] === 0));
+    return patches;
+  }
+  assert.ok(repairs(false).some(x => x < 24 || x > 176));
+  const kept = repairs(true);
+  assert.ok(kept.length > 0 && kept.every(x => x >= 24 && x <= 176));
+});

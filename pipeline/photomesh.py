@@ -81,13 +81,16 @@ def _reaches(n: dict, bounds) -> bool:
     return dx * dx + dy * dy <= r * r
 
 
-def nodes_over(bounds, level: int | None, nid="root"):
+def nodes_over(bounds, level: int | None, nid="root", *, cached_only=False):
     """The nodes whose bounding sphere reaches `bounds` (EPSG:3857): at `level`, or the
     finest there are where the tree stops sooner. Walks the tree a level at a time,
     downloading each level's nodes in parallel."""
     found, todo = [], [nid]
     while todo:
-        fetch_all([f"nodes/{i}" for i in todo])
+        if cached_only:
+            todo = [i for i in todo if (NODES / f"nodes_{i}").exists()]
+        else:
+            fetch_all([f"nodes/{i}" for i in todo])
         nxt = []
         for n in map(node, todo):
             if not _reaches(n, bounds):

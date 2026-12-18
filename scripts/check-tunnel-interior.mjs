@@ -117,3 +117,30 @@ for (let i=0;i<shallowRail.roof.position.length;i+=3) {
   const [x,z,y] = shallowRail.roof.position.subarray(i,i+3);
   assert.ok(z<=ground(x,-y)-.49,'vault stays beneath the surface');
 }
+
+// A sloping garage ramp gets the same lining as other walkable passages.
+// Each four-vertex panel has two lower corners, both below the floor.
+const garage = tunnelInterior(polys, mesh, [[[5, 0], [5, 30]]], [-5, -2, 15, 34],
+  ground, floor, undefined, [], true);
+assertGeometry(garage.walls);
+for (let i = 0; i < garage.walls.position.length; i += 12) {
+  for (const j of [i, i + 3]) {
+    const [x, h, z] = garage.walls.position.subarray(j, j + 3);
+    assert.ok(h < floor(x, -z), 'no daylight below the garage lining');
+  }
+}
+
+// An exact survey cap overrides an ambiguous low sample only in the
+// covered section. The approaching ramp still opens to the sky.
+const capped = tunnelInterior(polys, mesh, [[[5, 0], [5, 30]]], [-5, -2, 15, 34],
+  (x, y) => floor(x, y) + (x < 3 || y < 5 ? 0 : 8), floor, undefined, [], false,
+  [{ start: [5, 5], end: [5, 17], half: 3 }]);
+assertGeometry(capped.roof);
+assertGeometry(capped.walls);
+const edge = [];
+for (let i = 0; i < capped.roof.position.length; i += 3) {
+  const [x, h, z] = capped.roof.position.subarray(i, i + 3);
+  assert.ok(-z >= 4.97, 'no lining across the approach');
+  if (x === 2 && -z >= 5 && -z <= 17 && h - floor(x, -z) > 3.5) edge.push(-z);
+}
+assert.equal(new Set(edge).size, 13);

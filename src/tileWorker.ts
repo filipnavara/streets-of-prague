@@ -458,7 +458,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     const g = levelHeights?.[i];
     return s.level > 0 && g?.level === s.level ? [{ on: onPolygons(s.polys), at: groundAt(g.heights) }] : [];
   }) : [];
-  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls), parapetArrays(underDecks(edges, overSteps)));
+  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls, !!ground?.tin?.fit?.roadGrades), parapetArrays(underDecks(edges, overSteps)));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const onLevel = new Map<number, (x: number, y: number) => number>();
   const levelAt = (level: number) => {
@@ -653,8 +653,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
         break;
       }
       case 'kerbs': {
-        const { box, low, joins } = event.data.data;
-        const result = kerbDrop(box, low, joins);
+        const { box, low, joins, align, halo } = event.data.data;
+        const result = kerbDrop(box, low, joins, align, halo);
         worker.postMessage({ id, result } satisfies WorkerResponse, result ? [result.drop.buffer, ...(result.fade ? [result.fade.cells.buffer] : [])] as ArrayBuffer[] : []);
         break;
       }

@@ -6,7 +6,7 @@ import { platformFloor, platformGrade } from './map/railway.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
-import { gradeBoxes, withMagistrala } from './magistrala.ts';
+import { gradeBoxes, withMagistrala, type RoadGrade } from './magistrala.ts';
 import { landingCanopy, motolFootbridge, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
 import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
@@ -311,10 +311,27 @@ function relief(buffer: ArrayBuffer, bareBuffer: ArrayBuffer | null, box: Bounds
 // side, or near a wall or the water's edge, where the sampler reads the step's line
 // rather than the triangles (and past the tile's edge), it reads them from the sampler,
 // as every texel did before (`fast` false: all of them, for checking).
-export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true, grid?: ReturnType<typeof bankGrid>) {
+export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: number | boolean) => number, labelAt: (x: number, y: number) => number, box: Bounds, res = 1, fast = true, grid?: ReturnType<typeof bankGrid>, landings?: RoadGrade[]) {
   const [x0, y0, x1] = box, m = Math.round((x1 - x0) / res) + 1, d = res / 2;
   const L = [-110, 80, 190], ll = Math.hypot(...L), lx = L[0] / ll, ly = L[1] / ll, lz = L[2] / ll;
   const px = new Uint16Array(m * m);
+  // The deck uses broad colour variation without terrain lighting.
+  // Fade the raw survey slope away over the same fitted approach.
+  const blend = landings?.length ? new Float32Array(m*m) : null;
+  if (blend) for (const [level, width, ax, ay, , , bx, by, , , start, end] of landings!) {
+    if (level || width < 3 || start === undefined || end === undefined) continue;
+    const dx = bx-ax, dy = by-ay, radius = width+3;
+    const first = (v: number, origin: number) => Math.max(0, Math.floor((v-radius-origin)/res));
+    const last = (v: number, origin: number) => Math.min(m-1, Math.ceil((v+radius-origin)/res));
+    for (let j = first(Math.min(ay,by), y0); j <= last(Math.max(ay,by), y0); j++) {
+      for (let i = first(Math.min(ax,bx), x0); i <= last(Math.max(ax,bx), x0); i++) {
+        const x = x0+i*res-ax, y = y0+j*res-ay;
+        const u = Math.max(0, Math.min(1, (x*dx+y*dy)/(dx*dx+dy*dy || 1)));
+        const side = Math.max(0, Math.min(1, (radius-Math.hypot(x-u*dx,y-u*dy))/3));
+        blend[j*m+i] = Math.max(blend[j*m+i], side*(start+u*(end-start))*.01);
+      }
+    }
+  }
   const mid = fast ? grid ?? tinGrid(mesh, 0, 0, m, m, res) : null;
   const across = fast ? tinGrid(mesh, -d, 0, m + 1, m, res) : null; // (i - ½, j): texel i has i and i + 1
   const along = fast ? tinGrid(mesh, 0, -d, m, m + 1, res) : null; // (i, j - ½): texel j has j and j + 1
@@ -340,7 +357,7 @@ export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: n
     const nl = Math.hypot(ok ? dx : 0, ok ? dy : 0, 1);
     const lit = ok ? (-dx * lx - dy * ly + lz) / nl / lz : 1;
     const shade = Math.round(128 * Math.max(0.55, Math.min(1.35, 1 + 1.1 * (lit - 1)))) / 127.5;
-    px[j * m + i] = THREE.DataUtils.toHalfFloat(shade * broad(x, y));
+    px[j * m + i] = THREE.DataUtils.toHalfFloat((shade + (1-shade)*(blend?.[j*m+i] ?? 0)) * broad(x, y));
   }
   const tex = new THREE.DataTexture(px, m, m, THREE.RedFormat, THREE.HalfFloatType);
   tex.magFilter = tex.minFilter = THREE.LinearFilter;
@@ -2041,7 +2058,7 @@ export class TileWorld {
         shade.sample = fittedHeight(sample, tin.fit, this.ref);
         shade.texture.dispose();
         const side = shadeFit(tin.fit, grid, t.box, labelAt);
-        Object.assign(shade, tinRelief(tin, shade.sample, side, t.box, 1, true, grid), { edges: () => {} });
+        Object.assign(shade, tinRelief(tin, shade.sample, side, t.box, 1, true, grid, t.roadGrades ? t.magistrala : undefined), { edges: () => {} });
         ((globalThis as unknown as { __tin?: unknown[] }).__tin ??= []).push({ k, triangles: tin.tri.length / 3, kept: tin.kept, lost: tin.lost, ms: Math.round(performance.now() - t1), texture: (shade.texture.image as { width: number }).width });
         console.info(`tin ${k}: ${tin.tri.length / 3} triangles, steps kept ${tin.kept}, lost ${tin.lost}, ${Math.round(performance.now() - t1)} ms`);
       }
@@ -2076,8 +2093,9 @@ export class TileWorld {
     // Raised kerbs: the carriageway a kerb's height below the terrain (kerbDrop.ts), for
     // all that stands on the ground here and, in the workers, for the ground itself.
     const kerbs = shade && KERBS ? await this.workers.run('kerbs', {
+      align: !!t.roadGrades, halo: t.kerbHalo,
       box: t.box, low: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(withPatches(t).parking ?? []), ...(t.roads.trambed ?? [])],
-      joins: [...railFootprint(tin?.fit?.railBed), ...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
+      joins: [...railFootprint(tin?.fit?.railBed), ...(t.kerbJoins ?? []), ...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
     }) : null;
     if (shade && kerbs) shade.sample = withKerbs(shade.sample, kerbs);
     const ground: HeightGrid | null = shade && terrain ? { magistrala: t.magistrala, hm: shade.hm, box: t.box, n: terrain.n, step: terrain.step, labels: shade.labels,
@@ -2093,8 +2111,14 @@ export class TileWorld {
       const ramps = profile ? [...(s.ramps ?? []), profile] : s.ramps;
       return { ...s, ramps, heights: { magistrala: t.magistrala, roadLevel: s.level, hm, box: t.box, n: terrain.n, step: terrain.step, ramps, ref: this.ref } };
     }) : null;
+    // Path and tram aprons must land on the same fitted deck the car
+    // uses. Reading the old lattice here can pull down the outer lane.
+    const deckHeight = (l: LevelInput) => {
+      const raw = withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref);
+      return t.roadGrades ? withMagistrala(raw, t.magistrala, l.level, this.ref) : raw;
+    };
     const landings = t.pathBridges && tileLevels && ground && shade && !underpass ? pathLandings(t.pathBridges,
-      tileLevels.map(l => ({ ...l, height: withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref) })),
+      tileLevels.map(l => ({ ...l, height: deckHeight(l) })),
       t.terraces ?? [], shade.sample, t.box, this.ref) : [];
     if (ground && shade && landings.length) {
       ground.landings = landings;
@@ -2102,7 +2126,7 @@ export class TileWorld {
     }
     if (ground && shade && t.deckRails?.length && tileLevels?.some(l => l.deckSurface?.ballast?.length)) {
       const levels = tileLevels.map(l => ({ ...l,
-        height: withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref) }));
+        height: deckHeight(l) }));
       const tracks = t.rails.filter(r => r.kind === 'tram').map(r => r.pts);
       const decks = t.deckRails.filter(r => levels.some(l => l.level === r.level));
       ground.tramTips = tramTips(shade.sample, levels, splitTrams(tracks, decks, levels));
@@ -2142,6 +2166,9 @@ export class TileWorld {
     // (An edge that changes level along itself is painted stretch by stretch.)
     // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
     // edge's first piece.)
+    const arrowAxes = t.corridorPaint?.arrowAxes;
+    const arrowEdges = arrowAxes ? edges.map(e =>
+      arrowAxes[e.id] ? { ...e, carriageway: arrowAxes[e.id] } : e) : edges;
     const clipped = edges.flatMap((e) => byLevel(e).flatMap((part) => clipLine(part.pts, t.box).map((pts, n) => (
       { pts, u: e.u, v: e.v, hw: e.hw, lanes: e.lanes, split: e.split, oneway: e.oneway, width: e.width, surface: e.surface, bridge: e.bridge, tunnel: e.tunnel, maxspeed: e.maxspeed, named: !!e.name, name: e.bridge ? e.name ?? undefined : undefined, level: part.level, kerb: e.kerb, park: e.park, deck: e.deck,
         ...(e.carriageway?.pts ? { carriageway: { width: e.carriageway.width, middle: 0 }, centre: n ? [] : clipLine(e.carriageway.pts, t.box) } : {}) }))));
@@ -2263,7 +2290,7 @@ export class TileWorld {
       t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
       lifts, withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, parkingZones,
       tunnelWays: walks.filter((e) => e.tunnel && e.pts.length > 1).map((e) => ({ pts: e.pts, tunnel: true, level: e.level ?? undefined })), kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
-      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(edges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
+      arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(arrowEdges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
       shapes, footprints: t.buildings.filter((b) => grounded(b) && !b.part).map((b) => ({ rings: b.rings, h: b.h })), trees: { matrices: new Float32Array(0), colours: new Float32Array(0), yearly: new Float32Array(0), outlines: new Float32Array(0), count: 0, big: 0, shrubs: 0, conifers: 0 },
     };
     // A tile that's in view as soon as it's loaded: its meshes' jobs go to the workers

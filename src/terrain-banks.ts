@@ -78,9 +78,20 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
 interface Way { kerb?: [number | null, number | null]; pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
+interface RoadCut {
+  origin: Point2;
+  forward: Point2;
+  apron: number;
+  slots: (Terrace & { start: number; end: number; left: number; right: number; mouth: number; slope: number })[];
+}
+
 interface Tile {
+  corridorWalls?: Station[][];
+  corridorPaint?: { replaced: [string, string][]; lines: Point2[][]; arrowAxes?: Record<string, import('./laneMiddle.ts').Carriageway> };
   flights?: SurveyedStair[];
   roadGrades?: StreetGrade[];
+  roadCut?: RoadCut;
+  tunnelCaps?: { level: number; start: Point2; end: Point2; half: number }[];
   areas?: Record<string, Terrace['polys'] | undefined>;
   roads?: Record<string, Terrace['polys'] | undefined>;
   deckRails?: {level: number; pts: Point2[]; cut?: boolean}[];
@@ -781,7 +792,7 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
 // The outline is a closed strip on the upper side. At the back the two
 // sides already read the same ground. At the ends the foot blends back
 // into the original slope and the top returns into the bank.
-function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
+function withBanks(raw: Read, banks: Banks | undefined, ref: number, overlay = false): Read {
   if (!banks) return raw;
   const { terrace, runs } = banks;
   const high = onPolygons(terrace.polys);
@@ -805,7 +816,9 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number): Read {
   }
   const faces: Read = (x, y, side = false) => {
     const raised = side === terrace.label;
-    const h = raw(x, y, raised ? 0 : side);
+    // The final road-wall pass shares its label with unrelated terraces.
+    // Forward their explicit high side through the original bank sampler.
+    const h = raw(x, y, raised && !overlay ? 0 : side);
     if (!raised && side !== 0 && side !== false) return h;
     const list = cells.get(key(cell(x), cell(y)));
     if (!list) return h;
@@ -1145,9 +1158,13 @@ function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
 }
 
 export interface TerrainFit {
+  corridorPaint?: Tile['corridorPaint'];
+  tunnelCaps?: Tile['tunnelCaps'];
   stairPortals?: import('./map/stairPortal.ts').StairPortal[];
   stairs?: StairFit[];
   roadGrades?: StreetGrade[];
+  deckFootprints?: Terrace['polys'];
+  roadCut?: RoadCut;
   railEnds?: ReturnType<typeof railEnds>;
   railBed?: ReturnType<typeof railBed>;
   cutting?: Terrace;
@@ -1260,6 +1277,14 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };
     banks.terrace.polys.push(...flyoverWall(raised));
   }
+  // The fitted lip belongs to the high side. Reuse the terrace cut for
+  // drawing and collision so the lower street keeps a separate floor.
+  if (wallLabel <= 255) for (const run of tile.corridorWalls ?? []) {
+    banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };
+    const face = run.map(({x, y}): Point2 => [x, y]);
+    banks.terrace.polys.push([[...face, ...run.map(p => p.back!).reverse()]]);
+    banks.runs.push(run);
+  }
   const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
   const fit: TerrainFit = { box: mesh.box, tramJoints: tramEnds, deckJoints, slabCaps, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, boxes, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
   if (tile.walk?.length && landings.length) {
@@ -1269,7 +1294,14 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.rails?.length) fit.railEnds = railEnds(tile.rails, mesh.box, sample, ref);
   if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref, tile.drive);
   if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
-  if (tile.roadGrades) fit.roadGrades = tile.roadGrades;
+  if (tile.corridorPaint) fit.corridorPaint = tile.corridorPaint;
+  if (tile.tunnelCaps) fit.tunnelCaps = tile.tunnelCaps;
+  if (tile.roadCut) fit.roadCut = tile.roadCut;
+  if (tile.roadGrades) {
+    fit.roadGrades = tile.roadGrades;
+    const decks = tile.structures?.flatMap(s => s.kind === 'bridge' ? s.polys ?? [] : []);
+    if (decks?.length) fit.deckFootprints = decks;
+  }
   if (levels?.length && tile.drive && tile.structures)
     landings.unshift(...bridgeShoulders(tile.drive, tile.structures, levels, mesh.box, fittedHeight(sample, fit, ref), ref, tile.walk, tile.deckRails, tile.rails));
   if (tile.flights?.length && tile.walk?.length) {
@@ -1317,6 +1349,14 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
     const other = labelAt;
     labelAt = (x, y) => on(x, y) ? label : other(x, y);
   }
+  if (fit.roadCut) {
+    const { origin: [x,y], forward: [dx,dy], slots } = fit.roadCut;
+    for (const slot of slots) {
+      for (let d = slot.start; d <= slot.end; d += 8) mark(x+d*dx, y+d*dy, 18);
+      const on = onPolygons(slot.polys), other = labelAt;
+      labelAt = (x, y) => on(x, y) ? slot.label : other(x, y);
+    }
+  }
   if (!fit.banks) return labelAt;
   for (const run of fit.banks.runs) for (const v of run) mark(v.x, v.y, v.shoulder ? 9 : REACH + 1.5);
   for (const p of fit.portals) if (p.cut) {
@@ -1326,13 +1366,36 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
   return (x: number, y: number) => labelAt(x, y) || (high(x, y) ? label : 0);
 }
 
+// A shared apron with separate, oppositely graded floors. The wall mesher
+// requests both heights at precisely the same XY using the terrace label.
+function withRoadCut(base: Read, cut: RoadCut | undefined, ref: number): Read {
+  if (!cut) return base;
+  const { origin: [ox,oy], forward: [dx,dy], slots, apron } = cut;
+  return (x,y,side) => {
+    const d = (x-ox)*dx + (y-oy)*dy, u = (x-ox)*dy - (y-oy)*dx;
+    let distance = Infinity;
+    for (const slot of slots) {
+      const gap = Math.max(slot.start-d, d-slot.end, slot.left-u, u-slot.right);
+      if (side === slot.label || (gap <= 0 && (side === false || side === undefined))) {
+        return apron - ref + (d-slot.mouth)*slot.slope;
+      }
+      distance = Math.min(distance, gap);
+    }
+    const h = base(x,y,side);
+    if (distance >= 5 || side === true || side === WATER) return h;
+    const w = Math.min(1, (5-distance)/4);
+    return h + (apron-ref-h)*w*w*(3-2*w);
+  };
+}
+
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
-  const road = withMagistrala(localHeight(raw, fit, ref), fit?.roadGrades, 0, ref);
+  const onDeck = fit?.deckFootprints && onPolygons(fit.deckFootprints);
+  const road = withRoadCut(withMagistrala(localHeight(raw, fit, ref), fit?.roadGrades, 0, ref, onDeck), fit?.roadCut, ref);
   // Both sides must survive the final crossfall blend on the wider road.
   const banks = fit?.banks;
   if (!banks || !fit.roadGrades) return withStairs(road, fit?.stairs, ref);
   const runs = banks.runs.filter(r => r[0].graded);
-  return withStairs(runs.length ? withBanks(road, { terrace: banks.terrace, runs }, ref) : road, fit.stairs, ref);
+  return withStairs(runs.length ? withBanks(road, { terrace: banks.terrace, runs }, ref, true) : road, fit.stairs, ref);
 }
 
 function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
