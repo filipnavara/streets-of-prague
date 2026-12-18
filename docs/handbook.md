@@ -1059,6 +1059,12 @@ point on the body. Bicycles and motorbikes gain rims,
 spokes and chain drives. Shared bikes keep their operator's paint and couriers
 keep their delivery boxes.
 
+Ordinary cars come in the colours of Prague's streets (`PAINT` in `src/car.ts`): about a
+quarter grey, a fifth white, a sixth black and as many silver, then blue and red, from
+Czech and European sales figures for 2025 weighted toward the older colours of the cars
+actually parked. City cars, small vans, the old saloon and the lorries keep their own
+palettes.
+
 From the bank you can see into the cruise boat's saloon and the ferry's wheelhouse.
 The sightseeing boats have flared bows, rounded sterns and a Czech ensign. Close to
 the boat, the timber deck, mooring fittings and raked windscreen come into view.

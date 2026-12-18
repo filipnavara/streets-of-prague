@@ -289,7 +289,22 @@ function tuned(type: string, v: Variant): CarSpec {
   if (!m) merged.set(v, (m = { ...TYPES[type], ...v.tune }));
   return m;
 }
-const PAINT = ['#e8e6e1', '#bfc3c7', '#8d9398', '#2c2f33', '#1d2a44', '#7a1f1f', '#b33a2c', '#2f5140', '#5b6d7c', '#d9d2c0', '#3f4a5a', '#9a7b4f'];
+// The ordinary cars' colours, as often as each comes up in the street (an entry in 40 is
+// 2.5 %): a quarter grey in three shades, a fifth white, a sixth black, as many silver,
+// then blue, red and a few others. New cars in Czechia are a third grey and a fifth white
+// (SDA, 2025), in Europe a quarter grey, a quarter white and a fifth black (Axalta, 2025);
+// the cars parked in Prague are older, about 16 years on average, so more of them are
+// silver, blue and red than are sold now. Reference photographs of Prague streets from
+// December 2026 show nearly all of them black, grey, white or silver.
+const PAINT = [
+  ...Array(3).fill('#8d9398'), ...Array(3).fill('#5f6468'), ...Array(2).fill('#4a4e52'), ...Array(2).fill('#6d7378'), // grey
+  ...Array(5).fill('#e8e6e1'), ...Array(3).fill('#f1f1ef'), // white
+  ...Array(3).fill('#2c2f33'), ...Array(4).fill('#1c1d20'), // black
+  ...Array(3).fill('#bfc3c7'), ...Array(3).fill('#a8adb2'), // silver
+  '#1d2a44', '#1d2a44', '#2d4a78', '#5b6d7c', // blue
+  '#7a1f1f', '#7a1f1f', '#b33a2c', // red
+  '#2f5140', '#d9d2c0', // green, beige
+];
 const MODEL_PAINT: Record<string, string[]> = {
   coupe: ['#c83b30', '#28649a', '#b5c0c6', '#e5b13a', '#354f49', '#ebe8df', '#343944'],
   // City cars come in brighter colours than the rest, small vans mostly in white, and
