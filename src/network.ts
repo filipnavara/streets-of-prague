@@ -7,6 +7,7 @@ import { laneLevels } from './roadLevels.ts';
 import { type BedSide, type Carriageway, MEET_WIDTH, carriagewayMiddle, carriagewayWidth, lanesEachWay, reversed } from './laneMiddle.ts';
 
 export interface RawStreetEdge {
+  fittedAxis?: Carriageway;
   id: string;
   u: string;
   v: string;
@@ -331,7 +332,7 @@ export class DriveGraph {
         if (twin.carriageway) e.carriageway = reversed(twin.carriageway);
         continue;
       }
-      const c = measured?.get(e.id);
+      const c = e.fittedAxis ?? measured?.get(e.id);
       if (c) e.carriageway = c;
     }
     for (const e of fresh) {

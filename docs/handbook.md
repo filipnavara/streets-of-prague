@@ -4825,6 +4825,9 @@ Areas (`ujezd`, `centrum`, `praha`) are defined in `pipeline/osm_area.py`.
   sets the edge 35 cm above water so the nearest dry sample up the slope cannot
   turn it into a tall quay. The game skips the stone paving along these banks.
   Changes need fresh ground tiles, terrain and meshes.
+- **[Terrain V2](terrain-v2.md)** fits roads and crossing levels in selected
+  geographic windows on a cloned map. The scene runner mounts its sparse
+  overlay for regression tests and independent drives on unseen streets.
 - **Steps in the ground.** IPR's terrain model has a point about every 10 m, so on its
   own a quay wall or a retaining wall is a broad ramp. `pipeline/dtm_heights.py` corrects
   the grid from the technical map's survey (DTM ZPS: its lines carry heights): streets

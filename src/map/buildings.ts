@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { segDist } from '../network.ts';
 import { sandstoneMap } from '../wallTextures.ts';
+import { wallSections } from '../roadside-geometry.ts';
 import { wallPanels, type WallBuffers } from './wallPanels.ts';
 import { mirrored } from '../mirror.ts';
 import { signedArea, hash } from './geo.ts';
@@ -321,7 +322,7 @@ export function buildBuildings(data: BuildingTile) {
 // Garden walls, city walls, the Hunger Wall: thin extruded strips, standing on the
 // terrain (`height(x, y)`). The arrays for wallMesh; runs in the tile workers.
 export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0,
-  replacedCityWalls?: Point2[][], replacedWalls?: Point2[][]): WallBuffers {
+  replacedCityWalls?: Point2[][], replacedWalls?: Point2[][], fitted = false): WallBuffers {
   const { quad, finish } = wallPanels();
   for (const w of data.walls) {
     const big = w.kind === 'city_wall' || w.kind === 'castle_wall';
@@ -329,6 +330,33 @@ export function wallArrays(data: WallTile, height: (x: number, y: number) => num
     // survey has every garden wall, not only the big ones OSM bothers with.)
     const hw = big ? 1.4 : w.h ? 0.22 : 0.35, h = w.h ?? (big ? 5 : 2.6);
     const replacements = w.kind === 'city_wall' ? replacedCityWalls : w.kind === 'wall' ? replacedWalls : undefined;
+    if (fitted && w.kind === 'wall' && !replacements?.length && w.pts.length > 1) {
+      const samples = wallSections(w.pts, hw, h, height);
+      // Retain every bend in plan, but coalesce the samples on flat panels.
+      for (let i = 0; i + 1 < samples.length;) {
+        const a = samples[i];
+        let j = i + 1;
+        while (!samples[j].corner && j + 1 < samples.length && j - i < 32) {
+          const b = samples[j + 1];
+          if (samples.slice(i + 1, j + 1).some(p => {
+            const t = (p.s - a.s) / (b.s - a.s);
+            return (['l', 'r', 'lt'] as const).some(k =>
+              Math.abs(p[k][2] - (a[k][2] + t * (b[k][2] - a[k][2]))) > .035);
+          })) break;
+          j++;
+        }
+        const b = samples[j];
+        const dx = b.r[0] - a.r[0], dy = b.r[1] - a.r[1], len = Math.hypot(dx, dy) || 1;
+        quad(a.r, b.r, b.rt, a.rt, [dy / len, -dx / len, 0], a.s, b.s);
+        quad(b.l, a.l, a.lt, b.lt, [-dy / len, dx / len, 0], b.s, a.s);
+        quad(a.rt, b.rt, b.lt, a.lt, [0, 0, 1], a.s, b.s, true);
+        // Close exposed ends, including the thin return at a bank.
+        if (i === 0) quad(a.l, a.r, a.rt, a.lt, [-dx / len, -dy / len, 0], -2 * hw, 0);
+        if (j === samples.length - 1) quad(b.r, b.l, b.lt, b.rt, [dx / len, dy / len, 0], b.s, b.s + 2 * hw);
+        i = j;
+      }
+      continue;
+    }
     let station = 0;
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [x1, y1] = w.pts[i], [x2, y2] = w.pts[i + 1];

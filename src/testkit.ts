@@ -10,6 +10,7 @@ import { signalPoles } from './signals.ts';
 import type { Post } from './posts.ts';
 import type { Point2 } from './map/geo.ts';
 import type { LookOptions, LookSubject } from './lookSheet.ts';
+import { followRoute } from './followRoute.ts';
 import { Polyline, segDist } from './network.ts';
 import { stickOnly } from './touch.ts';
 import { ownBeacon } from './beacons.ts';
@@ -1028,12 +1029,12 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
     async follow(line: Point2[], kmh = 40) {
       const c = g.car();
       if (!c) throw new Error('Not in a car');
-      const pts = line.map((p) => kit.toLocal(p));
-      let length = 0;
-      for (let i = 1; i < pts.length; i++) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      const path = new Polyline(line.map(p => kit.toLocal(p)));
+      if (!path.length) throw new Error('A drive needs a nonzero route');
+      let tracking = followRoute(path, 0, c.x, c.y);
       const was = kit.paused;
       kit.paused = true;
-      let next = 1, jump = 0, strayed = 0, seconds = 0, last = g.ground(c.x, c.y);
+      let jump = 0, strayed = 0, seconds = 0, last = g.ground(c.x, c.y);
       // A smooth road sample can still launch the actual car when a
       // wheel meets the surface of another level at a portal.
       let lift: number | null = null, liftAt: Point2 | null = null;
@@ -1041,11 +1042,9 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       const rode: { z: number; x: number; y: number }[] = [];
       const spaced: { z: number; x: number; y: number }[] = []; // 3 m or more apart
       try {
-        for (const limit = (length / (kmh / 3.6)) * 3 + 20; next < pts.length && seconds < limit; seconds += 1 / 6) {
-          // The point to steer for: the first one still more than a few car lengths ahead.
-          while (next < pts.length - 1 && Math.hypot(pts[next][0] - c.x, pts[next][1] - c.y) < 9) next++;
-          if (next === pts.length - 1 && Math.hypot(pts[next][0] - c.x, pts[next][1] - c.y) < 6) { next++; break; }
-          const h = Math.atan2(pts[next][1] - c.y, pts[next][0] - c.x), fast = Math.hypot(c.vx, c.vy) > kmh / 3.6;
+        for (const limit = (path.length / (kmh / 3.6)) * 3 + 20; !tracking.arrived && seconds < limit; seconds += 1 / 6) {
+          const { x, y } = tracking.target;
+          const h = Math.atan2(y - c.y, x - c.x), fast = Math.hypot(c.vx, c.vy) > kmh / 3.6;
           for (let i = 0; i < 10; i++) {
             g.simulate(1 / 60, { move: fast ? 0 : 1, aim: { h, mag: 1 } });
             if (c.physics && c.gz !== undefined) {
@@ -1074,9 +1073,8 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
               if (k > bend) { bend = k; const [lon, lat] = g.toLonLat(b.x, b.y); bendAt = [round(lat, 5), round(lon, 5)]; }
             }
           }
-          let off = Infinity;
-          for (let i = Math.max(0, next - 3); i < Math.min(pts.length - 1, next + 1); i++) off = Math.min(off, segDist(c.x, c.y, pts[i], pts[i + 1]));
-          strayed = Math.max(strayed, off);
+          tracking = followRoute(path, tracking.progress, c.x, c.y);
+          strayed = Math.max(strayed, tracking.distance);
           // The tiles ahead: headless, the drive runs faster than they would stream in.
           if (Math.round(seconds * 6) % 12 === 0) await g.loaded(c.x, c.y);
           if (kit.watch || Math.round(seconds * 6) % 3 === 0) await frame();
@@ -1086,7 +1084,7 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       }
       // Assertions compare the measured value, not a rounded display value: a
       // 0.146 m change must not become a failing 0.15 m at a 0.15 m limit.
-      return { arrived: next >= pts.length, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), lift, liftAt, kink, kinkAt, bend, bendAt };
+      return { arrived: tracking.arrived, seconds: round(seconds), jump: round(jump, 2), strayed: round(strayed), lift, liftAt, kink, kinkAt, bend, bendAt };
     },
 
     // Your car (or c) going at this speed along the heading.
@@ -1491,7 +1489,18 @@ export function setupTestkit(g: Game, scenarios = import.meta.glob<{ default: Sc
       });
     },
 
-    // What's going on, as numbers.
+    // Traffic uses the resolved carriageway. Underground the mapped
+    // axis provides an independent reference for the fitted bore.
+    carriageway(id: string, source: 'resolved' | 'mapped' = 'resolved'): Point2[] {
+      const edge = g.streets.edges.find(e => e.id === id);
+      const points = source === 'mapped' ? edge?.pts : edge?.carriageway?.pts;
+      if (!points) throw new Error('No ' + source + ' carriageway for ' + id);
+      return points.map(([x, y]) => {
+        const [lon, lat] = g.toLonLat(x, y);
+        return [lat, lon];
+      });
+    },
+
     // The heights at a place, of the ground and of each bridge or tunnel level there (from
     // -4 to 6), in the game's metres (above 180 m): what lies over a street, or under it.
     heights(w: Where) {

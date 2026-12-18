@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terrain V2 · Surveyed carriageways</title>
+<style>
+body{max-width:1120px;margin:3vw auto;padding:0 2vw;font:16px/1.45 system-ui;color:#172e37;background:#f7f8f6}
+h1,h2,p{margin:.5em 0} h1{letter-spacing:-.04em} small,footer{color:#425860}
+select,button{padding:.55em;background:white;color:inherit;border:1px solid #90a4ae;border-radius:6px;font:inherit;max-width:100%}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;background:white}
+td,th{padding:.38em;border-bottom:1px solid #dae2e3}td:first-child,th:first-child{text-align:left}
+.bad{background:#ffdfd8;color:#8f241d;font-weight:bold}
+canvas{display:block;width:100%;margin-top:14px;cursor:crosshair;image-rendering:pixelated}
+#photos{display:grid;grid-template-columns:2fr 1fr;gap:8px}img{width:100%}
+#probe{min-height:1.6em;font:14px/1.5 monospace}span{font-weight:bold}
+@media(max-width:680px){#photos{display:block}body{font-size:13px}}
+</style>
+<small>STREETS OF PRAGUE &nbsp; / &nbsp; TERRAIN V2</small>
+<h1>Where the road ends</h1>
+<p id="summary"></p>
+<select id="route" aria-label="Route"></select> <button id="next">Next →</button>
+<a id="pair" hidden>Compare both game views</a>
+<h2 id="title"></h2>
+<p id="stats"></p>
+<table><thead><tr><th>Peak in cm</th><th>Original strip</th><th>Surveyed road</th><th>≥ 50 cm inside</th><th>Limit</th></tr></thead><tbody></tbody></table>
+<section id="comparison" hidden>
+<h3>Surveyed carriageway · peak in cm</h3>
+<table><thead><tr><th>Version</th><th>Rise</th><th>Along</th><th>Across</th><th>Failures inside</th></tr></thead><tbody id="phases"></tbody></table>
+</section>
+<canvas id="grid" width="1020" height="130"></canvas>
+<small>Travel → &nbsp; Left edge at top · Blue is surveyed road · Grey is excluded or unknown ·
+<span style="color:#b62226">Red</span> marks failures on the road ·
+<span style="color:#a05d00">Amber</span> crosses a mapped boundary · Violet is unresolved. Hover to inspect.</small>
+<p id="probe"></p>
+<div id="photos"><a><img alt="Game from above and at pedestrian height"></a><a><img alt="IPR photo mesh relief"></a></div>
+<footer>Game views and IPR Praha photo mesh relief. The strip shows the original sample grid stretched across its width.
+Each comparison must lie entirely on the connected road surface. The 50 cm inset tests sensitivity to edge effects.
+A steep rise alone does not establish a bump. Gaps in survey coverage are excluded from road peaks.
+Survey polygons and photo mesh © IPR Praha. <a href="kerbs.json">All measurements</a></footer>
+<script>
+const data=/*RESULTS*/;
+const el=id=>document.getElementById(id);
+const select=el('route'), canvas=el('grid'), ctx=canvas.getContext('2d');
+const count=fn=>data.filter(fn).length;
+el('summary').textContent=data.length+' routes · '+count(r=>r.drive.pass)+' successful drives · '+count(r=>!r.scan.pass)+' original scan failures · '+count(r=>r.counts.inside)+' with failures inside surveyed roads';
+data.sort((a,b)=>a.scan.pass-b.scan.pass||a.id.localeCompare(b.id));
+for(const r of data)select.add(new Option(r.id+' · '+r.name+' — '+r.diagnosis,r.id));
+function render(){
+ const r=data[select.selectedIndex], n=r.labels.length, m=r.labels[0].length;
+ location.hash=r.id;
+ el('pair').hidden=!r.phaseNames;
+ el('pair').href='index.html#'+r.id;
+ el('title').textContent=r.name+' · '+r.diagnosis;
+ const counts=r.counts;
+ el('stats').textContent=r.samples+' of '+r.total+' samples on connected road · '+(counts.inside||0)+' failed comparisons inside · '+(counts.outside||0)+' outside · '+(counts.uncertain||0)+' unresolved · Peak lift '+(100*r.drive.lift).toFixed(2)+' cm';
+ const body=document.querySelector('tbody');
+ body.replaceChildren();
+ for(const [key,name,limit] of [['rise','Rise',6],['kink','Along road',2.5],['cross','Across road',2.5]]){
+   const tr=body.insertRow(), metric=r.metrics[key];
+   tr.insertCell().textContent=name;
+   for(const v of [r.scan[key],metric.peak,metric.insetPeak]){
+     const cell=tr.insertCell();
+     cell.textContent=v==null?'—':(100*v).toFixed(2);
+     if(100*v>=limit)cell.className='bad';
+   }
+   tr.insertCell().textContent=limit;
+ }
+ el('comparison').hidden=!r.phases;
+ const phases=el('phases');
+ phases.replaceChildren();
+ for(const [index,phase] of (r.phases||[]).entries()){
+   const row=phases.insertRow();
+   row.insertCell().textContent=(r.phaseNames||['Before','Road profile','Profile + kerbs','Final with crossfall'])[index];
+   for(const [key,limit] of [['rise',6],['kink',2.5],['cross',2.5]]){
+     const peak=phase.metrics[key].peak, cell=row.insertCell();
+     cell.textContent=peak==null?'—':(100*peak).toFixed(2);
+     if(100*peak>=limit)cell.className='bad';
+   }
+   row.insertCell().textContent=phase.counts.inside||0;
+ }
+ canvas.width=n*6;canvas.height=m*8;
+ r.labels.forEach((row,i)=>row.forEach((label,j)=>{
+   ctx.fillStyle=label==='road'?'#9ccddc':'#d9dede';ctx.fillRect(i*6,j*8,6,8);
+ }));
+ for(const [kind,color] of [['outside','#eb9d25'],['uncertain','#7853aa'],['inside','#b62226']]){
+   ctx.fillStyle=color;
+   for(const f of r.failures)if(f.where===kind){
+     const [i,j]=f.cells[1];ctx.fillRect(i*6,j*8,6,8);
+   }
+ }
+ function probe(i,j){
+   const e=r.edges[i].map(v=>v==null?'?':v.toFixed(2));
+   const hits=r.failures.filter(f=>f.cells[1][0]===i&&f.cells[1][1]===j);
+   el('probe').textContent='Row '+i+' · Offset '+(j/2-r.half)+' m · '+r.labels[i][j]+' · Left / right '+e.join(' / ')+' m '+hits.map(f=>' · '+f.metric+' '+(100*f.value).toFixed(2)+' cm '+f.where+(f.margin==null?' '+f.surfaces.join(', '):' ≥ '+f.margin.toFixed(3)+' m from edge')).join('');
+ }
+ canvas.onmousemove=ev=>probe(Math.min(n-1,Math.floor(ev.offsetX*n/canvas.clientWidth)),Math.min(m-1,Math.floor(ev.offsetY*m/canvas.clientHeight)));
+ const worst=r.failures.filter(f=>f.where==='inside').sort((a,b)=>b.margin-a.margin)[0]||r.failures[0];
+ probe(...(worst?worst.cells[1]:[0,(m-1)/2]));
+ document.querySelectorAll('img').forEach((img,i)=>{img.src=img.parentNode.href=i?r.id+'.png':'fitted/'+r.id+'.jpg'});
+}
+select.onchange=render;
+el('next').onclick=()=>{select.selectedIndex=(select.selectedIndex+1)%data.length;render()};
+if(data.some(r=>r.id===location.hash.slice(1)))select.value=location.hash.slice(1);
+render();
+</script>

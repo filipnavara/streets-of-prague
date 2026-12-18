@@ -537,3 +537,22 @@ test('the Vinohradská wall separates one open yard from the street across four 
     close(h(-2281, 2140), 35);
   }
 });
+
+test('opposing ramp cuts preserve both wall heights and the shared forecourt', () => {
+  const roadCut = {
+    origin: [10, 20], forward: [0, 1], apron: 210,
+    slots: [
+      { label: 6, start: -50, end: 1, left: -2, right: 2, mouth: -50, slope: -.07 },
+      { label: 7, start: -20, end: 30, left: -8, right: -2.3, mouth: 30, slope: .08 },
+    ],
+  };
+  const sample = fittedHeight(() => 29, { ramps: [], portals: [], roadCut }, 180);
+  assert.equal(sample(10, 20, false), 26.5);
+  assert.equal(sample(5, 20), 27.6);
+  assert.equal(sample(8, 20, 6), 26.5);
+  assert.equal(sample(8, 20, 0), 30);
+  assert.equal(sample(7.85, 20), 30);
+  assert.equal(sample(5, 50), 30);
+  assert.equal(sample(10, -30), 30);
+  assert.equal(sample(18, 20), 29);
+});

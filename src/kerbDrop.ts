@@ -31,6 +31,10 @@ type HeightAt = (x: number, y: number, side?: number | boolean) => number;
 // the tile has none.
 export interface KerbDrop {
   box: Bounds; w: number; h: number; drop: Uint8Array;
+  // Fitted tiles store fractional coverage. Resolve the ramp at the query
+  // position so interpolation cannot lift a wheel on the asphalt.
+  coverage?: boolean;
+  pad?: number; // metres around the fine raster only
   fade: { w: number; h: number; cells: Uint8Array } | null;
   lowered?: Lowered[]; // the kerbs lowered at crossings
 }
@@ -55,7 +59,7 @@ export function lowerAt(k: KerbDrop | null | undefined, x: number, y: number) {
 }
 
 // Which cells of a picture of `box` (plus `pad` metres round it) the polygons cover.
-function covered(polys: Polygons, [x0, y0, x1, y1]: Bounds, res: number, pad: number) {
+function covered(polys: Polygons, [x0, y0, x1, y1]: Bounds, res: number, pad: number, fractional = false) {
   const w = Math.ceil((x1 - x0 + 2 * pad) * res), h = Math.ceil((y1 - y0 + 2 * pad) * res);
   const canvas = new OffscreenCanvas(w, h), ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
@@ -72,7 +76,7 @@ function covered(polys: Polygons, [x0, y0, x1, y1]: Bounds, res: number, pad: nu
   canvas.width = canvas.height = 0;
   // (Covered or not: two polygons side by side would otherwise leave a faint ridge along
   // the edge they share, each covering half of its cells.)
-  for (let i = 0; i < cells.length; i++) cells[i] = data[i * 4 + 3] > 127 ? 255 : 0;
+  for (let i = 0; i < cells.length; i++) cells[i] = fractional ? data[i * 4 + 3] : data[i * 4 + 3] > 127 ? 255 : 0;
   return { w, h, cells };
 }
 
@@ -109,16 +113,20 @@ function fadeFrom(joins: Polygons, box: Bounds) {
 // bed), `joins` its bridges and tunnels, `lowered` the kerbs lowered at its crossings. null
 // with no carriageway, or with no canvas to draw on (the tests outside a browser: the
 // ground stays flat there).
-export function kerbDrop(box: Bounds, low: Polygons, joins: Polygons, lowered: Lowered[] = []): KerbDrop | null {
+export function kerbDrop(box: Bounds, low: Polygons, joins: Polygons, align = false, halo?: Polygons, lowered: Lowered[] = []): KerbDrop | null {
+  // One extra cell for the blur, another for interpolation. Older tiles
+  // lack neighbour geometry and still clamp at the last interior cell.
+  const pad = align && halo ? 2 / RES : 0;
+  if (pad && halo) low = low.concat(halo);
   if (typeof OffscreenCanvas === 'undefined' || !low.length) return null;
-  const pic = covered(low, box, RES, 0);
+  const pic = covered(low, box, RES, pad, align);
   if (!pic || !pic.cells.includes(255)) return null;
   const { w, h, cells } = pic, fade = fadeFrom(joins, box);
   // The ramp at the kerb: a cell takes the mean of itself and its neighbours (twice its
   // own), which spreads the step over half a metre. Then the street's half of the ramp is
   // taken as street, so a wheel by the kerb is down on the asphalt and the ramp lies on
   // the pavement's last quarter metre.
-  const row = new Uint16Array(w * h), k: KerbDrop = { box, w, h, drop: new Uint8Array(w * h), fade, ...(lowered.length ? { lowered } : {}) };
+  const row = new Uint16Array(w * h), k: KerbDrop = { box, w, h, drop: new Uint8Array(w * h), coverage: align, pad, fade, ...(lowered.length ? { lowered } : {}) };
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const at = j * w + i;
     row[at] = cells[at - (i ? 1 : 0)] + 2 * cells[at] + cells[at + (i < w - 1 ? 1 : 0)];
@@ -126,6 +134,10 @@ export function kerbDrop(box: Bounds, low: Polygons, joins: Polygons, lowered: L
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
     const at = j * w + i, v = (row[at - (j ? w : 0)] + 2 * row[at] + row[at + (j < h - 1 ? w : 0)]) / 16;
     if (!v) continue;
+    if (align) {
+      k.drop[at] = Math.round(v);
+      continue;
+    }
     const x = box[0] + (i + 0.5) / RES, y = box[1] + (j + 0.5) / RES;
     k.drop[at] = Math.round(Math.min(255, v * 2) * streetDepth(k, x, y));
   }
@@ -148,9 +160,15 @@ export function dropAt(k: KerbDrop, x: number, y: number) {
   return Math.max(rasterDrop(k, x, y), k.lowered ? lowerAt(k, x, y) : 0);
 }
 function rasterDrop(k: KerbDrop, x: number, y: number) {
-  const u = Math.min(k.w - 1, Math.max(0, (x - k.box[0]) * RES - 0.5)), v = Math.min(k.h - 1, Math.max(0, (y - k.box[1]) * RES - 0.5));
+  const pad = k.pad ?? 0;
+  const u = Math.min(k.w - 1, Math.max(0, (x - k.box[0] + pad) * RES - 0.5)), v = Math.min(k.h - 1, Math.max(0, (y - k.box[1] + pad) * RES - 0.5));
   const i = Math.min(k.w - 2, Math.floor(u)), j = Math.min(k.h - 2, Math.floor(v)), a = u - i, b = v - j, at = j * k.w + i, c = k.drop;
-  return ((c[at] * (1 - a) + c[at + 1] * a) * (1 - b) + (c[at + k.w] * (1 - a) + c[at + k.w + 1] * a) * b) * (KERB_HEIGHT / 255);
+  const value = (c[at] * (1 - a) + c[at + 1] * a) * (1 - b) + (c[at + k.w] * (1 - a) + c[at + k.w + 1] * a) * b;
+  if (!k.coverage) return value * (KERB_HEIGHT / 255);
+  // Half coverage is the polygon boundary. Clipping the four cell values
+  // before interpolating moved part of the ramp onto the carriageway.
+  const t = Math.min(1, value * (2 / 255));
+  return KERB_HEIGHT * streetDepth(k, x, y) * t * t * (3 - 2 * t);
 }
 
 // A height sampler with the kerbs in it.
