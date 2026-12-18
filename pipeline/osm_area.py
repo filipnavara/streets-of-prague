@@ -347,6 +347,10 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                     # A tram or bus stop's shelter mapped as a building (src/map/stopShelters.ts).
                     **({"shelter": 1} if col(row, "amenity") == "shelter"
                        and col(row, "shelter_type") in (None, "public_transport") else {}),
+                    # A town wall or bastion also mapped as a building (the Hunger Wall):
+                    # kept only where IPR's model has a building on it (layers.py).
+                    **({"townWall": 1} if col(row, "barrier") in ("wall", "city_wall")
+                       or col(row, "historic") in ("citywalls", "castle_wall") else {}),
                     "rings": _rings(poly),
                 })
             continue

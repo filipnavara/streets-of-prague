@@ -405,6 +405,20 @@ def merge_greenery(t: dict, green: dict, cover: dict | None):
         t["shrubs"] = green["shrubs"]
 
 
+def drop_wall_buildings(buildings: list[dict]) -> list[dict]:
+    """Leaves out the town walls and bastions OSM also maps as buildings where IPR's
+    model has no building on them: extruded, the Hunger Wall became a 747 m house with
+    windows, flat on top, sticking out of Petřín's slope. The surveyed walls
+    (dtm_walls.py) draw them instead. Where IPR has one, it stays as IPR's building."""
+    kept = []
+    for b in buildings:
+        if b.get("townWall") and b.get("noIpr"):
+            continue
+        b.pop("townWall", None)
+        kept.append(b)
+    return kept
+
+
 def building_key(b: dict) -> str:
     """Names one building in a tile across builds: its OSM id and first corner."""
     x, y = b["rings"][0][0]
@@ -802,7 +816,8 @@ def put_together(area: str, strict=False) -> dict:
             for b in t["buildings"]:
                 if building_key(b) in missing:
                     b["noIpr"] = True
-            t["ipr"] = {"buildings": got["buildings"], "triangles": got["triangles"]}
+            t["buildings"] = drop_wall_buildings(t["buildings"])
+            t["ipr"] ={"buildings": got["buildings"], "triangles": got["triangles"]}
             # The ground IPR's houses stand on, for the collision grid (tiles.ts).
             if got.get("solid"):
                 t["solid"] = got["solid"]

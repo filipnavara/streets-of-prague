@@ -149,7 +149,9 @@ def openings(x):
     lines = np.array([ls for ls, _ in ways], dtype=object)
     widths = np.array([max(WAY_MIN, half + OPEN) for _, half in ways])
     way_tree = STRtree(lines) if len(lines) else None
-    houses = np.array([shapely.Polygon(b["rings"][0], b["rings"][1:]) for b in x.get("buildings", [])], dtype=object)
+    # (Not a town wall OSM also maps as a building: that is the wall itself, not a house.)
+    houses = np.array([shapely.Polygon(b["rings"][0], b["rings"][1:]) for b in x.get("buildings", [])
+                       if not b.get("townWall")], dtype=object)
     house_tree = STRtree(houses) if len(houses) else None
     others = [LineString(p["pts"]).buffer(p["w"] / 2 + 0.5) for p in x.get("passages", []) if len(p["pts"]) > 1]
     others += [shapely.Point(p["gate"][:2]).buffer(GATE) for p in x.get("plots", []) if p.get("gate")]
