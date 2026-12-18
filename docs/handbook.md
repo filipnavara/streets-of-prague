@@ -2058,7 +2058,8 @@ record the measurements, merge decisions and pending landmark asset activation.
   the map's north (`src/laying.ts`). On mosaic paths and pavements, rows follow nearby
   straight edges at least five metres long, preferring a kerb running alongside.
   Setts on the carriageway and in tram beds are laid square to the street
-  (`layAlongStreets`): each triangle takes the direction of the nearest street or tram
+  (`layAlongStreets`), as in Prague: the rows, the unbroken joints, run across the
+  carriageway and the stones are staggered along it. Each triangle takes the direction of the nearest street or tram
   centre line within 18 m, a curve taken in straight runs that stay within 35 cm of it,
   so the rows turn at a few seams and meet at a seam where streets join. A carriageway
   joined to its side streets is one piece, and one direction for all of it came out

@@ -55,9 +55,12 @@ const ell = [[0, 0], [30, 0], [30, 3], [3, 3], [3, 25], [0, 25]];
   const laid = result.layers.filter((l) => ['setts', 'slabs', 'pavement'].includes(l.pattern));
   assert.equal(laid.length, 4);
   const buffers = layerBuffers(result);
+  // The street's setts (drawn after the square's) have their rows across it.
+  const street = laid.filter((l) => l.pattern === 'setts').sort((a, b) => b.order - a.order)[0];
   for (const l of laid) {
     assert.equal(l.geometry.lay.length, l.geometry.position.length / 3);
-    assert.ok(l.geometry.lay.every((v) => near(v, 0.5)), `${l.pattern} laid along its long side`);
+    const want = l === street ? 0.5 + Math.PI / 2 : 0.5;
+    assert.ok(l.geometry.lay.every((v) => near(v, want)), `${l.pattern} laid ${l === street ? 'across' : 'along'} its long side`);
     assert.ok(buffers.includes(l.geometry.lay.buffer));
   }
   assert.ok(result.layers.filter((l) => l.pattern === 'asphalt' || l.pattern === 'flat').every((l) => !l.geometry.lay), 'only laid surfaces carry it');
@@ -91,7 +94,7 @@ const ell = [[0, 0], [30, 0], [30, 3], [3, 3], [3, 25], [0, 25]];
   });
 }
 // Two streets crossing at 70° in one surface of setts: each arm is laid square to its own
-// street, not to a direction between them; and a curve drawn in short pieces turns at few seams.
+// street (rows across it), not to a direction between them; and a curve drawn in short pieces turns at few seams.
 {
   const A = 0.4, B = 0.4 + 70 * Math.PI / 180, c = [200, 200];
   const arm = (a) => turn([[-60, -5], [60, -5], [60, 5], [-60, 5]], a, c);
@@ -118,7 +121,8 @@ const ell = [[0, 0], [30, 0], [30, 3], [3, 3], [3, 25], [0, 25]];
       }
       assert.ok(t >= 0);
       const lay = g.lay[g.index[t]];
-      assert.ok(near(lay, a) && !near(lay, other, 5), `arm at ${deg(a).toFixed(0)}° laid at ${deg(lay).toFixed(1)}°`);
+      // Rows across the street: a quarter turn from it.
+      assert.ok(near(lay, a + Math.PI / 2) && !near(lay, other + Math.PI / 2, 5), `arm at ${deg(a).toFixed(0)}° laid at ${deg(lay).toFixed(1)}°`);
     }
   }
   // A quarter circle of 60 m radius drawn every metre: a few dozen runs, not a hundred.

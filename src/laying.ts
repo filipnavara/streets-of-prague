@@ -183,15 +183,17 @@ function layByTriangle(mesh: Mosaic, fallback: Float32Array, angleAt: (x: number
   mesh.lay.set(angles, lay.length);
 }
 
-// Setts on a street are laid square to it: their rows run across the carriageway and
-// along it, whichever way the paved piece's outline goes (a carriageway joined to its
-// side streets and junctions has no one direction). Each triangle takes the direction of
-// the nearest centre line within `reach` metres; one with none nearer keeps its piece's.
+// Setts on a street are laid square to it, whichever way the paved piece's outline goes
+// (a carriageway joined to its side streets and junctions has no one direction): as in
+// Prague, their rows (the unbroken joints) run across the carriageway, the stones
+// staggered along it, so the angle is the street's plus a quarter turn. Each triangle
+// takes it from the nearest centre line within `reach` metres; one with none nearer
+// takes its piece's, turned the same way (a piece is laid along its long sides).
 // A centre line drawn in many short pieces round a gentle curve is taken in straight
 // runs that keep within `bend` metres of it, so the stones turn at a few seams.
 export function layAlongStreets(mesh: Mosaic, lines: Point[][], box?: readonly number[], reach = 18, bend = .35) {
   const { position, index } = mesh;
-  const fallback = layingAngles(position, index, box);
+  const fallback = layingAngles(position, index, box).map((a) => Math.fround(a + Math.PI / 2));
   mesh.lay = fallback;
   if (!index.length || !lines.length) return;
   const cell = 16, cells = new Map<number, Run[]>();
@@ -214,7 +216,7 @@ export function layAlongStreets(mesh: Mosaic, lines: Point[][], box?: readonly n
       const dx = (u - x) / len, dy = (v - y) / len;
       let angle = Math.atan2(dy, dx);
       if (angle < 0) angle += Math.PI;
-      const run = { x, y, dx, dy, len, angle: Math.fround((Math.round(angle / STEP) % 180) * STEP), kerb: false };
+      const run = { x, y, dx, dy, len, angle: Math.fround(((Math.round(angle / STEP) + 90) % 180) * STEP), kerb: false };
       for (let a = Math.floor((Math.min(x, u) - reach) / cell); a <= Math.floor((Math.max(x, u) + reach) / cell); a++)
         for (let b = Math.floor((Math.min(y, v) - reach) / cell); b <= Math.floor((Math.max(y, v) + reach) / cell); b++) {
           const k = key(a, b), list = cells.get(k);
