@@ -1,5 +1,5 @@
 """Give each stone of the setts scan (public/street-setts.webp) its own random number,
-in the alpha channel (128 to 255), so that what lies on the setts can wear stone by stone: paint on
+in the alpha channel (128 to 255; 0 to 100 in the joints), so that what lies on the setts can wear stone by stone: paint on
 a crossing flakes off one sett and stays on the next (pPaint in src/webgpu.ts).
 
 The scan is laid in rows, 15 of them down the texture, a little wavy; the joints are
@@ -97,7 +97,16 @@ rng = np.random.default_rng(7)
 # (Kept to the upper half, 128 to 255: an image with nearly transparent pixels can lose its
 # colours' precision on the way to the GPU, if the browser holds it premultiplied.)
 value = rng.integers(128, 256, size=count, dtype=np.uint8)
-rgba[..., 3] = value[stone]
+# The joints, for what lies on the setts (paint) to keep out of: alpha rising from 0 on the
+# stones' borders to 100 at JOINT_HALF from them (a pixel is 2.4 mm), so that the shader can
+# make them as wide as it likes up to some 3 cm, varying along them.
+border = np.zeros((n, n), dtype=bool)
+for axis in (0, 1):
+    border |= stone != np.roll(stone, 1, axis=axis)
+tiled = np.tile(~border, (3, 3))
+near = ndimage.distance_transform_edt(tiled)[n:2 * n, n:2 * n]
+JOINT_HALF = 6  # px
+rgba[..., 3] = np.where(near < JOINT_HALF, np.round(near / JOINT_HALF * 100), value[stone]).astype(np.uint8)
 Image.fromarray(rgba, 'RGBA').save(path, 'WEBP', quality=92, alpha_quality=100, method=6)
 print(f'{count} stones in {ROWS} rows in {path}')
 if len(sys.argv) > 2:

@@ -393,8 +393,12 @@ function pSetts(c: N, p: N, sx: number, sy: number) {
   const d = detail(p, sx), s = c.mul(0.85).toVar();
   const q = laid(p);
   If(settDetail.greaterThan(0.5), () => {
-    const value = settScan.sample(q.div(2.5)).r;
+    const scan = settScan.sample(q.div(2.5)), value = scan.r;
     s.assign(c.mul(value.sub(0.5).mul(1.72).add(0.9)));
+    // The joints dark with dirt and grit, a centimetre to two wide, as on the old streets
+    // (the scan's alpha, as for the paint on them in pPaint).
+    const jw = vnoise(q.mul(9).add(31)).mul(.18).add(.1);
+    s.assign(mix(s, c.mul(.32), smoothstep(jw.add(.04), jw.sub(.04), scan.a).mul(.8)));
   }).Else(() => {
     If(d.greaterThan(0), () => {
       const b = blocks(q, sx, sy);
@@ -682,31 +686,35 @@ function pPaint(c0: N, p: N) {
   c.mulAssign(float(1).sub(specks.mul(.35)));
   c.assign(mix(c0, c, age));
   // Paint on setts lies on the stones and not in the joints between them, which stay dark
-  // with dirt, and it takes the stones' humps and hollows (the setts' scan, laid as the setts
+  // with dirt (the scan's alpha is low in its joints), and it takes the stones' humps and hollows (the setts' scan, laid as the setts
   // under it are: `lay` less PAINT_ON_SETTS; 0 where the paint isn't on setts).
   // (The same two ways pSetts draws them: the scan in street view, else plain blocks.)
   // On setts it wears stone by stone, as on Prague's old crossings: one stone keeps nearly all
   // its paint, the next is bare, most lie between, the paint gone in sharp-edged flakes a few
-  // centimetres across and first off each stone's rounded edges, where tyres and feet catch
-  // it; where it has gone the stone shows (the setts' own colour). Each stone's number is the
-  // scan's alpha (scripts/setts-stone-ids.py), or the plain blocks' own in the far view; from
-  // high above, where no stone shows, the crossing is as grey as its stones are bare on the
-  // whole. The older the paint, the more of the stones are bare.
+  // centimetres across, from the tops of the stones that tyres and feet wear; it lasts
+  // longest on their rounded edges, down towards the joints; where it has gone the stone
+  // shows (the setts' own colour). Each stone's number is the scan's alpha
+  // (scripts/setts-stone-ids.py), or the plain blocks' own in the far view; from high above,
+  // where no stone shows, the crossing is as grey as its stones are bare on the whole. The
+  // older the paint, the more of the stones are bare.
   const onSetts = step(PAINT_ON_SETTS - 1, lay), angle = lay.sub(PAINT_ON_SETTS);
   const q = settPoint(p, vec2(cos(angle), sin(angle).negate()));
   const gone = age.mul(.7).add(.1), flakeNear = detail(p, .03);
   If(settDetail.greaterThan(.5), () => {
     const scan = settScan.sample(q.div(2.5));
     const stones = scan.r, own = scan.a.sub(.5).mul(2);
-    const keep = smoothstep(gone.sub(.3), gone.add(.3), own);
-    const flakes = vnoise(q.mul(26)).mul(.65).add(vnoise(q.mul(70).add(3)).mul(.35));
+    // (Joints a centimetre to two and a half wide, varying along them: the alpha rises
+    // across the joint from its middle, scripts/setts-stone-ids.py.)
+    const jw = vnoise(q.mul(9).add(31)).mul(.22).add(.12), joint = smoothstep(jw.add(.04), jw.sub(.04), scan.a);
+    const keep = smoothstep(gone.sub(.45), gone.add(.45), own);
+    const flakes = vnoise(q.mul(17)).mul(.6).add(vnoise(q.mul(48).add(3)).mul(.3)).add(vnoise(q.mul(130).add(9)).mul(.1));
     const edge = smoothstep(.05, .18, length(scan.gb.sub(.5)));
-    const flaked = smoothstep(-.04, .04, keep.mul(1.25).sub(flakes).sub(edge.mul(.5)).add(.05));
+    const flaked = smoothstep(-.04, .04, keep.mul(1.25).sub(flakes).add(edge.mul(.35)).add(.05));
     const left = mix(keep, flaked, flakeNear);
     const bare = SETT_STONE.mul(stones.sub(.5).mul(1.72).add(.9));
-    c.assign(mix(c, mix(bare, sheet, left), onSetts));
-    c.mulAssign(float(1).add(stones.sub(.5).mul(.9).mul(onSetts)));
-    c.assign(mix(c, vec3(.11, .105, .1), smoothstep(.43, .33, stones).mul(.9).mul(onSetts)));
+    const coat = sheet.mul(float(1).add(stones.sub(.5).mul(.2)));
+    c.assign(mix(c, mix(bare, coat, left), onSetts));
+    c.assign(mix(c, vec3(.11, .105, .1), max(smoothstep(.43, .33, stones), joint).mul(.9).mul(onSetts)));
   }).Else(() => {
     const d = detail(p, .17);
     const b = blocks(q, .17, .14);
@@ -1001,6 +1009,16 @@ function groundGraph(id: number, time: { value: number }, { relief, deck, photo,
       If(settDetail.greaterThan(0.5), () => {
         const axes = layAxes(), uv = settPoint(wp, axes).div(2.5);
         const xy = settScan.sample(uv).gb.sub(0.5).mul(1.5);
+        const world = vec2(dot(xy, axes), xy.y.mul(axes.x).sub(xy.x.mul(axes.y)));
+        n.assign(normalize(n.add(vec3(world.x, 0, world.y.negate()).mul(abs(n.y)))));
+      });
+      return transformNormalToView(n);
+    })() : id === 22 ? Fn(() => {
+      // (Paint on setts takes the stones' humps and rounded edges, as the setts do.)
+      const n = normalWorldGeometry.toVar();
+      If(settDetail.greaterThan(0.5).and(lay.greaterThan(PAINT_ON_SETTS - 1)), () => {
+        const angle = lay.sub(PAINT_ON_SETTS), axes = vec2(cos(angle), sin(angle).negate());
+        const xy = settScan.sample(settPoint(wp, axes).div(2.5)).gb.sub(0.5).mul(1.5);
         const world = vec2(dot(xy, axes), xy.y.mul(axes.x).sub(xy.x.mul(axes.y)));
         n.assign(normalize(n.add(vec3(world.x, 0, world.y.negate()).mul(abs(n.y)))));
       });

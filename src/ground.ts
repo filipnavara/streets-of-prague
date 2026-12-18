@@ -1002,15 +1002,50 @@ export function groundLayers(d: GroundTileData, options: Parameters<typeof built
     if (!l.wall && !l.geometry.lay && l.pattern && LAID_PATTERNS.has(l.pattern)) l.geometry.lay = layingAngles(l.geometry.position, l.geometry.index, options.box);
   }
   // Road paint on setts lets their joints show through (pPaint in webgpu.ts): it carries
-  // the laying of the setts under it, plus PAINT_ON_SETTS, or 0 off them.
-  const setts = result.layers.filter((l) => !l.wall && l.pattern === 'setts' && l.geometry.lay);
-  for (const l of result.layers) if (!l.wall && l.pattern === 'paint') l.geometry.lay = paintLaying(l.geometry.position, setts.map((s) => s.geometry));
+  // the laying of the setts under it, plus PAINT_ON_SETTS, or 0 off them. (Where setts lie
+  // over setts, a square's over the street's, the top ones are those seen: first.)
+  const setts = result.layers.filter((l) => !l.wall && l.pattern === 'setts' && l.geometry.lay).sort((a, b) => b.order - a.order);
+  for (const l of result.layers) if (!l.wall && l.pattern === 'paint') l.geometry.lay = paintLaying(l.geometry.position, l.geometry.index, setts.map((s) => s.geometry));
   return result;
 }
 // For each vertex of the paint: the laying of the setts it lies on (the triangle round it,
-// at about the same height, or failing that a corner of the setts within 0.7 m, for paint
-// that reaches the kerb), plus PAINT_ON_SETTS; 0 where there are none.
-function paintLaying(position: Float32Array, setts: GroundGeometry[]) {
+// at about the same height, in the first of `setts` that has one there, or failing that a corner of the setts within 0.7 m, for paint
+// that reaches the kerb), plus PAINT_ON_SETTS; 0 where there are none. A piece of paint
+// up to 15 m across (a crossing's stripe, an arrow) takes one laying throughout,
+// most of its corners' (the triangle round its middle's, if any): where its corners lie on
+// setts laid two ways, or partly off them, the shader would otherwise blend the angles and
+// draw the stones under it turned askew to those round it.
+export function paintLaying(position: Float32Array, index: ArrayLike<number>, setts: GroundGeometry[]) {
+  const out = settsLayingAt(position, setts);
+  const n = out.length, parent = Int32Array.from({ length: n }, (_, i) => i);
+  const root = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  for (let t = 0; t < index.length; t += 3) {
+    const a = root(index[t]);
+    parent[root(index[t + 1])] = a; parent[root(index[t + 2])] = a;
+  }
+  const pieces = new Map<number, number[]>();
+  for (let v = 0; v < n; v++) { const r = root(v); const list = pieces.get(r); if (list) list.push(v); else pieces.set(r, [v]); }
+  const SMALL = 15;
+  for (const verts of pieces.values()) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y = 0;
+    for (const v of verts) {
+      x0 = Math.min(x0, position[v * 3]); x1 = Math.max(x1, position[v * 3]);
+      z0 = Math.min(z0, position[v * 3 + 2]); z1 = Math.max(z1, position[v * 3 + 2]); y += position[v * 3 + 1] / verts.length;
+    }
+    if (x1 - x0 > SMALL || z1 - z0 > SMALL) continue;
+    const votes = new Map<number, number>();
+    for (const v of verts) votes.set(out[v], (votes.get(out[v]) ?? 0) + 1);
+    let lay = 0, most = 0;
+    for (const [k, c] of votes) if (c > most) { most = c; lay = k; }
+    if (lay) {
+      const middle = settsLayingAt(new Float32Array([(x0 + x1) / 2, y, (z0 + z1) / 2]), setts, false)[0];
+      if (middle) lay = middle;
+    }
+    for (const v of verts) out[v] = lay;
+  }
+  return out;
+}
+function settsLayingAt(position: Float32Array, setts: GroundGeometry[], corners = true) {
   const out = new Float32Array(position.length / 3);
   if (!setts.length) return out;
   const C = 2, key = (i: number, k: number) => i * 100003 + k, cells = new Map<number, number[]>();
@@ -1036,7 +1071,7 @@ function paintLaying(position: Float32Array, setts: GroundGeometry[]) {
       const l1 = ((P[b + 2] - P[c + 2]) * (x - P[c]) + (P[c] - P[b]) * (z - P[c + 2])) / d;
       const l2 = ((P[c + 2] - P[a + 2]) * (x - P[c]) + (P[a] - P[c]) * (z - P[c + 2])) / d;
       if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) { out[v] = g.lay![I[t]] + PAINT_ON_SETTS; break; }
-      for (const i of [a, b, c]) {
+      if (corners) for (const i of [a, b, c]) {
         const e = (P[i] - x) ** 2 + (P[i + 2] - z) ** 2;
         if (e < near && e < .49) { near = e; out[v] = g.lay![i / 3] + PAINT_ON_SETTS; }
       }
