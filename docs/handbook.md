@@ -2035,6 +2035,9 @@ record the measurements, merge decisions and pending landmark asset activation.
   crossing's repaint age a stone keeps most of its paint, loses it in flakes from its top,
   or is bare; the joints stay dark, in the paint and, in street view, in the setts round
   it. From high above, where no stone shows, an old crossing on setts is simply greyer.
+  The setts themselves are a plain granite grey (`COLORS.sett`, a touch warm so that it
+  comes out neutral under an overcast sky), a little under half as bright as the paint's
+  white, as in a photograph of a worn crossing in December 2026.
   Tram rails from the street (`railProfile`): only the running head is bright and polished
   (and glossier than before); the keeper lip is rusty, the groove holds grime, rust and sand,
   and a strip of black bitumen seals the rail in each side, rust-stained in places.

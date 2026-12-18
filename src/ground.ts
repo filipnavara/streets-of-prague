@@ -118,14 +118,17 @@ const RAIL_GRIME_SHADE = 0.5;
 // (The greens were set a little darker with the filmic tone curve, grade.ts: it keeps more of a
 // sunlit colour's strength than the curve before it. The asphalt is Prague's old, worn grey,
 // a little darker than a granite kerb: photographs of Újezd and Anděl on an overcast day in
-// December 2026 put it level with the facades in brightness, about 1.5 times what it came out.)
+// December 2026 put it level with the facades in brightness, about 1.5 times what it came out.
+// The setts are a granite grey, a little under half as bright as the white of a crossing
+// painted on them, as in a photograph of a worn crossing that December; a touch warm here,
+// so that they come out a plain grey under the overcast sky's blue.)
 export const COLORS = {
-  pavement: '#92908c', square: '#d7d3cb', squareSetts: '#9c958a', path: '#d8cbb6', dirt: '#bfa87e', worn: '#b49f72',
+  pavement: '#92908c', square: '#d7d3cb', squareSetts: '#94908a', path: '#d8cbb6', dirt: '#bfa87e', worn: '#b49f72',
   // (The grass a mown city lawn's olive, as in the aerial photos, not a lime: about 40 %
   // saturated. It came out near 60 % in the sun before, and read as felt.)
   park: '#6e8a4e', garden: '#6c8c4c', wood: '#394a2b', orchard: '#7a8f50', pitch: '#628a50',
   field: '#b9b27a', yard: '#a9a69e', dtmYard: '#85837e', ballast: '#99948a', bare: '#bba888',
-  water: '#4d7680', pool: '#62aec2', asphalt: '#7a797a', sett: '#8a847a', parking: '#807f7d',
+  water: '#4d7680', pool: '#62aec2', asphalt: '#7a797a', sett: '#807b76', parking: '#807f7d',
   bed: '#6f5b43', shrubBed: '#5d6b3c', iron: '#3f3d3b',
   // (A tram's ballast: brown stone stained by the rails' rust, darker than the asphalt beside it.)
   trackBallast: '#6c6258',

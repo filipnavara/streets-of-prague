@@ -666,7 +666,7 @@ function grit(c0: N, p: N) {
   return c;
 }
 // The setts' stone where paint has worn off them (COLORS.sett in ground.ts, in linear light).
-const SETT_STONE = vec3(.254, .231, .194);
+const SETT_STONE = vec3(.216, .198, .181);
 // Neighbouring lines and crossings share a repaint age. The ramps straddle
 // the 30th, 70th and 90th percentiles of vnoise (pPaint in shading.ts).
 function pPaint(c0: N, p: N) {
