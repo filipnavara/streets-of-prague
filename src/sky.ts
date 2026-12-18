@@ -55,6 +55,8 @@ const MOODS: [number, Mood][] = [
 // Under clouds the sky's light is grey by day; at night the clouds glow orange with
 // the city's lights.
 const OVERCAST = new THREE.Color('#b3b8bf'), CITY_GLOW = new THREE.Color('#5a4d48');
+// How much further the exposure opens up by day under a sky clouded right over (see update).
+export const OVERCAST_ADAPT_TUNE = { value: 0.6 };
 // The share of the sunlight that comes back off the street's sunlit walls into its shade.
 const BOUNCE = 0.12;
 // How much more of the sky's light the shade gets in first and third person, by day (`fill`),
@@ -82,11 +84,14 @@ export const DOME = {
 };
 // The sky's colours as seen (display colours), clear and clouded over, by day and at night;
 // `low`: what a low sun turns the clear ones towards.
+// `dayGrey`: a dry day clouded right over, the whole sky a pale grey, almost white towards the
+// horizon (photographs of Újezd and Anděl, December 2026: the sky came out at about 0.9 of
+// white); `dayRain`: the darker grey of rain clouds.
 const DOME_LOOK = {
-  zenith: { day: '#5783b9', dayGrey: '#8f979f', night: '#070b17', nightGrey: '#232021', low: '#4c6aa6' },
-  horizon: { day: '#c1d2df', dayGrey: '#b4b9bf', night: '#1b2132', nightGrey: '#2c2a2b', low: '#ecc19a' },
-  lit: { day: '#e9edef', dayGrey: '#c9ced3', night: '#1c2029', nightGrey: '#3b3533', low: '#efcaab' },
-  base: { day: '#95a3b5', dayGrey: '#8d9399', night: '#11141b', nightGrey: '#2a2625', low: '#8f8798' },
+  zenith: { day: '#5783b9', dayGrey: '#c8ccd1', dayRain: '#8f979f', night: '#070b17', nightGrey: '#232021', low: '#4c6aa6' },
+  horizon: { day: '#c1d2df', dayGrey: '#e0e3e6', dayRain: '#b4b9bf', night: '#1b2132', nightGrey: '#2c2a2b', low: '#ecc19a' },
+  lit: { day: '#e9edef', dayGrey: '#e2e5e8', dayRain: '#c9ced3', night: '#1c2029', nightGrey: '#3b3533', low: '#efcaab' },
+  base: { day: '#95a3b5', dayGrey: '#b3b8be', dayRain: '#8d9399', night: '#11141b', nightGrey: '#2a2625', low: '#8f8798' },
 };
 const MOON = new THREE.Color('#e3e9f4');
 // The band of orange along the horizon under a setting or rising sun, as seen.
@@ -232,7 +237,10 @@ export class Sky {
     this.hemi.color.lerp(cc.copy(OVERCAST).lerp(CITY_GLOW, night), w.cloud * 0.35);
     this.hemi.intensity *= 1 + (0.15 * w.cloud + 0.5 * closed) * (1 - night);
     this.hemi.groundColor.lerp(SNOWY_GROUND, w.cover * 0.5 * (1 - night * 0.6));
-    exposure *= 1 + 0.12 * w.cloud;
+    // By day the eye opens up under a clouded sky as it does for a low sun: a dry overcast
+    // street looks light and soft, not like a sunny one turned down (the photographs of Újezd
+    // and Anděl). Less of it in rain, which stays a dark day.
+    exposure *= 1 + (0.12 + OVERCAST_ADAPT_TUNE.value * (1 - night) * (1 - 0.5 * Math.max(w.rain, w.storm))) * w.cloud;
     // Lightning lights up everything for a moment, blue-white.
     if (w.flash > 0) {
       this.hemi.color.lerp(LIGHTNING, Math.min(1, w.flash));
@@ -315,8 +323,9 @@ export class Sky {
     // The sky from the street. (Each colour: clear to clouded by day, the same at night, then
     // between day and night; a low sun warms the clear day's.)
     const low = (1 - THREE.MathUtils.smoothstep(deg, 2, 14)) * (1 - w.cloud), ex = this.renderer.toneMappingExposure;
-    const look = (c: { day: string; dayGrey: string; night: string; nightGrey: string; low: string }, out: THREE.Color) => {
-      da.set(c.day).lerp(dl.set(c.low), low * 0.8).lerp(db.set(c.dayGrey), w.cloud);
+    const rainy = Math.max(w.rain, w.storm);
+    const look = (c: { day: string; dayGrey: string; dayRain: string; night: string; nightGrey: string; low: string }, out: THREE.Color) => {
+      da.set(c.day).lerp(dl.set(c.low), low * 0.8).lerp(db.set(c.dayGrey).lerp(dl.set(c.dayRain), rainy), w.cloud);
       db.set(c.night).lerp(dl.set(c.nightGrey), w.cloud);
       return beforeCurve(da.lerp(db, night), ex, out);
     };

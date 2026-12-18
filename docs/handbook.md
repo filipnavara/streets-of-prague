@@ -2263,7 +2263,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   mist and the ground's wetness or snow cover, even while the simulation is paused.
   The P key and the ordinary settings retain the gradual transition.
   Clouds hide the sun and fade the shadows, and the sky's light turns grey by day and
-  orange from the city at night (`src/sky.ts`). Rain falls as streaks and snow as
+  orange from the city at night (`src/sky.ts`). Cloudy is a dry overcast day, the sky
+  clouded right over and a pale grey, nearly white towards the horizon, while rain clouds
+  stay a darker grey. By day the exposure opens up under cloud as the eye adapts, so an
+  overcast street is light and soft rather than a sunny one turned down; less in rain,
+  and not at night (`OVERCAST_ADAPT_TUNE`). It was matched against photographs of Újezd
+  and Anděl from an overcast December afternoon. Rain falls as streaks and snow as
   flakes in a box round the view that stays put in the world, so you move through
   them; mist lies in drifting banks in the streets (a stack of sheets up to 7.5 m, so
   the roofs stand out of it) with clear air between them. Looking out of your own eyes
