@@ -32,7 +32,7 @@ import type { StationTracks } from './stationTracks.ts';
 import { KERB_HEIGHT, KERB_WIDTH, dropAt, lowerAt, streetDepth, type KerbDrop } from './kerbDrop.ts';
 import { joinArrays, stairGeometry, surveyedStairGeometry, type MappedStair, type SurveyedStair } from './map/stairs.ts';
 import { splitQuietWater } from './map/waterBody.ts';
-import { LAID_PATTERNS, PAINT_ON_SETTS, layMosaic, layingAngles } from './laying.ts';
+import { LAID_PATTERNS, PAINT_ON_SETTS, layAlongStreets, layMosaic, layingAngles } from './laying.ts';
 import { type Carriageway, Survey, besideBeds, carriagewayMiddle, carriagewayWidth, divide, lanesEachWay, middleLine, twinsOf } from './laneMiddle.ts';
 
 export interface GroundTileData {
@@ -3052,7 +3052,14 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     add(polygons(touch.ribs), COLORS.tactile, 'tactileRibs');
     add(polygons(touch.stoneStuds), COLORS.tactileStone, 'tactileStuds');
     add(polygons(touch.stoneRibs), COLORS.tactileStone, 'tactileRibs');
-    add(street(() => polygons(R.sett || [])), COLORS.sett, 'setts');
+    // Street setts square to the street (laying.ts), from its centre lines and the trams'.
+    const middles = [...edges.filter((e) => !e.tunnel && !e.bridge).flatMap((e) => [e.pts, ...(e.centre ?? [])]), ...trams];
+    const streetSetts = (polys: Polygons) => {
+      const g = street(() => polygons(polys));
+      if (g.index.length) layAlongStreets(g, middles, box);
+      return g;
+    };
+    add(streetSetts(R.sett || []), COLORS.sett, 'setts');
     if (rasterRoads) {
       if (roadRaster) {
         const geometry = roadRasterGeometry(out[0].geometry, roadRaster);
@@ -3071,7 +3078,7 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     // ballast, as it was drawn then.
     const bedGravel = R.bed_gravel ?? R.trambed ?? [], bedGreen = R.bed_grass ?? [];
     add(street(() => polygons(R.bed_gravel ? R.trambed ?? [] : [])), COLORS.asphalt, 'asphalt');
-    add(street(() => polygons(R.bed_sett ?? [])), COLORS.sett, 'setts');
+    add(streetSetts(R.bed_sett ?? []), COLORS.sett, 'setts');
     add(street(() => polygons(bedGreen)), COLORS.park, 'lawn');
     add(street(() => polygons(bedGravel)), COLORS.trackBallast, 'gravel');
     add(onStreet(() => kerbRibbon(bedEdges([...bedGravel, ...bedGreen], cut, trams), 0.25)), COLORS.kerb, 'graniteKerb');

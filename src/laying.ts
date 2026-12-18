@@ -83,7 +83,7 @@ type Run = { x: number; y: number; dx: number; dy: number; len: number; angle: n
 type Mosaic = { position: Float32Array; normal: Float32Array; index: Uint32Array; lay?: Float32Array };
 
 export function layMosaic(mesh: Mosaic, outlines: Point[][], kerbs: Point[][], box: readonly number[]) {
-  const { position, normal, index } = mesh;
+  const { position, index } = mesh;
   const fallback = layingAngles(position, index, box);
   mesh.lay = fallback;
   if (!index.length) return;
@@ -140,12 +140,19 @@ export function layMosaic(mesh: Mosaic, outlines: Point[][], kerbs: Point[][], b
     return Math.fround(guide.angle);
   }
 
+  layByTriangle(mesh, fallback, (x, y, i) => direction(x, y, fallback[i]));
+}
+
+// Give each triangle the direction `angleAt` its middle; where two triangles that share a
+// corner differ, the corner is copied, so no angle is blended across a triangle.
+function layByTriangle(mesh: Mosaic, fallback: Float32Array, angleAt: (x: number, y: number, corner: number) => number) {
+  const { position, normal, index } = mesh;
   const lay = new Float32Array(fallback.length).fill(NaN);
   const copies = new Map<number, Map<number, number>>(), extra: number[] = [], angles: number[] = [];
   for (let i = 0; i < index.length; i += 3) {
     const a = index[i]*3, b = index[i+1]*3, c = index[i+2]*3;
-    const angle = direction((position[a]+position[b]+position[c])/3,
-      -(position[a+2]+position[b+2]+position[c+2])/3, fallback[index[i]]);
+    const angle = angleAt((position[a]+position[b]+position[c])/3,
+      -(position[a+2]+position[b+2]+position[c+2])/3, index[i]);
     for (let j = i; j < i+3; j++) {
       const v = index[j];
       if (Number.isNaN(lay[v])) lay[v] = angle;
@@ -174,4 +181,55 @@ export function layMosaic(mesh: Mosaic, outlines: Point[][], kerbs: Point[][], b
   mesh.lay = new Float32Array(lay.length + angles.length);
   mesh.lay.set(lay);
   mesh.lay.set(angles, lay.length);
+}
+
+// Setts on a street are laid square to it: their rows run across the carriageway and
+// along it, whichever way the paved piece's outline goes (a carriageway joined to its
+// side streets and junctions has no one direction). Each triangle takes the direction of
+// the nearest centre line within `reach` metres; one with none nearer keeps its piece's.
+// A centre line drawn in many short pieces round a gentle curve is taken in straight
+// runs that keep within `bend` metres of it, so the stones turn at a few seams.
+export function layAlongStreets(mesh: Mosaic, lines: Point[][], box?: readonly number[], reach = 18, bend = .35) {
+  const { position, index } = mesh;
+  const fallback = layingAngles(position, index, box);
+  mesh.lay = fallback;
+  if (!index.length || !lines.length) return;
+  const cell = 16, cells = new Map<number, Run[]>();
+  const key = (x: number, y: number) => x * 100003 + y;
+  for (const line of lines) {
+    for (let i = 0; i + 1 < line.length;) {
+      // The longest run from point i whose chord stays within `bend` of the points between.
+      let j = i + 1;
+      while (j + 1 < line.length) {
+        const [x, y] = line[i], [u, v] = line[j + 1], len = Math.hypot(u - x, v - y);
+        if (len < 1e-6) break;
+        let ok = true;
+        for (let k = i + 1; k <= j && ok; k++) ok = Math.abs((line[k][0] - x) * (v - y) - (line[k][1] - y) * (u - x)) / len <= bend;
+        if (!ok) break;
+        j++;
+      }
+      const [x, y] = line[i], [u, v] = line[j], len = Math.hypot(u - x, v - y);
+      i = j;
+      if (len < .5) continue;
+      const dx = (u - x) / len, dy = (v - y) / len;
+      let angle = Math.atan2(dy, dx);
+      if (angle < 0) angle += Math.PI;
+      const run = { x, y, dx, dy, len, angle: Math.fround((Math.round(angle / STEP) % 180) * STEP), kerb: false };
+      for (let a = Math.floor((Math.min(x, u) - reach) / cell); a <= Math.floor((Math.max(x, u) + reach) / cell); a++)
+        for (let b = Math.floor((Math.min(y, v) - reach) / cell); b <= Math.floor((Math.max(y, v) + reach) / cell); b++) {
+          const k = key(a, b), list = cells.get(k);
+          if (list) list.push(run); else cells.set(k, [run]);
+        }
+    }
+  }
+  layByTriangle(mesh, fallback, (x, y, i) => {
+    const runs = cells.get(key(Math.floor(x / cell), Math.floor(y / cell)));
+    let best = fallback[i], near = reach;
+    for (const r of runs ?? []) {
+      const s = Math.max(0, Math.min(r.len, (x - r.x) * r.dx + (y - r.y) * r.dy));
+      const d = Math.hypot(x - r.x - s * r.dx, y - r.y - s * r.dy);
+      if (d < near) { near = d; best = r.angle; }
+    }
+    return best;
+  });
 }

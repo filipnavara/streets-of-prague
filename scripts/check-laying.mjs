@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Check that setts, mosaic, slabs and concrete are laid along the edges of what they cover.
 import assert from 'node:assert/strict';
-import { layingAngles, layMosaic } from '../src/laying.ts';
+import { layAlongStreets, layingAngles, layMosaic } from '../src/laying.ts';
 import { groundLayers, layerBuffers } from '../src/ground.ts';
 
 const deg = (a) => (a * 180) / Math.PI;
@@ -90,4 +90,46 @@ const ell = [[0, 0], [30, 0], [30, 3], [3, 3], [3, 25], [0, 25]];
     assert.equal(g.normal[v*3+1], 1);
   });
 }
-console.log('Laying: strips, corners, tile cuts, ground layers, kerbs and bends passed');
+// Two streets crossing at 70° in one surface of setts: each arm is laid square to its own
+// street, not to a direction between them; and a curve drawn in short pieces turns at few seams.
+{
+  const A = 0.4, B = 0.4 + 70 * Math.PI / 180, c = [200, 200];
+  const arm = (a) => turn([[-60, -5], [60, -5], [60, 5], [-60, 5]], a, c);
+  // One piece: the cross as a grid of small triangles, kept where an arm covers them.
+  const inside = (ring, x, y) => { let k = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) k = !k; } return k; };
+  const pos = [], idx = [], at = new Map();
+  const corner = (i, j) => { const k = i * 1000 + j; if (!at.has(k)) { at.set(k, pos.length / 3); pos.push(140 + i * 2, 0, -(140 + j * 2)); } return at.get(k); };
+  for (let i = 0; i < 60; i++) for (let j = 0; j < 60; j++) {
+    const x = 141 + i * 2, y = 141 + j * 2;
+    if (!inside(arm(A), x, y) && !inside(arm(B), x, y)) continue;
+    idx.push(corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j), corner(i + 1, j + 1), corner(i, j + 1));
+  }
+  const g = { position: new Float32Array(pos), normal: new Float32Array(pos.length), index: new Uint32Array(idx) };
+  const line = (a) => [-1, 1].map((s) => [c[0] + s * 60 * Math.cos(a), c[1] + s * 60 * Math.sin(a)]);
+  layAlongStreets(g, [line(A), line(B)], [0, 0, 400, 400]);
+  for (const [a, other] of [[A, B], [B, A]]) {
+    // 25 m out along each arm, both sides of its middle.
+    for (const side of [-3, 3]) {
+      const x = c[0] + 25 * Math.cos(a) - side * Math.sin(a), y = c[1] + 25 * Math.sin(a) + side * Math.cos(a);
+      let t = -1;
+      for (let k = 0; k < g.index.length; k += 3) {
+        const v = g.index[k] * 3;
+        if (Math.hypot(g.position[v] - x, -g.position[v + 2] - y) < 2.2) { t = k; break; }
+      }
+      assert.ok(t >= 0);
+      const lay = g.lay[g.index[t]];
+      assert.ok(near(lay, a) && !near(lay, other, 5), `arm at ${deg(a).toFixed(0)}° laid at ${deg(lay).toFixed(1)}°`);
+    }
+  }
+  // A quarter circle of 60 m radius drawn every metre: a few dozen runs, not a hundred.
+  const arc = Array.from({ length: 95 }, (_, i) => [60 * Math.cos(i / 60), 60 * Math.sin(i / 60)]);
+  const seen = new Set();
+  for (let i = 0; i < 94; i++) {
+    const m = mesh([[arc[i], arc[i + 1], [arc[i][0] * .9, arc[i][1] * .9]]]);
+    m.normal = new Float32Array(9);
+    layAlongStreets(m, [arc]);
+    seen.add(m.lay[0]);
+  }
+  assert.ok(seen.size < 30, `a gentle curve turns at ${seen.size} seams`);
+}
+console.log('Laying: strips, corners, tile cuts, ground layers, kerbs, bends and streets passed');
