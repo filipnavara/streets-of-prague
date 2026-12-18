@@ -2027,7 +2027,12 @@ record the measurements, merge decisions and pending landmark asset activation.
   Paint on setts lies on the stones and not in the joints: `groundLayers` gives each paint
   vertex the laying of the setts under it plus `PAINT_ON_SETTS` (0 off setts), and the
   shader draws the setts' joints and humps through the paint as the setts themselves are
-  drawn (the scan in street view, else plain blocks).
+  drawn (the scan in street view, else plain blocks). It wears stone by stone (WebGPU only):
+  each stone of the scan has its own number in the texture's alpha
+  (`scripts/setts-stone-ids.py`, rerun if the scan is replaced), and by it and the
+  crossing's repaint age a stone keeps most of its paint, loses it in flakes from its
+  rounded edges inwards, or is bare. From high above, where no stone shows, an old
+  crossing on setts is simply greyer.
   Tram rails from the street (`railProfile`): only the running head is bright and polished
   (and glossier than before); the keeper lip is rusty, the groove holds grime, rust and sand,
   and a strip of black bitumen seals the rail in each side, rust-stained in places.
