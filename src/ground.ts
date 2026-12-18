@@ -113,15 +113,19 @@ const KERB_REACH = 0.6, GUTTER_WIDTH = 1.1;
 // How dark the street's wear is at most (the shade layer's own), and of that how much the
 // gutter takes at the kerb (the soft shade goes by the square of it).
 const WEAR_SHADE = 0.42, GUTTER_PEAK = 0.9;
-// (The greens and the asphalt were set a little darker, and the asphalt cooler, with the filmic
-// tone curve, grade.ts: it keeps more of a sunlit colour's strength than the curve before it.)
+// How dark the grime along a tram rail is at most (railGrime).
+const RAIL_GRIME_SHADE = 0.5;
+// (The greens were set a little darker with the filmic tone curve, grade.ts: it keeps more of a
+// sunlit colour's strength than the curve before it. The asphalt is Prague's old, worn grey,
+// a little darker than a granite kerb: photographs of Újezd and Anděl on an overcast day in
+// December 2026 put it level with the facades in brightness, about 1.5 times what it came out.)
 export const COLORS = {
   pavement: '#92908c', square: '#d7d3cb', squareSetts: '#9c958a', path: '#d8cbb6', dirt: '#bfa87e', worn: '#b49f72',
   // (The grass a mown city lawn's olive, as in the aerial photos, not a lime: about 40 %
   // saturated. It came out near 60 % in the sun before, and read as felt.)
   park: '#6e8a4e', garden: '#6c8c4c', wood: '#394a2b', orchard: '#7a8f50', pitch: '#628a50',
   field: '#b9b27a', yard: '#a9a69e', dtmYard: '#85837e', ballast: '#99948a', bare: '#bba888',
-  water: '#4d7680', pool: '#62aec2', asphalt: '#626264', sett: '#8a847a', parking: '#6a6968',
+  water: '#4d7680', pool: '#62aec2', asphalt: '#7a797a', sett: '#8a847a', parking: '#807f7d',
   bed: '#6f5b43', shrubBed: '#5d6b3c', iron: '#3f3d3b',
   // (A tram's ballast: brown stone stained by the rails' rust, darker than the asphalt beside it.)
   trackBallast: '#6c6258',
@@ -153,7 +157,7 @@ const COVER: [string, string, string][] = [
   ['cover_grass', '#84a05a', 'grass'],
   ['cover_dirt', '#b39d78', 'dirt'], ['cover_gravel', '#a39d92', 'gravel'],
   ['cover_concrete', '#aeaaa0', 'concrete'], ['cover_paving', '#b7b0a3', 'slabs'],
-  ['cover_asphalt', '#6e7174', 'asphalt'],
+  ['cover_asphalt', '#7f8285', 'asphalt'],
 ];
 
 function polygons(polys: Polygons, raster: RoadRaster | null = null): GroundGeometry {
@@ -530,6 +534,39 @@ function streetWear(edges: GroundRoadEdge[], [x0, y0, x1, y1]: Bounds): Shading 
         for (const o of [side + wide / 2, side - wide / 2]) { pos.push(p[0] - ty * o, 0, -(p[1] + tx * o)); alpha.push(v); }
       }
       for (let j = 0; j < pieces; j++) { const a = base + j * 2; idx.push(a, a + 1, a + 3, a, a + 3, a + 2); }
+    }
+  }
+  return { pos, idx, alpha };
+}
+// Grime along a tram rail let into the street: dirt, grease and the brake sand the wheels
+// grind in collect in a dark smear either side of the rail, darkest at the steel and gone
+// a hand's width or two out, heavier in blotches along it (as photographed at Újezd,
+// December 2026). Drawn under the rails, which cover the middle of each strip.
+const RAIL_GRIME = { rail: 0.72, half: 0.3, step: 1.4, base: 0.62, vary: 0.34 };
+function railGrime(lines: Point2[][]): Shading {
+  const pos: number[] = [], idx: number[] = [], alpha: number[] = [];
+  const rnd = (x: number, y: number) => { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); };
+  for (const line of lines) {
+    const pts: Point2[] = [];
+    for (let i = 0; i < line.length - 1; i++) {
+      const a = line[i], b = line[i + 1], steps = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / RAIL_GRIME.step));
+      for (let k = i ? 1 : 0; k <= steps; k++) pts.push([a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps]);
+    }
+    if (pts.length < 2) continue;
+    for (const side of [-1, 1]) {
+      const rail = side * RAIL_GRIME.rail;
+      const mid = offsetLine(pts, rail), inner = offsetLine(pts, rail - RAIL_GRIME.half), outer = offsetLine(pts, rail + RAIL_GRIME.half);
+      if (mid.length !== pts.length || inner.length !== pts.length || outer.length !== pts.length) continue;
+      const base = pos.length / 3;
+      for (let i = 0; i < pts.length; i++) {
+        const v = RAIL_GRIME.base + (rnd(Math.round(mid[i][0] * 3), Math.round(mid[i][1] * 3)) - 0.5) * 2 * RAIL_GRIME.vary;
+        pos.push(inner[i][0], 0, -inner[i][1], mid[i][0], 0, -mid[i][1], outer[i][0], 0, -outer[i][1]);
+        alpha.push(0, Math.min(0.95, Math.max(0, v)), 0);
+      }
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = base + i * 3, b = a + 3;
+        idx.push(a, a + 1, b + 1, a, b + 1, b, a + 1, a + 2, b + 2, a + 1, b + 2, b + 1);
+      }
     }
   }
   return { pos, idx, alpha };
@@ -3051,6 +3088,8 @@ function layers(d: GroundTileData, { box, junction, formation, edges, buildings,
     // do in Prague); on a bed of their own, into the ballast.
     // In ballast, on sleepers, their whole height showing.
     const [onBallast, inStreet] = splitLines(trams, onPolygons(trackBallast(R)));
+    const grime = railGrime(inStreet);
+    shade(onStreet(() => finish(grime.pos, grime.idx, grime.alpha)), RAIL_GRIME_SHADE);
     add(onStreet(() => tramRails(inStreet)), COLORS.steel, 'groovedRail');
     if (groundHeight) formedRailway(onBallast, groundHeight, [], add, false);
     else railwayLayers(onBallast, add, false);

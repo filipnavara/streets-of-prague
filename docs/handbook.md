@@ -2132,7 +2132,10 @@ record the measurements, merge decisions and pending landmark asset activation.
   The carriageway itself is worn (`streetWear`, in the gutter's own mesh): a dark stripe of
   oil down each lane, heavier where cars wait before a junction, and now and then a patch of
   newer asphalt laid along the street. Lanes, widths and junctions are the map's; which spot
-  has a patch is made up, the same each time. Surveyed pavements are Prague's mosaic in one of
+  has a patch is made up, the same each time. Tram rails let into the street have a dark smear
+  of grime either side, darkest at the steel and gone some 30 cm out, blotchy along the rail
+  (`railGrime`). The asphalt is the light, worn grey of Prague's older streets rather than
+  fresh black. Surveyed pavements are Prague's mosaic in one of
   three layouts, by stretches of some 44 m (`pavementStones` in `src/webgpu/mosaic.ts`):
   scattered stones, a chessboard on the diagonal, or a diagonal lattice of dark lines; which
   stretch has which is not surveyed. At street level the WebGPU view uses six-centimetre
