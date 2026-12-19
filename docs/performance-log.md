@@ -2573,3 +2573,35 @@ the ordinary build's public-data copy was blocked by an existing dangling
 `.DS_Store` link in `bridge-joins-preview_now`, so bundling used
 `copyPublicDir: false`. The full pipeline suite and mobile runs were not repeated.
 Raw records and images are under `docs/evidence/street-stutter-2026-11-29/` (ignored).
+
+## 19 December 2026 — The game keeps real time below 20 fps
+
+Each frame used to move the game on by at most 0.05 s, so below 20 fps the whole
+world ran in slow motion (the Pixel 5 entry of November: 30 km/h on the speedometer
+covered about 3 m a second). The frame loop in `src/main.ts` now advances by the
+time the frame took, up to `MAX_FRAME` (0.15 s), and runs `simulate` in as many steps
+of at most `STEP` (0.05 s) as that needs. Below about 6.7 fps the game still slows
+rather than leaping, so a stall or a return to the tab doesn't fling anything. A
+sped-up ride (a tram, the funicular, waiting at a stop), which already takes several
+steps a frame, keeps the old limit; at 60 fps it now takes fewer, longer steps (3 of
+44 ms instead of 8 of 17 ms at ×8), the size 20 fps machines already used.
+
+M5, headless Chrome, WebGPU, Medium, standing on the Old Town Square, frames made
+slower with a busy wait after every animation-frame callback, game clock against the
+wall clock over 6 s:
+
+| Frame rate | Before | After |
+| ---: | ---: | ---: |
+| 25 fps | 1.00 | 1.00 |
+| 16 fps | 0.82 | 1.00 |
+| 10–11 fps | 0.55 | 1.00 |
+| 5 fps | 0.26 | 0.73 |
+
+The extra steps cost frame rate where the world's work is a large part of the frame:
+on the Pixel 7 at Medium, `simulate` (traffic, the crowd, trams) was about 30 ms of a
+~80 ms frame, and at 12 fps a frame now runs it two or three times. Two alternating
+series of three 30 s third-person drives each (with the order swapped between
+series) suggested a lower frame rate with the change, but the build that ran first
+in each pair fell to 1.4–3.8 fps whichever it was, so the size of the cost is not
+known. The drive from Újezd also stood still most of its 30 s on the phone (10–83 m
+covered), so it says little about streaming or speed there.

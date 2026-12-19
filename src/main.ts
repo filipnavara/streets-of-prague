@@ -244,6 +244,9 @@ const PEOPLE = 1200; // at most, round the Old Town Square; fewer where it's qui
 const CROWD_FLOOR = 150; // people round you that graphics.crowd leaves as they are (peopleWanted)
 const FEW_PEOPLE = 40; // on the quietest edge of town
 const VILLAGE_BUILT = 0.08; // the share of a village's ground that buildings stand on
+// The longest single step of the game's world (simulate), and the most game time one
+// frame may move on by: below 1 / MAX_FRAME fps the game slows rather than leaping.
+const STEP = 0.05, MAX_FRAME = 0.15;
 const CROWD = 1; // people a metre of footpath that draws people fully (Footfall.pull)
 const PARKED_TWO = 10; // bikes and motorbikes parked around you
 const SHOVE = 1.2; // m/s a tram pushes a car aside, off its track
@@ -3385,7 +3388,10 @@ async function main() {
     hitches.begin(now - last);
     const paused = settingsPanel.open || mapOpen();
     frameBegan(now - last, !paused);
-    let dt = paused ? 0 : Math.min(0.05, (now - last) / 1000); // the settings and the map pause the game
+    // A slow frame still moves the game on by the time it took, in steps of at most
+    // STEP (simulate below), so a phone at 12 fps plays at full speed, not in slow
+    // motion. Past MAX_FRAME (a stall, a return to the tab) the game only slows.
+    let dt = paused ? 0 : Math.min(MAX_FRAME, (now - last) / 1000); // the settings and the map pause the game
     // (Filming, a frame's worth of the game's time and no more: see Testkit.frameDt.)
     if (testkit && testkit.frameDt !== undefined) { dt = testkit.frameDt; testkit.frameDt = 0; }
     // In the headset it's always the view from your eyes, straight ahead the way you faced.
@@ -3502,12 +3508,15 @@ async function main() {
     // views: crashCam.ts. Not while the panel runs the world itself.)
     crashCam.live = crashSlowMoOn() && !!eyes && !testkit?.cam && !vr?.active && !testkit?.paused && !!inCar && !arrest.active && !getIn.active;
     const run = testkit?.paused ? 0 : scale * (testkit?.speed ?? 1) * crashCam.step(dt);
-    const steps = metro.active || !(dt * run > 0) ? 0 : Math.ceil(run - 1e-6); // underground, the street waits (and paused, nothing steps)
+    // A sped-up ride already runs several steps a frame: on a slow frame it falls
+    // behind real time rather than multiplying them again.
+    const simDt = run > 1 ? Math.min(dt, STEP) : dt;
+    const steps = metro.active || !(simDt * run > 0) ? 0 : Math.ceil((simDt * run) / STEP - 1e-6); // underground, the street waits (and paused, nothing steps)
     for (let i = 0; i < steps; i++) {
-      simulate((dt * run) / steps, ctl);
+      simulate((simDt * run) / steps, ctl);
       ctl.jump = false;
     }
-    weather.update(dt * run, clock.t, dt);
+    weather.update(simDt * run, clock.t, dt);
     input.jump = false;
     // A ticket that runs out while you ride gives you a moment to buy another.
     const ticketNow = wallet.hasTicket(clock.t);
