@@ -22,7 +22,11 @@
     "Crash barriers along bridges and flyovers stand at the road's height",
     "The police run down an unarmed player instead of shooting, and try to head off a runner",
     "The stick steers like a steering wheel in first and third person",
-    "If your device will run the game slowly, the game tells you why and lets you switch to Auto graphics"
+    "If your device will run the game slowly, the game tells you why and lets you switch to Auto graphics",
+    "Cobbled streets look like Prague's: grey granite setts in rows across the street, and worn zebra paint flaking off stone by stone",
+    "Asphalt looks lighter and worn, with grime along the tram rails",
+    "Parked cars come in the colours you see on Prague's streets",
+    "Cloudy days are light and dry instead of dark and gloomy"
   ],
   "cs": [
     "Koleje leží ve stejném asfaltu nebo dlažbě jako okolní ulice, se štěrkem a pražci nebo trávou tam, kde je má Praha",
@@ -46,6 +50,10 @@
     "Svodidla podél mostů a estakád stojí ve výšce silnice",
     "Policie neozbrojeného hráče místo střelby srazí a utíkajícímu se snaží nadběhnout",
     "Páčka v pohledu z první a třetí osoby zatáčí jako volant",
-    "Pokud na vašem zařízení poběží hra pomalu, řekne vám proč a nabídne přepnutí grafiky na Auto"
+    "Pokud na vašem zařízení poběží hra pomalu, řekne vám proč a nabídne přepnutí grafiky na Auto",
+    "Dlážděné ulice vypadají jako pražské: šedé žulové kostky v řadách napříč ulicí a ošlapané přechody, z nichž barva odpadává kostku po kostce",
+    "Asfalt je světlejší a ojetý, podél tramvajových kolejí se drží špína",
+    "Zaparkovaná auta mají barvy, jaké potkáte v pražských ulicích",
+    "Zatažené dny jsou světlé a suché, ne tmavé a pochmurné"
   ]
 }
