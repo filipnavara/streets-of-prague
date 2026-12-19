@@ -1,6 +1,6 @@
 ---
 name: landmarks
-description: Build and repair Streets of Prague landmarks, including custom architectural models and Blender bakes of IPR survey meshes. Use for new or replacement landmarks, placement and rendering defects such as missing walls or baked-in trees, or changes to pipeline/landmarks.py and pipeline/landmark_bake.py.
+description: Build and repair Streets of Prague landmarks, including custom architectural models and Blender bakes of IPR survey meshes. Use for new or replacement landmarks, custom materials and window reflections, placement and rendering defects such as missing walls or baked-in trees, or changes to pipeline/landmarks.py and pipeline/landmark_bake.py.
 ---
 
 # Streets of Prague landmarks
@@ -9,8 +9,10 @@ Each map area's `landmarks.json` identifies the tile that draws a landmark and t
 footprint where ordinary buildings give way. When the city model has the right
 shape, the survey bake below preserves photographed surface detail.
 
-For a custom replacement, or when the survey loses a distinctive roofline or
-fills in an open arcade, follow the [custom model workflow](references/custom-models.md).
+Follow the [custom model workflow](references/custom-models.md) when building
+or editing a custom landmark, including when a survey loses a distinctive
+roofline or fills in an open arcade. For surface work, see
+[materials and window reflections](references/custom-models.md#materials-and-window-reflections).
 For custom landmarks, model the architecture on every visible elevation. Reserve
 textures for materials and individual surface details. Avoid wrapping a photograph
 or generated image across a whole façade to supply its architecture.

@@ -24,6 +24,38 @@ build the gaps between balcony rails or belfry louvres into the mesh. Apply
 this to side walls, courtyard elevations, roofs and towers as well as the main
 entrance.
 
+Check the façade obliquely at pedestrian eye height. As you walk past a window,
+the near jamb should hide part of the glass. If the jamb, glass and shadow move
+together like a picture on the wall, cut the opening and set the glass back.
+
+## Materials and window reflections
+
+Use the shared finish shader for common surfaces. Give each substance a small
+base-colour swatch in the existing atlas. The shader adds detail at metre scale,
+so a broad wall and a narrow pier keep the same grain. Model returns, sills and
+overhangs so the exporter can bake contact shading from nearby faces. Leave
+directional shadows and metal highlights to the renderer.
+
+[The finish classifier](../../../../pipeline/landmark_finishes.py) matches the
+tile name or its final hyphenated suffix. Use 48 × 48 swatches like those in
+the city landmark builders. A colour alone cannot identify the material.
+
+| Surface | Example atlas key |
+| --- | --- |
+| Plaster | `butter-render` |
+| Coursed stone | `pink-stone` |
+| Cut stone or concrete | `window-sill` |
+| Brick | `straw-brick` |
+| Wood | `dark-wood` |
+| Metal | `blue-metal` |
+| Clay roofing | `red-tile` |
+
+Keep signs, photographs, painted details and glazing on dedicated tiles with
+distinct names. Most tiles with a stored UV width over 50 skip the shared
+finish, but some keys such as `oak` are exceptions. Check `family(key, atlas.tiles[key][2])`
+when unsure. A result of zero preserves the artwork with contact shading only.
+Split vertices at material seams so each triangle uses one finish.
+
 A material texture can cover a large surface. Tile stone grain, copper patina
 or clay tiles at their real-world scale so they stay sharp from the pavement.
 Photographed, procedural and generated materials are all suitable, including
@@ -33,9 +65,25 @@ these into an atlas, pad the regions to prevent colour bleed. Record photo
 sources and licences, or how a material was generated, in
 [the asset credits](../../../../assets/SOURCES.md).
 
-Check the façade obliquely at pedestrian eye height. As you walk past a window,
-the near jamb should hide part of the glass. If the jamb, glass and shadow move
-together like a picture on the wall, cut the opening and set the glass back.
+For reflective glazing, give the pane its own tile such as `pane0` or
+`entry-glass`. Use a separate key such as `oak-frame` for the surround.
+[The pane selector](../../../../pipeline/landmark_glass.py) treats `sash` as
+glass by default. Keep opaque lettering and posters off the pane tile so they
+stay legible as the camera moves.
+
+[The loader](../../../../src/landmarkGlass.ts) chooses reflections by GLB
+filename stem for the whole model. Historic glazing defaults to 0.14. Add
+predominantly modern glazing to `modern` for 0.56. Existing `glassUV` models
+keep full strength. Choose the surroundings in `streets` if the default
+`oldtown` panorama looks wrong, for example `river` for a waterfront façade.
+
+Rebuild the affected GLB after changing its atlas or geometry.
+[Building.save](../../../../pipeline/landmark_geometry.py) writes mesh
+`extras.finishView` for finishes and occlusion and node `extras.glassPanes`
+for reflective UV rectangles. Check that the expected panes are present before
+removing a legacy entry from `assets/landmark-glass.json`. Inspect the result
+from two angles in both renderers. Reflections should move across the glass,
+frames should stay solid and the grain should keep its scale at corners.
 
 ## Build and placement
 
