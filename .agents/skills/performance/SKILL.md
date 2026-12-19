@@ -83,6 +83,9 @@ headless **Google Chrome** on the GPU at fixed places (`stand`, `drive`, `woods`
   helps with gradual drift; it does not correct another game starting or loading
   tiles midway through a comparison. Confirm each owned browser has closed before
   starting the next. On a phone, close the test page; do not quit the user's browser.
+  The order effect can be large there: on the Pixel 7 (19 December 2026) whichever
+  build ran first in each pair fell to 1.4–3.8 fps while the second held 5–10, with
+  either build first. Compare like slots, or treat the series as unreadable.
 - **Warm both A/B states for steady-state cost.** The benchmark does this for
   `--ab` (`--warmup`, 2 s each by default). The first cold shadow-off window measured
   43 fps before recovering above 200. For first-use hitches, use a separate cold
