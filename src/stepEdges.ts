@@ -10,6 +10,7 @@ import type { Portal } from './terrain-banks.ts';
 import type { Terrace } from './terrain.ts';
 
 export const EDGE_DROP = 0.8; // m: a lower step is one you drive or walk down
+export const BOUNDARY_PROBE = .001; // m to each side of a surveyed outline
 const PIECE = 1; // m: an edge is judged piece by piece
 const PARAPET_WATER = 2.5; // m above the water: a lower quay has no parapet (the water stops you)
 const SQUARE = 0.35; // sine of the angle to the edge: a way running along it doesn't cross it
@@ -47,11 +48,11 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
   // supply the wall. Where the polygons overlap, the second edge
   // is hidden inside the first terrace and sees no change of side.
   const boundary = (own: number, x: number, y: number, nx: number, ny: number) => {
-    const left = at(x + nx * .001, y + ny * .001), right = at(x - nx * .001, y - ny * .001);
+    const left = at(x + nx * BOUNDARY_PROBE, y + ny * BOUNDARY_PROBE), right = at(x - nx * BOUNDARY_PROBE, y - ny * BOUNDARY_PROBE);
     if (left === right) return;
     if ((left === own || right === own) && Math.max(left, right) !== own) {
       const other = terraces.findIndex(t => t.label === Math.max(left, right));
-      const d = left === own ? .001 : -.001;
+      const d = left === own ? BOUNDARY_PROBE : -BOUNDARY_PROBE;
       if (other < 0 || !on[other](x + nx * d, y + ny * d)) return;
     }
     return { left, right };

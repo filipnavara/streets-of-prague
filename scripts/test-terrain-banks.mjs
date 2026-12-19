@@ -1,3 +1,4 @@
+import { vinohradyCutting, withVinohradyCutting, yardSide } from '../src/map/vinohradyCutting.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
@@ -492,4 +493,47 @@ test('street hedge rings follow a sloping verge and share the collision line', (
   close(fenceArrays(tile).sections[1], 0);
   close(fenceArrays(tile, (x, y) => y * 5).sections[1], 0);
   assert.deepEqual(line.pts, [[0, 0], [3, 0]]);
+});
+
+test('a walled approach uses the bore grade when the survey lifts the road at the mouth', () => {
+  const { mesh } = cutting();
+  const drive = [{ pts: [[20, 0], [20, 24]] }, { pts: [[20, 24], [20, 38]], level: -1, tunnel: true, width: 7 }];
+  const polys = [[[[12, 26], [28, 26], [28, 38], [12, 38]]]];
+  const walls = [14.9, 25.1].map(x => ({ ...vertical(x), kind: 'wall' }));
+  const tile = { drive, walls, terraces: [{ label: 2, polys }], structures: [{ kind: 'tunnel', level: -1, polys }] };
+  const floor = y => 20 + .05 * (24 - y);
+  const raw = (x, y, side) => side === 2 || (side !== 0 && y > 26) || Math.abs(x - 20) > 7 ? 28
+    : floor(y) + Math.max(0, .24 * (y - 19)) + Math.max(0, y - 24);
+  const level = Float32Array.from({ length: 41 ** 2 }, (_, i) => floor(Math.floor(i / 41)));
+  const fit = fitTerrain(mesh, tile, raw, 180, undefined, [level]);
+  const h = fittedHeight(raw, fit, 180);
+  for (const x of [17.2, 18.6, 20, 21.4, 22.8]) for (let y = 8; y <= 24; y++) close(h(x, y), floor(y));
+  close(h(20, 26, 0), 20);
+  close(h(20, 26, 2), 28);
+  // A different underground level must not pull the approach down.
+  const unrelated = fitTerrain(mesh, tile, raw, 180, undefined, [level.map(h => h - 1)]);
+  assert.equal(unrelated.portals[0].cut, undefined);
+});
+
+test('the Vinohradská wall separates one open yard from the street across four tiles', () => {
+  const tiles = [];
+  for (const x of [-2563.84, -2313.84]) for (const y of [1930.67, 2180.67]) {
+    const box = [x, y, x + 250, y + 250], cut = vinohradyCutting(box, 12);
+    assert.ok(cut);
+    tiles.push({ box, h: withVinohradyCutting(() => 35, cut, 180), side: yardSide(cut, () => 0) });
+  }
+  for (let u = -26; u <= 19; u++) {
+    const a = Math.PI / 9, x = -2304 + u * Math.cos(a), y = 2176 - u * Math.sin(a);
+    const { h } = tiles.find(({ box: [l, b, r, t] }) => x >= l && x <= r && y >= b && y <= t);
+    assert.ok(h(x, y - .05) > 40);
+    assert.ok(h(x, y + .05) < 30);
+    assert.ok(h(x, y, 0) - h(x, y, 12) > 10);
+  }
+  // The unlabelled half of a sleeper strip extending over the tile
+  // boundary must use the same height as the labelled half next door.
+  for (const { side, h } of tiles.slice(2)) for (const y of [2180.2, 2180.67, 2181.2]) {
+    assert.ok(h(-2281, y) < 30);
+    close(h(-2281, y, side(-2281, y)), h(-2281, y));
+    close(h(-2281, 2140), 35);
+  }
 });
