@@ -595,6 +595,7 @@ dependencies = [
     { name = "requests" },
     { name = "scipy" },
     { name = "shapely" },
+    { name = "tifffile" },
 ]
 
 [package.dev-dependencies]
@@ -614,6 +615,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.34.2" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "shapely", specifier = ">=2.1.2" },
+    { name = "tifffile", specifier = ">=2026.9.20" },
 ]
 
 [package.metadata.requires-dev]

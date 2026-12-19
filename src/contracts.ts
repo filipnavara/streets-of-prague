@@ -1,3 +1,4 @@
+import type { RailProfile } from './map/railGrades.ts';
 import type { RoadSurface } from './roadSurfaces.ts';
 import type { RoadProfile } from './roadProfiles.ts';
 import type { Bounds, GeoData, Point2, Polygons } from './map/geo.ts';
@@ -70,6 +71,7 @@ export interface MapIndex extends GeoData {
   rows: number;
   tiles: TileIndexEntry[];
   rails: { kind: string; pts: Point2[] }[];
+  railProfile?: RailProfile;
   graphs?: boolean;
   parkingInTiles?: boolean;
   parkingBuilt?: string; // parking-only refresh; built remains the geometry/road-fit version

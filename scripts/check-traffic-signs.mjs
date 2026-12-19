@@ -4,7 +4,7 @@
 // pavement, a few to a post in order with each plate under its sign, and the geometry.
 // The pipeline's inference has its own tests (pipeline/test_traffic_signs.py).
 import assert from 'node:assert/strict';
-import { signPosts, signGeometry, signStyle, signIndex, atlasCols, loadTrafficSigns, KERB_SET, BOTTOM, SPARE_CELLS } from '../src/map/signs.ts';
+import { bridgeSignSite, signPosts, signGeometry, signStyle, signIndex, atlasCols, loadTrafficSigns, KERB_SET, BOTTOM, SPARE_CELLS } from '../src/map/signs.ts';
 
 // A street along y=0, its carriageway |y| < 4; houses from y = -7 down, and from y = 4.2 up
 // beyond x = 50 (no pavement there on the north side).
@@ -15,6 +15,30 @@ const names = ['give way', 'crossing', 'no lorries', 'except access', 'speed 30'
 const at = (sign, x, y, angle) => [names.indexOf(sign), x, y, angle];
 // Facing traffic driving east: on its right (south), its local x pointing south (angle -π/2).
 const south = -Math.PI / 2;
+
+{
+  const roads = [
+    { pts: [[0, 0], [60, 0]], width: 7, level: 1, kerb: [4, 3.5] },
+    { pts: [[20, -40], [20, 40]], width: 7 },
+  ];
+  const deck = { level: 1, on: (x, y) => x >= 0 && x <= 60 && Math.abs(y) < 7, at: () => 17 };
+  const site = bridgeSignSite(roads, [deck], height);
+  const [upper, lower] = signPosts(new Float32Array([
+    ...at('no lorries', 20, -4.1, south), ...at('except access', 20, -4.1, south),
+    ...at('crossing', 24, 0, 0),
+  ]), names, x => Math.abs(x - 20) <= 3.5, inside, height, site);
+  assert.equal(upper.deck, 1);
+  assert.equal(upper.z, 17);
+  assert.equal(upper.y, -4 - KERB_SET);
+  assert.deepEqual(upper.signs, [2, 3]);
+  assert.equal(lower.z, 10);
+  assert.equal(lower.deck, undefined);
+  assert.equal(site(20, 3.6, -south).y, 3.5 + KERB_SET);
+  assert.equal(site(-.1, -4.1, south), undefined);
+  assert.equal(site(20, 0, south), undefined);
+  assert.equal(bridgeSignSite(roads, [{ ...deck, at: () => NaN }], height)(20, -4.1, south), undefined);
+  assert.equal(bridgeSignSite([...roads, { ...roads[0], level: 0 }], [deck], height)(20, -4.1, south), undefined);
+}
 
 {
   // On the road: out to the kerb and KERB_SET past it. Out in the pavement: in to the kerb.
@@ -61,7 +85,7 @@ const south = -Math.PI / 2;
   const ok = await loadTrafficSigns('x', 1000, async () => new Response(JSON.stringify(file)));
   assert.deepEqual(Array.from(ok.points), [1, 1, 2, Math.fround(Math.PI / 2)], 'an unknown sign index is left out');
   assert.equal(ok.cols, atlasCols(2 + SPARE_CELLS), 'room for the signs the game adds');
-  assert.deepEqual(ok.turns.get('55'), [[Math.PI, 'left|through']]);
+  assert.deepEqual(ok.turns.get('55'), [[Math.PI, 'left|through', false]]);
   assert.equal(await loadTrafficSigns('x', 1000, async () => new Response('', { status: 404 })), null);
   const late = await loadTrafficSigns('x', 50, (_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))));
   assert.equal(late, null, 'past the deadline');

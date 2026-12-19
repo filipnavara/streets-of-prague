@@ -58,3 +58,15 @@ test('retaining wall joints stay level on a grade and continuous through cuts an
     close(4.5*g.uv[2*i/3+1], h);
   }
 });
+
+test('the inner parapet face reaches a descending bank without lowering the coping', () => {
+  const edge = { a: [0,0], b: [2,0], nx: 0, ny: 1, ha: 6, hb: 6, first: true, last: true, parapet: true };
+  const { position } = parapetArrays([edge], (x,y) => 6-4*y);
+  const inner = [], outer = [];
+  for (let i=0; i<position.length; i+=3)
+    (position[i+2] === 0 ? outer : inner).push(position[i+1]);
+  close(Math.min(...inner), 4.3);
+  close(Math.min(...outer), 5.9);
+  close(Math.max(...inner), 6.9);
+  close(Math.max(...outer), 6.9);
+});

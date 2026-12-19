@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The river as the boats sail it, checked from the map data without a browser:
-//   node scripts/check-river.mjs [area]        (praha by default)
+//   node scripts/check-river.mjs [area] [data root]        (praha by default)
 // Every point of the fairway and of the ferries' crossings (river.json) must be on open
 // water as the game sees it; under every bridge deck over them there must be room for
 // the boat; and the water's height along the fairway must not step.
@@ -9,7 +9,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { createServer } from 'vite';
 
-const area = process.argv[2] || 'praha', dir = `public/data/${area}_now`;
+const area = process.argv[2] || 'praha', dir = `${process.argv[3] || 'public/data'}/${area}_now`;
 const FASCIA = 1.2; // the deck's edge below its surface (src/ground.ts)
 // Decks the map has too low for a cruise boat, by tile: bridge heights to be put right in
 // the pipeline (pipeline/structures.py), reported here and not a failure until then. A
@@ -17,11 +17,15 @@ const FASCIA = 1.2; // the deck's edge below its surface (src/ground.ts)
 const KNOWN_LOW = { praha: [] }; // (four until 7 October 2026: bridges over open water now clear it, pipeline/structures.py)
 const STEP = 0.3; // m: a jump in the water's height over 2 m of fairway that counts as a seam
 globalThis.location = { search: '' };
-const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false } });
+// Only load server modules. A browser dependency scan would invalidate
+// the cache of a running preview during a paired walk or drive.
+const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true },
+  server: { middlewareMode: true, hmr: false, ws: false } });
 try {
   const { parseRiver, openWater, Course } = await server.ssrLoadModule('/src/river.ts');
   const { decodeHeights, decodeLevels, pointLabels, heightSampler, withRamps } = await server.ssrLoadModule('/src/terrain.ts');
   const { onPolygons } = await server.ssrLoadModule('/src/map/geo.ts');
+  const { withMagistrala } = await server.ssrLoadModule('/src/magistrala.ts');
   const { BOAT_TOP } = await server.ssrLoadModule('/src/boats.ts');
   const index = JSON.parse(readFileSync(`${dir}/index.json`, 'utf8'));
   const river = parseRiver(JSON.parse(readFileSync(`${dir}/river.json`, 'utf8')));
@@ -43,7 +47,11 @@ try {
         tile = {
           k, water, weirs: t.weirs || [],
           level: hm ? heightSampler(hm, t.box, n, step, pointLabels(h, n)) : null,
-          decks: (t.structures || []).map((s, i) => ({ s, on: onPolygons(s.polys), sample: levels[i] ? withRamps(heightSampler(levels[i], t.box, n, step), s.ramps, ref) : null })).filter((d) => d.s.kind === 'bridge' && d.sample),
+          decks: (t.structures || []).map((s, i) => ({
+            s, on: onPolygons(s.polys),
+            sample: levels[i] ? withMagistrala(withRamps(heightSampler(levels[i], t.box, n, step),
+              s.ramps, ref), t.magistrala, s.level, ref) : null,
+          })).filter((d) => d.s.kind === 'bridge' && d.sample),
         };
       }
       tiles.set(k, tile);

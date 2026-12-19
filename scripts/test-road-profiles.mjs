@@ -113,3 +113,157 @@ test('a hillside road keeps its crossfall to the kerb on both sides', () => {
     assert.equal(at(5), raw(.5, 5));
   }
 });
+
+test('on a raised fork the fitted lane blends into the old profile at its boundary', () => {
+  const prior = [2, 5, 0, 0, 20500, 0, 20, 0, 20500, 0];
+  const lane = [2, 3, 0, 0, 20400, 0, 20, 0, 20400, 0, 100, 100];
+  for (const parts of [[prior, lane], [lane, prior]]) {
+    const sample = withMagistrala(() => 10, parts, 2, 180);
+    assert.equal(sample(10, 0), 24);
+    assert.equal(sample(10, 5.5), withMagistrala(() => 10, [prior], 2, 180)(10, 5.5));
+    assert.ok(sample(10, 4.5) > 24 && sample(10, 4.5) < 25);
+  }
+});
+
+test('a surveyed landing preserves only its own carriageway across the deck edge', () => {
+  const approach = [0, 4, -10, 0, 20500, 0, 0, 0, 20500, 0];
+  const deck = [2, 4, 0, 0, 20500, 0, 45, 0, 20500, 0];
+  const fit = [2, 4, 0, 0, 20400, 0, 45, 0, 20400, 0, 100, 100];
+  const other = [2, 4, 0, 12, 20800, 0, 45, 12, 20800, 0, 100, 100];
+  const sample = withMagistrala(() => 10, [approach, deck, fit, other], 2, 180);
+  assert.equal(sample(1, 0), 25);
+  assert.equal(sample(1, 12), 28);
+  assert.ok(sample(14, 0) > 24 && sample(14, 0) < 25);
+  assert.equal(sample(30, 0), 24);
+  approach[8] = 19800;
+  assert.equal(withMagistrala(() => 10, [approach, deck, fit], 2, 180)(1, 0), 24);
+});
+
+test('surveyed terrace keeps its height behind the wall on just one side of the road', () => {
+  const base = (x,y) => y>4 ? 25 : y>=3 ? 19.9 : 18;
+  for (const [a,b,limits] of [[0,20,[null,3]],[20,0,[3,null]]]) {
+    const grade = [0,6,a,0,20000,0,b,0,20000,0,100,100,null,false,false,1,limits];
+    const sample = withMagistrala(base, [grade], 0, 180);
+    assert.equal(sample(10,-5),20); // wide carriageway
+    assert.equal(sample(10,0),20);  // the travel lanes still correct large errors
+    assert.equal(sample(10,4),20);  // road right up to the edge
+    assert.equal(sample(10,4.01),25);
+    assert.equal(sample(10,6),25);
+  }
+});
+
+test('a footpath under a deck stays open without a second carriageway', () => {
+  const approach = [0, 5, -6, 0, 20000, 0, 0, 0, 20000, 0, 100, 100];
+  const landing = [0, 4, 0, 0, 20000, 0, 6, 0, 20000, 0, 100, 100, 10, false, true];
+  for (const grades of [[landing], [landing, approach], [approach, landing]]) {
+    const read = withMagistrala(x => x < 0 ? 19.9 : 14, grades, 0, 180, x => x >= 1, (x, y) => x >= 0 && y < 1);
+    assert.ok(read(-.05, 0) > 19.99);
+    assert.equal(read(.05, 0), 14);
+    assert.equal(read(3, 0), 14);
+    assert.ok(read(2, 1.5) > 18); // road at the same slab, outside the lower path
+  }
+});
+
+test('a clipped bridge apron does not raise an intersecting through lane', () => {
+  const street = [0, 4, -10, 0, 19400, 0, 10, 0, 19400, 0, 100, 100];
+  const bank = [0, 5, 0, -10, 20000, 0, 0, -3, 20000, 0, 100, 100];
+  const landing = [0, 5, 0, -3, 20000, 0, 0, 6, 20000, 0, 100, 100, 10, false, true];
+  for (const grades of [[street, bank, landing], [landing, bank, street]]) {
+    const read = withMagistrala(() => 14.1, grades, 0, 180, x => x >= 2);
+    for (const x of [-2, 0, 1.99, 2.01, 4]) assert.ok(Math.abs(read(x, 0) - 14) < 1e-8);
+    assert.ok(Math.abs(read(0, -3.1) - 20) < 1e-8);
+  }
+});
+
+test('surveyed through road stays below the span and in gaps between sister decks', () => {
+  const under = [0, 5, 0, 0, 19400, 0, 10, 0, 19400, 0, 100, 100, null, false, false, 1, [5, 2], true];
+  const landing = [0, 4, 5, -6, 20000, 0, 5, 6, 20000, 0, 100, 100, 10, false, true];
+  for (const grades of [[under, landing], [landing, under]]) {
+    const read = withMagistrala(() => 20, grades, 0, 180, x => x <= 1 || x >= 3);
+    for (const y of [-4.8, 0, 1.99]) assert.ok(Math.abs(read(5, y) - 14) < 1e-8);
+    assert.equal(read(5, 3), 20);
+    assert.equal(read(5, 2.3), 20);
+    assert.equal(read(5, 0, true), 20);
+    assert.equal(read(2, 0), 14);
+    // Outside the confirmed extent the approach still meets the deck.
+    const end = [...under];
+    end[2] = 3.5;
+    const apron = withMagistrala(() => 20, [end, landing], 0, 180, x => x >= 3);
+    assert.equal(apron(2, 0), 20);
+  }
+});
+
+test('the last broad kerb cannot take a high pavement through the next narrow section', () => {
+  const part = (x, end, width) => [0, 5, x, 0, 19000, 0, end, 0, 19000, 0, 100, 100,
+    null, false, false, 1, [width, width], true];
+  const read = withMagistrala(() => 15, [part(0, 5, 3), part(5, 12, 1.8)], 0, 180);
+  assert.equal(read(4, 2.5), 10);
+  assert.ok(read(5.75, 2.5) > 10 && read(5.75, 2.5) < 15);
+  assert.equal(read(7, 2.5), 15);
+  assert.equal(read(7, 1.7), 10);
+});
+
+test('a rounded shoulder ends below a raised path when the mesh confirms a wall', () => {
+  const section = (start, end, limit) => [0, 5, start, 0, 19000, 0, end, 0, 19000, 0, 100, 100,
+    null, false, false, 1, [null, limit]];
+  const grades = [section(0, 5, 4), section(5, 12, 2)];
+  const bank = (_x, y) => y > 3.8 ? 15 : 10;
+  for (const pieces of [grades, grades.toReversed()]) {
+    const read = withMagistrala(bank, pieces, 0, 180, undefined, (_x, y) => y > 3.8);
+    for (const y of [3.9, 4, 4.2, 4.6]) assert.equal(read(8, y), 15);
+    assert.equal(read(8, 1.9), 10);
+    // A return from a deck over the whole lane supplies no wall evidence.
+    const covered = withMagistrala(() => 15, pieces, 0, 180, undefined, () => true);
+    assert.equal(covered(8, 4), 10);
+    // A previous approach fit alone cannot supply its own wall evidence.
+    const apron = withMagistrala(bank, pieces, 0, 180, undefined, () => true, () => 10);
+    assert.equal(apron(8, 4), 10);
+    // A road surface has priority even when an abrupt bank is present.
+    const lane = withMagistrala(bank, pieces, 0, 180, undefined, () => false);
+    assert.equal(lane(8, 4), 10);
+  }
+});
+
+test('a projected upper pavement reaches round a landing only on a compatible deck', () => {
+  const part = [2, 5, 0, 0, 19700, 0, 10, 0, 19700, 0, 100, 100, 5];
+  const read = withMagistrala(x => x < 5 ? 16.8 : 23, [part], 2, 180);
+  assert.equal(read(-3, 0), 17);
+  assert.equal(read(8, 0), 23);
+});
+
+test('a confirmed elevated junction stays above the shoulder of an adjoining street', () => {
+  const ramp = [0, 2, 0, 0, 20300, 0, 10, 0, 20300, 0, 100, 100, null, false, false, 1, [1.9, 1.9], true];
+  const street = [0, 4, 0, -7, 19500, 0, 10, -7, 19500, 0, 100, 100];
+  for (const grades of [[ramp, street], [street, ramp]]) {
+    const read = withMagistrala(() => 15, grades, 0, 180, () => true);
+    for (const y of [-1.4, -1.2, 0, 1.2]) assert.ok(Math.abs(read(5, y) - 23) < 1e-8);
+    assert.ok(Math.abs(read(5, -4) - 15) < 1e-8);
+  }
+});
+
+test('the last roof taper follows the hill on one flank without a step at the joint', () => {
+  const approach = [0, 6.5, 0, 9, 20000, 0, 0, 14, 20000, 0, 100, 100, 10];
+  const returnToHill = [0, 6.5, 0, 14, 20000, 0, 0, 21, 20000, 0, 100, 0, 10];
+  const sample = parts => withMagistrala(() => 23, [approach, parts], 0, 180);
+  const old = sample(returnToHill);
+  const revised = sample([...returnToHill, false, false, 1, [4.5, null]]);
+  for (let y = 10; y <= 21; y += .125) {
+    for (const x of [-6.5, 0, 4.5]) assert.equal(revised(x, y), old(x, y));
+    assert.ok(Math.abs(revised(6.5, y) - revised(6.5, y + .125)) < .2);
+  }
+  assert.equal(revised(6.5, 14), old(6.5, 14));
+  assert.equal(revised(6.5, 18), 23);
+  assert.ok(old(6.5, 18) < 22);
+});
+
+test('a surveyed approach stops above the verified lower walk without shortening the running lane', () => {
+  const part = [0, 4, 0, 0, 20000, 0, 12, 0, 20000, 0];
+  const bounded = [[...part, null, null, 2.4]];
+  const lower = withMagistrala(() => 194, bounded, 0, 0);
+  assert.equal(lower(1, 0), 200);
+  assert.equal(lower(12, 0), 200);
+  assert.equal(lower(13, 0), 197);
+  assert.equal(lower(15, 0), 194);
+  assert.equal(withMagistrala(() => 199.6, bounded, 0, 0)(15, 0), 200);
+  assert.equal(withMagistrala(() => 194, [part], 0, 0)(15, 0), 200);
+});

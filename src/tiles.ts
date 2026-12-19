@@ -1,4 +1,5 @@
 import { stairPortals } from './map/stairPortal.ts';
+import { stairBoxes, stairClearance, stairSeeds } from './map/stairFit.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
 import { gradeSampler, railData } from './map/railGrades.ts';
 import { isShed, openPlatforms, stationAt, depotTurntables, bufferStops, stationSheds, STATION_ROOF } from './map/stationSheds.ts';
@@ -6,7 +7,7 @@ import { platformFloor, platformGrade } from './map/railway.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
-import { gradeBoxes, withMagistrala, type RoadGrade } from './magistrala.ts';
+import { gradeBoxes, withMagistrala, withStreetProfile, type RoadGrade } from './magistrala.ts';
 import { landingCanopy, motolFootbridge, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
 import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
@@ -33,7 +34,7 @@ import { TreePool } from './trees.ts';
 import { bridgeStairRails, deckStairs, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
 import { powerMesh, readPowerGrid, type PowerGrid } from './map/powerGrid.ts';
 import { Surfaces, tunnelDepthMesh, disposeTileMaterial } from './surface.ts';
-import { bankGrid, bankMount, fitTerrain, fittedHeight, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
+import { bankGrid, bankMount, fitTerrain, fittedHeight, quayBoxes, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
 import { buildTin, decodeTin, tinGrid, tinNearSteps, tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
 import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRasterEnabled, SEASON, WINDOWS } from './shading.ts';
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
@@ -51,7 +52,7 @@ import { withKerbs } from './kerbDrop.ts';
 import { loadCrossingInfo, type CrossingInfo } from './crossingInfo.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from './bridgeSurfacePreview.ts';
 import { readStationTracks } from './stationTracks.ts';
-import { decodeHeights, decodeLevels, flatTerraces, heightSampler, lineReach, pointLabels, stepLineIndex, terraceAt, fetchBinary, withRamps } from './terrain.ts';
+import { coarseGround, decodeHeights, decodeLevels, flatTerraces, heightSampler, lineReach, pointLabels, stepLineIndex, terraceAt, fetchBinary, withRamps } from './terrain.ts';
 import type { StepLine, Terrace } from './terrain.ts';
 import { SKY_STEP, SKY_MARGIN } from './map/skyView.ts';
 import type { Shadower } from './map/skyView.ts';
@@ -142,6 +143,7 @@ interface Tile {
   k: string; i: number; j: number; box: Bounds; passages: TilePassage[]; raised: Point2[][][];
   authoredPassages?: Polygons;
   grid: Grid; trunkCells: LandResult['trunkCells']; levels: TileLevel[];
+  onStairs?: ReturnType<typeof stairClearance>;
   railDecks: { level: number; pts: Point2[] }[]; // (the railway's tracks on bridges: railDeckAt)
   cars: Car[]; ms: Record<string, number>;
   // Drawn only near the view (see TileWorld.update): `shown` says it should be,
@@ -322,7 +324,7 @@ export function tinRelief(mesh: TinMesh, sample: (x: number, y: number, side?: n
   // Fade the raw survey slope away over the same fitted approach.
   const blend = landings?.length ? new Float32Array(m*m) : null;
   if (blend) for (const [level, width, ax, ay, , , bx, by, , , start, end] of landings!) {
-    if (level || width < 3 || start === undefined || end === undefined) continue;
+    if (level || width < 3 || start == null || end == null) continue;
     const dx = bx-ax, dy = by-ay, radius = width+3;
     const first = (v: number, origin: number) => Math.max(0, Math.floor((v-radius-origin)/res));
     const last = (v: number, origin: number) => Math.min(m-1, Math.ceil((v+radius-origin)/res));
@@ -437,51 +439,19 @@ export async function landmarkModel(url: string, plain = false) {
 
 // The ground of a tile as depth alone, a little below the ground itself: drawn after
 // the ground's layers (which have no depth) and before the tunnels, so what's under
-// the ground is hidden but for the hole round you. Where road surfaces lower the ground
+// the ground is hidden but for the hole round you. Where roads or stairs lower the ground
 // (`patched`, in `boxes`), each point goes under the lowest of the surface round it, or
 // the cars on the road would be hidden too.
-function depthOnlyGround(hm: Float32Array, [x0, y0]: Bounds, n: number, step: number,
+function depthOnlyGround(hm: Float32Array, box: Bounds, n: number, step: number,
   patched?: { sample: (x: number, y: number) => number; boxes: Bounds[] }) {
-  const low = Float32Array.from(hm);
-  if (patched) lowerUnder(low, x0, y0, n, step, patched.sample, patched.boxes);
-  const pos = new Float32Array(n * n * 3), idx: number[] = [];
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const k = (j * n + i) * 3;
-    pos[k] = x0 + i * step;
-    pos[k + 1] = low[j * n + i] - 0.3;
-    pos[k + 2] = -(y0 + j * step);
-  }
-  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-    const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-    idx.push(a, b, d, a, d, c);
-  }
+  const { position, index } = coarseGround(hm, box, n, step, patched);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setIndex(idx);
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setIndex(index);
   const mesh = new THREE.Mesh(g, cutAway(new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), 'depth-ground'));
   mesh.renderOrder = -800;
   tunnelDepthMesh(mesh);
   return mesh;
-}
-
-// Each lattice point in or next to a box goes down to the lowest height `sample` gives
-// on a 2 m grid over the cells round it, so the lattice's flat triangles stay under it.
-export function lowerUnder(hm: Float32Array, x0: number, y0: number, n: number, step: number,
-  sample: (x: number, y: number) => number, boxes: Bounds[]) {
-  const m = Math.max(1, Math.round(step / 2)), h = step / m, w = (n - 1) * m + 1;
-  const fine = new Float32Array(w * w).fill(Infinity);
-  const near = (x: number, y: number) => boxes.some(([bx0, by0, bx1, by1]) => x > bx0 - step && x < bx1 + step && y > by0 - step && y < by1 + step);
-  for (let b = 0; b < w; b++) for (let a = 0; a < w; a++) {
-    const x = x0 + a * h, y = y0 + b * h;
-    if (near(x, y)) fine[b * w + a] = sample(x, y);
-  }
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    if (!near(x0 + i * step, y0 + j * step)) continue;
-    let low = hm[j * n + i];
-    for (let b = Math.max(0, (j - 1) * m); b <= Math.min(w - 1, (j + 1) * m); b++)
-      for (let a = Math.max(0, (i - 1) * m); a <= Math.min(w - 1, (i + 1) * m); a++) low = Math.min(low, fine[b * w + a]);
-    hm[j * n + i] = low;
-  }
 }
 
 // Buildings from a worker's arrays: IPR's or extruded from OSM footprints, with their
@@ -1031,6 +1001,10 @@ export class TileWorld {
     return !!t && t.roads.some((rings) => inPoly(x, y, rings));
   }
 
+  onStairs(x: number, y: number) {
+    return this.tileAt(x, y)?.onStairs?.(x, y) ?? false;
+  }
+
   // The short off-network approach to a picked walking destination, checked
   // only while planning a route. Test at the actual level, including fences and
   // the walker's shoulder clearance, so the line never finishes through a wall.
@@ -1193,13 +1167,15 @@ export class TileWorld {
       const h = this.levelAt(x, y, level);
       if (level && Number.isFinite(h)) return h;
       const ground = level ? this.terrainAt(x, y) : h;
-      // The front axle can be in the next bore while the centre of
-      // the car is still in the first. Use the same reach as track()
-      // at a handover, or the wheels sample the hillside overhead.
-      if (level !== ROOFTOP && nearZ !== undefined && Math.abs(ground - nearZ) > CLIMB) {
-        let best = ground, distance = CLIMB;
+      // A front wheel can already be in the bore while the vehicle
+      // centre is still outside. The interpolated headwall may itself
+      // be within climbing reach. Prefer a closer tunnel floor there.
+      if (level !== ROOFTOP && nearZ !== undefined) {
+        const delta = Math.abs(ground - nearZ);
+        if (delta <= CLIMB && (level || ground <= nearZ)) return ground;
+        let best = ground, distance = Math.min(delta, CLIMB);
         for (const l of this.tileAt(x, y)?.levels ?? []) {
-          if (l.level === level || !l.grid.at(x, y)) continue;
+          if (l.level === level || (delta <= CLIMB && l.level >= 0) || !l.grid.at(x, y)) continue;
           const z = l.sample(x, y), d = Math.abs(z - nearZ);
           if (d < distance) { distance = d; best = z; }
         }
@@ -2086,7 +2062,7 @@ export class TileWorld {
     const grades = floorModels.flatMap(model => landmarkGrades.get(model) ?? []);
     const surfaces = stairGround || grades.length ? [...grades, ...(stairGround ? [stairGround] : []), ...(fits ?? [])] : fits;
     if (shade && surfaces) shade.sample = withRoadSurfaces(shade.sample, surfaces, this.ref, terraceAt(t.terraces));
-    if (shade && t.magistrala) shade.sample = withMagistrala(shade.sample, t.magistrala, 0, this.ref);
+    if (shade && t.magistrala) shade.sample = withStreetProfile(shade.sample, t.magistrala, 0, this.ref, tin?.fit?.stairs);
     const cycleBridge = fitCycleBridge(t.structures, t.box);
     if (cycleBridge) t = {
       ...t, fences: t.fences?.filter(cycleBridge.keepFence), trees: t.trees.map(cycleBridge.trimCrown),
@@ -2094,7 +2070,7 @@ export class TileWorld {
       roads: { ...t.roads, pavement_asphalt: [...(t.roads.pavement_asphalt ?? []), cycleBridge.apron] },
     };
     const underpass = cycleBridge?.walk ?? (shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined);
-    if (shade && underpass) shade.sample = withBridgeWalk(shade.sample, underpass, this.ref);
+    if (shade && underpass) shade.sample = withBridgeWalk(shade.sample, underpass, this.ref, tin?.fit?.stairs);
     const edges = this.driveBy.get(k) || [];
     // (An edge that changes level along itself is painted stretch by stretch.)
     // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
@@ -2128,16 +2104,23 @@ export class TileWorld {
     }) : null;
     // Path and tram aprons must land on the same fitted deck the car
     // uses. Reading the old lattice here can pull down the outer lane.
-    const deckHeight = (l: LevelInput) => {
+    const deckHeight = (l: LevelInput, profile = !!t.roadGrades) => {
       const raw = withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref);
-      return t.roadGrades ? withMagistrala(raw, t.magistrala, l.level, this.ref) : raw;
+      const street = profile ? withMagistrala(raw, t.magistrala, l.level, this.ref) : raw;
+      return withLandings(street, l.heights.landings);
     };
     const landings = t.pathBridges && tileLevels && ground && shade && !underpass ? pathLandings(t.pathBridges,
       tileLevels.map(l => ({ ...l, height: deckHeight(l) })),
       t.terraces ?? [], shade.sample, t.box, this.ref) : [];
     if (ground && shade && landings.length) {
       ground.landings = landings;
-      shade.sample = withLandings(shade.sample, landings);
+      shade.sample = withLandings(shade.sample, landings, tin?.fit?.stairs);
+      // A skew slab can continue over a surveyed bank for a few cells.
+      // Both walkable levels must agree while the walker changes floors.
+      for (const l of tileLevels ?? []) {
+        const shared = landings.filter(p => p.level === l.level && p.surveyed && p.length);
+        if (shared.length) l.heights.landings = shared;
+      }
     }
     if (ground && shade && t.deckRails?.length && tileLevels?.some(l => l.deckSurface?.ballast?.length)) {
       const levels = tileLevels.map(l => ({ ...l,
@@ -2187,7 +2170,7 @@ export class TileWorld {
       return zones.at(cx, cy)?.category || null;
     });
     // Seeds for the collision grid: points along every street and path in the tile.
-    const seeds = [];
+    const seeds = stairSeeds(tin?.fit?.stairs);
     if (barrandov) {
       // The garden crosses a tile edge. Its street entrance seeds only the east tile.
       const restaurant = this.landmarkResults.get(barrandov.name);
@@ -2361,12 +2344,13 @@ export class TileWorld {
       const input = tileLevels?.find((l) => l.level === mask.level);
       return {
         level: mask.level, grid: new Grid(geo, RES, null, mask.cells),
-        sample: input ? withMagistrala(withRamps(heightSampler(input.heights.hm, t.box, input.heights.n, input.heights.step), input.ramps, this.ref), t.magistrala, mask.level, this.ref) : () => NaN,
+        sample: input ? deckHeight(input, true) : () => NaN,
       };
     });
     const roads = [...(t.roads.road || []), ...(t.roads.sett || []), ...(t.roads.dirt || [])];
     const grid = new Grid(geo, RES, null, collision.cells);
     const tile: Tile = {
+      onStairs: stairClearance(tin?.fit?.stairs),
       // The pavement can extend into a courtyard hole in the building mask.
       // Leave that space open even when the older OSM passage ends inside it.
       authoredPassages: landmarkFloor && [...landmarkFloor.pavement, ...landmarkFloor.walls],
@@ -2443,7 +2427,8 @@ export class TileWorld {
         yield* land.trunkCells.values();
         yield* parkingRailings(fenceSections, hAt);
         yield* tramIslands(t.roads.trambed ?? [], roads, (t.sections ?? []).flatMap(s => s.bays ?? []));
-        yield* stairLandings(notSurveyed(groundStairs(t.walk), t.flights));
+        const stairs = tin?.fit?.stairs;
+        yield* stairLandings(notSurveyed(groundStairs(t.walk), t.flights, stairs), stairs);
         yield* parkingAisles(t.walk ?? [], t.drive ?? [], t.lots?.map((lot) => lot.rings) ?? t.areas.parking ?? []);
       })(),
       // No parking inside passages, or at a bus stop.
@@ -2571,7 +2556,7 @@ export class TileWorld {
           mapBounds: [-this.ox,-this.oy,this.index.size[0]-this.ox,this.index.size[1]-this.oy],
           railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], crossingInfo: s.crossingInfo, bbox: this.index.bbox_wgs84, marks: t.marks, utility: t.utility,
           deckStairs: deckStairs(t.walk),
-          stairs: notSurveyed(groundStairs(t.walk), t.flights).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
+          stairs: notSurveyed(groundStairs(t.walk), t.flights, s.ground?.tin?.fit?.stairs).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, boxPaint: s.boxPaint, ground: s.ground, levels: s.levels,
       }),
       buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide: s.hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
@@ -2710,7 +2695,8 @@ export class TileWorld {
     if (this.streetFurniture) surfaces.bridgeView(true);
     // Under a tunnel, the ground hides what's below it (the tunnel, the cars in it)
     // except round you (CUTAWAY): the ground's own layers are drawn without depth.
-    const boxes = [...(s.ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(t.magistrala), ...gradeBoxes(t.roadGrades)];
+    const boxes = [...(s.ground?.roadSurfaces?.map(p => p.box) ?? []), ...gradeBoxes(t.magistrala),
+      ...gradeBoxes(t.roadGrades), ...stairBoxes(s.ground?.tin?.fit?.stairs), ...quayBoxes(s.ground?.tin?.fit)];
     const hidden = shade && terrain && tile.levels.some((l) => l.level < 0) ? depthOnlyGround(shade.hm, t.box, terrain.n, terrain.step,
       boxes.length ? { sample: shade.sample, boxes } : undefined) : null;
     if (hidden) group.add(hidden);

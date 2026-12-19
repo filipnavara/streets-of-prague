@@ -30,6 +30,28 @@ test('a level without stairs is its lattice', () => {
   assert.equal(withRamps(deck, [], 180), deck);
 });
 
+test('a wide deck joint stays at deck height beyond either end of its short fade', () => {
+  const joint = { w: 6, feather: 1.5, pts: [[0, 0, 202], [1.5, 0, 202], [10, 0, 202], [11.5, 0, 202]] };
+  const h = withRamps(deck, [joint], 180);
+  for (const y of [-1, 0, 1]) {
+    assert.equal(h(-.01, y), 20);
+    assert.equal(h(.75, y), 21);
+    assert.equal(h(2, y), 22);
+    assert.equal(h(10.75, y), 21);
+    assert.equal(h(11.51, y), 20);
+  }
+});
+
+test('a clipped joint does not hide a second ramp or remove a square return', () => {
+  const joint = { w: 6, feather: 1.5, pts: [[0, 0, 202], [8, 0, 202], [9.5, 0, 202]] };
+  const adjacent = { w: 2, pts: [[9, .8, 201], [12, .8, 201]] };
+  for (const ramps of [[joint, adjacent], [adjacent, joint]]) {
+    assert.equal(withRamps(deck, ramps, 180)(9.6, 0), 21);
+  }
+  const corner = { w: 3, pts: [[0, 0, 202], [8, 0, 202], [8, .5, 202]] };
+  assert.equal(withRamps(() => NaN, [corner], 180)(7.7, .6), 22);
+});
+
 test('a bridge landing fills missing deck samples and preserves the surveyed deck and stairs', () => {
   const lip = { fallback: true, w: 8, pts: [[0, 0, 240], [8, 0, 240]] };
   const stairs = { w: 1, pts: [[0, 1, 235], [8, 1, 236]] };

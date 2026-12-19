@@ -85,21 +85,30 @@ def nodes_over(bounds, level: int | None, nid="root", *, cached_only=False):
     """The nodes whose bounding sphere reaches `bounds` (EPSG:3857): at `level`, or the
     finest there are where the tree stops sooner. Walks the tree a level at a time,
     downloading each level's nodes in parallel."""
-    found, todo = [], [nid]
+    found, todo = [], {nid: None}
     while todo:
         if cached_only:
-            todo = [i for i in todo if (NODES / f"nodes_{i}").exists()]
+            todo = {i: ref for i, ref in todo.items() if (NODES / f"nodes_{i}").exists()}
         else:
             fetch_all([f"nodes/{i}" for i in todo])
-        nxt = []
-        for n in map(node, todo):
+        nxt = {}
+        for i, ref in todo.items():
+            n = node(i)
+            # Some I3S index documents return a JSON 404 even though the geometry
+            # exists. Its parent supplies the exact origin needed to decode that
+            # geometry. Stop refinement here and let a missing geometry fail loudly.
+            if n.get("error", {}).get("code") == 404 and ref and "mbs" in ref:
+                if _reaches(ref, bounds):
+                    found.append(ref)
+                continue
             if not _reaches(n, bounds):
                 continue
             children = n.get("children") or []
             if n.get("geometryData") and (not children or n.get("level") == level):
                 found.append(n)
             else:
-                nxt += [c["id"] for c in children]
+                for c in children:
+                    nxt[c["id"]] = dict(c, level=n["level"] + 1)
         todo = nxt
     return found
 

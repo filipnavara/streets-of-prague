@@ -17,6 +17,14 @@ test('a step of 3 m is an edge all along, facing the higher ground', () => {
   assert.ok(edges[0].first && edges.at(-1).last && !edges[1].first);
 });
 
+test('a measured wall reaches a shallow tile crossing without closing the tile edge', () => {
+  const end = [100, 50], approach = [99.966, 50.13];
+  const crest = [{ label: 2, priorityCuts: 1, polys: [[[end, approach, [90, 90], [100, 90]]]] }];
+  const edges = stepEdges(crest, [], height(3), box, []);
+  assert.ok(edges.some(e => e.a[0] === 100 && e.a[1] === 50 && e.b[0] === approach[0]));
+  assert.ok(!edges.some(e => e.a[0] === 100 && e.b[0] === 100));
+});
+
 test('an edge two terraces share (a wall\'s foot and its top) counts once', () => {
   const both = [...terrace, { label: 3, polys: [[[[50, 0], [80, 0], [80, 100], [50, 100]]]] }];
   const H = (x, y, side) => (side === 2 ? 0 : 3);
@@ -29,6 +37,19 @@ test('a low step is none, and a ramp is open where it is low', () => {
   const edges = stepEdges(terrace, [], height((y) => y * 0.05), box, []); // 0 m at the south end, 5 m at the north
   assert.ok(edges.every((e) => (e.a[1] + e.b[1]) / 2 > EDGE_DROP / 0.05 - 1));
   assert.ok(Math.abs(metres(edges) - (100 - EDGE_DROP / 0.05)) < 1.5, `${metres(edges)} m`);
+});
+
+test('a surveyed crest replaces coincident terrace faces even within a shared bank label', () => {
+  const strip = (x, y, z) => [[[50, y], [x, y], [x, z], [50, z]]];
+  const steps = [
+    { label: 2, polys: [strip(48, 10, 90)] },
+    { label: 3, polys: [strip(55, 10, 90)] },
+    { label: 4, polys: [strip(54, 25, 75), strip(58, 25, 75)], priorityCuts: 1 },
+  ];
+  const edges = stepEdges(steps, [], (x, y, side) => side === 2 ? 0 : 3, box, [])
+    .filter(e => e.a[0] === 50 && e.b[0] === 50);
+  assert.equal(metres(edges), 80);
+  assert.equal(metres(edges.filter(e => e.measured)), 50);
 });
 
 test('a way across the step opens it over its width; one along it does not', () => {
@@ -94,4 +115,27 @@ test('an abrupt wall return cannot carry a parapet down through a stair opening'
   const clear = runs(stairs);
   assert.ok(!clear.some(hanging));
   assert.ok(clear.some(e => e.parapet && e.ha === 8 && Math.abs(e.a[1]-50) < 3));
+});
+
+test('surveyed parapets block every cell traversed by the face and leave the pavement free', () => {
+  const size = 68;
+  for (const angle of [0, .35, .63, Math.PI/4, Math.PI/2, 2.64]) {
+    const cells = new Uint8Array(size * size);
+    const px = (x, y) => [2*x, size-2*y];
+    const cell = (x, y) => {
+      const [i, j] = px(x, y).map(Math.floor);
+      return cells[j * size + i];
+    };
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const p = (t, d) => [17 + dx*t - dy*d, 17 + dy*t + dx*d];
+    const edge = { a:p(-10, 0), b:p(10, 0), nx:-dy, ny:dx, measured:true };
+    stampEdges([edge], cells, size, size, px);
+    for (let i=-1000; i<=1000; i++) {
+      assert.equal(cell(...p(i/100, 0)), 255);
+      for (const d of [-1.05, 1.05]) {
+        const [x,y] = p(i/100, d);
+        for (const [u,v] of [[.3,0],[-.3,0],[0,.3],[0,-.3]]) assert.equal(cell(x+u, y+v), 0);
+      }
+    }
+  }
 });

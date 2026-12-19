@@ -144,3 +144,15 @@ for (let i = 0; i < capped.roof.position.length; i += 3) {
   if (x === 2 && -z >= 5 && -z <= 17 && h - floor(x, -z) > 3.5) edge.push(-z);
 }
 assert.equal(new Set(edge).size, 13);
+
+// A shared slab has no polygon edge between parallel drives. The
+// divider still needs a lining on the exposed side of the opening.
+const shared = tunnelInterior(polys, mesh, [[[3.5, 0], [3.5, 30]]], [-5, -2, 15, 34],
+  ground, floor, undefined, [], false, [{ start: [3.5, 5], end: [3.5, 17], half: 1.5 }]);
+assertGeometry(shared.walls);
+const divider = [];
+for (let i = 0; i < shared.walls.position.length; i += 3) {
+  const [x, h, z] = shared.walls.position.subarray(i, i + 3);
+  if (Math.abs(x - 4.92) < .001 && h < floor(x, -z)) divider.push(-z);
+}
+assert.deepEqual(divider, [5, 7, 9, 11, 13, 15, 17]);

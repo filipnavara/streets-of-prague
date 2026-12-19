@@ -944,3 +944,18 @@ test('fork confidence affects competing planes without exposing raw ground', asy
   close(read([arm, main]), 19.9);
   close(read([main, arm.slice(0, 12)]), 19.75);
 });
+
+test('a measured lower lane eases out an overlapping projected bridge before three metres', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  const street = [0, 4, 0, -5, 19400, 0, 0, 5, 19400, 0, 100, 100];
+  const landing = [0, 4, -5, 0, 19640, 0, 5, 0, 19760, 0, 100, 100, 10, false, true];
+  for (const parts of [[street,landing],[landing,street]]) {
+    const sample = withMagistrala(() => 14.15, parts, 0, 180, () => true);
+    for (let i=-40; i<=40; i++) {
+      const x = i/10;
+      assert.ok(Math.abs(sample(x,0)-sample(x-.1,0)) < .1);
+    }
+    close(sample(.1,0),14);
+    close(sample(0,0,1),14.15);
+  }
+});

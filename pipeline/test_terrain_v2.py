@@ -10,6 +10,131 @@ def edge(u, v, p, q):
 
 
 class NetworkTests(unittest.TestCase):
+    def test_canopy_cannot_lift_a_short_deck_and_its_approach(self):
+        from types import SimpleNamespace
+
+        import shapely as s
+        from terrain_v2 import measurements
+
+        m = SimpleNamespace(heights=lambda x, y, top=False: np.full_like(x, 210. if top else 205.))
+        road = dict(u=0, v=1, axis=s.LineString([(0, 0), (12, 0)]), spans=[(0, 8, 1), (8, 12, 0)])
+        sample = measurements(m, road, lambda x, y: np.full_like(x, 205.),
+                              lambda x, y: np.array([224., 211., 222., 206.]),
+                              [True, False], s.Polygon())
+        np.testing.assert_allclose(sample(np.array([1., 5., 9., 11.]), np.zeros(4)), [210., 211., 205., 206.])
+
+    def test_photograph_of_lower_road_cannot_pull_a_deck_down(self):
+        from types import SimpleNamespace
+
+        import shapely as s
+        from terrain_v2 import measurements
+
+        m = SimpleNamespace(heights=lambda x, y, top=False: np.full_like(x, 212. if top else 205.))
+        road = dict(u=0, v=1, axis=s.LineString([(0, 0), (12, 0)]), spans=[(0, 12, 1)])
+        sample = measurements(m, road, lambda x, y: np.full_like(x, 205.),
+                              lambda x, y: np.array([205., 205.2, 211.8, 208.]),
+                              [True, True], s.Polygon())
+        np.testing.assert_allclose(sample(np.array([1., 5., 9., 11.]), np.zeros(4)), [212., 212., 211.8, 208.])
+
+    def test_raised_junction_requires_an_upper_anchor_and_a_continuous_grade(self):
+        from types import SimpleNamespace
+
+        import shapely as s
+        from terrain_v2 import discover, raised_junctions, road_inputs
+
+        # A deck enters a junction via a short link. The ground road
+        # underneath crosses all three but shares none of their nodes.
+        roads = [edge(0, 1, (0, 0), (12, 0)), edge(2, 1, (20, 0), (12, 0)),
+                 edge(2, 3, (20, 0), (38, 0)), edge(3, 4, (38, 0), (90, 0)),
+                 edge(5, 6, (16, -24), (16, 24))]
+        for r in roads:
+            r.update(hw='tertiary', lanes=2, oneway=False)
+        roads[0].update(bridge=True, level=1)
+        tile = {'drive': roads, 'structures': [
+            {'level': 1, 'polys': [[list(s.box(0, -6, 28, 6).exterior.coords)]]}]}
+        tiles = {(0, 0): tile}
+        graph = discover(tiles, s.box(-1, -25, 100, 25))
+        low = lambda x, y: 200 + x*.015
+        high = lambda x, y: low(x, y) + 7
+        m = SimpleNamespace(heights=lambda x, y, top=False: low(x, y) + (7*(x <= 12) if top else 0))
+        nodes = {0: {1}, 1: {1}}
+        profiles = raised_junctions(m, list(graph.values()), nodes, low, high)
+        self.assertIn('2>1', profiles)
+        self.assertIn('2>3', profiles)
+        self.assertNotIn('3>4', profiles)  # reach measured along the connected roads
+        self.assertNotIn('5>6', profiles)
+        for photo in [lambda x,y: high(x,y) + 6, lambda x,y: high(x,y) + 3*(x > 14),
+                      lambda x,y: high(x,y) + np.where(x < 14, 0, y)]:
+            self.assertNotIn('2>3', raised_junctions(m, list(graph.values()), nodes, low, photo))
+        _, prepared = road_inputs(m, graph, low, high, tiles)
+        sample = {e['id']:e['sample'] for e in prepared}
+        x, y = np.array([16.]), np.array([0.])
+        np.testing.assert_allclose(sample['2>1'](x, y), high(x, y))
+        np.testing.assert_allclose(sample['5>6'](x, y), low(x, y))
+
+    def test_duplicate_deck_crosses_tile_cut_and_updates_reversed_copies(self):
+        import shapely as s
+        from terrain_edges import rings
+        from terrain_v2 import discover, reconcile
+
+        def fragment(a, b):
+            return [dict(level=1, polys=rings(s.box(a, -2, b, 2))),
+                    dict(level=3, polys=rings(s.box(a, -4, b, 4)))]
+
+        road = dict(edge(0, 1, (0, 0), (20, 0)), hw='primary', level=1)
+        reverse = dict(edge(1, 0, (20, 0), (0, 0)), hw='primary', level=1)
+        tiles = {0: dict(structures=fragment(0, 10), drive=[road]),
+                 1: dict(structures=fragment(10, 20), drive=[reverse], walk=[road.copy()])}
+        graph = discover(tiles, s.box(-1, -1, 21, 1))
+        reconcile(tiles, graph)
+        self.assertEqual(next(iter(graph.values()))['spans'], [(0, 20, 3)])
+        self.assertEqual([road['level'], reverse['level'], tiles[1]['walk'][0]['level']], [3, 3, 3])
+        self.assertTrue(all(not tile['structures'][0]['polys'] for tile in tiles.values()))
+
+    def test_single_clipped_copy_cannot_delete_a_continuing_lower_crossing(self):
+        import shapely as s
+        from terrain_edges import rings
+        from terrain_v2 import discover, reconcile
+
+        slab = dict(level=1, polys=rings(s.box(0, -2, 10, 2)))
+        upper = dict(level=2, polys=rings(s.box(0, -3, 10, 3)))
+        through = dict(edge(0, 1, (-5, 0), (20, 0)), hw='secondary', level=1)
+        tiles = {0: dict(structures=[slab, upper], drive=[through])}
+        graph = discover(tiles, s.box(0, -1, 10, 1))
+        reconcile(tiles, graph)
+        self.assertEqual(through['level'], 1)
+        self.assertTrue(slab['polys'])
+
+    def test_condensed_network_retains_short_edges_forks_and_outlier_weights(self):
+        roads = [
+            edge('a', 'b', (0, 0), (3, 0)),
+            edge('b', 'c', (3, 0), (9, 0)),
+            edge('c', 'd', (9, 0), (17, .5)),
+            edge('d', 'e', (17, .5), (117, 0)),
+            edge('d', 'f', (17, .5), (30, 30)),
+        ]
+
+        def scan(x, y):
+            z = 203 + .03*x + .01*y + np.where((x > 44) & (x < 48), 4, 0)
+            return np.where((y > 11) & (y < 13), np.nan, z)
+
+        direct = list(solve(roads, scan, shoulders=True))
+        shared = list(solve(roads, scan, shoulders=True, condensed=True))
+        np.testing.assert_allclose(shared, direct, atol=.0001, rtol=0)
+
+    def test_distribution_includes_tangent_neighbours_and_preserves_vote_order(self):
+        from terrain_crossings import by_tile, distribute
+
+        tiles = {(i, j): dict(box=(i*10, j*10, i*10+10, j*10+10))
+                 for i in range(-1, 2) for j in range(3)}
+        planes = [[0, 1, 4, 4, 20200, 0, 6, 6, 20300, 0, 100, 100],
+                  [1, 2, 5, 23, 21100, 1, 17, -2, 21200, 1, 100, 100, 10],
+                  [0, 1, 18, 30, 20300, 0, 18, 28, 20200, 0, 100, 100]]
+        for batch in (1, 2, 32):
+            result = by_tile(tiles, planes, batch=batch)
+            for key, tile in tiles.items():
+                self.assertEqual(list(distribute(tile, planes)), result.get(key, []))
+
     def test_surveyed_fork_taper_follows_separation_in_either_direction(self):
         import shapely as s
         from terrain_v2 import taper_forks
@@ -168,6 +293,31 @@ class NetworkTests(unittest.TestCase):
 
 
 class EdgeTests(unittest.TestCase):
+    def test_surveyed_wall_halts_only_the_shoulder_on_that_side(self):
+        from shapely import LineString
+        from terrain_crossings import road_planes
+
+        def limits(reverse, ground):
+            pts = [(0, 0), (40, 0)]
+            if reverse:
+                pts.reverse()
+            e = dict(edge('a', 'b', *pts), hw='secondary', lanes=2, oneway=True,
+                     spans=[(0, 40, 0)], axis=LineString(pts), kerb=[3.5, 7] if reverse else [7, 3.5])
+            e['parts'] = list(solve([e], lambda x, y: np.full_like(x, 201.), shoulders=True))
+            return list(road_planes([e], e['axis'].buffer(10), ground))
+
+        for reverse in [True, False]:
+            road = limits(reverse, lambda x, y: np.where(y>4, 205, 201))
+            for p in road:
+                right, left = p[16][::-1] if reverse else p[16]
+                self.assertIsNone(right)
+                self.assertGreaterEqual(left, 3.5-.75)
+                self.assertLess(left, 4)
+            for probe in (lambda x, y: np.where((y>4) & (x<2), 205, 201),
+                          lambda x, y: np.where(y>4, np.nan, 201),
+                          lambda x, y: 201+.04*y):
+                self.assertTrue(all(len(p) == 12 for p in limits(reverse, probe)))
+
     def test_route_checks_the_shared_endpoint(self):
         from terrain_edges import route
 
@@ -194,6 +344,9 @@ class EdgeTests(unittest.TestCase):
             extensions = [p for p in parts if len(p) > 14 and p[14]]
             self.assertTrue(extensions)
             self.assertTrue(all(p[0] == 0 and p[2] in deck for p in extensions))
+            landing = [p for p in parts if p[0] == 3 and len(p) > 12 and p[12] is not None]
+            self.assertTrue(landing)
+            self.assertTrue(all(p[2] in ground and p[12] == 5 for p in landing))
             common = ground.keys() & deck.keys()
             self.assertTrue(common)
             for x in common:
@@ -389,6 +542,20 @@ class EdgeTests(unittest.TestCase):
             self.assertEqual(len(surface['pavement'][0][0]), 4)
             self.assertEqual(median.intersection(polygons(surface['road'])).area, 0)
 
+    def test_deck_partition_handles_touching_slab_and_corner(self):
+        import shapely as s
+        from terrain_edges import deck_partition, polygons
+
+        deck = s.union_all([s.box(0, 0, 6, 6), s.box(8, 2, 10, 4), s.box(8, 6, 10, 8)])
+        strip = s.box(2, 1, 8, 6)
+        self.assertEqual(deck.intersection(strip).geom_type, 'GeometryCollection')
+        surface = {}
+        deck_partition(surface, deck, [strip])
+        road, foot = (polygons(surface[key]) for key in ('road', 'pavement'))
+        self.assertTrue(road.equals(s.box(2, 1, 6, 6)))
+        self.assertTrue(road.union(foot).equals(deck))
+        self.assertEqual(road.intersection(foot).area, 0)
+
     def test_deck_partition_preserves_existing_road_at_fork(self):
         import shapely as s
         from terrain_edges import deck_partition, polygons, rings
@@ -577,6 +744,9 @@ class EdgeTests(unittest.TestCase):
             return 220 - 0.1 * y + 8 * ((x == 4) | (y == 8))
 
         parts = list(portal_roof([[0, 0], [0, 20]], scan))
+        narrow = list(portal_roof([[0, 0], [0, 20]], scan, width=7))
+        self.assertEqual({p[1] for p in narrow}, {4.625})
+        self.assertEqual({p[1] for p in parts}, {6.5})
         self.assertEqual(parts[0][10], 0)
         self.assertEqual(parts[-1][11], 0)
         for part in parts:
@@ -584,6 +754,59 @@ class EdgeTests(unittest.TestCase):
             for i in [2, 6]:
                 self.assertEqual(part[i + 2], 22000 - 10 * part[i + 1])
         self.assertEqual(parts[1][10:12], [100, 100])
+
+    def test_roof_extrapolation_releases_only_a_sustained_hillside(self):
+        from terrain_edges import portal_roof
+        from terrain_passages import roof_shoulders
+
+        def limits(scan):
+            part = list(portal_roof([[0, 0], [0, 25]], lambda x,y: 200 + x*0))[-1]
+            roof_shoulders(part, scan)
+            return part[16:]
+
+        self.assertEqual(limits(lambda x, y: np.where(x >= 5, 203, 200)), [[5., None]])
+        self.assertEqual(limits(lambda x, y: np.where(x <= -6, 203, 200)), [[None, 6.]])
+        self.assertEqual(limits(lambda x, y: np.where((x > 5) & (y < 17), 203, 200)), [])
+        self.assertEqual(limits(lambda x, y: np.where(abs(x) > 8, 203, np.nan)), [])
+
+    def test_roof_walk_requires_continuous_cover_across_both_shoulders(self):
+        from terrain_edges import portal_roof
+        from terrain_passages import distribute_cap, roof_surface
+
+        def hillside(x, y):
+            return 220 - .05 * y
+
+        def tree(x, y):
+            return hillside(x, y) + 8 * (x > 3)
+
+        def slit(x, y):
+            return hillside(x, y) - 7 * ((x < -6) & (y < 3))
+
+        cap = dict(level=-1, start=[0., 2.], end=[0., 14.], half=4.)
+        plane = list(portal_roof([[0, 0], [0, 30]], hillside, width=7))[1]
+        self.assertIsNone(roof_surface(cap, plane, hillside, tree))
+        self.assertIsNone(roof_surface(cap, plane, tree, hillside))
+        self.assertIsNone(roof_surface(cap, plane, slit, slit))
+        pad = roof_surface(cap, plane, hillside, hillside)
+        self.assertTrue(pad['headwall'])
+        self.assertEqual(pad['flushSides'], [True, True])
+
+        def slope(x, y):
+            return hillside(x, y) - 6*((x < -5) & (y < 2))
+
+        self.assertEqual(roof_surface(cap, plane, slope, slope)['flushSides'], [True, False])
+        np.testing.assert_allclose(pad['pts'], [[0, 2, 219.9], [0, 14, 219.3]])
+        tiles = {
+            (0, 0): {'box': [-20, -10, 5, 15], 'structures': [{'level': -1}]},
+            (1, 0): {'box': [5, -10, 30, 15]},
+            (2, 0): {'box': [30, -10, 55, 15]},
+        }
+        distribute_cap(tiles, cap, pad)
+        self.assertEqual(tiles[0, 0]['tunnelCaps'], [cap])
+        self.assertNotIn('tunnelCaps', tiles[1, 0])
+        for key in [(0, 0), (1, 0)]:
+            self.assertEqual(tiles[key]['tunnelRoofs'], [pad])
+        self.assertNotIn('tunnelRoofs', tiles[2, 0])
 
     def test_stripes_meet_bore_and_rejoin_original_approach(self):
         from shapely import LineString, Point
@@ -740,3 +963,118 @@ class DiscoveryTests(unittest.TestCase):
         upper = next(z for level, x, y, z in original if level == 1 and x == 40 and y == 0)
         lower = next(z for level, x, y, z in original if level == 0 and x == 40 and y == 0)
         self.assertAlmostEqual(upper - lower, 500, delta=1)
+
+
+class AreaTests(unittest.TestCase):
+    def test_survey_blocks_cover_the_entire_rectangle_and_margin(self):
+        import shapely as s
+        from pyproj import Transformer
+        from types import SimpleNamespace
+        from terrain_v2 import survey_blocks
+
+        m = SimpleNamespace(local='EPSG:3857')
+        bounds = (14.39, 50.068, 14.407, 50.074)
+        region, blocks = survey_blocks(m, bounds)
+        f = Transformer.from_crs(4326, m.local, always_xy=True)
+        self.assertEqual(region.bounds, f.transform_bounds(*bounds))
+        self.assertGreater(len(blocks), 1)
+        rasters = [s.Point(f.transform(lon, lat)).buffer(r + 45, cap_style='square') for lat, lon, r in blocks]
+        self.assertTrue(s.union_all(rasters).covers(region.buffer(44)))
+        with self.assertRaises(ValueError):
+            survey_blocks(m, (14.4, 50, 14.3, 51))
+
+
+class TransitionTests(unittest.TestCase):
+    def test_floor_crosses_tiles_with_different_layer_order(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from terrain_passages import tunnel_floor
+
+        m = SimpleNamespace(n=3, step=1, tile_of=lambda x, y: (int(x // 2), 0))
+        tiles = {
+            (0, 0): {'box': [0, 0, 2, 2], 'structures': [{'level': -1}]},
+            (1, 0): {'box': [2, 0, 4, 2], 'structures': [{'level': 1}, {'level': -1}]},
+        }
+        left = np.tile([9000, 9010, 9020], (3, 1)).astype('<u2')
+        right = np.stack([left + 800, left + 20])
+        with patch('terrain_passages.read', side_effect=[left.tobytes(), right.tobytes()]):
+            z = tunnel_floor(m, tiles, -1, np.array([1.5, 2, 2.5, 5]), np.ones(4))
+        np.testing.assert_allclose(z, [190.15, 190.2, 190.25, np.nan])
+
+    def test_overhead_returns_need_both_wheel_tracks_and_a_sustained_gap(self):
+        from terrain_crossings import raised_continuation
+
+        road = edge('a', 'b', (0, 0), (40, 0))
+        road['parts'] = list(solve([road], lambda x, y: 210 - 0.05 * x))
+        ground = lambda x, y: 204 + 0 * x
+        deck = lambda x, y: 210 - 0.05 * x
+        self.assertTrue(raised_continuation(road, ground, deck))
+        self.assertFalse(raised_continuation(road, ground, lambda x, y: np.where(y < 0, deck(x, y), 204)))
+        self.assertFalse(raised_continuation(road, lambda x, y: 204 + 0.1 * x, deck))
+
+    def test_direct_bore_to_bridge_keeps_the_street_below_untouched(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from shapely import LineString, box
+        from terrain_passages import portals
+
+        m = SimpleNamespace(tile_of=lambda x, y: (0, 0))
+        tiles = {
+            (0, 0): {'box': [-20, -1, 20, 20], 'structures': [{'level': -2}, {'level': 3}]},
+            (0, -1): {'box': [-20, -20, 20, -1], 'structures': [{'level': -2}]},
+            (1, 0): {'box': [20, -1, 60, 20], 'structures': [{'level': -2}]},
+        }
+        main = dict(u='a', v='b', width=6, axis=LineString([(-30, 0), (0, 0)]),
+                    spans=[(0, 30, 3)], parts=[[0, 3, -2, 0, 21000, 0, 0, 0, 21000, 0, 100, 0]])
+        main['parts'].insert(0, [0, 3, -4, 0, 21000, 0, -2, 0, 21000, 0, 22, 10])
+        tunnel = dict(id='b>c', u='b', v='c', tunnel=True, oneway=True, width=6, level=-2,
+                      pts=[[0, 0], [100, 0]])
+        with patch('terrain_passages.tunnel_floor', return_value=np.full(41, 210.0)):
+            parts = list(portals(m, tiles, [main], {'b>c': tunnel}, box(-5, -5, 5, 5), None))
+        self.assertEqual({p[0] for p in parts}, {3, -2})
+        cap, = tiles[0, 0]['tunnelCaps']
+        self.assertEqual(tiles[0, -1]['tunnelCaps'], [cap])
+        self.assertNotIn('tunnelCaps', tiles[1, 0])
+        self.assertEqual(cap['level'], -2)
+        self.assertEqual(cap['start'], [0, 0])
+        np.testing.assert_allclose(cap['end'], [14, 0])
+        self.assertEqual([p[10:12] for p in main['parts']], [[100, 100], [100, 100]])
+
+    def test_only_extend_from_connected_slab_and_fill_missing_cells_on_its_layer(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from shapely import LineString, box
+        from terrain_crossings import extend_decks
+        from terrain_edges import rings
+        from terrain_passages import deck_grids
+
+        m = SimpleNamespace(n=51, step=1, heights=lambda x, y: np.full_like(x, 201))
+        region = box(0, 0, 50, 50)
+        road = edge('a', 'b', (5, 25), (45, 25))
+        road.update(hw='primary_link', axis=LineString(road['pts']), spans=[(0, 40, 0)])
+
+        def photo(x, y):
+            return 210 - 0.05 * (x - 5)
+
+        road['parts'] = list(solve([road], photo))
+        roads = [road, dict(u='j', v='a', hw='primary', spans=[(0, 5, 2)]),
+                 dict(u='b', v='k', hw='primary', spans=[(0, 5, 0)])]
+        slab = {'level': 2, 'polys': rings(box(0, 0, 5, 10))}
+        tile = dict(i=0, j=0, box=region.bounds, structures=[{'level': -1}, slab],
+                    drive=[{'id': road['id']}], walk=[{'id': road['id']}])
+        tiles = {(0, 0): tile}
+        extend_decks(m, tiles, roads, region, photo)
+        self.assertNotIn('extension', road)
+        slab['polys'] = rings(box(0, 20, 6, 30))
+        extend_decks(m, tiles, roads, region, photo)
+        self.assertEqual(road['spans'], [(0, 40, 2)])
+        for group in ('drive', 'walk'):
+            self.assertEqual(tile[group][0]['level'], 2)
+        original = np.zeros((2, m.n, m.n), dtype='<u2')
+        original[1, 25, 5] = 11003
+        with patch('terrain_passages.read', return_value=original.tobytes()):
+            updated = deck_grids(m, tiles, roads)['0_0']
+        np.testing.assert_array_equal(updated[0], original[0])
+        self.assertEqual(updated[1, 25, 5], 11003)
+        self.assertAlmostEqual(float(updated[1, 25, 25]), 10900, delta=1)
+        self.assertEqual(updated[1, 0, 25], 0)

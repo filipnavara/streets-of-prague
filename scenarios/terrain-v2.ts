@@ -9,6 +9,10 @@ export async function driveApproach(t: Parameters<Scenario['run']>[0], name: str
     const z = t.heights(line[0])[level];
     if (!Number.isFinite(z)) throw new Error(name + ' missing starting deck');
     [c.x, c.y] = t.toLocal(line[0]);
+    // A clear spawn can be more than 12 m away on another level.
+    // track() discards the old level after a teleport. Give it the
+    // requested starting surface once, then let it follow the road.
+    c.hint = level;
     c.level = level;
     c.gz = z;
   }

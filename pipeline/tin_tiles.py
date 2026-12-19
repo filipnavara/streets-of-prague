@@ -1411,8 +1411,8 @@ def fit_walks(new, lines, gx, gy, paths, scan, ground, water, *, steps=True):
         if not 6 <= line.length <= 80:
             continue
         half = min(width / 2, 2.)
-        # Leave one grid cell beyond the treads before blending into the
-        # bank, so the mesh triangles at their edges stay on the flight.
+        # Allow a grid cell beyond the treads for the blend where the
+        # adjoining ground follows the flight.
         reach = half + 2. if steps else 2.25
         x0, y0, x1, y1 = line.bounds
         a, b = np.searchsorted(gx, [x0 - reach, x1 + reach])
@@ -1451,7 +1451,19 @@ def fit_walks(new, lines, gx, gy, paths, scan, ground, water, *, steps=True):
             points = shapely.points(x, y)
             distance = shapely.distance(points, line)
             profile = np.interp(shapely.line_locate_point(line, points), s, h)
-            return z + np.clip((reach - distance) / (1.5 if steps else 1.), 0, 1) * (profile - z)
+            weight = np.clip((reach - distance) / (1.5 if steps else 1.), 0, 1)
+            change = weight * (profile - z)
+            if steps and weight.size:
+                measured = np.asarray(scan(x.ravel(), y.ravel())).reshape(x.shape)
+                # The mapped width often spans the wall along a staircase.
+                # Keep a continuous central strip. Where the scan diverges
+                # from the flight, let it stop a correction on either side
+                # at the measured terrace height, including on breaklines.
+                outside = np.clip((distance - .7) / .55, 0, 1)
+                terrace = np.clip((np.abs(measured - profile) - .3) / .45, 0, 1)
+                keep = np.clip(measured - z, np.minimum(0., change), np.maximum(0., change))
+                change -= np.where(np.isfinite(measured), outside * terrace * (change - keep), 0.)
+            return z + change
 
         x, y = np.meshgrid(gx[a:b], gy[c:d])
         patch = new[c:d, a:b]

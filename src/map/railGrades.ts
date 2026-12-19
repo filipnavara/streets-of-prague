@@ -3,12 +3,21 @@ import data from './railGrades.json' with { type: 'json' };
 
 type Sample = [number,number,number];
 export type RailGrades = [number,Sample[]][];
-export function railData(index: {built?:string; origin:Point2; tile:number}, key: string) {
-  if (index.built !== data.built || index.tile !== data.tile || !index.origin.every((v,i)=>v===data.origin[i])) return {};
-  return {
-    grades: (data.tiles as unknown as Record<string,RailGrades>)[key],
-    stops: (data.stops as Record<string,number[][]>)[key],
-  };
+export interface RailProfile {
+  built: string;
+  origin: Point2;
+  tile: number;
+  tiles: Record<string,RailGrades>;
+  stops: Record<string,number[][]>;
+}
+
+// A terrain overlay can have its own profile even when the underlying
+// survey has the same build stamp as the default map.
+export function railData(index: {built?:string; origin:Point2; tile:number; railProfile?:RailProfile}, key: string) {
+  const profile = index.railProfile ?? (data as unknown as RailProfile);
+  if (!index.built || index.built !== profile.built || index.tile !== profile.tile
+    || !index.origin.every((v,i)=>v===profile.origin?.[i])) return {};
+  return { grades: profile.tiles[key], stops: profile.stops[key] };
 }
 
 // The deck axis may be sampled at different intervals in the map,

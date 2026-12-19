@@ -2,8 +2,8 @@ import { vinohradyCutting, withVinohradyCutting, yardSide } from '../src/map/vin
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
-import { gradedForks, fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid } from '../src/terrain-banks.ts';
-import { stepEdges, separateWalls, stampEdges } from '../src/stepEdges.ts';
+import { gradedForks, fitTerrain, fittedHeight, repairWallGaps, portalRoads, bankMount, bankGrid, quayBoxes, quayPoints } from '../src/terrain-banks.ts';
+import { stepEdges, stepSides, separateWalls, stampEdges } from '../src/stepEdges.ts';
 import { groundLayers } from '../src/ground.ts';
 import { fenceArrays, hedgeVertex, SECTION_STRIDE } from '../src/map/fences.ts';
 import { wallArrays } from '../src/map/buildings.ts';
@@ -24,6 +24,30 @@ function cutting({ width = 2, rise = 6, tile = {}, ref = 180, highWest = false }
   const fit = fitTerrain(mesh, { drive: [road], ...tile }, raw, ref);
   return { mesh, raw, fit, height: fittedHeight(raw, fit, ref) };
 }
+
+test('a surveyed crest replaces only the overlapping part of a longer contour', () => {
+  for (const dir of [-1, 1]) {
+    const wall = Array.from({ length: 47 }, (_, i) => {
+      const y = 1 + .5*i, x = 20 + dir;
+      return { x, y, back: [x + 3.45*dir, y], shelf: i < 2 || i >= 45 ? 0 : 1,
+        hi: 203.1 + .05*y, lo: 200 + .05*y, foot: 2.6 };
+    });
+    const { fit, height } = cutting({ rise: 3.1, highWest: dir < 0, tile: { corridorWalls: [wall] } });
+    const [continuation, measured] = fit.banks.runs;
+    assert.ok(continuation.every(p => p.y >= 24) && continuation.some(p => p.y > 35));
+    assert.equal(measured.at(-1).shelf, 1);
+    assert.equal(wall.at(-1).shelf, 0);
+    for (let y = 8; y <= 24; y += .1) {
+      close(height(20 + dir*.9, y), 20 + .05*y);
+      close(height(20 + dir*1.1, y), 23.1 + .05*y);
+    }
+    // Similar plan geometry is insufficient if one is a different floor.
+    const higher = wall.map(p => ({ ...p, hi: p.hi + 2 }));
+    const other = cutting({ rise: 3.1, highWest: dir < 0, tile: { corridorWalls: [higher] } });
+    assert.ok(other.fit.banks.runs[0].some(p => p.y < 6));
+    assert.equal(other.fit.banks.runs.at(-1).at(-1).shelf, 0);
+  }
+});
 
 test('a sustained bank becomes a two-sided wall, with a matching parapet and collision edge', () => {
   for (const highWest of [false, true]) {
@@ -555,4 +579,178 @@ test('opposing ramp cuts preserve both wall heights and the shared forecourt', (
   assert.equal(sample(5, 50), 30);
   assert.equal(sample(10, -30), 30);
   assert.equal(sample(18, 20), 29);
+});
+
+test('the surveyed crest takes over a complete redundant lower contour only', () => {
+  const measured = Array.from({ length: 81 }, (_, i) => ({
+    x: 20.9, y: i / 2, lo: 200 + i * .025, hi: 206 + i * .025,
+    back: [24.35, i / 2], shelf: 1, foot: 2.65,
+  }));
+  function build(section) {
+    return cutting({ tile: { corridorWalls: [section] } });
+  }
+  const { fit, height } = build(measured);
+  const { terrace, runs } = fit.banks;
+  assert.equal(runs.length, 1);
+  assert.equal(terrace.priorityCuts, 1);
+  close(height(20, 20), 21);
+  close(height(20.9, 20, 0), 21);
+  close(height(20.9, 20, terrace.label), 27);
+  close(height(21.3, 20), 27);
+  assert.equal(build(measured.slice(30)).fit.banks.runs.length, 2);
+  assert.equal(build(measured.map(p => ({ ...p, lo: p.lo - 2 }))).fit.banks.runs.length, 2);
+});
+
+test('a wide upper pavement reaches the surveyed return but the lower side stays narrow', () => {
+  const cut = [[[[10, 0], [16.5, 0], [16.5, 40], [10, 40]]]];
+  const wall = [-2, 20, 42].map(y => ({ x: 10, y, back: [16.5, y], shelf: 1, foot: 1, lo: 192, hi: 196 }));
+  wall[0].cut = cut;
+  const { fit } = cutting({ tile: { corridorWalls: [wall] }, rise: 0 });
+  assert.deepEqual(fit.banks.terrace.polys, cut);
+  const h = fittedHeight(() => 14, fit, 180);
+  close(h(14, 20), 16);
+  assert.ok(h(15, 20) > 14 && h(15, 20) < 16);
+  close(h(16.45, 20), 14);
+  close(h(8, 20), 14);
+  close(h(9.8, 20), 12);
+  close(h(14, 20, 1), 14);
+  assert.ok(quayPoints(fit).some(([x]) => x > 13));
+});
+
+test('a wide lower walkway stops at the wall ends and never takes the inland ground', () => {
+  const wall = [8, 20, 32].map(y => ({ x: 10, y, back: [13.45, y], shelf: 1, foot: 6, lo: 192, hi: 196 }));
+  const { fit } = cutting({ tile: { corridorWalls: [wall] }, rise: 0 });
+  const h = fittedHeight(() => 14, fit, 180);
+  close(h(6, 20), 12);
+  close(h(6, 20.25), 12);
+  close(h(6, 34), 14);
+  close(h(6, 16, 1), 14);
+  close(h(14, 20), 14);
+  close(h(11, 20), 16);
+  assert.ok(quayPoints(fit).some(([x]) => x < 8));
+});
+
+test('a lower walkway can taper independently of the upper quay pavement', () => {
+  const wall = [8, 20, 32].map((y, i) => ({
+    x: 10, y, back: [13.45, y], shelf: 1, lowerBlend: [0, .5][i], foot: 6, lo: 192, hi: 196,
+  }));
+  const { fit } = cutting({ tile: { corridorWalls: [wall] }, rise: 0 });
+  const h = fittedHeight(() => 14, fit, 180);
+  close(h(8, 20), 13);
+  close(h(11, 20), 16);
+  close(h(8, 32), 12);
+});
+
+test('visible ground and collision agree where a flat terrace overlaps a measured crest', () => {
+  const old = { label: 2, h: 202, polys: [[[[14, 2], [33, 2], [33, 38], [14, 38]]]] };
+  const crest = { label: 3, priorityCuts: 1, polys: [
+    [[[20, 4], [23.45, 4], [23.45, 36], [20, 36]]],
+    [[[26, 4], [29, 4], [29, 36], [26, 36]]],
+  ] };
+  const wall = [4, 8, 32, 36].map((y, i) => ({ x: 20, y, lo: 194, hi: 200, shelf: i === 0 || i === 3 ? 0 : 1, foot: 2.5 }));
+  const banks = { terrace: crest, runs: [wall] };
+  const fit = { banks, portals: [], ramps: [] };
+  const raw = (_x, _y, side) => side === 1 ? 4 : 22;
+  const height = fittedHeight(raw, fit, 180);
+  for (const steps of [[old, crest], [crest, old]]) {
+    const { at } = stepSides(steps, []);
+    assert.equal(at(20.1, 20), 3);
+    assert.equal(at(19.9, 20), 2);
+    assert.equal(at(27, 20), 2);
+    close(height(20.1, 20, at(20.1, 20)), 20);
+    close(height(19.9, 20, at(19.9, 20)), 14);
+    close(height(19.9, 20, 1), 4);
+    close(height(20.1, 4), 22);
+    close(height(17.45, 20), 22);
+    close(height(23.3, 20), 22);
+    const edges = stepEdges(steps, [], height, box, []);
+    assert.ok(edges.some(e => e.nx > .95 && e.parapet));
+  }
+});
+
+test('a free crest end uses the adjacent upper TIN triangle only if it agrees with the survey', () => {
+  const wall = [8, 9, 20].map((y, i) => ({ x: 16, y, back: [19.45, y], lo: 190, hi: 193,
+    shelf: i ? 1 : 0, foot: 1.2 }));
+  const terrace = { label: 4, priorityCuts: 1, polys: [[[[16, 8], [19.45, 8], [19.45, 20], [16, 20]]]] };
+  const fit = { banks: { terrace, runs: [wall] }, portals: [], ramps: [] };
+  const sample = upper => fittedHeight(x => x > 16.03 ? upper : 10, fit, 180);
+  close(sample(12.9)(16, 8, 4), 12.9);
+  close(sample(12.9)(16, 8, 0), 10);
+  close(sample(17)(16, 8, 4), 10);
+  close(sample(17)(16, 9, 4), 13);
+});
+
+test('a joined survey ends at the return, whichever way the wall was recorded', () => {
+  const wall = [8, 9, 20].map(y => ({ x: 16, y, back: [19.45, y], lo: 190, hi: 193,
+    shelf: 1, foot: 2.65, joined: y === 8 }));
+  const terrace = { label: 4, priorityCuts: 1, polys: [[[[16, 8], [19.45, 8], [19.45, 20], [16, 20]]]] };
+  for (const run of [wall, wall.toReversed()]) {
+    const fit = { banks: { terrace, runs: [run] }, portals: [], ramps: [] };
+    const sample = fittedHeight(x => x > 17 ? 13 : 10, fit, 180);
+    close(sample(18, 7.9), 13);
+    close(sample(16.6, 8), 13);
+    close(sample(16.6, 8, 0), 10);
+    close(sample(16.1, 8.15), 13);
+    close(sample(15.9, 8.15), 10);
+  }
+});
+
+test('the high end of a wall tapers to its own bank above a widening road', () => {
+  const wall = [8, 9, 20].map(y => ({ x: 16, y, back: [19.45, y], lo: 190, hi: 195,
+    shelf: y === 8 ? 0 : 1, foot: 1.2 }));
+  const terrace = { label: 4, priorityCuts: 1, polys: [[[[16, 8], [19.45, 8], [19.45, 20], [16, 20]]]] };
+  const roadGrades = [[0, 3.2, 14, 0, 19000, 0, 14, 16, 19000, 0, 100, 100]];
+  const fit = { banks: { terrace, runs: [wall] }, portals: [], ramps: [], roadGrades };
+  const sample = fittedHeight(x => x > 16 ? 14.8 : 10, fit, 180);
+  assert.ok(sample(16.5, 8.25) >= 14.8);
+  close(sample(15.75, 8.25), 10);
+  close(sample(16.5, 8.25, 0), 10);
+  close(sample(16.5, 9), 15);
+});
+
+test('a dry quay walk goes below the bridge and feathers without changing water or other surfaces', () => {
+  const raw = (x, y, side) => side === 1 ? 3 : side === 2 ? 11 : 14;
+  const fit = { ramps: [], portals: [], surfacePaths: [
+    { w: 4, feather: 1, bounds: box, pts: [[5, 15, 187], [12, 15, 187], [34, 15, 187]] },
+  ] };
+  const height = fittedHeight(raw, fit, 180);
+  close(height(12, 15), 7);
+  close(height(20, 15, 2), 7);
+  close(height(20, 15, 1), 3);
+  close(height(20, 15, true), 14);
+  close(height(20, 18, 2), 11);
+  close(height(20, 16.55, 2), 9);
+  close(height(7, 15), 10.5);
+  close(height(34, 15), 14);
+  const points = quayPoints(fit);
+  assert.equal(points.filter(([x]) => x === 12).length, 1);
+  assert.ok(points.slice(1).every(([x], i) => x - points[i][0] <= 2));
+  assert.ok(quayBoxes(fit).some(([a,b,c,d]) => a < 21 && b < 15 && c > 21 && d > 15));
+  assert.deepEqual(quayPoints(), []);
+});
+
+test('a surveyed roof stops a wide approach at the headwall and tapers back to the hill', () => {
+  const approach = [0, 7, 0, 12, 19000, 0, 10, 12, 19000, 0, 100, 100];
+  const roof = { pts: [[12, 12, 198], [24, 12, 198]], headwall: true, feather: 2, w: 18 };
+  const { fit } = cutting({ tile: { tunnelRoofs: [roof], roadGrades: [approach] }, rise: 0 });
+  const h = fittedHeight(() => 17, fit, 180);
+  close(h(11.9, 12), 10);
+  close(h(12, 12), 18);
+  close(h(12.1, 16), 18);
+  close(h(12, 12, true), 17);
+  close(h(22, 12), 18);
+  close(h(23, 12), 17.5);
+  close(h(25, 12), 17);
+});
+
+test('only a flush upper corner blends past a tunnel mouth', () => {
+  const roof = { pts: [[12, 12, 198], [24, 12, 198]], headwall: true,
+    flushSides: [true, false], feather: 2, w: 18 };
+  const { fit } = cutting({ tile: { tunnelRoofs: [roof] }, rise: 0 });
+  const h = fittedHeight(() => 17, fit, 180);
+  close(h(12, 12), 18);
+  close(h(12, 5), 17.025);
+  close(h(13, 5), 17.5);
+  close(h(14, 5), 18);
+  close(h(12, 19), 18);
 });

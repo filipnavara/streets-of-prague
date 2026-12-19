@@ -44,6 +44,38 @@ def distribute(tile, planes):
             yield p
 
 
+def by_tile(tiles, planes, *, batch=32000):
+    """Same inclusive footprint as distribute(), in the original vote order.
+
+    A grade belongs to every intersecting tile, including the neighbours
+    of a road whose centre line sits just outside their bounds.
+    """
+    keys = list(tiles)
+    index = s.STRtree([s.box(*tiles[k]['box']) for k in keys])
+    groups = defaultdict(list)
+    for start in range(0, len(planes), batch):
+        rows = planes[start:start + batch]
+        a = np.asarray([p[1:8] for p in rows])
+        pad, x, y, u, v = a[:, 0] + 3, a[:, 1], a[:, 2], a[:, 5], a[:, 6]
+        bounds = s.box(np.minimum(x, u) - pad, np.minimum(y, v) - pad,
+                       np.maximum(x, u) + pad, np.maximum(y, v) + pad)
+        i, j = index.query(bounds)
+        for plane, tile in zip(i.tolist(), j.tolist()):
+            groups[keys[tile]].append(rows[plane])
+    return groups
+
+
+def clipped_union(pieces):
+    """Union only the ribbons which can affect a particular tile."""
+    index = s.STRtree(pieces)
+
+    def inside(bounds):
+        ids = index.query(bounds, predicate='intersects')
+        return s.union_all(index.geometries.take(ids)).intersection(bounds)
+
+    return inside
+
+
 def chains(roads):
     """Follow compatible lanes across graph edges, keeping forks separate."""
     incoming, outgoing = defaultdict(list), defaultdict(list)
@@ -81,7 +113,54 @@ def chains(roads):
             yield path
 
 
-def road_planes(roads, region):
+def shoulder_limits(edge, ground):
+    """Find separate levels beside a road from transverse ground profiles.
+
+    The farther kerb of an asymmetric carriageway may lie on the open
+    side, with a sheer wall just beyond the opposite wheel track. Record
+    where each side leaves the fitted plane. The renderer can retain the
+    sharp edge of the TIN there, even when it falls between scan pixels.
+    """
+    from scipy.ndimage import minimum_filter1d
+
+    parts = np.asarray(edge['parts'])
+    a, b = parts[:, 2:4], parts[:, 6:8]
+    tangent = b - a
+    normal = tangent[:, ::-1] * [1, -1] / np.maximum(1e-8, np.linalg.norm(tangent, axis=1)[:, None])
+    middle = (a+b)/2
+    z = (parts[:, 4]+parts[:, 8])/200
+    cross = (parts[:, 5]+parts[:, 9])/2000
+    half = edge['width']/2
+    # Protect the surveyed tyre lines. A correction inside the lane can
+    # legitimately be several metres, e.g. a bad return under a bridge.
+    kerbs = np.array(edge.get('kerb') or (half, half))
+    # Measure outwards from just inside the physical kerb. A fixed
+    # fraction of the width would cut into the tyres on wide roads.
+    wheels = np.maximum(1., np.minimum(half, np.where(kerbs > 0, kerbs, half)) - .25)
+    reach = parts[:, 1]+2.3
+    offsets = np.linspace(wheels, np.broadcast_to(reach[:, None], (len(a), 2)), 8, axis=-1)
+    offsets *= np.array([1., -1.])[None, :, None]
+    probes = middle[:, None, None] + normal[:, None, None] * offsets[..., None]
+    obs = ground(*probes.reshape(-1, 2).T).reshape(offsets.shape)
+    residual = obs - z[:, None, None] - cross[:, None, None]*offsets
+    # Two returns on the same side of the plane and a neighbouring
+    # section. A lone bollard or a ditch must not cut a notch in a lane.
+    above, below = residual > .9, residual < -.9
+    split = (above[:, :, 1:] & above[:, :, :-1]) | (below[:, :, 1:] & below[:, :, :-1])
+    present = split.any(axis=2)
+    if not present.any():
+        return None
+    adjacent = np.zeros_like(present)
+    adjacent[1:] |= present[:-1]
+    adjacent[:-1] |= present[1:]
+    first = np.maximum(0, split.argmax(axis=2) - 1)
+    distance = np.take_along_axis(abs(offsets), first[..., None], axis=2)[..., 0]
+    # Adjacent grade kernels overlap. Stop them reaching back through
+    # the end of the break, but leave the other side unconstrained.
+    return minimum_filter1d(np.where(present & adjacent, distance, np.inf), 7, axis=0)
+
+
+def road_planes(roads, region, ground=None):
     # A skew slab edge can cross the two wheel tracks at different stations.
     # Extend matching sections on either side, but never fit the valley below.
     nodes = defaultdict(set)
@@ -94,19 +173,24 @@ def road_planes(roads, region):
         overlap = max(6, e['width'] * 0.75)
         points = s.points([p[2:4] for p in e['parts']] + [e['parts'][-1][6:8]])
         fade = np.clip((s.distance(points, boundary) * np.where(s.covers(region, points), 1, -1) + 28) / 24, 0, 1)
+        wide = e.get('oneway') and (e['lanes'] or 0) >= 2
+        link = e['hw'].endswith('_link')
+        if wide or link:
+            limit = max(e['width']/2 + 3 if wide else 0, 5 if link else 0)
+            width = min(limit, max(e.get('kerb') or (0, 0)))
+            for p in e['parts']:
+                p[1] = max(p[1], width)
+        limits = shoulder_limits(e, ground) if ground and not any(z for _, _, z in spans) else None
         for i, p in enumerate(e['parts']):
             if not (fade[i] or fade[i + 1]):
                 continue
             d = axis.length * (i + 0.5) / len(e['parts'])
+            covered = any(a <= d <= b for a, b in e.get('underpasses', ()))
             levels = layers_at(spans, d, overlap)
             if d <= overlap:
                 levels |= nodes[e['u']]
             if axis.length - d <= overlap:
                 levels |= nodes[e['v']]
-            if e.get('oneway') and (e['lanes'] or 0) >= 2:
-                p[1] = max(p[1], min(e['width'] / 2 + 3, max(e.get('kerb') or (0, 0))))
-            if e['hw'].endswith('_link'):
-                p[1] = max(p[1], min(5, max(e.get('kerb') or (0, 0))))
             p[10:12] = np.round(p[10:12] * fade[i : i + 2], 3).tolist()
             # Shared landing strips include adjoining footbridge cells.
             for key, dist in [('u', d), ('v', axis.length - d)]:
@@ -114,11 +198,34 @@ def road_planes(roads, region):
                     levels |= nodes[e[key]] - {0}
             for level in sorted(levels):
                 q = [level, *p[1:]]
-                if level == 0 and not any(a <= d <= b and z == 0 for a, b, z in spans):
+                projected = not any(a <= d <= b and z == level for a, b, z in spans)
+                if level > 0 and projected:
+                    # The street leaving a bridge may pass *below* another
+                    # deck with the same level number. Let the slab itself
+                    # confirm the height of this extended landing.
+                    q.append(5.)
+                elif level == 0 and projected:
                     # Distinguish a projected abutment from a tunnel roof.
                     q.extend([10.0, False, True])
                 elif level == 0 and 'forkWeights' in e and e['forkWeights'][i] < 1:
                     q.extend([None, False, False, round(float(e['forkWeights'][i]), 5)])
+                raised = e.get('raisedJunction') and not projected
+                if level == 0 and (covered or raised):
+                    # Here the scan returned a different floor. Use the
+                    # through road's own kerbs. At a raised junction the
+                    # outside kerb may be on the far side of the junction.
+                    half = e['width'] / 2
+                    kerbs = [k if k > 0 else half for k in e.get('kerb') or (half, half)]
+                    if raised:
+                        kerbs = [min(half, k) for k in kerbs]
+                    q[1] = max(q[1], max(kerbs))
+                    if len(q) == 12:
+                        q.extend([None, False, False, 1])
+                    q.extend([kerbs, True])
+                elif level == 0 and limits is not None and np.isfinite(limits[i]).any():
+                    if len(q) == 12:
+                        q.extend([None, False, False, 1])
+                    q.append([round(float(x), 2) if np.isfinite(x) else None for x in limits[i]])
                 yield q
 
 
@@ -193,18 +300,20 @@ def surfaces(tiles, roads, graph):
             degree[edge[key]] += 1
             if edge.get('tunnel') and edge.get('lanes'):
                 mouths[edge[key]] = edge
+    blocks = list(tiles.values())
+    boxes = s.STRtree([s.box(*t['box']) for t in blocks])
+    copies = defaultdict(list)
+    for tile in blocks:
+        for e in tile.get('drive', []):
+            copies[e['id']].append(e)
     for chain in chains(roads):
         axes = {}
         if chain[0]['oneway'] and (chain[0]['lanes'] or 0) >= 3:
-            axes = fit_axes(
-                [t for t in tiles.values() if any(e['axis'].intersects(s.box(*t['box'])) for e in chain)],
-                chain,
-                chain[0]['width'],
-            )
-            for t in tiles.values():
-                for e in t['drive']:
-                    if e['id'] in axes:
-                        e['fittedAxis'] = axes[e['id']]
+            _, hits = boxes.query([e['axis'] for e in chain], predicate='intersects')
+            axes = fit_axes([blocks[i] for i in np.unique(hits)], chain, chain[0]['width'])
+            for key, fit in axes.items():
+                for e in copies[key]:
+                    e['fittedAxis'] = fit
         if not any(z > 0 for e in chain for _, _, z in e['spans']):
             continue
         axis = s.LineString([chain[0]['pts'][0], *(p for e in chain for p in axes.get(e['id'], e)['pts'][1:])])
@@ -279,9 +388,10 @@ def surfaces(tiles, roads, graph):
                         # still respecting surveyed pavements on both sides.
                         extent = half if edge['hw'].endswith('_link') else min(half, reach or half)
                         local.append(segment.buffer(sign * extent, single_sided=True))
-    lane_area = s.union_all(lanes)
-    local_area = s.union_all(local)
-    road_area = s.union_all(strips)
+    lane_area = clipped_union(lanes)
+    local_area = clipped_union(local)
+    road_area = clipped_union(strips)
+    ribbons = {level: s.STRtree([r for r, _, _ in rows]) for level, rows in by_level.items()}
     for tile in tiles.values():
         bounds = s.box(*tile['box'])
         ground = polygons(tile['roads'].get('road', []))
@@ -292,9 +402,9 @@ def surfaces(tiles, roads, graph):
             [p for key in ('sett', 'trambed', 'parking', 'path') for p in tile['roads'].get(key, [])]
         )
         paving = polygons([p for key in ('pavement', 'pavement_asphalt') for p in tile['roads'].get(key, [])])
-        repair = local_area.intersection(bounds).difference(paving)
-        repair = repair.union(lane_area.intersection(bounds)).difference(protected)
-        added = road_area.intersection(bounds).union(repair).difference(raised).difference(ground)
+        repair = local_area(bounds).difference(paving)
+        repair = repair.union(lane_area(bounds)).difference(protected)
+        added = road_area(bounds).union(repair).difference(raised).difference(ground)
         if not added.is_empty:
             ground = ground.union(added)
             tile['roads']['road'] = rings(ground)
@@ -306,8 +416,11 @@ def surfaces(tiles, roads, graph):
         bridge = polygons(tile['roads'].get('bridge', []))
         replaced, stripes = set(), []
         for slab in tile.get('structures', []):
+            level = slab['level']
+            if level not in ribbons:
+                continue
             area = polygons(slab['polys'])
-            matches = [(r, p, c) for r, p, c in by_level.get(slab['level'], []) if r.intersects(area)]
+            matches = [by_level[level][i] for i in sorted(ribbons[level].query(area, predicate='intersects'))]
             if not matches:
                 continue
             surface = slab.setdefault('deckSurface', {})
@@ -334,16 +447,79 @@ def surfaces(tiles, roads, graph):
             tile['corridorPaint'] = {'replaced': sorted(replaced), 'lines': stripes}
 
 
+def raised_continuation(edge, ground, photo):
+    """Check that the entire link continues above the bare terrain on both tracks."""
+    parts = edge['parts']
+    if len(parts) < 5:
+        return False
+    xy = np.array([p[2:4] for p in parts] + [parts[-1][6:8]])
+    z = np.array([p[4] for p in parts] + [parts[-1][8]]) / 100
+    gap = z - ground(*xy.T)
+    if not (np.min(gap) > 1.5 and np.median(gap) > 3):
+        return False
+    tangent = np.gradient(xy, axis=0)
+    normal = tangent[:, ::-1] * [1, -1] / np.linalg.norm(tangent, axis=1)[:, None]
+    tracks = xy[:, None] + normal[:, None] * np.array([-1, 1])[None, :, None]
+    scan = photo(*tracks.reshape(-1, 2).T).reshape(-1, 2)
+    return np.mean(np.all(abs(scan - z[:, None]) < 0.8, axis=1)) >= 0.7
+
+
+def extend_decks(m, tiles, roads, region, photo):
+    """Move a premature ramp landing to the end of a confirmed raised link."""
+    ends = defaultdict(list)
+    for edge in roads:
+        for key, span in zip(('u', 'v'), (edge['spans'][0], edge['spans'][-1])):
+            ends[edge[key]].append(span[2])
+    for edge in roads:
+        if not edge['hw'].endswith('_link') or edge.get('levels') or edge.get('level'):
+            continue
+        levels = [z for key in ('u', 'v') for z in ends[edge[key]] if z > 0]
+        if len(levels) != 1 or any(len(ends[edge[key]]) != 2 for key in ('u', 'v')):
+            continue
+        axis = edge['axis']
+        if not region.covers(axis) or not raised_continuation(edge, m.heights, photo):
+            continue
+        level = levels[0]
+        half = edge['width'] / 2
+        # Overlap the existing slab at the seam. Never join separate
+        # structures by matching a numeric level alone.
+        strip = axis.buffer(half + 0.5, cap_style='flat')
+        touched = []
+        for tile in tiles.values():
+            part = strip.intersection(s.box(*tile['box']))
+            if not part.area:
+                continue
+            slab = next((st for st in tile.get('structures', []) if st['level'] == level), None)
+            if slab is None:
+                break
+            touched.append((slab, part, (tile['i'], tile['j'])))
+        else:
+            join = s.Point(axis.coords[0 if level in ends[edge['u']] else -1])
+            if not any(polygons(slab['polys']).covers(join) for slab, _, _ in touched):
+                continue
+            for slab, part, _ in touched:
+                slab['polys'] = rings(polygons(slab['polys']).union(part))
+            edge['extension'] = [key for _, _, key in touched]
+            edge.update(bridge=True, level=level, spans=[(0, axis.length, level)])
+            for tile in tiles.values():
+                for group in ('drive', 'walk'):
+                    for copy in tile.get(group, []):
+                        if copy['id'] == edge['id']:
+                            copy.update(bridge=True, level=level)
+
+
 def fit_surfaces(m, tiles, roads, graph, region, lidar, photo):
+    extend_decks(m, tiles, roads, region, photo)
     surfaces(tiles, roads, graph)
     from terrain_passages import portals
 
-    planes = list(portals(m, tiles, roads, graph, region, photo))
-    planes.extend(road_planes(roads, region))
+    planes = list(portals(m, tiles, roads, graph, region, photo, lidar))
+    planes.extend(road_planes(roads, region, lidar))
     walls = []
     beds = [e['axis'].buffer(e['width'] / 2 + 0.45) for e in roads]
     tree = s.STRtree(beds)
     for edge in roads:
+        walls.extend(edge.get('underpassWalls', ()))
         if not edge['hw'].endswith('_link') or any(z for _, _, z in edge['spans']):
             continue
         for sign in (-1, 1):

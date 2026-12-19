@@ -76,7 +76,53 @@ export const ARM_INTO = .06;
 const GAP = .05, POST_R = .03, PULL = 4, PUSH = 8, STEP = .25;
 // How far apart two headings are, 0 to π.
 const turnBetween = (a: number, b: number) => Math.abs(((a - b) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
-export interface SignPost { x: number; y: number; z: number; angle: number; wall: boolean; signs: number[]; from?: number[] }
+export interface SignPost { x: number; y: number; z: number; angle: number; wall: boolean; signs: number[]; from?: number[]; deck?: number }
+
+type SignRoad = { pts: Point2[]; width: number; level?: number; kerb?: [number | null, number | null] };
+type SignDeck = { level: number; on: (x: number, y: number) => boolean; at: (x: number, y: number) => number };
+
+// The signs file has no level. A sign on a bridge faces along the deck's
+// road and sits just outside its lane. Check its original position, before
+// stand() can pull it towards an unrelated road or path underneath.
+export function bridgeSignSite(roads: SignRoad[], decks: SignDeck[], ground: (x: number, y: number) => number) {
+  if (!decks.length) return;
+  return (x: number, y: number, angle: number) => {
+    const covers = decks.filter(d => d.on(x, y));
+    if (!covers.length) return;
+    const nx = Math.cos(angle), ny = Math.sin(angle);
+    let best = Infinity, site: { x: number; y: number; z: number; deck: number; wall: false } | undefined;
+    for (const road of roads) {
+      if ((road.level ?? 0) < 0) continue;
+      const deck = covers.find(d => d.level === road.level);
+      if (road.level && !deck) continue;
+      for (let i = 1; i < road.pts.length; i++) {
+        const [ax, ay] = road.pts[i - 1], [bx, by] = road.pts[i];
+        const length = Math.hypot(bx - ax, by - ay);
+        if (length < .01) continue;
+        const dx = (bx - ax) / length, dy = (by - ay) / length;
+        const along = (x - ax) * dx + (y - ay) * dy;
+        const facing = dy * nx - dx * ny;
+        if (along < 0 || along > length || Math.abs(facing) < .94) continue;
+        const side = Math.sign(facing);
+        const across = ((x - ax) * dy - (y - ay) * dx) * side;
+        const kerb = road.kerb?.[side > 0 ? 0 : 1] ?? road.width / 2;
+        const shift = kerb + KERB_SET - across;
+        if (across <= 0 || Math.abs(shift) > 2) continue;
+        // A parallel street on the ground is ambiguous. Keep the existing
+        // placement in that case, as for a sign beside the lower road.
+        if (!deck) return;
+        if (Math.abs(shift) >= best) continue;
+        const u = x + dy * side * shift, v = y - dx * side * shift;
+        if (!deck.on(u, v)) continue;
+        const z = deck.at(u, v);
+        if (!(z - ground(u, v) > 2.5)) continue;
+        best = Math.abs(shift);
+        site = { x: u, y: v, z, deck: deck.level, wall: false };
+      }
+    }
+    return site;
+  };
+}
 
 // Where a sign put at (x, y) for the traffic `angle` faces (its local x away from the road)
 // stands: off the carriageway, or in from the pavement, KERB_SET from the kerb; on the wall
@@ -112,7 +158,7 @@ export function stand(x: number, y: number, angle: number, onRoad: (x: number, y
 // `points`: [sign, x, y, angle] (the angle as street-furniture.json's: local x to the
 // traffic's right, local +z its face); `names` the signs' names by index.
 export function signPosts(points: Float32Array, names: string[], onRoad: (x: number, y: number) => boolean, inside: (x: number, y: number) => boolean,
-  height: (x: number, y: number) => number): SignPost[] {
+  height: (x: number, y: number) => number, onBridge?: ReturnType<typeof bridgeSignSite>): SignPost[] {
   const posts: SignPost[] = [];
   // The signs, most important first (to have the first places on the posts), then the
   // plates (to go under the signs already up).
@@ -128,18 +174,19 @@ export function signPosts(points: Float32Array, names: string[], onRoad: (x: num
       if (Number.isFinite(z)) posts.push({ x, y, z, angle, wall: false, signs: [sign], from: [NaN] });
       continue;
     }
-    const at = stand(points[i + 1], points[i + 2], angle, onRoad, inside);
+    const upper = onBridge?.(points[i + 1], points[i + 2], angle);
+    const at = upper ?? stand(points[i + 1], points[i + 2], angle, onRoad, inside);
     if (!at) continue;
     const { x, y, wall } = at;
-    const z = height(x, y);
+    const z = upper?.z ?? height(x, y);
     if (!Number.isFinite(z)) continue;
     // (A plate goes with the sign put at the same point: the pipeline gives them one.)
     const plate = style.rank === PLATE, src = points[i + 1] * 1e5 + points[i + 2];
     const signs = (p: SignPost) => p.signs.filter(s => signStyle(names[s])!.rank !== PLATE).length;
     const post = plate ? posts.find(p => p.from!.includes(src) && !p.signs.includes(sign))
-      : posts.find(p => p.wall === wall && !signStyle(names[p.signs[0]])!.alone && signs(p) < PER_POST && Math.hypot(p.x - x, p.y - y) < JOIN && turnBetween(p.angle, angle) < .5 && !p.signs.includes(sign));
+      : posts.find(p => p.deck === upper?.deck && p.wall === wall && !signStyle(names[p.signs[0]])!.alone && signs(p) < PER_POST && Math.hypot(p.x - x, p.y - y) < JOIN && turnBetween(p.angle, angle) < .5 && !p.signs.includes(sign));
     if (post) { post.signs.push(sign); post.from!.push(src); }
-    else if (!plate) posts.push({ x, y, z, angle, wall, signs: [sign], from: [src] });
+    else if (!plate) posts.push({ x, y, z, angle, wall, signs: [sign], from: [src], ...(upper && { deck: upper.deck }) });
   }
   for (const p of posts) {
     // Each plate right under its sign; the signs by rank, in the order they came otherwise.

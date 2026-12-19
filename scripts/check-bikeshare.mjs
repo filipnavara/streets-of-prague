@@ -38,6 +38,8 @@ try {
     assert.ok(canParkTwoWheeler(candidate, open));
     assert.ok(!canParkTwoWheeler(candidate, { ...open, onRoad: (x, y) => x === 0 && y === 0 }));
     assert.ok(!canParkTwoWheeler(candidate, { ...open, onRoad: x => x > .8 }));
+    assert.ok(!canParkTwoWheeler(candidate, { ...open, onStairs: x => x > .8 }));
+    assert.ok(!canParkTwoWheeler(candidate, { ...open, onStairs: (x, y) => x === 0 && y === 0 }));
     assert.ok(!canParkTwoWheeler(candidate, { ...open, free: (_, y) => y < .3 }));
   });
 

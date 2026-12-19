@@ -331,3 +331,74 @@ test('fitted landings keep wheel traces but leave repair patches farther down th
   const kept = repairs(true);
   assert.ok(kept.length > 0 && kept.every(x => x >= 24 && x <= 176));
 });
+
+test('a narrow flight across a tile edge is not buried by either side of the bank', async () => {
+  const { withStairs } = await import('../src/map/stairFit.ts');
+  const fit = {
+    x:7, y:5, dx:1, dy:0, length:2, half:.5, margin:.4, index:0, count:4, low:100, high:100.64,
+    profile:Array.from({length:5}, (_,i) => [.5*i,100+.16*i]),
+    edges:Array.from({length:5}, () => [-.5,.5]),
+  };
+  const make = (box,index,fine) => {
+    const stairs = [{...fit,index}];
+    const tin = {box, tri:[], fit:{stairs}};
+    const height = withStairs(() => 3, stairs, 100);
+    return edges(groundLayers({areas:{},roads:{},rails:[]},
+      {box,tin,height,fine,flat:8}).layers.find(l=>l.base).geometry);
+  };
+  const a = make([0,0,8,8],0,2), b = make([8,0,16,8],-1,4);
+  for (let y=.071; y<8; y+=.041) {
+    const z=height(a,y);
+    assert.ok(Math.abs(z-height(b,y)) < 1e-5);
+    // Both two-metre stations (4 and 6) are on the tall bank.
+    if (Math.abs(y-5)<.5) assert.ok(Math.abs(z-.32) < 1e-5);
+    if (Math.abs(y-5)>1) assert.ok(Math.abs(z-3) < 1e-5);
+  }
+});
+
+test('short diagonals stay inside the strip and reject collinear or concave replacements', async () => {
+  const { shortenStripEdges } = await import('../src/map/stripTriangles.ts');
+  for (const sign of [-1, 1]) {
+    const triangles = (x, y) => {
+      const points = [[0, 0], [100, 0], [75, 1], [x, y]];
+      const pos = points.flatMap(([u, v]) => [u + 12345.71, 0, sign * v - 6723.98]);
+      const idx = [0, 1, 2, 1, 0, 3];
+      shortenStripEdges(pos, idx);
+      return idx;
+    };
+    assert.deepEqual(triangles(73, -1), [2, 3, 1, 3, 2, 0]);
+    // The prospective diagonal goes exactly through the last endpoint,
+    // misses it only by roundoff or falls outside the original boundary.
+    for (const y of [-1, -1 - 1e-10, -.25])
+      assert.deepEqual(triangles(125, y), [0, 1, 2, 1, 0, 3]);
+  }
+});
+
+test('refining a long fitted road preserves its hole, slope and maximum edge length', () => {
+  const outside = [[0, 1.5], [240, 1.5], [240, 2.25], [0, 2.25]];
+  const hole = [[35, 1.75], [35, 2], [36, 2], [36, 1.75]];
+  const box = [0, 0, 250, 6];
+  const height = (x, y) => .05 * x + .02 * y;
+  const make = fitted => {
+    const tin = { box, tri: [], fit: fitted ? { roadGrades: [] } : {} };
+    const d = { roads: { road: [[outside, hole]] }, areas: {}, rails: [] };
+    const { layers } = groundLayers(d, { box, tin, height, fine: 2 });
+    return layers.find(l => !l.base && l.pattern === 'asphalt').geometry;
+  };
+  const { position: p, index: idx } = make(true);
+  assert.ok(idx.length < make(false).index.length / 2);
+  let area = 0;
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = 3 * idx[i], b = 3 * idx[i + 1], c = 3 * idx[i + 2];
+    const up = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2]);
+    assert.ok(up > 0);
+    area += up / 2;
+    const x = (p[a] + p[b] + p[c]) / 3, y = -(p[a + 2] + p[b + 2] + p[c + 2]) / 3;
+    assert.ok(x <= 35 || x >= 36 || y <= 1.75 || y >= 2);
+    for (const [j, k] of [[a, b], [a, c], [b, c]]) {
+      assert.ok(Math.hypot(p[k] - p[j], p[k + 2] - p[j + 2]) < 2.0001);
+      assert.ok(Math.abs(height(p[j], -p[j + 2]) - p[j + 1]) < 1e-5);
+    }
+  }
+  assert.ok(Math.abs(area - (240 * .75 - .25)) < 1e-5);
+});

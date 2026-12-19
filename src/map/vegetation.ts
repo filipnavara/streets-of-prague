@@ -98,7 +98,8 @@ function photoTint(c: THREE.Color, seen: number[]) {
 // a bridge a tree grows no higher than `room(x, y)` metres leaves it, or not at all.
 // Runs in the tile workers.
 export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: number) => number = () => 0,
-  room: (x: number, y: number) => number = () => Infinity): TreeInstances {
+  room: (x: number, y: number) => number = () => Infinity,
+  onStairs?: (x: number, y: number) => boolean): TreeInstances {
   const d = geo.data;
   const grid = new Grid(geo, 1, (ctx, s) => {
     ctx.fillStyle = `rgb(${OPEN},0,0)`;
@@ -281,6 +282,10 @@ export function treeInstances(geo: Geo<TreeTileData>, height: (x: number, y: num
     trees.push([x, y, radius, SHRUB]);
   }
   for (const [x, y] of d.shrubs ?? []) trees.push([x, y, 0.9 + r() * 0.7, SHRUB]);
+
+  // Apply after scattering so a rejected trunk cannot move the rest
+  // of the wood. The instance list also supplies collision and shadows.
+  if (onStairs) trees.splice(0, trees.length, ...trees.filter(([x,y]) => !onStairs(x,y)));
 
   // Nothing grows on the tracks, nor leans over them (trackClearance); under a bridge the
   // room under its deck already says what grows there.

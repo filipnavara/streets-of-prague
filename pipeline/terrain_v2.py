@@ -1,10 +1,12 @@
-"""Experimental ground-road network. Write only a sparse scene.mjs --map overlay."""
+"""Fit the surveyed transport network in a separate scene.mjs --map overlay."""
 
 import argparse
 import json
+import subprocess
 from collections import Counter, defaultdict
 from itertools import islice
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import ipr_lidar
 import numpy as np
@@ -15,20 +17,50 @@ from scipy.ndimage import map_coordinates
 from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 from shapely import LineString, box
-from terrain_crossings import distribute, fit_surfaces, layer_spans
+from terrain_access import fit_rail_beds, fit_rails
+from terrain_bridge_paths import bridge_paths, request_paths
+from terrain_bridge_stairs import bridge_stairs
+from terrain_covered_roads import covered_profiles, lower_samples
+from terrain_covered_walks import crossings as walk_crossings, fit_walks
+from terrain_network import solve_network
+from terrain_pedestrian_tunnels import fit_landings, open_links
+from terrain_quays import fit_quays, fit_underpasses, join_stair_walls
+from terrain_shores import fit_shores, request_shores
+from terrain_stair_landings import mesh_samples
+from terrain_stairs import fit_steps
+from terrain_survey import RAILINGS, survey_lines
+from terrain_terrace_joins import fit_joins, joints
+from terrain_crossings import by_tile, fit_surfaces, layer_spans
 from terrain_edges import join_slabs, kerb_halo, kerb_joins, polygons
-from terrain_passages import garage_ramps, passages, tram_links
+from terrain_passages import garage_ramps, passages, stair_entrances, tram_links
 
 MAX_CROSSFALL = 0.035
 OUTER_TRACK = 0.8
 KERB_REACH = 0.63  # RoadGrade extends support from the fitted track to the kerb.
 
 
-def solve(edges, lidar, *, shoulders=False):
+def survey_tracks(edge):
+    line = edge.get('axis')
+    if line is None:
+        line = LineString(edge['pts'])
+    n = max(2, int(np.ceil(line.length / 2)))
+    distance = np.linspace(0, line.length, n + 1)
+    p = s.get_coordinates(s.line_interpolate_point(line, distance))
+    tangent = np.gradient(p, axis=0)
+    tangent /= np.maximum(1e-8, np.linalg.norm(tangent, axis=1)[:, None])
+    right = tangent[:, ::-1] * [1, -1]
+    offsets = edge['width'] / 2 * OUTER_TRACK * np.array([-1, -0.5, 0, 0.5, 1])
+    xy = p[:, None] + right[:, None] * offsets[None, :, None]
+    return distance, p, offsets, xy.reshape(-1, 2).T
+
+
+def solve(edges, lidar, *, shoulders=False, condensed=False):
     """Fit height and crossfall to five scan tracks. One unknown per shared node."""
-    nodes, runs = {}, []
+    runs, sections = [], []
     observations, penalties = [], []
     degree = Counter(e[k] for e in edges for k in ('u', 'v'))
+    nodes = {key:i for i,key in enumerate(degree)}
+    count = len(nodes)
     ends = defaultdict(list)
     widest = defaultdict(float)
     for edge in edges:
@@ -37,21 +69,12 @@ def solve(edges, lidar, *, shoulders=False):
     for edge in edges:
         if edge['bridge'] or edge.get('level') or edge.get('levels'):
             raise ValueError(f"Only single-level ground edges supported: {edge['id']}")
-        line = LineString(edge['pts'])
-        n = max(2, int(np.ceil(line.length / 2)))
-        distance = np.linspace(0, line.length, n + 1)
-        p = np.array([line.interpolate(s).coords[0] for s in distance])
-        tangent = np.gradient(p, axis=0)
-        tangent /= np.maximum(1e-8, np.linalg.norm(tangent, axis=1)[:, None])
-        right = tangent[:, ::-1] * [1, -1]
+        distance, p, offsets, xy = survey_tracks(edge)
+        n = len(distance) - 1
         half = edge['width'] / 2
-        offsets = half * OUTER_TRACK * np.array([-1, -0.5, 0, 0.5, 1])
-        xy = p[:, None] + right[:, None] * offsets[None, :, None]
-        scan = edge.get('sample', lidar)(*xy.reshape(-1, 2).T).reshape(n + 1, -1)
-        ids = [
-            nodes.setdefault(key, len(nodes))
-            for key in [edge['u'], *((edge['id'], i) for i in range(1, n)), edge['v']]
-        ]
+        scan = edge.get('sample', lidar)(*xy).reshape(n + 1, -1)
+        ids = [nodes[edge['u']], *range(count, count+n-1), nodes[edge['v']]]
+        count += n-1
         ds = distance[1]
         weight = np.ones(n + 1)
         for key, i, j in [(edge['u'], 0, 1), (edge['v'], n, n - 1)]:
@@ -71,6 +94,9 @@ def solve(edges, lidar, *, shoulders=False):
                     t = np.clip((abs(distance - distance[i]) - 5) / 6, 0, 1)
                     weight *= t * t * (3 - 2 * t)
         runs.append((p, half, ids, weight))
+        if condensed:
+            sections.append((scan, offsets, ds, ids))
+            continue
         for i, a in enumerate(ids):
             for offset, z in zip(offsets, scan[i]):
                 if np.isfinite(z):
@@ -89,20 +115,24 @@ def solve(edges, lidar, *, shoulders=False):
             for b, v, db in arms[:i]:
                 if u @ v < -0.8:
                     penalties.append(({2 * a: 50 / da, 2 * b: 50 / db, 2 * nodes[key]: -50 / da - 50 / db}, 0))
-    if not observations:
-        raise ValueError("No survey samples")
-    rows = observations + penalties
-    r, c, data = zip(*((i, j, v) for i, (row, _) in enumerate(rows) for j, v in row.items()))
-    A = coo_matrix((data, (r, c)), shape=(len(rows), len(nodes) * 2)).tocsr()
-    y = np.array([z for _, z in rows])
-    w = np.ones(len(rows))
-    for _ in range(8):
-        normal = A.T @ A.multiply(w[:, None])
-        x = spsolve(normal, A.T @ (w * y))
-        residual = np.abs((A @ x - y)[: len(observations)])
-        w[: len(observations)] = 0.10 / np.maximum(0.10, residual)
-    if not np.isfinite(x).all():
-        raise ValueError('Unconstrained network')
+    if condensed:
+        x = solve_network(sections, penalties, count)
+        sections.clear()
+    else:
+        if not observations:
+            raise ValueError("No survey samples")
+        rows = observations + penalties
+        r, c, data = zip(*((i, j, v) for i, (row, _) in enumerate(rows) for j, v in row.items()))
+        A = coo_matrix((data, (r, c)), shape=(len(rows), count * 2)).tocsr()
+        y = np.array([z for _, z in rows])
+        w = np.ones(len(rows))
+        for _ in range(8):
+            normal = A.T @ A.multiply(w[:, None])
+            x = spsolve(normal, A.T @ (w * y))
+            residual = np.abs((A @ x - y)[: len(observations)])
+            w[: len(observations)] = 0.10 / np.maximum(0.10, residual)
+        if not np.isfinite(x).all():
+            raise ValueError('Unconstrained network')
     # The arms of a junction share a height but have different lateral
     # axes. Recover a common gradient from the incident longitudinal grades
     # and project it onto each arm, easing back to surveyed crossfall.
@@ -156,12 +186,13 @@ def solve(edges, lidar, *, shoulders=False):
             t = np.minimum(1, np.abs(np.arange(len(p)) - (0 if i == 0 else len(p) - 1)) / min(4, (len(p) - 1) / 2))
             cross += (slope - cross) * (1 - t * t * (3 - 2 * t))
 
-        def station(i, ids=ids, p=p, cross=cross):
-            z, slope = x[2 * ids[i]], cross[i]
-            return [*p[i].round(3), round(z * 100, 2), round(np.clip(slope, -MAX_CROSSFALL, MAX_CROSSFALL) * 1000, 2)]
-
-        for i in range(len(p) - 1):
-            yield [0, half, *station(i), *station(i + 1), *np.round(weight[i : i + 2] * 100, 2)]
+        stations = np.column_stack((
+            p.round(3), (x[2 * np.asarray(ids)] * 100).round(2),
+            (np.clip(cross, -MAX_CROSSFALL, MAX_CROSSFALL) * 1000).round(2),
+        )).tolist()
+        votes = (weight * 100).round(2).tolist()
+        for i, (a, b) in enumerate(zip(stations, stations[1:])):
+            yield [0, half, *a, *b, votes[i], votes[i + 1]]
 
 
 def windows(m, regions, cache, cached_only):
@@ -217,7 +248,7 @@ def discover(tiles, region):
     seen = set()
     edges = {e['id']: e for t in tiles.values() for e in t['drive']}
     for key, edge in sorted(edges.items()):
-        if edge['hw'] in ('service', 'track', 'living_street') or edge['width'] < 2:
+        if edge['hw'] in ('service', 'track') or edge['width'] < 2:
             continue
         axis = LineString(edge['pts'])
         if axis.length < 0.1 or not region.intersects(axis):
@@ -239,7 +270,88 @@ def consensus(bare, photo, floor, elevated, covered):
     return np.where(covered, bare, np.where(elevated, upper, ground))
 
 
-def measurements(m, edge, lidar, photo, nodes, masks):
+def raised_junctions(m, roads, nodes, lidar, photo, *, planning=False):
+    """Trace a visible raised carriageway through short junction links.
+
+    A ground graph edge can still be on a high abutment. A high return
+    alone is ambiguous (trees, roof, overpass). Follow only a continuous
+    five-track grade from a separately confirmed, connected upper deck.
+    """
+    from heapq import heappop, heappush
+
+    incident = defaultdict(list)
+    for edge in roads:
+        if edge['axis'].length <= 65 and not edge.get('underpasses'):
+            incident[edge['u']].append((edge, 1))
+            incident[edge['v']].append((edge, -1))
+    # Bound both the survey and the walk along the network. A previously
+    # visited point at a fork may be closer via a different approach.
+    starts = {u for u in nodes if nodes[u] and any(
+        all(level == 0 for _, _, level in e['spans']) for e, _ in incident[u])}
+    if not starts:
+        return {}
+    ends = set(starts)
+    for u in starts:
+        for edge, sign in incident[u]:
+            if all(level > 0 for _, _, level in edge['spans']):
+                ends.add(edge['v' if sign == 1 else 'u'])
+    samples = {}
+
+    def surface(edge):
+        if edge['id'] not in samples:
+            d, xy, _, pts = survey_tracks(edge)
+            heights = photo(*pts).reshape(len(d), -1)
+            z = np.median(heights, axis=1)
+            good = (abs(heights-z[:, None]) < .25).sum(axis=1) >= 3
+            samples[edge['id']] = d, xy, z, good
+        return samples[edge['id']]
+
+    heap, best = [], {}
+    for edge in roads:
+        for side, sign, span in [('u', 1, edge['spans'][0]), ('v', -1, edge['spans'][-1])]:
+            u = edge[side]
+            if span[2] <= 0 or u not in ends:
+                continue
+            if planning:
+                # The ordinary deck query already reserves its five tracks.
+                heappush(heap, (0., u, 0.))
+                continue
+            d, xy, z, good = surface(edge)
+            sel = slice(None, None, sign)
+            points, h = xy[sel][:4], z[sel][:4]
+            if not good[sel][:len(h)].all() or np.max(abs(np.diff(h))) > .12*d[1] + .10:
+                continue
+            agrees = abs(m.heights(*points.T, top=True) - h) < 1.25
+            if np.count_nonzero(agrees & (h - lidar(*points.T) > 1.5)) >= 2:
+                heappush(heap, (0., u, h[0]))
+
+    raised = {}
+    while heap:
+        distance, u, height = heappop(heap)
+        if distance >= best.get(u, np.inf):
+            continue
+        best[u] = distance
+        for edge, sign in incident[u]:
+            length = distance + edge['axis'].length
+            if length > 65 or edge['id'] in raised:
+                continue
+            d, xy, z, good = surface(edge)
+            v = edge['v' if sign == 1 else 'u']
+            if not planning:
+                if (not good.all() or abs(z[::sign][0] - height) > .3 or
+                        np.max(abs(np.diff(z))) > .12*d[1] + .10):
+                    continue
+                gap = z - lidar(*xy.T)
+                if np.min(gap) < -.45 or np.median(gap) < 1.5:
+                    continue
+                heappush(heap, (length, v, z[::sign][-1]))
+            else:
+                heappush(heap, (length, v, 0.))
+            raised[edge['id']] = d, z
+    return raised
+
+
+def measurements(m, edge, lidar, photo, nodes, masks, lower=(), raised=None):
     def sample(x, y):
         bare = lidar(x, y)
         d = s.line_locate_point(edge['axis'], s.points(x, y))
@@ -247,9 +359,10 @@ def measurements(m, edge, lidar, photo, nodes, masks):
         for a, b, level in edge['spans']:
             if level > 0:
                 above |= (d >= a) & (d <= b)
-        floor = m.heights(x, y)
-        floor[above] = m.heights(x[above], y[above], top=True)
-        z = photo(x, y)
+        floor = terrain = m.heights(x, y)
+        if above.any():
+            floor = terrain.copy()
+            floor[above] = m.heights(x[above], y[above], top=True)
         # Keep the elevated survey on a bridge approach even where the
         # ground lattice has already dropped to the street below.
         ramp = np.zeros(len(x), bool)
@@ -260,44 +373,98 @@ def measurements(m, edge, lidar, photo, nodes, masks):
             if level > 0:
                 ramp |= (d >= a - 40) & (d <= b + 40)
         covered = s.contains_xy(masks, x, y) & ~above
+        # On an ordinary ground road the photo cannot enter consensus
+        # when both ground sources already agree. Avoid loading the upper
+        # surface (which may well be a canopy) for those queries.
+        use = ~covered & (above | ramp | (abs(bare - floor) > .65))
+        z = np.full(x.shape, np.nan)
+        if use.any():
+            z[use] = photo(x[use], y[use])
         seen = np.isfinite(z) & ~covered
-        prefer = seen & (above | ramp)
+        # A tree crown or roof can hide the entire span of a short
+        # bridge. Do not lift an approach above both ground sources on
+        # that return alone. The higher of the two sources can still
+        # support a genuine elevated deck or an already rising ramp.
+        # A photo survey can also predate the bridge. A return on the
+        # lower carriageway is not evidence that the deck falls to it.
+        below = above & (z < floor - 2.5) & (np.abs(z - terrain) < 1.25)
+        prefer = seen & (above | ramp) & ~below & (z <= np.fmax(floor, bare) + 2.5)
         normal = consensus(bare, z, floor, above, covered)
-        return np.where(prefer, z, normal)
+        heights = np.where(prefer, z, normal)
+        if raised is not None:
+            # The junction may be inside the footprint of its own deck.
+            # Keep its crossfall where the individual track is reliable.
+            centre = np.interp(d, *raised)
+            heights = np.where(abs(heights - centre) < .35, heights, centre)
+        return lower_samples(d, heights, lower)
 
     return sample
 
 
 def reconcile(tiles, graph):
-    """Collapse a duplicate route slab only when wholly on a wider surveyed span."""
+    """Match duplicate route slabs to a wider surveyed deck across tile cuts.
+
+    The upper outline is clipped to each tile, while a road can continue
+    for hundreds of metres. Never delete a part because just one of the
+    roads on it fits wholly into that tile. Test the complete edge against
+    the joined outline and update both directions, including walking copies.
+    """
+    deck = defaultdict(list)
+    candidates = defaultdict(list)
     for tile in tiles.values():
-        bridges = [a for a in tile.get('structures', []) if a['level'] > 0]
-        for slab in bridges:
-            for other in bridges:
-                if slab['level'] >= other['level']:
+        bridges = [(a, polygons(a['polys'])) for a in tile.get('structures', []) if a['level'] > 0]
+        for slab, _ in bridges:
+            lower = slab['level']
+            for other, area in bridges:
+                if lower >= other['level']:
                     continue
-                area = polygons(other['polys'])
-                for poly in slab['polys'][:]:
-                    footprint = polygons([poly])
-                    if footprint.area < 0.1 or footprint.intersection(area).area < 0.9 * footprint.area:
-                        continue
-                    matches = [
-                        e
-                        for e in graph.values()
-                        if e.get('level') == slab['level']
-                        and area.buffer(0.5).covers(e['axis'])
-                        and e['axis'].intersects(footprint)
-                    ]
-                    for e in matches:
-                        e['level'] = other['level']
-                        e['spans'] = layer_spans(e, e['axis'])
-                        for target in tiles.values():
-                            for group in ('drive', 'walk'):
-                                for w in target[group]:
-                                    if w['id'] == e['id']:
-                                        w['level'] = e['level']
-                    if matches:
-                        slab['polys'].remove(poly)
+                for poly in slab['polys']:
+                    foot = polygons([poly])
+                    if foot.area >= .1 and foot.intersection(area).area >= .9 * foot.area:
+                        candidates[lower, other['level']].append((slab, poly, foot))
+        for slab, area in bridges:
+            deck[slab['level']].append(area)
+    if not candidates:
+        return
+
+    def signature(e, axis):
+        return frozenset((e['u'], e['v'])), axis.normalize().wkb
+
+    copies = defaultdict(list)
+    for tile in tiles.values():
+        for group in ('drive', 'walk'):
+            for way in tile.get(group, ()):
+                if way.get('level', 0) > 0 and len(way['pts']) > 1:
+                    copies[signature(way, LineString(way['pts']))].append(way)
+
+    surfaces = {level: s.STRtree(areas) for level, areas in deck.items()}
+    for (lower, upper), parts in sorted(candidates.items()):
+        tree = surfaces[upper]
+        footprints = s.STRtree([p[2] for p in parts])
+        taken, keep = set(), set()
+        for edge in graph.values():
+            if edge.get('level') != lower or edge.get('levels'):
+                continue
+            axis = edge['axis']
+            candidates_at = footprints.query(axis, predicate='intersects')
+            # A transverse deck can touch the duplicate at just a node.
+            touched = [i for i in candidates_at if axis.intersection(footprints.geometries[i]).length > .05]
+            if not len(touched):
+                continue
+            pieces = tree.query(axis, predicate='dwithin', distance=.5)
+            if not s.union_all(tree.geometries[pieces]).buffer(.5).covers(axis):
+                keep.update(touched)
+                continue
+            taken.update(touched)
+            edge['level'] = upper
+            edge['spans'] = layer_spans(edge, axis)
+            for copy in copies[signature(edge, axis)]:
+                if copy.get('level') == lower:
+                    copy['level'] = upper
+        for index in sorted(taken-keep):
+            slab, poly, _ = parts[index]
+            if poly in slab['polys']:
+                slab['polys'].remove(poly)
 
 
 def taper_forks(roads):
@@ -342,38 +509,45 @@ def taper_forks(roads):
 
 
 
-def separate_banks(roads):
+def separate_banks(roads, *, batch=16000):
     """Stop extended shoulders at the kerbs between distinct hillside streets."""
     ground = [e for e in roads if all(z == 0 for _, _, z in e['spans'])]
     if not ground:
         return
-    owners, parts = zip(*((i, p) for i, e in enumerate(ground) for p in e['parts']))
-    data = np.asarray(parts)
+    owners = np.repeat(np.arange(len(ground)), [len(e['parts']) for e in ground])
+    data = np.concatenate([np.asarray(e['parts']) for e in ground])
     a, b = data[:, 2:4], data[:, 6:8]
     mid = (a + b) / 2
     tangent = b - a
     tangent /= np.maximum(1e-8, np.linalg.norm(tangent, axis=1)[:, None])
-    half = np.array([ground[i]['width'] / 2 for i in owners])
+    half = np.array([e['width'] / 2 for e in ground])[owners]
     heights = (data[:, 4] + data[:, 8]) / 200
     # Pair stations across the street within half a two-metre step.
     # Check whether a shoulder reaches the other road's outer sample track.
     points = s.points(mid)
-    i, j = s.STRtree(points).query(points, predicate='dwithin', distance=data[:, 1] + KERB_REACH + half.max())
-    delta = mid[j] - mid[i]
-    distance = np.linalg.norm(delta, axis=1)
-    adjacent = (
-        (distance > half[i] + half[j])
-        & (distance < data[i, 1] + KERB_REACH + OUTER_TRACK * half[j])
-        & (np.abs((delta * tangent[i]).sum(axis=1)) <= 1)
-        & (np.abs((delta * tangent[j]).sum(axis=1)) <= 1)
-        # Even the steepest permitted crossfall cannot connect these planes.
-        & (np.abs(heights[i] - heights[j]) > MAX_CROSSFALL * distance)
-    )
+    index = s.STRtree(points)
+    reach = data[:, 1] + KERB_REACH + half.max()
     overlaps = defaultdict(set)
-    for u, v in zip(i[adjacent], j[adjacent]):
-        road, other = ground[owners[u]], ground[owners[v]]
-        if {road['u'], road['v']}.isdisjoint((other['u'], other['v'])):
-            overlaps[owners[u], owners[v]].add(u)
+    # Keep one index for all streets. Only the potentially large table
+    # of candidate pairs is temporary, never the evidence of a shared bank.
+    for start in range(0, len(points), batch):
+        run = slice(start, start + batch)
+        i, j = index.query(points[run], predicate='dwithin', distance=reach[run])
+        i += start
+        delta = mid[j] - mid[i]
+        distance = np.linalg.norm(delta, axis=1)
+        adjacent = (
+            (distance > half[i] + half[j])
+            & (distance < data[i, 1] + KERB_REACH + OUTER_TRACK * half[j])
+            & (np.abs((delta * tangent[i]).sum(axis=1)) <= 1)
+            & (np.abs((delta * tangent[j]).sum(axis=1)) <= 1)
+            # Even the steepest permitted crossfall cannot connect these planes.
+            & (np.abs(heights[i] - heights[j]) > MAX_CROSSFALL * distance)
+        )
+        for u, v in zip(i[adjacent], j[adjacent]):
+            road, other = ground[owners[u]], ground[owners[v]]
+            if {road['u'], road['v']}.isdisjoint((other['u'], other['v'])):
+                overlaps[owners[u], owners[v]].add(u)
     # A single close station can be a bend. Limit the optional extension
     # uniformly along the edge to avoid a sawtooth bank.
     for index in {a for (a, _), hits in overlaps.items() if any(u + 1 in hits for u in hits)}:
@@ -385,8 +559,7 @@ def separate_banks(roads):
             part[1] = min(part[1], support)
 
 
-def network(m, graph, lidar, photo, tiles):
-    """Joined least squares system across the whole window, including deck cuts."""
+def road_inputs(m, graph, lidar, photo, tiles, *, planning=False):
     roads = [e for e in graph.values() if all(level >= 0 for _, _, level in e['spans']) and not e.get('tunnel')]
     nodes = defaultdict(set)
     for e in roads:
@@ -397,13 +570,27 @@ def network(m, graph, lidar, photo, tiles):
         [p for t in tiles.values() for slab in t.get('structures', []) if slab['level'] > 0 for p in slab['polys']]
     )
     s.prepare(masks)
+    lower = {} if planning or masks.is_empty else covered_profiles(m, graph, masks, lidar)
+    for key, profiles in lower.items():
+        graph[key]['underpasses'] = [(d[0], d[-1]) for d, _ in profiles]
+    upper = raised_junctions(m, roads, nodes, lidar, photo, planning=planning)
+    if not planning:
+        for key in upper:
+            graph[key]['raisedJunction'] = True
     inputs = [
-        dict(e, bridge=False, levels=None, level=0, sample=measurements(m, e, lidar, photo, nodes, masks))
+        dict(e, bridge=False, levels=None, level=0,
+             sample=measurements(m, e, lidar, photo, nodes, masks, lower.get(e['id'], ()), upper.get(e['id'])))
         for e in roads
     ]
     if not inputs:
         raise ValueError('No surface roads in selection')
-    fitted = solve(inputs, lidar, shoulders=True)
+    return roads, inputs
+
+
+def network(m, graph, lidar, photo, tiles, *, condensed=False):
+    """Joined least squares system across the whole window, including deck cuts."""
+    roads, inputs = road_inputs(m, graph, lidar, photo, tiles)
+    fitted = solve(inputs, lidar, shoulders=True, condensed=condensed)
     for edge in roads:
         n = max(2, int(np.ceil(edge['axis'].length / 2)))
         edge['parts'] = list(islice(fitted, n))
@@ -412,51 +599,259 @@ def network(m, graph, lidar, photo, tiles):
     return roads
 
 
-def build(out, regions, cache=None, cached_only=False):
+def photo_requests(m, tiles, graph, region, lidar):
+    """Run the same survey queries before downloading the upper surface.
+
+    The solve can move the landing of a flight or a ramp. Reserve their
+    full possible approach lengths as well as the actual road samples.
+    """
+    from terrain_passages import candidates
+    from terrain_stair_landings import REACH
+    from terrain_survey import Requests
+
+    request = Requests()
+    roads, inputs = road_inputs(m, graph, lidar, request, tiles, planning=True)
+    for edge in inputs:
+        _, _, _, xy = survey_tracks(edge)
+        edge['sample'](*xy)
+        if edge['hw'].endswith('_link'):
+            # raised_continuation tests two additional tracks at ±1 m.
+            request(*xy)
+    for edge in graph.values():
+        if edge.get('tunnel'):
+            for tip in (edge['pts'][0], edge['pts'][-1]):
+                request.rectangle((*tip, *tip), 16)
+    walk = {w['id']:w for t in tiles.values() for w in t['walk']}
+    list(candidates(walk, roads, lidar, request))
+    for _, _, line, _, _ in open_links(walk):
+        request.rectangle(line.bounds, 1)
+    for _, _, line, a, b in walk_crossings(tiles, walk):
+        for end in (a, b):
+            request.rectangle(line.interpolate(end).bounds, 7)
+    list(garage_ramps(tiles, region, request))
+    request_shores(tiles, request)
+    for _, _, xy, *_ in joints(tiles):
+        request.rectangle((*xy, *xy), 9)
+    for way in walk.values():
+        if way['hw'] == 'steps' and len(way['pts']) > 1 and not (way.get('tunnel') or way.get('level')):
+            axis = LineString(way['pts'])
+            if axis.length <= 50:
+                request.rectangle(axis.bounds, 4)
+    for tile in tiles.values():
+        request_paths(tile, request)
+        for flight in tile.get('flights', []):
+            points = np.vstack([np.reshape(q[1:], (-1, 2)) for q in flight['t']])
+            request.rectangle((*points.min(axis=0), *points.max(axis=0)), REACH + 2)
+        for track in tile.get('rails', []):
+            if track['kind'] == 'rail':
+                # The clipped formation can acquire new ends. Include
+                # both rails on either side of every possible station.
+                path = s.segmentize(s.LineString(track['pts']), 2)
+                xy = s.get_coordinates(path)
+                for dx in (-2, 0, 2):
+                    for dy in (-2, 0, 2):
+                        request(*(xy + [dx, dy]).T)
+    return request
+
+
+def survey_blocks(m, bounds, size=500):
+    """Cover a geographic rectangle with local square rasters, then fit one network."""
+    west, south, east, north = bounds
+    if not (west < east and south < north):
+        raise ValueError('Expected west south east north')
+    transform = Transformer.from_crs('EPSG:4326', m.local, always_xy=True)
+    region = box(*transform.transform_bounds(*bounds))
+    x0, y0, x1, y1 = region.bounds
+    blocks = []
+    for lo, hi in [(x0, x1), (y0, y1)]:
+        n = int(np.ceil((hi - lo) / size))
+        blocks.append((lo + hi) / 2 + size * (np.arange(n) - (n - 1) / 2))
+    # windows() reads a square with 45 m of extra data on every side.
+    # The circular selection masks are replaced by the full rectangle.
+    centres = []
+    for y in blocks[1]:
+        for x in blocks[0]:
+            lon, lat = transform.transform(x, y, direction='INVERSE')
+            centres.append((round(lat, 9), round(lon, 9), size // 2))
+    return region, centres
+
+
+def build(out, regions, cache=None, cached_only=False, *, bounds=None, city=False):
     if (out / DATA.name).resolve() == DATA.resolve() or DATA.resolve() in out.resolve().parents:
         raise ValueError('Choose a separate overlay directory outside the source map')
     if (out / DATA.name / 'tiles').exists() and any((out / DATA.name / 'tiles').iterdir()):
         raise ValueError('Choose an empty overlay directory to avoid mixing map versions')
     m = Map()
-    lidar, _ = ipr_lidar.sampler(LIDAR, m.local)
-    region, photo = windows(m, regions, cache, cached_only)
-    tiles = dict(nearby(m, region.buffer(45)))
+    if city:
+        from terrain_survey import PhotoSurvey, ground_sampler
+
+        if regions or bounds or cache is None:
+            raise ValueError('Use --city with --cache and without a local region')
+        index = json.loads((DATA / 'index.json').read_text())
+        region = box(-m.ox, -m.oy, index['cols'] * m.T - m.ox, index['rows'] * m.T - m.oy)
+        tiles = {(i, j): m.tile(i, j) for i, j, *_ in sorted(index['tiles'])}
+        if not tiles or not all(tiles.values()):
+            raise ValueError('The source map is missing one or more listed tiles')
+        dmr_gaps = 'ground_blocks' in index.get('terrainOptions', {})
+        if not dmr_gaps:
+            print('Outside the IPR scan, matching the original terrain lattice. '
+                  'Rebuild the base terrain with DMR 5G for measured outskirts.', flush=True)
+        lidar = ground_sampler(m, cached_only, dmr_gaps=dmr_gaps)
+        print('city tiles', len(tiles), flush=True)
+    elif bounds is not None:
+        if regions:
+            raise ValueError('Use either bounds or local windows')
+        region, blocks = survey_blocks(m, bounds)
+        _, photo = windows(m, blocks, cache, cached_only)
+    else:
+        region, photo = windows(m, regions, cache, cached_only)
+    if not city:
+        lidar, _ = ipr_lidar.sampler(LIDAR, m.local)
+        tiles = dict(nearby(m, region.buffer(45)))
     graph = discover(tiles, region.buffer(15))
     reconcile(tiles, graph)
-    roads = network(m, graph, lidar, photo, tiles)
+    if city:
+        request = photo_requests(m, tiles, graph, region, lidar)
+        print('photo cells', len(request.cells), flush=True)
+        pieces = request.pieces(m, cached_only)
+        print('mesh pieces', len(pieces), flush=True)
+        photo = PhotoSurvey(m, pieces, cache)
+        del request
+    roads = network(m, graph, lidar, photo, tiles, condensed=True)
     print('surface edges', len(roads), 'tiles', len(tiles), flush=True)
+    write_surfaces(m, tiles, roads, graph, region, lidar, photo, out)
+    if city:
+        print('photo samples', dict(photo.stats), flush=True)
+        # A local window doesn't own the track ends beyond its boundary.
+        # Only fit a network after the entire ground and all decks agree.
+        if index.get('rails'):
+            del graph, roads, tiles, m, lidar, photo
+            write_rail_profile(out / DATA.name)
+
+
+def write_rail_profile(folder):
+    """Keep terminal stops and the connected grade tied to this overlay."""
+    script = Path(__file__).resolve().parents[1] / 'scripts/check-rails.mjs'
+    path = folder / 'index.json'
+    index = json.loads((path if path.exists() else DATA / 'index.json').read_text())
+    with TemporaryDirectory() as work:
+        profile = Path(work) / 'profile.json'
+        subprocess.run(['node', str(script), DATA.name.removesuffix('_now'), '--data', str(DATA.parent),
+                        '--overlay', str(folder), '--rail-only', '--write-grades', str(profile)], check=True)
+        fitted = json.loads(profile.read_text())
+    if any(fitted[key] != index[key] for key in ('built', 'origin', 'tile')):
+        raise ValueError('Rail profile belongs to a different source map')
+    index['railProfile'] = fitted
+    path.write_text(json.dumps(index, separators=(',', ':'), allow_nan=False))
+    print('rail profile tiles', len(fitted['tiles']), 'stop tiles', len(fitted['stops']), flush=True)
+
+
+def write_surfaces(m, tiles, roads, graph, region, lidar, photo, out):
     for (i, j), tile in tiles.items():
         for key in ((i + 1, j), (i, j + 1)):
             if key in tiles:
                 join_slabs(tile, tiles[key])
     planes = fit_surfaces(m, tiles, roads, graph, region, lidar, photo)
+    print('street grades', len(planes), flush=True)
     folder = out / DATA.name / 'tiles'
     folder.mkdir(parents=True, exist_ok=True)
     tram_links(m, tiles, lidar)
     planes.extend(garage_ramps(tiles, region, photo))
+    rail_grades = list(fit_rails(tiles, region, lidar, photo))
+    print('rail grades', len(rail_grades), flush=True)
     planes.extend(passages(m, tiles, roads, lidar, photo, folder))
-    for (i, j), tile in tiles.items():
+    shores = fit_shores(tiles, lidar, photo, folder)
+    print('shore tiles', len(shores), 'heights', sum(shores.values()), flush=True)
+    joins, adjusted = fit_joins(tiles, lidar, photo, folder)
+    print('terrace joins', joins, 'heights', adjusted, flush=True)
+    local_rails = by_tile(tiles, rail_grades)
+    beds = fit_rail_beds(tiles, local_rails, lidar, folder)
+    print('rail bed tiles', len(beds), 'heights', sum(beds.values()), flush=True)
+    local_roads = by_tile(tiles, planes)
+    for completed, ((i, j), tile) in enumerate(tiles.items(), 1):
         tile['kerbHalo'] = kerb_halo(m, tile)
         tile['kerbJoins'] = kerb_joins(m, tile, tiles)
-        local = list(distribute(tile, planes))
+        rails = local_rails.get((i, j))
+        if rails:
+            tile['railGradesV2'] = rails
+        local = local_roads.get((i, j), [])
         tile['roadGrades'] = [p for p in local if not p[0]]
         # Existing hand-surveyed profiles remain the base in the fade zone.
         tile.setdefault('magistrala', []).extend(p for p in local if p[0])
         path = folder / f'{i}_{j}.json'
         path.write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
+        if completed % 1000 == 0:
+            print('written tiles', completed, flush=True)
+
+    walls = fit_quays(m, tiles, region, lidar, photo, out)
+    walks = fit_underpasses(tiles, region, lidar, out)
+    walk = {w['id']: w for tile in tiles.values() for w in tile['walk']}
+    covered = fit_walks(m, tiles, region, lidar, photo, out, walk=walk)
+    landings = fit_landings(m, tiles, region, lidar, photo, out, walk=walk)
+    step_axes = [LineString(w['pts']) for w in walk.values() if w['hw'] == 'steps' and len(w['pts']) > 1
+                 and not (w.get('level') or w.get('levels') or w.get('bridge') or w.get('tunnel'))]
+    del walk
+    for i, j in walls.keys() | walks.keys() | covered.keys() | landings.keys():
+        (folder / f'{i}_{j}.json').write_text(json.dumps(tiles[i, j], separators=(',', ':'), allow_nan=False))
+    (out / 'underpasses.json').write_text(json.dumps(list(walks.items()), allow_nan=False))
+    (out / 'covered-walks.json').write_text(json.dumps(list(covered.items()), allow_nan=False))
+    (out / 'tunnel-landings.json').write_text(json.dumps(list(landings.items()), allow_nan=False))
+    print('quay walls', sum(map(len, walls.values())), 'underpasses', sum(map(len, walks.values())), flush=True)
+
+    # Probe the exact surface produced by the road, rail and terrace fits.
+    # This second pass touches only stair owners and their neighbours.
+    mapped = []
+    railings = s.STRtree(survey_lines(m, step_axes, RAILINGS, 2.5, region)['railing']) if photo is not None else None
+    stairs = fit_steps(tiles, region, lidar, photo, ground=lambda ends: mesh_samples(out, DATA, ends),
+                       entrance=stair_entrances(m, tiles), mapped=mapped, railings=railings)
+    join_stair_walls(tiles, walls, region)
+    (out / 'quays.json').write_text(json.dumps(list(walls.items()), allow_nan=False))
+    (out / 'stairs.json').write_text(json.dumps(stairs, allow_nan=False))
+    print('stairs', Counter(r['result'] for r in stairs), flush=True)
+    (out / 'mapped-stairs.json').write_text(json.dumps(mapped, allow_nan=False))
+    print('mapped-only stairs', Counter(r['result'] for r in mapped if not r['survey']), flush=True)
+    for (i, j), tile in tiles.items():
+        if tile.get('flights') or tile.get('stairFits') or tile.get('stairHalo'):
+            (folder / f'{i}_{j}.json').write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
+
+    # Read the completed stair heights before tying a short elevated
+    # pavement to them. Never move the independent floor below the slab.
+    paths = bridge_paths(tiles, region, lidar, photo, out)
+    (out / 'bridge-paths.json').write_text(json.dumps(paths, allow_nan=False))
+    print('bridge paths', len(paths), flush=True)
+    for (i, j), tile in tiles.items():
+        if tile.get('pathBridges') or any(st.get('ramps') for st in tile.get('structures', [])):
+            (folder / f'{i}_{j}.json').write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
+
+    links = bridge_stairs(m, tiles, region, lidar, photo, out)
+    (out / 'bridge-stairs.json').write_text(json.dumps(links, allow_nan=False))
+    print('bridge stairs', len(links), flush=True)
+    for key in {r['tile'] for r in links}:
+        tile = tiles[tuple(map(int, key.split('_')))]
+        (folder / f'{key}.json').write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
+
+    # Carried rail looks beyond a tile edge. Sample the neighbouring
+    # surface after all edits, including approaches and supporting walls.
+    if any(t.get('railReach') for t in tiles.values()):
+        script = Path(__file__).resolve().parents[1] / 'scripts/fit-rail-reach.mjs'
+        subprocess.run(['node', str(script), str(out), str(DATA)], check=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--regions', type=Path, help='JSON object of [latitude, longitude, radius in metres]')
+    parser.add_argument('--bounds', type=float, nargs=4, metavar=('WEST', 'SOUTH', 'EAST', 'NORTH'))
     parser.add_argument('--near', type=float, nargs=3, action='append', metavar=('LAT', 'LON', 'METRES'))
+    parser.add_argument('--city', action='store_true', help='Fit every listed Prague tile as a connected network')
     parser.add_argument('--cache', type=Path, help='Optional local photo raster cache')
     parser.add_argument('--cached-only', action='store_true', help='Use locally available IPR mesh pieces only')
     args = parser.parse_args()
     regions = args.near or []
     if args.regions:
         regions.extend(json.loads(args.regions.read_text()).values())
-    if not regions:
-        parser.error('Specify --regions or --near')
-    build(args.out, regions, args.cache, args.cached_only)
+    if sum(map(bool, (regions, args.bounds, args.city))) != 1:
+        parser.error('Choose --city, --bounds or local windows via --regions or --near')
+    if args.city and not args.cache:
+        parser.error('--city requires a directory for --cache')
+    build(args.out, regions, args.cache, args.cached_only, bounds=args.bounds, city=args.city)

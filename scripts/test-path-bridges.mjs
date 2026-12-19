@@ -10,6 +10,20 @@ const deck = { polys: [rect(20, 23, 45, 27)], height: () => 25, level: 1 };
 const ground = (x, y, side) => side === 2 || (side === undefined && x >= 16 && x < 22) ? 25 : x < 16 ? 24.7 : 20;
 const fits = pathLandings([path], [deck], [pad], ground, box, 180);
 
+test('only a measured bank at the deck height opens a wide shared landing', () => {
+  const shared = { ...deck, polys: [rect(20, 23, 45, 37)] };
+  const bank = x => 25 - Math.min(3, Math.max(0, x - 17.6));
+  const at = h => pathLandings([{ ...path, surveyedEnds: [[0, h]] }], [shared], [], bank, box, 180);
+  assert.equal(at(203).length, 0);
+  assert.equal(at(205).length, 1);
+  const fit = withLandings(bank, at(205));
+  assert.equal(fit(19.9, 25), 25);
+  assert.equal(fit(21, 25), bank(21));
+  assert.equal(fit(19.9, 30), bank(19.9));
+  const lower = pathLandings([{ ...path, surveyedEnds: [[0, 205]] }], [shared], [], () => 19, box, 180);
+  assert.equal(lower.length, 0);
+});
+
 test('the opening follows the deck across a wider pad and keeps its side guards solid', () => {
   assert.ok(Math.abs(fits[0].half - 2) < .1);
   const old = stepEdges([pad], [], ground, box, []);
@@ -56,4 +70,21 @@ test('only the bank facing an entering deck opens, at deck height and within its
   const high = (x, y, side) => side === 1 ? 19 : 30;
   assert.ok(closed(21, 25, stepEdges([], water, high, box, openings)));
   assert.ok(closed(19, 25, stepEdges([], [rect(19, 0, 30, 50)], height, box, openings)));
+});
+
+test('a bridge approach beside a flight cannot change its treads or the far side of the join', () => {
+  const lower = () => 21;
+  const landing = { x: 10, y: 8, dx: 1, dy: 0, half: 3, z: 20, length: 3 };
+  const flight = {
+    x: 8.5, y: 7, dx: 0, dy: 1, half: .5, length: 3, margin: .75,
+    profile: [[0, 201], [3, 202]], edges: [[-.5, .5], [-.5, .5]],
+  };
+  const before = withLandings(lower, [landing]);
+  const after = withLandings(lower, [landing], [flight]);
+  assert.ok(before(8.5, 8) < 21);
+  for (const x of [8, 8.5, 9]) assert.equal(after(x, 8), 21);
+  assert.ok(after(9.4, 8) < 21 && after(9.4, 8) > before(9.4, 8));
+  assert.equal(after(10, 8), 20);
+  assert.equal(after(10.01, 8), lower());
+  assert.equal(after(10, 8, true), lower());
 });

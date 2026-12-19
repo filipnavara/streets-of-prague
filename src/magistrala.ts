@@ -1,10 +1,14 @@
+import { stairInfluence, type StairFit } from './map/stairFit.ts';
 import type { Bounds } from './map/geo.ts';
 
-// Survey profiles have ten entries. Fitted segments add a blend percentage
-// at each end. Negative percentages reserve the neighbouring street's grade.
+// Survey profiles have ten entries, or null weights and a height limit at
+// a covered walk. Fitted segments add a blend percentage at each end.
+// Negative percentages reserve the neighbouring street's grade.
 export type RoadGrade = [level: number, halfWidth: number,
   ax: number, ay: number, azCm: number, aCross: number,
-  bx: number, by: number, bzCm: number, bCross: number, aWeight?: number, bWeight?: number, verticalReach?: number | null, branch?: boolean, abutment?: boolean, forkWeight?: number];
+  bx: number, by: number, bzCm: number, bCross: number, aWeight?: number | null, bWeight?: number | null, verticalReach?: number | null,
+  branch?: boolean, abutment?: boolean, forkWeight?: number,
+  shoulderLimits?: [right: number | null, left: number | null], confirmedLevel?: boolean];
 type Height = (x: number, y: number, side?: number | boolean) => number;
 
 const cellSize = 24;
@@ -15,6 +19,10 @@ export const WHEEL_INSET = .75;
 export const PROFILE_MARGIN = .12;
 const toKerb = WHEEL_INSET - PROFILE_MARGIN;
 const bankBlend = 1.65;
+// Separate a projected landing earlier where the survey also puts the
+// through road on the lower level. Both fades span one vertical metre.
+const splitHeight = 3;
+const measuredSplitHeight = 2.1;
 const cellKey = (i: number, j: number) => i * 65536 + j;
 
 function bounds([, halfWidth, ax, ay, , , bx, by]: RoadGrade): Bounds {
@@ -36,13 +44,50 @@ export function gradeBoxes(parts?: RoadGrade[]): Bounds[] {
   return [...boxes.values()];
 }
 
-export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, level: number, ref: number, onDeck?: (x: number, y: number) => boolean): Height {
+// A legacy street profile is the last grading pass after the terrain
+// mesh. Its shoulder must ease out around a fitted stair just as the
+// bridge and underpass approaches do. Raised decks stay independent.
+export function withStreetProfile(base: Height, parts: RoadGrade[] | undefined, level: number, ref: number,
+  stairs?: StairFit[]): Height {
+  const street = withMagistrala(base, parts, level, ref);
+  if (level || street === base || !stairs?.length) return street;
+  return (x, y, side) => {
+    const mix = stairInfluence(stairs, x, y);
+    if (!mix) return street(x, y, side);
+    const h = base(x, y, side);
+    return mix === 1 ? h : h + (street(x, y, side)-h)*(1-mix);
+  };
+}
+
+export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, level: number, ref: number,
+  onDeck?: (x: number, y: number) => boolean, onPavement?: (x: number, y: number) => boolean,
+  terrain: Height = base): Height {
   if (!parts?.length) return base;
   // A branch may diverge from a fitted deck. Blend its local planes
   // into the deck grade instead of the raw grid beneath both roads.
   if (parts.some(p => p[0] === level && p[13])) {
-    base = withMagistrala(base, parts.filter(p => !p[13]), level, ref, onDeck);
+    base = withMagistrala(base, parts.filter(p => !p[13]), level, ref, onDeck, onPavement, terrain);
     parts = parts.filter(p => p[13]);
+  }
+  // The old profile supports the fit across a fork. Keep its original
+  // priority at a surveyed ground/deck join, but only on the footprint
+  // of that profile. A nearby parallel lane may have no survey at all.
+  const landings: { x: number; y: number; half: number }[] = [];
+  if (level > 0 && parts.some(p => p[0] === level && p[10] == null)
+      && parts.some(p => p[0] === level && p[10] != null)) {
+    const survey = parts.filter(p => p[10] == null);
+    const ground = new Set<string>();
+    for (const p of survey) if (!p[0]) {
+      ground.add(p.slice(2, 5).join());
+      ground.add(p.slice(6, 9).join());
+    }
+    for (const p of survey) if (p[0] === level) {
+      for (const k of [2, 6] as const) if (ground.has(p.slice(k, k+3).join())) {
+        landings.push({ x: p[k], y: p[k === 2 ? 3 : 7], half: p[1] });
+      }
+    }
+    base = withMagistrala(base, survey, level, ref, onDeck, onPavement, terrain);
+    if (!landings.length) parts = parts.filter(p => p[10] != null);
   }
   const bins = new Map<number, RoadGrade[]>();
   for (const part of parts) {
@@ -61,7 +106,8 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
     const list = bins.get(cellKey(Math.floor(x / cellSize), Math.floor(y / cellSize)));
     if (!list || side === true || side === 1) return base(x, y, side);
     let closest = Infinity, height = 0, weight = 0, sum = 0, total = 0, peak = 0, guard = 10, inside = -10;
-    let low = Infinity, high = -Infinity, landing = -Infinity, portal = false;
+    let low = Infinity, high = -Infinity, landing = -Infinity, portal = false, passage = false;
+    let confirmed: number | undefined, street: number | undefined, streetScore = Infinity;
     let original: number | undefined, shareSum = 0, shareWeight = 0;
     for (const part of list) {
       const [, halfWidth, ax, ay, az, ac, bx, by, bz, bc, start, end] = part;
@@ -69,7 +115,7 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
       const along = ((x - ax) * dx + (y - ay) * dy) / length2;
       const u = Math.max(0, Math.min(1, along));
       const ex = x - ax - u * dx, ey = y - ay - u * dy, distance2 = ex * ex + ey * ey;
-      if (start !== undefined && end !== undefined) {
+      if (start != null && end != null) {
         const d = Math.sqrt(distance2);
         if (start < 0) {
           guard = Math.min(guard, d - halfWidth);
@@ -102,9 +148,10 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
           shareWeight += kernel;
         } else {
           influence *= taper;
-          if (part[12] != null) {
+          if (part[12] != null && level <= 0) {
             // A full-weight segment must not extend by a whole lane into
-            // its taper. Otherwise the end of the taper becomes a step.
+            // a ground or tunnel taper. A shared upper deck still needs
+            // the entire rounded end to carry its outer pavement.
             const span = Math.max(0, 1 - Math.sqrt(beyond) / 2);
             const fade = span * span * (3 - 2 * span);
             // The projected approach must average the same planes as
@@ -115,11 +162,73 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
         }
         const lateral = (dy * ex - dx * ey) / Math.sqrt(length2);
         const plane = (az + along * (bz - az)) * .01 - ref + lateral * (ac + u * (bc - ac)) * .001;
+        const limit = part[16]?.[lateral > 0 ? 0 : 1];
+        let wall = part[17];
+        if (!wall && limit != null && beyond > 0 && d > limit && onPavement) {
+          // Past a bend a wide section can round its end onto the
+          // pavement above the next, narrower one. Confirm a real
+          // change of floor back towards the measured shoulder. An
+          // elevated return over the entire street can be a bridge.
+          original ??= base(x, y, side);
+          if (original - plane > 3 && onPavement(x, y)) {
+            const step = 1 - limit / d, sx = x - step * ex, sy = y - step * ey;
+            // A generated approach can itself have a sharp edge.
+            // Require the break on the underlying mesh as well.
+            wall = original - base(sx, sy) > 3 && terrain(x, y, side) - terrain(sx, sy) > 3;
+          }
+        }
+        if (wall && beyond > 0) {
+          // A wider kerb on the previous section must not round the
+          // corner through a narrower, vertical retaining face. Keep
+          // its contribution to the grade but taper its end footprint.
+          const span = Math.max(0, 1 - Math.sqrt(beyond) / 1.5);
+          footprint *= span * span * (3 - 2 * span);
+        }
+        // A through road between surveyed kerbs can run under several
+        // decks, or form part of a raised junction. The raw sample and
+        // the gap between two deck polygons can both show the wrong floor.
+        if (part[17] && beyond < 1 && limit != null && Math.abs(lateral) <= limit)
+          confirmed = plane;
+        // A projected abutment can overlap a through street before the
+        // clipped deck begins. A wheel over an actual running lane has
+        // stronger evidence than the round cap beyond an approach end.
+        if (onDeck && part[12] == null && beyond < .25 && beyondKerb <= 0
+            && (limit == null || Math.abs(lateral) <= limit)) {
+          const score = distance2 + 16 * beyond;
+          if (score < streetScore) {
+            streetScore = score;
+            street = plane;
+          }
+        }
+        if (limit != null && Math.abs(lateral) > limit) {
+          // A transverse survey confirmed another level on this side.
+          // Keep the original sharp terrace boundary, while still
+          // smoothing the road all the way to the foot of the wall.
+          original ??= base(x, y, side);
+          // A paired kerb under a slab ends at a vertical face. Keep
+          // its transition inside the kerb, clear of the upper pavement.
+          // A tapered roof gives way to a hillside, not a retaining
+          // face. Start at the full roof width shared with the last
+          // surveyed section, then release the rising flank over 4 m.
+          const hillside = part[12] != null && !part[17];
+          const blend = part[17] ? .25 : hillside ? 2 : .75;
+          const release = hillside ? Math.min(1, (1 - taper) * 1.8) : 1;
+          const out = Math.min(1, (Math.abs(lateral) - limit) / blend);
+          const split = Math.max(0, Math.min(1, (Math.abs(plane - original) - .35) / .65));
+          influence *= 1 - release * release * (3 - 2 * release) * out * out * (3 - 2 * out) * split * split * (3 - 2 * split);
+        }
         if (part[12] != null) {
-          if (part[14] && beyondKerb <= 0 && beyond < 9) landing = Math.max(landing, plane);
           // Reject a foreign level before accumulating its height. An
           // unrelated portal must not veto an adjacent road or roof.
           original ??= base(x, y, side);
+          if (part[14]) {
+            // A path below the deck need not have its own road plane.
+            // Filter the whole overlap against this floor, including the
+            // ordinary approach that extends a few metres past its end.
+            if (floor === undefined && plane - original > 3 && !passage && onPavement?.(x, y))
+              passage = true;
+            if (beyondKerb <= 0 && beyond < 9) landing = Math.max(landing, plane);
+          }
           const t = Math.max(0, Math.min(1, 2 - 2 * Math.abs(plane - original) / part[12]));
           influence *= t * t * (3 - 2 * t);
         }
@@ -128,7 +237,10 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
         // step. Do this after detecting a real split so a lone fitted road
         // can still correct a large error in the original terrain.
         if (floor !== undefined) {
-          const accept = Math.min(1, Math.max(0, 3 - Math.abs(plane - floor)));
+          const evidence = part[14] && original !== undefined && plane > floor
+            ? Math.max(0, Math.min(1, 2 - 2 * Math.abs(original - floor))) : 0;
+          const split = splitHeight + (measuredSplitHeight - splitHeight) * evidence;
+          const accept = Math.min(1, Math.max(0, split - Math.abs(plane - floor)));
           influence *= accept * accept * (3 - 2 * accept);
         }
         // A narrow fork contributes less where planes overlap. Keep
@@ -154,16 +266,42 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
       height = (az + u * (bz - az)) * .01 - ref + lateral * (ac + u * (bc - ac)) * .001;
       const w = Math.min(1, (halfWidth + shoulder - Math.sqrt(distance2)) / shoulder);
       weight = w * w * (3 - 2 * w);
+      if (part[12] != null && beyond > 0) {
+        // A surveyed road ends at the deck. Its rounded cap can reach a
+        // lower path even after that path has been fitted to the ground.
+        original ??= base(x, y, side);
+        const clearance = Math.min(1, Math.max(0, 2 * (height - original) / part[12] - 1));
+        const span = Math.min(1, Math.sqrt(beyond) / 2);
+        weight *= 1 - clearance * clearance * (3 - 2 * clearance) * span * span * (3 - 2 * span);
+      }
     }
     if (shareWeight) peak *= shareSum / shareWeight;
+    if (weight && landings.length) {
+      let reach = 0;
+      for (const p of landings) {
+        const d = Math.hypot(x - p.x, y - p.y) - p.half - shoulder;
+        reach = Math.max(reach, 1 - d / 15);
+      }
+      const t = Math.min(1, reach);
+      weight *= t * t * (3 - 2 * t);
+    }
     if (weight === 1) return height;
     original ??= base(x, y, side);
-    if (onDeck && !portal && floor === undefined && high - low > 3 && Number.isFinite(original)) {
+    // Re-evaluate the overlap from the start of the earliest fade. A hard
+    // threshold here would leave a ledge across the lower lane.
+    const under = floor === undefined && street !== undefined && high > street + measuredSplitHeight - 1
+      && Math.abs(original - street) < 1;
+    if (floor === undefined && Number.isFinite(original) && (passage || (onDeck && !portal && (under || high - low > 3)))) {
       // A setback in the surveyed bank can expose the lower road in
       // the last metres before the deck. Carry the upper approach up
       // to the actual slab edge, never across the underpass.
-      const apron = landing > low + 3 && !onDeck(x, y);
-      return sample(x, y, side, apron ? landing : original);
+      const apron = !passage && landing > low + 3 && !onDeck?.(x, y);
+      // A paired underpass profile has its own surveyed ends. Elsewhere
+      // the original lattice often contains the overpass itself, even
+      // though an ordinary street runs continuously below it.
+      const crossing = street !== undefined && (under || high > street + 3)
+        ? street : undefined;
+      return sample(x, y, side, confirmed ?? crossing ?? (apron ? landing : original));
     }
     const share = Math.max(0, Math.min(1, .5 + (inside + guard + .25) / 2.5));
     const fitted = total ? original + share * peak * (sum / total - original) : original;

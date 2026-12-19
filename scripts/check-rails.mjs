@@ -2,12 +2,12 @@
 // Do the railway's and the trams' tracks run on without steps? Reads a built map's tiles as
 // the game reads them (src/terrain.ts, the tiles' meshes), with no browser, and lays every
 // track as src/ground.ts does: the stretches the map puts on a bridge (`bridgeTracks` for
-// the railway, `deckRails` for the trams) on that bridge's level, a railway tunnel's track
-// (`bridgeTracks` below level 0) on the tunnel's floor, the rest on the ground,
+// the railway, `deckRails` for the trams) on that bridge's level, a tunnel's track
+// (negative level) on the tunnel's floor, the rest on the ground,
 // and a railway over a dip the map has no bridge for at its own grade (carriedRails). Each
 // stretch is walked a metre at a time.
 //
-//   node scripts/check-rails.mjs [area, praha] [--data public/data] [--near lat,lon[,metres]]
+//   node scripts/check-rails.mjs [area, praha] [--data public/data] [--overlay path/to/praha_now] [--near lat,lon[,metres]]
 //        [--rail-only] [--heads] [--worst 20] [--save now.json] [--against before.json] [--strict]
 //        [--max-break 0.5] [--max-join 0.5]
 //
@@ -28,8 +28,9 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
+import { withStreetProfile, withMagistrala } from '../src/magistrala.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { railContinuations, alignRailDecks, railDeckJoints, splitByLevel, splitTrams, tramApproaches, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
+import { railContinuations, alignRailDecks, railDeckJoints, splitByLevel, splitTrams, tramApproaches, tramPortalHeights, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
 import { fitNetwork } from './rail-grades.mjs';
 import { gradeSampler, railData } from '../src/map/railGrades.ts';
 import { meshGround } from './tin-ground.mjs';
@@ -42,7 +43,9 @@ for (let i = 0; i < rest.length; i++) {
 }
 const root = new URL('..', import.meta.url).pathname;
 const area = pos[0] || 'praha', dir = join(args.data || join(root, 'public/data'), `${area}_now`);
-const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
+const folders = args.overlay ? [args.overlay, dir] : [dir];
+const locate = (...parts) => folders.map(root => join(root, ...parts)).find(path => existsSync(path));
+const index = JSON.parse(readFileSync(locate('index.json'), 'utf8'));
 const withMesh = meshGround(dir, index, args);
 const { tile: T, origin: [ox, oy], terrain } = index;
 const mapBounds = [-ox,-oy,index.size[0]-ox,index.size[1]-oy];
@@ -52,9 +55,9 @@ const BREAK = Number(args['max-break'] ?? 0.5), JOIN = Number(args['max-join'] ?
 const RAIL_MATCH = 0.25;
 
 const binary = (name) => {
-  const gz = join(dir, 'tiles', `${name}.gz`), plain = join(dir, 'tiles', name);
-  if (!existsSync(gz) && !existsSync(plain)) return null;
-  const raw = readFileSync(existsSync(gz) ? gz : plain);
+  const path = folders.flatMap(root => [name+'.gz', name].map(file => join(root, 'tiles', file))).find(path => existsSync(path));
+  if (!path) return null;
+  const raw = readFileSync(path);
   const out = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
   return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
 };
@@ -67,8 +70,8 @@ function tileOf(i, j, trackOnly = false) {
   const k = `${i}_${j}`;
   if (tiles.has(k)) return tiles.get(k);
   let out = null;
-  const path = join(dir, 'tiles', `${k}.json`);
-  if (existsSync(path)) {
+  const path = locate('tiles', `${k}.json`);
+  if (path) {
     const t = readJson(path);
     // Inspect every tile but only fit terrain in the railway/tram corridor.
     // Neighbour probes can still request an adjacent tile without tracks.
@@ -80,9 +83,14 @@ function tileOf(i, j, trackOnly = false) {
     const side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
+    let stairs;
+    const base = height ? withMesh(k, t, lattice, REF, heights, mesh => { stairs = mesh?.fit?.stairs; }) : lattice;
     out = {
-      k, t, ground: height ? withMesh(k, t, lattice, REF, heights) : lattice,
-      levels: structures.map((s, n) => ({ level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF) })),
+      k, t, ground: withStreetProfile(base, t.magistrala, 0, REF, stairs),
+      levels: structures.map((s, n) => {
+        const raw = withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF);
+        return { level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withMagistrala(raw, t.magistrala, s.level, REF) };
+      }),
     };
   }
   tiles.set(k, out);
@@ -161,13 +169,23 @@ for (const [i, j] of index.tiles) {
     // as the game lays them, are on it too.)
     // (A tunnel's track from where the ground stands over it, the ground's in front: underCover.
     // The tile's rails are cut where the map's tunnel starts, as builtGround cuts them.)
-    const assigned = onDecks.filter((r) => bridges.has(r.level) || (kind === 'rail' && tunnels.has(r.level)));
+    const assigned = onDecks.filter((r) => bridges.has(r.level) || tunnels.has(r.level));
     const {lines, tracks: mapped} = kind === 'rail' ? alignRailDecks(raw, assigned, t.structures ?? [], t.box, mapBounds)
       : {lines:raw, tracks:assigned};
     const tramParts = kind === 'tram' ? splitTrams(lines, mapped, t.structures ?? []) : null;
-    const surface = (x, y) => tile.ground(x, y);
-    const ground = tramParts ? tramApproaches(surface, (t.structures ?? []).map((s, i) => ({ ...s, height: levels[i].sample })), tramParts) : surface;
-    const { tracks: decks, open } = underCover(mapped, ground, (level, x, y) => levelAt(x, y, level));
+    // The tram mesh follows the tunnel floor even when a street or a
+    // second bridge crosses it. Only the exposed approach follows the street.
+    const tramLevels = tramParts && (t.structures ?? []).map((s, i) => ({ ...s, height: levels[i].sample }));
+    const street = tramParts ? tramApproaches(tile.ground, tramLevels, tramParts) : tile.ground;
+    const bores = tramParts && mapped.filter(r => r.level < 0);
+    const portal = bores?.length && tramPortalHeights(bores, t.box, tramLevels, street);
+    const ground = portal ? portal(street) : street;
+    const floors = new Map();
+    if (portal) for (const {level} of bores) {
+      if (!floors.has(level)) floors.set(level, portal((x,y) => levelAt(x,y,level), level));
+    }
+    const floor = (level,x,y) => floors.has(level) ? floors.get(level)(x,y) : levelAt(x,y,level);
+    const { tracks: decks, open } = underCover(mapped, ground, floor);
     const split = tramParts ?? splitByLevel(kind === 'rail' ? railDeckJoints(lines, mapped) : lines, (x, y, a, b) => {
       const level = mapped.length ? deckLevel(mapped, RAIL_MATCH, x, y, a, b, kind === 'rail') : null;
       return level === null ? 0 : 1000 + level;
@@ -181,7 +199,7 @@ for (const [i, j] of index.tiles) {
       for (let n = 1; n < samples.length; n++) walked[kind] += Math.hypot(samples[n][0] - samples[n - 1][0], samples[n][1] - samples[n - 1][1]);
       stretches.push({ kind, how, level, tile: tile.k, pts: samples });
     };
-    if (kind === 'rail') for (const { level, pts } of decks) if (level < 0) add('tunnel', level, pts, (x, y) => levelAt(x, y, level));
+    for (const { level, pts } of decks) if (level < 0) add('tunnel', level, pts, (x, y) => floor(level,x,y));
     if (kind === 'rail') {
       const { onGround, extensions } = railContinuations(split.get(0) ?? [], mapped,
         (level,x,y) => levels.find(l => l.level === level)?.on(x,y));

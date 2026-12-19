@@ -1,12 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fitNetwork } from './rail-grades.mjs';
+import { updateReach } from './fit-rail-reach.mjs';
 import { gradeSampler, railData } from '../src/map/railGrades.ts';
 import { groundLayers } from '../src/ground.ts';
 import { HEAD } from '../src/map/railway.ts';
 import { bufferStops } from '../src/map/stationSheds.ts';
 
 const index = {origin:[50,50], size:[100,100], tile:50, built:'test', rails:[]};
+
+test('rail continuations follow fitted ground and keep their last deck anchor', () => {
+  const runs = [
+    { pts:[[0,1,206], [4,1,206], [8,1,198], [12,1,207]], deck:true },
+    { pts:[[0,2,207], [4,2,207], [8,2,198], [12,2,207]] },
+  ];
+  const ground = (x, y) => x === 8 ? undefined : 196.123 + y;
+  assert.equal(updateReach(runs, ground), 3);
+  assert.deepEqual(runs.map(r => r.pts.map(p => p[2])), [
+    [197.12,197.12,198,207],
+    [198.12,198.12,198,198.12],
+  ]);
+  assert.equal(updateReach(runs, ground), 0);
+});
 const line = (tile,pts,level=0) => ({tile,pts,level});
 
 test('a seam carries one grade across a switch and leaves an overpass alone', () => {
@@ -68,4 +83,26 @@ test('Prague stopblocks leave turntables and transfer tables accessible', async 
   const tile = Object.keys(network.tiles)[0];
   assert.ok(railData(network,tile).grades.length);
   assert.equal(railData({...network,built:'different'},tile).grades,undefined);
+});
+
+test('a low terminal carries the last rail above the pit but never beyond its end', () => {
+  const end = line('yard', [[0,0,9],[1,0,10],[2,0,10],[3,0,10]]);
+  const other = line('yard', [[4,0,4],[5,0,4],[6,0,4]]);
+  const {tiles} = fitNetwork([end,other],index,100);
+  const height = gradeSampler(tiles.yard,100);
+  assert.ok(Math.abs(height(0,0,0,9)-9.95)<.001);
+  assert.equal(height(0,-1,0,6),6);
+  assert.equal(height(0,4,0,4),4);
+  assert.equal(height(1,0,0,12),12);
+});
+
+test('the overlay owns its connected rail profile including stops, guarded by source geometry', () => {
+  const tiles = {yard:[[0,[[0,0,109.95],[1,0,110]]]]}, stops = {yard:[[0,0,0,109.95]]};
+  const railProfile = {built:index.built, origin:index.origin, tile:index.tile, tiles, stops};
+  const map = {...index, railProfile};
+  assert.deepEqual(railData(map,'yard'), {grades:tiles.yard, stops:stops.yard});
+  for (const change of [{built:'next'}, {tile:20}, {origin:[50,51]}]) {
+    assert.deepEqual(railData({...map,...change},'yard'), {});
+  }
+  assert.equal(railData(index,'yard').grades,undefined);
 });

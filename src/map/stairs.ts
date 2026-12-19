@@ -4,12 +4,17 @@ import type { BridgeWalk } from './bridgeWalk.ts';
 import type { Bounds, Point2 } from './geo.ts';
 import type { GroundLayer } from '../surface.ts';
 import type { RawStreetEdge } from '../network.ts';
+import { squareFlight, type StairFit } from './stairFit.ts';
 
 export interface MappedStair { pts: Point2[]; width: number }
 // A flight of stairs as the technical map has it (pipeline/dtm_stairs.py): its treads,
 // each [height of the top in m a.s.l., x0, y0, x1, y1, …] round its outline, and the
 // front edges of the treads, each [height, x0, y0, …] along the edge.
-export interface SurveyedStair { t: number[][]; n: number[][] }
+export interface SurveyedStair {
+  t: number[][]; n: number[][];
+  profile?: Point2[];
+  sides?: (number[] | null)[];
+}
 
 const pairs = (flat: number[]): Point2[] => {
   const out: Point2[] = [];
@@ -31,9 +36,13 @@ function nearRing([x, y]: Point2, ring: Point2[], reach: number) {
 
 // OSM's stairs that a surveyed flight already draws, left out: the middle of the line
 // on the flight or within a metre of it.
-export function notSurveyed(stairs: MappedStair[], flights: SurveyedStair[] = []): MappedStair[] {
-  if (!flights.length) return stairs;
+export function notSurveyed(stairs: MappedStair[], flights: SurveyedStair[] = [], fits?: StairFit[]): MappedStair[] {
+  if (!stairs.length) return stairs;
   const rings = flights.flatMap((f) => f.t.map(pairs));
+  // Suppress a second staircase where the stone belongs to the
+  // neighbouring tile or was fitted directly to a measured walk.
+  for (const f of fits ?? []) if (f.index < 0 || f.path) rings.push(...squareFlight(f).t.map(pairs));
+  if (!rings.length) return stairs;
   return stairs.filter(({ pts }) => {
     if (pts.length < 2) return true;
     let total = 0;
@@ -53,7 +62,8 @@ export function notSurveyed(stairs: MappedStair[], flights: SurveyedStair[] = []
 // thin strips on top. Heights are the survey's, not moved onto the terrain.
 export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, height: (x: number, y: number) => number) {
   const mesh = () => ({ position: [] as number[], normal: [] as number[], index: [] as number[], across: [] as number[] });
-  const body = mesh(), edges = mesh();
+  const body = mesh(), edges = mesh(), walls = mesh();
+  const wallUV: number[] = [];
   // The stone's `trackCoord` (stoneCoord): the tread being laid now, its middle and the
   // way across it.
   let mx = 0, my = 0, ax = 1, ay = 0, step = 0;
@@ -122,6 +132,51 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
         face(body, [[ax, top, ay], [bx, top, by], [bx, bottom[i], by], [ax, bottom[j], ay]], [nx, 0, ny]);
       }
     }
+    // The stringer follows the same cuts as the treads. Retain the high
+    // bank and close the exposed edge down to the lower shelf.
+    const profile = flight.profile;
+    if (profile) flight.sides?.forEach((shelf, side) => {
+      if (!shelf) return;
+      type Vertex = [number, number, number];
+      // Wall texture is in metres along the flight and in absolute
+      // height. The courses stay level as the ground rises underneath.
+      const panel = (a: Vertex, b: Vertex, c: Vertex, d: Vertex, n: Vertex, s: number, t: number) => {
+        face(walls,[a,b,c,d],n);
+        wallUV.push(s/6,a[1]/4.5,t/6,b[1]/4.5,t/6,c[1]/4.5,s/6,d[1]/4.5);
+      };
+      const sections = profile.map(([s, z], i) => {
+        const ring = rings[Math.min(i, rings.length-1)];
+        const [x,y] = ring[i < rings.length ? side : 3-side];
+        const [u,v] = ring[i < rings.length ? 1-side : 2+side];
+        const width = Math.hypot(u-x,v-y);
+        const nx = (u-x)/width, ny = (v-y)/width;
+        const top = Math.max(z+.23, shelf[i]+.06) - ref;
+        const bottom = Math.min(z, shelf[i]) - ref - .12;
+        const point = (w: number, h: number): Vertex => [x+nx*w, h, y+ny*w];
+        return { a: point(.035,top), b: point(-.22,top), c: point(-.22,bottom),
+          d: point(.035,bottom), inner: point(.06,top+.085), outer: point(-.245,top+.085),
+          nx, ny, s };
+      });
+      for (let i=1; i<sections.length; i++) {
+        const p = sections[i-1], q = sections[i];
+        face(edges,[p.inner,p.outer,q.outer,q.inner],[0,1,0]);
+        face(edges,[p.a,q.a,q.inner,p.inner],[p.nx,0,p.ny]);
+        face(edges,[p.b,q.b,q.outer,p.outer],[-p.nx,0,-p.ny]);
+        panel(p.d,q.d,q.a,p.a,[p.nx,0,p.ny],p.s,q.s);
+        panel(p.c,q.c,q.b,p.b,[-p.nx,0,-p.ny],p.s,q.s);
+        const sign = side ? -1 : 1;
+        if (i===1) {
+          const n: Vertex = [-sign*p.ny,0,sign*p.nx];
+          panel(p.d,p.c,p.b,p.a,n,0,-.255);
+          face(edges,[p.a,p.b,p.outer,p.inner],n);
+        }
+        if (i===sections.length-1) {
+          const n: Vertex = [sign*q.ny,0,-sign*q.nx];
+          panel(q.d,q.c,q.b,q.a,n,q.s,q.s+.255);
+          face(edges,[q.a,q.b,q.outer,q.inner],n);
+        }
+      }
+    });
     for (const nose of flight.n) {
       const line = pairs(nose), h = nose[0] - ref + liftAt(nose[0] - ref) + 0.004;
       for (let i = 1; i < line.length; i++) {
@@ -134,7 +189,8 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
   }
   const finish = ({ position, normal, index }: ReturnType<typeof mesh>) =>
     ({ position: new Float32Array(position), normal: new Float32Array(normal), index: new Uint32Array(index) });
-  return { body: { ...finish(body), trackCoord: new Float32Array(body.across) }, edges: finish(edges) };
+  return { body: { ...finish(body), trackCoord: new Float32Array(body.across) }, edges: finish(edges),
+    walls: { ...finish(walls), uv: new Float32Array(wallUV) } };
 }
 
 // Which step a stair's corner is on and how far across the flight from its middle, in one
@@ -177,8 +233,8 @@ export function deckStairs(ways: RawStreetEdge[] = []) {
 }
 
 // The clear approach extends past the mapped end of each flight onto the landing.
-export function stairLandings(stairs: MappedStair[]) {
-  return stairs.flatMap(({ pts, width }) => {
+export function stairLandings(stairs: MappedStair[], fits?: StairFit[]) {
+  const landings = stairs.flatMap(({ pts, width }) => {
     if (pts.length < 2 || !(width > 0)) return [];
     const radius = Math.min(1.3, width / 2);
     return [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]].flatMap(([end, next]) => {
@@ -186,6 +242,15 @@ export function stairLandings(stairs: MappedStair[]) {
       return length > 0.01 ? [{ x: end[0] + dx / length, y: end[1] + dy / length, radius }] : [];
     });
   });
+  for (const f of fits ?? []) {
+    if (!f.profile || !f.edges) continue;
+    for (const i of [0,f.count]) {
+      const [a,b] = f.edges[i], w = (a+b)/2;
+      const s = i ? f.length+1 : -1;
+      landings.push({ x:f.x+f.dx*s-f.dy*w, y:f.y+f.dy*s+f.dx*w, radius:Math.min(1.3,(b-a)/2) });
+    }
+  }
+  return landings;
 }
 
 // The walk graph has the line of a flight; its landings supply the rise. Keep the

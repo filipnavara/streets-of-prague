@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import proj4 from 'proj4';
 import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
+import { withStreetProfile, withMagistrala } from '../src/magistrala.ts';
 import { meshGround } from './tin-ground.mjs';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
@@ -83,13 +84,16 @@ function tileOf(i, j) {
     const side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
-    const base = height ? withMesh(k, t, lattice, REF, heights) : lattice;
+    let stairs;
+    const base = height ? withMesh(k, t, lattice, REF, heights, mesh => { stairs = mesh?.fit?.stairs; }) : lattice;
     const road = surfaces ? surfaces.get(k) : undefined, lower = preview?.ground.get(k);
     const fits = lower ? [...lower, ...(road ?? [])] : road;
     const patches = height && !structures.some(s => s.kind === 'tunnel') ? fits : undefined;
     out = {
-      t, ground: withRoadSurfaces(base, patches, REF, terraceAt(t.terraces)),
-      levels: structures.map((s, n) => ({ level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF) })),
+      t, ground: withStreetProfile(withRoadSurfaces(base, patches, REF, terraceAt(t.terraces)), t.magistrala, 0, REF, stairs),
+      levels: structures.map((s, n) => ({ level: s.level, kind: s.kind, on: onPolygons(s.polys),
+        sample: withMagistrala(withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF),
+          t.magistrala, s.level, REF) })),
     };
   }
   tiles.set(k, out);

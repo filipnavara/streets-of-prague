@@ -4,6 +4,15 @@ import type { SurveyedStair } from './stairs.ts';
 type Read = (x: number, y: number, side?: number | boolean) => number;
 type Path = { pts: Point2[]; width?: number; hw?: string; bridge?: boolean; tunnel?: boolean; level?: number };
 export interface StairFit {
+  path?: string; // mapped walk edge when the survey omitted a usable footprint
+  profile?: Point2[]; // [distance along flight, absolute elevation] including landings
+  margin?: number;
+  approaches?: Point2[]; // [length, outer height] at each end
+  fades?: Point2[]; // start and end of the return to ground at each landing
+  sides?: (number[] | null)[]; // adjacent shelves at the profile stations
+  wallSide?: 0 | 1; // surveyed masonry continuing along the upper walk
+  sideWidths?: Point2; // separately confirmed width of flat upper paving
+  lowerSides?: [boolean, boolean]; // independently surveyed lower walks beside the high landing
   edges?: Point2[]; // signed offsets at the front and back of each tread
   index: number; x: number; y: number; dx: number; dy: number;
   length: number; half: number; low: number; high: number; count: number;
@@ -120,31 +129,238 @@ function matchPaving(f: StairFit, paved: (x: number, y: number) => boolean) {
   f.half = Math.max(half, ...edges.map(([a, b]) => Math.max(-a, b)));
 }
 
-export function squareFlight({x, y, dx, dy, length, half, low, high, count, edges}: StairFit): SurveyedStair {
+export function squareFlight({x, y, dx, dy, length, half, low, high, count, edges, profile, sides}: StairFit): SurveyedStair {
   const at = (s: number, w: number) => [x + dx*s - dy*w, y + dy*s + dx*w];
   const t = [], n = [];
-  const run = length / count;
+  const pitch = length / count;
   for (let i = 0; i < count; i++) {
-    const h = low + (high - low) * (i + 1) / count;
+    const h = profile?.[i+1][1] ?? low + (high - low) * (i + 1) / count;
     const [a, b] = edges?.[i] ?? [-half, half];
     const [c, d] = edges?.[i + 1] ?? [-half, half];
-    const s = i * run, end = (i + 1) * run;
+    const s = profile?.[i][0] ?? i * pitch, end = profile?.[i+1][0] ?? (i + 1) * pitch;
+    const run = end - s;
     t.push([h, ...at(s, a), ...at(s, b), ...at(end, d), ...at(end, c)]);
+    if (profile?.[i][1] === h) continue; // flat landing
     n.push([h, ...at(s + .03, a + (c - a) * .03 / run), ...at(s + .03, b + (d - b) * .03 / run)]);
   }
-  return { t, n };
+  return sides ? { t, n, sides, profile } : { t, n };
+}
+
+function interval(profile: Point2[], s: number) {
+  let i = 0, j = profile.length-1;
+  while (j > i+1) {
+    const mid = (i+j) >> 1;
+    if (profile[mid][0] <= s) i = mid;
+    else j = mid;
+  }
+  return i;
+}
+
+// Bounds for the coarse tunnel depth pass. The measured edges can
+// flare and the two approaches can have different lengths. Include
+// grades owned by the next tile, whether or not this tile draws stone.
+export function stairBoxes(fits?: StairFit[]): Bounds[] {
+  const boxes: Bounds[] = [];
+  for (const f of fits ?? []) {
+    if (!f.profile) continue;
+    const margin = f.margin ?? 1.5;
+    const reach = (i: number) => f.fades?.[i][1] ?? (f.approaches?.[i][0] ?? 0)+margin;
+    const a = -Math.max(reach(0), f.sideWidths ? 2 : 0), b = f.length+reach(1);
+    const w = f.half+sideReach(f, margin);
+    const span = (d: number) => Math.abs(d)*w;
+    boxes.push([f.x+Math.min(a*f.dx,b*f.dx)-span(f.dy), f.y+Math.min(a*f.dy,b*f.dy)-span(f.dx),
+      f.x+Math.max(a*f.dx,b*f.dx)+span(f.dy), f.y+Math.max(a*f.dy,b*f.dy)+span(f.dx)]);
+  }
+  return boxes;
+}
+
+// A two-metre tile-edge segment may span the whole flight. Both halves
+// must refine that interval if its midpoint is within a metre of the fit.
+export function stairDetail(fits?: StairFit[]) {
+  const flights = fits?.filter(f => f.profile && f.edges);
+  if (!flights?.length) return;
+  return (x: number, y: number, border = true) => {
+    for (const f of flights) {
+      const u = x-f.x, v = y-f.y;
+      const s = u*f.dx+v*f.dy, w = v*f.dx-u*f.dy;
+      const k = s < 0 ? 0 : 1;
+      const margin = f.margin ?? 1.5;
+      const reach = f.fades?.[k][1] ?? (f.approaches?.[k][0] ?? 0)+margin;
+      // A triangle inside the tile already has edges at most 50 cm
+      // long here. Only the half-edge neighbourhood needs extra cuts.
+      const along = border ? Math.max(reach, f.sideWidths ? 2 : 0)+1 : .26;
+      const across = border ? sideReach(f, margin)+1 : .26;
+      if (s < -along || s > f.length+along || Math.abs(w) > f.half+across) continue;
+      const i = interval(f.profile!,s), a = f.edges![i], b = f.edges![i+1];
+      if (w >= Math.min(a[0],b[0])-across && w <= Math.max(a[1],b[1])+across) return 16;
+    }
+    return 1;
+  };
+}
+
+// The technical map includes paths that are missing from the walking
+// graph. A verified flight is a walking path for the grid's flood fill.
+// The grid still stamps buildings, walls and water before visiting it.
+export function stairSeeds(fits?: StairFit[]) {
+  const seeds: number[] = [];
+  for (const { profile, edges, x, y, dx, dy } of fits ?? []) {
+    if (!profile || !edges) continue;
+    for (let i=0; i<profile.length; i++) {
+      const s = profile[i][0], w = (edges[i][0]+edges[i][1])/2;
+      seeds.push(x+dx*s-dy*w, y+dy*s+dx*w);
+    }
+  }
+  return seeds;
+}
+
+// Canopy measurements can straddle narrow stairways. Test the actual
+// trunk position, including generated trees and the first pace off either
+// end. Keep the adjoining banks planted.
+export function stairClearance(fits?: StairFit[]) {
+  const flights = fits?.filter(f => f.profile && f.edges);
+  if (!flights?.length) return;
+  return (x: number, y: number) => flights.some(f => {
+    const u = x-f.x, v = y-f.y;
+    const s = u*f.dx + v*f.dy, w = v*f.dx - u*f.dy;
+    if (s < -1.35 || s > f.length+1.35 || Math.abs(w) > f.half+1) return false;
+    const profile = f.profile!, edges = f.edges!;
+    const i = interval(profile,s);
+    const t = Math.max(0, Math.min(1, (s-profile[i][0])/(profile[i+1][0]-profile[i][0])));
+    const a = edges[i][0]*(1-t) + edges[i+1][0]*t;
+    const b = edges[i][1]*(1-t) + edges[i+1][1]*t;
+    return Math.abs(w-(a+b)/2) < Math.max(1, (b-a)/2+.15);
+  });
+}
+
+// A pair of measured walls along the stairs can pinch off an otherwise
+// walkable flight when both are stamped at the generic collision width.
+// Keep the wall itself, including a return across the path. Only change
+// the stroke where both ends of a measured piece are beside the steps.
+export function stairWallLines(walls: { kind: string; h?: number; pts: Point2[] }[],
+  near: ReturnType<typeof stairClearance>) {
+  const normal: Point2[][] = [], measured: Point2[][] = [];
+  for (const { kind, h, pts } of walls) {
+    if (!near || !h || kind !== 'wall' || pts.length < 2) {
+      normal.push(pts);
+      continue;
+    }
+    let start = 0, inside = near(...pts[0]), narrow = false;
+    for (let i=1; i<pts.length; i++) {
+      const next = near(...pts[i]);
+      if (i > 1 && narrow !== (inside && next)) {
+        (narrow ? measured : normal).push(pts.slice(start,i));
+        start = i-1;
+      }
+      narrow = inside && next;
+      inside = next;
+    }
+    (narrow ? measured : normal).push(start ? pts.slice(start) : pts);
+  }
+  return { normal, measured };
+}
+
+function sideReach(f: StairFit, margin: number) {
+  return f.sideWidths ? Math.max(margin, f.sideWidths[0], f.sideWidths[1]) : margin;
+}
+
+function profileAt(f: StairFit, s: number, lateral: number) {
+  if (!f.profile || !f.edges) return;
+  const margin = f.margin ?? 1.5;
+  if (Math.abs(lateral) > f.half + sideReach(f, margin)) return;
+  const endIndex = s < 0 ? 0 : 1;
+  const approach = f.approaches?.[endIndex];
+  const beyond = Math.max(0, -s, s-f.length);
+  const reach = approach?.[0] ?? 0;
+  const fade = f.fades?.[endIndex];
+  const from = fade?.[0] ?? reach, to = fade?.[1] ?? reach+margin;
+  if (beyond >= to && !(f.sideWidths && s < 0 && beyond < 2)) return;
+  const i = interval(f.profile,s), j = i+1;
+  const [start, low] = f.profile[i], [end, high] = f.profile[j];
+  const t = Math.max(0, Math.min(1, (s-start)/(end-start)));
+  const edge = (k: number) => f.edges![i][k]*(1-t) + f.edges![j][k]*t;
+  const left = edge(0);
+  const outside = Math.max(0, left-lateral, lateral-edge(1));
+  const endFade = (beyond-from)/(to-from);
+  const d = Math.min(1, Math.max(outside/margin, endFade));
+  const side = lateral < left ? 0 : 1;
+  const width = f.sideWidths?.[side] ?? 0;
+  const paving = width && outside > .5 ? Math.max(0, Math.min(1,
+    (outside-.5)*2, width-outside, 1+s/2, (f.length-s)/1.5)) : 0;
+  if (d >= 1 && !paving) return;
+  let z = low + (high-low)*t;
+  if (approach && reach && beyond) z += (approach[1]-z)*Math.min(1, beyond/reach);
+  const bank = outside > .16 && f.sides?.[side];
+  const shelf = bank ? bank[i] + (bank[j]-bank[i])*t : undefined;
+  return { z, outside, beyond, mix: 1-d*d*(3-2*d), shelf, endFade, paving, wall: f.wallSide === side, lower: f.lowerSides?.[side] };
+}
+
+// A legacy path approximation can cross a new surveyed ground flight.
+// Keep its influence outside the stair, including the same shoulder fade.
+export function stairInfluence(fits: StairFit[] | undefined, x: number, y: number) {
+  let weight = 0;
+  if (fits) for (const f of fits) {
+    const u = x-f.x, v = y-f.y;
+    const at = profileAt(f,u*f.dx+v*f.dy,v*f.dx-u*f.dy);
+    if (at) weight = Math.max(weight, at.mix);
+  }
+  return weight;
 }
 
 export function withStairs(read: Read, fits: StairFit[] | undefined, ref: number): Read {
   if (!fits?.length) return read;
   return (x,y,side) => {
     const h = read(x,y,side);
-    if (side) return h;
-    let weight = 0, target = h;
+    if (side === true || side === 1) return h;
+    let weight = 0, target = h, influence = 0;
     for (const f of fits) {
+      if (side && !f.profile) continue;
       const u = x-f.x, v = y-f.y;
       const w = Math.abs(v*f.dx-u*f.dy), s = u*f.dx+v*f.dy;
-      if (w >= f.half+1.5 || s < -3 || s > f.length+3) continue;
+      if (s < -Math.max(f.fades?.[0][1] ?? 4.5, f.sideWidths ? 2 : 0) || s > f.length+(f.fades?.[1][1] ?? 4.5)) continue;
+      if (f.profile && f.edges) {
+        const sample = profileAt(f,s,v*f.dx-u*f.dy);
+        if (!sample) continue;
+        const { beyond, outside } = sample;
+        let mix = sample.mix;
+        let z = sample.z-ref;
+        // A landing or shoulder must never pull another flight's treads
+        // out of level. Ease between two close landings by distance to
+        // the actual stone, independent of which tile owns the stairs.
+        if (outside < 1e-7 && beyond < 1e-7) return z;
+        if (sample.shelf !== undefined) {
+          // A wall separates the flight from another pavement. A lower
+          // walk confirmed by both surveys can be hidden under the high
+          // landing in the mesh. Other shelves require local support.
+          const shelf = sample.shelf-ref;
+          const evidence = sample.lower ? (z-shelf-.25)/.55 :
+            Math.min((h-z-.15)/.45, (shelf-z-.25)/.55, (1.3-Math.abs(h-shelf))/.45);
+          // A fitted wall makes a sharp cut here. Keep the upper pavement
+          // level to the masonry and preserve the separate lower surface.
+          const span = sample.wall ? .06 : .22;
+          const r = Math.max(0, Math.min(1, (outside-.16)/span, evidence));
+          const support = r*r*(3-2*r);
+          z += support*(shelf-z);
+          // Return to the undisturbed bank over the outer half of the
+          // shoulder. Preserve the longitudinal fade beyond the landing.
+          const d = Math.min(1, Math.max(0, 2*outside/(f.margin ?? 1.5)-1, sample.endFade));
+          mix += support*(1-d*d*(3-2*d)-mix);
+          // Beyond the stair margin, extend only the surveyed upper
+          // surface, never the grade of the flight or lower landing.
+          const p = sample.paving;
+          const paved = support*p*p*(3-2*p);
+          if (paved > mix) {
+            z += (shelf-z)*(1-mix/paved);
+            mix = paved;
+          }
+        }
+        if (!mix) continue;
+        const amount = mix / (outside*outside + beyond*beyond);
+        target = influence ? (influence*target + amount*z)/(influence+amount) : z;
+        influence += amount;
+        weight = Math.max(weight, mix);
+        continue;
+      }
+      if (influence || w >= f.half+1.5) continue;
       const z = f.low-ref+(f.high-f.low)*Math.max(0,Math.min(1,s/f.length));
       // Leave a level metre at both ends, then ease back into the existing grade.
       const d = Math.max(0,(w-f.half)/1.5,(-s-1)/2,(s-f.length-1)/2,(Math.abs(h-z)-.6)/.4);

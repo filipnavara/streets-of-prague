@@ -10,7 +10,8 @@
 // out as a seam; council #16.)
 //
 //   node scripts/check-tin-seams.mjs [area, praha] [--data public/data] [--tiles i_j,…] [--ring]
-//        [--limit 0.10] [--vs <other data dir>] [--save seams.json] [--list 20]
+//        [--limit 0.10] [--vs <other data dir>] [--save seams.json] [--list 20] [--fitted]
+// --fitted: include the game's road, bank, stair and rail grades on both builds.
 //
 // --tiles: only the seams between two of these tiles (a window built on its own); with --ring, also
 // those between one of them and a neighbour outside (where a window meets the map round it). --vs: the
@@ -20,6 +21,7 @@ import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { buildTin, decodeTin, tinSampler } from '../src/tin.ts';
+import { terrainGround } from './terrain-access-ground.mjs';
 
 const argv = process.argv.slice(2), args = {}, pos = [];
 for (let i = 0; i < argv.length; i++) {
@@ -38,6 +40,7 @@ function map(data) {
   const dir = join(data, `${area}_now`);
   const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
   const listed = new Set(index.tin?.tiles || []);
+  const fitted = args.fitted && terrainGround(data, dir, area);
   const cache = new Map();
   const tile = (k) => {
     if (cache.has(k)) return cache.get(k);
@@ -45,9 +48,14 @@ function map(data) {
     const json = join(dir, 'tiles', `${k}.json`), mesh = join(dir, 'tiles', `${k}.tin.bin.gz`);
     if (listed.has(k) && existsSync(json) && existsSync(mesh)) {
       const t = JSON.parse(readFileSync(json, 'utf8'));
-      const raw = gunzipSync(readFileSync(mesh));
-      const m = buildTin(decodeTin(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), t.box));
-      const s = tinSampler(m, REF, () => NaN);
+      let sample, labelAt;
+      if (fitted) {
+        ({ ground: sample, labelAt } = fitted.readers(k, t));
+      } else {
+        const raw = gunzipSync(readFileSync(mesh));
+        const m = buildTin(decodeTin(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength), t.box));
+        ({ sample, labelAt } = tinSampler(m, REF, () => NaN));
+      }
       // The car streets' carriageways, kerb to kerb, as segments with their half widths.
       const cars = [];
       for (const e of t.drive || []) {
@@ -61,8 +69,10 @@ function map(data) {
         const pts = Array.isArray(l) ? l : l.pts;
         for (let n = 1; n < (pts || []).length; n++) walls.push([pts[n - 1], pts[n]]);
       }
-      out = { box: t.box, sample: s.sample, labelAt: s.labelAt, cars, walls };
+      out = { box: t.box, sample, labelAt, cars, walls };
     }
+    // Keep a few rows of neighbours, not every mesh in the city.
+    if (cache.size >= 320) cache.delete(cache.keys().next().value);
     cache.set(k, out);
     return out;
   };
@@ -100,7 +110,7 @@ function seam(m, a, b, east) {
   return out;
 }
 
-function seams(m, keys) {
+function seams(m, keys, compare) {
   const pairs = new Set(), set = new Set(keys);
   for (const k of keys) {
     const [i, j] = k.split('_').map(Number);
@@ -111,9 +121,28 @@ function seams(m, keys) {
   }
   const res = new Map();
   for (const p of pairs) {
+    if (compare && !compare.get(p)?.length) continue;
     const [a, b, dir] = p.split('|');
     const pts = seam(m, a, b, dir === 'e');
-    if (pts) res.set(p, pts);
+    if (!pts) continue;
+    if (compare) {
+      res.set(p, pts);
+      continue;
+    }
+    // Retain every failing point and one separator per run. A city has
+    // millions of passing points and only their counts are needed.
+    const saved = [];
+    saved.samples = saved.carSamples = 0;
+    saved.skipped = pts.skipped;
+    for (const q of pts) {
+      if (!q.skip) {
+        saved.samples++;
+        if (q.car) saved.carSamples++;
+      }
+      if (Math.abs(q.d) > LIMIT) saved.push(q);
+      else if (saved.length && !saved.at(-1).skip) saved.push({ skip: true });
+    }
+    res.set(p, saved);
   }
   return res;
 }
@@ -122,7 +151,7 @@ const data = args.data || join(root, 'public/data');
 const m = map(data);
 const keys = args.tiles ? String(args.tiles).split(',') : [...m.listed];
 const now = seams(m, keys);
-const other = args.vs ? seams(map(args.vs), keys) : null;
+const other = args.vs ? seams(map(args.vs), keys, now) : null;
 
 // Runs of samples over the limit along a seam: one place each, at its worst.
 function places(res, limit) {
@@ -155,8 +184,7 @@ const found = places(now, LIMIT);
 let samples = 0, carSamples = 0;
 const skipped = { wall: 0, shore: 0, none: 0 };
 for (const pts of now.values()) {
-  const kept = pts.filter((q) => !q.skip);
-  samples += kept.length; carSamples += kept.filter((q) => q.car).length;
+  samples += pts.samples; carSamples += pts.carSamples;
   for (const k in skipped) skipped[k] += pts.skipped[k];
 }
 // The other build's worst within PEAK m along the same seam (a step can move a little).

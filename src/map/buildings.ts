@@ -319,6 +319,8 @@ export function buildBuildings(data: BuildingTile) {
   return { mesh, stats, sites, flatSurfaces };
 }
 
+export const SURVEY_WALL_WIDTH = .44;
+
 // Garden walls, city walls, the Hunger Wall: thin extruded strips, standing on the
 // terrain (`height(x, y)`). The arrays for wallMesh; runs in the tile workers.
 export function wallArrays(data: WallTile, height: (x: number, y: number) => number = () => 0,
@@ -328,7 +330,7 @@ export function wallArrays(data: WallTile, height: (x: number, y: number) => num
     const big = w.kind === 'city_wall' || w.kind === 'castle_wall';
     // (A surveyed wall, pipeline/dtm_walls.py, has its height; it's drawn thinner: the
     // survey has every garden wall, not only the big ones OSM bothers with.)
-    const hw = big ? 1.4 : w.h ? 0.22 : 0.35, h = w.h ?? (big ? 5 : 2.6);
+    const hw = big ? 1.4 : w.h ? SURVEY_WALL_WIDTH / 2 : 0.35, h = w.h ?? (big ? 5 : 2.6);
     const replacements = w.kind === 'city_wall' ? replacedCityWalls : w.kind === 'wall' ? replacedWalls : undefined;
     if (fitted && w.kind === 'wall' && !replacements?.length && w.pts.length > 1) {
       const samples = wallSections(w.pts, hw, h, height);

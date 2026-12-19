@@ -147,8 +147,8 @@ def kerb_joins(m, tile, tiles):
     halo = s.box(x0 - 25, y0 - 25, x1 + 25, y1 + 25)
     joins = []
     i, j = tile['i'], tile['j']
-    for u, v in tiles:
-        if (u, v) == (i, j) or max(abs(i - u), abs(j - v)) > 1:
+    for u, v in itertools.product(range(i - 1, i + 2), range(j - 1, j + 2)):
+        if (u, v) == (i, j) or (u, v) not in tiles:
             continue
         neighbor = m.tile(u, v)
         for slab in neighbor.get('structures', []):
@@ -187,8 +187,12 @@ def deck_partition(surface, area, strips):
     # Clip both carriageways together. Rounding the first one before
     # subtracting it from a skew slab creates long pavement splinters.
     # Snap the overlay at the same precision used by rings().
-    asphalt = s.intersection(area, s.union_all([polygons(surface.get('road', [])), *strips]), grid_size=0.0001)
-    pavement = s.difference(area, asphalt, grid_size=0.0001)
+    bed = s.union_all([polygons(surface.get('road', [])), *strips])
+    asphalt = s.intersection(area, bed, grid_size=0.0001)
+    # A strip can cover one slab and just touch another. In that case
+    # the intersection includes a line or point as well as asphalt.
+    # Subtract the original polygonal bed at exactly the same precision.
+    pavement = s.difference(area, bed, grid_size=0.0001)
     surface.update(road=rings(asphalt), pavement=[] if 'continuation' in surface else rings(pavement))
 
 
@@ -326,7 +330,7 @@ def portal_face(tile, points):
     axis = s.LineString(points)
     tip = s.Point(points[0])
     candidates = []
-    for terrace in tile['terraces']:
+    for terrace in tile.get('terraces', []):
         if terrace['label'] == 1:
             continue
         shape = polygons(terrace['polys'])
@@ -350,7 +354,7 @@ def portal_face(tile, points):
     return list(front.coords[0])
 
 
-def portal_roof(points, scan):
+def portal_roof(points, scan, *, width=10.75):
     """Fit the exposed cap over the first covered section of a road tunnel."""
     tip, next_point = np.array(points[:2])
     forward = (next_point - tip) / np.linalg.norm(next_point - tip)
@@ -371,7 +375,9 @@ def portal_roof(points, scan):
         return [*(tip + d * forward).round(3), round(100 * (intercept + d * slope), 2), 0]
 
     for a, b, wa, wb in [(5, 9, 0, 100), (9, 14, 100, 100), (14, 21, 100, 0)]:
-        yield [0, 6.5, *at(a), *at(b), wa, wb, 10]
+        # Match the bore plus its walls. A wide cap over a narrow
+        # tunnel can raise the adjoining carriageway at staggered mouths.
+        yield [0, width / 2 + 1.125, *at(a), *at(b), wa, wb, 10]
 
 
 def portal_planes(grade, entrance, path, sample, *, width=10.75, slip=True):

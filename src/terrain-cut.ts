@@ -161,16 +161,24 @@ function simplify(ring: Vertex[]) {
 function outline(parts: Vertex[][], sign: number) {
   const key = (p: Vertex) => `${Math.round(p.x / EPS)},${Math.round(p.y / EPS)}`;
   const canonical = new Map<string, Vertex>();
-  const edges = new Map<string, { a: Vertex; b: Vertex; from: string; to: string }>();
+  const edges = new Map<string, { a: Vertex; b: Vertex; from: string; to: string; count: number }>();
   for (const part of parts) {
     for (let i = 0; i < part.length; i++) {
       const a0 = part[i], b0 = part[(i + 1) % part.length], from = key(a0), to = key(b0);
       if (from === to) continue;
       if (!canonical.has(from)) canonical.set(from, a0);
       if (!canonical.has(to)) canonical.set(to, b0);
-      const reverse = `${to}|${from}`;
-      if (edges.has(reverse)) edges.delete(reverse);
-      else edges.set(`${from}|${to}`, { a: canonical.get(from)!, b: canonical.get(to)!, from, to });
+      // The tip of a thin cell can round onto its neighbour. Cancel
+      // opposite edges in pairs so a collapsed sliver cannot erase the
+      // remaining boundary edge and leave a vertex with no way out.
+      const reverse = `${to}|${from}`, other = edges.get(reverse);
+      if (other) {
+        if (--other.count === 0) edges.delete(reverse);
+        continue;
+      }
+      const id = `${from}|${to}`, same = edges.get(id);
+      if (same) same.count++;
+      else edges.set(id, { a: canonical.get(from)!, b: canonical.get(to)!, from, to, count: 1 });
     }
   }
   const outgoing = new Map<string, string[]>();
@@ -183,7 +191,8 @@ function outline(parts: Vertex[][], sign: number) {
     let [id, edge] = edges.entries().next().value!;
     const start = edge.from, ring: Vertex[] = [];
     for (;;) {
-      ring.push(edge.a); edges.delete(id);
+      ring.push(edge.a);
+      if (--edge.count === 0) edges.delete(id);
       if (edge.to === start) break;
       const choices = (outgoing.get(edge.to) ?? []).filter((id) => edges.has(id));
       if (!choices.length) throw new Error('Open terrain step outline');

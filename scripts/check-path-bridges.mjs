@@ -7,6 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import proj4 from 'proj4';
 import { meshGround } from './tin-ground.mjs';
+import { withStreetProfile, withMagistrala } from '../src/magistrala.ts';
 import { heightSampler, decodeHeights, pointLabels, terraceAt, flatTerraces, stepLineIndex, lineReach, decodeLevels, withRamps } from '../src/terrain.ts';
 import { stepEdges, shortenInto, INTO_TUNNEL } from '../src/stepEdges.ts';
 import { clipLine, onPolygons } from '../src/map/geo.ts';
@@ -21,32 +22,38 @@ const dir = join(opts.data, 'praha_now'), tiles = join(dir, 'tiles');
 const index = JSON.parse(readFileSync(join(dir, 'index.json')));
 const { terrain: { n, step, unit }, bbox_wgs84: [w, s, e, north] } = index;
 const ll = proj4('+proj=tmerc +lat_0=' + (s + north) / 2 + ' +lon_0=' + (w + e) / 2 + ' +ellps=WGS84 +units=m', 'EPSG:4326');
-const mesh = meshGround(dir, index, opts);
+const overlay = opts.overlay && join(opts.overlay, 'praha_now');
+const mesh = meshGround(dir, index, { ...opts, overlay });
 const rows = [], ids = new Set(), ends = new Set();
 const round = v => Math.round(v * 100) / 100;
-// A metadata-only overlay can be tested without regenerating city meshes.
-const overlay = opts.overlay && join(opts.overlay, 'praha_now');
-if (overlay && JSON.parse(readFileSync(join(overlay, 'index.json'))).built !== index.built) throw new Error('Overlay build differs from the base map');
+if (overlay && existsSync(join(overlay, 'index.json')) &&
+    JSON.parse(readFileSync(join(overlay, 'index.json'))).built !== index.built) throw new Error('Overlay build differs from the base map');
 for (const k of index.terrain.structures) {
   const file = k + '.json', replacement = overlay && join(overlay, 'tiles', file);
   const t = JSON.parse(readFileSync(replacement && existsSync(replacement) ? replacement : join(tiles, file)));
   if (!t.pathBridges?.length) continue;
   const [x0, y0, x1, y1] = t.box;
   const bin = name => {
-    const b = gunzipSync(readFileSync(join(tiles, k + '.' + name + '.bin.gz')));
+    const file = k + '.' + name + '.bin.gz';
+    const updated = overlay && join(overlay, 'tiles', file);
+    const b = gunzipSync(readFileSync(updated && existsSync(updated) ? updated : join(tiles, file)));
     return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
   };
   const raw = bin('height'), labels = pointLabels(raw, n);
   const heights = decodeLevels(bin('levels'), n, t.structures.length, 0);
+  let stairs;
   const base = mesh(k, t, heightSampler(decodeHeights(raw, n, 0, unit), t.box, n, step, labels, terraceAt(t.terraces),
-    flatTerraces(t.terraces, 0), stepLineIndex(t.stepLines, 0, lineReach(step), unit)), 0, heights);
+    flatTerraces(t.terraces, 0), stepLineIndex(t.stepLines, 0, lineReach(step), unit)), 0, heights, m => { stairs = m.fit?.stairs; });
   const cycle = fitCycleBridge(t.structures, t.box);
   const special = cycle?.walk ?? bridgeWalk(t.walk);
-  const rawGround = withBridgeWalk(base, special, 0);
+  const rawGround = withBridgeWalk(withStreetProfile(base, t.magistrala, 0, 0, stairs), special, 0, stairs);
   const structures = cycle?.fitted ?? t.structures;
-  const decks = structures.map((l, i) => ({ ...l, on: onPolygons(l.polys), height: withRamps(heightSampler(heights[i], t.box, n, step), l.ramps, 0) }));
+  const decks = structures.map((l, i) => {
+    const deck = withRamps(heightSampler(heights[i], t.box, n, step), l.ramps, 0);
+    return { ...l, on: onPolygons(l.polys), height: t.roadGrades ? withMagistrala(deck, t.magistrala, l.level, 0) : deck };
+  });
   const landings = opts.baseline || special ? [] : pathLandings(t.pathBridges, decks, t.terraces ?? [], rawGround, t.box, 0);
-  const ground = withLandings(rawGround, landings);
+  const ground = withLandings(rawGround, landings, stairs);
   const drive = t.drive ?? [], walk = t.walk ?? [];
   const tunnels = [...drive, ...walk].filter(e => e.tunnel).flatMap(e => [e.pts[0], e.pts.at(-1)]);
   const short = pts => tunnels.length ? shortenInto(pts, tunnels, INTO_TUNNEL) : [pts];

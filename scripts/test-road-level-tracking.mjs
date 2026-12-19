@@ -208,3 +208,15 @@ test('a tram under a bridge has no poles through the deck and the wire clears it
   const position = below.meshes[0].geometry.attributes.position;
   for (let i = 0; i < position.count; i++) assert.ok(Math.abs(position.getY(i) - 14.9) < .001);
 });
+
+test('a ground approach hands the front axle to the bore before the headwall rises out of reach', () => {
+  const { world, tile } = fixture();
+  tile.levels = [level(-1, x => x >= 20, 10.02), level(1, x => x >= 20, 10.01)];
+  world.terrainAt = x => x < 20 ? 10 : 10.45;
+  const car = { x: 19.5, y: 1, level: 0, gz: 10 };
+  assert.equal(world.groundFor(car, 20.5, 1), 10.02);
+  assert.equal(world.groundFor(car, 18.5, 1), 10);
+  assert.equal(world.surfaceAt(20.5, 1, 0), 10.45);
+  assert.equal(world.surfaceAt(20.5, 1, 0, 10.44), 10.45);
+  assert.equal(car.level, 0);
+});

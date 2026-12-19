@@ -1,7 +1,8 @@
 # Terrain V2
 
-Terrain V2 builds a sparse overlay on a clone of the Prague map. The game
-keeps using its default map until the scene runner mounts that overlay.
+Terrain V2 fits a window, a connected area or the full Prague map. It writes
+the result to a separate directory. The game keeps using its default map
+unless the scene runner or preview server mounts the result.
 The regression map was built on December 15, revision `9af754012d`.
 
 ## Try a new location
@@ -25,6 +26,93 @@ rasters. Start a new cache when the input survey or projection changes.
 Use `--cached-only` for an offline experiment. Check the printed coverage
 before interpreting results. Partial coverage can change a fit. A window
 with no cached mesh pieces fails in offline mode.
+
+## Preview a connected area
+
+Pass west, south, east and north in WGS84 degrees. This example uses the
+repository's `centrum` extent. Start with an empty overlay and keep the
+raster cache outside it.
+
+```sh
+out=screenshots/v2-centrum
+uv run --project pipeline python pipeline/terrain_v2.py "$out/overlay" \
+  --bounds 14.390 50.068 14.450 50.095 --cache "$out/cache"
+node scripts/check-kerb-seams.mjs "$out/overlay"
+node scripts/check-terrain-access.mjs "$out/overlay"
+node scripts/scene.mjs run terrain-v2-access terrain-v2-transitions --map "$out/overlay"
+node scripts/terrain-preview.mjs "$out/overlay" 5219
+```
+
+Open [the local preview](http://127.0.0.1:5219/?place=staromak&go).
+The preview serves generated tiles over the existing Prague map. Stop
+and restart it after replacing an overlay. For automated scenes, pass
+`--map "$out/overlay"` to the scene runner on the normal dev server.
+
+The fitter uses a rectangle in map coordinates covering the geographic
+bounds. It reads the IPR photo mesh in 500 m squares with 45 m margins
+and solves one network across the rectangle. Only the outer perimeter
+gets the usual transition to the base map. Where the IPR service returns
+a JSON 404 for a child index, the parent supplies the origin for the
+child's own geometry and refinement stops at that level.
+
+## Build all of Prague
+
+Use the full build for a city release candidate. Keep using windows for
+experiments. Start with a built `public/data/praha_now`, its IPR LiDAR,
+the technical map line packages (`ZPS_KR`) and an empty output directory.
+Check `terrainOptions.ground_blocks` in the source index. If the map
+predates the DMR 5G import, refresh its base terrain and meshes together
+using [the map rebuild instructions](rebuilding-the-map.md). Keep a copy
+of the old build for the comparison. A road surveyed against the new
+elevations can be several metres above or below an old hillside.
+The photo mesh cache and the ČÚZK DMR 5G blocks can take several hours
+to populate on a first run. Add `--cached-only` for a repeat build with
+the same inputs. Missing requested mesh pieces then stop the build.
+
+```sh
+out=screenshots/v2-praha
+uv run --project pipeline python pipeline/terrain_v2.py "$out/overlay" \
+  --city --cache "$out/cache"
+node scripts/check-kerb-seams.mjs "$out/overlay" > "$out/kerb-seams.json"
+node scripts/check-terrain-access.mjs "$out/overlay" > "$out/terrain-access.json"
+node scripts/check-terrain-paths.mjs "$out/overlay" > "$out/city-paths.json"
+node scripts/check-terrain-quays.mjs "$out/overlay" > "$out/city-quays.json"
+node --max-old-space-size=6200 scripts/check-stair-mesh.mjs "$out/overlay" > "$out/stair-mesh.json"
+node scripts/terrain-preview.mjs "$out/overlay" 5220
+```
+
+The city solve reads all tiles listed in the map index. Every tile gets a
+new JSON file. The overlay supplies replacement meshes and level files
+where needed and shares unchanged binaries with the source map. The
+preview and the scene runner handle that lookup. For checks that expect
+a complete directory, copy the base and apply the overlay to the copy.
+On APFS use `cp -cR` for the first copy to share unchanged blocks.
+
+```sh
+mkdir -p "$out/merged"
+cp -R public/data/praha_now "$out/merged/"
+cp -R "$out/overlay/praha_now/." "$out/merged/praha_now/"
+node scripts/check-road-flatness.mjs praha --data "$out/merged" --places off --scan off
+node scripts/check-bridge-decks.mjs praha --data "$out/merged" --shoulders --junctions --ride-joins
+node scripts/check-path-bridges.mjs --data "$out/merged"
+node scripts/check-tin-seams.mjs praha --data "$out/merged" --fitted --vs public/data --save "$out/seams.json"
+node scripts/check-river.mjs praha "$out/merged"
+```
+
+`terrain_survey.py` fills gaps in the city's bare-earth scan from DMR 5G
+when the source terrain uses those blocks. On older builds the city
+fitter falls back to the original height lattice outside IPR coverage.
+It collects the possible photo-mesh queries before fitting, follows the IPR
+index down to the intersecting pieces, then rasterises them on demand in
+128 m blocks on one 25 cm grid. The uppermost sample can be a tree or
+roof. Keep missing or obscured imagery marked unverified.
+
+`terrain_network.py` keeps the first two and last two stations of each
+road in the shared junction solve. A banded solve eliminates the interior
+stations and recovers them after every robust weighting pass. This keeps
+one grade across tile boundaries and preserves the original constraints
+at forks and changes of level. The direct solve on small graphs supplies
+a numerical reference.
 
 ## What the generator decides
 
@@ -71,6 +159,189 @@ with no cached mesh pieces fails in offline mode.
    Rendering and vehicle physics
    use the same height sampler.
 
+### Quays and upper pavements
+
+Check the pavement above a lower road separately from the wheel tracks.
+When the two surveyed kerbs are asymmetric, extending the wider side's
+crossfall across both shoulders can erase the upper pavement. Sample
+both sides for a sustained change of level and end the shoulder blend
+on the affected side. At bridge approaches distinguish a crossing
+painted on the carriageway from a separate path under the deck.
+
+`terrain_shores.py` checks dry, level ground near water for spikes and
+hollows in the source TIN. It preserves water, tile seams and separate
+heights at a breakline. `terrain_quays.py` uses surveyed wall and railing
+lines with two distinct, supported heights. Check the game surface at
+both ends before accepting a new edge. The upper terrace, wall face,
+collision strip and lower foot share the same stations. A matching
+inferred contour can continue beyond either end of the survey.
+
+`quays.json` lists the accepted runs by owner tile. `underpasses.json`
+lists lower walks restored where a mapped ground path crosses a bridge
+and both of its dry approaches agree. Check the passage in both
+directions. The deck can hide a lower path completely in the photo mesh.
+Watch for a player switching levels or hitting a sign on the deck above.
+
+For a sloping approach, `terrain_covered_walks.py` follows a continuous
+ground path through unambiguous routing nodes and combines adjacent
+pieces of the same elevated deck. The lower surface must be level beneath
+the span. The open approaches need both laser and photo evidence. A
+measured profile can continue into adjacent tiles and rise to a staircase
+at either end. The fit also limits the projection of a surveyed road end
+over the lower path. `covered-walks.json` records each affected tile.
+One path can occur in several tiles.
+
+The reverse case is an exposed landing between two pedestrian tunnels.
+`terrain_pedestrian_tunnels.py` preserves the street above each bore,
+cuts only a confirmed open landing and joins the floors to it. The
+lower profile continues through the last collision cell at each mouth.
+Test from inside both tunnels. Spawning on the street above a mouth can
+produce a very different result. See `tunnel-landings.json`.
+
+The path scan samples ground paths every half metre and lists new jumps
+over 35 cm separately from shifts exceeding a metre. Follow up with
+in-game walks. Check the height and level throughout the traversal. An
+apparently smooth walk can have used the upper road for the entire
+crossing. For quay comparisons pass the first run's `quays.json` as a
+third argument after the overlay and base data directories to check the
+same lines even if a later build no longer recognises a wall.
+
+The quay check follows each fitted wall at intervals of at most 25 cm.
+It samples the lip 5 cm inland and the upper pavement 1 m inland, then
+the foot and promenade 1 m and 2 m out from the wall. The two sides can
+have different valid elevations at exactly the same coordinates. A
+sample directly on the wall can therefore alternate between the two
+heights. Inspect the wall ends from below as well as from the pavement.
+The walking line can miss a notch at the outer edge.
+
+### Outdoor stairs and ground railways
+
+`terrain_stairs.py` recovers the footprint and direction of ascent from
+the strips cut by `dtm_stairs.py`. The technical map surveys the outline
+and its elevations. The number and spacing of individual treads are
+estimates. The first strip gives the **top** of the first riser, so the
+foot is one riser lower. A wide flight can have badly skewed first and
+last strips. Use the directions of the long edges and the transverse
+cuts to distinguish its width from its length.
+
+Take cross sections along the outline. Keep both sides of a tapered run
+and trim small corners that graze an obstacle. Check roads, water,
+railways and buildings on both sides of tile boundaries. The shoulder
+and approach must stay clear of traffic and water too. A mapped stair
+path can span multiple edges or be absent. Check the actual rise against
+three ground traces from LiDAR, with the IPR photo mesh as a second
+source where the ground scan misses the stairs. Check each landing
+before accepting a photo-only fit. Preserve sustained intermediate flats
+and divide each climb into even, plausible risers.
+
+Each tile draws its own `stairFits` once. Neighbours receive `stairHalo`
+for the walking surface, clearance and duplicate suppression. The walker
+uses the continuous grade beneath the stone. Between adjacent flights,
+blend by distance to their respective edges. A nearby landing or an
+approximate bridge path cannot move a tread. On high or low banks, the
+same sections support the side walls. A verified flight seeds the
+walkable grid and keeps trees and parked cars clear. The grid still
+respects solid walls, water and buildings.
+
+`overlay/stairs.json` records the owner, flight index, position, estimated
+tread count and decision for each distinct record. The result gives
+either the supporting sources or the first failed check. Count the
+records outside the selected area separately. The tile margin includes
+neighbouring streets that supply context for the fit. Ambiguous outlines,
+single treads and conflicting levels retain the previous treatment.
+
+Count the two other sources separately. `mapped-stairs.json` records
+isolated mapped stairways with a plausible climb supported by both
+surveys. A mapped way can coincide with an unconfirmed flight. Use the
+`survey` field to avoid counting the same stairs twice. For an exposed
+stairway to a deck, `terrain_bridge_stairs.py` checks the lower approach,
+the deck height, horizontal clearance and the visible grade along each
+arm. It fits an extra level with a flat join to the deck and preserves
+the walk underneath. `bridge-stairs.json` lists these connections.
+
+Ground railways use the same local planes as the roads, in a separate
+`railGradesV2` layer below the road fit. Join the clipped track lines,
+exclude carried tracks and mapped vehicle envelopes, then sample the
+centre and both sides of the sleeper bed every two metres. Where the bare-earth scan drops to the street,
+require the photo mesh to corroborate a continuation of the adjacent
+ballast grade. Filter isolated returns and fade over twelve metres at
+unreliable grades and track ends. A switch shares its node. Adjacent beds
+at the same elevation share a taper according to their shortest connected
+distance, so a through line cannot lift just one rail of a turnout. Distribute each fitted plane to every tile touched by its
+blend. Trams, decks and bores retain their own profiles. The ground under
+a viaduct is a separate check from the running surface on its deck.
+
+The access check runs the mesh sampler at three points on every stair
+cross section, with a second read at tile cuts. It lists sharp changes
+in the first metre beyond either end for review. A probe can extend
+over a wall or out into water. It also compares the two rail heights
+750 mm either side of every fitted track midpoint with and without the
+rail layer. Check the transition figures separately. The sampler excludes
+custom walkway overrides and scene furniture.
+
+#### Compare walking routes
+
+Freeze the manifest once on the earlier overlay. The selector follows
+the surveyed strips, spaces the routes apart and balances different
+widths, short flights, missing paths, tile edges and previous fits. It
+does not follow the newly fitted profile. Use the matching version of
+the game for each run. Give each run an empty output directory. Rerunning
+with the same directory resumes after previously saved routes.
+
+```sh
+uv run --project pipeline python pipeline/terrain_stair_audit.py \
+  "$previous/overlay" "$out/routes.json" --bounds 14.390 50.068 14.450 50.095 \
+  --count 36 --seed 1
+SCENE_URL=http://127.0.0.1:5218/ node scripts/terrain-stair-audit.mjs \
+  "$out/routes.json" "$previous/overlay" "$out/before"
+SCENE_URL=http://127.0.0.1:5219/ node scripts/terrain-stair-audit.mjs \
+  "$out/routes.json" "$out/overlay" "$out/after"
+```
+
+Add `--exclude "$out/routes.json" --seed 41 --prefix H` and choose a new
+manifest name for a separate sample. For a diagnostic run, save the
+output of `check-terrain-access.mjs` and pass it to the selector with
+`--outliers "$out/access.json" --prefix E`. This includes obstructed
+approaches that the random selector would skip. Pass optional route IDs
+after the output directory to replay a subset. Each route produces four
+views, ground samples, the collision probes and both walker traces.
+Compare the same routes to IPR relief, including the level at crossings.
+
+### Deck landings and road portals
+
+A raised ramp can continue beyond its mapped bridge end. Extend a slab
+only over an unbranched link connected to one raised end. Require a
+continuous gap above bare ground, agreement with the photo mesh on both
+tracks and an existing layer under the strip. Fill empty height cells
+on that layer and preserve the original cells and lower roads.
+
+On a deck the fitted lanes take precedence over older surveyed profiles.
+Where a surveyed ground endpoint and deck endpoint share all three
+coordinates, preserve their common grade across the landing and blend
+into the fit over 15 m beyond the shoulder. The sampler limits this
+priority to the surveyed profile's footprint so that a neighbouring
+carriageway keeps its fitted grade. This keeps both sides of a skew
+structure boundary in agreement.
+
+At each portal, follow the bore for 80 m. Resolve the owning tile and
+the local layer index at every station. Restore the approach through
+the dead-end fade and continue the tangent onto the tunnel floor.
+Size the roof to the bore. For a tunnel ending on a bridge, open the
+hillside above the tunnel floor and put the approach on the deck.
+A front wheel entering a tunnel can take the closer bore floor while
+the car centre is still outside, even when the headwall rises less than
+the normal climbing limit. Distribute the opening across intersected
+tiles on the bore level. The tile containing the entrance supplies
+the backing walls and ceiling. Clip transverse end walls against the
+opening even when the centreline is in the next tile.
+
+Run the seven centre transition routes against the rectangle above with
+`node scripts/scene.mjs run terrain-v2-transitions --fresh --map "$out/overlay"`.
+The route tests sample the two connected levels explicitly. For example,
+on a bore-to-bridge exit the fallback is the receiving deck. A scan that
+falls back to ground would measure the road underneath. The drive uses
+a one-time starting level hint, then normal simulation and collisions.
+
 ## Regression and unseen routes
 
 Run `scripts/check-terrain-v2.sh` from the repository root with the dev
@@ -108,8 +379,9 @@ verify covered interiors. Tunnel grades between observations are inferred.
 A retaining wall crossing a tile boundary is skipped. The portal fit requires
 an approach and enough valid tunnel lattice samples. A skipped portal keeps
 the base tunnel geometry. Review warnings and inspect the scene before
-extending coverage. This is a windowed experiment. It does not rebuild or
-validate all of Prague.
+extending coverage. City-wide surface checks cover more locations than
+the paired in-game drives and walks. A continuous height function alone
+cannot establish that a path is clear or that a rendered triangle follows it.
 
 ## Results on the December map
 

@@ -67,7 +67,14 @@ export function fitNetwork(rails, index, ref) {
   // Relax to a common tangent on each side, weighted by sample spacing.
   // Never extrapolate an unconstrained slope past a dead end.
   for (let i=0;i<500;i++) for (const n of active) {
-    if (n.edges.length<2 || n.depth>=90) continue;
+    if (n.depth>=90) continue;
+    if (n.edges.length===1 && n.depth===0 && n.points[0][3]===undefined) {
+      // The ground can fall into a pit immediately before a terminal.
+      // Carry the adjacent rail only to the last sample, never past it.
+      const {to,d} = n.edges[0];
+      n.h = Math.max(n.floor, to.h - .05*d);
+    }
+    if (n.edges.length<2) continue;
     let sum=0, weight=0;
     for (const {to,d} of n.edges) {
       sum += to.h/d;

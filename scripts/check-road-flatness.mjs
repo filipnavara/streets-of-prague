@@ -46,7 +46,7 @@ import { readRoadProfile, withRoadProfile } from '../src/roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { withMagistrala, WHEEL_INSET } from '../src/magistrala.ts';
+import { withStreetProfile, withMagistrala, WHEEL_INSET } from '../src/magistrala.ts';
 import { distinctPeaks } from './road-peaks.mjs';
 import { meshGround } from './tin-ground.mjs';
 import { DriveGraph } from '../src/network.ts';
@@ -161,13 +161,14 @@ function tileOf(i, j) {
     const roads = t.roads || {}, side = terraceAt(t.terraces);
     const lattice = height ? heightSampler(decodeHeights(height, terrain.n, REF, terrain.unit), t.box, terrain.n, terrain.step,
       pointLabels(height, terrain.n), side, flatTerraces(t.terraces, REF), stepLineIndex(t.stepLines, REF, lineReach(terrain.step), terrain.unit)) : () => NaN;
-    const base = height ? withMesh(k, t, lattice, REF, heights) : lattice;
+    let stairs;
+    const base = height ? withMesh(k, t, lattice, REF, heights, mesh => { stairs = mesh?.fit?.stairs; }) : lattice;
     const fittedSide = terraceAt(t.terraces);
     out = {
       side: fittedSide || (() => 0),
       base,
-      ground: withMagistrala(withRoadSurfaces(withRoadProfile(base, height && pilot?.tiles.includes(k) ? pilot.profile : undefined, REF),
-        height ? surfaces?.get(k) : undefined, REF, fittedSide), t.magistrala, 0, REF),
+      ground: withStreetProfile(withRoadSurfaces(withRoadProfile(base, height && pilot?.tiles.includes(k) ? pilot.profile : undefined, REF),
+        height ? surfaces?.get(k) : undefined, REF, fittedSide), t.magistrala, 0, REF, stairs),
       levels: structures.map((s, n) => ({ level: s.level, on: args.exact ? onPolygons(s.polys) : onMask([s.polys], t.box), sample: withMagistrala(withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF), t.magistrala, s.level, REF) })),
     };
     // (The carriageways, and outside the survey the asphalt the photos show.)

@@ -24,7 +24,7 @@ export interface Crosser { landing?: import('./map/pathBridges.ts').Landing; pts
 // A piece of a step's top edge: from a to b, (nx, ny) towards the higher ground, whose
 // heights at the two ends are ha and hb, `drop` m above the lower (`wet`: the water). `parapet`: one stands on it. `first`, `last`:
 // the edge starts or stops here (a gap, the step's end).
-export interface StepEdge { a: Point2; b: Point2; nx: number; ny: number; ha: number; hb: number; drop: number; wet: boolean; parapet: boolean; railing?: boolean; first: boolean; last: boolean }
+export interface StepEdge { a: Point2; b: Point2; nx: number; ny: number; ha: number; hb: number; drop: number; wet: boolean; parapet: boolean; railing?: boolean; measured?: boolean; first: boolean; last: boolean }
 
 // Which side of the steps a point is on (its label), and the steps' outlines: the water
 // as the terrain has it (else the map's) and the terraces, with the label of each in
@@ -38,19 +38,34 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
   if (!steps || !(water.length || terraces.length)) return null;
   // (The flat terraces, the last of a street before its bridge, lie over the water too.)
   const wet = onPolygons(water), on = terraces.map((t) => onPolygons(t.polys));
+  const priority = terraces.find(t => t.priorityCuts);
+  const crest = priority && onPolygons(priority.polys.slice(0, priority.priorityCuts));
   const at = (x: number, y: number) => {
+    // A replacement is measured and constrained entirely to dry land.
+    // A short existing flat approach may end midway across that crest.
+    if (priority && crest?.(x, y)) return priority.label;
     for (let k = 0; k < on.length; k++) if (terraces[k].h !== undefined && on[k](x, y)) return terraces[k].label;
     if (wet(x, y)) return WATER;
     for (let k = 0; k < on.length; k++) if (terraces[k].h === undefined && on[k](x, y)) return terraces[k].label;
     return 0;
   };
+  const outlines = [...water, ...terraces.flatMap(t => t.polys)];
   const owners = [...water.map(() => WATER), ...terraces.flatMap((t) => t.polys.map(() => t.label))];
+  const measured = priority && new Set(priority.polys.slice(0, priority.priorityCuts));
   // Suppress a duplicate only if the other outline can actually
   // supply the wall. Where the polygons overlap, the second edge
   // is hidden inside the first terrace and sees no change of side.
-  const boundary = (own: number, x: number, y: number, nx: number, ny: number) => {
+  const boundary = (outline: number, x: number, y: number, nx: number, ny: number) => {
+    const own = owners[outline];
     const left = at(x + nx * BOUNDARY_PROBE, y + ny * BOUNDARY_PROBE), right = at(x - nx * BOUNDARY_PROBE, y - ny * BOUNDARY_PROBE);
     if (left === right) return;
+    // Both the original high terrace and its foot can share a crest
+    // with the replacement. Neither needs a second face (or a second
+    // collision strip). A label alone cannot identify the replacement
+    // since all bank outlines in a tile share the same label.
+    if (crest && !measured?.has(outlines[outline]) &&
+        crest(x + nx * BOUNDARY_PROBE, y + ny * BOUNDARY_PROBE) !==
+        crest(x - nx * BOUNDARY_PROBE, y - ny * BOUNDARY_PROBE)) return;
     if ((left === own || right === own) && Math.max(left, right) !== own) {
       const other = terraces.findIndex(t => t.label === Math.max(left, right));
       const d = left === own ? BOUNDARY_PROBE : -BOUNDARY_PROBE;
@@ -58,7 +73,7 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
     }
     return { left, right };
   };
-  return { boundary, at, outlines: [...water, ...terraces.flatMap((t) => t.polys)], owners };
+  return { boundary, at, outlines, owners, measured };
 }
 
 // m of a way before it goes on into a tunnel that crosses no step (see tiles.ts, crossers).
@@ -88,21 +103,32 @@ export function shortenInto(pts: Point2[], ends: Point2[], cut: number): Point2[
   return line.length > 1 ? [line] : [];
 }
 
+// Surveyed cuts are clipped to 0.1 mm. At a shallow crossing both
+// endpoints of the last real panel can lie within the 5 cm allowance
+// used for older map outlines. Keep that panel and its barrier together.
+export function tileCut(a: Point2, b: Point2, [x0, y0, x1, y1]: Bounds, measured = false) {
+  const gap = measured ? BOUNDARY_PROBE : .05;
+  return (Math.abs(a[0] - x0) < gap && Math.abs(b[0] - x0) < gap) ||
+    (Math.abs(a[0] - x1) < gap && Math.abs(b[0] - x1) < gap) ||
+    (Math.abs(a[1] - y0) < gap && Math.abs(b[1] - y0) < gap) ||
+    (Math.abs(a[1] - y1) < gap && Math.abs(b[1] - y1) < gap);
+}
+
 // The edges to stop at in a tile. `height`: the terrain with its sides (heightSampler);
 // `box`: the tile, whose border the clipped outlines run along; `ways`: what may cross;
 // `crossed`: told of each crossing and the way's direction there (for the checks).
-export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygons, height: HeightAt, [x0, y0, x1, y1]: Bounds, ways: Crosser[],
+export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygons, height: HeightAt, box: Bounds, ways: Crosser[],
   crossed: ((way: Crosser, x: number, y: number, drop: number, dx: number, dy: number) => void) | null = null, stairs?: StairPortal[]): StepEdge[] {
   const sides = stepSides(steps, mapWater);
   if (!sides) return [];
-  const cut = (a: Point2, b: Point2) => ([[0, x0], [0, x1], [1, y0], [1, y1]] as [0 | 1, number][]).some(([k, v]) => Math.abs(a[k] - v) < 0.05 && Math.abs(b[k] - v) < 0.05);
   const found: StepEdge[] = [];
   const openings = ways.flatMap(w => w.landing ? [w.landing] : []);
   for (const [o, rings] of sides.outlines.entries()) {
+    const measured = sides.measured?.has(rings);
     for (const ring of rings) {
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
-        if (len < 1e-6 || cut(a, b)) continue;
+        if (len < 1e-6 || tileCut(a, b, box, measured)) continue;
         // The sides on the left of a → b and on its right, as the walls are drawn (ground.ts).
         const nx = -dy / len, ny = dx / len;
         const n = Math.max(1, Math.ceil(len / PIECE));
@@ -111,7 +137,7 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
           // A second outline can cross the panel or run centimetres
           // beside it. Read the immediate neighbours of this piece.
           const mx = (p[0] + r[0]) / 2, my = (p[1] + r[1]) / 2;
-          const face = sides.boundary(sides.owners[o], mx, my, nx, ny);
+          const face = sides.boundary(o, mx, my, nx, ny);
           if (!face) continue;
           const { left, right } = face;
           const pl = height(p[0], p[1], left), pr = height(p[0], p[1], right), rl = height(r[0], r[1], left), rr = height(r[0], r[1], right);
@@ -147,7 +173,9 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
           if (!wet && stairs?.some(s => throughStairOpening(s, ...p, Math.max(pl, pr)) ||
             throughStairOpening(s, ...r, Math.max(rl, rr)))) continue;
           if (open) continue;
-          found.push({ a: p, b: r, nx: nx * up, ny: ny * up, ha: Math.max(pl, pr), hb: Math.max(rl, rr), drop: Math.abs(drop), wet, parapet: !wet || Math.abs(drop) >= PARAPET_WATER, ...(railing ? {railing} : {}), first: false, last: false });
+          found.push({ a: p, b: r, nx: nx * up, ny: ny * up, ha: Math.max(pl, pr), hb: Math.max(rl, rr),
+            drop: Math.abs(drop), wet, parapet: !wet || Math.abs(drop) >= PARAPET_WATER,
+            ...(railing ? { railing } : {}), ...(measured ? { measured } : {}), first: false, last: false });
         }
       }
     }
@@ -198,6 +226,24 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
 // from the edge, so a car stops with its wheels on the ground.
 export function stampEdges(edges: StepEdge[], cells: Uint8Array, w: number, h: number, px: (x: number, y: number) => [number, number]) {
   for (const e of edges) {
+    if (e.measured) {
+      // On a surveyed pavement, stamping every cell touched by a half
+      // metre buffer can block a walker a full metre inland. Test the
+      // centres instead. Half a cell diagonal still covers every cell
+      // crossed by the face, including a corner of a diagonal wall.
+      const [x, y] = px(...e.a), [u, v] = px(...e.b), dx = u - x, dy = v - y;
+      const length2 = dx * dx + dy * dy;
+      const scale = Math.sqrt(length2) / Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+      const r = Math.max(Math.SQRT1_2, PARAPET_W * scale);
+      for (let j = Math.max(0, Math.floor(Math.min(y, v) - r)); j < h && j <= Math.max(y, v) + r; j++) {
+        for (let i = Math.max(0, Math.floor(Math.min(x, u) - r)); i < w && i <= Math.max(x, u) + r; i++) {
+          const a = i + .5 - x, b = j + .5 - y;
+          const t = Math.max(0, Math.min(1, (a * dx + b * dy) / length2));
+          if ((a - t * dx) ** 2 + (b - t * dy) ** 2 <= r * r) cells[j * w + i] = 255;
+        }
+      }
+      continue;
+    }
     const len = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]), n = Math.max(1, Math.ceil(len / 0.25));
     for (let s = 0; s <= n; s++) {
       const x = e.a[0] + (e.b[0] - e.a[0]) * s / n, y = e.a[1] + (e.b[1] - e.a[1]) * s / n;
@@ -229,7 +275,7 @@ export function underDecks(edges: StepEdge[], decks: { on: (x: number, y: number
 
 // The parapets as the walls are drawn (wallArrays in map/buildings.ts): the outer face
 // flush with the step's wall.
-export function parapetArrays(edges: StepEdge[]) {
+export function parapetArrays(edges: StepEdge[], terrain?: (x: number, y: number) => number) {
   const { quad, finish } = wallPanels();
   let station = 0;
   for (const e of edges) {
@@ -245,12 +291,20 @@ export function parapetArrays(edges: StepEdge[]) {
     const Ai = [A[0] + ox, A[1] + oy], Bi = [B[0] + ox, B[1] + oy];
     const ha = flip ? e.hb : e.ha, hb = flip ? e.ha : e.hb;
     const a0 = ha - sink, a1 = ha + PARAPET_H, b0 = hb - sink, b1 = hb + PARAPET_H;
+    // A fitted bank may already descend beneath the inner face of
+    // the coping. Follow it down without moving the top or outer face.
+    const foot = (p: number[], base: number) => {
+      if (!terrain) return base;
+      const z = terrain(p[0], p[1]);
+      return Number.isFinite(z) ? Math.min(base, z-sink) : base;
+    };
+    const ai = foot(Ai,a0), bi = foot(Bi,b0);
     const u = flip ? station : start, v = flip ? start : station;
     quad([...A, a0], [...B, b0], [...B, b1], [...A, a1], [-e.nx, -e.ny, 0], u, v);
-    quad([...Bi, b0], [...Ai, a0], [...Ai, a1], [...Bi, b1], [e.nx, e.ny, 0], v, u);
+    quad([...Bi, bi], [...Ai, ai], [...Ai, a1], [...Bi, b1], [e.nx, e.ny, 0], v, u);
     quad([...A, a1], [...B, b1], [...Bi, b1], [...Ai, a1], [0, 0, 1], u, v, true);
-    if (flip ? e.last : e.first) quad([...Ai, a0], [...A, a0], [...A, a1], [...Ai, a1], [-e.ny, e.nx, 0], u - PARAPET_W, u);
-    if (flip ? e.first : e.last) quad([...B, b0], [...Bi, b0], [...Bi, b1], [...B, b1], [e.ny, -e.nx, 0], v, v + PARAPET_W);
+    if (flip ? e.last : e.first) quad([...Ai, ai], [...A, a0], [...A, a1], [...Ai, a1], [-e.ny, e.nx, 0], u - PARAPET_W, u);
+    if (flip ? e.first : e.last) quad([...B, b0], [...Bi, bi], [...Bi, b1], [...B, b1], [e.ny, -e.nx, 0], v, v + PARAPET_W);
   }
   return finish();
 }

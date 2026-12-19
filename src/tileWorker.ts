@@ -1,8 +1,9 @@
 import { tramIslandNoses } from './tramIslands.ts';
 import { tramStopPaint } from './tramStopPaint.ts';
-import { gradeBoxes, withMagistrala } from './magistrala.ts';
+import { gradeBoxes, withStreetProfile } from './magistrala.ts';
 import { withLandings } from './map/pathBridges.ts';
 import { withBridgeWalk } from './map/bridgeWalk.ts';
+import { stairClearance, stairWallLines } from './map/stairFit.ts';
 import { openPassages } from './map/passageOpenings.ts';
 import { passageLining } from './map/passageLining.ts';
 import { buildStreetWall, packStreetWalls } from './map/streetFacade.ts';
@@ -16,7 +17,7 @@ import { buildStreetWall, packStreetWalls } from './map/streetFacade.ts';
 //   baseLand  just the collision grid and level masks while a landmark downloads
 // Everything stands on the tile's terrain, sampled from the heights sent along.
 import * as THREE from 'three';
-import { buildBuildings, moravkovaEntrance, wallArrays } from './map/buildings.ts';
+import { buildBuildings, moravkovaEntrance, wallArrays, SURVEY_WALL_WIDTH } from './map/buildings.ts';
 import { planDetails, partArrays } from './map/roofDetails.ts';
 import type { DetailArrays, RoofSite } from './map/roofDetails.ts';
 import { iprRoofSites } from './map/iprRoofs.ts';
@@ -26,7 +27,7 @@ import { shedArrays, shedCorners } from './map/sheds.ts';
 import { treeInstances } from './map/vegetation.ts';
 import { furnitureInstances, furnitureMatrices, FURNITURE_SIZE, FLAT_FURNITURE, KNOCKABLE, POST_OWNER, TREE_OWNER, KIND, mappedSpots, treeGrates } from './map/furniture.ts';
 import { onPolygons } from './map/geo.ts';
-import { signPosts, signGeometry } from './map/signs.ts';
+import { bridgeSignSite, signPosts, signGeometry } from './map/signs.ts';
 import { directionGeometry } from './map/directions.ts';
 import { Geo, Grid, fillPolys, strokeLines } from './map/geo.ts';
 import { styleFor, facadeCoords, paintWalls, mansardCoords, finishWalls, splitWindowRows, WALL_CODES, BLANK } from './facades.ts';
@@ -100,8 +101,9 @@ function groundAt(g: HeightGrid | null) {
   const own = g.tin ? fittedHeight(tinSampler(g.tin, ref, base).sample, g.tin.fit, ref) : base;
   const profiled = withRoadProfile(withRamps(own, g.ramps, ref), g.roadProfile, ref);
   const road = withRoadSurfaces(profiled, g.roadSurfaces, ref, g.roadSurfaces ? terraceAt(g.terraces) : null);
-  const surface = withKerbs(withBridgeWalk(withMagistrala(road, g.magistrala, g.roadLevel ?? 0, ref), g.underpass, ref), g.kerbs);
-  return withTramTips(withLandings(surface, g.landings), g.tramTips);
+  const street = withStreetProfile(road, g.magistrala, g.roadLevel ?? 0, ref, g.tin?.fit?.stairs);
+  const surface = withKerbs(withBridgeWalk(street, g.underpass, ref, g.tin?.fit?.stairs), g.kerbs);
+  return withTramTips(withLandings(surface, g.landings, g.tin?.fit?.stairs), g.tramTips);
 }
 
 function roofs({ buildings, size, origin, ground, bbox, water, stops }: WorkerJobs['roofs']): BuildingArrays {
@@ -316,15 +318,21 @@ function ipr({ buffer, box: [x0, y0], absolute, ground, bbox, hide, clutter, foo
 // Walkable/drivable cells: 0 free, 255 solid, 254 free but walled in (a closed
 // courtyard). Only cells reachable from the street network (`seeds`: x, y pairs
 // along every street and path in the tile) count as free.
-function tileGrid(geo: Geo, t: WorkerJobs['baseLand']['data'], seeds: Float64Array, edges: StepEdge[], floor?: WorkerJobs['land']['landmarkFloor']) {
+function tileGrid(geo: Geo, t: WorkerJobs['baseLand']['data'], seeds: Float64Array, edges: StepEdge[],
+  onStairs: ReturnType<typeof stairClearance>, floor?: WorkerJobs['land']['landmarkFloor']) {
   const grid = new Grid(geo, RES, (ctx, s) => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     ctx.fillStyle = '#fff';
     if (t.areas.water) fillPolys(ctx, geo, t.areas.water, s);
     ctx.strokeStyle = '#fff';
+    const { normal, measured } = stairWallLines(t.walls, onStairs);
     ctx.lineWidth = 0.9 * s;
-    strokeLines(ctx, geo, t.walls.map((w) => w.pts), s);
+    strokeLines(ctx, geo, normal, s);
+    if (measured.length) {
+      ctx.lineWidth = Math.max(1, SURVEY_WALL_WIDTH * s);
+      strokeLines(ctx, geo, measured, s);
+    }
     // Bridges are open ground, unless they have levels of their own (see tiles.ts):
     // then the ground under them stays as it is (a river, or a street under a flyover).
     if (!t.levels) {
@@ -438,7 +446,8 @@ function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand
   const geo = new Geo(data);
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers, null, ground.tin?.fit?.stairPortals) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
-  return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
+  const onStairs = stairClearance(ground?.tin?.fit?.stairs);
+  return { cells: tileGrid(geo, data, seeds, edges, onStairs).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
 
 function land({ data, seeds, ground, bridges, levelHeights, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
@@ -453,7 +462,9 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     }
     return r;
   };
-  const trees = treeInstances(geo, hAt, room);
+  const onStairs = stairClearance(ground?.tin?.fit?.stairs);
+  const trees = treeInstances(geo, hAt, room, onStairs);
+  if (onStairs) data.trees = data.trees.filter(([x,y]) => !onStairs(x,y));
   const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers, null, ground.tin?.fit?.stairPortals) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   // (No parapet up through a low deck over a step: underDecks.)
@@ -461,7 +472,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     const g = levelHeights?.[i];
     return s.level > 0 && g?.level === s.level ? [{ on: onPolygons(s.polys), at: groundAt(g.heights) }] : [];
   }) : [];
-  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls, !!ground?.tin?.fit?.roadGrades), parapetArrays(underDecks(edges, overSteps)));
+  const walls = joinWalls(wallArrays(data, hAt, replacedCityWalls, landmarkFloor?.replacedWalls, !!ground?.tin?.fit?.roadGrades), parapetArrays(underDecks(edges, overSteps), ground?.tin?.fit?.roadGrades ? hAt : undefined));
   // Prague's railings and chains among the fences, and railings beside the zebras (map/railingPlaces.ts).
   const onLevel = new Map<number, (x: number, y: number) => number>();
   const levelAt = (level: number) => {
@@ -494,7 +505,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   const onRoad = onPolygons([...(data.roads.road || []), ...(data.roads.sett || []), ...(data.roads.dirt || [])]);
   const fences = fenceArrays({ fences: railings, onRoad }, hAt, levelAt, crossing, edges);
   const sheds = shedArrays(data.sheds, hAt);
-  const grid = tileGrid(geo, data, seeds, edges, landmarkFloor);
+  const grid = tileGrid(geo, data, seeds, edges, onStairs, landmarkFloor);
   const furniture = ground && data.furnitureEnabled ? furnitureInstances(new Geo({ ...data, buildings: data.furnitureBuildings }), trees, hAt) : { matrices: furnitureMatrices([]), spots: [] };
   // OSM's bins, bike stands, parking machines, bollards, post boxes and the rest where it
   // maps them (mappedFurniture.ts), each square to its street, and the tree grates. (The
@@ -529,13 +540,17 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   let signs: LandResult['signs'] = null, directions: LandResult['directions'] = null;
   // (Each post: the ground it stands on, which mesh (0 the signs, 1 the direction plates)
   // and which part of it it holds up, -1 a gantry's, that can't be knocked over.)
-  const posts: { x: number; y: number; z: number; mesh: number; part: number }[] = [];
+  const posts: { x: number; y: number; z: number; mesh: number; part: number; deck?: number }[] = [];
   if (ground && (data.signs?.points.length || data.directions?.length)) {
     const inside = onPolygons(data.buildings.map(b => b.rings));
     if (data.signs?.points.length) {
-      const standing = signPosts(data.signs.points, data.signs.names, onRoad, inside, hAt);
+      const onBridge = fit?.roadGrades && bridgeSignSite(data.roadEdges, structures.flatMap(s => {
+        const at = s.level > 0 && levelAt(s.level);
+        return at ? [{ level: s.level, on: onPolygons(s.polys), at }] : [];
+      }), hAt);
+      const standing = signPosts(data.signs.points, data.signs.names, onRoad, inside, hAt, onBridge);
       signs = signGeometry(standing, data.signs.names, data.signs.cols);
-      standing.forEach((p, i) => { if (!p.wall) posts.push({ x: p.x, y: p.y, z: p.z, mesh: 0, part: i }); });
+      standing.forEach((p, i) => { if (!p.wall) posts.push({ x: p.x, y: p.y, z: p.z, mesh: 0, part: i, deck: p.deck }); });
     }
     if (data.directions?.length) {
       directions = directionGeometry(data.directions, onRoad, inside, hAt);
@@ -560,7 +575,9 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     }
     return [{ x: p.x, y: p.y, angle: p.angle, size: p.size ?? FURNITURE_SIZE[p.kind], spot: KNOCKABLE.has(p.kind) ? spot : -1 }];
   }),
-    ...posts.map((p, k) => ({ x: p.x, y: p.y, angle: 0, size: [0.06, 0.06] as const, spot: p.part >= 0 ? POST_OWNER + k : -1 }))];
+    // A post on a deck still participates in height-aware post collisions.
+    // Keep its index, but never stamp it into the street underneath.
+    ...posts.flatMap((p, k) => p.deck ? [] : [{ x: p.x, y: p.y, angle: 0, size: [0.06, 0.06] as const, spot: p.part >= 0 ? POST_OWNER + k : -1 }])];
   const signPostList = new Float32Array(posts.flatMap(p => [p.x, p.y, p.z, p.mesh, p.part]));
   // The cells only knockable pieces made solid: cell → [what the cell was, the spots…].
   const looseCells = new Map<number, number[]>(), fixed = new Set<number>();
@@ -647,7 +664,7 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
           ...opts, height: ground ? groundAt({ ...ground, kerbs: null }) : null, kerbs: ground?.kerbs, roadProfile: ground?.roadProfile, fine: ground?.tin ? opts.fine ?? 2 : undefined,
           roadSurfaceBoxes: boxes.length ? boxes : undefined, tin: ground?.tin,
           steps: ground?.labels || ground?.tin?.fit?.banks ? ground.terraces ?? [] : null,
-          levels: levels ? levels.map((l) => ({ level: l.level, kind: l.kind, polys: l.polys, deckSurface: l.deckSurface, roads: l.roads, height: groundAt(l.heights) })) : null,
+          levels: levels ? levels.map((l) => ({ level: l.level, kind: l.kind, polys: l.polys, deckSurface: l.deckSurface, roads: l.roads, flight: l.ramps?.find(r => r.stairTo), height: groundAt(l.heights) })) : null,
         });
         result.ms = performance.now() - started;
         result.triangles = { ground: 0, walls: 0 };

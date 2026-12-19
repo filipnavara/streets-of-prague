@@ -45,6 +45,38 @@ class TinLandings(unittest.TestCase):
             np.testing.assert_allclose(lines[:, 2:4], [[202, 202], [200, 204]])
             np.testing.assert_allclose(new[-1], ground(gx, 0))
 
+    def test_stair_shoulders_preserve_the_upper_walk_and_the_lower_landing(self):
+        steps = [(LineString([(0, 0), (12, 0)]), 3)]
+
+        def scan(x, y):
+            return np.where(y < -1, 200., np.where(y > 1, 204., 200. + x / 3))
+
+        def ground(x, y):
+            return np.where(x < 6, 200., 204.)
+
+        for start in [0, 6]:
+            gx, gy = np.arange(start, start + 7), np.arange(-3, 4)
+            new = ground(*np.meshgrid(gx, gy))
+            new[1], new[5] = 199., 205.
+            lines = np.array([[6., -2, 200, 199, 0, 2], [6., 0, 200, 204, 0, 2],
+                              [6., 2, 205, 204, 0, 2]])
+            fit_walks(new, lines, gx, gy, steps, scan, ground, np.zeros_like(new, bool))
+            at = 6 - start
+            np.testing.assert_allclose(new[1:6, at], [200, 202, 202, 202, 204])
+            np.testing.assert_allclose(lines[:, 2:4], [[200, 200], [202, 202], [204, 204]])
+
+    def test_a_partial_side_scan_leaves_the_original_blend_and_water_intact(self):
+        steps = [(LineString([(0, 0), (12, 0)]), 3)]
+        gx, gy = np.arange(13), np.arange(-3, 4)
+        new = np.full((7, 13), 200.)
+        water = np.zeros_like(new, bool)
+        water[1] = True
+        fit_walks(new, np.empty((0, 6)), gx, gy, steps,
+                  lambda x, y: np.where(y == 0, 200. + x / 3, np.nan),
+                  lambda x, y: x * 0. + 200, water)
+        np.testing.assert_allclose(new[[1, 3, 5, 6], 6], [200, 202, 202, 200 + 2 / 3])
+        self.assertTrue(np.isfinite(new).all())
+
     def test_a_vertical_scan_face_is_not_a_stair_profile(self):
         stairs = [(LineString([(0, 0), (12, 0)]), 3)]
         new = np.full((5, 13), 200.)

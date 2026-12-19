@@ -287,6 +287,15 @@ export function tunnelInterior(
           Math.min(Math.abs(mx - box[0]), Math.abs(mx - box[2]), Math.abs(my - box[1]), Math.abs(my - box[3])) < .02
         ) continue;
         const dx = (b[0] - a[0]) / len, dy = (b[1] - a[1]) / len;
+        // Tile clipping can leave only the outer half of the portal
+        // edge here. Test the surveyed opening even if its centreline
+        // lives in the neighbouring tile.
+        if (caps?.some(({start, end, half}) => {
+          const u = end[0] - start[0], v = end[1] - start[1], length = Math.hypot(u, v);
+          const x = mx - start[0], y = my - start[1];
+          return Math.abs(dx*u + dy*v) < .42*length && Math.abs(x*u + y*v) < 3*length &&
+            Math.abs(x*v - y*u) < half*length;
+        })) continue;
         // No end wall across the way out: a wall across the passage's middle line. Not the
         // sides of a notch in the floor's outline where a side gallery joins (Žižkovský
         // tunel), which lie off to the side: leaving them out showed the outer wall behind
@@ -320,6 +329,40 @@ export function tunnelInterior(
           first = next;
         }
       }
+    }
+  }
+  // Adjacent road bores can share a single floor polygon. Its perimeter
+  // has no inner wall, and the clipped roof can stop at the adjacent
+  // headwall. Back the opening with a continuous lining on the cap axis.
+  for (const {start, end, half} of caps ?? []) {
+    // Every intersected tile cuts its own terrain. Emit the seamless
+    // backing only once in the tile containing the mouth.
+    if (start[0] < box[0] || start[0] >= box[2] || start[1] < box[1] || start[1] >= box[3]) continue;
+    const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    if (length < .1) continue;
+    const dx = (end[0] - start[0]) / length, dy = (end[1] - start[1]) / length;
+    const count = Math.ceil(length / 2);
+    const top = tunnelClearance(half * 2, .5) + .08;
+    // Keep the finish just inside the concrete retaining panels.
+    const inset = half - .08;
+    for (let i = 0; i <= count; i++) {
+      const d = length * i / count, x = start[0] + d * dx, y = start[1] + d * dy;
+      const h = floorAt(x, y);
+      const a = walls.position.length / 3, b = roof.position.length / 3;
+      for (const side of [-1, 1]) {
+        const u = x + side * inset * dy, v = y - side * inset * dx;
+        for (const z of [-.15, top + .04]) {
+          walls.position.push(u, h + z, -v);
+          walls.normal.push(-side * dy, 0, -side * dx);
+          walls.uv.push(d / 4.8, (z + .15) / 5.15);
+        }
+        roof.position.push(u, h + top, -v);
+        roof.normal.push(0, -1, 0);
+        roof.uv.push(d / 6.4, (side + 1) / 2);
+      }
+      if (!i) continue;
+      walls.index.push(a-4,a,a+1, a-4,a+1,a-3, a-2,a-1,a+3, a-2,a+3,a+2);
+      roof.index.push(b-2,b,b+1, b-2,b+1,b-1);
     }
   }
   return { roof: result(roof), walls: result(walls) };

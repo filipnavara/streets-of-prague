@@ -55,6 +55,21 @@ function edgeHeight(edges,y) {
   return e[2]+(e[3]-e[2])*(y-e[0])/(e[1]-e[0]);
 }
 
+test('a sliver at a three-way meeting point cannot cancel a neighbouring boundary twice',()=>{
+  // Two nearly parallel cuts hit the same triangle edge within one
+  // rounding cell. All vertex orders should cover the same area.
+  const a=[-5.62,-5.68], joint=[0,0], b=[5.63,5.69];
+  const polys=[[[a,joint,b,[-3,3]]],[[joint,[2.32,-2.29],b]]];
+  const [left,right]=polys.map(p=>onPolygons([p]));
+  const at=(x,y)=>left(x,y)?1:right(x,y)?2:0;
+  const pos=[.215859375,0,.232109375, .46,0,-.01203125, -.02828125,0,-.01203125];
+  for (const idx of [[0,1,2],[1,2,0],[2,0,1],[0,2,1],[2,1,0],[1,0,2]]) {
+    const sign=idx[1]===(idx[0]+1)%3?1:-1;
+    const areas=validate(cut(polys,at,{pos,idx}),at,polys,.244140625**2,sign);
+    assert.equal(areas.size,3);
+  }
+});
+
 test('narrow enclosed terrace is cut even with every original corner on plain ground',()=>{
   const polys=[[rect(1.1,1.1,1.4,6)]],on=onPolygons(polys),at=(x,y)=>on(x,y)?2:0;
   const areas=validate(cut(polys,at),at,polys);

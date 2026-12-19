@@ -87,9 +87,15 @@ interface RoadCut {
 
 interface Tile {
   corridorWalls?: Station[][];
+  quayWalks?: Ramp[];
+  tunnelRoofs?: Ramp[];
+  tunnelLandings?: Ramp[];
   corridorPaint?: { replaced: [string, string][]; lines: Point2[][]; arrowAxes?: Record<string, import('./laneMiddle.ts').Carriageway> };
   flights?: SurveyedStair[];
+  stairFits?: StairFit[];
+  stairHalo?: StairFit[]; // walking surface owned by another tile
   roadGrades?: StreetGrade[];
+  railGradesV2?: StreetGrade[];
   roadCut?: RoadCut;
   tunnelCaps?: { level: number; start: Point2; end: Point2; half: number }[];
   areas?: Record<string, Terrace['polys'] | undefined>;
@@ -100,7 +106,24 @@ interface Tile {
   structures?: { kind: string; level?: number; ramps?: Ramp[]; polys?: Terrace['polys'] }[];
   walls?: { kind: string; pts: Point2[] }[];
 }
-interface Station { graded?: boolean; forkTip?: boolean; x: number; y: number; lo: number; hi: number; joined?: boolean; back?: Point2; shoulder?: { label: number; grade: number; depth: number } }
+interface Station {
+  // Fraction of a surveyed waterside wall carried through the end blend.
+  shelf?: number;
+  cut?: Terrace['polys']; // tile-local outline on the first shared station
+  // Distance available on the lower bench before the next obstacle.
+  foot?: number;
+  // The pavement below can meet the old slope later than the rim.
+  lowerBlend?: number;
+  graded?: boolean;
+  forkTip?: boolean;
+  x: number;
+  y: number;
+  lo: number;
+  hi: number;
+  joined?: boolean;
+  back?: Point2;
+  shoulder?: { label: number; grade: number; depth: number };
+}
 interface Banks { terrace: Terrace; runs: Station[][] }
 
 // Surveyed wall brackets are near the wall in plan. Mount them on its
@@ -657,7 +680,7 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
         if (
           !tile.roadGrades.some(
             (g) =>
-              g[10] !== undefined &&
+              g[10] != null &&
               g[10] >= 0 &&
               main.pts.some((p, i) => i && segDist(g[2], g[3], main.pts[i - 1], p) < 0.1) &&
               run.some((p) => Math.hypot(p.x - g[2], p.y - g[3]) < half + 2)
@@ -680,6 +703,51 @@ export function gradedForks(tile: Tile, box: TinMesh['box'], read: Read, ref: nu
   }
 }
 
+// A contour drawn down the middle of a steep slope can continue well
+// past the last surveyed railing. Keep the continuation. Where both
+// floors agree, meet the crest at its last cross section instead of
+// leaving two parallel walls with a narrow strip of high ground between.
+function meetCrest(run: Station[], wall: Station[]): Station[] {
+  const agrees = (p: Station, q: Station) => Math.abs(p.hi - q.hi) < .4 && Math.abs(p.lo - q.lo) < .4;
+  const covered = (p: Station) => wall.some(q => q.shelf === 1 && agrees(p, q) && Math.hypot(p.x-q.x, p.y-q.y) < REACH);
+  if (!run.length || (!covered(run[0]) && !covered(run.at(-1)!))) return run;
+  if (run.every(covered)) return [];
+  for (const direction of [1, -1]) {
+    const line = direction === 1 ? run : [...run].reverse();
+    if (!covered(line[0])) continue;
+    for (const end of [wall, [...wall].reverse()]) {
+      const tip = end[0];
+      if (!tip.back) continue;
+      const len = Math.hypot(tip.back[0] - tip.x, tip.back[1] - tip.y);
+      const nx = (tip.back[0] - tip.x) / len, ny = (tip.back[1] - tip.y) / len;
+      const along = (p: Station) => direction * ((p.x - tip.x) * ny - (p.y - tip.y) * nx);
+      if (along(end[1]) >= 0 || along(line[0]) > -2) continue;
+      const i = line.findIndex(p => along(p) > .5);
+      if (i < 2 || line.length-i < 4 || !line.slice(0, i-1).every(covered)) continue;
+      const part = line.slice(i, i+4);
+      const offset = (p: Station) => (p.x-tip.x)*nx + (p.y-tip.y)*ny;
+      if (part.some((p, j) => !agrees(p, tip) || Math.abs(offset(p)) > REACH ||
+          along(p)-along(line[i+j-1]) < .85)) continue;
+      // The end fade protects a free end. This one now meets the
+      // matching high and low surfaces of its neighbour.
+      for (const q of end) {
+        if (q.shelf === 1) break;
+        q.shelf = 1;
+      }
+      tip.joined = true;
+      const rest: Station[] = [{ x: tip.x, y: tip.y, hi: tip.hi, lo: tip.lo, joined: true,
+        back: [tip.x + 2*nx, tip.y + 2*ny] }];
+      for (const p of line.slice(i)) {
+        const w = Math.max(0, 1-Math.hypot(p.x-tip.x, p.y-tip.y)/5);
+        const d = w * w * (3 - 2*w) * offset(p);
+        rest.push({ ...p, x: p.x-d*nx, y: p.y-d*ny });
+      }
+      return direction === 1 ? rest : rest.reverse();
+    }
+  }
+  return run;
+}
+
 function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: ReturnType<typeof bankGrid>, mouths: Portal[] = [], grade?: RoadGrade, seams?: Underpass[], cuts: BoxPass[] = [], levels?: Float32Array[]) {
   if (!tile.drive?.length) return;
   const steep = steepGround(mesh);
@@ -690,6 +758,7 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
   const id = Math.max(1, ...(tile.terraces ?? []).map(t => t.label)) + 1;
   if (id > 255) return;
   const banks: Banks = { terrace: { label: id, polys: [] }, runs: [] };
+  const crests = tile.corridorWalls?.filter(r => r[0].shelf !== undefined);
   // Where a survey smears both sides right across the carriageway, the
   // mapped walls and road together are a better guide than the contours.
   for (const p of mouths) banks.runs.push(...straightCutting(tile, mesh.box, p, sample, ref, beside, levels));
@@ -729,7 +798,10 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
         // The contour stops short of an existing portal. Where both
         // shoulders continue to it, carry the sides right up to the face.
         for (const mouth of mouths) if (!mouth.cut) joinPortal(run, mouth, sample, ref, beside);
-        banks.runs.push(run);
+        // The middle of a triangulated slope can yield a second contour
+        // parallel to the surveyed crest.
+        if (crests) for (const wall of crests) run = meetCrest(run, wall);
+        if (run.length) banks.runs.push(run);
       }
       run = [];
     };
@@ -792,22 +864,27 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
 // The outline is a closed strip on the upper side. At the back the two
 // sides already read the same ground. At the ends the foot blends back
 // into the original slope and the top returns into the bank.
-function withBanks(raw: Read, banks: Banks | undefined, ref: number, overlay = false): Read {
+function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?: Read): Read {
   if (!banks) return raw;
   const { terrace, runs } = banks;
   const high = onPolygons(terrace.polys);
-  interface Segment { a: Station; b: Station; dx: number; dy: number; length2: number; start: number; end: number }
+  interface Segment { a: Station; b: Station; dx: number; dy: number; length2: number; start: number; end: number; left: number; right: number }
+  // The cut continues 25 cm past the blend. The width can vary along
+  // a surveyed upper pavement as it approaches a second wall or road.
+  const reachAt = (p: Station) => p.shelf === undefined ? REACH : p.back
+    ? Math.max(3.2, Math.hypot(p.back[0] - p.x, p.back[1] - p.y) - .25) : 3.2;
   const cells = new Map<number, Segment[]>();
   const key = (i: number, j: number) => i * 65536 + j;
   const cell = (x: number) => Math.floor(x / 4);
   for (const run of runs) for (let i = 1; i < run.length; i++) {
     const a = run[i - 1], b = run[i], dx = b.x - a.x, dy = b.y - a.y;
     const seg = {
-      a, b, dx, dy, length2: dx * dx + dy * dy,
+      a, b, dx, dy, length2: dx * dx + dy * dy, left: reachAt(a), right: reachAt(b),
       start: run[0].joined ? Infinity : i - 1, end: run.at(-1)!.joined ? Infinity : run.length - i
     };
-    for (let j = cell(Math.min(a.y, b.y) - REACH); j <= cell(Math.max(a.y, b.y) + REACH); j++) {
-      for (let k = cell(Math.min(a.x, b.x) - REACH); k <= cell(Math.max(a.x, b.x) + REACH); k++) {
+    const reach = Math.max(seg.left, seg.right, a.foot ?? 0, b.foot ?? 0);
+    for (let j = cell(Math.min(a.y, b.y) - reach); j <= cell(Math.max(a.y, b.y) + reach); j++) {
+      for (let k = cell(Math.min(a.x, b.x) - reach); k <= cell(Math.max(a.x, b.x) + reach); k++) {
         const id = key(k, j);
         if (!cells.has(id)) cells.set(id, []);
         cells.get(id)!.push(seg);
@@ -818,21 +895,35 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number, overlay = f
     const raised = side === terrace.label;
     // The final road-wall pass shares its label with unrelated terraces.
     // Forward their explicit high side through the original bank sampler.
-    const h = raw(x, y, raised && !overlay ? 0 : side);
-    if (!raised && side !== 0 && side !== false) return h;
+    const h = raw(x, y, raised && !beforeRoad ? 0 : side);
+    const other = !raised && side !== 0 && side !== false;
+    if (other && (!terrace.priorityCuts || side === true || side === WATER)) return h;
     const list = cells.get(key(cell(x), cell(y)));
     if (!list) return h;
-    let dist2 = REACH * REACH, nearest: Segment | undefined, t = 0;
+    let dist2 = Infinity, nearest: Segment | undefined, t = 0;
     for (const seg of list) {
       const px = x - seg.a.x, py = y - seg.a.y;
-      const u = Math.max(0, Math.min(1, (px * seg.dx + py * seg.dy) / seg.length2));
+      const projection = (px * seg.dx + py * seg.dy) / seg.length2;
+      const u = Math.max(0, Math.min(1, projection));
       const d = (px - u * seg.dx) ** 2 + (py - u * seg.dy) ** 2;
-      if (d < dist2) { dist2 = d; nearest = seg; t = u; }
+      const reach = seg.left + (seg.right - seg.left) * u;
+      if (d >= dist2) continue;
+      if (d >= reach * reach) {
+        // A wide lower promenade never extends the upper cut or wraps
+        // around the end of the retaining wall.
+        const { a, b } = seg;
+        if (!a.back || !a.foot || !b.foot || raised || (seg.start === 0 && projection < 0) || (seg.end === 1 && projection > 1) ||
+            d >= (a.foot + (b.foot - a.foot) * u) ** 2 ||
+            px * (a.back[0] - a.x) + py * (a.back[1] - a.y) >= 0) continue;
+      }
+      dist2 = d; nearest = seg; t = u;
     }
     if (!nearest) return h;
     const { a, b, start, end } = nearest;
+    if (other && a.shelf === undefined) return h;
     // Do not project the last cross section past the tunnel face. A road
     // continuing along the roof there belongs to the original ground.
+    let sharedTop = false;
     if (a.joined || b.joined) {
       // A slanting approach ends on the actual return of the wall,
       // not on the perpendicular to the last metre of the approach.
@@ -840,16 +931,58 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number, overlay = f
         const u = x - p.x, v = y - p.y;
         if (!p.back) return sign * (u * nearest.dx + v * nearest.dy) < -1e-6;
         const dx = p.back[0] - p.x, dy = p.back[1] - p.y;
-        const along = sign * (u * dy - v * dx);
-        // On the return itself the unlabelled side is the ground
-        // behind the corner. Only the very tip reaches the street.
-        return along < -1e-6 || (!raised && along < 1e-6 && u * dx + v * dy > 1e-6);
+        // Survey lines may be digitised in either direction. Orient
+        // the end cut towards the rest of this particular segment.
+        const orientation = p.shelf !== undefined && nearest.dx * dy < nearest.dy * dx ? -1 : 1;
+        const along = orientation * sign * (u * dy - v * dx);
+        // The two upper polygons share this return. The polygon test
+        // can put the edge outside both, leaving a one-point hole.
+        if (along < -1e-6) return true;
+        if (along < 1e-6 && u * dx + v * dy > 1e-6 && !raised) {
+          if (side !== false || p.shelf === undefined) return true;
+          sharedTop = true;
+        }
+        return false;
       };
       if ((a.joined && outside(a, 1)) || (b.joined && outside(b, -1))) return h;
     }
-    const s = raised || (side === false && high(x, y)) ? 'hi' : 'lo';
+    const s = raised || sharedTop || (side === false && high(x, y)) ? 'hi' : 'lo';
     const target = a[s] + (b[s] - a[s]) * t - ref;
     const d = Math.sqrt(dist2);
+    if (a.shelf !== undefined && b.shelf !== undefined) {
+      const foot = (a.foot ?? 1) * (1 - t) + (b.foot ?? 1) * t;
+      // On the inside of a bend the back of the polygon can be
+      // closer than the straight cut. It is still the upper pavement.
+      if (s === 'lo' && d > .25 && a.back && b.back) {
+        const px = x - a.x - t * nearest.dx, py = y - a.y - t * nearest.dy;
+        const dx = (a.back[0] - a.x) * (1 - t) + (b.back[0] - b.x) * t;
+        const dy = (a.back[1] - a.y) * (1 - t) + (b.back[1] - b.y) * t;
+        if (px * dx + py * dy > 0) return h;
+      }
+      const reach = nearest.left + (nearest.right - nearest.left) * t;
+      const across = s === 'hi' ? (reach - d) / Math.min(1.9, reach * .36) : (foot - d) / Math.min(1, .65 * foot);
+      const startBlend = s === 'lo' ? a.lowerBlend ?? a.shelf : a.shelf;
+      const endBlend = s === 'lo' ? b.lowerBlend ?? b.shelf : b.shelf;
+      const weight = Math.max(0, Math.min(across, startBlend + (endBlend - startBlend) * t));
+      let base = h;
+      if (beforeRoad && s === 'hi' && weight < 1 && h < target - .25) {
+        // The end cap tapers into the pavement. If the road below has
+        // spread across the wall, use the bank from before that blend.
+        const top = beforeRoad(x, y, side);
+        const support = Math.max(0, Math.min(1, across, (top - h) / .6, (1.2 - Math.abs(top - target)) / .5));
+        base += (top - h) * support * support * (3 - 2 * support);
+      }
+      if (s === 'hi' && d < .25 && weight < 1 && base < target - .8 && a.back && b.back) {
+        // The new label does not exist in the source TIN. Right on a
+        // shared breakline it may return the foot, folding the end cap
+        // down across the pavement. Check the original top just inland.
+        const u = a.back[0] - a.x, v = a.back[1] - a.y;
+        const scale = .25 / Math.hypot(u, v);
+        const top = raw(x + u * scale, y + v * scale);
+        if (Math.abs(top - target) < .5) base = top;
+      }
+      return base + (target - base) * weight * weight * (3 - 2 * weight);
+    }
     const along = a.graded ? Math.min(start + t, end - t) / (s === 'lo' ? 3.5 : 7)
       : s === 'hi' ? 1 : Math.min(start + t, end - t) / 2;
     const blend = Math.min(1, (REACH - d) / .6, along);
@@ -1163,12 +1296,16 @@ export interface TerrainFit {
   stairPortals?: import('./map/stairPortal.ts').StairPortal[];
   stairs?: StairFit[];
   roadGrades?: StreetGrade[];
+  railGradesV2?: StreetGrade[];
   deckFootprints?: Terrace['polys'];
+  groundPaths?: Terrace['polys'];
+  carriageways?: Terrace['polys'];
   roadCut?: RoadCut;
   railEnds?: ReturnType<typeof railEnds>;
   railBed?: ReturnType<typeof railBed>;
   cutting?: Terrace;
   joints?: RoadJoint[]; floors?: Ramp[];
+  surfacePaths?: Ramp[];
   banks?: Banks; portals: Portal[]; ramps: Approach[]; grade?: RoadGrade;
   tramJoints?: TramJoint[]; deckJoints?: Joint[]; slabCaps?: Ramp[]; sections?: RoadSection[]; box?: TinMesh['box']; flyover?: Flyover; pair?: ApproachPair; landings?: Landing[]; seams?: Underpass[]; boxes?: BoxPass[];
 }
@@ -1261,6 +1398,9 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   const cuts = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
     ? openCuttings(tile.drive, [...(tile.walk ?? []), ...(tile.rails ?? [])], tile.structures, levels,
       mesh.box, sample, ref, tile.areas?.water) : [];
+  // Joining a contour can change the end blend. Keep tile inputs reusable.
+  if (tile.corridorWalls?.some(r => r[0].shelf !== undefined))
+    tile = { ...tile, corridorWalls: tile.corridorWalls.map(r => r[0].shelf !== undefined ? r.map(p => ({ ...p })) : r) };
   let banks = inferBanks(mesh, tile, sample, ref, grid, mouths, grade, seams, cuts, levels);
   const boxes = wallLabel <= 255 && levels?.length && tile.drive && tile.structures
     ? boxPasses(tile.drive, tile.structures, levels, mesh.box, sample, ref) : [];
@@ -1282,7 +1422,12 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (wallLabel <= 255) for (const run of tile.corridorWalls ?? []) {
     banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };
     const face = run.map(({x, y}): Point2 => [x, y]);
-    banks.terrace.polys.push([[...face, ...run.map(p => p.back!).reverse()]]);
+    const outline = [[...face, ...run.map(p => p.back!).reverse()]];
+    if (run[0].shelf !== undefined) {
+      const cuts = run[0].cut ?? [outline];
+      banks.terrace.polys.unshift(...cuts);
+      banks.terrace.priorityCuts = (banks.terrace.priorityCuts ?? 0) + cuts.length;
+    } else banks.terrace.polys.push(outline);
     banks.runs.push(run);
   }
   const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
@@ -1295,27 +1440,72 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.rails?.length && !tile.structures?.length) fit.railBed = railBed(tile.rails, mesh.box, sample, ref, tile.drive);
   if (tile.drive?.length) fit.sections = roadSections(tile, mesh.box, approachGround(sample, fit, ref), ref, lattice);
   if (tile.corridorPaint) fit.corridorPaint = tile.corridorPaint;
+  if (tile.quayWalks || tile.tunnelRoofs || tile.tunnelLandings)
+    fit.surfacePaths = [...(tile.quayWalks ?? []), ...(tile.tunnelRoofs ?? []), ...(tile.tunnelLandings ?? [])];
   if (tile.tunnelCaps) fit.tunnelCaps = tile.tunnelCaps;
   if (tile.roadCut) fit.roadCut = tile.roadCut;
+  if (tile.railGradesV2) fit.railGradesV2 = tile.railGradesV2;
   if (tile.roadGrades) {
     fit.roadGrades = tile.roadGrades;
     const decks = tile.structures?.flatMap(s => s.kind === 'bridge' ? s.polys ?? [] : []);
     if (decks?.length) fit.deckFootprints = decks;
+    if (tile.roadGrades.some(p => p[14])) {
+      // These are ground polygons. A bridge may continue over a path
+      // even where its surveyed footprint stops, or above a rising road.
+      const paths = ['path', 'pavement', 'pavement_asphalt'].flatMap(k => tile.roads?.[k] ?? []);
+      if (paths.length) {
+        fit.groundPaths = paths;
+        // A crossing is painted as a path over the road. It cannot
+        // identify the floor under an abutment on its own.
+        fit.carriageways = tile.roads?.road;
+      }
+    }
   }
   if (levels?.length && tile.drive && tile.structures)
     landings.unshift(...bridgeShoulders(tile.drive, tile.structures, levels, mesh.box, fittedHeight(sample, fit, ref), ref, tile.walk, tile.deckRails, tile.rails));
+  const surveyed = [...(tile.stairFits ?? []), ...(tile.stairHalo ?? [])];
   if (tile.flights?.length && tile.walk?.length) {
     const blocked = onPolygons([...(tile.roads?.road ?? []), ...(tile.roads?.sett ?? []), ...(tile.areas?.water ?? [])]);
     const paved = onPolygons([...(tile.roads?.path ?? []), ...(tile.roads?.pavement ?? []), ...(tile.roads?.pavement_asphalt ?? [])]);
-    const stairs = fitStairs(tile.flights, tile.walk, mesh.box, fittedHeight(sample, fit, ref), ref, blocked, paved);
-    if (stairs.length) fit.stairs = stairs;
+    const fallback = fitStairs(tile.flights, tile.walk, mesh.box, fittedHeight(sample, fit, ref), ref, blocked, paved);
+    for (const f of fallback) if (!surveyed.some(g => g.index === f.index)) surveyed.push(f);
   }
+  if (surveyed.length) fit.stairs = surveyed;
   if (wallLabel < 255 && tile.structures?.some(s => s.kind === 'tunnel'))
     fit.cutting = vinohradyCutting(mesh.box, wallLabel + 1);
   return fit;
 }
 
 const fade = (t: number) => 1 - t * t * (3 - 2 * t);
+
+// Mark the fitted paths and measured crests at most two metres apart.
+// Both the visible ground and its depth mask need the same refinement.
+export function quayPoints(fit?: TerrainFit): Point2[] {
+  const points: Point2[] = [];
+  for (const r of fit?.surfacePaths ?? []) for (let i = 1; i < r.pts.length; i++) {
+    const [x, y] = r.pts[i - 1], [u, v] = r.pts[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(u - x, v - y) / 2));
+    for (let j = i === 1 ? 0 : 1; j <= n; j++) points.push([x + (u - x) * j / n, y + (v - y) * j / n]);
+  }
+  if (fit?.banks?.terrace.priorityCuts) for (const run of fit.banks.runs) {
+    if (run[0].shelf === undefined) continue;
+    for (let j = 0; j < run.length; j += 4) {
+      const {x, y, back, foot} = run[j];
+      points.push([x, y]);
+      if (back && Math.hypot(back[0] - x, back[1] - y) > 3.5)
+        points.push([(x + back[0]) / 2, (y + back[1]) / 2]);
+      if (back && foot && foot > 3.5) {
+        const k = foot / (2 * Math.hypot(back[0] - x, back[1] - y));
+        points.push([x - k * (back[0] - x), y - k * (back[1] - y)]);
+      }
+    }
+  }
+  return points;
+}
+
+export function quayBoxes(fit?: TerrainFit): TinMesh['box'][] {
+  return quayPoints(fit).map(([x, y]) => [x - 3.5, y - 3.5, x + 3.5, y + 3.5]);
+}
 
 // Keep the fast raster for most of the hill shade. The raw triangles
 // still contain the old slope where the fit replaced the ground. Mark
@@ -1329,13 +1519,17 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
       near.fill(1, j * stride + a, j * stride + b);
     }
   };
-  for (const p of fit.stairs ?? []) mark(p.x, p.y, p.length + 5);
+  for (const p of fit.stairs ?? []) {
+    const reach = p.fades ? Math.max(p.fades[0][1], p.fades[1][1]) : 4.5;
+    mark(p.x, p.y, Math.hypot(p.length + reach, p.half + 1.5));
+  }
   for (const p of fit.railBed ?? []) mark(p.x,p.y,13);
   for (const p of fit.sections ?? []) mark(p.x, p.y, Math.max(p.left, p.right) + 7);
   for (const p of fit.grade?.crossings ?? []) mark(p.x, p.y, 'half' in p ? 25 : 18);
   for (const r of fit.grade?.strips ?? []) for (const p of r.line) if (p.weight || p.kerb || p.verge) mark(p.x, p.y, Math.max(Math.max(r.left, r.right) + p.shoulder, Math.abs(p.spur ?? 0), p.verge ? 8 : 0) + 2);
   for (const p of fit.joints ?? []) mark(p.x, p.y, p.length + p.half + 4);
   for (const r of fit.floors ?? []) for (const [x, y] of r.pts) mark(x, y, r.w);
+  for (const [x, y] of quayPoints(fit)) mark(x, y, 4);
   for (const p of fit.boxes ?? []) mark(p.x + p.dx * p.length / 2, p.y + p.dy * p.length / 2, p.length / 2 + 10);
   for (const p of fit.seams ?? []) mark(p.x, p.y, 26);
   for (const p of fit.landings ?? []) mark(p.x, p.y, p.length + p.half + 4);
@@ -1362,8 +1556,13 @@ export function shadeFit(fit: TerrainFit, grid: ReturnType<typeof bankGrid>, [x0
   for (const p of fit.portals) if (p.cut) {
     for (let d = 0; d < p.cut.floor.length; d += 4) mark(p.x - d * p.dx, p.y - d * p.dy, p.half + 4);
   }
-  const { polys, label } = fit.banks.terrace, high = onPolygons(polys);
-  return (x: number, y: number) => labelAt(x, y) || (high(x, y) ? label : 0);
+  const { polys, label, priorityCuts } = fit.banks.terrace, high = onPolygons(polys);
+  const crest = priorityCuts && onPolygons(polys.slice(0, priorityCuts));
+  return (x: number, y: number) => {
+    const side = labelAt(x, y);
+    if (side && side !== WATER && crest && crest(x, y)) return label;
+    return side || (high(x, y) ? label : 0);
+  };
 }
 
 // A shared apron with separate, oppositely graded floors. The wall mesher
@@ -1390,12 +1589,22 @@ function withRoadCut(base: Read, cut: RoadCut | undefined, ref: number): Read {
 
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const onDeck = fit?.deckFootprints && onPolygons(fit.deckFootprints);
-  const road = withRoadCut(withMagistrala(localHeight(raw, fit, ref), fit?.roadGrades, 0, ref, onDeck), fit?.roadCut, ref);
+  const ballast = withMagistrala(localHeight(raw, fit, ref), fit?.railGradesV2, 0, ref);
+  const paths = fit?.groundPaths && onPolygons(fit.groundPaths);
+  const streets = fit?.carriageways && onPolygons(fit.carriageways);
+  const onPavement = paths && ((x: number, y: number) => paths(x, y) && !streets?.(x, y));
+  const road = withRoadCut(withMagistrala(ballast, fit?.roadGrades, 0, ref, onDeck, onPavement, raw), fit?.roadCut, ref);
   // Both sides must survive the final crossfall blend on the wider road.
+  // Surveyed quays also have two heights at one XY, even where an
+  // adjoining road's shoulder would otherwise round off the crest.
   const banks = fit?.banks;
-  if (!banks || !fit.roadGrades) return withStairs(road, fit?.stairs, ref);
-  const runs = banks.runs.filter(r => r[0].graded);
-  return withStairs(runs.length ? withBanks(road, { terrace: banks.terrace, runs }, ref, true) : road, fit.stairs, ref);
+  const runs = banks?.runs.filter(r => r[0].shelf !== undefined || (r[0].graded && fit?.roadGrades));
+  const bank = banks && runs?.length ? withBanks(road, { terrace: banks.terrace, runs }, ref, ballast) : road;
+  if (!fit?.surfacePaths?.length) return withStairs(bank, fit?.stairs, ref);
+  // The ground can pass underneath a bridge approach or above a tunnel.
+  // Restore that surface after the road blend, leaving other levels independent.
+  const ground = withRamps(bank, fit.surfacePaths, ref);
+  return withStairs((x, y, side) => side === true || side === WATER ? bank(x, y, side) : ground(x, y, side), fit.stairs, ref);
 }
 
 function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
@@ -1423,7 +1632,8 @@ function localHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read 
 
 function approachGround(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
   const banks = fit?.banks;
-  const local = banks?.runs.some(r => r[0].graded) ? { ...banks, runs: banks.runs.filter(r => !r[0].graded) } : banks;
+  const local = banks?.runs.some(r => r[0].graded || r[0].shelf !== undefined)
+    ? { ...banks, runs: banks.runs.filter(r => !r[0].graded && r[0].shelf === undefined) } : banks;
   const ground = withBanks(withRoadGrade(raw, fit?.grade, ref), local, ref);
   if (!fit || !(fit.flyover || fit.portals.length || fit.ramps.length || fit.pair || fit.landings?.length || fit.joints?.length || fit.boxes?.length || fit.seams?.length)) return ground;
   return (x, y, side = false) => {

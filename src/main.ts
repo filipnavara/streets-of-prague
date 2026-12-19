@@ -1089,6 +1089,7 @@ async function main() {
   const bikeWorld = {
     loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
     onRoad: (x: number, y: number) => world.onRoad(x, y),
+    onStairs: (x: number, y: number) => world.onStairs(x, y),
     standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
   };
 
@@ -2665,6 +2666,7 @@ async function main() {
         // A café's chalkboard run into goes over (signFalls.ts: the lightest of the posts).
         const pace = Math.hypot(walker.vx, walker.vy);
         if (pace > 2.5) for (const p of posts.near(walker.x, walker.y, 0.35)) {
+          if (Number.isFinite(p.z) && walker.gz !== undefined && Math.abs(p.z - walker.gz) > 2.5) continue;
           if (p.tough < 1.5 && (p.x - walker.x) * walker.vx + (p.y - walker.y) * walker.vy > 0) posts.knock(p, Math.atan2(walker.vy, walker.vx), pace);
         }
         if (bx && !walker.blocked(walker.x + bx, walker.y)) walker.x += bx;

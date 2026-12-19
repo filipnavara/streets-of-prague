@@ -36,8 +36,8 @@ const FEE_FAR = 1000; // Kč when the nearest station of its system is over 3 km
 
 // A walk edge can follow a shared street or cross a junction. Its
 // lateral offset alone doesn't put a parked two-wheeler on the pavement.
-export function canParkTwoWheeler(c: Car, w: Pick<BikeWorld, 'free' | 'onRoad'>) {
-  const clear = (x: number, y: number) => w.free(x, y) && !w.onRoad(x, y);
+export function canParkTwoWheeler(c: Car, w: Pick<BikeWorld, 'free' | 'onRoad' | 'onStairs'>) {
+  const clear = (x: number, y: number) => w.free(x, y) && !w.onRoad(x, y) && !w.onStairs?.(x, y);
   return clear(c.x, c.y) && c.worldSamples().every(([x, y]) => clear(x, y));
 }
 
@@ -46,6 +46,7 @@ export interface BikeWorld {
   free: (x: number, y: number) => boolean; // loaded and open ground
   loaded: (x: number, y: number) => boolean;
   onRoad: (x: number, y: number) => boolean; // on a carriageway
+  onStairs?: (x: number, y: number) => boolean; // clear for walking, never for parking
   walkNear: (x: number, y: number, r: number) => WalkEdge[];
   standAt: (x: number, y: number) => Point2;
   seeded: () => number;
@@ -130,7 +131,10 @@ export class BikeShare {
     const n = Math.min(st.left, MOST), ux = Math.cos(ang), uy = Math.sin(ang);
     // The stations' spots are the operators' and may fall in the street: move the row
     // sideways, to the nearer pavement.
-    const clear = (px: number, py: number) => [-n / 2, 0, n / 2].every((k) => !w.onRoad(px + ux * k * GAP, py + uy * k * GAP));
+    const clear = (px: number, py: number) => [-n / 2, 0, n / 2].every(k => {
+      const x = px + ux * k * GAP, y = py + uy * k * GAP;
+      return !w.onRoad(x, y) && !w.onStairs?.(x, y);
+    });
     for (let d = 0.5; d <= 8 && !clear(ax, ay); d += 0.5) {
       const tries = [[ax - uy * d, ay + ux * d], [ax + uy * d, ay - ux * d]];
       const ok = tries.find(([px, py]) => clear(px, py) && w.free(px, py));

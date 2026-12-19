@@ -2,6 +2,7 @@
 // tile's south-west corner, as uint16 decimetres above 100 m a.s.l. (`unit` metres each:
 // a prototype's are centimetres), then each point's label as a byte. Used on the main
 // thread and in the tile workers alike.
+import { bridgeFlightHeight } from './map/bridgeFlights.ts';
 import { onPolygons } from './map/geo.ts';
 import type { Bounds, Polygons } from './map/geo.ts';
 
@@ -10,6 +11,47 @@ export function decodeHeights(buffer: ArrayBuffer, n: number, ref: number, unit 
   const h = new Uint16Array(buffer, 0, n * n), hm = new Float32Array(n * n);
   for (let i = 0; i < hm.length; i++) hm[i] = h[i] * unit + 100 - ref;
   return hm;
+}
+
+// Depth only, seen from above on tiles with underground levels. The
+// height lattice predates fitted streets and stairs. Keep the depth
+// below them, even where one triangle spans a whole flight.
+export function coarseGround(hm: Float32Array, [x0, y0]: Bounds, n: number, step: number,
+  patched?: { sample: (x: number, y: number) => number; boxes: Bounds[] }) {
+  const low = Float32Array.from(hm);
+  if (patched) lowerUnder(low, x0, y0, n, step, patched.sample, patched.boxes);
+  const pos = new Float32Array(n * n * 3), idx: number[] = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = (j * n + i) * 3;
+    pos[k] = x0 + i * step;
+    pos[k + 1] = low[j * n + i] - 0.3;
+    pos[k + 2] = -(y0 + j * step);
+  }
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+    idx.push(a, b, d, a, d, c);
+  }
+  return { position: pos, index: idx };
+}
+
+// Each lattice point in or next to a box goes down to the lowest height `sample` gives
+// on a 2 m grid over the cells round it, so the lattice's flat triangles stay under it.
+export function lowerUnder(hm: Float32Array, x0: number, y0: number, n: number, step: number,
+  sample: (x: number, y: number) => number, boxes: Bounds[]) {
+  const m = Math.max(1, Math.round(step / 2)), h = step / m, w = (n - 1) * m + 1;
+  const fine = new Float32Array(w * w).fill(Infinity);
+  const near = (x: number, y: number) => boxes.some(([bx0, by0, bx1, by1]) => x > bx0 - step && x < bx1 + step && y > by0 - step && y < by1 + step);
+  for (let b = 0; b < w; b++) for (let a = 0; a < w; a++) {
+    const x = x0 + a * h, y = y0 + b * h;
+    if (near(x, y)) fine[b * w + a] = sample(x, y);
+  }
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    if (!near(x0 + i * step, y0 + j * step)) continue;
+    let low = hm[j * n + i];
+    for (let b = Math.max(0, (j - 1) * m); b <= Math.min(w - 1, (j + 1) * m); b++)
+      for (let a = Math.max(0, (i - 1) * m); a <= Math.min(w - 1, (i + 1) * m); a++) low = Math.min(low, fine[b * w + a]);
+    hm[j * n + i] = low;
+  }
 }
 
 // What a point of the terrain is on (pipeline/dtm_heights.py): the plain ground (0),
@@ -28,7 +70,11 @@ export const WATER = 1;
 // under streets it doesn't call bridges).
 // With `h` (m a.s.l.) it's flat at that height whatever the lattice says: the last metres
 // of a street before its bridge, too small for the lattice (pipeline/structures.py, pads).
-export interface Terrace { label: number; polys: Polygons; h?: number }
+export interface Terrace {
+  label: number; polys: Polygons; h?: number;
+  // The first cuts replace a source outline crossing a surveyed crest.
+  priorityCuts?: number;
+}
 
 // The flat terraces' heights above `ref` by label, or null with none.
 export function flatTerraces(all: Terrace[] | null | undefined, ref: number) {
@@ -64,18 +110,29 @@ export function decodeLevels(buffer: ArrayBuffer, n: number, count: number, ref:
 // Stairs on a bridge level (pipeline/structures.py, ramps): steeper and narrower than the
 // lattice can hold, so they come with their own profile, a line with a height (m a.s.l.)
 // at each point, `w` wide.
-export interface Ramp { fallback?: boolean; feather?: number; bounds?: Bounds; w: number; pts: [number, number, number][] }
+export interface Ramp {
+  stairTo?: number;
+  fallback?: boolean;
+  feather?: number;
+  headwall?: boolean; // square front edge, with the sides and far end still feathered
+  flushSides?: [boolean, boolean]; // right, left where the upper walk continues past the mouth
+  bounds?: Bounds;
+  w: number;
+  pts: [number, number, number][];
+}
 
 // A level's height at a point: on its stairs their own profile, elsewhere `base` (the
 // level's lattice). `ref`: the game's zero in metres a.s.l.
-export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] | null | undefined, ref: number): (x: number, y: number) => number {
+type RampGround = (x: number, y: number, side?: number | boolean) => number;
+export function withRamps(base: RampGround, ramps: Ramp[] | null | undefined, ref: number): RampGround {
   if (!ramps?.length) return base;
+  if (ramps.length === 1 && ramps[0].stairTo) return bridgeFlightHeight(ramps[0], ref);
   if (ramps.some(ramp => ramp.fallback)) {
     const measured = withRamps(base, ramps.filter(ramp => !ramp.fallback), ref);
     const extension = withRamps(() => NaN, ramps.filter(ramp => ramp.fallback)
       .map(({ w, pts }) => ({ w, pts })), ref);
-    return (x: number, y: number): number => {
-      const h = measured(x, y);
+    return (x, y, side) => {
+      const h = measured(x, y, side);
       return Number.isFinite(h) ? h : extension(x, y);
     };
   }
@@ -85,39 +142,54 @@ export function withRamps(base: (x: number, y: number) => number, ramps: Ramp[] 
     const r = w / 2 + 0.05;
     return [x0 - r, y0 - r, x1 + r, y1 + r, r];
   });
-  return (x: number, y: number) => {
+  return (x, y, side) => {
     let best = Infinity, h = NaN, weight = 1;
     for (let k = 0; k < ramps.length; k++) {
       const b = boxes[k];
       if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) continue;
       const pts = ramps[k].pts, last = pts.length - 2;
+      // Clip a feathered joint after finding its nearest segment.
+      // Otherwise the preceding segment can reappear at full height
+      // beyond a short fade. Square flights can still meet at a bend.
+      let nearest = best, segment = -1, along = 0;
       for (let i = 0; i <= last; i++) {
-        const [ax, ay, ah] = pts[i], [bx, by, bh] = pts[i + 1], dx = bx - ax, dy = by - ay;
+        const [ax, ay] = pts[i], dx = pts[i + 1][0] - ax, dy = pts[i + 1][1] - ay;
         const t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1);
-        // (Square ends: nothing past the stairs' first or last point.)
-        if ((t < 0 && i === 0) || (t > 1 && i === last)) continue;
-        const k2 = Math.max(0, Math.min(1, t)), d = Math.hypot(x - ax - dx * k2, y - ay - dy * k2);
-        if (d <= b[4] && d < best) {
-          best = d;
-          h = ah + (bh - ah) * k2 - ref;
-          // A road joint fades into the rest of the same deck,
-          // including at the ends. Stairs keep their square edges.
-          const feather = ramps[k].feather;
-          weight = 1;
-          if (feather) {
-            const len = Math.hypot(dx, dy);
-            const bounds = ramps[k].bounds, end = bounds ? 4 : feather;
-            weight = Math.min(1, (b[4] - d) / feather, !i ? t * len / end : 1, i === last ? (1 - t) * len / end : 1);
-            if (bounds) weight *= Math.max(0, Math.min(1, x - bounds[0], y - bounds[1], bounds[2] - x, bounds[3] - y));
-          }
+        const u = Math.max(0, Math.min(1, t)), d = Math.hypot(x - ax - dx * u, y - ay - dy * u);
+        if (d > b[4] || d >= nearest) continue;
+        const outside = (t < 0 && i === 0) || (t > 1 && i === last);
+        if (outside && !ramps[k].feather) continue;
+        nearest = d;
+        segment = outside ? -1 : i;
+        along = u;
+      }
+      if (segment < 0) continue;
+      best = nearest;
+      const [ax, ay, ah] = pts[segment], [bx, by, bh] = pts[segment + 1];
+      h = ah + (bh - ah) * along - ref;
+      // A road joint fades into the rest of the same deck,
+      // including at the ends. Stairs keep their square edges.
+      const feather = ramps[k].feather;
+      weight = 1;
+      if (feather) {
+        const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+        const bounds = ramps[k].bounds, end = bounds ? 4 : feather;
+        const across = (b[4] - best) / feather;
+        let start = segment === 0 && !ramps[k].headwall ? along * len / end : 1;
+        if (segment === 0 && across < 2 && ramps[k].flushSides?.[dy * (x - ax) > dx * (y - ay) ? 0 : 1]) {
+          // Keep the square wall across the bore. On the outside
+          // pavement, blend through the corner in both directions.
+          start = Math.max(across - 1, along * len / end);
         }
+        weight = Math.min(1, across, start, segment === last ? (1 - along) * len / end : 1);
+        if (bounds) weight *= Math.max(0, Math.min(1, x - bounds[0], y - bounds[1], bounds[2] - x, bounds[3] - y));
       }
     }
     if (weight < 1) {
-      const z = base(x, y);
+      const z = base(x, y, side);
       if (Number.isFinite(z)) return z + weight * (h - z);
     }
-    return best < Infinity ? h : base(x, y);
+    return best < Infinity ? h : base(x, y, side);
   };
 }
 

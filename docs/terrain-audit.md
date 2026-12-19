@@ -846,3 +846,346 @@ on the third. The tests used the original limits throughout.
 TypeScript checking, 184 Node tests and 53 Python tests passed. The
 local comparison is in `screenshots/v2-visual/index.html`, with primary
 results in `results.json` and repeated drives under `repeat/`.
+
+## Connected Prague centre
+
+The [centre overlay](terrain-v2.md#preview-a-connected-area) covers
+about 13 km² of the December 15 map. The fitter used 63 overlapping photo rasters and
+produced 2,935 surface edges in 252 tiles. The IPR index for one mesh
+piece returned a JSON 404. Its own geometry was available one level
+coarser, located by the parent record. All rasters reported 1.000
+coverage to three decimal places. The local raster cache was primed
+using a compiled top-height sampler checked against the ordinary
+rasteriser on the first block. The ordinary builder can fill the cache
+unaided.
+
+Before fitting, we chose one route per cell of a 6 × 5 grid with
+`terrain_audit.options`, excluding a 100 m buffer around nine earlier
+routes wholly within the bounds. We kept those nine as P31–P39. All
+three runs used identical surveyed driving paths and 68,942 fixed grid
+samples. The local comparison used 85 m windows on the same roads.
+The local review page and data are in `screenshots/v2-centrum/`.
+
+| Passed out of 39 | Default | Local V2 | Centre V2 |
+| --- | ---: | ---: | ---: |
+| Survey-centred drive | 25 | 38 | 38 |
+| Mapped drive | 30 | 38 | 38 |
+| Full strip | 12 | 27 | 27 |
+
+No pass changed between the two V2 builds. No sampled level appeared
+or disappeared. The maximum absolute height difference was 1.55 mm.
+Both V2 builds had eight outside-only strip failures, two interior
+grade flags (U Rajské zahrady and Vlašská), a 26 mm kink at Týnská
+and one unresolved boundary at Wilsonova. The Anenská centre drive
+hit a car and a wall in both V2 runs. Its strip passed. The mapped
+Vlašská drive exceeded the lift limit but the centred drive passed.
+
+We compared IPR relief with overhead and pedestrian views. Both V2
+builds removed a grass spike at Vlašská and the sawtooth verge at
+U Brusnice. A sharp material change remains where Lidická continues
+onto Palackého most above Hořejší nábřeží. The crossing at Mánesův
+most also changes paving above the Vltava. Wilsonova passes above
+the tramway and paths in the north. Hidden passages and the exact
+lower alignment at the station remain unverified. Passing trams
+obscured parts of some eye views.
+
+The kerb-only seam test covered 472 internal tile edges and 1,180,472
+samples. None exceeded 25 mm and the peak was 21.24 mm. This check
+excludes the outer boundary and does not test asphalt materials.
+
+### Network scan
+
+We ran `check-road-flatness.mjs` with places and scan comparison
+disabled on matching subsets of the base map and overlay. The subset
+index lists the centre tiles and retains the surrounding data for
+sampling. All 3,614 car segments matched by ID, including perimeter
+tiles. The offline sampler screens road profiles without the runtime
+kerb drop. A hard-limit reading needs a separate drive and level check.
+Of 42 segments over at least one hard limit on the default map, 33
+cleared and nine remained. Three others crossed a limit for the first
+time, bringing the total to 12.
+
+### Targeted checks outside the sample
+
+We drove the three newly flagged segments and five portal approaches
+separately. Seven failed on the default map and all eight failed on
+centre V2. This deliberately difficult group should stay separate from
+the grid sample. R1–R8 and their IPR relief are in the local
+`targets/index.html` comparison.
+
+- R1, the ramp approaching Kartouzská, had a 6.2 m step in the offline
+  check at 50.07244, 14.39920. The previous Mozartova overlay reproduces
+  the same reading. The upper ramp stands above the adjacent lanes and
+  the tunnel. A vertical face cuts into the merge in the V2 eye view.
+  The original drives stopped at a post on both maps before reaching it.
+  Two further starts past the post failed on both maps with collisions.
+  One V2 run recorded a 6.53 m jump near the join. The absolute jump
+  remains unreliable because of the collisions and forced starting level.
+- R2, the elevated Wilsonova slip road, was a clear new driving failure.
+  The chevrons disappeared, the transverse kink rose from 6 to 84 mm,
+  and lift from 5 to 76 mm. Neither drive recorded a collision.
+- R3, Pod Bruskou, is a steep side street omitted by the fitter’s
+  living-street filter. Its 2 m wave changed from 10 to 37 cm in
+  magnitude. Both drives failed and the V2 drive hit cars. Investigate
+  the transition to adjoining fitted roads.
+- Four tunnel edges generated five unsupported portal warnings. R4–R7
+  cover both ends of Těšnovský tunel under the riverside surface. R4
+  looks sealed on approach in V2 although the car reached the end.
+  R6 rose from 92 to 422 mm lift and recorded no collision on V2.
+  R8 follows the Mrázovka tunnel exit toward the elevated ramp. The
+  exit cameras caught the surface above the bores, and collisions
+  complicate the drives. Covered tunnel geometry remains unverified.
+
+### Existing scenes
+
+The centre tiles took precedence over the earlier regression windows.
+All three holdout routes passed. Five of seven scenario groups passed
+on the first run. The exit ramp passed its surface test and failed
+one drive, then passed three repeat drives. Two repeats recorded
+post contacts. All three default-map repeats failed.
+
+Sekaninova spans the channel south of the requested area. Tile 57_55
+overwrote part of its earlier local fit in the combined test. Its strip
+failed on the default map, the centre overlay alone and the combined
+overlay. The previous fitted window passed. This is a coverage problem
+when composing overlays. Include the whole crossing in the fit before
+retiring that window. The other original views retained the upper roads
+over the lower streets at Mozartova and Radlická, the Sokolská pedestrian
+passage and the station access beneath Wilsonova.
+
+The centre run took longer than the small-window run with other tests
+running concurrently. We did not isolate frame time or loading cost.
+Keep this as a preview pending the ramp, portal and boundary work.
+
+## Centre follow-up on multilevel roads and tunnel mouths
+
+The control is the earlier centre V2 build. The extent, drive lines,
+kerb checks and hard limits stayed fixed. All geometry decisions use
+connectivity, layer masks, profiles and survey samples. Location names
+and coordinates are confined to tests and observations.
+
+The final network scan retained all 3,614 segments. Ten exceeded a
+hard limit, down from twelve. No segment newly crossed a limit. The
+6.2 m step on the ramp to Kartouzská disappeared and the Wilsonova
+fork returned below the cross-slope limit. The padded kerb seam check
+found no difference above 25 mm in 1,180,472 samples on 472 boundaries.
+The maximum was 21.24 mm.
+
+### Matched approaches
+
+The original eight drives at 40 km/h all failed on the previous centre
+build. Six passed after the repairs. The table gives peak chassis lift
+in millimetres. Post contacts on the westbound exit and traffic or post
+contacts on some earlier drives make the comparison less conclusive
+than a clean paired run.
+
+| Approach | Previous | Revised |
+| --- | ---: | ---: |
+| Wilsonova elevated fork | 76 | 2 |
+| Těšnov eastbound entrance | 169 | 17 |
+| Těšnov eastbound exit | 3,090 | 1 |
+| Těšnov westbound entrance | 422 | 23 |
+| Těšnov westbound exit | 810 | 7 |
+| Mrázovka bore to elevated ramp | 4,481 | 7 |
+
+- Both versions hit a post near the original Kartouzská start. A
+  second start about 12 m farther along the same upper ramp, still
+  before the joint, completed the drive with 13 mm lift. The largest
+  half-metre second difference along that centreline was 2.1 mm.
+  The vertical face across the lane disappeared at eye height.
+- Pod Bruskou remains a steep living street outside the fit. Its
+  surface scan was unchanged and both drives had vehicle contacts.
+- The seven routes in `terrain-v2-transitions` include the downstream
+  Kartouzská start, Wilsonova and the five portals. All seven passed
+  their transition checks and drives. A fixed-level strip through an
+  entrance samples the roof. Use the connected levels in this scenario
+  when checking a portal. Likewise the generic drive's ground jump
+  can describe the street beneath the car. The reported lift and kink
+  use the level the vehicle actually followed.
+- We checked overhead and pedestrian-height views against IPR's
+  surface relief. Wilsonova's upper fork retains its chevrons above
+  the lower street network. Těšnov passes under the riverside roads.
+  Mrázovka exits from under the hillside directly onto the raised
+  carriageway. The reverse views from outside the exits show the
+  openings where the fixed eye cameras only see pavement or grass.
+  The covered floors and exact underground geometry remain unverified.
+
+### Paired streets and regression windows
+
+We ran all 39 paired routes during the iteration. After the portal
+adjustments we repeated every elevated route and every route within
+50 m of the changed coverage or a tunnel mask. After the final landing
+blend we repeated the three affected Wilsonova routes again. The table
+uses the latest run for each route. It reuses measurements from this
+iteration for routes outside subsequent changes.
+
+| Check | Earlier centre | Revised centre |
+| --- | ---: | ---: |
+| Drives along the surveyed centre | 38/39 | 39/39 |
+| Drives along the mapped centre | 38/39 | 38/39 |
+| Full-width strip | 27/39 | 27/39 |
+
+Anenská's repeat passed on unchanged heights, so the extra drive pass
+does not establish an improvement in the fit. Vlašská still fails the
+mapped drive. The eight excursions outside the carriageway, two interior
+grades, one interior kink and one unresolved Wilsonova width check remain.
+On the latter, P36, both drives pass but the transverse kink at the
+survey boundary still reaches 194 mm.
+
+An intermediate deck fit introduced 125 and 68 mm transverse kinks on
+P17 and P23. The two landing profiles now agree to within the existing
+strip limits, with transverse kinks of 3 and 8 mm. Both drives also pass
+on each route. At the station, Wilsonova stays above the access roads
+and tram passage. Obscured details beneath the deck remain unverified.
+
+The comparison pages live under `screenshots/v2-transitions/` and
+`screenshots/v2-transitions/targets/`. The final centre overlay,
+kerb scan, network scan and final landing repeats are under
+`screenshots/v2-portals/`. Earlier scene runs are under
+`screenshots/v2-third/`. The saved images combine overhead and
+1.6 m views and include separate reverse views of the three exits.
+
+### Pedestrian and railway pass
+
+The first pass found 979 flight records in the same 252 centre tiles.
+After removing eight exact duplicates it fitted 75 of the remaining 971
+records. The subsequent coverage audit separates the 253 records in the
+tile margin from the 718 in the requested area.
+
+Both requested examples and three further stairways were compared against
+IPR relief and photographed in the game from overhead and from each end.
+A walker started one metre before the first sampled nosing and walked uphill.
+The baseline walker finished four of five. The revised walker finished all
+five. The two requested examples are the first two rows.
+
+| Probe | Position | Measured flight rise | Observation |
+| --- | --- | ---: | --- |
+| S1 | 50.082016, 14.407760 | 3.52 m | Taper beside a building. The new camera stands inside the flight to avoid the facade. |
+| S2 | 50.092107, 14.417255 | 6.34 m | The lower quay connects to the street above via two intermediate landings. The old walker stopped below the first riser. |
+| S3 | 50.091898, 14.406275 | 8.18 m | Long climb between terraces. Vegetation still clips part of the upper approach. |
+| S4 | 50.086395, 14.402510 | 6.30 m | The straight transect leaves the curved run. The profile probe follows its bend. The largest change per 0.12 s of walking fell from 5.53 m to 0.21 m. |
+| S5 | 50.093144, 14.427433 | 4.16 m | The pre-existing bridge walkway takes precedence after terrain sampling. It climbs 2.99 m between the same endpoints. The exact connection under the bridge remains unverified. |
+
+At 1,346 cross sections the three terrain probes agreed with the emitted
+profile within 1 cm. This checks consistency between the builder and
+runtime before walkway overrides. It cannot verify the number of real
+treads. In the loaded game the first four flights reproduce the surveyed
+rise. Exact riser counts, obscured landings and wall finishes remain
+unverified.
+
+The rail controls include a ground approach to the bores, four railway
+decks above lower streets or paths, and five additional ground sections.
+IPR relief shows the upper crossings. Canopies, vehicles and decks obscure
+parts of the underlying surfaces. Those details remain unverified. On the
+four deck controls the lower samples stayed unchanged and the upper track
+was probed separately. No train simulation was used.
+
+The table compares the same fitted stations with and without the rail
+layer. Cross-level is the absolute difference between ground samples
+1.5 m apart. Stations on an intentional fade are reported separately.
+
+| Rail sample | Stations | 95th percentile before / after | Above 50 mm before / after | Newly above 50 mm |
+| --- | ---: | ---: | ---: | ---: |
+| Full fit | 10,018 | 67 / 5 mm | 814 / 0 | 0 |
+| Transitions | 709 | 93 / 55 mm | 113 / 43 | 0 |
+
+The worst remaining transition is 421 mm. The ground fit deliberately
+stops before mapped decks, bores and vehicle envelopes. Check the owning
+level before extending it. An intermediate approach that required opposing
+tangents at a switch produced ten new exceedances. Sharing support through
+connected sleeper beds at a common height removed the new exceedances.
+
+The final build and network scans are in `screenshots/v2-access7/`.
+The comparison page is `screenshots/v2-access/index.html`. The ground rail
+controls are under `screenshots/v2-rail-study/`. The page uses repeat
+captures where the profile changed. The last change to the shared taper
+did not change any fitted rail plane within five metres of these probes.
+
+## Stair coverage in the centre
+
+The original run fitted **75 of 718** flights in the selected area
+(10.4%). We replayed the acceptance tests on the same records, logging
+only the first failure for each. The largest exclusions came from the
+assumptions about the length and width of stairs and the requirement
+for one mapped path to follow the entire flight.
+
+| First decision in the original run | Records in area | Fitted in the revised centre |
+| --- | ---: | ---: |
+| Fewer than five usable cross sections | 180 | 91 |
+| No mapped ground stairs in the tile | 76 | 23 |
+| Width or taper outside limits | 169 | 106 |
+| No single mapped path covers the run | 118 | 80 |
+| Clearance or tile boundary | 70 | 38 |
+| Direction or length | 15 | 12 |
+| Grade, ground measurements or profile | 15 | 12 |
+| Originally fitted | 75 | 74 |
+| **Total** | **718** | **436** |
+
+This centre run (`v2-slab17`) fitted **60.7%**. The survey supports
+258 fits without a matching stair path. The laser scan supports 430
+of the 436 profiles. The other six use the photo mesh with checks at
+both ends. Of 230 records with fewer than six estimated treads, 100
+now have a fit. All 19 single steps keep their earlier treatment.
+The one withdrawn fit intersects a building over 2.64 m of an 8.90 m
+centreline. Of the 282 unresolved records, 119 lack a confirmed height,
+68 intersect buildings and 39 conflict with traffic or water.
+
+The 34 additional mapped runs and two stairways to raised bridge decks
+are separate. A mapped way that coincides with a surveyed flight counts
+once, in the surveyed total. All tread counts are reconstructed from
+geometry and elevation. The technical map does not measure each riser.
+
+We kept the stair routes fixed across builds, including two independent
+samples, short flights, tile cuts and deliberately difficult landings.
+Each walk includes the approach in both directions. A clean route requires
+arrival in both directions and no height change above 35 cm in one
+observation. A collision, a wrong level and a jump are separate findings.
+Compare the two player traces and the overhead and eye-level views with
+the IPR photo mesh before interpreting a failed route. Trees, buildings
+and bridges can hide either end of a flight. Those details and the order
+of hidden levels remain unverified. The local comparison page is
+`screenshots/v2-stairs/index.html`.
+
+## Prague and the Smíchov waterfront, 19 December 2026
+
+The first city pass used a fresh copy of the source map. The original
+map lacked the DMR 5G ground blocks. Mixing new road heights with that
+older hillside generated large steps at the edge of the survey. We
+rebuilt the ground, its meshes and the dependent layers together, then
+fitted all 14,595 tiles. The original map remains a second control.
+
+| First pass | Original map | Refreshed ground | Terrain V2 |
+| --- | ---: | ---: | ---: |
+| Car streets over any hard limit, out of 57,406 | 650 | 569 | 27 |
+| Tram breaks over 50 cm | 87 | 90 | 74 |
+| Tram joins over 50 cm | 31 | 29 | 21 |
+
+The road totals count distinct street IDs. Against the refreshed ground,
+547 cleared the limits and five crossed them for the first time. Against
+the original map the corresponding counts are 642 and 19. Inspect each
+new finding on the correct level. The tram check includes the bore floor
+at a covered crossing. The first pass fitted 6,991 of 11,747 surveyed
+flights, plus 201 flights found only on mapped paths. The subsequent
+duplicate, landing and wall corrections require a new count.
+
+### Upper edge of the Smíchov quay
+
+The test follows surveyed wall edges, railings and kerbs where the laser
+scan puts a level walk above a drop towards the river. We sampled 3,464
+stations at 25 cm northing intervals. Three have a separate deck overhead.
+Compare consecutive stations on the same continuous edge. Keep the
+1 m inland trace separate from the last 50 cm by the wall.
+
+The first pass retained four jumps over 35 cm on the 1 m trace. The
+source mesh had spread the stair slope up to 3.5 m from the centre of a
+mapped flight. That lowered the upper walk and caused the wall fitter
+to reject a sound wall end. Rebuilding the affected tiles with a
+survey-limited shoulder removed those four jumps. Two repeat walks
+reduced the worst observed changes from 50 and 79 cm to 5.5 cm and
+3 mm. At the second site the uphill walk had also stopped short.
+
+These are intermediate results. The outer strip and the corner of the
+turning stair still need separate inspection. The IPR photo mesh is
+partly obscured by tree cover and decks. Mark those sections and sites
+outside its coverage unverified. Keep the local traces, paired views
+and test overlays under `screenshots/v2-praha/`.

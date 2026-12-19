@@ -6,6 +6,7 @@
 import type { Bounds, Point2 } from './geo.ts';
 import type { RawStreetEdge } from '../network.ts';
 import { WATER, type Ramp } from '../terrain.ts';
+import { stairInfluence, type StairFit } from './stairFit.ts';
 
 const landings: Record<string, number> = {
   '1238413407': 187.0,
@@ -120,7 +121,7 @@ export function charlesDeckRamp(fit: BridgeWalk | undefined, level: number, heig
     [...at(0), bankHeight(0, j.square)], [...inside, deck]] };
 }
 
-export function withBridgeWalk(base: Height, fit: BridgeWalk | undefined, ref: number): Height {
+export function withBridgeWalk(base: Height, fit: BridgeWalk | undefined, ref: number, stairs?: StairFit[]): Height {
   if (!fit) return base;
   const [x0, y0, x1, y1] = fit.box;
   const j = fit.charlesJoin;
@@ -150,6 +151,6 @@ export function withBridgeWalk(base: Height, fit: BridgeWalk | undefined, ref: n
       }
     }
     const mix = Math.max(0, Math.min(1, (width + 1.4 - Math.sqrt(nearest)) / 1.4));
-    return h + (target - h) * mix * mix * (3 - 2 * mix);
+    return h + (target - h) * mix * mix * (3 - 2 * mix) * (1-stairInfluence(stairs,x,y));
   };
 }

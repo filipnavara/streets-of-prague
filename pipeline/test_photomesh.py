@@ -47,6 +47,16 @@ class MeshDownloadTests(unittest.TestCase):
                 self.assertEqual(self.request.call_count, 1)
                 self.assertTrue(self.responses[0].closed)
 
+    def test_missing_child_index_uses_parent_origin_for_geometry(self):
+        (self.root / "nodes_root").write_bytes(
+            b'{"level":14,"mbs":[0,0,0,100],"children":[{"id":"fixture","mbs":[1,2,3,4]}]}'
+        )
+        self.path.write_bytes(b'{"error":{"code":404}}')
+        self.assertEqual(photomesh.nodes_over((0, 0, 1, 1), 16, cached_only=True),
+                         [{"id": "fixture", "level": 15, "mbs": [1, 2, 3, 4]}])
+        self.assertEqual(photomesh.nodes_over((20, 20, 21, 21), 16), [])
+        self.request.assert_not_called()
+
     def test_bad_compression_is_retried_before_caching(self):
         for data, _ in BROKEN:
             with self.subTest(data=data):
