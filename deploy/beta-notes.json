@@ -1,6 +1,9 @@
 {
   "after": "v0.14.0",
   "en": [
+    "Walk Prague's railway stations along platforms under their canopies, and see depot turntables and arched railway tunnels",
+    "Footbridges and walkways over streets are back, and stair tunnels and passages, such as those around Strahov, are open to walk through",
+    "On slow devices the game keeps running at normal speed instead of slowing down",
     "Tram tracks lie in the same asphalt or setts as the street around them, with gravel and sleepers or grass where Prague has them",
     "Junctions with traffic lights have stop lines, painted lanes, cyclists' boxes and correct turn arrows",
     "Tram stops in the street have their painted lane, TRAM lettering and zigzag, and stop islands have a hatched wedge and keep-right sign",
@@ -29,6 +32,9 @@
     "Cloudy days are light and dry instead of dark and gloomy"
   ],
   "cs": [
+    "Projděte se po nástupištích pražských nádraží pod jejich střechami a prohlédněte si točny v depech a klenuté železniční tunely",
+    "Lávky a chodníky nad ulicemi jsou zpět a průchody i tunely se schody, třeba kolem Strahova, jsou průchozí",
+    "Na pomalých zařízeních běží hra normální rychlostí a nezpomaluje",
     "Koleje leží ve stejném asfaltu nebo dlažbě jako okolní ulice, se štěrkem a pražci nebo trávou tam, kde je má Praha",
     "Křižovatky se semafory mají stopčáry, vyznačené pruhy, prostory pro cyklisty a správné šipky",
     "Tramvajové zastávky v ulici mají vyznačený pruh, nápis TRAM a klikatou čáru, ostrůvky šrafovaný klín a značku přikázaného objíždění",
