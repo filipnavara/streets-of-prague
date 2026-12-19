@@ -34,6 +34,13 @@ const ABANDON = 300; // m from you: a rented bike parked farther is given up
 const FEE_OFF_STATION = 500; // Kč for a bike given up
 const FEE_FAR = 1000; // Kč when the nearest station of its system is over 3 km away
 
+// A walk edge can follow a shared street or cross a junction. Its
+// lateral offset alone doesn't put a parked two-wheeler on the pavement.
+export function canParkTwoWheeler(c: Car, w: Pick<BikeWorld, 'free' | 'onRoad'>) {
+  const clear = (x: number, y: number) => w.free(x, y) && !w.onRoad(x, y);
+  return clear(c.x, c.y) && c.worldSamples().every(([x, y]) => clear(x, y));
+}
+
 export interface BikeWorld {
   loose: Car[];
   free: (x: number, y: number) => boolean; // loaded and open ground
@@ -134,7 +141,7 @@ export class BikeShare {
       const o = (i - (n - 1) / 2) * GAP, x = ax + ux * o, y = ay + uy * o;
       if (w.loose.some((c) => Math.abs(c.x - x) < 0.6 && Math.abs(c.y - y) < 0.6)) continue;
       const c = new Car('bike', w.seeded, x, y, ang + Math.PI / 2 + (w.seeded() - 0.5) * 0.12, sys?.colour);
-      if (!c.worldSamples().every(([sx, sy]) => w.free(sx, sy) && !w.onRoad(sx, sy))) continue;
+      if (!canParkTwoWheeler(c, w)) continue;
       // The frame stays with a rental even while it has no station.
       const model = sys.id === 'nextbike_tg' ? 'pedalek' : sys.id === 'rekola' ? 'slapeto' : undefined;
       c.share = { system: st.system, station: st.id, model };

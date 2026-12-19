@@ -436,7 +436,7 @@ function joinWalls(a: LandResult['walls'], b: LandResult['walls']): LandResult['
 
 function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand']): Pick<LandResult, 'cells' | 'masks'> {
   const geo = new Geo(data);
-  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers) : [];
+  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], groundAt(ground), ground.box, data.crossers, null, ground.tin?.fit?.stairPortals) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   return { cells: tileGrid(geo, data, seeds, edges).cells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
@@ -454,7 +454,7 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
     return r;
   };
   const trees = treeInstances(geo, hAt, room);
-  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers) : [];
+  const edges = ground && data.stepEdges ? stepEdges(ground.terraces, data.areas.water ?? [], hAt, ground.box, data.crossers, null, ground.tin?.fit?.stairPortals) : [];
   data.walls = separateWalls(data.walls, edges, ground?.tin?.fit?.portals);
   // (No parapet up through a low deck over a step: underDecks.)
   const overSteps = edges.length ? structures.flatMap((s, i) => {

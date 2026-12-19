@@ -144,7 +144,7 @@ import { isMapIndex } from './contracts.ts';
 import type { MapIndex } from './contracts.ts';
 import type { RawTramLine, TramBody } from './trams.ts';
 import type { MetroLine, MetroTransfer } from './metro.ts';
-import { BikeShare } from './bikeshare.ts';
+import { BikeShare, canParkTwoWheeler } from './bikeshare.ts';
 import { rentalCost } from './pricing.ts';
 import { Wallet, PidRide, TICKET, TICKETS, validity, FINE, CHECK_STOP, CHECK_METRO, kc } from './money.ts';
 import { Inspector } from './inspector.ts';
@@ -1081,6 +1081,14 @@ async function main() {
   };
   scatterPeople(false);
 
+  // Shared bikes at their stations (src/bikeshare.ts), stood there as you come near.
+  const bikeShare = new BikeShare(AREA);
+  const bikeWorld = {
+    loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
+    onRoad: (x: number, y: number) => world.onRoad(x, y),
+    standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
+  };
+
   // Bikes and motorbikes left on the pavements around you, topped up out of sight as you
   // move (far ones go with the rest of the loose cars).
   const parkTwoWheelers = (onlyOffscreen: boolean) => {
@@ -1093,19 +1101,12 @@ async function main() {
       if (onlyOffscreen && !offscreen(x, y)) continue;
       if (loose.some((c) => Math.abs(c.x - x) < 4 && Math.abs(c.y - y) < 4)) continue;
       const c = new Car(seeded() < 0.6 ? 'bike' : 'moto', seeded, x, y, q.ang + (seeded() < 0.5 ? Math.PI : 0));
-      if (!c.worldSamples().every(([sx, sy]) => grid.at(sx, sy) === 0)) continue;
+      if (!canParkTwoWheeler(c, bikeWorld)) continue;
       loose.push(c);
       n++;
     }
   };
   parkTwoWheelers(false);
-  // Shared bikes at their stations (src/bikeshare.ts), stood there as you come near.
-  const bikeShare = new BikeShare(AREA);
-  const bikeWorld = {
-    loose, seeded, walkNear, free: (x: number, y: number) => grid.at(x, y) === 0, loaded: (x: number, y: number) => grid.at(x, y) !== 255,
-    onRoad: (x: number, y: number) => world.onRoad(x, y),
-    standAt: (x: number, y: number) => nearestWalkable(grid, x, y, 20),
-  };
 
   // Busted: out of the car (the police keep it), and a moment before you can move again.
   const stats = { knocked: 0, wrecked: 0, busted: 0, wasted: 0 };
@@ -3876,7 +3877,10 @@ async function main() {
     const [hx, hy] = underway ? [underway.x, underway.y] : [px(), py()];
     // Eye-height inspection views need the same intact vault as gameplay.
     // Elevated views still look through the cutaway to the player below.
-    const insideView = !!eyes || (!!free?.street && camera.position.y < camGround + 3);
+    // A low, oblique free camera also needs the street depth pass.
+    // Otherwise moving the player under a deck toggles occlusion for
+    // the entire view, exposing the ground beneath distant spans.
+    const insideView = !!eyes || ((streetCam || eyeStreet) && camera.position.y < camGround + 3);
     CUTAWAY.value.set(hx, (underway ? underway.floor : ground(px(), py(), body)) + 2.5, -hy, cutR > 0.3 && !(insideView && !underway) ? cutR : 0);
     DIG.value.set(hx, -hy, (underway || (deep && !insideView)) && cutR > 0.3 ? cutR : 0, 0);
 
@@ -3912,7 +3916,7 @@ async function main() {
     if (camera.near !== nearPlane) { camera.near = nearPlane; camera.updateProjectionMatrix(); }
     // From street level the ground hides what's behind it (see GROUND_DEPTH).
     const cutThroughDeck = cutR > .3 && !deep && !underway;
-    groundDepthView(streetCam || cutThroughDeck || (POST.ao && POST.on));
+    groundDepthView(streetCam || eyeStreet || cutThroughDeck || (POST.ao && POST.on));
     tunnelEarthView(insideView && !!body && world.needsTunnelCut(body), insideView || cutThroughDeck);
     // …and the trees near you are the ones made to be stood under (map/streetTree.ts).
     // (The free camera too, once it is tilted well off straight down.)

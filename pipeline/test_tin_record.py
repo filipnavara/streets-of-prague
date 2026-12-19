@@ -53,6 +53,12 @@ class TinRecordTest(unittest.TestCase):
         (self.dir / "2_2.height.bin").write_bytes(b"lower")
         self.assertEqual(tin_record.fresh(self.dir, TERRAIN, rec)[1], ["1_1", "1_2", "2_1", "2_2"])
 
+    def test_a_change_in_flight_width_invalidates_the_mesh(self):
+        way = {"pts": [[0, 0], [10, 0]], "hw": "steps", "width": 3}
+        before = tin_record.own(tile(0, 0, walk=[way]), None)
+        self.assertNotEqual(before, tin_record.own(tile(0, 0, walk=[dict(way, width=4)]), None))
+        self.assertNotEqual(before, tin_record.own(tile(0, 0, walk=[dict(way, hw="footway")]), None))
+
     def test_a_mesh_nobody_recorded_is_stale(self):
         ok, stale = tin_record.fresh(self.dir, TERRAIN, {"settings": {}, "tiles": {}})
         self.assertEqual(ok, [])

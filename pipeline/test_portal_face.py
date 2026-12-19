@@ -71,6 +71,13 @@ class PortalFace(unittest.TestCase):
         self.assertAlmostEqual(ys[1], 9.0)  # (up to the slip road's lane, from y = 9)
         self.assertAlmostEqual(ys[0], -(4.0 + dtm.FACE_SIDE + dtm.FACE_WIDE))
 
+    def test_portal_includes_the_approach_cap_but_not_the_parallel_slip_road(self):
+        approach = (shapely.LineString([(-30, 0), (0, 0)]), 5.)
+        slip = (shapely.LineString([(-30, 6), (30, 6)]), 2.)
+        (face, _, _, mine), = dtm._faces([(self.line, 8.)], hill(2.), streets=[approach, slip])
+        self.assertTrue(mine.contains(shapely.Point(2, 0)))
+        self.assertLessEqual(face.bounds[3], 4.)
+
     def test_face_stops_at_a_street_crossing_the_mouth(self):
         # Kralupská: the street crosses over the tunnel's mouth at an angle, its kerb 1.7 m
         # from the face's middle: not the tunnel's own road, so the face stops at it.

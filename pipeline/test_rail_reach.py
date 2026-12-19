@@ -60,6 +60,7 @@ class CrossingTests(unittest.TestCase):
         r.level_height = lambda k, level, x, y: 220.9
         a = math.radians(22)
         self.assertIsNone(r.deck(100.0, 100.0, (math.cos(a), math.sin(a))))  # (crossing it)
+        self.assertEqual(r.deck(200.0, 100.0, (math.cos(a), math.sin(a))), 220.9)  # a turnout at the end
         self.assertEqual(r.deck(100.0, 100.0, (1.0, 0.0)), 220.9)  # (its own track)
         self.assertEqual(r.deck(199.5, 100.0, (1.0, 0.0)), 220.9)  # (at the stretch's end, still on it behind)
 

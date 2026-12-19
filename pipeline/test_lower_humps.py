@@ -35,6 +35,14 @@ class LowerHumps(unittest.TestCase):
         # Off the street (past its half width and HUMP_SIDE) the bank stays.
         self.assertTrue(np.all(grid[hump & (np.abs(y) > 5 + dtm_heights.HUMP_SIDE)] > 102.9))
 
+    def test_short_approach_in_the_margin(self):
+        for start, rise, expected in [(-10, 4, 100), (-10, 1, 101), (-1, 4, 104)]:
+            grid, x_of, y_of, x, y = _lattice()
+            grid[(x >= 0) & (x <= 8)] += rise
+            link = (LineString([(start, 0), (40, 0)]), 4.)
+            dtm_heights._lower_humps(grid, np.abs(y) <= 4, [link], [FOOTBRIDGE], x_of, y_of, 4.)
+            self.assertAlmostEqual(grid[20, 21], expected)
+
     def test_a_dip_under_a_railway_bridge_stays(self):
         grid, x_of, y_of, x, y = _lattice()
         dip = (np.abs(x) <= 8) & (np.abs(y) <= 6)

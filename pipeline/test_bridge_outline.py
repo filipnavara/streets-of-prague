@@ -18,6 +18,16 @@ def way(ident, pts, w, h):
 
 
 class BridgeOutlineTests(unittest.TestCase):
+    def test_outline_follows_the_branch_down_to_its_portal(self):
+        road, main = way(1, [(0., 0.), (120., 0.)], 8., [208., 208.])
+        branch, ramp = way(2, [(0., 0.), (100., 12.)], 6., [208., 198.])
+        branch["portal_approach"] = True
+        branch["nodes"][0] = road["nodes"][0]
+        out, groups = structures.pieces([road, branch], [main, ramp], [box(-1, -6, 121, 16)],
+                                        lambda xs, ys: np.full(len(xs), 195.), {}, None)
+        self.assertIn(out[1], next(g for g in groups if out[0] in g))
+        self.assertAlmostEqual(out[-1].height(np.array([100.]), np.array([12.]))[0], 198.)
+
     def test_the_carriageway_not_the_longest_way_gives_the_outline_its_height(self):
         road, road_profile = way(1, [(0.0, 2.0), (80.0, 2.0)], 14.0, [203.0, 203.0])
         cycleway, cycleway_profile = way(2, [(0.0, -8.0), (100.0, -8.0)], 2.5, [202.0, 189.0])

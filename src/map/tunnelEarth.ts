@@ -79,7 +79,8 @@ export class TunnelIndex {
   }
 }
 
-export function tunnelPrisms(polys: Polygons, floor: (x: number, y: number) => number): Prism[] {
+export function tunnelPrisms(polys: Polygons, floor: (x: number, y: number) => number,
+  bottom = -1, top = 6): Prism[] {
   const prisms: Prism[] = [];
   for (const rings of polys) {
     if (!rings[0]?.length) continue;
@@ -98,14 +99,14 @@ export function tunnelPrisms(polys: Polygons, floor: (x: number, y: number) => n
         const q = corners[(i + 1) % 3], sign = Math.sign(cross);
         return (x, _h, y) => ((q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x)) * sign;
       });
-      sides.push((x, h, y) => delta(x, h, y) + 1, (x, h, y) => 6 - delta(x, h, y));
+      sides.push((x, h, y) => delta(x, h, y) - bottom, (x, h, y) => top - delta(x, h, y));
       prisms.push({
         x0: Math.min(a.x, b.x, c.x),
         x1: Math.max(a.x, b.x, c.x),
         y0: Math.min(a.y, b.y, c.y),
         y1: Math.max(a.y, b.y, c.y),
-        bottom: Math.min(...heights) - 1,
-        top: Math.max(...heights) + 6,
+        bottom: Math.min(...heights) + bottom,
+        top: Math.max(...heights) + top,
         sides,
       });
     }

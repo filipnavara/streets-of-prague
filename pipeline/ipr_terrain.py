@@ -129,7 +129,7 @@ def pull_to_bridges(tiles, labels, found, N):
     return changed
 
 
-def deck_ends(ways, ground_edges, aloft=None):
+def deck_ends(ways, ground_edges, aloft=None, levels=()):
     """Where streets and paths on the ground come onto the map's bridges: the ground
     way's first END_ALONG metres from a bridge way's end, kerb to kerb and 2 m more (at
     least END_SIDE either side), cut square END_BACK behind the bridge's end (the
@@ -162,10 +162,12 @@ def deck_ends(ways, ground_edges, aloft=None):
             if node in ends:
                 met.append((along, e.get("width", 4)))
     points = [along.coords[0] for along, _ in met]
+    # The foot of an extended flight is now the contact with ground.
+    # Keep one lattice spacing around it, even beside a retaining wall.
+    keep = [shapely.Point(w["stair_foot"]).buffer(4.5) for w in levels if "stair_foot" in w]
     if met and aloft is not None:
         up = aloft(np.array([a.coords[0][0] for a, _ in met]), np.array([a.coords[0][1] for a, _ in met]))
         met = [m for m, u in zip(met, up) if u]
-    keep = []
     for along, width in met:
         part = list(substring(along, 0, END_ALONG).coords)
         (x0, y0), (x1, y1) = part[0], part[1]
@@ -186,7 +188,7 @@ def deck_ends(ways, ground_edges, aloft=None):
     return (shapely.union_all(keep) if keep else None), points
 
 
-def under_decks(tiles, labels, terraces, found, ground_at, N, T, step, gx0, gy0, keep=None, ends=()):
+def under_decks(tiles, labels, terraces, found, ground_at, N, T, step, gx0, gy0, keep=None, ends=(), plazas=()):
     """Open space under a bridge: where the LiDAR's bare ground (`ground_at`, local x, y
     → heights) is more than DECK_DEPTH below a bridge's deck, the lattice has it no
     higher than the LiDAR. The terrain model carries some overpasses as ground, and
@@ -238,6 +240,14 @@ def under_decks(tiles, labels, terraces, found, ground_at, N, T, step, gx0, gy0,
             continue
         scan = np.full(arr.shape, np.nan, dtype=np.float64)
         scan[under] = ground_at(xs[under], ys[under])
+        # Beside a building the bare-earth scan can ramp onto its roof.
+        # Keep a covered service lane down at the grade between its portals.
+        for plaza in plazas:
+            for path, half, start, end in plaza.plaza_lanes:
+                on = under & shapely.contains_xy(path.buffer(half + step, cap_style="flat"), xs, ys)
+                if on.any():
+                    s = shapely.line_locate_point(path, shapely.points(xs[on], ys[on]), normalized=True)
+                    scan[on] = np.minimum(scan[on], start + (end - start) * s)
         with np.errstate(invalid="ignore"):
             low = under & (scan < deck - DECK_DEPTH) & (scan < arr)
         arr[low] = scan[low]
@@ -432,13 +442,16 @@ def read_sheet(job):
     return name, grid
 
 
-def agreed_scans(local, within=0.25):
-    """Where IPR's 2023 bare-earth LiDAR and its surface model (DSM) agree within `within`
-    m: (xs, ys) in local metres → their mean there, else NaN (a deck, a car, a tree)."""
+def elevation_scans(local, directory):
     from road_height_sources import dsm_sampler
     from tin_tiles import LocalToKrovak
-    lidar = ipr_lidar.sampler(ipr_lidar.CACHE, local)[0]
-    dsm = dsm_sampler(LocalToKrovak(local).transform)
+    return ipr_lidar.sampler(directory, local)[0], dsm_sampler(LocalToKrovak(local).transform)
+
+
+def agreed_scans(local, within=0.25, scans=None):
+    """Where IPR's 2023 bare-earth LiDAR and its surface model (DSM) agree within `within`
+    m: (xs, ys) in local metres → their mean there, else NaN (a deck, a car, a tree)."""
+    lidar, dsm = scans or elevation_scans(local, ipr_lidar.CACHE)
 
     def at(xs, ys):
         a, b = np.asarray(lidar(xs, ys), float), np.asarray(dsm(xs, ys), float)
@@ -527,6 +540,9 @@ def source_paths(area, options):
         paths.extend(ipr_lidar.source_paths(directory))
     if (directory := options.get("survey_scan")) and directory != options.get("ipr_lidar"):
         paths.extend(ipr_lidar.source_paths(directory))
+    if options.get("survey_scan"):
+        from road_height_sources import DSM
+        paths.append(DSM)
     return paths
 
 
@@ -866,14 +882,19 @@ def main() -> None:
         print(f"  railway formation: {rail_grade.formation(tiles, N, step, gx0, gy0, rail_lines, labels, rail_bridges, outlines, rail_ways, list(streets.values()))}")
         timings.lap("rail grade")
     # Bridges and tunnels, above and below the bare ground (structures.py).
+    tram_levels = []
     way_levels, rail_levels, steep, shallow_out, bridge_pieces = [], [], {}, [], []
-    track_scan = agreed_scans(local) if options.get("survey_scan") else None  # (the ends of tram and railway decks: track_ends, to_wall)
+    scans = elevation_scans(local, options["survey_scan"]) if options.get("survey_scan") else None
+    track_scan = agreed_scans(local, scans=scans) if scans else None  # (the ends of tram and railway decks: track_ends, to_wall)
     found = structures.build(ways, structures.layered_outlines(outlines, raised), roads, sampler(tiles, N, T, step, gx0, gy0, labels),
                              local, tiles, N, T, step, gx0, gy0, boxes, way_levels=way_levels, ramps_out=steep,
                              streets=[line for line, _ in streets.values()], floors=drawn_floors(local), faces=faces, tracks=rail_lines, tracks_out=rail_levels,
-                             scan=agreed_scans(local) if options.get("scan_deck_ends") else None,
+                             scan=agreed_scans(local, scans=scans) if options.get("scan_deck_ends") else None,
                              shallow=shallow, shallow_out=shallow_out, trams=tram_rails, pieces_out=bridge_pieces,
-                             tops=structures.terrace_polygons(terraces), track_scan=track_scan, rail_tunnels=rail_ways, deck_tracks=deck_tracks)
+                             scans=scans,
+                             tops=structures.terrace_polygons(terraces), track_scan=track_scan, rail_tunnels=rail_ways, deck_tracks=deck_tracks,
+                             tram_tunnels=rail_tunnels.load(local, AREAS[area], kind="tram"), tram_tracks_out=tram_levels, ground_edges=ground_edges.values())
+    plazas = [p for p in bridge_pieces if p.plaza_lanes is not None]
     # Where a bridge is close over the ground (at its ends) the ground comes up, or down,
     # to it: wholly within NEAR_DECK of it, less and less out to OFF_DECK. The map's bridge
     # and the street it runs on from rarely meet where the terrain says the abutment is,
@@ -885,7 +906,8 @@ def main() -> None:
         # mostly, so the lattice alone couldn't say it).
         ring = lambda r: np.round(shapely.get_coordinates(r)[:-1], 2).tolist()  # noqa: E731
         lifted = 0
-        street_pads = structures.pads(ways, list(streets.values()), ground=sampler(tiles, N, T, step, gx0, gy0, labels))
+        surface_streets = structures.pad_streets(streets, street_edges, bridge_pieces)
+        street_pads = structures.pads(ways, surface_streets, ground=sampler(tiles, N, T, step, gx0, gy0, labels))
         # And the tracks' last metres where they run off a deck over a notch in the ground
         # (structures.track_pads): first, so a street's own pad has the last word on the
         # lattice; a tram's in a car street takes the street's width with it. Trams only:
@@ -900,7 +922,7 @@ def main() -> None:
         on_tracks = structures.off_streets(on_tracks, street_pads)
         print(f"  {len(on_tracks)} tracks' ends brought to their decks over a notch in the ground")
         # (Together, where they meet at a deck's end at about one height: structures.joined_pads.)
-        for n_pad, (pad, height) in enumerate(structures.joined_pads(on_tracks + street_pads, gap=structures.PAD_GAP, streets=list(streets.values()),
+        for n_pad, (pad, height) in enumerate(structures.joined_pads(on_tracks + street_pads, gap=structures.PAD_GAP, streets=surface_streets,
                                                                    ground=sampler(tiles, N, T, step, gx0, gy0, labels))):
             bx0, by0, bx1, by1 = pad.bounds
             for i in range(math.floor((bx0 - gx0) / T), math.floor((bx1 - gx0) / T) + 1):
@@ -926,8 +948,8 @@ def main() -> None:
         if options.get("survey_scan"):
             scan_at = ipr_lidar.sampler(options["survey_scan"], local)[0]
             lattice_at = sampler(tiles, N, T, step, gx0, gy0, labels)
-            keep, ends = deck_ends(ways, ground_edges.values(), lambda xs, ys: lattice_at(xs, ys) - scan_at(xs, ys) > DECK_DEPTH)
-            opened = under_decks(tiles, labels, terraces, found, scan_at, N, T, step, gx0, gy0, keep, ends)
+            keep, ends = deck_ends(ways, ground_edges.values(), lambda xs, ys: lattice_at(xs, ys) - scan_at(xs, ys) > DECK_DEPTH, way_levels)
+            opened = under_decks(tiles, labels, terraces, found, scan_at, N, T, step, gx0, gy0, keep, ends, plazas)
             print(f"  ground lowered to the LiDAR's under bridges at {opened} points")
     timings.lap("bridges_tunnels")
     # Trial: the steps as lines with the ground's height either side (step_lines.py), read
@@ -983,6 +1005,7 @@ def main() -> None:
             # (`ramps`: the level's stairs and other ways too steep for the lattice, each with its own profile.)
             per_tile[k] = [{"level": lv, "kind": kind, "polys": polys, **({"ramps": steep[(i, j)][lv]} if steep.get((i, j), {}).get(lv) else {})}
                            for lv, kind, _, polys in found[(i, j)]]
+            structures.plaza_surfaces(per_tile[k], plazas, boxes[(i, j)])
         else:
             layers.remove_bin(out_dir / "tiles", f"{k}.levels.bin")
         # From before: one deck level, and before that the bare ground kept where
@@ -1006,6 +1029,7 @@ def main() -> None:
                                          "shallow": shallow_out,
                                          # The railway bridges' own tracks and their levels, for the rails on them.
                                          "tracks": rail_levels,
+                                         "tramTunnels": tram_levels,
                                          **inputs, "payloads": payloads, "index": terrain_index})
     print(f"terrain {lo:.0f}–{hi:.0f} m for {len(tiles)} tiles")
     timings.lap("encode_write")

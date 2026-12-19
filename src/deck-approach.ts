@@ -1,7 +1,7 @@
 // Some bridge profiles were tied to the floor of a valley rather than
 // the road on its rim. Requiring two independent carriageways to show
 // the same sharp reversal distinguishes this from a climbing slip road.
-import { segDist } from './network.ts';
+import { Polyline, segDist } from './network.ts';
 import { heightSampler, withRamps, type Ramp } from './terrain.ts';
 import { onPolygons, type Bounds, type Point2, type Polygons } from './map/geo.ts';
 
@@ -78,7 +78,7 @@ export function approachHeight(p: ApproachPair, x: number, y: number, h: number,
   return h + Math.max(0, p.z - ref - h) * weight;
 }
 
-export interface Landing extends ApproachPair { length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; continuation?: number; shortSpan?: boolean; span?: { level: number; length: number; box: Bounds } }
+export interface Landing extends ApproachPair { shoulder?: boolean; length: number; grade: number; tracks?: [Point2, Point2][]; cover?: boolean; continuation?: number; shortSpan?: boolean; span?: { level: number; length: number; box: Bounds } }
 
 // Some short spans are level at the higher bank, even though the road
 // beneath the slab follows the slope between the two approach roads.
@@ -221,11 +221,145 @@ export function deckLandings(ways: Way[], decks: Deck[], levels: Float32Array[],
   return result;
 }
 
+function ends(pts: Point2[]) {
+  return [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]];
+}
+
+// A parallel pavement may share the same hollow on both sides
+// of the joint. Carry the upper grade across that pavement too.
+function pavementShoulders(road: Landing, walks: Way[], level: number, grid: Float32Array, box: Bounds,
+  top: Read, read: Read, ref: number, out: Landing[]) {
+  const { x, y, dx, dy, half, length, grade } = road;
+  const z = road.z - ref, n = Math.sqrt(grid.length);
+  const margin = (x: number, y: number) => Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y);
+  for (const path of walks) {
+    if (path.hw !== 'footway' || path.level !== level || path.pts.length < 2) continue;
+    for (const [a, b] of ends(path.pts)) {
+      const d = (a[0] - x) * dx + (a[1] - y) * dy, t = (a[1] - y) * dx - (a[0] - x) * dy;
+      if (Math.abs(d) > 6 || Math.abs(t) > half + 3 || margin(...a) < 8 ||
+          (a[0] - b[0]) * dx + (a[1] - b[1]) * dy < .97 * Math.hypot(a[0] - b[0], a[1] - b[1]) ||
+          !(z - top(...a) > .6 && z - top(...a) < 2 && Math.abs(read(x + dx * 22 - dy * t, y + dy * 22 + dx * t) - z) < .6)) continue;
+      const step = (box[2] - box[0]) / (n - 1);
+      for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+        const u = box[0] + i * step - x, v = box[1] + j * step - y;
+        const along = u * dx + v * dy, side = v * dx - u * dy;
+        const weight = fade((Math.abs(along - d) - 6) / 14) * fade((Math.abs(side - t) - 3) / 3);
+        const delta = z + grade * along - grid[j * n + i];
+        if (weight && delta > 0 && delta < 3) grid[j * n + i] += delta * weight;
+      }
+      out.push({ x: a[0], y: a[1], dx, dy, half: 1.6, z: z + ref + d * grade, grade, length: length - d, shoulder: true });
+    }
+  }
+}
+
+// A skew bridge can meet the road at its centre while the kerb still
+// follows the stream bank. Test both sides of each positive level run,
+// including surveyed spans that start partway along an ordinary street.
+export function bridgeShoulders(ways: Way[], decks: Deck[], levels: Float32Array[], box: Bounds, read: Read, ref: number,
+  walks: Way[] = [], tracks: { pts: Point2[]; level: number; cut?: boolean }[] = [], rails: Way[] = []) {
+  const result: Landing[] = [];
+  const surfaces = decks.map((deck, k) => {
+    if (deck.kind !== 'bridge' || !levels[k]) return;
+    const n = Math.sqrt(levels[k].length);
+    const top = withRamps(heightSampler(levels[k], box, n, (box[2] - box[0]) / (n - 1)), deck.ramps, ref);
+    return { level: deck.level, grid: levels[k], top, on: onPolygons(deck.polys ?? []) };
+  });
+  const edge = (x: number, y: number) => Math.min(x - box[0], y - box[1], box[2] - x, box[3] - y);
+  for (const w of ways) {
+    if (!w.width || w.width < 3 || w.tunnel || w.pts.length < 2 || !(w.levels || w.bridge && w.level)) continue;
+    const line = new Polyline(w.pts);
+    const runs = w.levels ?? [[0, w.level!]];
+    for (const [i, [start, level]] of runs.entries()) {
+      const end = runs[i + 1]?.[0] ?? line.length;
+      if (!(level > 0 && end - start >= 10 && end - start <= 100)) continue;
+      const surface = surfaces.find(d => d?.level === level);
+      if (!surface) continue;
+      const { top, on, grid } = surface;
+      for (const sign of [-1, 1]) {
+        const s = sign < 0 ? start : end;
+        if (runs[i + sign]?.[1]) continue;
+        const { x, y } = line.at(s), inner = line.at(s - sign * 3);
+        const len = Math.hypot(x - inner.x, y - inner.y), half = w.width / 2;
+        if (len < 2.8 || edge(x, y) < half + 3 || !on(inner.x, inner.y)) continue;
+        const dx = (x - inner.x) / len, dy = (y - inner.y) / len;
+        const at = (d: number, t = 0): Point2 => [x + dx * d - dy * t, y + dy * d + dx * t];
+        const z = top(inner.x, inner.y), anchor = read(...at(3));
+        if (!(Math.abs(anchor - z) < .5 && Math.abs(read(x, y) - z) < .5)) continue;
+        // A drop as deep as a road clearance is evidence for a lower
+        // route. Extending the bank there can put a wall across it.
+        if ([-half, half].some(t => z - read(...at(0, t)) >= 4)) continue;
+        const uncovered = [-1, 1].some(side => {
+          const t = side * (Math.min(half, w.kerb?.[sign * side > 0 ? 1 : 0] ?? half) - .4);
+          return [0, -1, -1.5].some(d => {
+            const p = at(d, t);
+            return !on(...p) && z - read(...p) > .65;
+          });
+        });
+        // A hollow farther back must be bounded by a straight ground
+        // continuation at the same grade. Never extrapolate down a ramp.
+        const sag = edge(...at(24)) > half + 2 && Math.abs(read(...at(22)) - z) < .6 &&
+          Math.abs(read(...at(24)) - read(...at(20))) < .25 &&
+          [-.7, 0, .7].every(f => z - read(...at(10, f * half)) > .65 && Math.abs(read(...at(22, f * half)) - z) < .65) &&
+          ways.some(e => !e.bridge && !e.level && !e.levels && !e.tunnel && e.hw === w.hw &&
+            ends(e.pts).some(([a, b]) => b && Math.hypot(a[0] - x, a[1] - y) < .1 && segDist(...at(21), a, b) < 1));
+        if (!uncovered && !sag) continue;
+        const length = sag ? 24 : 7;
+        if (edge(...at(length)) < half + 2) continue;
+        const grade = (read(...at(length)) - z) / length;
+        if (Math.abs(grade) > .065) continue;
+        const road = { x, y, dx, dy, half, z: z + ref, grade, length, shoulder: true };
+        if (sag) pavementShoulders(road, walks, level, grid, box, top, read, ref, result);
+        result.push(road);
+      }
+    }
+  }
+  // On a divided bridge the central tram reservation has its own,
+  // often staggered, ends. Require a matching ground track and a
+  // level continuation beyond the depression on the same bearing.
+  for (const track of tracks) {
+    const surface = surfaces.find(d => d?.level === track.level);
+    if (!surface || track.pts.length < 2) continue;
+    const { top } = surface;
+    for (const [[x, y], [u, v]] of ends(track.pts)) {
+      const len = Math.hypot(x - u, y - v);
+      if (len < .2 || edge(x, y) < 5) continue;
+      const dx = (x - u) / len, dy = (y - v) / len, z = top(x, y);
+      const at = (d: number): Point2 => [x + dx * d, y + dy * d];
+      const delta = z - read(x, y);
+      // A surveyed cut is partway along a continuous track. Match the
+      // approach against its segments, not just the two polyline ends.
+      // Ignore a low sample confined to the cut itself. The first
+      // metre of the ground track must also fall short of the slab.
+      if (track.cut && z - read(...at(1)) < .3) continue;
+      const reach = track.cut ? 6 : 10, length = reach + 2;
+      if (!(delta > .6 && delta < (track.cut ? 2 : 5) && edge(...at(length)) > 5 &&
+          Math.abs(top(...at(-3)) - z) < .3 && Math.abs(read(...at(reach)) - z) < .5 &&
+          Math.abs(read(...at(reach)) - read(...at(reach - 2))) < .25)) continue;
+      const follows = (r: Way) => {
+        if (r.kind !== 'tram' || r.pts.length < 2) return false;
+        if (!track.cut) return ends(r.pts).some(([a, b]) =>
+          Math.hypot(a[0] - x, a[1] - y) < .1 && segDist(...at(reach), a, b) < .5);
+        return [0, reach / 2, reach].every(s => r.pts.some((b, i) =>
+          i > 0 && segDist(...at(s), r.pts[i - 1], b) < .25));
+      };
+      if (!rails.some(follows)) continue;
+      result.push({ x, y, dx, dy, half: 1.75, z: z + ref, grade: (read(...at(reach)) - z) / reach, length, shoulder: true });
+    }
+  }
+  return result;
+}
+
 export function landingHeight(p: Landing, x: number, y: number, h: number, ref: number) {
   const s = (x - p.x) * p.dx + (y - p.y) * p.dy;
   if (s < (p.span ? -p.span.length / 2 : -3) || s > p.length) return h;
   const offset = Math.abs((y - p.y) * p.dx - (x - p.x) * p.dy) - p.half;
   if (offset >= 2.9) return h;
+  if (p.shoulder) {
+    // Blend under the first metres of slab only, leaving the channel open.
+    const delta = p.z + s * p.grade - ref - h;
+    const weight = fade((offset - .35) / 2) * fade((-s - 1.6) / 1.4) * fade((s / p.length - .65) / .35);
+    return h + Math.max(0, delta) * weight;
+  }
   if (p.continuation) {
     const weight = fade((offset - .3) / 2.6) * (s < 0 ? fade(-s / 3) : fade((s - p.length / 2) / (p.length / 2)));
     return h + weight * (p.z - ref + s * p.grade - h);

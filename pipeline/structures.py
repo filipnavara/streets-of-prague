@@ -46,12 +46,14 @@ from shapely.ops import unary_union
 from ipr_buildings import CACHE, krovak_to_local
 from osm_area import basement_passage
 import build_cache
+import elevated
 
 DENSE = 5.0  # m between the points a structure's heights are worked out at
 PAD = 6.0  # m of heights past a structure's edge (more than a lattice diagonal)
 COVER = 8.0  # m of ground over a tunnel, away from its portals
 COVER_SLOPE = 0.25  # how quickly a tunnel goes under that cover from a portal
 SHALLOW = 2.5  # m: a tunnel that never gets this far under the ground is just a passage on it
+FOOT_COVER = 3.6  # m including the road slab over a pedestrian underpass
 CLEAR = 5.5  # m between a bridge or tunnel and one crossing it on another layer
 WATER_CLEAR = 5.5  # m between open water and a bridge over it, away from the banks
 WATER_SLOPE = 0.08  # how quickly a bridge rises to that from where it leaves the ground
@@ -555,7 +557,58 @@ def scan_end(scan, at, ahead):
     return float(b)
 
 
-def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=None):
+def portal_approaches(ways):
+    """Bridge ends continuing straight into a road tunnel across a tiny surface link.
+
+    Looking ahead for an abutment here reads the hillside above the portal.
+    Match both position and heading, including the direction across the gap.
+    """
+    mouths = [(w, end) for w in ways if w["kind"] == "tunnel" and w.get("hw") in CAR_HW
+              for end in (0, -1) if w["grade"][end]]
+    if not mouths:
+        return
+    points = [shapely.Point(w["pts"][end]) for w, end in mouths]
+    tree = STRtree(points)
+    for w in ways:
+        if w["kind"] != "bridge" or w.get("hw") not in CAR_HW or w.get("ends_h") or w.get("cut"):
+            continue
+        for end, other in ((0, 1), (-1, -2)):
+            if not w["grade"][end]:
+                continue
+            p = np.array(w["pts"][end])
+            u = p - w["pts"][other]
+            u = u / (np.linalg.norm(u) or 1)
+            tip = shapely.Point(p)
+            candidates = tree.query(tip, predicate="dwithin", distance=3)
+            for index in sorted(candidates, key=lambda j: (tip.distance(points[j]), j)):
+                tunnel, k = mouths[index]
+                q = np.array(tunnel["pts"][k])
+                v = tunnel["pts"][1 if k == 0 else -2] - q
+                if (q - p) @ u >= .9 * np.linalg.norm(q - p) and u @ v > .95 * np.linalg.norm(v):
+                    yield w, end, tunnel["nodes"][k]
+                    break
+
+
+def pedestrian_underpass(w, streets, underpasses):
+    """Short isolated tunnels can reach the opposite portal before the usual
+    cover slope gives them headroom. Require a road crossing inside the bore,
+    excluding roads themselves underground and junctions at the portals."""
+    if (w["kind"] != "tunnel" or w.get("hw") not in {"footway", "path", "pedestrian", "cycleway"}
+            or w["layer"] >= 0 or not (w["grade"][0] and w["grade"][-1])):
+        return False
+    line = LineString(w["pts"])
+    if line.length > FOOT_CUT_LONGEST:
+        return False
+    tree, lines = streets
+    for k in tree.query(line, predicate="crosses"):
+        for p in shapely.get_parts(line.intersection(lines[k])):
+            if (p.geom_type == "Point" and p.distance(line.boundary) >= w["w"] / 2
+                    and not len(underpasses.query(p, predicate="intersects"))):
+                return True
+    return False
+
+
+def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=None, foot=None, faces=(), landing_scan=None):
     """Heights along every structure way (metres above sea level), as a profile per
     way: (cumulative distance along it, heights) at its points. `ground(xs, ys)`: bare
     terrain; `decks`: IPR's bridges (ipr_decks); `soft`: the ids of the ways that are
@@ -563,6 +616,10 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
     difference in height, not the deck's last metres; `streets`: the car streets on the
     ground, as lines (see ipr_ends); `floors`: the listed floors (floor_portal); `scan`:
     where the LiDAR and the surface model agree (see SUNK_END), or None."""
+    # At a junction above a road tunnel the bare-earth grid can fall
+    # towards the lower carriageway just before the bridge reaches land.
+    underpasses = STRtree([LineString(w["pts"]).buffer(w["w"] / 2)
+                           for w in ways if w["kind"] == "tunnel" and w.get("hw") in CAR_HW])
     net = Net(ways, soft)
     on_floor = shapely.union_all(list(floors)).buffer(1.0) if floors else None
     streets = (STRtree(streets), streets) if len(streets) else None
@@ -609,6 +666,17 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
                         pad = LineString([net.xy[i], net.xy[i] + d * (back + 0.5)]).buffer(w["w"] / 2 + 1.0, cap_style="flat")
                         if crossed(pad, d, streets):
                             fixed[i], back = T[i], 0.0
+                    if (landing_scan and w.get("hw") in CAR_HW | {"footway", "pedestrian"}
+                            and len(underpasses.query(shapely.Point(net.xy[i]), predicate="dwithin", distance=w["w"] / 2 + 1.0))):
+                        # Require both surveys to agree on a nearly level street
+                        # and the terrain to recover to it within the approach.
+                        h = scan_end(landing_scan, net.xy[i], ahead)
+                        if h is not None and SUNK_END < h - T[i] < 5:
+                            d = ahead / (np.hypot(*ahead) or 1)
+                            far = net.xy[i] + d * np.arange(6, 9)[:, None]
+                            if np.all(np.abs(ground(*far.T) - h) < .8):
+                                fixed[i], back = h, max(back, 6.)
+                                w.setdefault("survey_landings", {})[0 if k == 0 else -1] = h
                     if scan is not None and not back and w.get("hw") in CAR_HW:
                         h = scan_end(scan, net.xy[i], ahead)
                         if h is not None and abs(h - fixed[i]) > SUNK_END:
@@ -620,6 +688,14 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
                     fixed[i] = floor_portal(ground, *net.xy[i])
                 else:
                     fixed[i] = portal(ground, *net.xy[i])
+                    # In front of a resolved face the approach is open. Match
+                    # its carriageway, not the lowest verge in a 10 m circle.
+                    if faces and w.get("hw") in CAR_HW and 0 < T[i] - fixed[i] < .6:
+                        face = face_at(w, 0 if k == 0 else -1, faces)
+                        if face is not None and 0 < face <= 4:
+                            q = net.xy[i] + ahead / (np.linalg.norm(ahead) or 1) * 2
+                            if abs(ground(q[:1], q[1:])[0] - T[i]) < .2:
+                                fixed[i] = T[i]
     # The map cuts a bridge's ways into scraps a few metres long at its ends (a turning
     # lane, the last of a pavement), and where a scrap meets the long way some path down
     # to the quay often joins too: that node counts as on the ground, 8 m below the
@@ -646,6 +722,29 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
                     if i in fixed:
                         fixed[i] = max(known)
                 level.add(w["id"])
+    ramp_nodes = set()
+    for w, end, node in portal_approaches(ways):
+        i = net.key[("n", w["nodes"][end])]
+        h = fixed.get(net.key[("n", node)], np.nan)
+        if not abs(T[i] - h) < 1:
+            continue
+        fixed[i] = h
+        w.get("raised", {}).pop(end, None)
+        w["portal_approach"] = True
+        # The deck over the mouth can pull a descending ramp back uphill.
+        # Interpolate to the next junction or abutment across way splits.
+        prev = None
+        distance = 0
+        while distance < 150:
+            onward = [(j, d) for j, d in net.adj[i] if j != prev]
+            if len(onward) != 1:
+                break
+            ramp_nodes.add(i)
+            prev = i
+            i, d = onward[0]
+            distance += d
+            if i in fixed or net.kind[i] != "bridge":
+                break
     moved_to_ipr = []
     # No bridge that cars or people use drops a storey in a few metres. Where a short
     # bridge way's two ends on the ground are that far apart in height (a service way off
@@ -655,6 +754,8 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
         if w["kind"] != "bridge" or w["hw"] == "steps" or length[w["id"]] >= STEEP_LENGTH:
             continue
         ends = [net.key[("n", w["nodes"][0])], net.key[("n", w["nodes"][-1])]]
+        if w.get("portal_approach"):
+            continue
         # (A way for people on foot can be that steep: stairs the map calls a footway.)
         if all(i in fixed for i in ends) and w["hw"] in ON_FOOT and abs(fixed[ends[0]] - fixed[ends[1]]) <= STAIRS_MAX * max(length[w["id"]], 1):
             continue
@@ -696,6 +797,10 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
     for w in ways:
         for end, (far, _) in list(w.get("raised", {}).items()):
             w["raised"][end] = (far, fixed[net.key[("n", w["nodes"][end])]])
+    if foot:
+        for w, path in zip(ways, net.paths):
+            if w["id"] in foot:
+                fixed.update(dict.fromkeys(path, foot[w["id"]]))
     # A bridge or tunnel that meets the ground nowhere: its loose ends are on it.
     comp = components(net)
     anchored = {comp[i] for i in fixed}
@@ -714,7 +819,7 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
     # and a flight pinned to one of them drags everything it joins.)
     on_stairs = {i for i, nb in enumerate(net.adj) if nb and all((i, j) in net.soft for j, _ in nb)}
     for i in np.nonzero(kind == "bridge")[0]:
-        if i in fixed or np.isnan(net.h[i]) or i in on_stairs:
+        if i in fixed or np.isnan(net.h[i]) or i in on_stairs or i in ramp_nodes:
             continue
         z = deck_at(decks, *net.xy[i], net.h[i] + 2.0, below=6.0, above=4.0)
         if not np.isnan(z) and not (wet[i] and z < T[i] + room[i] - 0.5):
@@ -774,6 +879,30 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
             wt = [SOFT if (i, j) in net.soft else 1.0 for j, _ in nb]
             h[i] = 0.5 * net.h[i] + 0.5 * np.average([net.h[j] for j, _ in nb], weights=wt)
         net.h = h
+    # Restore headroom only where smoothing would discard an isolated
+    # underpass. Leave deeper networks and all shared heights alone.
+    if streets:
+        for w, path in zip(ways, net.paths):
+            if len(path) < 3 or not pedestrian_underpass(w, streets, underpasses):
+                continue
+            if any(i in keep or len(net.adj[i]) != 2 for i in path[1:-1]):
+                continue
+            depth = T[path] - net.h[path]
+            if not np.all(np.isfinite(depth)) or max(depth) >= SHALLOW:
+                continue
+            # The ground must rise above both approaches. A level passage
+            # through a building should not acquire a ditch at each end.
+            if max(T[path]) - max(net.h[path[0]], net.h[path[-1]]) < 1:
+                continue
+            # A surveyed node can lie centimetres inside a portal. Limit
+            # the descent from both ends by distance, not by node count.
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(net.xy[path], axis=0), axis=1))]
+            limit = np.maximum(net.h[path[0]] - STAIRS_SLOPE * s,
+                               net.h[path[-1]] - STAIRS_SLOPE * (s[-1] - s))
+            floor = np.minimum(net.h[path], np.maximum(limit, T[path] - FOOT_COVER))
+            if max(T[path] - floor) >= FOOT_COVER - .01:
+                w["underpass"] = True
+                net.h[path[1:-1]] = floor[1:-1]
     profiles = paths_profiles(net)
     print(f"  {len(ways)} bridge and tunnel ways: {len(base)} ends on the ground, {snapped} points on IPR's decks")
     return net, profiles
@@ -1425,6 +1554,20 @@ def ipr_clear_under(t, taken, deck_over=None):
     return float(gone.area)
 
 
+def plaza_surfaces(levels, plazas, box):
+    """Pave the recovered terrace, with a narrow planted margin. Inset the
+    whole footprint before clipping, so no strips run across tile seams."""
+    for p in plazas:
+        if not p.shape.intersects(box):
+            continue
+        for st in levels:
+            if st["level"] == p.level:
+                surface = st.setdefault("deckSurface", {"road": [], "pavement": []})
+                paved = p.shape.buffer(-2)
+                surface["pavement"].extend(_rings_of(paved.intersection(box)))
+                surface.setdefault("grass", []).extend(_rings_of(p.shape.difference(paved).intersection(box)))
+
+
 def _rings_of(g):
     """A shapely (multi)polygon as a tile's polygons: [[outer, *holes], …], rounded to cm."""
     out = []
@@ -1458,7 +1601,7 @@ def _along(line, others, half, cos=0.87):
     return got
 
 
-TRAM_CUT_LONGEST = 40.0  # m: a footway's underpass longer than this under tram tracks is a subway
+FOOT_CUT_LONGEST = 40.0  # m: a footway's underpass longer than this under tram tracks is a subway
 TRAM_DECK = 3.5  # m: the width of the deck a tram track gets over a footway's cutting
 
 
@@ -1481,7 +1624,7 @@ def _tram_cuttings(ways, rails, ground, serial):
         if w["kind"] != "tunnel" or len(w["pts"]) < 2 or w["hw"] not in ON_FOOT | {"cycleway", "bridleway"}:
             continue
         line = LineString(w["pts"])
-        if line.length > TRAM_CUT_LONGEST:
+        if line.length > FOOT_CUT_LONGEST:
             continue
         found = []
         for k in tree.query(line, predicate="intersects"):
@@ -1841,6 +1984,7 @@ class Piece:
         self.kind, self.shape, self.height = kind, shape, height
         self.members = list(members)
         self.level = 0
+        self.plaza_lanes = None  # for a raised plaza, the service lanes under it
         self.mapped_layer = mapped_layer
         self.nodes = frozenset(nodes)
         # A way too steep for the lattice (stairs): its own profile, {w, pts: [[x, y, h]]}
@@ -1895,6 +2039,14 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
                     cuts.append(cut)
                 return r
             drawn = reach(w, by)
+            if w.get("underpass") and drawn.length > line.length:
+                # The landing is now outside the mapped mouth. Start the
+                # descent there, otherwise the level approach runs into the
+                # lintel before the floor starts dropping under the road.
+                s, h = prof
+                stations = drawn.project(line.interpolate(s))
+                stations[0], stations[-1] = 0, drawn.length
+                line, prof = drawn, (stations, h)
         else:
             drawn = line
         # A tunnel has a walkway either side of the road; a bridge's pavements are
@@ -1996,6 +2148,12 @@ def pieces(ways, profiles, outlines, ground, decks, road_tree, floors=(), faces=
                 # down where it is the nearest way (Barrandovský most's links: the outline over
                 # a street 688 m² → 416 m² in a window, 18 November 2026).
                 def beside_deck(k, inside):
+                    # A descending branch entirely inside the outline can
+                    # diverge from its neighbour by a storey before the mouth.
+                    # Keep the outline on the connected road all the way down.
+                    if (ways[k].get("portal_approach") and poly.covers(lines[k])
+                            and any(set(ways[k]["nodes"]) & set(ways[j]["nodes"]) for j in on)):
+                        return True
                     near = False
                     for f in np.linspace(0, 1, max(2, int(inside.length / 5) + 1)):
                         p = inside.interpolate(f, normalized=True)
@@ -2208,6 +2366,25 @@ TWIN_UNDER = 2.0  # m the join reaches under the decks past the shortest of thei
 FAR = 1000.0  # m: as good as a half-plane (twin_pads)
 
 
+def pad_streets(streets, edges, pieces):
+    """Streets where a raised landing would block traffic. The part inside
+    a built road tunnel already has a separate floor. Keep open approaches
+    and ways left at grade by drop_shallow protected."""
+    bores = [p.shape for p in pieces if p.kind == "tunnel" and not p.tracks]
+    if not bores:
+        return list(streets.values())
+    tree = STRtree(bores)
+    out = []
+    for key, (line, half) in streets.items():
+        if not edges[key].get("tunnel"):
+            out.append((line, half))
+            continue
+        for i in tree.query(line, predicate="intersects"):
+            line = line.difference(bores[i])
+        out.extend((part, half) for part in shapely.get_parts(line) if part.length > 0)
+    return out
+
+
 def pads(ways, streets=(), clear=None, ground=None):
     """Where the ground has to come up to a bridge's end: [(polygon, height)], the
     street's last metres between the edge of the wall the bridge comes off and where the
@@ -2233,16 +2410,16 @@ def pads(ways, streets=(), clear=None, ground=None):
         for end, (far, height) in w.get("raised", {}).items():
             a, b = (w["pts"][1], w["pts"][0]) if end == 0 else (w["pts"][-2], w["pts"][-1])
             d = math.dist(a, b) or 1
-            ends.append((w, b, d, (b[0] - a[0]) / d, (b[1] - a[1]) / d, far, height))
+            ends.append((w, end, b, d, (b[0] - a[0]) / d, (b[1] - a[1]) / d, far, height))
     # The streets each end runs on into: through the end and on along the bridge.
     runs_on = defaultdict(list)
-    for w, b, d, ux, uy, far, height in ends if tree is not None else ():
+    for w, end, b, d, ux, uy, far, height in ends if tree is not None else ():
         at, ahead = shapely.points(*b), shapely.points(b[0] + ux * 1.5, b[1] + uy * 1.5)
         for k in tree.query(at.buffer(1.0)):
             if streets[k][0].distance(at) < 1.0 and streets[k][0].distance(ahead) < 1.0:
                 runs_on[k].append(height)
     out = []
-    for w, b, d, ux, uy, far, height in ends:
+    for w, end, b, d, ux, uy, far, height in ends:
         on = (b[0] + ux * far, b[1] + uy * far)
         pad = LineString([b, on]).buffer(w["w"] / 2 + 1.0, cap_style="flat") if far > 0 else None
         into = min(PAD_INTO, d / 2)
@@ -2270,7 +2447,14 @@ def pads(ways, streets=(), clear=None, ground=None):
                         if np.isfinite(h) and height - h >= PAD_UNDER:
                             through.append(k)
                 if through:
-                    pad = pad.difference(clear_of(through))
+                    # A footway on a narrow retaining wall can run parallel to a
+                    # lower street for the entire landing. Where the scans agree
+                    # on its level, protect the lower carriageway and its kerb,
+                    # without reserving an extra lattice cell across the path.
+                    if w.get("hw") in ON_FOOT and w.get("survey_landings", {}).get(end) == height:
+                        pad = pad.difference(unary_union([streets[k][0].buffer(streets[k][1] + .75) for k in through]))
+                    else:
+                        pad = pad.difference(clear_of(through))
         parts = [p for p in (pad, lip) if p is not None and not p.is_empty]
         if parts:
             tip = (b[0] - ux * into, b[1] - uy * into)  # the lip's end under the deck
@@ -2752,6 +2936,11 @@ def open_reach(w, end, h, far, ground, prof=None):
     ux, uy = (b[0] - a[0]) / d, (b[1] - a[1]) / d
     ds = np.arange(0.0, far + 0.5, 1.0)
     above = ground(b[0] + ux * ds, b[1] + uy * ds) - h
+    # A pedestrian needs to step onto the floor before the embankment
+    # rises out of reach. Extend to the first sample at approach height.
+    if w.get("underpass"):
+        level = np.flatnonzero(above < OPEN_LEVEL)
+        return float(ds[level[0]]) if len(level) else far
     open_ = np.nonzero(~(above >= OPEN_ABOVE) & ~np.isnan(above))[0]
     if not len(open_):
         return far
@@ -3528,6 +3717,7 @@ class OnLevels:
 
     def __init__(self, ways, tiles, tracks=()):
         self.ways = ways
+        self.stair_levels = {k: w["level"] for w in ways for k in w.get("stair_edges", ())}
         self.lines = [LineString(w["pts"]) for w in ways]
         self.tree = STRtree(self.lines) if ways else None
         # The railway bridges' own tracks, {level, pts} (structures.build's tracks_out); a
@@ -3542,6 +3732,8 @@ class OnLevels:
     def edge(self, e):
         """The level of a street on a bridge or in a tunnel (a network edge with `pts`),
         or None: that of the structure ways most of it runs along."""
+        if e.get("hw") == "steps" and e.get("id") in self.stair_levels:
+            return self.stair_levels[e["id"]]
         kind = "bridge" if e.get("bridge") else "tunnel" if e.get("tunnel") else None
         if not kind or self.tree is None or len(e["pts"]) < 2:
             return None
@@ -3981,6 +4173,104 @@ def settle_levels(pieces, levels, height, before=None, after=None):
         levels[s:e] = [level] * (e - s)
 
 
+def extend_stair_landings(ways, pieces, ground_edges, ground):
+    """A short deck landing may end directly at steps mapped without bridge=yes.
+    Pin the landing to its deck and carry the descent along the unbranched
+    flights to the first ground path, instead of dropping to earth at the top."""
+    steps = defaultdict(list)
+    paths = set()
+    # Tunnel tags can outlive a shallow bore dropped by drop_shallow.
+    underground = {str(n) for w in ways if w["kind"] == "tunnel" and w["hw"] == "steps" for n in w["nodes"]}
+    for e in ground_edges:
+        if e.get("bridge") or (e.get("tunnel") and (e.get("hw") != "steps" or
+                any(str(e.get(k)) in underground for k in ("u", "v")))):
+            continue
+        for key in ("u", "v"):
+            node = str(e.get(key))
+            if e.get("hw") == "steps":
+                steps[node].append(e)
+            else:
+                paths.add(node)
+    for w, piece in zip(ways, pieces):
+        if not piece.ramp or w.get("hw") != "footway":
+            continue
+        pts = piece.ramp["pts"]
+        if LineString(w["pts"]).length >= LANDING:
+            continue
+        end = 0 if pts[0][2] < pts[-1][2] else -1
+        high = pts[-1 if end == 0 else 0][2]
+        if high - pts[end][2] < 2 or not w["grade"][end] or w["grade"][-1 if end == 0 else 0]:
+            continue
+        node = str(w["nodes"][end])
+        flight = [pts[end][:2]]
+        ids = []
+        while node not in paths:
+            choices = [e for e in steps.get(node, ()) if e["id"] not in ids]
+            if len(choices) != 1 or len(ids) >= 8:
+                break
+            e = choices[0]
+            forward = str(e["u"]) == node
+            segment = e["pts"] if forward else e["pts"][::-1]
+            if math.dist(segment[0], flight[-1]) > .1:
+                break
+            flight.extend(segment[1:])
+            ids.append(e["id"])
+            node = str(e["v"] if forward else e["u"])
+        if not ids or node not in paths:
+            continue
+        line = LineString(flight)
+        bottom = ground(*np.array(flight[-1], float)[:, None])[0]
+        if not (1 < high - bottom <= .85 * line.length and line.length <= 40):
+            continue
+        landing = pts[::-1] if end == 0 else pts
+        profile = [[x, y, high] for x, y, _ in landing]
+        s = np.cumsum(np.linalg.norm(np.diff(flight, axis=0), axis=1))
+        profile.extend([x, y, round(float(high + (bottom - high) * d / line.length), 2)]
+                       for (x, y), d in zip(flight[1:], s))
+        # Extend only the sampler beyond the square ends. Rounding the
+        # polygon can otherwise put the last row of vertices off the ramp.
+        for first in (True, False):
+            a, b = (profile[0], profile[1]) if first else (profile[-1], profile[-2])
+            d = np.subtract(a[:2], b[:2])
+            q = np.round(a[:2] + d * (.3 / (np.linalg.norm(d) or 1)), 2)
+            profile.insert(0 if first else len(profile), [*q.tolist(), a[2]])
+        piece.ramp["pts"] = profile
+        piece.shape = piece.shape.union(line.buffer(piece.ramp["w"] / 2, cap_style="flat"))
+        w["stair_edges"] = ids
+        w["stair_foot"] = flight[-1]
+
+
+def settle_stair_landings(ways, all_pieces, heights, T, step, gx0, gy0):
+    # The final deck lattice can be a little higher than the graph
+    # height at a junction. Match the top landing to the shared deck.
+    from scipy.ndimage import map_coordinates
+    by_node = {n: set() for w in ways if w.get("stair_edges") for n in w["nodes"]}
+    if not by_node:
+        return
+    for w, piece in zip(ways, all_pieces):
+        if piece.kind == "bridge" and not piece.ramp:
+            for node in w.get("nodes", ()):
+                if node in by_node:
+                    by_node[node].add(piece.level)
+    for w, piece in zip(ways, all_pieces):
+        if not w.get("stair_edges"):
+            continue
+        profile = piece.ramp["pts"]
+        x, y, top = profile[1]
+        node = w["nodes"][0 if math.dist((x, y), w["pts"][0]) < .1 else -1]
+        i, j = math.floor((x - gx0) / T), math.floor((y - gy0) / T)
+        for level in sorted(by_node[node]):
+            grid = heights.get((i, j), {}).get(level)
+            if grid is None:
+                continue
+            z = map_coordinates(grid, [[(y - gy0 - j * T) / step], [(x - gx0 - i * T) / step]], order=1)[0]
+            if abs(z - top) < .75:
+                bottom = profile[-1][2]
+                for q in profile:
+                    q[2] = round(float(bottom + (q[2] - bottom) * (z - bottom) / (top - bottom)), 2)
+                break
+
+
 def cut_ramps(all_pieces):
     """Each stairs' profile without the stretches that lie on a deck way of its own level
     (once the levels are known): there the deck's lattice is what counts, for the stairs
@@ -4261,7 +4551,7 @@ def rail_tunnel_pieces(rail_ways, bridges, ground, floors=(), faces=(), tracks=N
 
 
 def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, tile_boxes, source_manifest=None, way_levels=None, ramps_out=None, streets=(), floors=(), faces=(), tracks=(), tracks_out=None, scan=None,
-          shallow=None, shallow_out=None, trams=(), pieces_out=None, tops=(), track_scan=None, rail_tunnels=(), deck_tracks=()):
+          shallow=None, shallow_out=None, trams=(), pieces_out=None, tops=(), track_scan=None, rail_tunnels=(), deck_tracks=(), scans=None, tram_tunnels=(), tram_tracks_out=None, ground_edges=()):
     """Everything for the game: per tile, a list of (level, kind, heights, polygons).
     `ways`: structure_ways from every chunk; `outlines`: the man_made=bridge polygons;
     `roads`: the street polygons (for the ends of bridges with no street on them).
@@ -4290,12 +4580,19 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     if companions:
         ways = [w for w in ways if not w.get("survey_sources")]
     decks = ipr_decks(local, source_manifest)
-    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors, scan=scan)
+    roofs, covered, foot = [], set(), {}
+    if scans is not None:
+        foot = elevated.foot_heights(ways, streets, decks, *scans)
+        candidates = ways if shallow is None else [w for w in ways if w["id"] in shallow]
+        roofs, covered = elevated.covered_streets(candidates, *scans, outlines)
+        if covered:
+            ways = [w for w in ways if w["id"] not in covered]
+    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors, scan=scan, foot=foot, faces=faces, landing_scan=track_scan)
     # Again with the stairs known (the first run's profiles say which ways are stairs).
     soft = frozenset(ways[k]["id"] for k in stairs(ways, profiles))
     if soft:
-        net, profiles = solve(ways, ground, decks, soft, streets, floors, scan)
-    tunnels = {w["id"] for w in ways if w["kind"] == "tunnel"}
+        net, profiles = solve(ways, ground, decks, soft, streets, floors, scan, foot, faces, landing_scan=track_scan)
+    tunnels = covered | {w["id"] for w in ways if w["kind"] == "tunnel"}
     ways, profiles = drop_shallow(ways, net, profiles, ground, shallow)
     if shallow_out is not None:
         shallow_out.extend(sorted(tunnels - {w["id"] for w in ways}, key=str))
@@ -4313,6 +4610,18 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     all_pieces, groups = pieces(ways, profiles, outlines, ground, decks, road_tree, floors, faces, rail_lines, joined(trams),
                                 (list(tops), STRtree(list(tops))) if tops else None, track_scan,
                                 bores=[LineString(w["pts"]) for w in rail_tunnels if len(w["pts"]) > 1], deck_tracks=joined(deck_tracks))
+    if scans is not None:
+        for line, z in elevated.rail_spans(all_pieces, rail_lines[0], *scans, decks):
+            span = Piece("bridge", line.buffer(RAIL_DECK_HALF, cap_style="flat"),
+                         lambda x, y, line=line, z=z: height_along(line, ([0, line.length], z), x, y))
+            span.tracks = [line]
+            all_pieces.append(span)
+            groups.append([span])
+    for shape, h, lanes in roofs:
+        slab = Piece("bridge", shape, lambda xs, ys, h=h: np.full_like(xs, h, dtype=float))
+        slab.plaza_lanes = lanes
+        all_pieces.append(slab)
+        groups.append([slab])
     # The railway's tunnels, with their portals on the decks just worked out (rail_tunnels.py).
     rail_pieces, rail_groups, rail_ground = rail_tunnel_pieces(list(rail_tunnels), all_pieces, ground, floors, faces, rail_lines, streets, track_scan)
     all_pieces += rail_pieces
@@ -4322,10 +4631,15 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     if carried:
         print(f"  {carried} railway decks' ends carried on along their tracks to their embankments")
     survey_ids = {w["id"] for w in companions}
+    import rail_tunnels as tunnels_module
+    passages = tunnels_module.tram_passages(tram_tunnels, all_pieces, ground)
+    extend_stair_landings(ways, all_pieces, ground_edges, ground)
     deepest = assign_levels(groups, survey_ids)
+    if tram_tracks_out is not None:
+        tram_tracks_out.extend({"level": p.level if p else 0, "pts": w["pts"]} for w, p in passages)
     if way_levels is not None:  # (the pieces start with one per way, in the ways' order)
         way_levels.extend({"id": w["id"], "kind": w["kind"], "level": p.level, "pts": w["pts"], "hw": w.get("hw"),
-                           **{k: w[k] for k in ("cut", "ipr", "survey_sources") if w.get(k)},
+                           **{k: w[k] for k in ("cut", "ipr", "survey_sources", "stair_edges", "stair_foot") if w.get(k)},
                            **({"w": w["w"]} if w.get("ipr") else {})} for w, p in zip(ways, all_pieces))
     if tracks_out is not None:
         # (A tunnel's track on its level below the ground, and a railway tunnel's track on the
@@ -4337,6 +4651,7 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
     if pieces_out is not None:
         pieces_out.extend(all_pieces)
     heights = rasterise(all_pieces, tiles, N, T, step, gx0, gy0)
+    settle_stair_landings(ways, all_pieces, heights, T, step, gx0, gy0)
     if companions:
         # A whole-level union can change ring ordering and simplification far
         # from the added spans. Keep the regular outline pass for other tiles.
