@@ -64,6 +64,8 @@ test('Prague stopblocks leave turntables and transfer tables accessible', async 
     assert.ok([x,y,angle,z].every(Number.isFinite));
     assert.ok(!platforms.transfers.some(([a,b,c,d])=>x>=a-2 && x<=c+2 && y>=b-2 && y<=d+2));
   }
-  assert.ok(railData(network,'9_83').grades.length);
-  assert.equal(railData({...network,built:'different'},'9_83').grades,undefined);
+  // Any tile the fit touched: which ones depends on the map it was fitted to.
+  const tile = Object.keys(network.tiles)[0];
+  assert.ok(railData(network,tile).grades.length);
+  assert.equal(railData({...network,built:'different'},tile).grades,undefined);
 });
