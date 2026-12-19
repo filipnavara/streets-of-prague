@@ -8,3 +8,4 @@
 2026-12-17T17:49:56Z	beta v0.14.0-455-g2ef8f71b	Same map as beta-b183d2df7478 (17 Dec praha rebuild); game with missing files' 404s no longer cached
 2026-12-17T20:35:21Z	beta v0.14.0-460-gcca8d3d7	Praha IPR layer rebuilt for facade collision (2ef8f71b); roads as on beta-b183d2df7478; the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
 2026-12-17T22:47:55Z	beta v0.14.0-467-g870939ce	Same 17 Dec praha map plus crossings.json (crossings' OSM tags, no road change); the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
+2026-12-19T08:15:52Z	beta v0.14.0-479-g48b2fa06	Same 17 Dec praha map; street setts laid across the street (code only, no road change); the same 3 Statenická spots the road fit held back, accepted for the 17 Dec rebuild
