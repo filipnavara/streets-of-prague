@@ -1271,7 +1271,7 @@ export function paintLaying(position: Float32Array, index: ArrayLike<number>, se
   }
   const pieces = new Map<number, number[]>();
   for (let v = 0; v < n; v++) { const r = root(v); const list = pieces.get(r); if (list) list.push(v); else pieces.set(r, [v]); }
-  const SMALL = 15;
+  const SMALL = 15, small: { verts: number[]; lay: number }[] = [], middles: number[] = [];
   for (const verts of pieces.values()) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y = 0;
     for (const v of verts) {
@@ -1283,12 +1283,15 @@ export function paintLaying(position: Float32Array, index: ArrayLike<number>, se
     for (const v of verts) votes.set(out[v], (votes.get(out[v]) ?? 0) + 1);
     let lay = 0, most = 0;
     for (const [k, c] of votes) if (c > most) { most = c; lay = k; }
-    if (lay) {
-      const middle = settsLayingAt(new Float32Array([(x0 + x1) / 2, y, (z0 + z1) / 2]), setts, false)[0];
-      if (middle) lay = middle;
-    }
-    for (const v of verts) out[v] = lay;
+    small.push({ verts, lay });
+    middles.push((x0 + x1) / 2, y, (z0 + z1) / 2);
   }
+  // The setts under each piece's middle, looked up all at once (one grid over the setts).
+  const middle = settsLayingAt(new Float32Array(middles), setts, false);
+  small.forEach(({ verts, lay }, i) => {
+    if (lay && middle[i]) lay = middle[i];
+    for (const v of verts) out[v] = lay;
+  });
   return out;
 }
 function settsLayingAt(position: Float32Array, setts: GroundGeometry[], corners = true) {
