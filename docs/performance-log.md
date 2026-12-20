@@ -2605,3 +2605,32 @@ series) suggested a lower frame rate with the change, but the build that ran fir
 in each pair fell to 1.4–3.8 fps whichever it was, so the size of the cost is not
 known. The drive from Újezd also stood still most of its 30 s on the phone (10–83 m
 covered), so it says little about streaming or speed there.
+
+## 20 December 2026 — Paint on setts rebuilt a grid per piece
+
+Loading had grown slower since v0.14.0 (3 December): on the Pixel 5 (WebGPU, Medium,
+the tier's pixel ratio, standing on the Old Town Square) 36–39 s then against 47–53 s
+on 19 December, and on the Pixel 7 23–26 s against 37–40 s. A bisect on the M5, each
+step a paired run (the candidate and a reference commit served side by side, loaded in
+turns ABBAAB after a warm-up load each), found most of it in 60d80a56 (18 December):
+loading went from 1.09× to 1.32× of 17 December's there. Single runs against a fixed
+cut-off didn't hold up: the phone warms through a bisect and loads slower as it does
+(35.6 s at 25 °C, 39 s at 29–31 °C, same build), and after a reboot the Mac's photo
+analysis and file sync loaded it for an hour.
+
+That commit gives each piece of road paint up to 15 m across the laying of the setts
+under its middle, asking `settsLayingAt` for each middle on its own, and
+`settsLayingAt` builds a grid over every setts triangle on each call: once per
+crossing stripe and arrow, in the tile worker. eea9ee1b looks the middles up in one
+call. `scripts/check-paint-laying.mjs` lays 600 pieces over 80,000 triangles: 25 ms
+now, 2.9 s before.
+
+| Loading the Old Town Square | Without | With |
+| --- | ---: | ---: |
+| M5, headless Chrome (median of 3, ABBAAB) | 15.2 s | 12.4 s |
+| Pixel 5, cooled to 30 °C before each (3 each, ABBAAB) | 48.5 s | 41.7 s |
+
+The rest of the gap to v0.14.0 (about 1.15× on the M5, 3–17 December) is not yet
+found. The phone's lower frame rate since then (28–29 fps against 22–28 fps at
+Medium, with worse slowest frames) is a separate question: this work is in the
+tile worker, not in the frame.
