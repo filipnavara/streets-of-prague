@@ -1,0 +1,922 @@
+"""A window from its survey records to solved surfaces: `solve_window`, `Result`."""
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import shapely
+import shapely.ops
+
+from . import afoot as F, corridors as C
+from .corridors import APART, MODES, SAME, Unresolved
+from .trace import trace
+from .faces import CLEAR, Faces
+from .fit import Row, Strip, add, place, solve
+from .ground import Land
+from .solid import HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, cells, compile_
+from .sources import OUT, SITES, load
+
+BESIDE = 6.0   # m: decks this near each other are told apart by level
+JOINT = 0.75   # m: half the widest slot between a deck and its own approach that is only a joint
+CLIFF = 1.0     # m: a cell that spans more than this is across a wall
+LEAN = 0.1      # the most a street falls to one side
+SPARE = 0.1     # m left over between streets on two levels: a lorry is wide, and streets lean
+REACH = 6.0      # m to each side of a wall a path may climb it in
+STAIRS = 0.6     # the steepest of a path: as stairs are
+STOREY = 3.5     # m
+STAIR = 0.3      # m: a step this high in a path is a flight of steps
+FLIGHT = 1.2     # m: half its width
+LANE = 2.5      # m: half the width given to a ramp or a tunnel the survey has no outline of
+OUT_OF_LANE = (LANES, 7.0)  # m from a street's line: up to the first its own height counts, from the second on the ground's
+MARGIN = 20.0  # m round what is built, in which corridors side by side count as one surface
+GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16}  # the steepest allowed: the city's own extremes, not a wish
+# (knots, crossfall knots, change of gradient a knot is allowed for free)
+SHAPE = {"rail": (10.0, 0.0, 0.003), "tram": (8.0, 20.0, 0.008), "road": (8.0, 20.0, 0.012)}
+
+
+def restrict(data, box):
+    """The records as if only a box of them had been read."""
+    x0, y0, x1, y1 = box
+    window = shapely.box(*box)
+
+    def runs(p):
+        ok = (p[:, 0] >= x0) & (p[:, 0] <= x1) & (p[:, 1] >= y0) & (p[:, 1] <= y1)
+        cut = np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))
+        return [p[a:b] for a, b in zip(cut[::2], cut[1::2]) if b - a > 1]
+
+    def known(p):
+        """The run's ends at the height the whole line has there: a track cut between two of
+        its surveyed points is no track without a height."""
+        s, ok = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))], np.isfinite(p[:, 2])
+        parts = runs(np.column_stack([p, np.interp(s, s[ok], p[ok, 2]) if ok.any() else p[:, 2]]))
+        for q in parts:
+            q[[0, -1], 2] = q[[0, -1], 3]
+        return [q[:, :3] for q in parts]
+    out = {"manifest": data["manifest"]}
+    # (An outline is one or it is none.)
+    whole = [w for w in data["ways"] if w["tags"].get("railway") == "platform"]
+    for k, items in (("rails", data["rails"]), ("ways", [w for w in data["ways"] if w["tags"].get("railway") != "platform"])):
+        out[k] = [{**r, "id": r["id"] if n == 0 else f"{r['id']}~{n}", "pts": p} for r in items for n, p in enumerate((known if k == "rails" and r["mode"] == "rail" else runs)(dense(r["pts"])))]
+    out["ways"] += [w for w in whole if len(w["pts"]) > 1 and shapely.LineString(w["pts"][:, :2]).intersects(window)]
+    out["rooms"] = [w for w in data.get("rooms", ()) if len(w["pts"]) > 1 and shapely.LineString(w["pts"][:, :2]).intersects(window)]
+    if "tall" in data:
+        out["tall"] = {w["id"]: data["tall"][w["id"].split("~")[0]] for w in out["ways"] if w["id"].split("~")[0] in data["tall"]}
+    out["lines"] = [l for l in data["lines"] if shapely.LineString(l["pts"][:, :2]).intersects(window)]
+    out["areas"] = [a for a in data["areas"] if shapely.Polygon(a["rings"][0]).intersects(window)]
+    d = data["lidar"]
+    i, j = int(x0 - d["x0"]), int(y0 - d["y0"])
+    out["lidar"] = {"x0": x0, "y0": y0, "z": d["z"][j:j + int(y1 - y0) + 1, i:i + int(x1 - x0) + 1]}
+    return out
+
+
+def dense(p, step=5.0):
+    """A line with a point at least every `step` m; the added ones have no height."""
+    out = [p[0]]
+    for a, b in zip(p[:-1], p[1:]):
+        n = int(np.hypot(*(b - a)[:2]) // step)
+        for k in range(1, n + 1):
+            q = a + (b - a) * k / (n + 1)
+            if len(q) > 2:
+                q[2] = np.nan
+            out.append(q)
+        out.append(b)
+    return np.array(out)
+
+
+class Result:
+    pass
+
+
+def groups(found, touch, near):
+    """{corridor: group} from the touches inside `near`."""
+    parent = list(range(len(found)))
+
+    def root(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+    shapely.prepare(near)
+    for i, si, j, sj, _ in touch:
+        # (Cut in two, a street's deck or tunnel belongs with the other decks and tunnels.)
+        kind = [c.support[np.clip(np.round(s / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)] if not c.part else
+                np.full(len(s), max(("ground", "deck", "covered"), key=lambda k: (c.support == k).sum()), object) for c, s in ((found[i], si), (found[j], sj))]
+        if (shapely.contains_xy(near, *found[i].at(si).T) & (not (found[i].part or found[j].part) or kind[0] == kind[1])).any():
+            parent[root(j)] = root(i)
+    return [root(i) for i in range(len(found))]
+
+
+def rows_of(found, touch, strips):
+    out = []
+    for c, st in zip(found, strips):
+        out += [Row(st.row(s, t), z, sigma, True, src) for s, t, z, sigma, src in c.seen]
+    for i, si, j, sj, d in touch:
+        a, b = found[i], found[j]
+        for k in range(0, len(si), 2):
+            # Half way between the two axes both surfaces are the same place. On shared
+            # sleepers (a turnout) or shared paving that is exact; side by side, nearly.
+            p = (a.at(si[k]) + b.at(sj[k])) / 2
+            _, ta, _ = a.locate(p[None] if p.ndim == 1 else p)
+            _, tb, _ = b.locate(p[None] if p.ndim == 1 else p)
+            tight = d[k] < 1.6
+            guess = all(c.traced is not None and c.traced[m] and not (c.on is not None and len(c.on) == len(c.s) and c.on[m])
+                        for c, m in ((a, min(int(round(si[k] / a.line.length * (len(a.s) - 1))), len(a.s) - 1)), (b, min(int(round(sj[k] / b.line.length * (len(b.s) - 1))), len(b.s) - 1))))
+            if not tight and not guess and abs(np.interp(si[k], a.s, a.rough) - np.interp(sj[k], b.s, b.rough)) > ALIKE:
+                continue  # Beside each other and not at one height: a bank or a wall is between them.
+            if not tight and a.mode == b.mode == "rail":
+                continue  # Two tracks side by side each have heights of their own.
+            sigma = 0.01 if tight else 0.05 + 0.02 * d[k]
+            out.append(Row(add(strips[i].row(si[k], float(ta[0])), strips[j].row(sj[k], float(tb[0]))), 0.0, sigma, not tight, "shared surface"))
+    return out
+
+
+def limits_of(found, strips, group, shapes, seen=None):
+    """[(weights, least, about)]: gradients, and the space each route needs under another.
+    `seen(xy)`: how high the ground is from above, or NaN."""
+    out = []
+    for c, st in zip(found, strips):
+        g = GRADE[c.mode]
+        for s in np.arange(0, c.line.length, st.step / 2):
+            r = st.row(s, slope=True)
+            about = {"what": f"steepest gradient {g:.0%}", "route": c.id, "station": round(float(s), 1)}
+            out += [(r, -g, about), ({k: -v for k, v in r.items()}, -g, about)]
+        if st.cross:
+            for s in np.arange(0, c.line.length + st.cross, st.cross / 2):
+                s = min(float(s), c.line.length)
+                r = add(st.row(s, 1.0), st.row(s, 0.0))
+                about = {"what": f"steepest crossfall {LEAN:.0%}", "route": c.id, "station": round(s, 1)}
+                out += [(r, -LEAN, about), ({k: -v for k, v in r.items()}, -LEAN, about)]
+    crossings = {}
+    over = {}
+    for g, p in shapes:
+        over[g] = shapely.union_all([over[g], p]) if g in over else p
+    for p in over.values():
+        shapely.prepare(p)
+    for i, low in enumerate(found):
+        s = np.arange(0, low.line.length, 0.5)
+        axis = low.at(s)
+        for side in (-low.need["half"], 0.0, low.need["half"]):
+            a, b = low.at(np.maximum(s - 0.25, 0)), low.at(np.minimum(s + 0.25, low.line.length))
+            u = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-9)[:, None]
+            p = axis + side * np.column_stack([-u[:, 1], u[:, 0]])
+            zl = np.interp(s, low.s, low.rough)
+            roof = seen(p) if seen else np.full(len(p), np.nan)
+            by = {}
+            for j, up in enumerate(found):
+                if j == i or group[j] == group[i] or group[j] not in over or up.line.distance(low.line) > up.need["sheet"] + 4:
+                    continue
+                sj, tj, d = up.locate(p)
+                zu = np.interp(sj, up.s, up.rough)
+                hit = shapely.contains_xy(over[group[j]], *p.T) & (d < up.need["sheet"] + 4)
+                for k in np.flatnonzero(hit):
+                    by.setdefault((group[j], k), []).append((j, sj[k], tj[k], d[k], zu[k]))
+            for (g, k), ups in by.items():
+                # The surface is as high there as the nearest street on it (as Surface.at has it).
+                near = min(ups, key=lambda u: u[3])
+                if roof[k] - zl[k] > APART and near[3] > LANES:
+                    # (Of streets on two levels beside it, the one whose paving is over it.)
+                    near = min((u for u in ups if u[3] < found[u[0]].need["sheet"]), key=lambda u: abs(u[4] - roof[k]), default=near)
+                rise = near[4] - zl[k]
+                if rise <= SAME:
+                    continue
+                if rise < APART:
+                    raise Unresolved(f"{found[near[0]].id} is {rise:.1f} m over {low.id} at ({p[k][0]:.1f}, {p[k][1]:.1f}): neither one level nor two")
+                ups = [u[:4] for u in ups if abs(u[4] - near[4]) < SAME]
+                w = np.array([blend(np.array(u[3]), found[u[0]].need["sheet"] + 4) for u in ups], float)
+                w = w / w.sum() if w.sum() > 0 else np.full(len(ups), 1 / len(ups))
+                row, need = {}, 0.0
+                for v, (j, sj, tj, _) in zip(w, ups):
+                    row = add(row, strips[j].row(sj, tj), v)
+                    need += v * found[j].need["bed"]
+                depth = max(found[u[0]].need["depth"] for u in ups)
+                top = max(ups, key=lambda u: -u[3])[0]
+                about = {"what": f"{low.mode} under {found[top].mode}: {low.free(s[k])} m free and {depth} m of structure", "route": low.id, "over": found[top].id,
+                         "station": round(float(s[k]), 1), "at": np.round(p[k], 2).tolist()}
+                out.append((add(row, strips[i].row(s[k], side)), low.free(s[k]) + depth + need + (SPARE if low.mode == found[top].mode == "road" else 0), about))
+                crossings.setdefault((i, g), []).append(len(out) - 1)
+    return out, crossings
+
+
+def voronoi(polygon, parts):
+    """A polygon shared out between lines, each point to the nearest: {name: polygon}."""
+    points, names = [], []
+    for name, line in parts:
+        for g in shapely.get_parts(line):
+            c = shapely.get_coordinates(shapely.line_interpolate_point(g, np.arange(0, g.length + 1, 1.5)))
+            points += list(c)
+            names += [name] * len(c)
+    if len({*names}) == 1:
+        return {names[0]: polygon}
+    points = np.array(points)
+    _, keep = np.unique(np.round(points, 2), axis=0, return_index=True)
+    points, names = points[keep], [names[k] for k in keep]
+    tiles = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(points), extend_to=polygon.envelope))
+    tree = shapely.STRtree(shapely.points(points))
+    out = {}
+    for t in tiles:
+        k = tree.query(t, predicate="contains")
+        if len(k):
+            out.setdefault(names[k[0]], []).append(t)
+    return {n: shapely.union_all(v).intersection(polygon) for n, v in out.items()}
+
+
+def spans(c, want, past=0.5):
+    """The parts of a corridor's axis with a kind of support, as lines, and a bit past."""
+    ok = np.isin(c.support, want)
+    cut = np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))
+    s = c.s
+    return [shapely.ops.substring(c.line, max(s[a] - past, 0), min(s[b - 1] + past, c.line.length)) for a, b in zip(cut[::2], cut[1::2])]
+
+
+def names_mode(found, group, g):
+    return next(c.mode for c, k in zip(found, group) if k == g)
+
+
+def columns(data, deck):
+    """The surveyed columns under decks: small round or square outlines, one each."""
+    out = []
+    for l in data["lines"]:
+        p = l["pts"][:, :2]
+        if len(p) < 5 or np.hypot(*(p[0] - p[-1])) > 0.05:
+            continue
+        g = shapely.Polygon(p)
+        if g.is_valid and 0.2 < g.area < 12 and 4 * np.pi * g.area / g.length ** 2 > 0.7 and shapely.intersects(deck, g) and not any(g.intersection(o).area > 0.5 * g.area for o in out):
+            out.append(g)
+    return out
+
+
+def polygons_of(g):
+    return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-4]
+
+
+def solve_window(data, output, log=print, transport_only=False):
+    r = Result()
+    t0 = time.perf_counter()
+    r.ms = {}
+
+    def lap(name):
+        nonlocal t0
+        t = time.perf_counter()
+        r.ms[name] = round(1000 * (t - t0))
+        t0 = t
+    out = shapely.union_all([shapely.box(*b) for b in output])
+    near = out.buffer(MARGIN)
+    lidar, areas = C.Lidar(data["lidar"]), C.Areas(data)
+    data, r.roofed = C.grounded(dict(data), lidar)
+    areas = C.Areas(data)
+    r.misread = C.misread(data, lidar)
+    found, r.ledger = C.routes(data)
+    r.roofs = C.classify(found, data, lidar, areas)
+    over = shapely.union_all([areas.union("deck", 1), areas.union("rail", 1)]).buffer(1.5)
+    by_deck = over.buffer(4)
+    shapely.prepare(over), shapely.prepare(by_deck)
+    C.hidden(found, lidar, over)
+    r.traced = trace(found, data, lidar, over, areas.union("deck", 1), areas.union("road", 0))
+    blind = C.observe(found, data, lidar, areas)
+    r.touch = C.touching(found)
+    lap("evidence")
+    for c in blind:
+        for w in c.sources:
+            r.ledger[w] = f"UNRESOLVED: {c.unknown or 'too few heights on it'}"
+    for w in data["ways"]:
+        if r.ledger.get(w["id"], "").startswith("UNRESOLVED") and shapely.LineString(w["pts"]).intersects(out.buffer(6)):
+            raise Unresolved(f"{w['id']}: {r.ledger[w['id']]}")
+    # What each group of corridors on a level covers in plan. Settled before the heights:
+    # it says where one route is under another.
+    here = [i for i, c in enumerate(found) if c.line.intersects(near)]
+    group, ties = groups(found, r.touch, near), []
+    whole, which = found, C.tangled(found, group, near)
+    while which:
+        found, ties = C.cut(whole, which)
+        r.touch = C.touching(found)
+        group = groups(found, r.touch, near)
+        # Two levels can still be one surface by way of a street that is on both.
+        more = {i for i, c in enumerate(whole) if (c.support != "ground").any() and c.mode != "rail"} - which
+        if not more or not C.tangled(found, group, near, gaps=False):
+            break
+        which |= more
+    if which:
+        here = [i for i, c in enumerate(found) if c.line.intersects(near)]
+    names = sorted({group[i] for i in here})
+
+    def rough(g, xy):
+        """A group's height before the fit: its nearest corridor's."""
+        best, z = np.full(len(xy), np.inf), np.zeros(len(xy))
+        for i in here:
+            if group[i] == g:
+                s, _, d = found[i].locate(xy)
+                z = np.where(d < best, np.interp(s, found[i].s, found[i].rough), z)
+                best = np.minimum(best, d)
+        return z
+    def nearest(g, xy, seen):
+        """`rough`, but beside the streets of a group that is on two levels, of the one as
+        high as the ground is seen."""
+        z = rough(g, xy)
+        off = np.abs(seen - z)
+        for i in here:
+            if group[i] == g and found[i].mode != "rail":
+                s, _, d = found[i].locate(xy)
+                v = np.interp(s, found[i].s, found[i].rough)
+                better = (d < found[i].need["sheet"]) & (np.abs(seen - v) < off)
+                z, off = np.where(better, v, z), np.where(better, np.abs(seen - v), off)
+        return z
+    ground, decks, assumed = [], [], []
+
+    def level_with(g, piece):
+        """`piece` of open paving less what lies at another height than the street nearest to
+        it: a terrace beside a ramp, or what is on a tunnel's roof. That is land."""
+        out = []
+        for _, part in faces.cut(piece):
+            out += polygons_of(level_in(g, part))
+        return shapely.union_all(out, grid_size=0.01)
+
+    def level_in(g, piece):
+        x0, y0, x1, y1 = piece.bounds
+        x, y = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+        p = np.column_stack([x.ravel(), y.ravel()])
+        # (Beside a deck LiDAR is on its way down from it.)
+        p = p[shapely.contains_xy(piece, *p.T) & ~shapely.contains_xy(by_deck, *p.T)]
+        clear = shapely.distance(faces.walls, shapely.points(p)) > CLEAR if len(p) else np.zeros(0, bool)
+        p = p[clear] if clear.any() else p
+        all_ = len(p)
+        p = p[np.abs(lidar.at(p) - nearest(g, p, lidar.at(p))) > SAME] if len(p) else p
+        # (Between two walls it is on one level or the other, as a whole.)
+        if len(p) > 0.8 * all_ > 0:
+            return shapely.Polygon()
+        if len(p) < 4 or len(p) < 0.1 * all_:
+            return piece
+        off = shapely.union_all(shapely.box(p[:, 0] - 0.5, p[:, 1] - 0.5, p[:, 0] + 0.5, p[:, 1] + 0.5))
+        off = off.buffer(-0.45).buffer(0.5, join_style="mitre")
+        off = shapely.union_all([q for q in shapely.get_parts(off) if q.area > 3]).simplify(0.8)
+        return piece.difference(off)
+    window = near.buffer(-MARGIN + 6)  # a little past the output, for its edges
+    # (Nor does it see the ground in a slot between two decks.)
+    dark = over.buffer(C.SLOT / 2).buffer(-C.SLOT / 2).union(over)
+    faces = Faces(data, lidar, window, dark)
+
+    def share(kinds, level, support, family, whole):
+        """Each surveyed surface to the group whose traffic is on it."""
+        used = {g: [] for g in names}
+        for kind in kinds:
+            # (Street polygons are cut wherever a deck's edge passes over them. A formation's
+            # edge is where one level ends and another begins, so those stay apart.)
+            pieces = areas.of(kind, level) if family == "rail" or level else polygons_of(shapely.union_all(areas.of(kind, level), grid_size=0.01))
+            for area in pieces:
+                area = area.intersection(window)
+                if area.is_empty or area.area < 0.01:
+                    continue
+                parts = []
+                for i in here:
+                    c = found[i]
+                    if (c.mode == "rail") != (family == "rail"):
+                        continue
+                    # Each stretch on its own: a bridge is over one part of a street and
+                    # comes down onto another.
+                    for line in shapely.get_parts(shapely.line_merge(c.line.intersection(area.buffer(0.01)))):
+                        if line.geom_type != "LineString" or line.length < (3 if level == 0 else 0.5):
+                            continue
+                        mid = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0.02, 0.98, 15), normalized=True))
+                        s = c.locate(mid)[0]
+                        on = c.support[np.clip(np.round(s / max(c.line.length, 1e-9) * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)]
+                        if np.isin(on, support).mean() >= 0.5:
+                            parts.append((group[i], line))
+                if not parts:
+                    continue
+                if not whole:
+                    # Paving goes on to where no street is near; from there it is land.
+                    reach = shapely.union_all([l.buffer(MODES["road"]["sheet"]) for _, l in parts])
+                    area = area.intersection(reach)
+                for g, p in voronoi(area, parts).items():
+                    used[g] += polygons_of(p) if whole else [r for q in polygons_of(p) for r in polygons_of(level_with(g, q))]
+        return used
+    rail0 = share(["rail"], 0, ("ground",), "rail", True)
+    road0 = share(["road", "tram"], 0, ("ground",), "road", False)
+    rail1 = share(["rail"], 1, ("deck",), "rail", True)
+    # (A deck is drawn as a bridge, as the carriageway on it, or as both.)
+    road1 = share(["deck"], 1, ("deck",), "road", True)
+    flat = {g: shapely.union_all([*rail0[g], *road0[g]], grid_size=0.01) for g in names}
+    high = {g: shapely.union_all([*rail1[g], *road1[g]], grid_size=0.01) for g in names}
+    # The surveyed surfaces have the last word on what carries a route: LiDAR smears an
+    # abutment over ten metres.
+    for i in here:
+        c = found[i]
+        xy = c.at(c.s)
+        for g in names:
+            if g != group[i] and not flat[g].is_empty and (names_mode(found, group, g) == "rail") == (c.mode == "rail"):
+                k = shapely.contains_xy(flat[g], *xy.T) & ~shapely.contains_xy(flat[group[i]], *xy.T)
+                if k.any():
+                    k[k] = rough(g, xy[k]) - c.rough[k] > APART
+                    c.support[k] = "covered"
+        c.support[shapely.contains_xy(high[group[i]], *xy.T)] = "deck"
+        c.support[shapely.contains_xy(flat[group[i]], *xy.T)] = "ground"
+    drawn = {g: [s for s in (flat[g], high[g]) if not s.is_empty] for g in names}
+    for g in names:
+        # Where the survey draws no surface under a route, one as wide as it needs.
+        have = shapely.union_all([flat[g], high[g]]).buffer(0.05)
+        for i in here:
+            for kind, into in (("ground", flat), ("deck", high)) if group[i] == g else ():
+                for part in spans(found[i], (kind,)):
+                    bare = part.intersection(window).difference(have)
+                    bare = shapely.union_all([p for p in shapely.get_parts(bare) if p.length > 0.2])
+                    if not bare.is_empty:
+                        more = bare.buffer(found[i].need["beside"] if found[i].part != "structure" else LANE, cap_style="flat").intersection(window)
+                        for o in names if found[i].mode != "rail" else ():
+                            for s in drawn[o] if o != g and names_mode(found, group, o) != "rail" else ():
+                                # (But not over what is drawn for a neighbour about as high.)
+                                both = more.intersection(s)
+                                if both.area > 0.05:
+                                    p = np.array(both.representative_point().coords)
+                                    if abs(rough(g, p)[0] - rough(o, p)[0]) < APART:
+                                        more = more.difference(s)
+                        into[g] = shapely.union_all([into[g], more], grid_size=0.01)
+                        assumed.append({"route": found[i].id, "support": kind, "metres": round(bare.intersection(out).length, 1)})
+        if not flat[g].is_empty and not high[g].is_empty:
+            # A deck and the ground it comes down onto are two outlines, and seldom quite
+            # meet. No route has a slot across it there.
+            both = shapely.union_all([flat[g], high[g]], grid_size=0.01)
+            joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
+            joint = [p for p in polygons_of(joint) if p.distance(high[g]) < 0.02]
+            high[g] = shapely.union_all([high[g], *joint], grid_size=0.01)
+        for into, shapes in ((ground, flat), (decks, high)):
+            if not shapes[g].is_empty:
+                into.append((g, shapes[g]))
+    r.assumed = [a for a in assumed if a["metres"] > 0]
+    # Two routes' ground can't be one patch of ground: the higher is carried over the lower.
+    for k, (g, shape) in enumerate(ground):
+        for q, (o, other) in enumerate(ground):
+            if q <= k or not shape.intersects(other):
+                continue
+            both = shape.intersection(other)
+            if both.area < 0.05:
+                continue
+            p = np.array(both.representative_point().coords)
+            zk, zq = rough(g, p)[0], rough(o, p)[0]
+            up, low = (k, q) if zk >= zq else (q, k)
+            if abs(zk - zq) > APART:
+                decks.append((ground[up][0], both))
+            else:
+                # Side by side on one level (a street along the edge of a railway's yard):
+                # each has what is nearer to it.
+                near_ = [(n, l) for n in (k, q) for i in here if group[i] == ground[n][0]
+                         for l in shapely.get_parts(found[i].line.intersection(both.buffer(MODES["road"]["sheet"]))) if l.geom_type == "LineString" and l.length > 0.5]
+                if len({n for n, _ in near_}) == 2:
+                    halves = voronoi(both, near_)
+                    for n, m in ((k, q), (q, k)):
+                        ground[n] = (ground[n][0], ground[n][1].difference(halves.get(m, shapely.Polygon())))
+                    shape = ground[k][1]
+                    continue
+            ground[up] = (ground[up][0], ground[up][1].difference(both))
+            shape = ground[k][1]
+    covered, beside, own = [], [], []
+    for g in names:
+        for kind, into in (("covered", covered), ("ground", beside), ("ground", own)):
+            rails = [i for i in here if group[i] == g]
+            # (A bore runs on until it is out in the open: the portals and decks it meets
+            # are seldom square to the track.)
+            bands = [part.intersection(window).buffer(LANE if (kind == "covered" or into is own) and found[i].mode != "rail" else found[i].need["beside"], cap_style="flat") for i in rails for part in spans(found[i], (kind,), 0.5 if kind == "ground" else 4.0 if found[i].mode == "rail" else 1.0)]
+            bands = [b for b in bands if not b.is_empty]
+            if bands:
+                into.append((g, shapely.union_all(bands).buffer(0.75, join_style="mitre").buffer(-0.75, join_style="mitre")))
+    lap("plan")
+    strips = [Strip(c.id, c.line.length, *SHAPE[c.mode]) for c in found]
+    place(strips)
+    rows = rows_of(found, r.touch, strips)
+    for i, s, j, q in ties:
+        # Cut in two, a street still goes on as one: as high, as steep and as banked.
+        for t in (-1.5, 0.0, 1.5):
+            rows.append(Row(add(strips[i].row(s, t), strips[j].row(q, t)), 0.0, 0.005, False, "goes on"))
+        rows.append(Row(add(strips[i].row(s, slope=True), strips[j].row(q, slope=True)), 0.0, 0.002, False, "goes on"))
+    def from_above(xy):
+        z, (a, b) = np.full(len(xy), np.nan), shapely.STRtree(faces.shapes).query(shapely.points(xy), predicate="intersects")
+        for f in np.unique(b):
+            z[a[b == f]] = faces.height(int(f), xy[a[b == f]])
+        return z
+    limits, crossings = limits_of(found, strips, group, ground + decks, from_above)
+    z, r.fit = solve(strips, rows, limits)
+    r.z, r.strips, r.found, r.rows, r.group = z, strips, found, rows, group
+    r.crossings = []
+    for (i, g), ks in crossings.items():
+        # (The slack left over what is asked for, and where it is least.)
+        slack = [sum(v * z[q] for q, v in limits[k][0].items()) - limits[k][1] for k in ks]
+        k = int(np.argmin(slack))
+        r.crossings.append({**limits[ks[k]][2], "spare": round(float(slack[k]), 3)})
+    r.profiles = [Profile(c, s, z) for c, s in zip(found, strips)]
+    lap("transport")
+    if transport_only:
+        return r
+    r.surfaces = {}
+    for g in names:
+        who = [r.profiles[i] for i in here if group[i] == g]
+        for a in who:
+            for b in who:
+                # One surface can't be on two levels at one place.
+                if a is not b and a.c.line.distance(b.c.line) < 1:
+                    s = a.c.s[shapely.contains_xy(near, *a.c.at(a.c.s).T)]
+                    sb, tb, d = b.c.locate(a.c.at(s)) if len(s) else (s, s, s)
+                    k = d < 1
+                    if k.any() and np.abs(a.running(s[k]) - b.running(sb[k], tb[k])).max() > SAME:
+                        raise Unresolved(f"{a.c.id} and {b.c.id} are one surface at two heights")
+        first = max(who, key=lambda p: p.c.line.intersection(near).length)
+        deck = any(p.c.bridges for p in who)
+        name = f"{first.c.mode}/{first.c.sources[0].split('/')[1]}" + (f"@{first.c.id.split('@')[1]}" if "@" in first.c.id else "")
+        r.surfaces[g] = Surface(name, who, 0, "rail" if first.c.mode == "rail" else "street", 4.0 if deck else 0.0)
+    ground, decks, covered, beside, own = ([(r.surfaces[g], p) for g, p in items] for items in (ground, decks, covered, beside, own))
+    # Nor is there a slot where a deck comes to the edge of other ground as high as it is, as
+    # to a roof with streets on it.
+    ends = shapely.STRtree(faces.shapes)
+    for n, (s, shape) in enumerate(decks):
+        level = []
+        for f in ends.query(shape, predicate="dwithin", distance=2 * JOINT):
+            q = shapely.get_coordinates(shapely.shortest_line(faces.shapes[f], shape))
+            if len(q) and abs(faces.height(int(f), q[:1])[0] - s.at(q[-1:])[0]) < SAME:
+                level.append(faces.shapes[f].difference(shape))
+        if level:
+            level = shapely.union_all(level, grid_size=0.01)
+            both = shapely.union_all([shape, level], grid_size=0.01)
+            joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
+            joint = [p for p in polygons_of(joint) if p.distance(shape) < 0.02 and p.distance(level) < 0.02]
+            decks[n] = (s, shapely.union_all([shape, *joint], grid_size=0.01).intersection(window))
+    r.platforms, r.unwalked = F.platforms(data, r.profiles, lidar, window)
+    raised = shapely.STRtree([p.shape for p in r.platforms])
+
+    def on_platform(xy):
+        """The platform at each point, or -1."""
+        out_ = np.full(len(xy), -1)
+        a, b = raised.query(shapely.points(xy), predicate="intersects")
+        out_[a] = b
+        return out_
+    outside = {}
+    vague = shapely.union_all([p for i in here for p in spans(found[i], ("covered", "deck"))]).buffer(MODES["road"]["sheet"])
+    shapely.prepare(vague)
+    # (Whether a surface is on more than one level near any of it.)
+    two = {id(s): any(a.c.line.distance(b.c.line) < 2 * MODES["road"]["sheet"] and abs(np.median(a.running(a.c.s)) - np.median(b.running(b.c.s))) > 0.5 for a in s.members for b in s.members) for s in r.surfaces.values()}
+
+    def ahead(s, xy, face):
+        """For `lie`: how far points are from the street's line, and the ground there. Asked
+        for many at once."""
+        known = outside.setdefault((id(s), face), {})
+        keys = [tuple(p) for p in np.round(xy, 4)]
+        new = [i for i, k in enumerate(keys) if k not in known]
+        if new:
+            p = xy[new]
+            far = np.min([m.c.locate(p)[2] for m in s.members], axis=0)
+            seen = np.full(len(p), np.nan)
+            out_ = far > OUT_OF_LANE[0]
+            seen[out_] = faces.height(face, p[out_])
+            known.update({keys[i]: v for i, v in zip(new, zip(far, seen))})
+        return np.array([known[k] for k in keys]).T
+
+    def lie(s, xy, face):
+        """A street's surface in a patch. Its own height and lean hold for its lanes; paving
+        further out lies as the ground there does."""
+        z = s.at(xy)
+        if s.kind == "rail" or face < 0:
+            return z
+        middle = xy.mean(0)
+        far, there = ahead(s, xy, face)
+        seen = np.nan
+        if two[id(s)] or np.ptp(z) > CLIFF:
+            seen = faces.height(face, middle[None])[0]
+        if np.ptp(z) > CLIFF or abs(np.median(z) - seen) > SAME:
+            z = s.on_side(xy, middle, seen, lambda p: shapely.intersects_xy(faces.shapes[face].buffer(0.05), *p))
+        w = np.clip((far - OUT_OF_LANE[0]) / (OUT_OF_LANE[1] - OUT_OF_LANE[0]), 0, 1)
+        if (w > 0).any():
+            away = there - z
+            # (Beside a tunnel or a bridge what is seen may be the other level.)
+            can = np.isfinite(away) & ((np.abs(away) < SAME) | ~shapely.contains_xy(vague, *xy.T))
+            z = z + np.where(can, w * away, 0)
+        return z
+    taken = shapely.union_all([p for _, p in ground], grid_size=0.01)
+    # (Land goes on across a surveyed line only where the ground does.)
+    whose, regions = zip(*(faces.cut(window.difference(taken)) or [((), ())])) if not window.difference(taken).is_empty else ((), ())
+    regions = list(regions)
+    edge, height = [np.empty((0, 2))], [np.empty(0)]
+    for s, shape in ground:
+        rim = shapely.union_all([p.boundary for p in polygons_of(shape)])
+        if rim.is_empty:
+            continue
+        p = shapely.get_coordinates(shapely.line_interpolate_point(rim, np.arange(0, rim.length, 1.0))) if rim.geom_type == "LineString" else \
+            np.vstack([shapely.get_coordinates(shapely.line_interpolate_point(q, np.arange(0, q.length, 1.0))) for q in shapely.get_parts(rim)])
+        within = np.full(len(p), -1)
+        a, b = shapely.STRtree(faces.shapes).query(shapely.points(p), predicate="intersects")
+        for q, f in zip(a, b):  # (on a wall: as the street has it, not what is beyond)
+            within[q] = f if within[q] < 0 else within[q]
+        s.at(p)
+        for f in {*within.tolist()}:
+            ahead(s, p[within == f], f)
+        h, up = np.concatenate([lie(s, p[q:q + 1], int(within[q])) for q in range(len(p))]), on_platform(p)
+        for f in {*up.tolist()} - {-1}:
+            h[up == f] = r.platforms[f].at(p[up == f])
+        edge.append(p), height.append(h)
+    over = shapely.union_all([p for _, p in decks]).buffer(1.5)
+    land = Land(regions, lidar, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "terrain edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))],
+                over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
+                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES))
+    # A mapped path goes on over a wall: there are steps.
+    apart, levels_, parts_ = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
+
+    def floor_at(xy):
+        q, z = shapely.points(xy), np.full(len(xy), np.nan)
+        a, b = parts_.query(q, predicate="intersects")
+        for f in np.unique(b):
+            z[a[b == f]] = land.at(int(f), xy[a[b == f]])
+        face = np.full(len(xy), -1)
+        a, b = apart.query(q, predicate="intersects")
+        face[a] = b
+        for n, g in dict(zip(*levels_.query(q, predicate="intersects"))).items():
+            z[n] = lie(ground[g][0], xy[n:n + 1], int(face[n]))[0]
+        up = on_platform(xy)
+        for f in {*up.tolist()} - {-1}:
+            z[up == f] = r.platforms[f].at(xy[up == f])
+        return z
+
+    def open_floor(xy):
+        """The floor in the open, further out than what is built too: a subway may come out there."""
+        z = floor_at(xy)
+        away = ~shapely.contains_xy(window, *xy.T) & (on_platform(xy) < 0)
+        z[away] = lidar.at(xy[away])
+        return z
+    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], open_floor, window, lidar)
+    r.unwalked += left
+    down = {w.id for p in r.walks for w in ([p] if p.steps else p.parts)}
+    for w, why in r.unwalked:
+        if w in r.ledger:
+            r.ledger[w] = f"UNRESOLVED: {why}"
+    r.ledger.update({w: "solved, a storey down" for w in down})
+    lanes_ = shapely.union_all([c.line for c in found]).buffer(LANES / 2)
+    sheer = shapely.union_all([faces.walls, *(p.boundary for _, p in ground)])
+    flights = []
+    for w in data["ways"]:
+        t = w["tags"]
+        if t.get("highway") not in C.WALKED or w["id"] in down or len(w["pts"]) < 2 or C.layer(t) or any(t.get(k, "no") != "no" for k in ("bridge", "tunnel", "covered", "indoor")) or t.get("level", "0") != "0":
+            continue
+        path = shapely.LineString(w["pts"][:, :2])
+        near_ = path.intersection(sheer)
+        if near_.is_empty:
+            continue
+        s = np.arange(0, path.length, 0.5)
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(path, s))
+        ok = (shapely.distance(near_, shapely.points(xy)) < 2 * REACH) & shapely.contains_xy(window, *xy.T) & ~shapely.contains_xy(over, *xy.T)
+        for a, b in zip(*(np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))[n::2] for n in (0, 1))):
+            v, z = s[a:b], floor_at(xy[a:b])
+            if b - a < 3 or not np.isfinite(z).all():
+                continue
+            # (The nearest to the ground that nowhere is steeper than stairs.)
+            far = STAIRS * np.abs(v[:, None] - v[None])
+            even = ((z + far).min(1) + (z - far).max(1)) / 2
+            # (A street is not cut up for it.)
+            for q in np.flatnonzero(shapely.contains_xy(lanes_, *xy[a:b].T)):
+                even = np.clip(even, z[q] - far[q], z[q] + far[q])
+            off = np.abs(even - z) > 0.05
+            for c, e in zip(*(np.flatnonzero(np.diff(np.r_[False, off, False].astype(int)))[n::2] for n in (0, 1))):
+                c, e = max(c - 3, 0), min(e + 3, len(v))
+                rise = np.abs(np.diff(z[c:e])).max() if e - c > 1 else 0
+                # (A whole storey is more likely two levels than one path.)
+                if rise < STAIR or rise > STOREY and t["highway"] != "steps":
+                    continue
+                line = shapely.ops.substring(path, v[c], v[e - 1])
+                shape = line.buffer(FLIGHT, cap_style="flat").difference(shapely.union_all([lanes_, *(f[0] for f in flights)]))
+                if shape.area > 0.5:
+                    flights.append((shape, line, v[c:e] - v[c], even[c:e]))
+    r.flights = [(np.round(l.centroid.coords[0], 1).tolist(), round(float(z[-1] - z[0]), 2)) for _, l, _, z in flights]
+    lap("land")
+    looks = {k: areas.union(k, 0).intersection(window) for k in ("road", "pavement", "cycleway", "median", "rail", "green")}
+    top_road = areas.union("carriageway", 1)
+    top_paving = shapely.union_all([areas.union("pavement", k) for k in (1, 2, 3)]).difference(top_road)
+    outlines = [p.boundary for _, p in ground + decks + covered + beside + own] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
+    wells = F.wells(data).intersection(window)
+    outlines += [p.shape.boundary for p in r.platforms + r.walks] + ([wells.boundary] if not wells.is_empty else [])
+    outlines += [l for p in r.walks for l in F.brinks(p, lambda xy: floor_at(xy) - CRUST)]
+    piers = columns(data, shapely.union_all([p for _, p in decks]))
+    # (None stands in a street: the map and the survey differ by a metre there.)
+    lanes = shapely.union_all([part for i in here if found[i].mode != "rail" for part in spans(found[i], ("ground", "covered"), 0)]).buffer(1.5)
+    r.dropped_piers = [np.round(p.centroid.coords[0], 1).tolist() for p in piers if p.intersects(lanes)]
+    piers = [p for p in piers if not p.intersects(lanes)]
+    outlines += [p.boundary for p in piers]
+    made = cells(outlines, out)
+    tree = lambda items: (shapely.STRtree([p for _, p in items]), items)
+    centre = [g.representative_point() for g in made]
+
+    def owners(items):
+        """Each cell's [(surface)] of those it lies in."""
+        hit = [[] for _ in made]
+        if items:
+            t, _ = tree(items)
+            for a, b in t.query(centre, predicate="within").T:
+                hit[a].append(items[b][0])
+        return hit
+    on_ground, on_deck, in_cover, by_track, in_lane = owners(ground), owners(decks), owners(covered), owners(beside), owners(own)
+    t = shapely.STRtree(regions)
+    region = np.full(len(made), -1)
+    a, b = t.query(centre, predicate="within")
+    region[a] = b
+    lost = np.flatnonzero((region < 0) & np.array([not g for g in on_ground]))
+    if len(lost) and len(regions):  # (slivers that rounding left between two)
+        region[lost] = t.nearest([centre[k] for k in lost])
+    steps = np.full(len(made), -1)
+    if flights:
+        a, b = shapely.STRtree([f[0] for f in flights]).query(centre, predicate="within")
+        steps[a] = b
+    patch = np.full(len(made), -1)
+    a, b = shapely.STRtree(faces.shapes).query(centre, predicate="within")
+    patch[a] = b
+    lost = np.flatnonzero(patch < 0)
+    if len(lost):
+        patch[lost] = shapely.STRtree(faces.shapes).nearest([centre[k] for k in lost])
+    platform, walk, well = np.full(len(made), -1), np.full(len(made), -1), np.zeros(len(made), bool)
+    for into, items in ((platform, r.platforms), (walk, r.walks)):
+        if items:
+            a, b = shapely.STRtree([p.shape for p in items]).query(centre, predicate="within")
+            into[a] = b
+    if not wells.is_empty:
+        shapely.prepare(wells)
+        well = shapely.contains(wells, centre)
+    paths_ = shapely.contains(lanes, centre) if not lanes.is_empty else np.zeros(len(made), bool)
+    look = {}
+    for name in ("green", "median", "cycleway", "pavement", "rail", "road"):
+        shapely.prepare(looks[name])
+        look[name] = shapely.contains(looks[name], centre)
+    shapely.prepare(top_paving)
+    slabs = shapely.contains(top_paving, centre)
+    shaft = np.zeros(len(made), bool)
+    if piers:
+        shaft[shapely.STRtree(piers).query(centre, predicate="within")[0]] = True
+    r.piers = piers
+    levels = {**{s.name: 1 for s in r.surfaces.values()}, **layers(decks)}
+    r.conflicts, r.short = [], []
+
+    def top_of(k, xy):
+        """The highest the ground is seen in a cell, on its own side of any wall."""
+        z = faces.height(int(patch[k]), xy) if patch[k] >= 0 else np.full(len(xy), np.nan)
+        return z.max() if np.isfinite(z).all() else lidar.at(xy).max()
+
+    trains = shapely.union_all([p.c.line for p in r.profiles if p.c.mode == "rail"])
+    shapely.prepare(trains)
+
+    def clear_of_trains(k):
+        return trains.is_empty or shapely.distance(trains, made[k]) > F.OFF_TRACK
+
+    def dig(k, xy, spaces, base, crust, floor, s):
+        """A subway under what is there already, or its stairs cut into it."""
+        w = r.walks[walk[k]]
+        z, roof, level, head = w.at(xy), base - crust, -1, F.HEAD + F.SLOPE * w.steps
+        middle = shapely.get_coordinates(centre[k])[0]
+        sky = well[k] or w.seen(middle)
+        for bed, _, hi, _ in spaces:
+            level = -2
+            if (bed - CRUST - z).min() >= head:
+                roof = np.minimum(roof, bed - CRUST)
+            elif (z - hi).min() < CRUST:
+                return base, floor  # (It opens into it.)
+        if (roof - z).min() >= head - 0.01 and not sky:
+            spaces.append((z, (w.name, "stairs" if w.steps else "paving", level), np.minimum(roof, z + F.ROOM + F.SLOPE * w.steps), f"roof/{floor[0]}"))
+        elif (base - z).max() <= 0.02:
+            pass  # (It is out.)
+        elif level == -1 and (sky or w.comes_out(middle)) and not (s and (s.kind == "rail" and platform[k] < 0 and not clear_of_trains(k) or paths_[k])):
+            return np.minimum(base, z), (w.name, "stairs" if w.steps else "paving", 0)
+        else:
+            r.short.append({"route": w.name, "under": floor[0], "at": np.round(xy.mean(0), 1).tolist(), "free": round(float((roof - z).min()), 2)})
+        return base, floor
+
+    def stack(k, xy):
+        if on_ground[k]:
+            s = on_ground[k][0]
+            # (Ballast far from any track carries none.)
+            base, crust = lie(s, xy, int(patch[k])), CRUST if s.kind == "rail" and walk[k] >= 0 and clear_of_trains(k) else s.depth
+            floor = (s.name, "ballast" if s.kind == "rail" else "asphalt", 0)
+        else:
+            s = None
+            base, crust = land.kept(region[k], xy), CRUST
+            kind = next((v for n, v in (("road", "asphalt"), ("rail", "ballast"), ("pavement", "paving"), ("cycleway", "asphalt"), ("median", "paving"), ("green", "grass")) if look[n][k]), "earth")
+            floor = (f"land/{region[k]}", kind, 0)
+            if np.isnan(base).any():
+                # A sliver of land no source says the height of: as high as what it lies beside.
+                n = min(ground, key=lambda g: g[1].distance(centre[k]))
+                base = n[0].at(xy)
+        if platform[k] >= 0:  # (A lane mapped along a platform is on it.)
+            p = r.platforms[platform[k]]
+            base, crust, floor = p.at(xy), CRUST, (p.name, "paving", 0)
+        if steps[k] >= 0:
+            _, l, v, z = flights[steps[k]]
+            at = shapely.line_locate_point(l, shapely.points(xy))
+            # (Its ends run out into the ground across their whole width.)
+            on = np.clip(np.minimum(at, l.length - at), 0, 1)
+            base = on * np.interp(at, v, z) + (1 - on) * base
+            floor = (floor[0], "paving", 0)
+        spaces = []
+        for t in by_track[k]:
+            # Land beside an open track is cut back to its bed; another route's surface
+            # there, a storey up, hangs over it.
+            if s is None and t not in in_cover[k] and platform[k] < 0:
+                base = np.minimum(base, t.at(xy))
+        for t in {id(t): t for t in in_cover[k] + (by_track[k] + [t for t in in_lane[k] if t is s] if s else [])}.values():
+            if t in on_deck[k]:
+                continue
+            bed = t.at(xy)
+            if t is s:
+                # (Its paving is the roof here, and its own lane still goes on below.)
+                bed = t.on_side(xy, shapely.get_coordinates(centre[k])[0]) if t.kind != "rail" else base
+                if np.median(base - bed) < APART or (base - CRUST - bed.max() < t.high(xy) - HAIR).any():
+                    continue
+            if s is not None and np.median(base - bed) < APART:
+                continue
+            # (A lorry is level across a street that leans.)
+            least = (bed if t.kind == "rail" else bed.max()) + t.members[0].bed + t.high(xy)
+            if s is None:
+                base = np.maximum(base, least + CRUST + (0 if t.kind == "rail" else SPARE))
+            elif (base - crust < least).any() and t is s or (base - crust < least).any() and max(base.max(), top_of(k, xy)) > (least + CRUST).min() - 0.05:
+                # Partly on the street over the tunnel and partly on the one that comes out of
+                # it: it is roof, and what is lower meets it at a wall. (Or short by a hair.)
+                base, crust = np.maximum(base, least + CRUST + (0 if t.kind == "rail" else SPARE)), CRUST
+            hi = np.minimum(base - crust, bed + t.members[0].bed + t.room)
+            if (hi < least - 0.01).any():
+                r.conflicts.append({"route": t.name, "under": floor[0], "at": np.round(xy.mean(0), 2).tolist(), "short": round(float((least - hi).max()), 3)})
+            spaces.append((bed, (t.name, "ballast" if t.kind == "rail" else "asphalt", -1), hi, f"roof/{floor[0]}"))
+        if walk[k] >= 0:
+            base, floor = dig(k, xy, spaces, base, crust, floor, s)
+        above = sorted(((d, d.at(xy)) for d in on_deck[k] if d is not s), key=lambda q: q[1].mean())
+        lo, tag = base, floor
+        for d, top in above:
+            under = top - d.depth
+            # (An abutment: the land comes up to the deck and stops at its underside.)
+            lo = np.minimum(lo, top)
+            if not shaft[k]:
+                spaces.append((lo, tag, np.maximum(under, lo), f"deck/{d.name}"))
+            name = "ballast" if d.kind == "rail" else "paving" if slabs[k] else "asphalt"
+            lo, tag = top, (d.name, name, levels[d.name])
+        spaces.append((lo, tag, None, ""))
+        return spaces
+    # Every height at once: one at a time takes ten times as long.
+    use, on_land = {}, {}
+    for k, g in enumerate(made):
+        xy = np.round(shapely.get_coordinates(g), 4)
+        for s in {id(s): s for s in on_ground[k][:1] + on_deck[k] + in_cover[k] + by_track[k]}.values():
+            use.setdefault(id(s), (s, []))[1].append(xy)
+        if not on_ground[k]:
+            on_land.setdefault(region[k], []).append(xy)
+    for s, xy in use.values():
+        s.at(np.unique(np.vstack(xy), axis=0))
+    batch = {}
+    for k, g in enumerate(made):
+        if on_ground[k] and on_ground[k][0].kind != "rail" and patch[k] >= 0:
+            batch.setdefault((id(on_ground[k][0]), int(patch[k])), (on_ground[k][0], []))[1].append(np.round(shapely.get_coordinates(g), 4))
+    for (_, f), (s, xy) in batch.items():
+        ahead(s, np.unique(np.vstack(xy), axis=0), f)
+    for g, xy in on_land.items():
+        land.keep(g, np.unique(np.vstack(xy), axis=0))
+    land.meet()
+    r.mesh = compile_(made, stack)
+    r.land, r.regions, r.cells = land, regions, made
+    r.ground, r.decks, r.covered = ground, decks, covered
+    if r.conflicts:
+        raise Unresolved(f"no room over {r.conflicts[0]['route']}: {r.conflicts[:5]}")
+    lap("surfaces")
+    log(f"{len(found)} routes, {r.fit['unknowns']} unknowns, {r.fit['observations']} observations, {len(limits)} limits ({len(r.fit['active'])} binding), {len(made)} cells, {len(r.mesh.t)} triangles", r.ms)
+    return r
+
+
+def layers(decks):
+    """{surface's name: level}: 1 for a deck with none under it nearby, one more for each
+    storey of decks below. (The map's own layers can be alike for decks over one another.)"""
+    known = {}
+    probe = lambda d, p: float(np.median(d.at(shapely.get_coordinates(shapely.line_interpolate_point(p.boundary, np.linspace(0, 1, 40), normalized=True)))))
+    items = sorted(((probe(d, p), d, p) for d, p in decks), key=lambda q: q[0])
+    for k, (z, d, p) in enumerate(items):
+        under = [known[o.name] for w, o, q in items[:k] if o is not d and p.distance(q) < BESIDE and z - w > APART]
+        known[d.name] = max(known.get(d.name, 1), 1 + max(under, default=0))
+    return known
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--site", default="prague")
+    ap.add_argument("--window", default="solve")
+    ap.add_argument("--map", type=Path, help="write the tiles, and an index that lists them, over this built map ...")
+    ap.add_argument("--data", type=Path, help="... into this folder, for scripts/scene.mjs --map")
+    a = ap.parse_args()
+    site = json.loads(SITES.read_text(encoding="utf-8"))[a.site]
+    data = restrict(load(OUT / f"{site.get('records', a.site)}.json.gz"), site[a.window])
+    r = solve_window(data, site["output"])
+    import pickle
+    if a.data:
+        from .payload import write
+        index = json.loads((a.map / "index.json").read_text(encoding="utf-8"))
+        folder = a.data / a.map.name
+        size, (r.mesh.t, r.mesh.owner, r.mesh.kind) = write(folder, r, data, site["output"], index["tile"], index)
+        r.mesh.t, r.mesh.owner, r.mesh.kind = list(r.mesh.t), list(r.mesh.owner), list(r.mesh.kind)
+        r.mesh.level += [None] * (len(r.mesh.t) - len(r.mesh.level))
+        index["solved"] = sorted(size)
+        (folder / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
+        print("wrote", size, "bytes to", folder)
+    (OUT / f"{a.site}.{a.window}.pkl").write_bytes(pickle.dumps({
+        "t": np.array(r.mesh.t), "owner": r.mesh.owner, "kind": r.mesh.kind, "level": r.mesh.level,
+        "routes": [(p.c.id, p.c.mode, p.c.at(p.c.s), p.running(p.c.s)) for p in r.profiles],
+        "walks": [(p.id, p.s, p.z) for w in r.walks for p in ([w] if w.steps else w.parts)], "platforms": [(p.name, p.told, round(p.over, 3)) for p in r.platforms], "unwalked": r.unwalked, "short": r.short, "crossings": r.crossings, "roofs": r.roofs, "ledger": r.ledger, "assumed": r.assumed, "ms": r.ms,
+        "active": r.fit["active"]}))
+    for c in sorted(r.crossings, key=lambda c: c["spare"]):
+        print(c)
+    print("assumed widths", r.assumed)
+
+
+if __name__ == "__main__":
+    main()

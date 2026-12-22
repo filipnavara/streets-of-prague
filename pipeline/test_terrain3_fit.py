@@ -1,0 +1,69 @@
+"""The height fit on small made cases."""
+import unittest
+
+import numpy as np
+
+from terrain3.fit import Infeasible, Row, Strip, add, evaluate, place, solve
+
+
+def observe(strip, points, sigma=0.05, **k):
+    return [Row(strip.row(s), z, sigma, **k) for s, z in points]
+
+
+class Fit(unittest.TestCase):
+    def test_one_wrong_height_does_not_move_the_track(self):
+        a = Strip("a", 100, 10)
+        place([a])
+        points = [(s, 200 + 0.01 * s) for s in range(0, 101, 10)]
+        points[0] = (0, 197.3)  # as at the end of one surveyed axis
+        z, _ = solve([a], observe(a, points))
+        for s in (0, 5, 50):
+            self.assertAlmostEqual(evaluate(z, a.row(s)), 200 + 0.01 * s, delta=0.05)
+
+    def test_clearance_is_kept_and_shared(self):
+        up, low = Strip("up", 80, 8), Strip("low", 80, 8)
+        place([up, low])
+        rows = observe(up, [(s, 205.0) for s in range(0, 81, 10)]) + observe(low, [(s, 200.0) for s in range(0, 81, 10)])
+        gap = add(up.row(37.3), low.row(41.7))
+        z, report = solve([up, low], rows, [(gap, 5.6, {"what": "clearance"})])
+        self.assertAlmostEqual(evaluate(z, gap), 5.6, places=3)
+        # As sure of one as of the other: each gives way as much.
+        self.assertAlmostEqual(evaluate(z, up.row(37.3)) - 205, 200 - evaluate(z, low.row(41.7)), delta=0.02)
+        self.assertEqual([a["what"] for a in report["active"]], ["clearance"])
+
+    def test_limits_broken_between_knots_are_found(self):
+        a = Strip("a", 60, 10)
+        place([a])
+        rows = observe(a, [(s, 200.0) for s in range(0, 61, 5)])
+
+        def search(z):
+            s = np.arange(0, 60.01, 0.25)
+            h = [evaluate(z, a.row(v)) - 0.2 * np.exp(-((v - 33.4) / 2) ** 2) - 200 for v in s]
+            k = int(np.argmin(h))
+            return [(a.row(s[k]), 200 + 0.2 * np.exp(-((s[k] - 33.4) / 2) ** 2), {"what": f"hump at {s[k]}"})] if h[k] < -1e-4 else []
+        z, _ = solve([a], rows, search=search)
+        for v in np.arange(0, 60, 0.05):
+            self.assertGreater(evaluate(z, a.row(v)), 200 + 0.2 * np.exp(-((v - 33.4) / 2) ** 2) - 2e-3)
+
+    def test_contradiction_names_its_witnesses(self):
+        up, low = Strip("up", 40, 8), Strip("low", 40, 8)
+        place([up, low])
+        rows = observe(up, [(0, 205), (40, 205)]) + observe(low, [(0, 200), (40, 200)])
+        limits = [(add(up.row(20), low.row(20)), 6.0, {"what": "clearance"}),
+                  ({k: -v for k, v in up.row(20).items()}, -204.0, {"what": "roof over the upper route"}),
+                  (low.row(20), 199.5, {"what": "sewer under the lower route"}),
+                  (low.row(35), 190.0, {"what": "not part of it"})]
+        with self.assertRaises(Infeasible) as e:
+            solve([up, low], rows, limits)
+        self.assertEqual({w["what"] for w in e.exception.witnesses}, {"clearance", "roof over the upper route", "sewer under the lower route"})
+
+    def test_crossfall(self):
+        a = Strip("a", 60, 10, cross=20)
+        place([a])
+        rows = [Row(a.row(s, t), 200 + 0.025 * t, 0.03) for s in range(0, 61, 6) for t in (-4, 3)]
+        z, _ = solve([a], rows)
+        self.assertAlmostEqual(evaluate(z, a.row(30, 4)) - evaluate(z, a.row(30, -4)), 0.2, delta=0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()

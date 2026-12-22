@@ -2,6 +2,8 @@
 
 **Status** · Design for independent review. No solver implementation or migration is approved by this document.
 
+**Review and MVP results** · [terrain-v3-review.md](terrain-v3-review.md)
+
 **Decision to review** · Make a connected 3D model of transport surfaces and the space needed to use them the authority for geometry. Resolve which routes join, which pass above others, where the roof starts and where traffic needs open space. Then attach the surrounding terrain. Reject a component that cannot satisfy its constraints and report the conflict.
 
 A useful falsification test is to remove the finished V2 heights and meshes. The new builder must still reconstruct the crossing from source observations. A second test is to perturb a nearby hillside. With transport evidence held fixed, the change must stop at the solved retaining edge.

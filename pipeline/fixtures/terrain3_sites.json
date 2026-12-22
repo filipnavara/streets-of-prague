@@ -1,0 +1,182 @@
+{
+ "about": "Where the Terrain V3 proof is run. The only place its coordinates are written: nothing in pipeline/terrain3 knows a site.",
+ "prague": {
+  "bbox_wgs84": [
+   14.2244,
+   49.9419,
+   14.7068,
+   50.1774
+  ],
+  "centre_wgs84": [
+   14.4808,
+   50.10485
+  ],
+  "solve": [
+   1000,
+   4830,
+   1240,
+   5200
+  ],
+  "larger": [
+   960,
+   4780,
+   1290,
+   5260
+  ],
+  "output": [
+   [
+    1012,
+    4932,
+    1092,
+    5112
+   ],
+   [
+    1092,
+    4932,
+    1185,
+    4992
+   ]
+  ],
+  "points": {
+   "rail": [
+    14.480077,
+    50.105183
+   ],
+   "road": [
+    14.48164,
+    50.104429
+   ]
+  },
+  "tile": "73_72",
+  "start": [
+   50.1043,
+   14.4804
+  ],
+  "traverse": {
+   "DI/1000144535724/0": "lower west track",
+   "DI/1000144535725/0": "lower east track",
+   "DI/1000144535786/0": "upper west track",
+   "DI/1000144535683/0": "upper middle track",
+   "OSM/w4709073": "bridge, southbound",
+   "OSM/w8103310": "bridge, northbound",
+   "OSM/w114314606": "service road under the railway",
+   "OSM/w22897512": "Sokolovska, eastbound",
+   "OSM/w22897511": "Sokolovska, westbound",
+   "OSM/w14183973": "path under the railway",
+   "OSM/w666271867": "path by the bridge"
+  }
+ },
+ "station": {
+  "about": "Praha hlavni nadrazi: Wilsonova over the station hall, the throat's tracks, Husitska and Vinohradska across them",
+  "bbox_wgs84": [
+   14.2244,
+   49.9419,
+   14.7068,
+   50.1774
+  ],
+  "centre_wgs84": [
+   14.4353,
+   50.0833
+  ],
+  "larger": [
+   -2620,
+   2150,
+   -1650,
+   3280
+  ],
+  "solve": [
+   -2030,
+   2790,
+   -1730,
+   3090
+  ],
+  "output": [
+   [
+    -1940,
+    2880,
+    -1820,
+    3000
+   ]
+  ],
+  "tile": "61_63",
+  "start": [
+   50.085764,
+   14.439751
+  ],
+  "traverse": {
+   "DI/1000144536350/0": "track over the underpass, east",
+   "DI/1000144536353/0": "track over the underpass, middle",
+   "DI/1000144536347/0": "track over the underpass, west",
+   "OSM/w844837557": "Seifertova, southbound",
+   "OSM/w172856032": "Seifertova, northbound",
+   "OSM/w131693601": "Pribenicka"
+  },
+  "area": [
+   -2530,
+   2240,
+   -1690,
+   3200,
+   120
+  ]
+ },
+ "wilsonova": {
+  "about": "Wilsonova at the station hall: the tunnel streets under it, the car park on its roof and the ramps up to it",
+  "records": "station",
+  "solve": [
+   -2380,
+   2390,
+   -2080,
+   2930
+  ],
+  "output": [
+   [
+    -2290,
+    2480,
+    -2170,
+    2840
+   ]
+  ],
+  "tile": "60_62",
+  "start": [
+   50.082931,
+   14.434373
+  ],
+  "traverse": {
+   "OSM/w26579885": "street in the tunnel",
+   "OSM/w121249691": "Wilsonova",
+   "OSM/w27124955": "ramp, west",
+   "OSM/w27124962": "ramp, middle",
+   "OSM/w1393474695": "ramp, east",
+   "OSM/w202220815": "lane under the ramps"
+  }
+ },
+ "platforms": {
+  "about": "Praha hlavni nadrazi: platforms 2 to 7 and the subways under them",
+  "records": "station",
+  "solve": [
+   -2240,
+   2380,
+   -1900,
+   2720
+  ],
+  "output": [
+   [
+    -2140,
+    2480,
+    -2000,
+    2620
+   ]
+  ],
+  "tile": "60_62",
+  "start": [
+   50.0829,
+   14.4356
+  ],
+  "traverse": {
+   "OSM/w431095517>OSM/w431095469>OSM/w431095464>OSM/w431095311>OSM/w431095556": "path, north subway, stairs, platform",
+   "OSM/w233401516>OSM/w431095391>OSM/w431095393>OSM/w431095351>OSM/w431095551": "path, south subway, escalator, platform",
+   "OSM/w431095517>OSM/w431095300>OSM/w431095344>OSM/w431095356>OSM/w431095560": "path, north subway to the last platform",
+   "OSM/w159313980": "lane on the platform"
+  }
+ }
+}

@@ -80,6 +80,8 @@ export interface MapIndex extends GeoData {
   iprRef?: number;
   terrain?: TerrainMetadata;
   gzip?: boolean;
+  // The tiles with a stretch of ground solved apart (tiles/<k>.solved.bin.gz, pipeline/terrain3).
+  solved?: string[];
   // The tiles whose ground is a mesh (tiles/<k>.tin.bin.gz, pipeline/tin_tiles.py).
   tin?: { format: number; tol: number; loose: number; lidar: boolean; tiles: string[] };
 }

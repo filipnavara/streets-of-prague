@@ -5,7 +5,7 @@ import { stairBoxes, stairClearance, stairSeeds } from './map/stairFit.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
 import { gradeSampler, railData } from './map/railGrades.ts';
 import { isShed, openPlatforms, stationAt, depotTurntables, bufferStops, stationSheds, STATION_ROOF } from './map/stationSheds.ts';
-import { platformFloor, platformGrade } from './map/railway.ts';
+import { PLATFORM, platformFloor, platformGrade } from './map/railway.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
@@ -106,6 +106,7 @@ import type { TrafficSigns } from './signs.ts';
 // A tile's direction signs have a material and canvas of their own.
 const disposeDirections = (m: THREE.Mesh) => { m.geometry.dispose(); (m.material as THREE.MeshStandardMaterial).map?.dispose(); (m.material as THREE.Material).dispose(); };
 import { CountrysideTiles } from './countrysideTiles.ts';
+import { loadSolved, type SolvedTile } from './solvedTerrain.ts';
 import { blendHeights, edgeGrid } from './countrysideJoin.ts';
 
 interface TileFiles { t: TileJSON; height: ArrayBuffer | null; bare: ArrayBuffer | null; ipr: ArrayBuffer | null; levels: ArrayBuffer | null }
@@ -146,6 +147,7 @@ interface Tile {
   k: string; i: number; j: number; box: Bounds; passages: TilePassage[]; raised: Point2[][][];
   authoredPassages?: Polygons;
   grid: Grid; trunkCells: LandResult['trunkCells']; levels: TileLevel[];
+  solved?: SolvedTile;
   onStairs?: ReturnType<typeof stairClearance>;
   railDecks: { level: number; pts: Point2[] }[]; // (the railway's tracks on bridges: railDeckAt)
   cars: Car[]; ms: Record<string, number>;
@@ -1330,6 +1332,7 @@ export class TileWorld {
       if (level !== undefined) who.hint = level;
     }
     const raw = this.groundFor(who,x,y);
+    if (tile?.solved?.covers(x, y)) return raw;
     const runs = railData(this.index,this.keyAt(x,y)).grades;
     return runs ? gradeSampler(runs,this.ref)(who.level ?? 0,x,y,raw) : raw;
   }
@@ -1395,6 +1398,7 @@ export class TileWorld {
     const t = this.tileAt(x, y);
     if (!t) return 255;
     if (level === ROOFTOP) return Math.abs(this.rooftopAt(x, y) - z) <= CLIMB ? 0 : 255;
+    if (t.solved?.covers(x, y)) return t.solved.open(x, y, z, t.grid.indexAt(x, y), CLIMB) && !(level === 0 && this.facades.stepAt(x, y)) ? 0 : 255;
     const g = walking && !level ? this.walkCell(t, x, y, z) : t.grid.at(x, y);
     // (The steps up to a doorway are too small for the grid: the close-up walls have them.)
     if (level === 0 && g === 0) return this.facades.stepAt(x, y) ? 255 : 0;
@@ -2111,6 +2115,10 @@ export class TileWorld {
     };
     const underpass = cycleBridge?.walk ?? (shade && t.structures?.some(s => s.kind === 'bridge') ? bridgeWalk(t.walk) : undefined);
     if (shade && underpass) shade.sample = withBridgeWalk(shade.sample, underpass, this.ref, tin?.fit?.stairs);
+    // Ground solved apart, where the map lists any for this tile: the last word on heights.
+    const solved = shade && this.index.solved?.includes(k) && !location.search.includes('nosolved')
+      ? await loadSolved(dataUrl(this.area, `tiles/${k}.solved.bin.gz`), this.ref) : null;
+    if (solved && shade) shade.sample = solved.sample(shade.sample);
     const edges = this.driveBy.get(k) || [];
     // (An edge that changes level along itself is painted stretch by stretch.)
     // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
@@ -2177,12 +2185,20 @@ export class TileWorld {
       ground.tramTips = tramTips(shade.sample, levels, splitTrams(tracks, decks, levels));
       shade.sample = withTramTips(shade.sample, ground.tramTips);
     }
-    const stationGround = shade?.sample;
+    let stationGround = shade?.sample;
     if (platforms) {
       const inside = onPolygons(platforms.tops);
       t = { ...t, platforms, areas: { ...t.areas, no_trees: [...(t.areas.no_trees ?? []), ...platforms.tops] },
         trees: t.trees.filter(([x,y]) => !inside(x,y)), shrubs: t.shrubs?.filter(([x,y]) => !inside(x,y)) };
-      if (shade) shade.sample = platformFloor(platforms, shade.sample, t.box);
+      if (shade) {
+        const own = shade.sample, raised = platformFloor(platforms, own, t.box);
+        shade.sample = raised;
+        if (solved) {
+          // (Ground solved apart has its platforms; what stands on them asks for the bed.)
+          shade.sample = (x, y, side) => (solved.covers(x, y) ? own : raised)(x, y, side);
+          stationGround = (x, y, side) => own(x, y, side) - (!side && solved.covers(x, y) && inside(x, y) ? PLATFORM : 0);
+        }
+      }
     }
     const hAt = shade ? shade.sample : () => 0;
     lap('terrain');
@@ -2307,7 +2323,7 @@ export class TileWorld {
     // monument that is no building on the map stands in the way like one.)
     const iprSolid = withIpr && t.solid
       ? (platforms?.sheds ? openPlatforms(t.solid, platforms) : t.solid) : null;
-    const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings })),
+    const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings, unsurveyed: !!b.noIpr })),
       ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
     if (tileLevels) for (const s of structures) for (const r of s.ramps ?? []) {
       if (r.pier) outlines.push(...r.pier.map(rings => ({ rings })));
@@ -2424,7 +2440,17 @@ export class TileWorld {
     const roads = [...(t.roads.road || []), ...(t.roads.sett || []), ...(t.roads.dirt || [])];
     const grid = new Grid(geo, RES, null, collision.cells);
     grid.wallCells = collision.wallCells;
+    if (solved) {
+      solved.levels(onLevels, cells => new Grid(geo, RES, null, cells), grid.w * grid.h, CLIMB);
+      // (The survey has streets across the roof of the station hall, which only OSM knows:
+      // what it paves is open to the sky, whatever is mapped there.)
+      const solid = outlines.map(b => ({ rings: b.rings, open: 'unsurveyed' in b && b.unsurveyed }));
+      const hedges = (t.fences ?? []).filter(f => f.kind === 'hedge');
+      solved.block(grid, CLIMB, (x, y) => solid.some(b => inPoly(x, y, b.rings) && !(b.open && solved.paved(x, y)))
+        || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1)));
+    }
     const tile: Tile = {
+      solved: solved ?? undefined,
       onStairs: stairClearance(tin?.fit?.stairs),
       // The pavement can extend into a courtyard hole in the building mask.
       // Leave that space open even when the older OSM passage ends inside it.
@@ -2538,6 +2564,7 @@ export class TileWorld {
       poles, fences: fenceSections, furniture, signs, directions,
     } satisfies Partial<Tile>);
     const skyEntry: TileSky = { shapes, texture: null, tileBox: t.box, ground, refresh: null };
+    if (solved) for (const m of [walls, fenceRows.fence, fenceRows.rail, fenceRows.railing, fenceRows.chain]) solved.fold(m);
     const publish = () => {
       for (const p of poles) posts.add(p);
       fences.add(fenceSections);
@@ -2720,7 +2747,8 @@ export class TileWorld {
     const lap = (name: string) => { const t1 = performance.now(); ms[name] = Math.round(t1 - t0); t0 = t1; };
     const gone = () => replacement ? !replacement.current() : !tile.shown || this.loaded.get(k) !== tile;
     // The landmarks drawn with this tile (each with one tile only, where it mostly is).
-    const [{ layers, ms: groundMs, triangles }, iprArrays, roofArrays] = await jobs;
+    const [{ layers: ownLayers, ms: groundMs, triangles }, iprArrays, roofArrays] = await jobs;
+    const layers = tile.solved ? tile.solved.clip(ownLayers) : ownLayers;
     const landmarks = s.marks.filter(l => l.home === k)
       .map(l => this.landmarkResults.get(l.name)).filter((m): m is THREE.Group => !!m);
     const power = tile.base ? null : await this.powerGrid;
@@ -2776,6 +2804,7 @@ export class TileWorld {
       ...gradeBoxes(t.roadGrades), ...stairBoxes(s.ground?.tin?.fit?.stairs), ...quayBoxes(s.ground?.tin?.fit)];
     const hidden = shade && terrain && tile.levels.some((l) => l.level < 0) ? depthOnlyGround(shade.hm, t.box, terrain.n, terrain.step,
       boxes.length ? { sample: shade.sample, boxes } : undefined) : null;
+    if (hidden && tile.solved) tile.solved.fold(hidden);
     if (hidden) group.add(hidden);
     const buildings = arraysOf.map((arrays, n) => buildingMesh(arrays, (skyResult && !location.search.includes('nosky') ? skyResult.walls[n] : null)));
     tile.roofSurfaces = buildings.map((mesh, i) => roofLookup(mesh, arraysOf[i].parts?.extras));

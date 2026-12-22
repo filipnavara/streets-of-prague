@@ -1,0 +1,186 @@
+"""The land left over once the transport is solved.
+
+Each piece of land between the transport's surfaces is fitted on its own to the LiDAR and
+the surveyed lines, so a height never leaks across a cutting or a wall. The transport's
+edges are given to it; nothing goes back the other way.
+"""
+import numpy as np
+import shapely
+from scipy import sparse
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
+
+from .corridors import gentle
+from .faces import CLEAR
+
+STEEP = 2.2   # m over 2 m: LiDAR here is the smear of a wall, not ground
+FLUSH = 0.7   # m: land this near a surface's edge in height meets it
+MEET = 0.35   # m: two pieces of land that differ by less where they touch are one there
+
+
+class Land:
+    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None):
+        """`regions`: polygons; `lines`: surveyed level-zero lines; `over`: where a deck
+        hides the ground from above (LiDAR there is invented); `edges`: (points [n, 2],
+        heights) of the transport's surfaces; `under`: (deck polygon, underside(xy)): a line
+        any higher there is the top of an abutment, not ground; `walls`: lines the ground
+        steps at; `dark`: where LiDAR can't say which side of a wall a line is on;
+        `patches`: for each region, how high the patch it is a piece of is at points;
+        `tubes`: where a covered street has kerbs of its own below the land."""
+        self.regions = regions
+        self.tubes = tubes if tubes is not None else shapely.Polygon()
+        shapely.prepare(self.tubes)
+        self.dark = dark if dark is not None else over
+        shapely.prepare(self.dark)
+        self.pieces, self.known = [], {}
+        shapely.prepare(over)
+        seen = [p for l in lines for p in gentle(l["pts"], 1.2)]
+        points = [np.empty((0, 3))]
+        for p in seen:
+            at = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+            s = np.unique(np.r_[at, np.arange(0, at[-1], 1.0)])
+            points.append(np.column_stack([np.interp(s, at, p[:, k]) for k in range(3)]))
+        points = np.vstack(points)
+        for g, soffit in under:
+            k = np.flatnonzero(shapely.contains_xy(g.buffer(1.0), *points[:, :2].T))
+            points = np.delete(points, k[points[k, 2] > soffit(points[k, :2]) - 0.5], axis=0)
+        self.report = []
+        for k, g in enumerate(regions):
+            self.pieces.append(self._fit(g, lidar, points, over, edges, walls, patches[k] if patches else None))
+
+    def _fit(self, g, lidar, points, over, edges, walls, patch=None):
+        x0, y0, x1, y1 = g.bounds
+        gx, gy = np.meshgrid(np.arange(np.floor(x0), np.ceil(x1) + 1), np.arange(np.floor(y0), np.ceil(y1) + 1))
+        xy = np.column_stack([gx.ravel(), gy.ravel()])
+        shapely.prepare(g)
+        xy = xy[shapely.contains_xy(g, *xy.T)]
+        near = g.buffer(0.3)
+        shapely.prepare(near)
+        lines = points[shapely.contains_xy(near, *points[:, :2].T)] if len(points) else points
+        if not len(xy):
+            z = float(np.median(lines[:, 2])) if len(lines) else None
+            return {"xy": None, "z": z}
+        index = {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
+        rows, cols, vals, want, sig, robust = [], [], [], [], [], []
+
+        def row(entries, value, sigma, r):
+            for c, v in entries:
+                rows.append(len(want)), cols.append(c), vals.append(v)
+            want.append(value), sig.append(sigma), robust.append(r)
+        pairs = [(k, index.get((int(a) + dx, int(b) + dy)), index.get((int(a) + 2 * dx, int(b) + 2 * dy)))
+                 for k, (a, b) in enumerate(xy) for dx, dy in ((1, 0), (0, 1))]
+        first = [(a, b) for a, b, _ in pairs if b is not None]
+        ok = np.zeros(0, bool)
+        if first:
+            ok = shapely.covers(g, shapely.linestrings(np.stack([xy[[a for a, _ in first]], xy[[b for _, b in first]]], 1)))
+        joined = {p for p, o in zip(first, ok) if o}
+        for a, b, c in pairs:
+            if (a, b) in joined:
+                row([(a, 1), (b, -1)], 0, 0.6, False)
+                if (b, c) in joined:
+                    row([(a, 1), (b, -2), (c, 1)], 0, 0.08, False)
+        good = ~shapely.contains_xy(over, *xy.T) & (lidar.at(xy, lidar.range) < STEEP)
+        if walls is not None and not walls.is_empty:
+            clear = good & (shapely.distance(walls, shapely.points(xy)) > CLEAR)
+            if clear.any():
+                good = clear
+            if len(lines) and patch:
+                # (A kerb in a tunnel under this land says nothing of it.)
+                below = patch(lines[:, :2]) - lines[:, 2] > 1.5
+                lines = lines[~(below & shapely.contains_xy(self.tubes, *lines[:, :2].T))]
+            if len(lines) and good.any():
+                # (A line along a wall is at its top or its foot: this land's is the one that
+                # LiDAR has it near.)
+                seen_ = cKDTree(xy[good])
+                d, k = seen_.query(lines[:, :2], k=min(6, int(good.sum())))
+                z = lidar.at(xy[good])[k.reshape(len(lines), -1)]
+                wrong = (shapely.distance(walls, shapely.points(lines[:, :2])) < 0.3) & (d.reshape(len(lines), -1)[:, 0] < 6) & (np.abs(np.median(z, 1) - lines[:, 2]) > 1.0)
+                lines = lines[~wrong | shapely.contains_xy(self.dark, *lines[:, :2].T)]
+        if patch and walls is not None and not walls.is_empty and shapely.distance(walls, shapely.points(xy)).max() <= CLEAR:
+            # (Too narrow for LiDAR to be on it alone: as high as the patch it is a piece of.)
+            z = patch(xy)
+            if np.isfinite(z).any():
+                good = np.zeros(len(xy), bool)
+                for k in np.flatnonzero(np.isfinite(z)):
+                    row([(k, 1)], z[k], 0.12, True)
+                if len(lines):
+                    v = patch(lines[:, :2])
+                    lines = lines[~(np.abs(v - lines[:, 2]) > 0.5)]
+        for k, z in zip(np.flatnonzero(good), lidar.at(xy)[good]):
+            row([(k, 1)], z, 0.12, True)
+        tree = cKDTree(xy)
+        if len(lines):
+            d, k = tree.query(lines[:, :2], distance_upper_bound=1.5)
+            for i in np.flatnonzero(np.isfinite(d)):
+                row([(k[i], 1)], lines[i, 2], 0.08 + 0.1 * d[i], True)
+        if not any(robust):
+            return {"xy": xy, "z": None, "tree": tree}
+        # (What nothing was measured on, and nothing joins to what was, is as high as that.)
+        a, b = np.array(sorted(joined), int).reshape(-1, 2).T
+        _, part = connected_components(sparse.coo_matrix((np.ones(len(a)), (a, b)), (len(xy), len(xy))), directed=False)
+        told = np.zeros(len(xy), bool)
+        told[[c for c, w in zip(cols, rows) if robust[w]]] = True
+        sure = np.isin(part, part[told])
+        shape = (lambda: (len(want), len(xy)))
+        weight = np.ones(len(want))
+
+        def solve(weight):
+            A = sparse.csr_matrix((vals, (rows, cols)), shape())
+            W = sparse.diags(weight / np.array(sig) ** 2)
+            z = spsolve((A.T @ W @ A + 1e-9 * sparse.eye(len(xy))).tocsc(), A.T @ (W @ np.array(want)))
+            return np.atleast_1d(z), (A @ z - want) / np.array(sig)
+        for turn in range(8):
+            z, away = solve(weight)
+            weight = np.where(robust, 1 / (1 + (away / 2) ** 2) ** (0.5 if turn < 3 else 1.0), 1.0)
+        # Then the transport's edges, where the land is seen to come up (or down) to them.
+        p, h = edges
+        d, k = tree.query(p, distance_upper_bound=1.5) if len(p) else (np.zeros(0), np.zeros(0, int))
+        for i in np.flatnonzero(np.isfinite(d)):
+            if abs(z[k[i]] - h[i]) < FLUSH:
+                row([(k[i], 1)], h[i], 0.05 + 0.1 * d[i], False)
+        weight = np.r_[weight, np.ones(len(want) - len(weight))]
+        z, away = solve(weight)
+        if not sure.all():
+            xy, z = xy[sure], z[sure]
+            tree, index = cKDTree(xy), {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
+        return {"xy": xy, "z": z, "tree": tree, "index": index}
+
+    def keep(self, region, xy):
+        self.known[region] = dict(zip(map(tuple, np.round(xy, 4)), self.at(region, xy)))
+
+    def meet(self):
+        """Where two pieces touch at nearly one height they do so exactly."""
+        at = {}
+        for r, known in self.known.items():
+            for p, z in known.items():
+                at.setdefault(p, []).append((r, z))
+        for p, who in at.items():
+            z = [v for _, v in who]
+            if len(who) > 1 and 0 < max(z) - min(z) < MEET:
+                for r, _ in who:
+                    self.known[r][p] = float(np.mean(z))
+
+    def kept(self, region, xy):
+        return np.array([self.known[region][tuple(p)] for p in np.round(xy, 4)])
+
+    def at(self, region, xy):
+        """Heights of a region's land at points on or in it."""
+        p = self.pieces[region]
+        xy = np.asarray(xy, float)
+        if p["xy"] is None or p["z"] is None:
+            return np.full(len(xy), np.nan if p["z"] is None else p["z"])
+        f = np.floor(xy).astype(int)
+        t = xy - f
+        c = np.array([[p["index"].get((a + dx, b + dy), -1) for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1))] for a, b in f.tolist()]).reshape(-1, 4)
+        u, v = t.T
+        out = (np.column_stack([(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v]) * p["z"][c]).sum(1)
+        out[(c < 0).any(1)] = np.nan
+        left = np.isnan(out)
+        if left.any():
+            n = min(4, len(p["xy"]))
+            d, k = p["tree"].query(xy[left], k=n)
+            d, k = d.reshape(-1, n), k.reshape(-1, n)
+            w = 1 / (d ** 2 + 0.05)
+            out[left] = (w * p["z"][k]).sum(1) / w.sum(1)
+        return out

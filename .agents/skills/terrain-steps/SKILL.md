@@ -33,6 +33,10 @@ loop below when heights or the terrain mesh inputs change.
 
 ## The loop
 
+Terrain V3 (an experiment, in no published map) is solved a box at a time, in seconds and
+beside a built map: `terrain3.build`, `terrain3.verify` and `terrain3_compare.area` in
+`pipeline/`. Commands and limits are in [the review](../../../docs/terrain-v3-review.md#reproducing).
+
 For changes to how the game fits or draws an existing ground mesh, start
 with the built tiles. No map rebuild is needed for this check.
 
