@@ -57,10 +57,11 @@ def kind(route, streets):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--site", default="station")
+    ap.add_argument("--records", help="records of another name in .cache/terrain3 (default: the site's)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     a = ap.parse_args()
     x0, y0, x1, y1, size = json.loads(SITES.read_text(encoding="utf-8"))[a.site]["area"]
-    jobs = [(a.site, (x, y, x + size, y + size)) for y in np.arange(y0, y1, size).tolist() for x in np.arange(x0, x1, size).tolist()]
+    jobs = [(a.records or a.site, (x, y, x + size, y + size)) for y in np.arange(y0, y1, size).tolist() for x in np.arange(x0, x1, size).tolist()]
     count, kinds, sound = collections.Counter(), collections.Counter(), 0
     with ProcessPoolExecutor(a.jobs) as ex:
         for box, what, why, by in ex.map(square, jobs):

@@ -12,6 +12,7 @@ import os
 import shutil
 import tempfile
 import warnings
+import gc
 import zipfile
 from pathlib import Path
 
@@ -86,7 +87,11 @@ def decode(tiff, origin, path):
         if not valid_count or low < 100 or high > 700:
             raise ValueError(f"unexpected IPR elevation range ({low:g} to {high:g} m)")
         data.flush()
-        return {"shape": list(data.shape), "validCells": valid_count, "min": low, "max": high}
+        stats = {"shape": list(data.shape), "validCells": valid_count, "min": low, "max": high}
+        # (Windows won't move a file still mapped: let go of every view before the rename.)
+        del data, rows, valid, values
+        gc.collect()
+        return stats
 
 
 def import_archive(archive, output):

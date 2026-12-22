@@ -11,7 +11,6 @@ import hashlib
 import heapq
 import json
 import re
-import shutil
 import sqlite3
 import struct
 import subprocess
@@ -75,7 +74,7 @@ def axes_in(job):
         if a < 0:
             continue
         # (Each object type writes its records under a prefix of its own.)
-        records = re.split(r"<\w+:ZaznamObjektu>", text[a:b])[1:]
+        records = re.split(r"<\w+:ZaznamObjektu\w*>", text[a:b])[1:]  # (ZaznamObjektuRefV since the 2026-11-30 issue)
         if sum(r.count("<gml:posList>") for r in records) != text[a:b].count("<gml:posList>"):
             raise ValueError(f"{path.name}: some {mode} axes are outside every record")
         for record in records:
@@ -97,11 +96,38 @@ def _geometry(blob):
     return shapely.from_wkb(blob[8 + size:])
 
 
+def code_of(table):
+    """A table's object code: the table is named by it, or (since the 2026-11-30 issue)
+    "Category#Subcategory#<code>_Name"."""
+    m = re.search(r"(?:^|#)(\d{12})(?:_|$)", table)
+    return m[1] if m else table
+
+
+def sort_of(r):
+    """What kind of transport edge (a kerb, a lane's edge, ...), as a string: TypDopStPl,
+    TypDopravniStavbyNeboPlochy and an integer since the 2026-11-30 issue."""
+    for k in ("TypDopStPl", "TypDopravniStavbyNeboPlochy"):
+        if k in r.keys():
+            return None if r[k] is None else str(r[k])
+    return None
+
+
 def bounds_of(path):
-    """The box a survey package covers, without reading its objects."""
+    """The box a survey package covers: from its contents table, or where that leaves them
+    out (since the 2026-11-30 issue), from the objects this reads."""
     with tempfile.TemporaryDirectory() as t, zipfile.ZipFile(path) as z:
         db = sqlite3.connect(z.extract(next(n for n in z.namelist() if n.endswith(".gpkg")), t))
         rows = db.execute("select min(min_x), min(min_y), max(max_x), max(max_y) from gpkg_contents where min_x > -1e7 and max_x < -1e5").fetchone()
+        if rows[0] is None:
+            box = [np.inf, np.inf, -np.inf, -np.inf]
+            for (table,) in db.execute("select table_name from gpkg_contents").fetchall():
+                if code_of(table) not in LINES and code_of(table) not in AREAS:
+                    continue
+                blobs = [b for (b,) in db.execute(f'select shape from "{table}" where shape is not null')]
+                if blobs:
+                    x0, y0, x1, y1 = shapely.total_bounds([_geometry(b) for b in blobs])
+                    box = [min(box[0], x0), min(box[1], y0), max(box[2], x1), max(box[3], y1)]
+            rows = tuple(box) if np.isfinite(box[0]) else (None,) * 4
         db.close()
     return path.name, rows
 
@@ -112,10 +138,11 @@ def objects_in(job):
     with tempfile.TemporaryDirectory() as t, zipfile.ZipFile(path) as z:
         db = sqlite3.connect(z.extract(next(n for n in z.namelist() if n.endswith(".gpkg")), t))
         db.row_factory = sqlite3.Row
-        for (table,) in db.execute("select table_name from gpkg_contents").fetchall():
+        for (name,) in db.execute("select table_name from gpkg_contents").fetchall():
+            table = code_of(name)
             if table not in LINES and table not in AREAS:
                 continue
-            for r in db.execute(f'select * from "{table}" where shape is not null'):
+            for r in db.execute(f'select * from "{name}" where shape is not null'):
                 blob = r["shape"]
                 if (blob[3] >> 1) & 7:
                     x0, x1, y0, y1 = struct.unpack("<4d", blob[8:40])
@@ -124,8 +151,7 @@ def objects_in(job):
                 g = _geometry(blob)
                 if g is None or g.is_empty or not g.intersects(shapely.box(*box)):
                     continue
-                keys = r.keys()
-                out.append((table, f"ZPS/{r['ID']}", int(r["UrovenUmisteniObjektuZPS"] or 0), r["TypDopStPl"] if "TypDopStPl" in keys else None, g))
+                out.append((table, f"ZPS/{r['ID']}", int(r["UrovenUmisteniObjektuZPS"] or 0), sort_of(r), g))
         db.close()
     return out
 
@@ -145,12 +171,17 @@ def packages(folder, box):
             and known[p.name][1] <= box[3] and known[p.name][3] >= box[1]]
 
 
+# (By name, not by its full path: on Windows the full path ends in ".EXE", which osmium
+# refuses as the name of a command.)
+OSMIUM = "osmium"
+
+
 def osm_ways(pbf, bbox):
     """Roads, paths, rails and bridges of an OSM extract in a WGS84 box, as mapped."""
     with tempfile.TemporaryDirectory() as t:
         part = Path(t) / "part.osm.pbf"
-        subprocess.run([shutil.which("osmium") or "osmium", "extract", "-s", "complete_ways", "-b", ",".join(map(str, bbox)), str(pbf), "-o", str(part)], check=True, capture_output=True)
-        text = subprocess.run([shutil.which("osmium") or "osmium", "cat", str(part), "-f", "opl"], check=True, capture_output=True, text=True).stdout
+        subprocess.run([OSMIUM, "extract", "-s", "complete_ways", "-b", ",".join(map(str, bbox)), str(pbf), "-o", str(part)], check=True, capture_output=True)
+        text = subprocess.run([OSMIUM, "cat", str(part), "-f", "opl"], check=True, capture_output=True, encoding="utf-8").stdout
     nodes, ways = {}, []
     unquote = lambda v: re.sub(r"%([0-9a-fA-F]+)%", lambda m: chr(int(m[1], 16)), v)
     for line in text.splitlines():
