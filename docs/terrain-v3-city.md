@@ -1,0 +1,849 @@
+# Terrain V3 for the whole map
+
+This is how the Terrain V3 solver (`pipeline/terrain3`) goes from four solved sites to the Prague map, and how it is tested on the way. **In short:** the spikes on today's code (Phase S, 22 December) kept the design and changed its numbers: decisions settle no sooner than 450 m (a measured lower bound), not 300 m, and only with a global station grid and atlas-owned chains; pinned transport stays feasible, but the robust fit must converge and its shared rows must not depend on the window; 15.7 % of tiles crash or refuse, in about 13 classes. The quality bar, not seams, is the long pole. So the bar work comes first: input hygiene, semantics fixes, a per-line survey verdict (the survey wins on open, steady, level-0 ground) and footpaths, gated at an owner checkpoint (G3), before the atlas interface is frozen. Then make every decision that depends on a whole feature once, in an atlas; give every height on a tile edge one owner, and make the later tile take it exactly; never read LiDAR for a floor under a deck, roof or cover. Prove it on the 64 tiles round the main station (R1), then run the hard regions with the photo mesh as a numeric judge and contact sheets at each checkpoint. A region passes only on an absolute bar: no unexplained track or street faults, footpaths under a set density, decks within 0.5 m of the photo mesh, and every fault fixed or explained. It then goes into the game whole, over V1, bounded by the river, parks, cuttings or open ground; the old map never bends to meet it. No calendar is given until G3 shows whether the bar is reachable.
+
+What the solver is and why it exists is in [the solver plan](terrain-v3-solver.md). What it got right and wrong at the four sites is in [the review](terrain-v3-review.md), and how to set it up is in [the continuation notes](terrain-v3-continue.md). Fable's review of the previous version of this plan is in `docs/evidence/terrain-v3/city-plan-fable-review.md`; the spike results are in `docs/evidence/terrain-v3/spikes-cps.md` and Fable's review of them in `spikes-cps-fable-review.md` beside it (all local).
+
+Paths are relative to `pipeline/` unless they start with `src/`, `scripts/` or `docs/`. Figures marked *measured* were taken on this machine on 22 December 2026. Figures marked *est.* are estimates, and each has a measurement under [Unknowns](#unknowns-and-the-measurement-that-settles-each); *proposed* marks a number the owner has still to confirm. Two numberings are used: **build stages S0-S6** are the steps of one build; **phases S and 0-7**, each ending at a checkpoint (CPS, CP0-CP7), are the order of work.
+
+## Decisions
+
+The owner decided these on 22 December 2026. They bind the rest of the plan.
+
+| Topic | Decision | Where it acts |
+| --- | --- | --- |
+| Quality bar | Absolute, not "no worse than today". 0 track faults and 0 street faults; footpath faults under a set density (below); decks within 0.5 m of the photo mesh on 95 % of their length; every fault fixed or explained before a region passes. The baselines B0, B1 and B1′ stay as measurements, never as pass bars. | [The bar](#the-bar-a-region-passes-when) |
+| Photo mesh | Fetched from IPR's public server only for the nodes over the test regions, cached in the main checkout. The numeric comparison is a pass criterion per region and blocks Phase 4. | [Photo mesh](#the-photo-mesh-as-judge) |
+| Edges against old ground | Whole regions only, bounded by natural edges (river, parks, railway cuttings, large open areas), so edges against the old map are rare. The old map does not bend at runtime. Refusals are per route where possible, with a fallback that never passes as clean. | [Regions and their edges](#regions-and-their-edges), [Refusals](#refusals-per-route) |
+| Water | V3 owns banks, quays, walls and weir crests. The game's water plane stays for the first rollout. Pool levels and streams are a later step. | [Water](#water-banks-only) |
+| Payload | Shrink first (error-bounded decimation that keeps the recorded edge vertices; solved tiles stop loading the old tin and height files), measure on the first region, then the owner sets the budget. Measured in the spikes and Phase 2, not at the end. | [Payload](#payload) |
+| First step | Fable's spikes on today's code, before splitting `build.py` or building the atlas. Run on 22 December. | [Phase S](#phase-s-spikes-on-todays-code-cps) |
+| Base map | V1 (`main`). V2 stays an abandoned branch. | everywhere |
+| Review | Before each large implementation decision, at every phase gate, a Fable model reviews the plan and the checkpoint results. Its findings and the replies are kept in `docs/evidence/terrain-v3/` (local). | every phase |
+| Zero faults | "0 street and track faults" means 0 unexplained. A fault is fixed or falls in a listed class the owner has accepted (e.g. *survey line set aside*); each class is checked on a seeded imagery sample, not witness by witness. (After the spikes.) | [The bar](#the-bar-a-region-passes-when) |
+| Survey against LiDAR | On open, steady, level-0 ground a survey line (November 2026) wins over LiDAR (2023) whatever the offset. A line is set aside only for reasons that have nothing to do with LiDAR: a point of it lies on a bridge, roof or other level (like ZPS/100021868579's vertex 5.23 m off), or it contradicts neighbouring survey lines. Every set-aside line is listed. Never applies under a deck, roof or cover: there LiDAR is never read. (Owner, 22 December, confirmed on the Italská case below.) | [LiDAR is never trusted…](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels), [The checker](#the-checker) |
+| Robust verdict before the fit | Implements "survey wins": each survey line or stretch is judged once, as an input product: *in scope* (open, steady, level-0) or *set aside* (a vertex on another level or structure, or a contradiction with neighbouring survey lines), never by its offset from LiDAR. In-scope survey rows win in the fit, and the global fit is then plain weighted least squares. Meanwhile the robust reweighting runs to convergence or the build stops. (Plan, after the spikes; follows from the owner's rows.) | [Frozen values](#the-seam-rule), [The checker](#the-checker) |
+| Unsurveyed service track | Spurs, yards and sidings with no surveyed axis are drawn from open-ground LiDAR with rail grade limits, ends pinned to the surveyed lines they leave; status `unsurveyed`, not a fault. Depot halls and covered yards are not drawn. | [Refusals](#refusals-per-route) |
+| Tunnels and garages | Road tunnels with no heights and multi-storey garages are solved portal to portal in the first rollout. | [LiDAR is never trusted…](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels) |
+| Offset running track | Running track 5–11 m off its surveyed axis is a per-route fallback that counts as a fault: its region can't pass until imagery decides. | [Refusals](#refusals-per-route) |
+| Footpaths on a step | A footpath within about 1 m of a surveyed step may be moved off the step, as a general input rule. | [The atlas](#the-atlas-decisions-made-once-from-whole-features) |
+| Order after the spikes | Quality-bar work first (input hygiene, semantics fixes, the survey verdict, footpaths), gated at owner checkpoint G3, before the atlas interface is frozen. The first region comes later than first estimated. | [The order of work](#the-order-of-work) |
+
+**The Italská case** (close-out critic, unverified on imagery). At Italská/Kunětická the east edge ZPS/100021868564 is +0.18 to +0.49 m above LiDAR at six of its own vertices (the census median per-line offset is 0.41 m). It lies on open, steady, level-0 ground, so it wins. ZPS/100021868579 has a vertex +5.23 m above LiDAR, which suggests it runs onto a structure: if the atlas puts that vertex on a bridge, roof or other level, the line is set aside and listed; if not, it wins too. Today's converged robust fit rejects both lines, so LiDAR wins there until Phase 0 step 5: a known break of the owner's rule, listed, not a result.
+
+Accepted on 22 December: the footpath bar, the photo-mesh thresholds for open floors, the region-edge step limits, the 0.02 m decimation bound and the building-base rule, as written below. Still open: DMR 5G outside the survey (U14) and metro tunnels without portals (U15).
+
+## Why
+
+### What V1 and V2 taught
+
+- **LiDAR was trusted where it can't see.** Under decks it returns the deck, the ground or something in between. In tunnels and subways it returns the street above. V2 "arrived" on every subway walk while 5.5-6.3 m above the subway.
+- **Many owners for one height.** V2's `groundAt()` chains about ten height adjustments. At the railway cutting, one wrong roof interval became a terrace, a wall and a parapet in three other modules.
+- **Local fixes moved faults around.** Most audit entries read "fix X, Y got worse". The ten centre places used for development hid citywide TIN regressions (leaning streets 1,956 → 3,398).
+- **Tile and box edges were a fault class of their own:**
+  - 20.86 cm at the four-tile kerb corner on Na Slatinách;
+  - tile-local level numbering of 9.5 m at Malešice;
+  - 0.27 m render cracks from differently refined shared edges;
+  - a 1.29 m rim step at Na Výtoni;
+  - in V3, white wedges, cut rails and a 1.5 m yellow-line break at x = −2000 in the owner's platforms picture. That is the edge of the platforms output box against V2, not a tile edge: with this map's origin, tile edges are at x = −2063.84 and −1813.84. In the game a solved tile's `rects` switch hard from the solved floor to the base map (`src/solvedTerrain.ts`, `covers()` is a rectangle test), so any height difference is a visible step in bed, rails, platform edge and paint. With the old map not bending, every edge against it can show such a step: hence whole regions with natural edges.
+- **Audits measured arrival, not surfaces.** Look at `offHeight`, the level sequence, the peak step and the drawn triangles.
+
+### The seam finding
+
+We solved one box as two windows, each with its own 100 m margin, and compared them along the shared edge (`seamcut.py`, measured):
+
+| Cut | Routes crossing / differing | Floor points over 1 / 5 / 20 cm, max |
+| --- | --- | --- |
+| platforms, x = −2070 | 11 / 0 | 21 / 0 / 0 of 280, 0.031 m |
+| Seifertova, x = −1880 | 7 / 0 (≤ 1 mm) | 40 / 7 / 0 of 240, 0.129 m |
+| Wilsonova, x = −2230 | 18 / 3 over 1 cm | 198 / 73 / 26 of 720, **2.54 m** |
+| 120 m squares, x = −1810 | – | 48 of 240 over 2 cm, **10.04 m**; floor counts differ |
+
+- **Rail profiles agree** to 0.0005 m, and roads to 2.5-8 cm.
+- **These differ by window:** route chaining and identity (the "A+B+C" ids); support class and deck extent (one side had a rail deck, the other didn't); who owns a cell (track bed against land: 0.68 m); land region fits (up to 4.5 m); afoot floors (subway 0.76 m); Faces patches and walls.
+- **Nothing closes the gap.** `compile_` skips any edge with only one side (`solid.py:194`), so every disagreement is an open slit.
+
+So tolerances and margins can't fix seams. Every decision that differs by window has to be made once, and every height on a tile edge has to come from one owner. The Dutch national 3D model found the same at 30,000 tiles ([P1](#prior-art-outside-the-project)).
+
+## Prior art outside the project
+
+Five web research passes read primary sources on 22 December 2026; a critic opened 17 of their claims at the source. Only what changes this plan is listed. "Unverified" means the critic did not open it.
+
+| # | Source | What it shows | Where it changes the plan |
+| --- | --- | --- | --- |
+| P1 | 3D TOP10NL: [Vosselman et al. 2015](https://ifpwww.ifp.uni-stuttgart.de/publications/phowo15/250Vosselman.pdf), [Oude Elberink et al. 2013](https://repository.tudelft.nl/file/File_8b2e5923-5f79-426c-96ff-f6ecb86a43f8) | 30,000 tiles of 1 km², each rebuilt with a halo into its neighbours. Locally fitted surfaces came out seamless; water, one plane per whole object, got different heights per tile and gaps. Walls above a 20 cm jump. 90 % of tiles succeeded on the first run, 97 % after a rerun (confirmed) | Atlas (whole-feature decisions once, halo only for local fits); class priority; rerun budget in [Using the machine](#using-the-machine) |
+| P2 | 3dfier: [config README](https://raw.githubusercontent.com/tudelft3d/3dfier/master/resources/config_files/myconfig_README.yml), [lifting options](http://tudelft3d.github.io/3dfier/lifting_options.html) (GPL-3.0: ideas only) | At each shared vertex, soft classes move to hard ones within a threshold (0.5 m, confirmed); above it, a wall | [Class priority](#class-priority-at-shared-edges) |
+| P3 | [Goebbels 2021](https://doi.org/10.1007/s41651-021-00076-9) ([preprint](https://www.hs-niederrhein.de/fileadmin/dateien/FB03/Personen/goebbels/Publikationen/bridge_preprint.pdf)) | Deck profiles pinned exactly at both abutments; an abutment is an outline edge with no height difference along it (confirmed) | [Deck ends](#how-deck-ends-stay-continuous): independent check on support changes |
+| P4 | [Oude Elberink and Vosselman 2007](https://www.isprs.org/proceedings/XXXVI/3-W52/final_papers/Oude-Elberink_2007.pdf) | Predicted σ per road point by error propagation, tested against 10,922 surveyed paint strips: mean +0.5 cm, sd 15.4 cm | [w-tests](#per-class-criteria) against held-out survey vertices |
+| P5 | Kenesei 2021, [slides](https://repository.tudelft.nl/file/File_2827d4a9-d8d5-4434-bcd8-26d047d1a4a6) | A tool interpolating in infilled DTM gaps "jumped to the elevation of the bridge"; surveyed motorway lines were 0.1-1 m out of date (confirmed) | [LiDAR](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels); the per-line survey verdict |
+| P6 | [USGS Lidar Base Specification, DEM surfaces](https://www.usgs.gov/ngp-standards-and-specifications/lidar-base-specification-digital-elevation-model-surface) | Ground under a removed deck is interpolated from the terrain beside it, starting where deck meets approach; hydro-flattening rules for rivers (confirmed) | Ground under decks now; water rules [later](#later-pools-and-streams) |
+| P7 | ČÚZK [DMR 5G report](https://geoportal.cuzk.cz/Dokumenty/TECHNICKA_ZPRAVA_DMR_5G.pdf) | Mean height error 0.18 m in open terrain, 0.30 m in forest | Open-land criteria: bias and spread reported apart |
+| P8 | [val3dity](https://github.com/tudelft3d/val3dity) (GPL, separate tool only), [trimesh](https://trimesh.org/trimesh.base.html) (MIT) | Coded validity errors with locators; boundary edges, components, degenerate faces | [Seam checks](#seam-and-locality-checks) (c); checker report |
+| P9 | [CloudCompare C2M](https://www.cloudcompare.org/doc/wiki/index.php/Cloud-to-Mesh_Distance), M3C2 in [py4dgeo](https://github.com/3dgeo-heidelberg/py4dgeo) (MIT) | Signed distance to a reference mesh; a level of detection that separates error from noise | [Photo mesh](#the-photo-mesh-as-judge) |
+| P10 | [quantized-mesh](https://github.com/CesiumGS/quantized-mesh); EMODnet [generator report](https://emodnet.ec.europa.eu/sites/emodnet.ec.europa.eu/files/public/20181212_EMODnetBathy_HRSM_QuantizedMeshGeneratorCesium3DViewing.pdf) | Explicit edge vertex lists per tile; later tiles inherit borders; decimation that gives constrained border edges infinite cost; start a tile once its inherited borders exist (confirmed) | Edge records; [payload](#payload) decimation; scheduler |
+| P11 | Edges first: [Linardakis and Chrisochoides](https://crtc.cs.odu.edu/pub/papers/journal_37.pdf) (abstract only), [Kazhdan and Hoppe 2023](https://www.cs.jhu.edu/~misha/MyPapers/CGF23.pdf) (figure unverified) | Solve the separator first, then every part in parallel | Measured choice at CP3 (U18) |
+| P12 | Helmert blocking, [Del Rio and Oliveira 2015](https://pmc.ncbi.nlm.nih.gov/articles/PMC4448856) | Exact block least squares on shared unknowns. Its identity with the monolithic solve is theoretical; the reported 1e-13 compares two block methods with each other (critic's correction) | Land-ramp fallback #2 |
+| P13 | [qc-opendrive](https://github.com/asam-ev/qc-opendrive) (MPL-2.0) | Contact points equal to 1e-6 m in x, y and z (confirmed, z included); one rule id per check, issues with a location | Checker report format |
+| P14 | [3DBAG attributes](https://docs.3dbag.nl/en/schema/attributes/) (unverified) | Per-object RMSE, error codes, a reason the reference was or wasn't trusted, one combined flag | `report.json` per feature |
+| P15 | Esri [monotonicity check](https://doc.esri.com/en/arcgis-pro/3.7/help/data/validating-data/monotonicity-check.html); [sampling formulas](https://desktop.arcgis.com/en/arcmap/latest/extensions/data-reviewer/calculation-methods-for-sampling.htm) (unverified); [Olofsson et al. 2014](https://eprints.nottingham.ac.uk/44846) | Profile rules per vertex; sample sizes from confidence and margin (about 96 per stratum at 95 %, ±10 %); a failed sample is retested on a fresh one | [Sampling](#sampling) |
+| P16 | [three.js e2e](https://github.com/mrdoob/three.js/blob/dev/test/e2e/puppeteer.js); [FLIP](https://github.com/NVlabs/flip) (BSD-3); Metro/Hausdorff ([vcglib](http://vcg.isti.cnr.it/vcglib/)) | Image diffs with a per-pixel threshold and a share of pixels (0.1, 0.1 %, confirmed), retries on black frames; per-tile mesh distance | [Contact sheets](#contact-sheets-and-review) |
+| P17 | [IFC 4.3 vertical alignment](https://standards.buildingsmart.org/IFC/DEV/IFC4_3/HTML/lexical/IfcAlignmentVerticalSegment.html); SUMO [NIFrame.cpp](https://raw.githubusercontent.com/eclipse-sumo/sumo/main/src/netimport/NIFrame.cpp) | Rail as grades plus vertical curves; road grade limit 10 % at 50 km/h, scaled by speed (confirmed) | Report-only plausibility checks |
+
+**Not adopted.** A blend band at the V3/V1 edge (clipmaps): the owner ruled out bending. Smoothing after the fact (CARLA's `MergeAndSmooth`), `layer` turned into metres (SUMO, OSM2World, osm2city), draping on a DEM through decks: these are the failures V3 avoids. A junction grid as its own owner (OpenDRIVE 1.8, §12.11) only if junction faults dominate after CP4. Snapping and topology repair between levels (Kadaster 2020, unverified) is already what `solid.SNAP` and the atlas do. Stacked levels, tunnel floors, stair phases and seams with level tags have no prior art: they are ours to solve.
+
+## The design
+
+### Frame and units of work
+
+- **Tile metres.** All of V3 works in X = x + 17313.84, Y = y + 13069.33. Tile (i, j) is then exactly [250i, 250i + 250] × [250j, 250j + 250].
+  - Tile edges are integers, so they are exact in float64. They lie on the 0.01 m snap (`solid.SNAP`), on the 2.5 m cell grid (`solid.cells` anchors at 0: `np.ceil(x0/GRID)*GRID`) and on the 1 m land lattice.
+  - In today's local frame the nearest grid lines miss tile edges by 1.16 m in x and 0.67 m in y.
+  - The frame also removes `build.restrict`'s LiDAR shift: it slices at `int(x0 − d["x0"])` but labels the slice x0 (build.py:67-69), up to 1 m off on fractional boxes.
+- **The unit of output is one map tile.** A tile is wholly solved or not. Its `rects` is the whole tile.
+- **Colours.** stage(i, j) is A if i and j are both even, B if exactly one is odd, C if both are odd. No two tiles of one stage share an edge, and every tile corner touches exactly one A tile.
+- **The unit of testing is a test region**, given as its **target tiles** in `fixtures/terrain3_regions.json`, never in code. The scheduler adds the dependency closure: every earlier-stage tile whose edge records a target needs, recursively. Closure tiles are solved but neither judged nor shipped. So a small region centred on a B tile (R8, R15) keeps its whole interior.
+- **The unit of rollout is a rollout region** (below): target tiles chosen so that the outer edge runs through natural gaps.
+- **The unit of decision is the atlas**: city reductions on ids, run once, plus local decisions on 1 km boxes with a 450 m halo (a measured lower bound, conditional on global stations, atlas chains and wall/kerb by line kind, the last not yet implemented).
+
+### Build stages
+
+Each stage is a DAG of jobs, not a phase that waits for the whole city. A job starts when its own inputs are done, as EMODnet's scheduler does ([P10](#prior-art-outside-the-project)), but with the fixed colouring, so ownership never depends on timing.
+
+| Stage | Does | Inputs | A job starts when |
+| --- | --- | --- | --- |
+| S0 | Store and LiDAR lattice; coverage | raw DI, ZPS, OSM, IPR LiDAR | – |
+| S1 | Atlas: city reductions, local boxes, long-structure jobs, static joint transport jobs | S0 | the store is complete (city reductions); a box job also needs the city reductions |
+| S2 | Transport, A → B → C; joint transport jobs first. The plan (groups, ownership, shared surfaces) is built on the tile plus 90 m, never cut to the tile (spike (b): 0 of 7 Infeasible against 1 of 7) | S1 products touching the tile | the atlas boxes under the tile plus 450 m are done; for B and C, the earlier-stage neighbours' S2 edge records exist. The transport solve margin is set after the Lane S reruns (Phase 2) |
+| S3 | Afoot (platforms, subways) and flights, one job per element | frozen S2 profiles; the land under the element | every S2 tile under the element's footprint plus margin is done |
+| S4 | Ground, A → B → C: land, Faces, cells, `compile_` | S2, S3, S1 | the tile's S2 and every S3 job touching it are done; for B and C, the earlier-stage neighbours' S4 edge records exist |
+| S5 | Payload per tile | S4 of the tile and its neighbours (floors within 1.5 m, normals) | the tile's and its eight neighbours' S4 are done |
+| S6 | Checks per tile, then per region | S5 of the tile and neighbours within 20 m | as for S5; region checks when the region's S6 tiles are done |
+
+**S3 and land.** Platforms need no land. Subways (`open_floor`, `floor_at`) and flights need the land at their ends. So an S3 job fits the land inside its footprint buffered 5 m, and **owns** those land nodes: S4 tiles take them as fixed, like edge nodes. If seams.py (e) shows ramps at those borders, the fallback is to run S3 after S4-A and give the B and C tiles its land.
+
+### The atlas: decisions made once, from whole features
+
+New `terrain3/atlas.py`. It runs today's evidence and plan code (after the Phase 0 split, `terrain3/evidence.py` and `terrain3/plan.py`) and keeps only decisions *anchored* inside its box. Fable found the earlier 2 km chunk with a 600 m halo over-scoped: a dense 3.2 km box is about 20 min single-threaded (est.), R1 straddled four chunks, and one code stamp rebuilt everything on any edit. So it is split in two:
+
+1. **City reductions on ids, in one process:**
+   - `corridors.chains` per mode over the city graph. `Route.id` = sha1 of the sorted member ids.
+   - **Stations are anchored to a stable point**, not the chain start: station 0 is the first vertex of the route's smallest member id, and stations run negative before it. An upstream edit then shifts no knots, and loops and roundabouts, which have no free end, get a start too.
+   - **The global station grid covers all sampling on `c.s`**, not only the knots: LiDAR axis samples, support, `trace` spans, cuts and touches. Today `c.s = linspace(0, L, ceil(L)+1)` follows the chain's length. Measured: the global knot phase alone changed nothing; the global grid removed support differences at 3 of 4 centres and the chain and group differences.
+   - **Chain cuts break ties by global id**, so a point exactly on a cut belongs to the same part in every window (the last 52_43 difference).
+   - `sources.tallest` over the city street graph.
+   - The group union-find over box-reported touches, keyed by member ids. A group's id is its smallest member id.
+   - **A global `level` and `name` for every surface group and land region.** Today `Surface.name` comes from the member with the longest intersection with `near` (build.py:508-522), levels come from `layers(decks)`, which numbers decks inside the window (build.py:746, 879-888), and land tags are `land/{k}` with a window index. That is exactly the Malešice 9.5 m class. `solve_window` reads these from the atlas and computes none of them.
+   - **Long-structure jobs**, one per gap whose two ends are more than 600 m apart or that crosses a box border. `trace` runs once on the whole gap, in a corridor window: the route buffered 30 m, plus 120 m boxes at both ends. OSM has about 180 structures longer than a tile once lifecycle tags are dropped (measured). Road tunnels: 34 over 250 m, 8 over 1 km, 43.8 km in all.
+   - **Flight candidates** (a stair way plus its `030102` boundary) are atlas objects, so whether a flight exists never depends on the window.
+   - Ways tagged `proposed`, `construction`, `abandoned`, `disused` or `razed` are dropped. (The 22.8 km "road tunnel" was w151649582, the proposed Tachlovický railway tunnel.)
+   - Deep metro tunnels with no portal in the survey are out of scope except as clearance under decks (U15).
+   - **The pass order is written down and reviewed before any atlas code.** Today chains, support, traced gaps, cuts, touches and groups form a loop (`build.py:271-298`) that is stable only under global stations. The order: chains → global stations → support → traced spans → cuts → touches → groups → cuts again, with the loop and its stop rule stated.
+2. **Local decisions on 1 km boxes** (4 × 4 tiles) plus a 450 m halo (a *measured* lower bound, conditional on global stations, atlas-owned chains and wall/kerb by line kind; the last is not implemented, so 450 m is unproven until atlas locality passes on R1; 300 m was shown false), each owned by the box that holds its anchor point:
+   - support class per 0.5 m station (ground / deck / covered / hidden);
+   - `misread` votes, `grounded` roofs and `cut` positions;
+   - ownership polygons (ground, deck, covered, beside, own: today build.py:357-479);
+   - Faces atoms, the Faces partition (patch merges) and wall-or-join decisions. Atoms are `polygonize(lines ∪ tile edges)`, so no atom crosses a tile edge. **The two sides of a tile edge are always joined, never a wall**: a tile edge is bookkeeping, not a surveyed line. Faces walls settled at 150 m in the first, tolerant pass of spike (a) (not rerun under global stations, so not a bound); the merge is a non-local union-find, so it needs this single owner;
+   - land region ids = (patch id, part), and region connectivity for `sure`;
+   - land-edge rows: `lie` heights and FLUSH gating, as a pure function of atlas groups and global coefficients;
+   - shared-surface pairs ordered by global id, every touch sample kept (no every-other parity), tight crossing rows at the geometric crossing;
+   - the survey-line verdict per ZPS line or stretch: in scope or set aside, with the reason (never a LiDAR offset);
+   - wall or kerb from the surveyed line's kind;
+   - footpaths moved off a surveyed step (up to about 1 m, owner's rule), with their own walk band (Cause B; prototyped in Phase 0 before this interface is frozen);
+   - the blind mask, by level (below);
+   - the edge arrangements.
+
+   **Guard:** if a deep blind component (more than 3 m from readable LiDAR) crosses a tile's land halo, the halo grows or the component gets one S3-style owner. Measured 0–2 times per tile.
+3. **Static joint ownership** (Fable finding 7). Every coefficient touched by one crossing's clearance limit gets one owner: the atlas groups such coefficients from the geometry (routes within clearance of each other at a crossing, over their B-spline support) and gives each group to one joint transport job that runs before S2-A. An Infeasible later tile is then an error, reported with its witnesses, never a trigger to edit the atlas and re-solve.
+4. **Post-solve decisions** (Fable finding 5) are window-dependent too: surface members and their blend reach, `two`, the deck joint extension, `on_side` in `lie`, `Land` sure/told and dropped piers. Rule: each is a pure function of the atlas, the global coefficients and the global lattice, and never of the window. Spike (b)'s grow test found all but `two` expressible that way; `two` is redefined locally (spec pending, written before Phase 2). `trace` spans come from the same support run as `classify`: today a one-sample fencepost between them makes a corridor blind and refuses the window (60_62 under the global grid).
+
+**Prerequisite: no O(n²) loops.** A dense 1 km box with its halo holds hundreds of routes. These become STRtree queries or vectorised before the atlas runs:
+- `touching`, `tangled`, `limits_of`, the build.py:401-469 group loops, `trace.beside`;
+- `Faces.__init__`'s `for k in range(len(atoms)): m = who == k`, O(atoms × points) over a 0.5 m LiDAR lattice;
+- `observe` (O(L·R)), `share()` (areas × routes, plus Voronoi), `two` (members²), `afoot.platforms` (platforms × ways), and `trace`'s `while left` / `taken` loops.
+
+One dense box is timed before the box size is fixed (U7). With a 450 m halo a 1 km box solves about 3.6× its own area, so a 2 km box is timed as well.
+
+**Determinism.**
+- Geometry is normalised before it is written: `shapely.normalize`, snapped to the 0.01 m grid, sorted by id.
+- Every tie-break is explicit: missing ends, then route id, then station; at a chain cut, the global id.
+- `PYTHONHASHSEED=0` in every worker.
+- Each file carries the hash of its inputs and the code stamp **of its own stage**: sha256 over `build_cache.code_key` of the modules that stage imports. An edit to `payload.py` re-runs S5 only.
+
+**Products**, in `.cache/terrain3/atlas/`:
+
+| File | Holds |
+| --- | --- |
+| `routes.pkl` | `Route{id, members, mode, coords, station origin, step, cross, support: uint8 per 0.5 m, gaps, known ends, signs, rough, part, group}` |
+| `groups.pkl` | per surface group and land region: global id, `level`, `name` |
+| `flights.pkl` | flight candidates with their ways and surveyed boundaries |
+| `plan/{i}_{j}.pkl` | ground / deck / covered / beside / own polygons per group; Faces patches and their walls, wall or kerb by line kind; land regions and their `sure` connectivity; land-edge rows; shared-surface pairs; footpath walk bands; columns; platform outlines with `over` |
+| `verdicts.pkl` | per ZPS line or stretch: in scope or set aside, the reason (vertex on another level or structure, with the structure's id; contradiction with named neighbouring lines), the open level-0 stretch it was judged on, and its offset from LiDAR, reported only |
+| `edges/{i}_{j}_{E\|N}.pkl` | the edge arrangement: every atlas outline crossing that edge line, intersected once, snapped to 0.01 m |
+| `blind/{i}_{j}.pkl` | the blind mask: polygons with the cover intervals over them |
+| `owner.pkl` | the coefficient ranges per route per tile (from the ownership rule), the joint transport groups, and the land nodes owned by S3 jobs |
+| `ledger.json` | every source way and what became of it; every refusal with its witnesses |
+
+### Class priority at shared edges
+
+Inside a tile, where two floors of different classes meet at a cell edge, `compile_` and Faces follow one rule, as 3dfier and 3D TOP10NL do ([P1, P2](#prior-art-outside-the-project)):
+
+- Rail beats road, road beats paving, paving beats land. Within 0.20 m (3D TOP10NL's threshold) the softer floor takes the harder one's height at the shared vertex.
+- Above it, a wall or kerb stands only on a surveyed wall, wall-boundary, terrain-edge, kerb or quay line, or on an atlas structure outline. Anywhere else the step is an **unsupported step**, a fault of the floor's kind.
+- **Wall or kerb is decided by the surveyed line's kind** (kerb line, wall line), not by a rise threshold. Measured: every wall/kerb difference that never settled with the window was a step of 0.32–0.46 m against today's 0.35 m threshold. A step that exists only because survey and LiDAR disagree (56_65: road on survey, pavement on LiDAR, 0.6 m apart) is fixed through the survey verdict (an in-scope line wins), not with hysteresis.
+- Today Faces walls off at `STEP` 0.7 m between ±5 m plane fits. Steps from 0.20 to 0.70 m with no surveyed line are counted on the G1 census and on R1 before the rule is switched on (the spikes did not count them).
+
+### LiDAR is never trusted under decks, roofs or in tunnels
+
+The IPR DTM is bare earth: under a deck it is the valley, in a subway it is the street above, under a building it is interpolated. A 2D mask would also blind the open ground *above* every subway and cut-and-cover tunnel, and roofs that `corridors.grounded` makes into ground (the car park on the hall at Wilsonova), where LiDAR is the right witness. So the mask is **keyed by level**.
+
+- **The mask comes from cover and buildings, never from missing LiDAR.** The 2023 DTM is interpolated and has no holes: measured, 0 of the cells that differed by window under cover were missing LiDAR.
+- **`blind/{i}_{j}.pkl`** holds, per polygon, the cover intervals above the ground: deck, bridge and level ≥ 1 areas (buffered 1.5 m); the `dark` slots between decks; covered and under-deck spans, banded by LANE or `beside`; OSM roofs, canopies and station sheds; subway and tunnel footprints with their levels. Survey building areas are blind at every level (the DTM is interpolated there), except roofs the atlas has marked `grounded`.
+- **Every LiDAR read** goes through `store.lidar(xy, purpose, floor)`:
+  - `purpose="surface"` returns NaN for a floor *under* a deck, roof or cover interval, and for deck tops. The topmost open surface, grounded roofs included, stays readable;
+  - only "is something above" tests (`classify`, `grounded`) use `purpose="above"`;
+  - every read is counted by purpose and tile.
+- **No invented ground.** Interpolating through filled DTM gaps is how another tool's profiles "jumped to the elevation of the bridge" ([P5](#prior-art-outside-the-project)).
+  - Delete the `nanmedian` fill in `corridors.Lidar` (corridors.py:106).
+  - `Lidar.at` uses `map_coordinates(order=1, mode="nearest")`: NaN spreads to four neighbours, and reads outside the window return the edge value. It returns NaN outside the data instead.
+  - Audit the 25 LiDAR call sites (afoot 4, build 3, corridors 10, faces 2, ground 3, trace 3), and `.range` / `STEEP` and `SMEAR` with NaN.
+- **Ground under a deck** is fitted from the terrain beside the deck, starting where the deck meets its approach, as USGS specifies ([P6](#prior-art-outside-the-project)); LiDAR under it is at most a lower bound for clearance.
+- **Three gates.**
+  - 0 `surface` reads of a covered floor or a deck top per tile;
+  - `lidar_used_under_cover` = 0: the evidence ledger holds no LiDAR observation inside a deck, roof or tunnel interval of the atlas;
+  - **mask coverage** (Fable finding 10: the first two are tautological, since reads are filtered by the mask): every OSM bridge, tunnel, covered way and building passage, and every survey area off level 0, has a mask polygon at its level. Missing ones are listed by id.
+- **Heights there** come from known ends, surveyed edges, DI axes and the survey witnesses below. Road tunnels with no heights and multi-storey garages are solved portal to portal in the first rollout (owner).
+- **Survey against LiDAR: one verdict per line** (owner's rule). Each ZPS line (or stretch) is judged once, as an input product, from the atlas and the survey only:
+  - *in scope*: its stretch is open, steady and level 0, never under cover. The survey (November 2026) wins over LiDAR (2023) whatever the offset;
+  - *set aside*: a vertex lies on a bridge, roof or other level (from the atlas's structures and levels, not from the offset), or the line contradicts neighbouring survey lines. It gives no rows, and it is listed with its reason in the ledger.
+  - The offset from LiDAR is never a reason. It is reported per line (median 0.41 m in the census), so a systematic offset shows, but no threshold is set on it.
+  - Whether a line is a crest comes from its kind (kerb, wall, terrain edge), not from the verdict.
+- **In the fit, in-scope survey rows win.** Their weights are fixed and never reweighted. LiDAR rows within 2 m of an in-scope line (*proposed*) are dropped. Out to the line's 75 m neighbourhood, LiDAR is the robust side: its weights are set before the fit from its residual against the in-scope survey, so it gives way and the survey never does.
+- **The photo mesh does not overrule an in-scope line.** It is from 2023, like the LiDAR, so it can't judge a change made before the November 2026 survey. It is used for scope (is there a deck or roof at this vertex?), decks, and open floors away from in-scope lines.
+
+**Survey classes.** Each is read as a witness, and used only once its meaning is measured (U3, U4) and its switch-on result is met:
+
+| Code | Meaning | Today |
+| --- | --- | --- |
+| `010000016802` | wall (line) | read (`sources.LINES`, `dtm_walls.py`); also the crest of most quays |
+| `010000019502` | culvert's course (Průběh propustku) | read as "terrain edge": wrong. Its z is the culvert, below ground. Rename it, and drop it from `faces.LINES`, from the `Land` lines (build.py:613) and from the checker |
+| `010000021702` | terrain edge | unread; becomes a cut and vertex evidence |
+| `010000030202` | wall boundary | unread; both faces of a wall |
+| `010000030102` | stair boundary | unread; flight direction and end heights |
+| `010000030902` | underground boundary | unread; floor, soffit or footprint still unknown (U3) |
+| `010000031802` | crash barrier | unread; on road decks, after a fitted offset (U4) |
+| `010000008502` | flood barrier | unread; quay crests |
+| `010000030602` | water-work boundary | unread; quay and weir crests |
+| areas `020303`, `020503`, `007803` | watercourse, water area, built channel | unread; bank outlines |
+| area `033103` | dam or dike (Hráz) | unread; weir crests. No weir line code was found |
+| areas `006003`, `006203`, `016603` | tunnel portal, tunnel floor, stairs | unread |
+
+### The seam rule
+
+**Ownership.** Every unknown has one anchor point and one owner. The owner is the earliest-stage tile whose closed square, expanded by b, contains the anchor.
+
+| Unknown | Anchor | b |
+| --- | --- | --- |
+| Route height coefficient c (cubic B-spline, knot step h) | the route at station (c − 1)·h | 60 m |
+| Crossfall coefficient | the same, on its own step | 60 m |
+| Coefficients in a crossing's clearance group | the group | whole: one joint transport job |
+| Land lattice node (1 m, at integer tile metres), edge nodes included | the node | 0 |
+| Land node inside an S3 element's footprint + 5 m | – | the S3 job |
+| Flight, platform, subway network | its footprint | whole: one S3 job |
+| Long-structure gap | the gap | whole: one S1 job |
+
+- **Why (c − 1)·h.** `Profile._spline` evaluates s with coefficients k..k+3, k = ⌊s/h⌋. So coefficient c acts on [(c − 3)h, (c + 1)h), and (c − 1)h is the middle of that support.
+- **Why b = 60 m.** It is 2 × the 20 m crossfall step, plus the 14 m lateral blend of `Surface.at` (sheet 10 + extra 4), plus slack.
+- **Why the owner is unique.** 2b < 250, so expansions of one stage never overlap. B-B corner overlaps lie inside an A tile's expansion.
+- **Strips** get a `first` field, so their knots are the route's global station knots.
+- **The later tile plans on the tile plus 90 m.** With frozen values from its neighbours, its plan (groups, ownership, shared surfaces) is built on the tile plus 90 m, never cut to the tile: cut to the tile, 1 of 7 pinned edges went Infeasible in spike (b); on tile + 90 m, 0 of 7.
+
+**Land is fitted with a halo** (Fable finding 6). Fitted from one side only, the land kinks at a tile edge wherever LiDAR is blind. So each tile fits its land on the tile plus a halo, and a later tile fixes every earlier-owned node inside its halo, not only those on the edge line.
+- **Halo, measured** with the joint solve's inputs frozen: 20 m gives at most 2.3 cm, 50 m under 1 cm; a fixed band reproduces the joint to 3e-11 m in any order. **Default 50 m**, plus the deep-blind-component guard of the atlas. Caveat: the test froze the land-edge rows and did not re-gate them by FLUSH per window, so the figure holds only once FLUSH gating is an atlas product (above); seams.py (e) checks it on R1.
+- **Only with window-free inputs.** Land differed by up to 7.3 m with transport identical, because the Faces partition, the land-edge rows and `sure` differed by window. All three are atlas products, never computed in the tile window. Today `Land._fit` keeps only nodes with `shapely.contains_xy`, which excludes the boundary, `Land.at` falls back to IDW over the 4 nearest nodes on its own side, and `Land.meet()` averages again. So:
+- edge and halo nodes become unknowns (`covers`), owned by the earlier-stage tile;
+- `at` on a tile-edge line interpolates only along the line, between edge nodes;
+- fixed points are excluded from `meet`.
+
+If seams.py (e) still shows ramps, fallback #1 is the 20 m band import (the earlier tile's land as soft observations, σ 0.05 m); fallback #2 is Helmert blocking ([P12](#prior-art-outside-the-project)): edge nodes become junction unknowns, each tile factors its interior, a small edge system is solved per box, and each tile back-substitutes. That gives the joint least-squares land exactly, but only while the land fit is linear: IRLS weights must be frozen per observation in an outer loop, and it does not suit routes with limits.
+
+**Frozen values are eliminated exactly.**
+- `fit.solve(..., fixed={index: value})` (built and tested in the spikes). Fixed columns move to the right-hand side of the rows and the bending rows.
+- Limits w·z ≥ least become w_free·z ≥ least − w_fixed·v.
+- So a route's profile is one function across tiles: neither a soft pin nor two inequality limits.
+
+**Robust weights must not depend on the window.** Measured: `fit.solve` stops its reweighting at `robust=15` turns (`fit.py:172-179`) while weights still move 0.05–0.27 per turn; its stop test (< 1e-3) never fired. Truncation turned a 16 mm difference between windows into 0.20 m at Italská. The weight function is redescending (exponent 1.5 from turn 3), so it is non-convex; one fixed point was shown at one place from 4 starts only.
+- **Primary:** decide weights before the fit, per survey line or stretch, from a fixed 75 m neighbourhood keyed to global ids (75 m came within 4–5 mm of the full window). Under cover LiDAR is never read; an in-scope survey line wins and the LiDAR near it gives way, as in [LiDAR is never trusted…](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels). The global fit is then plain weighted least squares: convex, unique, and exact under elimination.
+- **Stopgap until then:** run the reweighting to convergence with a cap of at least 150 turns (30–134 were needed), and fail loudly if it does not converge. Transport is about 4 % of tile time, so this costs at most about +35 % per tile (est.). Converged reweighting can still reject an in-scope survey line, so LiDAR wins there (Italská): until Phase 0 step 5, every such line is listed as a known break of the owner's rule, not counted as a result.
+- Shared-surface rows and LiDAR axis samples sit on global stations (atlas, above). Even converged, today's windows differ by 1.6–5 cm until they do.
+
+**The edge record** is written by the earlier tile for each edge it shares with a later one: `edges/{i}_{j}_{E|N}.rec.npz`. Like quantized-mesh's edge lists ([P10](#prior-art-outside-the-project)), it makes the seam test an exact comparison of two lists.
+- `vertices`: the atlas edge arrangement plus every 2.5 m grid point on the edge, in int mm along the edge.
+- `stacks`: per vertex and per segment, bottom-up spaces: floor z in **int mm**; floor tag = (atlas surface or region id, level, kind); ceiling z in int mm, or −1 for sky; ceiling tag.
+- `land`: int-mm values of the owned land nodes on the edge line and in the land halo.
+- `extras`: per crossing route, the ribbon station at the edge; per flight, its tread phase; the vertex normals of the floors on the edge.
+
+**What the earlier tile does:** it rounds its own edge-vertex heights to the recorded int mm before `compile_` (at most 0.5 mm), so both payloads carry the same values, and emits nothing on one-sided edges, as today.
+
+**What the later tile does:**
+1. Builds its cells with exactly the recorded vertices: `cells(lines, window, edge=vertices)` clips lines to the tile square, inserts the vertices into `window.boundary`, and asserts set equality.
+2. Fixes the land nodes: `Land._fit(..., fixed=nodes)` drops them from the unknowns.
+3. Sets its floor heights at edge vertices to the record wherever the tag matches on (atlas surface or region id, level).
+   - It asserts |Δ| ≤ 1 mm for transport, platform and structure tags, before rounding, and logs the land |Δ| as seam stress.
+   - A difference in kind alone (asphalt against paving) is a cosmetic report, not a conflict.
+   - A tag present on only one side is a **seam conflict**, reported with both witnesses and never patched.
+4. Runs `compile_(cells, stack, edges=records)`. Every edge segment then has two sides, the record being the other one. Any level change becomes a wall, lining or kerb that the later tile owns.
+
+**Corners.** The corner vertex value comes from the A tile, which owns both edges through it.
+
+**Waves or edges first.** The A → B → C waves leave cores idle at each barrier. The alternative ([P11](#prior-art-outside-the-project)) is one job per tile edge that solves a strip across it with the atlas and freezes the record; every tile then runs at once. It costs coefficients and land near edges solved twice. Decided at CP3 from measured core occupancy (U18), not before.
+
+**Payload rules at the edge.**
+- A tile file holds exactly the triangles that tile emitted. There is no centroid binning (payload.py:243).
+- Vertices are int mm relative to the tile corner. The runtime makes positions from the integer global mm (250 000·i + rel), then subtracts the origin, so both sides of an edge produce the same float32.
+- Neighbours' floor triangles within 1.5 m are copied in at assembly.
+- **Extras are continuous across edges.** Today `payload.tracks` keeps 1 m samples inside the box, so rails and bed stop up to 1 m short of every edge; `payload.steps` takes `low`, `count` and its plane fit from the flight's triangles in that tile, so a split flight gets two tread phases and rim risers on the edge; `normals()` smooths only over the tile's own triangles (seam shading); railings and brinks are cut per tile. So:
+  - ribbons (rails, bed, sleepers, paint, railings, brinks) are cut exactly at the edge station, with sleepers and paint phased at 0.6 m from the route's station origin;
+  - a flight's tread phase comes from the flight as a whole (its S3 job);
+  - no rim risers on tile-edge segments;
+  - normals are smoothed with the neighbours' floors within 1.5 m.
+
+### How deck ends stay continuous
+
+- **A deck end is not a seam.** Support is decided once per station on the whole route in the atlas. The deck and its approach belong to one atlas group, so they are one `Surface` evaluated from shared coefficients with global stations. Every deck is pinned at both ends to its approaches, as Goebbels pins decks to both abutments ([P3](#prior-art-outside-the-project)); a deck with a free end is a refusal class, not a fit.
+- **One height path across a support change.** Today deck cells take their height from `d.at(xy)` (build.py:841-847), while ground cells go through `lie()`, which blends toward the LiDAR patch between 4 and 7 m from the street line (`OUT_OF_LANE`) and can switch member through `on_side`. So outer lanes and paving differ at the deck outline, `compile_` makes a kerb or wall there, and the level tag jumps from 0 to `levels[d]`. Fix: taper the `OUT_OF_LANE` weight to 0 within 5 m of a deck outline (or apply the same blend on the deck), and take the level from the atlas group, not the deck.
+- Abutment and headwall faces come from `compile_` at the deck outline below the floor, which is an internal cell edge.
+- **Gate.** Within ±5 m of every support change, along each running line: |z(s + 0.5) − 2z(s) + z(s − 0.5)| ≤ 0.01 m, and the floor within 1 cm of the solved profile. A step per 0.5 m is the wrong measure: 0.05 m per 0.5 m is a 10 % grade, roads may reach 16 % (`GRADE`), so it fails good ramps and passes 5 cm steps on rail. `JUMP` (0.35 m) hides deck-end steps entirely. No published C1 tolerance exists; the 0.01 m is ours and is checked on known-good ramps in R1 first.
+- **Independent check.** Goebbels' abutment test: an outline edge with no height difference along it meets the ground. Support changes more than 5 m from such an edge or from a mapped or surveyed structure end are listed.
+- **Test.** A deck end yields no kerb or wall triangles in `compile_` (a unit test on a synthetic deck).
+
+### Water: banks only
+
+V3 owns banks, quays, walls and weir crests. The game's water plane stays: in a solved tile it is drawn at the base map's level for that place, as today.
+
+- **The water outline** (`020303`, `020503`, `007803`) is a permanent cut in Faces. Its atoms have role `water` and never become land.
+- **Quay faces** run from the surveyed crest (`016802`, `008502`, `030602`, terrain edges) down to the base map's water level − 0.5 m, so there is no waterline slit above or at the plane.
+- **Weir crests** come from dam and dike areas (`033103`) and OSM `waterway=weir` or `dam` lines, at their surveyed height. The water on either side stays the base map's plane.
+- **The náplavka** (lower quay) is paving at its surveyed transport edges. Islands are land regions ringed by water.
+- **Bridges over water** have known ends at the banks and piers from `columns()`. LiDAR under the deck is masked.
+- **Criteria** (first rollout): crest within 0.10 m on ≥ 95 % of surveyed `016802`, `008502` and `030602` vertices; every quay face reaches the plane − 0.5 m; the bank floor along the water outline is at or above the plane everywhere (USGS's "water edge at or below the bank", [P6](#prior-art-outside-the-project)); 0 land vertices above the plane inside water areas (islands and piers excepted), so no land shows through.
+- **Phase 2** runs one real náplavka tile pair (in R2 or R15), so the bank rules meet real data before Phase 4.
+
+#### Later: pools and streams
+
+Not in the first rollout. Kept from Fable's review for the step after it:
+- A pool's level is a constant of a whole object, so it is an atlas product, not a per-tile value (the 3D TOP10NL water failure, [P1](#prior-art-outside-the-project)). Pools are water areas and reservoirs (`007203`, `033003`) split by dams, dikes and weirs; level = median `purpose="water"` LiDAR more than 10 m from banks, accepted if p95 − p5 ≤ 0.10 m, judged against the photo mesh or Povodí Vltavy's published normal levels.
+- Measured: 187.23-187.26 m above the weir at 50.0745 and 184.63-184.66 m below it (probably Šítkovský; check the name).
+- Streams (Botič, Rokytka) fall continuously, not in steps.
+- The river bed is undefined today.
+- USGS hydro-flattening gives the acceptance test: levels monotone downstream, the edge at or below the banks, continuous under every masked deck.
+
+### Refusals per route
+
+A refusal used to cost a whole tile, and every hole bordered the old map (Fable finding 2). Now:
+
+1. **A route that can't be solved is refused, not its tile.** The ledger names the route, the check and the witnesses.
+2. **Fallback:** the route is solved again with the failing constraint class dropped (a clearance limit, a support class set to ground, a missing known end replaced by the profile's own evidence). It is drawn, has status `fallback` in `report.json`, and counts as a fault of its kind. It never passes as clean.
+3. **A tile is refused** only if the fallback also fails, or more than 3 routes in it fall back.
+4. A region with a refused tile can't ship: holes would border V1, and V1 does not bend. The region is either fixed or redrawn so that the refused area lies outside it behind a natural edge.
+5. **Service track** (spurs, yards, sidings) with no surveyed axis is never an abort: it is drawn from open-ground LiDAR within rail grade limits, ends pinned to the surveyed lines it leaves, with status `unsurveyed`, not a fault. Depot halls and covered yards are not drawn (owner). Only running track counts toward the unread-track check.
+6. **Running track 5–11 m off its surveyed axis** (Bubny line 120 viaduct, Krč ONJ bridge) is a `fallback` that counts as a fault, so its region can't pass until imagery decides (owner).
+7. **Nothing is dropped silently.** Today a DI corridor that comes out blind is removed (`corridors.py:526`) while its OSM way is still listed as solved. Every blind corridor is a refusal or fallback in the ledger.
+
+### Regions and their edges
+
+**Test regions** (R1-R16, below) are development blocks. Their rim is excluded from metrics, and they are never shipped as drawn.
+
+**Rollout regions** are what goes into the game. A region's boundary is chosen, not drawn by hand, by new `terrain3/regions.py`:
+
+1. **Candidates.** Start from a seed area (for example the area R1 covers) and list every tile edge segment that could be on its boundary.
+2. **Score each segment** from the store and the atlas, with no V1 heights read by the solver: metres of route crossing it, by kind; metres of building, wall, deck or platform crossing it; and the share of its length in quiet ground: water area under the plane, parks, forest and fields, railway cutting slopes, large open paved areas.
+3. **Choose the tile set** whose outer boundary has the fewest crossings of tracks, streets and structures, growing or shrinking by whole tiles along each stretch. Rivers and large parks are preferred; a track or street crossing the boundary is allowed only if the boundary check below passes on it.
+4. **Boundary check** (a measurement in S6, reading the built V1 map as a comparison, never as solver input): along the boundary every 0.25 m, |V3 floor − V1 floor| at the same level. Limits: on tracks ≤ 0.02 m, on streets ≤ 0.05 m, on footpaths ≤ 0.10 m, each judged by the same checker as any other fault; on open land a skirt ≤ 0.3 m at median and ≤ 1.0 m at most; under the water plane, free. A segment that fails moves the boundary.
+
+**What the remaining edge looks like.** The solved tile ends exactly on its tile edge. Where V3 and V1 differ there, a skirt (a vertical face in the ground colour, from the higher floor to the lower) closes it; no blend, no bending. Under the water plane nothing shows. On open ground the skirt is a few centimetres to decimetres high (est., U21). Each region's sheets include every boundary crossing at eye height and the boundary from 100 m.
+
+### Outside the survey
+
+- **Coverage.** S0 gives a per-tile coverage share. Measured: 10,191 tiles with full LiDAR, 411 partial and 3,993 none (1,629 of those have buildings). Of the 10,191, 6,044 also have at least 20 ZPS lines. `coverage.geojson` is the polygon where LiDAR is finite and DI and ZPS exist.
+- **Which tiles can be solved: 6,044.** The solvable set is the tiles with full LiDAR and at least 20 ZPS lines. Payload, cost, the holdout and the Phase 6 sample all use it. The other 4,147 fully covered tiles stay on V1 behind region boundaries; solving all 10,191 would scale the payload to about 7 GB before shrinking and the city cost by about 1.7×. Straddling tiles only if the owner permits DMR 5G and it is cached (U14); otherwise they stay on V1. The coverage edge is a region boundary like any other, chosen by `regions.py`, and closed by a skirt, never by the solver reading V1.
+- **Track checks.** The unread-track check (sources.py:266-267, > 10 % + 5 m) applies only inside coverage and counts only running track. In the station box, OSM track metres without an axis are now 1,361.7 of 21,007.8 (6.5 %), against 921 before (measured). In the census it aborted 21 of 300 tiles because it counted service track, which the survey never covers (83 % of spur km has no axis, against 0.8 % of main line).
+
+### The runtime
+
+Needed before any visual checkpoint. Owned by one agent.
+
+- `solved` becomes a Set. The solved file is fetched in parallel with json. A missing file falls back visibly and logs an error.
+- A solved tile is whole: rects = tile; it **does not load the old tin and height files**; skip the base ground job, `withKerbs`, `withLandings`, `withTramTips` and entrance steps inside it; turn off `vinohradyCutting.ts` and `rokytkaBridge.ts` there. The water plane stays.
+- The old map is never changed at runtime. A skirt is drawn only where a solved tile meets an unsolved one.
+- Guard deck paint without a mask.
+- Trees and furniture stand on solved floors in the worker.
+- `scripts/gpu-flags.mjs` gets `--force_high_performance_gpu` behind an env switch, so headless Chrome draws on the Arc A380.
+- `index.solved` is merged, never replaced (build.py:909).
+
+### Payload
+
+Measured in spike (c), format 1: median 0.72 MB gzipped per tile, p90 1.02 MB, against V1's ~65 KB. Stratum-weighted over the 6,044 solvable tiles ([Outside the survey](#outside-the-survey)) that is **4.19 GB** (mean 0.69 MB) before shrinking, on a 1.1 GB map; over all 10,191 fully covered tiles it would be about 7 GB. So, in this order:
+
+1. **Shrink.** `payload.py` format 2: indexed int-mm tile-relative vertices; floors as an index subset of draw vertices (today about 39 % of raw bytes are duplicate floors); open land decimated by error-bounded edge collapse that never moves a recorded edge vertex (EMODnet's rule: constrained border edges get infinite cost, [P10](#prior-art-outside-the-project)), with a vertical error bound of 0.02 m on floors; written through `layers.write` (gzip mtime 0, skip unchanged bytes, `[len, sha256]` manifest). Solved tiles drop the old tin and height files.
+2. **Measure** bytes per tile in both formats on R1 in Phase 2 (U10).
+3. **The owner sets the budget** from R1's numbers before Phase 4. No city build without it.
+
+### Files
+
+| File | New or changed | Does |
+| --- | --- | --- |
+| `terrain3/spikes/records.py`, `reach.py`, `pinned.py`, `pinned_report.py`, `census.py`, `land_probe.py` | new (Phase S; committed at Phase 0 step 2) | The spikes, on today's code. `records.py` (all 171 survey packages in one store, `read_box`) is most of Phase 1's store. `fixtures/terrain3_spikes.json` holds the seeded centres and tiles |
+| `terrain3/evidence.py`, `terrain3/plan.py`, `terrain3/fill.py` | new (Phase 0) | The split of `build.py`: evidence and strips; groups, ownership, `share`, surfaces; land, Faces use, cells and `compile_`. `build.py` keeps `solve_window`'s order and `main`. Not mechanical: `solve_window` is a 600-line closure. Oracle: byte-identical meshes on the four sites and the 56 squares |
+| `terrain3/store.py` | new, from `spikes/records.py` | One pass over 57 DI, 57 ZPS_KR and 57 ZPS_OPL packages and one `osmium cat` of `praha.osm.pbf`. Vectorised S-JTSK → tile-metre transform. SQLite with an R*Tree: `features(id, src, kind, mode, level, sort, tags, coords float64, rings)`, whole and uncut. `window(box)` returns today's `data` dict |
+| `terrain3/lidar_tm.py` | new | `ipr_lidar.sampler` evaluated once on integer tile metres over the tile grid: 34,750 × 26,250 float32 (139 × 105 tiles), 3.65 GB, memory-mapped; `lidar(xy, purpose, floor)` with counters |
+| `terrain3/atlas.py` | new | City reductions, local boxes, long-structure and joint transport jobs, products above |
+| `terrain3/city.py` | new | Scheduler with dependency closure, S2 `solve_transport(tile)`, S3 jobs, S4 `solve_ground(tile)`, edge records, content keys |
+| `terrain3/regions.py` | new | Rollout region boundaries: segment scores and the tile set |
+| `terrain3/water.py` | new | Water outlines as cuts, quay faces, weir crests |
+| `terrain3/witness.py` | new | The new survey classes as witnesses: stairs, walls, barriers, underground, portals |
+| `fit.py` | change | `solve(fixed=)` and global Strip knots (done in the spikes); weights from the survey verdict (in-scope survey rows fixed, nearby LiDAR gives way), or reweighting to convergence; σ per coefficient for the w-tests |
+| `solid.py` | change | `cells(edge=)`; `compile_(edges=)`; class priority |
+| `ground.py` | change | `Land(fixed=)`; 50 m halo; edge nodes via `covers`; `at` along edge lines; `meet` skips fixed points |
+| `faces.py` | change | Atoms cut at tile edges, always joined there; the O(atoms × points) loop vectorised |
+| `corridors.py`, `trace.py`, `afoot.py` | change | STRtree loops; NaN outside data; delete the `nanmedian` fill; report every blind corridor; `trace` spans from the support run; read atlas decisions instead of deciding |
+| `sources.py` | change | Commit the reader fixes; the sanitising reader (polygon repair, DI slivers and duplicates, track classes running / service / covered / tunnel); codes as above; lifecycle filter |
+| `payload.py` | change | `write_tile`, continuous extras, format 2, decimation |
+| `terrain3_compare/area.py` | change | `--json` |
+| `terrain3_compare/photo.py` | change | Per-region numbers, per class, against the cached photo mesh |
+| `terrain3_compare/seams.py`, `region.py`, `diff.py`, `places.py`, `sheets.py`, `compose.py`, `photolook.py`, `boundary.py` | new | Testing, below |
+
+## Testing along the way
+
+### Baseline
+
+- **The pipeline reads the 20261130 survey issue** (uncommitted until Phase 0 step 2). `terrain3/sources.py` accepts the `ZaznamObjektuRefV` records in DI (regex `ZaznamObjektu\w*`, sources.py:78), ZPS table names `Category#Subcategory#<code>_Name` (`code_of`), empty `gpkg_contents` bounds (`bounds_of` computes them from the geometries) and the `TypDopravniStavbyNeboPlochy` column (`sort_of`), and calls osmium by name. `packages.json` holds 114 packages with 0 null bounds (measured). Also uncommitted: the empty-land fix in `build.py` and `imagecodecs` for `ipr_lidar.py`.
+- **Risk:** the V1 map pipeline's own readers (`dtm.py`, `di_tracks.py`, `dtm_heights.py`) were not checked against the new issue. Before any base-map rebuild on it, run them on one district and compare per-tile counts with the `praha_now` build.
+- **`station-1130.json.gz`** was rebuilt from the new issue (measured against the old `station.json.gz`): survey lines and areas identical (same ids and geometry); LiDAR identical to 0.1 mm; rail axes 431, unchanged; tram axes 169 → 299, with 9 old axis ids gone.
+- **Baselines, frozen with `area.py --json`, are measurements, not bars:**
+  - **B0:** today's code on `station.json.gz`: 18 clean, 27 with none on streets or tracks, 52 track, 1,302 street, 5,992 footpath (5,994 when a few on-limit faults flip), 56 platform edge;
+  - **B1:** today's code on `station-1130.json.gz` (`--records station-1130`), measured: 18, 27, 52 track, **1,258 street**, **5,994 footpath**, 56 platform edge;
+  - **B1′:** B1 in the tile frame, from Phase 1.
+
+  Each holds per-square witnesses, the commit, the dirty hash, input hashes and the code stamp. They show how far the bar is: R1 needs 52 track and 1,258 street faults gone, so the station street work (the continuation notes' "Next 1") is on the critical path.
+- **`report.json` per tile**, with per-feature attributes as 3DBAG keeps them ([P14](#prior-art-outside-the-project)):
+  - `status`: ok / faults / fallback / refused / crashed / seam-conflict / uncovered. A crash keeps its traceback and is never counted as a refusal;
+  - counts by kind;
+  - `problems[]`: a stable rule id (as qc-opendrive does, [P13](#prior-art-outside-the-project)), signature (route base id, check, station rounded to 1 m, x and y rounded to 0.5 m), x, y, z, value, limit, and `on_limit` = |value − limit| < 1 mm;
+  - per route, wall and tile: RMSE and p95 against the trusted survey and LiDAR, `trust` ∈ {open, deck, roof, tunnel, building, set-aside-survey}, its rule ids, and one `ok` flag;
+  - `ms` per stage, triangles, bytes, pins used, LiDAR reads by purpose, provenance. The scheduler orders tiles heaviest first by the last run's `ms`.
+- **`diff.py BASE RUN`:**
+  - reports new, fixed, moved (≤ 2 m), worse, and on-limit flips separately, by rule id;
+  - per tile, the symmetric Hausdorff, RMS and maximum distance between the two meshes ([P16](#prior-art-outside-the-project)), so the places whose geometry changed get new sheets;
+  - writes a worklist sorted crash > seam conflict > slit > clearance or order > track > street > fallback > footpath, with `?at=lat,lon` links;
+  - exits 1 on any new crash, seam conflict, slit or blind read. That exit code is the gate.
+
+### Seam and locality checks
+
+`terrain3_compare/seams.py` runs on a region's merged meshes. For each interior tile edge it reports:
+
+- **(a)** each tile's edge vertex list against the record: equal as sorted int-mm lists, or the mismatches;
+- **(b)** floors every 0.25 m, 1 mm either side of the edge: floor counts equal, every |Δz| ≤ 0.001 m;
+- **(c)** validity, as val3dity and trimesh check it ([P8](#prior-art-outside-the-project)): triangle edges keyed by rounded 1 mm vertex pairs; every edge used once, away from the region rim and atlas openings, is a slit (length, xy); degenerate faces; connected components per floor tag;
+- **(d)** deck ends: the second difference and the deviation from the solved profile within ±5 m of each support change, as in the gate above;
+- **(e)** land conformity: the largest |own − fixed| at halo nodes before fixing, the largest slope change within 5 m of an edge, and an assertion that every edge vertex's height after fixing equals the record;
+- **(f)** extras: rails, bed and paint end within 1 mm of the edge station on both sides; one tread phase per flight; 0 rim risers on edge segments; normals at shared vertices within 1°;
+- **(g)** Faces: 0 walls along tile edges;
+- **seam stress:** the pre-rounding |Δ| of matched tags;
+- **seam walls:** classified as "at a surveyed line or structure" (within 1 m of a survey line, area edge or chain end) or "artificial". Artificial walls must be 0.
+
+Each metric reports its maximum and the full list over its limit, not only a percentile.
+
+Locality tests:
+
+| Test | Compares | Must hold |
+| --- | --- | --- |
+| Atlas locality | local box products at h = 450 m against 600 m | identical bytes, after normalisation, for every product inside the box |
+| Box border | two neighbouring boxes' products | agree on a 450 m band each side of their shared border |
+| Grow | region against the same region plus one ring | interior tile payloads byte-identical |
+| Transport margin | one tile solved with 300 against 450 m, after the robust-weight and station fixes | rail 1 mm; road and land limits set from the Lane S rerun (today's converged spread is 1.6–5 cm on roads, so the old 2 cm road limit was shown false); maximum and list |
+| Order | colouring shifted by one tile (i + 1) | transport within 1 cm, land within 5 cm; maximum and list |
+
+### The checker
+
+- `oracle.py` and `expect.judge` run per tile with neighbour meshes within 20 m. Faults are counted in the core only.
+- The checker imports nothing from the solver. Old and new solvers are always judged by the same checker.
+- **Cause A** (the census's largest street cause, about 40–77 % of clusters): the solver keeps survey edges up to about 0.9 m off LiDAR, while the checker accepts an edge only within 1 m of LiDAR and otherwise uses the nearest LiDAR cell, so they settle a disagreement in opposite ways. The fix:
+  - the survey verdict (in scope or set aside, never by LiDAR offset) is an input product; the checker reads it as data and still imports nothing from the solver;
+  - on an in-scope line the checker takes the survey as the truth at any offset, instead of the nearest LiDAR cell; a set-aside line is never used as truth, and is listed with its reason;
+  - the checker change is frozen first, then the solver change, and each one's removed faults are reported separately;
+  - held-out survey points come only from in-scope lines.
+- The 56 station squares stay the yardstick: region output is clipped to each square's box and compared with B1′ per kind, as a measurement.
+- New `Real` tests run R1 through `city.py` and assert seam 0, slits 0, blind reads 0 and mask coverage complete; fault counts are reported.
+- **Profile rules** per route, cheap and per vertex (Esri, [P15](#prior-art-outside-the-project)): adjacent-step, monotonic over short windows (stairs excepted), and different z at crossings matching the atlas level order.
+- **Report-only plausibility checks** ([P17](#prior-art-outside-the-project)): rail vertical curvature piecewise constant (grades plus curves; a wiggle is a fitting artefact); road grade against 10 % at 50 km/h scaled by speed. Not pass bars until checked on Prague's own values.
+
+### The bar: a region passes when
+
+This is the owner's absolute bar. It replaces every "≤ B1′" criterion.
+
+| Kind | Bar |
+| --- | --- |
+| Tracks | 0 unexplained faults (on-limit included), 0 `fallback` routes; `unsurveyed` service track is not a fault |
+| Streets | 0 unexplained faults (on-limit included), 0 `fallback` routes |
+| Footpaths | **Accepted (U19):** ≤ 1 fault cluster (faults within 5 m of each other on one way) per km of footpath; none over 2× its limit; none on a stair, crossing, deck end or entrance |
+| Decks | within 0.5 m of the photo mesh on ≥ 95 % of their length, where the mesh sees the deck top |
+| Photo mesh, open floors | **Accepted:** on streets and tracks open to the sky, \|bias\| ≤ 0.10 m, median \|d\| ≤ 0.15 m, p95 ≤ 0.5 m (below) |
+| Seams | (a)-(g) exact, 0 seam conflicts, 0 artificial walls, 0 blind reads, mask coverage complete |
+| Tiles | 0 crashed, 0 refused |
+| Boundary (rollout regions) | the boundary check passes on every segment |
+| Every fault | fixed, or listed in the region's ledger under a class the owner has accepted: source error (e.g. *survey line set aside*), checker false positive (with a checker fix and test), or another accepted class. Each class is checked on a seeded imagery sample, not witness by witness |
+| Visual | two reviewers give 0 `fail`; the owner has seen the region's checkpoint sheets |
+
+### Per-class criteria
+
+On top of the bar, tied to surveyed evidence:
+
+| Class | Criterion |
+| --- | --- |
+| Quays and banks | as in [Water](#water-banks-only) |
+| Decks | the photo-mesh bar; within 0.15 m of offset-corrected barrier evidence once U4 switches it on; deck ends pass the second-difference gate and make no kerb or wall in `compile_`; both ends pinned; valley streets never lifted toward the deck |
+| Stairs | 100 % of flights in the direction of `030102` heights; rises 0.12-0.20 m; ≤ 0.05 m step in the metre before and after; one tread phase per flight |
+| Walls | every sheer face on a surveyed wall, wall-boundary or terrain-edge line, ending at returns or openings; 0 unsupported steps; 0 walls in reserved route volumes; 0 walls on tile edges |
+| Open land | against open LiDAR (> 1 m from walls, readable by the mask): \|bias\| ≤ 0.05 m, median \|error\| ≤ 0.15 m, p95 ≤ 0.5 m. Bias is reported apart from spread, since DMR 5G's own error is 0.18 m ([P7](#prior-art-outside-the-project)) and only a bias shows a systematic offset |
+| Survey checkpoints | a seeded 10 % of ZPS transport-edge (in-scope lines only) and DI rail-axis vertices is held out of the fit. At each, w = (z_solved − z_survey) / √(σ²_solved + σ²_survey), σ_solved from `fit.solve`'s covariance plus a model term ([P4](#prior-art-outside-the-project)). Faults: \|w\| > 3.29 (0.1 %) |
+| Portals | within 5 m of surveyed portal areas `006003` |
+| Rail | within 0.02 m of DI where exposed; turnouts pass the deck-end gate |
+| Passages | every footpath or street under a survey building area or covered courtyard keeps its opening: 0 render triangles in the reserved volume, walked both ways |
+| Building bases | **Rule before CP3 (U16):** a building's base is the lowest solved floor along its outline; an entrance more than 0.20 m above its floor gets steps, and one below it is a fault |
+
+### The photo mesh as judge
+
+- **Source.** IPR's public 2023 mesh (`photomesh.MESH`, an ArcGIS SceneServer layer). Only nodes over the test regions (target tiles plus 50 m) are fetched, at level 16, by `photomesh.fetch_all` (12 workers), into the main checkout's `pipeline/.cache/mesh/`, which every worktree reads. Phase 0 fetches R1 and R2; the rest before Phase 4. Size per region is measured on R1 (U20).
+- **Numbers per region** (`terrain3_compare/photo.py`, extended): per 0.25 m cell of a floor open to the sky, the signed vertical distance d from the V3 floor to the mesh top, as a cloud-to-mesh distance ([P9](#prior-art-outside-the-project)). The mesh is the top of everything (trees, cars, parapets), so cells under trees or with mesh points more than 2 m above the floor are dropped, and medians and shares are read, not extremes. Reported per class (streets, tracks, footpaths, decks, open land): bias, median |d|, p95, the share over 0.5 m, and the worst 20 places for sheets.
+- **Decks:** per 0.5 m station on each deck's running line, |d| ≤ 0.5 m on ≥ 95 % of the length.
+- **Not a judge of in-scope survey lines.** The mesh is from 2023, like the LiDAR, so where the floor follows an in-scope survey line it never moves the line. Those cells are reported apart in the open-floor numbers. Whether they count toward the open-floor bar is still open (asked at G3).
+- **It blocks Phase 4.** No hard region passes without its photo-mesh numbers.
+- Places the mesh can't see (under decks, in bores, subway floors) are marked **unverified** and listed, as AGENTS.md asks.
+
+### Contact sheets and review
+
+- **`places.py` writes `places.json`** from the store and the atlas, never from site code. Each region's frozen witness list holds:
+  - the 10 worst seams by (b)-(g);
+  - every tile corner where at least 3 floors meet (up to 10);
+  - every deck end (up to 10 per region), every portal, every stair top and foot (up to 10);
+  - every bank and quay crossing;
+  - every covered passage and every closed chain (loop or roundabout), up to 5 each;
+  - every route crossing a rollout boundary;
+  - the prior-art hard places inside the region (from `fixtures/terrain3_sites.json`);
+  - 10 seeded random points, the 5 worst problem clusters and the 5 worst photo-mesh places of the run.
+- **`sheets.py`** writes `t.look` scripts in batches of 20. Each place gets top at 100 m (readability), high, third person, close, and four eye-height corners at 1.6 m. **Each seam witness** also gets a view along the edge at 1.6 m and a top view at 30 m, both with and without the edge line drawn. `t.look` returns its actual camera poses (eye, target, fov) as JSON. Each batch runs on the V3 overlay and once with `?nosolved` (V1, `praha_now`, 2 Dec, `007be940`). Base rows are cached by (pose, map build). Sessions go through `game-lock`.
+- **`photolook.py`** renders the cached photo-mesh nodes at the same poses with a static three.js page on the Arc. It takes no game lock and runs at most 2 at a time.
+- **`compose.py`** builds one JPEG per place to `screenshots/terrain3/<run>/`: rows V3, V1, photo mesh; the caption gives stratum, status, nearby problems, and seam, slit, deck-end and photo-mesh metrics; problem witnesses are drawn as markers.
+- **Image regression.** Each view is diffed against its last accepted image with FLIP or pixelmatch ([P16](#prior-art-outside-the-project)); thresholds are fitted from two runs of an unchanged build; a black frame is retried once in a fresh session. Unchanged views skip review.
+- **Reviewer agents** judge images with a fixed rubric and return JSON per place: `top_readable` and `eye_realism` (pass / minor / fail); `vs_imagery` (agrees / disagrees / unverifiable); `defects[]` from fixed categories (step, slit, white wedge, wall across opening, missing wall, floating object, seam shading, straight line on the tile grid, inconsistent deck height, inconsistent abutment, vegetation as ground, land through water) with the view each appears in; `what_above_below`. Gate sheets get two reviewers, and their disagreement rate is reported.
+- **A browser agent** checks Google Maps 3D and Street View wherever the photo mesh is blind or reviewers disagree, and says what runs above and below each crossing.
+- **Walks and drives.** `traverse.py --part` walks and drives every route that crosses a tile edge, deck end, portal or rollout boundary in the region, both ways. It records `offHeight` (≤ 0.2 m), levels, peak step (≤ 0.25 m), `drawn` on every tile, and console errors. **Repeat rule:** a failing traverse is rerun once in a fresh session; failing twice is a fault; passing on the rerun is logged as flaky, and more than 5 % flaky traverses in a run fails the harness, not the terrain.
+
+### Sampling
+
+- **Development set:** R1 and the hard regions below.
+- **Holdout.** 200 tiles drawn with a fixed seed from the 6,044 solvable tiles, disjoint from every region, stratified: dense centre 30, residential 30, suburban 30, rail 25, tram on structures 15, river and streams 20, steep slopes and stairs 20, forest and fields 15, coverage edge 15. Frozen in `fixtures/terrain3_holdout.json` **before** any tuning on the hard regions, never tuned on, judged from CP4 on against the same absolute bar, per stratum. Every failure is a general class for the worklist, never a site fix.
+- **Visual review of the holdout** samples *places* within tiles: about 96 per stratum gives ±10 % at 95 % ([P15](#prior-art-outside-the-project)). Each stratum's pass rate is reported with a Wilson interval; a stratum fails only when the interval excludes the bar; a retest draws a fresh sample.
+- **Inner loop after any solver change:**
+  1. R1 (64 targets, est. 20-45 min wall: see [Using the machine](#using-the-machine));
+  2. the regions it touched;
+  3. `diff.py`;
+  4. sheets only for places whose metrics or meshes changed (about 30, about 5 min).
+
+  R1 must pass again after every change. Unchanged tiles cost nothing (content keys).
+
+## The order of work
+
+Hardest areas come first, but the premises are tested before anything is built, the bar work comes before the atlas is frozen, and the seam mechanics are proven on R1 before anything is widened. Every phase ends with a Fable review of the checkpoint results and of the next phase's plan, and the owner sees the results at CPS, G3, CP3 and each rollout.
+
+**Test regions.** Tile indices were checked with pyproj and OSM. The ranges are target tiles; the scheduler adds the closure.
+
+| Region | Targets | Why it is hard |
+| --- | --- | --- |
+| R1 Station | i 58-65, j 59-66 (64) | the 56 squares, Wilsonova (60_62), platforms, Seifertova, Italská, Vinohrady tunnels, Florenc edge, Wilsonova's court |
+| R2 River | i 52-55, j 54-61 (32) | Smíchov crossing (53_55), Výtoň rail bridge (54_55), turning stair (53_56), Rašínovo nábřeží and the Palackého pit (54_58), náplavka, Dětský ostrov (52-53 × 59-61), the weir at 50.0745 |
+| R3 Nusle-Vyšehrad | i 57-62, j 49-57 (54) | Nuselský most (59_53 to 59_56, about 40 m over the valley, metro in the girder), Vyšehrad ramparts (59_53), Z16 (59_56), Na Veselí under 5. května (61_49, 61_50, 62_50 to 62_52) |
+| R4 Malá Strana | i 50-53, j 64-67 (16) | Thunovská (51_65), Chotkova hairpin (52_66), Old Castle Stairs, courtyard passages |
+| R5 Radlická-Strahov | i 48-51, j 55-58 (16) | Radlická fork, Kartouzská ramp (50_57), Mozartova, Strahov south portals |
+| R6 Karlín-Štvanice | i 61-64, j 65-69 (20) | Negrelli viaduct (62_65 to 62_69), Florenc (63_65), Karlín turnout (62_65), Hlávkův most over Štvanice (61_67 to 61_69) |
+| R7 Libeň-Vysočany | i 72-75, j 70-73 (16) | the railway cutting site (73_72), Balabenka (74_71), Vysočany cutting |
+| R8 Malešice | i 81-83, j 52-54 (9) | yard under the Štěrboholská flyover (82_53), the 9.5 m tile-level history |
+| R9 Survey edge | conditional on U14 | With DMR 5G: i 117-119, j 84-86 (the D10 north-east of Satalice, 118_85, 31 % LiDAR) and i 6-8, j 62-64 (7_63). Without it: a coverage-edge boundary chosen by `regions.py`, testing skirts |
+| R10 Control | i 86-88, j 38-40 (9) | Jižní Město: size and cost of a plain housing estate |
+| R11 Troja-Bubeneč-Holešovice | i 58-61, j 71-78 (32) | Blanka ends, the Bubenečský tunnel ramp (59_76), Bubny (61_71), the Holešovice bridge (61_74) |
+| R12 Southern flyovers | i 72-76, j 41-44 (20) and i 66-68, j 41-43 (9) | 5. května over Ryšavého (73_43, 75_42) and Jižní spojka (67_42): upper lanes that leave before the deck |
+| R13 Barrandov | i 51-53, j 41-45 (15) | Barrandovský most and the Barrandov tram ramp (52_41 to 52_45) |
+| R14 Brusnice | i 44-46, j 64-66 (9) | Blanka west, where tunnel faces cross streets (45_65) |
+| R15 Old Town embankment | i 55-57, j 66-68 (9) | Staroměstská náplavka (56_67), the known one-tile wall seam |
+| R16 Výstavní | 3 × 3 round the portal, located from OSM when the fixture is written | the sealed-portal class (the continuation notes' Next 5) |
+
+Loops and roundabouts, and covered courtyard passages, are classes rather than places: `places.py` lists them in every region.
+
+### Phase S: spikes on today's code (CPS)
+
+Run on 22 December 2026, before splitting `build.py` or writing atlas code, on today's code with the 20261130 survey issue. Code is in `terrain3/spikes/`, seeds in `fixtures/terrain3_spikes.json`, the write-up in `docs/evidence/terrain-v3/spikes-cps.md` (local). Verdicts are strict, as Fable's review and the close-out critic read them. No place was checked against imagery: Google 3D does not render in this machine's browser pane, Street View gives only thumbnails, and the photo mesh is not cached yet. Every place below is **unverified**.
+
+| Spike | Ran | Criteria (confirm / change / kill) | Result, measured | Verdict |
+| --- | --- | --- | --- | --- |
+| (a) Decision reach | 20 seeded centres at 150-600 m (108 windows); 8 centres again at 300-750 m with and without a global station grid (96 windows) | confirm: ≥ 18 of 20 settle every local decision by 450 m; change: support or walls differ 450↔600 at > 2 centres; kill: > 5 of 20 never settle by 600 m | 8 of 20 differ 450↔600 (support at 4, walls or wall/kerb at 6). 5 of 20 still differ 600↔750 on today's station phase; 4 hard centres have no 600 m result. With global stations only 3 differ: one 0.5 m support point at a chain-cut tie-break (52_43) and wall/kerb at 61_74 and 56_65, all steps of 0.32-0.46 m against the 0.35 m threshold. Faces walls settled at 150 m in the first, tolerant pass (not rerun under global stations) | **Change.** Halo at least 450 m (a measured lower bound), conditional on global stations, atlas chains and wall/kerb by line kind (not yet implemented). Kill not met, narrowly |
+| (b) Pinned transport | `fit.solve(fixed=)` with exact elimination; 2×2 blocks at Wilsonova and the platforms edge, pinned and joint; grow test | confirm: 0 Infeasible, edges ≤ 1 mm, pinned within 1 cm road / 2 mm rail of joint; change: Infeasible at a crossing, or over 5 cm; kill: Infeasible on > 1 in 4 edges, or a post-solve decision can't be made window-free | 0 of 7 Infeasible with the plan on tile + 90 m (1 of 7 with the plan cut to the tile). Edges: 56 of 58 within 0.21 mm, 2 at 1.35 and 3.28 mm (unexplained, U22). Roads: 16 of 103 routes over 1 cm, 6 over 5 cm, max 0.247 m; rail 1.55 mm. Cause: the robust reweighting is cut off at 15 turns, and shared-surface rows and LiDAR stations depend on the window; converged, the spread is still 1.6-5 cm. All post-solve decisions but `two` are expressible from the atlas | **Change, not killed.** b and the anchor stand; robust weights, shared rows and stations change |
+| (c) Breadth census | 300 seeded fully covered tiles, stratified as the holdout | confirm: crashes plus refusals ≤ 10 % in ≤ 10 classes, median ≤ 90 s per tile at today's margin; change: more classes, cost over 2×, payload p50 over 1 MB | 47 of 300 (15.7 %) in about 13 classes; 27 of 108 reach windows refused at design margins. Cost 24.7 s median at 90 m; 83 s at 450 m; 161-247 s per tile for a full solve at 300 m. Payload p50 0.72 MB, p90 1.02 MB; 4.19 GB stratum-weighted | **Change.** The census work moves ahead of the atlas (Phase 0) |
+
+- **Distance from the bar** (253 solved tiles, fault lists capped, so lower bounds): streets 1.6 clusters per km listed (about 2.6 est.), footpaths 1.5 listed (about 3.7 est.), track 45 clusters on 14 tiles; about 78 of 253 tiles meet all three bars. Two general causes dominate: **Cause A**, survey against LiDAR settled in opposite ways by solver and checker (about 40-77 % of street clusters), and **Cause B**, footpaths drawn on the wall or kerb line with no width or level of their own (about 275 of 411 footpath clusters).
+- **Close-out measurements:** the robust weights at the 61_62 bump (one fixed point, truncated at 15 turns, triggered by the shared rows with Kunětická; the survey/LiDAR conflict under it is real, see [Decisions](#decisions)); reach at 750 m (above); land differences classified (79 % LiDAR-blind; caused by the Faces partition, land-edge rows and `sure`, not by the halo; a 20 m halo is exact to 2.3 cm with window-free inputs).
+- **Sheets:** seven, of the largest differences, in the session scratchpad (`cps/sheets/`, with `index.md`). The Wilsonova Infeasible sheet is missing: its pickle was overwritten; rerun B_60_63 with plan = 0 (about 1 min).
+- **CPS status: open.** Done: the three results with their numbers, Fable's review, the close-out, and this plan update. Left: the Wilsonova Infeasible sheet, and the owner seeing the summary.
+
+### Phase 0: the bar first (G1-G3), then the atlas pass order
+
+Fable's recommended order. The bar, not seams, is the long pole, so this work comes before the atlas interface is frozen (owner). Each step is diffed on the census and the 56 squares; each gate gets a Fable review.
+
+1. **Close CPS:** the Wilsonova Infeasible sheet; the owner sees the summary.
+2. **Baselines and the judge.**
+   - Commit everything the baselines run on, so they are frozen on known code: the reader fixes, the empty-land fix, `imagecodecs`, the spike code (`terrain3/spikes/`), `fit.solve(fixed=)`, the `solid.py` change, the fixtures (`terrain3_spikes.json`, `terrain3_sites.json`) and this plan.
+   - `area.py --json`; freeze B0 and B1 with the fault lists uncapped and blind DI corridors counted.
+   - Rerun the 300 census tiles with uncapped fault lists (about 2 CPU-h, est.): the baseline G2 and G3 are measured against.
+   - `report.json`, `diff.py`, `fixtures/terrain3_regions.json`, and `gpu-flags.mjs --force_high_performance_gpu`.
+   - Fetch the photo mesh for R1 and R2 (owner: fetch for regions) and write R1's photo-mesh numbers for V1, the first measurement of the judge.
+   - Check Italská/Kunětická, A_60_62 and Wilsonova against the fetched mesh. At Italská it settles scope only (does ZPS/100021868579's vertex sit on a structure?), never the height of an in-scope line.
+   - Run the cheap measurements U2-U4.
+   - **Gate G0:** B0 reproduces its counts (18, 27, 52 track, 1,302 street, 5,992 or 5,994 footpath, 56 platform edge), and the test suite passes (only the expected failure, 0 skipped).
+3. **Input hygiene.**
+   - First: the sanitising reader (polygon repair at read time, DI slivers and duplicates, no corridor shorter than 2·JOIN) and per-route refusal (`fallback` / `unsurveyed`) in place of the window abort.
+   - Track classes: running, service, covered, tunnel. Service track is `unsurveyed`, drawn from open LiDAR; running track 5-11 m off its axis is a `fallback`.
+   - The `trace`/`classify` fencepost: traced spans from the same support run.
+   - No silent blind-corridor drop; the empty-window guard.
+   - Class-count checks in `objects_in`: a package raises if it yields 0 objects of a class present in every district, or 0 objects in all. Classes absent from whole districts (tram axes, portals, crash barriers, water) are checked only as city totals.
+   - **Gate G1:** rerun the 300 census tiles (the 47 known failures among them), 100 fresh tiles and about 60 tiles at a 300 m margin. The rate is taken over the 400 tiles at 90 m (the 300 and the fresh 100), not over the 47: crashes plus refusals ≤ 10 % in ≤ 10 classes. The 47 are reported apart, each fixed or in a named class.
+4. **Semantics fixes, one at a time:** scope-test order for tunnels, decks and courtyards; deck rims; survey building areas LiDAR-blind; end contacts in `touching()`, and two ground routes never refused; railway land a running surface only near its tracks; the culvert code renamed and dropped from `faces.LINES`, the `Land` lines and the checker; the robust reweighting run to convergence (cap ≥ 150, fail loudly); wall or kerb by line kind. **Gate G2:** on the uncapped 300 and the 56 squares, no stratum worse on any kind; Cause-A clusters are reported apart from the rest. **If a stratum is worse,** the fix that made it worse is reverted or reworked before the next fix starts; G2 never passes with a worse stratum.
+5. **Cause A:** the per-line survey verdict (in scope or set aside, never by LiDAR offset; every set-aside line listed with its reason), then the frozen checker change, then the solver change (in-scope survey rows win, nearby LiDAR gives way), each one's removed faults reported separately.
+6. **Split `build.py`** into `evidence.py`, `plan.py` and `fill.py` (one agent, before the lanes start: it removes the ownership clashes below). It is not mechanical; the oracle is byte-identical meshes, not counts.
+7. **Cause B prototype:** footpaths moved off a surveyed step (up to about 1 m) with a walk band of their own. **Gate G3, owner checkpoint:** on the uncapped 300 and the 56 squares, after Causes A and B, the bar is judged reachable with this street model when, in every stratum (*proposed*):
+   - street clusters ≤ 0.5 per km and track clusters ≤ 0.2 per km;
+   - ≥ 80 % of the remaining street and track clusters fall in classes the owner accepts;
+   - footpath clusters are reported per km against the 1 per km bar.
+
+   Otherwise the classes go to the owner before the atlas is frozen. The owner also answers whether open-floor cells on in-scope survey lines count toward the photo-mesh bar. The first calendar estimate follows G3.
+8. **The written atlas pass order** (chains → global stations → support → traced spans → cuts → touches → groups → cuts, with its loop), the local `two` spec and the product list, reviewed by Fable. First, after step 4: rerun pinned B_61_62 with converged reweighting, window-free shared-surface rows and global stations (1–2 CPU-h), so the pass order is written on a measured pinned result. Then Phase 1.
+
+- **CP0 passes when:**
+  - G0, G1, G2 and G3 have passed and the owner has answered at G3;
+  - the pinned B_61_62 rerun is written;
+  - the test suite passes with only the expected failure `Seams.test_two_windows_agree_along_their_shared_edge` (77 tests at CPS), 0 skipped; `verify --site platforms` says "problems: none";
+  - B0 reproduces its counts, and the split leaves every mesh byte-identical;
+  - every square that moves more than 5 % from B0 to B1 is explained by an input change (tram axes or OSM ways), with a witness;
+  - the empty-package test fails the build;
+  - R1's photo-mesh numbers for V1 are written;
+  - the atlas pass order has a Fable review.
+- **Visual inspection:** at G3, sheets of the places each fix moved most, against the photo mesh for R1 and R2.
+
+### Phase 1: store and LiDAR in tile metres
+
+- **Build:** `store.py` (grown from `spikes/records.py`), `lidar_tm.py`, `store.window`, coverage.
+- **CP1 passes when:**
+  - the store builds in under 30 min wall;
+  - for the station box, the feature id sets of `store.window` and `restrict(load(station-1130))` are equal;
+  - the new grid is bit-equal to `ipr_lidar.sampler` evaluated at the same points, and at shared edge nodes. (The old grid can't be the yardstick: tile-metre nodes sit 0.16 m in x and 0.33 m in y from the records' integer local metres.)
+  - B1′ is frozen, and each difference from B1 is explained per witness;
+  - the class counts are written as the reference for the next survey issue;
+  - the coverage list is written.
+
+### Phase 2: two lanes in parallel on R1
+
+**Lane S, seam mechanics (CP2a).** Fable's finding 1 drops the per-window tag census: spike (b) proved the elimination on transport, but not yet the road deviations.
+- **First, before CP2a:** rerun the two pinned 2×2 blocks with the reweighting converged, window-free shared-surface rows and global stations. Target: pinned within 1 cm on roads and 2 mm on rail of the joint solve. This sets the transport solve margin and the margin test's limits.
+- **Build:** `cells(edge=)`, `compile_(edges=)`, `Land(fixed=)` with the 50 m halo; edge records; `city.py` with the dependency closure, scheduling S2 and S4 A → B → C. Agent 6 builds `payload.write_tile` and format 2, agent 5 `seams.py`, to interfaces agreed at the start.
+- **Run:** the two spike 2×2 blocks with global ids from the city reductions (lane T's first product).
+- **CP2a passes when:** (a)-(c) and (e)-(g) are exact on both blocks; the class-priority rule is on, with its unsupported-step count.
+
+**Lane T, the atlas (CP2b).**
+- **Build:** the loop prerequisites; city reductions (chains, global ids, levels, names, station origins and the global station grid, flight candidates) in the written pass order, long-structure jobs and clearance groups; local boxes with the products above; the level-keyed blind mask with read counters and the mask-coverage audit; NaN outside the data and the call-site audit.
+- **CP2b passes when:** atlas locality and box-border tests pass inside R1; one dense box's time and memory are measured; blind reads are 0 and the mask audit lists nothing missing; the 56 squares solved in window mode on atlas inputs are reported against B1′ per witness; the extended `Sources` test passes (no place names, coordinates or V2 in the new modules).
+
+**Alongside:**
+- agent 4 builds `water.py` and runs one real náplavka tile pair;
+- agent 6 builds the runtime (whole tiles, no old tin and height, skirts);
+- R1 is written in formats 1 and 2: bytes per tile (U10). **The owner sets the payload budget from these numbers.**
+
+### Phase 3: seam-exact R1 (CP3, owner checkpoint)
+
+- **Run:** S1-S6 on R1 with the atlas: 64 targets, 112 interior edges.
+- **CP3 passes when:**
+  - 0 vertex mismatches, every |Δz| ≤ 1 mm, equal floor counts, 0 slits, 0 seam conflicts, 0 artificial seam walls, (f) and (g) clean;
+  - deck ends meet the second-difference gate;
+  - 0 blind reads, 0 `lidar_used_under_cover`, mask coverage complete;
+  - 0 Infeasible tiles (static ownership makes one an error); fallback routes and refusals each listed with witnesses;
+  - the locality, box-border, grow, margin and order tests pass;
+  - traverse offHeight ≤ 0.2 m and step ≤ 0.25 m both ways, under the repeat rule;
+  - the `expectedFailure` on `test_two_windows_agree_along_their_shared_edge` is removed and the test passes;
+  - R1's photo-mesh numbers are written; R1's bar is measured and every fault is on the worklist.
+- **Visual inspection, owner checkpoint:** about 20 sheets, chosen from the seam witnesses, tile corners, deck ends and the platforms. Both reviewers give 0 `fail`: no visible seam, slit, step or straight line along the tile grid, from 100 m, at 30 m or at eye height. The yellow platform lines, rails and track beds are continuous across x = −2063.84 and −1813.84. Every witness is compared with the photo mesh, or with Google 3D or Street View where it is blind; unverifiable places are listed. The owner looks at the sheets before Phase 4.
+- **Decide waves or edges first** from R1's measured core occupancy (U18).
+- **Then freeze the holdout.**
+
+R1 passing the full bar is not needed for CP3, but it is needed before R1 goes into the game. The street work that gets it there starts in Phase 0 (G3).
+
+### Phase 4: hard regions in parallel (CP4)
+
+**Blocked until** the photo mesh is cached for every region in it. R2-R8 and R11-R16 run at once: 266 targets plus closure, est. 30-50 CPU-h with the holdout (cost table below). Each region's pass is the bar plus CP3's seam criteria plus:
+
+| Region | Specific criteria | Look for, top-down and at 1.6 m |
+| --- | --- | --- |
+| R2 River | bank and quay criteria; no pit at Palackého's east end (within 0.3 m of the photo mesh); rail-bridge deck ends pass the gate; Smíchov crossing ≥ 4.2 m or a reported conflict; stairs in the survey's direction | waterline against the plane, quay face, náplavka stairs, island banks, bridge ends |
+| R3 Nusle | deck within the photo-mesh bar and 0.15 m of offset-corrected `031802` evidence; deck ends pass the gate; valley streets within 0.35 m of open evidence and never lifted; seams on the deck exact at every edge it crosses; rampart tops within 0.10 m; Z16 climbs west; Na Veselí under 5. května clear | deck edge from the valley, rampart terraces, Z16 landings |
+| R4 Malá Strana | open-land and wall criteria; no ground overhanging a street; no path crossing a wall without steps or an opening; passages open | Thunovská at eye height (V1 showed a crumpled sheet), terraces from above |
+| R5 Radlická | portals within 5 m; tunnel profile within grade everywhere; elevated roads ≤ 0.35 m off evidence; drives through both mouths arrive both ways | mouths, headwalls, ramp sides |
+| R6 Karlín | rails within 0.02 m of DI; turnout criterion; Hlávkův trams within the photo-mesh bar; Těšnov trams on the ground; streets under arches ≥ 4.2 m or listed | viaduct arches, turnout, island |
+| R7 Libeň | the review's cutting results kept; Balabenka levels | cutting walls, viaduct ends |
+| R8 Malešice | 0 level-tag conflicts across every seam | yard tracks under the flyover |
+| R11 Troja-Holešovice | portals within 5 m; streets over Blanka read LiDAR (surface reads > 0) with 0 blind reads; Holešovice bridge deck ends pass the gate | Blanka mouths, Bubny rail, bridge ends |
+| R12 Flyovers | every upper lane that leaves before the deck has its own support change, passes the gate and is never lifted into the deck; streets underneath ≥ 4.2 m or listed | ramp splits from above, the underpass at eye height |
+| R13 Barrandov | tram ramp within tram `GRADE` (0.09) and the gate; deck ends pass the gate | ramp and bridge ends |
+| R14 Brusnice | 0 walls in reserved route volumes where tunnel faces cross streets; portals within 5 m | tunnel faces against the streets |
+| R15 Embankment | 0 artificial walls (the one-tile wall seam gone); quay criteria | the náplavka wall along the tile edge |
+| R16 Výstavní | the opening is open: 0 render triangles in its reserved volume, walked both ways | the portal at eye height |
+
+- **CP4 also measures:** support intervals against the abutment test and mapped or surveyed structure ends (within 5 m, or listed); cost per tile; bytes per tile; the holdout against the bar per stratum.
+- **CP4 passes when** every region meets its bar or has a worklist of general classes the owner has accepted as the next work; R1 has not regressed; the holdout's failures are all general classes; and a Fable review has read the results before rollout.
+
+### Phase 5: the first rollout region (CP5)
+
+- **Run:** `regions.py` proposes the first rollout region (expected round R1 or R2, whichever passes the bar first) with its boundary scores; R10 as the control for cost and size; R9 as U14 decides; the runtime and format 2 in the game.
+- **CP5 passes when:**
+  - the region meets the bar, and the boundary check passes on every segment;
+  - the boundary from 100 m and every crossing at eye height show no line or step the reviewers or the owner reject;
+  - bytes per tile within the owner's budget;
+  - tile appearance within 10 % of `?nosolved` (the review's unexplained 2 s cold delay gone or explained);
+  - `bench.mjs` p95 frame time within 5 % of `?nosolved` on its scenes;
+  - 0 drawn faults at internal edges; no object at base-map height inside a solved tile;
+  - R9, if run: no read outside coverage, no crash on tracks outside coverage, every boundary closed by a skirt with no white gap at 100 m.
+- **Then the owner decides** whether it goes to beta.
+
+### Phase 6: transport census on a sample (CP6)
+
+- **Run:** `city.py --transport-only` (S1 and S2) on a stratified 15 % sample of the 6,044 solvable tiles (about 910), plus every tile with a structure. The sample answers the question; a full census is run only as a measurement, if the sample leaves a class uncounted.
+- **CP6 passes when:** refusals and fallbacks ≤ 2 % of sampled tiles; 0 crash classes left; the worklist holds general failure classes only, no site-specific entry.
+- Measured beforehand: 2 of 4 arbitrary outskirts tiles failed (95_45 crashed, 76_39 refused); spike (c) gave about 13 classes on 300 tiles, and G1 the next count.
+
+### Phase 7: more regions, then the city (CP7, only for a change that goes in)
+
+- Rollout regions are added one at a time, each passing CP5's criteria. A city build is only for a change going in.
+- **CP7 passes when:** CP3's seam criteria hold citywide; every shipped region meets the bar; a run with no changes is a no-op (0 tiles, identical bytes); `check-map-rebuild` passes; the owner reviews before any deploy.
+
+## Using the machine
+
+16 cores / 32 threads (Ryzen 9 9950X), 94 GB of RAM, 2.6 TB free on B:, the Arc A380 for games, the iGPU for the monitor.
+
+**Processes.**
+- `ProcessPoolExecutor(26)`, spawn, `max_tasks_per_child=40`.
+- The initializer sets `OPENBLAS_NUM_THREADS=MKL_NUM_THREADS=OMP_NUM_THREADS=1` before numpy loads (without it each process commits about 1.5 GB) and `PYTHONHASHSEED=0`, opens the store read-only (`mode=ro&immutable=1`), memory-maps the 3.65 GB LiDAR once for all workers, and sets BELOW_NORMAL priority.
+- Tiles are ordered heaviest first by the last run's `ms`. A ready tile starts as soon as its own inputs exist.
+- **Reruns.** The national Dutch run lost 10 % of tiles on the first pass, mostly to memory ([P1](#prior-art-outside-the-project)). Each run ends with one rerun pass of crashed tiles at 2 workers' memory each, and the crash rate after it is what is reported.
+- **Wall time.** With three colour barriers in S2 and three in S4, a region's wall time is roughly the sum, over the six steps, of the slowest tile. Tile 60_62 took 45 s to solve and 22 s to judge at a 90 m margin (67 s, measured). At design margins a tile costs far more: a full solve is 161-247 s at a 300 m margin and a reach window 83 s median at 450 m (measured in the spikes), against 24.7 s median at 90 m. The transport margin is set after the Lane S reruns. R1 is est. 20-45 min.
+- **Memory, est.:** 26 × 0.35-0.6 GB + 3.65 GB LiDAR + the atlas (1-3 GB) + 3 Chrome sessions × 2.5 GB ≈ 30 GB.
+- **Content-addressed keys.** key = sha256(the stage's code stamp, config, the atlas digests touching the box, the store feature hashes in the box, the LiDAR slice hash, the hashes of pinned edge records, frozen coefficients and S3-owned land). A byte-identical record stops the cascade. Completion records follow `chunk_cache` (begin clears, complete writes, resume checks both).
+- 4-6 threads stay free for 3 game sessions (`game-lock.mjs`, `SOP_MAX_GAMES=3`) and agents.
+- **Network.** Photo-mesh fetching (12 workers) runs alongside CPU work; it is bandwidth, not cores.
+
+**Agents and the files each owns.** One owner per file avoids merge conflicts. The Phase 0 split makes this possible.
+
+| Agent | Owns | Phases |
+| --- | --- | --- |
+| 1 Inputs | `sources.py`, `store.py`, `lidar_tm.py`, coverage; the `build.py` split; spike (c) | S-1 |
+| 2 Atlas | `evidence.py`, `plan.py`, `corridors.py`, `trace.py`, `afoot.py`, `faces.py`, `atlas.py`; spike (a) | S, 2T |
+| 3 Seams | `fill.py`, `build.py`, `fit.py`, `solid.py`, `ground.py`, `city.py`; spike (b) | S, 2S |
+| 4 Water and classes | `water.py`, `witness.py` | 2-4 |
+| 5 Checks | `area.py`, `region.py`, `seams.py`, `diff.py`, `places.py`, `photo.py`, `boundary.py`, holdout, `Real` tests; photo-mesh fetches | 0-7 |
+| 6 Runtime | `src/solvedTerrain.ts`, `src/tiles.ts`, `payload.py`, `gpu-flags.mjs` | 2-5 |
+| 7 Sheets | `sheets.py`, `photolook.py`, `compose.py`; 2 game sessions | S, 3-7 |
+| 8 Traverse | traverse walks and drives; `regions.py`; 1 game session | 3-7 |
+| Reviewers (2-3) | images only, no game | S, 3-7 |
+| Browser | Google 3D and Street View | 3-7 |
+| Fable | plan and checkpoint review at each gate | every gate |
+
+Changes another agent needs in a file it doesn't own go to that file's owner as a request with a test.
+
+**What runs at once.** While agents write code, the CPU runs measurements and earlier stages:
+- in Phase 0, the G1 census reruns, B0/B1, U2-U4 and the photo-mesh fetch, and each fix's diff on the census and the 56 squares;
+- in Phase 1, the store build;
+- in Phase 2, R1 atlas iterations (minutes each) and the 2×2 runs;
+- from Phase 4, region runs on 26 workers while 3 games shoot the previous round's sheets and reviewers judge images.
+
+**Estimated cost.** Per tile at design margins (160-250 CPU-s solve plus about 22 s judge, from spike (b)), before any vectorisation:
+
+| Step | CPU-h | Wall |
+| --- | --- | --- |
+| Census rerun, 300 tiles uncapped (Phase 0 step 2) | about 2 | 5-10 min |
+| G1 census: 300 + 100 tiles at 90 m, about 60 at 300 m | 6-10 | 15-30 min |
+| Pinned B_61_62 rerun (before Phase 0 step 8) | 1-2 | 10-20 min |
+| Lane S reruns, two 2×2 blocks pinned and joint | 1-2 | 15-30 min |
+| Store + LiDAR resample (once per issue) | 2-4 | 20-40 min |
+| B0, B1, CP0 | < 1 | 15 min |
+| Atlas, one region (1 km against 2 km boxes: U7) | 0.3-1 | 2-5 min |
+| Atlas, city (U7) | 10-30 | 1-2 h |
+| R1, 64 targets plus closure (S1-S6) | 4-8 | 20-45 min |
+| Hard regions (266 targets plus closure) + holdout (200) | 30-50 | 1.5-2.5 h |
+| Sheets round, 300 places (Arc) | GPU | 40-60 min first, 20-30 after |
+| Transport census, sample (margin set after Lane S) | 4-8 | 20-40 min |
+| City S1-S6 + checks (6,044 solvable tiles) | 300-460 | 12-18 h |
+| No-change run | ≈ 0 | seconds |
+
+All est., scaled from the spikes' measured per-tile cost. All 10,191 fully covered tiles would cost 460-760 CPU-h (18-30 h). The city figure is over the 300 CPU-h risk line below, so vectorising `on_side` and `lie` (surfaces are 51 % of tile time) comes before any city run.
+
+**Calendar.** None for now. The bar work comes first (Phase 0, G1-G3); a calendar follows G3, when it is known whether the bar is reachable.
+
+## Risks and when to stop
+
+| Signal | Action |
+| --- | --- |
+| The robust reweighting does not converge within its cap | Stop: the result depends on the window. Never ship a truncated fit. |
+| The fit rejects or down-weights an in-scope survey line | Before Phase 0 step 5: listed as a known break of the owner's rule. After it: a bug, stop. A line leaves scope only for a vertex on another level or structure or a contradiction with neighbouring survey lines, never for its LiDAR offset. |
+| G0 fails (B0 does not reproduce, or a test fails) | Stop: the baselines are not on known code. Find the difference before any fix. |
+| G1 fails (> 10 % or > 10 classes over the 400 tiles after input hygiene) | No semantics fixes until the new classes are understood. |
+| G2: a stratum worse on any kind | Revert or rework the fix that made it worse before the next fix. |
+| G3: a stratum misses the G3 numbers after Causes A and B | Report the classes to the owner before the atlas is frozen. |
+| Atlas locality fails at h against h + 150 m for a decision that can't be bounded (trace chains, giant groups) | Move that decision into a whole-feature job. |
+| One dense box too slow or too large after the loop work (U7) | Smaller boxes with the same halo before anything else. |
+| Any Infeasible tile in S2 | A missing clearance group: find it from the witnesses; never fix by re-solving. If they keep coming, switch to edge-first strip jobs. |
+| Land conformity (e) shows > 0.3 m change within 2.5 m at > 0.5 % of edge nodes, or ramps at S3 land borders | Band import, then Helmert blocking; for S3, run S3 after S4-A. |
+| Fallbacks or refusals over 2 % of a region, or crashes over 0.5 % after the rerun pass | Stop going wider; fix the solver first. |
+| Any blind read, `lidar_used_under_cover` > 0, or a gap in mask coverage | It is a bug: stop. |
+| Any fix needs a location-specific rule, a coordinate or a V2 height | Stop and redesign. |
+| R2 can't put quay crests within 0.10 m on 95 %, or land shows through the plane | Stop the rollout at the river; redesign banks. |
+| A region's photo-mesh median over 0.5 m off on open streets in more than 10 % of it | Stop: something is systematically wrong. |
+| The street faults at the station don't fall toward 0 by CP4 | Report the remaining classes to the owner before more regions. |
+| Holdout failures that are not general classes | Overfitting: go back to rules, not numbers. |
+| Reviewers disagree on more than 20 % of gate sheets | Fix the rubric before trusting it. |
+| Median S4 over 60 s per tile outside the centre, or extrapolated city cost over 300 CPU-h (already over, est., at design margins) | Vectorise `Surface.on_side` and `lie` (5.3 of 13.5 s in the profile) before any city run. |
+| Bytes per tile over the owner's budget after format 2 | No rollout until it fits or the owner raises the budget. |
+| No natural boundary passes the boundary check round a passing region | Grow the region to the next river, park or cutting; never bend V1. |
+| Unread running-track metres reach the 10 % abort on a new issue | Find the missed DI input before relaxing the check. |
+| The V1 readers misread the 20261130 issue | No base-map rebuild on it until they are fixed and checked against `praha_now`. |
+| The owner rejects a straight tile-grid line or a step in any sheet | Stop growing and fix the cause. |
+
+## Unknowns and the measurement that settles each
+
+| # | Unknown | Cheapest measurement |
+| --- | --- | --- |
+| U1 | Tile cost across strata, and at design margins | **Answered by the spikes:** median 24.7 s at 90 m (p90 44 s); 83 s at 450 m; 161-247 s full solve at 300 m. The transport margin itself waits on the Lane S reruns |
+| U2 | How tram heights moved from DI 20260930 to 20261130 (tram axes 169 → 299 in the station box, 9 old ids gone; rail 431 unchanged) | Diff tram ids and vertex heights, old record against `station-1130`: minutes |
+| U3 | Whether `030902` boundaries are floors, soffits or footprints (in Praha 1 and 2: 450 at level −1, median −2.89 m, from the drafts) | Compare them with the solved platforms subway floors (204-206 m) and OSM rooms in the station box. Floors if ≥ 90 % of vertices lie within 0.10 m of a solved floor, soffits if as close to a ceiling, otherwise footprints only |
+| U4 | The offset of crash barriers above the carriageway on road decks | Median `031802` z minus transport-edge z on Wilsonova, Nuselský most and Hlávkův most. Switched on if the interquartile range is ≤ 0.05 m on each deck |
+| U5 | Whether the base map's water level sits below V3's banks and quay crests everywhere in R2 and R15 | Bank floor minus plane along the water outline, in the Phase 2 náplavka pair |
+| U6 | Snap determinism of edge intersections from two tiles' line sets | A unit test with two clipped line sets, then CP2a's mismatch count |
+| U7 | Atlas time, memory and box size | One dense R1 box after the loop work at the 450 m halo (a lower bound, so 600 m is timed too), as a 1 km box (about 3.6× its own area with the halo) and as a 2 km box; extrapolate by route count |
+| U8 | How often frozen values make later tiles infeasible | **Answered by spike (b):** 0 of 7 edges with the plan on tile + 90 m, 1 of 7 with the plan cut to the tile. Plan on tile + 90 m is a requirement; CP2a and CP3 must show 0 |
+| U9 | Whether fixed land and S3-owned land make ramps | seams.py (e) on the 2×2 blocks and R1 |
+| U10 | Bytes per tile at full density, in format 1 and 2 | Format 1 measured in spike (c): p50 0.72 MB, 4.19 GB stratum-weighted. Format 2: R1 in Phase 2 |
+| U11 | `t.look` time on the Arc against the iGPU with 3 sessions, and whether poses can be returned | Time 10 sheets with 1 and with 3 sessions, flag on and off, before the G3 sheets (not run in Phase S) |
+| U14 | DMR 5G for the 411 straddling tiles | Owner decision. Without it they stay on V1 behind a boundary, and R9 tests skirts only |
+| U15 | Metro tunnels without portals | Owner decision. Proposed: out of scope except clearance under decks |
+| U16 | Building bases and door steps on solved ground | In R1: solved floor minus base terrain at building outline vertices, against the rule above, before CP3 |
+| U17 | Whether `withKerbs` lowers walkers 0.12 m on solved asphalt, and the 2 s cold-load delay | One scene at a CP3 tile with `?nosolved` A/B |
+| U18 | Waves or edges first: idle cores at the colour barriers | R1's core occupancy in S2 and S4 at CP3; prototype edge-first if over 30 % idle in S2 |
+| U19 | The footpath bar: today's density per km of footpath | Accepted at ≤ 1 cluster per km. Spike (c): 1.5 listed, about 3.7 est., with capped fault lists; the uncapped B0/B1 and G3 give it by stratum |
+| U20 | Photo-mesh size and fetch time per region | R1 and R2 in Phase 0 |
+| U21 | How high the skirt is on open ground at a rollout boundary | `boundary.py` on R1's best boundary in Phase 3 |
+| U22 | Why 2 of spike (b)'s 58 pinned edges differ by 1.35 and 3.28 mm when the other 56 are within 0.21 mm | Trace the rows at those two edges in the pinned B_61_62 rerun and Lane S's reruns; CP2a requires ≤ 1 mm |
+
+U12 (photo mesh) and U13 (base map) were settled by the owner's decisions.
