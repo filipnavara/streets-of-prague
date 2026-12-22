@@ -148,7 +148,8 @@
    "OSM/w27124962": "ramp, middle",
    "OSM/w1393474695": "ramp, east",
    "OSM/w202220815": "lane under the ramps"
-  }
+  },
+  "seam": -2230
  },
  "platforms": {
   "about": "Praha hlavni nadrazi: platforms 2 to 7 and the subways under them",
@@ -177,7 +178,8 @@
    "OSM/w233401516>OSM/w431095391>OSM/w431095393>OSM/w431095351>OSM/w431095551": "path, south subway, escalator, platform",
    "OSM/w431095517>OSM/w431095300>OSM/w431095344>OSM/w431095356>OSM/w431095560": "path, north subway to the last platform",
    "OSM/w159313980": "lane on the platform"
-  }
+  },
+  "seam": -2070
  },
  "italska": {
   "about": "Italska and Helenska above the station, where a kerb is surveyed only at its ends over the crest",

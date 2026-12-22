@@ -48,21 +48,29 @@ class Strip:
     cross: float = 0.0
     bend: float = 0.02      # expected change of gradient per knot, for the bending penalty
     base: int = 0           # its first unknown
+    shift: float = 0.0      # m added to a station before the knots are found: so that they lie on
+    cshift: float = 0.0     # the route's global station knots, whatever window it was cut from
     n: int = field(init=False)
     m: int = field(init=False)
 
     def __post_init__(self):
-        self.n = int(np.ceil(self.length / self.step)) + 3
-        self.m = int(np.ceil(self.length / self.cross)) + 3 if self.cross else 0
+        self.n = int(np.ceil((self.length + self.shift) / self.step)) + 3
+        self.m = int(np.ceil((self.length + self.cshift) / self.cross)) + 3 if self.cross else 0
 
     def row(self, s, t=0.0, slope=False):
         """{unknown: weight} of the height (or gradient) at station s, t to the left."""
-        k, w = basis(s, self.step, self.n, slope)
+        k, w = basis(s + self.shift, self.step, self.n, slope)
         out = {self.base + k + i: v for i, v in enumerate(w)}
         if self.m and t:
-            k, w = basis(s, self.cross, self.m, slope)
+            k, w = basis(s + self.cshift, self.cross, self.m, slope)
             out |= {self.base + self.n + k + i: v * t for i, v in enumerate(w)}
         return out
+
+    def anchors(self):
+        """[(unknown, its station, "h" or "x")]: where each coefficient acts most, the middle
+        of its support, (c - 1) step from the first knot (docs/terrain-v3-city.md, the seam rule)."""
+        return [(self.base + c, (c - 1) * self.step - self.shift, "h") for c in range(self.n)] + \
+               [(self.base + self.n + c, (c - 1) * self.cross - self.cshift, "x") for c in range(self.m)]
 
 
 @dataclass
@@ -88,9 +96,12 @@ def add(a, b, scale=-1.0):
     return out
 
 
-def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=1e-4):
+def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=1e-4, fixed=None):
     """The unknowns and a report. `limits`: [(weights, least value, about)] always checked;
-    `search(z)`: broken limits found between stations, in the same form."""
+    `search(z)`: broken limits found between stations, in the same form. `fixed`: {unknown:
+    value} decided elsewhere (by the tile that owns them). They are eliminated exactly: their
+    columns move to the right-hand side of the observations, the bending and the limits, so
+    a route is one function across tiles, not pinned softly. A limit they break is Infeasible."""
     n = 0
     for s in strips:
         s.base, n = n, n + s.n + s.m
@@ -110,19 +121,37 @@ def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=
             for k in range(s.m):
                 bend.append({s.base + s.n + k: 1.0})
                 scale.append(0.5)
-    P = sparse.diags(1 / np.array(scale)) @ matrix(bend, n)
-    P = (P.T @ P).tocsc()
+    Q = sparse.diags(1 / np.array(scale)) @ matrix(bend, n)
+    fixed = {int(k): float(v) for k, v in (fixed or {}).items()}
+    F = np.array(sorted(fixed), int)
+    v = np.array([fixed[k] for k in F], float)
+    U = np.setdiff1d(np.arange(n), F)  # (what is left to solve)
+    A, b = A.tocsc(), b - (A.tocsc()[:, F] @ v if len(F) else 0)
+    A = A[:, U].tocsr()
+    Q = Q.tocsc()
+    P, p = (Q[:, U].T @ Q[:, U]).tocsc(), -(Q[:, U].T @ (Q[:, F] @ v)) if len(F) else np.zeros(len(U))
     limits = list(limits)
     active, weight, z = [], np.ones(len(rows)), None
 
+    def whole(u):
+        out = np.empty(n)
+        out[U], out[F] = u, v
+        return out
+
     def fit(weight, active):
+        z0, lam = part(weight, active)
+        return whole(z0), lam
+
+    def part(weight, active):
         W = sparse.diags(weight / sigma ** 2)
-        H = (A.T @ W @ A + P + 1e-9 * sparse.eye(n)).tocsc()
+        H = (A.T @ W @ A + P + 1e-9 * sparse.eye(len(U))).tocsc()
         lu = splu(H)
-        z0 = lu.solve(A.T @ (W @ b))
+        z0 = lu.solve(A.T @ (W @ b) + p)
         if not active:
             return z0, np.zeros(0)
-        G, h = matrix([limits[k][0] for k in active], n).toarray(), np.array([limits[k][1] for k in active])
+        G = matrix([limits[k][0] for k in active], n).tocsc()
+        h = np.array([limits[k][1] for k in active]) - (G[:, F] @ v if len(F) else 0)
+        G = G[:, U].toarray()
         # min ½(z-z0)'H(z-z0) with Gz >= h, through its dual, min over u >= 0 of
         # ½u'Mu - u'(h - Gz0) with M = G H⁻¹ G'. As least distance: E = [L; r'].
         X = lu.solve(G.T)
@@ -141,7 +170,7 @@ def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=
     # Which observations are wrong is decided by the others, before any limit: judged
     # with a limit pushing, the height it pushes against would look like the mistake.
     for turn in range(robust):
-        z, _ = fit(weight, [])
+        z, _ = part(weight, [])
         away = (A @ z - b) / sigma
         new = np.where(free, 1 / (1 + (away / 2.0) ** 2) ** (1.0 if turn < 3 else 1.5), 1.0)
         settled = turn > 3 and np.abs(new - weight).max() < 1e-3
@@ -159,8 +188,8 @@ def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=
         active = sorted(set(active) | set(broken))
     else:
         raise RuntimeError("the limits did not settle")
-    residual = A @ z - b
-    return z, {"unknowns": n, "observations": len(rows), "active": [dict(limits[k][2], force=round(float(v), 3)) for k, v in zip(active, lam) if v > 1e-6],
+    residual = A @ z[U] - b
+    return z, {"unknowns": n, "fixed": len(F), "observations": len(rows), "active": [dict(limits[k][2], force=round(float(v), 3)) for k, v in zip(active, lam) if v > 1e-6],
                "residual": residual, "weight": weight, "turns": turn + 1}
 
 

@@ -30,6 +30,7 @@ class Profile:
         self.h = z[strip.base:strip.base + strip.n]
         self.f = z[strip.base + strip.n:strip.base + strip.n + strip.m]
         self.step, self.cross = strip.step, strip.cross
+        self.shift, self.cshift = strip.shift, strip.cshift  # (0 but where knots are on global stations)
 
     @staticmethod
     def _spline(coef, step, s):
@@ -40,9 +41,9 @@ class Profile:
     def running(self, s, t=0.0):
         """The running line's height at stations, t to the left."""
         s = np.asarray(s, float)
-        z = self._spline(self.h, self.step, s)
+        z = self._spline(self.h, self.step, s + self.shift)
         if len(self.f):
-            z = z + self._spline(self.f, self.cross, s) * np.clip(t, -self.need["sheet"], self.need["sheet"])
+            z = z + self._spline(self.f, self.cross, s + self.cshift) * np.clip(t, -self.need["sheet"], self.need["sheet"])
         return z
 
 

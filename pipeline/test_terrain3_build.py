@@ -722,5 +722,52 @@ class Real(unittest.TestCase):
         self.assertLess(max(abs(a[k] - b[k]) for k in a), 0.02)
 
 
+def half(job):
+    """One side of a site's output box, cut at its `seam`, solved as a window of its own."""
+    name, side = job
+    site, M = json.loads(SITES.read_text(encoding="utf-8"))[name], 100.0
+    (x0, y0, x1, y1), cut = site["output"][0], site["seam"]
+    box = [x0, y0, cut, y1] if side == 0 else [cut, y0, x1, y1]
+    data = restrict(load(OUT / f"{site.get('records', name)}.json.gz"), [box[0] - M, box[1] - M, box[2] + M, box[3] + M])
+    return np.array(solve_window(data, [box], quiet).mesh.t)
+
+
+def floors(t, x, y):
+    """The heights of every surface over (x, y) in triangles [n, 3, 3]."""
+    a, b, c = t[:, 0], t[:, 1], t[:, 2]
+    ax, ay, bx, by = b[:, 0] - a[:, 0], b[:, 1] - a[:, 1], c[:, 0] - a[:, 0], c[:, 1] - a[:, 1]
+    det, px, py = ax * by - ay * bx, x - a[:, 0], y - a[:, 1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        u, v = (px * by - py * bx) / det, (ax * py - ay * px) / det
+        ok = (np.abs(det) > 1e-9) & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+    return np.unique(np.round(a[ok, 2] + u[ok] * (b[ok, 2] - a[ok, 2]) + v[ok] * (c[ok, 2] - a[ok, 2]), 3))
+
+
+HAVE_STATION = (OUT / "station.json.gz").exists()
+
+
+@unittest.skipUnless(HAVE_STATION, "no records: python -m terrain3.sources --site station")
+class Seams(unittest.TestCase):
+    # Two windows that share an edge are two tiles of the city: whatever one solves along it,
+    # the other must too, or the edge is a step (an edge with one side gets no wall).
+    # Today which surface owns a cell, the land, and the floors afoot depend on the window
+    # (docs/terrain-v3-city.md): up to 2.5 m at Wilsonova. Transport already agrees.
+    @unittest.expectedFailure
+    def test_two_windows_agree_along_their_shared_edge(self):
+        sites = json.loads(SITES.read_text(encoding="utf-8"))
+        names = [n for n, s in sites.items() if isinstance(s, dict) and "seam" in s]
+        self.assertGreater(len(names), 1)
+        with ProcessPoolExecutor(2 * len(names)) as pool:
+            got = list(pool.map(half, [(n, k) for n in names for k in (0, 1)]))
+        for i, name in enumerate(names):
+            a, b = got[2 * i], got[2 * i + 1]
+            (x0, y0, x1, y1), cut = sites[name]["output"][0], sites[name]["seam"]
+            for y in np.arange(y0 + 0.25, y1, 0.5):
+                za, zb = floors(a, cut - 1e-3, y), floors(b, cut + 1e-3, y)
+                with self.subTest(site=name, y=float(y)):
+                    self.assertEqual(len(za), len(zb))
+                    self.assertLess(np.abs(za - zb).max(), 0.01)
+
+
 if __name__ == "__main__":
     unittest.main()

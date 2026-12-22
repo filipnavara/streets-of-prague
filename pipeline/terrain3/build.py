@@ -136,12 +136,12 @@ def limits_of(found, strips, group, shapes, seen=None):
     out = []
     for c, st in zip(found, strips):
         g = GRADE[c.mode]
-        for s in np.arange(0, c.line.length, st.step / 2):
+        for s in np.arange(-st.shift % (st.step / 2), c.line.length, st.step / 2):  # (on the knots' own phase)
             r = st.row(s, slope=True)
             about = {"what": f"steepest gradient {g:.0%}", "route": c.id, "station": round(float(s), 1)}
             out += [(r, -g, about), ({k: -v for k, v in r.items()}, -g, about)]
         if st.cross:
-            for s in np.arange(0, c.line.length + st.cross, st.cross / 2):
+            for s in np.arange(-st.cshift % (st.cross / 2), c.line.length + st.cross, st.cross / 2):
                 s = min(float(s), c.line.length)
                 r = add(st.row(s, 1.0), st.row(s, 0.0))
                 about = {"what": f"steepest crossfall {LEAN:.0%}", "route": c.id, "station": round(s, 1)}
@@ -153,7 +153,7 @@ def limits_of(found, strips, group, shapes, seen=None):
     for p in over.values():
         shapely.prepare(p)
     for i, low in enumerate(found):
-        s = np.arange(0, low.line.length, 0.5)
+        s = np.arange(-strips[i].shift % 0.5, low.line.length, 0.5)
         axis = low.at(s)
         for side in (-low.need["half"], 0.0, low.need["half"]):
             a, b = low.at(np.maximum(s - 0.25, 0)), low.at(np.minimum(s + 0.25, low.line.length))
@@ -249,7 +249,10 @@ def polygons_of(g):
     return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-4]
 
 
-def solve_window(data, output, log=print, transport_only=False):
+def solve_window(data, output, log=print, transport_only=False, fixed=None):
+    """`fixed`: transport decided by tiles solved before (terrain3/spikes/pinned.py): its
+    `shifts(corridor, SHAPE)` puts each strip's knots on global stations and its
+    `values(found, strips)` gives {unknown: value} that `fit.solve` eliminates."""
     r = Result()
     t0 = time.perf_counter()
     r.ms = {}
@@ -353,6 +356,7 @@ def solve_window(data, output, log=print, transport_only=False):
     # (Nor does it see the ground in a slot between two decks.)
     dark = over.buffer(C.SLOT / 2).buffer(-C.SLOT / 2).union(over)
     faces = Faces(data, lidar, window, dark)
+    r.faces = faces  # (read only: the patches and walls, for terrain3/spikes/reach.py)
 
     def share(kinds, level, support, family, whole):
         """Each surveyed surface to the group whose traffic is on it."""
@@ -478,7 +482,7 @@ def solve_window(data, output, log=print, transport_only=False):
             if bands:
                 into.append((g, shapely.union_all(bands).buffer(0.75, join_style="mitre").buffer(-0.75, join_style="mitre")))
     lap("plan")
-    strips = [Strip(c.id, c.line.length, *SHAPE[c.mode]) for c in found]
+    strips = [Strip(c.id, c.line.length, *SHAPE[c.mode], **(fixed.shifts(c, SHAPE[c.mode]) if fixed else {})) for c in found]
     place(strips)
     rows = rows_of(found, r.touch, strips)
     for i, s, j, q in ties:
@@ -492,7 +496,7 @@ def solve_window(data, output, log=print, transport_only=False):
             z[a[b == f]] = faces.height(int(f), xy[a[b == f]])
         return z
     limits, crossings = limits_of(found, strips, group, ground + decks, from_above)
-    z, r.fit = solve(strips, rows, limits)
+    z, r.fit = solve(strips, rows, limits, fixed=fixed.values(found, strips) if fixed else None)
     r.z, r.strips, r.found, r.rows, r.group = z, strips, found, rows, group
     r.crossings = []
     for (i, g), ks in crossings.items():
@@ -588,8 +592,9 @@ def solve_window(data, output, log=print, transport_only=False):
         return z
     taken = shapely.union_all([p for _, p in ground], grid_size=0.01)
     # (Land goes on across a surveyed line only where the ground does.)
-    whose, regions = zip(*(faces.cut(window.difference(taken)) or [((), ())])) if not window.difference(taken).is_empty else ((), ())
-    regions = list(regions)
+    rest = window.difference(taken)
+    pieces = [] if rest.is_empty else faces.cut(rest)  # (none where transport takes the whole box)
+    whose, regions = (list(x) for x in zip(*pieces)) if pieces else ([], [])
     edge, height = [np.empty((0, 2))], [np.empty(0)]
     for s, shape in ground:
         rim = shapely.union_all([p.boundary for p in polygons_of(shape)])
@@ -743,6 +748,7 @@ def solve_window(data, output, log=print, transport_only=False):
         shaft[shapely.STRtree(piers).query(centre, predicate="within")[0]] = True
     r.piers = piers
     levels = {**{s.name: 1 for s in r.surfaces.values()}, **layers(decks)}
+    r.levels = levels  # (read only, as r.faces)
     r.conflicts, r.short = [], []
 
     def top_of(k, xy):
@@ -786,7 +792,7 @@ def solve_window(data, output, log=print, transport_only=False):
             floor = (s.name, "ballast" if s.kind == "rail" else "asphalt", 0)
         else:
             s = None
-            base, crust = land.kept(region[k], xy), CRUST
+            base, crust = land.kept(region[k], xy) if region[k] >= 0 else np.full(len(xy), np.nan), CRUST  # (no land left in the box)
             kind = next((v for n, v in (("road", "asphalt"), ("rail", "ballast"), ("pavement", "paving"), ("cycleway", "asphalt"), ("median", "paving"), ("green", "grass")) if look[n][k]), "earth")
             floor = (f"land/{region[k]}", kind, 0)
             if np.isnan(base).any():
@@ -852,7 +858,7 @@ def solve_window(data, output, log=print, transport_only=False):
         xy = np.round(shapely.get_coordinates(g), 4)
         for s in {id(s): s for s in on_ground[k][:1] + on_deck[k] + in_cover[k] + by_track[k]}.values():
             use.setdefault(id(s), (s, []))[1].append(xy)
-        if not on_ground[k]:
+        if not on_ground[k] and region[k] >= 0:
             on_land.setdefault(region[k], []).append(xy)
     for s, xy in use.values():
         s.at(np.unique(np.vstack(xy), axis=0))

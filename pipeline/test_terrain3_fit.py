@@ -64,6 +64,56 @@ class Fit(unittest.TestCase):
         z, _ = solve([a], rows)
         self.assertAlmostEqual(evaluate(z, a.row(30, 4)) - evaluate(z, a.row(30, -4)), 0.2, delta=0.01)
 
+    def test_fixed_values_from_the_joint_fit_give_it_back(self):
+        # Two routes, one over the other, with the clearance binding: half of the unknowns
+        # pinned at the joint fit's values leave the rest where the joint fit had them.
+        up, low = Strip("up", 80, 8, cross=20), Strip("low", 80, 8)
+        place([up, low])
+        rows = [Row(up.row(s, t), 205.0 + 0.02 * t, 0.05, False) for s in range(0, 81, 10) for t in (-3, 3)]
+        rows += [Row(low.row(s), 200.0 + 0.002 * s, 0.05, False) for s in range(0, 81, 10)]
+        gap = add(up.row(37.3), low.row(41.7))
+        limits = [(gap, 5.6, {"what": "clearance"})]
+        z, report = solve([up, low], rows, limits)
+        self.assertEqual([a["what"] for a in report["active"]], ["clearance"])
+        for pinned in (range(up.base, up.base + up.n + up.m), range(low.base, low.base + 6), [up.base + 4, low.base + 7]):
+            fixed = {k: z[k] for k in pinned}
+            again, r = solve([up, low], rows, limits, fixed=fixed)
+            self.assertEqual(r["fixed"], len(fixed))
+            self.assertLess(np.abs(again - z).max(), 1e-6)
+            for k in fixed:
+                self.assertEqual(again[k], z[k])
+
+    def test_fixed_values_that_break_a_limit_are_infeasible(self):
+        up, low = Strip("up", 40, 8), Strip("low", 40, 8)
+        place([up, low])
+        rows = observe(up, [(0, 205), (40, 205)], robust=False) + observe(low, [(0, 200), (40, 200)], robust=False)
+        limits = [(add(up.row(20), low.row(20)), 5.6, {"what": "clearance"}),
+                  (low.row(20), 199.5, {"what": "sewer under the lower route"})]
+        z, _ = solve([up, low], rows, limits)
+        fixed = {k: z[k] - 2.0 for k in range(up.base, up.base + up.n)}  # (the upper route 2 m lower)
+        with self.assertRaises(Infeasible) as e:
+            solve([up, low], rows, limits, fixed=fixed)
+        self.assertEqual({w["what"] for w in e.exception.witnesses}, {"clearance", "sewer under the lower route"})
+        # And a limit on pinned unknowns alone is checked as it stands.
+        with self.assertRaises(Infeasible):
+            solve([up, low], rows, [(up.row(20), 210.0, {"what": "roof"})], fixed=fixed)
+
+    def test_knots_on_global_stations(self):
+        # One route, cut from two windows: the whole of it, and from global station 37 on.
+        h = 10.0
+        whole, tail = Strip("a", 100, h), Strip("a", 63, h, shift=37 % h)
+        self.assertTrue(all(abs(((c + 37) / h) - round((c + 37) / h)) < 1e-9 for _, c, _ in tail.anchors()))
+        place([whole]), place([tail])
+        truth = lambda g: 200 + 0.03 * g + 0.4 * np.sin(g / 15)
+        rows = [Row(whole.row(g), truth(g), 0.05, False) for g in np.arange(0, 100.1, 2.5)]
+        z, _ = solve([whole], rows)
+        key = {round(c / h): k for k, c, _ in whole.anchors()}
+        fixed = {k: z[key[round((c + 37) / h)]] for k, c, _ in tail.anchors() if c + 37 <= 60}
+        rows = [Row(tail.row(g - 37), truth(g) + 0.3, 0.05, False) for g in np.arange(37, 100.1, 2.5)]  # (other evidence)
+        again, _ = solve([tail], rows, fixed=fixed)
+        for g in np.arange(37, 50, 0.5):
+            self.assertAlmostEqual(evaluate(again, tail.row(g - 37)), evaluate(z, whole.row(g)), places=9)
+
 
 if __name__ == "__main__":
     unittest.main()
