@@ -213,6 +213,50 @@ What the station broke in the solver, each now with a test that fails on the old
 
 The checker was wrong too, and is now stricter about its own evidence. It took undersides for floors, a lower deck's edges for the bridge beside it, and LiDAR for the floor of a tunnel. In tunnels and on ramps it now allows 1.2 m from the line between the known ends, so **an error under 1.2 m there goes unseen**.
 
+### Streets at the station
+
+Run on Windows from the records alone, on 22 December. The setup matched the notes: 72 tests, none skipped, and the same counts, except 5,994 footpath faults for 5,993. At least twelve footpath faults lie exactly on a limit (−0.60 m against 0.60 m), so one point flipping between Linux and Windows arithmetic is expected. Streets, tracks and platforms matched exactly.
+
+The 1,539 street faults fell into these groups:
+
+| Group | Faults | Routes | Squares |
+| --- | --- | --- | --- |
+| Off the evidence by under 0.7 m, in the open | 657 | 37 | 20 |
+| Something 0.25–0.6 m over the running line: a step or a wall in the way | 375 | 17 | 12 |
+| Off by more, or between a hidden street's ends | 310 | 12 | 12 |
+| A roof under 4.2 m | 106 | 3 | 2 |
+| Other (side room, support, steps, order) | 91 | | |
+
+**The shared cause of the largest group: chords taken for heights.** Many kerbs are surveyed with only a vertex at each end. On Italská one has two vertices 105 m apart, another 61 m, a third 125 m. The solver sampled them every 2 m and took the straight line between the vertices for the kerb's height, at 5 cm uncertainty. Over the crest of Italská that line runs 0.3–0.6 m under the street. LiDAR is level across the carriageway there and agrees with the surveyed vertices themselves. The fit leaned the street 9.6 % across to meet both "kerbs" and put its middle 0.44 m low.
+
+The rule: **a surveyed line tells a height only within 10 m of one of its own vertices.** A 20 m chord sags 0.1 m on a 4 % change of grade. Further from a vertex the line still says where the street's edge is, but not how high. It doesn't make LiDAR count for more. LiDAR only stays where it was, the only witness in the open where nothing was surveyed. Under decks and in tunnels, where LiDAR is left out, a street is still solved between its surveyed vertices and known ends. The checker already used the vertices alone. The test `test_a_kerb_surveyed_only_at_its_ends_does_not_flatten_a_crest` fails on the old code (0.50 m low at the crest).
+
+| 56 station squares, same checker | Before | With the rule |
+| --- | --- | --- |
+| Squares refused | 0 | 0 |
+| Squares with no fault on streets or tracks | 28 | 27 |
+| Squares with no fault at all | 19 | 18 |
+| Street faults | 1,539 | 1,302 |
+| Track faults | 52 | 52 |
+| Footpath faults | 5,994 | 5,992 |
+| Platform edge faults | 56 | 56 |
+
+The worst square, (−2050, 2240), went from 215 street faults to 25, and (−2050, 2360) from 66 to 29. One square got a fault it didn't have: a 4.5 m driveway off Španělská at (−2160, 2288) now ends in the retaining wall beside the street, inside a lorry's width. The street there is closer to the evidence than before (0.02 m off instead of 0.09 m), and the land beside it moved with it. Two routes are slightly worse, by 3 and 5 points, all within a few centimetres of the 0.35 m limit. A limit of 5 m would give 1,199 street faults and 20 m 1,346. It wasn't chosen by count: a shorter one only leaves more to LiDAR, which the checker also reads.
+
+Applied to the land fit as well, the rule changed no street and added 4 footpath faults, so the land is left as it was.
+
+The four sites, judged in the solved mesh, without and with the rule: the railway cutting and the platforms have no faults either way. The Seifertova bridge is unchanged (3 on streets, 5 on tracks, 389 on footpaths). Wilsonova has 471 → 468 on streets and 3,256 → 3,239 on footpaths. (These are counts in the solved mesh, not the walked one above, so they differ from the earlier numbers.)
+
+In the game, at Italská and Helénská (site `italska`, a new box of 120 m): before, the eastern kerb stood as a dark ledge over a street 0.45 m too low. With the rule, the road meets kerb and grass evenly. The game's heights at three points rose 0.45, 0.48 and 0.03 m, to within 0.1 m of LiDAR and the surveyed vertices. The comparison is with the map built on 2 December from `007be940`, which is older than V2. The V2 map isn't on this machine, so the V2 column couldn't be repeated. The photo mesh isn't there either. Street View shows Italská level across at the place, but it can't measure tenths of a metre, so the height stays unverified against imagery.
+
+**What is left, and why it wasn't touched:**
+
+- **Kerbs above LiDAR.** On Španělská, Italská's north end and a few service roads the surveyed kerb vertices themselves are 0.3–0.4 m over LiDAR's carriageway, and LiDAR reaches that height a metre further out, on the pavement. They look like kerb tops, but a kerb is usually 0.12–0.15 m high. Which one the street is at needs the photo mesh. With Wilsonova's, these are most of the 402 small offsets left.
+- **Wilsonova**: 315 of the street faults are in one square, mostly a step where the lane under the ramps meets the court (w1247118073, 139). That box is already known to be hard (see above).
+- **A low roof** over the service tunnel w22756845 at (−2170, 2840): 3.9 m of 4.2 m, under land the solver made. Not looked into.
+
+Two things were broken on Windows and are fixed: `scene.mjs --map` never served a map folder's files there, because it listed them with backslashes. And the tile writer crashed on a box with no railway in it.
+
 ### What the results disproved in the critique
 
 - "Rail heights are already surveyed" holds, but they need checking against their neighbours.
@@ -231,22 +275,22 @@ The checker was wrong too, and is now stricter about its own evidence. It took u
 - Gaps show at the edges of solved boxes: in sleepers and rails, as a pale sliver south of Seifertova, and as white wedges in the track bed at x −2140 between the platforms.
 - Low parapets round the cutting and Sokolovská's crash barrier aren't drawn. Trees and street furniture still stand at V2's heights.
 - The first site's tile appeared about 2 s later than V2's on a cold start. Only about 0.1 s of that is explained. Frame times were equal, at the display's limit. The station wasn't measured.
-- The kerb survey and LiDAR differ by 0.4–0.7 m along Italská. Which is right is unknown.
+- Kerb vertices stand 0.3–0.4 m over LiDAR's carriageway on Španělská and elsewhere ([Streets at the station](#streets-at-the-station)). Which is right is unknown. On Italská most of the difference was the solver's own chords, now gone.
 - Clearance limits bind at Wilsonova (the lane under the middle ramp has nothing to spare) but not at the first site. Refusing the impossible is tested only on made-up cases.
 
 ### Not verified
 
 - Tracks were walked and swept by geometry. No train was ridden on them.
-- Imagery is IPR's 2023 photo mesh. Google Maps and Street View weren't used. The insides of the bores and the undersides of decks are dark or missing in it, so those stay unverified.
-- At the station only the Seifertova bridge and the Wilsonova box were compared with imagery or tried in the game.
+- Imagery is IPR's 2023 photo mesh. Street View was used only at Italská, and can't measure heights. The insides of the bores and the undersides of decks are dark or missing in it, so those stay unverified.
+- At the station only the Seifertova bridge, the Wilsonova box and Italská were compared with imagery or tried in the game. Italská only against the map from before V2, and not against the photo mesh.
 - The subways' insides, as said above. In the game only the platforms' box was tried, not the station's other subways.
 - Floors inside Wilsonova's tunnels. No source here sees them, so they stay unverified.
 
 ## Recommendation
 
-**Go on, one step: more hard sites, no city build yet.** Solving transport first, classifying what carries it, and checking the drawn triangles separately worked at both places. They also found faults nobody had pointed to. Tunnels and ramps no longer stop it, and at Wilsonova the walls between levels are now better than V2's. Platforms and subways followed from the solved tracks by general rules, and halved the footpath faults. But 28 of 56 squares at the station still have a fault on a street or track.
+**Go on, one step: more hard sites, no city build yet.** Solving transport first, classifying what carries it, and checking the drawn triangles separately worked at both places. They also found faults nobody had pointed to. Tunnels and ramps no longer stop it, and at Wilsonova the walls between levels are now better than V2's. Platforms and subways followed from the solved tracks by general rules, and halved the footpath faults. But 29 of 56 squares at the station still have a fault on a street or track.
 
-1. Clear the streets: 1,539 faults, which platforms didn't touch. Start with the squares that have most.
+1. Clear the streets: 1,302 faults left (from 1,539). Next, find out from the photo mesh whether kerb vertices over LiDAR are kerb tops, and look at the low roof over w22756845.
 2. Make the solved mesh meet V2 at the edges, draw parapets, and seat trees and furniture on it.
 3. Solve Výstavní.
 4. Decide on a wider rollout when the station area is clean, or faulty only for reasons the owner accepts.

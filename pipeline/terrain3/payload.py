@@ -186,7 +186,7 @@ def railings(r, data, out, axes):
                 run = np.flatnonzero(np.diff(np.r_[False, keep, False].astype(int)))
                 paths += [np.column_stack([c, z])[a:b] for a, b in zip(run[::2], run[1::2]) if b - a > 1]
     paths += brinks(r, mesh)
-    q = np.vstack([a for _, a in axes])
+    q = np.vstack([np.empty((0, 3)), *(a for _, a in axes)])
     # (Where a path on that floor goes through there is a gap.)
     gaps = shapely.union_all([shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("highway") in WALKED | DRIVEN and levels(w["tags"]) == (0, 0)])
     shapely.prepare(gaps)
@@ -234,7 +234,7 @@ def write(folder, r, data, output, tile, index):
     out = shapely.union_all([shapely.box(*b) for b in output])
     track, axes = tracks(r.profiles, out)
     extra = track + steps(r.mesh) + railings(r, data, out, axes)
-    t = np.concatenate([np.array(r.mesh.t), np.array([x for _, x in extra])])
+    t = np.concatenate([np.array(r.mesh.t), np.array([x for _, x in extra]).reshape(-1, 3, 3)])
     kind = np.array(r.mesh.kind + [k for k, _ in extra], object)
     owner = np.array(r.mesh.owner + [k for k, _ in extra], object)
     level = np.array([-99 if l is None else l for l in r.mesh.level] + [-99] * len(extra))

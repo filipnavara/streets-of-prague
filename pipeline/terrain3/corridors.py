@@ -40,6 +40,7 @@ SLOT = 8                    # m between two decks: too little for LiDAR to be le
 THROUGH = 12.0   # degrees: the most a route turns where two axes meet
 APART = 2.5      # m: heights further apart than this are different levels
 SAME = 1.2       # m: and closer than this one level; between the two it can't be said
+VERTEX = 10.0    # m from a surveyed vertex that a line's height is known: a 20 m chord sags 0.1 m on a 4 % change of grade
 
 
 class Unresolved(Exception):
@@ -455,8 +456,7 @@ def observe(found, data, lidar, areas):
         deck = l["level"] > 0
         if l["level"] < 0 or (l["kind"] not in ("transport edge", "building edge") if deck else l["kind"] != "transport edge" or l["sort"] not in ("1", "4")):
             continue
-        line = shapely.LineString(p)
-        q = shapely.get_coordinates(shapely.line_interpolate_point(line, np.arange(0, line.length + 1, 2.0)), include_z=True)
+        line, q = shapely.LineString(p), measured(p, 2.0)
         if deck:
             # On a deck the lines are its parapets and edges alike: those on the
             # carriageway's own outline are the ones that say how high it is.
@@ -590,6 +590,17 @@ def tangled(found, group, near, gaps=True):
                 if (np.abs(a.rough - np.interp(s, b.s, b.rough))[d < 3] > APART).any():
                     out |= {i, j}
     return out
+
+
+def measured(p, step):
+    """Points along a surveyed line, `step` m apart, where its height is known: within
+    VERTEX m of one of its own vertices. Between two vertices far apart the survey says
+    nothing of the height: a straight chord over a crest is under the street."""
+    line = shapely.LineString(p)
+    at = shapely.line_locate_point(line, shapely.points(p[:, :2]))
+    s = np.minimum(np.arange(0, line.length + 1, step), line.length)
+    near = np.abs(s[:, None] - at[None]).min(1) <= VERTEX
+    return shapely.get_coordinates(shapely.line_interpolate_point(line, s[near]), include_z=True)
 
 
 def gentle(p, steepest):

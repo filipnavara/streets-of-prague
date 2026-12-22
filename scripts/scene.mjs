@@ -170,7 +170,8 @@ async function openGame({ show = false } = {}) {
   // --map <folder>: a map folder of a few tiles (the terrain-steps skill's window.py
   // --data) answers for the files it has, the dev server's map for the rest.
   if (args.map) {
-    const own = new Set(readdirSync(args.map, { recursive: true }).map(String));
+    // (Windows lists them with backslashes; a URL has slashes.)
+    const own = new Set(readdirSync(args.map, { recursive: true }).map((p) => String(p).replaceAll('\\', '/')));
     const file = (url) => decodeURIComponent(new URL(url).pathname).split('/data/')[1];
     await page.route((url) => own.has(file(url)), (route) => route.fulfill({ path: join(args.map, file(route.request().url())) }));
     console.error(`Map files from ${args.map}: ${own.size}`);

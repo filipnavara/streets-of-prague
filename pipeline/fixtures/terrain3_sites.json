@@ -178,5 +178,27 @@
    "OSM/w431095517>OSM/w431095300>OSM/w431095344>OSM/w431095356>OSM/w431095560": "path, north subway to the last platform",
    "OSM/w159313980": "lane on the platform"
   }
+ },
+ "italska": {
+  "about": "Italska and Helenska above the station, where a kerb is surveyed only at its ends over the crest",
+  "records": "station",
+  "solve": [
+   -2140,
+   2150,
+   -1840,
+   2450
+  ],
+  "output": [
+   [
+    -2050,
+    2240,
+    -1930,
+    2360
+   ]
+  ],
+  "start": [
+   50.080297,
+   14.438098
+  ]
  }
 }

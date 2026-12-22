@@ -197,6 +197,18 @@ class MadeUp(unittest.TestCase):
         r = solve_window(data, BOX, quiet)
         self.assertLess(np.abs(running(r, "OSM/street", [30, 60, 80]) - 200).max(), 0.05)
 
+    def test_a_kerb_surveyed_only_at_its_ends_does_not_flatten_a_crest(self):
+        """Two kerbs with a vertex at each end only, 100 m apart, over a street 0.5 m higher
+        in the middle: between them the survey has a chord, not a height."""
+        ring = np.array([[0, 46], [100, 46], [100, 54], [0, 54], [0, 46]], float)
+        kerb = lambda i, y: {"sort": "1", "id": i, "kind": "transport edge", "level": 0, "pts": np.array([[0, y, 200.0], [100, y, 200.0]])}
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        data = {"rails": [], "lines": [kerb("left", 54), kerb("right", 46)], "manifest": {}, "lidar": {"x0": 0, "y0": 0, "z": 200 + 0.5 * (1 - ((x - 50) / 50) ** 2)},
+                "areas": [{"kind": "road", "level": 0, "rings": [ring]}], "ways": [{"id": "OSM/street", "tags": {"highway": "residential"}, "pts": np.array([[0.0, 50], [100, 50]])}]}
+        r, faults = self.faults(data)
+        self.assertLess(abs(float(running(r, "OSM/street", 50)) - 200.5), 0.1)
+        self.assertEqual(faults, set())
+
     def test_too_little_room_is_shared_and_reported(self):
         r, faults = self.faults(crossing(upper=205.7))  # 5.7 m; 4.75 + 0.9 + 0.2 needed
         self.assertEqual(faults, set())

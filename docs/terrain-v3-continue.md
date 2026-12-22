@@ -45,7 +45,7 @@ The branch is `claude/terrain-v3-review-impl-0aa832`, on the `filipnavara/street
 
 The map is the one built from `codex/terrain-v2` at `e381af01`. A different V2 build works for solving, but then the V2 columns of the review can't be reproduced.
 
-If the machine runs Windows: none of this has been tried there. The interpreter is then `.venv/Scripts/python`.
+On Windows it runs, from the records alone (22 December). The interpreter is `.venv/Scripts/python`. Make the environment with `uv sync` in `pipeline/`, with `UV_PYTHON=3.13` and, in the desktop app's shells, `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` outside `%APPDATA%`. Run a script of your own with `PYTHONPATH=.`, and `PYTHONIOENCODING=utf-8` to print street names. The map on that machine was built on 2 December from `007be940`, before V2.
 
 ## Check the setup first
 
@@ -53,18 +53,18 @@ From `pipeline/`:
 
     .venv/bin/python test_terrain3_oracle.py
     .venv/bin/python test_terrain3_fit.py
-    .venv/bin/python test_terrain3_build.py        # 54 tests; a class name after it runs that class alone
+    .venv/bin/python test_terrain3_build.py        # 55 tests; a class name after it runs that class alone
     .venv/bin/python -m terrain3.build --site platforms
     .venv/bin/python -m terrain3.verify --site platforms     # must say: problems: none
     .venv/bin/python -m terrain3_compare.area --site station  # the 56 squares and the faults by kind
 
-Without the records the `Real` tests are skipped, so look at the count: a pass with skips says nothing of the real sites. The area run should give 19 clean squares, none refused, 52 faults on tracks, 1,539 on streets, 5,993 on footpaths and 56 on platform edges. If it doesn't, find out why before changing the solver.
+Without the records the `Real` tests are skipped, so look at the count: a pass with skips says nothing of the real sites. The area run should give 18 clean squares, 27 with none on streets or tracks, none refused, 52 faults on tracks, 1,302 on streets, 5,992 on footpaths and 56 on platform edges. (Before the vertex rule of [Streets at the station](terrain-v3-review.md#streets-at-the-station): 19, 28, 1,539 and 5,993; on Windows 5,994, because a few footpath faults lie exactly on a limit.) If it doesn't, find out why before changing the solver.
 
 To see a site in the game, see [Reproducing](terrain-v3-review.md#reproducing).
 
 ## Next
 
-1. **Streets at the station.** 28 of 56 squares still have a fault on a street or track. Take the squares with most faults, look for a shared cause, and write a test that fails first.
+1. **Streets at the station.** 29 of 56 squares still have a fault on a street or track, 1,302 street faults in all. The largest shared cause, kerbs surveyed only at their ends, is fixed. What is left is listed under [Streets at the station](terrain-v3-review.md#streets-at-the-station): kerb vertices above LiDAR, which needs the photo mesh to settle, Wilsonova's court, and a low roof over a service tunnel.
 2. **The edges of a solved box.** White wedges in the track bed, cut rails and sleepers, and the 56 clearance hits at the first site are all where solved ground meets V2.
 3. **What is drawn:** parapets, the pale strip on platform edges, the small gaps at the top of stairs, and trees and furniture standing at V2's heights.
 4. **Known disagreements:** the paths listed under [Still wrong or missing](terrain-v3-review.md#still-wrong-or-missing), and the floor of the subway under Wilsonova.
@@ -77,4 +77,5 @@ To see a site in the game, see [Reproducing](terrain-v3-review.md#reproducing).
 - An arrival proves little. V2 "arrives" on every subway walk, 6 m above the subway. Look at `offHeight` and `levels`.
 - Drives in reverse through Wilsonova vary from run to run. Repeat before calling a change a regression.
 - Judge an old and a new solver with the same checker, or the numbers mean nothing.
+- `scene.mjs --map` served nothing from the map folder on Windows until 22 December (backslashes). If a solved site looks like the plain map, check that `index.json` from the folder lists it as `solved`.
 - `photomesh.py` downloads textures it doesn't have. Pictures for this review fetched 27 of them (about 1 MB) that way without that being intended.
