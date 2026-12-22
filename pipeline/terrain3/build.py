@@ -281,6 +281,8 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     for c in blind:
         for w in c.sources:
             r.ledger[w] = f"UNRESOLVED: {c.unknown or 'too few heights on it'}"
+    # (Told, not solved: a blind track is still left out, its map way still "solved".)
+    r.blind = C.told(blind, out)
     for w in data["ways"]:
         if r.ledger.get(w["id"], "").startswith("UNRESOLVED") and shapely.LineString(w["pts"]).intersects(out.buffer(6)):
             raise Unresolved(f"{w['id']}: {r.ledger[w['id']]}")

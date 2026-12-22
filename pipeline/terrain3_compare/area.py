@@ -1,29 +1,47 @@
 """How the solver does over a whole area, a square at a time, each with its surroundings:
 
-    python -m terrain3_compare.area --site station
+    python -m terrain3_compare.area --site station [--records station-1130] [--json [DIR]]
 
 Per square: solved without faults, solved with (the checker's faults, by route), or refused, and
 why. Nothing is written over a map. Only the first of a square's refusals is told. At the end,
 the faults by kind of route. A fault is a sampled point, so long ones count many times.
+
+`--json` also writes a report per square (`report`: every route judged, with its fault
+clusters, none left out) to DIR/reports/, and DIR/summary.json with the totals and what they
+were run on. terrain3/spikes/census.py writes the same report per tile; terrain3_compare/diff.py
+compares two such sets.
 """
 import argparse
 import collections
+import datetime
+import hashlib
 import json
 import os
+import re
+import subprocess
+import tempfile
+import time
+import traceback
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
+import shapely
+from scipy.spatial import cKDTree
 
 from terrain3.build import restrict, solve_window
 from terrain3.corridors import Unresolved
 from terrain3.expect import judge
 from terrain3.fit import Infeasible
 from terrain3.oracle import Mesh
-from terrain3.sources import OUT, SITES, load
+from terrain3.sources import HERE, OUT, SITES, load
 
 AROUND = 90  # m
 FOOT = {"footway", "steps", "path", "pedestrian", "cycleway", "corridor"}
+KINDS = ("track", "street", "footpath", "platform edge")
+NEAR = 5.0  # m: faults of one route this near each other are one cluster
+NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
 
 
 @lru_cache(1)
@@ -32,19 +50,28 @@ def records(site):
 
 
 def square(job):
-    site, box = job
+    site, box, full = job
     out = [list(box)]
+    t0 = time.perf_counter()
     try:
         data = restrict(records(site), [box[0] - AROUND, box[1] - AROUND, box[2] + AROUND, box[3] + AROUND])
         r = solve_window(data, out, log=lambda *a: None)
     except (Unresolved, Infeasible) as e:
-        return box, "refused", str(e), {}
+        return box, "refused", str(e), {}, full and {"box": list(box), "status": "refused", "cls": type(e).__name__, "why": str(e)}
+    except Exception as e:
+        return box, "crashed", f"{type(e).__name__}: {e}", {}, full and {"box": list(box), "status": "crashed", "cls": type(e).__name__, "why": str(e), "where": traceback.format_exc()}
+    solved = time.perf_counter() - t0
     m = Mesh(r.mesh.t, r.mesh.owner)
-    found = [p for p in judge(data, out, m, m)["problems"] if p.mesh != "render"]
+    judged = judge(data, out, m, m)
+    found = [p for p in judged["problems"] if p.mesh != "render"]
     faults = collections.Counter(f"{p.route} {p.check}" for p in found)
     streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
     kinds = collections.Counter(kind(p.route, streets) for p in found)
-    return box, "faults" if faults else "clean", dict(faults.most_common(4)), kinds
+    rep = None
+    if full:
+        rep = {"box": list(box), **report(data, out, r, judged, found), "cost": {"solve s": round(solved, 1), "ms": r.ms}}
+        rep["bytes"] = size(r, data, out)
+    return box, "faults" if faults else "clean", dict(faults.most_common(4)), kinds, rep
 
 
 def kind(route, streets):
@@ -54,22 +81,180 @@ def kind(route, streets):
     return "track" if way is None else "footpath" if way in FOOT else "street"
 
 
+def value(p):
+    """The number a fault is measured by, from its words (None for "no floor at all")."""
+    n = NUMBER.findall(p.detail)
+    return float(n[0]) if n else None
+
+
+def clusters(faults):
+    """Faults of one route within NEAR of each other, chained: [[fault]]. Those with no place
+    are a cluster each."""
+    placed = [p for p in faults if len(p.at) >= 2]
+    out = [[p] for p in faults if len(p.at) < 2]
+    if not placed:
+        return out
+    xy = np.array([p.at[:2] for p in placed], float)
+    parent = list(range(len(placed)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a, b in cKDTree(xy).query_pairs(NEAR):
+        parent[root(a)] = root(b)
+    by = collections.defaultdict(list)
+    for i, p in enumerate(placed):
+        by[root(i)].append(p)
+    return list(by.values()) + out
+
+
+def worst(ps):
+    """The worst fault of a cluster: the least headroom if it is all clearance, otherwise the
+    largest number."""
+    told = [(p, value(p)) for p in ps if value(p) is not None]
+    if not told:
+        return ps[0], None
+    least = all(p.check == "clearance" for p in ps)
+    return max(told, key=lambda pv: -pv[1] if least else abs(pv[1]))
+
+
+def km(data, box):
+    """Kilometres of each kind of route inside the box."""
+    cell = shapely.box(*box)
+    out = collections.Counter()
+    for w in data["ways"]:
+        h = w["tags"].get("highway")
+        if h and len(w["pts"]) > 1:
+            out["footpath" if h in FOOT else "street"] += shapely.LineString(w["pts"][:, :2]).intersection(cell).length
+    for t in data["rails"]:
+        if len(t["pts"]) > 1:
+            out["track"] += shapely.LineString(t["pts"][:, :2]).intersection(cell).length
+    return {k: round(out[k] / 1000, 3) for k in ("track", "street", "footpath")}
+
+
+def report(data, output, r, judged, found):
+    """What the checker found in a solved window, route by route, uncapped:
+    {status, points, checks, clusters, km, per km, blind, features, blind corridors, problems}."""
+    streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
+    routes = judged["routes"]
+    by = collections.defaultdict(list)
+    for p in found:
+        by[p.route].append(p)
+    features, count = [], collections.Counter()
+    for rid in sorted(set(routes) | set(by)):
+        k = kind(rid, streets)
+        groups = []
+        for ps in clusters(by.get(rid, [])):
+            p, v = worst(ps)
+            xy = np.array([q.at[:2] for q in ps if len(q.at) >= 2], float)
+            groups.append({"checks": dict(collections.Counter(q.check for q in ps)), "n": len(ps), "worst": v, "detail": p.detail,
+                           "at": [round(float(c), 2) for c in p.at[:3]], "station": None if not np.isfinite(p.station) else round(float(p.station), 1),
+                           "span": round(float(np.ptp(xy, 0).max()) if len(xy) else 0.0, 1)})
+        count[k] += len(groups)
+        features.append({"route": rid, "kind": k, "mode": routes.get(rid, {}).get("mode"), "status": "faults" if groups else "clean",
+                         "length": routes.get(rid, {}).get("length"), "clusters": groups})
+    blind = [{"route": c[0], "kind": "track" if c[1] != "road" else "street", "mode": c[1], "status": "blind", "length": c[2], "inside": c[3], "why": c[4], "at": list(c[5:])}
+             for c in getattr(r, "blind", [])]
+    lengths = km(data, output[0]) if len(output) == 1 else {}
+    box = shapely.union_all([shapely.box(*b) for b in output])
+    told = [b for b in blind if b["inside"] > 0]
+    return {
+        "status": "faults" if found else "clean",
+        "points": dict(collections.Counter(kind(p.route, streets) for p in found)),
+        "checks": dict(collections.Counter(f"{kind(p.route, streets)} {p.check}" for p in found)),
+        "clusters": {k: count[k] for k in KINDS if count[k]},
+        "km": lengths,
+        "per km": {k: round(count[k] / lengths[k], 2) for k in lengths if lengths[k] > 0},
+        "blind": {"corridors": len(told), "m": round(sum(b["inside"] for b in told), 1), "around": len(blind) - len(told)},
+        "features": features + blind,
+        "problems": [[p.route, kind(p.route, streets), p.check, *[round(float(c), 2) for c in p.at[:3]], value(p), p.detail, p.mesh] for p in found],
+        "triangles": int(len(r.mesh.t)),
+        "area m2": round(box.area),
+    }
+
+
+def size(r, data, output):
+    """Bytes of the payload the solved window would write, by the built map's tiles."""
+    from terrain3 import payload
+    from terrain3.spikes.records import MAP
+    index = json.loads((MAP / "index.json").read_text(encoding="utf-8"))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            sizes, _ = payload.write(Path(tmp), r, data, output, index["tile"], index)
+        return sum(sizes.values())
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+
+
+def stamp(inputs):
+    """What a set of reports was run on: the commit, a hash of what isn't committed, the inputs'
+    hashes and a hash of the solver's and checker's code."""
+    git = lambda *a: subprocess.run(["git", *a], cwd=HERE, capture_output=True, text=True, encoding="utf-8").stdout
+    sha = lambda b: hashlib.sha1(b).hexdigest()[:12]
+    code = hashlib.sha1()
+    for f in sorted((HERE / "terrain3").rglob("*.py")) + [Path(__file__)]:
+        code.update(f.read_bytes())
+    dirty = git("status", "--porcelain") + git("diff", "HEAD")
+    return {"commit": git("rev-parse", "HEAD").strip(), "dirty": sha(dirty.encode()) if dirty else None, "code": code.hexdigest()[:12],
+            "inputs": {Path(p).name: sha(Path(p).read_bytes()) for p in inputs}, "when": datetime.datetime.now().isoformat(timespec="seconds")}
+
+
+def totals(reps):
+    """Clusters and kilometres by kind over a set of reports, and clusters per km."""
+    n, length = collections.Counter(), collections.Counter()
+    for rep in reps:
+        if rep.get("status") in ("clean", "faults"):
+            n.update(rep["clusters"])
+            length.update(rep["km"])
+    return {"clusters": dict(n), "km": {k: round(v, 3) for k, v in length.items()},
+            "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0}}
+
+
+def write(folder, units, extra):
+    """`units`: {name: report}. Writes folder/reports/<name>.json and folder/summary.json."""
+    (folder / "reports").mkdir(parents=True, exist_ok=True)
+    for name, rep in units.items():
+        (folder / "reports" / f"{name}.json").write_text(json.dumps({"unit": name, **rep}, ensure_ascii=False), encoding="utf-8")
+    reps = list(units.values())
+    blind = collections.Counter()
+    for rep in reps:
+        blind.update(rep.get("blind", {}))
+    summary = {**extra, "units": len(reps), "status": dict(collections.Counter(rep["status"] for rep in reps)),
+               "points": dict(sum((collections.Counter(rep.get("points", {})) for rep in reps), collections.Counter())),
+               **totals(reps), "blind": {k: round(v, 1) for k, v in blind.items()},
+               "by unit": {name: {"status": rep["status"], "clusters": rep.get("clusters", {}), "points": rep.get("points", {})} for name, rep in units.items()}}
+    (folder / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
+    return summary
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--site", default="station")
     ap.add_argument("--records", help="records of another name in .cache/terrain3 (default: the site's)")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
+    ap.add_argument("--json", nargs="?", const="", help="write the reports to this folder (default .cache/terrain3/reports/<records>)")
     a = ap.parse_args()
     x0, y0, x1, y1, size = json.loads(SITES.read_text(encoding="utf-8"))[a.site]["area"]
-    jobs = [(a.records or a.site, (x, y, x + size, y + size)) for y in np.arange(y0, y1, size).tolist() for x in np.arange(x0, x1, size).tolist()]
-    count, kinds, sound = collections.Counter(), collections.Counter(), 0
+    name = a.records or a.site
+    full = a.json is not None
+    jobs = [(name, (x, y, x + size, y + size), full) for y in np.arange(y0, y1, size).tolist() for x in np.arange(x0, x1, size).tolist()]
+    count, kinds, sound, units = collections.Counter(), collections.Counter(), 0, {}
     with ProcessPoolExecutor(a.jobs) as ex:
-        for box, what, why, by in ex.map(square, jobs):
+        for box, what, why, by, rep in ex.map(square, jobs):
             count[what] += 1
             kinds.update(by)
-            sound += what != "refused" and not (by.get("street") or by.get("track"))
+            sound += what not in ("refused", "crashed") and not (by.get("street") or by.get("track"))
             print(box[:2], what, why or "")
+            if full:
+                units[f"{box[0]:g}_{box[1]:g}"] = {"stratum": a.site, **rep}
     print(dict(count), "faults by kind:", dict(kinds), "squares with none on streets or tracks:", sound)
+    if full:
+        folder = Path(a.json) if a.json else OUT / "reports" / name
+        summary = write(folder, units, {"site": a.site, "records": name, "printed": {"squares": dict(count), "faults by kind": dict(kinds), "none on streets or tracks": sound},
+                                        "run": stamp([OUT / f"{name}.json.gz"])})
+        print("clusters:", summary["clusters"], "per km:", summary["per km"], "blind:", summary["blind"], "->", folder)
 
 
 if __name__ == "__main__":

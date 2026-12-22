@@ -3,10 +3,13 @@ the whole map, for the classes of refusal and crash, the cost and size of a tile
 faults per km by kind.
 
     python -m terrain3.spikes.census sample        # fixtures/terrain3_spikes.json["census"]
-    python -m terrain3.spikes.census run [--jobs 20] [--only 60_62,...]
+    python -m terrain3.spikes.census run --out NAME [--jobs 20] [--only 60_62,...]
 
 The sample is stratified from features of the built map (V1) and the survey store: they
-choose tiles, never heights. Results: one line per tile in .cache/terrain3/census/out.jsonl.
+choose tiles, never heights. Results: one line per tile in .cache/terrain3/census/NAME/out.jsonl,
+its faults uncapped, and a report per tile as terrain3_compare/area.py writes them
+(NAME/reports/, NAME/summary.json). The first run's out.jsonl, its fault lists capped at
+200, stays where it was, in .cache/terrain3/census/.
 """
 import argparse
 import collections
@@ -22,6 +25,8 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+
+from terrain3_compare import area
 
 from .. import sources as S
 from . import records as R
@@ -158,11 +163,14 @@ def one(job):
         return rec
     try:
         m = Mesh(r.mesh.t, r.mesh.owner)
-        found = [p for p in judge(data, [tile], m, m)["problems"] if p.mesh != "render"]
+        judged = judge(data, [tile], m, m)
+        found = [p for p in judged["problems"] if p.mesh != "render"]
         streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
         rec["faults"] = dict(collections.Counter(kind(p.route, streets) for p in found))
         rec["checks"] = dict(collections.Counter(f"{kind(p.route, streets)} {p.check}" for p in found))
-        rec["fault list"] = [[p.route, p.check, *map(lambda v: round(float(v), 2), p.at[:3])] for p in found][:200] if found and hasattr(found[0], "at") else [str(p)[:160] for p in found[:200]]
+        rec["fault list"] = [[p.route, p.check, *map(lambda v: round(float(v), 2), p.at[:3])] for p in found]
+        rep = area.report(data, [tile], r, judged, found)
+        rec["clusters"], rec["blind"] = rep["clusters"], rep["blind"]
         cell = shapely.box(*tile)
         rec["km"] = {k: round(sum(shapely.LineString(w["pts"][:, :2]).intersection(cell).length for w in data["ways"]
                                   if len(w["pts"]) > 1 and (w["tags"].get("highway") in FOOT) == (k == "footpath") and "highway" in w["tags"]) / 1000, 3)
@@ -172,17 +180,19 @@ def one(job):
         rec["bytes"] = sizes.get(key)
         rec["triangles"] = int(len(t))
         rec["status"] = "faults" if found else "clean"
+        rec["report"] = {**rep, "stratum": stratum, "box": tile, "cost": {"read s": rec["read s"], "solve s": rec["solve s"], "ms": r.ms}, "bytes": rec["bytes"]}
     except Exception as e:
         rec.update(status="crash after solve", cls=type(e).__name__, why=str(e)[:400], where=traceback.format_exc()[-1500:])
     rec["total s"] = round(time.perf_counter() - t0, 1)
     return rec
 
 
-def run(jobs, only=None):
+def run(jobs, only=None, name=None):
     tiles = json.loads(FIXTURE.read_text(encoding="utf-8"))["census"]["tiles"]
     todo = [(k, s) for s, ks in tiles.items() for k in ks if not only or k in only]
-    OUT.mkdir(parents=True, exist_ok=True)
-    out = OUT / "out.jsonl"
+    folder = OUT / name if name else OUT
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / "out.jsonl"
     done = {json.loads(l)["tile"] for l in out.read_text(encoding="utf-8").splitlines()} if out.exists() and not only else set()
     todo = [x for x in todo if x[0] not in done]
     index = json.loads((MAP / "index.json").read_text(encoding="utf-8"))
@@ -199,9 +209,30 @@ def run(jobs, only=None):
                 rec = fu.result()
             except Exception as e:  # (a worker that died)
                 rec = {"tile": futs[fu], "status": "crash", "cls": type(e).__name__, "why": str(e)[:400]}
+            rep = rec.pop("report", None)
+            if name:
+                # (A tile that didn't solve is told as the area's squares are: refused or crashed.)
+                rep = rep or {"stratum": rec.get("stratum"), "status": "refused" if rec["status"] == "refused" else "crashed",
+                              **{k: rec[k] for k in ("cls", "why", "where") if k in rec}}
+                (folder / "reports").mkdir(exist_ok=True)
+                (folder / "reports" / f"{rec['tile']}.json").write_text(json.dumps({"unit": rec["tile"], **rep}, ensure_ascii=False), encoding="utf-8")
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
             print(n, rec["tile"], rec["status"], rec.get("cls", ""), rec.get("total s", ""), flush=True)
+    if name:
+        summarise(folder)
+
+
+def summarise(folder):
+    """folder/summary.json from every report in folder/reports, by stratum too."""
+    units = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted((folder / "reports").glob("*.json"))}
+    units = {k: {x: y for x, y in v.items() if x != "unit"} for k, v in units.items()}
+    strata = collections.defaultdict(list)
+    for v in units.values():
+        strata[v.get("stratum")].append(v)
+    s = area.write(folder, units, {"census": str(FIXTURE.name), "run": area.stamp([]),
+                                    "by stratum": {k: {"tiles": len(v), "status": dict(collections.Counter(x["status"] for x in v)), **area.totals(v)} for k, v in sorted(strata.items())}})
+    print(s["status"], "clusters:", s["clusters"], "per km:", s["per km"], "blind:", s["blind"])
 
 
 if __name__ == "__main__":
@@ -209,8 +240,11 @@ if __name__ == "__main__":
     ap.add_argument("what", choices=["sample", "run"])
     ap.add_argument("--jobs", type=int, default=20)
     ap.add_argument("--only")
+    ap.add_argument("--out", help="the run's folder in .cache/terrain3/census/, with a report per tile (needed for run)")
     a = ap.parse_args()
     if a.what == "sample":
         sample()
+    elif not a.out:
+        ap.error("run needs --out NAME")
     else:
-        run(a.jobs, set(a.only.split(",")) if a.only else None)
+        run(a.jobs, set(a.only.split(",")) if a.only else None, a.out)

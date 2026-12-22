@@ -529,6 +529,13 @@ def observe(found, data, lidar, areas):
     return blind
 
 
+def told(blind, out):
+    """What `observe` took out, for the reports: [(id, mode, metres, metres in `out`, why, x, y)].
+    A blind road in `out` refuses its window; a blind track is left out without a word."""
+    return [(c.id, c.mode, round(c.line.length, 1), round(c.line.intersection(out).length, 1), c.unknown or "too few heights on it",
+             *(round(v, 1) for v in c.line.interpolate(0.5, normalized=True).coords[0][:2])) for c in blind]
+
+
 def untold(c, s):
     """Infinity where a corridor's height is from trace.py, which has read the edges itself."""
     if c.traced is None:

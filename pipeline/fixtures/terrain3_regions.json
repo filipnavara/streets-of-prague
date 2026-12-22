@@ -1,0 +1,149 @@
+{
+ "about": "The test regions of docs/terrain-v3-city.md (\"Test regions\"): development blocks, never shipped as drawn. Tiles are targets in the built map's grid (i_j, as public/data/<map>/index.json and fixtures/terrain3_spikes.json); the scheduler adds the closure, and a region's rim is left out of its metrics. Ranges are inclusive: [i0, i1, j0, j1].",
+ "grid": {
+  "map": "praha_now",
+  "built": "2026-12-02T23:14:28Z",
+  "tile": 250.0,
+  "origin": [17313.84, 13069.33]
+ },
+ "regions": {
+  "R1": {
+   "name": "Station",
+   "purpose": "the 56 squares, Wilsonova (60_62), platforms, Seifertova, Italská, Vinohrady tunnels, Florenc edge, Wilsonova's court",
+   "ranges": [
+    [58, 65, 59, 66]
+   ],
+   "tiles": ["58_59", "59_59", "60_59", "61_59", "62_59", "63_59", "64_59", "65_59", "58_60", "59_60", "60_60", "61_60", "62_60", "63_60", "64_60", "65_60", "58_61", "59_61", "60_61", "61_61", "62_61", "63_61", "64_61", "65_61", "58_62", "59_62", "60_62", "61_62", "62_62", "63_62", "64_62", "65_62", "58_63", "59_63", "60_63", "61_63", "62_63", "63_63", "64_63", "65_63", "58_64", "59_64", "60_64", "61_64", "62_64", "63_64", "64_64", "65_64", "58_65", "59_65", "60_65", "61_65", "62_65", "63_65", "64_65", "65_65", "58_66", "59_66", "60_66", "61_66", "62_66", "63_66", "64_66", "65_66"]
+  },
+  "R2": {
+   "name": "River",
+   "purpose": "Smíchov crossing (53_55), Výtoň rail bridge (54_55), turning stair (53_56), Rašínovo nábřeží and the Palackého pit (54_58), náplavka, Dětský ostrov (52-53 × 59-61), the weir at 50.0745",
+   "ranges": [
+    [52, 55, 54, 61]
+   ],
+   "tiles": ["52_54", "53_54", "54_54", "55_54", "52_55", "53_55", "54_55", "55_55", "52_56", "53_56", "54_56", "55_56", "52_57", "53_57", "54_57", "55_57", "52_58", "53_58", "54_58", "55_58", "52_59", "53_59", "54_59", "55_59", "52_60", "53_60", "54_60", "55_60", "52_61", "53_61", "54_61", "55_61"]
+  },
+  "R3": {
+   "name": "Nusle-Vyšehrad",
+   "purpose": "Nuselský most (59_53 to 59_56, about 40 m over the valley, metro in the girder), Vyšehrad ramparts (59_53), Z16 (59_56), Na Veselí under 5. května (61_49, 61_50, 62_50 to 62_52)",
+   "ranges": [
+    [57, 62, 49, 57]
+   ],
+   "tiles": ["57_49", "58_49", "59_49", "60_49", "61_49", "62_49", "57_50", "58_50", "59_50", "60_50", "61_50", "62_50", "57_51", "58_51", "59_51", "60_51", "61_51", "62_51", "57_52", "58_52", "59_52", "60_52", "61_52", "62_52", "57_53", "58_53", "59_53", "60_53", "61_53", "62_53", "57_54", "58_54", "59_54", "60_54", "61_54", "62_54", "57_55", "58_55", "59_55", "60_55", "61_55", "62_55", "57_56", "58_56", "59_56", "60_56", "61_56", "62_56", "57_57", "58_57", "59_57", "60_57", "61_57", "62_57"]
+  },
+  "R4": {
+   "name": "Malá Strana",
+   "purpose": "Thunovská (51_65), Chotkova hairpin (52_66), Old Castle Stairs, courtyard passages",
+   "ranges": [
+    [50, 53, 64, 67]
+   ],
+   "tiles": ["50_64", "51_64", "52_64", "53_64", "50_65", "51_65", "52_65", "53_65", "50_66", "51_66", "52_66", "53_66", "50_67", "51_67", "52_67", "53_67"]
+  },
+  "R5": {
+   "name": "Radlická-Strahov",
+   "purpose": "Radlická fork, Kartouzská ramp (50_57), Mozartova, Strahov south portals",
+   "ranges": [
+    [48, 51, 55, 58]
+   ],
+   "tiles": ["48_55", "49_55", "50_55", "51_55", "48_56", "49_56", "50_56", "51_56", "48_57", "49_57", "50_57", "51_57", "48_58", "49_58", "50_58", "51_58"]
+  },
+  "R6": {
+   "name": "Karlín-Štvanice",
+   "purpose": "Negrelli viaduct (62_65 to 62_69), Florenc (63_65), Karlín turnout (62_65), Hlávkův most over Štvanice (61_67 to 61_69)",
+   "ranges": [
+    [61, 64, 65, 69]
+   ],
+   "tiles": ["61_65", "62_65", "63_65", "64_65", "61_66", "62_66", "63_66", "64_66", "61_67", "62_67", "63_67", "64_67", "61_68", "62_68", "63_68", "64_68", "61_69", "62_69", "63_69", "64_69"]
+  },
+  "R7": {
+   "name": "Libeň-Vysočany",
+   "purpose": "the railway cutting site (73_72), Balabenka (74_71), Vysočany cutting",
+   "ranges": [
+    [72, 75, 70, 73]
+   ],
+   "tiles": ["72_70", "73_70", "74_70", "75_70", "72_71", "73_71", "74_71", "75_71", "72_72", "73_72", "74_72", "75_72", "72_73", "73_73", "74_73", "75_73"]
+  },
+  "R8": {
+   "name": "Malešice",
+   "purpose": "yard under the Štěrboholská flyover (82_53), the 9.5 m tile-level history",
+   "ranges": [
+    [81, 83, 52, 54]
+   ],
+   "tiles": ["81_52", "82_52", "83_52", "81_53", "82_53", "83_53", "81_54", "82_54", "83_54"]
+  },
+  "R9": {
+   "name": "Survey edge",
+   "purpose": "conditional on U14 (DMR 5G for the straddling tiles). With it: the D10 north-east of Satalice (118_85, 31 % LiDAR) and 7_63. Without it: a coverage-edge boundary chosen by terrain3/regions.py, testing skirts",
+   "with DMR 5G": {
+    "ranges": [
+     [117, 119, 84, 86],
+     [6, 8, 62, 64]
+    ],
+    "tiles": ["117_84", "118_84", "119_84", "117_85", "118_85", "119_85", "117_86", "118_86", "119_86", "6_62", "7_62", "8_62", "6_63", "7_63", "8_63", "6_64", "7_64", "8_64"]
+   },
+   "without": {
+    "tiles": null,
+    "chosen by": "terrain3/regions.py"
+   },
+   "tiles": null
+  },
+  "R10": {
+   "name": "Control",
+   "purpose": "Jižní Město: size and cost of a plain housing estate",
+   "ranges": [
+    [86, 88, 38, 40]
+   ],
+   "tiles": ["86_38", "87_38", "88_38", "86_39", "87_39", "88_39", "86_40", "87_40", "88_40"]
+  },
+  "R11": {
+   "name": "Troja-Bubeneč-Holešovice",
+   "purpose": "Blanka ends, the Bubenečský tunnel ramp (59_76), Bubny (61_71), the Holešovice bridge (61_74)",
+   "ranges": [
+    [58, 61, 71, 78]
+   ],
+   "tiles": ["58_71", "59_71", "60_71", "61_71", "58_72", "59_72", "60_72", "61_72", "58_73", "59_73", "60_73", "61_73", "58_74", "59_74", "60_74", "61_74", "58_75", "59_75", "60_75", "61_75", "58_76", "59_76", "60_76", "61_76", "58_77", "59_77", "60_77", "61_77", "58_78", "59_78", "60_78", "61_78"]
+  },
+  "R12": {
+   "name": "Southern flyovers",
+   "purpose": "5. května over Ryšavého (73_43, 75_42) and Jižní spojka (67_42): upper lanes that leave before the deck",
+   "ranges": [
+    [72, 76, 41, 44],
+    [66, 68, 41, 43]
+   ],
+   "tiles": ["72_41", "73_41", "74_41", "75_41", "76_41", "72_42", "73_42", "74_42", "75_42", "76_42", "72_43", "73_43", "74_43", "75_43", "76_43", "72_44", "73_44", "74_44", "75_44", "76_44", "66_41", "67_41", "68_41", "66_42", "67_42", "68_42", "66_43", "67_43", "68_43"]
+  },
+  "R13": {
+   "name": "Barrandov",
+   "purpose": "Barrandovský most and the Barrandov tram ramp (52_41 to 52_45)",
+   "ranges": [
+    [51, 53, 41, 45]
+   ],
+   "tiles": ["51_41", "52_41", "53_41", "51_42", "52_42", "53_42", "51_43", "52_43", "53_43", "51_44", "52_44", "53_44", "51_45", "52_45", "53_45"]
+  },
+  "R14": {
+   "name": "Brusnice",
+   "purpose": "Blanka west, where tunnel faces cross streets (45_65)",
+   "ranges": [
+    [44, 46, 64, 66]
+   ],
+   "tiles": ["44_64", "45_64", "46_64", "44_65", "45_65", "46_65", "44_66", "45_66", "46_66"]
+  },
+  "R15": {
+   "name": "Old Town embankment",
+   "purpose": "Staroměstská náplavka (56_67), the known one-tile wall seam",
+   "ranges": [
+    [55, 57, 66, 68]
+   ],
+   "tiles": ["55_66", "56_66", "57_66", "55_67", "56_67", "57_67", "55_68", "56_68", "57_68"]
+  },
+  "R16": {
+   "name": "Výstavní",
+   "purpose": "the sealed-portal class (the continuation notes' Next 5)",
+   "ranges": [
+    [88, 90, 40, 42]
+   ],
+   "tiles": ["88_40", "89_40", "90_40", "88_41", "89_41", "90_41", "88_42", "89_42", "90_42"],
+   "located": "3 × 3 round 89_41: the only mapped passage near Výstavní in the built map (a 10 m service passage at 89_41). Not yet checked against OSM's portal or imagery: unverified"
+  }
+ }
+}
