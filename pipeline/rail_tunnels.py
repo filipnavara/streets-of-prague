@@ -53,7 +53,7 @@ def _opl(path):
                           check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
-def parse(opl, kind="rail"):
+def parse(opl, kind="rail", retained=()):
     """The requested railway ways in an OPL dump: ({node: (lon, lat)}, [(way id, tags, nodes)])."""
     nodes, ways = {}, []
     for line in opl.splitlines():
@@ -63,7 +63,7 @@ def parse(opl, kind="rail"):
             nodes[int(head[1:])] = (float(f["x"]), float(f["y"]))
         elif head[0] == "w":
             tags = dict(t.split("=", 1) for t in f.get("T", "").split(",") if "=" in t)
-            if tags.get("railway") != kind:
+            if tags.get("railway") != kind and not (kind == "rail" and int(head[1:]) in retained):
                 continue
             ways.append((int(head[1:]), tags, [int(n[1:]) for n in f.get("N", "").split(",") if n]))
     return nodes, ways
@@ -136,7 +136,7 @@ def load(crs, bbox=None, bridges=False, kind="rail"):
     import di_tracks
     if not di_tracks.SOURCE.exists():
         return ([], []) if bridges else []
-    nodes, ways = parse(_opl(di_tracks.SOURCE), kind)
+    nodes, ways = parse(_opl(di_tracks.SOURCE), kind, di_tracks.retained() if kind == "rail" else ())
     to_local = Transformer.from_crs(4326, crs, always_xy=True).transform
     moves = di_tracks.moved()
     tunnels = tunnel_ways(nodes, ways, to_local, bbox, moves)

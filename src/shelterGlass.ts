@@ -15,7 +15,7 @@ const GIVE = 0.08; // the share of the car's speed into it the glass takes
 const PAD = 0.45; // m round the outline its grid cells reach
 const KEEP = 0.3; // m round a post or the light box whose cells stay solid
 
-interface Pane { tile: string; sh: Shelter; grid: Grid; cells: number[]; broken: boolean }
+interface Pane { tile: string; sh: Shelter; z?: number; grid: Grid; cells: number[]; broken: boolean }
 // A shelter's glass shattered: where (game metres), how fast the car was going, how many crumbs.
 export interface Shatter { x: number; y: number; vx: number; vy: number; n: number }
 
@@ -29,7 +29,7 @@ class ShelterGlass {
   // lines, and its collision grid. (A shelter stands on the ground: the grid is the
   // ground's, and a car on a bridge above doesn't meet it.)
   addTile(tile: string, t: { buildings: { kind: string; h: number; rings: Point2[][]; shelter?: 1 }[]; rails?: { kind: string; pts: Point2[] }[]; drive?: { pts: Point2[]; width: number }[] },
-    grid: Grid) {
+    grid: Grid, ground?: (x: number, y: number) => number) {
     this.removeTile(tile);
     const lines = stopLines(t), marked = t.buildings.some((b) => b.shelter), list: Pane[] = [];
     for (const b of t.buildings) {
@@ -46,7 +46,7 @@ class ShelterGlass {
         if (keep.some((p) => Math.abs((x - p.x) * p.c + (y - p.y) * p.s) < p.a / 2 + KEEP && Math.abs(-(x - p.x) * p.s + (y - p.y) * p.c) < p.b / 2 + KEEP)) continue;
         cells.add(i);
       }
-      if (cells.size) list.push({ tile, sh, grid, cells: [...cells], broken: false });
+      if (cells.size) list.push({ tile, sh, z: ground?.(sh.x, sh.y), grid, cells: [...cells], broken: false });
     }
     if (list.length) this.byTile.set(tile, list);
   }
@@ -71,6 +71,9 @@ class ShelterGlass {
       const sh = p.sh;
       if (p.broken || Math.abs(sh.x - car.x) > sh.length + 6 || Math.abs(sh.y - car.y) > sh.length + 6) continue;
       if (car.overboard || (car.level ?? 0) > 0) continue;
+      // The stop can sit above a tunnel. As for posts, test the actual
+      // separation, since the tunnel and street meet at the mouth.
+      if (p.z !== undefined && car.gz !== undefined && Math.abs(car.gz - p.z) > 2.5) continue;
       const n = touch(car.x, car.y, c, s, L, W, sh);
       if (!n) continue;
       const vn = car.vx * n[0] + car.vy * n[1];

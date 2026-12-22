@@ -360,8 +360,18 @@ export class Crowd {
   // street or a bridge; never into a wall or a fence. It leaves the room they have
   // across their side in lo, hi and which side that is in `sign`.
   lane(p: Pedestrian, s = p.s) {
-    const e = p.e, m = this.sides(e);
+    const e = p.e;
     this.sign = p.side;
+    // On a surveyed bridge the ground raster describes the *lower*
+    // street, its traffic and fences. Keep between the outer lane and
+    // the parapet on the actual span, even before the raster is ready.
+    if (e.side && e.deckMargin && e.level && e.level > 0) {
+      this.pave = true;
+      this.lo = e.width / 2 + .4;
+      this.hi = Math.max(this.lo, e.deckMargin - .65);
+      return this.sign * (this.lo + p.lane * (this.hi - this.lo));
+    }
+    const m = this.sides(e);
     // (A street in walls all along: its tile's walls not come yet, as good as unknown.)
     if (!m || (e.side && m.inside >= 1)) {
       this.pave = false;
@@ -479,7 +489,7 @@ export class Crowd {
     for (const ahead of [1, 1.6, 2.2]) {
       p.s = clamp(s + (p.fwd ? ahead : -ahead), 0, p.e.path.length);
       const q = this.spot(p);
-      if (!this.blocked(q.x, q.y)) { p.x = q.x; p.y = q.y; return; }
+      if (!this.blocked(q.x, q.y, 0, p.gz)) { p.x = q.x; p.y = q.y; return; }
     }
     p.s = s;
     p.pause = 1 + this.r() * 1.5;
@@ -497,16 +507,16 @@ export class Crowd {
       // Never from open ground into a wall, a building or a fence (from inside one, out
       // of it). Cutting a corner: back onto the path where they'd be without the
       // shortcut, briskly; failing that, along the wall, or they stand.
-      if (this.blocked(nx, ny) && !this.blocked(p.x, p.y)) {
+      if (this.blocked(nx, ny, 0, p.gz) && !this.blocked(p.x, p.y, 0, p.gz)) {
         const on = this.spot(p), bx = on.x - p.x, by = on.y - p.y, bd = Math.hypot(bx, by) || 1;
         const k = Math.min(1, Math.max(step, p.speed * dt * 2) / bd);
         nx = p.x + bx * k;
         ny = p.y + by * k;
-        if (this.blocked(nx, ny)) {
+        if (this.blocked(nx, ny, 0, p.gz)) {
           nx = p.x + (dx / d) * step;
           ny = p.y + (dy / d) * step;
-          if (!this.blocked(nx, p.y)) ny = p.y;
-          else if (!this.blocked(p.x, ny)) nx = p.x;
+          if (!this.blocked(nx, p.y, 0, p.gz)) ny = p.y;
+          else if (!this.blocked(p.x, ny, 0, p.gz)) nx = p.x;
           else { nx = p.x; ny = p.y; }
         }
         moved = Math.hypot(nx - p.x, ny - p.y);
@@ -722,7 +732,9 @@ export class Crowd {
   }
 
   // A wall, a building or a fence (one they can't jump, `up` m off the ground).
-  blocked(x: number, y: number, up = 0) { return this.grid.at(x, y) !== 0 || fences.blocks(x, y, 0.15, up); }
+  blocked(x: number, y: number, up = 0, ground?: number) {
+    return this.grid.at(x, y) !== 0 || fences.blocks(x, y, 0.15, up, ground);
+  }
 
   // Someone steps out of a car (a driver who's just been pulled out, say), looking
   // like `look` if given (the rider of a bike you've taken).
@@ -1017,6 +1029,7 @@ export function nearestWalkable(grid: WalkGrid, x: number, y: number, maxR = 60)
 // { h, mag } (the touch stick) you turn to face h and walk that way instead; a full
 // push runs.
 export class Walker {
+  readonly onFoot = true;
   grid: WalkGrid;
   x: number; y: number; h: number; z: number; speed: number; down: number;
   vx: number; vy: number;

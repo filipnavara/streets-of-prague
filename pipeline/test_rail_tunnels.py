@@ -25,6 +25,14 @@ def way(wid, pts, grade=(True, True), nodes=None):
 
 
 class ParseTests(unittest.TestCase):
+    def test_retained_rail_bridge_is_part_of_the_same_deck_survey(self):
+        source = "n1 x14.4 y50.1\nn2 x14.41 y50.1\nw4 Trailway=disused,bridge=viaduct Nn1,n2"
+        self.assertFalse(rail_tunnels.parse(source)[1])
+        self.assertFalse(rail_tunnels.parse(source, "tram", {4})[1])
+        nodes, ways = rail_tunnels.parse(source, retained={4})
+        bridge, = rail_tunnels.bridge_lines(nodes, ways, lambda x, y: (x, y))
+        self.assertEqual(list(bridge.coords), [(14.4, 50.1), (14.41, 50.1)])
+
     OPL = "\n".join([
         "n1 x14.48 y50.10", "n2 x14.48 y50.101", "n3 x14.48 y50.102", "n4 x14.48 y50.103",
         "w10 Trailway=rail,tunnel=yes,layer=-1,name=Tunel%20%I Nn2,n3",

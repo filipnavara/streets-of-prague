@@ -34,6 +34,16 @@ class BarrierLevelTests(unittest.TestCase):
     def test_a_barrier_along_the_street_under_the_bridge_stays_on_the_ground(self):
         self.assertEqual(self.levels([{"kind": "guard_rail", "pts": [[54, -30], [54, 30]]}]), [(None, 60)])
 
+    def test_surveyed_level_applies_to_a_whole_untagged_edge(self):
+        # A deck spanning a complete edge has a single level. Its median
+        # barrier continues over the lower road, whose barrier stays below.
+        roads = [dict(e, bridge=False) for e in self.EDGES]
+        rails = [{"kind": "guard_rail", "pts": [[0, 0], [120, 0]]},
+                 {"kind": "guard_rail", "pts": [[54, -30], [54, 30]]}]
+        result = barrier_levels.on_levels(rails, roads)
+        self.assertEqual([(r.get("level"), round(LineString(r["pts"]).length)) for r in result],
+                         [(None, 40), (1, 40), (None, 40), (None, 60)])
+
     def test_a_barrier_away_from_the_deck_and_other_fences_are_left_alone(self):
         fence = {"kind": "fence", "pts": [[40, 0], [80, 0]]}
         far = {"kind": "guard_rail", "pts": [[40, 30], [80, 30]]}

@@ -63,7 +63,7 @@ class CitySurvey(unittest.TestCase):
         with patch.object(survey.ph, "NODES", self.root):
             with self.assertRaises(FileNotFoundError):
                 requests.references(self.map, True)
-            (self.root / "nodes_root").write_text(json.dumps(root))
+            (self.root / "nodes_root").write_text(json.dumps(root), encoding="utf-8")
             with self.assertRaises(FileNotFoundError):
                 requests.pieces(self.map, True)
             (self.root / "nodes_near_geometries_0").touch()

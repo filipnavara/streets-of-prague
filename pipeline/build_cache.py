@@ -96,7 +96,7 @@ def key(value):
 PIPELINE = Path(__file__).resolve().parent
 OSM = {"build_tiles.py": (), "osm_area.py": (), "roofs.py": (), "sports.py": (),
        "layers.py": ("FORMAT", "chunk_tiles", "tile_box", "dumps", "write", "chunk_path")}
-SURVEY = {"dtm.py": (), "di_tracks.py": (), "survey_skip.json": (), "kerbs.py": (), "lanes.py": (), "worn_paths.py": ()}
+SURVEY = {"dtm.py": (), "di_tracks.py": (), "rail_alignment.py": (), "survey_skip.json": (), "kerbs.py": (), "lanes.py": (), "worn_paths.py": ()}
 IPR_OUTPUT = {"layers.py": ("FORMAT", "tiles", "write_layer", "begin_layer", "write_bin", "remove_bin")}
 PROJECTION = ("krovak_to_local",)
 # The layers whose code is keyed without comments, docstrings and layout (code_key; with
@@ -118,7 +118,7 @@ CODE = {
                 "ipr_buildings.py": (*PROJECTION, "sheet_names", "search", "CACHE"),
                 "osm_area.py": ("AREAS", "OUT", "_polys", "_rings"),
                 "dtm_heights.py": (), "dense_walls.py": (), "dtm_structures.py": (), "step_lines.py": (), "dtm.py": ("CACHE", "PACKAGES", "_wkb"),
-                "structures.py": ("build", "solve", "pads", "pad_streets", "plaza_surfaces"), "elevated.py": (), "road_height_sources.py": ("dsm_sampler",), "rail_tunnels.py": (), "rail_grade.py": (), "di_tracks.py": ("SOURCE", "MOVES", "key", "moved"), "dmr5g.py": (), "ipr_lidar.py": (),
+                "structures.py": ("build", "solve", "pads", "pad_streets", "plaza_surfaces"), "elevated.py": (), "road_height_sources.py": ("dsm_sampler",), "rail_tunnels.py": (), "rail_grade.py": (), "di_tracks.py": ("SOURCE", "MOVES", "key", "match", "moved"), "rail_alignment.py": (), "dmr5g.py": (), "ipr_lidar.py": (),
                 "terrain_keep.json": (), "terrain_walls.json": (), "terrain_floors.json": ()},
 }
 OSM_RUNTIME = ("osmnx", "geopandas", "pandas", "networkx", "requests", "scipy")

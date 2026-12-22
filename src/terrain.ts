@@ -4,7 +4,7 @@
 // thread and in the tile workers alike.
 import { bridgeFlightHeight } from './map/bridgeFlights.ts';
 import { onPolygons } from './map/geo.ts';
-import type { Bounds, Polygons } from './map/geo.ts';
+import type { Bounds, Point2, Polygons } from './map/geo.ts';
 
 // Heights in metres above `ref` (the game's y = 0).
 export function decodeHeights(buffer: ArrayBuffer, n: number, ref: number, unit = 0.1) {
@@ -72,8 +72,17 @@ export const WATER = 1;
 // of a street before its bridge, too small for the lattice (pipeline/structures.py, pads).
 export interface Terrace {
   label: number; polys: Polygons; h?: number;
+  pathGrade?: [x: number, y: number, dx: number, dy: number, deck: number, depth: number];
   // The first cuts replace a source outline crossing a surveyed crest.
   priorityCuts?: number;
+  // Both walls of an open ramp were located by survey transects.
+  surveyedCut?: boolean;
+  // Survey-confirmed continuations along the original terrace.
+  quayCrests?: Polygons;
+  // Subset of the measured outlines with a complete structural crest.
+  abutments?: Polygons;
+  // Where ironwork takes the place of the solid stone parapet.
+  guards?: Point2[][];
 }
 
 // The flat terraces' heights above `ref` by label, or null with none.
@@ -112,11 +121,16 @@ export function decodeLevels(buffer: ArrayBuffer, n: number, count: number, ref:
 // at each point, `w` wide.
 export interface Ramp {
   stairTo?: number;
+  pier?: Polygons; // ground occupied by masonry beneath a supported bridge stair
   fallback?: boolean;
   feather?: number;
   headwall?: boolean; // square front edge, with the sides and far end still feathered
   flushSides?: [boolean, boolean]; // right, left where the upper walk continues past the mouth
   bounds?: Bounds;
+  // A sloping embankment may only extend the deck outside its original outline.
+  footprint?: Polygons;
+  walk?: boolean; // the lower pedestrian route through a covered passage
+  detached?: boolean; // separate footbridge beside a road on the same numbered level
   w: number;
   pts: [number, number, number][];
 }
@@ -142,11 +156,14 @@ export function withRamps(base: RampGround, ramps: Ramp[] | null | undefined, re
     const r = w / 2 + 0.05;
     return [x0 - r, y0 - r, x1 + r, y1 + r, r];
   });
+  const outlines = ramps.map(r => r.footprint && onPolygons(r.footprint));
   return (x, y, side) => {
     let best = Infinity, h = NaN, weight = 1;
     for (let k = 0; k < ramps.length; k++) {
       const b = boxes[k];
       if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) continue;
+      const on = outlines[k];
+      if (on && !on(x, y)) continue;
       const pts = ramps[k].pts, last = pts.length - 2;
       // Clip a feathered joint after finding its nearest segment.
       // Otherwise the preceding segment can reappear at full height

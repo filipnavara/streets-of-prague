@@ -1,5 +1,5 @@
 import { historicCore } from '../facades.ts';
-import { zebras, type CrossingEnd, type GroundRoadEdge } from '../ground.ts';
+import { zebras, type CrossingEnd, type GroundRoadEdge, type RefugeCrossings } from '../ground.ts';
 import { onPolygons, type Bounds, type Point2, type Polygons } from './geo.ts';
 import type { FenceTile } from './fences.ts';
 
@@ -62,6 +62,7 @@ export interface RailingInputs {
   areas: Record<string, Polygons | undefined>;
   buildings: { rings: Point2[][] }[];
   crossings: Point2[][];
+  refugeCrossings?: RefugeCrossings;
   roadEdges: GroundRoadEdge[];
   walk?: { pts: Point2[]; width?: number | null }[];
   box: Bounds; // the tile's
@@ -69,7 +70,8 @@ export interface RailingInputs {
 
 export function streetRailings(d: RailingInputs): Line[] {
   const { inCore } = historicCore(d.bbox);
-  const surveyed = (f: Line) => f.kind === 'railing' || (f.kind === 'fence' && f.s === 1 && f.h === 1);
+  // Short spans on a quay are handrails around the openings, never chains.
+  const surveyed = (f: Line) => (f.kind === 'railing' && !f.quay) || (f.kind === 'fence' && f.s === 1 && f.h === 1);
   const segs = (f: Line) => f.pts.slice(1).map((p, i) => Math.hypot(p[0] - f.pts[i][0], p[1] - f.pts[i][1]));
   // The surveyed railings joined end to end, in groups (a union-find over their ends).
   const rails = d.fences.filter(surveyed), up = rails.map((_, i) => i);
@@ -119,10 +121,10 @@ export function streetRailings(d: RailingInputs): Line[] {
 }
 
 function zebraRailings(d: RailingInputs, inCore: (x: number, y: number) => boolean): Line[] {
-  if (!d.crossings.length || !d.roadEdges.length) return [];
+  if (!d.refugeCrossings?.legs.length && (!d.crossings.length || !d.roadEdges.length)) return [];
   const road = [...(d.roads.road ?? []), ...(d.roads.sett ?? [])];
   const ends: CrossingEnd[] = [];
-  zebras(d.crossings, d.roadEdges, road, d.box, ends);
+  zebras(d.crossings, d.roadEdges, road, d.box, ends, undefined, d.refugeCrossings);
   if (!ends.length) return [];
   const blocked = onPolygons([...road, ...(d.areas.parking ?? []), ...(d.roads.trambed ?? []), ...(d.areas.water ?? []), ...d.buildings.map((b) => b.rings)]);
   // The paths that come to the kerb (not the zebras themselves, which the walk graph has too).

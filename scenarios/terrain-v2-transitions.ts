@@ -2,8 +2,16 @@ import type { Scenario } from '../src/testkit.ts';
 import { driveApproach } from './terrain-v2.ts';
 import { stations } from './terrain-v2-lanes.ts';
 
-// Centre audit routes. Keep both levels explicit so the scan follows
-// the carriageway through a mouth instead of continuing over its roof.
+// The endpoints describe the expected deck, tunnel or street. A rebuild
+// can renumber a grid, including partway through a connected bore. If the
+// recorded grid is absent, only an unambiguous grid of the same kind fits.
+function layer(h: Record<number, number>, expected: number) {
+  if (Number.isFinite(h[expected])) return expected;
+  const choices = Object.keys(h).map(Number).filter(k => Math.sign(k) === Math.sign(expected));
+  if (choices.length > 1) throw Error('Ambiguous road levels ' + choices.join(', '));
+  return choices[0];
+}
+
 const routes: [string, number, number, [number, number][]][] = [
   ['Kartouzská ramp', 2, 0, [
     [50.07227660, 14.39888697], [50.07229427, 14.39891739], [50.07231193, 14.39894781], [50.07232809, 14.39898017],
@@ -13,6 +21,11 @@ const routes: [string, number, number, [number, number][]][] = [
     [50.07249444, 14.39944351], [50.07250585, 14.39948045], [50.07251726, 14.39951740], [50.07252867, 14.39955434],
     [50.07254008, 14.39959128], [50.07255149, 14.39962822], [50.07256287, 14.39966519], [50.07257416, 14.39970222],
     [50.07258545, 14.39973925], [50.07259673, 14.39977628], [50.07260802, 14.39981331],
+    [50.07261906, 14.39984952], [50.07263009, 14.39988572], [50.07264113, 14.39992193], [50.07265217, 14.39995813],
+    [50.07266320, 14.39999434], [50.07267424, 14.40003054], [50.07268528, 14.40006675], [50.07269631, 14.40010296],
+    [50.07270735, 14.40013916], [50.07271838, 14.40017537], [50.07272942, 14.40021157], [50.07274046, 14.40024778],
+    [50.07275149, 14.40028399], [50.07276244, 14.40032025], [50.07277326, 14.40035662], [50.07278409, 14.40039298],
+    [50.07279491, 14.40042934], [50.07280623, 14.40046531],
   ]],
   ['Wilsonova ramp', 2, 2, [
     [50.08879917, 14.43769292], [50.08877819, 14.43769271], [50.08875722, 14.43769249], [50.08873624, 14.43769228],
@@ -85,14 +98,17 @@ export default {
       const rows = stations(line);
       const profile = rows.map(row => {
         const h = t.heights(row(0));
-        return from === 0 ? h[to] ?? h[from] : h[from] ?? h[to];
+        const primary = from === 0 ? to : from;
+        const secondary = from === 0 ? from : to;
+        return h[layer(h, primary) ?? layer(h, secondary)];
       });
       const rise = Math.max(...profile.slice(1).map((z, i) => Math.abs(z - profile[i])));
       const kink = Math.max(...profile.slice(2).map((z, i) => Math.abs(z - 2*profile[i+1] + profile[i])));
-      const end = t.heights(line[line.length - 1]);
-      t.check(name + ' transition', Number.isFinite(end[to]) && rise < .1 && kink < .025,
-        JSON.stringify({from, to, rise, kink}));
-      await driveApproach(t, name, from, line);
+      const start = layer(t.heights(line[0]), from);
+      const end = layer(t.heights(line[line.length - 1]), to);
+      t.check(name + ' transition', start != null && end != null && rise < .1 && kink < .025,
+        JSON.stringify({from, to, start, end, rise, kink}));
+      if (start != null) await driveApproach(t, name, start, line);
     }
   },
 } satisfies Scenario;

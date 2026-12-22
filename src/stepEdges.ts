@@ -1,13 +1,14 @@
 import { throughStairOpening, type StairPortal } from './map/stairPortal.ts';
+import { tunnelClearance } from './map/tunnelInterior.ts';
 // The tops of the steps in the ground (quay walls, retaining walls: terrain.ts): where
 // a step is high enough to fall off, its edge stops cars and people like a wall, and
 // has a parapet along it. Open where a street, a path or stairs really crosses the
 // step, and where the step is low (the top of a ramp). Runs in the tile workers.
 import { wallPanels } from './map/wallPanels.ts';
-import { onPolygons } from './map/geo.ts';
-import type { Bounds, Point2, Polygons } from './map/geo.ts';
+import { onPolygons, PARTIAL_WALL } from './map/geo.ts';
+import type { Bounds, Point2, Polygons, WallBand, WallCells } from './map/geo.ts';
 import { WATER } from './terrain.ts';
-import type { Portal } from './terrain-banks.ts';
+import type { Portal, TerrainFit } from './terrain-banks.ts';
 import type { Terrace } from './terrain.ts';
 
 export const EDGE_DROP = 0.8; // m: a lower step is one you drive or walk down
@@ -40,6 +41,8 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
   const wet = onPolygons(water), on = terraces.map((t) => onPolygons(t.polys));
   const priority = terraces.find(t => t.priorityCuts);
   const crest = priority && onPolygons(priority.polys.slice(0, priority.priorityCuts));
+  const kept = terraces.flatMap(t => t.quayCrests ?? []);
+  const retained = kept.length ? onPolygons(kept) : undefined;
   const at = (x: number, y: number) => {
     // A replacement is measured and constrained entirely to dry land.
     // A short existing flat approach may end midway across that crest.
@@ -73,7 +76,20 @@ export function stepSides(steps: Terrace[] | null | undefined, mapWater: Polygon
     }
     return { left, right };
   };
-  return { boundary, at, outlines, owners, measured };
+  return { boundary, at, outlines, owners, measured, retained, guards: priority?.guards, abutments: priority?.abutments };
+}
+
+// The rail sits just inboard of the edge. A transverse handrail
+// returning up the stairs does not replace a length of parapet.
+export function followsGuard(lines: Point2[][], x: number, y: number, nx: number, ny: number) {
+  for (const line of lines) for (let i = 1; i < line.length; i++) {
+    const [a, b] = line[i - 1], dx = line[i][0] - a, dy = line[i][1] - b;
+    const r = dx * dx + dy * dy;
+    if (!r || (nx * dx + ny * dy) ** 2 > .16 * r) continue;
+    const t = Math.max(0, Math.min(1, ((x-a)*dx + (y-b)*dy) / r));
+    if ((x-a-t*dx) ** 2 + (y-b-t*dy) ** 2 < .18 ** 2) return true;
+  }
+  return false;
 }
 
 // m of a way before it goes on into a tunnel that crosses no step (see tiles.ts, crossers).
@@ -114,17 +130,43 @@ export function tileCut(a: Point2, b: Point2, [x0, y0, x1, y1]: Bounds, measured
     (Math.abs(a[1] - y1) < gap && Math.abs(b[1] - y1) < gap);
 }
 
+// A retaining edge crosses the headwall diagonally where a cutting opens
+// onto a tram track or road. Don't drape its guard down into the bore.
+// The flat crest over the opening and the guards along the cutting stay.
+function acrossBore(cap: NonNullable<TerrainFit['tunnelCaps']>[number], nx: number, ny: number,
+  p: Point2, h: number) {
+  if (!cap.floor) return false;
+  const {start, end, half, floor} = cap;
+  const dx = end[0] - start[0], dy = end[1] - start[1], length = Math.hypot(dx,dy);
+  if (length < .1) return false;
+  const x = p[0] - start[0], y = p[1] - start[1], d = (x*dx + y*dy)/length;
+  const across = Math.abs(x*dy - y*dx)/length;
+  if (d < -(cap.tram ? 4 : 3) || d > length || across > half) return false;
+  // The mapped terrace can turn along the wedge between converging
+  // lanes. A return inside their shared opening has no supporting wall.
+  if (Math.abs(nx*dx + ny*dy) < SQUARE*length && !(cap.merged && across < half-.5)) return false;
+  const above = h - (floor[0] + (floor[1]-floor[0]) * d/length);
+  return above >= -.3 && above < tunnelClearance(half*2, .5);
+}
+
 // The edges to stop at in a tile. `height`: the terrain with its sides (heightSampler);
 // `box`: the tile, whose border the clipped outlines run along; `ways`: what may cross;
 // `crossed`: told of each crossing and the way's direction there (for the checks).
 export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygons, height: HeightAt, box: Bounds, ways: Crosser[],
-  crossed: ((way: Crosser, x: number, y: number, drop: number, dx: number, dy: number) => void) | null = null, stairs?: StairPortal[]): StepEdge[] {
+  crossed: ((way: Crosser, x: number, y: number, drop: number, dx: number, dy: number) => void) | null = null,
+  stairs?: StairPortal[], caps?: TerrainFit['tunnelCaps']): StepEdge[] {
   const sides = stepSides(steps, mapWater);
   if (!sides) return [];
   const found: StepEdge[] = [];
   const openings = ways.flatMap(w => w.landing ? [w.landing] : []);
   for (const [o, rings] of sides.outlines.entries()) {
     const measured = sides.measured?.has(rings);
+    // The survey already follows the coping down to the end of the
+    // wing. An added parapet here would poke up through the embankment.
+    const abutment = sides.abutments?.includes(rings);
+    // At a surveyed cutting, the half-metre safety band can extend
+    // all the way across the footway between two retaining walls.
+    const narrow = steps?.some(t => t.surveyedCut && t.label === sides.owners[o]);
     for (const ring of rings) {
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i], b = ring[(i + 1) % ring.length], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
@@ -149,7 +191,7 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
           // A flat landing can be flush down its middle with a drop only
           // at the corners. Open its transverse pieces across the deck width,
           // including for collision. Keep the longitudinal guard on each side.
-          let railing = false, open = false;
+          let railing = !!(measured && sides.guards && followsGuard(sides.guards, mx, my, nx, ny)), open = false;
           for (const l of openings) {
             if (l.pad !== sides.owners[o] && !wet) continue;
             const x = (p[0] + r[0])/2 - l.x, y = (p[1] + r[1])/2 - l.y;
@@ -172,10 +214,13 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
           // Keep the guard and collision on the high, level wall above.
           if (!wet && stairs?.some(s => throughStairOpening(s, ...p, Math.max(pl, pr)) ||
             throughStairOpening(s, ...r, Math.max(rl, rr)))) continue;
+          if (!wet && caps?.some(c => acrossBore(c, nx, ny, p, Math.max(pl, pr)) ||
+            acrossBore(c, nx, ny, r, Math.max(rl, rr)))) continue;
           if (open) continue;
+          const surveyed = measured || (!wet && (narrow || sides.retained?.(mx, my)));
           found.push({ a: p, b: r, nx: nx * up, ny: ny * up, ha: Math.max(pl, pr), hb: Math.max(rl, rr),
-            drop: Math.abs(drop), wet, parapet: !wet || Math.abs(drop) >= PARAPET_WATER,
-            ...(railing ? { railing } : {}), ...(measured ? { measured } : {}), first: false, last: false });
+            drop: Math.abs(drop), wet, parapet: !abutment && (!wet || Math.abs(drop) >= PARAPET_WATER),
+            ...(railing ? { railing } : {}), ...(surveyed ? { measured: true } : {}), first: false, last: false });
         }
       }
     }
@@ -217,16 +262,72 @@ export function stepEdges(steps: Terrace[] | null | undefined, mapWater: Polygon
     const e = kept[k], before = kept[k - 1], after = kept[k + 1];
     e.first = !before || Math.hypot(before.b[0] - e.a[0], before.b[1] - e.a[1]) > 0.01;
     e.last = !after || Math.hypot(after.a[0] - e.b[0], after.a[1] - e.b[1]) > 0.01;
+    // On a surveyed tunnel crest the path can skirt the very end of
+    // the parapet. Test its actual band instead of closing a whole cell.
+    // Keep the conservative stamp on the flanks and at exposed drops.
+    if (caps?.length && (e.first || e.last) && e.parapet && !e.wet && !e.railing &&
+        caps.some(c => {
+          if (!c.crest || !c.floor) return false;
+          const dx = c.end[0] - c.start[0], dy = c.end[1] - c.start[1];
+          const length = Math.hypot(dx, dy);
+          const x = (e.a[0] + e.b[0]) / 2 - c.start[0], y = (e.a[1] + e.b[1]) / 2 - c.start[1];
+          const d = (x*dx + y*dy) / length;
+          return d >= 0 && d <= c.crest.length && Math.abs(x*dy - y*dx) < c.half*length &&
+            Math.min(e.ha, e.hb) > Math.max(...c.floor) + tunnelClearance(2*c.half, .5);
+        })) e.measured = true;
   }
   return kept;
+}
+
+export function hasCopingBand(e: StepEdge) {
+  return !e.railing && (e.measured || (!e.wet && e.parapet));
+}
+
+function copingBand(e: StepEdge) {
+  const dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1], length = Math.hypot(dx, dy);
+  if (!length) return;
+  return { x: e.a[0] + e.nx * PARAPET_W / 2, y: e.a[1] + e.ny * PARAPET_W / 2,
+    dx: dx/length, dy: dy/length, length, half: PARAPET_W / 2 + .03, walkOnly: !e.measured };
+}
+
+export function stampBand(band: WallBand, cells: Uint8Array, w: number, h: number,
+  px: (x: number, y: number) => [number, number], wallCells: WallCells) {
+  const { x, y, half, length } = band;
+  const dx = band.dx*length, dy = band.dy*length;
+  const [u,v] = px(x,y), [a,b] = px(x+dx,y+dy);
+  const sx = a-u, sy = b-v, len2 = sx*sx + sy*sy;
+  const r = Math.hypot(half, .03) * Math.sqrt(len2) / length + Math.SQRT1_2;
+  for (let j = Math.max(0, Math.floor(Math.min(v,b)-r)); j < h && j <= Math.max(v,b)+r; j++)
+    for (let i = Math.max(0, Math.floor(Math.min(u,a)-r)); i < w && i <= Math.max(u,a)+r; i++) {
+      const key = j*w + i;
+      if (cells[key] === 255) continue;
+      const p = i+.5-u, q = j+.5-v;
+      const t = Math.max(0, Math.min(1, (p*sx + q*sy) / len2));
+      if ((p-t*sx)**2 + (q-t*sy)**2 > r*r) continue;
+      const list = wallCells.get(key);
+      if (list) list.push(band);
+      else wallCells.set(key, [band]);
+      cells[key] = PARTIAL_WALL;
+    }
 }
 
 // The edges in a collision grid (`cells`, rows from the north, `res` cells per metre,
 // `px`: a point's column and row): solid from the wall's face to half a metre back
 // from the edge, so a car stops with its wheels on the ground.
-export function stampEdges(edges: StepEdge[], cells: Uint8Array, w: number, h: number, px: (x: number, y: number) => [number, number]) {
+export function stampEdges(edges: StepEdge[], cells: Uint8Array, w: number, h: number, px: (x: number, y: number) => [number, number],
+  wallCells?: WallCells) {
   for (const e of edges) {
     if (e.measured) {
+      if (wallCells && !e.railing) {
+        // The coping sits on the high side. A whole half-metre cell on
+        // the low side can block the path round a corner. Index a band
+        // extending from the face to the back of the coping, with a
+        // small overlap at joints. The walker adds its own clearance.
+        const band = copingBand(e);
+        if (!band) continue;
+        stampBand(band, cells, w, h, px, wallCells);
+        continue;
+      }
       // On a surveyed pavement, stamping every cell touched by a half
       // metre buffer can block a walker a full metre inland. Test the
       // centres instead. Half a cell diagonal still covers every cell
@@ -238,18 +339,38 @@ export function stampEdges(edges: StepEdge[], cells: Uint8Array, w: number, h: n
       for (let j = Math.max(0, Math.floor(Math.min(y, v) - r)); j < h && j <= Math.max(y, v) + r; j++) {
         for (let i = Math.max(0, Math.floor(Math.min(x, u) - r)); i < w && i <= Math.max(x, u) + r; i++) {
           const a = i + .5 - x, b = j + .5 - y;
+          // A rail has no band of stone behind it. Mark every cell
+          // actually intersected by the segment, including a diagonal
+          // through the corner. The walker adds its own clearance.
+          if (e.railing) {
+            if (i <= Math.max(x, u) && i + 1 >= Math.min(x, u) &&
+                j <= Math.max(y, v) && j + 1 >= Math.min(y, v) &&
+                Math.abs(a*dy-b*dx) <= .5*(Math.abs(dx)+Math.abs(dy))) cells[j * w + i] = 255;
+            continue;
+          }
           const t = Math.max(0, Math.min(1, (a * dx + b * dy) / length2));
           if ((a - t * dx) ** 2 + (b - t * dy) ** 2 <= r * r) cells[j * w + i] = 255;
         }
       }
       continue;
     }
+    // Keep the full safety buffer for wheels and flood fill. On dry
+    // paths a walker can use the space beside the actual coping.
+    const band = wallCells && hasCopingBand(e) ? copingBand(e) : undefined;
     const len = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]), n = Math.max(1, Math.ceil(len / 0.25));
     for (let s = 0; s <= n; s++) {
       const x = e.a[0] + (e.b[0] - e.a[0]) * s / n, y = e.a[1] + (e.b[1] - e.a[1]) * s / n;
       for (let d = -0.25; d <= 0.5; d += 0.25) {
         const [u, v] = px(x + e.nx * d, y + e.ny * d), i = Math.floor(u), j = Math.floor(v);
-        if (i >= 0 && j >= 0 && i < w && j < h) cells[j * w + i] = 255;
+        if (i < 0 || j < 0 || i >= w || j >= h) continue;
+        const key = j * w + i;
+        if (!band || !wallCells || cells[key] === 255) cells[key] = 255;
+        else {
+          const list = wallCells.get(key);
+          if (!list) wallCells.set(key, [band]);
+          else if (list.at(-1) !== band) list.push(band);
+          cells[key] = PARTIAL_WALL;
+        }
       }
     }
   }
@@ -311,15 +432,17 @@ export function parapetArrays(edges: StepEdge[], terrain?: (x: number, y: number
 
 // A survey often traces both edges of the coping on top of a retaining
 // wall as ordinary garden walls. Draping those across a step makes long
-// diagonal fins. Where the parapet already follows the line, keep just
-// the parapet, in both the geometry and the collision grid.
-export function separateWalls<T extends { kind: string; h?: number; pts: Point2[] }>(walls: T[], edges: StepEdge[], portals: Portal[] = []) {
-  if (!walls.length || (!edges.length && !portals.length)) return walls;
+// diagonal fins. Both a parapet and a measured guard rail already
+// protect the edge. Omit the duplicate from geometry and collision.
+export function separateWalls<T extends { kind: string; h?: number; pts: Point2[] }>(
+  walls: T[], edges: StepEdge[], portals: Portal[] = [], caps: TerrainFit['tunnelCaps'] = [],
+) {
+  if (!walls.length || (!edges.length && !portals.length && !caps.length)) return walls;
   const cells = new Map<number, StepEdge[]>();
   const key = (i: number, j: number) => i * 65536 + j;
   const cell = (x: number) => Math.floor(x / CELL);
   for (const e of edges) {
-    if (e.wet || !e.parapet || ('railing' in e && e.railing) || e.drop < 1.5) continue;
+    if (e.wet || !e.parapet || e.drop < 1.5) continue;
     const px = (e.a[0] + e.b[0]) / 2, py = (e.a[1] + e.b[1]) / 2;
     for (let i = cell(px - 2); i <= cell(px + 2); i++) for (let j = cell(py - 2); j <= cell(py + 2); j++) {
       const k = key(i, j);
@@ -327,12 +450,22 @@ export function separateWalls<T extends { kind: string; h?: number; pts: Point2[
       cells.get(k)!.push(e);
     }
   }
-  if (!cells.size && !portals.length) return walls;
+  if (!cells.size && !portals.length && !caps.length) return walls;
+  // A fitted tunnel can have a narrower mouth than the inferred portals.
+  // The mapped coping sits on the headwall, sometimes a little in front
+  // of the survey terrace. Keep the two returns parallel to the lanes.
+  const mouths = caps.flatMap(({start: [x,y], end, half}) => {
+    const length = Math.hypot(end[0]-x, end[1]-y);
+    return length < .1 ? [] : [{x, y, half, dx: (end[0]-x)/length, dy: (end[1]-y)/length}];
+  });
   // A survey line across a broad portal is the coping above the road.
   // Leave the opening to the terrace wall and the tunnel level beneath it.
   const covered = (x: number, y: number, dx: number, dy: number) => portals.some(p =>
     Math.abs(dx * p.dx + dy * p.dy) < .25 && Math.abs((x - p.x) * p.dy - (y - p.y) * p.dx) <= p.half + 2 &&
     Math.abs((x - p.x) * p.dx + (y - p.y) * p.dy - p.depth / 2) <= p.depth / 2 + 1.5) ||
+    mouths.some(p => Math.abs(dx*p.dx + dy*p.dy) < .25 &&
+      Math.abs((x-p.x)*p.dy - (y-p.y)*p.dx) <= p.half + .5 &&
+      Math.abs((x-p.x)*p.dx + (y-p.y)*p.dy) <= 2) ||
     cells.get(key(cell(x), cell(y)))?.some(e =>
       Math.abs(dx * e.nx + dy * e.ny) < .25 && (x - (e.a[0] + e.b[0]) / 2) ** 2 + (y - (e.a[1] + e.b[1]) / 2) ** 2 < 1.25 ** 2);
   return walls.flatMap(w => {

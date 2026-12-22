@@ -425,6 +425,28 @@ class AccessTests(unittest.TestCase):
         self.assertAlmostEqual(fitted['approaches'][1][0], 4)
         self.assertAlmostEqual(fitted['approaches'][1][1], fitted['high'])
 
+    def test_short_landing_ends_on_the_pavement_before_a_drop(self):
+        from terrain_stair_landings import D, landing_at, transition
+
+        def land(side, *, steep=True, flat=True, paired=False):
+            e = landing_at(fit()[0], side, s.box(-20,-20,35,20),
+                           s.STRtree([]), s.STRtree([]), s.STRtree([]), climb, None)
+            sign = 1 - 2*side
+            e.approach[:] = [1., e.height+sign*.35]
+            e.scans = np.array([sign*np.maximum(0, D[::2]-.5)*(.8 if steep else .15)])
+            e.ground = np.full((len(D), 3), e.height+.04)
+            e.ground[:, 0] += .9
+            if not flat:
+                e.ground[:, 2] += .9
+            transition(e, paired)
+            return e.approach[1]-e.height
+
+        for side in (0, 1):
+            with self.subTest(side=side):
+                self.assertAlmostEqual(land(side), .04, places=4)
+                for kwargs in (dict(steep=False), dict(flat=False), dict(paired=True)):
+                    self.assertAlmostEqual(abs(land(side, **kwargs)), .35)
+
     def test_return_to_the_path_between_scan_stations_before_the_kerb(self):
         from terrain_stair_landings import D, landing_at, measured_exit
         fitted = fit()[0]
@@ -585,3 +607,45 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(planes[1][10:12], [83, 83])
         self.assertEqual(planes[2][10:12], [0, 0])
         self.assertEqual(planes[3][10:12], [67, 67])
+
+
+class StairDirectionTests(unittest.TestCase):
+    def setUp(self):
+        # The boundary plane suggests an eastbound ascent, but both
+        # independent height sources climb south along the mapped stairs.
+        self.flight = staircase(count=10, length=4, half=1.5)
+        self.path = s.LineString([(0, 4), (2, 4), (2, -4)])
+
+    @staticmethod
+    def slope(x, y):
+        return 95 - np.clip(y, -1.5, 1.5)*.5
+
+    def test_follow_the_crossing_segment_uphill_in_either_mapping_direction(self):
+        for path in [self.path, self.path.reverse()]:
+            f, shape, reason = fit(self.flight, paths=[path], lidar=self.slope, photo=self.slope)
+            self.assertTrue(reason.startswith('reoriented '))
+            self.assertAlmostEqual(f['dy'], -1)
+            self.assertAlmostEqual(f['x'], 2)
+            self.assertAlmostEqual(f['high']-f['low'], 1.5, delta=.04)
+            self.assertGreater(shape.area, 11)
+            self.assertLessEqual(max(np.diff(np.array(f['profile'])[:, 1])), .2)
+
+    def test_reject_occlusion_wrong_direction_and_short_intersections(self):
+        for path, photo in [(self.path, None), (self.path, lambda x, y: x*0+101),
+                            (self.path, lambda x, y: self.slope(x, -y)),
+                            (s.LineString([(2, 2), (2, 0)]), self.slope)]:
+            f, _, _ = fit(self.flight, paths=[path], lidar=self.slope, photo=photo)
+            self.assertIsNone(f)
+        self.assertIsNone(fit(self.flight, lidar=self.slope, photo=self.slope)[0])
+
+    def test_keep_a_confirmed_survey_despite_a_crossing(self):
+        def along(x, y):
+            return 100 + .4*x
+        f, _, reason = fit(self.flight, paths=[self.path], lidar=along, photo=along)
+        self.assertAlmostEqual(f['dx'], 1)
+        self.assertFalse(reason.startswith('reoriented '))
+
+    def test_keep_road_clearance(self):
+        f, _, _ = fit(self.flight, paths=[self.path], lidar=self.slope, photo=self.slope,
+                      blocked=[s.box(-1, -3, 5, 3)])
+        self.assertIsNone(f)

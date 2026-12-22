@@ -7,13 +7,23 @@ import type { RawStreetEdge } from '../network.ts';
 import { squareFlight, type StairFit } from './stairFit.ts';
 
 export interface MappedStair { pts: Point2[]; width: number }
+
+export interface StairTurn {
+  end: 0 | 1; // end of this flight at the shared landing
+  side: 0 | 1; // outside of the bend, along the upper pavement
+  skew: number; // tangent of half the turn angle
+  depth: number; // thickness of both side walls in metres
+}
+
 // A flight of stairs as the technical map has it (pipeline/dtm_stairs.py): its treads,
 // each [height of the top in m a.s.l., x0, y0, x1, y1, …] round its outline, and the
 // front edges of the treads, each [height, x0, y0, …] along the edge.
 export interface SurveyedStair {
   t: number[][]; n: number[][];
+  masonry?: boolean;
   profile?: Point2[];
   sides?: (number[] | null)[];
+  turn?: StairTurn & { gap: number; half: number; dx: number; dy: number };
 }
 
 const pairs = (flat: number[]): Point2[] => {
@@ -57,9 +67,8 @@ export function notSurveyed(stairs: MappedStair[], flights: SurveyedStair[] = []
   });
 }
 
-// The surveyed flights' treads: each tread a block from the ground
-// up to its surveyed height, `ref` the game's zero in m a.s.l.; the front edges as
-// thin strips on top. Heights are the survey's, not moved onto the terrain.
+// The surveyed flights' treads and nosings. Heights in the survey are
+// absolute, while the terrain and output meshes are relative to ref.
 export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, height: (x: number, y: number) => number) {
   const mesh = () => ({ position: [] as number[], normal: [] as number[], index: [] as number[], across: [] as number[] });
   const body = mesh(), edges = mesh(), walls = mesh();
@@ -78,29 +87,39 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
     for (let k = 1; k + 1 < pts.length; k++) m.index.push(...(flip ? [i, i + k + 1, i + k] : [i, i + k, i + k + 1]));
   };
   for (const flight of flights) {
-    // The game's terrain is smoother than the survey, so a flight drawn at its surveyed
-    // heights floats over the ground in places and sinks into it in others. Each tread is
-    // lifted or lowered by how far the ground under its back edge is from it, averaged
-    // over its neighbours so the risers stay as even as the survey has them, and never
-    // left below the ground.
+    // Keep fitted treads level. When only the footprint is reliable, the
+    // outer corners can land on a bank above the route. Do not lift the
+    // whole stone to that bank or carry the error into adjacent treads.
     const rings = flight.t.map(pairs);
-    const need = flight.t.map((tread, k) => {
-      let g = -Infinity;
-      for (const [x, y] of rings[k]) { const h = height(x, y); if (Number.isFinite(h)) g = Math.max(g, h); }
-      return Number.isFinite(g) ? g + 0.02 - (tread[0] - ref) : 0;
+    const support = rings.map(ring => ring.map(([x, y]) => height(x, y)));
+    const need = flight.t.map((tread, i) => {
+      const high = Math.max(...support[i].filter(Number.isFinite));
+      return Number.isFinite(high) ? high + .02 - (tread[0] - ref) : 0;
     });
     const lift = need.map((_, k) => {
       let sum = 0, n = 0;
       for (let j = Math.max(0, k - 2); j <= Math.min(need.length - 1, k + 2); j++) { sum += need[j]; n++; }
       return Math.max(sum / n, need[k]);
     });
-    const tops = flight.t.map((tread, k) => tread[0] - ref + lift[k]);
-    const liftAt = (h: number) => {
-      let best = 0, d = Infinity;
-      flight.t.forEach((tread, k) => { const e = Math.abs(tread[0] - ref - h); if (e < d) { d = e; best = lift[k]; } });
-      return best;
-    };
     const middle = rings.map((ring) => ring.reduce(([sx, sy], [x, y]) => [sx + x / ring.length, sy + y / ring.length], [0, 0]));
+    // Do not drape across a wall or onto a different floor. A centre
+    // sample far from the plane through the corners indicates a break.
+    const riser = .22; // highest ordinary riser accepted by the survey fitter
+    const unsupported = !flight.profile && support.some((z, i) =>
+      flight.t[i][0] - ref + lift[i] - Math.min(...z) > riser);
+    const centre = unsupported ? middle.map(([x, y]) => height(x, y)) : [];
+    const drape = unsupported && support.every((z, i) =>
+      Math.max(...z) - Math.min(...z) < 1.5 &&
+      Math.abs(centre[i] - z.reduce((a, b) => a + b, 0) / z.length) < .25);
+    const tops = flight.t.map((tread, i) => {
+      const top = tread[0] - ref + lift[i];
+      // Halfway between the 2 cm skin and the maximum rise.
+      return drape ? Math.min(top, centre[i] + (.02 + riser) / 2) : top;
+    });
+    // Preserve the plane wherever possible, bounding only unsupported
+    // portions to a single riser above the local walking surface.
+    const surface = (top: number, ground: number) => drape && Number.isFinite(ground)
+      ? Math.min(ground + riser, Math.max(ground + .02, top)) : top;
     for (let k = 0; k < flight.t.length; k++) {
       const ring = rings[k];
       if (ring.length < 3) continue;
@@ -118,18 +137,16 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) area += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
       const ccw = area > 0;
       const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), []);
-      for (const [a, b, c] of tris) face(body, [a, b, c].map((k) => [ring[k][0], top, ring[k][1]] as [number, number, number]), [0, 1, 0]);
+      const upper = support[k].map(g => surface(top, g));
+      for (const [a, b, c] of tris) face(body, [a, b, c].map((i) => [ring[i][0], upper[i], ring[i][1]] as [number, number, number]), [0, 1, 0]);
       // Meet the slope at each corner. Extending a full riser below the back
       // edge exposes a second, inverted staircase when viewed from the lawn.
-      const bottom = ring.map(([x, y]) => {
-        const g = height(x, y);
-        return Number.isFinite(g) ? Math.min(g, top) - .005 : top - .3;
-      });
+      const bottom = support[k].map((g, i) => Number.isFinite(g) ? Math.min(g, upper[i]) - .005 : top - .3);
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const [ax, ay] = ring[j], [bx, by] = ring[i], l = Math.hypot(bx - ax, by - ay);
         if (l < 1e-3) continue;
         const nx = (ccw ? by - ay : ay - by) / l, ny = (ccw ? ax - bx : bx - ax) / l;
-        face(body, [[ax, top, ay], [bx, top, by], [bx, bottom[i], by], [ax, bottom[j], ay]], [nx, 0, ny]);
+        face(body, [[ax, upper[j], ay], [bx, upper[i], by], [bx, bottom[i], by], [ax, bottom[j], ay]], [nx, 0, ny]);
       }
     }
     // The stringer follows the same cuts as the treads. Retain the high
@@ -144,19 +161,36 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
         face(walls,[a,b,c,d],n);
         wallUV.push(s/6,a[1]/4.5,t/6,b[1]/4.5,t/6,c[1]/4.5,s/6,d[1]/4.5);
       };
-      const sections = profile.map(([s, z], i) => {
+      const turn = flight.turn;
+      // Extend the outer face and shorten the inner one to the
+      // bisector. The coping projects beyond both faces.
+      const depth = turn?.depth ?? .22;
+      const skew = turn ? (turn.side === side ? turn.skew : -turn.skew) : 0;
+      const section = ([s, z]: Point2, i: number, corner = false) => {
         const ring = rings[Math.min(i, rings.length-1)];
         const [x,y] = ring[i < rings.length ? side : 3-side];
         const [u,v] = ring[i < rings.length ? 1-side : 2+side];
         const width = Math.hypot(u-x,v-y);
         const nx = (u-x)/width, ny = (v-y)/width;
-        const top = Math.max(z+.23, shelf[i]+.06) - ref;
+        const rise = !turn ? .23 : side === turn.side ? .06 : .19;
+        const top = Math.max(z+rise, shelf[i]+.06) - ref;
         const bottom = Math.min(z, shelf[i]) - ref - .12;
-        const point = (w: number, h: number): Vertex => [x+nx*w, h, y+ny*w];
-        return { a: point(.035,top), b: point(-.22,top), c: point(-.22,bottom),
-          d: point(.035,bottom), inner: point(.06,top+.085), outer: point(-.245,top+.085),
-          nx, ny, s };
-      });
+        const at = corner && turn ? turn.end ? 1 : -1 : 0;
+        const point = (w: number, h: number): Vertex => {
+          const reach = turn ? at * (turn.gap + (turn.half-w)*skew) : 0;
+          return [x+nx*w+reach*(turn?.dx ?? 0), h, y+ny*w+reach*(turn?.dy ?? 0)];
+        };
+        return { a: point(.035,top), b: point(-depth,top), c: point(-depth,bottom),
+          d: point(.035,bottom), inner: point(.06,top+.085), outer: point(-depth-.025,top+.085),
+          nx, ny, s: s + at*(turn ? turn.gap+turn.half*skew : 0) };
+      };
+      const sections = profile.map((p, i) => section(p, i));
+      if (turn) {
+        const i = turn.end ? profile.length-1 : 0;
+        const join = section(profile[i], i, true);
+        if (turn.end) sections.push(join);
+        else sections.unshift(join);
+      }
       for (let i=1; i<sections.length; i++) {
         const p = sections[i-1], q = sections[i];
         face(edges,[p.inner,p.outer,q.outer,q.inner],[0,1,0]);
@@ -165,25 +199,32 @@ export function surveyedStairGeometry(flights: SurveyedStair[], ref: number, hei
         panel(p.d,q.d,q.a,p.a,[p.nx,0,p.ny],p.s,q.s);
         panel(p.c,q.c,q.b,p.b,[-p.nx,0,-p.ny],p.s,q.s);
         const sign = side ? -1 : 1;
-        if (i===1) {
+        if (i===1 && turn?.end !== 0) {
           const n: Vertex = [-sign*p.ny,0,sign*p.nx];
-          panel(p.d,p.c,p.b,p.a,n,0,-.255);
+          panel(p.d,p.c,p.b,p.a,n,0,-.035-depth);
           face(edges,[p.a,p.b,p.outer,p.inner],n);
         }
-        if (i===sections.length-1) {
+        if (i===sections.length-1 && turn?.end !== 1) {
           const n: Vertex = [sign*q.ny,0,-sign*q.nx];
-          panel(q.d,q.c,q.b,q.a,n,q.s,q.s+.255);
+          panel(q.d,q.c,q.b,q.a,n,q.s,q.s+.035+depth);
           face(edges,[q.a,q.b,q.outer,q.inner],n);
         }
       }
     });
     for (const nose of flight.n) {
-      const line = pairs(nose), h = nose[0] - ref + liftAt(nose[0] - ref) + 0.004;
+      if (!flight.t.length) continue;
+      let nearest = 0;
+      flight.t.forEach(([h], k) => {
+        if (Math.abs(h - nose[0]) < Math.abs(flight.t[nearest][0] - nose[0])) nearest = k;
+      });
+      const line = pairs(nose), top = drape ? tops[nearest] : nose[0] - ref + lift[nearest];
+      const levels = line.map(([x, y]) => (drape ? surface(top, height(x, y)) : top) + .004);
       for (let i = 1; i < line.length; i++) {
         const [ax, ay] = line[i - 1], [bx, by] = line[i], l = Math.hypot(bx - ax, by - ay);
         if (l < 1e-3) continue;
         const ox = (-(by - ay) / l) * 0.03, oy = ((bx - ax) / l) * 0.03;
-        face(edges, [[ax + ox, h, ay + oy], [bx + ox, h, by + oy], [bx - ox, h, by - oy], [ax - ox, h, ay - oy]], [0, 1, 0]);
+        const a = levels[i-1], b = levels[i];
+        face(edges, [[ax + ox, a, ay + oy], [bx + ox, b, by + oy], [bx - ox, b, by - oy], [ax - ox, a, ay - oy]], [0, 1, 0]);
       }
     }
   }

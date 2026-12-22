@@ -18,14 +18,19 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import spsolve
 from shapely import LineString, box
 from terrain_access import fit_rail_beds, fit_rails
-from terrain_bridge_paths import bridge_paths, request_paths
+from terrain_bridge_paths import bridge_paths, request_paths, sample_spans
+from terrain_path_pads import fit_pads, request_pads
 from terrain_bridge_stairs import bridge_stairs
 from terrain_covered_roads import covered_profiles, lower_samples
 from terrain_covered_walks import crossings as walk_crossings, fit_walks
 from terrain_network import solve_network
-from terrain_pedestrian_tunnels import fit_landings, open_links
-from terrain_quays import fit_quays, fit_underpasses, join_stair_walls
+from terrain_pedestrian_tunnels import fit_canopies, fit_landings, open_links, short_passage
+from terrain_quays import fit_quays, fit_underpasses, join_stair_walls, shore_lines
+from terrain_quay_bridges import join_quay_bridges
+from terrain_quay_stairs import join_quay_sides, join_quay_turns, quay_railings
+from terrain_rail_clearance import clear_railway, crossing_roofs
 from terrain_shores import fit_shores, request_shores
+from terrain_stair_grades import mesh_grades
 from terrain_stair_landings import mesh_samples
 from terrain_stairs import fit_steps
 from terrain_survey import RAILINGS, survey_lines
@@ -52,6 +57,28 @@ def survey_tracks(edge):
     offsets = edge['width'] / 2 * OUTER_TRACK * np.array([-1, -0.5, 0, 0.5, 1])
     xy = p[:, None] + right[:, None] * offsets[None, :, None]
     return distance, p, offsets, xy.reshape(-1, 2).T
+
+
+def fork_crossfall(arms, banks):
+    """Constrain the transverse gradient at a nearly parallel bridge fork.
+
+    The three longitudinal grades alone barely constrain the crossfall.
+    Use a bank measured on both broad arms, in their outward frames.
+    """
+    if len(arms) != 3 or len(banks) != 3:
+        return
+    turn, i, j = sorted(range(3), key=lambda k: banks[k][3])
+    if banks[turn][3] == banks[i][3] or banks[i][1] == banks[j][1]:
+        return
+    a, b = arms[i][1], arms[j][1]
+    if a @ b > -.95 or abs(arms[turn][1] @ a) < .9:
+        return
+    left, right = banks[i][2], banks[j][2]
+    bank = (left - right) / 2
+    if left * right >= 0 or abs(left + right) > .015 or abs(bank) < .01:
+        return
+    axis = (a - b) / np.linalg.norm(a - b)
+    return axis[::-1] * [1, -1], bank
 
 
 def solve(edges, lidar, *, shoulders=False, condensed=False):
@@ -133,19 +160,6 @@ def solve(edges, lidar, *, shoulders=False, condensed=False):
             w[: len(observations)] = 0.10 / np.maximum(0.10, residual)
         if not np.isfinite(x).all():
             raise ValueError('Unconstrained network')
-    # The arms of a junction share a height but have different lateral
-    # axes. Recover a common gradient from the incident longitudinal grades
-    # and project it onto each arm, easing back to surveyed crossfall.
-    gradients = {}
-    for key, arms in ends.items():
-        if len(arms) < 3:
-            continue
-        node = nodes[key]
-        directions = np.array([u for _, u, _ in arms])
-        grades = [(x[2 * a] - x[2 * node]) / ds for a, _, ds in arms]
-        gradient, _, rank, _ = np.linalg.lstsq(directions, grades, rcond=0.1)
-        if rank == 2:
-            gradients[node] = gradient
     # A two-arm approach and deck may be digitised in opposite directions.
     # Their shared node is pinned towards zero crossfall in the solve. Where
     # both sides bank the same way, carry that bank through the level change.
@@ -157,19 +171,36 @@ def solve(edges, lidar, *, shoulders=False, condensed=False):
             continue
         for key, direction, span in [('u', 1, spans[0]), ('v', -1, spans[-1])]:
             node = edge[key]
-            if degree[node] == 2:
+            if degree[node] in (2, 3):
                 away = ids[::direction]
                 slope = direction * x[2 * away[3] + 1]
-                banks[node].append((away[1], span[2], np.clip(slope, -.035, .035)))
+                banks[node].append((away[1], span[2], np.clip(slope, -.035, .035), edge['width']))
     continuous = {}
     for key, sides in banks.items():
-        if len(sides) != 2 or sides[0][1] == sides[1][1]:
+        if degree[key] != 2 or len(sides) != 2 or sides[0][1] == sides[1][1]:
             continue
         (_, a, _), (_, b, _) = ends[key]
         if a @ b >= -0.8 or sides[0][2] * sides[1][2] >= 0:
             continue
-        for i, (adjacent, _, slope) in enumerate(sides):
+        for i, (adjacent, _, slope, _) in enumerate(sides):
             continuous[nodes[key], adjacent] = (slope - sides[1 - i][2]) / 2
+    # The arms of a junction share a height but have different lateral
+    # axes. Recover a common gradient and project it onto each arm,
+    # easing back to surveyed crossfall.
+    gradients = {}
+    for key, arms in ends.items():
+        if len(arms) < 3:
+            continue
+        node = nodes[key]
+        directions = [u for _, u, _ in arms]
+        grades = [(x[2 * a] - x[2 * node]) / ds for a, _, ds in arms]
+        bank = fork_crossfall(arms, banks.get(key, ()))
+        if bank is not None:
+            directions.append(bank[0])
+            grades.append(bank[1])
+        gradient, _, rank, _ = np.linalg.lstsq(directions, grades, rcond=0.1)
+        if rank == 2:
+            gradients[node] = gradient
     for p, half, ids, weight in runs:
         cross = x[2 * np.array(ids) + 1].copy()
         for i, j in [(0, 1), (-1, -2)]:
@@ -270,6 +301,68 @@ def consensus(bare, photo, floor, elevated, covered):
     return np.where(covered, bare, np.where(elevated, upper, ground))
 
 
+def continuous_grade(z, good, step):
+    """Keep the first unbroken run of agreeing wheel tracks.
+
+    An isolated *high* return between matching neighbours can be a
+    crossbar. A hole, a low return or a longer obstruction stops the fit.
+    """
+    h, valid = z.copy(), good.copy()
+    limit = .12*step + .10
+    high = ((h[1:-1] > np.maximum(h[:-2], h[2:]) + limit) &
+            (abs(h[:-2] - h[2:]) < 2*limit) & valid[:-2] & valid[2:])
+    i = np.flatnonzero(high) + 1
+    h[i] = (h[i-1] + h[i+1]) / 2
+    valid[i] = True
+    valid[1:] &= np.abs(np.diff(h)) <= limit
+    return h, np.logical_and.accumulate(valid)
+
+
+def deck_approach(m, lidar, d, xy, z, good, sign):
+    """Find the last surveyed deck before a lattice descends too early.
+
+    Start at the junction and follow a continuous, raised carriageway
+    inland along the bridge. A sign gantry can hide one cross section.
+    Never bridge a missing end, a low return or a sustained obstruction.
+    """
+    order = np.arange(len(d))[::sign]
+    take = order[abs(d[order] - d[order[0]]) <= 45]
+    if len(take) < 5 or not good[take[0]]:
+        return
+    p = xy[take]
+    h, valid = continuous_grade(z[take], good[take], d[1])
+    raised = h - lidar(*p.T) > 1.5
+    supported = np.logical_and.accumulate(valid & raised)
+    if not supported[0]:
+        return
+    match = supported & (abs(m.heights(*p.T, top=True) - h) < 1.25)
+    anchors = np.flatnonzero(match[:-2] & match[1:-1] & match[2:])
+    if not len(anchors):
+        return
+    stop = anchors[0]+3
+    return d[take[:stop]][::sign], h[:stop][::sign]
+
+
+def deck_return(lidar, d, xy, z, good, sign, height):
+    """Continue a confirmed high link to its measured return to ground."""
+    order = np.arange(len(d))[::sign]
+    take = order[abs(d[order] - d[order[0]]) <= 65]
+    if len(take) < 5 or not good[take[0]] or abs(z[take[0]] - height) > .3:
+        return
+    h, valid = continuous_grade(z[take], good[take], d[1])
+    gap = h - lidar(*xy[take].T)
+    if gap[0] < 1.5:
+        return
+    # A crossing road may approach the same height from below. Require
+    # the ramp itself to descend and settle onto the bare ground.
+    landed = valid & (abs(gap) < .15) & (height - h > 1.)
+    ends = np.flatnonzero(landed[:-2] & landed[1:-1] & landed[2:])
+    if not len(ends) or np.any(gap[:ends[0]] < -.35):
+        return
+    stop = ends[0] + 3
+    return d[take[:stop]][::sign], h[:stop][::sign]
+
+
 def raised_junctions(m, roads, nodes, lidar, photo, *, planning=False):
     """Trace a visible raised carriageway through short junction links.
 
@@ -306,7 +399,7 @@ def raised_junctions(m, roads, nodes, lidar, photo, *, planning=False):
             samples[edge['id']] = d, xy, z, good
         return samples[edge['id']]
 
-    heap, best = [], {}
+    heap, best, approaches = [], {}, {}
     for edge in roads:
         for side, sign, span in [('u', 1, edge['spans'][0]), ('v', -1, edge['spans'][-1])]:
             u = edge[side]
@@ -324,6 +417,13 @@ def raised_junctions(m, roads, nodes, lidar, photo, *, planning=False):
             agrees = abs(m.heights(*points.T, top=True) - h) < 1.25
             if np.count_nonzero(agrees & (h - lidar(*points.T) > 1.5)) >= 2:
                 heappush(heap, (0., u, h[0]))
+            elif (edge['hw'].endswith('_link') and all(level > 0 for _, _, level in edge['spans'])
+                  and any(e['hw'].endswith('_link') and not any(l for _, _, l in e['spans'])
+                          for e, _ in incident[u])):
+                profile = deck_approach(m, lidar, d, xy, z, good, sign)
+                if profile is not None:
+                    approaches[u] = edge['id'], profile
+                    heappush(heap, (0., u, h[0]))
 
     raised = {}
     while heap:
@@ -348,7 +448,91 @@ def raised_junctions(m, roads, nodes, lidar, photo, *, planning=False):
             else:
                 heappush(heap, (length, v, 0.))
             raised[edge['id']] = d, z
-    return raised
+    for u, (key, profile) in approaches.items():
+        # A high return over a bridge end alone is ambiguous. Require
+        # corroboration along the adjoining, otherwise ground-level link.
+        if any(e['id'] in raised and e['hw'].endswith('_link') and not any(l for _, _, l in e['spans'])
+               for e, _ in incident[u]):
+            raised[key] = profile
+    if not raised:
+        return raised
+    # A descending ramp can be split again before it meets the ground.
+    # Follow one unbranched link only. Do not start a second graph walk
+    # or transfer the upper scan across a fork or a covered road.
+    links = {u: [] for u in best}
+    for edge in roads:
+        for key, sign in [('u', 1), ('v', -1)]:
+            if edge[key] in links:
+                links[edge[key]].append((edge, sign))
+    returns = {}
+    for pair in links.values():
+        if len(pair) != 2 or any(
+                not e['hw'].endswith('_link') or e.get('underpasses') or any(l for _, _, l in e['spans'])
+                for e, _ in pair):
+            continue
+        (prior, direction), (edge, sign) = sorted(pair, key=lambda p: p[0]['id'] not in raised)
+        if planning:
+            # Either link can prove to be the descent. Reserve the full
+            # width of the wider slab, including its half-metre apron.
+            width = max(prior['width'], edge['width'])
+            for road, _ in pair:
+                _, xy, _, _ = survey_tracks(road)
+                for a, b in zip(xy, xy[1:]):
+                    photo.rectangle((*np.minimum(a, b), *np.maximum(a, b)), width/2 + 1.5)
+            continue
+        if prior['id'] not in raised or edge['id'] in raised:
+            continue
+        height = raised[prior['id']][1][::direction][0]
+        profile = deck_return(lidar, *surface(edge), sign, height)
+        if profile is not None:
+            returns[edge['id']] = profile
+    return raised | returns
+
+
+def ramp_surveys(m, roads, nodes, lidar, photo):
+    """Trace a bridge's surveyed top onto the start of a long approach.
+
+    Both ground grids can already be at the foot of the wall. Require
+    three connected sections on the same rising deck, corroborated by
+    the bridge model, before accepting the upper photographic surface.
+    """
+    from structures import bridge_shapefile, deck_at, ipr_decks
+    from terrain_deck_widths import LANDING
+
+    if not hasattr(m, 'local') or not bridge_shapefile().is_file():
+        return {}
+    decks = None
+    profiles = {}
+    for edge in roads:
+        if (not edge.get('oneway') or not edge['hw'].endswith('_link')
+                or any(z for _, _, z in edge['spans']) or edge.get('underpasses')):
+            continue
+        ends = [(sign, level) for k, sign in [('u', 1), ('v', -1)] for level in nodes[edge[k]]]
+        if len(ends) != 1:
+            continue
+        (sign, level), = ends
+        d, xy, _, pts = survey_tracks(edge)
+        order = np.arange(len(d))[::sign]
+        use = order[abs(d[order] - d[order[0]]) <= LANDING]
+        if len(use) < 4:
+            continue
+        tracks = pts.T.reshape(len(d), 5, 2)[use]
+        h = photo(*tracks.reshape(-1, 2).T).reshape(-1, 5)
+        z = np.median(h, axis=1)
+        good = (abs(h - z[:, None]) < .25).sum(axis=1) >= 3
+        height, valid = continuous_grade(z, good, d[1])
+        valid &= height - lidar(*xy[use].T) > 1.5
+        if not valid[:4].all():
+            continue
+        if decks is None:
+            decks = ipr_decks(m.local)
+        roof = [deck_at(decks, *p, value, 1, 1) for p, value in zip(xy[use], height)]
+        count = np.logical_and.accumulate(valid & np.isfinite(roof)).sum()
+        if count >= 4:
+            run = d[use[:count]][::sign]
+            profiles[edge['id']] = run, height[:count][::sign]
+            edge['rampDeck'] = (run[0], run[-1], level)
+    return profiles
 
 
 def measurements(m, edge, lidar, photo, nodes, masks, lower=(), raised=None):
@@ -394,8 +578,8 @@ def measurements(m, edge, lidar, photo, nodes, masks, lower=(), raised=None):
         if raised is not None:
             # The junction may be inside the footprint of its own deck.
             # Keep its crossfall where the individual track is reliable.
-            centre = np.interp(d, *raised)
-            heights = np.where(abs(heights - centre) < .35, heights, centre)
+            centre = np.interp(d, *raised, left=np.nan, right=np.nan)
+            heights = np.where(~np.isfinite(centre) | (abs(heights - centre) < .35), heights, centre)
         return lower_samples(d, heights, lower)
 
     return sample
@@ -575,8 +759,12 @@ def road_inputs(m, graph, lidar, photo, tiles, *, planning=False):
         graph[key]['underpasses'] = [(d[0], d[-1]) for d, _ in profiles]
     upper = raised_junctions(m, roads, nodes, lidar, photo, planning=planning)
     if not planning:
-        for key in upper:
-            graph[key]['raisedJunction'] = True
+        for key, (d, _) in upper.items():
+            graph[key]['raisedJunction'] = (d[0], d[-1])
+        # Long approaches have a separately measured end. Keep their
+        # lower floor and shoulder limits outside that small section.
+        remaining = (e for e in roads if e['id'] not in upper)
+        upper.update(ramp_surveys(m, remaining, nodes, lidar, photo))
     inputs = [
         dict(e, bridge=False, levels=None, level=0,
              sample=measurements(m, e, lidar, photo, nodes, masks, lower.get(e['id'], ()), upper.get(e['id'])))
@@ -605,26 +793,40 @@ def photo_requests(m, tiles, graph, region, lidar):
     The solve can move the landing of a flight or a ramp. Reserve their
     full possible approach lengths as well as the actual road samples.
     """
+    from terrain_deck_widths import ground_ends, reserve as reserve_deck
     from terrain_passages import candidates
     from terrain_stair_landings import REACH
     from terrain_survey import Requests
+    from terrain_tram_passages import request_cuttings
 
     request = Requests()
+    request_cuttings(tiles, request)
     roads, inputs = road_inputs(m, graph, lidar, request, tiles, planning=True)
+    at_grade = ground_ends(roads)
+    landings = {e[key] for e in roads for key, span in [('u', e['spans'][0]), ('v', e['spans'][-1])] if span[2] > 0}
     for edge in inputs:
-        _, _, _, xy = survey_tracks(edge)
+        _, centres, _, xy = survey_tracks(edge)
         edge['sample'](*xy)
+        reserve_deck(edge, centres, request, landings, at_grade)
         if edge['hw'].endswith('_link'):
             # raised_continuation tests two additional tracks at ±1 m.
             request(*xy)
+            # A wall can sit a metre outside the kerb. Reserve the
+            # transverse profile through the lower bank and between stations.
+            radius = max(5, edge['width'] / 2) + 5
+            for x, y in centres:
+                request.rectangle((x, y, x, y), radius)
     for edge in graph.values():
         if edge.get('tunnel'):
             for tip in (edge['pts'][0], edge['pts'][-1]):
                 request.rectangle((*tip, *tip), 16)
     walk = {w['id']:w for t in tiles.values() for w in t['walk']}
     list(candidates(walk, roads, lidar, request))
-    for _, _, line, _, _ in open_links(walk):
+    for _, _, line, arms, _ in open_links(walk):
         request.rectangle(line.bounds, 1)
+        if short_passage(arms):
+            for arm in arms:
+                request.rectangle(arm.bounds, 1)
     for _, _, line, a, b in walk_crossings(tiles, walk):
         for end in (a, b):
             request.rectangle(line.interpolate(end).bounds, 7)
@@ -639,6 +841,7 @@ def photo_requests(m, tiles, graph, region, lidar):
                 request.rectangle(axis.bounds, 4)
     for tile in tiles.values():
         request_paths(tile, request)
+        request_pads(tile, request)
         for flight in tile.get('flights', []):
             points = np.vstack([np.reshape(q[1:], (-1, 2)) for q in flight['t']])
             request.rectangle((*points.min(axis=0), *points.max(axis=0)), REACH + 2)
@@ -682,12 +885,12 @@ def build(out, regions, cache=None, cached_only=False, *, bounds=None, city=Fals
     if (out / DATA.name / 'tiles').exists() and any((out / DATA.name / 'tiles').iterdir()):
         raise ValueError('Choose an empty overlay directory to avoid mixing map versions')
     m = Map()
+    index = json.loads((DATA / 'index.json').read_text())
     if city:
         from terrain_survey import PhotoSurvey, ground_sampler
 
         if regions or bounds or cache is None:
             raise ValueError('Use --city with --cache and without a local region')
-        index = json.loads((DATA / 'index.json').read_text())
         region = box(-m.ox, -m.oy, index['cols'] * m.T - m.ox, index['rows'] * m.T - m.oy)
         tiles = {(i, j): m.tile(i, j) for i, j, *_ in sorted(index['tiles'])}
         if not tiles or not all(tiles.values()):
@@ -710,13 +913,17 @@ def build(out, regions, cache=None, cached_only=False, *, bounds=None, city=Fals
         tiles = dict(nearby(m, region.buffer(45)))
     graph = discover(tiles, region.buffer(15))
     reconcile(tiles, graph)
+    roofs = list(crossing_roofs(tiles, region, DATA / 'tiles', index.get('iprRef')))
     if city:
         request = photo_requests(m, tiles, graph, region, lidar)
+        for _, plan, _ in roofs:
+            request.rectangle(plan.bounds, 1)
         print('photo cells', len(request.cells), flush=True)
         pieces = request.pieces(m, cached_only)
         print('mesh pieces', len(pieces), flush=True)
         photo = PhotoSurvey(m, pieces, cache)
         del request
+    print('cleared railway sites', clear_railway(tiles, roofs, photo), 'of', len(roofs), flush=True)
     roads = network(m, graph, lidar, photo, tiles, condensed=True)
     print('surface edges', len(roads), 'tiles', len(tiles), flush=True)
     write_surfaces(m, tiles, roads, graph, region, lidar, photo, out)
@@ -755,7 +962,7 @@ def write_surfaces(m, tiles, roads, graph, region, lidar, photo, out):
     print('street grades', len(planes), flush=True)
     folder = out / DATA.name / 'tiles'
     folder.mkdir(parents=True, exist_ok=True)
-    tram_links(m, tiles, lidar)
+    tram_links(m, tiles, lidar, photo)
     planes.extend(garage_ramps(tiles, region, photo))
     rail_grades = list(fit_rails(tiles, region, lidar, photo))
     print('rail grades', len(rail_grades), flush=True)
@@ -783,18 +990,22 @@ def write_surfaces(m, tiles, roads, graph, region, lidar, photo, out):
         if completed % 1000 == 0:
             print('written tiles', completed, flush=True)
 
-    walls = fit_quays(m, tiles, region, lidar, photo, out)
+    waterfront = shore_lines(m, tiles, region)
+    walls = fit_quays(m, tiles, region, lidar, photo, out, lines=waterfront)
     walks = fit_underpasses(tiles, region, lidar, out)
     walk = {w['id']: w for tile in tiles.values() for w in tile['walk']}
     covered = fit_walks(m, tiles, region, lidar, photo, out, walk=walk)
-    landings = fit_landings(m, tiles, region, lidar, photo, out, walk=walk)
+    links = list(open_links(walk))
+    landings = fit_landings(m, tiles, region, lidar, photo, out, links=links)
     step_axes = [LineString(w['pts']) for w in walk.values() if w['hw'] == 'steps' and len(w['pts']) > 1
                  and not (w.get('level') or w.get('levels') or w.get('bridge') or w.get('tunnel'))]
+    canopies = fit_canopies(m, tiles, region, lidar, photo, out, links)
     del walk
-    for i, j in walls.keys() | walks.keys() | covered.keys() | landings.keys():
+    for i, j in canopies.keys() | walls.keys() | walks.keys() | covered.keys() | landings.keys():
         (folder / f'{i}_{j}.json').write_text(json.dumps(tiles[i, j], separators=(',', ':'), allow_nan=False))
     (out / 'underpasses.json').write_text(json.dumps(list(walks.items()), allow_nan=False))
     (out / 'covered-walks.json').write_text(json.dumps(list(covered.items()), allow_nan=False))
+    (out / 'covered-passages.json').write_text(json.dumps(list(canopies.items()), allow_nan=False))
     (out / 'tunnel-landings.json').write_text(json.dumps(list(landings.items()), allow_nan=False))
     print('quay walls', sum(map(len, walls.values())), 'underpasses', sum(map(len, walks.values())), flush=True)
 
@@ -803,15 +1014,20 @@ def write_surfaces(m, tiles, roads, graph, region, lidar, photo, out):
     mapped = []
     railings = s.STRtree(survey_lines(m, step_axes, RAILINGS, 2.5, region)['railing']) if photo is not None else None
     stairs = fit_steps(tiles, region, lidar, photo, ground=lambda ends: mesh_samples(out, DATA, ends),
+                       measure_climbs=lambda paths: mesh_grades(out, DATA, paths),
                        entrance=stair_entrances(m, tiles), mapped=mapped, railings=railings)
     join_stair_walls(tiles, walls, region)
-    (out / 'quays.json').write_text(json.dumps(list(walls.items()), allow_nan=False))
+    join_quay_turns(tiles, walls, region, lidar, photo, railings)
+    shore_rails = s.STRtree(waterfront['railing'])
+    shore_edges = s.STRtree(waterfront['wall edge'])
+    join_quay_sides(tiles, walls, region, lidar, photo, shore_rails, shore_edges)
+    del waterfront
     (out / 'stairs.json').write_text(json.dumps(stairs, allow_nan=False))
     print('stairs', Counter(r['result'] for r in stairs), flush=True)
     (out / 'mapped-stairs.json').write_text(json.dumps(mapped, allow_nan=False))
     print('mapped-only stairs', Counter(r['result'] for r in mapped if not r['survey']), flush=True)
     for (i, j), tile in tiles.items():
-        if tile.get('flights') or tile.get('stairFits') or tile.get('stairHalo'):
+        if (i, j) in walls or tile.get('flights') or tile.get('stairFits') or tile.get('stairHalo') or tile.get('pathMargins'):
             (folder / f'{i}_{j}.json').write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
 
     # Read the completed stair heights before tying a short elevated
@@ -826,7 +1042,18 @@ def write_surfaces(m, tiles, roads, graph, region, lidar, photo, out):
     links = bridge_stairs(m, tiles, region, lidar, photo, out)
     (out / 'bridge-stairs.json').write_text(json.dumps(links, allow_nan=False))
     print('bridge stairs', len(links), flush=True)
-    for key in {r['tile'] for r in links}:
+    moved = join_quay_bridges(tiles, walls, shore_edges, region, lidar)
+    quay_railings(tiles, walls, shore_rails)
+    (out / 'quays.json').write_text(json.dumps(list(walls.items()), allow_nan=False))
+    for key in {r['tile'] for r in links} | {f'{i}_{j}' for i, j in walls.keys() | moved}:
+        tile = tiles[tuple(map(int, key.split('_')))]
+        (folder / f'{key}.json').write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
+
+    # Audit the final collision surface, including stair and quay transitions.
+    pads = fit_pads(tiles, region, lidar, photo, lambda queries: sample_spans(out, queries))
+    (out / 'path-pads.json').write_text(json.dumps(pads, allow_nan=False))
+    print('pedestrian bridge pads', len(pads), flush=True)
+    for key in {r['tile'] for r in pads}:
         tile = tiles[tuple(map(int, key.split('_')))]
         (folder / f'{key}.json').write_text(json.dumps(tile, separators=(',', ':'), allow_nan=False))
 

@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { createServer } from 'vite';
+import { packTile } from './pack-terrain.mjs';
+import { PACKED_TERRAIN_FORMAT } from '../src/map/terrainPacking.ts';
 
 globalThis.location = { search: '?go' };
 globalThis.self = globalThis;
@@ -58,6 +60,22 @@ try {
   const files = await optional.fetchTile('0_0');
   assert.equal(files.bare, null); assert.equal(files.levels, null); assert.equal(files.ipr, null);
   assert.equal(requests.length, 2, 'metadata-absent files are not requested');
+
+  // Transport maps must restore the same data both through the normal
+  // loader and through the independent map-edge extrapolation cache.
+  const profile = [0, 3, 0, 0, 1000, -.01, 1, 0, 1001, .02, 100, 100];
+  const fitted = { ...tile, roadGrades: [profile], railGradesV2: [profile] };
+  const wire = packTile(JSON.stringify(fitted), gzipSync(labelled), 2);
+  const packed = world();
+  Object.assign(packed.index, { format: PACKED_TERRAIN_FORMAT, gzip: true, rows: 1, cols: 1 });
+  packed.edgeHeights = new Map();
+  network(() => new Response(gzipSync(labelled)), JSON.parse(wire.json));
+  await assert.rejects(packed.fetchTile('0_0'), /Invalid packed terrain heights/);
+  network(() => new Response(wire.height), JSON.parse(wire.json));
+  const loaded = await packed.fetchTile('0_0');
+  assert.deepEqual(loaded.t, fitted);
+  assert.deepEqual(new Uint8Array(loaded.height), labelled);
+  assert.deepEqual(new Uint16Array(await packed.edgeHeight(-1, 0)), bytes);
 
   const legacyIndex = world(); legacyIndex.iprTiles.delete('0_0');
   globalThis.fetch = async url => String(url).endsWith('.json') ? Response.json({ ...tile, ipr: {} })

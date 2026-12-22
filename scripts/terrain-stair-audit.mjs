@@ -25,6 +25,10 @@ async function measure(t, sites) {
     const length = path.slice(1).reduce((l,p,i) => l+distance(path[i],p), 0);
     const trace = [];
     let j = 1, peak = 0, last = fromTunnel ? w.gz : ground(start), stray = 0;
+    // Keep the first height used for the score. It may differ from the
+    // walker's synced height on a deck. Leave the movement trace unchanged.
+    const origin = [w.x, w.y, last, w.level];
+    const spawnHeight = w.gz;
     // Leave the live clock paused between calls to wait. Without this,
     // a slow frame can add an uncontrolled step after each sample.
     const paused = t.paused;
@@ -49,7 +53,8 @@ async function measure(t, sites) {
     } finally { t.eyes = null; t.paused = paused; }
     const gap = distance(position(),path.at(-1));
     const reachedLevel = (!fromTunnel || startLevel < 0) && (!toTunnel || w.level < 0);
-    return { arrived:!blockedStart && gap<.42 && reachedLevel, startLevel, blockedStart, gap, peak, stray, trace };
+    return { arrived:!blockedStart && gap<.42 && reachedLevel, startLevel, blockedStart, reachedLevel,
+      endLevel:w.level, origin, spawnHeight, gap, peak, stray, trace };
   };
   t.time('11:00');
   t.weather('clear');
@@ -106,7 +111,7 @@ async function measure(t, sites) {
         {top:Math.max(10,distance(a,b)*1.5)+height-base,label:'Detail'},eye(a,'Uphill'),eye(b,'Downhill')] });
     const up = await walk(path,line[0],tunnelStart,false);
     const down = await walk(path.toReversed(),line.at(-1),false,tunnelStart);
-    rows.push({id,z,grid,spread,jump,spawnOffset,obstacles,up,down,views:shot.views});
+    rows.push({id,guide:{line,tunnelStart:!!tunnelStart},z,grid,spread,jump,spawnOffset,obstacles,up,down,views:shot.views});
   }
   return rows;
 }

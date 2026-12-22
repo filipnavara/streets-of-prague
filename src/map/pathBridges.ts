@@ -134,3 +134,100 @@ export function landingCanopy(rings: Polygons[number], paths: PathBridge[], walk
     }
   }
 }
+
+// A deck mask can extend beyond its terminal node. The walker may already
+// be on the deck while still over the bank. Fit that overlap and the first
+// few metres of the span, without lifting the terrain below the bridge.
+export interface DeckEnd {
+  x: number; y: number; dx: number; dy: number;
+  half: number; length: number; z: number; slope: number;
+}
+
+export function deckEnds(paths: PathBridge[], deck: Deck, ground: Height, box: Bounds,
+  walks: import('../network.ts').RawStreetEdge[], roads: import('../network.ts').RawStreetEdge[]): DeckEnd[] {
+  const ends: DeckEnd[] = [];
+  const on = onPolygons(deck.polys);
+  for (const p of paths) {
+    if (p.level !== deck.level || p.hw === 'steps' || deck.level <= 0) continue;
+    for (const i of p.ends) {
+      const [x, y] = p.pts[i], [u, v] = p.pts[i ? i - 1 : 1];
+      const len = Math.hypot(u - x, v - y);
+      if (len < 2) continue;
+      const dx = (u - x) / len, dy = (v - y) / len;
+      const at = (s: number, d = 0): Point2 => [x + dx * s - dy * d, y + dy * s + dx * d];
+      // A short span with two approaches must leave room for both fits.
+      const far = p.pts[i ? 0 : p.pts.length - 1];
+      const other = p.pts.length === 2 && walks.some(e => !e.bridge && !e.tunnel &&
+        e.pts.some(([a, b]) => Math.hypot(a - far[0], b - far[1]) < .15));
+      const length = Math.min(6, len * (other ? .5 : .9));
+      if (length < 1.8 || !on(...at(.5)) || !on(...at(length)) || on(...at(-1.5))) continue;
+      // At a junction a walker may enter from the side, right across the
+      // taper. A separate stair ending at the lip can share the landing
+      // if the deck does not extend up the flight.
+      const approaches = walks.flatMap(e => {
+        if (e.bridge || e.tunnel || e.level || e.pts.length < 2) return [];
+        return [0, e.pts.length - 1].flatMap(k => {
+          const [a, b] = e.pts[k], [c, d] = e.pts[k ? k - 1 : 1];
+          if (Math.hypot(a - x, b - y) >= .15) return [];
+          const extent = Math.hypot(x - c, y - d), along = (x - c) * dx + (y - d) * dy;
+          if (e.hw === 'steps' && extent > 2 && Math.abs(along) < .3 * extent &&
+            !on(x + 2 * (c-x)/extent, y + 2 * (d-y)/extent)) return [];
+          return [{ hw: e.hw, extent, along }];
+        });
+      });
+      if (approaches.length !== 1) continue;
+      const approach = approaches[0];
+      if (!['path', 'footway', 'pedestrian', 'cycleway'].includes(approach.hw) || approach.extent < .5 ||
+        approach.along < .8 * approach.extent) continue;
+      let half = .5;
+      while (half < 4 && on(...at(1, half)) && on(...at(1, -half))) half += .25;
+      if (half < .75 || half >= 4) continue;
+      if ([-2, length].some(s => {
+        const [a, b] = at(s);
+        return a - half <= box[0] || b - half <= box[1] || a + half >= box[2] || b + half >= box[3];
+      })) continue;
+      // Clip the strip to the clearance from same-level roads. A road
+      // passing below a bridge imposes no lateral constraint on its deck.
+      for (const e of roads) {
+        if (e.level !== deck.level && !(e.bridge && !e.level)) continue;
+        for (let k = 1; k < e.pts.length; k++) {
+          const [a, b] = e.pts[k - 1], [c, d] = e.pts[k];
+          const s = (a-x)*dx + (b-y)*dy, t = (c-x)*dx + (d-y)*dy;
+          const margin = e.width / 2 + .1;
+          if (Math.max(s,t) < -2-margin || Math.min(s,t) > length+margin) continue;
+          const left = (a-x)*dy - (b-y)*dx, right = (c-x)*dy - (d-y)*dx;
+          half = Math.min(half, left*right <= 0 ? 0 : Math.min(Math.abs(left), Math.abs(right)) - margin);
+        }
+      }
+      if (half < .75) continue;
+      const z = ground(...at(-.45)), inside = deck.height(...at(length));
+      // A centre sample can sit below a kerb or retaining edge. Do not
+      // carry that height across a different shelf on either side.
+      const left = ground(...at(-.45, .5)), right = ground(...at(-.45, -.5));
+      if (!(Math.max(left, z, right) - Math.min(left, z, right) < .35)) continue;
+      const slope = (inside - z) / length;
+      const delta = [0, .25, .5].map(s => deck.height(...at(s)) - z);
+      if (!Number.isFinite(slope) || Math.abs(slope) > .55 || Math.abs(ground(...at(-1)) - z) > .45 ||
+        !delta.every(h => Math.abs(h) < 1.6) || delta.every(h => Math.abs(h) < .25)) continue;
+      ends.push({ x, y, dx, dy, half, length, z, slope });
+    }
+  }
+  return ends;
+}
+
+export function withDeckEnds(base: Height, ends?: DeckEnd[]): Height {
+  if (!ends?.length) return base;
+  return (x, y, side) => {
+    const original = base(x, y, side);
+    for (const e of ends) {
+      const a = x - e.x, b = y - e.y, s = a * e.dx + b * e.dy;
+      if (s <= -2 || s >= e.length) continue;
+      const lateral = Math.abs(a * e.dy - b * e.dx);
+      const w = Math.min(1, s + 2, 2 * (e.half - lateral), 2 * (1 - s / e.length));
+      if (w <= 0) continue;
+      const target = e.z + Math.max(0, s) * e.slope;
+      return original + (target - original) * w * w * (3 - 2 * w);
+    }
+    return original;
+  };
+}

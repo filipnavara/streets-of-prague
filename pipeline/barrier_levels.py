@@ -46,13 +46,11 @@ def on_levels(fences, edges):
     given that carriageway's `level`. The rest as they were."""
     # Every carriageway, those on the ground too: the nearest one decides (past a deck's
     # end the street on the ground runs on beside the barrier).
-    # (A street the pipeline put on a deck the map doesn't have, structures.ipr_bridges, is
-    # no bridge in the map and carries only its `levels`: Štěrboholská spojka's barriers
-    # stayed on the ground and dipped into the hollow under its deck, December 2026.)
-    on = lambda e: bool(any(lv for _, lv in e.get("levels") or []) or ((e.get("bridge") or e.get("tunnel")) and e.get("level")))  # noqa: E731
-    if not any(on(e) for e in edges):
+    # Assembly records the surveyed level even when the map has no bridge
+    # tag. A whole edge has one level. A partial crossing has several.
+    if not any(e.get("level") or any(lv for _, lv in e.get("levels") or []) for e in edges):
         return fences
-    decks = [(LineString(e["pts"]), e if on(e) else {**e, "level": None, "levels": None}) for e in edges if len(e["pts"]) > 1]
+    decks = [(LineString(e["pts"]), e) for e in edges if len(e["pts"]) > 1]
     tree = STRtree([d[0] for d in decks])
     out = []
     for f in fences:

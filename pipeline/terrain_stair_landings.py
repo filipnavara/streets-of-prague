@@ -204,8 +204,33 @@ def separate_walk(e, paths, target, end):
         return near[hits.min()]-.5
 
 
+def level_apron(e):
+    """Keep a short landing level where bare earth turns down a wall.
+
+    The last laser cell before a drop can slope away from the actual
+    step. Require both the beginning of the scan and two tracks of the
+    existing pavement to support the landing. A real sloping path or a
+    continuous flight should keep its measured grade.
+    """
+    length, height = e.approach
+    sign = 1 - 2*e.side
+    if not 0 < length <= 1.5 or sign*(height - e.height) <= .2:
+        return
+    k = round(length/STEP)
+    scan = e.scans[0]
+    if (np.min(abs(scan[1:k//2+1])) > .15 or
+            not np.all(sign*scan[k//2+3:k//2+5] > .85)):
+        return
+    patch = e.ground[k//2:k+1]
+    error = np.max(abs(patch-e.height), axis=0)
+    if error[1] < .16 and min(error[::2]) < .16:
+        e.approach[1] = round(float(np.median(patch[:, 1])), 4)
+
+
 def transition(e, neighbour, paths=None):
     """Keep good landings. Otherwise find the shortest safe return to the mesh."""
+    if not neighbour:
+        level_apron(e)
     raw = e.ground[:, 1]-e.height
     length, height = e.approach
     reach = length+e.margin

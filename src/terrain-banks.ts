@@ -1,4 +1,4 @@
-import { fitStairs, withStairs, type StairFit } from './map/stairFit.ts';
+import { fitStairs, stairLinks, withStairs, type StairFit } from './map/stairFit.ts';
 import type { SurveyedStair } from './map/stairs.ts';
 import { withMagistrala, type RoadGrade as StreetGrade } from './magistrala.ts';
 import { railBed, railEnds, withRailBed } from './map/railBed.ts';
@@ -11,7 +11,7 @@ import { tinGrid, tinNearSteps, type TinMesh } from './tin.ts';
 import { segCross, onPolygons, type Point2 } from './map/geo.ts';
 import { offsetLine, segDist } from './network.ts';
 import {
-  type Flyover, flyoverWall, flyover, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, bridgeShoulders, deckLandings, dividedLandings, landingHeight, type Landing,
+  type Flyover, flyoverWall, flyover, ringPlane, flyoverHeight, deckEdges, recoverDeck, approachHeight, type ApproachPair, bridgePortals, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, shortBridges, bridgeShoulders, deckLandings, dividedLandings, landingHeight, type Landing,
   openCuttings, boxPasses, boxWalls, boxHeight, type BoxPass, railCrossings, underpassSeams, seamHeight, seamWalls, type Underpass,
 } from './deck-approach.ts';
 import { roadSections, withRoadSections, type RoadSection, roadJoints, type RoadJoint, roadGrade, withRoadGrade, type RoadGrade } from './road-grade.ts';
@@ -77,6 +77,26 @@ export function steepGround(m: TinMesh, grade?: RoadGrade) {
 }
 
 type Read = (x: number, y: number, side?: number | boolean) => number;
+
+// The first metres of a tunnel floor are exposed. A park mapped above
+// the bore often reaches the road here. Keep plants and soft footing on
+// the actual roof, away from the exposed asphalt below the headwall.
+export function tunnelApron(caps: TerrainFit['tunnelCaps'], x: number, y: number, height: Read) {
+  if (!caps) return false;
+  for (const { start, end, half, floor, deck, merged } of caps) {
+    // A deck normally has its own surface. At a merged opening the
+    // short ground connectors between the lanes also meet the floor.
+    if (!floor || (deck && !merged)) continue;
+    const dx = end[0] - start[0], dy = end[1] - start[1], length = Math.hypot(dx, dy);
+    if (length < .1) continue;
+    const along = ((x - start[0]) * dx + (y - start[1]) * dy) / length;
+    if (along < -3 || along > length) continue;
+    if (Math.abs((x - start[0]) * dy - (y - start[1]) * dx) > half * length) continue;
+    const h = floor[0] + (floor[1] - floor[0]) * along / length;
+    if (Math.abs(height(x, y) - h) < .5) return true;
+  }
+  return false;
+}
 interface Way { kerb?: [number | null, number | null]; pts: Point2[]; hw?: string; kind?: string; u?: string; v?: string; width?: number; bridge?: boolean; tunnel?: boolean; level?: number; id?: string }
 interface RoadCut {
   origin: Point2;
@@ -86,7 +106,10 @@ interface RoadCut {
 }
 
 interface Tile {
+  fences?: import('./map/fences.ts').FenceTile['fences'];
   corridorWalls?: Station[][];
+  corridorHalo?: Station[][];
+  bankSlopes?: Station[][];
   quayWalks?: Ramp[];
   tunnelRoofs?: Ramp[];
   tunnelLandings?: Ramp[];
@@ -94,10 +117,12 @@ interface Tile {
   flights?: SurveyedStair[];
   stairFits?: StairFit[];
   stairHalo?: StairFit[]; // walking surface owned by another tile
+  pathMargins?: [number, number, number, number][][]; // x, y, clearance, weight
   roadGrades?: StreetGrade[];
   railGradesV2?: StreetGrade[];
   roadCut?: RoadCut;
-  tunnelCaps?: { level: number; start: Point2; end: Point2; half: number }[];
+  tunnelCaps?: { level: number; start: Point2; end: Point2; half: number;
+    deck?: number; tram?: boolean; merged?: boolean; crest?: number[]; continuations?: number[]; floor?: [number, number] }[];
   areas?: Record<string, Terrace['polys'] | undefined>;
   roads?: Record<string, Terrace['polys'] | undefined>;
   deckRails?: {level: number; pts: Point2[]; cut?: boolean}[];
@@ -109,12 +134,17 @@ interface Tile {
 interface Station {
   // Fraction of a surveyed waterside wall carried through the end blend.
   shelf?: number;
+  // The upper shelf follows parallel cross sections through a bend.
+  section?: boolean;
   cut?: Terrace['polys']; // tile-local outline on the first shared station
+  abutment?: boolean; // surveyed crest includes the whole return under a bridge
   // Distance available on the lower bench before the next obstacle.
   foot?: number;
   // The pavement below can meet the old slope later than the rim.
   lowerBlend?: number;
   graded?: boolean;
+  // Survey heights at metre intervals, from 3 m outside to 1 m inland.
+  slope?: number[];
   forkTip?: boolean;
   x: number;
   y: number;
@@ -286,6 +316,20 @@ function besideRoad(tile: Tile) {
 // sampling it or passing it on to the tile workers.
 export function repairWallGaps(mesh: TinMesh, tile: Tile, sample: Read, ref: number) {
   const { segs, coords, side, height, first, box: [x0, y0, x1, y1] } = mesh;
+  // A synthetic flat pad can run uphill past a skew footbridge exit.
+  // Change only its own side of the TIN. The opposite face remains
+  // independent even at a vertex shared with the river or lower walk.
+  for (const pad of tile.terraces ?? []) {
+    if (!pad.pathGrade || pad.h === undefined) continue;
+    const [x, y, dx, dy, deck, depth] = pad.pathGrade;
+    for (let v = 0; v + 1 < first.length; v++) {
+      const along = (x - x0 - coords[2*v])*dx + (y - y0 - coords[2*v+1])*dy;
+      const t = Math.min(1, Math.max(0, along/depth));
+      for (let i = first[v]; i < first[v+1]; i++) {
+        if (side[i] === pad.label) height[i] = deck + (pad.h - deck)*t*t;
+      }
+    }
+  }
   if (!tile.terraces?.length || !tile.drive?.length) return 0;
   const allowed = new Set(tile.terraces.filter(t => t.label > 1 && t.h === undefined).map(t => t.label));
   if (!allowed.size) return 0;
@@ -864,15 +908,39 @@ function inferBanks(mesh: TinMesh, tile: Tile, sample: Read, ref = 0, grid?: Ret
 // The outline is a closed strip on the upper side. At the back the two
 // sides already read the same ground. At the ends the foot blends back
 // into the original slope and the top returns into the bank.
-function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?: Read): Read {
+function wallOutline(run: Station[]) {
+  const face = run.map(({x, y}): Point2 => [x, y]);
+  return [[...face, ...run.map(p => p.back!).reverse()]];
+}
+
+function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?: Read, halo?: Station[][]): Read {
   if (!banks) return raw;
   const { terrace, runs } = banks;
   const high = onPolygons(terrace.polys);
+  // The upper slope can extend past its owner's clip. At a shared
+  // height anchor the renderer may ask for side 0 from either tile.
+  const haloTop = halo?.length ? onPolygons(halo.map(wallOutline)) : undefined;
+  // Two independently clipped faces can share an oblique end section.
+  // Near it, the closest face can be across the joint. Its end plane must
+  // not expose the original terrain if the same section continues there.
+  const continuous = new Set<Station>();
+  if (terrace.priorityCuts) {
+    const ends = new Map<string, Station>();
+    for (const run of runs) for (const p of [run[0], run.at(-1)!]) {
+      if (!p?.joined || !p.back || p.shelf !== 1) continue;
+      const id = [p.x, p.y, ...p.back, p.hi, p.lo].join(',');
+      const other = ends.get(id);
+      if (other) { continuous.add(other); continuous.add(p); }
+      else ends.set(id, p);
+    }
+  }
   interface Segment { a: Station; b: Station; dx: number; dy: number; length2: number; start: number; end: number; left: number; right: number }
   // The cut continues 25 cm past the blend. The width can vary along
   // a surveyed upper pavement as it approaches a second wall or road.
-  const reachAt = (p: Station) => p.shelf === undefined ? REACH : p.back
-    ? Math.max(3.2, Math.hypot(p.back[0] - p.x, p.back[1] - p.y) - .25) : 3.2;
+  // The cut can narrow beside steps or an adjoining road. Finish the
+  // blend inside its back edge so the next surface keeps its own grade.
+  const reachAt = (p: Station) => p.slope ? 4 : p.shelf === undefined ? REACH : p.back
+    ? Math.max(.5, Math.hypot(p.back[0] - p.x, p.back[1] - p.y) - .25) : 3.2;
   const cells = new Map<number, Segment[]>();
   const key = (i: number, j: number) => i * 65536 + j;
   const cell = (x: number) => Math.floor(x / 4);
@@ -901,8 +969,26 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?
     const list = cells.get(key(cell(x), cell(y)));
     if (!list) return h;
     let dist2 = Infinity, nearest: Segment | undefined, t = 0;
+    let upper: boolean | undefined;
     for (const seg of list) {
       const px = x - seg.a.x, py = y - seg.a.y;
+      if (seg.a.section && seg.a.back && (upper ??= raised || (side === false && high(x, y)))) {
+        // The nearest point on a curved face may lie on the short return.
+        // Intersect the actual surveyed section instead, so the pavement
+        // does not inherit the end fade of a different arm of the bend.
+        const nx = seg.a.back[0] - seg.a.x, ny = seg.a.back[1] - seg.a.y;
+        const det = seg.dx * ny - seg.dy * nx;
+        if (Math.abs(det) < 1e-8) continue;
+        const at = (px * ny - py * nx) / det;
+        if (at < -1e-6 || at > 1 + 1e-6 || (seg.dx * py - seg.dy * px) / det < -1e-6) continue;
+        const u = Math.max(0, Math.min(1, at));
+        const d = (px - u * seg.dx) ** 2 + (py - u * seg.dy) ** 2;
+        if (d > (seg.left + u * (seg.right - seg.left)) ** 2) continue;
+        t = u;
+        dist2 = d;
+        nearest = seg;
+        break;
+      }
       const projection = (px * seg.dx + py * seg.dy) / seg.length2;
       const u = Math.max(0, Math.min(1, projection));
       const d = (px - u * seg.dx) ** 2 + (py - u * seg.dy) ** 2;
@@ -921,6 +1007,24 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?
     if (!nearest) return h;
     const { a, b, start, end } = nearest;
     if (other && a.shelf === undefined) return h;
+    if (a.slope && b.slope && a.back && b.back) {
+      // The road mesh can already be flat beyond the kerb. Reconstruct
+      // this bank from the two measured sections, without a step edge.
+      // The vectors towards the carriageway are two metres long.
+      const px = x-a.x-t*nearest.dx, py = y-a.y-t*nearest.dy;
+      const nx = a.back[0] - a.x + t*(b.back[0]-a.back[0]-nearest.dx);
+      const ny = a.back[1] - a.y + t*(b.back[1]-a.back[1]-nearest.dy);
+      const at = 3 + .5*(px*nx+py*ny);
+      const weight = Math.max(0, Math.min(1, (start+t)/2, (end-t)/2, at+1, 4-at));
+      if (!weight) return h;
+      const j = Math.max(0, Math.min(3, Math.floor(at))), u = Math.max(0, at-j);
+      const left = a.slope[j] + u*(a.slope[j+1]-a.slope[j]);
+      const right = b.slope[j] + u*(b.slope[j+1]-b.slope[j]);
+      const change = left + t*(right-left)-ref-h;
+      // Fade out before reaching a different floor at a bridge end.
+      const sameLevel = Math.max(0, Math.min(1, (3-Math.abs(change))/.8));
+      return h + change * weight*weight*(3-2*weight) * sameLevel;
+    }
     // Do not project the last cross section past the tunnel face. A road
     // continuing along the roof there belongs to the original ground.
     let sharedTop = false;
@@ -937,7 +1041,15 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?
         const along = orientation * sign * (u * dy - v * dx);
         // The two upper polygons share this return. The polygon test
         // can put the edge outside both, leaving a one-point hole.
-        if (along < -1e-6) return true;
+        if (along < -1e-6) return !continuous.has(p);
+        // A pre-existing terrace can continue the wall. At their shared
+        // vertex the old high label must keep the crest, and the old
+        // low label the toe. Treating both as low opens a triangular hole
+        // in the first panel of the adjoining terrace.
+        if (other && p.shelf === 1 && !continuous.has(p) && u*u + v*v < 1e-8 && Math.abs(h + ref - p.hi) < .45) {
+          sharedTop = true;
+          return false;
+        }
         if (along < 1e-6 && u * dx + v * dy > 1e-6 && !raised) {
           if (side !== false || p.shelf === undefined) return true;
           sharedTop = true;
@@ -946,7 +1058,8 @@ function withBanks(raw: Read, banks: Banks | undefined, ref: number, beforeRoad?
       };
       if ((a.joined && outside(a, 1)) || (b.joined && outside(b, -1))) return h;
     }
-    const s = raised || sharedTop || (side === false && high(x, y)) ? 'hi' : 'lo';
+    const s = raised || sharedTop || (side === false && high(x, y)) ||
+      (dist2 > .0001 && haloTop?.(x, y)) ? 'hi' : 'lo';
     const target = a[s] + (b[s] - a[s]) * t - ref;
     const d = Math.sqrt(dist2);
     if (a.shelf !== undefined && b.shelf !== undefined) {
@@ -1291,10 +1404,13 @@ function pavementJoins(walk: Way[], landings: Landing[]): Ramp[] {
 }
 
 export interface TerrainFit {
+  corridorHalo?: Station[][];
+  bankSlopes?: Station[][];
   corridorPaint?: Tile['corridorPaint'];
   tunnelCaps?: Tile['tunnelCaps'];
   stairPortals?: import('./map/stairPortal.ts').StairPortal[];
   stairs?: StairFit[];
+  pathMargins?: Tile['pathMargins'];
   roadGrades?: StreetGrade[];
   railGradesV2?: StreetGrade[];
   deckFootprints?: Terrace['polys'];
@@ -1367,6 +1483,91 @@ function footwayPass(way: Way, tile: Tile, box: TinMesh['box'], levels: Float32A
   }
 }
 
+// A short footway can link a tunnel directly to a footbridge inside
+// the projected shoulder of a higher road. Fit it to its two walkable
+// floors. Where a separate deck covers the tunnel, keep the low ground
+// continuous under the span, including the opposite approach.
+function pedestrianLinks(tile: Tile, box: TinMesh['box'], levels: Float32Array[], ref: number,
+  sample: Read, boxes: BoxPass[], margins: NonNullable<Tile['pathMargins']>): Ramp[] {
+  const { walk, structures, roadGrades } = tile;
+  if (!walk || !structures || !roadGrades?.some(p => p[14]) ||
+      !walk.some(w => w.tunnel) || !walk.some(w => w.bridge)) return [];
+  const paths = walk.filter(w => w.pts.length > 1 && ['footway', 'path', 'cycleway', 'pedestrian'].includes(w.hw ?? ''));
+  const traffic = [...tile.drive ?? [], ...tile.rails ?? []].filter(e => !e.level);
+  const clear = (a: Point2, b: Point2, margin: number) =>
+    [a,b].every(([x,y]) => Math.min(x-box[0],box[2]-x,y-box[1],box[3]-y) > margin) &&
+    !traffic.some(e => e.pts.some((p,i) => {
+      if (!i) return false;
+      const q = e.pts[i-1];
+      return segCross(a,b,p,q) || Math.min(segDist(...p,a,b), segDist(...q,a,b),
+        segDist(...a,p,q), segDist(...b,p,q)) < margin + (e.width ?? 4)/2;
+    }));
+  const height = (k: number) => {
+    const n = Math.sqrt(levels[k].length);
+    return heightSampler(levels[k], box, n, (box[2]-box[0])/(n-1));
+  };
+  const end = (node: string, p: Point2) => {
+    const arms = paths.filter(w => w.level && (w.u === node || w.v === node));
+    if (arms.length !== 1) return;
+    const arm = arms[0], level = arm.level;
+    if (!level || (level < 0 ? !arm.tunnel : !arm.bridge)) return;
+    const k = structures.findIndex(s => s.level === level);
+    if (!levels[k]) return;
+    const pts = arm.u === node ? arm.pts : arm.pts.slice().reverse();
+    if (Math.hypot(p[0]-pts[0][0],p[1]-pts[0][1]) > .05) return;
+    const read = height(k), z = read(...p)+ref;
+    if (Number.isFinite(z)) return { arm, level, pts, read, z };
+  };
+  const ramps: Ramp[] = [];
+  for (const w of paths) {
+    if (w.level || w.bridge || w.tunnel || !w.u || !w.v || w.pts.length !== 2) continue;
+    const [a,b] = w.pts, length = Math.hypot(b[0]-a[0], b[1]-a[1]);
+    if (length < 1 || length > 18) continue;
+    const start = end(w.u,a), stop = end(w.v,b);
+    if (!start || !stop || start.level*stop.level >= 0 || Math.abs(start.z-stop.z) > .1*length) continue;
+    const half = Math.min(1.5, (w.width ?? 2)/2);
+    if (!clear(a,b,half+1) || !roadGrades.some(p => p[14] && Math.min(p[4],p[8])*.01 > Math.max(start.z,stop.z)+2.1 &&
+        segDist(p[2],p[3],a,b) < p[1]+half)) continue;
+    const tunnel = start.level < 0 ? start : stop, span = start.level > 0 ? start : stop;
+    const [[x,y],[u,v]] = tunnel.pts;
+    const len = Math.hypot(u-x,v-y), width = (tunnel.arm.width ?? 2)/2 + .75;
+    if (tunnel.pts.length !== 2 || len < 5 || len > 48 || !clear([x,y],[u,v],width+2)) continue;
+    const dx = (u-x)/len, dy = (v-y)/len;
+    const point = (s: number): Point2 => [x+s*dx,y+s*dy];
+    const n = Math.ceil(len), profile = Array.from({length:n+1},(_,i) => tunnel.read(...point(i*len/n))+ref);
+    if (profile.some((z,i) => !Number.isFinite(z) || (i && Math.abs(z-profile[i-1]) > .15))) continue;
+    // Require a continuous, independently supported upper road before
+    // cutting the ground. Leave ordinary tunnels with earth roofs alone.
+    const probes = [.2,.5,.8].map(t => point(t*len));
+    const k = structures.findIndex((s,i) => {
+      if (s.kind !== 'bridge' || !levels[i] || s.level === span.level ||
+          !tile.drive?.some(e => e.bridge && e.level === s.level)) return false;
+      const on = onPolygons(s.polys ?? []), deck = height(i);
+      return probes.every(p => on(...p) && deck(...p) > tunnel.read(...p)+3);
+    });
+    const deck = structures[k]?.level;
+    if (!deck || boxes.some(p => p.level === tunnel.level && Math.hypot(p.x-x,p.y-y) < 1)) continue;
+    const top = height(k)(...point(len/2))+ref;
+    boxes.push({ x,y,dx,dy,length: len, half: width, level: tunnel.level, profile, top,
+      deck, before: 1, after: 1 });
+    margins.push(profile.map((_,i) => [...point(i*len/n),width+1,1]));
+    const [p,q] = span.pts, scale = .6/Math.max(.6, Math.hypot(q[0]-p[0],q[1]-p[1]));
+    ramps.push({ w: 2*half+.8, feather: .45, pts: [
+      [...point(1),tunnel.z], [x,y,tunnel.z], [...p,span.z],
+      [p[0]+scale*(q[0]-p[0]), p[1]+scale*(q[1]-p[1]), span.z],
+    ] });
+    const far = tunnel.arm.u === w.u || tunnel.arm.u === w.v ? tunnel.arm.v : tunnel.arm.u;
+    const exits = paths.filter(e => !e.level && far && (e.u === far || e.v === far));
+    if (exits.length !== 1) continue;
+    const exit = exits[0], tip = exit.u === far ? exit.pts[1] : exit.pts.at(-2)!;
+    const z = sample(...tip)+ref, dz = z-profile[n], d = Math.hypot(tip[0]-u,tip[1]-v);
+    if (d >= 2 && d <= 18 && Math.abs(dz) < .3*d && clear([u,v],tip,half+1)) {
+      ramps.push({ w: 2*half+.8, feather: .45, pts: [[...point(len-1),profile[n]], [u,v,profile[n]], [...tip,z]] });
+    }
+  }
+  return ramps;
+}
+
 export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number, grid?: ReturnType<typeof bankGrid>, levels?: Float32Array[], lattice?: Read): TerrainFit {
   const slabCaps: Ramp[] = [];
   const deckJoints = tile.drive && tile.structures && levels ? dividedSlabs(tile.drive, tile.structures, mesh.box, levels, ref, sample, slabCaps) : [];
@@ -1378,6 +1579,15 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   const landings: Landing[] = [];
   const wallLabel = Math.max(1, ...(tile.terraces ?? []).map(t => t.label)) + 1;
   const raised = wallLabel <= 255 && levels?.length && tile.drive && tile.structures ? flyover(tile.drive, tile.structures, levels, mesh.box, sample, ref, tile.rails) : undefined;
+  if (raised && tile.roadGrades) {
+    // Only trust the fitted lane where it fully owns the height.
+    const low = withMagistrala(() => raised.z - ref - 1, tile.roadGrades, 0, ref);
+    const high = withMagistrala(() => raised.z - ref + 1, tile.roadGrades, 0, ref);
+    raised.centre = ringPlane(raised, (x, y) => {
+      const h = low(x, y);
+      return Math.abs(h - high(x, y)) < .01 ? h : NaN;
+    }, ref);
+  }
   if (levels?.length && tile.drive && tile.structures) {
     if (lattice) motorwayClearance(tile.drive, tile.structures, levels, mesh.box, lattice);
     tunnelTurns(tile.drive, tile.structures, levels, mesh.box);
@@ -1409,6 +1619,9 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
     if (pass) boxes.push(pass);
   }
   boxes.push(...cuts);
+  const margins = tile.pathMargins?.slice() ?? [];
+  const links = levels?.length && tile.pathBridges?.length && wallLabel <= 255
+    ? pedestrianLinks(tile, mesh.box, levels, ref, sample, boxes, margins) : [];
   if (boxes.length) {
     banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };
     for (const p of boxes) banks.terrace.polys.push(...boxWalls(p));
@@ -1421,14 +1634,27 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   // drawing and collision so the lower street keeps a separate floor.
   if (wallLabel <= 255) for (const run of tile.corridorWalls ?? []) {
     banks ??= { terrace: { label: wallLabel, polys: [] }, runs: [] };
-    const face = run.map(({x, y}): Point2 => [x, y]);
-    const outline = [[...face, ...run.map(p => p.back!).reverse()]];
+    const outline = wallOutline(run);
     if (run[0].shelf !== undefined) {
       const cuts = run[0].cut ?? [outline];
       banks.terrace.polys.unshift(...cuts);
+      if (run[0].abutment) (banks.terrace.abutments ??= []).push(...cuts);
       banks.terrace.priorityCuts = (banks.terrace.priorityCuts ?? 0) + cuts.length;
     } else banks.terrace.polys.push(outline);
     banks.runs.push(run);
+  }
+  if (banks?.terrace.priorityCuts) {
+    const guards = (tile.fences ?? []).filter(f => f.quay).map(f => f.pts);
+    // The flight already builds the stone coping along this portion.
+    for (const f of tile.stairFits ?? []) {
+      const side = f.lowerWall;
+      if (side == null || !f.profile || !f.edges) continue;
+      guards.push(f.profile.map(([s], i): Point2 => {
+        const w = f.edges![i][side] + (side ? .18 : -.18);
+        return [f.x + f.dx*s - f.dy*w, f.y + f.dy*s + f.dx*w];
+      }));
+    }
+    if (guards.length) banks.terrace.guards = guards;
   }
   const joints = lattice ? roadJoints(tile, mesh.box, sample, lattice, ref) : undefined;
   const fit: TerrainFit = { box: mesh.box, tramJoints: tramEnds, deckJoints, slabCaps, flyover: raised, joints, floors: tramFloors(tile, mesh.box, sample, ref), pair, landings, seams, boxes, banks, portals: mouths, ramps: approaches(tile, sample, ref, mesh.box), grade };
@@ -1442,11 +1668,16 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.corridorPaint) fit.corridorPaint = tile.corridorPaint;
   if (tile.quayWalks || tile.tunnelRoofs || tile.tunnelLandings)
     fit.surfacePaths = [...(tile.quayWalks ?? []), ...(tile.tunnelRoofs ?? []), ...(tile.tunnelLandings ?? [])];
-  if (tile.tunnelCaps) fit.tunnelCaps = tile.tunnelCaps;
+  if (links.length) fit.surfacePaths = [...fit.surfacePaths ?? [], ...links];
+  if (tile.tunnelCaps) fit.tunnelCaps = tile.tunnelCaps.map(cap => cap.floor
+    ? { ...cap, floor: [cap.floor[0]-ref, cap.floor[1]-ref] } : cap);
   if (tile.roadCut) fit.roadCut = tile.roadCut;
   if (tile.railGradesV2) fit.railGradesV2 = tile.railGradesV2;
   if (tile.roadGrades) {
     fit.roadGrades = tile.roadGrades;
+    if (margins.length) fit.pathMargins = margins;
+    if (tile.corridorHalo) fit.corridorHalo = tile.corridorHalo;
+    if (tile.bankSlopes) fit.bankSlopes = tile.bankSlopes;
     const decks = tile.structures?.flatMap(s => s.kind === 'bridge' ? s.polys ?? [] : []);
     if (decks?.length) fit.deckFootprints = decks;
     if (tile.roadGrades.some(p => p[14])) {
@@ -1467,6 +1698,8 @@ export function fitTerrain(mesh: TinMesh, tile: Tile, sample: Read, ref: number,
   if (tile.flights?.length && tile.walk?.length) {
     const blocked = onPolygons([...(tile.roads?.road ?? []), ...(tile.roads?.sett ?? []), ...(tile.areas?.water ?? [])]);
     const paved = onPolygons([...(tile.roads?.path ?? []), ...(tile.roads?.pavement ?? []), ...(tile.roads?.pavement_asphalt ?? [])]);
+    const connectors = stairLinks(surveyed, tile.walk, mesh.box, blocked);
+    if (connectors.length) fit.surfacePaths = [...fit.surfacePaths ?? [], ...connectors];
     const fallback = fitStairs(tile.flights, tile.walk, mesh.box, fittedHeight(sample, fit, ref), ref, blocked, paved);
     for (const f of fallback) if (!surveyed.some(g => g.index === f.index)) surveyed.push(f);
   }
@@ -1587,19 +1820,58 @@ function withRoadCut(base: Read, cut: RoadCut | undefined, ref: number): Read {
   };
 }
 
+// A road shoulder can reach across a stair or right through a nearby
+// footbridge. Keep the measured floor on the protected part of the path.
+// All discs stop short of the active carriageway.
+function keepPathGrades(road: Read, ground: Read, paths: Tile['pathMargins']): Read {
+  if (!paths?.length) return road;
+  const runs = paths.map(pts => ({
+    pts, x0: Math.min(...pts.map(p => p[0] - p[2])), y0: Math.min(...pts.map(p => p[1] - p[2])),
+    x1: Math.max(...pts.map(p => p[0] + p[2])), y1: Math.max(...pts.map(p => p[1] + p[2])),
+  }));
+  return (x, y, side) => {
+    let mix = 0;
+    for (const r of runs) {
+      if (x < r.x0 || x > r.x1 || y < r.y0 || y > r.y1) continue;
+      for (const [a, b, radius, weight] of r.pts) {
+        const d2 = (x-a)**2 + (y-b)**2;
+        if (d2 >= radius * radius) continue;
+        const t = Math.min(1, (radius - Math.sqrt(d2)) / Math.min(.65, radius / 2));
+        if (t === 1 && weight === 1) return ground(x, y, side);
+        mix = Math.max(mix, weight * t * t * (3 - 2*t));
+      }
+    }
+    const h = road(x, y, side);
+    return mix ? h + (ground(x, y, side) - h) * mix : h;
+  };
+}
+
 export function fittedHeight(raw: Read, fit: TerrainFit | undefined, ref: number): Read {
-  const onDeck = fit?.deckFootprints && onPolygons(fit.deckFootprints);
+  // Grade segments extend across tile edges, but deck outlines stop at
+  // the clip. A tile without any deck is entirely off deck. It still has
+  // to separate a low through road from a higher approach's end cap.
+  const onDeck = fit?.deckFootprints?.length ? onPolygons(fit.deckFootprints) : () => false;
   const ballast = withMagistrala(localHeight(raw, fit, ref), fit?.railGradesV2, 0, ref);
   const paths = fit?.groundPaths && onPolygons(fit.groundPaths);
   const streets = fit?.carriageways && onPolygons(fit.carriageways);
   const onPavement = paths && ((x: number, y: number) => paths(x, y) && !streets?.(x, y));
-  const road = withRoadCut(withMagistrala(ballast, fit?.roadGrades, 0, ref, onDeck, onPavement, raw), fit?.roadCut, ref);
+  const street = withRoadCut(withMagistrala(ballast, fit?.roadGrades, 0, ref, onDeck, onPavement, raw), fit?.roadCut, ref);
+  const road = keepPathGrades(street, ballast, fit?.pathMargins);
   // Both sides must survive the final crossfall blend on the wider road.
   // Surveyed quays also have two heights at one XY, even where an
   // adjoining road's shoulder would otherwise round off the crest.
   const banks = fit?.banks;
-  const runs = banks?.runs.filter(r => r[0].shelf !== undefined || (r[0].graded && fit?.roadGrades));
-  const bank = banks && runs?.length ? withBanks(road, { terrace: banks.terrace, runs }, ref, ballast) : road;
+  const runs = banks?.runs.filter(r => r[0].shelf !== undefined || (r[0].graded && fit?.roadGrades)) ?? [];
+  const shared = fit?.corridorHalo?.slice() ?? [];
+  if (fit?.box) {
+    const [x0, y0, x1, y1] = fit.box;
+    for (const r of runs) if (r[0].graded && r.some(({ back: p }) =>
+      p && (p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1))) shared.push(r);
+  }
+  if (fit?.corridorHalo) runs.push(...fit.corridorHalo);
+  if (fit?.bankSlopes) runs.push(...fit.bankSlopes);
+  const bank = runs.length ? withBanks(road, { terrace: banks?.terrace ?? { label: -1, polys: [] }, runs },
+    ref, ballast, shared) : road;
   if (!fit?.surfacePaths?.length) return withStairs(bank, fit?.stairs, ref);
   // The ground can pass underneath a bridge approach or above a tunnel.
   // Restore that surface after the road blend, leaving other levels independent.

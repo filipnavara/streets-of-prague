@@ -30,9 +30,9 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import proj4 from 'proj4';
-import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
+import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { withStreetProfile, withMagistrala } from '../src/magistrala.ts';
+import { withStreetProfile, withDeckProfile } from '../src/magistrala.ts';
 import { meshGround } from './tin-ground.mjs';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
@@ -92,8 +92,7 @@ function tileOf(i, j) {
     out = {
       t, ground: withStreetProfile(withRoadSurfaces(base, patches, REF, terraceAt(t.terraces)), t.magistrala, 0, REF, stairs),
       levels: structures.map((s, n) => ({ level: s.level, kind: s.kind, on: onPolygons(s.polys),
-        sample: withMagistrala(withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF),
-          t.magistrala, s.level, REF) })),
+        sample: withDeckProfile(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, t.magistrala, s.level, REF) })),
     };
   }
   tiles.set(k, out);

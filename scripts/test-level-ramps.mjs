@@ -61,3 +61,13 @@ test('a bridge landing fills missing deck samples and preserves the surveyed dec
   assert.equal(at(4, 1), 55.5);
   assert.ok(Number.isNaN(at(10, 0)));
 });
+
+test('a surveyed embankment carries only the additional deck surface', () => {
+  const footprint = [[[[1,-2],[9,-2],[9,2],[1,2]], [[4,-1],[4,1],[6,1],[6,-1]]]];
+  const h = withRamps(deck, [{ ...ramp, w: 6, footprint }], 180);
+  assert.equal(h(.7, 0), 20);
+  assert.equal(h(2, 0), 19);
+  assert.equal(h(5, 0), 20);
+  assert.equal(h(5, 1.5), 17.5);
+  assert.equal(h(5, 2.5), 20);
+});

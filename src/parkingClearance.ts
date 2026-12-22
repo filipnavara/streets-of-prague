@@ -4,9 +4,26 @@ import { onPolygons, signedArea, type Point2, type Bounds, type Polygons } from 
 import { TYPES } from './car.ts';
 import type { FenceSection } from './fences.ts';
 import type { Car } from './car.ts';
+import type { Ramp } from './terrain.ts';
 import { distanceToCarBody } from './treeEscape.ts';
 
 export interface ParkingObstacle { x: number; y: number; radius: number }
+
+// Use the fitted floor centre, which can run beside the mapped line.
+// The remainder of the pavement (and adjacent bays) stays available.
+export function* coveredWalks(paths?: Ramp[]): Generator<ParkingObstacle> {
+  for (const { walk, w, pts, feather } of paths ?? []) {
+    if (!walk) continue;
+    const radius = Math.min(.85, w/2-(feather ?? 0));
+    if (radius <= 0) continue;
+    for (let i=1; i<pts.length; i++) {
+      const [x,y] = pts[i-1], dx = pts[i][0]-x, dy = pts[i][1]-y;
+      const steps = Math.ceil(Math.hypot(dx,dy)/.7);
+      if (!steps) continue;
+      for (let j=i===1 ? 0 : 1; j<=steps; j++) yield { x: x+dx*j/steps, y: y+dy*j/steps, radius };
+    }
+  }
+}
 
 // Use the finished sections so this includes railings added beside crossings.
 // Overlap the discs along each span to catch a bumper between two posts.

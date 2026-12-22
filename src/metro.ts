@@ -11,7 +11,7 @@ import type { TicketKind } from './money.ts';
 interface Fares { valid(): boolean; afford(kind: TicketKind): boolean; buy(kind: TicketKind): boolean }
 import { Track, Underground, DEPTH, type RailTunnel } from './underground.ts';
 import { SurfaceTrain, railPoses, trainPictogram, type CarPose } from './railTrain.ts';
-import type { Tracked } from './tiles.ts';
+import { RailProfile, type RailSurface } from './railProfile.ts';
 
 export interface MetroLine {
   ref: string; colour: string;
@@ -71,66 +71,12 @@ const DWELL = 0.8; // …and standing at each
 const HOLE = 62; // m round the train, opened in the ground (the train is 97 m long)
 const PORTAL = 30; // m out of a railway tunnel where its track's height is taken (clear of the hillside over the mouth)
 const PORTAL_EASE = 0.1; // m a frame a tunnel's mouth's height moves to a newly loaded one
-const BOGIE_STEP = 2; // m a train's bogie moves at most between looks at what it's on (a deck or the ground below)
 
 const chars: Record<string, string> = { '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' };
 const esc = (s: string) => String(s).replace(/[&<>"]/g, (c) => `&${chars[c]};`);
 const mins = (s: number) => t('{n} min', { n: Math.max(1, Math.round(s / 60)) });
 
 const isTrain = (line: MetroLine) => line.kind === 'train';
-const PROFILE_STEP = 4; // m between a railway track's height samples
-const GRADE = 0.035; // the steepest a railway climbs
-const REACH_ALONG = 60; // m either way a height sample can hold the track up
-
-// A train's track's heights, sampled every PROFILE_STEP m as the map loads by a probe
-// walked along it in short steps, so it keeps to the level it's on (a bridge's deck
-// over a river or a street). The ground under a railway varies far more than the
-// track does (a viaduct's arches, the street beside an embankment), so the track's
-// height is the highest it could be from the samples round it, climbing no steeper
-// than GRADE: it rides on top of embankments and viaducts and never steps.
-class RailProfile {
-  raw: Float32Array;
-  probe: Tracked = { x: 0, y: 0 };
-  last = -1; // the sample the probe is at
-  constructor(public track: Track, public skip: (d: number) => boolean) {
-    this.raw = new Float32Array(Math.ceil(track.length / PROFILE_STEP) + 1).fill(NaN);
-  }
-
-  // Samples from `from` to `to` m along (going `dir`) where the map has loaded.
-  fill(from: number, to: number, dir: number, ready: (x: number, y: number) => boolean, surface: (who: Tracked, x: number, y: number) => number) {
-    const n = this.raw.length, clamp = (d: number) => Math.max(0, Math.min(n - 1, Math.round(d / PROFILE_STEP)));
-    const a = clamp(from), b = clamp(to), step = dir < 0 ? -1 : 1;
-    for (let i = a; i !== b + step; i += step) {
-      if (!Number.isNaN(this.raw[i])) { this.last = i; continue; }
-      const d = i * PROFILE_STEP, p = this.track.point(d);
-      if (!ready(p.x, p.y) || this.skip(d)) { this.last = -1; continue; }
-      // Carry on from the sample before, or start afresh 20 m back.
-      const start = this.last === i - step ? d - step * PROFILE_STEP : d - step * 20;
-      if (this.last !== i - step) this.probe.level = undefined;
-      const k = Math.ceil(Math.abs(d - start) / BOGIE_STEP);
-      let z = 0;
-      for (let j = 1; j <= k; j++) {
-        const q = this.track.point(start + (d - start) * j / k);
-        this.probe.x = q.x;
-        this.probe.y = q.y;
-        z = surface(this.probe, q.x, q.y);
-      }
-      this.raw[i] = z;
-      this.last = i;
-    }
-  }
-
-  // The track's height `d` m along, or null with no samples near.
-  height(d: number) {
-    const reach = Math.ceil(REACH_ALONG / PROFILE_STEP), c = Math.round(d / PROFILE_STEP);
-    let best = -Infinity;
-    for (let i = Math.max(0, c - reach); i <= Math.min(this.raw.length - 1, c + reach); i++) {
-      const z = this.raw[i];
-      if (!Number.isNaN(z)) best = Math.max(best, z - GRADE * Math.abs(i * PROFILE_STEP - d));
-    }
-    return best === -Infinity ? null : best;
-  }
-}
 const TRAIN_COLOUR = '#251E62'; // PID's colour for its trains
 const short = (name: string) => name.replace(/^Praha[- ]/, ''); // for sorting the railway's stations
 
@@ -208,7 +154,7 @@ export class Metro {
   // A train on the inner ring: out in the open (railTrain.ts), the height of the track
   // under the view, and each bogie's place on the levels (a bridge's deck or the ground).
   rail: SurfaceTrain;
-  surface: (who: Tracked, x: number, y: number) => number;
+  surface: RailSurface;
   trackZ = 0;
   private profiles = new Map<MetroLine, RailProfile>();
   private portals = new Map<string, number>(); // a railway tunnel's mouth's height, as shown (see tunnelsOf)
@@ -219,13 +165,13 @@ export class Metro {
   // the nearest spot there where you can stand (once loaded);
   // `onArrive(x, y, name)`: take the player there; `onStation(name)`: the train
   // stops at a station on the way.
-  // `surface(who, x, y)`: the height of whatever `who` is on there (a bridge's deck or
+  // `surface(who, x, y, angle)`: the height of whatever `who` is on there (a bridge's deck or
   // the ground; see World.groundFor), for a train in the open. `onArrive`'s `byTrain`:
   // a train was part of the ride.
   constructor(data: { lines: MetroLine[]; transfers?: MetroTransfer[] }, scene: THREE.Scene, el: HTMLElement, { clock, inMap, ready, terrain, surface, standAt, onArrive, onStation, fares }: {
     clock: Clock; inMap: (x: number, y: number) => boolean; ready: (x: number, y: number) => boolean;
     terrain: (x: number, y: number) => number; standAt: (x: number, y: number) => Point2;
-    surface?: (who: Tracked, x: number, y: number) => number;
+    surface?: RailSurface;
     onArrive: (x: number, y: number, name: string, byTrain: boolean) => void | Promise<void>; onStation: (name: string) => void;
     fares?: Fares;
   }) {

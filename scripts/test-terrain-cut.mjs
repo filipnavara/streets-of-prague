@@ -70,6 +70,30 @@ test('a sliver at a three-way meeting point cannot cancel a neighbouring boundar
   }
 });
 
+test('a thin triangle cut by two almost coincident terrace edges keeps both sides',()=>{
+  // The coarse pavement can end on a triangle several metres long but only
+  // a fraction of a micron across. Its two sides must survive simplification.
+  const a=[2.78,-1.07], b=[-.90875,.339375], joint=[0,0];
+  const rings=[[[-2.88,-7.46],joint,a],[[1.16,4.01],a,joint,[-2.78,-7.21],[-1.94,-2.94]]];
+  for (const [x,y] of [[0,0],[2000,2000],[-4000,-5000]]) {
+    const shift=([u,v])=>[u+x,v+y];
+    const polys=rings.map(ring=>[ring.map(shift)]);
+    const [left,right]=polys.map(p=>onPolygons([p]));
+    const at=(x,y)=>left(x,y)?1:right(x,y)?2:0;
+    for (const c of [[.3214102,-.1306372],[.3214102,-.13063709]]) {
+      const expected=((b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]))/2;
+      const pos=[a,b,c].map(shift).flatMap(([u,v])=>[u,0,-v]);
+      for (const idx of [[0,1,2],[1,2,0],[2,0,1],[0,2,1],[2,1,0],[1,0,2]]) {
+        const sign=idx[1]===(idx[0]+1)%3?1:-1;
+        const areas=validate(cut(polys,at,{pos,idx}),at,polys,expected,sign);
+        assert.ok(areas.has(1)&&areas.has(2));
+        const total=[...areas.values()].reduce((sum,v)=>sum+v,0);
+        assert.ok(Math.abs(total/expected-1)<.001,'relative area changed');
+      }
+    }
+  }
+});
+
 test('narrow enclosed terrace is cut even with every original corner on plain ground',()=>{
   const polys=[[rect(1.1,1.1,1.4,6)]],on=onPolygons(polys),at=(x,y)=>on(x,y)?2:0;
   const areas=validate(cut(polys,at),at,polys);

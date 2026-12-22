@@ -1,4 +1,6 @@
+import { trainDeck } from './railProfile.ts';
 import { stairPortals } from './map/stairPortal.ts';
+import { walkLanding, viaductWalk } from './map/walkBore.ts';
 import { stairBoxes, stairClearance, stairSeeds } from './map/stairFit.ts';
 import { clearLawnKerb } from './map/lawnPavement.ts';
 import { gradeSampler, railData } from './map/railGrades.ts';
@@ -7,8 +9,8 @@ import { platformFloor, platformGrade } from './map/railway.ts';
 import { railFootprint } from './map/railBed.ts';
 import { jointAprons } from './map/deckJoints.ts';
 import { vitkovTerrace } from './vitkovTerrace.ts';
-import { gradeBoxes, withMagistrala, withStreetProfile, type RoadGrade } from './magistrala.ts';
-import { landingCanopy, motolFootbridge, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
+import { gradeBoxes, withDeckProfile, withStreetProfile, type RoadGrade } from './magistrala.ts';
+import { deckEnds, withDeckEnds, landingCanopy, motolFootbridge, pathLandings, landingCrossers, withLandings } from './map/pathBridges.ts';
 import { fitCycleBridge } from './map/rokytkaBridge.ts';
 import { bridgeWalk, charlesDeckRamp, withBridgeWalk } from './map/bridgeWalk.ts';
 import { footSurfaces, frontagePaving, type Footing } from './map/footing.ts';
@@ -34,7 +36,7 @@ import { TreePool } from './trees.ts';
 import { bridgeStairRails, deckStairs, groundStairs, notSurveyed, stairLandings } from './map/stairs.ts';
 import { powerMesh, readPowerGrid, type PowerGrid } from './map/powerGrid.ts';
 import { Surfaces, tunnelDepthMesh, disposeTileMaterial } from './surface.ts';
-import { bankGrid, bankMount, fitTerrain, fittedHeight, quayBoxes, repairWallGaps, portalRoads, shadeFit } from './terrain-banks.ts';
+import { bankGrid, bankMount, fitTerrain, fittedHeight, quayBoxes, repairWallGaps, portalRoads, shadeFit, tunnelApron } from './terrain-banks.ts';
 import { buildTin, decodeTin, tinGrid, tinNearSteps, tinSampler, TIN_FORMAT, type TinFile, type TinMesh } from './tin.ts';
 import { shadeBuildings, shadeLandmark, cutAway, broad, ROOF_CLUTTER, roadRasterEnabled, SEASON, WINDOWS } from './shading.ts';
 import { christmasLights, showChristmasLights } from './christmasLights.ts';
@@ -44,7 +46,7 @@ import type { Footprint } from './facades.ts';
 import { Zones, parkCarsSteps, inRing, inPoly, kerbPaint, parkingSigns, technicalParking } from './parking.ts';
 import { signIndex } from './map/signs.ts';
 import type { TramHaltPoint, TramStopLane } from './tramStopPaint.ts';
-import { finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
+import { coveredWalks, finish, parkingAisles, parkingRailings, tramIslands } from './parkingClearance.ts';
 import { openWater } from './river.ts';
 import { readRoadProfile, withRoadProfile } from './roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from './roadSurfaces.ts';
@@ -52,7 +54,7 @@ import { withKerbs } from './kerbDrop.ts';
 import { loadCrossingInfo, type CrossingInfo } from './crossingInfo.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from './bridgeSurfacePreview.ts';
 import { readStationTracks } from './stationTracks.ts';
-import { coarseGround, decodeHeights, decodeLevels, flatTerraces, heightSampler, lineReach, pointLabels, stepLineIndex, terraceAt, fetchBinary, withRamps } from './terrain.ts';
+import { coarseGround, decodeHeights, decodeLevels, flatTerraces, heightSampler, lineReach, pointLabels, stepLineIndex, terraceAt, fetchBinary } from './terrain.ts';
 import type { StepLine, Terrace } from './terrain.ts';
 import { SKY_STEP, SKY_MARGIN } from './map/skyView.ts';
 import type { Shadower } from './map/skyView.ts';
@@ -68,6 +70,7 @@ import { turnArrows } from './laneArrows.ts';
 import { walkBoreProfile, splitTrams, tramTips, withTramTips, PARAPET, PARAPET_W, FASCIA } from './ground.ts';
 import type { Rim } from './physicalHandling.ts';
 import { isTileJSON } from './contracts.ts';
+import { PACKED_TERRAIN_FORMAT, unpackGrades, unpackHeights } from './map/terrainPacking.ts';
 import { TileWorkers } from './tileWorkers.ts';
 import { SkyRefresh } from './skyRefresh.ts';
 import { inBoxPass } from './deck-approach.ts';
@@ -177,6 +180,7 @@ interface Tile {
   railLevel?: (x: number, y: number) => number;
 }
 export interface Tracked {
+  onFoot?: boolean;
   x: number; y: number; _tx?: number; _ty?: number; level?: number; gz?: number;
   // Where it's put on a street: on a bridge, in a tunnel or on the ground (see track).
   hint?: RoadHint;
@@ -1025,6 +1029,8 @@ export class TileWorld {
   footSurface(x: number, y: number, level = 0): Footing {
     const tile = this.tileAt(x,y);
     if (!tile || level || this.passageAt(x,y)) return 'hard';
+    const caps = tile.source.ground?.tin?.fit?.tunnelCaps;
+    if (caps && tile.sample && tunnelApron(caps, x, y, tile.sample)) return 'hard';
     tile.footing ??= footSurfaces(withPatches(tile.source.t), tile.source.t.roads, tile.source.withIpr ? tile.source.t.solid : undefined);
     return tile.footing(x,y);
   }
@@ -1056,7 +1062,8 @@ export class TileWorld {
       const [x0, y0, x1, y1] = t.box;
       if (x < x0 - r || x > x1 + r || y < y0 - r || y > y1 + r || !t.sample) continue;
       for (const e of stepEdges(t.source.t.terraces, t.source.t.areas.water ?? [], t.sample, t.box, t.crossers,
-        (w, cx, cy, drop, dx, dy) => { if (Math.hypot(cx - x, cy - y) <= r) crossings.push({ x: cx, y: cy, dx, dy, drop, hw: w.hw ?? '' }); }, t.source.ground?.tin?.fit?.stairPortals)) {
+        (w, cx, cy, drop, dx, dy) => { if (Math.hypot(cx - x, cy - y) <= r) crossings.push({ x: cx, y: cy, dx, dy, drop, hw: w.hw ?? '' }); },
+        t.source.ground?.tin?.fit?.stairPortals, t.source.ground?.tin?.fit?.tunnelCaps)) {
         if (Math.hypot((e.a[0] + e.b[0]) / 2 - x, (e.a[1] + e.b[1]) / 2 - y) <= r) edges.push(e);
       }
     }
@@ -1172,7 +1179,10 @@ export class TileWorld {
       // be within climbing reach. Prefer a closer tunnel floor there.
       if (level !== ROOFTOP && nearZ !== undefined) {
         const delta = Math.abs(ground - nearZ);
-        if (delta <= CLIMB && (level || ground <= nearZ)) return ground;
+        // A bore can change negative grids just before the exit. For
+        // wheels still in the preceding section, compare that floor
+        // with the hillside even when the latter is within reach.
+        if (delta <= CLIMB && (level > 0 || (level === 0 && ground <= nearZ))) return ground;
         let best = ground, distance = Math.min(delta, CLIMB);
         for (const l of this.tileAt(x, y)?.levels ?? []) {
           if (l.level === level || (delta <= CLIMB && l.level >= 0) || !l.grid.at(x, y)) continue;
@@ -1294,7 +1304,10 @@ export class TileWorld {
         // Onto a bridge or into a tunnel at its end; or, over a river, back onto the
         // bridge (a tram that came in from beyond the loaded tiles, say).
         if (reach !== undefined) who.level = reach;
-        else if (t.grid.at(x, y) === 255) { const b = this.lowestBridge(x, y); if (b) who.level = b.level; }
+        else if ((who.onFoot ? this.walkCell(t, x, y, z) : t.grid.at(x, y)) === 255) {
+          const b = this.lowestBridge(x, y);
+          if (b) who.level = b.level;
+        }
       } else if (Number.isNaN(here) || Math.abs(here - z) > 2 * CLIMB) {
         // Off the end of this level: onto whatever is within reach (another level, or
         // the ground), else the nearest.
@@ -1307,7 +1320,15 @@ export class TileWorld {
 
   // Use the fitted railway bed for the train's bogies, without raising
   // a road or footpath passing beneath a carried approach.
-  railGroundFor(who: Tracked, x: number, y: number) {
+  railGroundFor(who: Tracked, x: number, y: number, angle: number) {
+    const tile = this.tileAt(x, y);
+    if (tile?.railDecks.length) {
+      // A freshly loaded probe can start in midair over a street. Give it
+      // the surveyed track's deck before asking the generic level tracker.
+      const level = trainDeck(tile.railDecks, x, y, angle, k =>
+        tile.levels.some(l => l.level === k && l.grid.at(x, y) && Number.isFinite(l.sample(x, y))));
+      if (level !== undefined) who.hint = level;
+    }
     const raw = this.groundFor(who,x,y);
     const runs = railData(this.index,this.keyAt(x,y)).grades;
     return runs ? gradeSampler(runs,this.ref)(who.level ?? 0,x,y,raw) : raw;
@@ -1352,15 +1373,29 @@ export class TileWorld {
     return false;
   }
 
+  // Use the same footprint during motion and level selection. Otherwise
+  // a clear margin below a bridge triggers recovery onto the deck above.
+  private walkCell(t: Tile, x: number, y: number, z: number) {
+    let g = t.grid.at(x, y);
+    if (g === 255) {
+      // Only a sole trunk owner or a partial wall can release a probe.
+      // Keep other fixtures, enclosed courtyards and sharp drops solid.
+      const stem = t.trunkCells.get(t.grid.indexAt(x, y))?.stem;
+      const clear = stem ? Math.hypot(x - stem.x, y - stem.y) > stem.radius : !t.grid.at(x, y, true);
+      if (clear && Math.abs(this.terrainAt(x, y) - z) <= .35) g = 0;
+    }
+    return g;
+  }
+
   // Collision cell at (x, y) for someone at height z on `level`: on a bridge, its
   // parapets are solid wherever the ground beside is well below or above it; in a
   // tunnel, its walls; on the ground, a bridge overhead or a tunnel below is no wall,
   // and one at its height is open.
-  cellAt(x: number, y: number, level: number, z: number) {
+  cellAt(x: number, y: number, level: number, z: number, walking = false) {
     const t = this.tileAt(x, y);
     if (!t) return 255;
     if (level === ROOFTOP) return Math.abs(this.rooftopAt(x, y) - z) <= CLIMB ? 0 : 255;
-    const g = t.grid.at(x, y);
+    const g = walking && !level ? this.walkCell(t, x, y, z) : t.grid.at(x, y);
     // (The steps up to a doorway are too small for the grid: the close-up walls have them.)
     if (level === 0 && g === 0) return this.facades.stepAt(x, y) ? 255 : 0;
     for (const l of t.levels) {
@@ -1378,7 +1413,7 @@ export class TileWorld {
     return (who._view ||= {
       res: RES,
       height: (x, y) => this.surfaceAt(x, y, who.level, who.grounded ? undefined : who.gz),
-      at: (x, y) => this.cellAt(x, y, who.level ?? 0, who.gz ?? 0),
+      at: (x, y) => this.cellAt(x, y, who.level ?? 0, who.gz ?? 0, who.onFoot),
       trunkAt: (x, y) => {
         if (who.level !== 0) return;
         const tile = this.tileAt(x, y);
@@ -1497,6 +1532,7 @@ export class TileWorld {
       const url = dataUrl(this.area, `tiles/${k}.height.bin${this.index.gzip ? '.gz' : ''}`);
       const heights = fetchBinary(url, !!this.index.gzip).then((buffer) => {
         if (!buffer || buffer.byteLength < n * n * 2) throw new Error(`Tile ${k}: height data could not be loaded (${url})`);
+        if (this.index.format === PACKED_TERRAIN_FORMAT) buffer = unpackHeights(new Uint8Array(buffer), n);
         return new Uint16Array(buffer, 0, n * n);
       });
       heights.catch(() => { if (this.edgeHeights.get(k) === heights) this.edgeHeights.delete(k); });
@@ -1539,6 +1575,7 @@ export class TileWorld {
         return r.json();
       }) : this.country!.tile(i, j)).then((value: unknown) => {
         if (!isTileJSON(value, !!this.index.graphs)) throw new Error(`Tile ${k} has invalid map data`);
+        if (this.index.format === PACKED_TERRAIN_FORMAT && this.available.has(k)) unpackGrades(value);
         // (The built map's last tiles end where the map does: the countryside fills the rest.)
         if (this.available.has(k) && this.country?.partial(i, j)) return this.country.whole(value);
         return value;
@@ -1616,6 +1653,9 @@ export class TileWorld {
     const url = this.binaryUrl(k, name);
     const buffer = await fetchBinary(url, !!this.index.gzip);
     if (!buffer) throw new Error(`Tile ${k}: required ${name} data could not be loaded (${url})`);
+    if (name === 'height' && this.index.format === PACKED_TERRAIN_FORMAT) {
+      return unpackHeights(new Uint8Array(buffer), this.index.terrain!.n);
+    }
     return buffer;
   }
 
@@ -2083,7 +2123,7 @@ export class TileWorld {
     // all that stands on the ground here and, in the workers, for the ground itself; lowered
     // at the zebras.
     const kerbs = shade && KERBS ? await this.workers.run('kerbs', {
-      crossings: LOWERED ? t.crossings ?? [] : [], info: crossingInfo, edges: clipped, road: [...(t.roads.road ?? []), ...(t.roads.sett ?? [])],
+      crossings: LOWERED ? t.crossings ?? [] : [], refugeCrossings: LOWERED ? t.refugeCrossings : undefined, info: crossingInfo, edges: clipped, road: [...(t.roads.road ?? []), ...(t.roads.sett ?? [])],
       align: !!t.roadGrades, halo: t.kerbHalo,
       box: t.box, low: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(withPatches(t).parking ?? []), ...(t.roads.trambed ?? [])],
       joins: [...railFootprint(tin?.fit?.railBed), ...(t.kerbJoins ?? []), ...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
@@ -2093,7 +2133,7 @@ export class TileWorld {
       terraces: t.terraces, ...(underpass ? { underpass } : {}), stepLines: this.stepLines ? t.stepLines : undefined, unit: terrain.unit, ref: this.ref, ...(roadProfile ? { roadProfile } : {}), ...(surfaces ? { roadSurfaces: surfaces } : {}), ...(tin ? { tin } : {}), ...(kerbs ? { kerbs } : {}) } : null;
     // Bridges above the ground and tunnels below it, each level with its own heights.
     // (Charles Bridge's cutwaters come off its deck.)
-    const structures = clipDecks(cycleBridge?.fitted ?? t.structures ?? [], this.charles.piers, t.box);
+    const structures = clipDecks(cycleBridge?.fitted ?? t.structures ?? [], this.charles.piers, t.box).slice();
     const tileLevels: LevelInput[] | null = this.leveled && terrain ? structures.map((s, i) => {
       const hm = heights[i] ?? new Float32Array(terrain.n * terrain.n).fill(NaN);
       const join = underpass?.charlesJoin?.level === s.level
@@ -2105,9 +2145,9 @@ export class TileWorld {
     // Path and tram aprons must land on the same fitted deck the car
     // uses. Reading the old lattice here can pull down the outer lane.
     const deckHeight = (l: LevelInput, profile = !!t.roadGrades) => {
-      const raw = withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref);
-      const street = profile ? withMagistrala(raw, t.magistrala, l.level, this.ref) : raw;
-      return withLandings(street, l.heights.landings);
+      const raw = heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step);
+      const street = withDeckProfile(raw, l.ramps, profile ? t.magistrala : undefined, l.level, this.ref);
+      return withDeckEnds(withLandings(street, l.heights.landings), l.heights.deckEnds);
     };
     const landings = t.pathBridges && tileLevels && ground && shade && !underpass ? pathLandings(t.pathBridges,
       tileLevels.map(l => ({ ...l, height: deckHeight(l) })),
@@ -2120,6 +2160,13 @@ export class TileWorld {
       for (const l of tileLevels ?? []) {
         const shared = landings.filter(p => p.level === l.level && p.surveyed && p.length);
         if (shared.length) l.heights.landings = shared;
+      }
+    }
+    if (t.pathBridges?.length && tileLevels && ground?.tin && shade && !underpass) {
+      for (const l of tileLevels) {
+        const ends = deckEnds(t.pathBridges, { ...l, height: deckHeight(l, true) }, shade.sample,
+          t.box, t.walk ?? [], t.drive ?? []);
+        if (ends.length) l.heights.deckEnds = ends;
       }
     }
     if (ground && shade && t.deckRails?.length && tileLevels?.some(l => l.deckSurface?.ballast?.length)) {
@@ -2199,12 +2246,36 @@ export class TileWorld {
     // the bank's parapet, collision or ironwork suspended across them.
     const mouths: Crosser[] = [];
     const tunnelWays = walks.filter(e => e.tunnel && e.pts.length > 1).map(e => ({pts:e.pts,tunnel:true,level:e.level ?? undefined}));
-    if (tunnelWays.length) for (const l of tileLevels ?? []) {
+    if (tunnelWays.length && tileLevels) for (const [i, l] of tileLevels.entries()) {
       if (l.kind !== 'tunnel') continue;
       const traffic = [...clipped, ...t.bridgeTracks ?? [], ...t.deckRails ?? []].filter(e => e.level === l.level).map(e => e.pts);
-      const floor = withRamps(heightSampler(l.heights.hm, t.box, l.heights.n, l.heights.step), l.ramps, this.ref);
-      for (const rings of l.polys) {
-        const profile = walkBoreProfile(rings, tunnelWays, traffic, l.level, t.box, floor, hAt);
+      const floor = deckHeight(l, true);
+      if (tin?.fit && !traffic.length && !l.ramps?.length && tileLevels.some(s => s.kind === 'bridge')) {
+        const ways = walks.filter(w => w.level === l.level);
+        const passage = ways.every(w => w.tunnel && w.hw === 'footway') &&
+          viaductWalk(l.polys, ways.map(w => ({ pts: w.pts })), t.box, floor, hAt,
+            tileLevels.filter(s => s.kind === 'bridge').map(s => ({ on: onPolygons(s.polys), height: deckHeight(s) })), this.ref);
+        if (passage) {
+          l.polys = [passage.rings];
+          l.heights.ramps = l.ramps = [passage.ramp];
+          structures[i] = { ...structures[i], polys: l.polys, ramps: l.ramps };
+          for (const end of [passage.ramp.pts.slice(0,3), passage.ramp.pts.slice(-3)]) {
+            mouths.push({ pts: end.map(([x,y]) => [x,y]), half: passage.ramp.w/2, hw: 'footway' });
+          }
+          continue;
+        }
+      }
+      for (const [index, rings] of l.polys.entries()) {
+        const landing = tin?.fit && walkLanding(rings, tunnelWays, traffic, l.level, t.box, floor, hAt, this.ref);
+        if (landing) {
+          // Render the same footprint and grade that the collision mask
+          // and level tracker use. Leave the source survey untouched.
+          l.polys = l.polys.slice();
+          l.polys[index] = landing.rings;
+          l.heights.ramps = l.ramps = [...l.ramps ?? [], landing.ramp];
+          structures[i] = { ...structures[i], polys: l.polys, ramps: l.ramps };
+        }
+        const profile = landing?.profile ?? walkBoreProfile(rings, tunnelWays, traffic, l.level, t.box, floor, hAt);
         if (!profile) continue;
         const {sections, width, n, start, end} = profile;
         for (const [i,j] of [[0,start],[n,end]]) mouths.push({
@@ -2238,6 +2309,9 @@ export class TileWorld {
       ? (platforms?.sheds ? openPlatforms(t.solid, platforms) : t.solid) : null;
     const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings })),
       ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
+    if (tileLevels) for (const s of structures) for (const r of s.ramps ?? []) {
+      if (r.pier) outlines.push(...r.pier.map(rings => ({ rings })));
+    }
     if (iprSolid) {
       const strips = frontagePaving(iprSolid, t.roads, t.box);
       if (strips.length) t = { ...t, areas: { ...t.areas, square: [...(t.areas.square ?? []), ...strips] } };
@@ -2324,7 +2398,7 @@ export class TileWorld {
     const land = base ? null : await this.workers.run('land', {
       ...collisionJob, landmarkFloor,
       replacedCityWalls: marks.flatMap(l => l.cityWall ? [l.cityWall] : []),
-      data: { ...collisionData, fences: t.fences, crossings: t.crossings ?? [], roadEdges: clipped,
+      data: { ...collisionData, fences: t.fences, crossings: t.crossings ?? [], refugeCrossings: t.refugeCrossings, roadEdges: clipped,
         bbox: this.index.bbox_wgs84, trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, tracks: t.rails, utility: t.utility, walk: t.walk ?? [],
         mapped: new Float32Array(mapped), mappedSizes: mappedSizes.size ? mappedSizes : undefined,
         signs: signsAll && !location.search.includes('nosigns') ? { names: signsAll.names, cols: signsAll.cols, points: new Float32Array(signPoints) } : undefined,
@@ -2349,6 +2423,7 @@ export class TileWorld {
     });
     const roads = [...(t.roads.road || []), ...(t.roads.sett || []), ...(t.roads.dirt || [])];
     const grid = new Grid(geo, RES, null, collision.cells);
+    grid.wallCells = collision.wallCells;
     const tile: Tile = {
       onStairs: stairClearance(tin?.fit?.stairs),
       // The pavement can extend into a courtyard hole in the building mask.
@@ -2429,6 +2504,7 @@ export class TileWorld {
         yield* tramIslands(t.roads.trambed ?? [], roads, (t.sections ?? []).flatMap(s => s.bays ?? []));
         const stairs = tin?.fit?.stairs;
         yield* stairLandings(notSurveyed(groundStairs(t.walk), t.flights, stairs), stairs);
+        if (tin?.fit?.surfacePaths) yield* coveredWalks(tin.fit.surfacePaths);
         yield* parkingAisles(t.walk ?? [], t.drive ?? [], t.lots?.map((lot) => lot.rings) ?? t.areas.parking ?? []);
       })(),
       // No parking inside passages, or at a bus stop.
@@ -2475,7 +2551,7 @@ export class TileWorld {
       // The young and small trees a car can snap (treeFalls.ts).
       treeFalls.addTile(k, land.breakableTrees, land.trees, grid);
       // The stop shelters' glass a car shatters (shelterGlass.ts).
-      shelterGlass.addTile(k, t, grid);
+      shelterGlass.addTile(k, t, grid, tile.sample);
       // The tile's buildings as shadow casters, for its own sky view and its neighbours':
       // their ground next to these buildings is worked out again.
       this.sky.set(key, skyEntry);
@@ -2549,17 +2625,18 @@ export class TileWorld {
       for (const { feet, height } of s.lifts) for (const i of feet) positions[i] = height;
     }
     const station = this.stationTracks ? (await this.stationTracks)?.[k] : undefined;
+    const hide = t.railClearance ? s.hide.concat(t.railClearance) : s.hide;
     return Promise.all([
       w.run('ground', {
         d: { areas: withPatches(t), roads: t.roads, rails: t.rails, platforms: t.platforms, pathBridges: t.pathBridges, deckRails: t.deckRails, bridgeTracks: t.bridgeTracks,
           railGrades: station ? undefined : railData(this.index,k).grades,
           mapBounds: [-this.ox,-this.oy,this.index.size[0]-this.ox,this.index.size[1]-this.oy],
-          railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], crossingInfo: s.crossingInfo, bbox: this.index.bbox_wgs84, marks: t.marks, utility: t.utility,
+          railReach: t.railReach?.map((r) => ({ ...r, pts: r.pts.map(([x, y, z]): [number, number, number] => [x, y, z - this.ref]) })), station, weirs: t.weirs, crossings: TILE_LOOK.roadPaint ? t.crossings : [], refugeCrossings: TILE_LOOK.roadPaint ? t.refugeCrossings : undefined, crossingInfo: s.crossingInfo, bbox: this.index.bbox_wgs84, marks: t.marks, utility: t.utility,
           deckStairs: deckStairs(t.walk),
           stairs: notSurveyed(groundStairs(t.walk), t.flights, s.ground?.tin?.fit?.stairs).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, boxPaint: s.boxPaint, ground: s.ground, levels: s.levels,
       }),
-      buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide: s.hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
+      buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
       !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,
     ]);
   }

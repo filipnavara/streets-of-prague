@@ -769,6 +769,33 @@ changing any path or overlay. Both drives use the same car, target speed
 and thresholds. A centre drive tests the surface and does not model legal
 lane choice in traffic.
 
+For a drive that changes level or records an impact, add `--ride-trace`
+to either audit command in a fresh results directory. To use a running
+game, set `SCENE_URL` to its local URL. This works with `--grid`. A
+widths-only run has no drive to observe.
+
+The optional `rideTrace` records the scored line. `mappedRideTrace`
+keeps the first drive separately when a surveyed centre line exists.
+Each trace contains the initial position, samples at car updates and
+the final reading. The contact list begins with `follow`, excluding
+setup. A contact tick is the first sample after the event. The test
+kit's `car` contact can also mean a hard landing.
+
+In `summary`, `jump.ground` and `jump.support` are signed changes over
+the same interval. Check `step` for the largest single-tick change under
+the car and `changes` for transfers between levels. All distances are
+in metres. `stop` marks the first unusable sample. Inspect the records
+before it, including any contacts, and keep the original score and
+later observations. A missing measurement is stored as `null`.
+
+If entry fails before `follow`, record a setup error and keep it out of
+the paired driving scores. On a stacked road, check the driver's level
+and height against the car's at the door. The test can put the car under
+a bridge and the driver on top. A deck hint supplied after entry comes
+too late in that case. Repeat the original start alone, then run a
+separate control with both on the intended level before entry. Keep
+the route and driving inputs fixed and retain all three records.
+
 ## Narrow ground forks and the 160-route regression
 
 At the at-grade fork of Ke Kozím hřbetům and Starosuchdolská, both
@@ -1189,3 +1216,1114 @@ turning stair still need separate inspection. The IPR photo mesh is
 partly obscured by tree cover and decks. Mark those sections and sites
 outside its coverage unverified. Keep the local traces, paired views
 and test overlays under `screenshots/v2-praha/`.
+
+## Second full Prague build, 20 December 2026
+
+Compare this run with the first city pass above. Both use a complete
+14,595-tile map. Each runs with its own renderer. For attribution, load
+the first map in the current renderer and compare the same world
+coordinates. Use the original map as a separate, longer-term control.
+The screenshots, measurement files and interactive review stay local
+under `screenshots/v2-finished/`.
+
+#### Build time and storage
+
+The latest run took 4 h 4 min from resuming the terrain stage on
+the city clone to a complete map. That includes refreshing the
+ground, rebuilding stale meshes, assembling the layers, fitting V2
+and copying the finished tiles. It excludes the earlier source
+preparation and uses cached surveys. Only the V2 fit has matching
+process measurements from both city runs.
+
+| Whole-city fit | First V2 | Second V2 |
+| --- | ---: | ---: |
+| Elapsed time | 46 min 48 s | 44 min 38 s |
+| CPU time, user plus system | 2,212 s | 2,322 s |
+| Peak memory footprint | 12.23 GB | 12.10 GB |
+| City files | 1,659.77 MB | 1,656.11 MB |
+| Tile JSON | 1,221.22 MB | 1,217.63 MB |
+| Estimated city size with compressed tile JSON | 765.23 MB | 765.24 MB |
+
+These are individual builds with different host loads. Elapsed time
+fell 4.6% and CPU time rose 5.0%. The measurements do not establish
+a speedup. The size estimate compresses each tile's JSON separately
+at zlib level 4, adds 12 bytes for gzip framing and counts the
+remaining files at their existing sizes. The original city occupies
+1,281.03 MB, or an estimated 661.65 MB with the same compression.
+All units here are decimal. A visit streams a subset of the city.
+
+#### Geometry and survey checks
+
+| City measurement | First V2 | Second V2 |
+| --- | ---: | ---: |
+| Car streets over a hard limit in the interior, out of 57,406 | 27 | 26 |
+| Car streets over a hard limit including endpoints | 117 | 116 |
+| Surveyed stair records | 11,747 | 11,741 |
+| Fitted surveyed flights | 6,991 | 6,987 |
+| Additional flights from mapped paths | 201 | 208 |
+| Fitted flights in total | 7,192 | 7,195 |
+| Missing, covered or raised tread samples | 1,295 | 0 |
+| Landing outliers | 63 | 62 |
+| Rough landing transitions | 145 | 149 |
+| Rail bends over 8° with over 20 cm lateral deviation | 298 | 58 |
+| Isolated grid outliers over 2 m after fitting | 169 | 167 |
+
+No new street crossed a hard limit. Checking only the number of streets
+would miss six larger excursions on five already flagged roads. Keep
+the endpoint measurements separate from the interior scan.
+
+Two four-lane approaches on 5. května show why a check at each lane
+and a drive with collision logging both matter. The lane checks take
+the highest available road or deck surface every half metre. Compare
+them with the top of the IPR photo mesh at the same section. Count
+lanes from the right in the direction of travel.
+
+* At 50.03876, 14.48793 the upper road continues over a lower link.
+  Lane four used to lose 4.25 m before reaching the deck. Its largest
+  step is now 1.4 cm. Lane three has only 1.2 cm of step but the car
+  hits a wall at 37.3 km/h. It arrives despite two wall contacts.
+  The earlier car stopped after 30. A replay in a fresh browser
+  reproduced the obstruction with 28 contacts. Drawing each nearby
+  edge into an empty collision grid isolates the end of a parapet.
+  That edge alone marks the same half-metre cell solid inside lane
+  three in both builds.
+* At 50.04022, 14.48210 the through road passes above another link.
+  The rightmost test line loses the upper road at 11 consecutive
+  samples in both builds. At the end of the gap the IPR mesh reads
+  272.68 m and the ground survey below reads 267.93 m. The fitted
+  surface rises from 268.42 to 272.77 m in half a metre. The car
+  falls through the lane and lands at the same position in both
+  replays. The game records a 93.3 km/h impact. The reported lift
+  of 87 m happens after the driver dies and respawns elsewhere. The
+  abandoned car is still being measured when its tile unloads and
+  the ground sample returns zero. Keep the failed drive and discard
+  this measurement when estimating the depth of the gap.
+
+The right kerb on the second approach is 9.30 m from the mapped axis.
+The shoulder fitting starts at 6.75 m because it caps the search at
+half the nominal 14 m width, less 25 cm. At the outer test line
+7.31 m from the axis, only 16% of the road height correction remains.
+The IPR markings put the lane centre about 65 cm farther in. This
+leaves the test line on the asphalt. Moving the drive to the painted
+centre of that lane still produces a fall. The first approach
+benefits from the upper street preference in `withMagistrala`. Turning
+that preference off on identical data restores the old dip there.
+The same preference sharpens the step at Bubenečský tunel below.
+
+Repeating six drives with the same sedan and sampling the suspension
+until the first impact confirms the discontinuity on the second
+approach. Before impact, two height queries just 85 cm apart under
+the car differ by 4.71 m in both versions. The car lifts 3.78 m
+relative to the surface below it. On the adjusted line along the
+paint, the car meets the edge even earlier. The two heights there
+differ by 5.15 m over 1.64 m on the rebuild.
+
+On the southeast edge of the map the local road at 49.947570,
+14.647276 runs below the D1 at Všechromy. Both drives from the
+southwest fail before the underpass. On the rebuild the highest
+sample under the car rises 5.66 m between two ticks, at points
+3.8 cm apart. The car then leaves the road. The flight measures
+the physics response. The original bump must be measured before
+the car goes airborne. The [upper carriageway](https://www.google.com/maps/@?api=1&map_action=pano&pano=hA8yWevEdqhwiuBAp2Gnwg&heading=59&pitch=0&fov=90)
+and [aerial image](https://www.google.com/maps/@49.9475385,14.6478453,421m/data=!3m1!1e3)
+confirm the crossing order. The portals are outside the city photo
+mesh and the interior remains unverified.
+
+The four removed fitted survey records each overlap a retained flight
+by at least 99.6% of the combined footprint. The new tread check covers
+2,308,176 samples. The separate landing check covers 14,390 ends. Seven
+landing warnings are new and two existing warnings increased. For a
+turning stair, walk around the corner as well as probing each straight
+arm. Extending an arm through a wall can produce a large landing error
+even when the two flights share a level landing.
+
+### Rail alignment and movement
+
+At the Smíchov crossing (50.066321, 14.410068) the IPR mesh shows two
+tracks above the road. The short lateral bend in the intermediate
+render is gone. Both street-level walks now pass underneath. Both
+previously hit the bank. The larger of the two new peak changes is
+2.6 cm per six simulation ticks.
+
+Five rail bends newly exceed the horizontal threshold. One is under
+Wilsonova and four are in tunnels. All five are in the refreshed
+alignment before the terrain fit. The tunnel interiors remain
+unverified against imagery.
+
+Two other mechanisms require checks at the rail head.
+
+* At the Karlín turnout (50.088358, 14.443480), a branch terminates
+  inside a through segment. The two profiles assign different heights
+  there. The rendered branch drops 90 cm in 1.56 m. Omitting the network
+  profile on a diagnostic copy reduces the change to 4 mm. The separate
+  86 cm change under the walking player at the deck entrance occurs on
+  both maps.
+* On S4 (50.108675, 14.433249) the two adjoining tiles agree on the
+  horizontal endpoint but the difference between the rail heads grows
+  from 2 mm to 34 cm. The standard half-metre threshold misses it.
+  Pair nearby rail endpoints, then inspect the final vertices after
+  the renderer corrects bridge joins.
+
+A separate walking regression appears below the straightened tracks
+at 50.105268, 14.438045. The player climbs 38 cm in 36 cm of travel,
+up from 20 cm. The elevated track rises about 4 cm per metre, while
+the bank below it blends into two higher branch ends. Substituting
+only `railGradesV2` in the earlier tile reproduces the 38 cm step.
+Putting the earlier grades into the rebuilt tile restores the 20 cm
+step. Both routes finish. The site was under construction in the IPR
+mesh, so the final rail alignment remains unverified.
+
+At Praha-Bubny, matching the timetable to the rails exposes an
+older conflict with the buildings. The IPR photo mesh still shows
+the pits for the piers. [Street View in September 2025](https://www.google.com/maps/@?api=1&map_action=pano&pano=s6J3Fu4lVt2thavEOyFnIw&heading=113.67&pitch=0&fov=75)
+shows the completed viaduct passing over Bubenská, clear of buildings.
+The game's separate building survey still has structures across
+the track at 50.103851, 14.438407 and 50.104547, 14.437169.
+
+Intersect each version's tracks and passenger paths with building
+triangles on the same and adjacent tiles. Check 14 cm, 1.6 m and
+2.7 m above the track bed. The earlier railway crossed building
+faces at both sites. The earlier S5 and R45 service centrelines
+missed those faces. Both new service lines intersect four faces
+at the first site and two at the second, measured at 1.6 m.
+
+As a separate check, ride the S5 from Bubny to Výstaviště. Use the
+position and orientation of each moving carriage to intersect its
+25.6 × 2.82 × 4.1 m body with the building triangles. Both rides
+arrive with the track tiles drawn. At the first site all three cars
+already clip a projection in the older map. In the rebuild they pass
+through the main building. At the second site the older train clears
+the roof and all three cars now go through it. Compare the moving
+train with the rendered scene as well. A raw building survey can
+also include a closed shell where the game draws an open train shed.
+
+At the north end of Hlávkův most the tramway and both carriageways
+run over nábřeží Kapitána Jaroše. The photo mesh shows continuous
+rails. In both game builds the sleepers end in a vertical face.
+The ten section traces from five tram models in both directions
+show unchanged peak steps. On line 5 the rear section of the 15T
+moves 77 cm vertically in one metre of travel. Both drives on top
+and the drive underneath arrive without contact. One upper drive
+still exceeds the lift limit at 26 cm.
+
+### Retaining walls and the ground beside them
+
+Of the 3,461 Smíchov crest measurements outside other decks, 54 were
+more than 50 cm off the expected height at 1 m inland. Five remain.
+The worst discrepancy fell from 2.71 m to 60 cm. The four jumps over
+35 cm cleared. The 13 fixed wall runs on this bank total 567 m. All
+37,668 wall probes pass. The reported turning stair at 50.070104,
+14.410938 has both treads and wall returns in the new scene.
+
+The fitted seam test sampled 14,419,541 points on 28,946 tile
+boundaries. It found two new or increased gaps away from the roads.
+None of the 661,906 car positions produced a new warning. A separate
+13 kerb samples still exceed their limit on both maps.
+
+At Staroměstská náplavka (50.093169, 14.422783) the lower promenade
+crosses a tile boundary. The IPR photo mesh and LiDAR show a continuous
+surface. The retaining wall influences the ground beyond its end on
+one tile only. The ground difference grows from 2.3 cm to 91.3 cm.
+Restoring only the old wall input in a diagnostic copy brings it back
+to 2.3 cm. The visible paving separates by 82 cm at the measurement.
+The gap is clear from eye height. The player reaches both ends but
+moves vertically by 96 cm in a single sample. On the mapped promenade
+1.5 m away the peak is 69 cm. Keep the movement trace even when the
+arrival check succeeds.
+
+### Footbridge landings and adjoining streets
+
+Three new height mismatches over 50 cm at mapped footbridge ends
+led to larger steps in the game. The walker reached the far end in
+both directions at all three. Peak movement is the vertical change
+over one 0.1 s sample during a walk. The join compares two surfaces
+immediately on either side of the surveyed end.
+
+| Nearest street | Join, earlier → current | Peak movement, earlier → current | Input responsible |
+| --- | --- | --- | --- |
+| Bělehradská | 23 → 80 cm | 19 → 42 cm | Adjacent road profile width |
+| Nuselská | 14 → 59 cm | 14 → 29 cm | Adjacent road profile width |
+| Trávníčkova | 11 → 81 cm | 17 → 87 cm | Stair landing blend |
+
+Use the same four tiles with the earlier and current runtime and
+the two sets of survey inputs. Restoring only the width field in
+the fitted road segments restores the first two joins. These road
+profiles now reach footways about 9 and 11 m from the road axes. At
+the third site the fitted stair no longer fades at its high end.
+Restoring just that fade brings the join back to 11 cm.
+
+The IPR photo mesh is continuous across the player positions in
+each of these three jumps. At Trávníčkova it reads 344.17 and
+344.13 m during the return. The game moves from 343.12 to 343.99 m.
+The new approach matches the survey more closely on the high side,
+while the deck stays about a metre too low. A fix should preserve
+the surveyed approach and reconcile its level with the deck.
+
+The connected approach up the outside stairs reproduces the abrupt
+change. The walker steps down 86 cm where the landing joins the deck,
+up from 41 cm on the earlier map. Both samples are already on level 1.
+The return still has a 70 cm step. All four attempts reach the end.
+
+At the fourth site, the covered pedestrian crossing above the tracks
+near Michelská, an existing blocked route still fails in both
+directions. The approach step rose from 50 to 52 cm. The roof
+obscures the interior in the photo mesh, so the exact landing height
+there remains unverified.
+
+### Rendering a complete tile
+
+The 4 m ground mesh for `55_56` near Botičská throws
+`Terrain step hole has no outer ring`. In the game the entire 250 m
+tile disappears on Low and Lowest. Cars and lamps remain visible.
+The same 32 m walk passes in both directions with a maximum step of
+8.6 cm whether the tile renders or not. Check the tile's drawn state
+and worker errors alongside movement. On High, both builds draw it.
+
+The error follows the new renderer onto the earlier map. A fifteenth
+subdivision near stairs produces a thin triangle at a terrace corner.
+Rounding and simplifying its clipped vertices leaves a ring with
+signed area −1.15 × 10⁻¹⁴ m². Its winding identifies it as a hole,
+but no outer boundary survives. The failure reproduces without the
+rest of the city using just that triangle and two terrace outlines.
+
+In an isolated renderer, keeping ten times more precision when
+merging and simplifying newly clipped vertices restored the tile
+on all three tested settings. The isolated test retained the area
+and both terrace labels for six vertex orders at six offsets.
+Simply suppressing the unmatched hole could discard valid area.
+All city measurements use the unchanged renderer.
+
+Screening all 14,595 tiles found 2,839 with stair or footway inputs
+that might require the cut. The first rendering pass already covered
+355 of them. Of the remainder, 1,071 did not have both fitted stairs
+and step edges at runtime. Building the other 1,413 with the full
+ground renderer produced 408,764,838 triangles at normal detail and
+336,934,363 at low detail. There were no further exceptions. A repeat
+of `55_56` reproduced the Low failure. This tests tile construction,
+not whether the resulting pavement looks right.
+
+The paving check compares the height of each opaque ground triangle
+at its centre with the pedestrian surface. Separate decks, tunnels,
+paint and shadows are excluded. Summed area can include overlapping
+layers. Omit a failed tile from **both** totals and report it separately.
+
+| Detail | Matched tiles | Paving over 30 cm off, m² | Paving over 1 m off, m² |
+| --- | ---: | ---: | ---: |
+| Normal | 585 | 2,224 → 2,232 | 925 → 937 |
+| Low | 584 | 5,676 → 5,579 | 1,090 → 1,100 |
+
+Within five metres of a paved triangle, flag an increase of 1 m²
+above the 30 cm threshold or 0.25 m² above the 1 m threshold.
+Neighbourhoods can overlap. Reproject the most affected point onto
+both builds, keeping its horizontal position fixed. Compare the
+highest opaque ground face to the walking height at the same point.
+
+| Detail | Local warnings | Routes | Gap grew over 5 cm | Within 5 cm | Gap shrank over 5 cm | Separate deck above |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Normal | 51 | 40 | 36 | 6 | 1 | 8 |
+| Low | 96 | 71 | 56 | 22 | 5 | 13 |
+
+At tunnel mouths, check which surface the player occupies. Near
+Brusnický tunel the upper approach measures 275.18 m in the IPR
+mesh and 275.14 m in the ground survey. The exposed game surface
+rises from 265.40 to 275.15 m. The road underneath remains at
+265.38 m. The two mapped walks pass with maximum steps of 1 cm or
+less. A short approach across the roof can still switch to the road
+below in a single step. Across two consecutive player positions the
+IPR top goes from 275.18 to 275.17 m. The game goes from 275.16 to
+265.37 m and switches to level −2. The largest step on this walk was
+3.89 m in the first version and is now 9.78 m. At the second bore
+the walker can also leave the edge above an exposed stretch of road.
+The photo mesh shows the lower level at that second landing point.
+
+In a second check, follow the first approach every 5 cm. At
+50.088840, 14.382185 the floor goes from 275.15 to 265.37 m
+between adjacent readings. The IPR roof stays within 1 cm of
+275.18 m. The first mesh hit seen from above at the second point
+is at 272.80 m. The renderer connects the surfaces with a steep
+face while the player switches straight to the tunnel. There is
+no blocking cell along the six metres tested or visible barrier
+across the approach at knee or eye height.
+
+On Komořanská the new parapet stops a deliberate attempt to cross the
+edge, where the walker previously fell 4.75 m. Beside its end, the
+walker still falls 6.90 m in 34 cm of travel. Both the laser and the
+IPR roof remain close to 244.8 m. Keep these tests separate from
+walks along a mapped path. Reaching the point beyond a parapet can
+indicate a missing barrier.
+
+### Ground paths and vertical edges
+
+On the same 190,049 footways and 7,934 stair paths, 28 profiles
+crossed a limit, 66 had a larger jump and eight moved further from
+the LiDAR ground measurement. These 102 measurements cover 97 distinct
+routes. Loading the earlier map with the new runtime reproduces
+the earlier heights within 1 cm on 101 of them. The exception is
+the footway above the mouth of Bubenečský tunel.
+
+There, the IPR photo mesh puts the top at 190.55 and 190.56 m
+at two positions half a metre apart. The ground survey agrees
+within 4 cm. The latest game samples the upper road at 190.43 m,
+then mixes the roads at the tunnel entrance and drops to 185.26 m.
+Tracing a 16 m section at 1 cm intervals on identical earlier data,
+the largest single step grows from 1.65 to 5.12 m. In both versions
+the trough reaches 184.07 m. Disabling only the upper road preference
+in `withMagistrala` restores the previous profile within three metres
+of the drop on both sides. The underlying trench is older than this
+change.
+
+The largest apparent survey error grew from 2 cm to 11.56 m on
+the path under Novopetrovická. Here the survey samples the road above.
+The previous walk jumped 2.05 m and missed the lower passage in
+reverse. The rebuilt path passes both ways with a 1.5 cm maximum step
+on the same short test. Trees conceal the lower path in the photo
+mesh. The exact height under the deck remains unverified.
+
+Extending the walk through the entire passage reduces the largest
+step from 1.94 m to 11 cm and both directions now finish. Both drives
+on top also finish cleanly, but the railings beside the road have
+disappeared from the driver’s view. The shape of the deck grew from
+290 to 691 m². Its exposed sides now generate 23.4 m of railing along
+the outer grass edge, 13–19 m from the test lane. The earlier 47.4 m
+ran 1.7–5.2 m from that lane. Trees obscure the details of the actual
+railings in the IPR photo mesh.
+
+The upper footway at 50.099194, 14.482974 has a different failure.
+The player drops 2.27 m through a retaining face, up from 2.05 m.
+At the same two footsteps the photo mesh reads 221.75 m twice.
+The ground survey reads 221.78 and 221.77 m. Substituting only the
+earlier terrain triangles restores the earlier height profile.
+Restoring only stair fits or rail grades has no effect.
+
+#### Replaying the centre crossings on the complete city
+
+The eleven `terrain-v2*` scenarios run against both complete builds.
+Four passed on the first city and seven on the second. Of the 96
+assertions reached on each build, 60 and 86 passed respectively.
+There were no newly failing assertions in those scenarios. Three
+scripts still stop early on missing numbered levels. An aborted
+scenario with no assertions still counts as a failure.
+
+| Scenario | Earlier | Rebuild | Observation |
+| --- | ---: | ---: | --- |
+| Access | 3/4 | 4/4 | Both outdoor stair approaches pass on foot |
+| Crossings | 8/12 | 8/12 | Four failures near Radlická, then a missing starting level |
+| Edges | Aborted | Aborted | The split has level 2 where the script asks for 3 |
+| Lanes | 10/15 | 11/15 | Mozartova now passes. Four other approaches still fail |
+| Portals | 2/4 | 2/4 | Inbound probes fail, then a missing starting level |
+| Trams | 1/21 | 21/21 | Five tram types take the lower route in both directions |
+| Transitions | 10/14 | 14/14 | Kartouzská and the Mrázovka exit now pass |
+| Other four scenarios | 26/26 | 26/26 | Approach drives, holdouts, station and garage |
+
+Additional runs keep the original score and follow each skipped
+route. When a requested deck number is missing, choose the only
+level of the requested sign, set it once and let the game track
+the player. Log the levels and all impacts. The seven edge drives,
+both Strahov drives and both walks under Sokolská now pass the
+movement limits. The through drive still reports two contacts.
+The three remaining Radlická drives reach the end. The uphill car
+exceeds the change in rise limit on both builds. A drive can
+finish after a hard impact. The `jump` field in `t.follow` measures
+the terrain under the car, which can be a different street. Use
+`lift`, `kink`, the level trace and collision records together.
+
+Across 11 approaches the paired wheel survey takes 25,036 samples
+per build, plus a third pass with the latest game and earlier data.
+It records the levels at the **same horizontal position** before
+choosing the road. At Mozartova the maximum change in rise on the
+road fell from 91 to 1 cm. A strip across one lane and gaps along
+the edge remain visible in the oblique view. At the Radlická fork
+the two problems are distinct.
+
+* At the uphill approach, the numbered scan reads the lower street
+  where level 3 is absent. Its maximum change in rise increases
+  from 1.10 to 2.92 m. Following the upper road gives 44 to 45 cm
+  with the worst sample moving from one side to the other. The
+  latest game on earlier data reproduces the increase. On the other
+  arm the outside of the deck still has a 26 cm change in rise.
+* At 50.071307, 14.397907 the service road passes underneath the
+  ramp. The photo mesh returns 196.97 and 203.55 m at the two
+  surfaces. The original map gave 6.22 m floor to floor. Both
+  complete V2 builds give 1.86 m. Each of the two V2 input maps
+  already gives only 44 cm before fitting. At a second point
+  four metres farther along the service road, the upper surface is
+  203.34 m in the photo mesh and 198.44 m in the game. The underside
+  is obscured, so actual headroom remains unverified. Correcting a
+  test's choice of level alone cannot restore the vertical alignment.
+
+## Terrain-only rebase and local trials, 20 December 2026
+
+The base for these trials is `362a50d1`. The branch keeps the terrain
+changes and drops the towing and mission commits. The preceding full
+Prague results refer to the earlier game. Keep them separate from a
+comparison against the rebased game. Hold the course and car model fixed
+for each pair of local trials. For an input-layer change, rebuild the
+affected part of that layer and its dependent meshes first. The route
+names and coordinates below identify observations only.
+
+### Upper lanes on the approach to a bridge
+
+Near 50.040157, 14.482067, 5. května crosses **above** Ryšavého.
+Trees obscure the edge in oblique views. At the point where the game
+drops, the IPR photo mesh gives 272.70 m and the surface scan 272.85 m.
+The bare-earth return is 267.82 m. The road is visible from overhead.
+A low ground return by itself cannot tell where the upper lane ends.
+
+Check for a displaced carriageway using the near kerb and the nominal
+lane width. Only extend a fitted upper shoulder where the surveyed
+surface continues across it and at the adjoining station. Keep the
+lower road's limits under the slab. At a fork with two broad, aligned
+arms, carry their crossfall onto the shared part of the narrow branch.
+Use separate probes along a painted lane, at the exposed edge and on
+the street below.
+
+On the painted line the uncorrected car recorded 16 impacts. On the other
+route the car fell 4.35 m. Both drives now finish without contact. The
+first shoulder trial still left a 79 cm step 22 m from the original
+fault. With the flared end, the largest walking step there was 17 mm.
+Both directions on the lower road stayed open.
+
+### Elevated roads entering a shared tunnel
+
+The upper road at Radlická reaches one opening above a service street.
+The old terrain solver pinned both roads to the low portal sample.
+A grade derived from several cross sections of the surface scan and
+corroborated by the IPR bridge model can anchor an upper portal when
+the bore immediately enters the hillside. Retain the old descending
+profile where that evidence is absent.
+
+Continue the two fitted roads over their short connectors and into
+the bore. At a shared mouth, use one exterior frame and omit the
+interior dividing wall. Keep the hillside over the opening separate
+from the driving surface. Projecting it onto the same height field
+blocked one of the two entry lanes in the rejected trial.
+
+| Fixed course on the local build | Before | With the shared entrance |
+| --- | ---: | ---: |
+| Nine sedan routes reaching the finish | 7 | 9 |
+| Routes passing the ride checks | 0 | 9 |
+| Recorded contacts | 63 | 0 |
+| Maximum lift | 6.52 m | 5.8 mm |
+
+These routes include centre and offset drives on each entry, a reverse
+trip and the lower street in both directions. All 18 walking directions
+completed, with a maximum step of 41 mm. IPR imagery confirms the
+mouth and the order of the roads. The obscured underside and the tunnel
+interior remain unverified.
+
+Ten further approaches selected from 1,908 one-way connecting roads
+had multiple elevated returns corroborated by the bridge survey. All
+ten drives and all 20 isolated walking directions completed before
+and after fitting. With the scene drawn, one walk stopped on each
+build at different sites. The surrounding tile data was unchanged
+at both stops, and both directions completed on repeat at eye height.
+Keep those two stops in the record as intermittent failures.
+
+### Oblique bridge ends and barriers
+
+The bridge under a lane can run several metres past the end of its
+road segment. On the outside of a bend a square cut can expose the
+street underneath. At Barrandovský most the IPR survey puts the two
+corners of one end 2.0 m before and 4.3 m beyond the cut.
+
+Only extend a slab where the ground falls away, the mapped bridge
+continues and the IPR bridge model has one continuous edge across
+the carriageway. Check the added area against the photo mesh. Reject
+an interrupted span, a link to a neighbouring slab or a partial
+patch across tiles. Fill missing samples only on the affected deck.
+Keep the surface and collision grid below it intact.
+
+Separately, a guardrail following a surveyed deck must inherit its
+level even if the whole road segment is elevated and has no bridge
+tag. The original code handled a change of level along a segment.
+Of 971 tiles containing crash barriers, this changed one 16.9 m
+stretch. It had been blocking the street under the bridge.
+
+The local trial began with 565 ends of divided roads meeting ground
+level. Of these, 62 had a continuing drop and 27 also showed a gap
+in the modelled slab on a mapped bridge. Nine ends had sufficient
+survey evidence to extend the slab. The largest height change between
+successive centre samples on the upper surface fell from 5.64 m to
+3.3 cm. Sample the deck on both approaches, including when the car
+starts at ground level. The bare-earth profile can legitimately drop
+several metres as the car moves onto the bridge.
+
+| Fixed local sedan courses | Before | Both corrections |
+| --- | ---: | ---: |
+| Upper routes reaching the finish | 26/27 | 27/27 |
+| Upper routes passing the ride checks | 24/27 | 26/27 |
+| Lower routes passing the ride checks | 30/33 | 33/33 |
+| Lower route contacts | 6 | 0 |
+
+Two nominal wheel paths still crossed a kerb or a median. Keep
+these stress tests. On Jižní spojka the car lifted 1.04 m on the
+median and 8 mm on the lane centre measured from the road markings.
+Three separate painted-lane controls passed without contact on
+both builds. A finish alone does not establish a smooth ride.
+
+Walking the 33 lower routes both ways gave 59 of 66 completions
+before and 65 after. All six walks through the misplaced guardrail
+recovered. The seventh stop moved between trials on an unchanged
+tile. In three reproduced stops a police car blocked the walker,
+who advanced 1.8 m in the next half second when the car was cleared.
+The test kit's `empty()` releases current traffic, but the patrol
+system can still dispatch a car during the walk.
+
+### Tangent road strips at tile boundaries
+
+Clipping a carriageway to a tile can return a polygon together with a
+line or a point from a neighbouring street. These contacts contribute
+no surface. At a bend, GEOS 3.13.1 rejected the mixed geometry both
+when joining the gap to the road and when subtracting the road from a
+gap that parking had already covered.
+
+Keep the polygonal parts at the ribbon clip, before combining lane
+cores, shoulders and existing roads. Use the same rule for placing
+approach paint. There is no distance tolerance at this step. The tests
+keep a one-millimetre overlap and an interior hole. A neighbouring strip
+that merely touches the boundary leaves an independent bend unchanged,
+including the case with reserved parking.
+
+Clipping is only the first place these contacts arise. Subtracting the
+surveyed road from a repair strip can leave coincident lines inside a
+tile. One city input had 17 polygons and five such lines. Keep only the
+area of the addition before updating the pavement or ground. Stop
+subtracting when a bend is covered. For a surviving gap, use polygonal
+inputs on both sides of the final fixed-precision union.
+
+### Measuring changes across the rebase
+
+Keep the earlier game on its own tiles, then repeat those same tiles in
+the updated game before switching to the new fit. This separates a
+change that can occur with identical map bytes from one that first
+appears with new tiles. Also run upstream on the source of the new fit.
+Compare individual scenario checks and missing checks as well as overall
+verdicts. Keep the first attempt when a repeat returns a different result.
+
+In the 658 two-way walking controls, both games on the preceding V2
+map passed 421 records. Two gained a pass and two lost one. Both
+losses exactly matched the earlier game's walking traces when landmark
+collision had finished loading. A useful repeat records the level, the
+first blocking cell and the height under the player at spawn. Keep a
+separate count for routes that reach the destination with a large step.
+
+For drives, compare the height of the occupied road with the generic
+ground probe on each physics tick. Record chassis lift, contacts and
+the lateral error independently. A large change below a bridge can
+leave the car's own surface continuous. Of 16 failures in the 228
+preceding V2 sedan tests, 13 reached the end and 12 recorded a contact
+on the primary line. A contact alone does not establish a cause.
+
+When reading `t.follow` in [the test kit](../src/testkit.ts), keep the
+sampling intervals with the measurements.
+
+* `jump` compares the base terrain at the start and every ten physics
+  ticks thereafter. At a portal that terrain can be the roof.
+* `kink` is the largest absolute second difference of three successive
+  supporting heights, one sixth of a second apart. The first three
+  samples are ticks 10, 20 and 30. The probe uses `c.gz` when available
+  and falls back to the base terrain otherwise.
+* `lift` compares the body origin with `c.gz` every tick at 60 Hz. A
+  collision can raise the body on an otherwise smooth road.
+
+In a diagnostic replay, save the level, supporting height, tile presence
+and occupancy every tick, including the initial position. Compare the
+two heights at the same time and position. End the height comparison
+at the first missing tile or loss of the car. Preserve the full drive
+result separately. Count setup contacts separately from those between
+the first and last ticks of the scored drive.
+
+The sound event named `car` covers both a collision between vehicles
+and a hard landing. In a diagnostic repeat, match each event by order,
+kind and speed with the original crash listener on that repeat. Check
+whether there is a second body, and whether the physics step reported
+a landing. Keep any unmatched contacts unclassified. A different
+sequence on a repeat cannot explain the original impacts.
+
+## Rebuilt city on `362a50d1`, 21 December 2026
+
+The rebase excludes towing and missions. This comparison uses the full
+14,595-tile V2 fit on the new upstream data. It includes 6,247 refreshed
+height targets and 3,268 refreshed meshes. The comparison city used the
+previous upstream data. All 925 primary checks ran on both versions.
+The routes deliberately include difficult approaches and some repeat a
+physical site. They cannot estimate the success rate of a random trip.
+
+| Same routes and thresholds | Earlier V2 | Updated game on earlier tiles | Rebuilt V2 |
+| --- | ---: | ---: | ---: |
+| Walks meeting the 35 cm limit both ways | 421 / 658 | 421 / 658 | 418 / 658 |
+| Drives meeting the ride limits | 212 / 228 | 212 / 228 | 211 / 228 |
+
+The remaining 28 crossing profiles and 11 quay views have no binary ride
+score. Walking arrivals fell from 1,027 to 1,013 of 1,316 directions.
+Six walks lost a pass, three gained one. Of 240 failed records, 72
+still reached both ends. Instrumented replays reproduced 477 of the 480
+directions to within 10 cm at the endpoint and 1 cm on the peak, with
+the same level. Count a failed approach once per direction, even when
+several collision tests fire in the same step.
+
+| First obstacle or failure seen on repeat | Missed directions |
+| --- | ---: |
+| Retaining edges, walls and railings | 122 |
+| Wrong level, deck edge or tunnel boundary | 73 |
+| Trees, signs, fences, hedges and parked vehicles | 50 |
+| Building masks | 39 |
+| Water or unreachable ground | 16 |
+| Changed on repeat | 3 |
+
+Those are observations at a stop. A correct barrier in the path of a
+test and a barrier in the wrong place can produce the same count.
+
+### Separate physical passages from test lines
+
+* Four of the six lost walking passes are at the same lock staircase.
+  Exchanging the building footprints between fits transferred all ten
+  lost arrivals on six approaches. The photo mesh shows an actual
+  building here. Moving the test half a metre away from it recovered
+  both directions with 17 cm steps. Check the usable width between
+  obstacles and tread edges before deciding to remove a collision.
+* A previously failing path above Mrázovka changed from a 46 cm step
+  with both arrivals to a 7.12 m fall with neither. At the fall the
+  photo mesh changes by 3.2 cm and the bare-earth scan by 2 mm. The
+  height error first appears when applying the rounded approach grade
+  across the roof. Both directions failed on all 13 tested parallel
+  lines. Limiting the reach of the approach in a separate build
+  restored five lines. Using precise collision at wall ends as well
+  restored eight. The wall change also let two other walkers climb
+  abrupt steps of 1.05 and 1.65 m. These trials remain separate.
+* At Vrbova both unobstructed lanes pass in both versions, with zero
+  impacts. The original route crosses 10.85 m of newly mapped pavement
+  on a real refuge. At K Zelené louce 150,849 ground samples match.
+  A replay on each map caught a parked vehicle moving 3.88 m in a
+  single tick when a distance on the road centre was reused on the
+  offset lane. The first failing drive lacked this trace. Preserve it
+  as unresolved. On a repeat the tile unloaded after control was lost,
+  giving a late zero-height reading.
+
+### Check the surface above and below every entrance
+
+For a separate stress check, select pedestrian tunnels on tiles with
+changed levels or ground triangles. At each mouth, follow the interior
+centreline for up to half a tunnel and continue along each connected
+outside path. Retain the joint in the route, match the directed ways
+on both maps and choose the level on each map independently. Exercise
+the same geometry in reverse. Keep unavailable start levels, a blocked
+spawn, a missed exit, a large vertical step and a collision distinct.
+
+The 206 paths across 116 entrances on 71 links passed 21 times before
+and 23 after, with eight gains and six losses at four openings. Arrivals
+fell from 199 to 187 of 412 directions. The updated game alone changed
+neither verdicts nor arrivals on the earlier tiles. At one mouth of a
+new passage under Generála Šišky both connected routes still finished
+but developed 1.12 m and 94 cm steps. Both surveys change by less
+than 3 cm at either step. Interiors hidden by roofs remain unverified.
+
+All 19 lost directions also failed on the new source before the fit.
+Ten walkers stopped at a level boundary, seven ended on the wrong level
+and two hit solid cells. The 1.12 m and 94 cm steps already occur on the
+unfitted map. At a different opening under 5. května the fit increased
+an existing rise from 74 cm to 1.17 m. Compare the same game with and
+without fitting to separate these effects.
+
+The unfitted control had 193 arrivals and 23 passes. Relative to this
+control the fit gained four arrivals and lost ten in the first run.
+Two of the ten varied with a van on Modřanská. On the rebuilt city six
+of twelve repeated walks completed both ways with no vehicle contact.
+In the other six, a van at the same position deflected the walker in
+both directions. The maximum step stayed at 9.8 cm in all twelve.
+
+Across ten roads over newly mapped pedestrian passages all 28 test
+lines reached the end in all three configurations. The same 27 met
+the ride limits. A Legerova line missed the 60 mm kink limit in all
+three. Three lines had post contacts in the new game on both maps.
+Record these events even for a passing drive.
+
+### Compare recorded walks
+
+Run `scripts/terrain-stair-audit.mjs` into a separate directory for each
+version. Use the same paths and sample cadence. The comparison reads the
+expected IDs from the routes file, including those absent from both runs.
+
+```sh
+node scripts/compare-terrain-walks.mjs routes.json before/ after/ > changes.json
+```
+
+The command accepts an array of route objects or ID strings. It exits
+with a nonzero status and lists incomplete pairs if a recording is
+missing or invalid. A pass requires both arrivals and a maximum step of
+35 cm or less. Set `forbidDeck: true` on routes that must stay below a
+bridge throughout. A walk that crosses a positive level and returns
+to the right endpoint will then count as a missed arrival.
+
+For passages, add ordered interior checkpoints to the route list. Use
+local game metres for the checkpoint positions. The route polyline
+retains its usual latitude and longitude coordinates. A level can be
+an integer or a pair when the two exports number a passage differently.
+For example, this would check a ground-to-ground trip through a passage
+whose level changed from −1 to −2.
+
+```json
+[{
+  "id": "passage-01",
+  "fromLevel": 0, "toLevel": 0,
+  "via": [{ "x": 12.5, "y": 17.8, "level": { "before": -1, "after": -2 } }]
+}]
+```
+
+The comparator checks for a sample within 60 cm on each specified
+level. It reverses the order on the return trip. A sample can satisfy
+only one checkpoint. A missing visit, a wrong level and a visit out of
+order have distinct labels. For these routes the report keeps the
+original arrivals and counts successful crossings separately. A crossing
+requires an arrival, an unobstructed start, the specified endpoint levels
+and all interior visits. The 35 cm step limit still applies to the pass
+score. Supply both endpoint levels to catch a walker who starts and
+stays inside a tunnel. Missing recorded levels make the pair incomplete
+when the test requires them.
+
+New recordings include the route polyline and the tunnel start flag.
+The comparator rejects a different guide under the same ID. It also
+checks each available guide against the requested route if the list
+contains the polyline. Older files remain usable. `pathsChecked` counts
+only pairs with both guides available. Keep the original route lists
+for older comparisons.
+
+The report keeps gains and losses by direction. It also compares steps
+whose endpoints match in plan within 5 cm, in the same order and on the
+same levels. It reports the largest increase and decrease over 10 cm
+where either step exceeds 35 cm. Signed heights distinguish climbs from
+drops. An unrecorded first movement has no inferred sign. A shifted
+edge can trigger both warnings. Check the surrounding samples, the
+actual level numbers and the two views before calling it a new defect.
+
+A fall into a tunnel can take the walker onto a different level at
+the same position. Look for `levelChange.larger` and
+`levelChange.smaller` on each direction. These observations use the
+same distance and step thresholds, but require a level transition in
+at least one walk and a different pair of levels in the other.
+`levels` gives the start and end levels before and after the change.
+The comparison uses only the gaps between ordinary step matches and
+never reuses a movement. It skips missing levels. A renumbering with
+unchanged heights will not trigger a warning.
+
+`summary.levelChanges` counts routes once per kind of warning, even
+if it occurs in both directions. The original pass and arrival scores
+stay the same. A smaller step on a different level can mean the walker
+missed an entrance. Check the route and interior checkpoints before
+treating it as a repair.
+
+Each leg reports overlapping observations in `flags`. A blocked start,
+stopping at least 42 cm short, missing the requested level, entering
+a forbidden deck and exceeding the step limit can all occur on the
+same walk. The recorder saves the initial height used for scoring
+separately from the synced player height. Check `spawnDelta` before
+attributing a large first step to the ground itself.
+
+For example, the number of directions exceeding the step limit fell
+from 207 to 201 after the rebase. Only two of those six cleared steps
+were on a line that now passes both ways. The other four still missed
+their destination or level. Directions finishing short rose from 258
+to 275. Count both outcomes before concluding that a walk improved.
+
+The comparator reproduced all 1,316 direction results in the paired
+city replay. The only larger matched step in this panel was on the
+Mrázovka path. The path failed the step limit in both cities. Comparing
+the current source and its fit on the separate underpass panel flagged
+larger steps on 27 routes at 16 entrances and smaller steps on 11 at
+eight entrances. The panels overlap.
+
+### Distinguish train movement from the rendered track
+
+R45 has 23 frames with a carriage changing height by more than 65 cm
+on each V2 map. Near the Negrelli viaduct the largest change is about
+2.98 m. Reconstructing the two bogie readings reproduced all 9,295
+carriage heights observed on the rebuilt trip. At abrupt changes the
+supporting sample entered or left the 60 m profile window. A separate
+trial preferring a single rail deck aligned with travel reduced the
+largest change to 8 cm. At a junction or an oblique crossing, proximity
+to a rail alone is ambiguous.
+
+S7 supplied a separate loading control. At the same two track positions,
+delaying the next tile reproduced the observed 66 cm rise in both the
+regular and experimental versions. With that tile available beforehand,
+the same carriage descended 2 mm in both. Record tile readiness and
+track position before attributing a jump to alignment.
+
+### Check the occupied space on an elevated railway
+
+The earlier Praha-Bubny result measured the conflict before building
+clearance. On the rebased city the S5 and R45 both arrived. Freeze the
+236 measured carriage positions near the two conflicts. At each position,
+clip the building triangles to the oriented carriage body with the
+clearance filter off and on. Exclude the cabs, wheels and roof equipment.
+
+| Service | Carriage samples | Intersections before clearance | After clearance |
+| --- | ---: | ---: | ---: |
+| S5 | 67 | 22 | 0 |
+| R45 | 169 | 60 | 0 |
+| Of these, samples with the tile drawn | 223 | 76 | 0 |
+
+These are repeated observations at two locations. The static check
+includes the 13 samples where the tile had yet to appear. Review the
+moving train separately for incomplete frames. The IPR imagery shows
+construction, so the finished station layout remains unverified.
+
+### Test each side of a covered pedestrian crossing
+
+The city scan found three uses of the short rectangular pedestrian
+tunnel. All nine car routes above these tunnels reached the end. The
+ordinary overhead camera still showed concrete across the road. Eight
+lane centres had asphalt above the tunnel lining. At the ninth, on
+Sokolská, the opening had removed the asphalt and its rim stood 69 cm
+above the road height.
+
+Check the overhead image at player zoom and repeat with the lining
+hidden. If a road reappears, compare the height of the lining with
+the depth surface that conceals the tunnel. If a hole remains, check
+the portal cut against the full width of the crossing road. Retain the
+unfitted map as a control with the same game and source data.
+
+In the 28-drive panel, 4,501 wheel-path samples covered the upper roads.
+For the short rectangular tunnels, flag a road sample if both the base
+and asphalt are missing, or the tunnel is more than 1 cm above the
+available depth cover. Count each position once. Adjacent samples can
+represent a single fault.
+
+| Crossing | Before fitting | After fitting | Trial cover over the closed span |
+| --- | ---: | ---: | ---: |
+| Vysočanská | 0 | 87 | 0 |
+| Legerova | 3 | 90 | 0 |
+| Sokolská | 24 | 100 | 48 |
+
+Walk from outside one entrance to outside the other in both directions.
+Require the underground level at the middle and inspect both openings at
+eye height. At Legerova, the player reached the far side along the upper
+road. At Sokolská, an alternative shell restored the upper road but
+drew a wall across the entrance. The player walked through that wall
+with the same recorded positions as before. Neither arrival nor surface
+height alone can verify a crossing.
+
+### Abrupt pedestrian steps at deck ends and stair landings
+
+The comparison here starts after the pedestrian collision pass, with
+436 of 658 bidirectional walks passing on the same V2 city. Keep the
+35 cm limit per six simulation ticks and the original routes. Count the
+largest in-motion change in either direction. Check both endpoint levels
+and the actual floor sequence, including transitions away from the peak.
+A valid arrival can still conceal a jump or a walk along the wrong deck.
+
+| Primary diagnosis among the 68 abrupt walks | Before | Still failing |
+| --- | ---: | ---: |
+| Terrain or surface fit, including intended transfers at unequal heights | 54 | 38 |
+| Unexpected level selection | 2 | 2 |
+| Diagnostic route outside the supported path | 7 | 7 |
+| Insufficient evidence | 5 | 5 |
+
+These are working diagnoses. IPR imagery clearly resolved only eight
+sites in the previous reference review. Keep obscured and missing views
+unverified. Compare the surveyed cut, stair footprint, nearest walk edge
+and bridge mask at the peak. Shift the route half a metre either way as
+a diagnostic. Of 136 such probes on the original build, 12 did not finish
+both ways. Do not treat a stopped probe as evidence of a smooth surface.
+
+The footbridge fit uses a connected ground approach and an interior deck
+sample to grade the mask overlap and first metres of the span. The worker
+and movement sampler use the same fit. The lower surface stays independent.
+A second fit connects compatible surveyed stair toes along a mapped
+transverse walk, before applying the measured stair profiles. The latter
+removes the central hump between flights on two Holečkova walks, but the
+sides of the paving still look too steep at eye height.
+
+The first candidate improved 20 centrelines but introduced a 98 cm
+step on a previously smooth offset. Reject approaches that cross the
+side of the fit or span different shelves. Test the original 20 gains
+and two nearby controls half a metre either side. Of those 44 offset
+probes, 36 finish both ways within the height limit, up from five.
+All five previously smooth offsets remained smooth. At J101 the centre
+passes but one offset still has a 36 cm step.
+
+Keep the remaining cases distinct. J49 briefly drops off the deck and
+re-enters it. J63 selects the overlapping road deck. O07 and O08 have
+an open footway between two covered sections, so the floor sequence
+is expected but the portal height is discontinuous. J03, J37 and J105
+cross metre-scale retaining cuts while still on the ground. Inspect the
+approach and wall opening together before adjusting the span. T15 runs
+past the end of the surveyed flight and across the bank.
+
+The guarded fit raised the result to **452 of 658** with all earlier
+passes preserved. Fourteen gains came from deck ends and two from
+lower landing connections. The number of valid one-way arrivals stayed
+at 1,045, of which 925 met the height limit, up from 893. All 21 selected
+full-scene walking repeats reproduced the final peak within 1 cm.
+J46 still passes with a larger peak of 12.1 cm instead of 5.0 cm.
+The IPR mesh is unavailable there. B06 failed in both runs and showed
+the same 3.01 m peak on both full-scene repeats. At J130 a wedge
+remains visible beside the railing despite the smoother centreline.
+
+The final suite also ran 228 drives, 28 cross-sections and 11 visual
+controls. Driving passes changed from 213 to 214. All 228 sampled driving
+grids and profiles matched the previous build. P62 passed paired repeats
+in both builds, so do not attribute its gain to terrain. Contact counts
+varied on three more drives. The one changed cross-section, F05, had
+a smaller peak but the same wheel-path metric. The E06 oblique camera
+remains obstructed. The other quay views revealed no clear new defect.
+
+### Pedestrian bridge pads and retaining cuts
+
+A straight projection back from a span can sample a higher shelf while the
+footway turns along the bank or descends to a pontoon. The resulting flat
+abutment then creates a wall across the approach. After the quay and stair
+fits, compare the actual ground and deck collision surfaces with the exposed
+deck in the IPR mesh and the bank along each connected path. Require a
+measured discontinuity, agreement at the far ends and an isolated compact
+pad. Reject unsupported banks, ambiguous continuations and road conflicts.
+Grade only the pad's labelled face, leaving its opposite side independent.
+Stop adjacent stair blends short of the walk. The build records the changed
+landings in `path-pads.json`.
+
+Running this stage over the completed V2 city found 72 candidate tiles among
+1,132 with pedestrian spans. Three tiles changed. The 35 cm threshold and
+routes stayed fixed. Peak changes over six simulation ticks were as follows.
+
+| Walk | Before | After |
+| --- | ---: | ---: |
+| J03 | 4.513 m | 0.185 m |
+| J37 | 3.203 m | 0.127 m |
+| J105 | 5.818 m | 0.028 m |
+
+All three passed both directions with full scenery. Of the original 68
+abrupt walks, 19 now pass and 49 still fail. The two lower quay controls
+L08 and L09 now cross the graded stair approach and their peaks increased
+from 10 and 9 cm to 17 and 19 cm. The negative half-metre offset at J03
+still hits a solid cell beside water. The J105 offset stopped in one run
+and passed the subsequent repeats including full scenery. The IPR mesh
+does not fully resolve the pontoon elevation or the wooded channel.
+A sharp bank edge is still visible beside J37.
+
+The full sweep recorded 454 of 658 walking passes, up from 452. Keep the
+loss at J87 in the raw count. Both builds passed the full-scene repeat and
+all 24 directions apiece in fresh scenes. In one repeated traffic scene,
+all 24 failed directions recorded car pushes without a blocked ground
+probe. The initial failure had no contact telemetry and the IPR mesh
+had no coverage, so its exact cause remains unverified.
+
+Driving remained at 214 of 228. The sampled driving grids, profiles and
+28 cross-sections matched. P62 and paired P20 had different vehicle and
+tram contacts. Both passed paired full-scene repeats. P62 lacked IPR
+coverage. The 11 quay and wall views showed no clear new wall gap.
+The E06 oblique view remains obscured.
+
+### Covered courtyard paths and false tunnel descents
+
+At openings O07 and O08, the exposed pavement matches the bare-earth
+survey. The IPR mesh shows a roof over each adjoining path around a planted
+courtyard. The ground beneath the roof is inferred from LiDAR and the
+open pavement, since the mesh cannot see through the roof. The tunnel
+model imposed cover depth even where the pavement stays level.
+
+Reuse the same open links as the underpass fit. Leave actual cuts and
+previously fitted bores alone. Require a low roof on both arms, continuous
+ground, a false descent, an isolated footprint and no road or rail conflict.
+Keep the tunnel mask, ground and level transitions. Fit the full covered
+floor including the flared junctions. Using only the mapped path width
+left a 2.10 m drop on the far exit of O07. Record fitted ways in
+`covered-passages.json`.
+
+A citywide candidate scan changed two tiles. The original worst steps
+over six simulation ticks fell from 81.5 to 2.6 cm and 62.3 to 6.6 cm.
+All four longer walks passed both directions with full scenery. Extending
+them up to seven metres beyond the opposite exit confirmed ground to
+covered path to ground in all eight directions, with an 8.6 cm maximum.
+The negative half-metre offset return at O07 still stops in full scenery
+on both builds. Parts of the shelter still look enclosed in the game.
+
+The 925 checks included 658 walks, 228 drives, 28 cross-sections and 11
+visual controls. The full sweep began before the far-exit refinement.
+Both affected standard routes were replayed on the final tiles and all
+four traces matched exactly. Walks rose from 454 to 457 with no losses.
+J87 is traffic-sensitive and its gain is unrelated. Of the original 68
+abrupt walks, 21 now pass. Driving stayed at 214 passes with unchanged
+sampled grids, profiles and cross-sections. P03 and paired P35 had variable
+hedge and tram contacts. The quay views showed no clear new defect.
+The E06 oblique view remains obscured.
+
+### Z16 orientation review
+
+At 50.068047, 14.431811, tile 59_56 flight 1, the survey polygons used
+for the diagnostic and its walking line imply a roughly northbound ascent.
+The mapped steps run west along the path. LiDAR and the IPR photo mesh
+show a rise toward the west from about 222.4 to 224.1 m across the flight.
+Treat this as a source orientation conflict. Successful arrivals on the
+existing diagnostic do not validate the stair orientation. No stair or
+test route was changed in the covered passage pass.
+
+### Stair direction checkpoint after Z16
+
+The technical map supplies the outline and elevations at the boundary.
+The tread strips in the game are reconstructed from a plane through those
+elevations. At Z16 the plane slopes across the real staircase. The original
+test follows those same reconstructed strips. It could pass while the
+character crossed the steps sideways.
+
+Across 11,741 flights, a screen of mapped stair segments crossing at least
+a metre of a flight with four or more treads found 60 near-perpendicular
+intersections. Intersections include legitimate turns and landings. A
+separate scan of all 1,642 flights rejected for unconfirmed height found
+ten plausible replacements from the ground scan. Seven survived the
+photo-mesh and fitting checks across five tiles. The checks include shorter
+flights than the initial screen.
+
+In the general fit, preserve confirmed survey profiles. For an unconfirmed
+rise on a rectangular footprint, require a mapped stair segment across it
+and a consistent LiDAR climb on three parallel lines. Check exposed photo
+samples through the climb and at both ends. Reuse the normal clearance,
+landing, shared edge and neighbour handling. Reoriented high side walls
+use the narrow collision bands of the stone. A half-metre cell stamp
+blocked a valid walk along the north edge of Z16. Do not remove the wall
+to make the transverse diagnostic pass.
+
+The seven stair IDs are tile and flight index pairs, after deduplication.
+
+| Tile | Flights | Observation |
+| --- | --- | --- |
+| 58_47 | 0 | Joins another flight via a shared landing |
+| 59_56 | 0, 1 | Z15 and Z16 climb west. Check the halo in 59_55 |
+| 61_53 | 1, 4 | Two short climbs along the same path |
+| 64_51 | 1 | Fitted northbound climb |
+| 75_60 | 1 | Long climb alongside a road |
+
+All seven mapped routes passed in both directions. All 42 directions on
+the fitted centrelines and half-metre offsets passed with a peak of 17.1 cm.
+At Z16 the mapped walk improved from 22.0 to 16.4 cm. The main improvement
+is tread orientation. The original northbound Z16 diagnostic now stops at
+the retaining wall. Z15 also stops there and already failed the height test
+before the change. Keep the original routes unchanged. For future audits,
+pass `--reoriented <overlay>/stairs.json` to `pipeline/terrain_stair_audit.py`
+to generate additional paths from mapped segments and LiDAR using the
+original flight outlines. The IPR views support the direction at Z16.
+Occlusion by trees leaves individual tread details unverified elsewhere.
+
+The original 658-walk comparison went from 457 to 458 passes. The two
+gains, L09 and Z09, are outside the edited tiles. The lost pass is Z16.
+Do not attribute the net change to improved terrain. The first 396 walks
+ran on the remote PC before the wall refinement and the remaining 262
+ran locally. Rechecked all eight original routes in the five edited tiles
+on the final build. No original route requested the halo tile. The eleven
+quay and wall views showed no new defect. E06 still has an obscured view.
+
+Paused on 22 December 2026 after drivers-P60. The axisCity comparison
+against portalCity has 718 of 914 records plus all 11 visual checks.
+All 60 drives passed on both builds. Review the impact flags on
+drivers-P06, drivers-P08 and drivers-P23 before classifying them.
+Still pending are 168 drives and 28 cross-sections. The runner exited
+cleanly and its pause flag was removed. Type checking, 1,287 Python tests,
+417 Node tests, startup and build checks passed.
+
+The local handoff in `screenshots/v2-transit/orientation/RESUME.md`
+covers the frozen server, fixtures, raw results and comparison commands.
+After verifying the frozen 5693 server in this worktree, resume with
+`caffeinate -i bash screenshots/v2-transit/orientation/local.sh 5693`.
+It skips completed records. Preserve the existing results under
+`screenshots/v2-rebased/qa/{foot,car}-axisCity`. These local files
+are outside Git. This checkpoint used tile overlays on the existing
+city build. No new full build or deployment was performed.

@@ -289,6 +289,14 @@ def extract(area: str, bbox=None, centre=None, source=None, features=None, groun
                   or on_roof(col(row, "highway"), lambda t, row=row: col(row, t))]
         geoms, rows = np.asarray(geoms, dtype=object)[chosen], [rows[k] for k in chosen]
     else:
+        # Draw physically surveyed through tracks even when maintenance has
+        # interrupted their service. Keep the original features unmodified.
+        works = [k for k, row in enumerate(rows) if col(row, "railway") in ("disused", "construction")]
+        if works and (kept := di_tracks.retained()):
+            rows = list(rows)
+            for k in works:
+                if rows[k].get("id") in kept:
+                    rows[k] = {**rows[k], "railway": "rail"}
         # The tram, railway and funicular tracks onto their surveyed axes (di_tracks.py),
         # still in WGS84, where build_lines moves the same nodes for the trams' lines.
         tracks = [k for k, row in enumerate(rows) if col(row, "railway") in di_tracks.TAGS]

@@ -11,9 +11,10 @@ def polygons(items):
     return s.union_all([s.Polygon(p[0], p[1:]).buffer(0) for p in items])
 
 
-def rings(shape):
+def rings(shape, *, precision=4):
     return [
-        [np.round(r.coords[:-1], 4).tolist() for r in [p.exterior, *p.interiors]]
+        [list(r.coords[:-1]) if precision is None else np.round(r.coords[:-1], precision).tolist()
+         for r in [p.exterior, *p.interiors]]
         for p in s.get_parts(shape)
         if p.geom_type == 'Polygon' and p.area > 0.0001
     ]
@@ -41,6 +42,40 @@ def route(tile, *nodes):
 
 def ribbon(line, left, right):
     return s.Polygon([*line.offset_curve(left).coords, *line.offset_curve(-right).coords[::-1]]).buffer(0)
+
+
+def widening(line, width, target, tangent):
+    """Widen a single lane and its edge stripes together at a lane split."""
+    # Finish the taper ahead of the round buffer cap on the wider road.
+    # Meet the far cross-section in its own orientation on a bend.
+    reach = min(line.length, 6 * (target - width) + target/2)
+    if reach <= target/2:
+        return
+    axis = substring(line, line.length-reach, line.length)
+    xy = s.get_coordinates(s.segmentize(axis, .65))
+    d = s.line_locate_point(axis, s.points(xy))
+    u = np.minimum(1., d / (reach-target/2))
+    half = .5 * (width + (target-width)*u*u*(3-2*u))
+    direction = np.gradient(xy, axis=0)
+    direction[-1] = tangent
+    norm = np.linalg.norm(direction, axis=1)
+    if norm.min() < 1e-6:
+        return
+    normal = direction[:, ::-1] * [-1, 1] / norm[:, None]
+    left, right = (xy + sign*normal*half[:, None] for sign in (-1, 1))
+    surface = s.Polygon(np.vstack([left, right[::-1]]))
+    if not surface.is_valid:
+        return
+    guides = []
+    for sign in (-1, 1):
+        points = xy + sign*normal*(half-.4)[:, None]
+        if line.length > reach:
+            outer = substring(line, 0, line.length-reach).offset_curve(sign*(width/2-.4))
+            if outer.geom_type != 'LineString' or outer.is_empty:
+                return
+            points = np.vstack([s.get_coordinates(outer)[:-1], points])
+        guides.append(s.LineString(points))
+    return surface, guides
 
 
 def markings(line, width, lanes, *, tunnel=None, entering=False):
@@ -172,15 +207,28 @@ def join_slabs(first, second):
                 if edge.length == 0:
                     continue
                 area = polygons(target['polys'])
-                for cut in s.get_parts(edge.difference(area)):
+                # The other slab can have extra vertices from lane cuts.
+                # Test the whole connected interval for an anchor once.
+                gaps = s.line_merge(edge.difference(area)).simplify(0)
+                for cut in s.get_parts(gaps):
                     # Require an anchored end and a matching edge along the
                     # entire cut. Never bridge two unrelated nearby decks.
                     if cut.length < 1 or not area.intersects(cut) or not area.buffer(0.1).covers(cut):
                         continue
                     joined = s.snap(area, cut, 0.1)
-                    if joined.is_valid and joined.covers(cut) and joined.covers(area):
+                    if not joined.is_valid or not joined.covers(cut):
+                        continue
+                    if not joined.covers(area):
+                        # Moving an end vertex onto the tile boundary can
+                        # trim the slanted side next to it. Only add the
+                        # missing sliver along the common edge.
+                        patch = joined.difference(area)
+                        if not cut.buffer(.1).covers(patch):
+                            continue
+                        joined = area.union(patch)
+                    if joined.is_valid and joined.covers(cut) and area.difference(joined).is_empty:
                         area = joined
-                        target['polys'] = rings(area)
+                        target['polys'] = rings(area, precision=None)
 
 
 def deck_partition(surface, area, strips):
@@ -298,6 +346,92 @@ def ramp_wall(parts, lidar, *, axis, offset, stop=0, min_drop=1.2):
         ]
 
 
+def join_ramp_wall(run, slab, landing):
+    """Close the high lip against the skew end of its own bridge.
+
+    The metre-spaced wall samples can stop short of the slab. Meet it
+    at both ends of the last transverse section. A joined wall retains
+    the measured drop all the way to the abutment instead of tapering.
+    """
+    if slab.is_empty or slab.distance(s.Point(landing)) > .5:
+        return
+    tip, near = min(((run[0], run[1]), (run[-1], run[-2])),
+                    key=lambda pair: np.hypot(pair[0]['x']-landing[0], pair[0]['y']-landing[1]))
+    face = np.array([tip['x'], tip['y']])
+    v = face - [near['x'], near['y']]
+    length = np.linalg.norm(v)
+    if length < .1 or abs((face-landing) @ v) > 2 * length:
+        return
+    u = v / length
+    ends = []
+    for p in (face, np.array(tip['back'])):
+        beyond = p + 2*u
+        hit = s.LineString([p - .5*u, beyond]).intersection(slab.boundary)
+        if hit.is_empty or hit.geom_type != 'Point' or not slab.covers(s.Point(beyond)):
+            return
+        ends.append(np.array(hit.coords[0]))
+    a, b = ends
+    # Allow a small jog in the kerb line, never an open slot between spans.
+    if not slab.buffer(.2).covers(s.LineString([a, b])):
+        return
+    along = np.dot(a-face, u) / length
+    tip.update(x=a[0], y=a[1], hi=tip['hi'] + along*(tip['hi']-near['hi']), back=b.tolist(), joined=True)
+
+
+def sloped_bank(run, lidar, photo):
+    """Return one-metre ground sections for a bank visible in both surveys."""
+    if np.median([p['hi'] - p['lo'] for p in run]) >= 2:
+        return
+    front = np.array([[p['x'], p['y']] for p in run])
+    inward = (np.array([p['back'] for p in run]) - front) / 2
+    points = front[:, None] + inward[:, None] * np.arange(-3, 2)[None, :, None]
+    xy = points.reshape(-1, 2).T
+    bare = lidar(*xy).reshape(len(run), -1)
+    if not np.isfinite(bare).all() or np.quantile(np.max(np.abs(np.diff(bare, axis=1)), axis=1), .9) >= .85:
+        return
+    seen = photo(*xy).reshape(len(run), -1)
+    same = np.abs(seen - bare) < .45
+    visible = (same[:, :3].sum(axis=1) >= 2) & same[:, 3:].any(axis=1)
+    smooth = (np.abs(np.diff(seen, axis=1)) < .9).all(axis=1)
+    if np.mean(visible) >= .55 and np.mean(smooth) >= .7:
+        return [dict(p, slope=np.round(section, 3).tolist()) for p, section in zip(run, bare)]
+
+
+def outer_banks(walls):
+    """Two diverging links can describe the same side of one abutment."""
+    if len(walls) < 2:
+        return walls
+    runs = []
+    for wall in walls:
+        if not wall[0].get('graded'):
+            continue
+        front = np.array([[p['x'], p['y']] for p in wall])
+        inward = (np.array([p['back'] for p in wall]) - front) / 2
+        z = np.array([[p['hi'], p['lo']] for p in wall])
+        runs.append((wall, s.LineString(front), front, inward, z))
+    duplicate = set()
+    for wall, line, front, inward, heights in runs:
+        for _, other, xy, normals, z in runs:
+            if line is other or line.distance(other) > 2:
+                continue
+            # The entire inner lip must follow the outer one in plan and
+            # grade. A crossing or a short common end is not a duplicate.
+            at = s.line_locate_point(other, s.points(front))
+            feet = s.get_coordinates(s.line_interpolate_point(other, at))
+            across = np.sum((front - feet) * inward, axis=1)
+            if np.min(across) < 0 or np.median(across) < .05 or np.max(np.linalg.norm(front - feet, axis=1)) > 2:
+                continue
+            knots = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+            directions = np.column_stack([np.interp(at, knots, a) for a in normals.T])
+            if np.min(np.sum(inward * directions, axis=1)) < .96:
+                continue
+            profile = np.column_stack([np.interp(at, knots, a) for a in z.T])
+            if (np.abs(heights - profile) < [.25, 1]).all():
+                duplicate.add(id(wall))
+                break
+    return [w for w in walls if id(w) not in duplicate]
+
+
 def guard_shoulder(road, grades, fences):
     """Continue the crossfall to the surveyed crash barrier outside the kerb."""
     axis = s.LineString(road['pts'])
@@ -380,6 +514,11 @@ def portal_roof(points, scan, *, width=10.75):
         yield [0, width / 2 + 1.125, *at(a), *at(b), wa, wb, 10]
 
 
+# The approach reaches the receiving grade at 60 m and fades out by
+# 72 m. An extra 8 m of survey improves the fit but is never drawn.
+PORTAL_BLEND_END = 72
+
+
 def portal_planes(grade, entrance, path, sample, *, width=10.75, slip=True):
     """Continue the exposed road's tangent onto the first tunnel cells."""
     tip = np.array(grade[6:8] if entrance else grade[2:4])
@@ -413,9 +552,9 @@ def portal_planes(grade, entrance, path, sample, *, width=10.75, slip=True):
     from scipy.interpolate import CubicHermiteSpline
     from scipy.ndimage import gaussian_filter1d
 
-    if path.length < 80 or np.linalg.norm(tip - path.coords[0]) > 0.01:
+    if path.length < PORTAL_BLEND_END or np.linalg.norm(tip - path.coords[0]) > 0.01:
         raise ValueError('Missing tunnel continuation')
-    d = np.arange(0, 82, 2)
+    d = np.arange(0, min(80, path.length) + 1e-6, 2)
     xy = np.array([path.interpolate(i).coords[0] for i in d])
     grid = sample(*xy.T)
     if not np.isfinite(grid).all():
@@ -426,12 +565,50 @@ def portal_planes(grade, entrance, path, sample, *, width=10.75, slip=True):
     target = np.polynomial.Polynomial.fit(d[-12:], grid[-12:] * 100, 1)
     profile = CubicHermiteSpline([0, 60], [z, target(60)], [slope, target.deriv()(60)])
     prev, weight = at(-3), 100
-    for i, dist in enumerate(d[d <= 72]):
+    for i, dist in enumerate(d[d <= PORTAL_BLEND_END]):
         point = [*smooth[i].round(3), round(float(profile(dist) if dist < 60 else target(dist)), 2), 0]
         u = np.clip((dist - 60) / 12, 0, 1)
         w = round(100 * (1 - u * u * (3 - 2 * u)), 3)
-        yield [-1, width / 2 + 2.125, *prev, *point, weight, w, 1.5]
+        # The bore has its own level. Use the same clearance as a deck
+        # landing so the coarse grid cannot undo the fitted grade partway
+        # round a bend. The longitudinal taper rejoins that grid at 72 m.
+        yield [-1, width / 2 + 2.125, *prev, *point, weight, w, 10]
         prev, weight = point, w
+
+
+# The lateral blend in terrain-banks.ts reaches 1.6 m from the wall.
+# Keep the previous survey another 5 cm clear on both sides of a tile cut.
+RAMP_TRIM = 1.65
+
+
+def follows_outer_face(run, tile):
+    """Keep a surveyed edge that already supports the whole ramp."""
+    if not run[0].get('graded') or not tile.get('terraces'):
+        return False
+    front = np.array([[p['x'], p['y']] for p in run])
+    # Look away from the carriageway, across a strip as wide as the
+    # fitted bank. An edge under the road cannot replace its outer wall.
+    outer = 2 * front - np.array([p['back'] for p in run])
+    sections = s.linestrings(np.stack([front, outer], axis=1))
+    bounds = s.box(*tile['box'])
+    for terrace in tile['terraces']:
+        if 'h' in terrace:
+            continue
+        area = polygons(terrace['polys'])
+        if area.is_empty:
+            continue
+        edge = area.boundary.difference(bounds.boundary)
+        if not s.intersects(edge, sections).all():
+            continue
+        hits = s.intersection(edge, sections)
+        # A return, a corner or a change of side is not a continuous
+        # supporting contour. Reject clipped ends and multiple crossings.
+        if not (s.get_type_id(hits) == s.GeometryType.POINT).all():
+            continue
+        points = s.get_coordinates(hits)
+        if np.all(np.abs(np.diff(np.linalg.norm(points-front, axis=1))) < .5):
+            return True
+    return False
 
 
 def trim_overlaps(tile):
@@ -439,8 +616,8 @@ def trim_overlaps(tile):
     # labels cannot own it. Retain the survey beyond the new cut.
     if not tile.get("terraces"):
         return
-    for run in tile["corridorWalls"]:
-        cut = s.LineString([(p['x'], p['y']) for p in run]).buffer(1.65)
+    for run in [*tile.get('corridorWalls', ()), *tile.get('corridorHalo', ())]:
+        cut = s.LineString([(p['x'], p['y']) for p in run]).buffer(RAMP_TRIM)
         for t in tile['terraces']:
             if 'h' not in t and polygons(t['polys']).intersects(cut):
                 t['polys'] = rings(polygons(t['polys']).difference(cut))

@@ -1,5 +1,6 @@
 import { stairInfluence, type StairFit } from './map/stairFit.ts';
 import type { Bounds } from './map/geo.ts';
+import { withRamps, type Ramp } from './terrain.ts';
 
 // Survey profiles have ten entries, or null weights and a height limit at
 // a covered walk. Fitted segments add a blend percentage at each end.
@@ -8,10 +9,10 @@ export type RoadGrade = [level: number, halfWidth: number,
   ax: number, ay: number, azCm: number, aCross: number,
   bx: number, by: number, bzCm: number, bCross: number, aWeight?: number | null, bWeight?: number | null, verticalReach?: number | null,
   branch?: boolean, abutment?: boolean, forkWeight?: number,
-  shoulderLimits?: [right: number | null, left: number | null], confirmedLevel?: boolean];
+  shoulderLimits?: [right: number | null, left: number | null], confirmedLevel?: boolean,
+  approachLane?: [side: number, reach: number, opposite?: number]];
 type Height = (x: number, y: number, side?: number | boolean) => number;
 
-const cellSize = 24;
 const shoulder = 3;
 // The fitted half width ends 12 cm beyond the wheel line, sampled 75 cm
 // inside the kerb. Carry the plane through the kerb before easing into the bank.
@@ -24,6 +25,17 @@ const bankBlend = 1.65;
 const splitHeight = 3;
 const measuredSplitHeight = 2.1;
 const cellKey = (i: number, j: number) => i * 65536 + j;
+
+// Two disjoint spans often share a level number. A fitted approach
+// should grade the road's own pavement but cannot cross open air to a
+// footbridge. Its independently supported profile has a polygon mask.
+export function withDeckProfile(base: Height, ramps: Ramp[] | undefined,
+  parts: RoadGrade[] | undefined, level: number, ref: number): Height {
+  const separate = ramps?.some(r => r.detached);
+  const slab = withRamps(base, separate ? ramps!.filter(r => !r.detached) : ramps, ref);
+  const road = withMagistrala(slab, parts, level, ref);
+  return separate ? withRamps(road, ramps!.filter(r => r.detached), ref) : road;
+}
 
 function bounds([, halfWidth, ax, ay, , , bx, by]: RoadGrade): Bounds {
   const pad = halfWidth + shoulder;
@@ -89,6 +101,10 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
     base = withMagistrala(base, survey, level, ref, onDeck, onPavement, terrain);
     if (!landings.length) parts = parts.filter(p => p[10] != null);
   }
+  // Short fitted segments only affect their own shoulder. Negative weights
+  // reserve an adjacent grade beyond that shoulder, so preserve the original
+  // 24 m neighbourhood for layers containing those guards.
+  const cellSize = parts.some(p => p[0] === level && (p[10] ?? 0) < 0) ? 24 : 8;
   const bins = new Map<number, RoadGrade[]>();
   for (const part of parts) {
     if (part[0] !== level) continue;
@@ -110,7 +126,8 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
     let confirmed: number | undefined, street: number | undefined, streetScore = Infinity;
     let original: number | undefined, shareSum = 0, shareWeight = 0;
     for (const part of list) {
-      const [, halfWidth, ax, ay, az, ac, bx, by, bz, bc, start, end] = part;
+      const halfWidth = part[1], ax = part[2], ay = part[3], bx = part[6], by = part[7];
+      const start = part[10], end = part[11];
       const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
       const along = ((x - ax) * dx + (y - ay) * dy) / length2;
       const u = Math.max(0, Math.min(1, along));
@@ -161,8 +178,15 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
           }
         }
         const lateral = (dy * ex - dx * ey) / Math.sqrt(length2);
+        const az = part[4], ac = part[5], bz = part[8], bc = part[9];
         const plane = (az + along * (bz - az)) * .01 - ref + lateral * (ac + u * (bc - ac)) * .001;
-        const limit = part[16]?.[lateral > 0 ? 0 : 1];
+        const sideIndex = lateral > 0 ? 0 : 1;
+        let limit = part[16]?.[sideIndex];
+        // The shifted lane belongs to the upper approach only. Once the
+        // deck covers it, preserve the original floor below the bridge.
+        const lane = part[18];
+        if (lane && limit != null && !onDeck?.(x, y))
+          limit = Math.max(limit, lane[0] === sideIndex ? lane[1] : lane[2] ?? limit);
         let wall = part[17];
         if (!wall && limit != null && beyond > 0 && d > limit && onPavement) {
           // Past a bend a wide section can round its end onto the
@@ -263,9 +287,18 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
       if (score >= closest || distance2 >= (halfWidth + shoulder) ** 2) continue;
       closest = score;
       const lateral = (dy * ex - dx * ey) / Math.sqrt(length2);
+      const az = part[4], ac = part[5], bz = part[8], bc = part[9];
       height = (az + u * (bz - az)) * .01 - ref + lateral * (ac + u * (bc - ac)) * .001;
       const w = Math.min(1, (halfWidth + shoulder - Math.sqrt(distance2)) / shoulder);
       weight = w * w * (3 - 2 * w);
+      // A surveyed retaining face can be inside a legacy road's nominal
+      // width. Hand the last metre to the fitted bank on that side. The
+      // road on the opposite side of the centreline is unchanged.
+      const limit = part[16]?.[lateral > 0 ? 0 : 1];
+      if (limit != null) {
+        const room = Math.max(0, Math.min(1, limit - Math.abs(lateral)));
+        weight *= room * room * (3 - 2 * room);
+      }
       if (part[12] != null && beyond > 0) {
         // A surveyed road ends at the deck. Its rounded cap can reach a
         // lower path even after that path has been fitted to the ground.
@@ -299,7 +332,12 @@ export function withMagistrala(base: Height, parts: RoadGrade[] | undefined, lev
       // A paired underpass profile has its own surveyed ends. Elsewhere
       // the original lattice often contains the overpass itself, even
       // though an ordinary street runs continuously below it.
-      const crossing = street !== undefined && (under || high > street + 3)
+      // Outside a deck the through road can also be the upper one.
+      // A low segment ending beside it must not carve its rounded cap
+      // through the running lanes. Keep any surveyed passage or landing.
+      const upper = street !== undefined && street > low + 3 && !passage &&
+        !Number.isFinite(landing) && !onDeck?.(x, y);
+      const crossing = street !== undefined && (under || high > street + 3 || upper)
         ? street : undefined;
       return sample(x, y, side, confirmed ?? crossing ?? (apron ? landing : original));
     }

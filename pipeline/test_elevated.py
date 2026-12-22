@@ -95,6 +95,43 @@ class Crossings(unittest.TestCase):
         bore["pts"] = [(0., 0.), (0., 40.)]
         self.assertFalse(list(structures.portal_approaches([bridge, bore])))
 
+    def test_surveyed_deck_continues_into_hill_above_another_street(self):
+        decks = {(x, 0): np.array([187. + .02 * x]) for x in range(-42, 0)}
+
+        def raised(x, y):
+            return surface(x, y) + .02 * x
+
+        def profiles(cover, scan=raised, reverse=False):
+            def approach(x, y, **kwargs):
+                return np.where(x > cover, 198., 180.)
+
+            bridge = dict(id=1, nodes=[1, 2], grade=[True, True], kind="bridge", hw="trunk",
+                          pts=[(-42., 0.), (-1., 0.)], w=7, layer=1)
+            bore = dict(id=2, nodes=[3, 4], grade=[True, False], kind="tunnel", hw="trunk",
+                        pts=[(0., 0.), (40., 0.)], w=7, layer=-1)
+            order = -1 if reverse else 1
+            for way in (bridge, bore):
+                for key in ("pts", "nodes", "grade"):
+                    way[key] = way[key][::order]
+            _, result = structures.solve([bridge, bore], approach, decks, surface=scan)
+            return (z[::order] for _, z in result)
+
+        for reverse in (False, True):
+            for cover in (3, 6):  # First bore sample either under the hill or over the lower street.
+                ramp, tunnel = profiles(cover, reverse=reverse)
+                self.assertAlmostEqual(ramp[0], 186.16)
+                self.assertAlmostEqual(ramp[-1], 186.98)
+                self.assertAlmostEqual(tunnel[0], ramp[-1])
+                self.assertLess(np.max(np.abs(np.diff(tunnel))), .2)
+
+        # A nearby deck without a surface return, vegetation at the edge,
+        # or a long uncovered stretch cannot lift the entrance.
+        for cover, scan in [(3, None), (3, ground), (3, lambda x, y: np.where(y < 0, 193., raised(x, y))),
+                            (20, raised)]:
+            ramp, tunnel = profiles(cover, scan)
+            self.assertAlmostEqual(ramp[-1], 180.)
+            self.assertAlmostEqual(tunnel[0], 180.)
+
     def test_turnout_meets_one_height(self):
         pieces = []
         for x in (0, 70):

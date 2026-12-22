@@ -1,5 +1,6 @@
 """Fit outdoor stair surfaces from DTM footprints and independent ground samples."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -445,12 +446,83 @@ def paved_sides(run, along, edges, sides, region, obstacles, lidar, photo, *, lo
     return widths
 
 
+def crossing_run(run, paths, lidar, photo):
+    """The technical map supplies outlines, not individual nosings.
+    A plane through the boundary heights can slope across a flight.
+    Require a traversing mapped stair and a measured climb in that
+    direction before replacing the inferred treads."""
+    if photo is None:
+        return
+    shape = footprint(run, run.distances, run.edges)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        box = shape.minimum_rotated_rectangle
+    if not box.area or shape.area < .88*box.area:
+        return
+    sides = np.diff(s.get_coordinates(box)[:3], axis=0)
+    lengths = np.linalg.norm(sides, axis=1)
+    sides /= lengths[:, None]
+    k = np.argmin(abs(sides @ run.axis))
+    axis = sides[k]
+    length, width = lengths[k], lengths[1-k]
+    if abs(axis @ run.axis) > .35 or not (1.6 <= length <= 16 and 1.4 <= width <= 12):
+        return
+    crossing = False
+    for path in neighbouring(paths, shape, 0):
+        points = s.get_coordinates(path)
+        for a, b in zip(points, points[1:]):
+            segment = s.LineString([a, b])
+            if segment.intersection(shape).length < .78*length:
+                continue
+            if abs((a-b) @ axis) < .96*segment.length:
+                return
+            crossing = True
+    if not crossing:
+        return
+    centre = np.array(box.centroid.coords[0])
+    d = np.linspace(0, length, 1 + int(np.ceil(length*4)))
+    across = min(.65, width*.28)
+    normal = axis[::-1]*[-1, 1]
+    points = centre + (d-length/2)[:, None]*axis
+    probes = points[:, None] + np.array([-across, 0, across])[:, None]*normal
+    bare = lidar(*probes.reshape(-1, 2).T).reshape(-1, 3)
+    if not np.isfinite(bare).all():
+        return
+    if np.median(bare[0]) > np.median(bare[-1]):
+        axis = -axis
+        bare, probes = bare[::-1], probes[::-1]
+    low, high = np.median(bare[[0, -1]], axis=1)
+    rise = high-low
+    if not (.22 <= rise/length <= .68 and .5 <= rise/(run.high-run.low) <= 1.65
+            and np.min(bare[-1]-bare[0]) > .65*rise
+            and np.max(np.maximum.accumulate(bare, axis=0)-bare) < .16
+            and np.median(np.ptp(bare, axis=1)) < .28 and np.max(np.ptp(bare, axis=1)) < .7):
+        return
+    # Some of the flight may be under trees. Require exposed samples
+    # near both landings and through the climb.
+    top = photo(*probes.reshape(-1, 2).T).reshape(-1, 3)
+    seen = np.any(abs(top-bare) < .28, axis=1)
+    if not (seen[:2].any() and seen[-2:].any() and seen.mean() >= .65):
+        return
+    return Run(centre - axis*length/2, axis, d, np.tile([-width/2, width/2], (len(d), 1)),
+               float(low), float(high))
+
+
 def stair_fit(flight, region, obstacles, lidar, photo):
     """Return a fit, its ground footprint and the source or reason for leaving it alone."""
     run, reason = survey_run(flight)
     if run is None:
         return None, None, reason
-    return fit_run(run, region, obstacles, lidar, photo)
+    result = fit_run(run, region, obstacles, lidar, photo)
+    if result[2] == 'unconfirmed height':
+        alternate = crossing_run(run, obstacles[2], lidar, photo)
+        if alternate is not None:
+            fit, shape, reason = fit_run(alternate, region, obstacles, lidar, photo)
+            if fit is not None:
+                # Once the ascent turns, the old walk can cross the new
+                # retaining wall. Keep its collision on the fitted sides.
+                fit['reoriented'] = True
+                return fit, shape, 'reoriented ' + reason
+    return result
 
 
 def fit_run(run, region, obstacles, lidar, photo):
@@ -837,7 +909,81 @@ def separate_edges(fits):
                     break
 
 
-def fit_steps(tiles, region, lidar, photo=None, *, ground=None, entrance=None, mapped=None, railings=None):
+def clear_stair_routes(tiles, region, obstacles):
+    # A shortened graph edge can still have copies in neighbouring tiles.
+    # Leave shared edges alone even if the new route fits in a single tile.
+    owners = Counter(way.get('id') for tile in tiles.values()
+                     for way in tile.get('walk', []) if way['hw'] == 'steps')
+    for tile in tiles.values():
+        if tile.get('stairFits') and tile.get('solid'):
+            _route_on_stairs(tile, owners, region, obstacles)
+
+
+def _route_on_stairs(tile, owners, region, obstacles):
+    """Keep the walking graph on the treads when a mapped bend cuts through a house.
+
+    Do not carve a passage in the building. A projected footprint can be a
+    real wall even if a mapped step line crosses it. Wrap a taut line around
+    the obstacle, but only within the mapped width and with independent
+    evidence that it still crosses the full survey flight.
+    """
+    flights = [f for f in tile.get('stairFits', []) if not f.get('path') and not f.get('turn')]
+    if not flights:
+        return
+    hard, buildings, _ = obstacles
+    bounds = s.box(*tile['box'])
+    for way in tile.get('walk', []):
+        if (way['hw'] != 'steps' or way.get('level') or way.get('levels') or way.get('bridge')
+                or way.get('tunnel') or len(way['pts']) < 2 or not way.get('id') or owners[way['id']] != 1):
+            continue
+        line = s.LineString(way['pts'])
+        half = min(1.5, way.get('width', 0)/2)
+        if (not line.is_simple or line.is_ring or half < .5
+                or not len(buildings.query(line, predicate='intersects'))):
+            continue
+        corridor = line.buffer(half)
+        if not bounds.contains(corridor) or not region.contains(corridor):
+            continue
+        walls = s.union_all(neighbouring(buildings, line, half+.6))
+        obstacle = walls.buffer(.55, quad_segs=3).intersection(corridor)
+        hull = obstacle.union(line.boundary).convex_hull
+        if hull.geom_type != 'Polygon':
+            continue
+        ring = list(hull.exterior.coords)[:-1]
+        a, b = line.coords[0], line.coords[-1]
+        if a not in ring or b not in ring:
+            continue
+        ring = ring[ring.index(a):] + ring[:ring.index(a)]
+        j = ring.index(b)
+        candidates = [s.LineString([a, *np.round(arc, 2).tolist(), b])
+                      for arc in (ring[1:j], ring[:j:-1])]
+        for route in sorted(candidates, key=lambda g: g.length):
+            if (not corridor.covers(route) or route.distance(walls) < .5 or
+                    len(hard.query(route, predicate='dwithin', distance=.35))):
+                continue
+            if any(s.LineString([p[:2] for p in edge['pts']]).distance(route) < .35
+                   for key in ('walls', 'fences', 'stepLines') for edge in tile.get(key, [])
+                   if len(edge['pts']) > 1):
+                continue
+            if any(on_flight(route, f) for f in flights):
+                way['pts'] = s.get_coordinates(route).tolist()
+                break
+
+
+def on_flight(route, fit):
+    """Check all the surveyed cuts, leaving room either side of the walker."""
+    axis = np.array([fit['dx'], fit['dy']])
+    mid = [fit['x'], fit['y']] + np.array(fit['profile'])[:, :1]*axis
+    edges = np.array(fit['edges']) + [.30, -.30]
+    if np.any(edges[:, 0] >= edges[:, 1]):
+        return False
+    cuts = s.linestrings(mid[:, None] + edges[:, :, None]*(axis[::-1]*[-1, 1]))
+    return bool(s.intersects(cuts, route).all())
+
+
+
+def fit_steps(tiles, region, lidar, photo=None, *, ground=None, entrance=None, mapped=None, railings=None,
+              measure_climbs=None):
     """Fit once, draw once and give adjacent tiles matching ground at their edges."""
     obstacles = stair_obstacles(tiles)
     boxes = s.STRtree([s.box(*t['box']) for t in tiles.values()])
@@ -846,6 +992,7 @@ def fit_steps(tiles, region, lidar, photo=None, *, ground=None, entrance=None, m
     for tile in neighbours:
         tile.pop('stairFits', None)
         tile.pop('stairHalo', None)
+        tile.pop('pathMargins', None)
     for (i,j), tile in tiles.items():
         unique = distinct_flights(tile.get('flights', []), lidar)
         if not unique:
@@ -924,4 +1071,8 @@ def fit_steps(tiles, region, lidar, photo=None, *, ground=None, entrance=None, m
     for previous, row in replacements:
         if row['result'] != 'unconfirmed landing':
             previous.update(row)
+    if measure_climbs is not None:
+        from terrain_stair_grades import preserve_climbs
+        preserve_climbs(tiles, region, obstacles[0], lidar, measure_climbs)
+    clear_stair_routes(tiles, region, obstacles)
     return report

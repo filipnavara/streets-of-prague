@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 import shapely as s
 from terrain_edges import polygons, rings
-from terrain_pedestrian_tunnels import exposed_landing, fit_landings, open_links
+from terrain_pedestrian_tunnels import exposed_landing, fit_canopies, fit_landings, open_links
 
 
 class Grid:
@@ -99,4 +99,64 @@ class TunnelPathTests(unittest.TestCase):
         self.assertFalse(self.fit())
         self.tiles[1, 0]['drive'] = []
         self.tiles[1, 0]['areas'] = dict(water=rings(s.box(4, -1, 6, 1)))
+        self.assertFalse(self.fit())
+
+
+class CoveredPavementTests(unittest.TestCase):
+    def setUp(self):
+        left = walk(1, 2, 4, 12, -1)
+        left['pts'] = [[4, 3], [4, 0], [12, 0]]
+        ways = [left, walk(2, 3, 12, 20), walk(3, 4, 20, 28, -1)]
+        mask = s.union_all([s.LineString(w['pts']).buffer(1.5) for w in [left, ways[-1]]])
+        self.host = dict(kind='tunnel', level=-1, polys=rings(mask))
+        self.tile = dict(box=[0, -10, 32, 10], structures=[self.host], walk=ways, roads={})
+        self.links = list(open_links({w['id']: w for w in ways}))
+
+    def fit(self, roof=3, floor=202, tunnel=201):
+        def read(out, pts):
+            return [(floor, floor, tunnel) for _ in pts]
+
+        def canopy(x, y):
+            return np.where((x < 12) | (x > 20), 202+roof, 202.)
+
+        with patch('terrain_pedestrian_tunnels.deck_contacts', side_effect=read):
+            return fit_canopies(Grid(), {(1, 0): self.tile}, s.box(*self.tile['box']),
+                                bare, canopy, None, self.links)
+
+    def test_raise_both_covered_arms_including_bend_without_cutting_the_street(self):
+        self.assertTrue(self.fit())
+        a, b = self.host['ramps']
+        self.assertIn([4, 0, 202], a['pts'])
+        self.assertTrue(all(p[2] == 202 for r in (a, b) for p in r['pts']))
+        self.assertGreater(a['pts'][0][0], 12.71)
+        self.assertLess(b['pts'][0][0], 19.29)
+        self.assertNotIn('tunnelLandings', self.tile)
+        self.assertFalse(self.fit())
+
+    def test_require_a_roof_and_a_false_descent_below_the_survey(self):
+        for args in [dict(roof=0), dict(roof=8), dict(floor=205), dict(tunnel=202), dict(tunnel=None)]:
+            self.assertFalse(self.fit(**args))
+        self.assertNotIn('ramps', self.host)
+
+    def test_preserve_underpasses_and_adjacent_bores(self):
+        self.tile['roads']['road'] = rings(s.box(5, -3, 8, 3))
+        self.assertFalse(self.fit())
+        self.tile['roads'].clear()
+        self.tile['rails'] = [dict(pts=[[22, -4], [22, 4]])]
+        self.assertFalse(self.fit())
+        self.tile['rails'].clear()
+        self.tile['walk'].append(walk(4, 5, 28, 30, -1))
+        self.assertFalse(self.fit())
+
+    def test_fit_includes_flared_exit_and_outer_collision_cells(self):
+        flare = s.box(25, -3, 28, 3)
+        self.host['polys'] = rings(polygons(self.host['polys']).union(flare))
+        self.assertTrue(self.fit())
+        right = self.host['ramps'][1]
+        self.assertGreaterEqual(right['w']/2, 3 + np.hypot(.5, .5))
+        self.assertGreater(right['pts'][-1][0], 28.71)
+
+    def test_reject_mask_continuing_into_another_corridor(self):
+        branch = s.box(24, 0, 27, 8)
+        self.host['polys'] = rings(polygons(self.host['polys']).union(branch))
         self.assertFalse(self.fit())

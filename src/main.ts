@@ -9,6 +9,7 @@ import { policeDebugOn, policeCollision } from './policeDebug.ts';
 import { FollowCamera } from './followCamera.ts';
 import { CrashCam, crashSlowMoOn } from './crashCam.ts';
 import { DATA_FORMAT, dataUrl, mapData } from './data.ts';
+import { PACKED_TERRAIN_FORMAT } from './map/terrainPacking.ts';
 import { ANYWHERE, anywhereIndex } from './countrysideTiles.ts';
 import { STATIONS } from './radio.ts';
 import { stationAllowed, onRadioPreferencesChange } from './radio-preferences.ts';
@@ -340,7 +341,7 @@ async function main() {
   // The map and the game are made for each other (DATA_FORMAT): stop here rather than
   // misread the tiles.
   const format = index.format ?? 1;
-  if (format > DATA_FORMAT) throw new Error('The map is newer than this version of the game. Reload the page to get the latest version.');
+  if (format > DATA_FORMAT && format !== PACKED_TERRAIN_FORMAT) throw new Error('The map is newer than this version of the game. Reload the page to get the latest version.');
   if (format < DATA_FORMAT) throw new Error('This version of the game needs a newer map, which isn\'t available yet. Please try again later.');
   mapData.built = index.built ?? '';
   // Tram lines (pipeline/build_lines.py); without them there are no trams.
@@ -551,7 +552,7 @@ async function main() {
   const ground = (x: number, y: number, who?: Tracked | null) => (who ? world.groundFor(who, x, y) : world.heightAt(x, y));
   // A tram's: one that comes into view takes the level the map gives its track there, so
   // a tram already on a high deck isn't put on the street under it; then as anyone else.
-  // Coming into view again further on (each third of a tram keeps its own tracker, and
+  // Coming into view again further on (each section of a tram keeps its own tracker, and
   // it isn't moved while the tram is out of sight) or before its track's tile had come,
   // it looks again: the trackers of Palackého most's trams had them on the quay 10 m
   // under the deck, the front third on the deck and the rear two below.
@@ -688,7 +689,7 @@ async function main() {
     inMap: (x, y) => world.available.has(world.keyAt(x, y)),
     ready: (x, y) => { const k = world.keyAt(x, y); return !world.available.has(k) || world.loaded.has(k); },
     terrain: (x, y) => world.terrainAt(x, y),
-    surface: (who, x, y) => world.railGroundFor(who, x, y),
+    surface: (who, x, y, angle) => world.railGroundFor(who, x, y, angle),
     standAt: (x, y) => nearestWalkable(grid, x, y, 30),
     onArrive: async (x, y, name, byTrain) => {
       await teleportTo(x, y);

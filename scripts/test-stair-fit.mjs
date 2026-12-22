@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fitStairs, squareFlight, stairBoxes, stairClearance, stairSeeds, stairWallLines, withStairs } from '../src/map/stairFit.ts';
+import { stairLinks, fitStairs, squareFlight, stairBoxes, stairClearance, stairDetail, stairSeeds, stairWallLines, stairSideBands, withStairs } from '../src/map/stairFit.ts';
 import { coarseGround, withRamps } from '../src/terrain.ts';
 import { bridgeFlightGeometry, bridgeOpening, landingCuts } from '../src/map/bridgeFlights.ts';
-import { notSurveyed, stairLandings } from '../src/map/stairs.ts';
+import { notSurveyed, stairLandings, surveyedStairGeometry } from '../src/map/stairs.ts';
 import { groundLayers } from '../src/ground.ts';
 import { withBridgeWalk } from '../src/map/bridgeWalk.ts';
 
@@ -35,6 +35,18 @@ test('a returning bridge stair has its own continuous floor and a flat landing o
     assert.ok(gap > 0 && gap < .21, 'visible tread stays within a riser of the walking grade');
   }
   assert.deepEqual(landingCuts([.5, 0], [.5, 6], [bridgeOpening(ramp)]).sort(), [1/3, 2/3]);
+  // Only an independently confirmed pier extends to the pavement. Its
+  // texture follows the wall, and the walk and the stair treads stay put.
+  const supported = { ...ramp, pier: [[[[2, -1], [4, -1], [4, 1], [2, 1]]]] };
+  const solid = bridgeFlightGeometry(supported, 180, () => .8);
+  assert.deepEqual(solid.body, body);
+  assert.deepEqual(solid.edges, edges);
+  assert.equal(stone.uv, undefined);
+  assert.equal(solid.stone.uv.length, solid.stone.position.length * 2 / 3);
+  assert.ok(solid.stone.uv.every(Number.isFinite));
+  const bottom = mesh => Math.min(...mesh.position.filter((_, i) => i % 3 === 1));
+  assert.ok(bottom(stone) > .6);
+  assert.ok(bottom(solid.stone) < .4);
 });
 const path = { hw: 'footway', pts: [[20, 22], [20, 18]], width: 3 };
 // A rectangular survey sliced obliquely into two wedges and a middle tread.
@@ -152,6 +164,20 @@ test('a continuing retaining wall separates the pavement from the foot of the st
   assert.ok(withStairs(base, [{...f, wallSide: undefined}], 180)(0, -1.31) < 23);
 });
 
+test('a vertical face under the coping keeps the seaward path off the stair slope', () => {
+  for (const sign of [-1, 1]) {
+    const side = sign > 0 ? 1 : 0;
+    const f = { ...steps(0, 200, 1), length: 6, half: 1, margin: 1.5, high: 203,
+      profile: [[0,200],[3,201.5],[6,203]], edges: [[-1,1],[-1,1],[-1,1]],
+      lowerWall: side, wallSide: 1-side };
+    const read = withStairs(() => 20, [f], 180);
+    assert.equal(read(4, sign), 22);
+    assert.equal(read(4, sign*1.25), 20);
+    assert.equal(read(5.9, sign*1.5), 20);
+    assert.ok(read(4, -sign*1.25) > 21);
+  }
+});
+
 test('a measured shelf keeps the upper walk beside a flight without lifting the stone or the lower landing', () => {
   const f = { ...steps(0, 200, 1), length: 6, half: 1, margin: 1.5, high: 203,
     profile: [[0,200],[3,201.5],[6,203]], edges: [[-1,1],[-1,1],[-1,1]],
@@ -267,6 +293,21 @@ test('retaining walls follow the flight with continuous repeating texture and ra
   assert.ok(Array.from(cap.geometry.position).some((value,i) => i%3===1 && value>12.1));
 });
 
+test('a quay and an ordinary stair on one tile keep separate finishes and level courses', () => {
+  const land = { ...steps(20,190,0), y:20, sides:[[192,192,192],null] };
+  const quay = { ...land, y:30, wallSide:0 };
+  const flights = [quay, land].map(squareFlight);
+  const height = withStairs(() => 10,[land,quay],180);
+  const { layers } = groundLayers({ areas:{}, roads:{}, rails:[], flights, ref:180 }, { box,height });
+  const walls = layers.filter(l => l.wall);
+  assert.deepEqual(walls.map(l => l.pattern).sort(), ['concrete','masonry']);
+  const { geometry } = walls.find(l => l.pattern === 'masonry');
+  for (let i=0; i<geometry.position.length/3; i++) {
+    assert.ok(-geometry.position[3*i+2] > 25);
+    assert.ok(Math.abs(geometry.uv[i*2+1]*4.5-geometry.position[3*i+1])<1e-5);
+  }
+});
+
 test('a tile copy prevents duplicate path stairs and protects both ends from parking', () => {
   const halo = { ...steps(5,200,-1), y:8, dx:0, dy:1 };
   const path = { pts:[[5,7],[5,10]], width:1 };
@@ -314,4 +355,110 @@ test('the shoulder of an older street cannot raise a surveyed tread or its tile 
     assert.equal(walk(.5, 2), 22);
     assert.equal(withStreetProfile(base, grades, 1, 180, stairs)(.5, 0), 30);
   }
+});
+
+test('two arms of a turning stair share the same landing, mitres and continuous upper and lower walks', () => {
+  for (const sign of [-1, 1]) {
+    const half = .88, length = 4.66, gap = 1.34;
+    const flight = (x,y,dx,dy,low,end) => ({
+      x,y,dx,dy,low,high:low+2,length,half,count:12,margin:1.5,
+      turn:{ end, side: sign === 1 ? 1 : 0, skew:1, depth:.42, other:length },
+      sides:[0,1].map(side => Array(13).fill(side === (sign === 1 ? 1 : 0) ? 194 : 190)),
+      profile:Array.from({length:13}, (_,i) => [length*i/12,low+i/6]),
+      edges:Array.from({length:13}, () => [-half, half]),
+      approaches:[[gap,low],[gap,low+2]], fades:[[gap,2.4],[gap,2.4]],
+    });
+    const stairs = [flight(-6,0,1,0,190,1),flight(0,-sign*gap,0,-sign,192,0)];
+    for (const order of [stairs, stairs.toReversed()]) {
+      const detail = stairDetail(order);
+      assert.ok(detail(-6.07, sign*1.22, false) > 1, 'refine paving at the first return');
+      assert.ok(detail(-1.22, -sign*6.07, false) > 1, 'refine paving at the other return');
+      assert.equal(detail(-6.07, sign*1.8, false), 1);
+      const h = withStairs(() => 11, order, 180);
+      for (let x=-.85; x<.88; x+=.05) for (let y=-.85; y<.88; y+=.05) {
+        assert.ok(Math.abs(h(x,y)-12) < .001, 'no terrain in the landing');
+      }
+      for (let s=-5.9; s<1.6; s+=.05) {
+        assert.equal(h(s,sign*1.65),14);
+        assert.equal(h(1.65,sign*s),14);
+        if (s < -1.65) {
+          assert.equal(h(s,-sign*1.65),10);
+          assert.equal(h(-1.65,sign*s),10);
+        }
+      }
+      assert.equal(h(0,0,true),11);
+      assert.equal(h(0,0,1),11);
+      for (const f of order) {
+        const { walls } = surveyedStairGeometry([squareFlight(f)],180,h);
+        assert.ok(walls.position.length && walls.position.every(Number.isFinite));
+        const points = new Set();
+        for (let i=0; i<walls.position.length; i+=3) {
+          points.add([walls.position[i],walls.position[i+1],-walls.position[i+2]].map(n=>n.toFixed(2)).join());
+        }
+        for (const [x,z] of [[1.3,14.06],[-1.3,12.19]]) {
+          const key = [x,z,sign*x].map(n=>n.toFixed(2)).join();
+          assert.ok(points.has(key), 'missing corner at '+key);
+        }
+      }
+    }
+  }
+});
+
+test('unconfirmed stairs keep the stone and nosings near the walk under each corner', () => {
+  const ring = [201, 0,0, 3,0, 3,.3, 0,.3];
+  const stair = { t: [ring], n: [[201, 0,0, 3,0]] };
+  // One side of a broad tread lands on a bank. Raising the whole tread
+  // to that corner previously hid the walker's legs on the open side.
+  const floor = (x,y) => 20 + .25*x + .45*y;
+  const { body, edges } = surveyedStairGeometry([stair], 180, floor);
+  for (let i = 0; i < body.position.length; i += 3) {
+    if (body.normal[i+1] !== 1) continue;
+    const [x,z,y] = body.position.subarray(i,i+3);
+    const diff = z - floor(x,-y);
+    assert.ok(diff > .019 && diff < .221);
+  }
+  for (let i = 0; i < edges.position.length; i += 3) {
+    const [x,z] = edges.position.subarray(i,i+2);
+    assert.ok(Math.abs(z - floor(x,0) - (x === 0 ? .224 : .024)) < .001);
+  }
+});
+
+test('level treads, fitted profiles and separate decks keep their horizontal tops', () => {
+  const t = [[200, 0,0, 2,0, 2,.3, 0,.3]];
+  const cases = [
+    [{t,n:[]}, (x,y) => 20 + .5*y, 20.17],
+    [{t,n:[],profile:[[0,199.85],[.3,200]]}, x => 20 + .3*x, 20.62],
+    [{t,n:[]}, x => x < 1 ? 18 : 20, 20.02],
+    [{t,n:[]}, x => x < 1 ? 19 : 20, 20.02],
+  ];
+  for (const [flight, ground, target] of cases) {
+    const {body} = surveyedStairGeometry([flight],180,ground);
+    assert.ok(body.position.length);
+    for (let i = 0; i < body.position.length; i += 3) {
+      if (body.normal[i+1] === 1) assert.ok(Math.abs(body.position[i+1] - target) < .001);
+    }
+  }
+});
+
+test('a transverse walk can join compatible lower stair landings without cutting through a road', () => {
+  const flight = x => ({ x, y: 12, dx: 0, dy: 1, half: 1, profile: [[0,20],[2,21]], edges: [[-1,1],[-1,1]],
+    length: 2, approaches: [[3,20],[1,21]] });
+  const a = flight(10), b = flight(24);
+  const link = (fits, blocked = () => false) => stairLinks(fits, [{ hw: 'footway', pts: [[10,10],[24,10]] }],
+    [0,0,40,40], blocked);
+  const sample = withRamps(() => 22, link([a,b]), 0);
+  assert.equal(sample(17,10),20);
+  assert.equal(sample(17,12),22);
+  assert.equal(sample(10,10),22);
+  assert.deepEqual(link([a]), []);
+  assert.deepEqual(link([a,b], x => x > 16 && x < 18), []);
+  assert.deepEqual(link([a,{ ...b, approaches: [[3,23],[1,24]] }]), []);
+});
+
+test('a reoriented flight stops sideways movement only along the high stone sides', () => {
+  const f = { x: 10, y: 20, dx: 0, dy: 1, profile: [[0, 100], [1, 100.5], [2, 101]],
+    edges: [[-2, 2], [-2, 2], [-2, 2]], sides: [[101.5, 101.5, 101.5], null] };
+  assert.deepEqual(stairSideBands([f]), []);
+  const bands = stairSideBands([{ ...f, reoriented: true }]);
+  assert.deepEqual(bands, [{ x: 12.11, y: 20, dx: 0, dy: 1, length: 1, half: .11 }]);
 });

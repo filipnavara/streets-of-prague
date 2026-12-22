@@ -67,6 +67,47 @@ class RailTests(unittest.TestCase):
         self.assertAlmostEqual(a, 403.1, delta=1)
         self.assertAlmostEqual(b, 703.1, delta=1)
 
+    def test_platform_choice_does_not_reverse_at_a_switch(self):
+        # A platform on a spur is one metre closer. Visiting it would
+        # require going backwards before or after the intermediate stop.
+        xy = {1: (0, 0), 2: (100, 0), 3: (200, 1), 4: (300, 0), 5: (200, 0)}
+        rails = bt.Rails(xy, {1: ({}, [1, 2, 3, 4]), 2: ({}, [2, 5])})
+        stations = {n: {"xy": xy[n]} for n in (1, 5, 4)}
+        path, stops, _ = bt.match({"pattern": [1, 5, 4]}, stations, LineString([xy[1], xy[4]]), rails, [])
+        self.assertEqual(path, [xy[1], xy[2], xy[3], xy[4]])
+        self.assertEqual(stops, [0, 200, 300])
+
+    def test_no_reverse_at_a_switch_even_without_an_alternative(self):
+        rails = bt.Rails({1: (0, 0), 2: (100, 0), 3: (0, 4)}, {1: ({}, [1, 2, 3])})
+        self.assertIsNone(rails.follow(1, 3, LineString([(0, 0), (100, 0), (0, 4)])))
+
+    def test_drawing_and_timetable_keep_the_same_gentle_bend(self):
+        xy = {0: (0, 0), 1: (100, .54), 2: (200, 0)}
+        rails = bt.Rails(xy, {1: ({}, [0, 1, 2])})
+        path, _, _ = bt.match({"pattern": [0, 2]}, {n: {"xy": xy[n]} for n in (0, 2)},
+                              LineString([xy[0], xy[2]]), rails, [])
+        self.assertEqual(path[1], (100, .54))
+
+    def test_a_retained_line_requires_a_matching_timetable_and_no_live_route(self):
+        xy = {0: (0, 0), 1: (100, 0), 2: (200, 0), 3: (100, 4)}
+        ways = {1: ({"retained": True}, [0, 1, 2])}
+        rails = bt.Rails(xy, ways)
+        stops, parts = [{0: 0}, {2: 0}], [LineString([xy[0], xy[2]])]
+        self.assertIsNone(rails.route(stops, parts))
+        self.assertEqual(rails.route(stops, parts, allow_retained=True)[0], [0, 1, 2])
+        crossing = [LineString([(49, -100), (51, 100)])]
+        self.assertIsNone(rails.route([{0: 0}, {1: 0}], crossing, allow_retained=True))
+        ways[2] = ({}, [0, 3, 2])
+        report = []
+        path, _, _ = bt.match({"pattern": [0, 2]}, {n: {"xy": xy[n]} for n in (0, 2)},
+                              parts[0], bt.Rails(xy, ways), report)
+        self.assertEqual(path[1], xy[3])
+        self.assertFalse(report)
+
+    def test_missing_node_cannot_create_a_link_across_a_gap(self):
+        rails = bt.Rails({1: (0, 0), 3: (100, 0)}, {1: ({}, [1, 2, 3])})
+        self.assertIsNone(rails.follow(1, 3, LineString([(0, 0), (100, 0)])))
+
 
 if __name__ == "__main__":
     unittest.main()

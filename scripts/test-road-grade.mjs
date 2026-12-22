@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildTin, tinSampler } from '../src/tin.ts';
 import { bankGrid, fittedHeight, steepGround } from '../src/terrain-banks.ts';
 import { roadSections, withRoadSections, roadJoints, roadGrade, withRoadGrade } from '../src/road-grade.ts';
-import { boxPasses, boxWalls, boxHeight, inBoxPass, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, bridgeShoulders, shortBridges, flyover, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
+import { boxPasses, boxWalls, boxHeight, inBoxPass, overlappingRamps, sunkenJoins, motorwayClearance, tunnelTurns, landingHeight, bridgeShoulders, shortBridges, flyover, ringPlane, flyoverHeight, flyoverWall, deckEdges, recoverDeck, approachHeight, deckLandings, dividedLandings, underpassSeams, seamHeight, seamWalls, railCrossings } from '../src/deck-approach.ts';
 import { bridgeAprons, buriedEdge, deckSides } from '../src/ground.ts';
 import { heightSampler, withRamps } from '../src/terrain.ts';
 
@@ -501,6 +501,20 @@ test('a closed ring between spans stays above the crossing road and joins both d
   assert.equal(fit([...ways.slice(1), crossing]), undefined);
   assert.equal(fit([...ways, crossing], spans.slice(0, 1)), undefined);
   assert.equal(ramp.pts[1][2], 200);
+  // The builder can remove the duplicated footprint and move its
+  // connector to the onward level. Neither change on its own suffices.
+  const cleaned = structuredClone(spans);
+  cleaned[0].polys = [];
+  assert.equal(fit([...ways, crossing], cleaned), undefined);
+  const merged = ways.map(w => w.pts[0] === stub && w.bridge ? {...w, level: 2} : w);
+  const restored = fit([...merged, crossing], cleaned);
+  assert.equal(restored.overlap, -1);
+  assert.equal(ringPlane(restored, x => x < 60 ? NaN : 28, 180), undefined);
+  assert.equal(ringPlane(restored, x => x < 60 ? 26.5 : 28, 180), undefined);
+  const plane = (x, y) => 28 + .02*(x-60) - .01*(y-60);
+  restored.centre = ringPlane(restored, plane, 180);
+  close(flyoverHeight(restored, 61, 62, 20, 180), plane(61,62));
+  close(flyoverHeight(restored, 60, 40, 20, 180), 20);
   const p = fit([...ways, crossing]);
   assert.ok(p);
   close(p.radius, 8);
@@ -865,6 +879,28 @@ test('a portal above another street cannot veto that street or lift it', async (
   const portal = [0, 4, 10, -5, 20300, 0, 10, 5, 20300, 0, 100, 100, 2];
   for (const parts of [[street, portal], [portal, street]]) {
     close(withMagistrala(() => 15.5, parts, 0, 180)(10, 0), 16);
+  }
+});
+
+test('a shifted approach carries its outside wheel to the slab without raising the street below', async () => {
+  const { withMagistrala } = await import('../src/magistrala.ts');
+  for (const sign of [-1, 1]) {
+    const side = sign === 1 ? 0 : 1;
+    const road = [0, 8, 0, 0, 20600, 0, 10, 0, 20600, 0, 100, 100, null, false, false, 1, [5.75, 5.75]];
+    const approach = [...road, false, [side, 7.75]];
+    const grade = part => withMagistrala(() => 20, [part], 0, 180, x => x >= 5);
+    const before = grade(road), after = grade(approach);
+    const flared = grade([...road, false, [side, 7.75, 7]]);
+    close(flared(4.99, 6.75 * sign), 26);
+    close(flared(5, 6.75 * sign), 20);
+    close(flared(4, 8 * sign), 20);
+    for (const lateral of [6.75, 7, 7.5]) {
+      const y = -sign * lateral;
+      close(before(4, y), 20);
+      close(after(4.99, y), 26);
+      close(after(5, y), before(5, y));
+      close(after(4, -y), before(4, -y));
+    }
   }
 });
 

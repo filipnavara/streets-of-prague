@@ -23,9 +23,9 @@ const server = await createServer({ configFile: false, optimizeDeps: { noDiscove
   server: { middlewareMode: true, hmr: false, ws: false } });
 try {
   const { parseRiver, openWater, Course } = await server.ssrLoadModule('/src/river.ts');
-  const { decodeHeights, decodeLevels, pointLabels, heightSampler, withRamps } = await server.ssrLoadModule('/src/terrain.ts');
+  const { decodeHeights, decodeLevels, pointLabels, heightSampler } = await server.ssrLoadModule('/src/terrain.ts');
   const { onPolygons } = await server.ssrLoadModule('/src/map/geo.ts');
-  const { withMagistrala } = await server.ssrLoadModule('/src/magistrala.ts');
+  const { withDeckProfile } = await server.ssrLoadModule('/src/magistrala.ts');
   const { BOAT_TOP } = await server.ssrLoadModule('/src/boats.ts');
   const index = JSON.parse(readFileSync(`${dir}/index.json`, 'utf8'));
   const river = parseRiver(JSON.parse(readFileSync(`${dir}/river.json`, 'utf8')));
@@ -49,8 +49,7 @@ try {
           level: hm ? heightSampler(hm, t.box, n, step, pointLabels(h, n)) : null,
           decks: (t.structures || []).map((s, i) => ({
             s, on: onPolygons(s.polys),
-            sample: levels[i] ? withMagistrala(withRamps(heightSampler(levels[i], t.box, n, step),
-              s.ramps, ref), t.magistrala, s.level, ref) : null,
+            sample: levels[i] ? withDeckProfile(heightSampler(levels[i], t.box, n, step), s.ramps, t.magistrala, s.level, ref) : null,
           })).filter((d) => d.s.kind === 'bridge' && d.sample),
         };
       }

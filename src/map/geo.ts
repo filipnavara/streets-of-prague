@@ -121,6 +121,12 @@ export function rng(seed = 1) {
   };
 }
 
+// Only cells overlapped by a retaining wall need a precise test. Solid
+// buildings and removable objects in the same cell still take precedence.
+export const PARTIAL_WALL = 253;
+export interface WallBand { walkOnly?: boolean; x: number; y: number; dx: number; dy: number; length: number; half: number }
+export type WallCells = Map<number, WallBand[]>;
+
 // Rasterised lookup grid (walkability, land-use) at `res` cells per metre. Painted
 // on an OffscreenCanvas where there is one, so it can be made in a worker; with
 // `paint` null, `cells` are ones already made.
@@ -133,6 +139,7 @@ export class Grid {
   oy: number;
   H: number;
   cells: Uint8Array;
+  wallCells?: WallCells;
 
   constructor(geo: Geo, res: number, paint: ((ctx: PaintContext, res: number) => void) | null, cells: Uint8Array | null = null) {
     this.geo = geo;
@@ -166,31 +173,75 @@ export class Grid {
     return i < 0 || j < 0 || i >= this.w || j >= this.h ? -1 : j * this.w + i;
   }
 
-  at(x: number, y: number) {
+  at(x: number, y: number, walking = false) {
     const index = this.indexAt(x, y);
-    return index < 0 ? 255 : this.cells[index];
+    if (index < 0) return 255;
+    const cell = this.cells[index];
+    if (cell !== PARTIAL_WALL || !this.wallCells) return cell;
+    const bands = this.wallCells.get(index);
+    if (!bands) return 255;
+    for (const b of bands) {
+      if (b.walkOnly && !walking) return 255;
+      const u = x - b.x, v = y - b.y;
+      const t = u * b.dx + v * b.dy;
+      if (t >= -.03 && t <= b.length + .03 && Math.abs(u * b.dy - v * b.dx) <= b.half) return 255;
+    }
+    return 0;
   }
+}
+
+// A fitted height query tests the same footprints at every vertex of a
+// dense ground mesh. For long outlines only visit edges that can cross this
+// row. Both endpoints go into the index to keep exact vertex tests intact.
+function polygonTest(rings: Rings) {
+  const ring = rings[0];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of ring) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const count = ring.length >= 64 && y0 < y1 ? Math.min(64, Math.ceil(ring.length / 8)) : 0;
+  const scale = count / (y1 - y0);
+  const band = (y: number) => Math.min(count - 1, Math.floor((y - y0) * scale));
+  let rows: number[][] | undefined;
+  function indexEdges() {
+    const bins = Array.from({ length: count }, (): number[] => []);
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const a = ring[i][1], b = ring[j][1];
+      if (a === b) continue;
+      const end = band(Math.max(a, b));
+      for (let k = band(Math.min(a, b)); k <= end; k++) bins[k].push(i);
+    }
+    return bins;
+  }
+  return (x: number, y: number) => {
+    if (!(x >= x0 && x <= x1 && y >= y0 && y <= y1)) return false;
+    const edges = count ? (rows ??= indexEdges())[band(y)] : undefined;
+    if (!inRing(ring, x, y, edges)) return false;
+    for (let h = 1; h < rings.length; h++) if (inRing(rings[h], x, y)) return false;
+    return true;
+  };
+}
+
+function inRing(ring: Point2[], x: number, y: number, edges?: number[]) {
+  let inside = false;
+  const n = edges ? edges.length : ring.length;
+  for (let k = 0; k < n; k++) {
+    const i = edges ? edges[k] : k;
+    const a = ring[i], b = ring[(i || ring.length) - 1], yi = a[1], yj = b[1];
+    if ((yi > y) !== (yj > y) && x < ((b[0] - a[0]) * (y - yi)) / (yj - yi) + a[0]) inside = !inside;
+  }
+  return inside;
 }
 
 // Whether a point is on any of the polygons (with holes).
 export function onPolygons(polys: Polygons) {
-  const boxes = polys.map((rings) => {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const [x, y] of rings[0]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
-    return [x0, y0, x1, y1];
-  });
-  const inRing = (ring: Point2[], x: number, y: number) => {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i], [xj, yj] = ring[j];
-      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-    }
-    return inside;
+  if (polys.length === 1) return polygonTest(polys[0]);
+  const tests = polys.map(polygonTest);
+  return (x: number, y: number) => {
+    for (let k = 0; k < tests.length; k++) if (tests[k](x, y)) return true;
+    return false;
   };
-  return (x: number, y: number) => polys.some((rings, k) => {
-    const b = boxes[k];
-    return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && inRing(rings[0], x, y) && !rings.slice(1).some((hole) => inRing(hole, x, y));
-  });
 }
 
 // Clip a polyline to a box; returns the pieces inside.

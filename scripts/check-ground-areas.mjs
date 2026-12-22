@@ -34,7 +34,7 @@ const paved = make({ park: poly }, { path: poly, pavement: poly, pavement_asphal
 const ribbon = paved.find((item) => item.color === COLORS.path && item.pattern === 'mosaic');
 const mosaic = paved.findLast((item) => item.color === COLORS.path && item.pattern === 'pavement');
 const plain = paved.findLast((item) => item.color === COLORS.pavement && item.pattern === 'asphalt');
-const bed = layer(paved, COLORS.ballast, 'gravel');
+const bed = layer(paved, COLORS.trackBallast, 'gravel');
 const carriageway = paved.findLast((item) => item.color === COLORS.asphalt && item.pattern === 'asphalt');
 for (const item of [ribbon, mosaic, plain, bed, carriageway]) assert.ok(item);
 assert.ok(!plain.base && ribbon.order < plain.order && plain.order < mosaic.order, 'surveyed pavements over the ribbons');

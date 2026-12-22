@@ -41,12 +41,12 @@ import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join, basename, resolve } from 'node:path';
-import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
+import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach, sampling } from '../src/terrain.ts';
 import { readRoadProfile, withRoadProfile } from '../src/roadProfiles.ts';
 import { readRoadSurfaces, withRoadSurfaces } from '../src/roadSurfaces.ts';
 import { bridgeSurfaceBuffers, bridgeSurfaceTile, readBridgeSurfacePreview } from '../src/bridgeSurfacePreview.ts';
 import { onPolygons } from '../src/map/geo.ts';
-import { withStreetProfile, withMagistrala, WHEEL_INSET } from '../src/magistrala.ts';
+import { withStreetProfile, withDeckProfile, WHEEL_INSET } from '../src/magistrala.ts';
 import { distinctPeaks } from './road-peaks.mjs';
 import { meshGround } from './tin-ground.mjs';
 import { DriveGraph } from '../src/network.ts';
@@ -169,7 +169,7 @@ function tileOf(i, j) {
       base,
       ground: withStreetProfile(withRoadSurfaces(withRoadProfile(base, height && pilot?.tiles.includes(k) ? pilot.profile : undefined, REF),
         height ? surfaces?.get(k) : undefined, REF, fittedSide), t.magistrala, 0, REF, stairs),
-      levels: structures.map((s, n) => ({ level: s.level, on: args.exact ? onPolygons(s.polys) : onMask([s.polys], t.box), sample: withMagistrala(withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF), t.magistrala, s.level, REF) })),
+      levels: structures.map((s, n) => ({ level: s.level, on: args.exact ? onPolygons(s.polys) : onMask([s.polys], t.box), sample: withDeckProfile(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, t.magistrala, s.level, REF) })),
     };
     // (The carriageways, and outside the survey the asphalt the photos show.)
     const road = [...['road', 'sett', 'bridge', 'trambed'].map((k) => roads[k]), ...['cover_asphalt', 'parking'].map((k) => t.areas?.[k])].filter((p) => p?.length);

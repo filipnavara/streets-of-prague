@@ -7,6 +7,10 @@ const CELL = 16;
 // Integer key for the map's 16 m cells, looked up for every draped triangle.
 const cellKey = (x: number, y: number) => x * 65536 + y;
 const EPS = 1e-7; // m: only suppress numerical slivers
+// Two cuts that both enter a triangle can meet its edges much closer than
+// EPS. Keep their vertices distinct while tracing, simplifying and emitting
+// the boundary. Merging them can turn a thin terrace into an orphan hole.
+const CUT_EPS = 1e-10;
 interface Segment { a: Point2; b: Point2; nx: number; ny: number }
 
 // Built once per tile, shared by its ground layers. Only nearby outline segments are
@@ -101,6 +105,7 @@ export class TerrainStepIndex {
 }
 
 interface Vertex { x: number; y: number; alpha: number; original?: number }
+const cutKey = (p: Vertex) => `${Math.round(p.x / CUT_EPS)},${Math.round(p.y / CUT_EPS)}`;
 const distance = (s: Segment, p: Vertex) => (p.x - s.a[0]) * s.nx + (p.y - s.a[1]) * s.ny;
 
 // Clip the segment's parameter range to a convex triangle. Its supporting line only
@@ -147,7 +152,7 @@ function simplify(ring: Vertex[]) {
     for (let i = 0; i < ring.length; i++) {
       const a = ring[(i + ring.length - 1) % ring.length], b = ring[i], c = ring[(i + 1) % ring.length];
       const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-      if (Math.abs(cross) <= EPS * (Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(c.x - b.x, c.y - b.y))) {
+      if (Math.abs(cross) <= CUT_EPS * (Math.hypot(b.x - a.x, b.y - a.y) + Math.hypot(c.x - b.x, c.y - b.y))) {
         ring.splice(i, 1); changed = true; break;
       }
     }
@@ -159,12 +164,11 @@ function simplify(ring: Vertex[]) {
 // supporting-line extensions, including artificial vertices on a tile's outer edge.
 // Only actual step intersections remain there, so independently cut neighbours agree.
 function outline(parts: Vertex[][], sign: number) {
-  const key = (p: Vertex) => `${Math.round(p.x / EPS)},${Math.round(p.y / EPS)}`;
   const canonical = new Map<string, Vertex>();
   const edges = new Map<string, { a: Vertex; b: Vertex; from: string; to: string; count: number }>();
   for (const part of parts) {
     for (let i = 0; i < part.length; i++) {
-      const a0 = part[i], b0 = part[(i + 1) % part.length], from = key(a0), to = key(b0);
+      const a0 = part[i], b0 = part[(i + 1) % part.length], from = cutKey(a0), to = cutKey(b0);
       if (from === to) continue;
       if (!canonical.has(from)) canonical.set(from, a0);
       if (!canonical.has(to)) canonical.set(to, b0);
@@ -242,7 +246,7 @@ export function cutTerrainSteps(pos: number[], idx: number[], extra: number[] | 
   const labelsAtVertices: number[] = [];
   const vertex = (p: Vertex, label: number) => {
     const key = p.original !== undefined ? p.original * 256 + label
-      : `${Math.round(p.x / EPS)},${Math.round(p.y / EPS)}:${label}${extra ? `:${Math.fround(p.alpha)}` : ''}`;
+      : `${cutKey(p)}:${label}${extra ? `:${Math.fround(p.alpha)}` : ''}`;
     let id = ids.get(key);
     if (id === undefined) {
       id = position.length / 3;

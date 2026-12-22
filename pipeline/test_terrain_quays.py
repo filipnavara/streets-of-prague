@@ -5,9 +5,12 @@ from unittest.mock import patch
 import numpy as np
 import shapely as s
 
-from terrain_edges import polygons
-from terrain_quays import (connect, fit_quays, fit_underpasses, foot_width, free_band, inland_width, join_stair_walls,
+from terrain_edges import polygons, rings
+from terrain_quays import (connect, continuous_rail, fit_quays, fit_underpasses, foot_width, free_band,
+                           inland_width, join_stair_walls, joined, masks,
                            level_approaches, lower_approach, lower_returns, measured_edges, traces, transition,
+                           existing_crest, missing_face, paired_face, paired_strip, retained_crest,
+                           split_crest, terrace_offsets,
                            underpasses, wall_face)
 
 
@@ -25,6 +28,164 @@ def poly(shape):
 
 
 class QuayTests(unittest.TestCase):
+    def test_return_cuts_both_old_terraces_without_moving_them(self):
+        # One ring closes along the wall. The other traces it in reverse.
+        upper = [[1., 1.], [1., 6.], [9., 7.], [9., 2.]]
+        lower = [[1., -4.], [1., 1.], [9., 2.], [9., -3.]]
+        before = [s.Polygon(ring) for ring in [upper, lower]]
+        tile = dict(terraces=[dict(polys=[[ring]]) for ring in (upper, lower)])
+        for point in [[3.5, 1.3125], [3.5, 1.3125], [1., 1.], [7., 1.751]]:
+            split_crest(tile, point)
+        for ring, original in zip([upper, lower], before):
+            self.assertEqual(len(ring), 5)
+            self.assertIn([3.5, 1.3125], ring)
+            self.assertTrue(s.Polygon(ring).equals(original))
+
+    def test_return_joins_an_existing_terrace_at_both_heights(self):
+        x = run(0, 30)
+        edge = s.LineString([(10, .875), (40, .875)])
+        original = terrace_offsets(x, s.STRtree([edge]))
+        for order in (-1, 1):
+            low, high = x[::order, 4], x[::order, 5]
+            with self.subTest(order=order):
+                result, first, last = existing_crest(x[::order], original[::order], [low, low, high, high])
+                self.assertEqual((bool(first), bool(last)), (order == -1, order == 1))
+                self.assertEqual(len(result) + first + last, len(x))
+                wall = result[::order]
+                self.assertAlmostEqual(wall[-1, 1], .875)
+                self.assertAlmostEqual(wall[0, 1], 0.)
+                self.assertTrue(np.all(np.diff(wall[:, 1]) >= 0))
+                self.assertLess(max(np.diff(wall[:, 1])), .16)
+                # An approach hidden by a ramp is not a continuous wall.
+                r, first, last = existing_crest(x[::order], original[::order], [low, low+1, high, high])
+                self.assertFalse(first or last)
+                np.testing.assert_equal(r, x[::order])
+        intact = run(14, 28)
+        a, b = intact[:, 4], intact[:, 5]
+        self.assertIsNone(existing_crest(intact, terrace_offsets(intact, s.STRtree([edge])), [a, a, b, b]))
+
+    def test_existing_masonry_follows_the_crest_in_both_tiles(self):
+        x = run(0, 30)
+        tiles = {0: dict(box=[-1, -3, 10, 4]), 1: dict(box=[10, -3, 31, 4])}
+        for tile in tiles.values():
+            a, b, u, v = tile['box']
+            tile['terraces'] = [dict(polys=rings(s.box(a, .875, u, v)))]
+        changes = {}
+        retained_crest(tiles, tiles.keys(), x, np.full(len(x), .875), changes)
+        self.assertEqual(changes, {0: [], 1: []})
+        for key, tile in tiles.items():
+            stone = polygons(tile['terraces'][0]['quayCrests'])
+            self.assertTrue(stone.covers(s.Point(10., .875)))
+            self.assertTrue(s.box(*tile['box']).covers(stone))
+            self.assertFalse(stone.intersects(s.LineString([(0, 0), (30, 0)])))
+
+    def test_tile_clip_preserves_the_shared_top_vertex(self):
+        top = (1.123456, 2.123456)
+        wall = s.Polygon([top, (0, 2), (0, 0), (1, 0)])
+        cut = rings(wall.intersection(s.box(.45, 0, 2, 3)), precision=None)
+        self.assertIn(top, cut[0][0])
+
+    def test_plinth_and_parapet_are_horizontal_evidence_only(self):
+        area = s.box(-1, -8, 41, 8)
+        for z in (187., 192.02):
+            for a, b in ((0, 40), (40, 0)):
+                outer = s.LineString([(a, 0., z), (b, 0., z)])
+                inner = s.LineString([(b, .4, 192.), (a, .4, 192.)])
+                faces = list(paired_face(outer, s.STRtree([outer, inner]), shelves, shelves,
+                                         lambda: (area, area, s.Polygon())))
+                self.assertEqual(len(faces), 1)
+                face, = faces
+                self.assertAlmostEqual(abs(face[-1, 0]-face[0, 0]), 40.)
+                np.testing.assert_allclose(face[:, 1:4], np.tile([0, 0, 1], (len(face), 1)))
+                np.testing.assert_allclose(face[:, 4:], np.tile([187, 191], (len(face), 1)))
+
+    def test_a_parallel_trace_does_not_authorise_a_wall_over_a_ramp_or_water(self):
+        area = s.box(-1, -8, 41, 8)
+        face = s.LineString([(0, 0., 192.), (40, 0., 192.)])
+        other = s.LineString([(0, .4, 192.), (40, .4, 192.)])
+        ramp = lambda x, y: 189.+np.clip(y, -2., 2.)
+        for partner, ground, photo, toe in [(face, shelves, shelves, area), (other, shelves, shelves, s.Polygon()),
+                                            (other, shelves, ramp, area), (other, ramp, shelves, area),
+                                            (other, shelves, lambda x, y: shelves(x, y)+1, area)]:
+            self.assertFalse(list(paired_face(face, s.STRtree([face, partner]), ground, photo,
+                                              lambda: (area, toe, s.Polygon()))))
+        obstacle = s.box(19, -4, 22, 4)
+        a, b = paired_face(face, s.STRtree([face, other]), shelves, shelves, lambda: (area, area, obstacle))
+        self.assertLess(a[-1, 0], 19.)
+        self.assertGreater(b[0, 0], 22.)
+
+    def test_narrow_back_respects_the_whole_footprint(self):
+        r = run(0, 16)
+        area = s.box(-1, -8, 19, 8)
+        steps = s.box(3, 1.2, 12, 4)
+        wall = transition(r, r[:, 5], s.Polygon())
+        self.assertTrue(paired_strip(r, wall, steps, area))
+        self.assertLess(wall[20]['back'][1], 1.2)
+        self.assertGreater(wall[20]['foot'], 2.)
+        post = s.box(5.35, -.15, 5.38, .1)
+        self.assertFalse(paired_strip(r, wall, post, area))
+
+    def test_good_pavements_can_hide_a_missing_wall_between_them(self):
+        r = run(0, 12)
+        hi, lo = r[:, 5], r[:, 4]
+        slope = hi, lo, hi-1.6, lo+1.6
+        self.assertTrue(missing_face(r, slope, shelves, shelves))
+        self.assertFalse(missing_face(r, (hi, lo, hi, lo), shelves, shelves))
+        self.assertFalse(missing_face(r, slope, shelves, None))
+        self.assertFalse(missing_face(r, (hi, hi, hi-1.6, lo+1.6), shelves, shelves))
+        for sample in (lambda x, y: 189+y, lambda x, y: shelves(x, y)+5, lambda x, y: x*np.nan):
+            self.assertFalse(missing_face(r, slope, sample, shelves))
+            self.assertFalse(missing_face(r, slope, shelves, sample))
+        # Both shelves can pass their individual tolerances while the
+        # two observations disagree on the actual height of the crest.
+        self.assertFalse(missing_face(r, slope, lambda x, y: shelves(x, y)-.35,
+                                      lambda x, y: shelves(x, y)+.2))
+
+    def test_isolated_blurred_samples_do_not_replace_a_wall(self):
+        r = run(0, 12)
+        hi, lo = r[:, 5], r[:, 4]
+        blur = np.where(np.arange(len(r)) % 5 == 0, 0., 1.6)
+        self.assertFalse(missing_face(r, (hi, lo, hi-blur, lo+blur), shelves, shelves))
+        self.assertTrue(missing_face(r, (hi-.6, lo, hi, lo), shelves, None))
+
+    def test_pier_keeps_both_paths_and_rejects_an_opening_or_roof(self):
+        bounds = s.box(-1, .2, 30, 7), s.Polygon()
+        a, b, middle = run(0, 4), run(16, 20), run(8, 12)
+
+        def mixed(x, y):
+            return shelves(x, y) - np.where((y > 0) & (y <= 1), .65, 0)
+
+        def pier(x, y):
+            return shelves(x, y) + np.where(y >= 0, .8, 0.)
+
+        self.assertEqual(len(joined([a, b, middle], mixed, bounds, pier)), 3)
+        [combined] = joined([a, b, middle], mixed, bounds, pier, piers=True)
+        self.assertAlmostEqual(np.ptp(combined[:, 0]), 20.)
+        for read in (lambda x, y: np.where(y >= 0, 194., 187.),
+                     lambda x, y: np.where(x < 6, 187., pier(x, y)),
+                     lambda x, y: np.where(y < 0, 190., pier(x, y))):
+            self.assertIsNone(connect(a, middle, mixed, *bounds, read, piers=True))
+        obstacle = s.box(5, 0, 5.1, 1)
+        self.assertIsNone(connect(a, middle, mixed, bounds[0], obstacle, pier, piers=True))
+
+    def test_overlap_in_paint_does_not_override_real_traffic_water_or_steps(self):
+        r = run(0, 10)
+        paint = poly(s.box(4, -.1, 6, 1))
+        roads = dict(pavement=[poly(s.box(0, -.2, 10, 4))], road=[paint])
+        xy, normal = r[:, :2], r[:, 2:4]
+        def clear(photo=shelves, **extra):
+            tile = dict(roads=roads, **extra)
+            valid = free_band(xy, normal, masks(tile)[1])
+            self.assertFalse(valid.all())
+            continuous_rail(valid, xy, normal, r[:, 4], r[:, 5], photo, lambda: masks(tile, True)[1])
+            return valid.all()
+        self.assertTrue(clear())
+        self.assertFalse(clear(lambda x, y: 189+y))
+        road = dict(pts=[[5, -3], [5, 3]], width=1.5)
+        self.assertFalse(clear(drive=[road]))
+        self.assertFalse(clear(areas=dict(water=[paint])))
+        self.assertFalse(clear(walk=[dict(road, hw='steps')]))
+
     def test_face_below_the_crest_needs_both_visible_benches(self):
         line = s.LineString([(0, 0, 189), (12, 0, 189)])
         self.assertFalse(list(measured_edges(line, shelves)))
@@ -319,6 +480,33 @@ class StairReturnTests(unittest.TestCase):
         self.assertEqual(self.fit['wallSide'], 0)
         self.assertEqual(self.wall[0]['x'], 6.)
         self.assertEqual(self.wall[0]['y'], -1.3)
+
+    def test_lower_landing_climbs_only_after_the_measured_promenade(self):
+        self.fit.update(approaches=[[3., 99.85], [2., 103.]])
+        self.join()
+        self.assertEqual(self.fit['approaches'], [[1., 99.85], [2., 103.]])
+
+    def test_keep_an_existing_short_steep_or_unrelated_approach(self):
+        for length, low, wall in [(.5, 99.9, 100.), (3., 99.65, 99.65), (3., 99.8, 100.1)]:
+            with self.subTest(length=length, low=low):
+                self.setUp()
+                self.wall[-1]['lo'] = wall
+                self.fit.update(approaches=[[length, low], [2., 103.]])
+                self.join()
+                self.assertEqual(self.fit['wallSide'], 1)
+                self.assertEqual(self.fit['approaches'][0], [length, low])
+
+    def test_two_level_sides_meet_the_wall_without_extending_the_cut(self):
+        self.fit.pop('sideWidths')
+        self.join()
+        self.assertNotIn('wallSide', self.fit)
+        self.fit['sides'][0] = [103., 102.5, 103.]
+        self.join()
+        self.assertNotIn('wallSide', self.fit)
+        self.fit['sides'][0] = [103.]*3
+        self.join()
+        self.assertEqual(self.fit['wallSide'], 1)
+        self.assertEqual(len(self.wall), 4)
 
     def test_do_not_extend_across_traffic_or_another_flight(self):
         self.tile['drive'] = [dict(pts=[[4., 1.], [4., 5.]], width=2.)]

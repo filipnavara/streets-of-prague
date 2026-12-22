@@ -16,7 +16,7 @@ import shapely as s
 from dtm_heights import WALLS
 from terrain_survey import RAILINGS, survey_lines
 from road_height_sources import DATA
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.spatial import cKDTree
 from terrain_edges import polygons, rings
 from terrain_stair_landings import SAMPLER
@@ -75,14 +75,19 @@ def intervals(mask):
     return np.flatnonzero(np.diff(np.r_[False, mask, False])).reshape(-1, 2)
 
 
-def measured_edges(line, ground, photo=None):
-    """Two sustained benches with a clear fall at the measured crest."""
+def sections(line):
     n = int(np.ceil(line.length / .45))
     stations = s.line_interpolate_point(line, np.linspace(0, line.length, n+1))
     xyz = s.get_coordinates(stations, include_z=True)
     xy, z = xyz[:, :2], xyz[:, 2]
     tangent = np.gradient(xy, axis=0)
     normal = tangent[:, ::-1] * [-1, 1] / np.maximum(.001, np.linalg.norm(tangent, axis=1)[:, None])
+    return xy, normal, z
+
+
+def measured_edges(line, ground, photo=None):
+    """Two sustained benches with a clear fall at the measured crest."""
+    xy, normal, z = sections(line)
     offsets = np.array([-2.8, -2.25, -1.7, -1.25, -1., -.6, 0., .6, 1., 1.25, 1.7, 2.25, 2.8])
     q = xy[:, None] + normal[:, None] * offsets[None, :, None]
     h = ground(*q.reshape(-1, 2).T).reshape(len(xy), -1)
@@ -122,19 +127,93 @@ def measured_edges(line, ground, photo=None):
         yield xy[i:j], normal[i:j], gaussian_filter1d(low[i:j], 1), gaussian_filter1d(high[i:j], 1)
 
 
-def masks(tile):
+def paired_face(line, survey, ground, photo, bounds):
+    """A second long edge behind the face fixes the position of thick masonry.
+
+    The outer survey may follow the plinth or the top of a stone parapet.
+    Take both walking heights from the ground, independently of that line.
+    Require dry paving, visible in the photo mesh, on both levels.
+    """
+    xy, normal, z = sections(line)
+    cross = np.array([-2.25, -2., -1.75, -1.5, -1.25, -1., -.75, 1., 1.25, 1.5, 1.75])
+
+    def heights(read):
+        points = xy[:, None] + normal[:, None]*cross[None, :, None]
+        return read(*points.reshape(-1, 2).T).reshape(len(xy), -1)
+
+    sides = ground(*(xy+1.6*normal).T)-ground(*(xy-1.6*normal).T)
+    if np.count_nonzero(abs(sides) > .9) < 10:
+        return
+    if np.median(sides) < 0:
+        normal *= -1
+    cuts = s.linestrings(xy[:, None] + normal[:, None]*np.array([.12, 1.15])[None, :, None])
+    i, j = survey.query(cuts, predicate='intersects')
+    if len(i) < 12:
+        return
+    distance = np.full(len(xy), np.inf)
+    np.minimum.at(distance, i, s.distance(s.points(xy[i]), s.intersection(cuts[i], survey.geometries[j])))
+    paired = np.isfinite(distance)
+    if np.count_nonzero(paired) < 12:
+        return
+    paving, path, avoid = bounds()
+    # Reserve room for a narrow upper pavement beside another stair.
+    # The complete swept strip is also checked after the end blends.
+    free = (s.intersects_xy(paving, *(xy+normal).T) &
+            s.intersects_xy(path, *(xy-1.75*normal).T) &
+            ~s.intersects(s.linestrings(np.stack([xy-1.5*normal, xy+normal], axis=1)), avoid))
+    if np.count_nonzero(free & paired) < 12:
+        return
+    bare, view = heights(ground), heights(photo)
+    high = np.median(bare[:, -3:], axis=1)
+    low = np.median(bare[:, :4], axis=1)
+    rise = high-low
+    flat = (abs(bare[:, -3:]-high[:, None]) < .24).sum(axis=1) >= 2
+    valid = (paired & flat & (rise > .42) & (np.ptp(bare[:, :4], axis=1) < .38) &
+             (bare[:, 5] < low+.65) & (z < high+1.4) & (z > low-.38))
+    visible = (((abs(view[:, -3:]-high[:, None]) < .38).sum(axis=1) >= 2) &
+               ((abs(view[:, :5]-low[:, None]) < .38).sum(axis=1) >= 2))
+    cliff = (paired & visible & (rise > .85) & (bare[:, 6] < low+.65) &
+             (bare[:, 7]-bare[:, 6] > .42*rise) & (view[:, 7]-view[:, 6] > .56*rise))
+    # A post or a mixed return near a short slope can interrupt one
+    # survey. Do not bridge a passage, missing paving or a second level.
+    for i, j in intervals(~valid):
+        if i == 0 or j == len(xy) or j-i > 10:
+            continue
+        if not ((rise[i:j] > .45) & (bare[i:j, -1] > low[i:j]+.4) & (bare[i:j, 6] < high[i:j]-.4)).all():
+            continue
+        if all(np.max(abs(h[i-1:j+1]-np.linspace(h[i-1], h[j], j-i+2))) < .52 for h in (high, low)):
+            valid[i:j] = True
+    for i, j in intervals(free & valid):
+        if j-i < 23 or cliff[i:j].mean() < .56:
+            continue
+        seen = np.flatnonzero(cliff[i:j])
+        widths = distance[i:j][paired[i:j]]
+        if (np.max(np.diff(np.r_[0, seen, j-i])) > 32 or
+                np.ptp(np.percentile(widths, [5, 95])) > .24):
+            continue
+        lo, hi = [gaussian_filter1d(median_filter(h[i:j], size=3), 1.25) for h in (low, high)]
+        if max(np.max(abs(np.diff(y))) for y in (lo, hi)) <= .16:
+            yield np.column_stack([xy[i:j], normal[i:j], lo, hi])
+
+
+def masks(tile, prefer_paving=False):
     roads = tile.get('roads', {})
     paving = polygons([p for k in ('pavement', 'pavement_asphalt', 'path') for p in roads.get(k, [])])
     protect = polygons([*(p for st in tile.get('structures', []) for p in st['polys']),
                         *tile.get('solid', []), *tile.get('areas', {}).get('water', []),
-                        *(p for k in ('road', 'bridge', 'trambed') for p in roads.get(k, []))])
+                        *(p for k in ('bridge', 'trambed') for p in roads.get(k, []))])
+    road = polygons(roads.get('road', []))
+    if prefer_paving:
+        # A painted area can overlap a mapped footpath. The swept lane
+        # polygons below always protect traffic, including at a crossing.
+        road = road.difference(paving)
     paths = [*tile.get('drive', []), *(w for w in tile.get('walk', []) if w['hw'] == 'steps')]
     strips = [s.LineString(w['pts']).buffer((w.get('width') or 3) / 2) for w in paths]
     rails = [s.LineString(w['pts']).buffer(1.7) for w in tile.get('rails', []) if w.get('pts')]
     flights = [s.MultiPoint([p for t in fl['t'] for p in zip(t[1::2], t[2::2])]).convex_hull
                for fl in tile.get('flights', [])]
     walls = [s.LineString([(w['x'], w['y']) for w in run]) for run in tile.get('corridorWalls', [])]
-    return paving, s.union_all([protect, *strips, *rails, *flights, *walls])
+    return paving, s.union_all([protect, road, *strips, *rails, *flights, *walls])
 
 
 def free_band(xy, normal, avoid):
@@ -142,6 +221,23 @@ def free_band(xy, normal, avoid):
         return np.ones(len(xy), dtype=bool)
     band = xy[:, None] + normal[:, None] * np.arange(FREE_BAND[0], FREE_BAND[1] + .01, .2)[None, :, None]
     return ~s.intersects_xy(avoid, *band.reshape(-1, 2).T).reshape(len(xy), -1).any(axis=1)
+
+
+def continuous_rail(clear, xy, normal, low, high, photo, obstacles):
+    """Keep the middle of a measured cliff where road and footpath paint overlap."""
+    for i, j in intervals(~clear):
+        if i == 0 or j == len(clear) or np.linalg.norm(xy[j]-xy[i-1]) > 5:
+            continue
+        edge = xy[i:j]
+        top, bottom = (photo(*(edge + d*normal[i:j]).T) for d in (1., -1.7))
+        if not ((abs(top-high[i:j]) < .35) & (abs(bottom-low[i:j]) < .35)).all():
+            continue
+        # Require a clear swept strip, not merely a gap between probes.
+        a = slice(i-1, j+1)
+        toe, back = (xy[a]+d*normal[a] for d in FREE_BAND)
+        strip = s.Polygon(np.vstack([toe, back[::-1]]))
+        if strip.is_valid and not strip.intersects(obstacles()):
+            clear[i:j] = True
 
 
 def wall_tiles(m, tiles, xy):
@@ -170,7 +266,10 @@ def candidates(m, tiles, region, ground, constraints, lines, photo):
                 paving, avoid = constraints(key)
                 if s.contains_xy(paving, *(xy + normal).T).mean() < .72:
                     continue
-                for a, b in intervals(free_band(xy, normal, avoid)):
+                clear = free_band(xy, normal, avoid)
+                if kind == 'railing' and photo is not None and not clear.all():
+                    continuous_rail(clear, xy, normal, low, high, photo, lambda: constraints(key, True)[1])
+                for a, b in intervals(clear):
                     if b-a < 6:
                         continue
                     strip = np.vstack([xy[a:b], (xy + BACK * normal)[a:b][::-1]])
@@ -185,7 +284,60 @@ def surface_heights(out, paths):
     return [np.asarray(row) for row in json.loads(result.stdout)]
 
 
-def connect(a, b, ground, paving, avoid, photo=None):
+def missing_face(run, samples, ground, photo):
+    """Check the two walks and the face between them independently.
+
+    The metre-inland test finds a collapsed crest. It misses a whole
+    category of walls where both walks are intact but the triangulation
+    has connected them with a steep slope. Require a long, visible drop
+    in both surveys before replacing that slope with a vertical cut.
+    """
+    inside, toe, upper, lower = samples
+    xy, normal, low, high = run[:, :2], run[:, 2:4], run[:, 4], run[:, 5]
+    if any(j-i >= 3 for i, j in intervals(high - inside > .46)):
+        return True
+    rise = high - low
+    slope = ((rise > .8) & (upper - lower < .6*rise) &
+             (abs(inside - high) < .48) & (abs(toe - low) < .55))
+    if photo is None or not any(j-i >= 6 for i, j in intervals(slope)):
+        return False
+    probes = xy[:, None] + normal[:, None] * np.array([-.7, .7, -1.])[None, :, None]
+
+    def steep(sample, fraction, tolerance):
+        foot, top, path = sample(*probes.reshape(-1, 2).T).reshape(-1, 3).T
+        return top, ((top - foot > fraction * rise) & (abs(top - high) < tolerance) &
+                     (abs(path - low) < tolerance))
+
+    earth, cliff = steep(ground, .55, .55)
+    view, visible = steep(photo, .65, .45)
+    confirmed = slope & cliff & visible
+    # Each source can be within tolerance of the fitted height on
+    # opposite sides of it, e.g. a sloping verge beneath a canopy.
+    # Require direct agreement at the crest before raising a wall.
+    paired = confirmed & (abs(earth-view) < .45)
+    return paired.mean() >= .28 and any(j-i >= 6 for i, j in intervals(confirmed))
+
+
+def pier_across_gap(gap, ground, photo):
+    """A stone pier can interrupt a railing and rise above the upper walk."""
+    xy, normal, low, high = gap[:, :2], gap[:, 2:4], gap[:, 4], gap[:, 5]
+    if photo is None or np.any(high-low < 1.):
+        return False
+    # Read behind the masonry, outside the mixed returns along its face.
+    # Both benches must run through every section. In the photo mesh the
+    # crown may be raised, but the path must not descend through it.
+    offsets = np.array([-2.8, -2.25, -1.7, -.35, 0., .35, .7, 1., 1.4, 1.8])
+    points = xy[:, None] + normal[:, None] * offsets[None, :, None]
+    z, view = (read(*points.reshape(-1, 2).T).reshape(len(gap), -1) for read in (ground, photo))
+    crest = view[:, 3:]-high[:, None]
+    return (np.isfinite(z+view).all() and (abs(z[:, :3]-low[:, None]) < .34).all()
+            and (abs(z[:, -2:]-high[:, None]) < .34).all()
+            and ((abs(view[:, :3]-low[:, None]) < .45).sum(axis=1) >= 2).all()
+            and (crest[:, 3:] >= -.45).all()
+            and ((crest >= -.45) & (crest < 1.)).any(axis=1).all())
+
+
+def connect(a, b, ground, paving, avoid, photo=None, *, piers=False):
     """Continue both levels across a short offset in the same railing."""
     # Survey lines can swap from one face of a coping to the other at
     # a post. The endpoints then meet sideways. Span the last sample
@@ -217,33 +369,37 @@ def connect(a, b, ground, paving, avoid, photo=None):
     xy, normal, low, high = gap[:, :2], gap[:, 2:4], gap[:, 4], gap[:, 5]
     upper = ground(*(xy + normal).T)
     lower = np.median([ground(*(xy - offset * normal).T) for offset in (1.7, 2.25, 2.8)], axis=0)
-    if not ((abs(upper - high) < .34) & (abs(lower - low) < .34)).all():
-        return None
-    if photo is not None:
+    clear = ((abs(upper - high) < .34) & (abs(lower - low) < .34)).all()
+    if clear and photo is not None:
         # An opening in the railing can be real access to the water.
         # Require a second survey to see uninterrupted paving at both
         # elevations before filling a gap between otherwise sound walls.
         top = photo(*(xy + normal).T)
         bottom = photo(*(xy - 2.25 * normal).T)
-        if not ((abs(top - high) < .45) & (abs(bottom - low) < .45)).all():
-            return None
+        clear = ((abs(top - high) < .45) & (abs(bottom - low) < .45)).all()
+    if not clear and not (piers and pier_across_gap(gap, ground, photo)):
+        return None
     run = np.vstack([a, gap, b])
     back = run[:, :2] + BACK * run[:, 2:4]
     if s.Polygon(np.vstack([run[:, :2], back[::-1]])).is_valid:
         return run
 
 
-def joined(parts, ground, constraints, photo=None):
+def joined(parts, ground, constraints, photo=None, *, piers=False):
     runs = []
     for line in parts:
         for i, other in enumerate(runs):
             link = next((v for a in (line, line[::-1]) for b in (other, other[::-1])
-                         if (v := connect(a, b, ground, *constraints, photo)) is not None), None)
+                         if (v := connect(a, b, ground, *constraints, photo, piers=piers)) is not None), None)
             if link is not None:
                 runs[i] = link
                 break
         else:
             runs.append(line)
+    # The last piece may connect two earlier runs. A pier is considered
+    # only between independently selected walls.
+    if piers and 1 < len(runs) < len(parts):
+        return joined(runs, ground, constraints, photo, piers=True)
     return runs
 
 
@@ -344,6 +500,47 @@ def foot_clearance(xy, avoid):
     if avoid.is_empty:
         return np.full(len(xy), 2.65)
     return np.clip(s.distance(s.points(xy), avoid) - .25, 1., 2.65)
+
+
+def paired_strip(run, wall, avoid, area):
+    """Stop before a neighbouring lane or steps on either side of the face."""
+    xy, normal = run[:, :2], run[:, 2:4]
+    widths = np.array([np.linalg.norm(p['back']-pt) for p, pt in zip(wall, xy)])
+    depths = np.array([p['foot'] for p in wall])
+    spacing = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+    segments = s.linestrings(np.stack([xy[:-1], xy[1:]], axis=1))
+    for sign, extent in ((1, widths), (-1, depths)):
+        # Inside a bend, adjacent normals meet at the local radius of
+        # curvature. Finish the blend before either reaches that point.
+        tangent = np.diff(xy, axis=0)/spacing[:, None]
+        converge = -sign*np.sum(np.diff(normal, axis=0)*tangent, axis=1)
+        limit = .86*spacing/np.maximum(.001, converge)
+        extent[:-1] = np.minimum(extent[:-1], limit)
+        extent[1:] = np.minimum(extent[1:], limit)
+        edge = xy+sign*extent[:, None]*normal
+        strips = s.polygons(np.stack([xy[:-1], xy[1:], edge[1:], edge[:-1]], axis=1))
+        if not s.is_valid(strips).all():
+            return False
+        hits = np.flatnonzero(s.intersects(strips, avoid))
+        if len(hits):
+            # A corner can lie between two clear normal probes. Shorten
+            # both ends of the segment to the nearest part of the obstacle.
+            stop = s.distance(segments[hits], s.intersection(strips[hits], avoid))-.06
+            np.minimum.at(extent, hits, stop)
+            np.minimum.at(extent, hits+1, stop)
+        if np.min(extent) < .9:
+            return False
+        for w, ds in ((extent, spacing), (extent[::-1], spacing[::-1])):
+            for i, step in enumerate(ds):
+                w[i+1] = min(w[i+1], w[i]+step)
+    back = xy+normal*widths[:, None]
+    strip = s.Polygon(np.vstack([xy-normal*depths[:, None], back[::-1]]))
+    if not strip.is_valid or strip.intersects(avoid) or not area.covers(strip):
+        return False
+    for p, q, d in zip(wall, back, depths):
+        p['back'] = q.round(4).tolist()
+        p['foot'] = round(float(d), 3)
+    return True
 
 
 def foot_width(run, ground, photo, paved, avoid, area):
@@ -492,19 +689,124 @@ def transition(run, current, avoid, inside=None):
             for (x, y, nx, ny, low, top), w, d in zip(run, weight, foot)]
 
 
-def fit_quays(m, tiles, region, ground, photo, out):
+def terrace_offsets(run, edges):
+    """Distance inland to the existing high edge of a thick surveyed wall."""
+    xy, normal = run[:, :2], run[:, 2:4]
+    cross = s.linestrings(xy[:, None] + normal[:, None]*np.array([-.025, 1.35])[None, :, None])
+    i, j = edges.query(cross, predicate='intersects')
+    offset = np.full(len(run), np.inf)
+    if len(i):
+        hits = s.intersection(cross[i], edges.geometries[j])
+        np.minimum.at(offset, i, s.distance(s.points(xy[i]), hits))
+    return offset
+
+
+def existing_crest(run, offset, samples, avoid=None):
+    """Keep good masonry, even if the survey at the toe is further out.
+
+    Confirm a sharp step and two usable floors on either side of the
+    old terrace. Ease the new plan position into that exact edge, never
+    taper a three-metre wall to zero where the pavement continues.
+    """
+    a, b, c, d = samples
+    low, high = run[:, 4], run[:, 5]
+    good = (np.isfinite(offset) & (offset > .25) & (abs(a-low) < .4) & (abs(b-low) < .35) &
+            (abs(c-high) < .35) & (abs(d-high) < .4) & (c-b > .65*(high-low)))
+    if good.all():
+        return None
+    first, last = np.flatnonzero(~good)[[0, -1]]
+    left, right = 0, len(run)-1
+    result = run.copy()
+    for sign, start, end in [(1, last+1, right), (-1, first-1, left)]:
+        if sign*(end-start) < 1:
+            continue
+        indices = np.arange(start, end+sign, sign)
+        xy = run[indices, :2]
+        dist = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+        # Require enough overlap for the full bend and some clean wall
+        # beyond the join. Keep short returns and stair throats intact.
+        if dist[-1] < 7:
+            continue
+        choices = np.flatnonzero((dist >= 5.5) & (dist <= dist[-1]-1))
+        if avoid is not None and not avoid.is_empty:
+            # The old crest may be right beside a parallel wall or road.
+            # Join on a wide enough section for paired_strip's 90 cm of
+            # pavement and 6 cm clearance, keeping the original setback.
+            targets = indices[choices]
+            pts = run[targets, :2]+run[targets, 2:4]*offset[targets, None]
+            choices = choices[s.distance(s.points(pts), avoid) >= .96]
+        if not len(choices):
+            continue
+        stop = choices[0]
+        active = indices[:stop+1]
+        w = np.clip(1-(dist[stop]-dist[:stop+1])/3.6, 0, 1)
+        result[active, :2] += run[active, 2:4]*(w*w*(3-2*w)*offset[active])[:, None]
+        if sign == 1:
+            right = active[-1]
+        else:
+            left = active[-1]
+    # Counts of the original intervals kept at either end.
+    return result[left:right+1], left, len(run)-1-right
+
+
+def retained_crest(tiles, keys, run, offset, changes):
+    """Mark the confirmed original edge for the same coping and collision.
+
+    Follow the crest itself, not the survey at the toe. This mask selects
+    existing wall panels without cutting a new terrace in the ground.
+    """
+    line = s.LineString(run[:, :2] + offset[:, None]*run[:, 2:4]).simplify(.035)
+    if line.length < 1:
+        return
+    strip = line.buffer(.15, cap_style='flat', join_style='mitre')
+    for key in keys:
+        part = strip.intersection(s.box(*tiles[key]['box']))
+        if not part.area:
+            continue
+        for terrace in tiles[key].get('terraces', []):
+            if 'h' not in terrace and polygons(terrace['polys']).boundary.intersects(part):
+                terrace.setdefault('quayCrests', []).extend(rings(part))
+                changes.setdefault(key, [])
+                break  # Both sides of a shared edge read the same mask.
+
+
+def split_crest(tile, point):
+    """Make a surveyed join a shared vertex of the existing step.
+
+    The face is cut by the ground triangles but guards and collision
+    subdivide each original segment independently. Both sides of the
+    old terrace must end a segment exactly at the new wall, too.
+    """
+    x, y = point
+    for terrace in tile.get('terraces', []):
+        if 'h' in terrace:
+            continue
+        for polygon in terrace['polys']:
+            for ring in polygon:
+                for i in reversed(range(len(ring))):
+                    (a, b), (u, v) = ring[i-1], ring[i]
+                    dx, dy = u-a, v-b
+                    along = (x-a)*dx + (y-b)*dy
+                    length = np.hypot(dx, dy)
+                    if (1e-6*length < along < (length-1e-6)*length and
+                            abs((x-a)*dy - (y-b)*dx) < 1e-6*length):
+                        ring.insert(i, [float(x), float(y)])
+
+
+def fit_quays(m, tiles, region, ground, photo, out, *, lines=None):
     """Run after the surface files exist, before sampling the stair landings."""
     @lru_cache(maxsize=24)
-    def local(key):
-        return masks(tiles[key])
+    def local(key, prefer_paving):
+        return masks(tiles[key], prefer_paving)
 
     @lru_cache(maxsize=24)
-    def constraints(keys):
+    def constraints(keys, prefer_paving=False):
         if len(keys) == 1:
-            return local(keys[0])
-        return tuple(s.union_all(group) for group in zip(*(local(k) for k in keys)))
+            return local(keys[0], prefer_paving)
+        return tuple(s.union_all(group) for group in zip(*(local(k, prefer_paving) for k in keys)))
 
-    lines = shore_lines(m, tiles, region)
+    if lines is None:
+        lines = shore_lines(m, tiles, region)
     pieces = defaultdict(list)
     for key, run in candidates(m, tiles, region, ground, constraints, lines, photo):
         pieces[key].append(run)
@@ -512,39 +814,106 @@ def fit_quays(m, tiles, region, ground, photo, out):
     # terrace ends at the joint, neither fragment on its own sees it.
     proposed = [(key, run) for key, parts in sorted(pieces.items())
                 for run in joined(parts, ground, constraints(key), photo)]
-    if not proposed:
+    @lru_cache(maxsize=24)
+    def paths_below(keys):
+        return lower_paving([tiles[k] for k in keys])
+
+    def pair_bounds(keys):
+        paving, avoid = constraints(keys, True)
+        return paving, paths_below(keys), avoid
+
+    walls = s.STRtree(lines['wall edge'] + lines['wall'])
+    paired = []
+    if photo is not None:
+        survey = s.STRtree([*walls.geometries, *lines['railing']])
+        for kind in ('wall', 'wall edge'):
+            for line in traces(lines[kind]):
+                if line.length < 10:
+                    continue
+                key = wall_tiles(m, tiles, s.get_coordinates(line))
+                if not key or not region.contains(line.buffer(BACK+.1)):
+                    continue
+                for run in paired_face(line, survey, ground, photo, lambda: pair_bounds(key)):
+                    paired.append((key, run))
+    if not proposed and not paired:
         return {}
     # A shorter parallel survey can stop just before the tile boundary.
     # Prefer the uninterrupted trace if both describe the same drop.
     proposed.sort(key=lambda pair: -len(pair[1]))
 
     selected = defaultdict(list)
-    probes = [run[:, :2] + run[:, 2:4] for _, run in proposed]
-    for (key, run), current in zip(proposed, surface_heights(out, probes), strict=True):
-        # The survey must find a sustained missing lip a metre inland.
-        if not any(j-i >= 3 for i, j in intervals(run[:, 5] - current > .46)):
-            continue
-        selected[key].append(run)
-    walls = s.STRtree(lines['wall edge'] + lines['wall'])
-    combined = [(key, wall_face(run, walls, ground, photo, constraints(key)[1])) for key, parts in selected.items()
-                for run in joined(parts, ground, constraints(key))]
+    probes = [run[:, :2] + offset*run[:, 2:4] for _, run in proposed+paired for offset in (1., -1.7, .2, -.2)]
+    samples = iter(surface_heights(out, probes))
+    for key, run in proposed:
+        if missing_face(run, islice(samples, 4), ground, photo):
+            selected[key].append(run)
+    combined = []
+    for key, run in paired:
+        top, toe, upper, lower = islice(samples, 4)
+        high, low = run[:, 5], run[:, 4]
+        # Leave water edges and false plinths alone. Both returns must
+        # already meet a dry path, even where the middle has collapsed.
+        bad = ((upper-lower < .6*(high-low)) | (abs(toe-low) > .35) | (abs(top-high) > .35))
+        if np.max(abs(toe-low)[[0, -1]]) < .45 and any(b-a >= 6 for a, b in intervals(bad)):
+            combined.append((key, run, True))
+    for key, parts in selected.items():
+        bounds = constraints(key)
+        runs = joined(parts, ground, bounds)
+        if photo is not None and len(runs) > 1:
+            runs = joined(runs, ground, bounds, photo, piers=True)
+        combined.extend((key, wall_face(run, walls, ground, photo, bounds[1]), False) for run in runs)
     combined.sort(key=lambda pair: -len(pair[1]))
+    @lru_cache(maxsize=24)
+    def terrace_lines(keys):
+        return s.STRtree([s.LineString([*r, r[0]]) for key in keys
+                          for t in tiles[key].get('terraces', []) if 'h' not in t
+                          for p in t['polys'] for r in p if len(r) > 2])
+
+    # Check the original surface before changing any of the nearby walls.
+    lips = []
+    probes = []
+    for keys, run, pair in combined:
+        offset = terrace_offsets(run, terrace_lines(keys))
+        if not (np.isfinite(offset[0]) or np.isfinite(offset[-1])):
+            lips.append(None)
+            continue
+        lips.append(offset)
+        base = run[:, :2] + run[:, 2:4]*np.where(np.isfinite(offset), offset, 0.)[:, None]
+        probes.extend(base + d*run[:, 2:4] for d in (-.8, -.25, .25, .8))
+    samples = iter(surface_heights(out, probes)) if probes else iter(())
+    proposals = []
     changes, held = defaultdict(list), defaultdict(list)
-    paths = [run[:, :2] + offset*run[:, 2:4] for _, run in combined for offset in (1., 1.8, 3., -1.)]
+    for (keys, run, pair), offset in zip(combined, lips):
+        if offset is not None:
+            join = existing_crest(run, offset, islice(samples, 4), constraints(keys, pair)[1])
+            if not join:
+                retained_crest(tiles, keys, run, offset, changes)
+                continue
+            replacement, head, tail = join
+            if head:
+                retained_crest(tiles, keys, run[:head+1], offset[:head+1], changes)
+            if tail:
+                retained_crest(tiles, keys, run[-tail-1:], offset[-tail-1:], changes)
+            if head or tail:
+                proposals.append((keys, replacement, pair, bool(head), bool(tail)))
+        # If the smooth join fails a swept clearance test, the original
+        # safe strip can still stand. An accepted run claims the overlap.
+        proposals.append((keys, run, pair, False, False))
+    paths = [run[:, :2] + offset*run[:, 2:4] for _, run, *_ in proposals for offset in (1., 1.8, 3., -1.)]
     samples = iter(surface_heights(out, paths))
-    for keys, run in combined:
+    for keys, run, is_pair, start, finish in proposals:
         current, inside, outer, lower = islice(samples, 4)
         axis = s.LineString(run[:, :2])
         if any(other.distance(axis) < 1.9 for k in keys for other in held[k]):
             continue
-        paving, avoid = constraints(keys)
+        paving, avoid = constraints(keys, is_pair)
         wall = transition(run, current, avoid, inside)
         if not wall:
             continue
         area = s.union_all([s.box(*tiles[k]['box']) for k in keys]).intersection(region)
         approaches = []
         if photo is not None:
-            path = lower_paving([tiles[k] for k in keys])
+            path = paths_below(keys)
             foot = foot_width(run, ground, photo, path, avoid, area)
             for p, width in zip(wall, foot):
                 p['foot'] = round(float(width), 3)
@@ -553,6 +922,15 @@ def fit_quays(m, tiles, region, ground, photo, out):
         if back is not None:
             for p, q in zip(wall, back):
                 p['back'] = q.round(4).tolist()
+        if is_pair and not paired_strip(run, wall, avoid, area):
+            continue
+        for join, order in [(start, 1), (finish, -1)]:
+            if join:
+                wall[::order][0]['joined'] = True
+                for station in wall[::order]:
+                    if station['shelf'] == 1:
+                        break
+                    station['shelf'] = 1.
         # Both tiles sample the same stations. Clip only the polygon cut
         # so the tile edge never becomes another visible or solid face.
         footprint = s.Polygon(np.vstack([run[:, :2], [p['back'] for p in reversed(wall)]]))
@@ -562,9 +940,16 @@ def fit_quays(m, tiles, region, ground, photo, out):
             # A rejected long trace must not suppress a shorter one
             # with two sound returns at the same place.
             held[key].append(axis)
+            if start:
+                split_crest(tiles[key], run[0, :2])
+            if finish:
+                split_crest(tiles[key], run[-1, :2])
             local_wall = wall
             if len(keys) > 1:
-                cut = rings(footprint.intersection(s.box(*tiles[key]['box'])))
+                # The cut and height sampler must share the exact end
+                # station. Rounding just the cut can move its last vertex
+                # onto the lower label of the adjoining terrace.
+                cut = rings(footprint.intersection(s.box(*tiles[key]['box'])), precision=None)
                 local_wall = [dict(wall[0], cut=cut), *wall[1:]]
             tiles[key].setdefault('corridorWalls', []).append(local_wall)
             if approaches:
@@ -592,8 +977,7 @@ def stair_return(wall, fit):
         return
     i = int(back @ normal > 0)
     inward = normal*(2*i-1)
-    width = fit['sideWidths'][i]
-    if not width or back @ inward < .96*np.linalg.norm(back):
+    if not fit['sides'][i] or back @ inward < .96*np.linalg.norm(back):
         return
     d, low = np.array(fit['profile']).T
     edge = np.array(fit['edges'])[:, i]
@@ -603,6 +987,16 @@ def stair_return(wall, fit):
     # the top. A lower walk or a separate wall gets its own end blend.
     if (not .24 <= offset <= .6 or abs(end['hi']-high[0]) > .25 or
             abs(high[-1]-low[-1]) > .25 or np.any(low-high > .1)):
+        return
+    if not fit.get('sideWidths'):
+        # Two measured, level sides can meet an existing wall even
+        # when there is no evidence for a wider strip of pavement.
+        # Keep the sharp join under the coping without adding a cut.
+        if all(side and np.ptp(side) < .1 for side in fit['sides']):
+            return i, [], gap
+        return
+    width = fit['sideWidths'][i]
+    if width <= offset:
         return
     lead = np.linspace(-gap, 0, int(np.ceil(gap/.45))+1)[1:-1]
     sections = np.r_[lead, d]
@@ -618,7 +1012,7 @@ def stair_return(wall, fit):
     addition = [dict(x=x, y=y, back=q.round(4).tolist(), lo=a, hi=b, foot=1.,
                      shelf=round(h, 5), lowerBlend=round(w, 5))
                 for (x, y), q, a, b, h, w in zip(xy, rear, base, top, shelf, blend)]
-    return i, addition
+    return i, addition, gap
 
 
 def join_stair_walls(tiles, walls, region):
@@ -631,11 +1025,14 @@ def join_stair_walls(tiles, walls, region):
                 continue
             for step in (1, -1):
                 ordered = wall[::step]
-                matches = [(f, match) for f in tile.get('stairFits', []) if f.get('sideWidths')
+                matches = [(f, match) for f in tile.get('stairFits', []) if f.get('sides')
                            and (match := stair_return(ordered, f))]
                 if len(matches) != 1:
                     continue
-                fit, (side, extra) = matches[0]
+                fit, (side, extra, gap) = matches[0]
+                if not extra:
+                    fit['wallSide'] = side
+                    continue
                 full = ordered + extra
                 face = [(p['x'], p['y']) for p in full]
                 if not s.Polygon(face + [p['back'] for p in reversed(full)]).is_valid:
@@ -658,6 +1055,15 @@ def join_stair_walls(tiles, walls, region):
                     p['shelf'] = 1.
                 wall[:] = full[::step]
                 fit['wallSide'] = side
+                # The last measured wall section is still on the flat
+                # promenade. Meet it before climbing to the first riser.
+                # Keep the original blend if it is already shorter, meets
+                # another level, or would become too steep.
+                if fit.get('approaches'):
+                    length, low = fit['approaches'][0]
+                    if (length > gap and abs(ordered[-1]['lo']-low) < .2
+                            and abs(fit['low']-low) < .30*gap):
+                        fit['approaches'][0] = [round(float(gap), 4), low]
 
 
 def underpasses(tiles, water):
@@ -689,13 +1095,18 @@ def underpasses(tiles, water):
                         yield key, w, level, axis, a, b
 
 
-def ground_obstacles(tile):
+def ground_obstacles(tile, *, overhead=None):
     """Keep dry approaches clear of buildings, water and traffic.
 
     A clipped tram track on the bridge belongs upstairs. The buffer of
     a ground approach must end at its actual last station.
     """
     deck = polygons([p for st in tile.get('structures', []) if st['kind'] == 'bridge' for p in st['polys']])
+    # Ground rail polylines can also include the bridge. Only remove the
+    # length duplicated by a track on the identified crossing, not every
+    # rail below the deck (a second railway may pass underneath it).
+    carried = s.union_all([s.LineString(r['pts']).buffer(.06) for r in tile.get('bridgeTracks', [])
+                           if overhead is not None and r['level'] == overhead and len(r['pts']) > 1])
     avoid = [polygons([*tile.get('solid', []), *tile.get('areas', {}).get('water', []),
                        *tile.get('roads', {}).get('road', [])])]
     for way in (*tile.get('drive', []), *tile.get('rails', [])):
@@ -704,6 +1115,8 @@ def ground_obstacles(tile):
         line = s.LineString(way['pts'])
         if way.get('kind') == 'tram':
             line = line.difference(deck)
+        elif way.get('kind') == 'rail' and not carried.is_empty:
+            line = line.difference(carried)
         avoid.append(line.buffer((way.get('width') or 3) / 2, cap_style='flat'))
     return s.union_all(avoid)
 

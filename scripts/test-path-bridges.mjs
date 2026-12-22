@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pathLandings, landingCrossers, withLandings, landingCanopy } from '../src/map/pathBridges.ts';
+import { deckEnds, withDeckEnds, pathLandings, landingCrossers, withLandings, landingCanopy } from '../src/map/pathBridges.ts';
 import { stepEdges, stampEdges, parapetArrays } from '../src/stepEdges.ts';
 
 const rect = (x, y, u, v) => [[[x, y], [u, y], [u, v], [x, v]]];
@@ -87,4 +87,48 @@ test('a bridge approach beside a flight cannot change its treads or the far side
   assert.equal(after(10, 8), 20);
   assert.equal(after(10.01, 8), lower());
   assert.equal(after(10, 8, true), lower());
+});
+
+test('a parallel road cannot grade a separate span on the same level', async () => {
+  const { withDeckProfile } = await import('../src/magistrala.ts');
+  const deck = { w: 4, pts: [[0, 0, 200], [12, 0, 201.2]], detached: true,
+    footprint: [rect(0, -1.5, 12, 1.5)] };
+  const road = [[1, 5, 0, 4, 20300, 0, 12, 4, 20300, 0, 100, 100]];
+  const sample = withDeckProfile(() => 17, [deck], road, 1, 180);
+  assert.ok(Math.abs(sample(5, 1.4) - 20.5) < 1e-6);
+  assert.equal(sample(5, 1.6), 23);
+  assert.equal(sample(5, 4), 23);
+  assert.equal(withDeckProfile(() => 17, [{ ...deck, detached: false }], road, 1, 180)(5, 0), 23);
+});
+
+test('a footbridge takes its approach height across the mask overlap and rejoins the interior', () => {
+  const approach = { hw: 'footway', pts: [[16,25],[20,25]] };
+  const raised = { ...deck, height: x => x < 20 ? 25 : 24 };
+  const ends = deckEnds([path], raised, () => 25, box, [approach], []);
+  assert.equal(ends.length, 1);
+  const height = withDeckEnds(raised.height, structuredClone(ends));
+  assert.equal(height(19.7,25), 25);
+  assert.equal(height(20,25), 25);
+  assert.equal(height(26,25), 24);
+  assert.equal(height(20,27), 24);
+  for (let x=19.7; x<26; x+=.36) assert.ok(Math.abs(height(x+.36,25)-height(x,25)) < .2);
+});
+
+test('deck fitting excludes a junction, lower floor, stair approach, tile edge and shared carriageway', () => {
+  const approach = { hw: 'footway', pts: [[16,25],[20,25]] };
+  const road = { ...approach, level: 1, bridge: true, width: 5, pts: [[10,27],[45,27]] };
+  const fit = (walks, roads = [], z = 24, bounds = box) => deckEnds([path], deck, () => z, bounds, walks, roads);
+  assert.deepEqual(fit([approach, { ...approach, pts: [[20,10],[20,25]] }]), []);
+  assert.deepEqual(fit([approach], [], 19), []);
+  assert.deepEqual(fit([{ ...approach, hw: 'steps' }]), []);
+  assert.deepEqual(fit([approach], [], 24, [19,0,50,50]), []);
+  assert.deepEqual(fit([approach], [road]), []);
+  assert.equal(fit([approach], [{ ...road, level: -1 }]).length, 1);
+});
+
+test('a split approach or sideways entrance cannot transfer the lower shelf across the span', () => {
+  const approach = { hw: 'footway', pts: [[16,25],[20,25]] };
+  assert.deepEqual(deckEnds([path], deck, (x,y) => y < 25 ? 25 : 24, box, [approach], []), []);
+  const sideways = { ...approach, pts: [[20,21],[20,25]] };
+  assert.deepEqual(deckEnds([{ ...path, surveyedEnds: [[0,204]] }], deck, () => 24, box, [sideways], []), []);
 });

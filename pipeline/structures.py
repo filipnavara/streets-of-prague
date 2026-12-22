@@ -557,6 +557,58 @@ def scan_end(scan, at, ahead):
     return float(b)
 
 
+def surveyed_deck_end(way, end, lower, decks, surface):
+    """Extrapolate a continuous, independently surveyed carriageway to its end.
+
+    An abutment can overhang the street which the bare-earth model kept.
+    Use the surface scan only where a broad strip of it follows IPR's
+    bridge faces. Either survey alone can pick up a roof over a low ramp.
+    """
+    if surface is None or not decks:
+        return
+    line = LineString(way["pts"] if end == 0 else way["pts"][::-1])
+    if line.length < 20:
+        return
+    # Stay away from the headwall itself. One surface return beside a
+    # vehicle or the parapet may be high even on a clear carriageway.
+    distance = np.arange(4, min(line.length, 36), 2.)
+    pts = shapely.get_coordinates(shapely.line_interpolate_point(line, distance))
+    right = np.gradient(pts, axis=0)[:, ::-1] * [1, -1]
+    right /= np.maximum(np.linalg.norm(right, axis=1, keepdims=True), .01)
+    offsets = way["w"] * np.linspace(-.3, .3, 5)
+    xy = pts[:, None] + right[:, None] * offsets[None, :, None]
+    z = surface(*xy.reshape(-1, 2).T).reshape(len(pts), 5)
+    centre = np.median(z, axis=1)
+    bridge = [deck_at(decks, *p, h, 1, 1) for p, h in zip(pts, centre)]
+    supported = np.isfinite(bridge) & ((np.abs(z - centre[:, None]) < .35).sum(axis=1) >= 4)
+    if supported.mean() < .8 or not supported[:2].any() or not supported[-2:].any():
+        return
+    x, y = distance[supported], centre[supported]
+    slope, target = np.polyfit(x, y, 1)
+    if abs(slope) < .10 and np.max(np.abs(y - (slope * x + target))) < .3 and target > lower + 2.5:
+        return float(target)
+
+
+def elevated_entrance(net, portal, terrain, height, fixed):
+    """An elevated entrance needs an actual hillside immediately behind it.
+
+    A sample at the uncovered lip can still read the lower street. Permit
+    just one such sample, on an unbranched path, before full tunnel cover.
+    """
+    if len(net.adj[portal]) != 1:
+        return False, None
+    first, _ = net.adj[portal][0]
+    if net.kind[first] != "tunnel" or first in fixed:
+        return False, None
+    if terrain[first] >= height + COVER:
+        return True, None
+    onward = [k for k, _ in net.adj[first] if k != portal]
+    if (terrain[first] < height - 2.5 and len(onward) == 1
+            and net.kind[onward[0]] == "tunnel" and terrain[onward[0]] >= height + COVER):
+        return True, first
+    return False, None
+
+
 def portal_approaches(ways):
     """Bridge ends continuing straight into a road tunnel across a tiny surface link.
 
@@ -608,14 +660,17 @@ def pedestrian_underpass(w, streets, underpasses):
     return False
 
 
-def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=None, foot=None, faces=(), landing_scan=None):
+def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=None, foot=None, faces=(),
+          landing_scan=None, surface=None):
     """Heights along every structure way (metres above sea level), as a profile per
     way: (cumulative distance along it, heights) at its points. `ground(xs, ys)`: bare
     terrain; `decks`: IPR's bridges (ipr_decks); `soft`: the ids of the ways that are
     stairs (see stairs): between a deck and the ground it's they that take up the
     difference in height, not the deck's last metres; `streets`: the car streets on the
     ground, as lines (see ipr_ends); `floors`: the listed floors (floor_portal); `scan`:
-    where the LiDAR and the surface model agree (see SUNK_END), or None."""
+    where the LiDAR and the surface model agree (see SUNK_END), or None.
+    `surface` is the unfiltered first return, for checking a surveyed deck
+    that the bare earth excludes."""
     # At a junction above a road tunnel the bare-earth grid can fall
     # towards the lower carriageway just before the bridge reaches land.
     underpasses = STRtree([LineString(w["pts"]).buffer(w["w"] / 2)
@@ -723,11 +778,29 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
                         fixed[i] = max(known)
                 level.add(w["id"])
     ramp_nodes = set()
+    open_lips = set()
     for w, end, node in portal_approaches(ways):
         i = net.key[("n", w["nodes"][end])]
-        h = fixed.get(net.key[("n", node)], np.nan)
+        portal_node = net.key[("n", node)]
+        h = fixed.get(portal_node, np.nan)
         if not abs(T[i] - h) < 1:
             continue
+        target = surveyed_deck_end(w, end, h, decks, surface)
+        if target is not None:
+            covered, exposed = elevated_entrance(net, portal_node, T, target, fixed)
+            if covered:
+                fixed[portal_node] = h = target
+                if exposed is not None:
+                    open_lips.add(exposed)
+                # The far abutment may be on the very same lower street.
+                # Require the survey again, looking back from that end.
+                other = -1 if end == 0 else 0
+                j = net.key[("n", w["nodes"][other])]
+                if j in fixed:
+                    opposite = surveyed_deck_end(w, other, fixed[j], decks, surface)
+                    if opposite is not None:
+                        fixed[j] = opposite
+                        w.get("raised", {}).pop(other, None)
         fixed[i] = h
         w.get("raised", {}).pop(end, None)
         w["portal_approach"] = True
@@ -850,6 +923,8 @@ def solve(ways, ground, decks, soft=frozenset(), streets=(), floors=(), scan=Non
     for _ in range(3):
         cover = np.minimum(COVER, near * COVER_SLOPE)
         over = tunnel & (net.h > T - cover + 0.05) & (near > 0)
+        if open_lips:
+            over[list(open_lips)] = False
         if not over.any():
             break
         for i in np.nonzero(over)[0]:
@@ -4587,11 +4662,14 @@ def build(ways, outlines, roads, ground, local, tiles, N, T, step, gx0, gy0, til
         roofs, covered = elevated.covered_streets(candidates, *scans, outlines)
         if covered:
             ways = [w for w in ways if w["id"] not in covered]
-    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors, scan=scan, foot=foot, faces=faces, landing_scan=track_scan)
+    surface = scans[1] if scans is not None else None
+    net, profiles = solve(ways, ground, decks, streets=streets, floors=floors, scan=scan, foot=foot, faces=faces,
+                          landing_scan=track_scan, surface=surface)
     # Again with the stairs known (the first run's profiles say which ways are stairs).
     soft = frozenset(ways[k]["id"] for k in stairs(ways, profiles))
     if soft:
-        net, profiles = solve(ways, ground, decks, soft, streets, floors, scan, foot, faces, landing_scan=track_scan)
+        net, profiles = solve(ways, ground, decks, soft, streets, floors, scan, foot, faces,
+                              landing_scan=track_scan, surface=surface)
     tunnels = covered | {w["id"] for w in ways if w["kind"] == "tunnel"}
     ways, profiles = drop_shallow(ways, net, profiles, ground, shallow)
     if shallow_out is not None:

@@ -59,6 +59,15 @@ class TinRecordTest(unittest.TestCase):
         self.assertNotEqual(before, tin_record.own(tile(0, 0, walk=[dict(way, width=4)]), None))
         self.assertNotEqual(before, tin_record.own(tile(0, 0, walk=[dict(way, hw="footway")]), None))
 
+    def test_railway_sample_positions_are_part_of_the_mesh_record(self):
+        track = {"kind": "rail", "pts": [[0, 0], [5, 1], [10, 0]]}
+        self.put(tile(0, 0, rails=[track]))
+        rec = self.record()
+        self.put(tile(0, 0, rails=[dict(track, kind="tram"), track]))
+        self.assertEqual(tin_record.fresh(self.dir, TERRAIN, rec)[1], [])
+        self.put(tile(0, 0, rails=[dict(track, pts=[[0, 0], [5, 0], [10, 0]])]))
+        self.assertEqual(tin_record.fresh(self.dir, TERRAIN, rec)[1], ["0_0", "0_1", "1_0", "1_1"])
+
     def test_a_mesh_nobody_recorded_is_stale(self):
         ok, stale = tin_record.fresh(self.dir, TERRAIN, {"settings": {}, "tiles": {}})
         self.assertEqual(ok, [])

@@ -1,7 +1,7 @@
 // Exercise the complete subdivision/cutting/draping path, not only the cut helper.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { walkBore, groundLayers, splitTrams, tramApproaches, tramTips, withTramTips, ballastJoints } from '../src/ground.ts';
+import { walkBore, deckLayers, groundLayers, splitTrams, tramApproaches, tramTips, withTramTips, ballastJoints } from '../src/ground.ts';
 import { edgeHeightSampler, conformTerrainEdges } from '../src/terrain-edges.ts';
 
 const leftPolys=[[[[3,0],[8,0],[8,3.1],[4,6],[3,6]]]],rightPolys=[[[[8,0],[16,0],[16,4],[10,4],[8,3.1]]]];
@@ -129,6 +129,19 @@ test('fractional large normal coordinates share stations when their uploads coin
     for(let u=.173;u<8;u+=.193)assert.ok(Math.abs(height(a,u)-height(b,u))<1e-6,`normal ${normal}, vertical ${vertical}, u=${u}`);
   }
 });
+test('fitted paint on one deck keeps the centre line on a different span at the same level', () => {
+  const edges = [12, 42].map((y,i) => ({ u:'a'+i, v:'b'+i, bridge:true, hw:'secondary', level:1,
+    width:7, lanes:2, oneway:false, pts:[[0,y],[64,y]] }));
+  const polys = edges.map(({pts:[[x,y]]}) => [[[x,y-5],[64,y-5],[64,y+5],[x,y+5]]]);
+  const surface = {road:polys, pavement:[], paint:[[[0,13],[64,13]]]};
+  const layers = deckLayers(polys, [], edges, 1, [], surface, true, undefined, undefined, [0,0,64,64], [['a0','b0']]);
+  const paint = layers.filter(l => l.deck && l.pattern === 'paint');
+  const near = y => paint.some(l => l.geometry.position.some((z,i) => i%3 === 2 && Math.abs(z+y)<.2));
+  assert.ok(near(13), 'fitted marking');
+  assert.ok(!near(12), 'no duplicate automatic line');
+  assert.ok(near(42), 'automatic marking on the second span');
+});
+
 test('a narrow terrace has a full wall on both sides even when the outlines are 12 cm apart', () => {
   const polys = [[[[4, 0], [4.12, 0], [4.12, 8], [4, 8]]]];
   const { layers } = groundLayers({ areas: {}, roads: {}, rails: [] },
@@ -305,6 +318,28 @@ test('a short pedestrian underpass cuts the embankment and keeps the road above'
   const [floor, walls] = layers.map(l => l.geometry.position);
   for (let i=0; i<floor.length; i+=3) {
     assert.ok(walls.some((x,j) => j%3===0 && x===floor[i] && walls[j+2]===floor[i+2] && walls[j+1]<=floor[i+1]));
+  }
+});
+
+test('a shallow foot tunnel keeps asphalt at a skew road edge and both entrances open', () => {
+  const box = [-10,-10,40,40], ring = [[0,0],[6,0],[6,24],[0,24]];
+  const walks = [{level:-1,pts:[[3,3],[3,21]]}];
+  const ground = (x,y) => Math.min(3.6, y*.4, (24-y)*.4);
+  const cuts = [], layers = [];
+  const roads = [[[[0,5.6],[6,8],[6,16],[0,18.4]]]];
+  assert.ok(walkBore([ring], walks, [], -1, box, () => 0, ground, cuts, layers, roads));
+  const inside = (x,h,y) => cuts.some(p => p.sides.every(f => f(x,h,y) >= -1e-6));
+  for (const y of [6.25, 12, 17.75]) {
+    assert.ok(!inside(.5,ground(.5,y),y));
+    assert.ok(inside(.5,1.9,y));
+  }
+  for (const y of [2,22]) assert.ok(inside(3,3,y));
+  const cover = layers.find(l => l.depthOnly && l.aboveOnly);
+  assert.ok(cover.geometry.index.length);
+  const p = cover.geometry.position;
+  for (let i=0; i<p.length; i+=3) {
+    assert.ok(-p[i+2]>=6 && -p[i+2]<=18);
+    assert.ok(p[i+1]<ground(p[i],-p[i+2]));
   }
 });
 

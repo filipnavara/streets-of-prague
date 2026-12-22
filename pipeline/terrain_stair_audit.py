@@ -162,6 +162,39 @@ def select(rows, count, seed, separation, exclude=()):
     return chosen
 
 
+def reoriented(folder, ledger, lidar):
+    """Probe the mapped step line, independent of the replacement fit.
+    The original strip-centre route may run across the corrected steps."""
+    for row in ledger:
+        if not row['result'].startswith('reoriented '):
+            continue
+        tile = json.loads((folder/(row['tile']+'.json')).read_text())
+        flight = tile['flights'][row['index']]
+        hull = s.MultiPoint(np.vstack([np.reshape(q[1:], (-1, 2)) for q in flight['t']])).convex_hull
+        segments = []
+        for way in tile['walk']:
+            if way['hw'] != 'steps' or any(way.get(k) for k in ('bridge', 'tunnel', 'level', 'levels')):
+                continue
+            for a, b in zip(way['pts'], way['pts'][1:]):
+                segment = s.LineString([a, b]).intersection(hull)
+                if segment.length > 1:
+                    segments.append(segment)
+        if not segments:
+            raise ValueError(f"No mapped crossing for {row['tile']} flight {row['index']}")
+        segment = max(segments, key=lambda line: line.length)
+        a, b = np.array(segment.coords)
+        direction = (b-a)/segment.length
+        normal = direction[::-1]*[-1, 1]
+        xy = np.linspace(a, b, int(np.ceil(segment.length/.2))+1)
+        cross = xy[:, None] + np.array([-.45, 0, .45])[:, None]*normal
+        z = np.median(lidar(*cross.reshape(-1, 2).T).reshape(-1, 3), axis=1)
+        if z[-1] < z[0]:
+            z, xy, cross, direction = z[::-1], xy[::-1], cross[::-1], -direction
+        line = np.vstack([xy[0]-.85*direction, xy, xy[-1]+.85*direction])
+        yield dict(tile=row['tile'], index=row['index'], kind='mapped crossing', line=line, cross=cross,
+                   low=float(z[0]), high=float(z[-1]), lidar=z.round(3).tolist())
+
+
 def connections(folder, ledger, lidar):
     """Replay two flights and the entire landing, worst original grade errors first."""
     def original(key):
@@ -235,7 +268,9 @@ def write_routes(args):
             lat, lon = np.mean(row['line'], axis=0)
             exclude.append(transform.transform(lon, lat, direction='INVERSE'))
     folder = args.overlay/'praha_now/tiles'
-    if args.connected:
+    if args.reoriented:
+        chosen = list(reoriented(folder, json.loads(args.reoriented.read_text()), lidar))[:args.count]
+    elif args.connected:
         ledger = json.loads(args.connected.read_text())
         chosen = list(connections(folder, ledger, lidar))[:args.count]
     elif args.outliers or args.transitions:
@@ -283,5 +318,6 @@ if __name__ == '__main__':
     replay = parser.add_mutually_exclusive_group()
     replay.add_argument('--outliers', type=Path, help='Replay the landings flagged by check-terrain-access.mjs')
     replay.add_argument('--transitions', type=Path, help='Continue past the worst approach on each flagged flight')
+    replay.add_argument('--reoriented', type=Path, help='Replay the mapped step crossings recorded in stairs.json')
     replay.add_argument('--connected', type=Path, help='Replay shared landings recorded in stairs.json')
     write_routes(parser.parse_args())

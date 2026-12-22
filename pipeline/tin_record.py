@@ -9,7 +9,8 @@ mesh only while they are the same; `tin_tiles.py <area> --stale` makes the rest 
 A mesh's inputs are what scripts/tin-target.mjs and tin_tiles.py read of the tile and
 its eight neighbours (the target reads 20 m past the tile, the held patches look at the
 neighbours' bridges and streets): the heights, the terraces and step lines, the water,
-the paved ground, the bridges and tunnels and where the streets run. Not the trees, the
+the paved ground, the bridges and tunnels and where the streets run. The same pass
+samples the surface along railway tracks for the adjoining tiles. Not the trees, the
 ground cover, the buildings or the lanes' widths. The code isn't in them: after changing
 the mesh's own code, run tin_tiles.py on all the tiles.
 
@@ -73,6 +74,12 @@ def own(tile: dict, heights: bytes | None) -> str:
               if e.get("hw") in ("steps", "footway") and not any(e.get(k) for k in ("bridge", "tunnel", "level", "levels"))]
     if paths:
         parts["paths"] = sorted(paths, key=json.dumps)
+    # rail_reach.laid_heights samples this mesh at the track coordinates.
+    # A moved track must not pick up samples from its old alignment or a
+    # neighbouring line, even when the height lattice itself is unchanged.
+    railway = [r["pts"] for r in tile.get("rails") or [] if r.get("kind") == "rail" and len(r["pts"]) > 1]
+    if railway:
+        parts["railway"] = sorted(railway)
     return build_cache.key(parts)
 
 

@@ -6,8 +6,9 @@ import { stations } from '../scenarios/terrain-v2-lanes.ts';
 import { scan } from '../scenarios/terrain-v2-crossings.ts';
 import { driveApproach } from '../scenarios/terrain-v2.ts';
 import { heading } from '../scenarios/reported-road-rides.ts';
+import { summarizeRide, traceRide } from './terrain-ride-trace.mjs';
 
-async function measure(t, sites, widthsOnly, recordGrid) {
+async function measure(t, sites, widthsOnly, recordGrid, recordRide) {
   const rows = [];
   for (const { id, line, level, half, driveLine, centre } of sites) {
     const row = { id };
@@ -54,10 +55,17 @@ async function measure(t, sites, widthsOnly, recordGrid) {
           return car;
         } },
       });
+      if (recordRide) {
+        kit.follow = (...args) => traceRide(t, row.rideTrace = {}, ...args);
+      }
       await driveApproach(kit, id, 0, line);
       if (driveLine) {
         row.mappedDrive = row.drive;
         row.mappedStart = row.start;
+        if (recordRide) {
+          row.mappedRideTrace = row.rideTrace;
+          delete row.rideTrace;
+        }
         row.centre = centre;
         await driveApproach(kit, id, 0, driveLine);
       }
@@ -72,12 +80,14 @@ async function measure(t, sites, widthsOnly, recordGrid) {
 
 const widthsOnly = process.argv.includes('--widths');
 const recordGrid = process.argv.includes('--grid');
-const [root, overlay] = process.argv.slice(2).filter(arg => !['--widths','--grid'].includes(arg));
+const recordRide = process.argv.includes('--ride-trace');
+if (widthsOnly && recordRide) throw Error('Cannot record a drive with --widths');
+const [root, overlay] = process.argv.slice(2).filter(arg => !['--widths','--grid','--ride-trace'].includes(arg));
 const sites = JSON.parse(readFileSync(resolve(root,'routes.json')));
 const out = resolve(root, overlay ? 'fitted' : 'control');
 mkdirSync(out, {recursive:true});
 const batchSize = widthsOnly ? sites.length || 1 : 5;
-const funcs = [stations,scan,driveApproach,heading,measure].map(f => 'const '+f.name+' = '+f.toString()+';').join('\n');
+const funcs = [stations,scan,driveApproach,heading,summarizeRide,traceRide,measure].map(f => 'const '+f.name+' = '+f.toString()+';').join('\n');
 for (let i=0; i<sites.length; i+=batchSize) {
   const group = sites.slice(i,i+batchSize);
   const file = resolve(out,widthsOnly ? 'widths.json' : group[0].id+'.json');
@@ -88,11 +98,14 @@ for (let i=0; i<sites.length; i+=batchSize) {
       throw Error('Use a fresh output directory when changing drive routes');
     if (recordGrid && saved.some(r => !r.grid))
       throw Error('Use a fresh output directory to record grids');
+    if (recordRide && saved.some(r => !r.rideTrace?.summary || (r.mappedDrive && !r.mappedRideTrace?.summary)))
+      throw Error('Use a fresh output directory to record ride traces');
     continue;
   }
-  const code = funcs+'\nreturn await measure(t,'+JSON.stringify(group)+','+widthsOnly+','+recordGrid+');';
+  const code = funcs+'\nreturn await measure(t,'+JSON.stringify(group)+','+widthsOnly+','+recordGrid+','+recordRide+');';
   const args = ['scripts/scene.mjs','eval','--stdin','--fresh','--size','1024x640','--out',out];
   if (overlay) args.push('--map',resolve(overlay));
+  if (process.env.SCENE_URL) args.push('--url',process.env.SCENE_URL);
   const result = spawnSync(process.execPath,args,{input:code,maxBuffer:64*1024*1024,encoding:'utf8',stdio:['pipe','pipe','inherit']});
   if (result.status !== 0) throw result.error || Error(result.stdout);
   const rows = JSON.parse(result.stdout.split('\n  screenshot:')[0]);

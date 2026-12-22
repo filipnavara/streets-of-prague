@@ -13,10 +13,11 @@ the trains are going at either end, and trips per hour by hour of the day. Lines
 call at the same INNER stations (S7 and R16 between hlavní nádraží and Smíchov) make
 one, under the ref of the one that runs most often.
 
-The track is the drawn one: OpenStreetMap's `railway=rail` ways from the local extract,
-moved onto the surveyed axes as the tiles' rails are (di_tracks.py), and followed from
-station to station by the shortest way that keeps near the feed's own shape of the
-trip. Stretches in a tunnel (`tunnel=yes`) are kept as distances along it.
+Trains follow the tiles' fitted railways (di_tracks.py). Match all stations
+together so a misplaced platform cannot force a train to double back at a
+switch. Only where the live network is disconnected can a timetable follow
+a surveyed main line marked out of service, and only along the feed's own
+alignment. Stretches in a tunnel are kept as distances along the track.
 
 The feed has no entrances for the railway's stations: OSM's
 `railway=train_station_entrance` nodes near the station, else the entrances of its
@@ -57,7 +58,9 @@ NAMES = {"Praha Masarykovo nádr.": "Praha Masarykovo nádraží"}
 COLOUR = "#251E62"  # PID's colour for its trains
 MIN_SHARE = 0.15  # a stopping pattern needs this share of a line's trips (and…
 MIN_TRIPS = 4  # …at least this many a weekday) to count
-SNAP = 60  # m: a station's track is the rail nearest to it on the trip's shape, within this
+SNAP = 60  # m: candidate platform nodes near a station on the trip's shape
+STOP_COST = 10  # prefer a nearer stop to saving a few metres of track
+TURN_COS = math.cos(math.radians(25))  # no reversals or sharp bends through a switch
 FAR = 15  # m: a matched stretch farther than this from the feed's shape is reported
 SPREAD = 6  # m: how far from the shape a rail can lie before it costs much more to follow
 TUNNEL_GAP = 20  # m: tunnel stretches closer than this are one
@@ -75,7 +78,8 @@ def read_osm(pbf, bbox):
     """OSM's railway tracks and station entrances in bbox (w, s, e, n), from the extract:
     ({node: (lon, lat)}, {way: ({tags}, [nodes])}, [entrance (lon, lat, tags)]). Cached
     next to the timetables until the extract changes."""
-    stamp = (pbf.stat().st_mtime, bbox)
+    retained = di_tracks.retained()
+    stamp = (pbf.stat().st_mtime, bbox, retained)
     if OSM_CACHE.exists():
         cached = pickle.loads(OSM_CACHE.read_bytes())
         if cached["stamp"] == stamp:
@@ -98,7 +102,7 @@ def read_osm(pbf, bbox):
         elif o.is_way():
             tags = o.tags
             station = tags.get("building") == "train_station" or tags.get("railway") == "station"
-            if tags.get("railway") != "rail" and not station:
+            if tags.get("railway") != "rail" and o.id not in retained and not station:
                 continue
             try:
                 pts = [(nd.ref, nd.lon, nd.lat) for nd in o.nodes]
@@ -111,7 +115,7 @@ def read_osm(pbf, bbox):
             else:
                 for ref, lon, lat in pts:
                     nodes[ref] = (lon, lat)
-                ways[o.id] = ({"railway": "rail", "tunnel": tags.get("tunnel", "no"), "service": tags.get("service", "")},
+                ways[o.id] = ({"retained": o.id in retained, "tunnel": tags.get("tunnel", "no")},
                               [ref for ref, _, _ in pts])
     entrances += [(lon, lat, tags) for ref, lon, lat, tags in candidates if ref in station_nodes]
     OSM_CACHE.parent.mkdir(parents=True, exist_ok=True)
@@ -126,56 +130,100 @@ class Rails:
     def __init__(self, xy, ways):
         self.xy = xy  # node → (x, y)
         self.adj = defaultdict(list)  # node → [(node, edge index)]
-        a, b, tunnel = [], [], []
+        a, b, tunnel, retained = [], [], [], []
         for tags, nds in ways.values():
-            nds = [n for n in nds if n in xy]
             for p, q in itertools.pairwise(nds):
-                if p == q:
+                if p == q or p not in xy or q not in xy or math.dist(xy[p], xy[q]) < .01:
                     continue
                 k = len(a)
                 a.append(p), b.append(q), tunnel.append(tags.get("tunnel", "no") not in ("no", ""))
+                retained.append(tags.get("retained", False))
                 self.adj[p].append((q, k))
                 self.adj[q].append((p, k))
+        self.retained = np.array(retained, dtype=bool)
         self.a, self.b, self.tunnel = a, b, np.array(tunnel, dtype=bool)
         pa = np.array([xy[n] for n in a]).reshape(-1, 2)
         pb = np.array([xy[n] for n in b]).reshape(-1, 2)
         self.length = np.hypot(*(pb - pa).T)
         self.mid = shapely.points((pa + pb) / 2)
-        ids = list(xy)
+        self.works = np.flatnonzero(self.retained)
+        self.links = shapely.linestrings(np.stack([pa[self.works], pb[self.works]], axis=1))
+        ids = sorted(self.adj)
         self.ids = ids
         self.tree = shapely.STRtree(shapely.points(np.array([xy[n] for n in ids]).reshape(-1, 2)))
 
-    def nearest(self, p, reach):
-        """The track node nearest to p, within reach (m), or None."""
-        k = self.tree.query_nearest(Point(p), max_distance=reach)
-        return self.ids[int(k[0])] if len(k) else None
+    def platforms(self, p):
+        """All plausible stops. The closest point can be on the wrong side of a switch."""
+        return {self.ids[i]: math.dist(p, self.xy[self.ids[i]]) * STOP_COST
+                for i in self.tree.query(Point(p), predicate="dwithin", distance=SNAP)}
 
     def follow(self, start, end, shape):
-        """The nodes from start to end along the tracks, keeping to the shape (a
-        LineString); and the edges taken. None where they don't connect."""
-        cost = self.length * (1 + (shapely.distance(self.mid, shape) / SPREAD) ** 2)
-        best, prev, done = {start: 0.0}, {}, set()
-        heap = [(0.0, start)]
-        while heap:
-            c, n = heapq.heappop(heap)
-            if n in done:
+        """The nodes and edge indices along a single section of live track."""
+        got = self.route([{start: 0}, {end: 0}], [shape])
+        return got[:2] if got else None
+
+    def route(self, stops, parts, *, allow_retained=False):
+        """Shortest path through the stops in order, including choice of platforms.
+
+        Keep the inbound edge when calling at a station. A cheaper way to the
+        same node facing the wrong way cannot then force a reversal on departure.
+        The initial node has no incoming edge, so either direction is possible.
+        """
+        costs = []
+        for shape in parts:
+            gap = shapely.distance(self.mid, shape)
+            weight = self.length * (1 + (gap / SPREAD) ** 2)
+            if allow_retained:
+                # The whole link must be within the timetable corridor. A
+                # crossing at its midpoint is not sufficient evidence.
+                inside = shapely.covered_by(self.links, shape.buffer(FAR))
+                weight[self.works[~inside]] = math.inf
+            else:
+                weight[self.works] = math.inf
+            costs.append(weight)
+        queue = [(price, (0, n, n)) for n, price in stops[0].items()]
+        best = {key: price for price, key in queue}
+        heapq.heapify(queue)
+        back = {}
+
+        def visit(key, price, edge=None):
+            if price < best.get(key, math.inf):
+                best[key] = price
+                back[key] = state, edge
+                heapq.heappush(queue, (price, key))
+
+        while queue:
+            cost, state = heapq.heappop(queue)
+            if cost > best[state]:
                 continue
-            if n == end:
+            leg, prev, n = state
+            if leg == len(parts):
                 break
-            done.add(n)
+            if n in stops[leg + 1]:
+                visit((leg + 1, prev, n), cost + stops[leg + 1][n])
+            x, y = self.xy[n]
+            px, py = self.xy[prev]
+            dx, dy = x - px, y - py
+            threshold = TURN_COS * math.hypot(dx, dy)
             for m, k in self.adj[n]:
-                d = c + cost[k]
-                if d < best.get(m, math.inf):
-                    best[m], prev[m] = d, (n, k)
-                    heapq.heappush(heap, (d, m))
-        if end not in best:
+                u, v = self.xy[m]
+                if (u - x) * dx + (v - y) * dy < threshold * self.length[k]:
+                    continue
+                visit((leg, n, m), cost + costs[leg][k], k)
+        else:
             return None
-        path, edges, n = [end], [], end
-        while n != start:
-            n, k = prev[n]
-            path.append(n)
-            edges.append(k)
-        return path[::-1], edges[::-1]
+
+        # A stop transition records a station at the current vertex without
+        # inserting duplicate geometry. Distances are measured in travel order.
+        nodes, edges, at = [state[2]], [], []
+        while state in back:
+            state, edge = back[state]
+            if edge is None:
+                at.append(len(nodes) - 1)
+            else:
+                edges.append(edge)
+                nodes.append(state[2])
+        return nodes[::-1], edges[::-1], [0, *(len(nodes) - 1 - i for i in reversed(at))]
 
 
 def patterns(trips, inner):
@@ -255,50 +303,56 @@ def shape_between(shape, a, b):
 def tunnels_along(line, rails, edges):
     """The tunnel stretches of the matched edges, as [from, to] m along line."""
     spans = []
-    for k in edges:
+    distances = along(line)
+    for i, k in enumerate(edges):
         if not rails.tunnel[k]:
             continue
-        d0, d1 = sorted((line.project(Point(rails.xy[rails.a[k]])), line.project(Point(rails.xy[rails.b[k]]))))
+        d0, d1 = distances[i:i + 2]
         if spans and d0 - spans[-1][1] < TUNNEL_GAP:
-            spans[-1][1] = max(spans[-1][1], d1)
+            spans[-1][1] = d1
         else:
             spans.append([d0, d1])
     return [[round(a, 1), round(b, 1)] for a, b in spans if b - a > 30]
 
 
+def along(line):
+    return [0., *itertools.accumulate(math.dist(a, b) for a, b in itertools.pairwise(line.coords))]
+
+
 def match(line, stations, shape, rails, report):
-    """The line's track: from its first station to its last along the rails, keeping to
-    the shape. (path, each station's distance along it, tunnels) or None."""
-    at = [stations[k]["xy"] for k in line["pattern"]]
-    snapped = []
-    for k, p in zip(line["pattern"], at):
-        on = shape.interpolate(shape.project(Point(p)))
-        n = rails.nearest((on.x, on.y), SNAP) or rails.nearest(p, SNAP)
-        if n is None:
+    """The full, unsimplified fitted track, distances of stops and tunnel intervals."""
+    anchors, stops = [], []
+    for k in line["pattern"]:
+        p = stations[k]["xy"]
+        anchor = shape.interpolate(shape.project(Point(p))).coords[0]
+        options = rails.platforms(anchor) or rails.platforms(p)
+        if not options:
             report.append(f"  {display(stations[k]['name'])}: no track within {SNAP} m")
             return None
-        snapped.append(n)
-    nodes, edges = [snapped[0]], []
-    for i in range(len(snapped) - 1):
-        part = shape_between(shape, rails.xy[snapped[i]], rails.xy[snapped[i + 1]])
-        got = rails.follow(snapped[i], snapped[i + 1], part)
-        if got is None:
-            report.append(f"  {display(stations[line['pattern'][i]]['name'])} – {display(stations[line['pattern'][i + 1]]['name'])}: the tracks don't connect")
-            return None
-        nodes += got[0][1:]
-        edges += got[1]
-        off = shapely.distance(shapely.points([rails.xy[n] for n in got[0]]), part)
+        anchors.append(anchor)
+        stops.append(options)
+    parts = [shape_between(shape, a, b) for a, b in itertools.pairwise(anchors)]
+    got = rails.route(stops, parts)
+    if got is None and rails.retained.any():
+        got = rails.route(stops, parts, allow_retained=True)
+        if got is not None:
+            report.append("  the timetable uses surveyed track marked out of service in the extract")
+    if got is None:
+        report.append("  no continuous track through all stops without reversing")
+        return None
+    nodes, edges, indices = got
+    if any(i >= j for i, j in itertools.pairwise(indices)):
+        report.append("  two stops matched the same track position")
+        return None
+    path = [(round(rails.xy[n][0], 2), round(rails.xy[n][1], 2)) for n in nodes]
+    for i, (start, end) in enumerate(itertools.pairwise(indices)):
+        off = shapely.distance(shapely.points(path[start:end + 1]), parts[i])
         if off.max() > FAR:
             report.append(f"  {display(stations[line['pattern'][i]]['name'])} – {display(stations[line['pattern'][i + 1]]['name'])}: "
                           f"up to {off.max():.0f} m off the timetable's shape")
-    full = LineString([rails.xy[n] for n in nodes])
-    path = full.simplify(1.0)
-    ds = []
-    for n in snapped:
-        d = path.project(Point(rails.xy[n]))
-        ds.append(max(d, ds[-1] if ds else 0))
-    return ([[round(x, 1), round(y, 1)] for x, y in path.coords], [round(d, 1) for d in ds],
-            tunnels_along(path, rails, edges))
+    full = LineString(path)
+    ds = along(full)
+    return path, [round(ds[i], 1) for i in indices], tunnels_along(full, rails, edges)
 
 
 def shapes(shape_ids):
@@ -371,7 +425,8 @@ def main(area: str = "praha") -> None:
         sys.exit(f"needs the OSM extract {PBF} (see 'Building the map' in docs/handbook.md)")
     # The railway round Prague, wider than the inner ring so a line can leave it and come back.
     osm_nodes, ways, found = read_osm(PBF, (14.2244, 49.9419, 14.7068, 50.1774))
-    moves = di_tracks.moved(osm_nodes, ways)
+    # Use the same network-wide fit as the tiles, including tracks beyond the train timetable.
+    moves = di_tracks.moved()
     xy = {}
     for k, (lon, lat) in osm_nodes.items():
         lon, lat = moves.get(di_tracks.key(lon, lat), (lon, lat))

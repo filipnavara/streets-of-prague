@@ -1128,7 +1128,9 @@ export class Lamps {
       const support = i >= this.surveyed && this.kind[i] === ON_BRIDGE && pole && Number.isFinite(pole.z) ? pole.z : rail;
       const below = this.height(lx, ly), deck = support ?? (k.raise ? this.deck(lx, ly, 8) : k.head >= 3 && !this.onBridgeRoad(lx, ly) ? this.deck(lx, ly, 2) : null);
       const z = mount?.z ?? (k.raise || deck === null ? below : deck);
-      if (pole && !pole.down && i < this.surveyed) pole.z = deck ?? NaN;
+      // Collide on the same level as the visible base. NaN makes a
+      // pole solid on every level, including the flyover above it.
+      if (pole && !pole.down) pole.z = z;
       this.rise[i] = k.raise ? (deck === null ? k.raise : 0) : z - below;
       this.high[i] = z - below > DECK;
       // The street below owns the pole. Keep its luminaire below the soffit.

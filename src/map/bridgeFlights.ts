@@ -56,8 +56,9 @@ export function bridgeFlightHeight(ramp: Ramp, ref: number) {
   };
 }
 
-function mesh() {
+function mesh(masonry = false) {
   const position: number[] = [], normal: number[] = [], index: number[] = [], track: number[] = [];
+  const uv: number[] = [];
   function quad(a: Point, b: Point, c: Point, d: Point, marks?: number[]) {
     const i = position.length / 3;
     const [u, v, w] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -68,6 +69,7 @@ function mesh() {
     for (const [x, y, z] of [a, b, c, d]) {
       position.push(x, z, -y);
       normal.push(nx / len, nz / len, -ny / len);
+      if (masonry) uv.push((x * ny - y * nx) / (len * 6), z / 4.5);
     }
     if (marks) track.push(...marks);
     index.push(i, i + 1, i + 2, i, i + 2, i + 3);
@@ -75,14 +77,23 @@ function mesh() {
   return { quad, finish: () => ({
     position: new Float32Array(position), normal: new Float32Array(normal), index: new Uint32Array(index),
     ...(track.length ? { trackCoord: new Float32Array(track) } : {}),
+    ...(uv.length ? { uv: new Float32Array(uv) } : {}),
   }) };
 }
 
-export function bridgeFlightGeometry(ramp: Ramp, ref: number) {
+export function bridgeFlightGeometry(ramp: Ramp, ref: number, ground?: (x: number, y: number) => number) {
   const rows = sections(ramp, ref);
-  const body = mesh(), edges = mesh(), stone = mesh();
+  const body = mesh(), edges = mesh(), stone = mesh(!!ramp.pier);
   const half = ramp.w / 2, inside = 1 - .14 / half;
   const at = (p: Section, q: number, z: number): Point => [p.x + q * p.sx, p.y + q * p.sy, z];
+  const base = (p: Section, side: number): Point => {
+    const point = at(p, side, p.z - .32);
+    if (ramp.pier) {
+      const z = ground?.(point[0], point[1]) ?? rows[0].z;
+      point[2] = Math.min(point[2], (Number.isFinite(z) ? z : rows[0].z) - .45);
+    }
+    return point;
+  };
   let step = 0;
   for (let i = 1; i < rows.length; i++) {
     const a = rows[i - 1], b = rows[i], rise = b.z - a.z;
@@ -103,13 +114,13 @@ export function bridgeFlightGeometry(ramp: Ramp, ref: number) {
         edges.quad(at(p, -1, h + .003), at(nose, -1, h + .003), at(nose, 1, h + .003), at(p, 1, h + .003));
       }
     }
-    // A closed slab and a capped parapet. Their undersides follow the
-    // measured stair, leaving the space below the bridge intact.
-    stone.quad(at(a, 1, a.z - .32), at(b, 1, b.z - .32), at(b, -1, b.z - .32), at(a, -1, a.z - .32));
+    // Keep the passage under a free span. Only a fitted masonry pier
+    // continues down to the ground, on the same footprint as collision.
+    if (!ramp.pier) stone.quad(base(a, 1), base(b, 1), base(b, -1), base(a, -1));
     for (const side of [-1, 1]) {
       const [p, q] = side < 0 ? [a, b] : [b, a];
       const inner = side * inside;
-      stone.quad(at(p, side, p.z - .32), at(q, side, q.z - .32), at(q, side, q.z + .88), at(p, side, p.z + .88));
+      stone.quad(base(p, side), base(q, side), at(q, side, q.z + .88), at(p, side, p.z + .88));
       stone.quad(at(q, inner, q.z), at(p, inner, p.z), at(p, inner, p.z + .88), at(q, inner, q.z + .88));
       edges.quad(at(p, side, p.z + .88), at(q, side, q.z + .88), at(q, inner, q.z + .88), at(p, inner, p.z + .88));
     }
@@ -118,7 +129,7 @@ export function bridgeFlightGeometry(ramp: Ramp, ref: number) {
     const p = sign < 0 ? rows[0] : rows.at(-1)!;
     const cap = (a: number, b: number, low: number, high: number) =>
       stone.quad(at(p, a, p.z + low), at(p, a, p.z + high), at(p, b, p.z + high), at(p, b, p.z + low));
-    cap(sign, -sign, -.32, .022);
+    stone.quad(base(p, sign), at(p, sign, p.z + .022), at(p, -sign, p.z + .022), base(p, -sign));
     cap(sign, sign * inside, .022, .88);
     cap(-sign * inside, -sign, .022, .88);
   }

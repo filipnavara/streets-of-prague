@@ -220,3 +220,73 @@ test('a ground approach hands the front axle to the bore before the headwall ris
   assert.equal(world.surfaceAt(20.5, 1, 0, 10.44), 10.45);
   assert.equal(car.level, 0);
 });
+
+test('a rear axle stays on the preceding tunnel grid as the hillside crosses the floor', () => {
+  const { world, tile } = fixture();
+  tile.levels = [level(-1, x => x < 20, 9.94), level(-2, x => x >= 20, 10), level(1, () => true, 10.01)];
+  const car = { x: 20.25, y: 1, level: -2, gz: 10 };
+  for (const z of [11.4, 10.6, 9.7, 8.6]) {
+    world.terrainAt = () => z;
+    assert.equal(world.groundFor(car, 19, 1), 9.94);
+    assert.equal(world.groundFor(car, 21, 1), 10);
+    assert.equal(car.level, -2);
+  }
+  world.terrainAt = () => 10;
+  assert.equal(world.groundFor(car, 19, 1), 10);
+});
+
+test('walkers use the free side of a dry coping without opening a ledge or changing car clearance', async () => {
+  const { Grid } = await import('../src/map/geo.ts');
+  const { stampEdges } = await import('../src/stepEdges.ts');
+  const grid = new Grid({ W:10, H:10, ox:0, oy:0 }, 2, null, new Uint8Array(400));
+  grid.wallCells = new Map();
+  const edge = { a:[1,4.31], b:[8,4.31], nx:0, ny:1, parapet:true, wet:false };
+  const px = (x,y) => [2*x,20-2*y];
+  const car = grid.cells.slice();
+  grid.cells[grid.indexAt(2,4.1)] = 255;
+  stampEdges([edge], car, 20, 20, px);
+  stampEdges([edge], grid.cells, 20, 20, px, grid.wallCells);
+  const tile = { grid, levels:[], trunkCells:new Map() };
+  const world = Object.assign(Object.create(TileWorld.prototype), {
+    tileAt: () => tile, terrainAt: () => 4, facades: { stepAt: () => false },
+  });
+  const walk = (x,y,z=4) => world.cellAt(x,y,0,z,true);
+  for (let i=0; i<400; i++) {
+    const x=(i%20+.5)/2, y=10-(Math.floor(i/20)+.5)/2;
+    if (i !== grid.indexAt(2,4.1)) assert.equal(world.cellAt(x,y,0,4), car[i]);
+  }
+  assert.equal(walk(3,4.1),0);
+  assert.equal(walk(3,4.1,5),255);
+  assert.equal(walk(2,4.1),255);
+  for (const y of [4.31,4.5,4.71]) assert.equal(walk(3,y),255);
+  world.facades.stepAt = () => true;
+  assert.equal(walk(3,4.1),255);
+  world.facades.stepAt = () => false;
+  stampEdges([{ ...edge, wet:true }], grid.cells, 20, 20, px, grid.wallCells);
+  assert.equal(walk(3,4.1),255);
+});
+
+test('only a sole tree owner can release the margin outside a trunk', () => {
+  const trunkCells = new Map([[0,{ stem:{ x:0, y:0, radius:.5 } }]]);
+  const tile = { grid:{ at:()=>255, indexAt:()=>0 }, levels:[], trunkCells };
+  const world = Object.assign(Object.create(TileWorld.prototype), {
+    tileAt:()=>tile, terrainAt:()=>0, facades:{ stepAt:()=>false },
+  });
+  assert.equal(world.cellAt(.7,0,0,0,true),0);
+  assert.equal(world.cellAt(.7,0,0,0),255);
+  assert.equal(world.cellAt(.2,.2,0,0,true),255);
+  trunkCells.clear();
+  assert.equal(world.cellAt(.7,0,0,0,true),255);
+});
+
+test('a walker beside a wall stays under a high bridge while a stranded vehicle recovers', () => {
+  const tile = { grid:{ at:(x,y,walking)=>walking ? 0 : 255, indexAt:()=>0 },
+    trunkCells:new Map(), levels:[{ level:1, grid:{ at:()=>1 } }] };
+  const world = Object.assign(Object.create(TileWorld.prototype), {
+    tileAt:()=>tile, terrainAt:()=>7, levelAt:(x,y,k)=>k ? 12 : 7,
+    surfaceAt:(x,y,k)=>k ? 12 : 7, lowestBridge:()=>({ level:1, h:12 }),
+  });
+  const start = { x:3, y:5, gz:7, level:0 };
+  assert.equal(world.track({ ...start, onFoot:true }),0);
+  assert.equal(world.track({ ...start }),1);
+});

@@ -9,7 +9,7 @@ const map = resolve(overlay, 'praha_now');
 const tiles = join(map, 'tiles');
 const files = new Set(readdirSync(tiles).filter(name => /^-?\d+_-?\d+\.(json|[\w.]+\.bin(?:\.gz)?)$/.test(name)).map(name => 'tiles/' + name));
 if (!files.size) throw Error('No overlay tiles found');
-for (const name of ['index.json', 'names.json', 'leaving.json', 'road-fit.json']) {
+for (const name of ['index.json', 'names.json', 'leaving.json', 'road-fit.json', 'trains.json']) {
   if (existsSync(join(map, name))) files.add(name);
 }
 const server = await createServer({

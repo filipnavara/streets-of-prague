@@ -19,7 +19,7 @@ globalThis.location = { search: '' };
 globalThis.self = globalThis;
 Object.defineProperty(globalThis,'localStorage',{value:{getItem:()=>null,setItem:()=>{}},configurable:true});
 const { DriveGraph, junctionCurve, junctionTrim, Route, segDist } = await import('../src/network.ts');
-const { parkingAisles, parkingClearance, parkingRailings, tramIslands } = await import('../src/parkingClearance.ts');
+const { coveredWalks, parkingAisles, parkingClearance, parkingRailings, tramIslands } = await import('../src/parkingClearance.ts');
 const { parkCars, Zones, onPavement } = await import('../src/parking.ts');
 const { TileWorld } = await import('../src/tiles.ts');
 const { rng } = await import('../src/map/geo.ts');
@@ -104,6 +104,13 @@ assert.ok(besideAisle.length > 0 && besideAisle.every((car) => car.x !== treeX |
 assert.equal([...parkingAisles([aisle], [], [rectangle(0, 20, 70, 30)])].length, 0,
   'a service way away from the lot does not affect its parking');
 reports.push('mapped service aisles stay clear inside parking lots');
+
+const covered = { pts: [[treeX-5,treeY,200], [treeX+5,treeY,200]], w: 4, feather: .6 };
+assert.deepEqual([...coveredWalks([covered])], [], 'ordinary ramp profiles do not reserve parking');
+const besidePassage = park([], [], hillLot, 10, { obstacles: coveredWalks([{ ...covered, walk: true }]) }).cars;
+assert.ok(besidePassage.length > 0 && besidePassage.every(car => car.x !== treeX || car.y !== treeY),
+  'cars still park beside a covered walk, clear of the measured path through it');
+reports.push('covered pedestrian routes remain open through parking rows');
 
 // The curve cuts across clear ground between the straight lanes; a safe corner
 // farther from it must remain available. Both trim distances match actual Route.

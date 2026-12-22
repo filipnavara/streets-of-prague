@@ -25,6 +25,7 @@ interface Slice {
   nx: number;
   ny: number;
   inside: number;
+  mouth?: boolean;
 }
 interface Buffers {
   position: number[];
@@ -65,7 +66,7 @@ function clip(points: Slice[], ground: Height, minCover: number) {
     if (a.inside >= 0) out.push(a);
     if ((a.inside >= 0) === (b.inside >= 0)) continue;
     const t = a.inside / (a.inside - b.inside);
-    const lerp = (key: keyof Slice) => a[key] + (b[key] - a[key]) * t;
+    const lerp = (key: 'x' | 'y' | 'floor' | 'along' | 'across') => a[key] + (b[key] - a[key]) * t;
     // The cut can have less cover than the first panel inside a sloping
     // bore. Sample it directly. At a vertical mouth the sample can fall
     // outside, at road height. Never pull the ceiling down across the exit.
@@ -73,10 +74,12 @@ function clip(points: Slice[], ground: Height, minCover: number) {
     // On a continuous ramp the cut itself has enough cover. Cap both
     // lining meshes there. At a cliff the cut can already be in open air.
     const x = lerp('x'), y = lerp('y'), cover = ground(x, y) - floor;
+    // At a fitted headwall the interpolated terrain can be halfway
+    // up the vertical face. Follow the measured opening at the cut.
     const clearance = covered.ceiling - covered.floor;
     out.push({
       x, y, floor,
-      ceiling: floor + (cover >= minCover - .001 ? Math.min(clearance, cover - .5) : clearance),
+      ceiling: floor + (!covered.mouth && cover >= minCover - .001 ? Math.min(clearance, cover - .5) : clearance),
       along: lerp('along'),
       across: lerp('across'),
       nx: covered.nx, ny: covered.ny,
@@ -88,6 +91,80 @@ function clip(points: Slice[], ground: Height, minCover: number) {
 const MIDDLE = 1; // m from a tunnel's way within which a wall across it is its way out
 export const tunnelClearance = (width: number, across: number) =>
   Math.min(4.95, 3.3 + width * .105) - .14 * (2 * across - 1) ** 2;
+
+// A surveyed roof extends to the headwall. Draped triangles can project
+// slightly in front of it. Enclose the same strip we clear for the opening.
+export const PORTAL_REVEAL = 1.6;
+export const DECK_REVEAL = 3;
+export const PORTAL_RIM = .55; // Leave room for the ceiling and the ground depth offset.
+
+// At a tunnel exit a side of the covered road can be above ground.
+// The finish is lit from inside the bore. Enclose it in an outward-facing
+// concrete shell with a solid return around the mouth, following the same
+// grade through any changes of level or tile inside the cut.
+type Panel = (a: number[], b: number[], c: number[], d: number[], normal: number[]) => void;
+export function portalFrame(
+  cap: { start: Point2; end: Point2; half: number; deck?: number; crest?: number[]; floor?: [number, number] },
+  box: Bounds, panel: Panel, dark: Panel, roofClearance?: number, underDeck = false,
+) {
+  const { start: [x, y], end, half, floor } = cap;
+  if (!floor || x < box[0] || x >= box[2] || y < box[1] || y >= box[3]) return;
+  const length = Math.hypot(end[0] - x, end[1] - y);
+  if (length < .1) return;
+  const dx = (end[0] - x) / length, dy = (end[1] - y) / length;
+  // Where a separate deck crosses the mouth, the earth is cut farther
+  // back. The lip must precede that cut, including its invisible depth pass.
+  const reach = cap.deck ? 0 : underDeck ? DECK_REVEAL + .05 : roofClearance === undefined ? .35 : PORTAL_REVEAL + .05;
+  const point = (t: number, side: number, h: number) => {
+    const d = t * (length + reach) - reach;
+    return [x + d * dx + side * dy, floor[0] + d * (floor[1] - floor[0]) / length + h, -y - d * dy + side * dx];
+  };
+  // Leave the road-facing concrete behind the finish. From high angles
+  // the lining is hidden and the backs of the outside panels write only
+  // depth, so both faces of the shell have to meet at the mouth.
+  const inner = half - .025, outer = half + .2;
+  const ceiling = tunnelClearance(half * 2, .5) + .13;
+  const top = Math.max(ceiling + .45, Math.min(ceiling + 2.2, roofClearance ?? 0));
+  const grade = (floor[1] - floor[0]) / length;
+  const up = [-grade * dx, 1, grade * dy].map(c => c / Math.hypot(1, grade));
+  const face = [-dx, 0, dy];
+  for (const sign of [-1, 1]) {
+    const b = sign * outer, a = sign * inner;
+    panel(point(0, b, -.3), point(1, b, -.3), point(1, b, top), point(0, b, top), [sign * dy, 0, sign * dx]);
+    panel(point(0, a, -.3), point(1, a, -.3), point(1, a, ceiling), point(0, a, ceiling), [-sign * dy, 0, -sign * dx]);
+    panel(point(0, b, -.3), point(0, a, -.3), point(0, a, ceiling), point(0, b, ceiling), face);
+  }
+  panel(point(0, -outer, ceiling), point(0, outer, ceiling), point(0, outer, top), point(0, -outer, top), face);
+  panel(point(0, -inner, ceiling), point(0, inner, ceiling), point(1, inner, ceiling), point(1, -inner, ceiling), up.map(c => -c));
+  panel(point(0, -outer, top), point(0, outer, top), point(1, outer, top), point(1, -outer, top), up);
+  // A steep bank behind a high entrance has a separate crest. Close
+  // its front, sides and back against the roof, with metre-wide returns
+  // set back from the mouth. The floor grid still serves the link below.
+  const crest = cap.crest;
+  if (crest?.length && crest.length <= length) {
+    const rim = (d: number, side: number, h: number) => point((d+reach)/(length+reach), side, h);
+    let z = top;
+    for (let d = 0; d < crest.length; d++) {
+      const next = Math.max(z, crest[d]);
+      if (next > z) panel(rim(d, -outer, z), rim(d, outer, z), rim(d, outer, next), rim(d, -outer, next), face);
+      if (next > top) {
+        for (const sign of [-1, 1]) {
+          const side = sign * outer;
+          panel(rim(d, side, top), rim(d, side, next), rim(d+1, side, next), rim(d+1, side, top), [sign*dy, 0, sign*dx]);
+        }
+        panel(rim(d, -outer, next), rim(d, outer, next), rim(d+1, outer, next), rim(d+1, -outer, next), up);
+      }
+      z = next;
+    }
+    const last = crest.length;
+    if (z > top) panel(rim(last, -outer, top), rim(last, outer, top), rim(last, outer, z), rim(last, -outer, z), [dx, 0, -dy]);
+  }
+  // From above, the coarse ground hides the tunnel floor even when
+  // looking in through its open end. Continue the shadow into the bore.
+  // These faces disappear with the coarse depth in the street camera.
+  dark(point(0, -inner, -.04), point(0, inner, -.04), point(1, inner, -.04), point(1, -inner, -.04), up);
+  dark(point(1, -inner, -.04), point(1, inner, -.04), point(1, inner, ceiling), point(1, -inner, ceiling), face);
+}
 // Semmering's railway portals spring from upright jambs. Keep the
 // existing profile in broad galleries and pinch points. A normal single
 // bore is 5 m wide, a pair sharing a floor roughly 9–10 m.
@@ -116,7 +193,7 @@ export function tunnelInterior(
   shared?: (x: number, y: number) => boolean,
   railway: Point2[][] = [],
   pedestrian = false,
-  caps?: { start: Point2; end: Point2; half: number }[],
+  caps?: { start: Point2; end: Point2; half: number; tram?: boolean; backing?: boolean; merged?: boolean; floor?: [number, number] }[],
 ) {
   const roof = buffers(), walls = buffers(), axes = frames(lines, box);
   const tracks = new Set(frames(railway, box));
@@ -200,14 +277,16 @@ export function tunnelInterior(
     // A fitted roof covers the whole bore, including the outer edge
     // where the terrain sampler can return the foot of the headwall.
     // Use one cross section for the wall tops and ceiling at that edge.
-    for (const {start, end, half} of caps ?? []) {
+    for (const {start, end, half, tram} of caps ?? []) {
       const dx = end[0]-start[0], dy = end[1]-start[1], length = Math.hypot(dx,dy);
       const d = ((x-start[0])*dx + (y-start[1])*dy)/length;
       const side = ((x-start[0])*dy - (y-start[1])*dx)/length;
-      if (d < -2 || d > length+3 || Math.abs(side) > half+.75) continue;
+      // Fitted rail joints lie three metres out in the open cutting.
+      // Keep the entire apron outside the ceiling, including its corners.
+      if (d < (tram ? -4 : -2) || d > length+3 || Math.abs(side) > half+.75) continue;
       const ceiling = h + tunnelClearance(half*2, .5 + side/(2*half));
       return { x, y, floor: h, ceiling, along: along + a.x*ux + a.y*uy, across,
-        nx: 0, ny: 0, inside: d+.02 };
+        nx: 0, ny: 0, inside: d+.02, mouth: true };
     }
     const clearance = axes.length ? (rail ? railClearance : tunnelClearance)(width, across) :
       Math.max(2.65, Math.min(5.05, depth - .52)) - .14 * (2 * across - 1) ** 2;
@@ -290,11 +369,14 @@ export function tunnelInterior(
         // Tile clipping can leave only the outer half of the portal
         // edge here. Test the surveyed opening even if its centreline
         // lives in the neighbouring tile.
-        if (caps?.some(({start, end, half}) => {
+        if (caps?.some(({start, end, half, merged}) => {
           const u = end[0] - start[0], v = end[1] - start[1], length = Math.hypot(u, v);
           const x = mx - start[0], y = my - start[1];
-          return Math.abs(dx*u + dy*v) < .42*length && Math.abs(x*u + y*v) < 3*length &&
-            Math.abs(x*v - y*u) < half*length;
+          if (length < .1 || Math.abs(x*u + y*v) >= 3*length) return false;
+          // A pair of clipped floor polygons can leave short longitudinal
+          // returns between lanes. Keep the two outside walls of the bore.
+          const across = Math.abs(x*v - y*u) / length;
+          return across < half && (Math.abs(dx*u + dy*v) < .42*length || (merged && across < half-.5));
         })) continue;
         // No end wall across the way out: a wall across the passage's middle line. Not the
         // sides of a notch in the floor's outline where a side gallery joins (Žižkovský
@@ -334,7 +416,8 @@ export function tunnelInterior(
   // Adjacent road bores can share a single floor polygon. Its perimeter
   // has no inner wall, and the clipped roof can stop at the adjacent
   // headwall. Back the opening with a continuous lining on the cap axis.
-  for (const {start, end, half} of caps ?? []) {
+  for (const {start, end, half, floor, backing} of caps ?? []) {
+    if (backing === false) continue;
     // Every intersected tile cuts its own terrain. Emit the seamless
     // backing only once in the tile containing the mouth.
     if (start[0] < box[0] || start[0] >= box[2] || start[1] < box[1] || start[1] >= box[3]) continue;
@@ -347,7 +430,7 @@ export function tunnelInterior(
     const inset = half - .08;
     for (let i = 0; i <= count; i++) {
       const d = length * i / count, x = start[0] + d * dx, y = start[1] + d * dy;
-      const h = floorAt(x, y);
+      const h = floor ? floor[0]+(floor[1]-floor[0])*i/count : floorAt(x, y);
       const a = walls.position.length / 3, b = roof.position.length / 3;
       for (const side of [-1, 1]) {
         const u = x + side * inset * dy, v = y - side * inset * dx;

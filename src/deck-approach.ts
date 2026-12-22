@@ -789,8 +789,33 @@ export function deckEdges(ways: Way[], decks: Deck[], levels: Float32Array[], bo
 
 export interface Flyover {
   x: number; y: number; radius: number; z: number; gx: number; gy: number;
+  centre?: { z: number; gx: number; gy: number };
   upper: Point2; axis: Point2; limit: Point2; tracks: [Point2, Point2][];
   from: number; to: number; stub: Point2; join: Point2; overlap: number;
+}
+
+// The three approach elevations describe the bank, but the fitted lane
+// around an island can sit above it. Interpolate the enclosed surface
+// from a full turn of lane samples. Opposite samples cancel the offset
+// in the least-squares slopes. Reject partial coverage and split levels.
+export function ringPlane(p: Flyover, height: Read, ref: number) {
+  const count = 16;
+  let z = 0, gx = 0, gy = 0;
+  const samples = [];
+  for (let i = 0; i < count; i++) {
+    const angle = 2 * Math.PI * i / count;
+    const u = Math.cos(angle) * p.radius, v = Math.sin(angle) * p.radius;
+    const h = height(p.x + u, p.y + v) + ref;
+    if (!(Math.abs(h - p.z) < 2)) return;
+    samples.push({ u, v, h });
+    z += h / count;
+    gx += u * h;
+    gy += v * h;
+  }
+  gx *= 2 / (count * p.radius ** 2);
+  gy *= 2 / (count * p.radius ** 2);
+  if (Math.hypot(gx, gy) < .09 && samples.every(({ u, v, h }) => Math.abs(z + u*gx + v*gy - h) < .15))
+    return { z, gx, gy };
 }
 
 // Cut the bank parallel to the lower carriageway. The two sides of the
@@ -811,7 +836,12 @@ export function flyoverHeight(p: Flyover, x: number, y: number, h: number, ref: 
   let w = fade((Math.hypot(u, v) - 18) / 13) * fade((beyond - 2) / 3);
   if (!w) return h;
   for (const [a, b] of p.tracks) w = Math.min(w, fade((7 - segDist(x, y, a, b)) / 4));
-  return h + (p.z - ref + p.gx * u + p.gy * v - h) * w;
+  let z = p.z + p.gx * u + p.gy * v;
+  if (p.centre) {
+    const r = Math.hypot(u, v) / p.radius;
+    z += (p.centre.z + p.centre.gx * u + p.centre.gy * v - z) * fade((r - .9) / .4);
+  }
+  return h + (z - ref - h) * w;
 }
 
 // A mini-roundabout between spans can be mapped as ground, with a tiny
@@ -833,8 +863,12 @@ export function flyover(ways: Way[], decks: Deck[], levels: Float32Array[], box:
     const k = decks.findIndex(d => d.level === onward.level && d.kind === 'bridge');
     if (!levels[k] || !onPolygons(decks[k].polys ?? [])(sx, sy)) continue;
     const overlap = deck.polys?.findIndex(poly => poly[0].every(p => segDist(...p, stub, join) < r.w) &&
-      onPolygons([poly])((sx + jx) / 2, (sy + jy) / 2));
-    if (overlap === undefined || overlap < 0) continue;
+      onPolygons([poly])((sx + jx) / 2, (sy + jy) / 2)) ?? -1;
+    // Reconciliation can move a fully covered connector onto the onward
+    // deck and remove its duplicate outline. Require the actual connection
+    // on that deck in its place. There is then no polygon left to hide.
+    if (overlap < 0 && !ways.some(w => w.bridge && w.level === onward.level &&
+        near(other(w, stub) ?? stub, join))) continue;
     const n = Math.sqrt(levels[k].length), step = (box[2] - box[0]) / (n - 1);
     const at = heightSampler(levels[k], box, n, step);
     if (!(Math.abs(at(jx, jy) + ref - hi) < .4)) continue;

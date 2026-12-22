@@ -1,7 +1,7 @@
 """Preserve a surveyed pedestrian floor under an elevated street.
 
 Unlike a level quay, an approach can climb, turn or cross a tile seam.
-Only use this fit where the bare-earth scan follows the lower floor
+Use the scan directly where bare earth follows the lower floor
 throughout and the photo mesh confirms both open ends.
 """
 
@@ -16,6 +16,7 @@ from terrain_covered_roads import chain_line, ground_chains, spans
 from terrain_edges import polygons
 from terrain_pedestrian_tunnels import touched
 from terrain_quays import ground_obstacles, surface_heights
+from terrain_walk_passages import passages, write_floor
 
 
 def ground_walk(way):
@@ -124,32 +125,23 @@ def correction(obs, old, obstacles):
                 pts=np.column_stack([xy[ids], grade[ids]]).round(4).tolist())
 
 
-def write_floor(tile, ramp, path):
-    tile.setdefault('quayWalks', []).append(ramp)
-    # The original survey profiles are applied *after* ground fitting.
-    # Limit only overhanging ground ends that can reach the lower walk.
-    for p in tile.get('magistrala', []):
-        if p[0] or len(p) != 10:
-            continue
-        for i in (2, 6):
-            if s.Point(*p[i:i+2]).distance(path) < p[1] + 3 + ramp['w']/2:
-                p.extend([None, None, 2.4])
-                break
-
-
 def fit_walks(m, tiles, region, ground, photo, out, *, walk=None):
     if walk is None:
         walk = {w['id']: w for t in tiles.values() for w in t['walk']}
-    pending, probes = [], []
+
+    pending, probes, obscured = [], [], []
     for key, level, line, a, b in crossings(tiles, walk):
         obs = observations(line, a, b, ground, photo)
-        if obs is None or not region.contains(s.LineString(obs[0]).buffer(3)):
+        if obs is None:
+            obscured.append((key, level, line, a, b))
+            continue
+        if not region.contains(s.LineString(obs[0]).buffer(3)):
             continue
         points = s.get_coordinates(s.line_interpolate_point(line, np.linspace(a, b, 5)[1:-1]))
         probes.extend([[p, p, level] for p in points.tolist()])
         pending.append((key, obs))
     if not pending:
-        return {}
+        return passages(m, tiles, region, ground, out, obscured)
     decks = np.array(deck_contacts(out, probes), dtype=float)[:, 2].reshape(-1, 3)
     surfaces = surface_heights(out, [obs[0] for _, obs in pending])
 
@@ -177,4 +169,6 @@ def fit_walks(m, tiles, region, ground, photo, out, *, walk=None):
             if s.box(*t['box']).intersects(patch):
                 write_floor(t, ramp, path)
                 changes[key].append(dict(way=way, height=obs[-1], deck=float(deck[1]), length=path.length))
+    for key, rows in passages(m, tiles, region, ground, out, obscured).items():
+        changes[key].extend(rows)
     return changes

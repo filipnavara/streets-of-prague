@@ -8,13 +8,16 @@
 // stretch is walked a metre at a time.
 //
 //   node scripts/check-rails.mjs [area, praha] [--data public/data] [--overlay path/to/praha_now] [--near lat,lon[,metres]]
-//        [--rail-only] [--heads] [--worst 20] [--save now.json] [--against before.json] [--strict]
+//        [--rail-only] [--heads] [--bends] [--worst 20] [--save now.json] [--against before.json] [--strict]
 //        [--max-break 0.5] [--max-join 0.5]
 //
 // --write-grades FILE generates a fresh network profile from the uncorrected
 // railway, with absolute heights for the mesh worker and the stopblocks.
 // --heads probes both railway heads on the same level as the centre and
 // reports missing support separately from the grade checks.
+// --bends also checks horizontal railway corners over 8 degrees and 20 cm
+// sideways on a 5 m approach, including where pieces or tiles meet. Use
+// --against with a previous --bends run to distinguish new bends from mapped ones.
 // A "break" is a jump between two samples a metre apart along one stretch, beyond the 5 %
 // a track may climb in a metre; a "join" the step where two stretches meet: a deck and the
 // ground (deck/ground), a tunnel's floor and the ground (ground/tunnel), the ground and a carried stretch (carried/ground), two decks, or the
@@ -27,11 +30,12 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, withRamps, stepLineIndex, lineReach } from '../src/terrain.ts';
-import { withStreetProfile, withMagistrala } from '../src/magistrala.ts';
+import { decodeHeights, decodeLevels, pointLabels, heightSampler, terraceAt, flatTerraces, stepLineIndex, lineReach } from '../src/terrain.ts';
+import { withStreetProfile, withDeckProfile } from '../src/magistrala.ts';
 import { onPolygons } from '../src/map/geo.ts';
 import { railContinuations, alignRailDecks, railDeckJoints, splitByLevel, splitTrams, tramApproaches, tramPortalHeights, carriedRails, underCover, endsOn, staysOn } from '../src/ground.ts';
 import { fitNetwork } from './rail-grades.mjs';
+import { railBends } from './rail-bends.mjs';
 import { gradeSampler, railData } from '../src/map/railGrades.ts';
 import { meshGround } from './tin-ground.mjs';
 
@@ -88,8 +92,8 @@ function tileOf(i, j, trackOnly = false) {
     out = {
       k, t, ground: withStreetProfile(base, t.magistrala, 0, REF, stairs),
       levels: structures.map((s, n) => {
-        const raw = withRamps(heightSampler(heights[n], t.box, terrain.n, terrain.step), s.ramps, REF);
-        return { level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withMagistrala(raw, t.magistrala, s.level, REF) };
+        const raw = heightSampler(heights[n], t.box, terrain.n, terrain.step);
+        return { level: s.level, kind: s.kind, on: onPolygons(s.polys), sample: withDeckProfile(raw, s.ramps, t.magistrala, s.level, REF) };
       }),
     };
   }
@@ -152,6 +156,7 @@ const metre = (pts) => {
   return out;
 };
 let offDeck = { rail: 0, tram: 0 }, walked = { rail: 0, tram: 0 };
+const alignment = [];
 for (const [i, j] of index.tiles) {
   if (centre && (Math.abs((i + 0.5) * T - ox - centre[0]) > centre[2] + T || Math.abs((j + 0.5) * T - oy - centre[1]) > centre[2] + T)) continue;
   const tile = tileOf(i, j, true);
@@ -191,6 +196,7 @@ for (const [i, j] of index.tiles) {
       return level === null ? 0 : 1000 + level;
     });
     const add = (how, level, pts, h) => {
+      if (args.bends && kind === 'rail') alignment.push(pts);
       const samples = metre(pts).map(([x, y, s]) => [x, y, h(x, y, s)]);
       if (args['write-grades'] && how === 'carried') for (const p of samples) p.push(ground(p[0],p[1]));
       if (grade && kind === 'rail') for (const p of samples) {
@@ -338,6 +344,18 @@ for (const kind of kinds) {
     + `joins over ${JOIN} m: ${s.joins.over} (over 1 m: ${s.joins.over1}) ${JSON.stringify(s.joinsBy)}; off its deck: ${s.offDeck} m`);
 }
 const before = args.against ? JSON.parse(readFileSync(args.against, 'utf8')) : null;
+let bends;
+if (args.bends) {
+  if (before && !before.bends) throw Error('Run the reference check with --bends before comparing horizontal alignment.');
+  bends = railBends(alignment).map(({ x, y, angle, sag }) => ({
+    x, y, at: toWgs(x, y), angle: +angle.toFixed(2), sag: +sag.toFixed(3),
+  }));
+  const changed = bends.filter(p => !before?.bends.some(q =>
+    Math.hypot(p.x - q.x, p.y - q.y) < 5 && q.angle >= p.angle - 1));
+  console.log(`Railway bends: ${bends.length} sharp corners${before ? ', ' + changed.length + ' new or sharper' : ''}`);
+  for (const p of changed.slice(0, WORST)) console.log(`  ${p.at.join(',')}: ${p.angle}°, lateral offset ${p.sag} m`);
+  if (args.strict && changed.length) process.exitCode = 1;
+}
 const isNew = (p) => !before || !before.places.some((q) => q.kind === p.kind && q.what === p.what
   && Math.hypot((q.at[0] - p.at[0]) * mLat, (q.at[1] - p.at[1]) * mLon(p.at[0])) < 5 && q.dh >= p.dh - 0.25);
 if (before) {
@@ -356,7 +374,7 @@ if (args.heads) {
   for (const p of unsupported.slice(0,WORST)) console.log(`  ${p.tile} level ${p.level} offset ${p.offset} m at ${p.at.join(',')}`);
 }
 if (args.save) {
-  writeFileSync(args.save, JSON.stringify({ area, built: index.built, limits: { break: BREAK, join: JOIN }, summary, ...(args.heads ? { unsupported } : {}),
+  writeFileSync(args.save, JSON.stringify({ area, built: index.built, limits: { break: BREAK, join: JOIN }, summary, bends, ...(args.heads ? { unsupported } : {}),
     places: places.map(({ kind, what, on, dh, at, tile }) => ({ kind, what, on, dh, at, tile })) }));
   console.log(`\nSaved to ${args.save}`);
 }

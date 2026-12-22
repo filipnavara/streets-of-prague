@@ -31,6 +31,7 @@ function fixture() {
     xy: [], kind: [], seeds: [], free: [], generatedOwners: new Map(), loaded: true, surveyed: 0, lit: null,
     surveyCables: new Map(), cablePairs: new Map(), waiting: new Map(), tiles: new Map(), hung: new Map(),
     grid: new Map(), streets: new Map(), facing: new Map(), posts: [], spots: [],
+    bridgeWays: new Map(), bridgeRails: new Map(), parapetLamps: new Map(), mounts: new Map(), poleScale: [],
     rise: [], high: [], near: [], nearAt: { x: Infinity, y: Infinity, r: 0, asked: 0, t: 0 },
     height: () => 0, deck: () => null, falling: 0, models: [], banners: [], closeLanterns: new CloseLanterns(),
     dummy: new THREE.Object3D(), c: new THREE.Color(), tilt: new THREE.Quaternion(), axis: new THREE.Vector3(),
@@ -114,6 +115,29 @@ bridge.forget(['a']);
 assert.equal(posts.near(45, 0, 100).filter((p) => bridgePosts.includes(p)).length, 3, 'overlapping bridge tile keeps its shared posts');
 bridge.forget(['b']);
 assert.equal(posts.near(45, 0, 100).filter((p) => bridgePosts.includes(p)).length, 0, 'retired bridge posts leave collision grid');
+
+// A surveyed pole under a flyover is shortened to fit below the slab.
+// The pole must remain solid on the street below and clear the upper lane.
+const under = fixture();
+const atRoad = under.add(45, 0, 0), atEdge = under.add(45, 4, 0);
+under.surveyed = 2;
+under.height = () => 2;
+under.deck = () => 9;
+under.fill('bridge', [road(0, 0, { bridge: true, width: 7 })], []);
+under.gather(45, 0, 120, performance.now());
+assert.equal(under.posts[atRoad].z, 2);
+assert.equal(under.posts[atEdge].z, 9);
+const drive = (y, gz) => posts.collide({
+  x: 42.9, y, gz, h: 0, spec: { L: 4, W: 1.8 }, vx: 3, vy: 0, w: 0,
+  knock() {}, takeImpactDamage() {},
+});
+assert.equal(drive(0, 9), 0);
+assert.ok(drive(0, 2) > 0);
+assert.equal(drive(4, 2), 0);
+assert.ok(drive(4, 9) > 0);
+under.forget(['bridge']);
+posts.remove(under.posts[atRoad]);
+posts.remove(under.posts[atEdge]);
 
 // A long route must hold only the recent tile data and reuse its generated slots.
 const trip = fixture();

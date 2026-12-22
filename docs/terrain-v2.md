@@ -114,6 +114,36 @@ one grade across tile boundaries and preserves the original constraints
 at forks and changes of level. The direct solve on small graphs supplies
 a numerical reference.
 
+### Test a compact copy after fitting
+
+Keep the merged format-2 map for analysis, editing and future builds. Once
+the overlays have been applied and the ordinary checks have passed, export
+a separate, complete copy for testing in the game. The destination area
+must be new. Use a recent Node version with TypeScript and `JSON.rawJSON`
+support (tested with Node 26).
+
+```sh
+node scripts/pack-terrain.mjs "$out/merged/praha_now" "$out/packed/praha_now"
+node scripts/check-map-rebuild.mjs "$out/packed" public/data --areas praha --sample 0
+node scripts/terrain-preview.mjs "$out/packed" 5220
+```
+
+Format 3 stores consecutive road and rail profiles with shared attributes
+and integer endpoint differences. Segments that would lose precision stay
+in their original form. The height lattice uses differences across rows
+and columns before gzip. The labels stay intact. The exporter decodes
+every tile with the game reader and compares every field and height byte
+with the input before publishing the new index. The size check compares
+the resulting files with the previous published map and retains both its
+upper and lower bounds.
+
+This is an opt-in local format. The game reads formats 2 and 3. Older
+clients reject 3. Release scripts still require the regular format 2.
+Use the merged copy for analysis scripts that read raw tile files directly.
+Run `node --test scripts/test-terrain-packing.mjs` and
+`node scripts/check-tile-fetch.mjs` to test the codec, browser loader,
+outer edge extrapolation and retry behaviour.
+
 ## What the generator decides
 
 1. Read the drive graph in the windows and their surrounding tiles. Remove
@@ -198,6 +228,25 @@ lower profile continues through the last collision cell at each mouth.
 Test from inside both tunnels. Spawning on the street above a mouth can
 produce a very different result. See `tunnel-landings.json`.
 
+For shallow pedestrian tunnels, check the top of the carriageway and the
+inside of the opening separately. The overhead depth pass follows the
+fitted street locally. A short bore can extend under the last strip of
+asphalt only while the measured clearance stays at least 2.1 m. Replay
+the approach on foot and record the actual sequence of levels.
+
+At a short bridge link into a road tunnel, bound the upward influence of
+the road grade so it cannot pull the upper path into the lane. Keep the
+landing through the first bore station. Where two lanes share an opening
+and meet at one node, both floor grids use both sets of grades only if
+their heights agree within 40 cm throughout. Drive each branch and walk
+across the roof. Compare the change of grade and wheel lift separately.
+
+For a roundabout supported by bridge approaches, the deck outlines can
+lose a duplicate during reconciliation. Check the surviving connection
+and sample the fitted lane around the island. A centre plane needs full
+grade support at all 16 samples, residuals below 15 cm and a slope below
+9%. Inspect the view across the island as well as the road underneath.
+
 The path scan samples ground paths every half metre and lists new jumps
 over 35 cm separately from shifts exceeding a metre. Follow up with
 in-game walks. Check the height and level throughout the traversal. An
@@ -205,6 +254,22 @@ apparently smooth walk can have used the upper road for the entire
 crossing. For quay comparisons pass the first run's `quays.json` as a
 third argument after the overlay and base data directories to check the
 same lines even if a later build no longer recognises a wall.
+
+For a stopped walk, record both the first blocked probe and the final one.
+Check whether the walker started inside an obstacle, hit one in motion,
+reached the wrong floor or crossed an abrupt step. A blocked start can
+hide a second problem farther along the route. Repeat in both directions
+with scenery loaded and check nearby parallel lines before moving a wall.
+
+The tile worker keeps the conservative collision grid for vehicles and
+the reachability flood fill. On dry retaining edges it also indexes the
+uphill footprint of the coping. At ground level the walker tests that
+footprint and the unrounded collision circle of a tree that alone owns a
+cell. A freed probe must still lie within 35 cm of the walking floor.
+The same check applies when deciding whether to recover onto a bridge,
+since a solid vehicle cell can contain a clear path below the deck.
+Run `node --test scripts/test-road-level-tracking.mjs scripts/test-step-edges.mjs`
+to check that the lower path stays open and the wall still stops vehicles.
 
 The quay check follows each fitted wall at intervals of at most 25 cm.
 It samples the lip 5 cm inland and the upper pavement 1 m inland, then
@@ -259,6 +324,15 @@ the deck height, horizontal clearance and the visible grade along each
 arm. It fits an extra level with a flat join to the deck and preserves
 the walk underneath. `bridge-stairs.json` lists these connections.
 
+If a mapped stair line crosses a building, the fitter can reroute it
+between the same endpoints inside the original width. Require a single
+owner, clearance from obstacles and a crossing of every surveyed section
+inside the tread margins. Keep the original line as a negative control
+in the walking test. An unconfirmed flight can also have a visual gap
+between the treads and the walking surface. Check foot contact separately
+from arrival. The renderer can limit the gap on a continuous slope
+without changing the collision surface or a confirmed stair profile.
+
 Ground railways use the same local planes as the roads, in a separate
 `railGradesV2` layer below the road fit. Join the clipped track lines,
 exclude carried tracks and mapped vehicle envelopes, then sample the
@@ -270,6 +344,12 @@ at the same elevation share a taper according to their shortest connected
 distance, so a through line cannot lift just one rail of a turnout. Distribute each fitted plane to every tile touched by its
 blend. Trams, decks and bores retain their own profiles. The ground under
 a viaduct is a separate check from the running surface on its deck.
+
+Train height sampling checks the position and tangent of the carrying
+track at a crossing. For a delayed tile, restart the height probe if
+the previous sample did not immediately precede the missing section.
+Compare carriage heights at matching distances along the route in both
+directions, including a replay that loads a tile late.
 
 The access check runs the mesh sampler at three points on every stair
 cross section, with a second read at tile cuts. It lists sharp changes
@@ -306,6 +386,29 @@ approaches that the random selector would skip. Pass optional route IDs
 after the output directory to replay a subset. Each route produces four
 views, ground samples, the collision probes and both walker traces.
 Compare the same routes to IPR relief, including the level at crossings.
+
+#### Pedestrian passages
+
+The tile loader fits short pedestrian passages after the road and bank
+heights are available. When a rectangular tunnel mask ends inside a bank,
+`walkLanding` searches along the mapped path for stable exposed ground.
+The collision mask, floor and visible lining share the extended footprint.
+Where a road crosses at an angle, the opening must clear the bank beside
+the road while leaving the asphalt above intact.
+
+Check for two descriptions of the same crossing. A mapped tunnel under
+an independently modelled bridge can have an artificially deep floor.
+`viaductWalk` checks the deck coverage, the shape of the floor fragments
+and the height at both ends before reconnecting a straight footway. A
+short surface path from a tunnel to a footbridge instead uses the two
+connected floor heights. The road deck keeps its own profile.
+
+Walk from inside each structure through the entire transition in both
+directions. Record the sequence of levels as well as the largest step.
+Compare the mouths from street height, then check every lane above.
+Level numbers are local to the tile. When a rebuild renumbers them,
+retain the original result and replay the same directed edges with the
+current levels as a separate check.
 
 ### Deck landings and road portals
 

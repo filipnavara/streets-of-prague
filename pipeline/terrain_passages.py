@@ -3,10 +3,12 @@
 import gzip
 import json
 from collections import defaultdict
+from itertools import pairwise
 
 import numpy as np
 import shapely as s
 from road_height_sources import DATA, read
+from shapely.ops import substring
 from terrain_edges import polygons, rings
 
 
@@ -50,22 +52,31 @@ def deck_grids(m, tiles, roads):
     """Populate missing lattice cells under surveyed deck extensions."""
     updates = {}
     for edge in roads:
-        if 'extension' not in edge:
+        if 'extension' not in edge and 'deckFill' not in edge:
             continue
         axis = edge['axis']
+        a, b, level = next(span for span in edge['spans'] if span[2] > 0)
+        deck = substring(axis, a, b)
         parts = edge['parts']
         heights = np.array([p[4] for p in parts] + [parts[-1][8]])
-        for i, j in edge['extension']:
+        half = edge['width'] / 2 + .5
+        patches = edge.get('deckFill', {})
+        for i, j in sorted(set(edge.get('extension', ())) | patches.keys()):
             tile = tiles[i, j]
             name = f'{i}_{j}'
             if name not in updates:
                 raw = read(DATA / 'tiles' / f'{name}.levels.bin')
                 updates[name] = np.frombuffer(raw, '<u2').copy().reshape(-1, m.n, m.n)
-            idx = next(k for k, st in enumerate(tile['structures']) if st['level'] == edge['level'])
+            idx = next(k for k, st in enumerate(tile['structures']) if st['level'] == level)
             grid = updates[name][idx]
             y, x = np.indices(grid.shape)
             points = s.points(tile['box'][0] + x * m.step, tile['box'][1] + y * m.step)
-            mask = (grid == 0) & (s.distance(points, axis) < edge['width'] / 2 + 0.5 + 2 * m.step)
+            # Only the new footprint and its interpolation neighbours need
+            # samples. A parallel ramp may share the same level number.
+            if (i, j) in patches:
+                mask = (grid == 0) & s.dwithin(points, patches[i, j], 2 * m.step)
+            else:
+                mask = (grid == 0) & (s.distance(points, deck) < half + 2 * m.step)
             distance = s.line_locate_point(axis, points[mask])
             grid[mask] = np.rint(np.interp(distance, np.linspace(0, axis.length, len(heights)), heights) - 10000)
     return updates
@@ -136,18 +147,19 @@ def passages(m, tiles, roads, lidar, photo, folder):
 
 
 def tunnel_floor(m, tiles, level, x, y):
-    """Sample each station in its owning tile, looking up the layer by level."""
+    """Sample the owning tile and bore of each station along a tunnel."""
     from scipy.ndimage import map_coordinates
 
     result = np.full(len(x), np.nan)
     groups = defaultdict(list)
+    levels = np.broadcast_to(level, (len(x),))
     for k, point in enumerate(zip(x, y)):
-        groups[m.tile_of(*point)].append(k)
-    for (i, j), at in groups.items():
+        groups[m.tile_of(*point), levels[k]].append(k)
+    for ((i, j), bore), at in groups.items():
         tile = tiles.get((i, j))
         if not tile:
             continue
-        idx = next((k for k, st in enumerate(tile.get('structures', [])) if st['level'] == level), None)
+        idx = next((k for k, st in enumerate(tile.get('structures', [])) if st['level'] == bore), None)
         if idx is None:
             continue
         grid = np.frombuffer(read(DATA / 'tiles' / f'{i}_{j}.levels.bin'), '<u2').reshape(-1, m.n, m.n)[idx]
@@ -311,21 +323,241 @@ def distribute_cap(tiles, cap, surface=None):
     """Cut the full opening, including the part across a tile boundary."""
     axis = s.LineString([cap['start'], cap['end']])
     footprint = axis.buffer(cap['half'], cap_style='square')
-    cover = axis.buffer(surface['w'] / 2 + .05, cap_style='flat') if surface else None
+    cover = (s.LineString([p[:2] for p in surface['pts']]).buffer(surface['w'] / 2 + .05, cap_style='flat')
+             if surface else None)
     for tile in tiles.values():
         # A pavement can cross a seam outside the tile containing the bore.
         if cover is not None and cover.intersects(s.box(*tile['box'])):
             tile.setdefault('tunnelRoofs', []).append(surface)
-        if not any(st['level'] == cap['level'] for st in tile.get('structures', [])):
+        if not any(st['level'] in (cap['level'], *cap.get('continuations', []), cap.get('deck'))
+                   for st in tile.get('structures', [])):
             continue
         if footprint.intersects(s.box(*tile['box'])):
             tile.setdefault('tunnelCaps', []).append(cap)
 
 
+def bore_path(tunnel, graph, entering):
+    """Trace one bore even if a separate grid was needed near the mouth.
+
+    Negative levels label non-overlapping grids, not connected roads.
+    Change grids only at a unique, aligned continuation of the same width.
+    """
+    a, b = ('u', 'v') if entering else ('v', 'u')
+    pts = tunnel['pts'] if entering else tunnel['pts'][::-1]
+    spans = [(0., tunnel['level'])]
+    end = tunnel[b]
+    seen = {tunnel[a]}
+    while (length := s.LineString(pts).length) < 80 and end not in seen:
+        seen.add(end)
+        onward = [e for e in graph.values() if e[a] == end and e.get('level', 0) < 0]
+        if len(onward) != 1:
+            break
+        edge, = onward
+        more = edge['pts'] if entering else edge['pts'][::-1]
+        if edge['level'] != spans[-1][1]:
+            if (not edge.get('tunnel') or not edge.get('oneway') or edge.get('levels')
+                    or abs(edge['width'] - tunnel['width']) > .5 or np.linalg.norm(np.subtract(more[0], pts[-1])) > .1):
+                break
+            u, v = np.subtract(pts[-1], pts[-2]), np.subtract(more[1], more[0])
+            if u @ v <= .9 * np.linalg.norm(u) * np.linalg.norm(v):
+                break
+            spans.append((length, edge['level']))
+        pts = pts + more[1:]
+        end = edge[b]
+    return pts, spans
+
+
+def straight_opening(path, start, end):
+    """End the straight lining where the bore turns away from the headwall."""
+    # The roof above a parking access can continue beyond a right-angle
+    # turn. Extending the lining that far draws its wall across the exit
+    # and makes the opening depend on a floor sample outside the bore.
+    direction = np.subtract(end, start)
+    length = np.linalg.norm(direction)
+    if length < .1:
+        return end
+    direction = direction / length
+    for a, b in pairwise(path.coords):
+        along = np.subtract(a, start) @ direction
+        if along >= length:
+            break
+        delta = np.subtract(b, a)
+        if along > .1 and delta @ direction < .9 * np.linalg.norm(delta):
+            return list(a)
+    return end
+
+
+def deck_link(m, tiles, roads, link, tunnel, entering):
+    """Continue an elevated approach across a short, ground-tagged joint.
+
+    A pair of bridge and tunnel nodes a few metres apart has neither the
+    space to taper to ground nor necessarily 72 m of independent bore
+    before a merge. Require both the adjoining deck and a matching floor.
+    """
+    from scipy.interpolate import CubicHermiteSpline
+
+    a, b = ('u', 'v') if entering else ('v', 'u')
+    order = 1 if entering else -1
+    length, width = link['axis'].length, tunnel['width']
+    if (not .1 <= length <= 3 or not link.get('oneway') or any(z for _, _, z in link['spans'])
+            or abs(width - link['width']) > .5 or tunnel.get('levels')):
+        return
+    approaches = [e for e in roads if e[b] == link[a]]
+    if len(approaches) != 1:
+        return
+    bridge, = approaches
+    deck = bridge['spans'][-1 if entering else 0][2]
+    if deck <= 0 or abs(bridge['width'] - width) > .5:
+        return
+    path = s.LineString(tunnel['pts'][::order])
+    start, tip = np.array(link['pts'][::order])[[0, -1]]
+    forward = (tip - start) / length
+    approach = bridge['pts'][::order]
+    last = np.subtract(approach[-1], approach[-2])
+    if (path.length < 30 or np.linalg.norm(tip - path.coords[0]) > .05
+            or np.linalg.norm(start - approach[-1]) > .05 or forward @ last < .95 * np.linalg.norm(last)):
+        return
+    stations = np.arange(2, 31)
+    points = s.get_coordinates(s.line_interpolate_point(path, stations))
+    if np.min(np.diff(points, axis=0) @ forward) < .95:
+        return
+
+    # Match the tangent on the short joint to the receiving bore, clear
+    # of the headwall and before the floor blends with the merging lane.
+    parts = link['parts'][::order]
+    lo, hi = (4, 8) if entering else (8, 4)
+    z = parts[-1][hi] / 100
+    slope = (z - parts[0][lo] / 100) / length
+    level = tunnel['level']
+    floor = tunnel_floor(m, tiles, level, *points.T)
+    if not np.isfinite(floor).all() or abs(floor[0] - z) > 1:
+        return
+    interior = (stations >= 18) & (stations < 28)
+    k, offset = np.polyfit(stations[interior], floor[interior], 1)
+    target = offset + 22 * k
+    if (max(abs(slope), abs(k), abs((target - z) / 22)) > .1
+            or np.max(np.abs(floor[interior] - (offset + stations[interior] * k))) > .15):
+        return
+    transition = CubicHermiteSpline([0, 22], [z, target], [slope, k])
+
+    def point(d):
+        if d <= 0:
+            return [*(tip + forward * d), z + slope * d]
+        return [*path.interpolate(d).coords[0], float(transition(d)) if d < 22 else offset + k*d]
+
+    # The short link was a dead end for the surface solver. Keep its
+    # full plane and cover just this joint in the ground height sampler.
+    for part in parts:
+        part[10:12] = [100, 100]
+    link['boreLink'] = True
+    # Keep the first two-metre bore station and its immediate shoulder
+    # on the landing. Otherwise the mesh can drape the parapet into a lane.
+    landing = dict(pts=[point(d) for d in (-length-.7, 0, 2.4)], w=width+.48)
+    mask = s.LineString(landing['pts']).buffer(landing['w']/2, cap_style='flat')
+    for tile in tiles.values():
+        if mask.intersects(s.box(*tile['box'])):
+            tile.setdefault('tunnelLandings', []).append(landing)
+    planes = []
+    for d in range(-2, 31, 2):
+        x, y, h = point(d)
+        p = [round(x, 3), round(y, 3), round(h * 100, 2), 0]
+        u = max(0, (d - 22) / 8)
+        weight = round(100 * (1 - u*u*(3 - 2*u)), 3)
+        if d > -2:
+            planes.append([level, width/2 + .4, *prev, *p, w, weight, 10])
+        prev, w = p, weight
+    end = point(12)
+    return dict(level=level, start=tip.tolist(), end=end[:2], half=width/2 + .45,
+                deck=deck, floor=[z, end[2]]), planes
+
+
+def shared_opening(caps):
+    """Converging lanes can have distinct floor grids but one headwall."""
+    if len(caps) != 2:
+        return caps
+    left, right = caps
+    delta = np.array([np.subtract(c['end'], c['start']) for c in caps])
+    lengths = np.linalg.norm(delta, axis=1)
+    if (delta[0] @ delta[1] < .95 * lengths.prod()
+            or np.max(np.abs(np.subtract(left['floor'], right['floor']))) > .4):
+        return caps
+    axis = delta.sum(axis=0)
+    axis /= np.linalg.norm(axis)
+    normal = axis[::-1] * [1, -1]
+    starts = np.array([c['start'] for c in caps])
+    along, across = starts @ axis, starts @ normal
+    widths = np.array([c['half'] for c in caps])
+    if np.ptp(along) > 1 or not -1.5 < np.ptp(across) - widths.sum() < .05:
+        return caps
+    lo, hi = min(across - widths), max(across + widths)
+    start = min(along)*axis + (lo+hi)/2*normal
+    cap = dict(left, start=start.tolist(), end=(start+min(lengths)*axis).tolist(), half=(hi-lo)/2,
+               floor=np.mean([c['floor'] for c in caps], axis=0).tolist(), merged=True)
+    extra = [right[k] for k in ('level', 'deck') if right[k] != left[k]]
+    if extra:
+        cap['continuations'] = extra
+    return [cap]
+
+
+def common_floor(links):
+    """Share both approach grades across a single converging roadway.
+
+    Two lanes meeting at one tunnel node can have separate height grids.
+    In their overlap the level tracker can select either grid. Blend the
+    same two sets of planes on both, only for a verified common opening
+    with matching heights throughout the graded section.
+    """
+    caps = shared_opening([cap for cap, _ in links])
+    if len(links) != 2 or len(caps) != 1:
+        return caps, []
+    (a, left), (b, right) = links
+    if a['level'] == b['level'] or len(left) != len(right):
+        return caps, []
+    if any(abs(p[i] - q[i]) > 40 for p, q in zip(left, right) for i in (4, 8)):
+        return caps, []
+    return caps, [[a['level'], *p[1:]] for p in right] + [[b['level'], *p[1:]] for p in left]
+
+
+def headwall_profile(cap, ground, photo):
+    """Measure the bank held above a deck-to-tunnel entrance.
+
+    The short link still carries traffic at ground level. Lifting that
+    grid to the crest would put the hill across the approach. Instead
+    give the exterior shell heights relative to its graded floor.
+    """
+    start = np.asarray(cap['start'])
+    span = np.subtract(cap['end'], start)
+    length = np.linalg.norm(span)
+    if length < 7 or cap['half'] > 11:
+        return
+    axis = span / length
+    # Compare the exposed lane to the top of the cut. A crossing road,
+    # an open median or an isolated canopy cannot substantiate the bank.
+    d = np.arange(1., 7.)
+    offsets = np.linspace(-cap['half'], cap['half'], 29)
+    face = start + offsets[:, None] * axis[::-1]*[1, -1]
+    lane = photo(*(face-axis).T)
+    sites = face[None] + d[:, None, None]*axis
+    x, y = sites.reshape(-1, 2).T
+    roof = ground(x, y).reshape(sites.shape[:2])
+    visible = photo(x, y).reshape(roof.shape)
+    entry, end = cap['floor']
+    rise = roof - (entry + (end-entry)*d[:, None]/length)
+    profile = np.median(rise, axis=1)
+    if ((abs(lane-entry) < .6).mean() < .8 or not (rise > 5.5).all()
+            or np.ptp(rise, axis=1).max() > 1.5 or profile[-1] - profile[0] < 1.
+            or not (np.diff(profile) >= -.15).all()
+            or not (abs(visible - roof) < 2.5).all()
+            or not (abs(visible[[0, -1]] - roof[[0, -1]]) < 1.).all()):
+        return
+    return np.maximum.accumulate(profile).round(3).tolist()
+
+
 def portals(m, tiles, roads, graph, region, photo, ground=None):
     """Trace inwards from a surface-to-tunnel node to a supported floor."""
-    from terrain_edges import portal_face, portal_planes, portal_roof
+    from terrain_edges import PORTAL_BLEND_END, portal_face, portal_planes, portal_roof
 
+    joints = defaultdict(list)
     for tunnel in graph.values():
         level = tunnel.get('level', 0)
         if level >= 0 or not tunnel.get('tunnel') or not tunnel['oneway']:
@@ -337,36 +569,37 @@ def portals(m, tiles, roads, graph, region, photo, ground=None):
             if not incoming:
                 continue
             main = max(incoming, key=lambda e: e['width'])
+            if not region.covers(s.Point(tunnel['pts'][0 if entering else -1])):
+                continue
             if main['axis'].length < main['width']:
+                joint = len(incoming) == 1 and deck_link(m, tiles, roads, main, tunnel, entering)
+                if joint:
+                    cap, planes = joint
+                    joints[entering, tunnel[b]].append((cap, planes))
+                    yield from planes
                 continue
-            pts = tunnel['pts'] if entering else tunnel['pts'][::-1]
-            if not region.covers(s.Point(pts[0])):
-                continue
-            end = tunnel[b]
-            seen = {node}
-            while s.LineString(pts).length < 80 and end not in seen:
-                seen.add(end)
-                onward = [e for e in graph.values() if e[a] == end and e.get('level') == level]
-                if len(onward) != 1:
-                    break
-                (edge,) = onward
-                pts = pts + (edge['pts'][1:] if entering else edge['pts'][-2::-1])
-                end = edge[b]
+            pts, spans = bore_path(tunnel, graph, entering)
+            path = s.LineString(pts)
             i, j = m.tile_of(*pts[0])
             tile = tiles[i, j]
             idx = next((k for k, st in enumerate(tile.get('structures', [])) if st['level'] == level), None)
-            if idx is None or s.LineString(pts).length < 80:
+            if idx is None or path.length < PORTAL_BLEND_END:
                 continue
 
             def floor(x, y):
-                return tunnel_floor(m, tiles, level, x, y)
+                if len(spans) == 1:
+                    return tunnel_floor(m, tiles, level, x, y)
+                d = s.line_locate_point(path, s.points(x, y))
+                starts, ids = zip(*spans)
+                levels = np.array(ids)[np.searchsorted(starts, d, side='right') - 1]
+                return tunnel_floor(m, tiles, levels, x, y)
 
             grade = main['parts'][-1 if entering else 0]
             landing = main['spans'][-1 if entering else 0][2]
             try:
                 planes = list(
                     portal_planes(
-                        grade, entering, s.LineString(pts), floor, width=tunnel['width'], slip=len(incoming) > 1
+                        grade, entering, path, floor, width=tunnel['width'], slip=len(incoming) > 1
                     )
                 )
                 # A tunnel can open straight onto a flyover. Its receiving
@@ -382,14 +615,32 @@ def portals(m, tiles, roads, graph, region, photo, ground=None):
                 # exit. Cut only the opening above its floor, leaving
                 # the lower road and the surveyed hillside intact.
                 start = pts[0]
-                cap_end = list(s.LineString(pts).interpolate(14).coords[0])
+                cap_end = list(path.interpolate(14).coords[0])
             else:
                 cap_end = roof[1][6:8]
                 if ground is not None:
                     roof_shoulders(roof[-1], ground)
                 yield from roof
+            cap_end = straight_opening(path, start, cap_end)
             cap = dict(level=level, start=start, end=cap_end, half=tunnel['width'] / 2 + 0.65)
-            surface = roof_surface(cap, roof[1], ground, photo) if not landing and ground is not None else None
+            if landing:
+                # The bridge's outside lane and the tunnel centreline
+                # can lie in different tiles. Share the opening with both.
+                cap['deck'] = landing
+            distance = path.project(s.Point(cap_end))
+            # Share the road's centre elevations with the lining and the
+            # exposed apron. The outside corners of the opening can be
+            # beyond the valid floor grid, especially at a change of level.
+            stations = [(path.project(s.Point(p[6:8])), p[8]/100) for p in planes if p[0] < 0]
+            cap['floor'] = np.interp([path.project(s.Point(start)), distance], *zip(*stations)).tolist()
+            onward = sorted({grid for d, grid in spans if d < distance and grid != level})
+            if onward:
+                cap['continuations'] = onward
+            # A bend stops the straight lining. The survey above it still
+            # spans the full roof, including the street behind the turn.
+            surface = None
+            if not landing and ground is not None:
+                surface = roof_surface(dict(cap, end=roof[1][6:8]), roof[1], ground, photo)
             distribute_cap(tiles, cap, surface)
             for e in incoming:
                 # The surface solver normally fades a dead end over 15 m.
@@ -403,22 +654,44 @@ def portals(m, tiles, roads, graph, region, photo, ground=None):
             for p in planes:
                 if p[0]:
                     p[0] = level
-                    # A dedicated bore grid already separates the roof.
-                    # Its first cells can be metres below the receiving deck.
-                    if landing:
-                        p[12] = 10
+                    if len(spans) > 1:
+                        # Share the grade at a grid joint. Keep the rest of
+                        # the fit off unrelated sections of the other grid.
+                        start = path.project(s.Point(p[2:4]))
+                        stop = path.project(s.Point(p[6:8]))
+                        for (a0, grid), (b0, _) in zip(spans, [*spans[1:], (path.length, 0)]):
+                            if a0 <= stop + 1 and b0 >= start - 1:
+                                yield [grid, *p[1:]]
+                        continue
                 else:
                     p[0] = landing
                     # Allow for the lattice interpolating up the headwall.
                     # Keep the surface plane out of the surveyed roof.
                     p[12] = 10 if landing else 4.5
                 yield p
+    for links in joints.values():
+        caps, shared = common_floor(links)
+        yield from shared
+        for cap in caps:
+            if ground is not None and photo is not None:
+                crest = headwall_profile(cap, ground, photo)
+                if crest:
+                    cap['crest'] = crest
+            distribute_cap(tiles, cap)
 
 
-def tram_links(m, tiles, lidar):
-    """Match paired rail ends to a single tunnel across adjacent tiles."""
+def tram_links(m, tiles, lidar, photo):
+    """Reconnect exposed tram ends to a bore inside one tile or across a seam."""
+    from functools import cache
+
     from terrain_edges import tram_cutting, tram_underpass
+    from terrain_tram_passages import link_single_bore
 
+    @cache
+    def services():
+        return json.loads(read(DATA / 'lines.json'))['lines']
+
+    link_single_bore(m, tiles, lidar, photo, tunnel_floor, services)
     ends = {}
     for key, t in tiles.items():
         for k, slab in enumerate(t.get('structures', [])):
@@ -447,9 +720,8 @@ def tram_links(m, tiles, lidar):
             first, second = tiles[i, j], tiles[other]
             for t in (first, second):
                 t.setdefault('deckRails', [])
-            services = json.loads(read(DATA / 'lines.json'))['lines']
             try:
-                tram_underpass(first, second, services, lidar, invert)
+                tram_underpass(first, second, services(), lidar, invert)
             except ValueError as exc:
                 print('Unsupported rail connection', exc)
                 continue
@@ -569,7 +841,9 @@ def garage_ramps(tiles, region, photo):
                     'slots': slots,
                 }
                 for slot in slots:
-                    t.setdefault('terraces', []).append({'label': slot['label'], 'polys': slot['polys']})
+                    t.setdefault('terraces', []).append({
+                        'label': slot['label'], 'polys': slot['polys'], 'surveyedCut': True,
+                    })
                     shape = polygons(slot['polys'])
                     for key in ('road', 'pavement', 'pavement_asphalt'):
                         surface = polygons(t['roads'].get(key, []))

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { concreteMap, sandstoneMap } from './wallTextures.ts';
+import { concreteMap, masonryMap, sandstoneMap } from './wallTextures.ts';
 import { LAID_PATTERNS } from './laying.ts';
 import { RIVER_MIRROR, RIVER_MODEL_LAYER } from './mirror.ts';
 import { tunnelFinish, isTunnelFinish } from './tunnelFinish.ts';
@@ -32,6 +32,7 @@ export interface GroundLayer {
   outsideTunnel?: number; // visible indices when seen from inside a road tunnel
   topOnly?: boolean;
   tunnel?: boolean;
+  walkLining?: boolean; // solid floor, walls and soffit of a pedestrian passage
   tunnelFinish?: 'wall' | 'soffit';
   level?: number;
   base?: boolean; // the plain ground under everything (see `photo`)
@@ -83,6 +84,7 @@ groundDepthView(false);
 const tunnelRanges = new Map<THREE.BufferGeometry, number>();
 const coarseDepth = new Set<THREE.Mesh>();
 const streetDepth = new Set<THREE.Mesh>();
+const walkLinings = new Map<THREE.Mesh, number>();
 let insideTunnel = false, fromStreet = false;
 export function tunnelDepthMesh(mesh: THREE.Mesh) {
   coarseDepth.add(mesh);
@@ -95,8 +97,10 @@ export function tunnelDepthMesh(mesh: THREE.Mesh) {
 // view from above and has no steps: it lay as a slope across an underpass's mouth,
 // and the tunnel behind the opening in the wall there was a hole to the sky.
 export function tunnelEarthView(inside: boolean, street = inside) {
-  if (street !== fromStreet || inside !== insideTunnel)
+  if (street !== fromStreet || inside !== insideTunnel) {
     for (const m of streetDepth) m.visible = street && !inside;
+    for (const [m, order] of walkLinings) m.renderOrder = street && !inside ? -3002 : order;
+  }
   if (street !== fromStreet) {
     fromStreet = street;
     for (const m of coarseDepth) m.visible = !street;
@@ -226,6 +230,15 @@ export class Surfaces {
         held(mat as THREE.MeshLambertMaterial, m);
       }
       m.renderOrder = l.order;
+      if (l.walkLining) {
+        // Looking into a passage, the lowered, colourless ground depth
+        // can hide the lining without a corresponding surface in front
+        // of it. Draw the solid lining first. Nearer earth still covers
+        // it, and from above it stays behind the normal tunnel mask.
+        walkLinings.set(m, l.order);
+        if (fromStreet && !insideTunnel) m.renderOrder = -3002;
+        g.addEventListener('dispose', () => walkLinings.delete(m));
+      }
       // The ground's layers cover each other in their order, not by depth, and write
       // none. But looking over a wall from above it, the ground at its foot is behind
       // it: the walls' backs go into the depth first, and the layers are tested against
@@ -347,8 +360,9 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   // A bridge deck's slab is solid: drawn with depth, so what's under it is hidden
   // (except round the player, see CUTAWAY), and it casts a shadow.
   if (l.slab) {
-    const base = new THREE.MeshLambertMaterial({ color: streetStone ? '#ffffff' : l.color, side: THREE.DoubleSide });
-    if (streetStone) base.map = sandstoneMap();
+    const map = l.pattern === 'masonry' ? masonryMap() : streetStone ? sandstoneMap() : null;
+    const base = new THREE.MeshLambertMaterial({ color: map ? '#ffffff' : l.color, map, side: THREE.DoubleSide });
+    if (l.pattern === 'masonry') return patterned(base, PATTERN.flat, time, null, { mask: null });
     return patterned(base, PATTERN[l.pattern ?? 'flat'], time, null, { mask: null });
   }
   // What's on a deck is drawn over its slab, only where there is a deck, and hidden
@@ -403,7 +417,8 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   }
   // A ground relief texel covers the whole height of a vertical face,
   // producing dark columns. Use the face normal and its own UVs instead.
-  const map = l.wall ? (l.pattern === 'slabs' ? sandstoneMap() : concreteMap()) : null;
+  const map = !l.wall ? null : l.pattern === 'slabs' ? sandstoneMap() :
+    l.pattern === 'masonry' ? masonryMap() : concreteMap();
   const base = new THREE.MeshLambertMaterial({ color: map ? '#ffffff' : l.color, map, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
   const mat = patterned(base, map ? PATTERN.flat : PATTERN[l.pattern ?? 'flat'], time, l.wall ? null : relief, null, true, photo, false, true,
     raster && l.raster ? { texture: raster, box: l.raster.box } : null, !!l.wall);

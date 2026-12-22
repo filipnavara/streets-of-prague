@@ -23,6 +23,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { PACKED_TERRAIN_FORMAT, unpackGrades, unpackHeights } from '../src/map/terrainPacking.ts';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -105,7 +106,8 @@ function checkArea(area) {
   } catch (e) {
     return fail(area, `index.json can't be read (${e.message})`);
   }
-  if ((index.format ?? 1) !== gameFormat) fail(area, `the map has format ${index.format ?? 1} but the game reads format ${gameFormat} (DATA_FORMAT in src/data.ts)`);
+  const packed = index.format === PACKED_TERRAIN_FORMAT;
+  if (!packed && (index.format ?? 1) !== gameFormat) fail(area, `the map has format ${index.format ?? 1} but the game reads format ${gameFormat} (DATA_FORMAT in src/data.ts)`);
   if (!Array.isArray(index.tiles) || !index.tiles.length) return fail(area, 'index.json lists no tiles');
   const keys = index.tiles.map(([i, j]) => `${i}_${j}`);
   const listed = new Set(keys);
@@ -143,6 +145,7 @@ function checkArea(area) {
     expected.add(`${k}.json`);
     try {
       t = tile(k);
+      if (packed) unpackGrades(t);
       if (t.i !== i || t.j !== j) throw new Error(`it says it is tile ${t.i}_${t.j}`);
       const lacking = LISTS.filter((key) => t[key] === undefined);
       if (lacking.length) throw new Error(`no "${lacking.join('", "')}"`);
@@ -165,6 +168,7 @@ function checkArea(area) {
     };
     if (index.terrain) {
       binary('height.bin', (raw) => {
+        if (packed) raw = new Uint8Array(unpackHeights(raw, index.terrain.n));
         if (raw.length !== lattice * 3) throw new Error(`${raw.length} bytes, expected ${lattice * 3}`);
         if (raw.subarray(0, lattice * 2).every((b) => b === 0)) throw new Error('every height is zero');
       });

@@ -38,7 +38,7 @@ export function terrainGround(overlay, base = 'public/data/praha_now', area = 'p
     // meshGround adds inferred outlines to its tile. Snapshot it first.
     const previous = compareRails && tile.railGradesV2 && sample({ ...structuredClone(tile), railGradesV2: undefined });
     const ground = sample(tile);
-    return { ground, previous, tin, hm, levels, labelAt };
+    return { ground, previous, tin, hm, levels, labelAt, lattice };
   }
   return { dir, index, ref, keyAt, readers };
 }

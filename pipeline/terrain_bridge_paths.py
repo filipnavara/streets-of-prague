@@ -13,6 +13,7 @@ import numpy as np
 import shapely as s
 from road_height_sources import DATA
 from terrain_edges import polygons
+from terrain_footbridges import fit_spans
 from terrain_stair_landings import SAMPLER
 
 PATHS = {'footway', 'cycleway', 'path', 'pedestrian', 'service'}
@@ -332,7 +333,7 @@ def bridge_paths(tiles, region, ground, photo, out):
     proposed = list(offers(tiles, region, ground, photo))
     tips = list(paved_corners(tiles, region, ground, photo))
     if not proposed and not tips:
-        return []
+        return fit_spans(tiles, region, ground, photo, lambda queries: sample_spans(out, queries))
     query = [(way['level'], xy.tolist()) for _, way, _, xy, *_ in proposed]
     query.extend((slab['level'], xy.tolist()) for _, slab, xy, _ in tips)
     records, links = [], []
@@ -366,4 +367,5 @@ def bridge_paths(tiles, region, ground, photo, out):
         slab.setdefault('ramps', []).append(ramp)
         records.append(dict(tile='%d_%d' % key, level=slab['level'], corner=xy[0].tolist(),
                             z=expected[[0, -1]].tolist()))
+    records.extend(fit_spans(tiles, region, ground, photo, lambda queries: sample_spans(out, queries)))
     return records

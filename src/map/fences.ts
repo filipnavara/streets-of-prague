@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { RoadSection } from '../road-grade.ts';
-import type { StepEdge } from '../stepEdges.ts';
+import { followsGuard, type StepEdge } from '../stepEdges.ts';
 import type { Point2 } from './geo.ts';
 import { HEDGE_SEASON } from '../groundSeason.ts';
 import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chainMaterial, chainSection, railingMaterial, railingSection } from './railings.ts';
@@ -11,7 +11,7 @@ import { CHAIN_H, CHAIN_SPAN, CHAIN_VERTS, RAILING_SECTION, RAILING_VERTS, chain
 
 // `look`: a fence's texture row (else by place, fenceLook), a railing's paint (railings.ts).
 // `level`: a crash barrier along a bridge's or a tunnel's carriageway, on its level (pipeline/barrier_levels.py).
-export interface FenceTile { onRoad?: (x: number, y: number) => boolean; fences?: { kind: string; h?: number; s?: number; look?: number; level?: number; pts: Point2[] }[] }
+export interface FenceTile { onRoad?: (x: number, y: number) => boolean; fences?: { kind: string; h?: number; s?: number; look?: number; level?: number; quay?: boolean; pts: Point2[] }[] }
 
 export const FENCE_H = 1.2; // m: a fence no one tagged a height on
 export const HEDGE_H = 1.5;
@@ -143,6 +143,7 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
     chain: { pos: [] as number[], nor: [] as number[], uv: [] as number[] },
   };
   const sections: number[] = [];
+  const fitted: Point2[][] = [];
   for (const line of data.fences ?? []) {
     // On its deck (Liberecká's central barrier over Davídkova), else on the ground.
     const deck = line.level ? levels?.(line.level) : undefined;
@@ -168,6 +169,7 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
           const z1 = z(x1, y1), z2 = z(x2, y2);
           // A railing cannot run vertically over the end of a retaining wall.
           if (Math.abs(z2-z1) > .7*len/n) continue;
+          if (line.quay && !chain && !line.level) fitted.push([[x1,y1], [x2,y2]]);
           sections.push(x1, y1, x2, y2, (z1 + z2) / 2, h, chain ? 4 : 3, m.pos.length / 3);
           if (chain) chainSection(m, x1, y1, z1, x2, y2, z2, along + len * s / n);
           else railingSection(m, x1, y1, z1, x2, y2, z2, h, line.look ?? 0);
@@ -305,6 +307,9 @@ export function fenceArrays(data: FenceTile, ground: (x: number, y: number) => n
   // Permanent landing rails share the metalwork mesh. The step already
   // stops the player, so these get no breakable fence section.
   for (const e of edges) if (e.railing) {
+    // Measured ironwork already follows the coping. Only fill the
+    // remaining landing edges, including any skipped vertical sections.
+    if (fitted.length && followsGuard(fitted, (e.a[0]+e.b[0])/2, (e.a[1]+e.b[1])/2, e.nx, e.ny)) continue;
     const dx = .1*e.nx, dy = .1*e.ny;
     railingSection(out.railing, e.a[0]+dx, e.a[1]+dy, e.ha, e.b[0]+dx, e.b[1]+dy, e.hb, 1.05, 1);
   }

@@ -103,6 +103,22 @@ test('an uphill parallel street keeps its own surface outside the fitted lane', 
   assert.ok(sample(.5, 3) > 20 && sample(.5, 3) < 25);
 });
 
+test('a parallel street still protects the outer bank across a grade cell boundary', () => {
+  for (const sign of [-1, 1]) {
+    const at = (centre, guarded) => {
+      const gap = 1 / 32;
+      const lane = sign * (centre + 3.25), guard = sign * (centre - 4 - gap);
+      const grades = [[0, 1, 0, lane, 12000, 0, 1, lane, 12000, 0, 100, 100]];
+      if (guarded) grades.push([0, 1, 0, guard, 0, 0, 1, guard, 0, 0, -1, -1]);
+      return withMagistrala(() => 25, grades, 0, 100)(.5, sign * (centre + gap));
+    };
+    // The guard's ordinary shoulder stops just short of the 8 m boundary.
+    // Its contribution must match the same layout entirely within one cell.
+    assert.ok(at(8, true) > at(8, false));
+    assert.equal(at(8, true), at(12.5, true));
+  }
+});
+
 test('a hillside road keeps its crossfall to the kerb on both sides', () => {
   const raw = (x, y) => 20 + Math.max(0, Math.abs(y) - 2) * 2;
   const fitted = withMagistrala(raw, [[0, 2.12, 0, 0, 12000, -40, 1, 0, 12000, -40, 100, 100]], 0, 100);
@@ -161,6 +177,22 @@ test('a footpath under a deck stays open without a second carriageway', () => {
     assert.equal(read(.05, 0), 14);
     assert.equal(read(3, 0), 14);
     assert.ok(read(2, 1.5) > 18); // road at the same slab, outside the lower path
+  }
+});
+
+test('a remote slab or the tile clip cannot change the floor of a through lane', () => {
+  const street = [0, 5, -12, 0, 19400, 0, 12, 0, 19400, 0, 100, 100];
+  const approach = [0, 5, 0, -12, 20000, 0, 0, -2, 20000, 0, 100, 100];
+  const distant = [[[[41, 41], [41, 45], [45, 45], [45, 41]]]];
+  for (const deckFootprints of [undefined, [], distant]) {
+    const fit = { roadGrades: [street, approach], portals: [], ramps: [], deckFootprints };
+    const read = fittedHeight(() => 14.1, fit, 180);
+    for (const x of [-.001, .001]) assert.equal(read(x, 0), 14);
+    // The projected end may also be lower. A coarse ground return in
+    // the valley is not evidence that the high road should dip into it.
+    const over = { ...fit, roadGrades: [street, [0, 5, 0, -12, 18800, 0, 0, -3, 18800, 0, 100, 100]] };
+    const high = fittedHeight(() => 8, over, 180);
+    for (const x of [-.001, .001]) assert.equal(high(x, 0), 14);
   }
 });
 
@@ -266,4 +298,15 @@ test('a surveyed approach stops above the verified lower walk without shortening
   assert.equal(lower(15, 0), 194);
   assert.equal(withMagistrala(() => 199.6, bounded, 0, 0)(15, 0), 200);
   assert.equal(withMagistrala(() => 194, [part], 0, 0)(15, 0), 200);
+});
+
+test('a parallel street ends on its own side of a surveyed cutting', () => {
+  const part = [0, 5, 0, 0, 19500, 0, 16, 0, 19500, 0, null, null, null, false, false, 1, [4, null]];
+  const h = withMagistrala(() => 10, [part], 0, 180);
+  assert.equal(h(8, 4), 15);
+  assert.equal(h(8, -3), 15);
+  assert.equal(h(8, -3.5), 12.5);
+  assert.equal(h(8, -4), 10);
+  assert.equal(h(8, -5), 10);
+  assert.equal(withMagistrala(() => 10, [part.slice(0, 10)], 0, 180)(8, -5), 15);
 });

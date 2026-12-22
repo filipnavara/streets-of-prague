@@ -32,6 +32,7 @@ export interface RawStreetEdge {
   // On a bridge as wide as the streets it carries on from: [x, y, right kerb, left kerb]
   // at its two ends (pipeline/kerbs.py, bridge_ends; ground.ts draws it). Mostly absent.
   deck?: [number, number, number, number][];
+  deckMargin?: number; // measured clear half-width on a raised street shared by walkers
 }
 
 export type ParkingOrientation = 'parallel' | 'diagonal' | 'perpendicular' | 'no';

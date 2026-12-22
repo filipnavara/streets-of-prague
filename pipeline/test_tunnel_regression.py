@@ -29,6 +29,21 @@ def fixture():
     return c, tiles, boxes, decks, ground
 
 
+def exported_grids():
+    """Use the same frozen grids for the Python probes and the runtime decoder."""
+    c, tiles, boxes, decks, ground = fixture()
+    levels, shallow = [], []
+    with patch.object(structures, 'ipr_decks', return_value=decks):
+        result = structures.build(copy.deepcopy(c['ways']), [], [], ground, c['meta']['crs'],
+                                  tiles, c['N'], c['meta']['tile'], c['step'], c['gx0'], c['gy0'],
+                                  boxes, way_levels=levels, shallow_out=shallow)
+    if shallow:
+        raise AssertionError(f'Unexpected shallow ways: {shallow}')
+    if any('id' not in w for w in levels):
+        raise AssertionError("each way's level says which way it is")
+    return c, boxes, result
+
+
 class TunnelRegressionTests(unittest.TestCase):
     def test_real_mixed_component_retains_tunnel_depth_with_unknown_portal(self):
         c,_,_,decks,ground = fixture(); ways=copy.deepcopy(c['ways'])
@@ -57,13 +72,7 @@ class TunnelRegressionTests(unittest.TestCase):
         self.assertEqual({w['id'] for w in ways}-{w['id'] for w in left},{tunnel})
 
     def test_exported_tunnel_and_bridge_grids_preserve_runtime_support(self):
-        c,tiles,boxes,decks,ground=fixture()
-        with patch.object(structures,'ipr_decks',return_value=decks):
-            levels,shallow=[],[]
-            result=structures.build(copy.deepcopy(c['ways']),[],[],ground,c['meta']['crs'],tiles,c['N'],
-                                    c['meta']['tile'],c['step'],c['gx0'],c['gy0'],boxes,way_levels=levels,shallow_out=shallow)
-        self.assertEqual(shallow,[])
-        self.assertTrue(all('id' in w for w in levels), "each way's level says which way it is")
+        c, boxes, result = exported_grids()
         for fraction,kind,want in [(.8,'tunnel',199.4),(.95,'bridge',204.06058465)]:
             p=next(p for p in c['probes'] if p['fraction']==fraction);x,y=p['x'],p['y']
             i=int(np.floor((x-c['gx0'])/c['meta']['tile']));j=int(np.floor((y-c['gy0'])/c['meta']['tile']))
@@ -79,13 +88,7 @@ class TunnelRegressionTests(unittest.TestCase):
 
 if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='--runtime-payload':
-        c,tiles,boxes,decks,ground=fixture()
-        with patch.object(structures,'ipr_decks',return_value=decks):
-            levels,shallow=[],[]
-            result=structures.build(copy.deepcopy(c['ways']),[],[],ground,c['meta']['crs'],tiles,c['N'],
-                                    c['meta']['tile'],c['step'],c['gx0'],c['gy0'],boxes,way_levels=levels,shallow_out=shallow)
-        self.assertEqual(shallow,[])
-        self.assertTrue(all('id' in w for w in levels), "each way's level says which way it is")
+        c, boxes, result = exported_grids()
         rows=[]
         for key,levels in result.items():
             raw=b''.join(np.clip(np.round((np.nan_to_num(h,nan=100)-100)*100),0,65535).astype('<u2').tobytes()

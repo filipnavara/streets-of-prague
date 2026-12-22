@@ -171,6 +171,38 @@ for (const [what, over] of [
   assert.equal(zebras(crossing, edges, open, box).length, 10, 'do not extend down a side street');
 }
 
+// A staggered crossing turns on the refuge. The four measured kerbs
+// belong to the same crossing even when the tile cut misses the footway.
+{
+  const path = [[[-8, 0], [0, 0], [0, 2], [8, 2]]];
+  const edges = [{ pts: [[0, -15], [0, 15]], width: 15, hw: 'primary' }];
+  const survey = { skip: [0], legs: [
+    [[-8, 0], [-2, 0], [0, 1], 'primary'], [[2, 2], [8, 2], [0, 1], 'primary'],
+  ] };
+  const rect = (a, b, low, high) => [[[a, low], [b, low], [b, high], [a, high]]];
+  const road = (low, high) => [rect(-8, -2, low, high), rect(2, 8, low, high)];
+  const ends = [];
+  const bars = zebras(path, edges, road(-9, 9), [-10, -9, 10, 9], ends, undefined, survey);
+  assert.equal(bars.length, 10);
+  assert.ok(bars.every((bar) => bar.every(([x]) => Math.abs(x) > 2)));
+  assert.deepEqual(ends.map((e) => e.at).sort((a, b) => a[0] - b[0]), [[-8, 0], [-2, 0], [2, 2], [8, 2]]);
+  const split = [];
+  const pieces = [
+    ...zebras([], [], road(-9, -.75), [-10, -9, 10, -.75], split, undefined, { ...survey, skip: [] }),
+    ...zebras(path, edges, road(-.75, 9), [-10, -.75, 10, 9], split, undefined, survey),
+  ];
+  assert.deepEqual(split, ends);
+  for (const [[x, y], [, z]] of bars) {
+    const parts = pieces.filter(([[px]]) => px === x);
+    const length = parts.reduce((sum, [[, a], [, b]]) => sum + b - a, 0);
+    assert.ok(Math.abs(length - (z - y)) < 1e-6, 'same stripe spacing and length across tile cuts');
+  }
+  const corner = [[[-8, -2], [-2, -2], [-2, 0], [-5, 2], [-8, 2]]];
+  const cut = zebras([], [], [corner], [-10, -9, 10, 9], [], undefined, { skip: [], legs: [survey.legs[0]] });
+  assert.equal(cut.length, 5);
+  for (const bar of cut) for (const [x, y] of bar) assert.ok(x <= -2 - 1.5 * Math.max(0, y) + 1e-6);
+}
+
 // Inferred paint needs both the graph and asphalt under the strokes.
 {
   const box = [-60, -60, 60, 60];

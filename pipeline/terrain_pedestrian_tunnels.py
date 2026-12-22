@@ -75,11 +75,13 @@ def touched(m, tiles, footprint):
                 yield (i, j), tile
 
 
-def fit_landings(m, tiles, region, ground, photo, out, *, walk=None):
-    if walk is None:
-        walk = {w['id']: w for tile in tiles.values() for w in tile['walk']}
+def fit_landings(m, tiles, region, ground, photo, out, *, walk=None, links=None):
+    if links is None:
+        if walk is None:
+            walk = {w['id']: w for tile in tiles.values() for w in tile['walk']}
+        links = open_links(walk)
     updates = defaultdict(list)
-    for way, level, line, arms, half in open_links(walk):
+    for way, level, line, arms, half in links:
         key = m.tile_of(*line.centroid.coords[0])
         tile = tiles.get(key)
         if not tile or not s.box(*tile['box']).contains(line.buffer(.5)):
@@ -140,4 +142,103 @@ def fit_landings(m, tiles, region, ground, photo, out, *, walk=None):
                 updates[where].append(way['id'])
             tile.setdefault('tunnelLandings', []).append(dict(
                 w=2*half, feather=.5, pts=[[*middle[0], h], [*middle[-1], h]]))
+    return updates
+
+
+def short_passage(arms):
+    # Inspect the complete covered ways. A partial correction at the
+    # entrance would push the false descent farther into the passage.
+    return all(arm.length <= 60 and arm.is_simple for arm in arms)
+
+
+def canopy_profile(level, arms, h, ground, photo, out):
+    """Distinguish a roof over level pavement from a buried crossing."""
+    probes = []
+    for arm in arms:
+        pts = s.get_coordinates(arm.interpolate(np.linspace(0, arm.length, 1 + int(np.ceil(arm.length)))))
+        bare = ground(*pts.T)
+        cover = photo(*pts.T) - bare
+        if not (np.max(abs(bare-h)) < .25 and np.mean((cover > 2) & (cover < 5)) >= .55):
+            return
+        probes.extend(pts.tolist())
+    contact = np.array(deck_contacts(out, [[p, p, level] for p in probes]), dtype=float)
+    # The walkable ground must already be continuous beneath the roof.
+    # Require evidence of an actual erroneous descent on the tunnel layer.
+    if not (np.max(abs(contact[:, 0]-h)) < .25 and np.isfinite(contact[:, 2]).all()
+            and np.min(contact[:, 2]) < h-.35 and np.max(contact[:, 2]) < h+.25):
+        return
+    return round(h, 4)
+
+
+def canopy_reach(mask, axes, arms, half):
+    """Cover the flared junctions as well as the mapped walk. Do not
+    extend into a neighbouring bore or follow a shared tunnel network."""
+    if any(arm.intersection(mask).length < .6*arm.length for arm in arms):
+        return
+    parts = s.get_parts(mask)
+    occupied = s.union_all([part for part in parts if part.intersects(axes)])
+    if not axes.buffer(4).covers(occupied):
+        return
+    vertices = s.points(s.get_coordinates(occupied))
+    reach = max(half, float(s.distance(vertices, axes).max())) + .72
+    corridor = axes.buffer(reach)
+    # Verify the full edge between vertices, with one half-metre cell diagonal.
+    if not corridor.covers(occupied.buffer(np.hypot(.5, .5))):
+        return
+    if any(part.intersects(corridor) and not part.intersects(axes) for part in parts):
+        return
+    return reach
+
+
+def fit_canopies(m, tiles, region, ground, photo, out, links):
+    """Correct an isolated covered footway without cutting the ground,
+    changing floor selection or moving a road or rail tunnel."""
+    updates = defaultdict(list)
+    for way, level, line, arms, half in links:
+        if not short_passage(arms):
+            continue
+        key = m.tile_of(*line.centroid.coords[0])
+        tile = tiles.get(key)
+        corridor = s.union_all([line, *arms]).buffer(half + .8)
+        if not tile or not s.box(*tile['box']).contains(corridor) or not region.contains(corridor):
+            continue
+        host = next((st for st in tile.get('structures', []) if st['level'] == level), None)
+        if not host or host['kind'] != 'tunnel' or host.get('ramps'):
+            continue
+        roads = polygons(tile['roads'].get('road', []))
+        landing = exposed_landing(line, half, roads, ground, photo)
+        if not landing:
+            continue
+        # A street on top is an underpass, even if its centreline is flat.
+        axes = s.union_all(arms)
+        if (roads.distance(axes) < half or polygons(tile.get('solid', [])).distance(axes) < half
+                or polygons(tile.get('areas', {}).get('water', [])).intersects(corridor)):
+            continue
+        reach = canopy_reach(polygons(host['polys']), axes, arms, half)
+        if reach is None:
+            continue
+        corridor = axes.buffer(reach)
+        if not region.contains(corridor) or not s.box(*tile['box']).contains(corridor):
+            continue
+        if any(len(e['pts']) > 1 and s.LineString(e['pts']).intersects(corridor)
+               for name in ('drive', 'rails') for e in tile.get(name, ())):
+            continue
+        if any(e.get('level') == level and len(e['pts']) > 1 and
+               (path := s.LineString(e['pts'])).intersects(corridor) and
+               not any(path.equals(arm) for arm in arms) for e in tile['walk']):
+            continue
+        _, h = landing
+        z = canopy_profile(level, arms, h, ground, photo, out)
+        if z is None:
+            continue
+        # Include the diagonal of a collision cell past each end. Use
+        # the same height on both arms, including their common corners.
+        ramps = []
+        for arm in arms:
+            xy = s.get_coordinates(s.remove_repeated_points(arm))
+            direction = np.array([xy[0]-xy[1], xy[-1]-xy[-2]])
+            xy[[0, -1]] += reach*direction / np.linalg.norm(direction, axis=1)[:, None]
+            ramps.append(dict(w=round(2*reach, 4), pts=[[*p, z] for p in xy.round(4).tolist()]))
+        host['ramps'] = ramps
+        updates[key].append(way['id'])
     return updates

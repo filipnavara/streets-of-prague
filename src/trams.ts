@@ -39,13 +39,14 @@ interface TramLook {
   sign: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 }
 interface TramCell { v: TramVehicle; x: number; y: number; c: number; s: number }
+interface TramLevel { x: number; y: number; gz?: number; level?: number }
 export interface TramVehicle {
   id: number; kind: string; line: TramLine; s: number; speed: number; dwell: number; halt: number;
   stuck: number; ghost: number; waitFor: TramVehicle | null; blocker: Car | null;
   late: number; // seconds behind: held up on the way, less what it has made up with shorter stops
   spotted: number; forPlayer: boolean;
   held: number; shove: Car[]; look: TramLook | null; pending: number;
-  parts: TramPoint[]; cells?: TramCell[]; levels?: { x: number; y: number; gz?: number }[];
+  parts: TramPoint[]; cells?: TramCell[]; levels?: TramLevel[]; sectionLevels?: TramLevel[];
   rider?: boolean;
   driven?: boolean; // someone is driving it (src/tramdrive.ts): the timetable no longer moves it
   ring?: number; // how many times its driver has rung the bell
@@ -687,15 +688,24 @@ export class Trams {
       if (!show) continue;
       const look = v.look;
       if (!look) continue;
-      // Each third of the tram keeps track of whether it's on a bridge deck or under one.
-      v.levels ||= v.parts.map(() => ({ x: 0, y: 0 }));
-      const levels = v.levels, type = types.get(v.kind)!, path = v.line.path, front = v.s + type.length / 2;
+      // Track level changes for each articulated section. Two sections
+      // can share a collision third but straddle a portal or deck joint.
+      const type = types.get(v.kind)!, path = v.line.path, front = v.s + type.length / 2;
+      if (v.sectionLevels?.length !== type.sections.length) {
+        const sections = v.sectionLevels = type.sections.map(() => ({ x: 0, y: 0 }));
+        // Lamps and collisions still use the three body centres.
+        v.levels = v.parts.map((_, k) => {
+          const d = type.length / 2 - (k - 1) * STEP;
+          const gap = (i: number) => Math.abs(type.sections[i].front + type.sections[i].length / 2 - d);
+          return sections[type.sections.reduce((best, _, i) => gap(i) < gap(best) ? i : best, 0)];
+        });
+      }
+      const levels = v.sectionLevels;
       type.sections.forEach((spec, i) => {
         const m = look.sections[i], c = front - spec.front - spec.length / 2;
         const a = path.at(c + spec.pivot), b = path.at(c - spec.pivot);
         const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
-        const k = Math.max(0, Math.min(2, Math.round((c - v.s) / STEP) + 1));
-        const at = Object.assign(levels[k], { x: cx, y: cy });
+        const at = Object.assign(levels[i], { x: cx, y: cy });
         const hf = height(a.x, a.y, at), hb = height(b.x, b.y, at);
         m.position.set(cx, (hf + hb) / 2, -cy);
         m.rotation.set(0, Math.atan2(a.y - b.y, a.x - b.x), Math.atan2(hf - hb, 2 * spec.pivot), 'YZX');

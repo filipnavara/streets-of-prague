@@ -7,8 +7,8 @@ import { gunzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import proj4 from 'proj4';
 import { meshGround } from './tin-ground.mjs';
-import { withStreetProfile, withMagistrala } from '../src/magistrala.ts';
-import { heightSampler, decodeHeights, pointLabels, terraceAt, flatTerraces, stepLineIndex, lineReach, decodeLevels, withRamps } from '../src/terrain.ts';
+import { withStreetProfile, withDeckProfile } from '../src/magistrala.ts';
+import { heightSampler, decodeHeights, pointLabels, terraceAt, flatTerraces, stepLineIndex, lineReach, decodeLevels } from '../src/terrain.ts';
 import { stepEdges, shortenInto, INTO_TUNNEL } from '../src/stepEdges.ts';
 import { clipLine, onPolygons } from '../src/map/geo.ts';
 import { segDist } from '../src/network.ts';
@@ -49,8 +49,8 @@ for (const k of index.terrain.structures) {
   const rawGround = withBridgeWalk(withStreetProfile(base, t.magistrala, 0, 0, stairs), special, 0, stairs);
   const structures = cycle?.fitted ?? t.structures;
   const decks = structures.map((l, i) => {
-    const deck = withRamps(heightSampler(heights[i], t.box, n, step), l.ramps, 0);
-    return { ...l, on: onPolygons(l.polys), height: t.roadGrades ? withMagistrala(deck, t.magistrala, l.level, 0) : deck };
+    const deck = heightSampler(heights[i], t.box, n, step);
+    return { ...l, on: onPolygons(l.polys), height: withDeckProfile(deck, l.ramps, t.roadGrades ? t.magistrala : undefined, l.level, 0) };
   });
   const landings = opts.baseline || special ? [] : pathLandings(t.pathBridges, decks, t.terraces ?? [], rawGround, t.box, 0);
   const ground = withLandings(rawGround, landings, stairs);
