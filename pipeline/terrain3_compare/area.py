@@ -76,14 +76,31 @@ def square(job):
 
 def undrawn(r):
     """The routes the build lists as not drawn (service track in a tunnel, a hall or a covered
-    yard): not scored, but listed with their metres (build.status)."""
-    return {w for v in getattr(r, "status", {}).values() if v["status"] == "not drawn" for w in v["sources"]}
+    yard): not scored, but listed with their metres (build.status). Those drawn but in part
+    (owner, 23 December: E4) are not among them: see `parts_undrawn`."""
+    return {w for v in getattr(r, "status", {}).values() if v["status"] == "not drawn" and "pieces" not in v for w in v["sources"]}
+
+
+ASIDE = 1.5  # m from what of a route is not drawn that a fault of it is that part's
+
+
+def parts_undrawn(r):
+    """{route: what of it is not drawn} of the routes drawn but in part (`build.status`)."""
+    out = {}
+    for v in getattr(r, "status", {}).values():
+        if v["status"] == "not drawn" and "pieces" in v:
+            g = shapely.union_all([shapely.LineString(np.asarray(p)[:, :2]) for p in v["pieces"] if len(p) > 1])
+            for w in v["sources"]:
+                out[w] = shapely.union_all([out[w], g]) if w in out else g
+    return out
 
 
 def scored(found, r):
-    """The checker's faults but those on routes the build does not draw (`undrawn`)."""
-    gone = undrawn(r)
-    return [p for p in found if p.route.split("#")[0] not in gone]
+    """The checker's faults but those on routes the build does not draw (`undrawn`), or on the
+    part of a route it does not draw (`parts_undrawn`): only the part drawn is judged."""
+    gone, part = undrawn(r), parts_undrawn(r)
+    off = lambda p: p.route.split("#")[0] in part and len(p.at) >= 2 and part[p.route.split("#")[0]].distance(shapely.Point(*p.at[:2])) < ASIDE
+    return [p for p in found if p.route.split("#")[0] not in gone and not off(p)]
 
 
 def kind(route, streets):
@@ -207,6 +224,9 @@ def report(data, output, r, judged, found):
         "problems": [[p.route, kind(p.route, streets), p.check, *[round(float(c), 2) for c in p.at[:3]], value(p), p.detail, p.mesh] for p in found],
         "triangles": int(len(r.mesh.t)),
         "area m2": round(box.area),
+        # (Under each deck: what of its routes is over open space, and what over solid ground:
+        # owner, 23 December, E1.)
+        "under decks": getattr(r, "underdeck", []),
     }
 
 
@@ -251,7 +271,10 @@ def totals(reps):
             length.update(rep["km"])
             for k, v in rep.get("routes", {}).items():
                 routes[k].update(v)
+    decks = [d for rep in reps if rep.get("status") in ("clean", "faults") for d in rep.get("under decks", [])]
     return {"clusters": dict(n), "km": {k: round(v, 3) for k, v in length.items()},
+            **({"under decks": {"decks": len(decks), "bridge m": round(sum(d["bridge m"] for d in decks), 1), "embankment m": round(sum(d["embankment m"] for d in decks), 1),
+                                "all embankment": sum(d["bridge m"] == 0 for d in decks)}} if decks else {}),
             "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0},
             **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {})}
 

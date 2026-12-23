@@ -2794,6 +2794,16 @@ export class TileWorld {
       texture.needsUpdate = true;
       levelMasks.set(mask.level, { texture, box: [x0, y1, x0 + mask.w / RES, y1 - mask.h / RES] });
     }
+    // (A level only the solved ground has, a deck the map's own drawing has as ground: its
+    // mask is where the solved floor is, as `SolvedTile.levels` made it.)
+    if (tile.solved) for (const l of tile.levels) {
+      if (levelMasks.has(l.level)) continue;
+      const texture = new THREE.DataTexture(l.grid.cells, l.grid.w, l.grid.h, THREE.RedFormat, THREE.UnsignedByteType);
+      texture.unpackAlignment = 1;
+      texture.magFilter = texture.minFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      levelMasks.set(l.level, { texture, box: [x0, y1, x0 + l.grid.w / RES, y1 - l.grid.h / RES] });
+    }
     const shade = tile.relief, terrain = this.index.terrain;
     const rails = finishBridgeStone(layers, this.charles, tile.box, tile.source.ground?.underpass?.charlesJoin);
     const surfaces = new Surfaces(layers, { time: this.time, relief: shade ? { texture: shade.texture, box: shade.box, sky: skyTexture ? { texture: skyTexture, box: skyBox } : null } : null, masks: levelMasks, photo: photo ? { texture: photo, box: [x0, y0, x1, y1] } : null });

@@ -20,7 +20,7 @@ MEET = 0.35   # m: two pieces of land that differ by less where they touch are o
 
 
 class Land:
-    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None):
+    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=()):
         """`regions`: polygons; `lines`: surveyed level-zero lines; `over`: where a deck
         hides the ground from above (LiDAR there is invented); `edges`: (points [n, 2],
         heights) of the transport's surfaces; `under`: (deck polygon, underside(xy)): a line
@@ -29,7 +29,12 @@ class Land:
         `patches`: for each region, how high the patch it is a piece of is at points;
         `tubes`: where a covered street has kerbs of its own below the land; `houses`: the
         survey's buildings, where LiDAR has the roof (a subway or a passage through one is
-        under it): never read there, as under a deck."""
+        under it): never read there, as under a deck. `pins`: [(polygon, height(xy))]: where
+        the ground is solid up to a deck (`build.beneath`, owner, 23 December: E1), at the
+        deck's own height, and parted from the land round it by the deck's side."""
+        self.pins = [(g, f) for g, f in pins if not g.is_empty]
+        for g, _ in self.pins:
+            shapely.prepare(g)
         self.regions = regions
         self.tubes = tubes if tubes is not None else shapely.Polygon()
         shapely.prepare(self.tubes)
@@ -67,6 +72,13 @@ class Land:
             return {"xy": None, "z": z}
         index = {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
         rows, cols, vals, want, sig, robust = [], [], [], [], [], []
+        # (Solid up to a deck: at its height, and nothing else is read there.)
+        pinned, pz = np.zeros(len(xy), bool), np.full(len(xy), np.nan)
+        for q, f in self.pins:
+            k = shapely.contains_xy(q, *xy.T) & ~pinned
+            if k.any():
+                pz[k], pinned[k] = f(xy[k]), True
+        pinned &= np.isfinite(pz)
 
         def row(entries, value, sigma, r):
             for c, v in entries:
@@ -78,13 +90,13 @@ class Land:
         ok = np.zeros(0, bool)
         if first:
             ok = shapely.covers(g, shapely.linestrings(np.stack([xy[[a for a, _ in first]], xy[[b for _, b in first]]], 1)))
-        joined = {p for p, o in zip(first, ok) if o}
+        joined = {p for p, o in zip(first, ok) if o and pinned[p[0]] == pinned[p[1]]}
         for a, b, c in pairs:
             if (a, b) in joined:
                 row([(a, 1), (b, -1)], 0, 0.6, False)
                 if (b, c) in joined:
                     row([(a, 1), (b, -2), (c, 1)], 0, 0.08, False)
-        good = ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(self.houses, *xy.T) & (lidar.at(xy, lidar.range) < STEEP)
+        good = ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(self.houses, *xy.T) & (lidar.at(xy, lidar.range) < STEEP) & ~pinned
         if walls is not None and not walls.is_empty:
             clear = good & (shapely.distance(walls, shapely.points(xy)) > CLEAR)
             if clear.any():
@@ -106,18 +118,21 @@ class Land:
             z = patch(xy)
             if np.isfinite(z).any():
                 good = np.zeros(len(xy), bool)
-                for k in np.flatnonzero(np.isfinite(z)):
+                for k in np.flatnonzero(np.isfinite(z) & ~pinned):
                     row([(k, 1)], z[k], 0.12, True)
                 if len(lines):
                     v = patch(lines[:, :2])
                     lines = lines[~(np.abs(v - lines[:, 2]) > 0.5)]
         for k, z in zip(np.flatnonzero(good), lidar.at(xy)[good]):
             row([(k, 1)], z, 0.12, True)
+        for k in np.flatnonzero(pinned):
+            row([(k, 1)], pz[k], 0.02, True)
         tree = cKDTree(xy)
         if len(lines):
             d, k = tree.query(lines[:, :2], distance_upper_bound=1.5)
             for i in np.flatnonzero(np.isfinite(d)):
-                row([(k[i], 1)], lines[i, 2], 0.08 + 0.1 * d[i], True)
+                if not pinned[k[i]]:
+                    row([(k[i], 1)], lines[i, 2], 0.08 + 0.1 * d[i], True)
         if not any(robust):
             return {"xy": xy, "z": None, "tree": tree}
         # (What nothing was measured on, and nothing joins to what was, is as high as that.)
@@ -141,7 +156,7 @@ class Land:
         p, h = edges
         d, k = tree.query(p, distance_upper_bound=1.5) if len(p) else (np.zeros(0), np.zeros(0, int))
         for i in np.flatnonzero(np.isfinite(d)):
-            if abs(z[k[i]] - h[i]) < FLUSH:
+            if abs(z[k[i]] - h[i]) < FLUSH and not pinned[k[i]]:
                 row([(k[i], 1)], h[i], 0.05 + 0.1 * d[i], False)
         weight = np.r_[weight, np.ones(len(want) - len(weight))]
         z, away = solve(weight)

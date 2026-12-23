@@ -170,7 +170,8 @@ def platforms(data, profiles, lidar, window, blind=None):
             out.append(Platform(w["id"], shapely.union_all(parts), tracks, lidar, holes, houses, covered))
             for v in data["ways"]:
                 if v["tags"].get("highway") in DRIVEN and levels(v["tags"]) == (0, 0) and len(v["pts"]) > 1:
-                    left += [(v["id"], why) for why in out[-1].comes_down(shapely.LineString(v["pts"][:, :2]), lidar, houses, street)]
+                    # (Told of the platform, whose ramp it is: the street is drawn.)
+                    left += [(w["id"], f"{why} ({v['id']})") for why in out[-1].comes_down(shapely.LineString(v["pts"][:, :2]), lidar, houses, street)]
     return out, left
 
 
