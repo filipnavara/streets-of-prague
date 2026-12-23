@@ -65,17 +65,25 @@ def usual(over):
 
 
 class Platform:
-    def __init__(self, id, shape, tracks, lidar, wells):
+    def __init__(self, id, shape, tracks, lidar, wells, houses=None, covered=False):
+        """`houses`: where LiDAR has a roof or a deck, not the platform (a survey building,
+        what the survey has over the ground, a covered way): never read there. `covered`: the
+        map has the platform itself under a roof: LiDAR is read nowhere on it."""
         self.name, self.shape, self.tracks = f"platform/{id.split('/')[-1]}", shape, tracks
         x0, y0, x1, y1 = shape.bounds
         x, y = np.meshgrid(np.arange(np.ceil(x0), x1), np.arange(np.ceil(y0), y1))
         p = np.column_stack([x.ravel(), y.ravel()])
-        p = p[shapely.contains_xy(shape.buffer(-0.8).difference(wells), *p.T)]
+        p = p[shapely.contains_xy(shape.buffer(-0.8).difference(wells), *p.T)] if not covered else p[:0]
+        if houses is not None and len(p):
+            p = p[~shapely.intersects_xy(houses, *p.T)]
         seen = usual(lidar.at(p) - self.rail(p)) if len(p) else None
         self.told, self.over, self.ends = seen is not None, USUAL if seen is None else seen, []
 
-    def comes_down(self, line, lidar):
-        """A street that ends at an end of a platform: it ramps down to it there."""
+    def comes_down(self, line, lidar, blind=None, street=None):
+        """A street that ends at an end of a platform: it ramps down to it there. Where LiDAR
+        has a roof or a deck there (`blind`), the street's own solved height (`street(xy)`, NaN
+        where it has none) says how low it is; with none, no ramp: told ([why])."""
+        told = []
         for k, on in ((0, 1.5), (-1, line.length - 1.5)):
             p, box = shapely.Point(line.coords[k]), shapely.get_coordinates(self.shape.minimum_rotated_rectangle)[:4]
             sides = sorted((shapely.LineString([a, b]) for a, b in zip(box, np.roll(box, -1, 0))), key=lambda g: g.length)[:2]
@@ -83,10 +91,20 @@ class Platform:
                 continue
             side = min(sides, key=lambda g: g.distance(p))
             out = shapely.get_coordinates(line.interpolate(on))
-            low = float((lidar.at(out) - self.rail(out))[0])
-            if side.distance(p) < 3 and self.over - low > 0.15:
+            if side.distance(p) >= 3:
+                continue
+            if blind is not None and shapely.intersects_xy(blind, *out.T)[0]:
+                z = street(out)[0] if street is not None else np.nan
+                if not np.isfinite(z):
+                    told.append(f"{self.name}: no ramp down to a street at its end under a roof or a deck, which nothing else tells the height of")
+                    continue
+            else:
+                z = lidar.at(out)[0]
+            low = float(z - self.rail(out)[0])
+            if self.over - low > 0.15:
                 (x0, y0), (x1, y1) = side.coords
                 self.ends.append((np.array([x0, y0]), np.array([y0 - y1, x1 - x0]) / side.length, max(low, -0.1)))
+        return told
 
     def rail(self, xy):
         """The rail beside a point: of two tracks, each at its own edge."""
@@ -115,10 +133,23 @@ def wells(data):
     return shapely.union_all([g for g in found if g is not None])
 
 
-def platforms(data, profiles, lidar, window):
-    """[Platform] beside the railway's tracks, and [(way, why not)]."""
+def platforms(data, profiles, lidar, window, blind=None):
+    """[Platform] beside the railway's tracks, and [(way, why not)]. `blind`: where LiDAR has a
+    roof or a deck (a survey building, what the survey has over the ground, a covered way):
+    never read there (by default the survey's buildings)."""
     rails = [p for p in profiles if p.c.mode == "rail"]
     out, left, holes = [], [], wells(data)
+    houses = blind if blind is not None else shapely.union_all([shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:])) for a in data["areas"] if a["kind"] == "building"])
+    shapely.prepare(houses)
+    streets = [p for p in profiles if p.c.mode == "road"]
+
+    def street(xy):
+        """The solved height of the street nearest to points, within a metre; else NaN."""
+        z, best = np.full(len(xy), np.nan), np.full(len(xy), 1.0)
+        for p in streets:
+            s, _, d = p.c.locate(xy)
+            z, best = np.where(d < best, p.running(s), z), np.minimum(best, d)
+        return z
     for w in data["ways"]:
         t = w["tags"]
         if t.get("railway") != "platform" or not rails or levels(t)[0] < 0 or t.get("bridge", "no") != "no" or any(t.get(k) == "yes" for k in ("tram", "subway", "light_rail", "bus")):
@@ -135,10 +166,11 @@ def platforms(data, profiles, lidar, window):
         g = g.difference(shapely.union_all([p.c.line.buffer(GAP) for p in tracks]))
         parts = [q for q in shapely.get_parts(g) if q.geom_type == "Polygon" and q.area > 12]
         if parts:
-            out.append(Platform(w["id"], shapely.union_all(parts), tracks, lidar, holes))
+            covered = any(t.get(k, "no") != "no" for k in ("covered", "indoor", "tunnel")) or t.get("location") in ("indoor", "underground")
+            out.append(Platform(w["id"], shapely.union_all(parts), tracks, lidar, holes, houses, covered))
             for v in data["ways"]:
                 if v["tags"].get("highway") in DRIVEN and levels(v["tags"]) == (0, 0) and len(v["pts"]) > 1:
-                    out[-1].comes_down(shapely.LineString(v["pts"][:, :2]), lidar)
+                    left += [(v["id"], why) for why in out[-1].comes_down(shapely.LineString(v["pts"][:, :2]), lidar, houses, street)]
     return out, left
 
 
@@ -209,10 +241,11 @@ def rise(w):
     return 0.0, up + sure  # (up or down: what it joins has to say)
 
 
-def cutting(w, lidar, back):
+def cutting(w, lidar, back, blind=None):
     """The piece of an open path that is in a cutting, from the subway it leaves by its first
     point (`back`: its last): (a way of its own with LiDAR's heights, whether that is all of
-    the path), or None. (LiDAR sees it: there is nothing over it.)"""
+    the path), or None. (LiDAR sees it: there is nothing over it. Where LiDAR has a roof or a
+    deck, `blind`, it is no cutting LiDAR can tell: it ends before that, beside it too.)"""
     p = w["pts"][::-1, :2] if back else w["pts"][:, :2]
     line = shapely.LineString(p)
     s = np.r_[np.arange(0, line.length, 1.0), line.length]
@@ -221,15 +254,21 @@ def cutting(w, lidar, back):
     q = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
     u = np.gradient(q, axis=0)
     u = np.column_stack([-u[:, 1], u[:, 0]]) / np.maximum(np.hypot(*u.T), 1e-9)[:, None]
-    z = lidar.at(q)
+    seen = (lambda xy: np.where(shapely.intersects_xy(blind, *xy.T), np.nan, lidar.at(xy))) if blind is not None else lidar.at
+    z = seen(q)
     z[0] = min(z[0], z[1])  # (at the mouth LiDAR may still be on the roof)
     beside = np.arange(0.5, 6.1, 0.5)
-    sides = np.array([[lidar.at(q + side * k * u) for k in beside] for side in (-1, 1)]) - z  # [side, how far, point]
-    top = np.median(sides[:, beside >= 3], axis=1).min(0)
+    sides = np.array([[seen(q + side * k * u) for k in beside] for side in (-1, 1)]) - z  # [side, how far, point]
+    with np.errstate(invalid="ignore"):
+        top = np.median(sides[:, beside >= 3], axis=1).min(0)
+    top = np.where(np.isfinite(top), top, -np.inf)  # (where any of it is unseen: no cutting)
     deep = top > SILL
     if not (top[1:4] > MOST).all() or np.abs(np.diff(z)).max(initial=0, where=np.r_[deep[1:]]) > 0.4:
         return None
     n = int(np.argmin(deep)) if not deep.all() else len(s) - 1
+    unseen = np.flatnonzero(~np.isfinite(z[:n + 1]))
+    if len(unseen):
+        n, deep = unseen[0] - 1, np.zeros(len(deep), bool)  # (it ends where LiDAR is not read)
     if n < 3:
         return None
     half = [beside[np.argmax(v > t / 2)] - 0.25 if (v > t / 2).any() else 3.0 for side in sides for v, t in zip(side[:, 1:n].T, top[1:n])]
@@ -237,7 +276,7 @@ def cutting(w, lidar, back):
     return {"id": f"{w['id']}~cutting", "tags": tags, "pts": np.column_stack([q, z])[:n + 1], "seen": True}, bool(deep.all())
 
 
-def subways(data, tracks, ground, window, lidar=None):
+def subways(data, tracks, ground, window, lidar=None, blind=None):
     """What is one storey down: ([Passage], [(way, why not)]). `tracks`: Profiles of the
     railway; `ground(xy)`: the floor in the open, NaN where there is none."""
     below, open_, left = [], {}, []
@@ -282,7 +321,7 @@ def subways(data, tracks, ground, window, lidar=None):
         for w in {id(w): w for v in open_.values() for w, _ in v if w["tags"]["highway"] in WALKED - {"steps"} and all(w["tags"].get(k, "no") == "no" for k in ("bridge", "tunnel", "covered", "indoor"))}.values():
             for back in (False, True):
                 end = tuple(np.round(w["pts"][-1 if back else 0, :2], 1))
-                piece = cutting(w, lidar, back) if end in ends else None
+                piece = cutting(w, lidar, back, blind) if end in ends else None
                 if piece:
                     below.append(piece[0])
                     if piece[1]:

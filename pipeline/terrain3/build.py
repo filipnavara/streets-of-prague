@@ -131,11 +131,12 @@ def rows_of(found, touch, strips):
     return out
 
 
-def limits_of(found, strips, group, shapes, seen=None, fallback=None):
+def limits_of(found, strips, group, shapes, seen=None, fallback=None, cover=None):
     """[(weights, least, about)]: gradients, and the space each route needs under another.
     `seen(xy)`: how high the ground is from above, or NaN. `fallback(corridor, why)`: a route
     under another that is neither on its level nor a storey under it gets no room limit and
-    is told so; without it, the window is refused."""
+    is told so; without it, the window is refused. `cover` (`Cover`): under a route's cover
+    what is seen from above tells nothing of it; the map does (the nearest street over it)."""
     out = []
     for c, st in zip(found, strips):
         g = GRADE[c.mode]
@@ -164,6 +165,8 @@ def limits_of(found, strips, group, shapes, seen=None, fallback=None):
             p = axis + side * np.column_stack([-u[:, 1], u[:, 0]])
             zl = np.interp(s, low.s, low.rough)
             roof = seen(p) if seen else np.full(len(p), np.nan)
+            if cover is not None:
+                roof[cover.at(low, p)] = np.nan
             by = {}
             for j, up in enumerate(found):
                 if j == i or group[j] == group[i] or group[j] not in over or up.line.distance(low.line) > up.need["sheet"] + 4:
@@ -276,20 +279,31 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     areas = C.Areas(data)
     r.misread = C.misread(data, lidar)
     found, r.ledger = C.routes(data)
-    r.roofs = C.classify(found, data, lidar, areas)
-    over = shapely.union_all([areas.union("deck", 1), areas.union("rail", 1)]).buffer(1.5)
+    match = C.matched(data)  # (which mapped track is on which surveyed axis, one to one)
+    # Where LiDAR has a roof over a corridor: never read there, as a height or to tell by.
+    cover = C.Cover(data, areas, match, lidar)
+    r.roofs = C.classify(found, data, lidar, areas, cover)
+    # Every surface the survey has over the ground (but a building) is a deck: LiDAR has what
+    # is under it, never it, and is not read there, nor to tell anything by. (The roofs
+    # `grounded` has put on the ground's level are in survey buildings: `cover.houses`.)
+    over = shapely.union_all([areas.union("aloft", 1), *(g for (kind, level), gs in areas.by.items() if kind == "rail" and level > 0 for g in gs)]).buffer(1.5)
+    aloft = shapely.union_all([over, C.aloft(data)])
+    # (And under a roof at the ground's level: a covered way, a building passage.)
+    roofs = C.floored(data)
+    blind_ = shapely.union_all([aloft, cover.houses, roofs])
+    shapely.prepare(blind_)
     by_deck = over.buffer(4)
     shapely.prepare(over), shapely.prepare(by_deck)
-    C.hidden(found, lidar, over)
-    match = C.matched(data)  # (which mapped track is on which surveyed axis, one to one)
-    cover = C.Cover(data, areas, match, lidar)  # (where LiDAR has a roof over a corridor: never read there)
-    r.traced = trace(found, data, lidar, over, areas.union("deck", 1), areas.union("road", 0), cover)
+    C.hidden(found, lidar, over, cover)
+    r.traced = trace(found, data, lidar, over, areas.union("aloft", 1), areas.union("road", 0), cover)
     blind = C.observe(found, data, lidar, areas, match, cover)
     # The mapped tracks no surveyed axis is on: service track, and running track off its axis.
     more, ledger, r.absent, lost = C.unsurveyed(found, data, lidar, over, areas, match, cover)
     found += more
     blind += lost
     r.ledger.update(ledger)
+    # (From here on, what tells routes and levels apart never reads LiDAR under a roof.)
+    C.settle(found, cover)
     r.touch = C.touching(found)
     lap("evidence")
     for c in blind:
@@ -297,15 +311,10 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         for w in c.sources:
             r.ledger[w] = said
         on_axis(c, r.ledger, said.replace(": ", f": on {c.id}, ", 1), match)
+    # A blind route, track or street, that no fallback could solve, is refused on its own:
+    # told (`status`, "blind", with its metres; a fault), not drawn, and the window solved
+    # without it. Nothing is dropped without a word.
     r.blind = C.told([c for c in blind if c.status != "not drawn"], out)
-    # A blind route here, that no fallback could solve, refuses its window: nothing is
-    # dropped without a word.
-    for c in blind:
-        if c.mode != "road" and c.status != "not drawn" and c.line.intersects(out):
-            raise Unresolved(f"{c.id}: UNRESOLVED: {c.unknown or 'too few heights on it'}")
-    for w in data["ways"]:
-        if r.ledger.get(w["id"], "").startswith("UNRESOLVED") and "highway" in w["tags"] and shapely.LineString(w["pts"]).intersects(out.buffer(6)):
-            raise Unresolved(f"{w['id']}: {r.ledger[w['id']]}")
     # What each group of corridors on a level covers in plan. Settled before the heights:
     # it says where one route is under another.
     here = [i for i, c in enumerate(found) if c.line.intersects(near)]
@@ -361,6 +370,10 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         p = np.column_stack([x.ravel(), y.ravel()])
         # (Beside a deck LiDAR is on its way down from it.)
         p = p[shapely.contains_xy(piece, *p.T) & ~shapely.contains_xy(by_deck, *p.T)]
+        # (Nor under a roof over any of its streets: LiDAR has the roof there.)
+        for i in here if len(p) else ():
+            if group[i] == g:
+                p = p[~cover.at(found[i], p)]
         clear = shapely.distance(faces.walls, shapely.points(p)) > CLEAR if len(p) else np.zeros(0, bool)
         p = p[clear] if clear.any() else p
         all_ = len(p)
@@ -376,8 +389,8 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         return piece.difference(off)
     window = near.buffer(-MARGIN + 6)  # a little past the output, for its edges
     # (Nor does it see the ground in a slot between two decks.)
-    dark = over.buffer(C.SLOT / 2).buffer(-C.SLOT / 2).union(over)
-    faces = Faces(data, lidar, window, dark)
+    dark = shapely.union_all([over.buffer(C.SLOT / 2).buffer(-C.SLOT / 2), aloft])
+    faces = Faces(data, lidar, window, shapely.union_all([dark, roofs]))
     r.faces = faces  # (read only: the patches and walls, for terrain3/spikes/reach.py)
 
     def share(kinds, level, support, family, whole):
@@ -519,7 +532,7 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         for f in np.unique(b):
             z[a[b == f]] = faces.height(int(f), xy[a[b == f]])
         return z
-    limits, crossings = limits_of(found, strips, group, ground + decks, from_above, C.fall)
+    limits, crossings = limits_of(found, strips, group, ground + decks, from_above, C.fall, cover)
     dropped, hit = set(), set()
     key = lambda a: (a["route"], a.get("over") or a["what"].split(" ")[1])  # (gradient, crossfall, or room under a route)
     while True:
@@ -584,7 +597,7 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
             joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
             joint = [p for p in polygons_of(joint) if p.distance(shape) < 0.02 and p.distance(level) < 0.02]
             decks[n] = (s, shapely.union_all([shape, *joint], grid_size=0.01).intersection(window))
-    r.platforms, r.unwalked = F.platforms(data, r.profiles, lidar, window)
+    r.platforms, r.unwalked = F.platforms(data, r.profiles, lidar, window, blind_)
     raised = shapely.STRtree([p.shape for p in r.platforms])
 
     def on_platform(xy):
@@ -657,10 +670,10 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         for f in {*up.tolist()} - {-1}:
             h[up == f] = r.platforms[f].at(p[up == f])
         edge.append(p), height.append(h)
-    over = shapely.union_all([p for _, p in decks]).buffer(1.5)
+    over = shapely.union_all([shapely.union_all([p for _, p in decks]).buffer(1.5), aloft])  # (all of them, drawn or not)
     land = Land(regions, lidar, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "terrain edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))],
                 over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
-                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES))
+                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), shapely.union_all([cover.houses, roofs]))
     # A mapped path goes on over a wall: there are steps.
     apart, levels_, parts_ = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
 
@@ -680,12 +693,14 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         return z
 
     def open_floor(xy):
-        """The floor in the open, further out than what is built too: a subway may come out there."""
+        """The floor in the open, further out than what is built too: a subway may come out there.
+        (Not LiDAR in a survey building, on or under a deck, or under a roof of any class: it
+        has the roof there. None is known.)"""
         z = floor_at(xy)
         away = ~shapely.contains_xy(window, *xy.T) & (on_platform(xy) < 0)
-        z[away] = lidar.at(xy[away])
+        z[away] = np.where(shapely.intersects_xy(blind_, *xy[away].T), np.nan, lidar.at(xy[away]))
         return z
-    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], open_floor, window, lidar)
+    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], open_floor, window, lidar, blind_)
     r.unwalked += left
     down = {w.id for p in r.walks for w in ([p] if p.steps else p.parts)}
     for w, why in r.unwalked:
@@ -796,9 +811,13 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     r.conflicts, r.short = [], []
 
     def top_of(k, xy):
-        """The highest the ground is seen in a cell, on its own side of any wall."""
+        """The highest the ground is seen in a cell, on its own side of any wall. (Not LiDAR's
+        own in a survey building or under a deck: it has the roof there. Then nothing.)"""
         z = faces.height(int(patch[k]), xy) if patch[k] >= 0 else np.full(len(xy), np.nan)
-        return z.max() if np.isfinite(z).all() else lidar.at(xy).max()
+        if np.isfinite(z).all():
+            return z.max()
+        sky = ~shapely.intersects_xy(blind_, *xy.T) & ~shapely.contains_xy(dark, *xy.T)
+        return lidar.at(xy[sky]).max() if sky.any() else -np.inf
 
     trains = shapely.union_all([p.c.line for p in r.profiles if p.c.mode == "rail"])
     shapely.prepare(trains)

@@ -10,7 +10,7 @@ says for how many metres.
 import numpy as np
 import shapely
 
-from .corridors import APART, CLOSE, SAME, SMEARED, fall, span, way
+from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, fall, span, way
 
 MOUTH = 5                   # m: how much sooner than mapped a tunnel may end in the open
 KNOWN = 12                  # m past a stretch's end in which its height is known
@@ -35,12 +35,29 @@ def embankment(ground, ends):
     return sorted(out)
 
 
+def reachable(k, z, n, ends):
+    """Whether a street can be at height `z` at station `k` of a stretch `n` m long between its
+    ends' heights (None where unknown): no steeper than a street climbs (STEEPEST steps of RISE
+    a metre) from either end, and no more than SAME over the straight way between them (a bore
+    does not climb over its own portals). From the survey and the map alone."""
+    grade = STEEPEST * RISE
+    known = [(at, e) for at, e in ((0, ends[0]), (n, ends[1])) if e is not None]
+    if not known:
+        return False
+    if any(abs(z - e) > grade * abs(k - at) + CLOSE for at, e in known):
+        return False
+    top = np.interp(k, [at for at, _ in known], [e for _, e in known]) if len(known) == 2 else known[0][1]
+    return z <= top + SAME
+
+
 def trace(found, data, lidar, over, decks, paved, cover=None):
     """Sets `rough` and `traced` of the corridors with `gaps` [(from, to, "deck", "covered" or
     "under" a deck)], from their ends inwards. A gap neither end of which is known makes its
     corridor `unknown`, unless the corridor has a height further along: then that is its end,
-    as a fallback (`fall`). `cover`: where LiDAR has a roof and not the way (`Cover`), no
-    height of a stretch's end there. Told: [{route, from, to, ...}]."""
+    as a fallback (`fall`). `cover`: where LiDAR has a roof and not the way (`Cover`), LiDAR
+    tells nothing: no height of a stretch's end, no embankment, nor which edges are the
+    stretch's own or what carries it. There the survey and the map do (`reachable`, the
+    survey's decks, the map's cover). Told: [{route, from, to, ...}]."""
     lines = [l for l in data["lines"] if l["level"] >= 0 and l["kind"] in ("transport edge", "building edge")]
     tree = shapely.STRtree([shapely.LineString(l["pts"][:, :2]) for l in lines])
     if cover is not None:
@@ -51,10 +68,8 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
         for a, b, _ in c.gaps:
             c.traced |= span(c, a, b)
         xy = c.at(c.s)
-        c.sure = ~c.traced & (lidar.at(xy, lidar.range) < SMEARED) & ~shapely.contains_xy(over, *xy.T)
-        if cover is not None:
-            # (Nor under a roof: a survey building, a covered or tunnel way.)
-            c.sure &= ~cover.at(c, xy)
+        # (Nor under a roof: a survey building, a covered or tunnel way, a deck.)
+        c.sure = ~c.traced & ((cover.spread(c, xy) if cover is not None else lidar.at(xy, lidar.range)) < SMEARED) & ~shapely.contains_xy(over, *xy.T)
 
     def beside(c, s):
         """The height of another street that passes this station, where it is known."""
@@ -110,14 +125,17 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
             continue
         i, j = k[0], k[-1]
         xy = c.at(c.s[i:j + 1])
-        ground = lidar.at(xy)
-        clear = lidar.at(xy, lidar.range) < SMEARED
+        # (LiDAR, but not under the corridor's cover: NaN there.)
+        ground = cover.heights(c, xy) if cover is not None else lidar.at(xy)
+        clear = (cover.spread(c, xy) if cover is not None else lidar.at(xy, lidar.range)) < SMEARED
+        roofed = ~np.isfinite(ground)
         evidence = [(n, e, 50.0) for n, e in ((0, ends[0]), (j - i, ends[1])) if e is not None]
+        upper = []  # (where an edge of a surface over the ground lies, of the evidence: [(station, height)])
         if kind == "deck":
             # (As low as the lower end it is as likely what the ramp has left behind; once it
             # climbs it can only be the ramp. Not under a roof, nor in a surveyed deck: LiDAR
             # has what is under that, and the ramp ends there.)
-            heard = cover.heights(c, xy) if cover is not None else ground.copy()
+            heard = ground.copy()
             heard[shapely.contains_xy(decks, *xy.T)] = np.nan
             evidence += [(int(n), float(heard[n]), 1.0) for n in embankment(heard, ends) if heard[n] > min(ends) + 0.5]
         piece = shapely.LineString(xy)
@@ -142,9 +160,12 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
                 d = shapely.distance(piece, shapely.points(m[:, :2]))
                 at = np.round(shapely.line_locate_point(piece, shapely.points(m[:, :2])) / piece.length * (j - i)).astype(int)
                 for k, z, e in zip(at, m[:, 2], d):
-                    # (Over a tunnel the same edges are drawn a storey up.)
-                    if e < NEAR and 0 < k < j - i and (kind != "covered" or z < ground[k] - APART or not clear[k]):
+                    # (Over a tunnel the same edges are drawn a storey up. Under its roof LiDAR
+                    # can't say which: the edges a street could reach from its ends are its own.)
+                    if e < NEAR and 0 < k < j - i and (kind != "covered" or (reachable(k, z, j - i, ends) if roofed[k] else z < ground[k] - APART or not clear[k])):
                         evidence.append((int(k), float(z), (0.7 if e < 4 else 0.4) * (0.5 if kind == "deck" and not lines[n]["level"] else 1) * (0.2 if taken(np.array([*m[0, :2], z])) else 1)))
+                        if lines[n]["level"] > 0:
+                            upper.append((int(k), float(z)))
         z = way(evidence, j - i + 1)
         c.rough[i:j + 1] = z
         if c.bare is not None:
@@ -154,8 +175,14 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
         for k, h, w in evidence:
             if w <= 1 and abs(h - z[k]) < CLOSE:
                 on[max(k - 1, 0):k + 2] = True
-        # (Under a deck, or on one the map does not call a bridge.)
-        c.support[i:j + 1] = "deck" if kind == "deck" else np.where((z - ground > APART) & shapely.contains_xy(decks, *xy.T), "deck", "ground") if kind == "under" else np.where((ground - z > SAME) | (np.minimum(np.arange(j - i + 1), np.arange(j - i, -1, -1)) > MOUTH), "covered", "ground")
+        # (Under a deck, or on one the map does not call a bridge: on it where it lies on the
+        # edges of one the survey has over the ground, never by LiDAR (it has the deck's top,
+        # the ground or something between); and under its own cover where the map has it.)
+        held = np.zeros(j - i + 1, bool)
+        for k, h in upper:
+            held[k] |= abs(h - z[k]) < CLOSE
+        c.support[i:j + 1] = "deck" if kind == "deck" else np.where(held & shapely.contains_xy(decks, *xy.T), "deck", "ground") if kind == "under" else np.where(
+            roofed | (ground - z > SAME) | (np.minimum(np.arange(j - i + 1), np.arange(j - i, -1, -1)) > MOUTH), "covered", "ground")
         if kind == "deck":
             # Mapped as a bridge, but there on an embankment: the survey has its paving on the
             # ground, and the bare earth is as high as the way between its ends.

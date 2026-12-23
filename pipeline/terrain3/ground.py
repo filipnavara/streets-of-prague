@@ -20,14 +20,16 @@ MEET = 0.35   # m: two pieces of land that differ by less where they touch are o
 
 
 class Land:
-    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None):
+    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None):
         """`regions`: polygons; `lines`: surveyed level-zero lines; `over`: where a deck
         hides the ground from above (LiDAR there is invented); `edges`: (points [n, 2],
         heights) of the transport's surfaces; `under`: (deck polygon, underside(xy)): a line
         any higher there is the top of an abutment, not ground; `walls`: lines the ground
         steps at; `dark`: where LiDAR can't say which side of a wall a line is on;
         `patches`: for each region, how high the patch it is a piece of is at points;
-        `tubes`: where a covered street has kerbs of its own below the land."""
+        `tubes`: where a covered street has kerbs of its own below the land; `houses`: the
+        survey's buildings, where LiDAR has the roof (a subway or a passage through one is
+        under it): never read there, as under a deck."""
         self.regions = regions
         self.tubes = tubes if tubes is not None else shapely.Polygon()
         shapely.prepare(self.tubes)
@@ -35,6 +37,8 @@ class Land:
         shapely.prepare(self.dark)
         self.pieces, self.known = [], {}
         shapely.prepare(over)
+        self.houses = houses if houses is not None else shapely.Polygon()
+        shapely.prepare(self.houses)
         seen = [p for l in lines for p in gentle(l["pts"], 1.2)]
         points = [np.empty((0, 3))]
         for p in seen:
@@ -80,7 +84,7 @@ class Land:
                 row([(a, 1), (b, -1)], 0, 0.6, False)
                 if (b, c) in joined:
                     row([(a, 1), (b, -2), (c, 1)], 0, 0.08, False)
-        good = ~shapely.contains_xy(over, *xy.T) & (lidar.at(xy, lidar.range) < STEEP)
+        good = ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(self.houses, *xy.T) & (lidar.at(xy, lidar.range) < STEEP)
         if walls is not None and not walls.is_empty:
             clear = good & (shapely.distance(walls, shapely.points(xy)) > CLEAR)
             if clear.any():

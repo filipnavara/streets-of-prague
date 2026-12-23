@@ -11,6 +11,7 @@ import shapely
 import shapely.ops
 from scipy.ndimage import map_coordinates
 from shapely import STRtree
+from scipy.spatial import cKDTree
 
 from .sources import tallest
 
@@ -46,8 +47,12 @@ ASTRAY = 11.0    # m: running track up to this far from a parallel axis may be t
 SHORT = 5.0      # m: less of a track than this off its axis is where the map and the axis part ways
 PARALLEL = 5.0   # degrees: the most a witness axis may turn from the track it tells of
 UNDER = "a stretch under a roof no height of its own tells"
-ROOFED = 2.0     # m: a street's axis this near its own covered or tunnel way is under it (it is drawn on its way)
+SERVICE_BORE = "service track in a tunnel, left undrawn like a covered yard"
+SERVICE_HALL = "service track in a depot hall or a covered yard"
+ROOFED = 2.0     # m: a street's axis this near its own covered or tunnel way is under it (it is drawn on its way); and of a street on a roof (`on_roof`), as far as its LiDAR is the roof's own surface
 PORTAL = 10      # m along an axis: as near as it is to its own cover, it is at a portal
+UNDER_DECK = ("road", "tram", "rail", "pavement", "cycleway")  # the survey's surfaces for traffic: on the ground under an upper one, that is a deck
+FOOTPRINT = ROOFED + MODES["road"]["half"]  # m: as far from a covered street's way its roof is over what is beside it
 
 
 class Unresolved(Exception):
@@ -252,9 +257,13 @@ def misread(data, lidar, far=1.0, reach=14.0, least=4):
     p = np.vstack([r["pts"] for r in rails])
     who = np.repeat(np.arange(len(rails)), [len(r["pts"]) for r in rails])
     known = np.isfinite(p[:, 2])
-    bore = [shapely.LineString(w["pts"]) for w in data["ways"] if w["tags"].get("railway") == "rail" and len(w["pts"]) > 1
-            and (w["tags"].get("tunnel", "no") != "no" or w["tags"].get("covered", "no") != "no")]
-    odd = known & (np.abs(p[:, 2] - lidar.at(p[:, :2])) > far) & (shapely.distance(shapely.union_all(bore), shapely.points(p[:, :2])) > 4 if bore else True)
+    # (Nor under cover of any class, of any way; nor in a survey building, nor on or under
+    # anything the survey has over the ground: LiDAR has the roof or what is under the deck
+    # there, and is no witness of the track.)
+    bore = [shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if len(w["pts"]) > 1 and (roofed(w["tags"]) or below(w["tags"]))]
+    houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
+    seen = known & ~shapely.intersects_xy(houses, *p[:, :2].T) & ~shapely.intersects_xy(aloft(data), *p[:, :2].T)
+    odd = seen & (np.abs(p[:, 2] - lidar.at(p[:, :2])) > far) & (shapely.distance(shapely.union_all(bore), shapely.points(p[:, :2])) > 4 if bore else True)
     out = []
     for k in np.flatnonzero(odd):
         near = known & (who != who[k]) & (np.hypot(*(p[:, :2] - p[k, :2]).T) < reach)
@@ -278,7 +287,11 @@ class Areas:
             g = shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:]))
             self.by.setdefault((a["kind"], a["level"]), []).append(g)
         # What carries streets over others, however many storeys the survey counts there.
-        for name, kinds in (("deck", ("bridge", "road")), ("carriageway", ("road",))):
+        # (Drawn as decks: "deck" and "carriageway". What carries anything over the ground,
+        # whatever the survey calls it, is "aloft" (but track's own, "rail"): LiDAR has what is
+        # under it, never it, and a route on it is on a deck.)
+        upper = tuple({k for k, _ in self.by} - {"building", "rail"})
+        for name, kinds in (("deck", ("bridge", "road")), ("carriageway", ("road",)), ("aloft", upper)):
             parts = [g for (kind, level), gs in self.by.items() if kind in kinds and level > 0 for g in gs]
             if parts:
                 self.by[name, 1] = [g for g in shapely.get_parts(shapely.union_all(parts, grid_size=0.01)) if g.geom_type == "Polygon"]
@@ -290,55 +303,71 @@ class Areas:
         return shapely.union_all(self.of(kind, level)) if self.of(kind, level) else shapely.Polygon()
 
 
-def grounded(data, lidar):
-    """`data` with the roofs that are ground put on the ground's level: as much of the survey's
-    upper surfaces as bare-earth LiDAR lies on too, at the height of their own edges. A street
-    on an embankment, or on the roof of a hall, is like any other for what is built on it. (Over
-    a street LiDAR lies on what the bridge is over.) And how many m2, by kind."""
+def polygon(a):
+    return shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:]))
+
+
+def aloft(data):
+    """What the survey has over the ground, as one prepared geometry: every surface of it at a
+    level over 0 that is not a building (a deck, a bridge, a raised tram, pavement, cycleway or
+    green, track's own). LiDAR has what is under it there, never it: it is not read there, nor
+    used to tell anything by (owner, 23 December). Of the records as read: `grounded` keeps it
+    as it was (`data["aloft"]`), though it puts roofs on the ground's level."""
+    if "aloft" in data:
+        return data["aloft"]
+    g = shapely.union_all([polygon(a) for a in data["areas"] if a["level"] > 0 and a["kind"] != "building"])
+    shapely.prepare(g)
+    return g
+
+
+def roofed(tags):
+    """Whether a mapped way of any kind is under cover of any class: a tunnel of any value
+    (building_passage too), covered, indoor, or located indoors or underground."""
+    return any(tags.get(k, "no") != "no" for k in ("tunnel", "covered", "indoor")) or tags.get("location") in ("indoor", "underground")
+
+
+def floored(data, near=ROOFED):
+    """Where a mapped way of any kind runs under a roof at the ground's level, `near` to each
+    side of it: covered, indoor, a building passage or located indoors (not a tunnel below
+    the ground, whose roof is the ground over it). LiDAR has the roof there: no floor in the
+    open, no land, no platform, no cutting is read there."""
+    low = lambda t: t.get("tunnel", "no") not in ("no", "building_passage") or t.get("location") == "underground" or below(t)
+    lines = [shapely.LineString(w["pts"][:, :2]).buffer(near) for w in data["ways"] if len(w["pts"]) > 1 and roofed(w["tags"]) and not low(w["tags"])]
+    g = shapely.union_all(lines) if lines else shapely.Polygon()
+    shapely.prepare(g)
+    return g
+
+
+def grounded(data, lidar=None):
+    """`data` with the roofs that are ground put on the ground's level, and how many m2, by
+    kind. The survey decides, never LiDAR (owner, 23 December: `lidar` is not read): an upper
+    surface over a survey building is its roof, on the ground's level for what is on it, unless
+    a surface of the survey's for traffic (`UNDER_DECK`) lies under it on the ground, or the map
+    has a street or a track under cover through it: then it is a deck over that, and stays on
+    its level. Anywhere else an upper surface stays on its level: a deck (`aloft`).
+    (Less than 2 m of a roof beside what is under is no roof of its own.)"""
+    data = {**data, "aloft": aloft(data)}
     # (Tracks have heights of their own to tell by.)
     upper = [k for k, a in enumerate(data["areas"]) if a["level"] > 0 and a["kind"] not in ("building", "rail", "bridge")]
-    edges = [l["pts"][np.isfinite(l["pts"][:, 2])] for l in data["lines"] if l["level"] > 0 and l["kind"] in ("transport edge", "building edge")]
-    p = np.vstack([np.empty((0, 3)), *edges])
-    if not upper or not len(p):
+    if not upper:
         return data, {}
-    tree, areas, roofs, count = STRtree(shapely.points(p[:, :2])), list(data["areas"]), [], {}
-    cuts = STRtree([shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if len(l["pts"]) > 1 and l["level"] >= 0 and l["kind"] != "railing"])
+    houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
+    traffic = lambda t: (t.get("highway") or t.get("railway")) in DRIVEN | {"rail", "tram"} and t.get("area") != "yes"
+    # (The map's: a street or a track under cover, or below the ground; or through the
+    # building and not mapped on its roof, at layer 1 or more: the building's own traffic.)
+    ways = [(shapely.LineString(w["pts"][:, :2]), w["tags"]) for w in data["ways"] if len(w["pts"]) > 1 and traffic(w["tags"])]
+    lower = shapely.union_all([polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] in UNDER_DECK] +
+                              [g.buffer(FOOTPRINT) for g, t in ways if roofed(t) or below(t)] +
+                              [g.intersection(houses).buffer(FOOTPRINT) for g, t in ways if not (roofed(t) or below(t)) and layer(t) < 1 and g.intersects(houses)])
+    areas, roofs, count = list(data["areas"]), [], {}
     for k in upper:
         a = data["areas"][k]
-        g = shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:]))
-        near = tree.query(g, predicate="dwithin", distance=0.3)
-        x0, y0, x1, y1 = g.bounds
-        x, y = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
-        inside = shapely.contains_xy(g, x, y)
-        q = np.column_stack([x[inside], y[inside]])
-        if len(near) < 4 or len(q) < 5:
-            continue
-        off = np.empty(len(q))
-        for n in range(0, len(q), 500):
-            d = np.hypot(q[n:n + 500, 0, None] - p[near, 0], q[n:n + 500, 1, None] - p[near, 1])
-            # (The third best of the eight nearest: a deck's outline has the foot of its wall too.)
-            off[n:n + 500] = np.sort(np.abs(p[near][np.argsort(d, 1)[:, :8], 2] - lidar.at(q[n:n + 500])[:, None]), 1)[:, min(2, len(near) - 1)]
-        if (off < 0.5).mean() < 0.3:
-            continue
-        # What LiDAR falls through, but for what is less than 2 m wide, and to where it is
-        # level again beside it.
-        hole = shapely.union_all([shapely.box(u - 0.5, v - 0.5, u + 0.5, v + 0.5) for u, v in q[off > SAME]])
-        hole = hole.buffer(0.1).buffer(-1.1).buffer(2.5, join_style="mitre")
-        # Between two surveyed lines it is one or the other.
-        inner = cuts.query(g, predicate="intersects")
-        if not hole.is_empty and len(inner):
-            net = shapely.union_all([g.boundary, *shapely.intersection(cuts.geometries[inner], g)], grid_size=0.01)
-            parts = [v for v in shapely.get_parts(shapely.polygonize([net])) if g.contains(v.representative_point())]
-            made = []
-            for v in parts:
-                m = shapely.contains_xy(v.buffer(-0.7), *q.T)
-                m = m if m.sum() >= 3 else shapely.contains_xy(v, *q.T)
-                share = (off[m] > SAME).mean() if m.any() else hole.intersection(v).area / v.area
-                made.append(v if share > 0.8 else shapely.Polygon() if share < 0.05 else hole.intersection(v))
-            hole = shapely.union_all(made, grid_size=0.01)
-        solid, rest = (shapely.union_all([r for r in shapely.get_parts(v) if r.geom_type == "Polygon" and r.area > 4]) for v in (g.difference(hole), g.intersection(hole)))
+        g = polygon(a)
+        flat = g.intersection(houses).difference(lower).buffer(-1.0).buffer(1.0).intersection(g)
+        solid = shapely.union_all([r for r in shapely.get_parts(flat) if r.geom_type == "Polygon" and r.area > 4])
         if solid.is_empty:
             continue
+        rest = shapely.union_all([r for r in shapely.get_parts(g.difference(solid)) if r.geom_type == "Polygon" and r.area > 4])
         areas[k] = None
         for level, part in ((0, solid), (a["level"], rest)):
             for n, r in enumerate(shapely.get_parts(part)):
@@ -347,11 +376,17 @@ def grounded(data, lidar):
         count[a["kind"]] = round(count.get(a["kind"], 0) + solid.area)
     if not roofs:
         return data, {}
+    return finish(data, areas, roofs, count)
+
+
+def finish(data, areas, roofs, count):
+    """`grounded`'s end: bridges' own outlines and the upper surfaces' edges brought down with
+    the roofs (a roof the survey says is one: its edges too, without LiDAR)."""
     # (A bridge's own outline has no edges: it is up where the street on it is.)
     near = shapely.union_all(roofs).buffer(0.3)
     for k, a in list(enumerate(areas)):
         if a and a["kind"] == "bridge" and a["level"] > 0:
-            g = shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:]))
+            g = polygon(a)
             if g.intersects(near):
                 areas[k] = None
                 rest = g.difference(near).buffer(-0.5).buffer(0.5)
@@ -362,19 +397,35 @@ def grounded(data, lidar):
     for l in data["lines"]:
         if l["level"] > 0:
             q = l["pts"]
-            ok = shapely.contains_xy(near, *q[:, :2].T) & (np.abs(q[:, 2] - lidar.at(q[:, :2])) < 0.5)
+            ok = shapely.intersects_xy(near, *q[:, :2].T)
             cut = np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))
             lines += [{**l, "id": f"{l['id']}^{n}", "level": 0, "pts": q[a:b]} for n, (a, b) in enumerate(zip(cut[::2], cut[1::2])) if b - a > 1]
     return {**data, "areas": [a for a in areas if a], "lines": lines}, count
 
 
-def classify(found, data, lidar, areas):
-    """What carries each corridor along its way, from how its height lies to the bare earth."""
-    decks = {m: areas.union(k, 1) for m, k in (("rail", "rail"), ("road", "deck"), ("tram", "deck"))}
+def classify(found, data, lidar, areas, cover=None):
+    """What carries each corridor along its way, from how its height lies to the bare earth.
+    Not under its cover (`Cover`): there LiDAR has the roof, and the map and the survey tell.
+    A surveyed railway is there on a deck the survey has for it; "covered" in its own mapped
+    tunnel, or where the survey has a surface over it in a building (land or a street is on
+    top); and otherwise on the floor of its hall or building, which is the ground's ("ground":
+    the building is drawn over it, not land). Every surface the survey has over the ground
+    (`aloft`) is under cover too: a railway there is on a deck where the map has it on a
+    bridge, or the survey has an edge of that surface at its own height; otherwise under it.
+    A tramway is on a deck where the map has it on a bridge, as a street is."""
+    decks = {m: areas.union(k, 1) for m, k in (("rail", "rail"), ("road", "aloft"), ("tram", "aloft"))}
+    edges = [measured(p, 2.0) for l in data["lines"] if l["level"] > 0 and l["kind"] in ("transport edge", "building edge")
+             for p in [l["pts"][np.isfinite(l["pts"][:, 2])]] if len(p) > 1]
+    edges = np.vstack([np.empty((0, 3)), *edges])
+    tops = cKDTree(edges[:, :2]) if len(edges) else None
+    pts = {w["id"]: w["pts"] for w in data["ways"]}
+    over = shapely.union_all([g for (kind, level), gs in areas.by.items() if level > 0 and kind not in ("building", "rail") for g in gs])
+    cover = cover or Cover(data, areas, matched(data), lidar)
+    cover.lidar = cover.lidar or lidar
     notes = []
     for c in found:
         xy = c.at(c.s)
-        ground = lidar.at(xy)
+        ground = cover.heights(c, xy)
         if c.mode == "rail":
             if len(c.seen) < 2:
                 # (Per route: `observe` mends it from the railways it meets, or it is blind.
@@ -397,6 +448,24 @@ def classify(found, data, lidar, areas):
             on = shapely.contains_xy(decks["rail"], *xy.T)
             gap = ground - c.rough
             c.support = np.where(gap > APART, "covered", np.where(on | (gap < -APART), "deck", "ground")).astype(object)
+            # (Under its cover the map and the survey say: on its deck, in its tunnel or under
+            # what is built over it, or on the floor.)
+            blind = ~np.isfinite(ground)
+            if blind.any():
+                house = shapely.intersects_xy(cover.houses, *xy.T)
+                up = shapely.intersects_xy(over, *xy.T)
+                roof = up & house
+                bridged = carries(c, cover.match, pts, lambda t: t.get("bridge", "no") != "no")
+                for w in c.sources:
+                    for m in cover.match["axes"].get(w, {}):
+                        if m in cover.ways and track_class(cover.match["tags"][m]) == "tunnel":
+                            roof |= shapely.intersects_xy(cover.ways[m], *xy.T)
+                # (On what the survey has over the ground where an edge of it is at its height.)
+                level = np.zeros(len(xy), bool)
+                for k in np.flatnonzero(blind & up & ~on & ~bridged) if tops is not None else ():
+                    near = tops.query_ball_point(xy[k], 6.0)
+                    level[k] = bool(near) and np.abs(edges[near, 2] - c.rough[k]).min() < SAME
+                c.support[blind] = np.where((on | bridged | level)[blind], "deck", np.where(roof[blind], "covered", "ground"))
             # A mapped tunnel is a second witness of where the roof ends.
             for w in data["ways"]:
                 if w["tags"].get("railway") != "rail" or w["tags"].get("tunnel") != "yes" or len(w["pts"]) < 2:
@@ -410,7 +479,15 @@ def classify(found, data, lidar, areas):
                               "measured": [round(float(roof.min()), 1), round(float(roof.max()), 1)] if len(roof) else None})
         else:
             c.support = np.full(len(xy), "ground", object)
-            c.rough, c.bare = ground.copy(), np.ones(len(xy), bool)  # (a height only where `Cover.rough` says so)
+            c.rough, c.bare = lidar.at(xy), np.ones(len(xy), bool)  # (a height only where `Cover.rough` says so)
+            if c.mode == "tram" and not c.bridges:
+                # (A surveyed tramway's mapped bridges: the map's tramways on its axis.)
+                for a in c.sources:
+                    for m in cover.match["axes"].get(a, {}):
+                        if cover.match["tags"][m].get("bridge", "no") != "no" and m in pts:
+                            s, _, d = c.locate(pts[m][:, :2])
+                            if (d < OFF).sum() > 1:
+                                c.bridges.append((float(s[d < OFF].min()), float(s[d < OFF].max()), layer(cover.match["tags"][m])))
             if c.bridges:
                 on = shapely.contains_xy(decks["road"], *xy.T)
                 mapped = np.zeros(len(xy), bool)
@@ -424,6 +501,19 @@ def classify(found, data, lidar, areas):
                 run = np.cumsum(np.r_[0, np.diff((on | mapped).astype(int)) != 0])
                 c.support[(on | mapped) & np.isin(run, run[mapped])] = "deck"
     return notes
+
+
+def carries(c, match, pts, which):
+    """Where, per metre, a track corridor's axis carries a mapped way (`matched`) whose tags
+    are `which`."""
+    out = np.zeros(len(c.s), bool)
+    for a in c.sources:
+        for m in match["axes"].get(a, {}):
+            if which(match["tags"][m]) and m in pts and len(pts[m]) > 1:
+                s, _, d = c.locate(pts[m][:, :2])
+                if (d < OFF).sum() > 1:
+                    out |= span(c, s[d < OFF].min(), s[d < OFF].max())
+    return out
 
 
 def way(evidence, count):
@@ -456,15 +546,17 @@ def way(evidence, count):
     return np.interp(np.arange(count), held, z[held])
 
 
-def hidden(found, lidar, over):
+def hidden(found, lidar, over, cover=None):
     """Adds the stretches of streets and tramways that lie under a deck to their `gaps`. LiDAR
-    has the deck's top there, the ground, or something between, and does not say which."""
+    has the deck's top there, the ground, or something between, and does not say which.
+    (Under a corridor's cover LiDAR says nothing of that either: the survey's decks tell.)"""
     for c in found:
         if c.mode == "rail":
             continue
         xy = c.at(c.s)
         # (Beside its abutments LiDAR is already on its way down.)
-        falls = (lidar.at(xy, lidar.range) > SMEARED) & (shapely.distance(over, shapely.points(xy)) < SLOT)
+        spread = cover.spread(c, xy) if cover is not None else lidar.at(xy, lidar.range)
+        falls = (spread > SMEARED) & (shapely.distance(over, shapely.points(xy)) < SLOT)
         under = (shapely.contains_xy(over, *xy.T) | falls) & (c.support != "deck")
         # (Nor does it in a slot between two decks.)
         cuts = np.flatnonzero(np.diff(np.r_[False, under, False].astype(int)))
@@ -478,26 +570,33 @@ def hidden(found, lidar, over):
 
 class Cover:
     """Where LiDAR has a roof over a corridor, or a way over or under it, and not the corridor
-    itself (`at`): LiDAR is never read as a height there, at any length.
-    - The survey's buildings, for every corridor.
+    itself (`at`): LiDAR is never read there, at any length, as a height or to tell anything
+    else by (a support, a level, an end: `heights`, `rough`, `seen`).
+    - The survey's buildings, and every surface the survey has over the ground (`aloft`: a
+      deck, a bridge, raised paving or track), for every corridor; but for a street's own way
+      that is not under cover, not a bridge, and is mapped at layer 1 or more (`on_roof`),
+      within ROOFED of it over a survey building: a street on a roof, whose LiDAR is its own
+      surface (O2).
     - The map's covered track (a depot hall, a covered yard: `track_class` "covered"), within
       OFF of any track and of its ends, as the hall covers the tracks beside it and its doors.
-    - Its own ways under cover of any class (a tunnel of any value, covered, indoor): a
-      street's own ways, within ROOFED (it is drawn on them); a surveyed track's, the mapped
-      ways `matched` puts on its axes, within OFF (the axis may lie that far off them). Not
-      another way's tunnel: that is under or over it, at another level.
-    A way of its own ends at a portal (the open past it) only where a way of its kind that is
+    - Its own ways under cover of any class (a tunnel of any value, covered, indoor; a street
+      mapped below ground, `below`): a street's own ways, within ROOFED (it is drawn on them);
+      a surveyed track's, the mapped ways `matched` puts on its axes, within OFF (the axis may
+      lie that far off them). Not another way's tunnel: that is under or over it, at another
+      level.
+    - For a street, another street's way under cover at the layer of one of its own ways, within
+      FOOTPRINT of it: beside it, or joining it, the street is under that roof too.
+    A way under cover ends at a portal (the open past it) only where a way of its kind that is
     not under cover goes on from that end (the end is one of its nodes: it goes on from there,
     or by); any other end of it is under its cover too. What lies on the edge of a cover is
-    under it.
-    LiDAR's heights are read through `heights` and `rough` alone: never one under cover."""
+    under it."""
 
     def __init__(self, data, areas, match, lidar=None):
         houses = [g for (kind, _), gs in areas.by.items() if kind == "building" for g in gs]
         track = lambda t: t.get("railway") in ("rail", "tram")
         street = lambda t: (t.get("highway") or t.get("railway")) in DRIVEN and t.get("area") != "yes"
         kind = lambda t: t.get("railway") if track(t) else "street" if street(t) else None
-        roofed = lambda t: track_class(t) in ("tunnel", "covered")
+        roofed = lambda t: track_class(t) in ("tunnel", "covered") or street(t) and below(t)
         under = [w for w in data["ways"] if len(w["pts"]) > 1 and roofed(w["tags"])]
         # (The nodes of the open ways of each kind: where one goes on from a covered way's end, that is a portal.)
         ends = {}
@@ -506,14 +605,26 @@ class Cover:
                 ends.setdefault(kind(w["tags"]), []).extend(w["pts"][:, :2])
         trees = {k: STRtree(shapely.points(np.array(v, float))) for k, v in ends.items()}
 
-        def line(w, near):
+        def line(w, near, trim=0.0):
+            """A way's cover, `near` to each side of it: its ends too, but where it ends at a
+            portal (and `trim` short of that, so that what passes the portal is not under it)."""
             p = w["pts"][:, :2]
             tree = trees.get(kind(w["tags"]))
-            shut = [e for e in (p[0], p[-1]) if tree is None or not len(tree.query(shapely.Point(e), predicate="dwithin", distance=JOIN))]
-            return shapely.union_all([shapely.LineString(p).buffer(near, cap_style="flat"), *(shapely.Point(e).buffer(near) for e in shut)])
-        self.shared = {"road": shapely.union_all(houses),
-                       "track": shapely.union_all(houses + [shapely.LineString(w["pts"][:, :2]).buffer(OFF) for w in under if track(w["tags"]) and track_class(w["tags"]) == "covered"])}
+            shut = [tree is None or not len(tree.query(shapely.Point(e), predicate="dwithin", distance=JOIN)) for e in (p[0], p[-1])]
+            g = shapely.LineString(p)
+            a, b = (0.0 if shut[0] else min(trim, g.length / 2)), (g.length if shut[1] else max(g.length - trim, g.length / 2))
+            g = shapely.ops.substring(g, a, b) if (a, b) != (0.0, g.length) else g
+            return shapely.union_all([g.buffer(near, cap_style="flat"), *(shapely.Point(e).buffer(near) for e, x in zip((p[0], p[-1]), shut) if x)])
+        self.houses = shapely.union_all(houses)
+        shapely.prepare(self.houses)
+        self.aloft = aloft(data)
+        self.shared = {"road": shapely.union_all([self.houses, self.aloft]),
+                       "track": shapely.union_all(houses + [self.aloft] + [shapely.LineString(w["pts"][:, :2]).buffer(OFF) for w in under if track(w["tags"]) and track_class(w["tags"]) == "covered"])}
         self.ways = {w["id"]: line(w, OFF if track(w["tags"]) else ROOFED) for w in under if track(w["tags"]) or street(w["tags"])}
+        # (A street's roof is as wide as the street under it: what is beside it or joins it is under it too.)
+        self.roofs = [(w["id"], layer(w["tags"]), line(w, FOOTPRINT, JOIN)) for w in under if street(w["tags"])]
+        self.roof_tree = STRtree([g for *_, g in self.roofs]) if self.roofs else None
+        self.streets = {w["id"]: w for w in data["ways"] if len(w["pts"]) > 1 and street(w["tags"])}
         self.match, self.made, self.lidar, self.under = match, {}, lidar, {}
 
     def of(self, c):
@@ -521,7 +632,22 @@ class Cover:
         key = (c.mode, tuple(c.sources))
         if key not in self.made:
             own = set(c.sources) | {w for a in c.sources for w in self.match["axes"].get(a, {})}
-            self.made[key] = shapely.union_all([self.shared["road" if c.mode == "road" else "track"]] + [self.ways[w] for w in sorted(own) if w in self.ways])
+            shared = self.shared["road" if c.mode == "road" else "track"]
+            parts = [self.ways[w] for w in sorted(own) if w in self.ways]
+            if c.mode == "road":
+                mine = [self.streets[w] for w in c.sources if w in self.streets and w not in self.ways]
+                # A street on a roof: its own LiDAR, over the building under it (only there).
+                roof = [shapely.LineString(w["pts"][:, :2]).buffer(ROOFED, cap_style="flat") for w in mine if on_roof(w["tags"])]
+                if roof:
+                    shared = shared.difference(shapely.union_all(roof).intersection(self.houses))
+                # Beside or joining another street's covered way at its layer: under that roof.
+                for w in mine if self.roof_tree is not None else ():
+                    near = shapely.LineString(w["pts"][:, :2]).buffer(FOOTPRINT)
+                    for k in self.roof_tree.query(near, predicate="intersects"):
+                        wid, level, g = self.roofs[k]
+                        if wid not in own and level == layer(w["tags"]):
+                            parts.append(g.intersection(near))
+            self.made[key] = shapely.union_all([shared] + parts)
             shapely.prepare(self.made[key])
         return self.made[key]
 
@@ -533,6 +659,12 @@ class Cover:
         """LiDAR's heights at points `xy` as evidence for corridor `c`: NaN under its cover."""
         xy = np.asarray(xy, float).reshape(-1, 2)
         return np.where(self.at(c, xy), np.nan, self.lidar.at(xy)) if len(xy) else np.zeros(0)
+
+    def spread(self, c, xy):
+        """How much LiDAR's heights vary within a metre of points `xy` (`Lidar.range`), as a
+        witness for corridor `c`: NaN under its cover (a test of it there is never passed)."""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        return np.where(self.at(c, xy), np.nan, self.lidar.at(xy, self.lidar.range)) if len(xy) else np.zeros(0)
 
     def rough(self, c, s=None, to=None, xy=None):
         """`c.rough` as a height, per metre (or at stations `s`): NaN where it is LiDAR's own
@@ -551,6 +683,47 @@ class Cover:
         if to is not None and c.bare is not None and c.bare.any():
             z[(np.interp(np.asarray(s, float), c.s, c.bare.astype(float)) > 0) & self.at(to, xy, edge=False)] = np.nan
         return z
+
+
+def settle(found, cover):
+    """Each corridor's height before the fit where it is LiDAR's under its cover (`Cover.rough`)
+    made the straight way between what it has off it and the survey's heights on it there
+    (its observations but LiDAR's): what tells one route from another, or whether it is on a
+    level, never reads a roof as a street. (The fit has never read it there.)"""
+    for c in found:
+        if c.bare is None or not c.bare.any():
+            continue
+        z = cover.rough(c)
+        gone = ~np.isfinite(z)
+        if not gone.any():
+            continue
+        k = np.clip(np.round(np.array([o[0] for o in c.seen], float) / max(c.line.length, 1e-9) * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1) if c.seen else np.zeros(0, int)
+        said = [(int(n), float(o[2])) for n, o in zip(k, c.seen) if gone[n] and o[4] != "ipr_lidar" and np.isfinite(o[2])]
+        at = np.r_[c.s[~gone], [c.s[n] for n, _ in said]]
+        h = np.r_[z[~gone], [v for _, v in said]]
+        if len(at):
+            order = np.argsort(at, kind="stable")
+            c.rough = np.where(gone, np.interp(c.s, at[order], h[order]), c.rough)
+        else:
+            c.rough = np.where(gone, np.nan, c.rough)
+        c.bare = c.bare & ~gone
+
+
+def below(tags):
+    """Whether a way is mapped below ground (a layer or a level under 0), with or without a
+    tunnel or covered tag: a driven way there is under cover."""
+    def low(v):
+        try:
+            return min(float(x) for x in str(v).split(";") if x.strip()) < 0
+        except ValueError:
+            return False
+    return layer(tags) < 0 or low(tags.get("level", "0"))
+
+
+def on_roof(tags):
+    """Whether a street's own way is on a roof: mapped at layer 1 or more, not under cover, and
+    not a bridge (a bridge is a deck, not a roof)."""
+    return layer(tags) >= 1 and track_class(tags) not in ("tunnel", "covered") and not below(tags) and tags.get("bridge", "no") == "no"
 
 
 def observe(found, data, lidar, areas, match=None, cover=None):
@@ -572,25 +745,28 @@ def observe(found, data, lidar, areas, match=None, cover=None):
             continue
         c.unknown = why
         blind.append(c)
-    over = shapely.union_all([g for (kind, level), gs in areas.by.items() if level > 0 and kind in ("bridge", "rail", "road") for g in gs]).buffer(1.5)
+    # (Under or on anything the survey has over the ground: LiDAR is not read there.)
+    over = shapely.union_all([areas.union("aloft", 1), *(g for (kind, level), gs in areas.by.items() if level > 0 and kind == "rail" for g in gs)]).buffer(1.5)
     shapely.prepare(over)
     some = [c for c in found if c.mode in ("road", "tram")]
     # (A surveyed axis's own heights, before anything is taken from what it has seen.)
     own = {id(c): [o for o in c.seen if str(o[4]).startswith("DI/")] for c in some}
-    halls = []
 
     def indoors(c, s):
         """Where, of stations `s`, a corridor is under cover (`Cover`): LiDAR is not read there."""
         return cover.at(c, c.at(np.asarray(s, float)))
 
     def in_hall(c):
-        """Where a surveyed track is in a hall: a survey building, or the map's covered track
-        (not a tunnel: the rule for a depot hall or a covered yard). (Worked out once, if ever asked.)"""
-        if not halls:
-            halls.append(shapely.union_all([g for (kind, _), gs in areas.by.items() if kind == "building" for g in gs]
-                                           + [shapely.LineString(w["pts"][:, :2]).buffer(OFF) for w in data["ways"] if w["tags"].get("railway") in ("rail", "tram") and len(w["pts"]) > 1 and track_class(w["tags"]) == "covered"]))
-            shapely.prepare(halls[0])
-        return shapely.contains_xy(halls[0], *c.at(c.s).T)
+        """Where a surveyed track is under cover (`Cover`): in a survey building, the map's
+        covered track (a depot hall, a covered yard), or its own tunnel or covered way."""
+        return indoors(c, c.s)
+
+    def bored(c):
+        """Whether a surveyed track is in its own tunnel (of any value), and not in a hall: a
+        survey building or the map's covered track."""
+        mine = [cover.ways[m] for a in c.sources for m in match["axes"].get(a, {}) if m in cover.ways and track_class(match["tags"][m]) == "tunnel"]
+        xy = c.at(c.s)
+        return bool(mine) and shapely.intersects_xy(shapely.union_all(mine), *xy.T).mean() > 0.5 and shapely.intersects_xy(cover.shared["track"], *xy.T).mean() <= 0.5
     lift = {}
     rim = shapely.boundary(areas.union("carriageway", 1))
     for l, p in ((l, p) for l in data["lines"] for p in gentle(l["pts"], 0.3)):
@@ -626,7 +802,7 @@ def observe(found, data, lidar, areas, match=None, cover=None):
             xy = c.at(c.s)
             told = np.zeros(len(c.s), bool) if c.blank is None else c.blank | c.traced
             known = cover.rough(c)  # (not LiDAR's under a roof)
-            firm = ~up & np.isfinite(known) & (told | ~shapely.contains_xy(over, *xy.T) & (lidar.at(xy, lidar.range) < SMEARED))
+            firm = ~up & np.isfinite(known) & (told | ~shapely.contains_xy(over, *xy.T) & (cover.spread(c, xy) < SMEARED))
             z = way([(k, h, 1.0) for k, h in zip(at(o[:, 0]), o[:, 1])] + [(k, known[k], 2.0) for k in np.flatnonzero(firm)], len(c.s))
             c.seen = [v for v in c.seen if not up[at(v[0])] or abs(v[2] - z[at(v[0])]) < SAME]
             lift[id(c)] = [v for v in lift[id(c)] if abs(v[1] - z[at(v[0])]) < SAME]
@@ -661,7 +837,7 @@ def observe(found, data, lidar, areas, match=None, cover=None):
         xy, up = c.at(c.s), c.support == "deck"
         # (Never under a deck, nor under a roof: a survey building, a covered or tunnel way, at any length.)
         ground = cover.heights(c, xy)
-        free = ~shapely.contains_xy(over, *xy.T) & (lidar.at(xy, lidar.range) < 0.8) & (c.support == "ground") & ~c.traced & ~c.blank & np.isfinite(ground)
+        free = ~shapely.contains_xy(over, *xy.T) & (cover.spread(c, xy) < 0.8) & (c.support == "ground") & ~c.traced & ~c.blank & np.isfinite(ground)
         c.seen += [(float(s), 0.0, float(z), 0.1, "ipr_lidar") for s, z, ok in zip(c.s, ground, free) if ok][::2]
         few = min(4, 1 + c.line.length / 5)
         up = up & ~c.traced
@@ -685,8 +861,8 @@ def observe(found, data, lidar, areas, match=None, cover=None):
             continue
         if c.sources[0].startswith("DI/") and in_hall(c).mean() > 0.5:
             if yard_track(c, match):
-                # (A track the survey has, in a depot hall or a covered yard: not drawn.)
-                c.status, c.why = "not drawn", f"{why}: in a depot hall or a covered yard"
+                # (A service track the survey has, in a tunnel, a depot hall or a covered yard: not drawn.)
+                c.status, c.why = "not drawn", f"{why}: {SERVICE_BORE if bored(c) else SERVICE_HALL}, {metric(c.line.length)} m"
                 blind.append(c)
                 continue
             # Running track under a roof: a fallback, or refused. (LiDAR is never read under cover.)
@@ -894,7 +1070,8 @@ def unsurveyed(found, data, lidar, over, areas, match=None, cover=None):
         s, on = match["ways"][w["id"]]
         beside = float(np.diff(s).mean()) * len([n for n in match["beside"].get(w["id"], ()) if not on[n]])
         if use == "service" and kind in ("tunnel", "covered"):
-            ledger[w["id"]] = f"not drawn: service track, {kind}, {metres:.0f} m with no surveyed axis"
+            # (The rule for service track under cover of the map's own: never drawn, told in metres.)
+            ledger[w["id"]] = f"not drawn: {SERVICE_BORE if kind == 'tunnel' else SERVICE_HALL}, {metric(metres)} m with no surveyed axis"
             absent[w["id"]] = (ledger[w["id"]], shapely.MultiLineString(off))
             continue
         if use == "service":
@@ -963,13 +1140,13 @@ def unsurveyed(found, data, lidar, over, areas, match=None, cover=None):
                     ok = (gap <= ASTRAY + 1) & (turn < PARALLEL) & ((b.support[kb] == "deck") == deck) & ((b.support[kb] == "covered") == roof) & ~witness & np.isfinite(zb)
                     c.seen += [(float(c.s[n]), 0.0, float(zb[n]), 0.05, b.id) for n in np.flatnonzero(ok)[::2]]
                     witness |= ok
-            ground = lidar.at(xy)
+            ground = cover.heights(c, xy)  # (only where it is `sure`: in the open)
             # (LiDAR has the roof in a surveyed building, in a hall, and on a covered or tunnel
             # way: never read there, at any length.)
             heard = cover.heights(c, xy)
             indoor = ~np.isfinite(heard) | (shapely.distance(shapely.union_all([roofs[i] for i in ids if i in roofs]), shapely.points(xy)) < 0.5
                                             if any(i in roofs for i in ids) else False)
-            sure = ~deck & ~hidden_ & ~roof & ~indoor & ~witness & (lidar.at(xy, lidar.range) < SMEARED)
+            sure = ~deck & ~hidden_ & ~roof & ~indoor & ~witness & (cover.spread(c, xy) < SMEARED)
             c.seen += [(float(c.s[n]), 0.0, float(heard[n]), 0.1, "ipr_lidar") for n in np.flatnonzero(sure)[::2]]
             for e, n in ((0.0, 0), (c.line.length, -1)):
                 # Its ends are pinned to the axes it leaves: the nearest on its own level, on the
@@ -1056,7 +1233,8 @@ def metric(m):
 
 def told(blind, out):
     """What `observe` took out, for the reports: [(id, mode, metres, metres in `out`, why, x, y)].
-    Any of them in `out` refuses its window: nothing is left out without a word."""
+    Nothing is left out without a word: each of them, track or street, is refused on its own,
+    told here and in `build.status` ("blind"), and counted as a fault."""
     return [(c.id, c.mode, round(c.line.length, 1), round(c.line.intersection(out).length, 1), c.unknown or "too few heights on it",
              *(round(v, 1) for v in c.line.interpolate(0.5, normalized=True).coords[0][:2])) for c in blind]
 

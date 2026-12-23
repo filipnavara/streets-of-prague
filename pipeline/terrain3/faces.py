@@ -62,7 +62,10 @@ class Faces:
         x, y = np.meshgrid(np.arange(np.floor(x0), x1, 0.5), np.arange(np.floor(y0), y1, 0.5))
         xy = np.column_stack([x.ravel(), y.ravel()])
         shapely.prepare(over)
-        xy = xy[(lidar.at(xy, lidar.range) < SMEAR) & ~shapely.contains_xy(over, *xy.T)]
+        # (Not under a deck, nor in a survey building: LiDAR has the roof there.)
+        houses = shapely.union_all([outline(a) for a in data["areas"] if a["kind"] == "building"])
+        shapely.prepare(houses)
+        xy = xy[(lidar.at(xy, lidar.range) < SMEAR) & ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(houses, *xy.T)]
         z = lidar.at(xy)
         at, who = self.tree.query(shapely.points(xy), predicate="within")
         deep = shapely.distance(shapely.boundary(np.array(atoms, object))[who], shapely.points(xy[at]))

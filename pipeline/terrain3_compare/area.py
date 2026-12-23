@@ -63,7 +63,7 @@ def square(job):
     solved = time.perf_counter() - t0
     m = Mesh(r.mesh.t, r.mesh.owner)
     judged = judge(data, out, m, m)
-    found = [p for p in judged["problems"] if p.mesh != "render"]
+    found = scored([p for p in judged["problems"] if p.mesh != "render"], r)
     faults = collections.Counter(f"{p.route} {p.check}" for p in found)
     streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
     kinds = collections.Counter(kind(p.route, streets) for p in found)
@@ -72,6 +72,18 @@ def square(job):
         rep = {"box": list(box), **report(data, out, r, judged, found), "cost": {"solve s": round(solved, 1), "ms": r.ms}}
         rep["bytes"] = size(r, data, out)
     return box, "faults" if faults else "clean", dict(faults.most_common(4)), kinds, rep
+
+
+def undrawn(r):
+    """The routes the build lists as not drawn (service track in a tunnel, a hall or a covered
+    yard): not scored, but listed with their metres (build.status)."""
+    return {w for v in getattr(r, "status", {}).values() if v["status"] == "not drawn" for w in v["sources"]}
+
+
+def scored(found, r):
+    """The checker's faults but those on routes the build does not draw (`undrawn`)."""
+    gone = undrawn(r)
+    return [p for p in found if p.route.split("#")[0] not in gone]
 
 
 def kind(route, streets):
@@ -143,7 +155,10 @@ def report(data, output, r, judged, found):
     for p in found:
         by[p.route].append(p)
     features, count = [], collections.Counter()
+    gone = undrawn(r)
     for rid in sorted(set(routes) | set(by)):
+        if rid.split("#")[0] in gone:
+            continue  # (not drawn: told below with its metres, not scored)
         k = kind(rid, streets)
         groups = []
         for ps in clusters(by.get(rid, [])):
@@ -155,8 +170,13 @@ def report(data, output, r, judged, found):
         count[k] += len(groups)
         features.append({"route": rid, "kind": k, "mode": routes.get(rid, {}).get("mode"), "status": "faults" if groups else "clean",
                          "length": routes.get(rid, {}).get("length"), "clusters": groups})
-    blind = [{"route": c[0], "kind": "track" if c[1] != "road" else "street", "mode": c[1], "status": "blind", "length": c[2], "inside": c[3], "why": c[4], "at": list(c[5:])}
+    # A route the build cannot place (blind) is a fault of its kind where it reaches inside:
+    # one cluster, and its metres told.
+    blind = [{"route": c[0], "kind": "track" if c[1] != "road" else "street", "mode": c[1], "status": "blind", "length": c[2], "inside": c[3], "why": c[4], "at": list(c[5:]),
+              **({"clusters": [{"checks": {"blind": 1}, "n": 1, "worst": None, "detail": c[4], "at": list(c[5:]), "station": None, "span": 0.0}]} if c[3] > 0 else {})}
              for c in getattr(r, "blind", [])]
+    for b in blind:
+        count[b["kind"]] += len(b.get("clusters", []))
     # Routes not solved as surveyed (build.status). A fallback inside is a fault of its kind,
     # one cluster; unsurveyed service track and what isn't drawn are told apart, no fault.
     others, routed = [], collections.defaultdict(lambda: {"routes": 0, "m": 0.0})
@@ -175,7 +195,7 @@ def report(data, output, r, judged, found):
     box = shapely.union_all([shapely.box(*b) for b in output])
     told = [b for b in blind if b["inside"] > 0]
     return {
-        "status": "faults" if found or falls else "clean",
+        "status": "faults" if found or falls or told else "clean",
         "points": dict(collections.Counter(kind(p.route, streets) for p in found)),
         "checks": dict(collections.Counter(f"{kind(p.route, streets)} {p.check}" for p in found)),
         "clusters": {k: count[k] for k in KINDS if count[k]},
@@ -203,13 +223,18 @@ def size(r, data, output):
         return f"{type(e).__name__}: {e}"
 
 
+def code_files():
+    """The solver's and the checker's code: terrain3 (sources.HERE is that folder) and this one."""
+    return sorted(HERE.rglob("*.py")) + sorted(Path(__file__).resolve().parent.rglob("*.py"))
+
+
 def stamp(inputs):
     """What a set of reports was run on: the commit, a hash of what isn't committed, the inputs'
     hashes and a hash of the solver's and checker's code."""
     git = lambda *a: subprocess.run(["git", *a], cwd=HERE, capture_output=True, text=True, encoding="utf-8").stdout
     sha = lambda b: hashlib.sha1(b).hexdigest()[:12]
     code = hashlib.sha1()
-    for f in sorted((HERE / "terrain3").rglob("*.py")) + [Path(__file__)]:
+    for f in code_files():
         code.update(f.read_bytes())
     dirty = git("status", "--porcelain") + git("diff", "HEAD")
     return {"commit": git("rev-parse", "HEAD").strip(), "dirty": sha(dirty.encode()) if dirty else None, "code": code.hexdigest()[:12],
@@ -231,6 +256,17 @@ def totals(reps):
             **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {})}
 
 
+def gate(reps):
+    """Gate G1's rate both ways: units refused or crashed, and those plus the units that solve
+    with a route the build cannot place inside (blind), which count as refused (owner, 23
+    December)."""
+    n = len(reps)
+    refused = sum(rep["status"] not in ("clean", "faults") for rep in reps)
+    blind = sum(rep["status"] in ("clean", "faults") and rep.get("blind", {}).get("corridors", 0) > 0 for rep in reps)
+    rate = lambda k: round(k / n, 4) if n else None
+    return {"refused": refused, "refused rate": rate(refused), "with blind": blind, "refused or blind": refused + blind, "refused or blind rate": rate(refused + blind)}
+
+
 def write(folder, units, extra):
     """`units`: {name: report}. Writes folder/reports/<name>.json and folder/summary.json."""
     (folder / "reports").mkdir(parents=True, exist_ok=True)
@@ -240,7 +276,7 @@ def write(folder, units, extra):
     blind = collections.Counter()
     for rep in reps:
         blind.update(rep.get("blind", {}))
-    summary = {**extra, "units": len(reps), "status": dict(collections.Counter(rep["status"] for rep in reps)),
+    summary = {**extra, "units": len(reps), "status": dict(collections.Counter(rep["status"] for rep in reps)), "G1": gate(reps),
                "points": dict(sum((collections.Counter(rep.get("points", {})) for rep in reps), collections.Counter())),
                **totals(reps), "blind": {k: round(v, 1) for k, v in blind.items()},
                "by unit": {name: {"status": rep["status"], "clusters": rep.get("clusters", {}), "points": rep.get("points", {})} for name, rep in units.items()}}

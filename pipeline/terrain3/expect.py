@@ -136,6 +136,10 @@ def evidence(data, out):
     def of_rail(own):
         """Between the track's own vertices, but for any its neighbours outvote."""
         own = own[np.isfinite(own[:, 2])]
+        if len(own) < 2:
+            # (A track the survey has no heights on: nothing says how high it is. The build
+            # refuses it on its own, blind: owner, 23 December.)
+            return lambda p: (np.nan, 0.0)
         line = shapely.LineString(own[:, :2])
         keep = []
         for k, p in enumerate(own):
@@ -150,6 +154,8 @@ def evidence(data, out):
             d = np.hypot(*(rail[:, :2] - p[:2]).T)
             near = rail[(d < 14) & (np.abs(rail[:, 2] - np.median(around)) < 1.2), 2]
             keep.append(len(near) < 4 or abs(p[2] - np.median(near)) < 0.35)
+        if not any(keep):
+            return lambda p: (np.nan, 0.0)
         s = shapely.line_locate_point(line, shapely.points(own[keep][:, :2]))
         h = own[keep][:, 2]
         return lambda p: (float(np.interp(line.project(shapely.Point(p)), s, h)), 0.0)
@@ -406,6 +412,9 @@ def order(data, routes, out):
     return sorted(found)
 
 
+UNTOLD = "nothing says how high it is"
+
+
 def ride(mesh, line, z_at, over, reach, parts=True):
     """A route's points on the floor, [problem], and how far it lies from the evidence."""
     p = points(line)
@@ -415,7 +424,7 @@ def ride(mesh, line, z_at, over, reach, parts=True):
         want -= over
         hidden += slack > 0
         if not np.isfinite(want):
-            problems.append(("evidence", xy, 0.0, "nothing says how high it is"))
+            problems.append(("evidence", xy, 0.0, UNTOLD))
             return np.column_stack([p, np.zeros(len(p))]), problems, away, hidden
         found = [h for h, k in mesh.heights(*xy) if not mesh.under[k]]
         if not found:
@@ -442,7 +451,7 @@ def judge(data, output, render, collision):
     """oracle.check over every route of the evidence in the output boxes."""
     out = shapely.union_all([shapely.box(*b) for b in output])
     routes = evidence(data, out)
-    made, problems, notes = [], [], {}
+    made, problems, notes, unknown = [], [], {}, set()
     # (Nothing taller than the signs on the only way there gets to a street.)
     signs = data["tall"] if "tall" in data else {}
     for rid, mode, line, z, _ in routes:
@@ -450,11 +459,16 @@ def judge(data, output, render, collision):
         high = min(high, signs.get(rid.split("#")[0], high))
         pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail")
         problems += [Problem(c, rid, (*xy, h), t, mesh="collision") for c, xy, h, t in bad]
-        notes[rid] = {"length": round(line.length, 1), "metres judged by its ends": round(hidden * STEP, 1), "from evidence": [round(float(v), 3) for v in np.percentile(away, [0, 50, 100])] if away else None}
+        notes[rid] = {"mode": mode, "length": round(line.length, 1), "metres judged by its ends": round(hidden * STEP, 1), "from evidence": [round(float(v), 3) for v in np.percentile(away, [0, 50, 100])] if away else None}
+        if any(c == "evidence" and t == UNTOLD for c, xy, h, t in bad):
+            # (Nothing says how high it is: that is its fault, told once. It is not ridden at
+            # nought, where every floor would be one more.)
+            unknown.add(rid)
+            continue
         made.append(Route(rid, mode, pts, half, low, high, source, (over + 0.25, 0.05) if mode == "rail" else (0.3, 0.3), (wheel,) if wheel else (0.0,), WAIST if mode == "rail" else (0.0, 0.0)))
-    expect = Expect({r[0]: r[2].length for r in routes}, order(data, routes, out))
+    expect = Expect({r[0]: r[2].length for r in routes if r[0] not in unknown}, order(data, routes, out))
     # Tracks that share an end share its height.
-    rails = [(r[0], r[2]) for r in routes if r[1] == "rail"]
+    rails = [(r[0], r[2]) for r in routes if r[1] == "rail" and r[0] not in unknown]
     for i, (a, ga) in enumerate(rails):
         for b, gb in rails[i + 1:]:
             for ea in (0, -1):
@@ -466,6 +480,6 @@ def judge(data, output, render, collision):
     result = check(made, expect, render, collision, lambda x, y: shapely.contains_xy(built, x, y))
     result["problems"] = problems + result["problems"]
     for rid, n in notes.items():
-        result["routes"][rid] |= n
+        result["routes"][rid] = result["routes"].get(rid, {}) | n
     result["order"], result["joins"] = expect.order, expect.joins
     return result

@@ -222,7 +222,7 @@ def one(job):
     try:
         m = Mesh(r.mesh.t, r.mesh.owner)
         judged = judge(data, [tile], m, m)
-        found = [p for p in judged["problems"] if p.mesh != "render"]
+        found = area.scored([p for p in judged["problems"] if p.mesh != "render"], r)  # (not what isn't drawn)
         streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
         rec["faults"] = dict(collections.Counter(kind(p.route, streets) for p in found))
         rec["checks"] = dict(collections.Counter(f"{kind(p.route, streets)} {p.check}" for p in found))
@@ -289,7 +289,7 @@ def summarise(folder, which="census"):
         strata[v.get("stratum")].append(v)
     s = area.write(folder, units, {"census": str(FIXTURE.name), **({"set": which} if which != "census" else {}), "run": area.stamp([]),
                                     "by stratum": {k: {"tiles": len(v), "status": dict(collections.Counter(x["status"] for x in v)), **area.totals(v)} for k, v in sorted(strata.items())}})
-    print(s["status"], "clusters:", s["clusters"], "per km:", s["per km"], "blind:", s["blind"])
+    print(s["status"], "clusters:", s["clusters"], "per km:", s["per km"], "blind:", s["blind"], "G1:", s["G1"])
 
 
 if __name__ == "__main__":
