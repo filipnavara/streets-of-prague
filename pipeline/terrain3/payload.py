@@ -230,6 +230,14 @@ def normals(t, owner):
     return np.where(((smooth * flat).sum(1) > 0.866)[:, None], smooth, flat)
 
 
+def ground_floor(mesh):
+    """The triangles one stands on at the ground's level (as the game has them): those of
+    level 0, and the decks that are the ground where they are (`solid.Build.ground`)."""
+    level = np.array([-99 if l is None else l for l in mesh.level])
+    ground = np.array(getattr(mesh, "ground", [False] * len(level)), bool)[:len(level)]
+    return np.asarray(mesh.t, float)[:len(level)][(level == 0) | ground]
+
+
 def write(folder, r, data, output, tile, index):
     """{path: bytes}. `tile`: metres a side; `index`: the map's origin."""
     out = shapely.union_all([shapely.box(*b) for b in output])
@@ -239,6 +247,7 @@ def write(folder, r, data, output, tile, index):
     kind = np.array(r.mesh.kind + [k for k, _ in extra], object)
     owner = np.array(r.mesh.owner + [k for k, _ in extra], object)
     level = np.array([-99 if l is None else l for l in r.mesh.level] + [-99] * len(extra))
+    ground = np.r_[np.array(getattr(r.mesh, "ground", [False] * len(r.mesh.level)), bool), np.zeros(len(extra), bool)]
     n = normals(t, owner)
     middle = t.mean(1)
     i, j = (np.floor((middle[:, k] + index["origin"][k]) / tile).astype(int) for k in (0, 1))
@@ -259,8 +268,9 @@ def write(folder, r, data, output, tile, index):
         # (Drawn once, by the tile a triangle's middle is in; stood on from both sides of a
         # border, so each tile has the floors of all that reach into it.)
         reach = (t[:, :, 0].max(1) >= box[0]) & (t[:, :, 0].min(1) <= box[2]) & (t[:, :, 1].max(1) >= box[1]) & (t[:, :, 1].min(1) <= box[3])
-        for l in sorted({*level[reach].tolist()} - {-99}):
-            m = np.flatnonzero(reach & (level == l))
+        for l in sorted({*level[reach].tolist(), *([0] if (reach & ground).any() else [])} - {-99}):
+            # (The ground's level has the decks that are the ground too: an embankment's top.)
+            m = np.flatnonzero(reach & ((level == l) | (ground if l == 0 else False)))
             head["floors"].append({"level": int(l), "triangles": len(m)})
             body.append(t[m].astype("<f4").tobytes())
         h = json.dumps(head, separators=(",", ":")).encode()

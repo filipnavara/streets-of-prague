@@ -13,7 +13,7 @@ from .corridors import APART, MODES, SAME, Unresolved
 from .trace import trace
 from .faces import CLEAR, Faces
 from .fit import Infeasible, Row, Strip, add, place, solve
-from .ground import Land
+from .ground import STEEP, Land
 from .solid import HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, cells, compile_
 from .sources import OUT, SITES, load
 
@@ -259,23 +259,84 @@ def polygons_of(g):
 
 
 CLEARANCE = 0.5  # m beside what is under a deck that is open with it
+ALONG = 30.0     # m along a way under a deck, past the deck, in which its ends and joins give its height
 
 
-def beneath(data, decks, profiles, out):
+def below_deck(w, poly, s, profiles, lines, ground=None):
+    """The height of a mapped way with no profile of its own under deck `s` (outline `poly`),
+    from the survey and the map, never LiDAR (owner, 23 December): the routes it runs on or
+    joins (their running surface where it is on their carriageway, on the ground), and the survey's surveyed
+    level-0 edges along it past the deck (`lines`: [n, 3]), within ALONG; and only where
+    neither has anything, the open ground it lies on past the deck (`ground(xy)`: NaN in a building, under
+    cover or another deck, where none is read; for a way below the ground, a bore, that is
+    the open ground over it, which is what is under the deck). No LiDAR is read under the
+    deck. Under the deck only what is lower than its underside counts. Between them it is
+    straight, past them level. A function of points, or None where nothing gives one."""
+    g = shapely.LineString(w["pts"][:, :2])
+    st = np.r_[np.arange(0, g.length, 1.0), g.length]
+    xy = shapely.get_coordinates(shapely.line_interpolate_point(g, st))
+    inside = shapely.intersects_xy(poly, *xy.T)
+    if not inside.any():
+        return None
+    near = (st >= st[inside].min() - ALONG) & (st <= st[inside].max() + ALONG)
+    st, xy, inside = st[near], xy[near], inside[near]
+    z = np.full(len(xy), np.nan)
+    open_ = ground(xy) if ground is not None else np.full(len(xy), np.nan)
+    for p in profiles:
+        if any(p is m for m in s.members) or p.c.line.distance(shapely.MultiPoint(xy)) > p.need["half"]:
+            continue
+        sp, tp, d = p.c.locate(xy)
+        on = (d <= p.need["half"]) & np.isnan(z)
+        if p.c.support is not None and len(p.c.support):
+            # (On it where it is on the ground: not a deck that crosses over it.)
+            on &= np.asarray(p.c.support, object)[np.clip(np.searchsorted(p.c.s, sp), 0, len(p.c.s) - 1)] == "ground"
+        z[on] = p.running(sp[on], tp[on]) - p.bed
+    if len(lines):
+        from scipy.spatial import cKDTree
+        d, k = cKDTree(lines[:, :2]).query(xy, distance_upper_bound=1.5)
+        # (Past the deck, in the open: under it, or under another deck or a roof, an edge may
+        # be an abutment's, a ramp's, or anything's.)
+        ok = np.isfinite(d) & np.isnan(z) & ~inside & np.isfinite(open_)
+        z[ok] = lines[k[ok], 2]
+    # (Only where neither has anything: the open ground past the deck, its ends there, or over
+    # a bore. Owner, 23 December.)
+    if not (np.isfinite(z) & (z < s.at(xy) - s.depth - 0.5)).any():
+        z[~inside] = open_[~inside]
+    # (Only what is lower than the deck's underside: not the top of an abutment, nor the deck's own.)
+    z[~(z < s.at(xy) - s.depth - 0.5)] = np.nan
+    known = np.isfinite(z)
+    if not known.any():
+        return None
+    at, h = st[known], z[known]
+    return lambda q, g=g, at=at, h=h: np.interp(shapely.line_locate_point(g, shapely.points(np.asarray(q, float).reshape(-1, 2))), at, h)
+
+
+def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
     """The under-deck rule (owner, 23 December: E1). Under a deck (a survey surface over the
     ground, or a mapped bridge) the ground stays at the deck, solid, unless the survey or the
     map puts something below it at that place: a route its solved heights put lower than the
-    deck by APART or more; a mapped way of any other kind (a path, steps, a waterway) under
+    deck by APART or more; another surface (`surfaces`: [(surface, outline)]) under its underside; a mapped way of any other kind (a path, steps) under
     cover, below the ground, or at a lower layer than the deck and not a bridge itself; a
     surface the survey has for traffic on the ground under one of its upper surfaces; or, for
     water, which the records do not have, the survey's own bridge outline (its structure: a
     river or a valley is under it, not an embankment). Only there is the deck open, as wide as
     what is below and CLEARANCE beside it. Neither LiDAR
     nor anything read from it is used. The route on the deck is not changed: only what is under
-    it. [(surface, solid, open)] for each deck, and what of each deck's routes in `out` is over
-    open space (a bridge) and over solid ground (an embankment), in metres."""
-    ways = [w for w in data["ways"] if len(w["pts"]) > 1 and (w["tags"].get("highway") or w["tags"].get("railway") or w["tags"].get("waterway"))]
-    routed = {w for p in profiles for w in p.c.sources}
+    it. A route's own ways are its sources and the mapped track `match` (`corridors.matched`)
+    puts on its survey axes: a deck's own track, by any id, is never what is below it.
+    A mapped way below with no profile of its own has its height there from the survey and the
+    map (`below_deck`); where nothing gives one, the deck stays solid over it, and that is told,
+    never dropped. A route the map puts below a deck (a lower layer, under cover, below the
+    ground) that its solved heights put within APART of it is told too.
+    Returns [(surface, solid, open)] for each deck; what of each deck's routes in `out` is over
+    open space (a bridge) and over solid ground (an embankment), in metres; [(footprint,
+    height(xy))] of the ways below with their heights; and what is told: [{way, deck, m, at,
+    why}]."""
+    axes = (match or {}).get("axes", {})
+    own = lambda c: set(c.sources) | {w for a in c.sources for w in axes.get(a, {})}
+    # (The records' ways are streets, paths and tracks: no waterways, which they do not have.)
+    ways = [w for w in data["ways"] if len(w["pts"]) > 1 and (w["tags"].get("highway") or w["tags"].get("railway"))]
+    routed = {w for p in profiles for w in own(p.c)}
     survey = data["aloft"] if "aloft" in data else C.aloft(data)
     lower = shapely.union_all([C.polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] in C.UNDER_DECK])
     lower = lower.intersection(survey).buffer(-0.5).buffer(0.5) if not lower.is_empty and not survey.is_empty else shapely.Polygon()
@@ -289,12 +350,33 @@ def beneath(data, decks, profiles, out):
             g = C.shape(w)
             feet.append((w, g.buffer(CLEARANCE) if g is not None else shapely.LineString(w["pts"][:, :2]).buffer(C.deck_half(w["tags"]) + CLEARANCE)))
     tree = shapely.STRtree([f for _, f in feet]) if feet else None
-    told, made = [], []
+    told, made, floors, unknown = [], [], [], []
+    seen = [l["pts"] for l in data["lines"] if l["level"] == 0 and l["kind"] == "transport edge" and len(l["pts"])]
+    seen = np.vstack(seen) if seen else np.empty((0, 3))
+    seen = seen[np.isfinite(seen[:, 2])]
+    lowered = lambda t: C.roofed(t) or C.below(t)
+    tags = {w["id"]: w["tags"] for w in ways}
     for s, poly in decks:
-        mine = {w for m in s.members for w in m.c.sources}
+        mine = {w for m in s.members for w in own(m.c)}
         # (A deck is at least a storey up: the layer of the highest bridge or raised way on it.)
         top = max([1] + [C.layer(w["tags"]) for w in ways if w["id"] in mine and (bridge(w["tags"]) or C.layer(w["tags"]) > 0)])
         parts = [(lower.intersection(poly), None)] if not lower.is_empty else []
+        # (Another surface under this one, a deck or on the ground, under its underside: a
+        # track field under a road bridge. The build stacks the two there.)
+        for s2, poly2 in (surfaces if surfaces is not None else decks):
+            if s2 is s or not poly2.intersects(poly):
+                continue
+            both = poly2.intersection(poly)
+            if both.area < 1.0:
+                continue
+            x0, y0, x1, y1 = both.bounds
+            gx, gy = np.meshgrid(np.arange(x0 + 0.5, x1, 1.0), np.arange(y0 + 0.5, y1, 1.0))
+            pts = np.column_stack([gx.ravel(), gy.ravel()])
+            pts = pts[shapely.contains_xy(both, *pts.T)] if len(pts) else pts
+            if len(pts):
+                low = s.at(pts) - s.depth - s2.at(pts) > 0.05
+                if low.any():
+                    parts.append((shapely.MultiPoint(pts[low]).buffer(0.75, cap_style="square").intersection(both), None))
         wide = {}
         for p in profiles:
             reach = max(p.need["sheet"] / 2, p.need["half"]) + CLEARANCE
@@ -310,17 +392,32 @@ def beneath(data, decks, profiles, out):
             low = s.at(pts) - p.running(sp, tp) > APART
             if low.any():
                 parts.append((shapely.MultiPoint(pts[low]).buffer(reach), p))
+            # (One the map puts below, solved as high as the deck: told, the deck kept solid.)
+            under = [w for w in own(p.c) if w in tags and (lowered(tags[w]) or C.layer(tags[w]) < top and not bridge(tags[w]))]
+            on = shapely.contains_xy(poly, *pts.T) & ~low
+            if under and on.sum() >= 2 and not set(own(p.c)) & mine:
+                unknown.append({"way": p.c.id, "deck": s.name, "m": float(on.sum()), "at": np.round(pts[on].mean(0), 1).tolist(),
+                                "why": f"the map puts it under {s.name}, but it is solved within {APART} m of the deck: kept solid"})
         for k in (tree.query(poly, predicate="intersects") if tree is not None else ()):
             w, foot = feet[k]
             t = w["tags"]
             if w["id"] in mine:
                 continue
-            if C.roofed(t) or C.below(t) or t.get("waterway") or (C.layer(t) < top and not bridge(t)):
+            if C.roofed(t) or C.below(t) or (C.layer(t) < top and not bridge(t)):
+                f = below_deck(w, poly, s, profiles, seen, ground)
+                if f is None:
+                    # (Nothing says how high it is: solid, and told.)
+                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly)
+                    if piece.length > 0:
+                        unknown.append({"way": w["id"], "deck": s.name, "m": round(piece.length, 1), "at": np.round(shapely.get_coordinates(piece.centroid)[0], 1).tolist(),
+                                        "why": f"under {s.name} with nothing in the survey or the map to give its height: kept solid"})
+                    continue
                 parts.append((foot, None))
+                floors.append((foot.intersection(poly), f))
         made += [(g.intersection(poly), p) for g, p in parts if not g.is_empty]
     out_ = []
     for s, poly in decks:
-        mine = {w for m in s.members for w in m.c.sources}
+        mine = {w for m in s.members for w in own(m.c)}
         # (What is below one deck is below any other over it too, but the deck's own routes.)
         hollow = shapely.union_all([g for g, p in made if p is None or not any(p is m for m in s.members)]).intersection(poly) if made else shapely.Polygon()
         out_.append((s, poly.difference(hollow), hollow))
@@ -337,7 +434,57 @@ def beneath(data, decks, profiles, out):
         if bridge_m + embankment_m > 0:
             told.append({"deck": s.name, "routes": sorted(mine), "bridge m": round(bridge_m, 1), "embankment m": round(embankment_m, 1),
                          "surveyed": bool(poly.intersection(survey).area > 1.0) if not survey.is_empty else False})
-    return out_, told
+    # (One way under two decks over each other is told once.)
+    once = {}
+    for u in unknown:
+        once.setdefault(u["way"], u)
+    return out_, told, [(g, f) for g, f in floors if not g.is_empty], list(once.values())
+
+
+def embanked(r, out, step=1.0):
+    """On each deck's embankment (where `beneath` has it solid), the ground one stands on (the
+    payload's level 0: `payload.ground_floor`) against the deck's own floor, at the stations of
+    the deck's routes in `out` (1 m apart): {"stations", "missing" (no ground at all: the game
+    would take another's), "max" |ground - deck|, "p95", "above" (the most the ground stands
+    over the deck)}; they must coincide (owner, 23 December). And by the mesh, not the rule, of
+    all the deck's stations: "bridge m" (the ground more than 0.05 m under the deck) and
+    "embankment m" (at it)."""
+    from .oracle import Mesh
+    from .payload import ground_floor
+    told = {"stations": 0, "missing": 0, "max": 0.0, "p95": 0.0, "above": 0.0, "bridge m": 0.0, "embankment m": 0.0}
+    floors = [k for k, l in enumerate(r.mesh.level) if l is not None and l > 0]
+    if not floors or not getattr(r, "beneath", None):
+        return told
+    ground = ground_floor(r.mesh)
+    g, d = Mesh(ground, [0] * len(ground)), Mesh(np.asarray(r.mesh.t, float)[floors], [0] * len(floors))
+    gap, missing, open_, shut = [], 0, 0.0, 0.0
+    for s, solid, hollow in r.beneath:
+        for m in s.members:
+            c = m.c
+            xy = c.at(np.arange(0, c.line.length, step))
+            k = shapely.contains_xy(out, *xy.T) & shapely.contains_xy(shapely.union_all([solid, hollow]), *xy.T)
+            on = (shapely.contains_xy(solid, *xy.T) & ~shapely.intersects_xy(hollow.buffer(0.5), *xy.T)) if not solid.is_empty else np.zeros(len(xy), bool)
+            for (x, y), h, rule in zip(xy[k], s.at(xy[k]) if k.any() else [], on[k]):
+                top = [v for v, _ in d.heights(x, y)]
+                if not top:
+                    continue
+                deck = min(top, key=lambda v: abs(v - h))
+                low = [v for v, _ in g.heights(x, y)]
+                z = max(low) - deck if low else None
+                if z is not None and abs(z) <= 0.05:
+                    shut += step
+                else:
+                    open_ += step
+                if rule:
+                    if z is None:
+                        missing += 1
+                    else:
+                        gap.append(z)
+    gap = np.array(gap)
+    told.update({"stations": int(len(gap)) + missing, "missing": missing, "bridge m": round(open_, 1), "embankment m": round(shut, 1)})
+    if len(gap):
+        told.update({"max": round(float(np.abs(gap).max()), 3), "p95": round(float(np.percentile(np.abs(gap), 95)), 3), "above": round(float(max(gap.max(), 0)), 3)})
+    return told
 
 
 def solve_window(data, output, log=print, transport_only=False, fixed=None):
@@ -355,8 +502,11 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         t0 = t
     out = shapely.union_all([shapely.box(*b) for b in output])
     near = out.buffer(MARGIN)
-    # (No LiDAR is read on or under a deck, as a height or to tell anything by: E1.)
-    lidar, areas = C.Lidar(data["lidar"], hide=C.under_decks(data)), C.Areas(data)
+    # (No LiDAR is read on or under a deck, in a survey building, on or under a survey surface
+    # over the ground, or under ground-level cover, as a height or to tell anything by, nor
+    # from beside them: E1, and the O2 roof streets' own.)
+    hide = C.unread(data)
+    lidar, areas = C.Lidar(data["lidar"], hide=hide), C.Areas(data)
     data, r.roofed = C.grounded(dict(data), lidar)
     areas = C.Areas(data)
     r.misread = C.misread(data, lidar)
@@ -737,7 +887,15 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     pieces = [] if rest.is_empty else faces.cut(rest)  # (none where transport takes the whole box)
     # Under a deck the ground is at the deck, solid, but where something is below it (E1): a
     # piece of land of its own, so that its side is a wall, not a slope into the land beside.
-    underneath, r.underdeck = beneath(data, decks, r.profiles, out)
+    # (The open ground: as Land reads it, not within 1.5 m of what is not read, nor a wall's smear.)
+    shy = hide.buffer(1.5)
+    shapely.prepare(shy)
+    underneath, r.underdeck, below_, r.unheighted = beneath(data, decks, r.profiles, out, match, surfaces=decks + ground, ground=
+                                                            lambda xy: np.where(shapely.intersects_xy(shy, *xy.T) | (lidar.at(xy, lidar.range) >= STEEP), np.nan, lidar.at(xy)))
+    r.beneath = underneath
+    for u in r.unheighted:
+        for w in u["way"].split("@")[0].split("+"):
+            r.ledger[w] = f"{r.ledger[w]}; UNRESOLVED: {u['why']}" if w in r.ledger and r.ledger[w] != "lies on the land; no profile of its own" else f"UNRESOLVED: {u['why']}"
     solid_ = shapely.union_all([q for _, q, _ in underneath if not q.is_empty]) if underneath else shapely.Polygon()
     if not solid_.is_empty:
         pieces = [(f, q) for f, g in pieces for part in (g.intersection(solid_), g.difference(solid_)) for q in polygons_of(part) if q.area > 0.05]
@@ -764,7 +922,7 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     land = Land(regions, lidar, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "terrain edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))],
                 over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
                 shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), shapely.union_all([cover.houses, roofs]),
-                pins=[(solid, s.at) for s, solid, _ in underneath if not solid.is_empty])
+                pins=[(g, f, False) for g, f in below_] + [(solid, s.at) for s, solid, _ in underneath if not solid.is_empty])
     # A mapped path goes on over a wall: there are steps.
     apart, levels_, parts_ = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
 
@@ -1096,6 +1254,12 @@ def status(found, blind, absent, out):
         v["inside"] = round(v["inside"] + c.line.intersection(out).length, 1)
         if why and why not in v["why"]:
             v["why"] += f"; {why}"
+    for v in out_.values():
+        if len(v.get("pieces", ())) > 1:
+            # (Not drawn in pieces: the metres of them all, not of the first.)
+            import re
+            head = re.sub(r", [0-9.]+ m( \(.*\))?$", "", v["why"].split("; ")[0])
+            v["why"] = f"{head}, {v['length']} m in {len(v['pieces'])} pieces"
     for w, (why, gone) in absent.items():
         key = w
         if w in out_:

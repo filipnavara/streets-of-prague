@@ -236,6 +236,8 @@ def one(job):
         with tempfile.TemporaryDirectory() as tmp:
             sizes, (t, owner, kinds) = payload.write(Path(tmp), r, data, [tile], index["tile"], index)
         rec["bytes"] = sizes.get(key)
+        from terrain3.build import embanked
+        rec["embankment"] = embanked(r, shapely.box(*tile))  # (land against deck where solid under it)
         rec["triangles"] = int(len(t))
         rec["status"] = rep["status"]  # (a fallback route is a fault too)
         rec["report"] = {**rep, "stratum": stratum, "box": tile, **({"margin": margin} if margin != AROUND else {}), "cost": {"read s": rec["read s"], "solve s": rec["solve s"], "ms": r.ms}, "bytes": rec["bytes"]}

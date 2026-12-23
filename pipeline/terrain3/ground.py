@@ -31,9 +31,12 @@ class Land:
         survey's buildings, where LiDAR has the roof (a subway or a passage through one is
         under it): never read there, as under a deck. `pins`: [(polygon, height(xy))]: where
         the ground is solid up to a deck (`build.beneath`, owner, 23 December: E1), at the
-        deck's own height, and parted from the land round it by the deck's side."""
-        self.pins = [(g, f) for g, f in pins if not g.is_empty]
-        for g, _ in self.pins:
+        deck's own height, and parted from the land round it by the deck's side; or, with a
+        third item False, (polygon, height(xy), False): where what is under a deck has its height
+        from the survey and the map (`build.below_deck`), read there as LiDAR is in the open, and
+        joined to the land round it."""
+        self.pins = [(p[0], p[1], p[2] if len(p) > 2 else True) for p in pins if not p[0].is_empty]
+        for g, *_ in self.pins:
             shapely.prepare(g)
         self.regions = regions
         self.tubes = tubes if tubes is not None else shapely.Polygon()
@@ -73,12 +76,16 @@ class Land:
         index = {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
         rows, cols, vals, want, sig, robust = [], [], [], [], [], []
         # (Solid up to a deck: at its height, and nothing else is read there.)
-        pinned, pz = np.zeros(len(xy), bool), np.full(len(xy), np.nan)
-        for q, f in self.pins:
-            k = shapely.contains_xy(q, *xy.T) & ~pinned
+        pinned, pz, soft = np.zeros(len(xy), bool), np.full(len(xy), np.nan), np.zeros(len(xy), bool)
+        for q, f, hard in self.pins:
+            k = shapely.contains_xy(q, *xy.T) & ~pinned & ~soft
             if k.any():
-                pz[k], pinned[k] = f(xy[k]), True
+                if hard:
+                    pz[k], pinned[k] = f(xy[k]), True
+                else:
+                    pz[k], soft[k] = f(xy[k]), True
         pinned &= np.isfinite(pz)
+        soft &= np.isfinite(pz)
 
         def row(entries, value, sigma, r):
             for c, v in entries:
@@ -127,6 +134,8 @@ class Land:
             row([(k, 1)], z, 0.12, True)
         for k in np.flatnonzero(pinned):
             row([(k, 1)], pz[k], 0.02, True)
+        for k in np.flatnonzero(soft):
+            row([(k, 1)], pz[k], 0.12, True)
         tree = cKDTree(xy)
         if len(lines):
             d, k = tree.query(lines[:, :2], distance_upper_bound=1.5)

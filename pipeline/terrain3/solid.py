@@ -139,13 +139,15 @@ def cells(lines, window):
 
 
 class Build:
-    """Triangles with owners. `floors`: the level each can be stood on at, or None."""
+    """Triangles with owners. `level`: the level each can be stood on at, or None. `ground`:
+    whether a floor on a level over 0 is the ground there too (solid up to it, and no floor
+    of level 0 in its cell: an embankment's top is the deck's own floor)."""
 
     def __init__(self):
-        self.t, self.owner, self.kind, self.level = [], [], [], []
+        self.t, self.owner, self.kind, self.level, self.ground = [], [], [], [], []
 
-    def add(self, tri, owner, kind, level=None):
-        self.t.append(tri), self.owner.append(owner), self.kind.append(kind), self.level.append(level)
+    def add(self, tri, owner, kind, level=None, ground=False):
+        self.t.append(tri), self.owner.append(owner), self.kind.append(kind), self.level.append(level), self.ground.append(ground)
 
 
 def minus(piece, voids):
@@ -177,10 +179,14 @@ def compile_(cells_, stack):
             if (c[1, 0] - c[0, 0]) * (c[2, 1] - c[0, 1]) < (c[1, 1] - c[0, 1]) * (c[2, 0] - c[0, 0]):
                 c = c[::-1]
             i = [at[tuple(p)] for p in c]
-            for lo, floor, hi, ceiling in spaces:
-                if hi is not None and (hi[i] - lo[i]).max() <= 1e-4:
-                    continue
-                out.add(np.column_stack([c, lo[i]]), *floor)
+            kept = [n for n, (lo, _, hi, _) in enumerate(spaces) if hi is None or (hi[i] - lo[i]).max() > 1e-4]
+            # (Where no floor of the triangle is on the ground's level, the lowest floor over it
+            # is the ground: a deck solid down to the land, an embankment, or an abutment's
+            # end of a cell that is open at its other. Owner, 23 December: E1.)
+            first = None if any(spaces[n][1][2] == 0 for n in kept) else next((n for n in kept if spaces[n][1][2] is not None and spaces[n][1][2] > 0), None)
+            for n in kept:
+                lo, floor, hi, ceiling = spaces[n]
+                out.add(np.column_stack([c, lo[i]]), *floor, ground=n == first)
                 if hi is not None:
                     out.add(np.column_stack([c, hi[i]])[::-1], ceiling, "soffit")
         parts = [shapely.get_coordinates(r) for r in (g.exterior, *g.interiors)]

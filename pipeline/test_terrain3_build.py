@@ -1823,6 +1823,94 @@ class Overhead(unittest.TestCase):
             self.assertGreater(top(x) - self.lowest(r, x), 2.0, x)
         self.assertLess(abs(self.lowest(r, 22) - top(22)), 0.1)  # (past the structure, solid again)
 
+    def test_on_an_embankment_the_ground_the_game_stands_on_is_the_deck(self):
+        """E1 (owner, 23 December; 51_27): solid up to a deck, the ground's level of the payload
+        (what the game stands on at level 0) is the deck itself, within 0.05 m, at every station
+        of it; nowhere is there no ground (the game would take another's, as V1's) or ground
+        over the deck."""
+        r = solve_window(self.embanked(), BOX, quiet)
+        p = next(p for p in r.profiles if "OSM/bridge" in p.c.sources)
+        with tempfile.TemporaryDirectory() as to:
+            write(Path(to), r, self.embanked(), BOX, 100, {"origin": [0.0, 0.0]})
+            blob = gzip.decompress(next(Path(to).glob("tiles/*")).read_bytes())
+        size = struct.unpack("<I", blob[:4])[0]
+        head = json.loads(blob[4:4 + size])
+        at, level = 4 + size + sum(d["triangles"] * 48 for d in head["draw"]), {}
+        for f in head["floors"]:
+            level[f["level"]] = np.frombuffer(blob, "<f4", f["triangles"] * 9, at).reshape(-1, 3, 3).astype(float)
+            at += f["triangles"] * 36
+        self.assertIn(0, level)
+        for x in (24, 28, 32, 36, 54, 58, 62, 66):
+            for y in (48.5, 50.0, 51.5):
+                deck = float(p.running(p.c.locate(np.array([[x, y]]))[0])[0]) - p.bed
+                ground = floors(level[0], x + 0.013, y + 0.017)
+                self.assertTrue(len(ground), (x, y))
+                self.assertLess(abs(ground.max() - deck), 0.05, (x, y))
+
+    def test_a_surface_under_a_deck_is_what_is_below_it_however_wide(self):
+        """E1 (74_71, 72_48): a street bridge over a surveyed yard far wider than the street that
+        runs through it. Where the yard is under the bridge, beyond the street's own reach, the
+        build stacks the two: the ground there is the yard, not the deck, and nowhere on the
+        bridge's embankment does the ground the game stands on leave the deck."""
+        ways = [("in", {"highway": "service"}, [(0, 50), (20, 50)]), ("bridge", {"highway": "service", "bridge": "yes", "layer": "1"}, [(20, 50), (70, 50)]),
+                ("out", {"highway": "service"}, [(70, 50), (100, 50)]), ("yard", {"highway": "service"}, [(45, 0), (45, 100)])]
+        data = town(lambda x, y: np.where((x <= 20) | (x >= 70), 200.0, 196.0), ways,
+                    [("road", 0, BOXED(0, 20)), ("road", 0, BOXED(70, 100)), ("road", 0, [(28, 0), (62, 0), (62, 100), (28, 100)])])
+        r = solve_window(data, BOX, quiet)
+        import shapely
+        from terrain3.build import embanked as measured
+        told = measured(r, shapely.box(*BOX[0]))
+        self.assertLessEqual(told["max"], 0.05, told)
+        for x in (38, 45, 52):
+            self.assertLess(self.lowest(r, x), 197.0, x)
+
+    def test_a_decks_own_track_by_any_id_is_not_what_is_below_it(self):
+        """E1 (60_76): a surveyed track on a survey upper surface, with nothing below it; the
+        map's own ways on its axis (one not a bridge, at layer 0) are the deck's own track, not
+        a way under it: the deck stays solid, however they are tagged."""
+        for mode in ("rail", "tram"):
+            for tags in ({}, {"bridge": "yes", "layer": "1"}):
+                ways = [("a", {"railway": mode}, [(0, 50), (30, 50)]), ("b", {"railway": mode, **tags}, [(30, 50), (70, 50)]), ("c", {"railway": mode}, [(70, 50), (100, 50)])]
+                data = town(lambda x, y: np.where((x <= 30) | (x >= 70), 200.0, 196.0), ways, [(mode, 0, BOXED(0, 30)), (mode, 0, BOXED(70, 100)), (mode, 1, BOXED(30, 70))],
+                            rails=[{"id": "DI/t", "mode": mode, "pts": line(0, 50, 100, 50, 200.0)}])
+                r = solve_window(data, BOX, quiet)
+                p = next(p for p in r.profiles if "DI/t" in p.c.sources)
+                self.assertEqual(sum(d["bridge m"] for d in r.underdeck), 0.0, (mode, tags, r.underdeck))
+                for x in (36, 44, 50, 56, 64):
+                    top = float(p.running(p.c.locate(np.array([[x, 50.0]]))[0])[0]) - p.bed
+                    self.assertLess(abs(self.lowest(r, x) - top), 0.1, (mode, tags, x))
+
+    def test_a_path_under_a_deck_takes_its_height_from_what_it_joins_or_is_told(self):
+        """E1 (13_73): a footpath with no profile of its own passes under a street mapped as a
+        bridge, 4 m over the ground. Its height under the deck is from the streets it joins on
+        each side (never LiDAR, which is not read under the deck), and the deck is open over
+        it. With nothing to give it (no street, no surveyed edge, and no open ground past the
+        deck: it is covered all its length), the deck stays solid over it and that is told, in
+        the ledger and as a fault, never dropped."""
+        def data(joined):
+            ways = [("in", {"highway": "service"}, [(0, 50), (20, 50)]), ("bridge", {"highway": "service", "bridge": "yes", "layer": "1"}, [(20, 50), (70, 50)]),
+                    ("out", {"highway": "service"}, [(70, 50), (100, 50)]), ("path", {"highway": "footway", **({} if joined else {"covered": "yes"})}, [(45, 25 if joined else 42), (45, 75 if joined else 58)])]
+            areas = [("road", 0, BOXED(0, 20)), ("road", 0, BOXED(70, 100))]
+            if joined:
+                ways += [("south", {"highway": "service"}, [(20, 25), (80, 25)]), ("north", {"highway": "service"}, [(20, 75), (80, 75)])]
+                areas += [("road", 0, BOXED(20, 80, 21, 29)), ("road", 0, BOXED(20, 80, 71, 79))]
+            return town(lambda x, y: np.where((x <= 20) | (x >= 70), 200.0, 196.0), ways, areas)
+        r = solve_window(data(False), BOX, quiet)
+        p = next(p for p in r.profiles if "OSM/bridge" in p.c.sources)
+        top = float(p.running(p.c.locate(np.array([[45.0, 50.0]]))[0])[0]) - p.bed
+        self.assertLess(abs(self.lowest(r, 45.0) - top), 0.3)  # (solid, as nothing is known below)
+        self.assertEqual([u["way"] for u in r.unheighted], ["OSM/path"])
+        self.assertIn("UNRESOLVED", r.ledger.get("OSM/path", ""))
+        from terrain3_compare import area
+        rep = area.report(data(False), BOX, r, {"routes": {}}, [])
+        self.assertEqual(rep["status"], "faults")
+        self.assertEqual(rep["clusters"].get("footpath"), 1)
+        r = solve_window(data(True), BOX, quiet)
+        self.assertLess(abs(self.lowest(r, 45.0) - 196.0), 0.3)  # (as low as the streets it joins)
+        self.assertGreater(top - self.lowest(r, 45.0), 3.0)
+        self.assertLess(abs(self.lowest(r, 30.0) - top), 0.1)  # (solid beside it)
+        self.assertEqual(r.unheighted, [])
+
     def test_a_covered_area_covers_all_of_it(self):
         """E2: a covered pedestrian area (a polygon, not a line): LiDAR is read nowhere in it,
         not only along its outline: the land in it, and a street that runs into it, keep their
@@ -1916,6 +2004,20 @@ class Overhead(unittest.TestCase):
         fake = lambda x_: SimpleNamespace(route="DI/tram/0", at=(x_, 50.0, 200.0), check="floor")
         self.assertEqual([p.at[0] for p in scored([fake(30.0), fake(90.0)], r)], [90.0])
 
+    def test_an_axis_not_drawn_in_two_pieces_tells_the_metres_of_both(self):
+        """E4 (87_73): a service axis in two halls with the yard between: what is not drawn is
+        told with the metres of both pieces, not of the first."""
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        data = {"rails": [{"id": "DI/tram/0", "mode": "tram", "pts": line(0, 50, 100, 50, np.nan)}], "lines": [], "areas": [], "manifest": {},
+                "lidar": {"x0": 0, "y0": 0, "z": np.where(((x < 35) | (x > 60)) & (np.abs(y - 50) < 8), 207.0, 200.0)},
+                "ways": [{"id": "OSM/hall", "tags": {"railway": "tram", "service": "yard", "covered": "yes"}, "pts": np.array([[0.0, 50], [35, 50]])},
+                         {"id": "OSM/yard", "tags": {"railway": "tram", "service": "yard"}, "pts": np.array([[35.0, 50], [60, 50]])},
+                         {"id": "OSM/shed", "tags": {"railway": "tram", "service": "yard", "covered": "yes"}, "pts": np.array([[60.0, 50], [100, 50]])}]}
+        r = solve_window(data, BOX, quiet)
+        gone = r.status["DI/tram/0 (not drawn)"]
+        self.assertEqual(len(gone["pieces"]), 2)
+        self.assertIn(f"{gone['length']} m", gone["why"])
+
     def test_a_platforms_note_never_takes_a_drawn_streets_place(self):
         """Gap 6: a platform with no ramp down to a street at its end (nothing tells that
         street's height there) is told of the platform; the street's own entry stays as it is."""
@@ -1959,6 +2061,77 @@ class HiddenLidar(unittest.TestCase):
         xy = np.array([[14.2, 10.0], [13.5, 20.0], [25.6, 30.0], [27.0, 5.0], [20.0, 20.0]])
         self.assertLess(np.abs(a.at(xy) - b.at(xy)).max(), 1e-9)
         self.assertLess(np.abs(a.at(xy, a.range) - b.at(xy, b.range)).max(), 1e-9)
+
+
+class Abutment(unittest.TestCase):
+    """Where a deck meets the land that comes up to it (an abutment), the cell has open space
+    under the deck at one end and none at the other. A triangle with no space under the deck
+    has no floor on the ground's level: the deck's own floor is the ground there, triangle by
+    triangle, or the game has no ground under it and takes another's (51_17: owner, 23
+    December, E1)."""
+
+    def test_a_triangle_with_no_space_under_the_deck_has_the_deck_as_its_ground(self):
+        import shapely
+        from terrain3.solid import compile_
+        cell = shapely.Polygon([(0, 0), (4, 0), (4, 2), (2, 2), (0, 2)])
+
+        def stack(k, xy):
+            deck = np.full(len(xy), 10.0)
+            land = np.where(xy[:, 0] <= 2, 10.0, 6.0)  # (the land is at the deck up to x = 2)
+            return [(np.minimum(land, deck), ("land/0", "earth", 0), np.maximum(deck - 1.0, np.minimum(land, deck)), "deck/d"), (deck, ("d", "asphalt", 1), None, "")]
+        m = compile_([cell], stack)
+        t, level, ground = np.asarray(m.t, float), m.level, m.ground
+        decks = [k for k, l in enumerate(level) if l == 1]
+        self.assertTrue(len(decks) >= 2)
+        without = 0
+        for k in decks:
+            x, y = t[k][:, 0].mean(), t[k][:, 1].mean()
+            under = [j for j, l in enumerate(level) if l == 0 and len(floors(t[j][None], x, y))]
+            self.assertTrue(under or ground[k], (x, y))  # (a ground under it, or it is the ground)
+            self.assertFalse(under and ground[k], (x, y))  # (never both)
+            without += not under
+        self.assertGreater(without, 0)
+
+
+class Outlines(unittest.TestCase):
+    """No LiDAR is read in a survey building (but a street on its roof: O2), on or under a
+    survey surface over the ground, or under ground-level cover, at their exact outlines: not
+    by a bilinear read from just outside, nor by the spread (owner, 23 December)."""
+    same = Classifiers.same
+
+    def test_no_read_beside_a_building_a_surface_or_a_cover_reaches_in_but_a_roof_streets(self):
+        """A synthetic building, a level 1 survey surface, a covered footway and a covered area,
+        at non-integer outlines: LiDAR raised at their exact outlines changes no height read
+        outside them (bilinear, a cell in) nor the spread there; a street mapped on the roof of
+        a second building (O2) still reads its roof."""
+        import shapely
+        from terrain3.corridors import unread
+        house_ = shapely.Polygon([(20.4, 54.6), (40.4, 54.6), (40.4, 80.3), (20.4, 80.3)])
+        roofed_ = shapely.Polygon([(60.6, 10.6), (90.6, 10.6), (90.6, 30.4), (60.6, 30.4)])
+        surface = shapely.Polygon([(66.3, 54.7), (88.6, 54.7), (88.6, 70.2), (66.3, 70.2)])
+        canopy = [(5.3, 30.0), (5.3, 46.4)]
+        hall = [(45.3, 85.3), (55.7, 85.3), (55.7, 95.6), (45.3, 95.6), (45.3, 85.3)]
+        data = town(lambda x, y: 200 + 0 * x, [("walk", {"highway": "footway", "covered": "yes"}, canopy), ("hall", {"highway": "pedestrian", "area": "yes", "covered": "yes"}, hall),
+                                              ("top", {"highway": "service", "layer": "1"}, [(62.0, 20.0), (89.0, 20.0)])],
+                    [("pavement", 1, [tuple(c) for c in surface.exterior.coords[:-1]])])
+        for n, g in enumerate((house_, roofed_)):
+            data["areas"].append({"kind": "building", "level": 0, "id": f"area/house{n}", "rings": [np.array(g.exterior.coords, float)]})
+        hide = unread(data)
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        for g in (house_, surface, shapely.LineString(canopy).buffer(2.0), shapely.Polygon(hall)):
+            raised_ = np.where(shapely.contains_xy(g, x, y), data["lidar"]["z"] + 0.3, data["lidar"]["z"])
+            a = Lidar(data["lidar"], hide=hide)
+            b = Lidar({**data["lidar"], "z": raised_}, hide=hide)
+            ring = g.buffer(1.5).difference(g.buffer(0.01))
+            pts = shapely.get_coordinates(shapely.line_interpolate_point(ring.exterior, np.arange(0, ring.exterior.length, 0.37)))
+            pts = np.vstack([pts, shapely.get_coordinates(shapely.line_interpolate_point(g.buffer(0.05).exterior, np.arange(0, g.buffer(0.05).exterior.length, 0.37)))])
+            self.assertLess(np.abs(a.at(pts) - b.at(pts)).max(), 1e-9, g.bounds)
+            self.assertLess(np.abs(a.at(pts, a.range) - b.at(pts, b.range)).max(), 1e-9, g.bounds)
+        # (O2: the roof street's own LiDAR, over its building, is still read.)
+        raised_ = np.where(shapely.contains_xy(roofed_, x, y), data["lidar"]["z"] + 0.3, data["lidar"]["z"])
+        a, b = Lidar(data["lidar"], hide=hide), Lidar({**data["lidar"], "z": raised_}, hide=hide)
+        on = np.array([[70.0, 20.0], [80.0, 20.5]])
+        self.assertGreater(np.abs(b.at(on) - a.at(on)).min(), 0.29)
 
 
 class Sources(unittest.TestCase):

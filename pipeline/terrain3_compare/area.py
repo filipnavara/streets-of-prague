@@ -207,6 +207,18 @@ def report(data, output, r, judged, found):
         others.append(f)
         routed[v["status"]]["routes"] += 1
         routed[v["status"]]["m"] = round(routed[v["status"]]["m"] + (v["inside"] or 0), 1)
+    # What is below a deck with nothing to give its height, or solved as high as the deck,
+    # is kept solid under it (build.beneath): a fault of its kind where it is inside, told.
+    box_ = shapely.union_all([shapely.box(*b) for b in output])
+    for u in getattr(r, "unheighted", []):
+        k = kind(u["way"].split("@")[0].split("+")[0], streets)
+        f = {"route": u["way"], "kind": k, "status": "solid under a deck", "length": u["m"], "why": u["why"], "at": u["at"]}
+        if box_.contains(shapely.Point(u["at"])):
+            f["clusters"] = [{"checks": {"under deck": 1}, "n": 1, "worst": None, "detail": u["why"], "at": u["at"], "station": None, "span": 0.0}]
+            count[k] += 1
+            routed[f["status"]]["routes"] += 1
+            routed[f["status"]]["m"] = round(routed[f["status"]]["m"] + u["m"], 1)
+        others.append(f)
     falls = sum(len(f.get("clusters", [])) for f in others)
     lengths = km(data, output[0]) if len(output) == 1 else {}
     box = shapely.union_all([shapely.box(*b) for b in output])

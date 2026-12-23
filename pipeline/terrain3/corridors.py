@@ -420,6 +420,26 @@ def under_decks(data):
     return g
 
 
+def unread(data):
+    """Where no LiDAR is read, by anything (`Lidar(hide=)`: its cells there take the nearest
+    cell's outside, so neither a bilinear height beside it nor the spread reaches in): the
+    survey's buildings and every surface it has over the ground (`aloft`), at their exact
+    outlines; every mapped deck (`decked`); and the ground-level cover (`floored`: covered
+    ways of any kind and covered areas). But a street on a roof (`on_roof`, not a deck) reads
+    its own LiDAR within ROOFED of its way over the building under it (O2), as `Cover` lets it.
+    Of the records as read. (Owner, 23 December.)"""
+    houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
+    decks = decked(data)
+    roof = [shapely.LineString(w["pts"][:, :2]).buffer(ROOFED, cap_style="flat") for w in data["ways"]
+            if len(w["pts"]) > 1 and w["tags"].get("highway") in DRIVEN and w["tags"].get("area") != "yes" and on_roof(w["tags"]) and w["id"] not in decks]
+    built = shapely.union_all([houses, aloft(data)])
+    if roof:
+        built = built.difference(shapely.union_all(roof).intersection(houses))
+    g = shapely.union_all([built, under_decks(data), floored(data)])
+    shapely.prepare(g)
+    return g
+
+
 def grounded(data, lidar=None):
     """`data` with the roofs that are ground put on the ground's level, and how many m2, by
     kind. The survey decides, never LiDAR (owner, 23 December: `lidar` is not read): an upper

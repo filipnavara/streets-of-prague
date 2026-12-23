@@ -2118,7 +2118,6 @@ export class TileWorld {
     // Ground solved apart, where the map lists any for this tile: the last word on heights.
     const solved = shade && this.index.solved?.includes(k) && !location.search.includes('nosolved')
       ? await loadSolved(dataUrl(this.area, `tiles/${k}.solved.bin.gz`), this.ref) : null;
-    if (solved && shade) shade.sample = solved.sample(shade.sample);
     const edges = this.driveBy.get(k) || [];
     // (An edge that changes level along itself is painted stretch by stretch.)
     // (Paint follows a surveyed street's middle line, cut to the tile and carried by the
@@ -2137,6 +2136,9 @@ export class TileWorld {
       joins: [...railFootprint(tin?.fit?.railBed), ...(t.kerbJoins ?? []), ...(t.structures ?? []).flatMap((s) => s.polys), ...(t.roads.bridge ?? []), ...(t.areas.bridge ?? [])],
     }) : null;
     if (shade && kerbs) shade.sample = withKerbs(shade.sample, kerbs);
+    // (The solved ground is the last word, over the kerbs' drop too: it has kerbs of its own,
+    // and a deck that is the ground there, an embankment's top, is the ground's height.)
+    if (solved && shade) shade.sample = solved.sample(shade.sample);
     const ground: HeightGrid | null = shade && terrain ? { magistrala: t.magistrala, hm: shade.hm, box: t.box, n: terrain.n, step: terrain.step, labels: shade.labels,
       terraces: t.terraces, ...(underpass ? { underpass } : {}), stepLines: this.stepLines ? t.stepLines : undefined, unit: terrain.unit, ref: this.ref, ...(roadProfile ? { roadProfile } : {}), ...(surfaces ? { roadSurfaces: surfaces } : {}), ...(tin ? { tin } : {}), ...(kerbs ? { kerbs } : {}) } : null;
     // Bridges above the ground and tunnels below it, each level with its own heights.
