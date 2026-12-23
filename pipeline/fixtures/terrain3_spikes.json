@@ -434,5 +434,403 @@
   },
   "plan": 90,
   "about plan": "m round the tile (or block) that the plan (ground, decks, cuts, groups) is made over: b = 60 plus a knot's reach, because today's plan is cut to the output and the owner must see every limit on the coefficients it owns"
+ },
+ "g1": {
+  "seed": 20261223,
+  "built map": "2026-12-02T23:14:28Z",
+  "rule": "terrain3/spikes/census.py sample --set g1",
+  "about": "Gate G1: 'fresh' are new tiles drawn as the census was (its strata and proportions, R1 and the census's tiles left out) at the census's 90 m margin; 'wide' are census tiles again at the margin given per entry (run --set g1 or --set g1wide)",
+  "strata sizes": {
+   "dense centre": 293,
+   "residential": 599,
+   "suburban": 582,
+   "rail": 451,
+   "tram on structures": 131,
+   "river and streams": 256,
+   "steep slopes and stairs": 1303,
+   "forest and fields": 42,
+   "coverage edge": 2387
+  },
+  "covered tiles": 6108,
+  "fresh": {
+   "dense centre": [
+    "110_75",
+    "114_31",
+    "114_76",
+    "119_53",
+    "129_58",
+    "40_35",
+    "60_57",
+    "60_70",
+    "64_35",
+    "64_36",
+    "64_52",
+    "71_44",
+    "72_46",
+    "74_90",
+    "79_52"
+   ],
+   "residential": [
+    "109_38",
+    "111_70",
+    "115_77",
+    "121_58",
+    "22_48",
+    "22_54",
+    "67_61",
+    "68_62",
+    "72_82",
+    "73_30",
+    "91_83",
+    "93_63",
+    "94_62",
+    "95_50",
+    "97_73"
+   ],
+   "suburban": [
+    "101_70",
+    "104_74",
+    "106_70",
+    "18_68",
+    "23_56",
+    "46_62",
+    "56_85",
+    "65_46",
+    "74_82",
+    "78_63",
+    "84_39",
+    "87_58",
+    "88_61",
+    "90_85",
+    "96_61"
+   ],
+   "rail": [
+    "103_41",
+    "112_78",
+    "22_51",
+    "47_86",
+    "50_68",
+    "65_41",
+    "83_53",
+    "84_76",
+    "85_75",
+    "94_52",
+    "94_73",
+    "95_49",
+    "99_64"
+   ],
+   "tram on structures": [
+    "43_41",
+    "45_63",
+    "56_55",
+    "69_66",
+    "71_68",
+    "72_48",
+    "81_53"
+   ],
+   "river and streams": [
+    "48_86",
+    "50_28",
+    "53_58",
+    "53_60",
+    "54_53",
+    "54_63",
+    "57_67",
+    "66_40",
+    "75_49",
+    "84_94"
+   ],
+   "steep slopes and stairs": [
+    "44_55",
+    "44_72",
+    "50_60",
+    "53_71",
+    "56_80",
+    "61_58",
+    "63_53",
+    "66_49",
+    "72_84",
+    "95_43"
+   ],
+   "forest and fields": [
+    "105_67",
+    "61_38",
+    "61_83",
+    "84_56",
+    "85_53",
+    "89_42",
+    "91_45"
+   ],
+   "coverage edge": [
+    "104_75",
+    "110_62",
+    "14_63",
+    "14_72",
+    "18_57",
+    "33_74",
+    "84_65",
+    "99_37"
+   ]
+  },
+  "wide": {
+   "dense centre": [
+    {
+     "tile": "111_73",
+     "margin": 300
+    },
+    {
+     "tile": "122_59",
+     "margin": 300
+    },
+    {
+     "tile": "125_59",
+     "margin": 300
+    },
+    {
+     "tile": "127_58",
+     "margin": 300
+    },
+    {
+     "tile": "80_59",
+     "margin": 300
+    },
+    {
+     "tile": "81_61",
+     "margin": 300
+    },
+    {
+     "tile": "88_51",
+     "margin": 300
+    },
+    {
+     "tile": "95_83",
+     "margin": 300
+    },
+    {
+     "tile": "97_45",
+     "margin": 300
+    }
+   ],
+   "residential": [
+    {
+     "tile": "102_88",
+     "margin": 300
+    },
+    {
+     "tile": "103_52",
+     "margin": 300
+    },
+    {
+     "tile": "51_59",
+     "margin": 300
+    },
+    {
+     "tile": "52_58",
+     "margin": 300
+    },
+    {
+     "tile": "55_59",
+     "margin": 300
+    },
+    {
+     "tile": "80_74",
+     "margin": 300
+    },
+    {
+     "tile": "81_91",
+     "margin": 300
+    },
+    {
+     "tile": "86_71",
+     "margin": 300
+    },
+    {
+     "tile": "93_83",
+     "margin": 300
+    }
+   ],
+   "suburban": [
+    {
+     "tile": "17_51",
+     "margin": 300
+    },
+    {
+     "tile": "19_61",
+     "margin": 300
+    },
+    {
+     "tile": "59_37",
+     "margin": 300
+    },
+    {
+     "tile": "65_85",
+     "margin": 300
+    },
+    {
+     "tile": "77_38",
+     "margin": 300
+    },
+    {
+     "tile": "78_72",
+     "margin": 300
+    },
+    {
+     "tile": "79_67",
+     "margin": 300
+    },
+    {
+     "tile": "81_79",
+     "margin": 300
+    },
+    {
+     "tile": "98_42",
+     "margin": 300
+    }
+   ],
+   "rail": [
+    {
+     "tile": "108_36",
+     "margin": 300
+    },
+    {
+     "tile": "115_32",
+     "margin": 300
+    },
+    {
+     "tile": "116_79",
+     "margin": 300
+    },
+    {
+     "tile": "38_53",
+     "margin": 300
+    },
+    {
+     "tile": "50_36",
+     "margin": 300
+    },
+    {
+     "tile": "61_72",
+     "margin": 300
+    },
+    {
+     "tile": "83_62",
+     "margin": 300
+    },
+    {
+     "tile": "87_50",
+     "margin": 300
+    }
+   ],
+   "tram on structures": [
+    {
+     "tile": "35_56",
+     "margin": 300
+    },
+    {
+     "tile": "67_50",
+     "margin": 300
+    },
+    {
+     "tile": "69_78",
+     "margin": 300
+    },
+    {
+     "tile": "86_72",
+     "margin": 300
+    }
+   ],
+   "river and streams": [
+    {
+     "tile": "29_46",
+     "margin": 300
+    },
+    {
+     "tile": "51_27",
+     "margin": 300
+    },
+    {
+     "tile": "53_75",
+     "margin": 300
+    },
+    {
+     "tile": "54_51",
+     "margin": 300
+    },
+    {
+     "tile": "61_75",
+     "margin": 300
+    },
+    {
+     "tile": "94_70",
+     "margin": 300
+    }
+   ],
+   "steep slopes and stairs": [
+    {
+     "tile": "55_79",
+     "margin": 300
+    },
+    {
+     "tile": "62_78",
+     "margin": 300
+    },
+    {
+     "tile": "71_86",
+     "margin": 300
+    },
+    {
+     "tile": "74_50",
+     "margin": 300
+    },
+    {
+     "tile": "80_64",
+     "margin": 300
+    },
+    {
+     "tile": "94_40",
+     "margin": 300
+    }
+   ],
+   "forest and fields": [
+    {
+     "tile": "104_73",
+     "margin": 300
+    },
+    {
+     "tile": "105_72",
+     "margin": 300
+    },
+    {
+     "tile": "114_70",
+     "margin": 300
+    },
+    {
+     "tile": "59_23",
+     "margin": 300
+    }
+   ],
+   "coverage edge": [
+    {
+     "tile": "123_57",
+     "margin": 300
+    },
+    {
+     "tile": "19_38",
+     "margin": 300
+    },
+    {
+     "tile": "42_33",
+     "margin": 300
+    },
+    {
+     "tile": "90_55",
+     "margin": 300
+    },
+    {
+     "tile": "91_95",
+     "margin": 300
+    }
+   ]
+  }
  }
 }

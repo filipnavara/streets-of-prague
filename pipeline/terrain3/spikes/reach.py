@@ -221,7 +221,7 @@ def one(job):
     try:
         # (The check for tracks with no axis is the census's business: a big window round a
         # surveyed tile often reaches where the survey has none. Its numbers are kept.)
-        whole = R.read_box(box, check_gaps=False, chosen=chosen)
+        whole = R.read_box(box, chosen=chosen)
         rec["read s"] = round(time.perf_counter() - t0, 1)
         rec["tracks without an axis"] = whole["manifest"]["counts"]["track metres in OSM, without an axis"]
         raw = {base(w["id"]): w["pts"] for w in whole["ways"]}

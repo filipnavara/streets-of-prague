@@ -157,18 +157,33 @@ def report(data, output, r, judged, found):
                          "length": routes.get(rid, {}).get("length"), "clusters": groups})
     blind = [{"route": c[0], "kind": "track" if c[1] != "road" else "street", "mode": c[1], "status": "blind", "length": c[2], "inside": c[3], "why": c[4], "at": list(c[5:])}
              for c in getattr(r, "blind", [])]
+    # Routes not solved as surveyed (build.status). A fallback inside is a fault of its kind,
+    # one cluster; unsurveyed service track and what isn't drawn are told apart, no fault.
+    others, routed = [], collections.defaultdict(lambda: {"routes": 0, "m": 0.0})
+    for rid, v in sorted(getattr(r, "status", {}).items()):
+        if v["status"] == "blind":
+            continue
+        f = {"route": rid, **{k: v[k] for k in ("kind", "mode", "status", "length", "inside", "why", "at")}}
+        if v["status"] == "fallback" and (v["inside"] or 0) > 0:
+            f["clusters"] = [{"checks": {"fallback": 1}, "n": 1, "worst": None, "detail": v["why"], "at": v["at"], "station": None, "span": 0.0}]
+            count[v["kind"]] += 1
+        others.append(f)
+        routed[v["status"]]["routes"] += 1
+        routed[v["status"]]["m"] = round(routed[v["status"]]["m"] + (v["inside"] or 0), 1)
+    falls = sum(len(f.get("clusters", [])) for f in others)
     lengths = km(data, output[0]) if len(output) == 1 else {}
     box = shapely.union_all([shapely.box(*b) for b in output])
     told = [b for b in blind if b["inside"] > 0]
     return {
-        "status": "faults" if found else "clean",
+        "status": "faults" if found or falls else "clean",
         "points": dict(collections.Counter(kind(p.route, streets) for p in found)),
         "checks": dict(collections.Counter(f"{kind(p.route, streets)} {p.check}" for p in found)),
         "clusters": {k: count[k] for k in KINDS if count[k]},
         "km": lengths,
         "per km": {k: round(count[k] / lengths[k], 2) for k in lengths if lengths[k] > 0},
         "blind": {"corridors": len(told), "m": round(sum(b["inside"] for b in told), 1), "around": len(blind) - len(told)},
-        "features": features + blind,
+        "routes": {k: dict(v) for k, v in sorted(routed.items())},
+        "features": features + blind + others,
         "problems": [[p.route, kind(p.route, streets), p.check, *[round(float(c), 2) for c in p.at[:3]], value(p), p.detail, p.mesh] for p in found],
         "triangles": int(len(r.mesh.t)),
         "area m2": round(box.area),
@@ -202,14 +217,18 @@ def stamp(inputs):
 
 
 def totals(reps):
-    """Clusters and kilometres by kind over a set of reports, and clusters per km."""
-    n, length = collections.Counter(), collections.Counter()
+    """Clusters and kilometres by kind over a set of reports, clusters per km, and the routes
+    not solved as surveyed, by status."""
+    n, length, routes = collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
     for rep in reps:
         if rep.get("status") in ("clean", "faults"):
             n.update(rep["clusters"])
             length.update(rep["km"])
+            for k, v in rep.get("routes", {}).items():
+                routes[k].update(v)
     return {"clusters": dict(n), "km": {k: round(v, 3) for k, v in length.items()},
-            "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0}}
+            "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0},
+            **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {})}
 
 
 def write(folder, units, extra):

@@ -12,7 +12,7 @@ import numpy as np
 import shapely
 
 from .afoot import TREAD, levels
-from .corridors import DRIVEN, MODES, WALKED
+from .corridors import DRIVEN, JOIN, MODES, WALKED
 from .oracle import Mesh
 
 FORMAT = 1
@@ -48,7 +48,8 @@ def tracks(profiles, out):
     made, axes = [], []
     shapely.prepare(out)
     for p in profiles:
-        if p.c.mode not in ("rail", "tram"):
+        # (A track shorter than two of JOIN is a point where axes meet: it has no rails.)
+        if p.c.mode not in ("rail", "tram") or p.c.line.length < 2 * JOIN:
             continue
         s = np.arange(0, p.c.line.length, 1.0)
         xy = p.c.at(s)

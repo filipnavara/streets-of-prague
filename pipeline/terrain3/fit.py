@@ -132,6 +132,14 @@ def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=
     P, p = (Q[:, U].T @ Q[:, U]).tocsc(), -(Q[:, U].T @ (Q[:, F] @ v)) if len(F) else np.zeros(len(U))
     limits = list(limits)
     active, weight, z = [], np.ones(len(rows)), None
+    if not len(U):
+        # (Nothing to solve: a window with no corridors, or one whose every unknown is fixed.)
+        z = np.zeros(n)
+        z[F] = v
+        broken = [k for k, (w, least, _) in enumerate(limits) if sum(c * z[i] for i, c in w.items()) < least - tolerance]
+        if broken:
+            raise Infeasible([dict(limits[k][2], weight=round(1 / len(broken), 4)) for k in broken])
+        return z, {"unknowns": n, "fixed": len(F), "observations": len(rows), "active": [], "residual": -b, "weight": weight, "turns": 0}
 
     def whole(u):
         out = np.empty(n)
@@ -173,7 +181,7 @@ def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=
         z, _ = part(weight, [])
         away = (A @ z - b) / sigma
         new = np.where(free, 1 / (1 + (away / 2.0) ** 2) ** (1.0 if turn < 3 else 1.5), 1.0)
-        settled = turn > 3 and np.abs(new - weight).max() < 1e-3
+        settled = not len(new) or turn > 3 and np.abs(new - weight).max() < 1e-3  # (no rows: nothing to weigh)
         weight = new
         if settled:
             break

@@ -37,6 +37,14 @@ AREAS = {"010000000503": "road", "010000032003": "road", "010000001103": "road",
          "010000021503": "green", "010000000103": "building"}
 INDOORS = ("indoor", "stairwell")  # OSM's outlines of halls, subways and the stairs in them
 LOWEST = 100.0  # m Bpv: Prague is nowhere lower; under it a height is a missing one
+# Classes every district's package has (all 57 of the 2026-11-30 issue): a package with none
+# of one was read wrong. The rest (tram and rail areas, cycleways, bridges, ...) are missing
+# from whole districts, so they are only checked over the city, as the axes are.
+EVERY = {"010000016802", "010000019502", "010000019902", "010000030002", "010000030402",
+         "010000000103", "010000000503", "010000000703", "010000001103", "010000021503"}
+JOIN = 0.6      # m: axes' ends this close are one point (as corridors.JOIN)
+REPEAT = 0.2    # m: an axis this near another all along, both ways, is the same axis twice
+SLIVER = 0.01   # m²: a piece of an outline smaller than this is a fold in it, not a place
 
 
 def crs(bbox):
@@ -132,9 +140,34 @@ def bounds_of(path):
     return path.name, rows
 
 
+def counted(name, counts):
+    """Raises if a package yielded no objects, or none of a class every district has among
+    the kind it holds (lines or areas). `counts`: {object code: objects}, of the whole package."""
+    if not sum(counts.values()):
+        raise ValueError(f"{name}: no objects read")
+    for kinds in (LINES, AREAS):
+        if any(counts.get(t) for t in kinds):
+            missing = sorted(t for t in EVERY & set(kinds) if not counts.get(t))
+            if missing:
+                raise ValueError(f"{name}: no {', '.join(f'{kinds[t]} ({t})' for t in missing)}, which every district has: was it read wrong?")
+
+
+def city(counts):
+    """{class: objects} over the city, raising if a class is missing from all of it.
+    `counts`: {package: {object code, or an axis' mode: objects}}, of every package."""
+    total = {t: 0 for t in (*LINES, *AREAS, *AXES)}
+    for c in counts.values():
+        for t, n in c.items():
+            total[t] = total.get(t, 0) + n
+    missing = sorted(t for t, n in total.items() if not n)
+    if missing:
+        raise ValueError(f"no {', '.join(LINES.get(t) or AREAS.get(t) or f'{t} axes' for t in missing)} in the whole city ({', '.join(missing)}): was a package read wrong?")
+    return total
+
+
 def objects_in(job):
     path, box = job
-    out = []
+    out, counts = [], {}
     with tempfile.TemporaryDirectory() as t, zipfile.ZipFile(path) as z:
         db = sqlite3.connect(z.extract(next(n for n in z.namelist() if n.endswith(".gpkg")), t))
         db.row_factory = sqlite3.Row
@@ -143,6 +176,7 @@ def objects_in(job):
             if table not in LINES and table not in AREAS:
                 continue
             for r in db.execute(f'select * from "{name}" where shape is not null'):
+                counts[table] = counts.get(table, 0) + 1
                 blob = r["shape"]
                 if (blob[3] >> 1) & 7:
                     x0, x1, y0, y1 = struct.unpack("<4d", blob[8:40])
@@ -153,6 +187,7 @@ def objects_in(job):
                     continue
                 out.append((table, f"ZPS/{r['ID']}", int(r["UrovenUmisteniObjektuZPS"] or 0), sort_of(r), g))
         db.close()
+    counted(path.name, counts)
     return out
 
 
@@ -196,11 +231,13 @@ def osm_ways(pbf, bbox):
 
 
 def unread(rails, ways, window):
-    """{mode: metres} of OSM's tracks on the surface with no surveyed axis within 5 m: a run
-    dropped on the way in shows here, before it can pass as a street without a tram."""
+    """{mode: [metres, metres with no surveyed axis within 5 m]} of OSM's running track (service
+    track has no axis to be read). Told, not refused: `corridors.unsurveyed` makes each such
+    route a fallback, a fault of its own."""
+    from .corridors import track_class  # (corridors imports this module)
     out = {}
     for mode in AXES:
-        tracks = [shapely.LineString(w["pts"]) for w in ways if w["tags"].get("railway") == mode and len(w["pts"]) > 1]
+        tracks = [shapely.LineString(w["pts"]) for w in ways if w["tags"].get("railway") == mode and len(w["pts"]) > 1 and track_class(w["tags"]) == "running"]
         axes = shapely.union_all([shapely.LineString(r["pts"][:, :2]) for r in rails if r["mode"] == mode])
         out[mode] = [round(shapely.union_all(tracks).intersection(window).length, 1),
                      round(shapely.union_all(tracks).intersection(window).difference(axes.buffer(5)).length, 1)]
@@ -261,9 +298,6 @@ def read(site, box, cache=CACHE):
     lidar = np.asarray(at(*np.meshgrid(gx, gy)), float)
     used |= {pbf, *ipr_lidar.source_paths(ipr_lidar.CACHE)}
     gaps = unread(rails.values(), ways, window)
-    for mode, (all_, missing) in gaps.items():
-        if missing > 0.1 * all_ + 5:
-            raise ValueError(f"{missing} m of {all_} m of {mode} tracks have no surveyed axis: was an input run missed?")
     manifest = {"box": list(box), "crs": frame.crs, "vertical": "Bpv, metres",
                 "datasets": {"DI": "DTM kraje, dopravní infrastruktura: rail axes, EPSG:5514 + Bpv", "ZPS_KR, ZPS_OPL": "DTM kraje, základní prostorová situace: lines and areas, EPSG:5514 + Bpv (areas without heights)",
                              "ipr_lidar": "IPR Praha, digitální model terénu 2023, 1 m bare earth, EPSG:5514 + Bpv", "osm": "OpenStreetMap, WGS84, no heights"},
@@ -319,6 +353,123 @@ def tallest(ways):
     return {k: float(v) for k, v in out.items() if v < np.inf}
 
 
+def _polygons(g):
+    if g.geom_type == "Polygon":
+        return [g]
+    return [p for q in shapely.get_parts(g) for p in (_polygons(q) if q.geom_type in ("MultiPolygon", "GeometryCollection") else [q] if q.geom_type == "Polygon" else [])]
+
+
+def mended(areas):
+    """Outlines as polygons, and only as polygons: one that crosses or folds back on itself
+    is made valid and keeps its polygonal parts (each a record of its own, the first under its
+    id), without the lines and points it collapsed to or pieces under SLIVER. ([areas], ids)"""
+    out, ids = [], []
+    for a in areas:
+        p = shapely.Polygon(a["rings"][0], a["rings"][1:])
+        if p.is_valid and p.area >= SLIVER:
+            out.append(a)
+            continue
+        ids.append(a["id"])
+        parts = [q for q in _polygons(shapely.make_valid(p)) if q.area >= SLIVER]
+        for n, q in enumerate(parts):
+            rings = [shapely.get_coordinates(r) for r in (q.exterior, *q.interiors)]
+            out.append({**a, "id": a["id"] if n == 0 else f"{a['id']}~{n}", "rings": rings})
+    return out, ids
+
+
+def pointed(rails):
+    """Axes shorter than JOIN are the point they are, not an axis (a district's or a sheet's
+    border cuts a track into one): taken out, and the ends of others they met moved onto
+    their middle, so a route still runs through. An end with no height takes theirs.
+    ([rails], ids)"""
+    length = lambda r: float(np.hypot(*np.diff(r["pts"][:, :2], axis=0).T).sum())
+    short = [r for r in rails if length(r) < JOIN]
+    if not short:
+        return rails, []
+    gone = {r["id"] for r in short}
+    out = [dict(r, pts=r["pts"].copy()) for r in rails if r["id"] not in gone]
+    for s in short:
+        p = s["pts"]
+        mid = (p[0, :2] + p[-1, :2]) / 2
+        z = p[np.isfinite(p[:, 2]), 2]
+        for r in out:
+            if r["mode"] != s["mode"]:
+                continue
+            for e in (0, -1):
+                if min(np.hypot(*(r["pts"][e, :2] - p[0, :2])), np.hypot(*(r["pts"][e, :2] - p[-1, :2]))) < JOIN:
+                    r["pts"][e, :2] = mid
+                    if not np.isfinite(r["pts"][e, 2]) and len(z):
+                        r["pts"][e, 2] = z.mean()
+    return out, sorted(gone)
+
+
+def _within(line, other):
+    """Whether `line` runs within REPEAT of `other` all along (within JOIN at its ends: two
+    copies may stop a little apart, as JOIN allows)."""
+    s = np.r_[np.arange(0, line.length, 0.5), line.length]
+    tol = np.where(np.minimum(s, line.length - s) < JOIN, JOIN, REPEAT)
+    return bool((shapely.distance(other, shapely.line_interpolate_point(line, s)) <= tol).all())
+
+
+def _heights(keep, other):
+    """`keep`'s points with `other`'s heights where it has none near: at its own vertex if one
+    is that near, otherwise at a vertex added on its line (its course is never moved)."""
+    p = keep.copy()
+    line = shapely.LineString(p[:, :2])
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+    add = []
+    for v in other[np.isfinite(other[:, 2])]:
+        t = line.project(shapely.Point(v[:2]))
+        j = int(np.argmin(np.abs(s - t)))
+        if abs(s[j] - t) < REPEAT and not np.isfinite(p[j, 2]):
+            p[j, 2] = v[2]
+        elif not (np.isfinite(p[:, 2]) & (np.abs(s - t) < 2 * REPEAT)).any() and not any(abs(a - t) < 2 * REPEAT for a, _ in add):
+            add.append((t, np.r_[shapely.get_coordinates(line.interpolate(t))[0], v[2]]))
+    if not add:
+        return p
+    at = np.r_[s, [t for t, _ in add]]
+    return np.vstack([p, [q for _, q in add]])[np.argsort(at, kind="stable")]
+
+
+def once(rails):
+    """An axis recorded twice is kept once (the 2026-11-30 issue adds a copy with heights of
+    many tram axes, some in pieces): where others of its mode each run within REPEAT of an axis
+    and together cover it, they are one axis. A single copy: the record with more heights is
+    kept, with the other's heights where it has none; pieces: the whole axis is kept, with
+    theirs. ([rails], {gone: kept})"""
+    lines = [shapely.LineString(r["pts"][:, :2]) for r in rails]
+    tree = shapely.STRtree(lines)
+    known = [int(np.isfinite(r["pts"][:, 2]).sum()) for r in rails]
+    order = sorted(range(len(rails)), key=lambda k: (-known[k], -len(rails[k]["pts"]), rails[k]["id"]))
+    gone, pts = {}, {}
+    for k in order:
+        if k in gone:
+            continue
+        near = [j for j in sorted(tree.query(lines[k], predicate="dwithin", distance=REPEAT))
+                if j != k and j not in gone and rails[j]["mode"] == rails[k]["mode"] and _within(lines[j], lines[k])]
+        if not near or not _within(lines[k], shapely.union_all([lines[j] for j in near])):
+            continue
+        keep, rest = k, near
+        if len(near) == 1 and known[near[0]] > known[k]:
+            keep, rest = near[0], [k]
+        for j in rest:
+            gone[j] = keep
+            pts[keep] = _heights(pts.get(keep, rails[keep]["pts"]), pts.get(j, rails[j]["pts"]))
+    return ([dict(r, pts=pts[k]) if k in pts else r for k, r in enumerate(rails) if k not in gone],
+            {rails[j]["id"]: rails[k]["id"] for j, k in gone.items()})
+
+
+def clean(d):
+    """The record as the survey means it, at read time: outlines made polygons (`mended`),
+    axes shorter than JOIN made points (`pointed`), and an axis recorded twice kept once with
+    the heights of both (`once`). What was changed is listed in the manifest, under "cleaned"."""
+    d["areas"], areas = mended(d["areas"])
+    d["rails"], points = pointed(d["rails"])
+    d["rails"], twice = once(d["rails"])
+    d.setdefault("manifest", {})["cleaned"] = {"outlines mended": areas, "axes shorter than JOIN": points, "axes recorded twice": twice}
+    return d
+
+
 def load(path):
     d = json.loads(gzip.decompress(Path(path).read_bytes()))
     arr = lambda v: np.array(v, float)
@@ -327,6 +478,7 @@ def load(path):
     for a in d["areas"]:
         a["rings"] = [arr(r) for r in a["rings"]]
     d["lidar"]["z"] = arr(d["lidar"]["z"])
+    clean(d)
     # (Of the whole record: what a window leaves out may be the way there.)
     d["tall"] = tallest(d["ways"])
     return d

@@ -158,7 +158,7 @@ def region(name, floors, workers=6, out_json=None):
     ts = tiles(name)
     boxes = {f"{i}_{j}": tile_box(i, j, index) for i, j in ts}
     whole = (min(b[0] for b in boxes.values()) - 5, min(b[1] for b in boxes.values()) - 5, max(b[2] for b in boxes.values()) + 5, max(b[3] for b in boxes.values()) + 5)
-    d = read_box(tuple(int(round(v)) for v in whole), check_gaps=False)
+    d = read_box(tuple(int(round(v)) for v in whole))
     shapes = {k: shapely.to_wkb(g) for k, g in classes(d).items()}
     crs = S.Frame(BBOX).crs
     jobs = [(k, b, Path(floors) / f"{k}.npy", crs, shapes) for k, b in boxes.items() if (Path(floors) / f"{k}.npy").exists()]

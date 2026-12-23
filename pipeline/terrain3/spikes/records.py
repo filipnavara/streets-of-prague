@@ -11,6 +11,7 @@ with `tall` worked out over the box.
 """
 import json
 import pickle
+from collections import Counter
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -50,6 +51,12 @@ def prepare(jobs=16):
     with ProcessPoolExecutor(jobs) as ex:
         for p in ex.map(_package, files):
             print(p.name, flush=True)
+    print(json.dumps(S.city(census(_packs()))), flush=True)
+
+
+def census(packs):
+    """{package: {object code, or an axis' mode: objects}} of the store, for `sources.city`."""
+    return {name: Counter(r["mode"] for r in d["items"]) if "_DI." in name else Counter(t for t, *_ in d["items"]) for name, d in packs.items()}
 
 
 def _packs():
@@ -57,6 +64,8 @@ def _packs():
         for p in sorted(STORE.glob("*.pkl")):
             d = pickle.loads(p.read_bytes())
             _cache[p.name] = d
+        # (Each package was checked as it was read; a class missing from all of them only here.)
+        S.city(census(_cache))
     return _cache
 
 
@@ -85,7 +94,7 @@ def picked(box):
     return {name: _near(d, k) for name, d in _packs().items()}
 
 
-def read_box(box, check_gaps=True, chosen=None):
+def read_box(box, chosen=None):
     """A record of the box, as `sources.load` gives one: {rails, lines, areas, ways, rooms,
     lidar, tall, manifest}. `box` in the map's metres; integers keep the LiDAR on its grid.
     `chosen`: `picked(box)` (or of a larger box), when the store is read in another process."""
@@ -127,14 +136,11 @@ def read_box(box, check_gaps=True, chosen=None):
     gx, gy = np.arange(x0, x1 + 1), np.arange(y0, y1 + 1)
     lidar = np.asarray(at(*np.meshgrid(gx, gy)), float)
     gaps = S.unread(rails.values(), ways, window)
-    if check_gaps:
-        for mode, (all_, missing) in gaps.items():
-            if missing > 0.1 * all_ + 5:
-                raise ValueError(f"{missing} m of {all_} m of {mode} tracks have no surveyed axis: was an input run missed?")
     d = _round({"rails": list(rails.values()), "lines": list(lines.values()), "areas": list(areas.values()), "ways": ways, "rooms": rooms,
                 "lidar": {"x0": x0, "y0": y0, "z": lidar}})
+    cleaned = S.clean(d)["manifest"]["cleaned"]  # (as `sources.load` does)
     d["tall"] = S.tallest(d["ways"])
-    d["manifest"] = {"box": list(box), "crs": frame.crs, "store": str(STORE),
+    d["manifest"] = {"cleaned": cleaned, "box": list(box), "crs": frame.crs, "store": str(STORE),
                      "counts": {**{f"{m} axes": sum(r["mode"] == m for r in d["rails"]) for m in S.AXES}, "lines": len(d["lines"]), "areas": len(d["areas"]),
                                 "ways": len(d["ways"]), "rooms": len(d["rooms"]), "track metres in OSM, without an axis": gaps, "lidar": int(np.isfinite(lidar).sum())}}
     return d

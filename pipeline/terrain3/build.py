@@ -12,7 +12,7 @@ from . import afoot as F, corridors as C
 from .corridors import APART, MODES, SAME, Unresolved
 from .trace import trace
 from .faces import CLEAR, Faces
-from .fit import Row, Strip, add, place, solve
+from .fit import Infeasible, Row, Strip, add, place, solve
 from .ground import Land
 from .solid import HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, cells, compile_
 from .sources import OUT, SITES, load
@@ -33,6 +33,7 @@ MARGIN = 20.0  # m round what is built, in which corridors side by side count as
 GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16}  # the steepest allowed: the city's own extremes, not a wish
 # (knots, crossfall knots, change of gradient a knot is allowed for free)
 SHAPE = {"rail": (10.0, 0.0, 0.003), "tram": (8.0, 20.0, 0.008), "road": (8.0, 20.0, 0.012)}
+MOST = 3        # routes in a window that may fall back before the window is refused
 
 
 def restrict(data, box):
@@ -130,9 +131,11 @@ def rows_of(found, touch, strips):
     return out
 
 
-def limits_of(found, strips, group, shapes, seen=None):
+def limits_of(found, strips, group, shapes, seen=None, fallback=None):
     """[(weights, least, about)]: gradients, and the space each route needs under another.
-    `seen(xy)`: how high the ground is from above, or NaN."""
+    `seen(xy)`: how high the ground is from above, or NaN. `fallback(corridor, why)`: a route
+    under another that is neither on its level nor a storey under it gets no room limit and
+    is told so; without it, the window is refused."""
     out = []
     for c, st in zip(found, strips):
         g = GRADE[c.mode]
@@ -180,7 +183,11 @@ def limits_of(found, strips, group, shapes, seen=None):
                 if rise <= SAME:
                     continue
                 if rise < APART:
-                    raise Unresolved(f"{found[near[0]].id} is {rise:.1f} m over {low.id} at ({p[k][0]:.1f}, {p[k][1]:.1f}): neither one level nor two")
+                    why = f"{found[near[0]].id} is {rise:.1f} m over {low.id} at ({p[k][0]:.1f}, {p[k][1]:.1f}): neither one level nor two"
+                    if fallback is None:
+                        raise Unresolved(why)
+                    fallback(low, why.split(" at (")[0] + ": neither one level nor two, so no room limit under it")
+                    continue
                 ups = [u[:4] for u in ups if abs(u[4] - near[4]) < SAME]
                 w = np.array([blend(np.array(u[3]), found[u[0]].need["sheet"] + 4) for u in ups], float)
                 w = w / w.sum() if w.sum() > 0 else np.full(len(ups), 1 / len(ups))
@@ -274,17 +281,30 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     by_deck = over.buffer(4)
     shapely.prepare(over), shapely.prepare(by_deck)
     C.hidden(found, lidar, over)
-    r.traced = trace(found, data, lidar, over, areas.union("deck", 1), areas.union("road", 0))
-    blind = C.observe(found, data, lidar, areas)
+    match = C.matched(data)  # (which mapped track is on which surveyed axis, one to one)
+    cover = C.Cover(data, areas, match, lidar)  # (where LiDAR has a roof over a corridor: never read there)
+    r.traced = trace(found, data, lidar, over, areas.union("deck", 1), areas.union("road", 0), cover)
+    blind = C.observe(found, data, lidar, areas, match, cover)
+    # The mapped tracks no surveyed axis is on: service track, and running track off its axis.
+    more, ledger, r.absent, lost = C.unsurveyed(found, data, lidar, over, areas, match, cover)
+    found += more
+    blind += lost
+    r.ledger.update(ledger)
     r.touch = C.touching(found)
     lap("evidence")
     for c in blind:
+        said = f"not drawn: {c.why}" if c.status == "not drawn" else f"UNRESOLVED: {c.unknown or 'too few heights on it'}"
         for w in c.sources:
-            r.ledger[w] = f"UNRESOLVED: {c.unknown or 'too few heights on it'}"
-    # (Told, not solved: a blind track is still left out, its map way still "solved".)
-    r.blind = C.told(blind, out)
+            r.ledger[w] = said
+        on_axis(c, r.ledger, said.replace(": ", f": on {c.id}, ", 1), match)
+    r.blind = C.told([c for c in blind if c.status != "not drawn"], out)
+    # A blind route here, that no fallback could solve, refuses its window: nothing is
+    # dropped without a word.
+    for c in blind:
+        if c.mode != "road" and c.status != "not drawn" and c.line.intersects(out):
+            raise Unresolved(f"{c.id}: UNRESOLVED: {c.unknown or 'too few heights on it'}")
     for w in data["ways"]:
-        if r.ledger.get(w["id"], "").startswith("UNRESOLVED") and shapely.LineString(w["pts"]).intersects(out.buffer(6)):
+        if r.ledger.get(w["id"], "").startswith("UNRESOLVED") and "highway" in w["tags"] and shapely.LineString(w["pts"]).intersects(out.buffer(6)):
             raise Unresolved(f"{w['id']}: {r.ledger[w['id']]}")
     # What each group of corridors on a level covers in plan. Settled before the heights:
     # it says where one route is under another.
@@ -374,7 +394,8 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
                 parts = []
                 for i in here:
                     c = found[i]
-                    if (c.mode == "rail") != (family == "rail"):
+                    # (Track the survey has no axis for is given the bed it needs, not its formation.)
+                    if (c.mode == "rail") != (family == "rail") or c.status == "unsurveyed":
                         continue
                     # Each stretch on its own: a bridge is over one part of a street and
                     # comes down onto another.
@@ -407,7 +428,8 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     for i in here:
         c = found[i]
         xy = c.at(c.s)
-        for g in names:
+        # (Not of track the survey has no axis for: on another's formation it is on open ground, as fitted.)
+        for g in names if c.status != "unsurveyed" else ():
             if g != group[i] and not flat[g].is_empty and (names_mode(found, group, g) == "rail") == (c.mode == "rail"):
                 k = shapely.contains_xy(flat[g], *xy.T) & ~shapely.contains_xy(flat[group[i]], *xy.T)
                 if k.any():
@@ -497,18 +519,37 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         for f in np.unique(b):
             z[a[b == f]] = faces.height(int(f), xy[a[b == f]])
         return z
-    limits, crossings = limits_of(found, strips, group, ground + decks, from_above)
-    z, r.fit = solve(strips, rows, limits, fixed=fixed.values(found, strips) if fixed else None)
+    limits, crossings = limits_of(found, strips, group, ground + decks, from_above, C.fall)
+    dropped, hit = set(), set()
+    key = lambda a: (a["route"], a.get("over") or a["what"].split(" ")[1])  # (gradient, crossfall, or room under a route)
+    while True:
+        try:
+            z, r.fit = solve(strips, rows, [(w, -np.inf if k in dropped else least, a) for k, (w, least, a) in enumerate(limits)], fixed=fixed.values(found, strips) if fixed else None)
+            break
+        except Infeasible as e:
+            # The routes whose limits contradict each other are solved again without that
+            # class of limit, and fall back.
+            new = {key(a) for a in e.witnesses} - hit
+            if not new:
+                raise
+            hit |= new
+            dropped |= {k for k, (_, _, a) in enumerate(limits) if key(a) in new}
+            for route, what in new:
+                C.fall(next(c for c in found if c.id == route), f"no heights meet its limits: {what} limit dropped")
     r.z, r.strips, r.found, r.rows, r.group = z, strips, found, rows, group
     r.crossings = []
     for (i, g), ks in crossings.items():
         # (The slack left over what is asked for, and where it is least.)
+        ks = [k for k in ks if k not in dropped]
+        if not ks:
+            continue
         slack = [sum(v * z[q] for q, v in limits[k][0].items()) - limits[k][1] for k in ks]
         k = int(np.argmin(slack))
         r.crossings.append({**limits[ks[k]][2], "spare": round(float(slack[k]), 3)})
     r.profiles = [Profile(c, s, z) for c, s in zip(found, strips)]
     lap("transport")
     if transport_only:
+        r.status = status(found, blind, r.absent, out)
         return r
     r.surfaces = {}
     for g in names:
@@ -521,7 +562,8 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
                     sb, tb, d = b.c.locate(a.c.at(s)) if len(s) else (s, s, s)
                     k = d < 1
                     if k.any() and np.abs(a.running(s[k]) - b.running(sb[k], tb[k])).max() > SAME:
-                        raise Unresolved(f"{a.c.id} and {b.c.id} are one surface at two heights")
+                        for c in (a.c, b.c):
+                            C.fall(c, f"{a.c.id} and {b.c.id} are one surface at two heights")
         first = max(who, key=lambda p: p.c.line.intersection(near).length)
         deck = any(p.c.bridges for p in who)
         name = f"{first.c.mode}/{first.c.sources[0].split('/')[1]}" + (f"@{first.c.id.split('@')[1]}" if "@" in first.c.id else "")
@@ -876,11 +918,72 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     r.mesh = compile_(made, stack)
     r.land, r.regions, r.cells = land, regions, made
     r.ground, r.decks, r.covered = ground, decks, covered
-    if r.conflicts:
-        raise Unresolved(f"no room over {r.conflicts[0]['route']}: {r.conflicts[:5]}")
+    # Too little room over a route: drawn as it is, the room squeezed, and told.
+    for name in {c["route"] for c in r.conflicts}:
+        worst = max((c for c in r.conflicts if c["route"] == name), key=lambda c: c["short"])
+        for s in r.surfaces.values():
+            if s.name == name:
+                for m in s.members:
+                    C.fall(m.c, f"no room under {worst['under']}: {worst['short']} m short at {worst['at']}")
+    r.status = status(found, blind, r.absent, out)
+    for rid, v in r.status.items():
+        for w in v["sources"] if v["status"] == "fallback" else ():
+            if not r.ledger.get(w, "").startswith(("UNRESOLVED", "FALLBACK")):
+                r.ledger[w] = f"FALLBACK: {v['why']}"
+    for c in found:
+        if c.status == "fallback" and c.mode != "road":
+            on_axis(c, r.ledger, f"FALLBACK: on {c.id.split('@')[0]}, {c.why}", match)
+    falls = [rid for rid, v in r.status.items() if v["status"] == "fallback" and v["inside"] > 0]
+    if len(falls) > MOST:
+        raise Unresolved(f"{len(falls)} routes fall back here, more than {MOST}: " + "; ".join(f"{k}: {r.status[k]['why']}" for k in falls[:5]))
     lap("surfaces")
     log(f"{len(found)} routes, {r.fit['unknowns']} unknowns, {r.fit['observations']} observations, {len(limits)} limits ({len(r.fit['active'])} binding), {len(made)} cells, {len(r.mesh.t)} triangles", r.ms)
     return r
+
+
+def on_axis(c, ledger, text, match):
+    """The ledger of the mapped tracks `matched` puts on a track corridor's axes, that were told
+    solved: `text`."""
+    for a in c.sources:
+        for w in match["axes"].get(a, {}):
+            if ledger.get(w, "").startswith("solved"):
+                ledger[w] = text
+
+
+WORST = ("blind", "fallback", "unsurveyed", "not drawn")  # what a route cut in two is told as: the worst of its pieces
+
+
+def status(found, blind, absent, out):
+    """{route: {status, mode, kind, why, sources, length, inside, at}} of every route not
+    solved as surveyed: "fallback" (drawn, a fault of its kind), "unsurveyed" (service track,
+    drawn, no fault), "blind" (not drawn) and "not drawn" (service track in a tunnel, covered
+    or in a building). A route cut in two is told once, as the worst of its pieces (WORST): a
+    fallback on any of them is a fallback. `absent`: {way: (why, what of it is not drawn)}."""
+    out_ = {}
+    for c in [*found, *blind]:
+        state = c.status if c.status == "not drawn" else "blind" if any(c is b for b in blind) else c.status
+        if not state:
+            continue
+        rid, why = c.id.split("@")[0], c.why if state != "blind" else c.unknown or "too few heights on it"
+        v = out_.setdefault(rid, {"status": state, "mode": c.mode, "kind": "street" if c.mode == "road" else "track", "why": why,
+                                  "sources": list(c.sources), "length": 0.0, "inside": 0.0, "at": [round(v, 1) for v in c.line.interpolate(0.5, normalized=True).coords[0][:2]]})
+        if WORST.index(state) < WORST.index(v["status"]):
+            v["status"] = state
+        v["length"] = round(v["length"] + c.line.length, 1)
+        v["inside"] = round(v["inside"] + c.line.intersection(out).length, 1)
+        if why and why not in v["why"]:
+            v["why"] += f"; {why}"
+    for w, (why, gone) in absent.items():
+        key = w
+        if w in out_:
+            # (Drawn but for that: told there, and what is not drawn counted on its own.)
+            out_[w]["why"] += f"; {why}"
+            key = f"{w} (not drawn)"
+        longest = max(shapely.get_parts(gone), key=lambda g: g.length, default=None)
+        at = longest.interpolate(0.5, normalized=True) if longest is not None and longest.length else None
+        out_[key] = {"status": "not drawn", "mode": None, "kind": "track", "why": why, "sources": [w], "length": round(gone.length, 1),
+                     "inside": round(gone.intersection(out).length, 1), "at": [round(at.x, 1), round(at.y, 1)] if at else None}
+    return out_
 
 
 def layers(decks):

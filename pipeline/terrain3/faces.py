@@ -23,6 +23,16 @@ def polygons(g):
     return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-4]
 
 
+def outline(a):
+    """An area as a polygon, and only as one: the reader mends outlines that cross themselves
+    (sources.mended), and this keeps it so for records read without it."""
+    g = shapely.Polygon(a["rings"][0], a["rings"][1:])
+    if g.is_valid:
+        return g
+    g = shapely.make_valid(g)
+    return g if g.geom_type in ("Polygon", "MultiPolygon") else shapely.union_all([q for q in shapely.get_parts(g) if q.area > 0])
+
+
 def plane(p, z, at):
     """The height at `at` of ground seen at points beside it."""
     d = p - at
@@ -42,8 +52,8 @@ class Faces:
 
     def __init__(self, data, lidar, window, over):
         cuts = [shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if l["level"] == 0 and l["kind"] in LINES and len(l["pts"]) > 1]
-        cuts += [shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:])).boundary for a in data["areas"] if a["level"] == 0 and a["kind"] in KINDS]
-        cuts = [c.intersection(window) for c in cuts if c.intersects(window)]
+        cuts += [outline(a).boundary for a in data["areas"] if a["level"] == 0 and a["kind"] in KINDS]
+        cuts = [c.intersection(window) for c in cuts if c is not None and not c.is_empty and c.intersects(window)]
         net = shapely.union_all([*cuts, window.boundary], grid_size=0.01)
         atoms = [g for g in polygons(shapely.polygonize([net])) if window.contains(g.representative_point())]
         self.tree = shapely.STRtree(atoms)
