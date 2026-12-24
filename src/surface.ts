@@ -24,6 +24,7 @@ export interface GroundLayer {
   stair?: boolean;
   solid?: boolean; // raised railway geometry, depth-tested in both views
   slab?: boolean;
+  cut?: boolean; // with a hole round the player under it, as a slab has (CUTAWAY): water over solved ground
   parapetStart?: number; // first vertex of the plain parapet's outside, inside and cap quads
   charlesStone?: boolean;
   charlesSetts?: number; // indices on the historic pedestrian deck, before other structures at this level
@@ -420,7 +421,7 @@ function surfaceMaterial(l: GroundLayer, time: { value: number }, relief: Surfac
   const map = !l.wall ? null : l.pattern === 'slabs' ? sandstoneMap() :
     l.pattern === 'masonry' ? masonryMap() : concreteMap();
   const base = new THREE.MeshLambertMaterial({ color: map ? '#ffffff' : l.color, map, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
-  const mat = patterned(base, map ? PATTERN.flat : PATTERN[l.pattern ?? 'flat'], time, l.wall ? null : relief, null, true, photo, false, true,
+  const mat = patterned(base, map ? PATTERN.flat : PATTERN[l.pattern ?? 'flat'], time, l.wall ? null : relief, l.cut ? { mask: null } : null, true, photo, false, true,
     raster && l.raster ? { texture: raster, box: l.raster.box } : null, !!l.wall);
   if (l.blend !== null && l.blend !== undefined) { mat.blending = THREE.CustomBlending; mat.opacity = l.blend; }
   // Seen from behind, a wall would be drawn over the ground above it.

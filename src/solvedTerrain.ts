@@ -16,6 +16,9 @@ const BIN = 2; // m
 const WARNING = '#f4c54b'; // along a platform's edge (platformLayers in ground.ts)
 const LAID = new Set([COLORS.paint, COLORS.steel, COLORS.iron, COLORS.cycleBox, COLORS.tactile, WARNING]);
 const LIFT = 0.012; // m
+const WATERS = new Set(['water', 'quietWater']); // patterns of the river and ponds (ground.ts)
+const BED = 0.25; // m: the solved floor this near the water's level is the bed under it
+const WATER_ORDER = -585; // after the solved floor (-590), before what is laid on it (-580)
 
 interface Header {
   format: number; rects: Bounds[];
@@ -202,8 +205,19 @@ export class SolvedTile {
   // The tile's own layers without what lies in the rectangles, and the solved ones.
   clip(layers: GroundLayer[]) {
     const laid: GroundLayer[] = [];
+    const water = waterFloor(layers.filter(isWater));
     for (const l of layers) {
       const g = l.geometry as unknown as Arrays;
+      // (The water stays the tile's own: the solved ground has none, only the bed at the
+      // water's level under it. Its part in the rectangles is drawn after the solved floor,
+      // which writes the depth: it shows over the bed and stays hidden where the floor
+      // stands above it, and has the floor's hole round you under it. The part outside
+      // stays where it was among the tile's own layers, under the shore's shading.)
+      if (isWater(l)) {
+        const cut = clipGeometry(g, this.rects);
+        if (cut?.inside.length) laid.push({ ...l, geometry: { ...l.geometry, index: Uint32Array.from(cut.inside) }, order: WATER_ORDER + (l.order % 1000) / 1000, cut: true });
+        continue;
+      }
       const marks = [l.outsideTunnel, l.charlesSetts].filter((v): v is number => v !== undefined);
       const cut = clipGeometry(g, this.rects, marks);
       if (!cut) continue;
@@ -219,7 +233,8 @@ export class SolvedTile {
       const drawn = level === undefined ? { slab: true, blend: null } : { deck: true, exact: true, level };
       laid.push({ ...l, geometry: h as unknown as GroundLayer['geometry'], order: -580 + (l.order % 1000) / 1000, solid: undefined, stair: undefined, ...drawn });
     }
-    return [...layers.filter(l => l.geometry.index.length), ...this.layers, ...laid.filter(l => l.geometry.index.length)];
+    const own = water ? this.layers.map(l => drained(l, water)) : this.layers;
+    return [...layers.filter(l => l.geometry.index.length), ...own, ...laid.filter(l => l.geometry.index.length)];
   }
 
   // Triangles of a geometry on their own, set down on a floor (those that are on it).
@@ -265,6 +280,35 @@ export class SolvedTile {
 }
 
 type Arrays = Record<string, Float32Array | Uint32Array | undefined>;
+
+const isWater = (l: GroundLayer) => WATERS.has(l.pattern ?? '') && !l.deck && !l.tunnel;
+
+// The water's level where it is, from the triangles of the tile's water; null without any.
+function waterFloor(layers: GroundLayer[]) {
+  const n = layers.reduce((s, l) => s + l.geometry.index.length, 0);
+  if (!n) return null;
+  const t = new Float32Array(n * 3);
+  let k = 0;
+  for (const { geometry: { position: p, index } } of layers) for (const v of index) {
+    t[k++] = p[v * 3]; t[k++] = -p[v * 3 + 2]; t[k++] = p[v * 3 + 1];
+  }
+  return new Floor(t);
+}
+
+// A solved layer without the triangles under the water: the bed, at the water's level or
+// below, which would show through it in patches. (What stands out of the water stays.)
+function drained(l: GroundLayer, water: Floor): GroundLayer {
+  const { position: p, index } = l.geometry, kept: number[] = [];
+  for (let k = 0; k < index.length; k += 3) {
+    const [a, b, c] = [index[k], index[k + 1], index[k + 2]];
+    const level = water.at((p[a * 3] + p[b * 3] + p[c * 3]) / 3, -(p[a * 3 + 2] + p[b * 3 + 2] + p[c * 3 + 2]) / 3);
+    // (Only near the water's level: a tunnel under the river stays.)
+    if (level === level && Math.max(p[a * 3 + 1], p[b * 3 + 1], p[c * 3 + 1]) <= level + BED
+      && Math.min(p[a * 3 + 1], p[b * 3 + 1], p[c * 3 + 1]) >= level - BED) continue;
+    kept.push(a, b, c);
+  }
+  return kept.length === index.length ? l : { ...l, geometry: { ...l.geometry, index: Uint32Array.from(kept) } };
+}
 
 // Take an indexed geometry's part inside the rectangles out of its index. Returns that part
 // (`inside`), and where places in the index (`marks`) are now; null if nothing was inside.
