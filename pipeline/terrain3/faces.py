@@ -15,7 +15,7 @@ NEAR = 5.0      # m: how far from a line the ground is looked at for that
 CLEAR = 1.0     # m from a wall LiDAR is a mix of both sides
 THIN = 0.5      # m: half the width of what is only a wall's own thickness
 SMEAR = 2.2     # m over 2 m: LiDAR here is on neither side
-LINES = ("transport edge", "terrain edge", "wall", "building edge")
+LINES = ("transport edge", "wall", "building edge")  # (not a culvert's course: sources.NO_EDGE)
 KINDS = ("road", "pavement", "cycleway", "median", "green", "rail")
 
 

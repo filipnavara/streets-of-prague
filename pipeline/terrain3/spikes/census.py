@@ -196,7 +196,7 @@ def one(job):
     key, stratum, chosen, margin, verdict = job
     from terrain3.build import restrict, solve_window
     from terrain3.corridors import Unresolved
-    from terrain3.expect import judge
+    from terrain3.expect import judge, unsurveyed
     from terrain3.fit import Infeasible
     from terrain3.oracle import Mesh
     from terrain3 import payload
@@ -229,7 +229,9 @@ def one(job):
         rec["faults"] = dict(collections.Counter(kind(p.route, streets) for p in found))
         rec["checks"] = dict(collections.Counter(f"{kind(p.route, streets)} {p.check}" for p in found))
         rec["fault list"] = [[p.route, p.check, *map(lambda v: round(float(v), 2), p.at[:3])] for p in found]
-        rep = area.report(data, [tile], r, judged, found)
+        served = unsurveyed(data, [tile], m, area.service(r))  # (judged apart: unsurveyed track is no fault)
+        rep = area.report(data, [tile], r, judged, found, served)
+        rec["unsurveyed track"] = {k: v for k, v in rep["unsurveyed track"].items() if k != "features"}
         rec["clusters"], rec["blind"] = rep["clusters"], rep["blind"]
         cell = shapely.box(*tile)
         rec["km"] = {k: round(sum(shapely.LineString(w["pts"][:, :2]).intersection(cell).length for w in data["ways"]
@@ -242,6 +244,8 @@ def one(job):
         rec["mesh sha"] = area.digest(r)
         from terrain3.build import embanked
         rec["embankment"] = embanked(r, shapely.box(*tile))  # (land against deck where solid under it)
+        from terrain3.build import crests
+        rec["steps"] = crests(r, shapely.box(*tile))  # (wall or kerb by the surveyed line, and steps on none)
         rec["triangles"] = int(len(t))
         rec["status"] = rep["status"]  # (a fallback route is a fault too)
         rec["report"] = {**rep, "stratum": stratum, "box": tile, **({"margin": margin} if margin != AROUND else {}), "cost": {"read s": rec["read s"], "solve s": rec["solve s"], "ms": r.ms}, "bytes": rec["bytes"],

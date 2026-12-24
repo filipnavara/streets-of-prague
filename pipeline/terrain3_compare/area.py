@@ -32,7 +32,7 @@ from scipy.spatial import cKDTree
 
 from terrain3.build import restrict, solve_window
 from terrain3.corridors import Unresolved
-from terrain3.expect import judge
+from terrain3.expect import judge, unsurveyed
 from terrain3.fit import Infeasible
 from terrain3.oracle import Mesh
 from terrain3.sources import HERE, OUT, SITES, load
@@ -70,15 +70,43 @@ def square(job):
     m = Mesh(r.mesh.t, r.mesh.owner)
     judged = judge(data, out, m, m)
     found = scored([p for p in judged["problems"] if p.mesh != "render"], r)
+    served = unsurveyed(data, out, m, service(r))
     faults = collections.Counter(f"{p.route} {p.check}" for p in found)
     streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
     kinds = collections.Counter(kind(p.route, streets) for p in found)
     rep = None
     if full:
-        rep = {"box": list(box), **report(data, out, r, judged, found), "cost": {"solve s": round(solved, 1), "ms": r.ms}}
+        rep = {"box": list(box), **report(data, out, r, judged, found, served), "cost": {"solve s": round(solved, 1), "ms": r.ms}}
         rep["bytes"], rep["payload sha"] = written(r, data, out)
         rep["mesh sha"] = digest(r)
     return box, "faults" if faults else "clean", dict(faults.most_common(4)), kinds, rep
+
+
+def service(r):
+    """{route: (mode, plan)} of the service track the build drew with no surveyed axis (status
+    "unsurveyed", from the map alone), for `expect.unsurveyed`. (A surveyed axis the build told
+    unsurveyed in a hall is ridden as every axis is.)"""
+    return {c.id: (c.mode, shapely.get_coordinates(c.line)) for c in getattr(r, "found", [])
+            if c.status == "unsurveyed" and not any(s.startswith("DI/") for s in c.sources)}
+
+
+def apart(served):
+    """What `expect.unsurveyed` found, told apart from the faults (unsurveyed track is no fault:
+    owner): {routes, m, clusters, checks (clusters with each check), features}."""
+    by = collections.defaultdict(list)
+    for p in served["findings"]:
+        by[p.route].append(p)
+    features, checks = [], collections.Counter()
+    for rid, v in sorted(served["routes"].items()):
+        groups = []
+        for ps in clusters(by.get(rid, [])):
+            p, worst_ = worst(ps)
+            groups.append({"checks": dict(collections.Counter(q.check for q in ps)), "n": len(ps), "worst": worst_, "detail": p.detail,
+                           "at": [round(float(c), 2) for c in p.at[:3]], "station": None if not np.isfinite(p.station) else round(float(p.station), 1)})
+            checks.update(set(q.check for q in ps))
+        features.append({"route": rid, **v, "clusters": groups})
+    return {"routes": len(features), "m": round(sum(f["length"] for f in features), 1), "clusters": sum(len(f["clusters"]) for f in features),
+            "checks": dict(sorted(checks.items())), "features": features}
 
 
 def undrawn(r):
@@ -170,9 +198,11 @@ def km(data, box):
     return {k: round(out[k] / 1000, 3) for k in ("track", "street", "footpath")}
 
 
-def report(data, output, r, judged, found):
+def report(data, output, r, judged, found, served=None):
     """What the checker found in a solved window, route by route, uncapped:
-    {status, points, checks, clusters, km, per km, blind, features, blind corridors, problems}."""
+    {status, points, checks, clusters, km, per km, blind, features, blind corridors, problems}.
+    `served` (`expect.unsurveyed`): what is found of the unsurveyed service track, told apart
+    as "unsurveyed track", never in the faults, the clusters or the status."""
     streets = {w["id"]: w["tags"].get("highway") for w in data["ways"]}
     routes = judged["routes"]
     by = collections.defaultdict(list)
@@ -246,6 +276,7 @@ def report(data, output, r, judged, found):
         # (Under each deck: what of its routes is over open space, and what over solid ground:
         # owner, 23 December, E1.)
         "under decks": getattr(r, "underdeck", []),
+        **({"unsurveyed track": apart(served)} if served is not None else {}),
         # Every route the checker judged: its mode, its length and the metres it judged by its
         # ends (to compare what two checkers judged).
         "judged": {rid: {k: v[k] for k in JUDGED if k in v} for rid, v in sorted(routes.items()) if "mode" in v},
@@ -319,11 +350,16 @@ def totals(reps):
             for k, v in rep.get("routes", {}).items():
                 routes[k].update(v)
     decks = [d for rep in reps if rep.get("status") in ("clean", "faults") for d in rep.get("under decks", [])]
+    served = [rep["unsurveyed track"] for rep in reps if rep.get("status") in ("clean", "faults") and "unsurveyed track" in rep]
+    checks = sum((collections.Counter(v["checks"]) for v in served), collections.Counter())
     return {"clusters": dict(n), "km": {k: round(v, 3) for k, v in length.items()},
             **({"under decks": {"decks": len(decks), "bridge m": round(sum(d["bridge m"] for d in decks), 1), "embankment m": round(sum(d["embankment m"] for d in decks), 1),
                                 "all embankment": sum(d["bridge m"] == 0 for d in decks)}} if decks else {}),
             "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0},
             **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {}),
+            # (Told apart: no fault, and in no count above.)
+            **({"unsurveyed track": {"routes": sum(v["routes"] for v in served), "m": round(sum(v["m"] for v in served), 1), "clusters": sum(v["clusters"] for v in served),
+                                     "checks": dict(sorted(checks.items()))}} if served else {}),
             **V.totals([rep for rep in reps if rep.get("status") in ("clean", "faults")]),
             **judged_m(reps)}
 

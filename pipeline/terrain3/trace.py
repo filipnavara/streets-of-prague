@@ -87,7 +87,11 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
             k = k[np.abs(c.rough[k] - np.median(c.rough[k[:KNOWN] if far else k])) < SAME] if len(k) else k
             ends[n] = float(c.rough[k[0]]) if len(k) else None if far else beside(c, s)
         return ends
-    left = [(c, g) for c in streets for g in c.gaps]
+    # (A tunnel out of the window's scope is not traced: nothing here gives it a height.)
+    for c in streets:
+        if c.aside:
+            c.unknown = c.unknown or c.aside
+    left = [(c, g) for c in streets if not c.aside for g in c.gaps]
     told = []
     while left:
         ready = [(sum(e is None for e in ends), c, g, ends) for c, g in left for ends in [ends_of(c, *g[:2])]]

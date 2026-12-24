@@ -29,8 +29,13 @@ OUT = CACHE / "terrain3"
 SITES = HERE.parent / "fixtures" / "terrain3_sites.json"
 AXES = {"rail": "OsaKolejeZeleznicniTrate", "tram": "OsaKolejeTramvajoveDrahy"}
 # The technical map's objects this reads, by its object code.
-LINES = {"010000030402": "transport edge", "010000016802": "wall", "010000019502": "terrain edge",
+# (010000019502 is a culvert's course, Průběh propustku: where a culvert runs, not an edge of
+# the ground, so never a crest, a cut or a surface's height. Its heights are not yet measured
+# as anything: on the 10 tiles of the step-4 culvert check, median 0.24 m over LiDAR, 7 % of
+# vertices more than 0.5 m under it and 38 % more than 0.5 m over it, as on a deck or a fill.)
+LINES = {"010000030402": "transport edge", "010000016802": "wall", "010000019502": "culvert course",
          "010000030002": "building edge", "010000019902": "railing"}
+NO_EDGE = ("culvert course",)  # line kinds that are no edge of any surface
 AREAS = {"010000000503": "road", "010000032003": "road", "010000001103": "road", "010000001703": "road",
          "010000000703": "pavement", "010000001303": "pavement", "010000005303": "pavement", "010000000903": "cycleway",
          "010000001503": "median", "010000002403": "tram", "010000031203": "rail", "010000005803": "bridge",

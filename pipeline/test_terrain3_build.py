@@ -307,6 +307,61 @@ class Hidden(unittest.TestCase):
         self.assertLess(min(abs(h - 200) for h, _ in m.heights(72.3, 30.3)), 0.1)
         self.assertLess(min(h for h, _ in m.heights(72.3, 50.3)), 200.3)  # and below it goes on
 
+    def test_railway_land_is_a_running_surface_only_on_its_tracks_beds(self):
+        """A yard's polygon goes on over a street 3 m lower beside it (y = 20); the track is
+        at y = 50. The street is not under the yard."""
+        z = lambda x, y: np.where(y > 32, 200.0, np.where(y < 26, 197.0, 197 + (y - 26) / 2))
+        rails = [{"id": "DI/yard/0", "mode": "rail", "pts": line(0, 50, 100, 50, 200.0)}]
+        data = town(z, [("street", {"highway": "secondary"}, [(0, 20), (100, 20)])],
+                    [("rail", 0, BOXED(0, 100, 15, 70)), ("road", 0, BOXED(0, 100, 15, 25))], rails=rails)
+        r, problems = self.solved(data)
+        self.assertEqual(problems, [])
+        self.assertFalse([v for v in r.status.values() if v["status"] != "clean"])
+        m = Mesh(r.mesh.t, r.mesh.owner)
+        self.assertEqual([round(h, 1) for h, _ in m.heights(50.3, 20.3)], [197.0])
+        for y in (46, 50, 54):  # (and the track is on its bed, 0.2 m under the rail)
+            self.assertAlmostEqual(max(h for h, _ in m.heights(50.3, y + 0.3)), 199.8, delta=0.05)
+        self.assertLess(max(h for h, _ in m.heights(50.3, 28.3)), 198.5)  # (the bank between is land)
+
+    def test_a_spur_below_a_yards_track_is_on_its_own_bed(self):
+        """A spur the survey has no axis for, 3 m under the yard's track and 6 m from it: the
+        track's bed stops halfway, not over the spur."""
+        z = lambda x, y: np.where(y > 47, 200.0, 197.0)
+        rails = [{"id": "DI/yard/0", "mode": "rail", "pts": line(0, 50, 100, 50, 200.0)}]
+        data = town(z, [("spur", {"railway": "rail", "service": "spur"}, [(0, 44), (100, 44)])],
+                    [("rail", 0, BOXED(0, 100, 30, 70))], rails=rails)
+        r, problems = self.solved(data)
+        self.assertFalse([v for v in r.status.values() if v["status"] not in ("clean", "unsurveyed")])
+        m = Mesh(r.mesh.t, r.mesh.owner)
+        self.assertLess(max(h for h, _ in m.heights(50.3, 44.3)), 197.5)
+        self.assertAlmostEqual(max(h for h, _ in m.heights(50.3, 50.3)), 199.8, delta=0.05)
+
+    def test_a_mapped_bridge_longer_than_the_structure_is_drawn_on_the_surveys_ground(self):
+        """The map's bridge starts at x = 20; the survey has the street on the ground to
+        x = 32, beside the street it comes from. There the route is on that ground, with its
+        share of it, and drawn on it: not under or over a neighbour's surface that knows
+        nothing of it."""
+        way = lambda i, a, b, **t: (i, {"highway": "service", **t}, [(a, 50), (b, 50)])
+        data = town(lambda x, y: np.where(x < 80, 200.0, 206.0), [way("foot", 0, 20), way("ramp", 20, 80, bridge="yes", layer="1"), way("top", 80, 100)],
+                    [("road", 0, BOXED(0, 32)), ("road", 0, BOXED(80, 100))])
+        r, problems = self.solved(data)
+        self.assertEqual(problems, [])
+        import shapely
+        m = Mesh(r.mesh.t, r.mesh.owner)
+        for x in (22, 26, 30):
+            p = next(p for p in r.profiles if p.c.line.distance(shapely.Point(x, 50)) < 0.01)
+            s = p.c.locate(np.array([[x, 50.0]]))[0]
+            self.assertEqual(p.c.support[int(round(s[0]))], "ground", x)
+            self.assertLess(min(abs(h - float(p.running(s)[0])) for h, _ in m.heights(x + 0.3, 50.3)), 0.05, x)
+        # (But where a mapped way crosses under it, the deck is a structure there, whatever
+        # the survey has round it: it stays a deck, from a little before the way on.)
+        data["areas"][0]["rings"] = [np.array([*BOXED(0, 40), BOXED(0, 40)[0]], float)]
+        data["ways"].append({"id": "OSM/path", "tags": {"highway": "footway"}, "pts": np.array([[36.0, 30], [36, 70]])})
+        r = solve_window(data, BOX, quiet)
+        p = next(p for p in r.profiles if "OSM/ramp" in p.c.sources and p.c.line.distance(shapely.Point(36, 50)) < 0.01)
+        on = lambda x: p.c.support[int(round(p.c.locate(np.array([[x, 50.0]]))[0][0]))]
+        self.assertEqual([on(x) for x in (24, 30, 36, 38)], ["ground", "ground", "deck", "deck"])
+
     def test_a_surveyed_edge_beside_a_ramp_says_more_than_the_ground_under_it(self):
         """Level at 204 for 14 m halfway up: the survey has its two edges, LiDAR has 200."""
         edges = [("transport edge", "1", 1, (50, y, 64, y, 204)) for y in (47.5, 52.5)]
@@ -427,7 +482,7 @@ class Walls(unittest.TestCase):
         edge = lambda x: 58.3 + 0.13 * x
         z = lambda x, y: 200 + (high - 200) * np.clip((y - edge(x)) / 2 + 0.5, 0, 1)
         return town(z, [("lane", {"highway": "service"}, [(0, 30), (100, 30)]), *ways], [("road", 0, BOXED(0, 100, 26, 34))],
-                    [("terrain edge", "1", 0, (0, edge(0), 100, edge(100), high))]), edge
+                    [("wall", "1", 0, (0, edge(0), 100, edge(100), high))]), edge
 
     def test_a_wall_is_sheer_and_runs_along_the_surveyed_line(self):
         data, edge = self.court()
@@ -463,6 +518,21 @@ class Walls(unittest.TestCase):
             z = land.at(0, np.array([[36.0, 40.5], [40.0, 40.0], [44.0, 39.5]]))
             self.assertEqual(bool((np.abs(z - 207) > 0.3).any()), dented, z)
 
+    def test_land_solid_up_to_a_deck_is_never_outweighed(self):
+        """E1 (51_17): where the ground is solid up to a deck by rule, a hard pin, it is at the
+        deck's own height at every point the land is solved at, even where the deck's height
+        steps (a surface of two levels) and bending the land would cost less. The robust
+        reweighting never weighs a pin down."""
+        import shapely
+        from terrain3.ground import Land
+        box, wall = shapely.box(20, 20, 60, 60), shapely.LineString([(20, 20), (20, 60)])
+        flat = Lidar({"x0": 0, "y0": 0, "z": np.full((101, 101), 200.0)})
+        deck = lambda xy: np.where(xy[:, 0] < 40, 203.0, 206.0)
+        land = Land([box], flat, [], box, (np.empty((0, 2)), np.empty(0)), (), wall, box, None, None, pins=[(box, deck)])
+        x, y = np.meshgrid(np.arange(21, 59, 1.0), np.arange(21, 59, 1.0))  # (the points it is solved at)
+        xy = np.column_stack([x.ravel(), y.ravel()])
+        self.assertLess(np.abs(land.at(0, xy) - deck(xy)).max(), 0.05)
+
     def test_paving_far_from_the_street_lies_on_its_own_ground(self):
         """A street that leans: 10 m off, the paving is as high as it is seen, not as the lean has it."""
         z = lambda x, y: 200 + 0.08 * np.clip(y - 50, -4, 4)
@@ -479,7 +549,7 @@ class Walls(unittest.TestCase):
         r, _ = self.solved(town(z, [("west", {"highway": "service"}, [(0, 50), (20, 50)]), ("deck", {"highway": "service", "bridge": "yes", "layer": "1"}, [(20, 50), (60, 50)]),
                                     ("roof", {"highway": "service"}, [(80, 0), (80, 100)]), ("yard", {"highway": "service"}, [(40, 0), (40, 100)])],
                                 [("road", 0, BOXED(0, 20)), ("road", 1, BOXED(20, 60)), ("road", 0, BOXED(60.4, 100, 0, 100)), ("road", 0, BOXED(36, 44, 0, 100))],
-                                [("terrain edge", "1", 0, (60.4, 0, 60.4, 100, 206)), ("terrain edge", "1", 0, (20, 0, 20, 100, 206)),
+                                [("wall", "1", 0, (60.4, 0, 60.4, 100, 206)), ("wall", "1", 0, (20, 0, 20, 100, 206)),
                                  *(("transport edge", "1", 1, (20, y, 60, y, 206)) for y in (46, 54))]))
         for x in np.arange(58, 63, 0.1):
             self.assertAlmostEqual(self.floors(r, x, 50)[-1], 206, delta=0.2, msg=x)
@@ -644,6 +714,51 @@ class Routes(unittest.TestCase):
         self.assertEqual(r.status["DI/low"]["status"], "fallback")
         self.assertIn("neither one level nor two", r.status["DI/low"]["why"])
         self.assertGreater(r.status["DI/low"]["inside"], 0)
+
+    def test_two_routes_on_the_ground_are_never_neither_one_level_nor_two(self):
+        """A street beside a railway on a bank 1.6 m over it, the railway's ground reaching
+        over the street's edge: they are side by side, so no room limit is asked and the
+        street does not fall back. Over a deck, at the same rise, it still does."""
+        import shapely
+        from terrain3.build import SHAPE, limits_of
+        from terrain3.corridors import Corridor
+        from terrain3.fit import Strip, place
+
+        def case(support):
+            low = Corridor("OSM/street", "road", shapely.LineString([(0, 43), (100, 43)]), ["OSM/street"])
+            up = Corridor("DI/rail", "rail", shapely.LineString([(0, 50), (100, 50)]), ["DI/rail"])
+            low.rough, up.rough = np.full(len(low.s), 200.0), np.full(len(up.s), 201.6)
+            low.support, up.support = np.full(len(low.s), "ground", object), np.full(len(up.s), support, object)
+            found = [low, up]
+            strips = [Strip(c.id, c.line.length, *SHAPE[c.mode]) for c in found]
+            place(strips)
+            told = []
+            out, _ = limits_of(found, strips, [0, 1], [(1, shapely.box(0, 44, 100, 56))], fallback=lambda c, why: told.append((c.id, why)))
+            under = [a for _, _, a in out if a.get("over")]
+            return told, under
+        told, under = case("ground")
+        self.assertEqual(told, [])
+        self.assertEqual(under, [])
+        told, under = case("deck")
+        self.assertIn("neither one level nor two", told[0][1])
+        self.assertEqual({c for c, _ in told}, {"OSM/street"})
+
+    def test_an_end_on_another_route_is_a_contact_whatever_else_runs_beside_it(self):
+        """A ramp leaves a street at its level and climbs away beside it: where it runs beside
+        the street they are not level, but where it starts on the street they are. That is a
+        contact, whichever of the two comes first."""
+        import shapely
+        from terrain3.corridors import Corridor, touching
+        street = Corridor("OSM/street", "road", shapely.LineString([(0, 0), (100, 0)]), ["OSM/street"])
+        ramp = Corridor("OSM/ramp", "road", shapely.LineString([(50, 0.5), (50, 8), (90, 8)]), ["OSM/ramp"])
+        street.rough = np.full(len(street.s), 200.0)
+        ramp.rough = np.interp(ramp.s, [0, 7.5, ramp.line.length], [200.0, 205.0, 205.0])
+        for found in ([street, ramp], [ramp, street]):
+            touch = touching(found)
+            self.assertEqual(len(touch), 1, [c.id for c in found])
+            i, si, j, sj, d = touch[0]
+            at = found[i].at(si)
+            self.assertTrue((np.hypot(at[:, 0] - 50, at[:, 1] - 0.25) < 1.0).any())
 
     def test_service_track_is_fitted_to_open_ground_and_pinned_to_its_line(self):
         r = solve_window(yard({"service": "siding"}), BOX, quiet)
@@ -1531,6 +1646,40 @@ class Classifiers(unittest.TestCase):
         self.assertFalse([p for p in r.profiles if "OSM/hall" in p.c.sources])
         self.assertTrue(any(b[0] == "OSM/hall" for b in r.blind))
 
+    def test_a_road_tunnel_with_no_portal_in_the_window_is_out_of_scope_and_told(self):
+        """Scope is said before a route is solved: a road tunnel that no way in the open reaches
+        in the window (whatever its layer) is not drawn and told with its metres, not solved
+        into a blind route. A street passing over it in plan is no portal; a ramp that comes in
+        from the open and meets it at a node is, and keeps it in scope."""
+        ground = lambda x, y: np.full_like(x, 200.0)
+        bore = {"highway": "trunk", "tunnel": "yes", "layer": "-1"}
+        data = town(ground, [("bore", bore, [(0, 30), (100, 30)]), ("over", {"highway": "residential"}, [(50, 0), (50, 100)])])
+        r = solve_window(data, BOX, quiet)
+        v = r.status["OSM/bore"]
+        self.assertEqual(v["status"], "not drawn")
+        self.assertIn("no portal in the window", v["why"])
+        self.assertIn("100 m", v["why"])
+        self.assertTrue(r.ledger["OSM/bore"].startswith("not drawn"))
+        self.assertFalse(any(b[0] == "OSM/bore" for b in r.blind))
+        self.assertFalse([p for p in r.profiles if "OSM/bore" in p.c.sources])
+        self.assertTrue([p for p in r.profiles if "OSM/over" in p.c.sources])
+        # (One bore at two layers is one tunnel: the layer says nothing of its scope.)
+        data = town(ground, [("west", {**bore, "layer": "-2"}, [(0, 30), (50, 30)]), ("east", bore, [(50, 30), (100, 30)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertEqual({r.status[k]["status"] for k in r.status if "OSM/west" in k or "OSM/east" in k}, {"not drawn"})
+        # A ramp from the open that meets the bore: in scope, solved or refused on its own.
+        data = town(ground, [("west", bore, [(0, 30), (50, 30)]), ("east", bore, [(50, 30), (100, 30)]),
+                             ("ramp", {"highway": "trunk_link", "tunnel": "yes", "layer": "-1"}, [(50, 30), (50, 60)]),
+                             ("street", {"highway": "trunk_link"}, [(50, 60), (50, 100)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([k for k, v in r.status.items() if v["status"] == "not drawn"])
+        self.assertFalse([w for w, s in r.ledger.items() if "out of scope" in s])
+        # So is a tunnel that ends on a street's node at a T: its portal is there.
+        data = town(ground, [("bore", bore, [(50, 60), (50, 0)]), ("street", {"highway": "residential"}, [(0, 60), (50, 60), (100, 60)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertNotEqual(r.status.get("OSM/bore", {}).get("status"), "not drawn")
+        self.assertNotIn("out of scope", r.ledger["OSM/bore"])
+
     def test_land_in_a_building_takes_no_height_from_its_roof(self):
         """A subway or a passage in a survey building is on the land there: LiDAR has the roof."""
         import shapely
@@ -1548,6 +1697,22 @@ class Classifiers(unittest.TestCase):
         faces = Faces(data, lidar, region, shapely.Polygon())
         f = faces.tree.query(shapely.Point(50, 50), predicate="within")
         self.assertTrue(all(abs(v - 200) < 0.3 for s in faces.seen if s for v in s[1]))
+
+    def test_a_culverts_course_is_no_edge_of_the_ground(self):
+        """The survey's culvert course (010000019502, Průběh propustku) is where a culvert runs,
+        not an edge of the ground: no cut, so no wall, even along a step LiDAR has. A surveyed
+        wall on the same line is one."""
+        import shapely
+        from terrain3.faces import Faces
+        from terrain3.sources import LINES
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        lidar = Lidar({"x0": 0, "y0": 0, "z": np.where(x < 50, 200.0, 201.5)})
+        region = shapely.box(5, 5, 95, 95)
+        for kind, walled in ((LINES["010000019502"], False), (LINES["010000016802"], True)):
+            data = {"areas": [], "lines": [{"kind": kind, "sort": None, "level": 0, "id": "line/1", "pts": line(50, 0, 50, 100, 200.7, step=2.0)}]}
+            faces = Faces(data, lidar, region, shapely.Polygon())
+            self.assertEqual(not faces.walls.is_empty, walled, kind)
+            self.assertEqual(len(faces.shapes), 2 if walled else 1, kind)
 
 
 def walks_z(r):
@@ -1847,6 +2012,31 @@ class Overhead(unittest.TestCase):
                 self.assertTrue(len(ground), (x, y))
                 self.assertLess(abs(ground.max() - deck), 0.05, (x, y))
 
+    def test_the_whole_solid_area_under_a_deck_is_measured_not_only_its_routes(self):
+        """E1 (51_17): `embanked` measures the ground against the deck over all of each deck's
+        solid area, not only at its routes' stations: here all of it is at the deck; and where
+        the ground leaves the deck off any route, that is counted and placed."""
+        import shapely
+        from terrain3.build import solid_gap
+        from terrain3.build import embanked as measured
+        from terrain3.payload import ground_floor
+        r = solve_window(self.embanked(), BOX, quiet)
+        told = measured(r, shapely.box(*BOX[0]))
+        self.assertGreater(told["solid m2"], 150, told)
+        self.assertEqual((told["solid off m2"], told["solid missing m2"]), (0.0, 0.0), told)
+        self.assertLessEqual(told["solid max"], 0.05, told)
+        # (The same ground 2 m lower in a corner of the solid area no route passes over.)
+        s, solid, _ = next(b for b in r.beneath if not b[1].is_empty)
+        x0, y0, x1, y1 = solid.bounds
+        corner = shapely.box(x0, y0, x0 + 3, y0 + 1)
+        t = np.array(ground_floor(r.mesh))
+        k = shapely.intersects(shapely.polygons(t[:, :, :2]), corner)
+        t[k, :, 2] -= 2.0
+        gap = solid_gap(r.beneath, t, shapely.box(*BOX[0]))
+        self.assertGreater(gap["solid off m2"], 0, gap)
+        self.assertAlmostEqual(gap["solid max"], 2.0, delta=0.05)
+        self.assertTrue(corner.buffer(1.0).contains(shapely.Point(gap["solid at"])), gap)
+
     def test_a_surface_under_a_deck_is_what_is_below_it_however_wide(self):
         """E1 (74_71, 72_48): a street bridge over a surveyed yard far wider than the street that
         runs through it. Where the yard is under the bridge, beyond the street's own reach, the
@@ -2047,6 +2237,106 @@ class Overhead(unittest.TestCase):
                 self.assertLess(np.abs(np.subtract(z, r[k])).max(), 1e-3, k)
 
 
+def siding(ground=lambda x, y: np.full_like(x, 199.8), lift=None, street=None):
+    """A surveyed main line along y = 30 at 200 m (its floor 0.2 m lower), and a siding the
+    survey hasn't, leaving it north at x = 30; the floor as `ground(x, y)` has it on a 0.5 m
+    grid, and a slab `lift` = (y0, y1, z) over the siding. `street`: a mapped street across
+    it at that y. (data, {route: (mode, plan)}, Mesh)"""
+    ways = [{"id": "OSM/main", "tags": {"railway": "rail"}, "pts": np.array([[0.0, 30], [100, 30]])},
+            {"id": "OSM/siding", "tags": {"railway": "rail", "service": "siding"}, "pts": np.array([[30.0, 30], [30, 100]])}]
+    if street is not None:
+        ways.append({"id": "OSM/street", "tags": {"highway": "service"}, "pts": np.array([[0.0, street], [100, street]])})
+    y, x = np.mgrid[0:101, 0:101].astype(float)
+    data = {"rails": [{"id": "DI/main", "mode": "rail", "pts": line(0, 30, 100, 30, 200)}], "lines": [], "areas": [], "ways": ways,
+            "lidar": {"x0": 0, "y0": 0, "z": ground(x, y)}, "manifest": {}}
+    gy, gx = np.mgrid[20:100.5:0.5, 20:40.5:0.5]
+    z = ground(gx, gy)
+    tri, owner = [], []
+    for i in range(gx.shape[0] - 1):
+        for j in range(gx.shape[1] - 1):
+            a, b, c, d = ((gx[k, l], gy[k, l], z[k, l]) for k, l in ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)))
+            tri += [[a, b, c], [a, c, d]]
+            owner += ["land", "land"]
+    if lift:
+        y0, y1, h = lift
+        tri += [[(25, y0, h), (35, y0, h), (35, y1, h)], [(25, y0, h), (35, y1, h), (25, y1, h)]]
+        owner += ["slab", "slab"]
+    return data, {"OSM/siding": ("rail", [[30.0, 34], [30, 100]])}, Mesh(np.array(tri), owner)
+
+
+class Unsurveyed(unittest.TestCase):
+    """Service track the survey never draws is no fault (owner), but it is judged all the same,
+    and told apart: its grade, its kinks, its ends on the surveyed lines it leaves, and nothing
+    in its way (a track under the ground)."""
+
+    def checks(self, *a, **k):
+        from terrain3.expect import unsurveyed
+        data, tracks, mesh = siding(*a, **k)
+        out = unsurveyed(data, BOX, mesh, tracks)
+        self.assertEqual(set(out["routes"]), {"OSM/siding"})
+        return out, {p.check for p in out["findings"]}
+
+    def test_a_siding_within_its_limits_is_told_clean(self):
+        out, found = self.checks()
+        self.assertEqual(found, set())
+        self.assertEqual(out["routes"]["OSM/siding"]["height from"], "pinned to DI/main")
+        self.assertEqual(out["routes"]["OSM/siding"]["ends met"], ["DI/main"])
+        bend = lambda y: np.clip(y - 50, 0, 30)
+        out, found = self.checks(lambda x, y: 199.8 + 0.0005 * bend(y) ** 2 + 0.03 * np.maximum(y - 80, 0))
+        self.assertEqual(found, set())  # (up to 3 % on a vertical curve of 1000 m: within a siding's limits)
+
+    def test_a_siding_too_steep_or_kinked_is_told(self):
+        out, found = self.checks(lambda x, y: 199.8 + 0.06 * np.maximum(y - 50, 0))
+        self.assertEqual(found, {"grade", "kink"})
+        kink = [p for p in out["findings"] if p.check == "kink"]
+        self.assertLess(np.hypot(*(np.array([p.at[:2] for p in kink]) - [30, 50]).T).max(), CHORD_TOLD)
+
+    def test_a_siding_off_the_line_it_leaves_is_told_at_that_end(self):
+        out, found = self.checks(lambda x, y: np.where(y < 32, 199.8, 200.3))
+        self.assertEqual(found, {"end"})
+        (p,) = [p for p in out["findings"] if p.check == "end"]
+        self.assertIn("+0.50 m from DI/main", p.detail)
+        self.assertLess(abs(p.at[1] - 34), 0.1)
+
+    def test_a_siding_under_the_ground_is_told(self):
+        out, found = self.checks(lift=(60, 70, 201.5))
+        self.assertEqual(found, {"clearance"})
+
+    def test_a_level_crossing_is_no_kink(self):
+        """A street across it at its level is as high as the rail's head, not its bed."""
+        out, found = self.checks(lambda x, y: np.where(np.abs(y - 60) < 3, 200.0, 199.8), street=60)
+        self.assertEqual(found, set())
+
+    def test_it_is_told_apart_from_the_faults(self):
+        from types import SimpleNamespace
+        from terrain3.expect import unsurveyed
+        from terrain3_compare.area import report, totals
+        data, tracks, mesh = siding(lambda x, y: 199.8 + 0.06 * np.maximum(y - 50, 0))
+        served = unsurveyed(data, BOX, mesh, tracks)
+        r = SimpleNamespace(blind=[], mesh=SimpleNamespace(t=[]), status={})
+        rep = report({"ways": [], "rails": []}, BOX, r, {"routes": {}}, [], served)
+        self.assertEqual((rep["status"], rep["clusters"]), ("clean", {}))
+        told = rep["unsurveyed track"]
+        self.assertEqual((told["routes"], told["checks"]), (1, {"grade": 1, "kink": 1}))
+        self.assertGreater(told["clusters"], 0)
+        self.assertEqual(totals([rep, rep])["unsurveyed track"]["routes"], 2)
+
+    def test_lidar_is_never_open_inside_a_covered_area(self):
+        """A way under cover mapped as an area (a canopy, a covered platform) shuts LiDAR over
+        the whole of it, not only within reach of its outline; an area in the open shuts none."""
+        import shapely
+        from terrain3.expect import lidar_open
+        ring = np.array([[0.0, 0], [40, 0], [40, 40], [0, 40], [0, 0]])
+        shut = lambda tags: bool(shapely.intersects_xy(lidar_open({"areas": [], "ways": [{"id": "OSM/a", "tags": tags, "pts": ring}]}), 20.0, 20.0))
+        self.assertTrue(shut({"highway": "pedestrian", "area": "yes", "covered": "yes"}))
+        self.assertTrue(shut({"railway": "platform", "covered": "yes"}))
+        self.assertFalse(shut({"highway": "pedestrian", "area": "yes"}))
+        self.assertFalse(shut({"highway": "service", "covered": "yes"}))  # (a closed way that is a line: a loop under a roof of its own width)
+
+
+CHORD_TOLD = 12.0  # m: a kink is told within a chord and a bit of where the grade changes
+
+
 class HiddenLidar(unittest.TestCase):
     def test_nothing_beside_a_deck_reads_the_lidar_under_it(self):
         """E1: LiDAR under a deck is never read: not as a height beside it (bilinear reads reach
@@ -2061,6 +2351,51 @@ class HiddenLidar(unittest.TestCase):
         xy = np.array([[14.2, 10.0], [13.5, 20.0], [25.6, 30.0], [27.0, 5.0], [20.0, 20.0]])
         self.assertLess(np.abs(a.at(xy) - b.at(xy)).max(), 1e-9)
         self.assertLess(np.abs(a.at(xy, a.range) - b.at(xy, b.range)).max(), 1e-9)
+
+
+class Crests(unittest.TestCase):
+    """Wall or kerb by the surveyed line a step stands on, not by its rise (the plan's step 4:
+    steps of 0.32-0.46 m flipped between the two against a 0.35 m threshold)."""
+
+    def drawn(self, lines, high, low=200.0):
+        """Two cells side by side, the floor at `low` for x < 0 and `high` beyond: what the
+        step between is drawn as, and what it stands on."""
+        import shapely
+        from terrain3.build import crest
+        from terrain3.solid import compile_
+        made = [shapely.box(-4, 0, 0, 10), shapely.box(0, 0, 4, 10)]
+        m = compile_(made, lambda k, xy: [(np.full(len(xy), [low, high][k]), (f"f{k}", "asphalt", 0), None, "")], crest(lines))
+        kinds = {k for k in m.kind if k not in ("asphalt",)}
+        return kinds, {s[0] for s in m.steps}
+
+    @staticmethod
+    def line(kind, z, x=0.0):
+        return {"id": kind, "kind": kind, "sort": "2" if kind == "transport edge" else None, "level": 0, "pts": np.array([[x, -1, z], [x, 11, z]])}
+
+    def test_a_step_is_a_wall_or_a_kerb_by_the_surveyed_line_it_stands_on(self):
+        self.assertEqual(self.drawn([self.line("transport edge", 200.5)], 200.5), ({"kerb"}, {"kerb"}))  # (was a wall: 0.5 >= 0.35)
+        self.assertEqual(self.drawn([self.line("wall", 200.25)], 200.25), ({"wall"}, {"wall"}))  # (was a kerb)
+        self.assertEqual(self.drawn([self.line("building edge", 200.0)], 200.2), ({"wall"}, {"wall"}))
+        self.assertEqual(self.drawn([self.line("transport edge", 200.4), self.line("wall", 200.4)], 200.4), ({"wall"}, {"wall"}))  # (a wall where both run)
+        # On a transport edge a wall's rise is a wall: the edge of a pavement along a bank's top.
+        self.assertEqual(self.drawn([self.line("transport edge", 203.0)], 203.0), ({"wall"}, {"kerb"}))
+
+    def test_a_step_on_no_line_is_drawn_by_its_rise_and_told(self):
+        self.assertEqual(self.drawn([], 200.2), ({"kerb"}, {None}))
+        self.assertEqual(self.drawn([], 200.5), ({"wall"}, {None}))
+        # A line 0.4 m off in plan, a culvert's course, and a deck's edge 6 m over the step are not its line.
+        self.assertEqual(self.drawn([self.line("transport edge", 200.5, x=0.4)], 200.5), ({"wall"}, {None}))
+        self.assertEqual(self.drawn([self.line("culvert course", 200.5)], 200.5), ({"wall"}, {None}))
+        self.assertEqual(self.drawn([self.line("transport edge", 206.5)], 200.5), ({"wall"}, {None}))
+
+    def test_steps_are_counted_by_what_they_stand_on(self):
+        import shapely
+        from types import SimpleNamespace
+        from terrain3.build import crests
+        mesh = SimpleNamespace(steps=[("wall", "wall", 2.0, 0.3, (1, 1)), ("kerb", "kerb", 3.0, 0.15, (1, 2)), ("kerb", "wall", 1.0, 2.0, (1, 3)),
+                                      (None, "wall", 4.0, 0.5, (2, 2)), (None, "kerb", 5.0, 0.1, (2, 3)), (None, "wall", 9.0, 1.0, (50, 50))])
+        told = crests(SimpleNamespace(mesh=mesh), shapely.box(0, 0, 10, 10))
+        self.assertEqual(told, {"wall m": 2.0, "kerb m": 3.0, "kerb line wall m": 1.0, "none m": 9.0, "none 0.2-0.7 m": 4.0, "none at": [2.0, 2.0]})
 
 
 class Abutment(unittest.TestCase):
@@ -2091,6 +2426,24 @@ class Abutment(unittest.TestCase):
             self.assertFalse(under and ground[k], (x, y))  # (never both)
             without += not under
         self.assertGreater(without, 0)
+
+
+class Geometry(unittest.TestCase):
+    def test_a_surface_shared_out_where_geos_gives_a_crossed_cell(self):
+        """53_71: points along streets lie nearly on one circle, GEOS's Voronoi gives a cell
+        that crosses itself, and the union of a street's cells threw (TopologyException). The
+        surface is still shared out whole, each part valid."""
+        import shapely
+        from terrain3.build import voronoi
+        at = [("7", (-4059.023740213833, 4926.794619970495)), ("7", (-4057.594930160375, 4927.251239977871)),
+              ("7", (-4050.27960774125, 4931.949134207289)), ("7", (-4049.2699769883334, 4933.058478943052)),
+              ("23", (-4069.8500000000004, 4769.838304204973))]
+        area = shapely.box(-4069.84, 4674.67, -3807.84, 4936.67)
+        out = voronoi(area, [(n, shapely.LineString([p, (p[0] + 1e-3, p[1])])) for n, p in at])
+        self.assertEqual(set(out), {"7", "23"})
+        self.assertTrue(all(g.is_valid for g in out.values()))
+        self.assertAlmostEqual(sum(g.area for g in out.values()), area.area, 3)
+        self.assertAlmostEqual(shapely.union_all(list(out.values())).area, area.area, 3)
 
 
 class Outlines(unittest.TestCase):

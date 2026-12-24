@@ -20,6 +20,7 @@ GRID = 2.5      # m: the most a surface runs without a vertex
 SNAP = 0.01     # m: the plan's precision
 HAIR = 0.3      # m: heights this far short of the room a street needs are taken for enough, and made so
 CRUST = 0.5     # m: the least earth or slab over a covered route that carries nothing
+KERB = 0.35     # m: a step on no surveyed line is drawn as a kerb below this rise, a wall from it
 
 
 class Profile:
@@ -145,6 +146,7 @@ class Build:
 
     def __init__(self):
         self.t, self.owner, self.kind, self.level, self.ground = [], [], [], [], []
+        self.steps = []  # per step: ("wall" or "kerb" line it stands on, or None; kind drawn; m; rise; middle)
 
     def add(self, tri, owner, kind, level=None, ground=False):
         self.t.append(tri), self.owner.append(owner), self.kind.append(kind), self.level.append(level), self.ground.append(ground)
@@ -162,10 +164,11 @@ def minus(piece, voids):
     return [p for p in out if np.isfinite(p[1]).all()]
 
 
-def compile_(cells_, stack):
+def compile_(cells_, stack, crest=None):
     """Every boundary between open and solid. `stack(cell, ring)`: [(floor heights, floor
     (owner, kind, level), ceiling heights or None, ceiling owner)] from below, at the
-    ring's vertices."""
+    ring's vertices. `crest(a, b, foot, top)`: (the surveyed line a step from a to b stands
+    on, "wall" or "kerb", and what it is drawn as), or None where it stands on none."""
     out = Build()
     edges = defaultdict(list)
     for k, g in enumerate(cells_):
@@ -212,7 +215,11 @@ def compile_(cells_, stack):
                     # What the wall holds up: the floor beyond that its top meets.
                     held = min(other, key=lambda o: abs(o[0] - z1).sum())
                     rise = (z1 - z0).max()
-                    kind = "kerb" if rise < 0.35 else "lining" if hi[0] < np.inf and ceiling.startswith("roof") else "wall"
+                    # Wall or kerb by the surveyed line the step stands on, not by its rise
+                    # (the rise only for a step on no line, which is told: `out.steps`).
+                    line, look = (crest(a, b, z0, z1) if crest else None) or (None, "kerb" if rise < KERB else "wall")
+                    kind = "lining" if look == "wall" and hi[0] < np.inf and ceiling.startswith("roof") else look
+                    out.steps.append((line, kind, float(np.hypot(b[0] - a[0], b[1] - a[1])), float(rise), ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)))
                     owner = f"{kind}/{held[1][0]}"
                     p = [np.array([*a, z0[0]]), np.array([*b, z0[1]]), np.array([*b, z1[1]]), np.array([*a, z1[0]])]
                     if z1[0] - z0[0] > 1e-5:

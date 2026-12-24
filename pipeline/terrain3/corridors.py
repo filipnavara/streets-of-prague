@@ -32,6 +32,8 @@ MODES = {
     "walk": dict(half=0.45, low=0.25, high=2.2, room=2.5, bed=0.0, depth=0.8, sheet=2.0, beside=1.0, gauge=0.0, source="walker 0.9 x 2.2 m"),
 }
 JOIN = 0.6       # m: axes' ends this close are one point (districts' files are cut 0.2 m apart)
+NODE = 0.01      # m: a mapped way's end this near a node of another is on that node (the map shares it)
+END = 1.0        # m: a route's station this near another's end, or the other way round, is where they meet
 SMEARED = 0.8               # m within a metre: bare earth at a wall, on neither level
 STEEPEST = 3                # of them a metre: 15 %
 RISE = 0.05                 # m: how finely heights are told apart
@@ -48,6 +50,7 @@ SHORT = 5.0      # m: less of a track than this off its axis is where the map an
 PARALLEL = 5.0   # degrees: the most a witness axis may turn from the track it tells of
 UNDER = "a stretch under a roof no height of its own tells"
 SERVICE_BORE = "service track in a tunnel, left undrawn like a covered yard"
+SEALED = "a tunnel with no portal in the window, which nothing here gives a height (a long-structure job)"
 SERVICE_HALL = "service track in a depot hall or a covered yard"
 ROOFED = 2.0     # m: a street's axis this near its own covered or tunnel way is under it (it is drawn on its way); and of a street on a roof (`on_roof`), as far as its LiDAR is the roof's own surface
 PORTAL = 10      # m along an axis: as near as it is to its own cover, it is at a portal
@@ -81,6 +84,7 @@ class Corridor:
     bridges: list = field(default_factory=list)   # mapped bridges [(from, to, layer)]
     status: str = ""                              # "fallback" or "unsurveyed", if not solved as surveyed
     why: str = ""                                 # ... and why
+    aside: str = ""                               # why it is out of the window's scope, said before it is solved (`routes`)
 
     @property
     def need(self):
@@ -223,12 +227,17 @@ def routes(data):
                 if np.median(d) < 2 and np.ptp(q[d < 2]) > 3:
                     c.gaps.append((float(q[d < 2].min()), float(q[d < 2].max()), "covered"))
             found.append(c)
-    driven = []
+    driven = [w for w in data["ways"] if (w["tags"].get("highway") or w["tags"].get("railway")) in DRIVEN and w["tags"].get("area") != "yes" and len(w["pts"]) > 1]
+    # What is out of the window's scope is said first, then what is solved. (The other way
+    # round, a street in a tunnel was never out of scope: it was solved, and with nothing in
+    # the window to give it a height it came out blind.)
+    shut = sealed(driven)
     for w in data["ways"]:
         t = w["tags"]
         kind = t.get("highway") or t.get("railway")
-        if kind in DRIVEN and t.get("area") != "yes" and len(w["pts"]) > 1:
-            driven.append(w)
+        if w["id"] in shut:
+            ledger[w["id"]] = f"out of scope here: {SEALED}"
+        elif kind in DRIVEN and t.get("area") != "yes" and len(w["pts"]) > 1:
             ledger[w["id"]] = "solved"
         elif kind in WALKED:
             ledger[w["id"]] = "lies on the land; no profile of its own"
@@ -253,8 +262,40 @@ def routes(data):
                 c.gaps.append((float(s.min()), float(s.max()), "covered"))
             if i in tall:
                 c.signs.append((float(s.min()), float(s.max()), tall[i]))
+        if shut.intersection(ids):
+            c.aside = SEALED  # (not drawn, and told with its metres: `observe`)
         found.append(c)
     return found, ledger
+
+
+def sealed(ways):
+    """The ids of the driven ways in a tunnel that no way in the open reaches in the window:
+    the tunnel has no portal here, so nothing here gives it a height (LiDAR is never read in a
+    bore, and the survey has no floor there). Ways meet where their ends are one point (JOIN),
+    as `chains` joins them, or where one ends on a node of the other (NODE: the map's shared
+    node, at a T); a way that passes over or under another meets it nowhere, nor does a way
+    cut off at the window's edge, which ends where the window does. A ramp with its portal in
+    the window that meets a tunnel puts that tunnel in scope. By the map's network alone:
+    neither the layer (one bore can be at -1 and at -2) nor LiDAR."""
+    if not ways:
+        return set()
+    ends = shapely.points(np.array([w["pts"][e, :2] for w in ways for e in (0, -1)], float))
+    who = np.repeat(np.arange(len(ways)), 2)
+    nodes = shapely.points(np.vstack([w["pts"][:, :2] for w in ways]).astype(float))
+    whose = np.repeat(np.arange(len(ways)), [len(w["pts"]) for w in ways])
+    parent = list(range(len(ways)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for a, b in STRtree(ends).query(ends, predicate="dwithin", distance=JOIN).T:
+        parent[root(who[a])] = root(who[b])
+    for a, b in STRtree(nodes).query(ends, predicate="dwithin", distance=NODE).T:
+        parent[root(who[a])] = root(whose[b])
+    portal = {root(k) for k, w in enumerate(ways) if w["tags"].get("tunnel") != "yes"}
+    return {w["id"] for k, w in enumerate(ways) if root(k) not in portal}
 
 
 def misread(data, lidar, far=1.0, reach=14.0, least=4):
@@ -1003,6 +1044,10 @@ def observe(found, data, lidar, areas, match=None, cover=None):
             why = f"{why}: running track under a roof"
         fell = c.status == "fallback"  # (already a fault, of trace.py's: it stays one)
         if not mend(c, why, up & (id(c) not in lift) | roof, own[id(c)], some, blind, cover):
+            if c.aside:
+                # (Out of the window's scope, said before it was solved (`routes`): not drawn,
+                # and told with its metres, not refused.)
+                c.status, c.why = "not drawn", f"{c.aside}, {metric(c.line.length)} m"
             blind.append(c)
         elif why == UNDER and yard_track(c, match) and not fell:
             # (Service track the survey has, partly in a hall or a covered yard: straight
@@ -1506,14 +1551,14 @@ def touching(found):
                 continue
             sa = a.s
             sb, _, d = b.locate(a.at(sa))
-            near = (d < wide) & (sb > 0) & (sb < b.line.length)
+            zb = np.interp(sb, b.s, b.rough)
+            level = np.abs(a.rough - zb) < SAME
+            # Where they run side by side on one level; and where they don't, where one ends
+            # on the other (end to end, or at a T) on one level: that is a contact whether or
+            # not the two also run side by side somewhere else, and whichever comes first.
+            near = (d < wide) & (sb > 0) & (sb < b.line.length) & level
             if not near.any():
-                # (End to end, or one ending on the other.)
-                near = d < 1.0
-                if not near.any():
-                    continue
-            za, zb = a.rough[near], np.interp(sb[near], b.s, b.rough)
-            level = np.abs(za - zb) < SAME
-            if level.any():
-                touch.append((i, sa[near][level], j, sb[near][level], d[near][level]))
+                near = (d < END) & level
+            if near.any():
+                touch.append((i, sa[near], j, sb[near], d[near]))
     return touch

@@ -15,6 +15,7 @@ from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 from .oracle import Expect, Mesh, Problem, Route, check
+from .sources import NO_EDGE
 
 STEP = 0.5
 EDGE = 0.1    # m inside the output a route is judged from
@@ -167,7 +168,7 @@ def evidence(data, out):
         pairs = cKDTree(deck_edges[:, :2]).query_ball_point(deck_edges[:, :2], 1.0)
         deck_edges = deck_edges[[deck_edges[k, 2].max() - z < 0.4 for k, z in zip(pairs, deck_edges[:, 2])]]
     near1 = cKDTree(deck_edges[:, :2]) if len(deck_edges) else None
-    upper = np.vstack([np.empty((0, 3)), *(along_line(l["pts"]) for l in data["lines"] if l["level"] == 1)])
+    upper = np.vstack([np.empty((0, 3)), *(along_line(l["pts"]) for l in data["lines"] if l["level"] == 1 and l["kind"] not in NO_EDGE)])
     above1 = cKDTree(upper[:, :2]) if len(upper) else None
 
     def by_edges(tree, q, p, middle):
@@ -483,3 +484,164 @@ def judge(data, output, render, collision):
         result["routes"][rid] = result["routes"].get(rid, {}) | n
     result["order"], result["joins"] = expect.order, expect.joins
     return result
+
+
+# Service track the survey never draws (the build's status "unsurveyed": spurs, yards and
+# sidings fitted to open-ground LiDAR, their ends pinned to the axes they leave). Not a fault
+# (owner), so it is judged apart: what is found of it is told beside the faults, never with them.
+SERVICE_GRADE = {"rail": 0.04, "tram": 0.09}  # the steepest a track may climb: the city's own extremes
+CHORD = 10.0        # m over which a grade is measured (one rail's length: a wheel can't feel less)
+GRADE_SLACK = 0.005  # what a measured grade may be over its limit (a triangle's facets)
+KINK = 0.02         # the most a grade may change from one chord to the next (a vertical curve of 500 m)
+MEET = 6.0          # m from a surveyed axis of its mode that a track's end is where it leaves it
+JOIN = 0.6          # m: ends this near are one point
+LEVEL_CROSSING = {"road": 5.0, "walk": 2.5}  # m from a mapped street or path across a track at its level: its floor is the street's, at the rail's head
+
+
+def lidar_open(data):
+    """Where open-ground LiDAR may be read for a track: not on or under a deck, a roof, a
+    surveyed building or anything surveyed off the ground, nor in or over a tunnel, a covered
+    way or a mapped bridge (the whole of one mapped as an area: a closed way tagged an area, or
+    a platform's outline, not only its rim). A prepared geometry of where it may NOT be."""
+    polygon = lambda a: shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:]))
+    shut = [polygon(a).buffer(1.5) for a in data["areas"] if a["level"] != 0 or a["kind"] == "building"]
+    for w in data["ways"]:
+        t, p = w["tags"], w["pts"][:, :2]
+        if len(p) > 1 and (t.get("tunnel", "no") != "no" or t.get("covered", "no") != "no" or t.get("bridge", "no") != "no" or t.get("building") or t.get("building:part")):
+            shut.append(shapely.LineString(p).buffer(4.0))
+            if len(p) > 3 and np.hypot(*(p[0] - p[-1])) < 0.05 and (t.get("area") == "yes" or t.get("railway") == "platform" or t.get("public_transport") == "platform"):
+                shut.append(shapely.make_valid(shapely.Polygon(p)).buffer(1.5))
+    g = shapely.union_all(shut) if shut else shapely.Polygon()
+    shapely.prepare(g)
+    return g
+
+
+def unsurveyed(data, output, collision, tracks):
+    """Each unsurveyed service track ridden over the finished floor, judged apart from the faults
+    (`judge`): {"findings": [Problem], "routes": {id: {...}}}. `tracks`: {id: (mode, [[x, y],
+    ...])}, the plan of each as it was drawn (the map's line; its heights are the floor's).
+    - "grade": steeper over a CHORD than its mode's limit;
+    - "kink": a grade that changes by more than KINK from one chord to the next, and "step":
+      a floor that jumps more than JUMP in STEP;
+    - "end": an end where it leaves a surveyed axis of its mode, away from that axis's height;
+    - "clearance" and "support": anything in its envelope (a track under the ground), and a
+      wheel with no floor, as `oracle.check` has them.
+    Its height is taken first where nothing else can be wrong about it: an end on a surveyed
+    axis; else open-ground LiDAR (`lidar_open`; never on or under a deck, a roof, a building,
+    nor in a tunnel); else the highest floor at its first point, and said so."""
+    from .oracle import Route, supported, sweep
+    out = shapely.union_all([shapely.box(*b) for b in output])
+    inner = shapely.buffer(out, -EDGE, join_style="mitre")
+    built = shapely.buffer(out, -0.05, join_style="mitre")
+    shapely.prepare(built)
+    lidar = data["lidar"]
+    shut = lidar_open(data)
+    axes = {m: [(r["id"], shapely.LineString(r["pts"][:, :2]), r["pts"]) for r in data["rails"] if r["mode"] == m and len(r["pts"]) > 1] for m in SERVICE_GRADE}
+    mapped = {m: [shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if w["tags"].get("railway") == m and len(w["pts"]) > 1] for m in SERVICE_GRADE}
+    findings, routes = [], {}
+    # (At a level crossing the floor is the street's, as high as the rail's head, not the bed's:
+    # a track's grade is measured past it. Its envelope and wheels are judged there all the same.)
+    level = shapely.union_all([shapely.LineString(w["pts"][:, :2]).buffer(LEVEL_CROSSING["road" if w["tags"]["highway"] in ROADS else "walk"])
+                               for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("highway") in ROADS | WALKS and layer(w["tags"]) == 0
+                               and w["tags"].get("level", "0") in ("0", "")])
+    shapely.prepare(level)
+
+    def ground(xy):
+        i, j = int(round(xy[1] - lidar["y0"])), int(round(xy[0] - lidar["x0"]))
+        if shapely.intersects_xy(shut, *xy) or not (0 <= i < lidar["z"].shape[0] and 0 <= j < lidar["z"].shape[1]):
+            return np.nan
+        return float(lidar["z"][i, j])
+
+    def leaves(mode, line, end):
+        """(axis id, its running height there) where the track's end leaves a surveyed axis of
+        its mode: the map's track goes on past the end, and the axis is within MEET; or None."""
+        e = shapely.Point(end)
+        own = line.buffer(0.05)
+        if not any(g.distance(e) < JOIN and not g.difference(own).is_empty and g.difference(own).distance(e) < JOIN for g in mapped[mode]):
+            return None
+        near = [(g.distance(e), rid, g, pts) for rid, g, pts in axes[mode] if g.distance(e) < MEET]
+        if not near:
+            return None
+        _, rid, g, pts = min(near, key=lambda v: v[0])
+        z = pts[np.isfinite(pts[:, 2])]
+        if len(z) < 2:
+            return None
+        s = shapely.line_locate_point(g, shapely.points(z[:, :2]))
+        o = np.argsort(s)
+        return rid, float(np.interp(g.project(e), s[o], z[o, 2]))
+    for rid, (mode, plan) in sorted(tracks.items()):
+        half, low, high, wheel, over, reach, source = VEHICLE[mode]
+        whole = shapely.LineString(np.asarray(plan)[:, :2])
+        tips = [np.asarray(whole.coords[0]), np.asarray(whole.coords[-1])]
+        met = [leaves(mode, whole, t) for t in tips]
+        parts = [p for p in shapely.get_parts(whole.intersection(inner)) if p.geom_type == "LineString" and p.length > 3]
+        for n, part in enumerate(parts):
+            name = f"{rid}#{n}" if n else rid
+            p = points(part)
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+            floors = [[h for h, k in collision.heights(*xy) if not collision.under[k]] for xy in p]
+            # Where its height is first known, and what.
+            start, want, by = None, None, None
+            for k, end in ((0, 0), (len(p) - 1, 1)):
+                if met[end] is not None and np.hypot(*(p[k] - tips[end][:2])) < 0.01:
+                    start, want, by = k, met[end][1] - over, f"pinned to {met[end][0]}"
+                    break
+            if start is None:
+                for k, xy in enumerate(p):
+                    g = ground(xy)
+                    if np.isfinite(g) and floors[k]:
+                        start, want, by = k, g, "open-ground LiDAR"
+                        break
+            if start is None:
+                k = next((k for k, f in enumerate(floors) if f), None)
+                if k is None:
+                    findings.append(Problem("support", name, (*p[0], np.nan), "no floor at all", mesh="collision"))
+                    routes[name] = {"mode": mode, "length": round(part.length, 1), "height from": None}
+                    continue
+                start, want, by = k, max(floors[k]), "nothing: the highest floor"
+            z = np.full(len(p), np.nan)
+            # Ridden from there both ways, each floor the nearest the last.
+            for order in (range(start, len(p)), range(start, -1, -1)):
+                last = want
+                for k in order:
+                    if not floors[k]:
+                        if k != start:
+                            findings.append(Problem("support", name, (*p[k], last), "no floor at all", station=float(s[k]), mesh="collision"))
+                        continue
+                    h = min(floors[k], key=lambda h: abs(h - last))
+                    if k != start and abs(h - last) > JUMP:
+                        findings.append(Problem("step", name, (*p[k], h), f"{h - last:+.2f} m in {STEP} m", station=float(s[k]), mesh="collision"))
+                    z[k], last = h, h
+            ok = np.isfinite(z)
+            if ok.sum() < 2:
+                routes[name] = {"mode": mode, "length": round(part.length, 1), "height from": by}
+                continue
+            z = np.interp(s, s[ok], z[ok])
+            bed = ~shapely.intersects_xy(level, *p.T) if not level.is_empty else np.ones(len(p), bool)
+            graded = np.interp(s, s[bed], z[bed]) if bed.sum() >= 2 else z
+            # Grades over a chord, and how they change from one chord to the next.
+            n_ = max(int(round(CHORD / STEP)), 1)
+            limit = SERVICE_GRADE[mode]
+            if len(s) > n_:
+                g = (graded[n_:] - graded[:-n_]) / np.maximum(s[n_:] - s[:-n_], 1e-9)
+                for k in np.flatnonzero(np.abs(g) > limit + GRADE_SLACK):
+                    m = k + n_ // 2
+                    findings.append(Problem("grade", name, (*p[m], z[m]), f"{g[k]:+.1%} over {CHORD:.0f} m, {limit:.0%} the most", station=float(s[m]), mesh="collision"))
+                if len(g) > n_:
+                    d = g[n_:] - g[:-n_]
+                    for k in np.flatnonzero(np.abs(d) > KINK):
+                        m = k + n_
+                        findings.append(Problem("kink", name, (*p[m], z[m]), f"{d[k]:+.1%} change of grade from one {CHORD:.0f} m to the next", station=float(s[m]), mesh="collision"))
+            # Its ends meet the surveyed lines they leave.
+            for k, end in ((0, 0), (len(p) - 1, 1)):
+                if met[end] is not None and np.hypot(*(p[k] - tips[end][:2])) < 0.01:
+                    off = z[k] + over - met[end][1]
+                    if abs(off) > reach:
+                        findings.append(Problem("end", name, (*p[k], z[k]), f"{off:+.2f} m from {met[end][0]}, which it leaves here", station=float(s[k]), mesh="collision"))
+            route = Route(name, mode, np.column_stack([p, z + over]), half, low, high, source, (over + 0.25, 0.05) if mode == "rail" else (0.3, 0.3), (wheel,) if wheel else (0.0,))
+            room, _ = sweep(route, collision, "collision")
+            floor, offs = supported(route, collision, "collision", lambda x, y: shapely.contains_xy(built, x, y))
+            findings += room + floor
+            routes[name] = {"mode": mode, "length": round(part.length, 1), "height from": by,
+                            "grade": round(float(np.abs(g).max()), 4) if len(s) > n_ else None, "ends met": [met[e][0] for e in (0, 1) if met[e] is not None]}
+    return {"findings": findings, "routes": routes}

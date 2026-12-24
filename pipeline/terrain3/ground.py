@@ -17,6 +17,12 @@ from .faces import CLEAR
 STEEP = 2.2   # m over 2 m: LiDAR here is the smear of a wall, not ground
 FLUSH = 0.7   # m: land this near a surface's edge in height meets it
 MEET = 0.35   # m: two pieces of land that differ by less where they touch are one there
+# Turns of the land's robust reweighting: NOT run to convergence (plan, Phase 0 step 4), still
+# open. Run to its end (cap 1000, failing loudly), the redescending weights made four strata of
+# the census worse (G2) with new land 0.4-0.6 m off clean LiDAR, and a convex loss made track
+# and footpath worse; with the land as it was, the transport's (`fit.solve`) run to its end
+# made four worse too. (The pins solid up to a deck are never weighed down: `firm`.)
+LAND_TURNS = 8
 
 
 class Land:
@@ -74,7 +80,7 @@ class Land:
             z = float(np.median(lines[:, 2])) if len(lines) else None
             return {"xy": None, "z": z}
         index = {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
-        rows, cols, vals, want, sig, robust = [], [], [], [], [], []
+        rows, cols, vals, want, sig, robust, firm = [], [], [], [], [], [], []
         # (Solid up to a deck: at its height, and nothing else is read there.)
         pinned, pz, soft = np.zeros(len(xy), bool), np.full(len(xy), np.nan), np.zeros(len(xy), bool)
         for q, f, hard in self.pins:
@@ -87,10 +93,11 @@ class Land:
         pinned &= np.isfinite(pz)
         soft &= np.isfinite(pz)
 
-        def row(entries, value, sigma, r):
+        def row(entries, value, sigma, r, hard=False):
+            # (`r`: a measurement, weighed against the others unless `hard`: never outweighed.)
             for c, v in entries:
                 rows.append(len(want)), cols.append(c), vals.append(v)
-            want.append(value), sig.append(sigma), robust.append(r)
+            want.append(value), sig.append(sigma), robust.append(r), firm.append(hard)
         pairs = [(k, index.get((int(a) + dx, int(b) + dy)), index.get((int(a) + 2 * dx, int(b) + 2 * dy)))
                  for k, (a, b) in enumerate(xy) for dx, dy in ((1, 0), (0, 1))]
         first = [(a, b) for a, b, _ in pairs if b is not None]
@@ -133,7 +140,8 @@ class Land:
         for k, z in zip(np.flatnonzero(good), lidar.at(xy)[good]):
             row([(k, 1)], z, 0.12, True)
         for k in np.flatnonzero(pinned):
-            row([(k, 1)], pz[k], 0.02, True)
+            # (Solid up to the deck by rule: what the land round it says never weighs it down.)
+            row([(k, 1)], pz[k], 0.02, True, True)
         for k in np.flatnonzero(soft):
             row([(k, 1)], pz[k], 0.12, True)
         tree = cKDTree(xy)
@@ -158,9 +166,11 @@ class Land:
             W = sparse.diags(weight / np.array(sig) ** 2)
             z = spsolve((A.T @ W @ A + 1e-9 * sparse.eye(len(xy))).tocsc(), A.T @ (W @ np.array(want)))
             return np.atleast_1d(z), (A @ z - want) / np.array(sig)
-        for turn in range(8):
+        # (A pin, solid up to a deck by rule, is never weighed down.)
+        free = np.array(robust) & ~np.array(firm)
+        for turn in range(LAND_TURNS):
             z, away = solve(weight)
-            weight = np.where(robust, 1 / (1 + (away / 2) ** 2) ** (0.5 if turn < 3 else 1.0), 1.0)
+            weight = np.where(free, 1 / (1 + (away / 2) ** 2) ** (0.5 if turn < 3 else 1.0), 1.0)
         # Then the transport's edges, where the land is seen to come up (or down) to them.
         p, h = edges
         d, k = tree.query(p, distance_upper_bound=1.5) if len(p) else (np.zeros(0), np.zeros(0, int))
@@ -169,6 +179,9 @@ class Land:
                 row([(k[i], 1)], h[i], 0.05 + 0.1 * d[i], False)
         weight = np.r_[weight, np.ones(len(want) - len(weight))]
         z, away = solve(weight)
+        # (Solid up to a deck is at the deck, exactly: where its height steps, the land's
+        # bending does not round it off. Nothing else joins a pinned point.)
+        z[pinned] = pz[pinned]
         if not sure.all():
             xy, z = xy[sure], z[sure]
             tree, index = cKDTree(xy), {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
