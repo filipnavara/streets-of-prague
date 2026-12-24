@@ -36,12 +36,17 @@ from terrain3.expect import judge
 from terrain3.fit import Infeasible
 from terrain3.oracle import Mesh
 from terrain3.sources import HERE, OUT, SITES, load
+from terrain3 import verdict as V
+from terrain3.verdict import attach
 
 AROUND = 90  # m
 FOOT = {"footway", "steps", "path", "pedestrian", "cycleway", "corridor"}
 KINDS = ("track", "street", "footpath", "platform edge")
 NEAR = 5.0  # m: faults of one route this near each other are one cluster
 NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
+# What a report keeps of each judged route's notes (the fields expect.judge writes).
+JUDGED = ("mode", "length", "metres judged by its ends", "metres by attributed survey", "metres by a remaining offset pick", "metres by its own DI",
+          "metres where its edges disagree (two levels)")
 
 
 @lru_cache(1)
@@ -50,11 +55,12 @@ def records(site):
 
 
 def square(job):
-    site, box, full = job
+    site, box, full, verdict = job
     out = [list(box)]
     t0 = time.perf_counter()
     try:
-        data = restrict(records(site), [box[0] - AROUND, box[1] - AROUND, box[2] + AROUND, box[3] + AROUND])
+        around = [box[0] - AROUND, box[1] - AROUND, box[2] + AROUND, box[3] + AROUND]
+        data = attach(restrict(records(site), around), verdict, around)  # (the survey verdict: carried, not read by the solver or the checker)
         r = solve_window(data, out, log=lambda *a: None)
     except (Unresolved, Infeasible) as e:
         return box, "refused", str(e), {}, full and {"box": list(box), "status": "refused", "cls": type(e).__name__, "why": str(e)}
@@ -70,7 +76,8 @@ def square(job):
     rep = None
     if full:
         rep = {"box": list(box), **report(data, out, r, judged, found), "cost": {"solve s": round(solved, 1), "ms": r.ms}}
-        rep["bytes"] = size(r, data, out)
+        rep["bytes"], rep["payload sha"] = written(r, data, out)
+        rep["mesh sha"] = digest(r)
     return box, "faults" if faults else "clean", dict(faults.most_common(4)), kinds, rep
 
 
@@ -239,20 +246,48 @@ def report(data, output, r, judged, found):
         # (Under each deck: what of its routes is over open space, and what over solid ground:
         # owner, 23 December, E1.)
         "under decks": getattr(r, "underdeck", []),
+        # Every route the checker judged: its mode, its length and the metres it judged by its
+        # ends (to compare what two checkers judged).
+        "judged": {rid: {k: v[k] for k in JUDGED if k in v} for rid, v in sorted(routes.items()) if "mode" in v},
+        # The survey verdict inside (terrain3/verdict.py): every line set aside, with its reason.
+        **V.told(data, output),
     }
 
 
 def size(r, data, output):
     """Bytes of the payload the solved window would write, by the built map's tiles."""
+    return written(r, data, output)[0]
+
+
+def written(r, data, output):
+    """(bytes, a hash of the files) of the payload the solved window would write."""
     from terrain3 import payload
     from terrain3.spikes.records import MAP
     index = json.loads((MAP / "index.json").read_text(encoding="utf-8"))
     try:
         with tempfile.TemporaryDirectory() as tmp:
             sizes, _ = payload.write(Path(tmp), r, data, output, index["tile"], index)
-        return sum(sizes.values())
+            return sum(sizes.values()), files_sha(Path(tmp))
     except Exception as e:
-        return f"{type(e).__name__}: {e}"
+        return f"{type(e).__name__}: {e}", None
+
+
+def files_sha(folder):
+    """A hash of every file under a folder, by its path in it and its bytes."""
+    h = hashlib.sha256()
+    for f in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
+        h.update(f.relative_to(folder).as_posix().encode()), h.update(f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def digest(r):
+    """A hash of the solved mesh: its triangles, their owners, kinds, levels and ground, and
+    its steps. Two solves that drew the same have the same."""
+    m = r.mesh
+    h = hashlib.sha256()
+    h.update(np.ascontiguousarray(np.asarray(m.t, np.float64)).tobytes())
+    h.update(json.dumps([m.owner, m.kind, m.level, getattr(m, "ground", None), getattr(m, "steps", None)], default=str).encode())
+    return h.hexdigest()[:16]
 
 
 def code_files():
@@ -288,7 +323,20 @@ def totals(reps):
             **({"under decks": {"decks": len(decks), "bridge m": round(sum(d["bridge m"] for d in decks), 1), "embankment m": round(sum(d["embankment m"] for d in decks), 1),
                                 "all embankment": sum(d["bridge m"] == 0 for d in decks)}} if decks else {}),
             "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0},
-            **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {})}
+            **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {}),
+            **V.totals([rep for rep in reps if rep.get("status") in ("clean", "faults")]),
+            **judged_m(reps)}
+
+
+def judged_m(reps):
+    """The checker's metres by how they are judged, summed by mode (reporting only): by
+    attributed survey, by a remaining offset pick, by a track's own DI, by their ends."""
+    m = collections.defaultdict(collections.Counter)
+    for rep in reps:
+        if rep.get("status") in ("clean", "faults"):
+            for v in rep.get("judged", {}).values():
+                m[v.get("mode")].update({k: v[k] for k in JUDGED[1:] if k in v})
+    return {"judged m": {k: {a: round(b, 1) for a, b in sorted(v.items())} for k, v in sorted(m.items(), key=str)}} if m else {}
 
 
 def gate(reps):
@@ -329,7 +377,8 @@ def main():
     x0, y0, x1, y1, size = json.loads(SITES.read_text(encoding="utf-8"))[a.site]["area"]
     name = a.records or a.site
     full = a.json is not None
-    jobs = [(name, (x, y, x + size, y + size), full) for y in np.arange(y0, y1, size).tolist() for x in np.arange(x0, x1, size).tolist()]
+    verdict = str(V.ensure_site(name, a.jobs))
+    jobs = [(name, (x, y, x + size, y + size), full, verdict) for y in np.arange(y0, y1, size).tolist() for x in np.arange(x0, x1, size).tolist()]
     count, kinds, sound, units = collections.Counter(), collections.Counter(), 0, {}
     with ProcessPoolExecutor(a.jobs) as ex:
         for box, what, why, by, rep in ex.map(square, jobs):
@@ -343,7 +392,7 @@ def main():
     if full:
         folder = Path(a.json) if a.json else OUT / "reports" / name
         summary = write(folder, units, {"site": a.site, "records": name, "printed": {"squares": dict(count), "faults by kind": dict(kinds), "none on streets or tracks": sound},
-                                        "run": stamp([OUT / f"{name}.json.gz"])})
+                                        "run": stamp([OUT / f"{name}.json.gz"]), "survey verdict": Path(verdict).name})
         print("clusters:", summary["clusters"], "per km:", summary["per km"], "blind:", summary["blind"], "->", folder)
 
 

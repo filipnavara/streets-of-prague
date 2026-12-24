@@ -193,7 +193,7 @@ def kind(route, streets):
 
 
 def one(job):
-    key, stratum, chosen, margin = job
+    key, stratum, chosen, margin, verdict = job
     from terrain3.build import restrict, solve_window
     from terrain3.corridors import Unresolved
     from terrain3.expect import judge
@@ -208,6 +208,8 @@ def one(job):
     t0 = time.perf_counter()
     try:
         data = restrict(R.read_box(box, chosen=chosen), box)
+        from terrain3.verdict import attach
+        attach(data, verdict, box)  # (the survey verdict, read from the store's product: no change to what is solved or judged)
         rec["read s"] = round(time.perf_counter() - t0, 1)
         t1 = time.perf_counter()
         r = solve_window(data, [tile], log=lambda *a: None)
@@ -235,12 +237,15 @@ def one(job):
                      for k in ("footpath", "street")}
         with tempfile.TemporaryDirectory() as tmp:
             sizes, (t, owner, kinds) = payload.write(Path(tmp), r, data, [tile], index["tile"], index)
+            rec["payload sha"] = area.files_sha(Path(tmp))
         rec["bytes"] = sizes.get(key)
+        rec["mesh sha"] = area.digest(r)
         from terrain3.build import embanked
         rec["embankment"] = embanked(r, shapely.box(*tile))  # (land against deck where solid under it)
         rec["triangles"] = int(len(t))
         rec["status"] = rep["status"]  # (a fallback route is a fault too)
-        rec["report"] = {**rep, "stratum": stratum, "box": tile, **({"margin": margin} if margin != AROUND else {}), "cost": {"read s": rec["read s"], "solve s": rec["solve s"], "ms": r.ms}, "bytes": rec["bytes"]}
+        rec["report"] = {**rep, "stratum": stratum, "box": tile, **({"margin": margin} if margin != AROUND else {}), "cost": {"read s": rec["read s"], "solve s": rec["solve s"], "ms": r.ms}, "bytes": rec["bytes"],
+                         "mesh sha": rec["mesh sha"], "payload sha": rec["payload sha"]}
     except Exception as e:
         rec.update(status="crash after solve", cls=type(e).__name__, why=str(e)[:400], where=traceback.format_exc()[-1500:])
     rec["total s"] = round(time.perf_counter() - t0, 1)
@@ -255,14 +260,16 @@ def run(jobs, only=None, name=None, which="census"):
     done = {json.loads(l)["tile"] for l in out.read_text(encoding="utf-8").splitlines()} if out.exists() and not only else set()
     todo = [x for x in todo if x[0] not in done]
     index = json.loads((MAP / "index.json").read_text(encoding="utf-8"))
-    print(len(todo), "tiles to do", flush=True)
+    from terrain3.verdict import ensure_store
+    verdict = str(ensure_store(jobs))
+    print(len(todo), "tiles to do; survey verdict", verdict, flush=True)
     with ProcessPoolExecutor(jobs) as ex, out.open("a", encoding="utf-8") as f:
         futs = {}
         for k, s, m in todo:
             i, j = map(int, k.split("_"))
             tb = R.tile_box(i, j, index)
             box = [tb[0] - m - 2, tb[1] - m - 2, tb[2] + m + 2, tb[3] + m + 2]
-            futs[ex.submit(one, (k, s, R.picked(box), m))] = k
+            futs[ex.submit(one, (k, s, R.picked(box), m, verdict))] = k
         for n, fu in enumerate(as_completed(futs), 1):
             try:
                 rec = fu.result()

@@ -23,7 +23,7 @@ from terrain3.oracle import Mesh
 from terrain3.payload import steps, write
 from terrain3.sources import OUT, SITES, load
 
-ALLOWED = {"numpy", "scipy", "shapely", "pyproj", "shutil", "sqlite3", "argparse", "base64", "collections", "concurrent", "dataclasses", "functools", "gzip", "hashlib", "heapq", "io", "json", "math", "os", "pathlib", "pickle", "re", "struct", "subprocess", "sys", "time", "zipfile", "itertools", "tempfile", "xml", "fiona", "pyogrio", "PIL"}
+ALLOWED = {"numpy", "scipy", "shapely", "pyproj", "shutil", "sqlite3", "argparse", "base64", "collections", "concurrent", "dataclasses", "functools", "gzip", "hashlib", "heapq", "io", "json", "math", "os", "pathlib", "pickle", "re", "struct", "subprocess", "sys", "time", "zipfile", "itertools", "tempfile", "xml", "fiona", "pyogrio", "PIL", "csv", "random"}
 BOX = [[10, 10, 90, 90]]
 quiet = lambda *a: None
 
@@ -2462,6 +2462,477 @@ class Real(unittest.TestCase):
         a, b = self.heights("base"), self.heights("larger")
         self.assertEqual(set(a), set(b))
         self.assertLess(max(abs(a[k] - b[k]) for k in a), 0.02)
+
+
+class Trap:
+    """LiDAR that may not be read: any use of it raises."""
+    def __getattr__(self, k):
+        raise AssertionError(f"LiDAR read ({k})")
+
+    def __getitem__(self, k):
+        raise AssertionError(f"LiDAR read ({k})")
+
+    def __contains__(self, k):
+        raise AssertionError("LiDAR read")
+
+
+def survey(lines=(), areas=(), ways=(), rails=()):
+    """Records for the survey verdict: no LiDAR (a trap) and nothing else."""
+    return {"lines": list(lines), "areas": list(areas), "ways": list(ways), "rails": list(rails), "lidar": Trap(), "manifest": {}}
+
+
+def kerb(name, pts, sort="1", level=0, kind="transport edge"):
+    return {"id": name, "kind": kind, "sort": sort, "level": level, "pts": np.array(pts, float)}
+
+
+def at(v, name, s):
+    """The state code of a line's point at station s."""
+    from terrain3.verdict import IN
+    hit = [c for s0, s1, c in v["lines"][name]["st"] if s0 - 1e-6 <= s <= s1 + 1e-6]
+    return max(hit) if hit else None
+
+
+class Verdict(unittest.TestCase):
+    """The survey verdict (terrain3/verdict.py, Phase 0 step 5 part 1): by the record and the
+    map, never by LiDAR."""
+
+    def judge(self, data):
+        from terrain3.verdict import judge
+        return judge(data)
+
+    def test_a_gentle_open_edge_is_in(self):
+        from terrain3.verdict import IN
+        v = self.judge(survey([kerb("a", line(0, 0, 50, 0, 200, 201, 5.0))]))
+        self.assertEqual({c for _, _, c in v["lines"]["a"]["st"]}, {IN})
+        self.assertAlmostEqual(sum(s1 - s0 for s0, s1, _ in v["lines"]["a"]["st"]), 50.0, 3)
+
+    def test_a_vertex_two_metres_up_in_one_is_set_aside_as_steep(self):
+        from terrain3.verdict import IN, STEEPED, REASON
+        v = self.judge(survey([kerb("a", [[0, 0, 200], [10, 0, 200], [11, 0, 202], [12, 0, 200], [20, 0, 200]])]))
+        self.assertEqual(at(v, "a", 11.0), STEEPED)
+        self.assertEqual((at(v, "a", 5.0), at(v, "a", 15.0)), (IN, IN))
+        self.assertIn("steeper than 0.3", REASON[STEEPED])
+
+    def test_a_run_far_over_its_neighbours_is_set_aside_with_their_ids(self):
+        from terrain3.verdict import IN, GROSSED
+        others = [kerb(f"n{k}", line(0, 3 * k, 60, 3 * k, 200, 200, 5.0)) for k in range(1, 6)]
+        v = self.judge(survey([kerb("a", line(0, 0, 60, 0, 275, 275, 5.0))] + others))
+        self.assertEqual(at(v, "a", 30.0), GROSSED)
+        self.assertTrue(set(v["lines"]["a"]["ids"][str(GROSSED)]) <= {f"n{k}" for k in range(1, 6)})
+        self.assertEqual(len(v["lines"]["a"]["ids"][str(GROSSED)]), 3)
+        v = self.judge(survey([kerb("a", line(0, 0, 60, 0, 200.6, 200.6, 5.0))] + others))
+        self.assertEqual(at(v, "a", 30.0), IN)
+
+    def test_building_edges_do_not_vote(self):
+        from terrain3.verdict import IN, CONTRADICTED
+        up = lambda kind: [kerb(f"b{k}", line(0, 0.6 * k, 40, 0.6 * k, 204, 204, 5.0), sort=None if kind != "transport edge" else "2", kind=kind) for k in range(1, 6)]
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + up("building edge")))
+        self.assertEqual(at(v, "a", 20.0), IN)
+        # (Five transport edges there would: the same edge is outvoted.)
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + up("transport edge")))
+        self.assertEqual(at(v, "a", 20.0), CONTRADICTED)
+
+    def test_one_neighbouring_line_is_one_vote_however_many_its_points(self):
+        from terrain3.verdict import IN
+        dense = kerb("many", line(0, 2, 40, 2, 204, 204, 0.1), sort="2")
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0)), dense,
+                               kerb("b", line(0, -2, 40, -2, 200, 200, 5.0), sort="2"), kerb("c", line(0, -3, 40, -3, 200, 200, 5.0), sort="2")]))
+        self.assertEqual(at(v, "a", 20.0), IN)
+
+    def test_two_levels_with_a_wall_between_or_none_both_stay_in(self):
+        from terrain3.verdict import IN, TWO
+        rows = [kerb(f"u{k}", line(0, y, 30, y, 203, 203, 5.0), sort="2") for k, y in enumerate((0.0, 1.0, 2.0))]
+        rows += [kerb(f"d{k}", line(0, y, 30, y, 200, 200, 5.0), sort="2") for k, y in enumerate((3.0, 4.0, 4.5))]
+        wall = kerb("wall", line(-5, 2.5, 35, 2.5, 202, 202, 5.0), sort=None, kind="wall")
+        v = self.judge(survey(rows + [wall]))
+        for l in rows:
+            self.assertEqual(at(v, l["id"], 15.0), IN, l["id"])
+            self.assertEqual(v["lines"][l["id"]]["two"], [])
+        v = self.judge(survey(rows))
+        for l in rows:
+            self.assertEqual(at(v, l["id"], 15.0), IN, l["id"])
+            self.assertTrue(v["lines"][l["id"]]["two"], l["id"])
+        from terrain3.verdict import told
+        data = survey(rows)
+        data["verdict"] = {"product": "test", "lines": v["lines"], "points": [], "missing": []}
+        self.assertTrue(told(data, [[-10, -10, 40, 10]])[TWO])
+
+    def test_a_carriageways_two_edges_that_disagree_are_both_set_aside(self):
+        from terrain3.verdict import IN, PAIRED
+        road = {"id": "road", "kind": "road", "level": 0, "rings": [np.array([[0, -0.1], [30, -0.1], [30, 7.1], [0, 7.1], [0, -0.1]], float)]}
+        for rise, want in ((1.5, PAIRED), (0.3, IN)):
+            far = kerb("b", [[0, 7, 200], [5, 7, 200], [10, 7, 200 + rise], [16, 7, 200 + rise], [21, 7, 200], [30, 7, 200]])
+            v = self.judge(survey([kerb("a", line(0, 0, 30, 0, 200, 200, 5.0)), far], [road]))
+            self.assertEqual((at(v, "a", 13.0), at(v, "b", 13.0)), (want, want), rise)
+            self.assertEqual((at(v, "a", 2.0), at(v, "b", 2.0)), (IN, IN), rise)
+            if want == PAIRED:
+                self.assertEqual(v["lines"]["a"]["ids"][str(PAIRED)], ["b"])
+            # (V6: what is in, on the area's outline.)
+            self.assertTrue(v["lines"]["a"]["on"] and v["lines"]["b"]["on"])
+            self.assertEqual({a for _, _, a in v["lines"]["a"]["on"]}, {"road"})
+
+    def test_an_edge_on_a_wall_line_is_set_aside(self):
+        from terrain3.verdict import IN, ON_WALL_LINE
+        wall = kerb("wall", line(10, 0.2, 20, 0.2, 201, 201, 5.0), sort=None, kind="wall")
+        v = self.judge(survey([kerb("a", line(0, 0, 30, 0, 200, 200, 5.0)), wall]))
+        self.assertEqual(at(v, "a", 15.0), ON_WALL_LINE)
+        self.assertEqual(at(v, "a", 3.0), IN)
+        self.assertEqual(v["lines"]["a"]["ids"][str(ON_WALL_LINE)], ["wall"])
+
+    def test_an_edge_under_a_bridge_is_covered_and_over_a_tunnel_in(self):
+        from terrain3.verdict import IN, COVERED
+        for tags, want in (({"highway": "primary", "bridge": "yes", "layer": "1"}, COVERED), ({"highway": "primary", "tunnel": "yes", "layer": "-1"}, IN)):
+            way = {"id": "w", "tags": tags, "pts": np.array([[25.0, -20], [25, 20]])}
+            v = self.judge(survey([kerb("a", line(0, 0, 50, 0, 200, 200, 5.0))], ways=[way]))
+            self.assertEqual(at(v, "a", 25.0), want, tags)
+            self.assertEqual(at(v, "a", 5.0), IN)
+
+    def test_a_decks_edge_recorded_at_level_0_is_set_aside_one_below_it_covered(self):
+        from terrain3.verdict import COVERED, DECK_EDGE
+        deck = {"id": "deck", "kind": "road", "level": 1, "rings": [np.array([[0, -4], [50, -4], [50, 4], [0, 4], [0, -4]], float)]}
+        rim = kerb("rim", line(0, 0, 50, 0, 206, 206, 5.0), level=1)
+        v = self.judge(survey([rim, kerb("a", line(0, 0.2, 50, 0.2, 206, 206, 5.0))], [deck]))
+        self.assertEqual(at(v, "a", 25.0), DECK_EDGE)
+        v = self.judge(survey([rim, kerb("a", line(0, 0.2, 50, 0.2, 201, 201, 5.0))], [deck]))
+        self.assertEqual(at(v, "a", 25.0), COVERED)
+
+    def test_a_slope_up_to_a_terrace_is_no_gross_error(self):
+        from terrain3.verdict import IN
+        # (Five lines on a terrace 11 m up, 30 m away: a slope of 0.37 at most, no datum error.)
+        others = [kerb(f"t{k}", line(0, 30 + 2 * k, 60, 30 + 2 * k, 211, 211, 5.0), sort="2") for k in range(5)]
+        v = self.judge(survey([kerb("a", line(0, 0, 60, 0, 200, 200, 5.0))] + others))
+        self.assertEqual(at(v, "a", 30.0), IN)
+
+    def test_a_level_0_edge_on_an_upper_line_where_no_deck_is_stays_in(self):
+        from terrain3.verdict import IN
+        # (An upper line on the ground with nothing under it: no deck, so no deck's edge.)
+        v = self.judge(survey([kerb("rim", line(0, 0, 50, 0, 206, 206, 5.0), level=1), kerb("a", line(0, 0.2, 50, 0.2, 206, 206, 5.0))]))
+        self.assertEqual(at(v, "a", 25.0), IN)
+
+    def test_an_axis_off_itself_and_its_neighbours_is_set_aside_a_ramp_beside_them_is_not(self):
+        from terrain3.verdict import IN, SPIKE
+        axis = lambda name, y, z0, z1: {"id": name, "mode": "rail", "pts": line(0, y, 100, y, z0, z1, 5.0)}
+        rails = [axis("r0", 0, 200, 200), axis("r1", 4, 200, 200), axis("r2", 8, 200, 200), axis("ramp", 12, 200, 204)]
+        rails[1]["pts"][10, 2] = 203.0  # (x = 50)
+        v = self.judge(survey(rails=rails))
+        bad = {(r, k): c for r, ps in v["rails"].items() for k, x, y, z, c, ids in ps}
+        self.assertEqual(bad.get(("r1", 10)), SPIKE)
+        self.assertFalse([k for k in bad if k[0] == "ramp"])
+        self.assertEqual(sum(c == SPIKE for c in bad.values()), 1)
+        # (One axis alone, whatever LiDAR would say of it: the trap is never read.)
+        alone = axis("alone", 0, 200, 200)
+        alone["pts"][5, 2] = 201.5
+        self.assertEqual(self.judge(survey(rails=[alone]))["rails"]["alone"], [])
+
+    def test_a_covered_axis_does_not_vote(self):
+        from terrain3.verdict import SPIKE
+        axis = lambda name, y: {"id": name, "mode": "rail", "pts": line(0, y, 100, y, 200, 200, 5.0)}
+        rails = [axis("r0", 0), axis("r2", 2), axis("r1", 8)]
+        rails[2]["pts"][10, 2] = 203.0  # (x = 50)
+        hall = {"id": "hall", "tags": {"highway": "footway", "covered": "yes"}, "pts": np.array([[-10.0, 1], [110, 1]])}
+        spikes = lambda v: {(r, k) for r, ps in v["rails"].items() for k, x, y, z, c, ids in ps if c == SPIKE}
+        self.assertEqual(spikes(self.judge(survey(rails=rails))), {("r1", 10)})
+        self.assertEqual(spikes(self.judge(survey(ways=[hall], rails=rails))), set())
+
+    def test_an_axis_voted_on_only_at_one_end_is_not_set_aside_whole(self):
+        # (A long climbing axis with other axes, a storey and more apart, only round its first
+        # vertices: the gross vote does not cover it, so it says nothing of the whole.)
+        climb = {"id": "climb", "mode": "rail", "pts": line(0, 0, 1000, 0, 230, 250, 10.0)}
+        junction = [{"id": f"j{k}", "mode": "rail", "pts": line(-30, 2 + k, 20, 2 + k, 260 + k, 260 + k, 5.0)} for k in range(3)]
+        v = self.judge(survey(rails=[climb] + junction))
+        self.assertEqual(v["rails"]["climb"], [])
+
+    def test_a_run_voted_on_a_small_part_is_set_aside_only_there(self):
+        from terrain3.verdict import IN, CONTRADICTED
+        # (Three lines 5 m up beside 10 m of a 100 m run: that part is aside, the run split there.)
+        up = lambda x1: [kerb(f"u{k}", line(40, k, x1, k, 205, 205, 1.0), sort="2") for k in (1, 2, 3)]
+        v = self.judge(survey([kerb("a", line(0, 0, 100, 0, 200, 200, 5.0))] + up(50)))
+        self.assertEqual(at(v, "a", 45.0), CONTRADICTED)
+        self.assertEqual((at(v, "a", 10.0), at(v, "a", 90.0)), (IN, IN))
+        aside = sum(s1 - s0 for s0, s1, c in v["lines"]["a"]["st"] if c == CONTRADICTED)
+        self.assertLess(aside, 20.0)
+        # (Beside 60 m of it, the votes cover half the run or more: aside whole.)
+        v = self.judge(survey([kerb("a", line(0, 0, 100, 0, 200, 200, 5.0))] + [kerb(f"u{k}", line(-5, k, 60, k, 205, 205, 1.0), sort="2") for k in (1, 2, 3)]))
+        self.assertEqual((at(v, "a", 45.0), at(v, "a", 90.0)), (CONTRADICTED, CONTRADICTED))
+
+    def test_two_lines_are_too_few_to_contradict(self):
+        from terrain3.verdict import IN
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + [kerb(f"u{k}", line(0, k, 40, k, 205, 205, 5.0), sort="2") for k in (1, 2)]))
+        self.assertEqual(at(v, "a", 20.0), IN)
+
+    def test_a_covered_line_does_not_vote(self):
+        from terrain3.verdict import IN, COVERED, CONTRADICTED
+        rows = [kerb(f"u{k}", line(0, k, 40, k, 205, 205, 5.0), sort="2") for k in (1, 2, 3)]
+        house = {"id": "house", "kind": "building", "level": 0, "rings": [np.array([[-5, 0.5], [45, 0.5], [45, 4], [-5, 4], [-5, 0.5]], float)]}
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + rows, [house]))
+        self.assertEqual((at(v, "a", 20.0), at(v, "u2", 20.0)), (IN, COVERED))
+        # (The same lines in the open outvote it.)
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + rows))
+        self.assertEqual(at(v, "a", 20.0), CONTRADICTED)
+
+    def test_a_covered_point_is_not_judged(self):
+        from terrain3.verdict import COVERED, GROSSED
+        # (Under cover, outside the open ground's contest: open lines or axes a storey off do
+        # not set it aside.)
+        house = {"id": "house", "kind": "building", "level": 0, "rings": [np.array([[-5, -1], [45, -1], [45, 0.5], [-5, 0.5], [-5, -1]], float)]}
+        rows = [kerb(f"u{k}", line(0, k, 40, k, 205, 205, 5.0), sort="2") for k in (1, 2, 3)]
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + rows, [house]))
+        self.assertEqual(at(v, "a", 20.0), COVERED)
+        axis = lambda name, y, z: {"id": name, "mode": "rail", "pts": line(0, y, 100, y, z, z, 5.0)}
+        rails = [axis("low", 0, 210), axis("o1", 6, 222), axis("o2", 9, 222), axis("o3", 12, 222)]
+        deck = {"id": "w", "tags": {"railway": "rail", "bridge": "yes", "layer": "1"}, "pts": np.array([[-10.0, 0], [110, 0]])}
+        states = lambda v: {c for r, ps in v["rails"].items() if r == "low" for k, x, y, z, c, ids in ps}
+        self.assertEqual(states(self.judge(survey(rails=rails))), {GROSSED})
+        self.assertEqual(states(self.judge(survey(ways=[deck], rails=rails))), {COVERED})
+
+    def test_a_line_set_aside_does_not_vote_and_the_passes_settle(self):
+        from terrain3.verdict import IN, GROSSED
+        # (Three lines 30 m up beside a: aside by the gross vote of the lines round them, so
+        # they do not set a aside; a second pass finds it.)
+        up = [kerb(f"u{k}", line(0, k, 40, k, 230, 230, 5.0), sort="2") for k in (1, 2, 3)]
+        round_ = [kerb(f"g{k}", line(0, y, 40, y, 200, 200, 5.0), sort="2") for k, y in enumerate((10, 14, 18, 22, 26, 30))]
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + up + round_))
+        self.assertEqual(at(v, "u2", 20.0), GROSSED)
+        self.assertEqual(at(v, "a", 20.0), IN)
+        self.assertGreater(v["passes"], 1)
+
+    def test_a_block_joined_only_by_jumps_is_set_aside_however_many_its_lines(self):
+        from terrain3.verdict import IN, BLOCK, STEEPED
+        # (A 55_59 shape: seven lines and a spine 76 m up, more than the lines round them within
+        # 40 m, joined to the street below only by a line that jumps.)
+        low = [kerb(f"l{k}", line(0, y, 60, y, 200, 200, 5.0)) for k, y in enumerate((-20, -24, -28, 30, 34))]
+        block = [kerb(f"b{k}", line(10, 2 * k, 50, 2 * k, 276, 276, 5.0)) for k in range(7)]
+        spine = kerb("spine", line(10, 0, 10, 12, 276, 276, 2.0))
+        jump = kerb("jump", [[10, -20, 200], [10, -15, 200], [10, -14, 276], [10, 0, 276]])
+        lines = low + block + [spine, jump]
+        v = self.judge(survey(lines))
+        for l in block + [spine]:
+            self.assertEqual(at(v, l["id"], 1.0), BLOCK, l["id"])
+            self.assertTrue(set(v["lines"][l["id"]]["ids"][str(BLOCK)]) & {f"l{k}" for k in range(5)}, l["id"])
+        self.assertEqual((at(v, "jump", 2.0), at(v, "jump", 5.5), at(v, "jump", 15.0)), (IN, STEEPED, BLOCK))
+        for l in low:
+            self.assertEqual(at(v, l["id"], 30.0), IN, l["id"])
+        # (Without the jump nothing joins them: the block outvotes the street (the gross rule's
+        # count alone, as before), so the jump is what tells them apart.)
+        v = self.judge(survey(low + block + [spine]))
+        self.assertEqual(at(v, "b3", 20.0), IN)
+        # (A stretch of the block under a survey building stays covered: outside the contest.)
+        from terrain3.verdict import COVERED
+        house = {"id": "house", "kind": "building", "level": 0, "rings": [np.array([[38, 5], [52, 5], [52, 7], [38, 7], [38, 5]], float)]}
+        v = self.judge(survey(lines, [house]))
+        self.assertEqual((at(v, "b3", 5.0), at(v, "b3", 35.0)), (BLOCK, COVERED))
+
+    def test_a_network_ten_times_a_block_is_no_party_to_its_jump(self):
+        from terrain3.verdict import IN, BLOCK
+        # (The street round the block is one network of 12 km, joined at its far end, with one
+        # jump to it: it judges the block, though the block outnumbers it near by.)
+        low = [kerb(f"l{k}", line(-1500, y, 1500, y, 200, 200, 25.0)) for k, y in enumerate((-20, -24, 30, 34))]
+        ties = [kerb(f"tie{k}", line(-1400, a, -1400, b, 200, 200, 2.0)) for k, (a, b) in enumerate(((-20, -24), (-24, 30), (30, 34)))]
+        block = [kerb(f"b{k}", line(10, 2 * k, 50, 2 * k, 276, 276, 5.0)) for k in range(7)]
+        spine = kerb("spine", line(10, 0, 10, 12, 276, 276, 2.0))
+        jump = kerb("jump", [[10, -20, 200], [10, -15, 200], [10, -14, 276], [10, 0, 276]])
+        v = self.judge(survey(low + ties + block + [spine, jump]))
+        for l in block + [spine]:
+            self.assertEqual(at(v, l["id"], 1.0), BLOCK, l["id"])
+        for l in low:
+            self.assertEqual(at(v, l["id"], 1530.0), IN, l["id"])
+
+    def test_a_suspect_group_far_from_the_survey_round_it_only_in_part_is_no_block(self):
+        from terrain3.verdict import IN, BLOCK
+        # (The street the block jumps to is a suspect too; a terrace beside one end of it is far
+        # from its last points, not from most of them.)
+        low = [kerb(f"l{k}", line(0, y, 120, y, 200, 200, 5.0)) for k, y in enumerate((-20, -24, -28, -32, 30, 34))]
+        block = [kerb(f"b{k}", line(10, 2 * k, 50, 2 * k, 276, 276, 5.0)) for k in range(7)]
+        spine = kerb("spine", line(10, 0, 10, 12, 276, 276, 2.0))
+        jump = kerb("jump", [[10, -20, 200], [10, -15, 200], [10, -14, 276], [10, 0, 276]])
+        terrace = [kerb(f"t{k}", line(110, y, 120, y, 225, 225, 2.0), sort="2") for k, y in enumerate((-40, -41, -42, -43))]
+        v = self.judge(survey(low + block + [spine, jump] + terrace))
+        self.assertEqual(at(v, "b3", 20.0), BLOCK)
+        self.assertEqual((at(v, "l0", 5.0), at(v, "l0", 118.0), at(v, "jump", 2.0)), (IN, IN, IN))
+
+    def test_a_terrace_up_a_stair_is_no_block(self):
+        from terrain3.verdict import IN, STEEPED, statics
+        # (25 m up a stair over 40 m, far steeper than a street but no jump beyond a slope of
+        # one: nothing is suspect. A jump of 76 m over 1 m is one.)
+        low = [kerb(f"l{k}", line(0, y, 60, y, 200, 200, 5.0)) for k, y in enumerate((-30, -34, -38))]
+        top = [kerb(f"t{k}", line(10, 15 + 2 * k, 50, 15 + 2 * k, 225, 225, 5.0)) for k in range(5)]
+        spine = kerb("spine", line(10, 15, 10, 23, 225, 225, 2.0))
+        stair = kerb("stair", [[10, -30, 200], [10, -25, 200], [10, 15, 225], [10, 20, 225]], sort="2")
+        data = survey(low + top + [spine, stair])
+        v = self.judge(data)
+        for l in low + top + [spine]:
+            self.assertEqual(at(v, l["id"], 2.0), IN, l["id"])
+        self.assertEqual((at(v, "stair", 2.0), at(v, "stair", 25.0), at(v, "stair", 48.0)), (IN, STEEPED, IN))
+        links = statics(data, {"stair"})["lines"]["stair"]["links"]
+        self.assertIn(("stair", 0, "stair", 1, False), links)
+        self.assertIn(("stair", 1, "spine", 0, False), links)
+        stair["pts"][2, 1] = -24.0
+        stair["pts"][2:, 2] = 276.0
+        links = statics(survey(low + top + [spine, stair]), {"stair"})["lines"]["stair"]["links"]
+        self.assertIn(("stair", 0, "stair", 1, True), links)
+        self.assertIn(("stair", 1, "spine", 0, True), links)
+
+    def test_a_point_two_other_lines_agree_with_is_on_a_level_of_its_own(self):
+        from terrain3.verdict import IN
+        rows = [kerb("a", line(0, 0, 40, 0, 200, 200, 5.0))] + [kerb(f"s{k}", line(0, y, 40, y, 200, 200, 5.0), sort="2") for k, y in enumerate((0.5, 1.0))]
+        rows += [kerb(f"u{k}", line(0, y, 40, y, 205, 205, 5.0), sort="2") for k, y in enumerate((1.5, 2.0, 2.5, 3.0, 3.5))]
+        v = self.judge(survey(rows))
+        self.assertEqual(at(v, "a", 20.0), IN)
+        self.assertTrue(v["lines"]["a"]["two"])
+
+    def test_two_parts_that_set_each_other_aside_both_stay_in(self):
+        from terrain3.verdict import IN, CONTRADICTED, second, released
+        part = (0, 0, 9)
+        recs = {"a": {"local": {part: {"b": 8, "c": 2}}, "two": []}, "b": {"local": {part: {"a": 9}}, "two": []}, "c": {"local": {}, "two": []}}
+        second(recs)
+        self.assertEqual([p for p, _ in recs["a"]["mutual"]], [part])
+        self.assertEqual([p for p, _ in recs["b"]["mutual"]], [part])
+        code = np.full(12, CONTRADICTED, np.int8)
+        self.assertEqual(released(code, np.zeros(12, np.int8), recs["a"]).tolist(), [IN] * 10 + [CONTRADICTED] * 2)
+        # (Named back for less than half of what is against it: aside.)
+        recs = {"a": {"local": {part: {"b": 2, "c": 8}}, "two": []}, "b": {"local": {part: {"a": 9}}, "two": []}, "c": {"local": {}, "two": []}}
+        second(recs)
+        self.assertEqual(recs["a"]["mutual"], [])
+
+    def test_the_pair_rule_reads_only_edges_in_scope(self):
+        from terrain3.verdict import IN, COVERED
+        road = {"id": "road", "kind": "road", "level": 0, "rings": [np.array([[0, -0.1], [30, -0.1], [30, 7.1], [0, 7.1], [0, -0.1]], float)]}
+        far = kerb("b", [[0, 7, 200], [5, 7, 200], [10, 7, 201.5], [16, 7, 201.5], [21, 7, 200], [30, 7, 200]])
+        deck = {"id": "w", "tags": {"highway": "service", "bridge": "yes", "layer": "1", "width": "2"}, "pts": np.array([[-5.0, 7], [35, 7]])}
+        v = self.judge(survey([kerb("a", line(0, 0, 30, 0, 200, 200, 5.0)), far], [road], ways=[deck]))
+        self.assertEqual((at(v, "a", 13.0), at(v, "b", 13.0)), (IN, COVERED))
+
+    def test_the_store_reaches_as_far_as_a_rule_across_a_piece(self):
+        import tempfile
+        from terrain3 import verdict as V
+        # (Short lines either side of a piece's edge (x = CHUNK): the gross vote reaches 40 m
+        # into the next piece, so each piece must read that far round its own lines.)
+        x = V.CHUNK
+        lines = [kerb("a", line(x - 20, 6, x - 1, 6, 275, 275, 1.0))] + [kerb(f"n{k}", line(x + 12, 3 * k, x + 60, 3 * k, 200, 200, 2.0)) for k in range(5)]
+        whole = survey(lines)
+        del whole["lidar"]
+        with tempfile.TemporaryDirectory() as tmp:
+            V.build(whole, tmp, jobs=1, log=lambda *a: None)
+            pieces = {}
+            for f in Path(tmp, "chunks").glob("*.json.gz"):
+                pieces.update(json.loads(gzip.decompress(f.read_bytes()))["lines"])
+        once = V.judge(whole)["lines"]
+        self.assertEqual(at({"lines": once}, "a", 10.0), V.GROSSED)
+        self.assertEqual(pieces, once)
+
+    def test_the_verdict_is_the_same_in_pieces_and_in_a_window(self):
+        import tempfile
+        from terrain3 import verdict as V
+        rng = np.random.default_rng(7)
+        lines, areas = [], []
+        for k, y in enumerate(np.arange(0, 1300, 37.0)):
+            z = 200 + 0.02 * y
+            lines.append(kerb(f"e{k}a", line(0, y, 1300, y, z, z + 3, 10.0) + [0, 0, 0]))
+            lines.append(kerb(f"e{k}b", line(0, y + 7, 1300, y + 7, z, z + 3, 10.0) + [0, 0, 0]))
+            areas.append({"id": f"r{k}", "kind": "road", "level": 0, "rings": [np.array([[0, y - 0.1], [1300, y - 0.1], [1300, y + 7.1], [0, y + 7.1], [0, y - 0.1]], float)]})
+            if k % 4 == 1:
+                lines[-1]["pts"][40:50, 2] += 1.5   # (a pair that disagrees)
+            if k % 5 == 2:
+                lines[-2]["pts"][60:70, 2] += 20.0  # (a gross error)
+        for k, x in enumerate(np.arange(5, 1300, 61.0)):
+            lines.append(kerb(f"c{k}", line(x, 0, x, 1300, 200, 226, 10.0), sort="2"))
+        for l in lines:
+            l["pts"][:, 2] += rng.normal(0, 0.02, len(l["pts"]))
+        whole = survey(lines, areas)
+        del whole["lidar"]
+        with tempfile.TemporaryDirectory() as tmp:
+            V.build(whole, tmp, jobs=2, log=lambda *a: None)
+            pieces = {}
+            for f in Path(tmp, "chunks").glob("*.json.gz"):
+                pieces.update(json.loads(gzip.decompress(f.read_bytes()))["lines"])
+        self.assertEqual(set(pieces), {l["id"] for l in lines})
+        self.assertGreater(len({c for e in pieces.values() for _, _, c in e["st"]}), 2)
+        once = V.judge(whole)["lines"]
+        for k, e in once.items():
+            self.assertEqual(pieces[k], e, k)
+        # A window with MARGIN round it gives the same for every line inside it.
+        import shapely
+        core = shapely.box(300, 300, 700, 700)
+        win = core.buffer(V.MARGIN, join_style="mitre")
+        part = survey([l for l in lines if shapely.LineString(l["pts"][:, :2]).intersects(win)], [a for a in areas if shapely.Polygon(a["rings"][0]).intersects(win)])
+        got = V.judge(part)["lines"]
+        inside = [l["id"] for l in lines if core.contains(shapely.LineString(l["pts"][:, :2]))]
+        for k in inside:
+            self.assertEqual(got[k], pieces[k], k)
+
+    def test_the_verdict_is_carried_and_told_and_changes_nothing_solved(self):
+        import tempfile
+        from terrain3 import verdict as V
+        from terrain3_compare.area import digest
+        data = overpass()
+        whole = {k: data[k] for k in ("lines", "areas", "ways", "rails")}
+        with tempfile.TemporaryDirectory() as tmp:
+            V.build(whole, tmp, jobs=1, log=lambda *a: None)
+            V.summarise(tmp, {"test": True}, log=lambda *a: None)
+            carried = V.attach(copy.deepcopy(data), tmp, [0, 0, 100, 100])
+        judged_ = {l["id"] for l in data["lines"] if l["level"] == 0 and l["kind"] == "transport edge"}
+        self.assertEqual(set(carried["verdict"]["lines"]), judged_)
+        self.assertEqual(carried["verdict"]["missing"], [])
+        cut = restrict(carried, [0, 0, 100, 100])
+        self.assertEqual(set(cut["verdict"]["lines"]), {l["id"] for l in cut["lines"] if l["id"] in judged_})
+        t = V.told(cut, BOX)
+        self.assertEqual(set(t), {"survey set aside", "survey verdict m", V.TWO})
+        self.assertGreater(t["survey verdict m"]["in"] + t["survey verdict m"]["covered"], 0)
+        for e in t["survey set aside"]:
+            self.assertTrue(e["reason"] in V.REASON.values() and "line" in e and "m inside" in e)
+        a, b = solve_window(restrict(data, [0, 0, 100, 100]), BOX, log=quiet), solve_window(cut, BOX, log=quiet)
+        self.assertEqual(digest(a), digest(b))
+
+    def test_a_short_stretch_between_two_steep_ones_is_part_of_the_step(self):
+        from terrain3.verdict import IN, STEP_PART, STEEPED, REASON
+        # (A wall's top 0.8 m long between two climbs of 1.7 m: part of the step; 3 m long: a run.)
+        for top, want in ((0.8, STEP_PART), (3.0, IN)):
+            b = 10.7 + top
+            v = self.judge(survey([kerb("a", [[0, 0, 200], [10, 0, 200], [10.7, 0, 201.7], [b, 0, 201.7], [b + 0.7, 0, 200], [25, 0, 200]])]))
+            self.assertEqual(at(v, "a", 10.7 + top / 2), want, top)
+            self.assertEqual((at(v, "a", 5.0), at(v, "a", 20.0), at(v, "a", 10.3)), (IN, IN, STEEPED), top)
+        self.assertIn("part of the step", REASON[STEP_PART])
+        # (A run at the line's end is no such stretch: one side only. One whose second steep
+        # stretch is the line's last is.)
+        v = self.judge(survey([kerb("a", [[0, 0, 201.7], [0.8, 0, 201.7], [1.5, 0, 200], [25, 0, 200]])]))
+        self.assertEqual(at(v, "a", 0.4), IN)
+        v = self.judge(survey([kerb("a", [[0, 0, 200], [10, 0, 200], [10.7, 0, 201.7], [11.5, 0, 201.7], [12.2, 0, 200]])]))
+        self.assertEqual((at(v, "a", 11.1), at(v, "a", 5.0)), (STEP_PART, IN))
+
+    def test_the_edge_across_a_wide_carriageway_is_found(self):
+        from terrain3.verdict import IN, PAIRED
+        # (11.8 m wide, with a second kerb line beside the first: the lines' own points along
+        # that side are more than the 24 nearest, and nearer than the edge across.)
+        road = {"id": "road", "kind": "road", "level": 0, "rings": [np.array([[0, -0.1], [40, -0.1], [40, 11.9], [0, 11.9], [0, -0.1]], float)]}
+        far = kerb("b", [[0, 11.8, 200], [12, 11.8, 200], [15, 11.8, 202], [25, 11.8, 202], [28, 11.8, 200], [40, 11.8, 200]])
+        v = self.judge(survey([kerb("a", line(0, 0, 40, 0, 200, 200, 5.0)), kerb("c", line(0, 0.1, 40, 0.1, 200, 200, 5.0)), far], [road]))
+        self.assertEqual((at(v, "a", 20.0), at(v, "b", 20.0)), (PAIRED, PAIRED))
+        self.assertEqual((at(v, "a", 3.0), at(v, "b", 3.0)), (IN, IN))
+
+    def test_an_edge_too_steep_to_most_of_its_areas_outline_is_set_aside(self):
+        from terrain3.verdict import IN, OUTLINE, REASON
+        # One road area; its outline at y = 0 is the upper edge u (206, x 0..6) and then the
+        # lower edges l1 and l2 (200, x 7..30) along it; on the other side l3 and l4 (200, from
+        # x 10: none square across u, so the pair rule has nothing to say of it). u is 6 m over
+        # all of them; each lower line is too steep to u only, of three or four.
+        road = {"id": "road", "kind": "road", "level": 0, "rings": [np.array([[0, -0.1], [30, -0.1], [30, 6.1], [0, 6.1], [0, -0.1]], float)]}
+        rows = [kerb("u", line(0, 0, 6, 0, 206, 206, 2.0)), kerb("l1", line(7, 0, 12, 0, 200, 200, 1.0)), kerb("l2", line(13, 0, 30, 0, 200, 200, 1.0)),
+                kerb("l3", line(10, 6, 20, 6, 200, 200, 2.0)), kerb("l4", line(20, 6, 30, 6, 200, 200, 2.0))]
+        v = self.judge(survey(rows, [road]))
+        self.assertEqual({c for _, _, c in v["lines"]["u"]["st"]}, {OUTLINE})
+        self.assertTrue({"l1", "l3"} <= set(v["lines"]["u"]["ids"][str(OUTLINE)]))
+        for l in ("l1", "l2", "l3", "l4"):
+            self.assertEqual({c for _, _, c in v["lines"][l]["st"]}, {IN}, l)
+        # (One against one is undecided, as with the pair rule: both aside there. A line is no
+        # witness of its own: l1 is too steep to u, of u and l3.)
+        v = self.judge(survey([rows[0], rows[1], rows[3]], [road]))
+        self.assertEqual((at(v, "u", 3.0), at(v, "l1", 1.0)), (OUTLINE, OUTLINE))
+        self.assertIn("outline", REASON[OUTLINE])
+        # (A street climbing 20 % in one area is one surface: nothing is too steep, along its
+        # outline from one kerb line to the next nor across.)
+        rows = [kerb("a1", line(0, 0, 14, 0, 200, 202.8, 2.0)), kerb("a2", line(16, 0, 30, 0, 203.2, 206, 2.0)), kerb("b", line(0, 6, 30, 6, 200, 206, 2.0))]
+        v = self.judge(survey(rows, [road]))
+        self.assertEqual({c for l in ("a1", "a2", "b") for _, _, c in v["lines"][l]["st"]}, {IN})
 
 
 def half(job):

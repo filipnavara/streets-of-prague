@@ -67,6 +67,10 @@ def restrict(data, box):
     d = data["lidar"]
     i, j = int(x0 - d["x0"]), int(y0 - d["y0"])
     out["lidar"] = {"x0": x0, "y0": y0, "z": d["z"][j:j + int(y1 - y0) + 1, i:i + int(x1 - x0) + 1]}
+    if "verdict" in data:
+        # (The survey verdict, an input product: the lines kept with their stretches.)
+        from .verdict import cut
+        out["verdict"] = cut(data["verdict"], out, box)
     return out
 
 

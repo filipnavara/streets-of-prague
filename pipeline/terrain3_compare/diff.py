@@ -6,7 +6,8 @@
 BASE and RUN are folders with reports/<unit>.json. Told: the status of each unit that changed;
 clusters per km by kind, over all and by stratum; per unit and kind, the clusters that are new,
 gone, or moved (the same route and check within --near metres of where it was), and whether
-their worst value got worse; blind corridors. Writes it all to --json (default RUN/diff.json).
+their worst value got worse; blind corridors; the survey verdict's changes (lines set aside
+or no longer, by reason, and the metres by state). Writes it all to --json (default RUN/diff.json).
 Exits 1 if a unit crashes in RUN that didn't in BASE, or a blind corridor is new.
 """
 import argparse
@@ -74,6 +75,26 @@ def per_km(reps):
     return {k: {"clusters": n[k], "km": round(km[k], 3), "per km": round(n[k] / km[k], 2) if km[k] else None} for k in KINDS if n[k] or km[k]}
 
 
+def aside(rep):
+    """{(line, reason, vertex): metres inside} of a report's survey set aside (terrain3/verdict.py)."""
+    return {(e["line"], e["reason"], e.get("vertex")): e.get("m inside", 0.0) for e in rep.get("survey set aside", [])}
+
+
+def verdict_m(reps):
+    """The survey verdict's metres by state over reports that have it."""
+    m = collections.Counter()
+    n = 0
+    for r in reps:
+        t = r.get("survey verdict m")
+        if t:
+            n += 1
+            m["in"] += t["in"]
+            m["covered"] += t["covered"]
+            for k, v in t["aside"].items():
+                m[f"aside: {k}"] += v
+    return {"units": n, **{k: round(v, 1) for k, v in sorted(m.items())}}
+
+
 def blind(rep):
     return {(f["route"], f["mode"]) for f in rep.get("features", []) if f.get("status") == "blind" and f.get("inside", 0) > 0}
 
@@ -103,6 +124,10 @@ def main():
                           "new": [[c[0], list(c[2]), c[3], c[4], c[5]] for c in new],
                           "gone": [[c[0], list(c[2]), c[3], c[4], c[5]] for c in gone],
                           "worse": [[y[0], list(y[2]), y[3], y[4], x[5], y[5]] for x, y in moved if worse(x, y)]}
+        ab, ar = aside(b), aside(r)
+        if ab != ar:
+            row["verdict"] = {"new": sorted([list(k) + [ar[k]] for k in ar.keys() - ab.keys()], key=str), "gone": sorted([list(k) + [ab[k]] for k in ab.keys() - ar.keys()], key=str),
+                              "metres changed": sorted([list(k) + [ab[k], ar[k]] for k in ab.keys() & ar.keys() if abs(ab[k] - ar[k]) > 0.05], key=str)}
         nb = blind(r) - blind(b)
         if nb or blind(b) - blind(r):
             row["blind"] = {"new": sorted(map(list, nb)), "gone": sorted(map(list, blind(b) - blind(r)))}
@@ -114,15 +139,19 @@ def main():
            "per km": {"base": per_km(base.values()), "run": per_km(run.values())},
            "by stratum": {s: {"base": per_km([x for x in base.values() if x.get("stratum") == s]), "run": per_km([x for x in run.values() if x.get("stratum") == s])} for s in strata},
            "blind": {"base": sum(len(blind(x)) for x in base.values()), "run": sum(len(blind(x)) for x in run.values()), "new": new_blind},
+           "survey verdict": {"base": verdict_m(base.values()), "run": verdict_m(run.values()),
+                              "units with set-aside changes": sum("verdict" in v for v in rows.values()),
+                              "entries new": sum(len(v["verdict"]["new"]) for v in rows.values() if "verdict" in v),
+                              "entries gone": sum(len(v["verdict"]["gone"]) for v in rows.values() if "verdict" in v)},
            "units changed": rows}
-    print(f"{len(units)} units, {len(status)} changed status, {len(rows)} with clusters changed")
+    print(f"{len(units)} units, {len(status)} changed status, {sum(any(k in v for k in KINDS) or 'blind' in v for v in rows.values())} with clusters changed")
     print(f"{'kind':14} {'base':>16} {'run':>16} {'new':>5} {'gone':>5} {'worse':>5}")
     for k in KINDS:
         pb, pr = out["per km"]["base"].get(k), out["per km"]["run"].get(k)
         if not pb and not pr:
             continue
         cell = lambda p: f"{p['clusters']} ({p['per km'] if p['per km'] is not None else '-'}/km)" if p else "-"
-        n = [sum(len(v[k][w]) for v in rows.values() if k in v) for w in ("new", "gone", "worse")]
+        n = [sum(len(v[k][w]) for v in rows.values() if k in v and w in v[k]) for w in ("new", "gone", "worse")]
         print(f"{k:14} {cell(pb):>16} {cell(pr):>16} {n[0]:>5} {n[1]:>5} {n[2]:>5}")
     for s in strata if len(strata) > 1 else ():
         b, r = out["by stratum"][s]["base"], out["by stratum"][s]["run"]
@@ -130,6 +159,8 @@ def main():
     for u, (x, y) in sorted(status.items()):
         print(" ", u, x, "->", y)
     print("blind corridors:", out["blind"]["base"], "->", out["blind"]["run"], f"({len(new_blind)} new)")
+    sv = out["survey verdict"]
+    print("survey verdict:", sv["base"], "->", sv["run"], f"({sv['units with set-aside changes']} units with set-aside changes: {sv['entries new']} new, {sv['entries gone']} gone)")
     path = Path(a.json) if a.json else Path(a.run) / "diff.json"
     path.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     print("->", path)
