@@ -44,6 +44,8 @@ from . import verify_scope as VS
 
 RADIUS = 1.0   # m round the point the mesh's ground is read in
 UNDER = 2.0    # m: mesh this far above the floor is not the floor (photo.UNDER); nor a floor this far above the mesh
+# (A cluster's point reads the ground beside a vehicle by LOW below. The region's open-floor numbers,
+# `photo.numbers`, leave out the vehicle band photo.VEHICLE_LOW-VEHICLE_HIGH instead: owner, 25 December.)
 SEEN = 0.5     # share of the disc's cells that must be left for the floor to be open to the mesh
 LOW = 20       # percentile of the cells left: the ground beside a vehicle lower than UNDER
 LIMITS = {"road": 0.35, "walk": 0.6, "rail": 0.35, "tram": 0.3, "platform": 0.4}

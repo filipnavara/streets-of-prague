@@ -4,7 +4,11 @@
     python -m terrain3_compare.photo --region R1 --floors DIR [--json OUT] [--workers 6]
 
 The second form measures a test region's floors (terrain3_compare.photo_drawn's grids) by
-class: decks, open streets, rail beds, footpaths and other open ground, from the survey.
+class: decks, open streets, rail beds, footpaths and other open ground, from the survey. On the
+open floors (streets, footpaths, other open ground) the vehicle band, mesh VEHICLE_LOW to
+VEHICLE_HIGH above the floor (parked cars in the 2023 mesh), is left out of the numbers and its
+area reported; on every class the floor-above-mesh area (floor more than FLOOR_ABOVE over the
+mesh, which no car, tree or roof explains) is reported in m2 and as located clusters.
 
 The photo mesh is no input of the solver. It is the top of everything: trees, cars, parapets and
 masts are in it, so read the medians and the share over half a metre, not the extremes; and what
@@ -86,6 +90,26 @@ def photo(box, crs):
 TRANSPORT = ("road", "rail", "bridge", "tram", "pavement", "median")
 UNDER = 2.0  # m: mesh this far above the floor is a tree, a roof or a vehicle's top, not the floor
 BLOCK = 10.0  # m: the cells of a worst place
+# The vehicle band (owner, 25 December). IPR's 2023 photo mesh has the cars parked along the
+# kerbs in it: mesh 0.8 to 2.0 m above an open floor is a car's or a van's body, not the ground,
+# and it alone made the open streets' p95 1.04 m in R1 and 1.10 m in R2 (V1 fails the same way).
+# On the open floors (VEHICLE_CLASSES) those cells are left out of bias, median, p95 and the
+# share over 0.5 m, and their area is reported ("vehicle band dropped m2"): the band would also
+# hide a real floor 0.8-2 m too low. Decks and rail beds keep every cell (no car parks there).
+# A floor above the mesh (d > 0) is never in the band; FLOOR_ABOVE measures it apart.
+VEHICLE_LOW = 0.8   # m: a car's roof is at least this far above the street it stands on
+VEHICLE_HIGH = UNDER  # m: and a van's at most this; higher mesh is dropped everywhere already
+VEHICLE_CLASSES = ("open streets", "footpaths", "other open ground")
+# Floor-above-mesh: a floor more than FLOOR_ABOVE over the mesh can't be a car, a tree or a roof
+# (they are all above the floor), so it is a fault of the floor; the owner wants its area near
+# zero. Its cells are clustered on a CLUSTER_GRID m grid (a grid cell counts with CLUSTER_FILL
+# cells over, gaps of one grid cell closed), and a cluster of CLUSTER_M2 m2 or more is listed.
+FLOOR_ABOVE = 0.5   # m
+CLUSTER_GRID = 2.0  # m
+CLUSTER_FILL = 8    # 0.25 m cells over FLOOR_ABOVE in a grid cell (0.5 m2 of its 4 m2)
+CLUSTER_M2 = 2.0    # m2
+# The open-floor bar (owner's absolute bar): |bias|, median |d| and p95 |d| at most these.
+BAR = {"bias": 0.10, "median |d|": 0.15, "p95 |d|": 0.5}
 
 
 def classes(d):
@@ -131,18 +155,101 @@ def _tile(job):
                     v = d[j:j + b, i:i + b][s]
                     worst.append((float(np.median(v)), int(s.sum()), float(x[j, i] + BLOCK / 2 - CELL / 2), float(y[j, i] + BLOCK / 2 - CELL / 2)))
         worst = sorted(worst, key=lambda w: -abs(w[0]))[:20]
+        hi = m & kept & (d > FLOOR_ABOVE)
         out["classes"][name] = {"cells": int(m.sum()), "both": int((m & both).sum()), "kept": int((m & kept).sum()),
-                                "d": d[m & kept].astype(np.float32), "worst": worst}
+                                "d": d[m & kept].astype(np.float32), "worst": worst,
+                                "above": np.column_stack([x[hi], y[hi], d[hi]])}
     return out
 
 
-def numbers(v):
-    """bias (median d), mean, median |d|, p95 |d|, share over 0.5 m: the judge's numbers."""
+def vehicle_class(name):
+    """Whether a class (or a split of one, e.g. "open streets away from it") is an open floor
+    whose vehicle band is left out."""
+    return any(name == c or name.startswith(c + " ") for c in VEHICLE_CLASSES)
+
+
+def numbers(v, vehicles=False):
+    """bias (median d), mean, median |d|, p95 |d|, share over 0.5 m: the judge's numbers, and the
+    floor-above-mesh area (d > FLOOR_ABOVE). With `vehicles`, the cells in the vehicle band
+    (VEHICLE_LOW <= -d <= VEHICLE_HIGH) are left out of the judge's numbers; their area and the
+    p95 with them are reported beside."""
     if not len(v):
         return None
-    a = np.abs(v)
-    return {"bias": round(float(np.median(v)), 3), "mean": round(float(np.mean(v)), 3), "median |d|": round(float(np.median(a)), 3),
-            "p95 |d|": round(float(np.percentile(a, 95)), 3), "over 0.5 m": round(float((a > 0.5).mean()), 4), "m2": round(float(len(v) * CELL ** 2))}
+    v = np.asarray(v, float)
+    above = round(float((v > FLOOR_ABOVE).sum() * CELL ** 2), 1)
+    band = (-v >= VEHICLE_LOW) & (-v <= VEHICLE_HIGH) if vehicles else np.zeros(len(v), bool)
+    w = v[~band]
+    if not len(w):
+        return None
+    a = np.abs(w)
+    out = {"bias": round(float(np.median(w)), 3), "mean": round(float(np.mean(w)), 3), "median |d|": round(float(np.median(a)), 3),
+           "p95 |d|": round(float(np.percentile(a, 95)), 3), "over 0.5 m": round(float((a > 0.5).mean()), 4), "m2": round(float(len(w) * CELL ** 2)),
+           "floor above mesh m2": above}
+    if vehicles:
+        out["vehicle band dropped m2"] = round(float(band.sum() * CELL ** 2))
+        out["p95 |d| with the vehicle band"] = round(float(np.percentile(np.abs(v), 95)), 3)
+    return out
+
+
+def meets(n):
+    """Whether a class's numbers meet the open-floor bar."""
+    return bool(n) and abs(n["bias"]) <= BAR["bias"] and n["median |d|"] <= BAR["median |d|"] and n["p95 |d|"] <= BAR["p95 |d|"]
+
+
+def above_clusters(p, wgs=None):
+    """[cluster] of floor-above-mesh cells p (rows x, y, d), largest first: each with its m2 (of
+    cells over FLOOR_ABOVE), middle, lat/lon (with a transformer to 4326), median and max d, box."""
+    from scipy import ndimage
+    p = np.asarray(p, float).reshape(-1, 3)
+    if not len(p):
+        return []
+    x0, y0 = p[:, 0].min() - 2 * CLUSTER_GRID, p[:, 1].min() - 2 * CLUSTER_GRID  # a margin: closing must not eat the edge
+    gi, gj = ((p[:, 1] - y0) // CLUSTER_GRID).astype(int), ((p[:, 0] - x0) // CLUSTER_GRID).astype(int)
+    cnt = np.zeros((gi.max() + 3, gj.max() + 3), int)
+    np.add.at(cnt, (gi, gj), 1)
+    occ = ndimage.binary_closing(cnt >= CLUSTER_FILL, np.ones((3, 3)))
+    lab, n = ndimage.label(occ, np.ones((3, 3)))
+    cl = lab[gi, gj]
+    out = []
+    for k in range(1, n + 1):
+        q = p[cl == k]
+        m2 = len(q) * CELL ** 2
+        if m2 < CLUSTER_M2:
+            continue
+        c = {"m2": round(m2, 1), "x": round(float(q[:, 0].mean()), 1), "y": round(float(q[:, 1].mean()), 1),
+             "median d": round(float(np.median(q[:, 2])), 2), "max d": round(float(q[:, 2].max()), 2),
+             "box": [round(float(v), 1) for v in (q[:, 0].min(), q[:, 1].min(), q[:, 0].max(), q[:, 1].max())]}
+        if wgs is not None:
+            lon, lat = wgs.transform(c["x"], c["y"])
+            c["at"] = [round(lat, 6), round(lon, 6)]
+        out.append(c)
+    return sorted(out, key=lambda c: -c["m2"])
+
+
+def summarize(name, res, wgs=None):
+    """One class's report from `_tile`'s results: the judge's numbers (the vehicle band left out
+    on the open floors), the dropped area, the floor-above-mesh area and its clusters, the bar."""
+    v = np.concatenate([r["classes"][name]["d"] for r in res]) if res else np.empty(0)
+    p = np.concatenate([r["classes"][name].get("above", np.empty((0, 3))) for r in res]) if res else np.empty((0, 3))
+    n = numbers(v, vehicle_class(name))
+    if n is None:
+        return None
+    cl = above_clusters(p, wgs)
+    n["floor above mesh clusters"] = len(cl)
+    n["floor above mesh m2 in clusters"] = round(sum(c["m2"] for c in cl), 1)
+    n["meets the open-floor bar"] = None if name.startswith("decks") else meets(n)  # decks: their own bar, per station
+    n["floor above mesh, clusters"] = cl
+    return n
+
+
+def line(c, n):
+    """One printed line of a class's numbers."""
+    s = (f"  {c:38s} {n['m2']:8.0f} m2  bias {n['bias']:+.3f}  median|d| {n['median |d|']:.3f}  p95 {n['p95 |d|']:.3f}  over 0.5 m {100 * n['over 0.5 m']:4.1f} %"
+         f"  floor above mesh {n['floor above mesh m2']:.0f} m2 in {n['floor above mesh clusters']} clusters ({n['floor above mesh m2 in clusters']:.0f} m2)")
+    if "vehicle band dropped m2" in n:
+        s += f"  vehicle band dropped {n['vehicle band dropped m2']:.0f} m2 (p95 with it {n['p95 |d| with the vehicle band']:.3f})"
+    bar = n["meets the open-floor bar"]
+    return s + ("  bar: n/a" if bar is None else "  bar: met" if bar else "  bar: not met")
 
 
 def region(name, floors, workers=6, out_json=None):
@@ -169,16 +276,16 @@ def region(name, floors, workers=6, out_json=None):
     report = {"region": name, "tiles": len(res), "missing nodes": sum(r["missing"] for r in res),
               "seen share": round(sum(r["seen"] for r in res) / max(1, sum(r["cells"] for r in res)), 4), "classes": {}}
     print(f"{report['missing nodes']} photo nodes not cached; mesh over {100 * report['seen share']:.1f} % of cells")
-    print("d = floor minus mesh top (m), cells with the mesh more than 2 m above the floor dropped")
+    print(f"d = floor minus mesh top (m), cells with the mesh more than {UNDER} m above the floor dropped; on {', '.join(VEHICLE_CLASSES)}"
+          f" also the vehicle band, mesh {VEHICLE_LOW}-{VEHICLE_HIGH} m above the floor")
     for c in shapes:
-        v = np.concatenate([r["classes"][c]["d"] for r in res])
         cells, both, kept = (sum(r["classes"][c][f] for r in res) for f in ("cells", "both", "kept"))
         worst = sorted((w for r in res for w in r["classes"][c]["worst"]), key=lambda w: -abs(w[0]))[:20]
-        n = numbers(v)
+        n = summarize(c, res, wgs)
         report["classes"][c] = {**(n or {}), "class m2": round(cells * CELL ** 2), "dropped (mesh > 2 m above)": round((both - kept) / max(1, both), 4),
                                 "worst": [{"median d": round(m, 2), "x": round(x, 1), "y": round(y, 1), "at": [round(q, 6) for q in wgs.transform(x, y)[::-1]]} for m, _, x, y in worst]}
         if n:
-            print(f"  {c:18s} {n['m2']:8.0f} m2  bias {n['bias']:+.3f}  mean {n['mean']:+.3f}  median|d| {n['median |d|']:.3f}  p95 {n['p95 |d|']:.3f}  over 0.5 m {100 * n['over 0.5 m']:4.1f} %  (dropped {100 * report['classes'][c]['dropped (mesh > 2 m above)']:.1f} %)")
+            print(line(c, n) + f"  (dropped {100 * report['classes'][c]['dropped (mesh > 2 m above)']:.1f} % over {UNDER} m)")
     if out_json:
         Path(out_json).write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report

@@ -466,5 +466,122 @@ class Sample(unittest.TestCase):
         self.assertIn("t.heights([50.08, 14.41])", s)
 
 
+class OpenFloors(unittest.TestCase):
+    """The photo mesh's open-floor numbers (terrain3_compare/photo.py): the vehicle band left out
+    (owner, 25 December), the floor-above-mesh area and its clusters. A 20 m square of 0.25 m
+    cells, floor 10 m and the mesh 2 cm under it but where a test puts something."""
+    BOX = (0.0, 0.0, 20.0, 20.0)
+
+    def judge(self, floor_at=(), mesh_at=(), names=("open streets",)):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import shapely
+
+        from terrain3_compare import photo as P
+        n = int(20 / P.CELL)
+        floor, mesh = np.full((n, n), 10.0), np.full((n, n), 9.98)
+        cells = lambda x0, y0, x1, y1: (slice(int(y0 / P.CELL), int(y1 / P.CELL)), slice(int(x0 / P.CELL), int(x1 / P.CELL)))
+        for (x0, y0, x1, y1), z in floor_at:
+            floor[cells(x0, y0, x1, y1)] = z
+        for (x0, y0, x1, y1), z in mesh_at:
+            mesh[cells(x0, y0, x1, y1)] = z
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "0_0.npy"
+            np.save(f, floor.astype(np.float32))
+            shapes = {c: shapely.to_wkb(shapely.box(*self.BOX)) for c in names}
+            with mock.patch.object(P, "photo", return_value=(mesh, 0)):
+                res = [P._tile(("0_0", self.BOX, f, None, shapes))]
+        return {c: P.summarize(c, res) for c in names}
+
+    CAR = ((0.0, 0.0, 4.0, 8.0), 11.4)  # 32 m2 of car roofs 1.4 m over the street (8 % of it)
+
+    def test_a_car_height_bump_is_left_out_of_p95_and_its_area_reported(self):
+        n = self.judge(mesh_at=[self.CAR])["open streets"]
+        self.assertAlmostEqual(n["p95 |d|"], 0.02, places=3)
+        self.assertAlmostEqual(n["p95 |d| with the vehicle band"], 1.4, places=3)
+        self.assertEqual(n["vehicle band dropped m2"], 32)
+        self.assertEqual(n["m2"], 400 - 32)
+        self.assertEqual(n["floor above mesh m2"], 0)
+        self.assertTrue(n["meets the open-floor bar"])
+
+    def test_decks_and_rail_beds_keep_the_vehicle_band(self):
+        n = self.judge(mesh_at=[self.CAR], names=("decks", "rail beds", "footpaths", "other open ground", "open streets away from it"))
+        for c in ("decks", "rail beds"):
+            self.assertAlmostEqual(n[c]["p95 |d|"], 1.4, places=3)
+            self.assertNotIn("vehicle band dropped m2", n[c])
+        for c in ("footpaths", "other open ground", "open streets away from it"):
+            self.assertEqual(n[c]["vehicle band dropped m2"], 32)
+
+    def test_a_floor_raised_0_6_m_is_caught_as_floor_above_mesh_and_not_hidden(self):
+        n = self.judge(floor_at=[((2.0, 12.0, 5.0, 14.0), 10.62)], mesh_at=[self.CAR])["open streets"]
+        self.assertEqual(n["floor above mesh m2"], 6.0)
+        self.assertEqual(n["floor above mesh clusters"], 1)
+        c = n["floor above mesh, clusters"][0]
+        self.assertEqual(c["m2"], 6.0)
+        self.assertAlmostEqual(c["x"], 3.5, places=1)
+        self.assertAlmostEqual(c["y"], 13.0, places=1)
+        self.assertAlmostEqual(c["median d"], 0.64, places=2)
+        self.assertAlmostEqual(n["over 0.5 m"], 96 / (6400 - 512), places=4)  # counted, not dropped
+        self.assertEqual(n["vehicle band dropped m2"], 32)
+
+    def test_a_floor_raised_on_a_patch_under_2_m2_is_counted_but_no_cluster(self):
+        n = self.judge(floor_at=[((2.0, 12.0, 3.0, 13.0), 10.62)])["open streets"]
+        self.assertEqual(n["floor above mesh m2"], 1.0)
+        self.assertEqual(n["floor above mesh clusters"], 0)
+
+    def test_mesh_2_5_m_up_stays_dropped_as_before(self):
+        n = self.judge(mesh_at=[((10.0, 2.0, 14.0, 10.0), 12.5)])["open streets"]  # a tree's crown, 32 m2
+        self.assertEqual(n["m2"], 400 - 32)
+        self.assertEqual(n["vehicle band dropped m2"], 0)
+        self.assertAlmostEqual(n["p95 |d| with the vehicle band"], 0.02, places=3)
+
+    def test_a_floor_1_m_too_low_under_no_car_is_hidden_by_the_vehicle_band_and_shown_only_as_dropped_area(self):
+        # The filter can't tell a car from a floor sunk 0.8-2 m: the sunk floor leaves the numbers
+        # and the bar, and only the dropped area tells it. On a deck it would still count.
+        sunk = ((0.0, 0.0, 6.0, 6.0), 9.0)  # 36 m2, 9 % of the street, the mesh 1 m over it
+        n = self.judge(floor_at=[sunk], names=("open streets", "decks"))
+        self.assertAlmostEqual(n["open streets"]["p95 |d|"], 0.02, places=3)
+        self.assertTrue(n["open streets"]["meets the open-floor bar"])
+        self.assertEqual(n["open streets"]["vehicle band dropped m2"], 36)
+        self.assertAlmostEqual(n["open streets"]["p95 |d| with the vehicle band"], 0.98, places=3)
+        self.assertEqual(n["open streets"]["floor above mesh m2"], 0)
+        self.assertAlmostEqual(n["decks"]["p95 |d|"], 0.98, places=3)
+        self.assertIsNone(n["decks"]["meets the open-floor bar"])  # decks have their own bar
+
+    BLOCK = 64  # cells per value below: 4 m2 at 0.25 m cells, so no count is lost to rounding
+
+    def values(self, *pairs):
+        """d per cell (floor - mesh), each value on `count` blocks of BLOCK cells."""
+        return np.concatenate([np.full(count * self.BLOCK, d) for d, count in pairs])
+
+    def test_the_band_edges_are_in_it(self):
+        # In the band: mesh 0.8, 1.5, 1.9 and 2.0 m above the floor. Out of it: 0.6, 0.79 and
+        # 2.01 m above (2.01 is dropped earlier, by the tile, not here), and a floor 0.9 m above.
+        from terrain3_compare import photo as P
+        m2 = self.BLOCK * P.CELL ** 2
+        v = self.values((-0.6, 1), (-0.79, 1), (-0.8, 1), (-1.5, 1), (-1.9, 1), (-2.0, 1), (-2.01, 1), (0.9, 1), (0.0, 12))
+        n = P.numbers(v, vehicles=True)
+        self.assertEqual(n["vehicle band dropped m2"], round(4 * m2))
+        self.assertEqual(n["m2"], round(16 * m2))
+        self.assertEqual(n["floor above mesh m2"], round(m2, 1))
+        self.assertEqual(P.numbers(v)["m2"], round(20 * m2))
+
+    def test_the_band_never_drops_a_floor_above_the_mesh(self):
+        # A floor 0.8-2 m ABOVE the mesh is a fault the band must not hide: it stays in p95.
+        from terrain3_compare import photo as P
+        v = self.values((0.9, 1), (1.5, 1), (0.0, 8))
+        n = P.numbers(v, vehicles=True)
+        self.assertEqual(n["vehicle band dropped m2"], 0)
+        self.assertGreaterEqual(n["p95 |d|"], 1.4)
+        self.assertFalse(P.meets(n))
+
+    def test_the_bar_is_p95_half_a_metre(self):
+        from terrain3_compare import photo as P
+        self.assertTrue(P.meets(P.numbers(self.values((0.45, 1), (0.0, 9)), vehicles=True)))
+        self.assertFalse(P.meets(P.numbers(self.values((0.55, 1), (0.0, 9)), vehicles=True)))
+
+
 if __name__ == "__main__":
     unittest.main()
