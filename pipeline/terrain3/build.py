@@ -11,7 +11,7 @@ import shapely.ops
 from . import afoot as F, corridors as C
 from .corridors import APART, MODES, SAME, Unresolved
 from .trace import trace
-from .faces import CLEAR, STEP, Faces
+from .faces import CLEAR, LINES as FACE_LINES, STEP, Faces
 from .fit import Infeasible, Row, Strip, add, place, solve
 from .ground import STEEP, Land
 from .solid import HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, cells, compile_
@@ -1167,10 +1167,20 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
             h[up == f] = r.platforms[f].at(p[up == f])
         edge.append(p), height.append(h)
     over = shapely.union_all([shapely.union_all([p for _, p in decks]).buffer(1.5), aloft])  # (all of them, drawn or not)
+    houses_ = shapely.union_all([cover.houses, roofs])
+    pins_ = [(g, f, False) for g, f in below_] + [(solid, s.at) for s, solid, _ in underneath if not solid.is_empty]
+    # Where the land's LiDAR that steep can be a wall's smear (`ground.smeared`): beside a line the
+    # survey drew on the ground's level, and the outlines of buildings and of what is over the
+    # ground (`over`: every deck, 1.5 m out, so what is solid up to one, inside it, needs no outline
+    # of its own); and the mapped paths, as benches (`Land`). Not a transport surface's outline, nor
+    # a wall between patches, where no line the survey drew runs along it: a face may come down to
+    # the very edge of a rail bed (48_87). (The records carry no OSM walls.)
+    sheer_ = shapely.union_all([*(shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if l["level"] == 0 and l["kind"] in FACE_LINES and len(l["pts"]) > 1),
+                                shapely.boundary(over), shapely.boundary(houses_)])
     land = Land(regions, lidar, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))],
                 over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
-                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), shapely.union_all([cover.houses, roofs]),
-                pins=[(g, f, False) for g, f in below_] + [(solid, s.at) for s, solid, _ in underneath if not solid.is_empty])
+                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_,
+                benches=shapely.union_all([shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if w["tags"].get("highway") in C.WALKED and len(w["pts"]) > 1]))
     # A mapped path goes on over a wall: there are steps.
     apart, levels_, parts_ = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
 

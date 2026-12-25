@@ -9,12 +9,39 @@ import shapely
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
+from scipy.ndimage import distance_transform_edt, label
 from scipy.spatial import cKDTree
 
 from .corridors import gentle
 from .faces import CLEAR
 
-STEEP = 2.2   # m over 2 m: LiDAR here is the smear of a wall, not ground
+STEEP = 2.2   # m over 2 m: LiDAR this steep is a wall's smear where there can be a wall (REACH)
+# How far from a step LiDAR's `range` (the spread of the 3 x 3 metre cells round a cell, read
+# bilinearly from the four cells round a point) can still have both its sides: the window's
+# half-width and the read's, 1 m each along both axes, so 2 m square, 2 sqrt 2 m across a step
+# that runs diagonally to the grid. Farther from every wall the survey or the map has, LiDAR
+# that steep is the ground's own slope (a rock face, a cutting), and is read as ground.
+REACH = 2 * np.sqrt(2)
+
+
+def deepest(reach, turns=91, shifts=10):
+    """The deepest square (its distance to the nearest square outside, `distance_transform_edt`)
+    of the squares nearer than `reach` to a straight line, over the line's every direction and
+    offset to the grid: how deep a step's smear can be, since all of it is within REACH of the
+    step. (Two squares for a line along the grid, sqrt 10 at about 20 degrees to it.)"""
+    n = int(2 * np.ceil(reach) + 9)
+    y, x = np.mgrid[0:n, 0:n] - n // 2
+    out = 0.0
+    for a in np.radians(np.linspace(0, 45, turns)):
+        for s in np.linspace(0, 1, shifts, endpoint=False):
+            e = distance_transform_edt(np.abs(x * np.cos(a) + y * np.sin(a) - s) < reach)
+            out = max(out, float(e[n // 2 - 2:n // 2 + 3, n // 2 - 2:n // 2 + 3].max()))
+    return out
+
+
+# Steep ground with a square deeper than any step's smear can have (`deepest`) is no smear: a
+# face (`faces_of`). (The census's steps that no line has were 2.8 and 3.2 deep: sqrt 8, sqrt 10.)
+DEEP = deepest(REACH) + 1e-6
 FLUSH = 0.7   # m: land this near a surface's edge in height meets it
 MEET = 0.35   # m: two pieces of land that differ by less where they touch are one there
 # Turns of the land's robust reweighting: NOT run to convergence (plan, Phase 0 step 4), still
@@ -25,8 +52,39 @@ MEET = 0.35   # m: two pieces of land that differ by less where they touch are o
 LAND_TURNS = 8
 
 
+def faces_of(lidar):
+    """LiDAR's squares on a face: steep ground (`range` at least STEEP, joined square to square)
+    with a square deeper than DEEP in it, wider than any one step's smear. Kept on `lidar`."""
+    if getattr(lidar, "faces", None) is None:
+        steep = lidar.range >= STEEP
+        face = np.zeros(steep.shape, bool)
+        if steep.any():
+            part, n = label(steep, structure=np.ones((3, 3)))
+            deep = np.unique(part[distance_transform_edt(steep) > DEEP])
+            face = np.isin(part, deep[deep > 0])
+        lidar.faces = face
+    return lidar.faces
+
+
+def smeared(xy, lidar, sheer=None):
+    """Where LiDAR at points `xy` is the smear of a wall, not ground: steeper than STEEP, and
+    within REACH of a line a wall can stand on (`sheer`: the survey's lines, the outlines of
+    buildings and decks, the mapped paths) or not on a face (`faces_of`): narrow enough to be a
+    step no line has. A face far from every line is the ground's own: a rock, a cutting. (`sheer`
+    None: wherever it is that steep.)"""
+    steep = lidar.at(xy, lidar.range) >= STEEP if len(xy) else np.zeros(0, bool)
+    if sheer is None or not steep.any():
+        return steep
+    on = lidar.at(xy[steep], faces_of(lidar).astype(float)) > 0.5
+    out = steep.copy()
+    if not sheer.is_empty:
+        on &= ~shapely.dwithin(sheer, shapely.points(xy[steep]), REACH)
+    out[np.flatnonzero(steep)[on]] = False
+    return out
+
+
 class Land:
-    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=()):
+    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=(), sheer=None, benches=None):
         """`regions`: polygons; `lines`: surveyed level-zero lines; `over`: where a deck
         hides the ground from above (LiDAR there is invented); `edges`: (points [n, 2],
         heights) of the transport's surfaces; `under`: (deck polygon, underside(xy)): a line
@@ -40,7 +98,14 @@ class Land:
         deck's own height, and parted from the land round it by the deck's side; or, with a
         third item False, (polygon, height(xy), False): where what is under a deck has its height
         from the survey and the map (`build.below_deck`), read there as LiDAR is in the open, and
-        joined to the land round it."""
+        joined to the land round it. `sheer`: every line a wall can stand on that the survey or
+        the map has (`smeared`); None: steep LiDAR is a smear everywhere, as before. `benches`:
+        the mapped paths: one cut into a slope is a bench, with a step at its side, so LiDAR that
+        steep within REACH of it is not read, and the land there is no face."""
+        self.sheer = sheer if benches is None or sheer is None else shapely.union(sheer, benches)
+        self.benches = benches
+        if self.sheer is not None:
+            shapely.prepare(self.sheer)
         self.pins = [(p[0], p[1], p[2] if len(p) > 2 else True) for p in pins if not p[0].is_empty]
         for g, *_ in self.pins:
             shapely.prepare(g)
@@ -105,12 +170,21 @@ class Land:
         if first:
             ok = shapely.covers(g, shapely.linestrings(np.stack([xy[[a for a, _ in first]], xy[[b for _, b in first]]], 1)))
         joined = {p for p, o in zip(first, ok) if o and pinned[p[0]] == pinned[p[1]]}
+        seen = ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(self.houses, *xy.T) & ~pinned
+        good = seen & ~smeared(xy, lidar, self.sheer)
+        # (On a face, a rock or a cutting, the land is as steep as LiDAR has it, and does not
+        # bend round its foot and its top as it does elsewhere: nor where a line's smear is
+        # read on it as no ground.)
+        face = np.zeros(len(xy), bool)
+        if self.sheer is not None and (good & (lidar.at(xy, lidar.range) >= STEEP)).any():
+            face = seen & (lidar.at(xy, lidar.range) >= STEEP) & (lidar.at(xy, faces_of(lidar).astype(float)) > 0.5)
+            if self.benches is not None and not self.benches.is_empty:
+                face &= ~shapely.dwithin(self.benches, shapely.points(xy), REACH)
         for a, b, c in pairs:
             if (a, b) in joined:
                 row([(a, 1), (b, -1)], 0, 0.6, False)
-                if (b, c) in joined:
+                if (b, c) in joined and not (face[a] or face[b] or face[c]):
                     row([(a, 1), (b, -2), (c, 1)], 0, 0.08, False)
-        good = ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(self.houses, *xy.T) & (lidar.at(xy, lidar.range) < STEEP) & ~pinned
         if walls is not None and not walls.is_empty:
             clear = good & (shapely.distance(walls, shapely.points(xy)) > CLEAR)
             if clear.any():

@@ -533,6 +533,193 @@ class Walls(unittest.TestCase):
         xy = np.column_stack([x.ravel(), y.ravel()])
         self.assertLess(np.abs(land.at(0, xy) - deck(xy)).max(), 0.05)
 
+    def test_a_cliff_with_no_wall_is_ground_and_a_walls_smear_is_not(self):
+        """48_87: LiDAR steeper than STEEP is a wall's smear only within REACH of a line a wall
+        can stand on. A rock face that rises from the edge of a transport surface (the only line
+        there) is read as ground beyond REACH, so the land comes down it instead of carrying the
+        hilltop out over the drop; beside a surveyed wall the mixed LiDAR is still not read."""
+        import shapely
+        from terrain3.ground import REACH, Land, smeared
+        edges = (np.empty((0, 2)), np.empty(0))
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        # A face rising 3 m a metre from the corridor's edge at x = 40 to a hilltop at 230.
+        cliff = Lidar({"x0": 0, "y0": 0, "z": 200 + 3 * np.clip(x - 40, 0, 10)})
+        region, edge = shapely.box(40, 5, 95, 95), shapely.LineString([(40, 0), (40, 100)])
+        land = Land([region], cliff, [], shapely.Polygon(), edges, sheer=edge)
+        for at in (44.0, 46.0, 48.0):
+            self.assertLess(abs(float(land.at(0, np.array([[at, 50.0]]))[0]) - cliff.at(np.array([[at, 50.0]]))[0]), 1.0, at)
+        self.assertFalse(smeared(np.array([[40 + REACH + 0.5, 50.0]]), cliff, edge)[0])
+        # A surveyed wall at x = 51: the LiDAR square on it a mix of 200 and 205.
+        z = np.where(x < 51, 200.0, np.where(x < 52, 202.5, 205.0))
+        wall, step = Lidar({"x0": 0, "y0": 0, "z": z}), shapely.LineString([(51, 0), (51, 100)])
+        land = Land([shapely.box(51, 5, 95, 95)], wall, [], shapely.Polygon(), edges, sheer=step)
+        self.assertGreater(float(land.at(0, np.array([[51.0, 50.0]]))[0]), 204.5)
+        self.assertTrue(smeared(np.array([[51.0, 50.0], [52.0, 50.0]]), wall, step).all())
+        # A step no line has is as narrow as a wall's smear: still not ground. A face as wide
+        # as a rock's is, with no line anywhere.
+        self.assertTrue(smeared(np.array([[51.0, 50.0]]), wall, shapely.LineString()).all())
+        self.assertFalse(smeared(np.array([[45.0, 50.0]]), cliff, shapely.LineString()).any())
+
+    def test_the_land_holds_the_top_of_a_cliff_beside_a_line_along_its_edge(self):
+        """-2170_2360: a path surveyed along the top of a face. Its line's smear is not read,
+        but the land neither bends over the edge there nor lets the level ground behind it sag
+        (as a stiff fit round the knee, reweighted, did): it stays at the top up to the line,
+        and comes down the face beyond REACH of it."""
+        import shapely
+        from terrain3.ground import Land
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        lidar = Lidar({"x0": 0, "y0": 0, "z": 230 - 3 * np.clip(x - 50, 0, 10)})
+        edge = shapely.LineString([(50.5, 0), (50.5, 100)])
+        top = [{"kind": "transport edge", "level": 0, "pts": np.array([[50.5, v, 230.0] for v in np.arange(0, 101, 2.0)])}]
+        land = Land([shapely.box(5, 5, 95, 95)], lidar, top, shapely.Polygon(), (np.empty((0, 2)), np.empty(0)), sheer=edge)
+        p = np.array([[a, 50.0] for a in (46.0, 48.0, 49.0, 55.0, 57.0)])
+        self.assertLess(np.abs(land.at(0, p) - lidar.at(p)).max(), 0.5, land.at(0, p))
+
+    def test_a_path_across_a_face_is_a_bench_not_a_face(self):
+        """55_54, 55_55 (R2): a mapped path cut into a steep slope is a bench with a step at its
+        side. Within REACH of it the face's LiDAR is not read (the step's smear) and the land
+        keeps its stiffness there, as before the face rule, so it does not climb over the path;
+        the rest of the face is still read as ground."""
+        import shapely
+        from terrain3.ground import Land, REACH, smeared
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        lidar = Lidar({"x0": 0, "y0": 0, "z": 200 + 3 * np.clip(x - 30, 0, 40)})  # (a face 40 m wide)
+        path = shapely.LineString([(50, 0), (50, 100)])
+        edges = (np.empty((0, 2)), np.empty(0))
+        free = Land([shapely.box(5, 5, 95, 95)], lidar, [], shapely.Polygon(), edges, sheer=shapely.LineString())
+        bench = Land([shapely.box(5, 5, 95, 95)], lidar, [], shapely.Polygon(), edges, sheer=shapely.LineString(), benches=path)
+        near, far = np.array([[50.0 + REACH - 0.5, 50.0], [50.0, 50.0]]), np.array([[40.0, 50.0], [62.0, 50.0]])
+        self.assertTrue(smeared(near, lidar, bench.sheer).all())
+        self.assertFalse(smeared(near, lidar, free.sheer).any())
+        self.assertFalse(smeared(far, lidar, bench.sheer).any())
+        self.assertLess(np.abs(bench.at(0, far) - lidar.at(far)).max(), 1.0)
+
+    def test_the_land_comes_down_a_cliff_to_a_street_at_its_foot(self):
+        """The same through the whole solve (48_87): a road at 200 along the foot of a rock face
+        that rises 3 m a metre to 230, with no wall surveyed. The street's outline is no wall line
+        (no line the survey drew runs along it), so the land follows the face right down to it;
+        also where, further along, a low terrace beside the road makes its outline a step between
+        two patches (`faces.walls`), as the rail area's is at 48_87."""
+        import shapely
+        for terrace in (False, True):
+            def z(x, y):
+                face = 200 + 3 * np.clip(x - 40, 0, 10)
+                return np.where((y < 30) & (x > 40), 202.0, face) if terrace else face
+            data = town(z, [("lane", {"highway": "service"}, [(35, 0), (35, 100)])], [("road", 0, [(30, 0), (40, 0), (40, 100), (30, 100)])])
+            r, _ = self.solved(data)
+            # (The land's own heights: past CLEAR of the patches' wall, every square up the face.)
+            p = np.array([[a, 70.0] for a in np.arange(42.0, 48.0)])
+            k = next(k for k, g in enumerate(r.regions) if g.contains(shapely.Point(44.5, 70.5)))
+            self.assertLess(np.abs(r.land.at(k, p) - z(p[:, 0], p[:, 1])).max(), 0.5, (terrace, r.land.at(k, p)))
+
+    def test_no_steps_smear_is_as_deep_as_a_face(self):
+        """DEEP from REACH: all of a step's smear is nearer than REACH to the step, so steep
+        squares nearer than REACH to a straight line, at any angle and offset to the grid, are no
+        face (a step no line has: still a smear), while a band a square wider each side is one."""
+        import shapely
+        from terrain3.ground import REACH, faces_of, smeared
+        y, x = np.mgrid[0:61, 0:61].astype(float)
+        for deg in np.arange(0, 90.1, 2.5):
+            a = np.radians(deg)
+            for s in (0.1, 0.35, 0.6, 0.85):  # (no square exactly REACH from the line)
+                d = (x - 30) * np.cos(a) + (y - 30) * np.sin(a) - s
+                for wide, face in ((REACH, False), (REACH + 1, True)):
+                    lidar = Lidar({"x0": 0, "y0": 0, "z": np.full((61, 61), 200.0)})
+                    lidar.range = np.where((np.abs(d) < wide) & (np.hypot(x - 30, y - 30) < 22), 5.0, 0.0)
+                    self.assertEqual(bool(faces_of(lidar)[20:41, 20:41].any()), face, (deg, s, wide))
+                    self.assertEqual(bool(smeared(np.array([[30.0, 30.0]]), lidar, shapely.LineString())[0]), not face, (deg, s, wide))
+
+    def test_steep_squares_touching_a_face_at_a_corner_are_on_it(self):
+        """A face is one piece of steep ground in the sense its depth is measured in (the plane,
+        where squares a corner apart touch) and its steepness (`range`, over the 3 x 3 squares
+        round each): a knob of the face's own ground joined to it at a corner is the face's, read
+        as ground, not a step no line has."""
+        import shapely
+        from terrain3.ground import faces_of, smeared
+        lidar = Lidar({"x0": 0, "y0": 0, "z": np.full((61, 61), 200.0)})
+        steep = np.zeros((61, 61), bool)
+        steep[20:41, 10:30] = True   # (the face: deep)
+        steep[41:44, 30:33] = True   # (a knob, three squares across, at its corner)
+        lidar.range = np.where(steep, 5.0, 0.0)
+        self.assertTrue(faces_of(lidar)[41:44, 30:33].all())
+        self.assertFalse(smeared(np.array([[31.0, 42.0]]), lidar, shapely.LineString())[0])
+
+    def test_a_walls_smear_at_the_foot_of_a_face_is_not_read_two_metres_from_its_line(self):
+        """A surveyed wall at x = 50, 6 m high, at the foot of a face. The ground model smears the
+        step over the two squares before it (where the wall hides its foot); that smear is steep and
+        joins the face, but it is the wall's: within REACH of its line (2 m along the grid, more
+        across it), so the land below the wall is not read up it."""
+        import shapely
+        from terrain3.ground import Land, smeared
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        z = np.where(x <= 47, 200.0, np.where(x < 50, 200 + 2 * (x - 47), 206 + 3 * np.clip(x - 50, 0, 10)))
+        lidar, wall = Lidar({"x0": 0, "y0": 0, "z": z}), shapely.LineString([(50, 0), (50, 100)])
+        land = Land([shapely.box(5, 5, 50, 95)], lidar, [], shapely.Polygon(), (np.empty((0, 2)), np.empty(0)), sheer=wall)
+        p = np.array([[48.0, 50.0], [49.0, 50.0]])
+        self.assertTrue(smeared(p, lidar, wall).all())
+        self.assertLess(np.abs(land.at(0, p) - 200).max(), 0.3, land.at(0, p))
+
+    @unittest.expectedFailure
+    def test_the_land_follows_a_path_along_the_top_of_a_face(self):
+        """-2170_2360 (squares footpath w1031507399, still open): a mapped path along the edge of
+        a face. The land under it should be its LiDAR, and down the face beside it the face,
+        neither sagging at the path nor bulging over the edge. Today the path is a bench: steep
+        LiDAR within REACH of it is not read and the land there keeps its stiffness, so between the
+        top and the face read beyond REACH it sags 2.2-2.7 m at the path. (Reading the path's own
+        line and leaving the bench's land unstiffened passes this, but made R1 and R2 footpaths
+        worse: not taken.)"""
+        import shapely
+        from terrain3.ground import Land
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        for edge in (50.0, 50.3, 50.5):
+            lidar = Lidar({"x0": 0, "y0": 0, "z": 230 - 3 * np.clip(x - edge, 0, 8)})
+            path = shapely.LineString([(edge, 0), (edge, 100)])
+            land = Land([shapely.box(5, 5, 95, 95)], lidar, [], shapely.Polygon(), (np.empty((0, 2)), np.empty(0)), sheer=shapely.LineString(), benches=path)
+            p = np.array([[edge, v] for v in (30.0, 50.0, 70.0)] + [[a, 50.0] for a in range(45, 57)])
+            self.assertLess(np.abs(land.at(0, p) - lidar.at(p)).max(), 0.5, (edge, np.round(land.at(0, p) - lidar.at(p), 2)))
+
+    def test_the_land_reads_nothing_under_a_house_or_a_deck_not_even_whether_it_is_a_face(self):
+        """No LiDAR is read under a roof or a deck, as a height or to tell anything by (owner,
+        23 December): a house and a deck over the top of a face, whose LiDAR (a roof, a deck) is
+        steep in one case and flat in the other, leave the land where it is, under them and round
+        them, exactly the same. (The same LiDAR round them, two squares in from their outlines.)"""
+        import shapely
+        from terrain3.ground import Land
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        hill = 230 - 3 * np.clip(x - 50, 0, 10)
+        inside = (x >= 46) & (x <= 54) & (y >= 32) & (y <= 68)
+        roofs = (np.where(inside, 240 + 4 * ((x + y) % 2), hill), np.where(inside, 240.0, hill))
+        house, edges = shapely.box(44, 30, 56, 70), (np.empty((0, 2)), np.empty(0))
+        gx, gy = np.meshgrid(np.arange(6, 95, 1.0), np.arange(6, 95, 1.0))
+        p = np.column_stack([gx.ravel(), gy.ravel()])
+        for how in ({"houses": house}, {"over": house}):
+            z = [Land([shapely.box(5, 5, 95, 95)], Lidar({"x0": 0, "y0": 0, "z": r}), [], how.get("over", shapely.Polygon()), edges,
+                      houses=how.get("houses"), sheer=shapely.LineString()).at(0, p) for r in roofs]
+            self.assertLess(np.abs(z[0] - z[1]).max(), 1e-6, how)
+
+    def test_the_walls_the_land_knows_are_the_lines_the_survey_drew(self):
+        """Through the whole solve, on a face (LiDAR 1.5 m a metre up the x axis, everything along
+        y): steep LiDAR is a wall's smear beside a level-0 line the survey drew, a house, a deck
+        and a mapped path (a bench), and is read as ground beside a street's edge that no line
+        runs along (48_87: a rail area's outline) and beside a line of an upper level."""
+        import shapely
+        from terrain3.corridors import unread
+        from terrain3.ground import smeared
+        z = lambda x, y: 200 + 1.5 * (x - np.clip(x, 14, 26))
+        data = town(z, [("lane", {"highway": "service"}, [(20, 0), (20, 100)]), ("path", {"highway": "footway"}, [(80, 0), (80, 100)])],
+                    [("road", 0, [(14, 0), (26, 0), (26, 100), (14, 100)]), ("building", 0, [(60, 30), (70, 30), (70, 70), (60, 70)]),
+                     ("road", 1, [(88, 0), (94, 0), (94, 100), (88, 100)])],
+                    [("wall", "1", 0, (35, 0, 35, 100, 213.5)), ("transport edge", "1", 1, (48, 0, 48, 100, 240))])
+        r = solve_window(data, BOX, quiet)
+        lidar = Lidar(data["lidar"], hide=unread(data))
+        sheer = r.land.sheer
+        probe = {"the wall line": ([33.5, 36.5], True), "the house": ([58.0], True), "the deck": ([86.0], True), "the path": ([78.5, 81.5], True),
+                 "the street's edge": ([27.5, 28.0], False), "the upper line": ([46.0, 50.0], False)}
+        for what, (xs, smear) in probe.items():
+            p = np.array([[a, 50.0] for a in xs])
+            self.assertTrue((lidar.at(p, lidar.range) >= 2.2).all(), what)
+            self.assertEqual(smeared(p, lidar, sheer).tolist(), [smear] * len(xs), what)
+
     def test_paving_far_from_the_street_lies_on_its_own_ground(self):
         """A street that leans: 10 m off, the paving is as high as it is seen, not as the lean has it."""
         z = lambda x, y: 200 + 0.08 * np.clip(y - 50, -4, 4)
