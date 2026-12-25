@@ -379,6 +379,11 @@ Needed before any visual checkpoint. Owned by one agent.
 - Trees and furniture stand on solved floors in the worker.
 - `scripts/gpu-flags.mjs` gets `--force_high_performance_gpu` behind an env switch, so headless Chrome draws on the Arc A380.
 - `index.solved` is merged, never replaced (build.py:909).
+- **Surfaces tuning (owner, 25 December).** Laying V1's surfaces on the solved floor, with skirts at rect edges, was accepted at its measured cost: 1.4–2.5× HEAD's worker time and 4–11× its ground triangles on every tested tile (1.25–3.1× V1's), with HEAD's 95–240 ms main-thread clip gone. Accepted now, tuned before the first rollout, as named work:
+  1. cut the triangle count: merge same-look pieces per floor triangle, simplify keep-out and raised outlines before cutting, drop zero-area and sub-millimetre slivers at the source;
+  2. stop building the inner ground twice;
+  3. measure GPU memory and draw cost over a whole region (`bench.mjs` scenes and a GPU memory reading, against `?nosolved`), because nothing so far has measured them;
+  4. **targets:** none yet. Measure first (steps 1–3 on a whole region), then the owner sets the triangle, worker-time and GPU memory targets from those numbers.
 
 ### Payload
 
@@ -794,6 +799,7 @@ R1 passing the full bar is not needed for CP3, but it is needed before R1 goes i
   - bytes per tile within the owner's budget;
   - tile appearance within 10 % of `?nosolved` (the review's unexplained 2 s cold delay gone or explained);
   - `bench.mjs` p95 frame time within 5 % of `?nosolved` on its scenes;
+  - the surfaces tuning ([The runtime](#the-runtime)) done: GPU memory and draw cost over the region measured, and the targets the owner set from those numbers met;
   - 0 drawn faults at internal edges; no object at base-map height inside a solved tile;
   - R9, if run: no read outside coverage, no crash on tracks outside coverage, every boundary closed by a skirt with no white gap at 100 m.
 - **Then the owner decides** whether it goes to beta.
