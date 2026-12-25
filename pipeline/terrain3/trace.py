@@ -10,7 +10,7 @@ says for how many metres.
 import numpy as np
 import shapely
 
-from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, fall, span, way
+from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, VERTEX, fall, span, way
 
 MOUTH = 5                   # m: how much sooner than mapped a tunnel may end in the open
 KNOWN = 12                  # m past a stretch's end in which its height is known
@@ -116,6 +116,13 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
         clear = (cover.spread(c, xy) if cover is not None else lidar.at(xy, lidar.range)) < SMEARED
         roofed = ~np.isfinite(ground)
         evidence = [(n, e, 50.0) for n, e in ((0, ends[0]), (j - i, ends[1])) if e is not None]
+        # (On a deck its own surveyed axis's heights are evidence, the strongest after its ends,
+        # and the survey's lines there tell a height only within VERTEX of their own vertices, as
+        # `corridors.measured` has it: not all along a chord between two of them 245 m apart
+        # (Palackého most). Not under a roof: a covered stretch is the roof's lines' to tell.)
+        own = [o for o in c.seen if str(o[4]).startswith("DI/") and a <= o[0] <= b and np.isfinite(o[2])] if kind == "under" else []
+        for o in own:
+            evidence.append((int(np.clip(np.searchsorted(c.s, o[0]) - i, 0, j - i)), float(o[2]), 5.0))
         upper = []  # (where an edge of a surface over the ground lies, of the evidence: [(station, height)])
         # (A mapped bridge is a deck along its whole mapped length, whatever the survey has of
         # it: no LiDAR is read on it or under it, not even as an embankment (owner, 23 December:
@@ -139,6 +146,10 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
             level = np.abs(np.diff(p[:, 2])) < 0.05 + 0.2 * np.hypot(*np.diff(p[:, :2], axis=0).T)
             for q, r in zip(p[:-1][level], p[1:][level]):
                 m = np.linspace(q, r, max(int(np.hypot(*(r - q)[:2])), 1) + 1)
+                if own:
+                    m = m[(np.hypot(*(m[:, :2] - q[:2]).T) <= VERTEX) | (np.hypot(*(m[:, :2] - r[:2]).T) <= VERTEX)]
+                    if not len(m):
+                        continue
                 d = shapely.distance(piece, shapely.points(m[:, :2]))
                 at = np.round(shapely.line_locate_point(piece, shapely.points(m[:, :2])) / piece.length * (j - i)).astype(int)
                 for k, z, e in zip(at, m[:, 2], d):

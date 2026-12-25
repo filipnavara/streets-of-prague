@@ -1060,7 +1060,10 @@ def observe(found, data, lidar, areas, match=None, cover=None):
     for c in some:
         if c.gaps and c.traced is not None:
             on = c.on if c.on is not None else np.zeros(len(c.s), bool)
-            c.seen = [o for o in c.seen if not c.traced[min(int(round(o[0] / c.line.length * (len(c.s) - 1))), len(c.s) - 1)]]
+            # (What trace.py solved replaces what was seen there, but a surveyed axis's own heights
+            # on a deck: they are the deck's, as trace.py read them.)
+            c.seen = [o for o in c.seen if not c.traced[min(int(round(o[0] / c.line.length * (len(c.s) - 1))), len(c.s) - 1)]
+                      or str(o[4]).startswith("DI/") and c.support is not None and c.support[min(int(round(o[0] / c.line.length * (len(c.s) - 1))), len(c.s) - 1)] == "deck"]
             # (To both sides alike: nothing here tells of a lean. Only what trace.py has solved:
             # a stretch it could not is LiDAR's still, and under a roof that is no height.)
             known = cover.rough(c)

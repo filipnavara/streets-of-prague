@@ -4888,5 +4888,67 @@ class LandAside(unittest.TestCase):
         self.assertGreater(z.min(), 202.4, z)
 
 
+def cambered_deck():
+    """A tram bridge 140 m long over a valley, two tracks on it surveyed (DI) with a camber 1 m
+    up mid-span; one is matched to the mapped bridge, the other lies 5.5 m off its way and is
+    not (the stretch on the deck is traced, as Palackého most's DI/1000428539518). The survey's
+    level-1 edges along the deck carry one straight grade from abutment to abutment, a vertex
+    every 3.5 m, and one more edge has its two ends only."""
+    y, x = np.mgrid[0:101, 0:201].astype(float)
+    z = np.where((x > 30) & (x < 170), 190.0, 200.0)
+    camber = lambda xx: np.where((xx > 30) & (xx < 170), 200.0 + 0.4 * (xx - 30) / 140 + 1.0 * (1 - ((xx - 100) / 70) ** 2), np.where(xx <= 30, 200.0, 200.4))
+    xs = np.arange(0, 201, 10.0)
+    rails = [{"id": k, "mode": "tram", "name": None, "accuracy": [], "pts": np.column_stack([xs, np.full(len(xs), yy), camber(xs)])} for k, yy in (("DI/tram", 50.0), ("DI/tram2", 55.5))]
+    ex = np.arange(30, 170.01, 3.5)
+    grade = 200.0 + 0.4 * (ex - 30) / 140
+    lines = [{"sort": "1", "id": f"edge/{yy}", "kind": "transport edge", "level": 1, "pts": np.column_stack([ex, np.full(len(ex), yy), grade])} for yy in (36.0, 56.0, 47.0)]
+    lines.append({"sort": "1", "id": "edge/chord", "kind": "transport edge", "level": 1, "pts": np.array([[30.0, 54.0, 200.0], [170.0, 54.0, 200.4]])})
+    ring = lambda x0, y0, x1, y1: [np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], float)]
+    areas = [{"id": "area/t", "kind": "tram", "level": 1, "rings": ring(30, 47, 170, 56)}, {"id": "area/r", "kind": "road", "level": 1, "rings": ring(30, 36, 170, 47)},
+             {"id": "area/b", "kind": "bridge", "level": 1, "rings": ring(30, 36, 170, 56)},
+             {"id": "area/w", "kind": "road", "level": 0, "rings": ring(0, 36, 30, 56)}, {"id": "area/e", "kind": "road", "level": 0, "rings": ring(170, 36, 200, 56)}]
+    ways = [{"id": "OSM/w", "tags": {"railway": "tram"}, "pts": np.array([[0.0, 50], [30, 50]])},
+            {"id": "OSM/bridge", "tags": {"railway": "tram", "bridge": "yes", "layer": "1"}, "pts": np.array([[30.0, 50], [170, 50]])},
+            {"id": "OSM/e", "tags": {"railway": "tram"}, "pts": np.array([[170.0, 50], [200, 50]])},
+            {"id": "OSM/rw", "tags": {"highway": "secondary"}, "pts": np.array([[0.0, 41], [30, 41]])},
+            {"id": "OSM/rb", "tags": {"highway": "secondary", "bridge": "yes", "layer": "1"}, "pts": np.array([[30.0, 41], [170, 41]])},
+            {"id": "OSM/re", "tags": {"highway": "secondary"}, "pts": np.array([[170.0, 41], [200, 41]])}]
+    return {"rails": rails, "lines": lines, "areas": areas, "ways": ways, "lidar": {"x0": 0, "y0": 0, "z": z, }, "manifest": {}}, camber
+
+
+class GradedDecks(unittest.TestCase):
+    """A deck's survey line graded in between two measured heights (its vertices on one straight
+    grade from abutment to abutment) does not outvote a surveyed axis's own heights on the deck,
+    and a long chord of a line tells a height only near its vertices there (Palackého most)."""
+
+    def test_the_tracks_on_a_cambered_deck_follow_their_own_heights(self):
+        data, camber = cambered_deck()
+        r = solve_window(data, [[5, 5, 195, 95]], quiet)
+        s = np.array([70.0, 100.0, 130.0])
+        for rid in ("DI/tram", "DI/tram2"):
+            p = next(p for p in r.profiles if rid in p.c.sources)
+            got = p.running(np.abs(s - p.c.line.coords[0][0]))
+            self.assertLess(np.abs(got - camber(s)).max(), 0.15, (rid, got))
+
+    def test_a_graded_line_keeps_its_heights_unless_an_axis_on_it_says_otherwise(self):
+        from terrain3.build import SAME, ungraded
+        ex = np.arange(30, 170.01, 3.5)
+        line_ = np.column_stack([ex, np.full(len(ex), 44.0), 200.0 + 0.4 * (ex - 30) / 140])
+        axis = lambda dz: np.column_stack([np.arange(40, 161, 10.0), np.full(13, 50.0), 200.0 + 0.4 * (np.arange(40, 161, 10.0) - 30) / 140 + dz])
+        self.assertTrue(np.isfinite(ungraded(line_)[:, 2]).all())
+        self.assertTrue(np.isfinite(ungraded(line_, axis(0.05))[:, 2]).all())  # (the axis agrees)
+        self.assertTrue(np.isfinite(ungraded(line_, axis(SAME + 0.5))[:, 2]).all())  # (on another level)
+        far = axis(0.6)
+        far[:, 1] = 60.0
+        self.assertTrue(np.isfinite(ungraded(line_, far)[:, 2]).all())  # (too far from the line)
+        cut = ungraded(line_, axis(0.6))
+        self.assertTrue(np.isfinite(cut[[0, -1], 2]).all())
+        self.assertFalse(np.isfinite(cut[1:-1, 2]).any())
+        # (A line that bends is not graded in: every height kept.)
+        bent = line_.copy()
+        bent[len(bent) // 2, 2] += 0.3
+        self.assertGreater(np.isfinite(ungraded(bent, axis(0.6))[:, 2]).sum(), len(bent) // 2)
+
+
 if __name__ == "__main__":
     unittest.main()

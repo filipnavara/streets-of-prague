@@ -756,6 +756,71 @@ def embanked(r, out, step=1.0):
     return told
 
 
+# A line of the survey's over the ground (a deck's edge or outline) whose vertices lie on one
+# straight grade for GRADED_RUN m or more, to within GRADED_TOL (the survey's rounding, a
+# centimetre each way), has had its heights filled in between two that were measured (the deck
+# of Palackého most: 109 vertices on one grade from abutment to abutment, 0.4-1.6 m under the
+# deck). It is told by a surveyed axis's own heights on the deck: a vertex of one nearer than
+# GRADED_NEAR to the run, off its grade by more than GRADED_OFF and less than SAME (further off,
+# it is on another level). Then the run's inner vertices are no heights. A deck with no axis on
+# it, or one that agrees with its grade, keeps every height its lines have. (Vertices less than
+# GRADED_JOIN apart, a jog at a pier, are one place. From the survey only; never LiDAR.)
+GRADED_TOL, GRADED_RUN, GRADED_JOIN = 0.02, 100.0, 3.0
+GRADED_NEAR, GRADED_OFF = 8.0, 0.15
+
+
+def contradicted(run, axes):
+    """Whether a surveyed axis's own heights (`axes`: DI vertices, [n, 3]) beside the inside of
+    `run` (a line's vertices on one grade) lie off its grade (GRADED_OFF to SAME)."""
+    if axes is None or not len(axes):
+        return False
+    line = shapely.LineString(run[:, :2])
+    pts = shapely.points(axes[:, :2])
+    near = shapely.distance(line, pts) < GRADED_NEAR
+    if not near.any():
+        return False
+    s = shapely.line_locate_point(line, pts[near])
+    inside = (s > 1.0) & (s < line.length - 1.0)
+    if not inside.any():
+        return False
+    at = np.r_[0, np.cumsum(np.hypot(*np.diff(run[:, :2], axis=0).T))]
+    grade = np.interp(s[inside], at, run[:, 2])
+    off = np.abs(axes[near][inside, 2] - grade)
+    return bool(((off > GRADED_OFF) & (off < SAME)).any())
+
+
+def ungraded(p, axes=None):
+    """A line's vertices [n, 3] with the inner ones of each run graded in (above) as no height."""
+    p = np.array(p, float)
+    ok = np.flatnonzero(np.isfinite(p[:, 2]))
+    if len(ok) < 4:
+        return p
+    q = p[ok]
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]
+    g = [0]
+    for k in range(1, len(q)):
+        if s[k] - s[g[-1]] >= GRADED_JOIN:
+            g.append(k)
+    i = 0
+    while i < len(g) - 2:
+        j = i + 2
+        best = None
+        while j < len(g):
+            a, b = g[i], g[j]
+            mid = np.arange(a + 1, b)
+            line = np.interp(s[mid], [s[a], s[b]], [q[a, 2], q[b, 2]])
+            if len(mid) and np.abs(q[mid, 2] - line).max() > GRADED_TOL:
+                break
+            best = j
+            j += 1
+        if best is not None and s[g[best]] - s[g[i]] >= GRADED_RUN and best - i >= 3 and contradicted(q[g[i]:g[best] + 1], axes):
+            p[ok[g[i] + 1:g[best]], 2] = np.nan
+            i = best
+        else:
+            i += 1
+    return p
+
+
 def solve_window(data, output, log=print, transport_only=False, fixed=None):
     """`fixed`: transport decided by tiles solved before (terrain3/spikes/pinned.py): its
     `shifts(corridor, SHAPE)` puts each strip's knots on global stations and its
@@ -769,6 +834,11 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         t = time.perf_counter()
         r.ms[name] = round(1000 * (t - t0))
         t0 = t
+    # (A deck's line graded in between two measured heights, told by a surveyed axis on it:
+    # `ungraded`.)
+    data = dict(data)
+    axes = np.concatenate([q["pts"][np.isfinite(q["pts"][:, 2])] for q in data["rails"] if len(q["pts"])] or [np.empty((0, 3))])
+    data["lines"] = [{**l, "pts": ungraded(l["pts"], axes)} if l["level"] > 0 else l for l in data["lines"]]
     out = shapely.union_all([shapely.box(*b) for b in output])
     near = out.buffer(MARGIN)
     # (No LiDAR is read on or under a deck, in a survey building, on or under a survey surface
