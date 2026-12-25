@@ -18,6 +18,25 @@ from .sources import tallest
 DRIVEN = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service",
           "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link"}
 WALKED = {"footway", "path", "cycleway", "pedestrian", "steps", "track"}
+
+
+def layer_at(c, s):
+    """The map's layer of corridor `c` at stations `s`: its mapped bridges' (`c.bridges`), else 0."""
+    s = np.asarray(s, float)
+    out = np.zeros(s.shape)
+    for a, b, l in c.bridges:
+        out[(s >= a - 0.5) & (s <= b + 0.5)] = l
+    return out
+
+
+def footbridge(tags):
+    """Whether a mapped way is walked (or cycled) on a bridge: a footbridge, steps on one, a
+    bridge's pavement mapped on its own. It is built as a deck, as a street's bridge is (owner,
+    24 December): a corridor of mode "walk" (`routes`). (Not a boardwalk: planks laid on the
+    ground, over a bog or a bank, not a deck over anything.)"""
+    return tags.get("highway") in WALKED and tags.get("bridge", "no") not in ("no", "boardwalk") and tags.get("area") != "yes"
+
+
 # What each kind of traffic needs. `half`: half its width with a margin each side; `low`: up
 # to here is support; `high`: what must be free over the running line; `room`: what a
 # structure is given where there is room (an overhead line's); `bed`: the surface under
@@ -31,6 +50,18 @@ MODES = {
                  source="lorry 2.5 x 4.0 m, 0.25 m to each side, 0.20 m over; assumed 1.2 m from paving to soffit"),
     "walk": dict(half=0.45, low=0.25, high=2.2, room=2.5, bed=0.0, depth=0.8, sheet=2.0, beside=1.0, gauge=0.0, source="walker 0.9 x 2.2 m"),
 }
+LANDING = (2.0, 6.0)  # m past a footbridge's end: where the open ground it comes down onto is read
+ASHORE = 3.0           # m past a footbridge's end: the survey's heights there are where it lands
+SHEER = 2.2            # m over 2 m: LiDAR this steep there is a wall's smear, not ground (as ground.STEEP)
+STEPS = 0.6            # the steepest of a footbridge with steps on it: as stairs are (build.STAIRS)
+RAMP = 0.25            # the steepest of a footbridge without (build.GRADE)
+HUMP = 1 / 12          # the steepest a footbridge without steps rises from its ends to clear a street (a ramp anyone can walk: 1 in 12)
+DECK_RUN = 20.0        # m of a footbridge a surface the survey has over the ground carries: its own deck
+THIN = 0.3             # m from a surveyed footbridge deck's surface to its underside, at the least: a slab or a steel deck
+LEVEL = 0.3            # m: two footbridges that meet within this of each other's height are one level there
+ALONG_DECK = 0.5       # of a footbridge's length along a street's bridge: that bridge's sidewalk
+BESIDE = 0.9           # |cos| of the angle between a sidewalk and its street, at least
+
 JOIN = 0.6       # m: axes' ends this close are one point (districts' files are cut 0.2 m apart)
 NODE = 0.01      # m: a mapped way's end this near a node of another is on that node (the map shares it)
 END = 1.0        # m: a route's station this near another's end, or the other way round, is where they meet
@@ -85,11 +116,15 @@ class Corridor:
     status: str = ""                              # "fallback" or "unsurveyed", if not solved as surveyed
     why: str = ""                                 # ... and why
     aside: str = ""                               # why it is out of the window's scope, said before it is solved (`routes`)
+    grade: float = None                           # the steepest it may be, where not its mode's (`build.GRADE`)
+    depth: float = None                           # from its surface to its underside, where not its mode's (`decked_walks`)
 
     @property
     def need(self):
         # (A ramp one lane wide is a slab half as thick as a road bridge.)
         slim = any(kind == "deck" for *_, kind in self.gaps)
+        if self.depth is not None:
+            return {**MODES[self.mode], "depth": self.depth}
         return {**MODES[self.mode], "depth": SLIM} if slim else MODES[self.mode]
 
     def free(self, s):
@@ -239,6 +274,8 @@ def routes(data):
             ledger[w["id"]] = f"out of scope here: {SEALED}"
         elif kind in DRIVEN and t.get("area") != "yes" and len(w["pts"]) > 1:
             ledger[w["id"]] = "solved"
+        elif footbridge(t) and len(w["pts"]) > 1:
+            ledger[w["id"]] = "solved"
         elif kind in WALKED:
             ledger[w["id"]] = "lies on the land; no profile of its own"
         elif t.get("railway") in ("rail", "tram"):
@@ -265,7 +302,60 @@ def routes(data):
         if shut.intersection(ids):
             c.aside = SEALED  # (not drawn, and told with its metres: `observe`)
         found.append(c)
+    # Footbridges: decks, along their whole mapped length (owner, 24 December), as a street's
+    # bridge is; their heights from the survey's edges on the deck and from where they meet the
+    # ground or a street at their ends (`observe`, `landings`), never LiDAR.
+    feet = {w["id"]: w for w in data["ways"] if footbridge(w["tags"]) and len(w["pts"]) > 1}
+    # (The streets' bridges, and the tramways': these from the map's tram bridges, as the survey's
+    # tracks have their bridges only once classified.)
+    streets = [c for c in found if c.mode == "road" and c.bridges]
+    for w in data["ways"]:
+        if w["tags"].get("railway") == "tram" and w["tags"].get("bridge", "no") != "no" and len(w["pts"]) > 1:
+            t = Corridor(w["id"], "tram", shapely.LineString(w["pts"][:, :2]), [w["id"]], w["tags"])
+            t.bridges = [(0.0, float(t.line.length), layer(w["tags"]))]
+            streets.append(t)
+    for pts, ids in chains([(k, w["pts"][:, :2]) for k, w in feet.items()]):
+        c = Corridor("+".join(ids), "walk", shapely.LineString(pts), ids, feet[ids[0]]["tags"])
+        if c.line.length < JOIN:
+            continue
+        c.bridges = [(0.0, float(c.line.length), max(layer(feet[i]["tags"]) for i in ids))]
+        if sidewalk(c, streets):
+            # (A street bridge's sidewalk, or a crossing on its deck, mapped as a way of its own:
+            # on that street's deck, as it was, not a footbridge.)
+            for i in ids:
+                ledger[i] = "lies on the land; no profile of its own"
+            continue
+        if any(feet[i]["tags"].get("highway") == "steps" for i in ids):
+            c.grade = STEPS
+        found.append(c)
     return found, ledger
+
+
+def sidewalk(walk, streets):
+    """Whether a footbridge runs along a street's or a tramway's bridge (`streets`), at its layer,
+    for most of its length (ALONG_DECK), or crosses it there at its layer (a crossing on its
+    deck, from one sidewalk to the other): on that bridge's deck, not a footbridge. Along:
+    within the street's sheet of its axis, in its direction (BESIDE)."""
+    st = np.arange(0.5, walk.line.length, 1.0)
+    if not len(st):
+        return False
+    for c in streets:
+        if walk.line.crosses(c.line):
+            at = shapely.get_coordinates(walk.line.intersection(c.line))
+            if len(at) and (layer_at(walk, walk.locate(at)[0]) == layer_at(c, c.locate(at)[0])).any():
+                return True
+    xy = walk.at(st)
+    t = walk.at(np.minimum(st + 0.5, walk.line.length)) - walk.at(np.maximum(st - 0.5, 0.0))
+    t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+    along = np.zeros(len(st), bool)
+    for c in streets:
+        if c.line.distance(walk.line) > c.need["sheet"]:
+            continue
+        sc, _, d = c.locate(xy)
+        u = c.at(np.minimum(sc + 0.5, c.line.length)) - c.at(np.maximum(sc - 0.5, 0.0))
+        u /= np.maximum(np.hypot(*u.T), 1e-9)[:, None]
+        along |= (d < c.need["sheet"]) & (np.abs((t * u).sum(1)) > BESIDE) & (layer_at(walk, st) == layer_at(c, sc))
+    return along.mean() >= ALONG_DECK
 
 
 def sealed(ways):
@@ -620,6 +710,11 @@ def classify(found, data, lidar, areas, cover=None):
                 roof = roof[(roof > s.min() - 25) & (roof < s.max() + 25)]
                 notes.append({"route": c.id, "tunnel": w["id"], "mapped": [round(float(s.min()), 1), round(float(s.max()), 1)],
                               "measured": [round(float(roof.min()), 1), round(float(roof.max()), 1)] if len(roof) else None})
+        elif c.mode == "walk":
+            # (A footbridge is a deck end to end: its height from the survey's edges on it and
+            # its ends, `observe`; nothing is read from LiDAR on it.)
+            c.support = np.full(len(xy), "deck", object)
+            c.rough, c.bare = np.full(len(xy), np.nan), np.zeros(len(xy), bool)
         else:
             c.support = np.full(len(xy), "ground", object)
             c.rough, c.bare = lidar.at(xy), np.ones(len(xy), bool)  # (a height only where `Cover.rough` says so)
@@ -786,7 +881,7 @@ class Cover:
         key = (c.mode, tuple(c.sources))
         if key not in self.made:
             own = set(c.sources) | {w for a in c.sources for w in self.match["axes"].get(a, {})}
-            shared = self.shared["road" if c.mode == "road" else "track"]
+            shared = self.shared["road" if c.mode in ("road", "walk") else "track"]
             parts = [self.ways[w] for w in sorted(own) if w in self.ways]
             if c.mode == "road":
                 mine = [self.streets[w] for w in c.sources if w in self.streets and w not in self.ways]
@@ -1053,8 +1148,369 @@ def observe(found, data, lidar, areas, match=None, cover=None):
             # (Service track the survey has, partly in a hall or a covered yard: straight
             # across it, as service track the survey hasn't is fitted. Told, no fault.)
             c.status = "unsurveyed"
+    decked_walks(found, data, lidar, areas, cover, [c for c in some if not c.unknown and all(c is not b for b in blind)], blind)
     found[:] = [o for o in found if all(o is not b for b in blind)]
     return blind
+
+
+def decked_walks(found, data, lidar, areas, cover, streets, blind):
+    """Heights for the footbridges (corridors of mode "walk", owner, 24 December), as a street's
+    deck has them: the survey's edges on the deck (lines over the ground on the outline of a
+    surface it has there: a bridge, raised pavement), and where the footbridge meets the ground
+    or a street at each end (`landings`). Between them, straight. Never LiDAR on it or under it.
+    One with neither an edge on its deck nor both ends is not drawn, and told with its metres
+    (no fault: it lies on the land, as it did); so is one those heights put too low over, or
+    too close under, what it crosses (`unclear`): the records contradict a deck there."""
+    walks = [c for c in found if c.mode == "walk"]
+    if not walks:
+        return
+    upper = areas.of("aloft", 1)
+    edges = [measured(p, 2.0) for l in data["lines"] if l["level"] > 0 and l["kind"] in ("transport edge", "building edge") for p in gentle(l["pts"], 0.3)]
+    edges = np.vstack([np.empty((0, 3)), *edges])
+    ground = grounds(data, upper)
+    plan = {}
+    for c in walks:
+        length = c.line.length
+        reach = deck_half(c.tags) + 4
+        lift = []
+        # (Its own deck: a surface the survey has over the ground that carries most of it, or
+        # DECK_RUN of it. Another deck's edges beside it or under it are not its own.)
+        own = [g for g in upper if c.line.intersection(g).length >= min(0.5 * length, DECK_RUN)]
+        rim = shapely.boundary(shapely.union_all(own)) if own else None
+        if len(edges) and rim is not None:
+            near = (shapely.distance(c.line, shapely.points(edges[:, :2])) < reach) & (shapely.distance(rim, shapely.points(edges[:, :2])) < 0.3)
+            if near.any():
+                s, t, _ = c.locate(edges[near, :2])
+                lift = [(float(a), float(z)) for a, z in zip(s, edges[near, 2]) if 0 < a < length]
+        plan[id(c)] = (lift, landings(c, data, lidar, cover, streets, ground, [g for g in upper if all(g is not o for o in own)]))
+    # An end with no landing of its own on another footbridge (one the map joins to it there,
+    # at its end or its side) is as high as that one is there, once that one has its heights:
+    # footbridges joined as the map joins them are one structure. (First those that have their
+    # heights from their own evidence, then, round by round, those that go on from them.)
+    whys = {id(c): heights_of(c, *plan[id(c)]) for c in walks}
+    done = {id(c) for c in walks if not whys[id(c)]}
+    more = True
+    while more:
+        more = False
+        for c in walks:
+            if id(c) in done:
+                continue
+            lift, ends = plan[id(c)]
+            ends = ends + joined_ends(c, ends, [o for o in walks if id(o) in done])
+            whys[id(c)] = heights_of(c, lift, sorted(ends))
+            if not whys[id(c)]:
+                done.add(id(c))
+                more = True
+    for c in walks:
+        if whys[id(c)]:
+            c.status, c.why = "not drawn", f"a footbridge {whys[id(c)]}, {metric(c.line.length)} m"
+            blind.append(c)
+    # What it crosses, with the heights before the fit: a footbridge those put too low over a
+    # route or a way under it, or too close under one over it, is not drawn, and told.
+    # (One whose own deck the survey has, with both its ends, is as thin as THIN where only
+    # that leaves the room: two measured heights say the deck is there. Otherwise a
+    # footbridge's depth, as the fit and the mesh have it.)
+    rest = [o for o in found if o.rough is not None and all(o is not b for b in blind)]
+    for c in [c for c in walks if all(c is not b for b in blind)]:
+        thin, c.depth = c.depth, None
+        why = unclear(c, [o for o in rest if o is not c], data, cover, ground)
+        if why and thin is not None:
+            c.depth = thin
+            why = unclear(c, [o for o in rest if o is not c], data, cover, ground)
+        if why:
+            c.status, c.why = "not drawn", f"a footbridge {why}, {metric(c.line.length)} m"
+            blind.append(c)
+    # A deck is drawn where the survey has it (its edges on the deck), or where something
+    # passes under it: a route, or a way the map has below it (G2, 25 December). One with
+    # neither, over a stream, a ditch or a bank only, lies on the land, as it did, and is told.
+    left = [c for c in walks if all(c is not b for b in blind)]
+    keep = [c for c in left if any(o[4] == "deck edge" for o in c.seen) or spans(c, [o for o in found if o is not c and all(o is not b for b in blind)], data)]
+    for c in left:
+        if all(c is not k for k in keep):
+            c.status, c.why = "not drawn", f"a footbridge the survey has no deck for, over no route or way the map has under it, {metric(c.line.length)} m: it lies on the land"
+            blind.append(c)
+    # (Nor is one whose end is only as high as another footbridge that is not drawn.)
+    gone = True
+    while gone:
+        gone = False
+        out = {o.id for o in walks if any(o is b for b in blind)}
+        for c in [c for c in walks if all(c is not b for b in blind)]:
+            on = [o[4][len("end on "):] for o in c.seen if o[4].startswith("end on ") and o[4][len("end on "):] in out]
+            if on:
+                c.status, c.why = "not drawn", f"a footbridge with an end only on {on[0]}, which is not drawn, {metric(c.line.length)} m"
+                blind.append(c)
+                gone = True
+
+
+def heights_of(c, lift, ends):
+    """A footbridge's heights before the fit (`rough`, `seen`), from the survey's edges on its own
+    deck (`lift`: [(station, height)]) and where it meets the ground, a street or another deck at
+    its ends (`ends`: [(station, height, from what)]); "" once it has them, else why it has not.
+    Where the survey has its deck and both its ends are known, it may be as thin as THIN under
+    its surface (`Corridor.depth`)."""
+    n, length = len(c.s), c.line.length
+    at = lambda s: np.clip(np.round(np.asarray(s, float) / length * (n - 1)).astype(int), 0, n - 1)
+    if lift and ends:
+        # (Not an edge it could not climb to from where it meets the ground: another deck's,
+        # over it or beside it.)
+        g = c.grade or RAMP
+        lift = [(a, z) for a, z in lift if all(abs(z - h) <= g * abs(a - e) + SAME for e, h, _ in ends)]
+    if lift and ends and c.grade is None:
+        # (Of all the edges near it, those that lie on one way from end to end, as a deck
+        # comes down to where it meets the ground: not a deck over or under it.)
+        z = way([(int(k), h, 1.0) for k, h in zip(at([v[0] for v in lift]), [v[1] for v in lift])] + [(int(at(e)), h, 2.0) for e, h, _ in ends], n)
+        lift = [v for v in lift if abs(v[1] - z[at(v[0])]) < SAME]
+    if not lift and len(ends) < 2:
+        return f"with {'one end' if ends else 'no end'} on the ground or a street and no surveyed edge on its deck"
+    if len(ends) == 2 and abs(ends[0][1] - ends[1][1]) > (c.grade or RAMP) * length + SAME:
+        # (Ends further apart in height than it could climb: one of them is not where it is.)
+        return f"whose ends are {abs(ends[0][1] - ends[1][1]):.1f} m apart in height over {metric(length)} m"
+    o = sorted([(s, z) for s, z in lift] + [(e, h) for e, h, _ in ends])
+    c.rough, c.bare = np.interp(c.s, [v[0] for v in o], [v[1] for v in o]), np.zeros(n, bool)
+    c.seen = [(s, 0.0, z, 0.05, "deck edge") for s, z in lift] + [(e, 0.0, h, 0.1, why) for e, h, why in ends]
+    # (It may be thin only where its own deck's edges and both its ends pin it: an end in the
+    # air is not evidence that it clears what is under it. Whether it is: `decked_walks`.)
+    c.depth = THIN if lift and len(ends) == 2 else None
+    return ""
+
+
+def joined_ends(c, ends, others):
+    """For each end of footbridge `c` with no landing in `ends`, on another footbridge with its
+    heights (`others`, within JOIN of its axis, at its end or its side): [(station, that one's
+    height there, "end on" it)]."""
+    out = []
+    for e in (0.0, float(c.line.length)):
+        if any(abs(e - x[0]) < 1e-6 for x in ends):
+            continue
+        here = shapely.Point(c.at(np.array([e]))[0])
+        on = sorted((o.line.distance(here), k) for k, o in enumerate(others) if o.line.distance(here) < JOIN)
+        if on:
+            o = others[on[0][1]]
+            out.append((e, float(np.interp(o.line.project(here), o.s, o.rough)), f"end on {o.id}"))
+    return out
+
+
+def spans(c, others, data):
+    """Whether footbridge `c` passes over something between its ends: a route (`others`), or a
+    way the map has below it (a street, a path or a track at a lower layer, not on a bridge,
+    nor in a tunnel or under a roof) that does not go on from it."""
+    inside = lambda s: END < s < c.line.length - END
+    for o in others:
+        if o.mode == "walk" and shapely.distance(c.line, shapely.points(o.at(np.array([0.0, o.line.length])))).min() < JOIN:
+            continue  # (another footbridge that goes on from it, at its end or its side)
+        x = c.line.intersection(o.line)
+        if any(inside(c.line.project(shapely.Point(xy))) for xy in shapely.get_coordinates(x)):
+            return True
+    top = c.bridges[0][2] if c.bridges else 1
+    for w in data["ways"]:
+        t = w["tags"]
+        if len(w["pts"]) < 2 or w["id"] in c.sources or not (t.get("highway") or t.get("railway")):
+            continue
+        if roofed(t) or below(t) or t.get("bridge", "no") != "no" or layer(t) >= top:
+            continue
+        g = shapely.LineString(w["pts"][:, :2])
+        x = g.intersection(c.line)
+        if x.is_empty or shapely.distance(c.line, shapely.points(w["pts"][[0, -1], :2])).min() < JOIN:
+            continue
+        if any(inside(c.line.project(shapely.Point(xy))) for xy in shapely.get_coordinates(x)):
+            return True
+    return False
+
+
+def grounds(data, upper):
+    """The survey's heights on the ground's level that a footbridge's landing, or a way under
+    it, takes before LiDAR: its transport edges (kerbs, the edges of paths and steps, on their
+    gentle runs, where a vertex is near) and its track axes. Not one inside a surface the
+    survey has over the ground or on its rim (within 0.3 m): a deck's edge recorded at the
+    ground's level. [n, 3]."""
+    p = [measured(q, 1.0) for l in data["lines"] if l["level"] == 0 and l["kind"] == "transport edge" for q in gentle(l["pts"], 0.3)]
+    p += [r["pts"][np.isfinite(r["pts"][:, 2])] for r in data.get("rails", ())]
+    p = np.vstack([np.empty((0, 3)), *[q[:, :3] for q in p if len(q)]])
+    if len(p) and upper:
+        inner = shapely.union_all(upper).buffer(0.3)
+        p = p[~shapely.intersects_xy(inner, *p[:, :2].T)] if not inner.is_empty else p
+    return p
+
+
+def unclear(c, others, data, cover, ground):
+    """Why footbridge `c`'s heights before the fit put it too low over what it crosses between
+    its ends, or too close under what crosses over it, or "": a route (`others`), as high as
+    that has it, with what must be free over it (posted, or its mode's) and the deck's own
+    structure; a mapped way with no profile of its own the map puts below it (a lower layer,
+    not a bridge), as high as the survey has it beside it past the deck, else the open ground
+    there (never under the deck), with a walker's room. The fit would push the one under it
+    down, or make the deck climb off its evidence, or fall back: the records contradict a deck
+    there."""
+    length = c.line.length
+    ends = [(o[0], o[2]) for o in c.seen if o[4] != "deck edge"]
+    straight = lambda s: float(np.interp(s, c.s, c.rough))
+    if len(ends) == len(c.seen) == 2:
+        # (Nothing on its deck: over a street or a track it may rise from its ends, as stairs
+        # climb with steps on it (STEPS), as a ramp anyone can walk without (HUMP); the fit lifts
+        # it there to the room that route needs. Over a way with no profile of its own, which the
+        # fit does not know, or another footbridge, only with steps.)
+        rise = c.grade or HUMP
+        climb = lambda s: max(straight(s), min(h + rise * abs(s - e) for e, h in ends))
+        zc = climb if c.grade is not None else straight
+    else:
+        climb = zc = straight
+    inside = lambda s: END < s < length - END
+    for o in others:
+        x = c.line.intersection(o.line)
+        if x.is_empty:
+            continue
+        z = o.rough if o.mode == "walk" else cover.rough(o)
+        ok = np.isfinite(z)
+        for xy in shapely.get_coordinates(x):
+            sa, so = c.line.project(shapely.Point(xy)), o.line.project(shapely.Point(xy))
+            if not inside(sa):
+                continue
+            if not ok.any():
+                return f"over {o.id}, which nothing gives a height there"
+            h, zo = zc(sa), float(np.interp(so, o.s[ok], z[ok]))
+            if o.mode == "walk" and not END < so < o.line.length - END and abs(h - zo) < LEVEL:
+                continue  # (another footbridge's end on it, at its height: where they join, not a crossing)
+            if h >= zo and o.mode != "walk":
+                h = climb(sa)  # (over a street or a track: as high as it may rise there)
+            need = o.free(so) + c.need["depth"] if h >= zo else c.free(sa) + o.need["depth"]
+            if abs(h - zo) < need:
+                return f"{abs(h - zo):.1f} m {'over' if h >= zo else 'under'} {o.id}, where {need:.1f} m is needed"
+    routed = set(c.sources) | {w for o in others for w in o.sources} | {w for o in others for a in o.sources for w in cover.match["axes"].get(a, {})}
+    tree = cKDTree(ground[:, :2]) if len(ground) else None
+    top = c.bridges[0][2] if c.bridges else 1
+    half = deck_half(c.tags)
+    for w in data["ways"]:
+        t = w["tags"]
+        if len(w["pts"]) < 2 or w["id"] in routed or not (t.get("highway") or t.get("railway")):
+            continue
+        if roofed(t) or below(t) or t.get("bridge", "no") != "no" or layer(t) >= top:
+            continue
+        g = shapely.LineString(w["pts"][:, :2])
+        x = g.intersection(c.line)
+        if x.is_empty or shapely.distance(c.line, shapely.points(w["pts"][[0, -1], :2])).min() < JOIN:
+            continue  # (one that goes on from it is where it comes down, not under it)
+        for xy in shapely.get_coordinates(x):
+            sa = c.line.project(shapely.Point(xy))
+            if not inside(sa):
+                continue
+            sw = g.project(shapely.Point(xy))
+            st = np.arange(max(sw - 12.0, 0.0), min(sw + 12.0, g.length) + 0.01, 0.5)
+            q = shapely.get_coordinates(shapely.line_interpolate_point(g, st))
+            d = shapely.distance(c.line, shapely.points(q))
+            q = q[(d > half + 0.5) & (d < half + 8.0)]
+            h = np.full(len(q), np.nan)
+            if tree is not None and len(q):
+                dd, k = tree.query(q, distance_upper_bound=1.5)
+                h = np.where(np.isfinite(dd), ground[np.minimum(k, len(ground) - 1), 2], np.nan)
+            if len(q) and not np.isfinite(h).any():
+                h = cover.heights(c, q)  # (the open ground past the deck: NaN under any cover)
+            if not np.isfinite(h).any():
+                return f"over {w['id']}, which nothing gives a height beside it"
+            gap, need = zc(sa) - float(np.nanmedian(h)), MODES["walk"]["high"] + c.need["depth"]
+            if gap < need:
+                return f"{gap:.1f} m over {w['id']}, where {need:.1f} m is needed"
+    return ""
+
+
+def landings(c, data, lidar, cover, streets, ground, decks=()):
+    """Where a footbridge (`c`) meets the ground or a street at each end: [(its station, height,
+    from what)]. A street it ends on (JOIN): as high as that street is there, before the fit.
+    A surface the survey has over the ground it ends on, not its own (`decks`): that deck's
+    edges at its end. Another bridge the map has (`decked`): none. Otherwise the ground it comes
+    down onto, along the ways that go on from its end (or straight on), to LANDING[1] past it:
+    the survey's heights there on the ground's level (`ground`), the survey winning on open
+    ground where it has a line; only where it has none, LiDAR LANDING past it where nothing is
+    over it, nor a roof, a building or any deck (`Cover`), nor a wall's smear (SHEER). A straight
+    line through what is read, back to the end, no steeper than STEPS (as steps come down from
+    it). Never under the deck."""
+    out, own = [], set(c.sources)
+    others = [w for w in data["ways"] if len(w["pts"]) > 1 and w["id"] not in own and (w["tags"].get("highway") or w["tags"].get("railway"))]
+    tree = STRtree([shapely.LineString(w["pts"][:, :2]) for w in others]) if others else None
+    d = np.arange(LANDING[0], LANDING[1] + 0.5, 1.0)
+    side = deck_half(c.tags) + 1.0
+    rims = [measured(p, 1.0) for l in data["lines"] if l["level"] > 0 and l["kind"] == "transport edge" for p in gentle(l["pts"], 0.3)]
+    rims = np.vstack([np.empty((0, 3)), *rims])
+
+    def line_fit(r, h):
+        """The height at the end of a straight line through (distance past it, height)."""
+        if len(r) == 1 or np.ptp(r) < 0.5:
+            return float(np.median(h))
+        slope, base = np.polyfit(r, h, 1)
+        if abs(slope) > STEPS:
+            slope = np.sign(slope) * STEPS
+            base = float(np.median(h - slope * r))
+        return float(base)
+    for e in (0.0, float(c.line.length)):
+        p = c.at(np.array([e]))
+        here = shapely.Point(p[0])
+        z, why = np.nan, ""
+        for o in streets:
+            if o.line.distance(here) < JOIN:
+                # (Its height where it is known: not LiDAR's under any cover, this deck's too;
+                # between, straight, as `settle` has it.)
+                h, at = cover.rough(o), o.locate(p)[0][0]
+                ok = np.isfinite(h) & (np.abs(o.s - at) < LANDING[1] + 4)
+                if ok.any():
+                    z, why = float(np.interp(at, o.s[ok], h[ok])), f"end on {o.id}"
+                    break
+        if not np.isfinite(z) and len(rims):
+            # (On another surface the survey has over the ground: that deck's height at its end.)
+            on = [g for g in decks if g.distance(here) < JOIN]
+            if on:
+                k = (np.hypot(*(rims[:, :2] - p[0]).T) < side + 2.0) & (shapely.distance(shapely.boundary(shapely.union_all(on)), shapely.points(rims[:, :2])) < 0.3)
+                if k.any():
+                    z, why = float(np.median(rims[k, 2])), "end on a deck"
+        # (An end on another bridge, or any deck the map has, is on that, whose height is not
+        # the ground's: it has no landing.)
+        aloft = [k for k in (tree.query(here, predicate="dwithin", distance=JOIN) if tree is not None else ()) if others[k]["id"] in decked(data)]
+        if not np.isfinite(z) and not aloft:
+            inward = c.at(np.array([min(e + 2.0, c.line.length) if e == 0 else max(e - 2.0, 0.0)]))[0] - p[0]
+            out_ = -inward / max(np.hypot(*inward), 1e-9)
+            ways = [p[0] + np.outer(d, out_)]
+            for k in (tree.query(here, predicate="dwithin", distance=JOIN) if tree is not None else ()):
+                g = shapely.LineString(others[k]["pts"][:, :2])
+                s0 = g.project(here)
+                for sign in (1, -1):
+                    # (Along it, on it: not past its far end, nor counted from that end.)
+                    s = s0 + sign * d
+                    s = s[(s >= 0) & (s <= g.length)]
+                    if len(s) < 2:
+                        continue
+                    q = shapely.get_coordinates(shapely.line_interpolate_point(g, s))
+                    if (np.hypot(*(q - p[0]).T) > LANDING[0] - 0.5).all() and ((q[-1] - p[0]) @ out_) > 0:
+                        ways.append(q)
+            # The survey first: its heights on the ground's level beside each way on, from the
+            # end to ASHORE past it, the nearest counting most.
+            best = None
+            near = ground[np.hypot(*(ground[:, :2] - p[0]).T) < ASHORE + side] if len(ground) else ground
+            if len(near):
+                # (Past the end, not beside its deck or under it, short of its end: that is a
+                # lower level the deck passes over, not where it comes down.)
+                st = shapely.line_locate_point(c.line, shapely.points(near[:, :2]))
+                near = near[~((st > 0.5) & (st < c.line.length - 0.5) & (shapely.distance(c.line, shapely.points(near[:, :2])) < side))]
+            for q in ways if len(near) else ():
+                path = shapely.LineString(np.vstack([p, q]))
+                pts = shapely.points(near[:, :2])
+                r = shapely.line_locate_point(path, pts)
+                k = (shapely.distance(path, pts) < side) & (r <= ASHORE)
+                if k.any() and (best is None or k.sum() > best[0]):
+                    w, h = 1 / (0.5 + r[k]), near[k, 2]
+                    o = np.argsort(h)
+                    best = (int(k.sum()), float(h[o][np.searchsorted(np.cumsum(w[o]), w.sum() / 2)]))
+            if best is not None:
+                z, why = best[1], "survey landing"
+            else:
+                for q in ways:
+                    h = cover.heights(c, q)
+                    h[lidar.at(q, lidar.range) >= SHEER] = np.nan
+                    ok = np.isfinite(h)
+                    if ok.sum() >= 2 and (best is None or ok.sum() > best[0]):
+                        best = (int(ok.sum()), line_fit(np.hypot(*(q - p[0]).T)[ok], h[ok]))
+                if best is not None:
+                    z, why = best[1], "landing"
+        if np.isfinite(z):
+            out.append((e, z, why))
+    return out
 
 
 def hall_parts(c, inside):
@@ -1559,6 +2015,11 @@ def touching(found):
             near = (d < wide) & (sb > 0) & (sb < b.line.length) & level
             if not near.any():
                 near = (d < END) & level
+            # (A footbridge meets another route only at its own ends: whatever it passes over in
+            # between is below it, as the map has it, however high the two are before the fit.)
+            for c, at in ((a, sa), (b, sb)):
+                if c.mode == "walk":
+                    near &= (at < END) | (at > c.line.length - END)
             if near.any():
                 touch.append((i, sa[near], j, sb[near], d[near]))
     return touch

@@ -14,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import shapely
 
 from terrain3.build import restrict, solve_window
 from terrain3.corridors import Unresolved, Lidar, misread
@@ -3520,6 +3521,1056 @@ class Seams(unittest.TestCase):
                 with self.subTest(site=name, y=float(y)):
                     self.assertEqual(len(za), len(zb))
                     self.assertLess(np.abs(za - zb).max(), 0.01)
+
+
+def overbridge(extra=(), lines=(), areas=(), tower=205.5, under=True):
+    """A footbridge (x = 30-70, at y = 50) over a street at x = 50 (north-south, at 200). Steps
+    on the land climb to a landing at `tower` at each end (x = 10-20 and 80-90 the steps, 20-30
+    and 70-80 the landings); LiDAR sees them, and the street and open ground at 200. Under the
+    footbridge LiDAR has the ground at 200 (as it would see under a deck: never to be read).
+    Not `under`: no street, but a path under it at x = 50 in a cutting at 194 (x = 48-52)."""
+    def z(x, y):
+        g = np.full_like(x, 200.0) if under else np.where(np.abs(x - 50) < 2, 194.0, 200.0)
+        band = (np.abs(y - 50) <= 1.4) & ((x < 30) | (x > 70))  # (ground LiDAR: the deck itself is not in it)
+        up = np.clip(np.minimum(x - 10, 90 - x) / 10, 0, 1) * (tower - 200)
+        return np.where(band, 200 + up, g)
+    ways = [("foot", {"highway": "footway"}, [(0, 50), (10, 50)]), ("stairs", {"highway": "steps", "incline": "up"}, [(10, 50), (20, 50)]),
+            ("landing", {"highway": "footway"}, [(20, 50), (30, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(30, 50), (70, 50)]),
+            ("landing2", {"highway": "footway"}, [(70, 50), (80, 50)]), ("stairs2", {"highway": "steps", "incline": "down"}, [(80, 50), (90, 50)]),
+            ("foot2", {"highway": "footway"}, [(90, 50), (100, 50)]), *extra]
+    ways.append(("street", {"highway": "residential"}, [(50, 0), (50, 100)]) if under else ("lane", {"highway": "footway"}, [(50, 0), (50, 100)]))
+    return town(z, ways, [("road", 0, [(46, 0), (54, 0), (54, 100), (46, 100)])] if under else [] + list(areas), lines)
+
+
+def tops(r, x, y=50.0):
+    """Every floor of the mesh over (x, y), lowest first."""
+    return floors(np.asarray(r.mesh.t, float), x + 0.013, y + 0.017)
+
+
+class Footbridges(unittest.TestCase):
+    """Footbridges are decks, as a street's bridge is (owner, 24 December): their heights from
+    the survey's edges on the deck and from where they meet the ground or a street at each end,
+    never LiDAR on or under them; what is below them is open (E1)."""
+    same = Classifiers.same
+
+    def walk(self, r):
+        return next(p for p in r.profiles if p.c.mode == "walk")
+
+    def test_a_footbridge_over_a_street_is_a_deck_with_the_street_free_under_it(self):
+        """Before, a footbridge lay on the land: over the street there was no deck at all."""
+        data = overbridge()
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertIn("OSM/deck", p.c.sources)
+        self.assertEqual(p.c.status, "")
+        # (Its ends from the landings the steps come up to, read past the deck: 205.5.)
+        self.assertLess(np.abs(p.running(np.array([0.0, p.c.line.length])) - 205.5).max(), 0.15)
+        for x in (35, 50, 65):
+            self.assertLess(min(abs(h - 205.5) for h in tops(r, x)), 0.15, x)
+        # (Over the street it is open: the street is there, at its own height.)
+        self.assertLess(min(abs(h - 200.0) for h in tops(r, 50.0, 30.0)), 0.1)
+        self.assertLess(min(abs(h - 200.0) for h in tops(r, 50.0)), 0.15)
+        self.assertEqual([c for c in judged(data, r, BOX)["problems"] if "OSM/street" in c.route], [])
+        self.assertIn(1, set(r.levels.values()))
+
+    def test_a_footbridge_reads_no_lidar_on_or_under_it(self):
+        import shapely
+        data = overbridge()
+        base = solve_window(copy.deepcopy(data), BOX, quiet)
+        self.assertIn("OSM/deck", self.walk(base).c.sources)
+        inner = shapely.box(32.5, 49.0, 67.5, 51.0)
+        for dz in (0.4, 3.0):
+            r = solve_window(raised(data, (31.0, 69.0, 48.6, 51.4), dz), BOX, quiet)
+            self.same(base, r)
+            self.assertEqual(mesh_in(base, inner), mesh_in(r, inner), dz)
+
+    def test_a_footbridge_ending_on_a_street_is_as_high_as_the_street_there(self):
+        """A footbridge from the landing (205.5) down onto a street on a bank at 203 (x = 70):
+        its end is the street's height, not the ground's beside it."""
+        data = overbridge(under=False)
+        data["ways"] = [w for w in data["ways"] if w["id"] not in ("OSM/landing2", "OSM/stairs2", "OSM/foot2")]
+        data["ways"].append({"id": "OSM/bank", "tags": {"highway": "residential"}, "pts": np.array([[70.0, 0], [70, 100]])})
+        y, x = np.mgrid[0:101, 0:101].astype(float)
+        data["lidar"]["z"] = np.where(x >= 66, 203.0, data["lidar"]["z"])
+        data["areas"].append({"kind": "road", "level": 0, "id": "area/bank", "rings": [np.array([[66.0, 0], [74, 0], [74, 100], [66, 100], [66, 0]])]})
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        s = p.c.locate(np.array([[70.0, 50.0]]))[0]
+        self.assertLess(abs(float(p.running(s)[0]) - 203.0), 0.15)
+        self.assertTrue(any(str(o[4]).startswith("end on") for o in p.c.seen))
+
+    def test_a_footbridge_follows_the_surveys_edges_on_its_deck(self):
+        """Charles Bridge (53_64): the survey's outline of the bridge (level 1) with its edges,
+        humped from 205 at its ends to 206 in its middle, over water (the survey's bridge
+        outline stands in for it). The deck follows the edges; it is open under it all."""
+        lines = [("transport edge", "16", 1, (30, y, 50, y, 205.0, 206.0)) for y in (45, 55)] + [("transport edge", "16", 1, (50, y, 70, y, 206.0, 205.0)) for y in (45, 55)]
+        data = town(lambda x, y: np.where((x > 30) & (x < 70), 195.0, 205.0),
+                    [("bank", {"highway": "footway"}, [(0, 50), (30, 50)]), ("bridge", {"highway": "pedestrian", "bridge": "yes", "layer": "1", "width": "10"}, [(30, 50), (70, 50)]),
+                     ("bank2", {"highway": "footway"}, [(70, 50), (100, 50)])],
+                    [("bridge", 1, BOXED(30, 70, 45, 55)), ("pavement", 1, BOXED(30, 70, 45, 55))], lines)
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertGreater(sum(o[4] == "deck edge" for o in p.c.seen), 10)
+        z = p.running(p.c.locate(np.array([[40.0, 50], [50, 50], [60, 50]]))[0])
+        self.assertLess(np.abs(z - [205.5, 206.0, 205.5]).max(), 0.15)
+        for x in (40, 50, 60):
+            h = tops(r, x)
+            self.assertLess(min(abs(v - z[1] if x == 50 else abs(v - 205.5)) for v in h), 0.2, x)
+            self.assertLess(h.min(), 200.0, x)  # (open under it: the water's bed)
+
+    def test_a_short_footbridge_over_a_stream_only_lies_on_the_land(self):
+        """A path at 200 crosses a ditch 1.5 m deep on a 6 m footbridge the survey has no deck
+        for, and nothing the map has passes under it: no deck (G2, 25 December); it lies on the
+        land, as it did, told (no fault)."""
+        data = town(lambda x, y: np.where((x > 46) & (x < 54), 198.5, 200.0),
+                    [("path", {"highway": "path"}, [(0, 50), (47, 50)]), ("plank", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(47, 50), (53, 50)]),
+                     ("path2", {"highway": "path"}, [(53, 50), (100, 50)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        v = r.status["OSM/plank"]
+        self.assertEqual((v["status"], v["kind"]), ("not drawn", "footpath"))
+        self.assertIn("lies on the land", v["why"])
+        self.assertEqual(r.unheighted, [])
+
+    def test_a_short_footbridge_over_a_path_is_a_deck(self):
+        """The same footbridge over a path in the ditch (at 194, 6 m under it): a deck, at the
+        path's height either side; open under it, where the path goes (E1), the path heighted."""
+        data = town(lambda x, y: np.where((x > 46) & (x < 54), 194.0, 200.0),
+                    [("path", {"highway": "path"}, [(0, 50), (47, 50)]), ("plank", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(47, 50), (53, 50)]),
+                     ("path2", {"highway": "path"}, [(53, 50), (100, 50)]), ("ditch", {"highway": "path"}, [(50, 0), (50, 100)]),
+                     ("street", {"highway": "residential"}, [(0, 90), (100, 90)])], [("road", 0, BOXED(0, 100, 86, 94))])
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertEqual(p.c.status, "")
+        self.assertLess(np.abs(p.running(p.c.s) - 200.0).max(), 0.1)
+        self.assertGreater(next(u for u in r.underdeck if u["deck"] == "walk/plank")["bridge m"], 0)
+        self.assertEqual(r.unheighted, [])
+
+    def test_steps_on_a_footbridge_may_be_as_steep_as_stairs(self):
+        """A footbridge whose steps are mapped on it too (bridge=yes): no gradient limit of a
+        ramp makes it fall back, and it clears the street under it."""
+        data = overbridge(tower=200.0)
+        for w in data["ways"]:
+            if w["id"] in ("OSM/stairs", "OSM/landing", "OSM/landing2", "OSM/stairs2"):
+                w["tags"] = {**w["tags"], "bridge": "yes", "layer": "1"}
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertEqual(p.c.status, "")
+        self.assertIn("OSM/stairs", p.c.sources)
+        s = p.c.locate(np.array([[50.0, 50.0]]))[0]
+        self.assertGreater(float(p.running(s)[0]), 200.0 + 4.2 + 0.8 - 0.05)
+
+    def test_a_footbridge_climbs_its_steps_as_steeply_as_stairs(self):
+        """Steps mapped on the footbridge climb 5 m in 10 m from the open ground at each end to
+        clear the street: half as steep again as a ramp may be, as stairs are. It meets the ground
+        at its ends and clears the street."""
+        bridge = {"bridge": "yes", "layer": "1"}
+        data = town(lambda x, y: np.full_like(x, 200.0),
+                    [("foot", {"highway": "footway"}, [(0, 50), (32, 50)]), ("stairs", {"highway": "steps", **bridge}, [(32, 50), (42, 50)]),
+                     ("deck", {"highway": "footway", **bridge}, [(42, 50), (58, 50)]), ("stairs2", {"highway": "steps", **bridge}, [(58, 50), (68, 50)]),
+                     ("foot2", {"highway": "footway"}, [(68, 50), (100, 50)]), ("street", {"highway": "residential"}, [(50, 0), (50, 100)])],
+                    [("road", 0, [(46, 0), (54, 0), (54, 100), (46, 100)])])
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertEqual(p.c.status, "")
+        s = p.c.locate(np.array([[32.0, 50.0], [50.0, 50.0], [68.0, 50.0]]))[0]
+        z = p.running(s)
+        self.assertGreater(float(z[1]), 200.0 + 4.2 + 0.8 - 0.05)
+        self.assertLess(np.abs(z[[0, 2]] - 200.0).max(), 0.3)
+
+    def test_a_footbridges_end_is_where_the_path_coming_up_to_it_arrives(self):
+        """A path ramps up to each end at 1 in 5 (the ground LiDAR sees, 2-6 m past the end):
+        the end is as high as that slope reaches at it, not the ground's middle height there."""
+        def z(x, y):
+            band = np.abs(y - 50) <= 1.4
+            return np.where(band & (x < 30), 200 + np.clip(x, 0, 30) / 5, np.where(band & (x > 70), 200 + np.clip(100 - x, 0, 30) / 5, 200.0))
+        data = town(z, [("foot", {"highway": "footway"}, [(0, 50), (30, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(30, 50), (70, 50)]),
+                        ("foot2", {"highway": "footway"}, [(70, 50), (100, 50)]), ("street", {"highway": "residential"}, [(50, 0), (50, 100)])],
+                    [("road", 0, [(46, 0), (54, 0), (54, 100), (46, 100)])])
+        r = solve_window(data, BOX, quiet)
+        ends = sorted((o[0], o[2]) for o in self.walk(r).c.seen if o[4] == "landing")
+        self.assertEqual(len(ends), 2)
+        for _, h in ends:
+            self.assertAlmostEqual(h, 206.0, delta=0.15)
+
+    def test_a_footbridge_crossing_a_bridge_at_its_own_layer_is_on_its_deck(self):
+        """A footway mapped across a road bridge at the bridge's own layer (a crossing on its
+        deck, between the sidewalks): it is on the deck, not a footbridge of its own, and asks no
+        room under it; the road is not pushed under it."""
+        lines = [("transport edge", "1", 1, (0, y, 100, y, 205.0)) for y in (46, 54)]
+        data = town(lambda x, y: np.full_like(x, 205.0),
+                    [("bridge", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(0, 50), (100, 50)]),
+                     ("across", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(50, 38), (50, 62)])],
+                    [("bridge", 1, BOXED(0, 100, 46, 54)), ("road", 1, BOXED(0, 100, 46, 54))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([c for c in r.crossings if "under walk" in c["what"]])
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        road = next(p for p in r.profiles if p.c.mode == "road")
+        self.assertLess(abs(float(road.running(road.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 205.0), 0.2)
+
+    def test_a_street_bridges_sidewalk_mapped_on_its_own_is_on_the_street_deck(self):
+        """A road bridge's sidewalk, mapped as a footway bridge of its own along it at its layer,
+        whose outer edge the survey has lower than the carriageway (a cornice): it is the
+        street's sidewalk, on the street's deck as before, not a footbridge of its own drawn from
+        that edge."""
+        lines = [("transport edge", "1", 1, (0, y, 100, y, 205.0)) for y in (46, 54)] + [("building edge", "2", 1, (0, 58, 100, 58, 204.0))]
+        data = town(lambda x, y: np.full_like(x, 205.0),
+                    [("bridge", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(0, 50), (100, 50)]),
+                     ("pavement", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(0, 56), (100, 56)])],
+                    [("bridge", 1, BOXED(0, 100, 42, 58)), ("road", 1, BOXED(0, 100, 46, 54))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        self.assertNotIn("OSM/pavement", r.status)
+
+    def test_a_tram_bridges_sidewalk_mapped_on_its_own_is_on_its_deck(self):
+        """A tram bridge's sidewalk, mapped as a footway bridge of its own along it at its layer:
+        on the tram bridge's deck as before, not a footbridge of its own."""
+        data = town(lambda x, y: np.full_like(x, 205.0),
+                    [("tram", {"railway": "tram", "bridge": "yes", "layer": "1"}, [(0, 50), (100, 50)]),
+                     ("pavement", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(0, 54), (100, 54)])],
+                    [("bridge", 1, BOXED(0, 100, 46, 56))], [("transport edge", "1", 1, (0, y, 100, y, 205.0)) for y in (46, 56)])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+
+    def test_a_footbridge_nothing_gives_a_height_is_not_drawn_and_told_not_a_fault(self):
+        """A footbridge between two buildings (a skywalk): no edge on it, and neither end on open
+        ground or a street: not drawn, told with its metres, no fault (it lies on the land)."""
+        from terrain3_compare import area
+        data = town(lambda x, y: np.full_like(x, 200.0), [("sky", {"highway": "footway", "bridge": "yes", "layer": "2"}, [(30, 50), (70, 50)])],
+                    [("building", 0, BOXED(10, 32, 30, 70)), ("building", 0, BOXED(68, 90, 30, 70))])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        v = r.status["OSM/sky"]
+        self.assertEqual((v["status"], v["kind"]), ("not drawn", "footpath"))
+        self.assertIn("not drawn", r.ledger["OSM/sky"])
+        rep = area.report(data, BOX, r, judged(data, r, BOX), [])
+        self.assertEqual(rep["clusters"].get("footpath", 0), 0)
+
+    def test_another_decks_edges_beside_a_footbridge_are_not_its_own(self):
+        """A road deck at 203 runs beside a footbridge (y = 52-60) that the survey has no deck
+        for: its edges are not the footbridge's; the footbridge is as high as its landings."""
+        lines = [("transport edge", "1", 1, (30, y, 70, y, 203.0)) for y in (52, 60)]
+        data = overbridge(under=False, tower=200.0)
+        data["areas"].append({"kind": "road", "level": 1, "id": "area/deck", "rings": [np.array([*BOXED(30, 70, 52, 60), (30, 52)], float)]})
+        data["lines"] += [{"sort": o, "id": f"edge/b{n}", "kind": k, "level": v, "pts": line(*q, step=2.0)} for n, (k, o, v, q) in enumerate(lines)]
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertFalse([o for o in p.c.seen if o[4] == "deck edge"])
+        self.assertLess(np.abs(p.running(p.c.s) - 200.0).max(), 0.15)
+
+    def test_a_footbridge_under_another_bridge_reads_none_of_its_edges(self):
+        """A stepped footbridge over a stream and its towpath (y = 50, x = 42-58) passes under a railway viaduct along
+        it, whose deck the survey has at 208 (the viaduct's surface carries the footbridge's whole
+        length): from the banks at 200 and 201 it could climb to none of those edges, even as
+        steeply as stairs; it runs between its banks."""
+        lines = [("transport edge", "1", 1, (41, y, 59, y, 208.0)) for y in (47, 53)]
+        data = town(lambda x, y: np.where((x > 42) & (x < 58), 197.0, np.where(x < 50, 200.0, 201.0)),
+                    [("bank", {"highway": "footway"}, [(0, 50), (42, 50)]), ("bridge", {"highway": "steps", "bridge": "yes", "layer": "1"}, [(42, 50), (58, 50)]),
+                     ("bank2", {"highway": "footway"}, [(58, 50), (100, 50)]), ("towpath", {"highway": "path"}, [(50, 0), (50, 100)])],
+                    [("bridge", 2, BOXED(41, 59, 47, 53))], lines)
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertFalse([o for o in p.c.seen if o[4] == "deck edge"])
+        self.assertLess(float(p.running(p.c.s).max()), 201.3)
+
+    def test_a_way_going_on_from_a_footbridges_end_is_not_below_it(self):
+        """A footbridge the survey has edges for, from a bank into a building, the survey's bridge
+        outline a metre past each end: the paths going on from its ends are where it ends, not
+        ways under its deck that nothing gives a height (told as kept solid under it, a fault)."""
+        lines = [("transport edge", "16", 1, (30, y, 70, y, 205.0, 206.0)) for y in (48, 52)]
+        data = town(lambda x, y: np.where((x > 30) & (x < 70), 195.0, 205.0),
+                    [("bank", {"highway": "footway"}, [(0, 50), (28.5, 50)]), ("link", {"highway": "footway"}, [(28.5, 50), (30, 50)]),
+                     ("bridge", {"highway": "footway", "bridge": "yes", "layer": "1", "width": "4"}, [(30, 50), (70, 50)]),
+                     ("hall", {"highway": "footway"}, [(70, 50), (71.5, 50), (100, 50)])],
+                    [("bridge", 1, BOXED(29, 71, 48, 52)), ("building", 0, BOXED(70, 100, 40, 60))], lines)
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertGreater(sum(o[4] == "deck edge" for o in p.c.seen), 5)
+        self.assertFalse([u for u in r.unheighted if u["way"] in ("OSM/link", "OSM/hall")])
+
+    def test_steps_going_down_off_a_footbridges_side_are_not_below_it(self):
+        """Steps leave the footbridge from its side, half-way along, down to the bank (as stairs
+        come down off a bridge to an island): joined to it there, not a way under its deck that
+        nothing gives a height (told as kept solid under it, a fault)."""
+        lines = [("transport edge", "16", 1, (20, y, 80, y, 205.0)) for y in (48, 52)]
+        data = town(lambda x, y: np.where((x > 20) & (x < 80), 195.0, 205.0),
+                    [("bank", {"highway": "footway"}, [(0, 50), (20, 50)]), ("bridge", {"highway": "footway", "bridge": "yes", "layer": "2", "width": "4"}, [(20, 50), (80, 50)]),
+                     ("bank2", {"highway": "footway"}, [(80, 50), (100, 50)]),
+                     ("top", {"highway": "footway", "layer": "1"}, [(50, 50), (50, 53)]), ("down", {"highway": "steps"}, [(50, 53), (50, 75)])],
+                    [("bridge", 1, BOXED(20, 80, 48, 52))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertGreater(sum(o[4] == "deck edge" for o in self.walk(r).c.seen), 5)
+        self.assertFalse([u for u in r.unheighted if u["way"] == "OSM/top"])
+
+    def test_a_footbridge_ending_on_another_bridge_takes_no_landing_there(self):
+        """A short footbridge branching off a long one (a skywalk between two buildings, which
+        nothing gives a height): its end there is on that bridge, not on the ground under it; with
+        one end only it is not drawn, and told."""
+        data = town(lambda x, y: np.full_like(x, 200.0), [("sky", {"highway": "footway", "bridge": "yes", "layer": "2"}, [(20, 50), (80, 50)]),
+                                                           ("stub", {"highway": "footway", "bridge": "yes", "layer": "2"}, [(50, 50), (50, 30)]),
+                                                           ("path", {"highway": "footway"}, [(50, 30), (50, 10)])],
+                    [("building", 0, BOXED(5, 22, 40, 60)), ("building", 0, BOXED(78, 95, 40, 60))])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        self.assertEqual(r.status["OSM/stub"]["status"], "not drawn")
+
+    def test_a_footbridge_that_falls_back_is_a_footpath_fault(self):
+        from terrain3.build import status
+        from terrain3.corridors import Corridor
+        import shapely
+        c = Corridor("OSM/w1", "walk", shapely.LineString([(0, 0), (10, 0)]), ["OSM/w1"], status="fallback", why="x")
+        self.assertEqual(status([c], [], {}, shapely.box(-5, -5, 15, 5))["OSM/w1"]["kind"], "footpath")
+
+
+def plank(z=lambda x, y: np.full_like(x, 200.0), deck=None, extra=(), areas=(), lines=(), rails=(), on=((0, 50), (30, 50), (70, 50), (100, 50)), cut=True):
+    """A footbridge from (30, 50) to (70, 50) at layer 1 (tags `deck`), a path going on from each
+    end. Under it (`cut`) a path north-south at x = 50 in a cutting 4 m below the ground LiDAR
+    has (x = 47-53); otherwise nothing under it unless `extra` puts it there."""
+    a, b, c, d = on
+    lane = [("lane", {"highway": "footway"}, [(50, 0), (50, 100)])] if cut else []
+    ground = (lambda x, y: np.where(np.abs(x - 50) < 3, z(x, y) - 4.0, z(x, y))) if cut else z
+    return town(ground, [("path", {"highway": "footway"}, [a, b]), ("deck", deck or {"highway": "footway", "bridge": "yes", "layer": "1"}, [b, c]),
+                         ("path2", {"highway": "footway"}, [c, d]), *lane, *extra], areas, lines, rails)
+
+
+def viaduct(top):
+    """A path's footbridge, north-south (x = 50, y = 30-70, at the ground's 200), under a railway on
+    an embankment, east-west at y = 50, its surveyed axis at `top`, the map's way at layer 0."""
+    data = plank(lambda x, y: np.where(np.abs(y - 50) < 4, top, 200.0), on=((50, 0), (50, 30), (50, 70), (50, 100)), cut=False,
+                 extra=[("line", {"railway": "rail"}, [(0, 50), (100, 50)])], rails=[{"id": "DI/line", "mode": "rail", "pts": line(0, 50, 100, 50, top)}])
+    return data
+
+
+class FootbridgeChecks(unittest.TestCase):
+    """The second round of footbridges as decks (gate of 25 December): where each end lands, by the
+    survey first; a footbridge its heights put too low over what it crosses, or too close under
+    what crosses over it, is not drawn and told; and the rules the first round's tests left
+    unpinned."""
+
+    def walk(self, r):
+        return next((p for p in r.profiles if p.c.mode == "walk"), None)
+
+    def ends(self, r):
+        return sorted((round(o[0], 1), o[2], o[4]) for o in self.walk(r).c.seen if o[4] != "deck edge")
+
+    # -- landings --
+
+    def test_a_footbridge_lands_where_the_survey_has_the_ground_past_its_end(self):
+        """The survey's path edges 1 m higher than LiDAR's ground past each end: the survey wins
+        on open level-0 ground where it has a line (owner, 22 December), so the ends are there."""
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 201.0)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        r = solve_window(plank(lines=lines), BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual([w for *_, w in e], ["survey landing"] * 2)
+        for _, h, _ in e:
+            self.assertAlmostEqual(h, 201.0, delta=0.05)
+        self.assertLess(np.abs(self.walk(r).running(np.array([0.0, 20.0, 40.0])) - 201.0).max(), 0.15)
+
+    def test_the_survey_where_it_lands_is_the_nearest_past_the_end(self):
+        """The survey has the path at 201 at the end and 3-6 m past it a kerb 2 m lower (a street
+        beyond): the landing is the path's, the nearest counting most, nothing past ASHORE."""
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 201.0)) for y in (48.5, 51.5) for x0, x1 in ((27.5, 30), (70, 72.5))]
+        lines += [("transport edge", "1", 0, (x0, y, x1, y, 199.0)) for y in (48.5, 51.5) for x0, x1 in ((20, 26.5), (73.5, 80))]
+        r = solve_window(plank(lines=lines), BOX, quiet)
+        for _, h, w in self.ends(r):
+            self.assertEqual(w, "survey landing")
+            self.assertAlmostEqual(h, 201.0, delta=0.05)
+
+    def test_a_deck_edge_recorded_at_the_ground_level_is_no_landing(self):
+        """The survey has lines at 203 on the ground's level inside a raised surface it has beside
+        the west end (a deck's edge recorded at level 0): not where the footbridge lands; the path
+        going north-west from that end lands it on the open ground LiDAR sees, at 200."""
+        lines = [("transport edge", "2", 0, (25, 48, 28.6, 48, 203.0))]
+        data = plank(lines=lines, areas=[("pavement", 1, BOXED(20, 29, 44, 50.5))], on=((20, 60), (30, 50), (70, 50), (100, 50)))
+        r = solve_window(data, BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[0][2], "landing")
+        self.assertAlmostEqual(e[0][1], 200.0, delta=0.1)
+
+    def test_the_lidar_landing_starts_past_the_deck(self):
+        """Only where the survey has no line: LiDAR from LANDING[0] past the end; what it sees in
+        the first 2 m (the abutment, a metre up) is not the ground the footbridge comes down onto."""
+        def z(x, y):
+            g = np.full_like(x, 200.0)
+            return np.where((np.abs(y - 50) < 3) & (((x > 28.5) & (x < 30)) | ((x > 70) & (x < 71.5))), 201.0, g)
+        r = solve_window(plank(z), BOX, quiet)
+        for _, h, w in self.ends(r):
+            self.assertEqual(w, "landing")
+            self.assertAlmostEqual(h, 200.0, delta=0.15)
+
+    def test_a_walls_smear_past_the_end_is_not_read_as_its_landing(self):
+        """5.5 m past each end a wall drops 5 m: LiDAR there is the wall's smear, not ground."""
+        r = solve_window(plank(lambda x, y: np.where((x < 24.5) | (x > 75.5), 195.0, 200.0)), BOX, quiet)
+        for _, h, _ in self.ends(r):
+            self.assertAlmostEqual(h, 200.0, delta=0.15)
+
+    def test_a_landing_read_up_a_steep_bank_is_no_steeper_than_steps(self):
+        """The ground past each end climbs 1 in 1 away from it: the line read back to the end is
+        no steeper than steps (STEPS), not the bank's slope carried down to the end."""
+        rise = lambda x: np.clip(np.maximum(28 - x, x - 72), 0, None)
+        r = solve_window(plank(lambda x, y: 200.0 + rise(x)), BOX, quiet)
+        from terrain3.corridors import STEPS
+        expect = np.median([200.0 + (q - 2) - STEPS * q for q in range(2, 7)])
+        for _, h, _ in self.ends(r):
+            self.assertAlmostEqual(h, expect, delta=0.15)
+
+    def test_a_footbridge_ending_on_a_street_bridge_is_as_high_as_its_deck(self):
+        """A footbridge from a landing at 205.5 onto a street bridge (the survey's deck, its edges
+        at 205.5; LiDAR has the ground under it at 200): its end there is the street's deck, from
+        what the street is solved from, never LiDAR under the deck."""
+        data = overbridge(under=False)
+        data["ways"] = [w for w in data["ways"] if w["id"] not in ("OSM/landing2", "OSM/stairs2", "OSM/foot2")]
+        data["ways"].append({"id": "OSM/viaduct", "tags": {"highway": "residential", "bridge": "yes", "layer": "1"}, "pts": np.array([[70.0, 0], [70, 100]])})
+        data["areas"] += [{"kind": k, "level": 1, "id": f"area/v{k}", "rings": [np.array([*BOXED(66, 74, 0, 100), (66, 0)], float)]} for k in ("road", "bridge")]
+        data["lines"] += [{"sort": "1", "id": f"edge/v{x}", "kind": "transport edge", "level": 1, "pts": line(x, 0, x, 100, 205.5, step=2.0)} for x in (66, 74)]
+        r = solve_window(data, BOX, quiet)
+        e = self.ends(r)
+        self.assertTrue(e[-1][2].startswith("end on"), e)
+        self.assertAlmostEqual(e[-1][1], 205.5, delta=0.15)
+
+    def test_a_footbridge_ending_on_another_surveyed_deck_takes_that_decks_height(self):
+        """Its east end is on a raised surface the survey has (a station's deck, its edges at 204),
+        not its own: the end is as high as that deck's edges there, and it is drawn."""
+        lines = [("transport edge", "16", 1, (70, 44, 70, 56, 204.0))]
+        data = plank(lambda x, y: np.where(x < 70, 204.0, 200.0), lines=lines, areas=[("pavement", 1, BOXED(70, 90, 44, 56))], on=((0, 50), (30, 50), (70.3, 50), (90, 50)))
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        e = self.ends(r)
+        self.assertEqual(e[-1][2], "end on a deck")
+        self.assertAlmostEqual(e[-1][1], 204.0, delta=0.05)
+
+    def test_the_survey_is_read_before_lidar_where_both_have_the_ground(self):
+        """Survey 1 m under LiDAR at one end, LiDAR alone at the other: one survey landing, one
+        LiDAR landing, each as its source has it."""
+        lines = [("transport edge", "2", 0, (20, y, 30, y, 199.0)) for y in (48.5, 51.5)]
+        r = solve_window(plank(lines=lines), BOX, quiet)
+        self.assertEqual([(w, round(h)) for _, h, w in self.ends(r)], [("survey landing", 199), ("landing", 200)])
+
+    def test_the_survey_landing_counts_the_nearest_most(self):
+        """Past the west end the survey has the path at 201 0.2 and 1 m out, and a kerb at 199
+        1.8 to 3 m out (more points, further): the nearest count most, so the landing is 201."""
+        data = plank()
+        data["lines"] += [{"sort": o, "id": f"edge/n{n}{y}", "kind": "transport edge", "level": 0, "pts": np.array([[x, y, z] for x in xs], float)}
+                          for n, (o, z, xs) in enumerate((("2", 201.0, (29.8, 29.0)), ("1", 199.0, (28.2, 27.6, 27.0)))) for y in (48.5, 51.5)]
+        r = solve_window(data, BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[0][2], "survey landing")
+        self.assertAlmostEqual(e[0][1], 201.0, delta=0.05)
+
+    def test_the_survey_landing_reads_no_further_than_ashore(self):
+        """Past the west end the survey has the path at 201 2 and 3 m out, and a kerb at 199 from
+        3.2 to 6 m out: only what is within ASHORE (3 m) is where it lands, 201."""
+        data = plank()
+        data["lines"] += [{"sort": o, "id": f"edge/a{n}{y}", "kind": "transport edge", "level": 0, "pts": np.array([[x, y, z] for x in xs], float)}
+                          for n, (o, z, xs) in enumerate((("2", 201.0, (28.0, 27.0)), ("1", 199.0, (26.8, 25.8, 24.8, 24.0)))) for y in (48.5, 51.5)]
+        r = solve_window(data, BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[0][2], "survey landing")
+        self.assertAlmostEqual(e[0][1], 201.0, delta=0.05)
+
+    def test_a_footbridge_with_one_end_and_no_deck_edges_is_not_drawn(self):
+        """Its east end goes into a building (nothing read there): one end landed, no edge on its
+        deck. Not drawn, told."""
+        r = solve_window(plank(areas=[("building", 0, BOXED(70, 100, 30, 70))]), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("one end", r.status["OSM/deck"]["why"])
+
+    def test_a_footbridge_over_a_path_nothing_gives_a_height_beside_is_not_drawn(self):
+        """A path passes under it between two buildings that come up to the deck on both sides
+        (nothing read beside the deck, and no survey): how much room it has is not known. Not
+        drawn, told; not a way kept solid under a deck."""
+        houses = [("building", 0, BOXED(40, 60, 30, 48.6)), ("building", 0, BOXED(40, 60, 51.4, 70))]
+        r = solve_window(plank(areas=houses, extra=[("under", {"highway": "footway"}, [(50, 0), (50, 100)])], cut=False), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("nothing gives a height", r.status["OSM/deck"]["why"])
+        self.assertEqual(r.unheighted, [])
+
+    # -- too low over, too close under --
+
+    def test_a_footbridge_too_low_over_a_street_is_not_drawn_and_the_street_is_left_alone(self):
+        """Landings 3 m over the street it crosses, which needs 4.2 m free and the deck 0.8 m: the
+        records contradict a deck there. Not drawn, told (no fault), the street not pushed down."""
+        data = overbridge(tower=203.0)
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        v = r.status["OSM/deck"]
+        self.assertEqual((v["status"], v["kind"]), ("not drawn", "footpath"))
+        self.assertIn("m over OSM/street", v["why"])
+        st = next(p for p in r.profiles if "OSM/street" in p.c.sources)
+        self.assertLess(abs(float(st.running(st.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 200.0), 0.1)
+
+    def test_a_footbridge_level_with_the_streets_it_crosses_is_not_drawn(self):
+        """A footbridge mapped across streets at their own height (a forecourt deck they share,
+        13_73): not over them; not drawn as a deck of its own."""
+        r = solve_window(overbridge(tower=200.0), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertEqual(r.status["OSM/deck"]["status"], "not drawn")
+
+    def test_a_footbridge_with_room_under_a_railway_viaduct_is_drawn_and_the_railway_is_over_it(self):
+        """A path's footbridge (at 200) passes under a railway on an embankment the map has at
+        layer 0 (its axis at 206): room enough under the railway; the footbridge is drawn, and the
+        railway, solved 6 m over the deck, is not told as kept solid under it."""
+        r = solve_window(viaduct(206.0), BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        self.assertFalse([u for u in r.unheighted if "rail" in u["way"] or u["way"].startswith("DI/")], r.unheighted)
+
+    def test_a_footbridge_too_close_under_a_railway_is_not_drawn(self):
+        """The same railway 2.5 m over the footbridge, which needs 2.2 m free and 0.9 m of the
+        railway's structure: not drawn, and told."""
+        r = solve_window(viaduct(202.5), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("m under", r.status["OSM/deck"]["why"])
+
+    def test_a_footbridge_too_low_over_a_path_under_it_is_not_drawn(self):
+        """A path crosses under it with the ground past the deck 1 m under the deck: no walker's
+        room (2.2 m and the deck's 0.8 m). Not drawn, and nothing kept solid under it is told."""
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 201.0)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        r = solve_window(plank(lines=lines, extra=[("under", {"highway": "path"}, [(50, 0), (50, 100)])], cut=False), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("m over OSM/under", r.status["OSM/deck"]["why"])
+        self.assertEqual(r.unheighted, [])
+
+    def test_a_footbridge_high_over_a_path_under_it_is_drawn_and_the_path_has_its_height(self):
+        """The same path under it, with the landings 5.5 m up (the survey's): drawn; the path under
+        it has its height from the ground past the deck, nothing kept solid."""
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 205.5)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        r = solve_window(plank(lines=lines, extra=[("under", {"highway": "path"}, [(50, 0), (50, 100)])], cut=False), BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        self.assertEqual(r.unheighted, [])
+
+    def test_two_footbridges_crossing_without_room_between_are_not_drawn(self):
+        """Two footbridges cross each other 2 m apart in height (28_43): neither is a storey over
+        the other (2.2 m free and 0.8 m of deck); neither is drawn, both told, no fallback."""
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 201.0)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        lines += [("transport edge", "2", 0, (x, y0, x, y1, 203.0)) for x in (48.5, 51.5) for y0, y1 in ((20, 30), (70, 80))]
+        extra = [("up", {"highway": "footway"}, [(50, 0), (50, 30)]), ("over", {"highway": "footway", "bridge": "yes", "layer": "2"}, [(50, 30), (50, 70)]),
+                 ("up2", {"highway": "footway"}, [(50, 70), (50, 100)])]
+        r = solve_window(plank(lines=lines, extra=extra, cut=False), BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        self.assertEqual({r.status[k]["status"] for k in ("OSM/deck", "OSM/over")}, {"not drawn"})
+
+    def test_a_footbridge_whose_ends_it_could_not_climb_between_is_not_drawn(self):
+        """Its ends 6 m apart in height over 15 m, no steps on it: steeper than a ramp may be
+        (RAMP) by more than SAME; one end is not where it is. Not drawn, and told."""
+        lines = [("transport edge", "2", 0, (20, y, 30, y, 200.0)) for y in (48.5, 51.5)] + [("transport edge", "2", 0, (45, y, 55, y, 206.0)) for y in (48.5, 51.5)]
+        r = solve_window(plank(lines=lines, on=((0, 50), (30, 50), (45, 50), (100, 50))), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("apart in height", r.status["OSM/deck"]["why"])
+
+    def test_a_footbridge_with_steps_on_it_may_climb_from_its_ends_to_clear_a_street(self):
+        """Its steps let it climb from its ends at 200 as stairs do (STEPS): enough over the
+        street at its middle, so it is drawn; without steps the same footbridge is not."""
+        def data(steps):
+            t = {"highway": "steps" if steps else "footway", "bridge": "yes", "layer": "1"}
+            return town(lambda x, y: np.full_like(x, 200.0),
+                        [("foot", {"highway": "footway"}, [(0, 50), (32, 50)]), ("stairs", t, [(32, 50), (42, 50)]),
+                         ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(42, 50), (58, 50)]), ("stairs2", t, [(58, 50), (68, 50)]),
+                         ("foot2", {"highway": "footway"}, [(68, 50), (100, 50)]), ("street", {"highway": "residential"}, [(50, 0), (50, 100)])],
+                        [("road", 0, [(46, 0), (54, 0), (54, 100), (46, 100)])])
+        self.assertIsNotNone(self.walk(solve_window(data(True), BOX, quiet)))
+        self.assertIsNone(self.walk(solve_window(data(False), BOX, quiet)))
+
+    def test_a_path_the_footbridge_branches_off_at_its_end_is_not_under_it(self):
+        """A path runs north-south through the footbridge's east end (the footbridge leaves it
+        there, 18_57), along a rough bank where LiDAR has no open ground: it meets the deck at
+        its end, crossing it nowhere between; not a way under the deck that nothing gives a
+        height (told as kept solid under it, a fault)."""
+        z = lambda x, y: np.where((x > 68.6) & (x < 70.5) & (np.abs(y - 50) > 1.5), 200.0 + 3.0 * ((np.round(x) + np.round(y)) % 2), 200.0)
+        r = solve_window(plank(z, extra=[("by", {"highway": "footway"}, [(69.5, 0), (69.5, 100)])]), BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        self.assertFalse([u for u in r.unheighted if u["way"] == "OSM/by"])
+
+    def test_a_path_through_its_end_that_also_crosses_it_is_under_it(self):
+        """A path passes the footbridge's east end (0.4 m off it), turns back and crosses under
+        it 3.5 m from that end, in a cutting 4 m deep: it crosses the deck between its ends, so
+        it is a way under it, and the deck is open over it (E1) as over the lane at x = 50."""
+        leg = shapely.LineString([(68, 53), (64, 45), (45, 30)])
+        def z(x, y):
+            d = shapely.distance(leg, shapely.points(np.c_[np.ravel(x), np.ravel(y)])).reshape(np.shape(x))
+            return np.where(d < 2.5, 196.0, 200.0)
+        r = solve_window(plank(z, extra=[("vee", {"highway": "footway"}, [(70.4, 100), (70.4, 50), (68, 53), (64, 45), (45, 30)]),
+                                         ("street", {"highway": "residential"}, [(0, 90), (100, 90)])], areas=[("road", 0, BOXED(0, 100, 86, 94))]), BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        self.assertGreater(next(u for u in r.underdeck if u["deck"] == "walk/deck")["bridge m"], 6.0)
+
+    def test_a_boardwalk_is_no_footbridge(self):
+        """Planks on the ground (bridge=boardwalk), at layer 0, with a path crossing them at their
+        level: no deck, no corridor; it lies on the land."""
+        r = solve_window(plank(deck={"highway": "footway", "bridge": "boardwalk"}), BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        self.assertNotIn("OSM/deck", r.status)
+
+    # -- the rules the first round left unpinned --
+
+    def test_a_footway_area_on_a_bridge_is_no_footbridge(self):
+        """A pedestrian area (area=yes) mapped on a bridge: an outline, not a way to build a deck along."""
+        data = plank(extra=[("plaza", {"highway": "pedestrian", "area": "yes", "bridge": "yes", "layer": "1"}, [(20, 20), (40, 20), (40, 40), (20, 40), (20, 20)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if "OSM/plaza" in p.c.sources])
+        self.assertNotIn("OSM/plaza", r.status)
+
+    def test_a_footbridge_shorter_than_join_is_none(self):
+        """A footbridge way 0.4 m long: shorter than JOIN, a fold in the map, not a deck."""
+        data = plank(extra=[("crumb", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(20, 20), (20.4, 20)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if "OSM/crumb" in p.c.sources])
+        self.assertNotIn("OSM/crumb", r.status)
+
+    def test_a_footbridge_chain_is_at_its_highest_layer(self):
+        """A sidewalk along a street bridge at layer 2, mapped as two footway bridges, one at layer
+        1 and one at 2: one chain at layer 2, the street's, so it is the street's sidewalk."""
+        lines = [("transport edge", "1", 2, (0, y, 100, y, 205.0)) for y in (46, 54)]
+        data = town(lambda x, y: np.full_like(x, 205.0),
+                    [("bridge", {"highway": "residential", "bridge": "yes", "layer": "2"}, [(0, 50), (100, 50)]),
+                     ("pave1", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(0, 56), (30, 56)]),
+                     ("pave2", {"highway": "footway", "bridge": "yes", "layer": "2"}, [(30, 56), (100, 56)])],
+                    [("bridge", 2, BOXED(0, 100, 42, 58)), ("road", 2, BOXED(0, 100, 46, 54))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+        self.assertFalse([k for k in r.status if "pave" in k])  # (not a footbridge at all: no status)
+
+    def test_a_footbridge_leaving_a_street_bridge_across_it_is_no_sidewalk(self):
+        """A footbridge at the street bridge's layer leaves it nearly at right angles (7 degrees
+        off), more than half of it within the street's sheet (a path passes under it): it does
+        not run along the street (BESIDE), so it is no sidewalk."""
+        lines = [("transport edge", "1", 1, (0, y, 100, y, 205.5)) for y in (46, 54)]
+        data = town(lambda x, y: np.where(np.abs(y - 60) < 2, 199.0, np.where(y > 54, 205.5, 200.0)),
+                    [("bridge", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(0, 50), (100, 50)]),
+                     ("arm", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(50, 50), (52, 66)]), ("on", {"highway": "footway"}, [(52, 66), (52, 100)]),
+                     ("lane", {"highway": "footway"}, [(0, 60), (100, 60)])],
+                    [("bridge", 1, BOXED(0, 100, 46, 54)), ("road", 1, BOXED(0, 100, 46, 54))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertTrue([p for p in r.profiles if p.c.mode == "walk"])
+
+    def test_a_footbridge_along_a_street_bridge_for_most_of_it_is_its_sidewalk(self):
+        """A footway bridge runs along a street bridge for 70 % of its length, then goes on past
+        the bridge's end: more than ALONG_DECK of it is the street's sidewalk, so it is that."""
+        lines = [("transport edge", "1", 1, (0, y, 70, y, 205.0)) for y in (46, 54)]
+        data = town(lambda x, y: np.where(x < 70, 205.0, 205.0),
+                    [("bridge", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(0, 50), (70, 50)]), ("road", {"highway": "residential"}, [(70, 50), (100, 50)]),
+                     ("pavement", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(10, 56), (80, 56)])],
+                    [("bridge", 1, BOXED(0, 70, 42, 58)), ("road", 1, BOXED(0, 70, 46, 54))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertFalse([p for p in r.profiles if p.c.mode == "walk"])
+
+    def test_a_footbridge_over_a_street_bridge_along_it_is_no_sidewalk(self):
+        """A footbridge at layer 2 runs along a street bridge at layer 1 (a gallery over it): not at
+        the street's layer, so not its sidewalk; a footbridge of its own."""
+        lines = [("transport edge", "1", 1, (0, y, 100, y, 205.0)) for y in (46, 54)]
+        data = town(lambda x, y: np.where(np.abs(y - 56) < 6, 210.0, 205.0),
+                    [("bridge", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(0, 50), (100, 50)]),
+                     ("gallery", {"highway": "footway", "bridge": "yes", "layer": "2"}, [(20, 56), (80, 56)]),
+                     ("g1", {"highway": "footway"}, [(0, 56), (20, 56)]), ("g2", {"highway": "footway"}, [(80, 56), (100, 56)])],
+                    [("bridge", 1, BOXED(0, 100, 46, 54)), ("road", 1, BOXED(0, 100, 46, 54))], lines)
+        r = solve_window(data, BOX, quiet)
+        self.assertNotEqual(r.status.get("OSM/gallery", {}).get("why", ""), "lies on the land; no profile of its own")
+        self.assertNotEqual(r.ledger.get("OSM/gallery"), "lies on the land; no profile of its own")
+
+    def test_a_footbridges_own_deck_edges_are_on_its_own_rim_only(self):
+        """A footbridge on its own surveyed deck (edges at 205.5) beside another deck whose edge is
+        3 m away at 204.6: only its own rim's edges are its deck's."""
+        lines = [("transport edge", "16", 1, (30, y, 70, y, 205.5)) for y in (48, 52)] + [("transport edge", "1", 1, (30, 55, 70, 55, 204.6))]
+        data = overbridge(under=False)
+        data["areas"] += [{"kind": k, "level": 1, "id": f"area/x{n}", "rings": [np.array([*p, p[0]], float)]} for n, (k, p) in enumerate((("bridge", BOXED(30, 70, 48, 52)), ("road", BOXED(30, 70, 55, 62))))]
+        data["lines"] += [{"sort": o, "id": f"edge/x{n}", "kind": k, "level": v, "pts": line(*q, step=2.0)} for n, (k, o, v, q) in enumerate(lines)]
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertTrue(all(abs(o[2] - 205.5) < 0.01 for o in p.c.seen if o[4] == "deck edge"))
+        self.assertLess(np.abs(p.running(p.c.s) - 205.5).max(), 0.15)
+
+    def test_the_grounds_lines_on_a_footbridges_rim_are_not_its_deck(self):
+        """Its own surveyed deck has its edges at 205.5 near its ends; mid-span the rim's lines are
+        on the ground's level at 204.8 (the foot of the parapet, or a deck's edge recorded at level
+        0): those are not the deck's edges."""
+        lines = [("transport edge", "16", 1, (x0, y, x1, y, 205.5)) for y in (48, 52) for x0, x1 in ((30, 38), (62, 70))]
+        lines += [("transport edge", "16", 0, (42, y, 58, y, 204.8)) for y in (48, 52)]
+        data = overbridge(under=False)
+        data["areas"].append({"kind": "bridge", "level": 1, "id": "area/own", "rings": [np.array([*BOXED(30, 70, 48, 52), (30, 48)], float)]})
+        data["lines"] += [{"sort": o, "id": f"edge/x{n}", "kind": k, "level": v, "pts": line(*q, step=2.0)} for n, (k, o, v, q) in enumerate(lines)]
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertLess(abs(float(p.running(p.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 205.5), 0.15)
+
+    def test_another_decks_edges_on_its_rim_off_its_way_are_dropped(self):
+        """On its own deck's rim lie its edges at 205.5 and, along the middle, a lower deck's at
+        203.5 (one outline for both): of all of them, those on one way from end to end."""
+        lines = [("transport edge", "16", 1, (30, y, 70, y, 205.5)) for y in (48, 52)] + [("transport edge", "16", 1, (40, y, 60, y, 203.5)) for y in (48, 52)]
+        data = overbridge(under=False)
+        data["areas"].append({"kind": "bridge", "level": 1, "id": "area/own", "rings": [np.array([*BOXED(30, 70, 48, 52), (30, 48)], float)]})
+        data["lines"] += [{"sort": o, "id": f"edge/x{n}", "kind": k, "level": v, "pts": line(*q, step=2.0)} for n, (k, o, v, q) in enumerate(lines)]
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertFalse([o for o in p.c.seen if o[4] == "deck edge" and o[2] < 204])
+        self.assertLess(abs(float(p.running(p.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 205.5), 0.15)
+
+    def test_a_long_footbridges_own_deck_carries_deck_run_of_it(self):
+        """A 60 m footbridge whose surveyed deck (edges at 206.5) carries 26 m of its middle: more
+        than DECK_RUN, though less than half of it, so that is its own deck."""
+        lines = [("transport edge", "16", 1, (37, y, 63, y, 206.5)) for y in (48, 52)]
+        data = town(lambda x, y: np.full_like(x, 205.5),
+                    [("path", {"highway": "footway"}, [(0, 50), (20, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(20, 50), (80, 50)]),
+                     ("path2", {"highway": "footway"}, [(80, 50), (100, 50)])], [("bridge", 1, BOXED(37, 63, 48, 52))], lines)
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertGreater(sum(o[4] == "deck edge" for o in p.c.seen), 5)
+        self.assertLess(abs(float(p.running(p.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 206.5), 0.15)
+
+    def test_a_footbridges_deck_edges_are_near_its_way(self):
+        """A footbridge along the north side of a wide surveyed deck it is carried by (a plaza on a
+        bridge, 30 m wide): the edges on the far rim, 25 m off (0.3 m higher), are not its own
+        deck's."""
+        lines = [("transport edge", "16", 1, (20, 25, 80, 25, 205.8))] + [("transport edge", "16", 1, (20, 52, 80, 52, 205.5))]
+        data = town(lambda x, y: np.full_like(x, 205.5),
+                    [("path", {"highway": "footway"}, [(0, 50), (20, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(20, 50), (80, 50)]),
+                     ("path2", {"highway": "footway"}, [(80, 50), (100, 50)])], [("bridge", 1, BOXED(20, 80, 25, 52))], lines)
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertFalse([o for o in p.c.seen if o[4] == "deck edge" and o[2] > 205.7])
+
+    def test_a_footbridges_deck_edges_are_between_its_ends(self):
+        """Its surveyed deck goes on 6 m past its west end (a stair head) with edges at 206.4 there:
+        those past its end are not on its deck."""
+        lines = [("transport edge", "16", 1, (24, y, 30, y, 206.4)) for y in (48, 52)] + [("transport edge", "16", 1, (30, y, 70, y, 205.5)) for y in (48, 52)]
+        data = overbridge(under=False)
+        data["areas"].append({"kind": "bridge", "level": 1, "id": "area/own", "rings": [np.array([*BOXED(24, 70, 48, 52), (24, 48)], float)]})
+        data["lines"] += [{"sort": o, "id": f"edge/x{n}", "kind": k, "level": v, "pts": line(*q, step=2.0)} for n, (k, o, v, q) in enumerate(lines)]
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertFalse([o for o in p.c.seen if o[4] == "deck edge" and (o[0] <= 0.01 or o[0] >= p.c.line.length - 0.01)])
+
+    def test_a_footbridges_bare_deck_is_as_wide_as_the_map_has_it(self):
+        """A footbridge 2 m wide (width=2) the survey has no outline for: its deck is 1 m to each
+        side of its way, not a lane's half width."""
+        data = overbridge()
+        next(w for w in data["ways"] if w["id"] == "OSM/deck")["tags"]["width"] = "2"
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        self.assertLess(min(abs(h - 205.5) for h in tops(r, 40.0, 50.6)), 0.2)
+        self.assertGreater(min(abs(h - 205.5) for h in tops(r, 40.0, 51.9)), 1.0)
+
+    def test_a_footbridge_reads_lidar_beside_a_covered_railway_as_a_street_does(self):
+        """A covered railway (a depot hall's track, covered=yes) runs 8 m past its east end: what
+        hides LiDAR from a track (OFF round covered track) does not from a footbridge, which takes
+        a street's cover; its landing there is read."""
+        data = plank(extra=[("hall", {"railway": "rail", "covered": "yes"}, [(78, 0), (78, 100)])])
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNotNone(self.walk(r))
+        self.assertEqual([w for *_, w in self.ends(r)], ["landing", "landing"])
+
+    def test_a_footbridge_stopping_on_a_streets_carriageway_comes_down_onto_it(self):
+        """A footbridge ends on a street's carriageway a metre short of its axis: it comes down
+        onto it there; no room is asked under it, and neither one falls back. (A path in a
+        cutting at x = 35 passes under it.)"""
+        data = town(lambda x, y: np.where(np.abs(x - 35) < 2, 194.0, 200.0),
+                    [("path", {"highway": "footway"}, [(0, 50), (20, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(20, 50), (49, 50)]),
+                     ("street", {"highway": "residential"}, [(50, 0), (50, 100)]), ("lane", {"highway": "footway"}, [(35, 0), (35, 100)])], [("road", 0, [(46, 0), (54, 0), (54, 100), (46, 100)])])
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertIsNotNone(p)
+        self.assertEqual(p.c.status, "")
+        self.assertFalse([c for c in r.crossings if "under walk" in c["what"]])
+        self.assertNotIn("OSM/street", r.status)
+
+
+class FootbridgeDecks(unittest.TestCase):
+    """The third round of footbridges as decks (25 December): what kept real footbridges from
+    being drawn (a deck's assumed structure against a surveyed one, a deck that cannot rise
+    over a street, survey beside a deck's end read as its landing, a footbridge ending on
+    another's side), and the rules the round-2 gate's
+    surviving mutants showed unpinned."""
+
+    def walk(self, r, src="OSM/deck"):
+        return next((p for p in r.profiles if p.c.mode == "walk" and src in p.c.sources), None)
+
+    def ends(self, r, src="OSM/deck"):
+        return sorted((round(o[0], 1), o[2], o[4]) for o in self.walk(r, src).c.seen if o[4] != "deck edge")
+
+    @staticmethod
+    def surveyed(tower):
+        """`overbridge` (the street at 200 under it at x = 50) with the footbridge's own deck surveyed
+        at `tower`: a level-1 surface under it, its edges on the rim."""
+        data = overbridge(tower=tower)
+        data["areas"].append({"kind": "bridge", "level": 1, "id": "area/own", "rings": [np.array([*BOXED(30, 70, 48, 52), (30, 48)], float)]})
+        data["lines"] += [{"sort": "16", "id": f"edge/own{y}", "kind": "transport edge", "level": 1, "pts": line(30, y, 70, y, tower, step=2.0)} for y in (48, 52)]
+        return data
+
+    # -- what kept real footbridges from being drawn --
+
+    def test_a_footbridge_whose_deck_the_survey_has_is_as_thin_as_the_room_under_it_leaves(self):
+        """Its own deck surveyed 4.6 m over the street under it (72_42, 66_62): both heights are
+        measured, so the deck is there; it is as thin as THIN under its surface, not the 0.8 m a
+        footbridge nothing measures is given, and the street keeps its height."""
+        r = solve_window(self.surveyed(204.6), BOX, quiet)
+        p = self.walk(r)
+        self.assertIsNotNone(p, r.status.get("OSM/deck"))
+        self.assertLess(p.c.need["depth"], 0.5)
+        self.assertLess(abs(float(p.running(p.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 204.6), 0.15)
+        st = next(q for q in r.profiles if "OSM/street" in q.c.sources)
+        self.assertLess(abs(float(st.running(st.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 200.0), 0.1)
+
+    def test_a_surveyed_footbridge_with_room_under_it_keeps_a_footbridges_depth(self):
+        """Its own deck surveyed 6 m over the street: room for the street and 0.8 m of deck, so it
+        keeps a footbridge's depth; thin only where nothing else leaves the room."""
+        from terrain3.corridors import MODES
+        r = solve_window(self.surveyed(206.0), BOX, quiet)
+        p = self.walk(r)
+        self.assertIsNotNone(p, r.status.get("OSM/deck"))
+        self.assertEqual(p.c.need["depth"], MODES["walk"]["depth"])
+
+    def test_a_footbridge_the_survey_has_no_deck_for_rises_over_a_street_as_a_ramp_may(self):
+        """Landings 4 m over the street it crosses, 20 m from it each side, nothing on its deck
+        (61_75, 85_72): a ramp anyone can walk (HUMP) rises 1.7 m in 20 m, enough for the
+        street's 4.2 m and the deck's 0.8 m; it is drawn, lifted over the street by the fit, and
+        the street keeps its height."""
+        r = solve_window(overbridge(tower=204.0), BOX, quiet)
+        p = self.walk(r)
+        self.assertIsNotNone(p, r.status.get("OSM/deck"))
+        self.assertEqual(p.c.status, "")
+        self.assertGreater(float(p.running(p.c.locate(np.array([[50.0, 50.0]]))[0])[0]), 205.0 - 0.05)
+        st = next(q for q in r.profiles if "OSM/street" in q.c.sources)
+        self.assertLess(abs(float(st.running(st.c.locate(np.array([[50.0, 50.0]]))[0])[0]) - 200.0), 0.1)
+
+    def test_the_survey_beside_a_footbridges_deck_short_of_its_end_is_no_landing(self):
+        """The survey has a pavement at 197 1.5 m beside the deck in its last 3 m (a street below,
+        61_75's east end): beside the deck, short of its end, is not where it comes down. Its
+        landing there is the open ground past the end."""
+        lines = [("transport edge", "2", 0, (66.5, y, 69.4, y, 197.0)) for y in (48.5, 51.5)]
+        r = solve_window(plank(lines=lines), BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[-1][2], "landing")
+        self.assertAlmostEqual(e[-1][1], 200.0, delta=0.15)
+
+    @staticmethod
+    def tee(branch_cut=196.0, main_cut=196.0):
+        """A footbridge east-west (x = 30-70, y = 50) over a lane in a cutting at x = 40, and a
+        branch footbridge from its middle north to (50, 80), over a lane in a cutting at y = 65
+        (x > 44); paths go on from the three ends, and a street runs off to the south-east. LiDAR
+        has the ground at 200."""
+        def z(x, y):
+            g = np.full_like(x, 200.0)
+            g = np.where(np.abs(x - 40) < 2, main_cut, g)
+            return np.where((np.abs(y - 65) < 2) & (x > 44), branch_cut, g)
+        ways = [("path", {"highway": "footway"}, [(0, 50), (30, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(30, 50), (70, 50)]),
+                ("path2", {"highway": "footway"}, [(70, 50), (100, 50)]), ("arm", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(50, 50), (50, 80)]),
+                ("path3", {"highway": "footway"}, [(50, 80), (50, 100)]), ("lane", {"highway": "footway"}, [(40, 0), (40, 100)]),
+                ("lane2", {"highway": "footway"}, [(44, 65), (100, 65)]), ("street", {"highway": "residential"}, [(85, 0), (85, 40)])]
+        return town(z, ways)
+
+    def test_a_footbridge_ending_on_another_ones_side_takes_its_height_there(self):
+        """The branch's south end is on the main footbridge's side, a deck, not the ground (97_73,
+        71_68): it is as high as the main one is there, and drawn over its lane."""
+        r = solve_window(self.tee(), BOX, quiet)
+        main, arm = self.walk(r), self.walk(r, "OSM/arm")
+        self.assertIsNotNone(main)
+        self.assertIsNotNone(arm, r.status.get("OSM/arm"))
+        e = self.ends(r, "OSM/arm")
+        self.assertEqual(e[0][2], f"end on {main.c.id}")
+        self.assertAlmostEqual(e[0][1], float(np.interp(main.c.line.project(shapely.Point(50, 50)), main.c.s, main.c.rough)), delta=0.01)
+
+    def test_another_footbridges_end_on_it_at_another_height_is_a_crossing(self):
+        """The branch has its own surveyed deck (edges at 201.5) and a landing at its north end; its
+        south end meets the main footbridge's side, which its landings put at 200 (51_36): not
+        one level where they meet, so the branch is over it there, too close; the main one is
+        not drawn, and told."""
+        data = self.tee()
+        data["areas"].append({"kind": "bridge", "level": 1, "id": "area/arm", "rings": [np.array([*BOXED(49, 51, 52, 78), (49, 52)], float)]})
+        data["lines"] += [{"sort": "16", "id": f"edge/arm{x}", "kind": "transport edge", "level": 1, "pts": line(x, 52, x, 78, 201.5, step=2.0)} for x in (49, 51)]
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNotNone(self.walk(r, "OSM/arm"), r.status.get("OSM/arm"))
+        self.assertIsNone(self.walk(r))
+        self.assertIn("under OSM/arm", r.status["OSM/deck"]["why"])
+
+    def test_a_footbridge_with_an_end_in_the_air_keeps_a_footbridges_depth(self):
+        """Its own deck surveyed 4.6 m over the street, but its east end goes on as a bridleway
+        bridge (no landing there; 72_42): one end in the air does not show the deck is thin. With
+        0.8 m of deck it is too low over the street: not drawn, and told."""
+        data = self.surveyed(204.6)
+        next(w for w in data["ways"] if w["id"] == "OSM/landing2")["tags"].update({"highway": "bridleway", "bridge": "yes", "layer": "1"})
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("m over OSM/street", r.status["OSM/deck"]["why"])
+
+    def test_a_footbridge_going_on_from_its_side_is_not_what_it_passes_over(self):
+        """Nothing under the main footbridge (no lane at x = 40); the branch goes on from its side
+        over its own lane: the main one passes over nothing, so it lies on the land, and the
+        branch, whose end is only on it, is not drawn either."""
+        data = self.tee(main_cut=200.0)
+        data["ways"] = [w for w in data["ways"] if w["id"] != "OSM/lane"]
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("lies on the land", r.status["OSM/deck"]["why"])
+        self.assertIsNone(self.walk(r, "OSM/arm"))
+
+    def test_a_footbridge_ending_only_on_one_not_drawn_is_not_drawn(self):
+        """The main footbridge is too low over its lane (a cutting 2 m deep): not drawn; the branch
+        whose south end is only as high as it is not drawn either, and told."""
+        r = solve_window(self.tee(main_cut=198.0), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIsNone(self.walk(r, "OSM/arm"))
+        self.assertIn("which is not drawn", r.status["OSM/arm"]["why"])
+
+    # -- the round-2 gate's surviving mutants --
+
+    def test_a_line_over_the_grounds_level_past_its_end_is_no_landing(self):
+        """(G10) Past its east end the survey has an upper level's edge at 205 (no surface for it):
+        not the ground's level, so not where it lands; LiDAR's open ground there is."""
+        lines = [("transport edge", "2", 1, (70.5, y, 74, y, 205.0)) for y in (48.5, 51.5)]
+        r = solve_window(plank(lines=lines), BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[-1][2], "landing")
+        self.assertAlmostEqual(e[-1][1], 200.0, delta=0.15)
+
+    def test_a_surveyed_track_past_its_end_is_where_it_lands(self):
+        """(G11) A surveyed track axis crosses the path 1.5 m past its east end, at 201: the
+        survey's ground there, so it lands at 201, not on LiDAR's 200."""
+        rails = [{"id": "DI/x", "mode": "tram", "pts": line(71.5, 0, 71.5, 100, 201.0, step=1.0)}]
+        r = solve_window(plank(rails=rails, extra=[("tram", {"railway": "tram"}, [(71.5, 0), (71.5, 100)])]), BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[-1][2], "survey landing")
+        self.assertAlmostEqual(e[-1][1], 201.0, delta=0.05)
+
+    def test_how_high_a_way_under_it_is_is_read_past_the_deck_not_under_it(self):
+        """(G12) A path under it; landings at 203.6 (the survey's), LiDAR sees the deck (203.6) over
+        the path to 2.1 m off its way, and the ground 200 only in a strip past it before
+        buildings: the path's height is read past the deck, 3.6 m under it, room for a walker
+        and the deck; read on the deck's edge too, it would be over 200.9 and too close."""
+        def z(x, y):
+            return np.where((np.abs(y - 50) < 2.1) & (x > 30) & (x < 70), 203.6, 200.0)
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 203.6)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        houses = [("building", 0, BOXED(40, 60, 30, 46.4)), ("building", 0, BOXED(40, 60, 53.6, 70))]
+        r = solve_window(plank(z, lines=lines, areas=houses, extra=[("under", {"highway": "footway"}, [(50, 0), (50, 100)])], cut=False), BOX, quiet)
+        self.assertIsNotNone(self.walk(r), r.status.get("OSM/deck"))
+
+    def test_a_way_at_its_own_layer_crossing_it_is_not_under_it(self):
+        """(G13) A footway mapped at layer 1 crosses it, nothing else under it, no surveyed deck:
+        not below it; it lies on the land."""
+        r = solve_window(plank(cut=False, extra=[("level", {"highway": "footway", "layer": "1"}, [(50, 0), (50, 100)])]), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("lies on the land", r.status["OSM/deck"]["why"])
+
+    def test_a_tunnel_under_it_is_not_what_it_passes_over(self):
+        """(G14) A footway in a tunnel at layer -1 passes under it, nothing else: the ground is
+        over the tunnel; it lies on the land."""
+        r = solve_window(plank(cut=False, extra=[("bore", {"highway": "footway", "tunnel": "yes", "layer": "-1"}, [(50, 0), (50, 100)])]), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("lies on the land", r.status["OSM/deck"]["why"])
+
+    def test_room_over_a_way_under_it_counts_the_decks_own_depth(self):
+        """(G15) Landings 2.6 m over the ground past the deck where a path crosses under it, no
+        surveyed deck: a walker's 2.2 m but not the deck's 0.8 m as well. Not drawn."""
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 202.6)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        r = solve_window(plank(lines=lines, extra=[("under", {"highway": "path"}, [(50, 0), (50, 100)])], cut=False), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("m over OSM/under", r.status["OSM/deck"]["why"])
+
+    def test_the_survey_landing_reads_only_beside_the_way_on(self):
+        """(G16) Past its west end the survey has the path's edges at 201 1.5 m to each side, and
+        kerbs at 197 4 m to each side (more of them): only what is beside the way on is where it
+        lands, 201."""
+        lines = [("transport edge", "2", 0, (27, y, 30, y, 201.0)) for y in (48.5, 51.5)]
+        lines += [("transport edge", "1", 0, (26.5, y, 30, y, 197.0)) for y in (45.8, 46.2, 53.8, 54.2)]
+        r = solve_window(plank(lines=lines), BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[0][2], "survey landing")
+        self.assertAlmostEqual(e[0][1], 201.0, delta=0.05)
+
+    def test_an_end_on_a_deck_reads_only_that_decks_rim(self):
+        """(G17) Its east end is on a surveyed deck (edges on its rim at 204); on that deck, off its
+        rim and nearer, an upper level's edges at 208: not the deck it ends on."""
+        lines = [("transport edge", "16", 1, (70, 44, 70, 56, 204.0))] + [("transport edge", "16", 1, (x, 47, x, 53, 208.0)) for x in (71.0, 72.0, 73.0)]
+        data = plank(lambda x, y: np.where(x < 70, 204.0, 200.0), lines=lines, areas=[("pavement", 1, BOXED(70, 90, 44, 56))], on=((0, 50), (30, 50), (70.3, 50), (90, 50)))
+        r = solve_window(data, BOX, quiet)
+        e = self.ends(r)
+        self.assertEqual(e[-1][2], "end on a deck")
+        self.assertAlmostEqual(e[-1][1], 204.0, delta=0.05)
+
+    def test_an_end_on_another_mapped_bridge_has_no_ground_landing(self):
+        """(G18) Its east end goes on as a bridleway on a bridge (a deck the map has, no route of
+        its own): not the ground; no landing there, so one end and no surveyed deck: not drawn."""
+        data = plank()
+        next(w for w in data["ways"] if w["id"] == "OSM/path2")["tags"].update({"highway": "bridleway", "bridge": "yes", "layer": "1"})
+        r = solve_window(data, BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("one end", r.status["OSM/deck"]["why"])
+
+    def test_a_lidar_landing_takes_two_open_readings(self):
+        """(G20) Past its east end only the first reading is open ground (a building from 2.5 m
+        on): one reading is no landing; one end, nothing on its deck: not drawn."""
+        r = solve_window(plank(areas=[("building", 0, BOXED(72.5, 100, 30, 70))]), BOX, quiet)
+        self.assertIsNone(self.walk(r))
+        self.assertIn("one end", r.status["OSM/deck"]["why"])
+
+    def test_a_footbridge_without_steps_is_fitted_no_steeper_than_a_ramp(self):
+        """(G29) Landings 200 and 204.5 over 15 m (0.3, within the ends' allowance), no steps: the
+        fit keeps the deck no steeper than RAMP."""
+        from terrain3.corridors import RAMP
+        lines = [("transport edge", "2", 0, (20, y, 30, y, 200.0)) for y in (48.5, 51.5)] + [("transport edge", "2", 0, (45, y, 55, y, 204.5)) for y in (48.5, 51.5)]
+        z = lambda x, y: np.where(np.abs(x - 38) < 2, 194.0, 200.0)
+        data = town(z, [("path", {"highway": "footway"}, [(0, 50), (30, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(30, 50), (45, 50)]),
+                        ("path2", {"highway": "footway"}, [(45, 50), (100, 50)]), ("lane", {"highway": "footway"}, [(38, 0), (38, 100)])], (), lines)
+        r = solve_window(data, BOX, quiet)
+        p = self.walk(r)
+        self.assertIsNotNone(p, r.status.get("OSM/deck"))
+        s = np.arange(0, p.c.line.length, 0.5)
+        self.assertLess(np.abs(np.diff(p.running(s)) / 0.5).max(), RAMP + 0.01)
+
+    def test_a_path_coming_off_its_side_is_not_under_it(self):
+        """(G32) A path comes off its side at its middle onto a bank at its level to the north: it
+        goes on from the deck, not under it; the footbridge, over a lane in a cutting, is drawn."""
+        def z(x, y):
+            g = np.where(np.abs(x - 40) < 2, 196.0, 200.0)
+            return np.where((y > 52) & (x > 45) & (x < 55), 205.0, g)
+        lines = [("transport edge", "2", 0, (x0, y, x1, y, 205.5)) for y in (48.5, 51.5) for x0, x1 in ((20, 30), (70, 80))]
+        ways = [("path", {"highway": "footway"}, [(0, 50), (30, 50)]), ("deck", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(30, 50), (70, 50)]),
+                ("path2", {"highway": "footway"}, [(70, 50), (100, 50)]), ("side", {"highway": "footway"}, [(50, 50), (50, 100)]), ("lane", {"highway": "footway"}, [(40, 0), (40, 100)])]
+        r = solve_window(town(z, ways, (), lines), BOX, quiet)
+        self.assertIsNotNone(self.walk(r), r.status.get("OSM/deck"))
+
+
+class LandAside(unittest.TestCase):
+    """The land reads no stretch of a survey line the survey verdict sets aside as a line far
+    off its neighbours (GROSSED, SPIKE, BLOCK: a mislevelled line, judged by the survey and the
+    map, never by LiDAR). Every other line it reads as before (55_59: two level-0 edges at up to
+    280 m over LiDAR at 202, in a strip of land between two steps where LiDAR is read only along
+    its middle, outvoted it and lifted the strip 75 m)."""
+
+    def town_with(self, z_odd):
+        """A strip 2.6 m wide on a ledge at 202, between steps along two building edges at x =
+        25.9 and 28.5 (down to 199 west, up to 206 east), with two edges along it at `z_odd`, and
+        five more at 202 across the east step."""
+        from terrain3.verdict import judge
+        lines = [("transport edge", "1", 0, (35 + 2 * k, 10, 35 + 2 * k, 90, 202.0)) for k in range(5)]
+        lines += [("transport edge", "1", 0, (x, 10, x, 90, z_odd)) for x in (26.5, 27.8)]
+        lines += [("building edge", None, 0, (x, 0, x, 100, 202.0)) for x in (25.9, 28.5)]
+        data = town(lambda x, y: np.where(x < 25.9, 199.0, np.where(x < 28.5, 202.0, 206.0)), [("lane", {"highway": "service"}, [(20, 0), (20, 100)])],
+                    [("road", 0, [(15, 0), (25, 0), (25, 100), (15, 100)])], lines)
+        v = judge({**data, "lidar": None})
+        data["verdict"] = {"product": "test", "lines": v["lines"], "points": [], "missing": []}
+        return data, v
+
+    def strip(self, data):
+        r = solve_window(data, BOX, quiet)
+        p = np.array([[a, b] for a in (26.0, 27.0, 28.0) for b in (30.0, 50.0, 70.0)])
+        k = next(k for k, g in enumerate(r.regions) if g.contains(shapely.Point(27.0, 50.0)))
+        return r.land.at(k, p)
+
+    def test_lines_far_over_their_neighbours_do_not_lift_the_land(self):
+        from terrain3.verdict import GROSSED
+        data, v = self.town_with(277.0)
+        for k in (5, 6):
+            self.assertEqual({c for _, _, c in v["lines"][f"edge/{k}"]["st"]}, {GROSSED})
+        z = self.strip(data)
+        self.assertLess(np.abs(z - 202.0).max(), 1.0, z)
+
+    def test_lines_in_scope_still_hold_the_land(self):
+        from terrain3.verdict import IN
+        data, v = self.town_with(202.6)
+        for k in (5, 6):
+            self.assertEqual({c for _, _, c in v["lines"][f"edge/{k}"]["st"]}, {IN})
+        z = self.strip(data)
+        self.assertGreater(z.min(), 202.4, z)
+
+
 
 
 if __name__ == "__main__":

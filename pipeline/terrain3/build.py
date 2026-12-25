@@ -16,6 +16,7 @@ from .fit import Infeasible, Row, Strip, add, place, solve
 from .ground import STEEP, Land
 from .solid import HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, cells, compile_
 from .sources import NO_EDGE, OUT, SITES, load
+from .verdict import BLOCK, GROSSED, SPIKE
 
 BESIDE = 6.0   # m: decks this near each other are told apart by level
 JOINT = 0.75   # m: half the widest slot between a deck and its own approach that is only a joint
@@ -31,9 +32,9 @@ LANE = 2.5      # m: half the width given to a ramp or a tunnel the survey has n
 OUT_OF_LANE = (LANES, 7.0)  # m from a street's line: up to the first its own height counts, from the second on the ground's
 MARGIN = 20.0  # m round what is built, in which corridors side by side count as one surface
 BED = MODES["rail"]["sheet"] / 2  # m: railway land carries its track this far to each side of it; past that it is land
-GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16}  # the steepest allowed: the city's own extremes, not a wish
+GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16, "walk": C.RAMP}  # the steepest allowed: the city's own extremes, not a wish (a footbridge with steps: `Corridor.grade`)
 # (knots, crossfall knots, change of gradient a knot is allowed for free)
-SHAPE = {"rail": (10.0, 0.0, 0.003), "tram": (8.0, 20.0, 0.008), "road": (8.0, 20.0, 0.012)}
+SHAPE = {"rail": (10.0, 0.0, 0.003), "tram": (8.0, 20.0, 0.008), "road": (8.0, 20.0, 0.012), "walk": (4.0, 0.0, 0.02)}
 
 
 def restrict(data, box):
@@ -87,6 +88,45 @@ def dense(p, step=5.0):
             out.append(q)
         out.append(b)
     return np.array(out)
+
+
+# The survey verdict's reasons (terrain3/verdict.py, from the survey and the map only) for which
+# the land does not read a stretch of a line: far off most survey lines round it, off its own
+# axis and those beside it, or in a group joined to the rest only by jumps. A mislevelled line;
+# nothing of it is the ground's. (A line set aside for any other reason, a contradiction with
+# its neighbours, a step, a wall, a deck's edge, a carriageway's two edges disagreeing, still
+# tells the land of a step or a slope's foot, and is read as before.)
+ADRIFT = (GROSSED, SPIKE, BLOCK)
+
+
+def adrift(data, lines):
+    """`lines` without the stretches the verdict `data` carries sets aside as ADRIFT: each line's
+    vertices outside them, in runs of two or more, each a line of its own. (Records with no
+    verdict, a test's: the lines as they are.)"""
+    v = data.get("verdict")
+    if v is None:
+        return lines
+    out = []
+    for l in lines:
+        e, p = v["lines"].get(l["id"]), l["pts"]
+        st = [(s0, s1) for s0, s1, c in e["st"] if c in ADRIFT] if e is not None else []
+        if not st:
+            out.append(l)
+            continue
+        at = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+        keep = np.ones(len(p), bool)
+        for s0, s1 in st:
+            keep &= ~((at > s0 + 1e-3) & (at < s1 - 1e-3))
+            # (A stretch from the line's very end takes that end with it.)
+            if s0 <= 1e-3 and s1 > 1e-3:
+                keep[0] = False
+            if s1 >= at[-1] - 1e-3 and s0 < at[-1] - 1e-3:
+                keep[-1] = False
+        k = np.flatnonzero(keep)
+        for run in np.split(k, np.flatnonzero(np.diff(k) > 1) + 1) if len(k) else ():
+            if len(run) > 1:
+                out.append({**l, "pts": p[run]})
+    return out
 
 
 class Result:
@@ -150,7 +190,7 @@ def limits_of(found, strips, group, shapes, seen=None, fallback=None, cover=None
     what is seen from above tells nothing of it; the map does (the nearest street over it)."""
     out = []
     for c, st in zip(found, strips):
-        g = GRADE[c.mode]
+        g = c.grade or GRADE[c.mode]
         for s in np.arange(-st.shift % (st.step / 2), c.line.length, st.step / 2):  # (on the knots' own phase)
             r = st.row(s, slope=True)
             about = {"what": f"steepest gradient {g:.0%}", "route": c.id, "station": round(float(s), 1)}
@@ -194,13 +234,16 @@ def limits_of(found, strips, group, shapes, seen=None, fallback=None, cover=None
                     # (Of streets on two levels beside it, the one whose paving is over it.)
                     near = min((u for u in ups if u[3] < found[u[0]].need["sheet"]), key=lambda u: abs(u[4] - roof[k]), default=near)
                 rise = near[4] - zl[k]
-                if rise <= SAME:
+                # (A footbridge is over whatever it passes over between its ends, as the map has
+                # it, however high the two are before the fit; not over a route it comes down onto.)
+                over_it = found[near[0]].mode == "walk" and not passes(found[near[0]], low)
+                if rise <= SAME and not over_it:
                     continue
-                if rise < APART and grounded(low, s[k]) and grounded(found[near[0]], near[1]):
+                if rise < APART and not over_it and grounded(low, s[k]) and grounded(found[near[0]], near[1]):
                     # (Two routes on the ground are beside each other there, one on a bank
                     # over the other, never one under the other: no room limit is asked.)
                     continue
-                if rise < APART:
+                if rise < APART and not over_it:
                     why = f"{found[near[0]].id} is {rise:.1f} m over {low.id} at ({p[k][0]:.1f}, {p[k][1]:.1f}): neither one level nor two"
                     if fallback is None:
                         raise Unresolved(why)
@@ -220,6 +263,12 @@ def limits_of(found, strips, group, shapes, seen=None, fallback=None, cover=None
                 out.append((add(row, strips[i].row(s[k], side)), low.free(s[k]) + depth + need + (SPARE if low.mode == found[top].mode == "road" else 0), about))
                 crossings.setdefault((i, g), []).append(len(out) - 1)
     return out, crossings
+
+
+def passes(walk, c):
+    """Whether a footbridge comes down onto corridor `c` (one of its ends within `c`'s sheet of
+    it) rather than passing over it."""
+    return any(c.line.distance(shapely.Point(p)) < c.need["sheet"] for p in walk.at(np.array([0.0, walk.line.length])))
 
 
 def voronoi(polygon, parts):
@@ -456,6 +505,22 @@ def below_deck(w, poly, s, profiles, lines, ground=None):
     return lambda q, g=g, at=at, h=h: np.interp(shapely.line_locate_point(g, shapely.points(np.asarray(q, float).reshape(-1, 2))), at, h)
 
 
+def joined(w, walks):
+    """Whether mapped way `w` meets a footbridge (`walks`) only where it ends: it goes on through
+    its end (the footbridge branches off it there), and crosses none between its ends."""
+    g = shapely.LineString(w["pts"][:, :2])
+    met = False
+    for c in walks:
+        if g.distance(c.line) >= C.JOIN:
+            continue
+        x = shapely.get_coordinates(g.intersection(c.line))
+        s = shapely.line_locate_point(c.line, shapely.points(x)) if len(x) else np.zeros(0)
+        if ((s > C.END) & (s < c.line.length - C.END)).any():
+            return False
+        met = met or min(g.distance(shapely.Point(p)) for p in c.at(np.array([0.0, c.line.length]))) < C.JOIN
+    return met
+
+
 def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
     """The under-deck rule (owner, 23 December: E1). Under a deck (a survey surface over the
     ground, or a mapped bridge) the ground stays at the deck, solid, unless the survey or the
@@ -539,14 +604,20 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
                 parts.append((shapely.MultiPoint(pts[low]).buffer(reach), p))
             # (One the map puts below, solved as high as the deck: told, the deck kept solid.)
             under = [w for w in own(p.c) if w in tags and (lowered(tags[w]) or C.layer(tags[w]) < top and not bridge(tags[w]))]
-            on = shapely.contains_xy(poly, *pts.T) & ~low
+            # (Not one solved over the deck by APART or more: that is over it, not under it.)
+            on = shapely.contains_xy(poly, *pts.T) & ~low & (p.running(sp, tp) - s.at(pts) <= APART)
             if under and on.sum() >= 2 and not set(own(p.c)) & mine:
                 unknown.append({"way": p.c.id, "deck": s.name, "m": float(on.sum()), "at": np.round(pts[on].mean(0), 1).tolist(),
                                 "why": f"the map puts it under {s.name}, but it is solved within {APART} m of the deck: kept solid"})
+        # (A way that goes on from a footbridge, from its end or from its side (steps down off
+        # it), is joined to it, where it comes down: not below it.)
+        walks = shapely.union_all([m.c.line for m in s.members if m.c.mode == "walk"])
         for k in (tree.query(poly, predicate="intersects") if tree is not None else ()):
             w, foot = feet[k]
             t = w["tags"]
             if w["id"] in mine:
+                continue
+            if not walks.is_empty and (shapely.distance(walks, shapely.points(w["pts"][[0, -1], :2])).min() < C.JOIN or joined(w, [m.c for m in s.members if m.c.mode == "walk"])):
                 continue
             if C.roofed(t) or C.below(t) or (C.layer(t) < top and not bridge(t)):
                 f = below_deck(w, poly, s, profiles, seen, ground)
@@ -942,8 +1013,13 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
                     bare = part.intersection(window).difference(have)
                     bare = shapely.union_all([p for p in shapely.get_parts(bare) if p.length > 0.2])
                     if not bare.is_empty:
-                        more = bare.buffer(found[i].need["beside"] if found[i].part != "structure" else LANE, cap_style="flat").intersection(window)
+                        # (A footbridge's deck the survey has no outline of: as wide as the map has it.)
+                        half_ = C.deck_half(found[i].tags) if found[i].mode == "walk" else found[i].need["beside"] if found[i].part != "structure" else LANE
+                        more = bare.buffer(half_, cap_style="flat").intersection(window)
                         for o in names if found[i].mode != "rail" else ():
+                            # (Nor is a footbridge's deck cut back over what it passes over: that is below it.)
+                            if found[i].mode == "walk" and any(group[q] == o and found[q].line.intersects(found[i].line) and not passes(found[i], found[q]) for q in here):
+                                continue
                             for s in drawn[o] if o != g and names_mode(found, group, o) != "rail" else ():
                                 # (But not over what is drawn for a neighbour about as high.)
                                 both = more.intersection(s)
@@ -1177,7 +1253,7 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     # the very edge of a rail bed (48_87). (The records carry no OSM walls.)
     sheer_ = shapely.union_all([*(shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if l["level"] == 0 and l["kind"] in FACE_LINES and len(l["pts"]) > 1),
                                 shapely.boundary(over), shapely.boundary(houses_)])
-    land = Land(regions, lidar, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))],
+    land = Land(regions, lidar, adrift(data, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))]),
                 over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
                 shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_,
                 benches=shapely.union_all([shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if w["tags"].get("highway") in C.WALKED and len(w["pts"]) > 1]))
@@ -1502,7 +1578,7 @@ def status(found, blind, absent, out):
             # (Partly drawn: what is not drawn is told on its own, with where it is, so that
             # only that is not judged.)
             rid = f"{rid} (not drawn)"
-        v = out_.setdefault(rid, {"status": state, "mode": c.mode, "kind": "street" if c.mode == "road" else "track", "why": why,
+        v = out_.setdefault(rid, {"status": state, "mode": c.mode, "kind": "street" if c.mode == "road" else "footpath" if c.mode == "walk" else "track", "why": why,
                                   "sources": list(c.sources), "length": 0.0, "inside": 0.0, "at": [round(v, 1) for v in c.line.interpolate(0.5, normalized=True).coords[0][:2]]})
         if rid.endswith(" (not drawn)"):
             v.setdefault("pieces", []).append(np.round(shapely.get_coordinates(c.line), 2).tolist())
