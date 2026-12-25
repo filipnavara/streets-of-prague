@@ -137,8 +137,15 @@ class MadeUp(unittest.TestCase):
         return data
 
     def test_a_height_its_neighbours_and_the_ground_deny_is_replaced_and_told(self):
-        r, faults = self.faults(self.yard(-4.0))
-        self.assertEqual(faults, set())
+        """The solver still replaces the five by LiDAR (corridors.misread, until step 5 part 3).
+        The checker no longer does (part 2): the survey verdict sets aside only the run's two
+        ends, off their own axis and the axes beside it; the three between agree with their own
+        axis and stay evidence, so the floor there is a told fault, on that track only."""
+        data = self.yard(-4.0)
+        r = solve_window(data, BOX, quiet)
+        problems = judged(data, r, BOX)["problems"]
+        self.assertEqual({(p.check, p.route) for p in problems}, {("evidence", "DI/45/0")})
+        self.assertTrue(all(20 < p.at[0] < 80 for p in problems))
         self.assertEqual(len(r.misread), 5)
         self.assertLess(np.abs(running(r, "DI/45/0", [60, 80, 100]) - 200).max(), 0.02)
 
@@ -3523,6 +3530,316 @@ class Seams(unittest.TestCase):
                     self.assertLess(np.abs(za - zb).max(), 0.01)
 
 
+def checked(data, rid, xy, box=(10, 10, 90, 90)):
+    """The checker's evidence for a route at a point: (height, slack, how)."""
+    import shapely
+    from terrain3.expect import evidence
+    z = {r[0]: r[3] for r in evidence(data, shapely.box(*box))}[rid]
+    h, slack = z(np.asarray(xy, float))
+    return h, slack, z.how(np.asarray(xy, float)) if hasattr(z, "how") else None
+
+
+def avenue(left=200.6, right=200.6, lidar=200.0, y0=44, y1=56, lines=None, areas=None, ways=None, rails=()):
+    """A street along y = 50 in a road area from y0 to y1, its kerbs surveyed on both sides of
+    it (None: not surveyed), on flat LiDAR."""
+    kerbs = [("transport edge", "1", 0, (0, y, 100, y, z, z)) for y, z in ((y0, left), (y1, right)) if z is not None]
+    return town(lambda x, y: np.full_like(x, lidar), ways or [("s", {"highway": "residential"}, [(0, 50), (100, 50)])],
+                areas or [("road", 0, BOXED(0, 100, y0, y1))], kerbs + list(lines or []), rails)
+
+
+class Checker(unittest.TestCase):
+    """The checker on open ground (Phase 0 step 5, part 2): the survey the area attributes to
+    a point wins over LiDAR; set-aside survey is never evidence; LiDAR is never read to decide."""
+
+    def test_attributed_edges_win_over_lidar_and_a_floor_off_them_is_still_a_fault(self):
+        h, slack, how = checked(avenue(), "OSM/s", (50, 50))
+        self.assertAlmostEqual(h, 200.6, 2)
+        self.assertEqual((slack, how), (0.0, 1))
+        # (The counter-test: a floor half a metre off the survey, above or below, is a fault
+        # whatever LiDAR has; a floor on the survey is clean.)
+        for floor, fault in ((200.1, True), (201.1, True), (200.6, False)):
+            self.assertEqual(abs(floor - h) > 0.35, fault, floor)
+        # (With crossfall, the straight line between them: 3 m from one, 9 m from the other.)
+        data = avenue(200.5, 200.7, ways=[("s", {"highway": "residential"}, [(0, 47), (100, 47)])])
+        self.assertAlmostEqual(checked(data, "OSM/s", (50, 47))[0], 200.55, 2)
+
+    def test_an_axis_three_metres_from_each_edge_is_on_them(self):
+        h, slack, _ = checked(avenue(y0=47, y1=53), "OSM/s", (50, 50))
+        self.assertAlmostEqual(h, 200.6, 2)
+        self.assertEqual(slack, 0.0)
+
+    def test_one_edge_alone_speaks_within_todays_reach_and_a_junction_mouth_keeps_todays_rule(self):
+        # (One edge 1.5 m off, 1.2 m over LiDAR: the survey wins, past today's 1 m test.)
+        self.assertAlmostEqual(checked(avenue(201.2, None, y0=48.5, y1=60), "OSM/s", (50, 50))[0], 201.2, 2)
+        # (One edge 4 m off and none across, a junction's mouth: today's rule, LiDAR here.)
+        h, _, how = checked(avenue(right=None, y0=46, y1=60), "OSM/s", (50, 50))
+        self.assertAlmostEqual(h, 200.0, 2)
+        self.assertEqual(how, 0)
+
+    def test_a_short_gap_in_the_edges_takes_the_line_between_and_a_long_one_todays_rule(self):
+        # Both kerbs break off round x = 50 (the road area goes on). 8 m: the cross-sections
+        # either side, 2.5 m off, give the line between them; 12 m: LiDAR, as today.
+        for gap, want, how in ((8, 200.7, 1), (12, 200.0, 0)):
+            a, b = 50 - gap / 2, 50 + gap / 2
+            kerbs = [("transport edge", "1", 0, (x0, y, x1, y, z0, z1)) for y in (44, 56) for x0, x1, z0, z1 in ((0, a, 200.6 - 0.002 * a, 200.6), (b, 100, 200.8, 200.8 + 0.002 * (100 - b)))]
+            data = avenue(None, None, lines=kerbs)
+            h, slack, got = checked(data, "OSM/s", (50, 50))
+            self.assertAlmostEqual(h, want, 1, gap)
+            self.assertEqual((slack, got), (0.0, how), gap)
+
+    def test_an_edge_across_a_wall_on_another_area_is_not_used(self):
+        # The street in A (y 40..51); the edge, 1.5 m off, on the outline of B (y 51.5..70).
+        areas = [("road", 0, BOXED(0, 100, 40, 51)), ("road", 0, BOXED(0, 100, 51.5, 70))]
+        lines = [("transport edge", "1", 0, (0, 51.5, 100, 51.5, 200.6, 200.6))]
+        h, _, how = checked(avenue(None, None, areas=areas, lines=lines), "OSM/s", (50, 50))
+        self.assertAlmostEqual(h, 200.0, 2)
+        self.assertEqual(how, 0)
+        # (On A's own outline it is.)
+        lines = [("transport edge", "1", 0, (0, 51, 100, 51, 200.6, 200.6))]
+        self.assertAlmostEqual(checked(avenue(None, None, areas=areas, lines=lines), "OSM/s", (50, 50))[0], 200.6, 2)
+
+    def test_set_aside_survey_is_never_evidence(self):
+        # On a wall line (from x 40 to 60): the kerb there says how high the wall is.
+        wall = ("wall", None, 0, (40, 44.2, 60, 44.2, 201.0, 201.0))
+        data = avenue(right=None, y0=44, y1=60, lines=[wall], ways=[("s", {"highway": "residential"}, [(0, 46), (100, 46)])])
+        self.assertAlmostEqual(checked(data, "OSM/s", (50, 46))[0], 200.0, 2)
+        # Its carriageway's two edges disagree: both aside there.
+        ring = [(0, -0.1), (30, -0.1), (30, 7.1), (0, 7.1)]
+        b = ("transport edge", "1", 0, (0, 7, 30, 7, 200.0, 200.0))
+        data = town(lambda x, y: np.full_like(x, 200.6), [("p", {"highway": "residential"}, [(0, 1.5), (30, 1.5)])], [("road", 0, ring)],
+                    [("transport edge", "1", 0, (0, 0, 30, 0, 200.0, 200.0)), b])
+        data["lines"][1]["pts"] = np.array([[0, 7, 200], [5, 7, 200], [10, 7, 201.5], [16, 7, 201.5], [21, 7, 200], [30, 7, 200]], float)
+        self.assertAlmostEqual(checked(data, "OSM/p", (13, 1.5), (1, -5, 29, 10))[0], 200.6, 2)
+        # Far over its neighbours (a gross error): aside, with them as its witnesses.
+        others = [("transport edge", "2", 0, (0, 50 + 3 * k, 100, 50 + 3 * k, 200.0, 200.0)) for k in range(1, 6)]
+        data = town(lambda x, y: np.full_like(x, 274.5), [("g", {"highway": "residential"}, [(0, 48.5), (100, 48.5)])], [],
+                    [("transport edge", "1", 0, (0, 50, 100, 50, 275.0, 275.0))] + others)
+        self.assertAlmostEqual(checked(data, "OSM/g", (50, 48.5))[0], 274.5, 2)
+
+    def test_under_a_bridge_the_evidence_is_as_before(self):
+        h, slack, how = checked(overpass(), "OSM/under", (35, 50))
+        self.assertEqual(how, 0)
+        self.assertTrue(np.isfinite(h))
+
+    def test_a_walk_in_a_pavement_the_kerb_bounds_takes_the_kerb(self):
+        walk = [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("f", {"highway": "footway"}, [(0, 57.5), (100, 57.5)])]
+        for kind, want in (("pavement", 201.2), ("grass", 200.0)):
+            data = avenue(201.2, 201.2, areas=[("road", 0, BOXED(0, 100, 44, 56)), (kind, 0, BOXED(0, 100, 56, 60))], ways=walk)
+            self.assertAlmostEqual(checked(data, "OSM/f", (50, 57.5))[0], want, 2, kind)
+
+    def test_a_tram_is_on_its_own_di(self):
+        tram = {"id": "DI/t", "mode": "tram", "pts": line(0, 50, 100, 50, 200.4)}
+        data = avenue(None, None, rails=[tram], ways=[("s", {"highway": "residential"}, [(0, 30), (100, 30)])])
+        h, slack, how = checked(data, "DI/t", (50, 50))
+        self.assertAlmostEqual(h, 200.4, 2)
+        self.assertEqual((slack, how), (0.0, 2))
+
+    def test_a_track_off_lidar_but_true_to_its_own_axis_keeps_its_heights(self):
+        rails = [{"id": "DI/a", "mode": "rail", "pts": line(0, 50, 100, 50, 201.5, step=5.0)},
+                 {"id": "DI/b", "mode": "rail", "pts": line(0, 53, 100, 53, 200.0, step=5.0)}]
+        data = town(lambda x, y: np.full_like(x, 200.0), [], [], [], rails)
+        h, _, _ = checked(data, "DI/a", (50, 50))
+        self.assertAlmostEqual(h, 201.5, 2)
+
+    def test_todays_pick_reads_the_lines_own_vertices_but_never_a_set_aside_stretchs(self):
+        from terrain3.expect import surveyed
+        data = avenue(None, None, lines=[("transport edge", "1", 0, (0, 51, 100, 51, 200.6, 200.6))])
+        # (Aside from 40 to 60 m along it: its vertices there are no one's pick.)
+        verdict = {"lines": {"edge/0": {"st": [[0.0, 40.0, 0], [40.0, 60.0, 6], [60.0, 100.0, 0]]}}, "points": [], "missing": []}
+        x = surveyed(data, verdict)["vertices"][:, 0]
+        self.assertEqual(len(x), 51 - 9)
+        self.assertFalse(((x > 40.5) & (x < 59.5)).any())
+        self.assertTrue(((x >= 40) & (x <= 60)).sum() == 2)
+
+    def test_where_a_street_meets_a_bridges_end_is_not_open_ground(self):
+        # The street up to x = 60, a bridge way on from there (no deck area): its end is on the
+        # abutment, and the edges beside it do not win there; 3 m back they do.
+        ways = [("s", {"highway": "residential"}, [(0, 50), (60, 50)]), ("b", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(60, 50), (100, 50)])]
+        data = avenue(ways=ways)
+        self.assertEqual(checked(data, "OSM/s", (59.5, 50))[2], 0)
+        self.assertEqual(checked(data, "OSM/s", (57, 50))[2], 1)
+
+    def test_the_report_tells_the_metres_attributed_and_none_judged_by_their_ends(self):
+        from terrain3_compare.area import JUDGED
+        import shapely
+        from terrain3.expect import evidence, HOW_SURVEY
+        data = avenue()
+        r = solve_window(data, BOX, quiet)
+        notes = judged(data, r, BOX)["routes"]["OSM/s"]
+        self.assertIn("metres by attributed survey", JUDGED)
+        self.assertGreater(notes["metres by attributed survey"], 70)
+        self.assertEqual(notes["metres judged by its ends"], 0.0)
+        self.assertIn("metres where its edges disagree (two levels)", JUDGED)
+        self.assertEqual(notes["metres where its edges disagree (two levels)"], 0.0)
+
+    def in_scope(self, data):
+        """Every line in scope and on the road area's outline: the checker's own rule under test."""
+        data["verdict"] = {"lines": {l["id"]: {"st": [[0.0, 100.0, 0]], "L": 100.0, "sort": "1", "ids": {}, "two": [], "on": [[0.0, 100.0, "area/0"]]} for l in data["lines"]},
+                           "points": [], "missing": []}
+        return data
+
+    def test_edges_that_disagree_across_speak_for_nothing(self):
+        from terrain3.expect import HOW_DOUBT
+        for right, want, how in ((203.0, 200.0, HOW_DOUBT), (200.9, 200.75, 1)):
+            h, slack, got = checked(self.in_scope(avenue(200.6, right)), "OSM/s", (50, 50))
+            self.assertEqual(got, how, right)
+            self.assertAlmostEqual(h, want, 2, right)
+
+    def test_one_edge_alone_speaks_only_if_the_edges_beside_it_agree(self):
+        from terrain3.expect import HOW_DOUBT
+        for other, want, how in ((199.0, 200.0, HOW_DOUBT), (201.3, 201.2, 1)):
+            data = avenue(None, None, y0=46, y1=60, lines=[("transport edge", "1", 0, (0, 48.5, 100, 48.5, 201.2, 201.2)), ("transport edge", "1", 0, (0, 48.0, 100, 48.0, other, other))])
+            h, _, got = checked(self.in_scope(data), "OSM/s", (50, 50))
+            self.assertEqual(got, how, other)
+            self.assertAlmostEqual(h, want, 2, other)
+
+    def test_a_walk_between_two_edges_that_disagree_takes_neither(self):
+        from terrain3.expect import HOW_DOUBT
+        walk = [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("f", {"highway": "footway"}, [(0, 57.5), (100, 57.5)])]
+        for other, want, how in ((199.0, 200.0, HOW_DOUBT), (201.3, 201.2, 1)):
+            data = avenue(201.2, 201.2, areas=[("road", 0, BOXED(0, 100, 44, 56)), ("pavement", 0, BOXED(0, 100, 56, 59))], ways=walk,
+                          lines=[("transport edge", "1", 0, (0, 59, 100, 59, other, other))])
+            h, _, got = checked(self.in_scope(data), "OSM/f", (50, 57.5))
+            self.assertEqual(got, how, other)
+            self.assertAlmostEqual(h, want, 2, other)
+
+    def test_a_gap_between_cross_sections_that_disagree_is_not_filled(self):
+        from terrain3.expect import HOW_DOUBT
+        # Both kerbs break off from x = 46 to 54; after the gap they are 3 m higher (two levels).
+        for after, how in ((203.6, HOW_DOUBT), (200.8, 1)):
+            kerbs = [("transport edge", "1", 0, (x0, y, x1, y, z, z)) for y in (44, 56) for x0, x1, z in ((0, 46, 200.6), (54, 100, after))]
+            h, slack, got = checked(self.in_scope(avenue(None, None, lines=kerbs)), "OSM/s", (50, 50))
+            self.assertEqual(got, how, after)
+            if how == HOW_DOUBT:
+                self.assertAlmostEqual(h, 200.0, 2)
+
+
+class Scope(unittest.TestCase):
+    """verify_scope (terrain3_compare): every fault point part 1 had and part 2 has not is
+    explained, or it is reported."""
+
+    def run_(self, before, after, data=None):
+        from terrain3.verdict import judge
+        from terrain3_compare.verify_scope import verify
+        data = data or avenue()
+        data["verdict"] = {"lines": judge(data)["lines"], "points": [], "missing": []}
+        rep = lambda probs, ends=0.0: {"status": "faults", "judged": {"OSM/s": {"mode": "road", "length": 80.0, "metres judged by its ends": ends}},
+                                       "features": [{"route": "OSM/s", "kind": "street", "status": "faults" if probs else "clean", "clusters": []}],
+                                       "problems": [["OSM/s", "street", "evidence", x, 50.0, z, 0.0, f"{z - 200.6:+.2f} m from the surveyed height", "collision"] for x, z in probs]}
+        return verify("u", rep(*before), rep(*after), lambda: (data, [[10, 10, 90, 90]]), lambda d, o: self.fail("no mesh needed"))
+
+    def test_a_hidden_fault_is_reported(self):
+        out = self.run_(([(50.0, 200.0)],), ([],))
+        self.assertEqual([(x["route"], x["passes"]) for x in out["lost"]], [("OSM/s", False)])
+
+    def test_a_shrunk_clusters_lost_point_is_reported_and_one_on_the_survey_passes(self):
+        out = self.run_(([(40.0, 200.0), (50.0, 200.0)],), ([(40.0, 200.0)],))
+        self.assertEqual([(x["at"][0], x["passes"]) for x in out["lost"]], [(50.0, False)])
+        out = self.run_(([(50.0, 200.62)],), ([],))
+        self.assertTrue(out["lost"][0]["passes"])
+
+    def test_open_ground_over_a_bore_is_open_and_a_bridge_way_is_not(self):
+        from terrain3_compare.verify_scope import Scope
+        from terrain3.verdict import judge
+        ways = [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("t", {"railway": "rail", "tunnel": "yes", "layer": "-1"}, [(0, 30), (100, 30)]),
+                ("c", {"highway": "footway", "covered": "yes"}, [(0, 70), (100, 70)]), ("b", {"highway": "residential", "bridge": "yes", "layer": "1"}, [(80, 20), (80, 40)])]
+        data = avenue(ways=ways)
+        data["verdict"] = {"lines": judge(data)["lines"], "points": [], "missing": []}
+        sc = Scope(data)
+        self.assertTrue(np.isfinite(sc.lidar(np.array([30.0, 30.0]))))   # over the tunnel
+        self.assertFalse(np.isfinite(sc.lidar(np.array([30.0, 70.0]))))  # under the covered way
+        self.assertFalse(np.isfinite(sc.lidar(np.array([80.0, 41.0]))))  # just past the bridge way's end
+
+    def test_survey_of_two_levels_beside_a_route_is_found(self):
+        from terrain3_compare.verify_scope import Scope, two_levels
+        from terrain3.verdict import judge
+        import shapely
+        for upper, found in ((205.0, True), (200.7, False)):
+            data = avenue(lines=[("transport edge", "1", 0, (0, 51.5, 100, 51.5, upper, upper)), ("transport edge", "1", 0, (0, 49.5, 100, 49.5, 200.6, 200.6))])
+            # (Every line in scope: which the verdict keeps is not the question here.)
+            data["verdict"] = {"lines": {l["id"]: {"st": [[0.0, 100.0, 0]], "L": 100.0, "sort": "1", "ids": [], "two": None, "on": []} for l in data["lines"]}, "points": [], "missing": []}
+            sc = Scope(data)
+            got = two_levels(sc, shapely.LineString([(20, 50.5), (80, 50.5)]))
+            self.assertEqual(bool(got), found, upper)
+
+    def test_a_floor_at_the_very_limit_passes(self):
+        from terrain3_compare import verify_scope as VS
+        self.assertGreater(VS.ROUND, 0)
+        self.assertLessEqual(VS.ROUND, 0.01)
+        out = self.run_(([(50.0, 200.955)],), ([],))
+        self.assertTrue(out["lost"][0]["passes"], out["lost"][0])
+
+    def test_the_photo_mesh_judge_reads_the_ground_past_a_vehicle_and_not_under_a_tree(self):
+        from terrain3_compare.photo_judge import ground
+        cell, box = 0.25, (0.0, 0.0, 6.0, 6.0)
+        top = np.full((24, 24), 200.0)
+        y, x = (np.mgrid[0:24, 0:24] + 0.5) * cell
+        car = top.copy()
+        car[(x > 3.0) & (x < 5.0) & (np.abs(y - 3.0) < 1.0)] = 201.5   # a car beside the point
+        self.assertAlmostEqual(ground(car, box, (3.0, 3.0), 200.1, cell)[0], 200.0, 2)
+        tree = np.where(np.hypot(x - 3.0, y - 3.0) < 2.5, 206.0, 200.0)   # a crown over it
+        self.assertEqual(ground(tree, box, (3.0, 3.0), 200.1, cell), (None, "covered"))
+        self.assertEqual(ground(top - 3.0, box, (3.0, 3.0), 200.1, cell), (None, "no open floor"))
+
+    def test_a_grown_hidden_length_is_reported(self):
+        out = self.run_(([], 0.0), ([], 5.0))
+        self.assertEqual([x["route"] for x in out["routes"]], ["OSM/s"])
+
+    def test_the_counter_test_refuses_edges_that_disagree_as_the_checker_does(self):
+        from terrain3_compare.verify_scope import Scope, rule
+        import shapely
+        for right, two in ((203.0, True), (200.9, False)):
+            data = avenue(200.6, right)
+            data["verdict"] = {"lines": {l["id"]: {"st": [[0.0, 100.0, 0]], "L": 100.0, "sort": "1", "ids": {}, "two": [], "on": [[0.0, 100.0, "area/0"]]} for l in data["lines"]}, "points": [], "missing": []}
+            sc = Scope(data)
+            sc.survey("road", np.array([50.0, 50.0]), np.array([1.0, 0.0]))
+            self.assertEqual((sc.at_point is None, sc.two), (two, two), right)
+            got = rule(sc, "road", "OSM/s", shapely.LineString([(0, 50), (100, 50)]), 50.0)
+            self.assertEqual(got[2], "two levels" if two else "point", right)
+
+    def test_an_added_fault_on_a_copied_height_or_on_edges_that_disagree_is_in_doubt(self):
+        from terrain3_compare.verify_scope import Scope, attribution_doubt
+        data = avenue(200.6, 203.0)
+        data["verdict"] = {"lines": {l["id"]: {"st": [[0.0, 100.0, 0]], "L": 100.0, "sort": "1", "ids": {}, "two": [], "on": [[0.0, 100.0, "area/0"]]} for l in data["lines"]}, "points": [], "missing": []}
+        sc = Scope(data)
+        xy, t = np.array([50.0, 50.0]), np.array([1.0, 0.0])
+        self.assertEqual(attribution_doubt(sc, ["edge/0"], xy, "copied", t), "copied")
+        self.assertEqual(attribution_doubt(sc, ["edge/0"], xy, "between", t), "between")
+        self.assertIsNone(attribution_doubt(sc, ["edge/0"], xy, "point", t))
+        self.assertEqual(attribution_doubt(sc, ["edge/0", "edge/1"], xy, "point", t), "its edges disagree")
+        # (Along one line its own climb is no disagreement.)
+        data = avenue(lines=[("transport edge", "1", 0, (0, 44, 100, 44, 150.0, 250.0))])
+        data["verdict"] = {"lines": {l["id"]: {"st": [[0.0, 100.0, 0]], "L": 100.0, "sort": "1", "ids": {}, "two": [], "on": []} for l in data["lines"]}, "points": [], "missing": []}
+        self.assertIsNone(attribution_doubt(Scope(data), ["edge/2"], xy, "point", t))
+
+    def test_the_counter_test_reads_todays_pick_at_the_checkers_stations_beside_a_point(self):
+        import shapely
+        from terrain3_compare.verify_scope import Scope, pick_near
+        # (One flat kerb, y = 44, in no area: no rule attributes it; today's pick is kept
+        # within 2 m of its vertices.)
+        data = avenue(200.5, None)
+        data["areas"] = []
+        data["verdict"] = {"lines": {l["id"]: {"st": [[0.0, 100.0, 0]], "L": 100.0, "sort": "1", "ids": {}, "two": [], "on": []} for l in data["lines"]}, "points": [], "missing": []}
+        sc = Scope(data)
+        # A path away from it: its point 2.03 m from the kerb has no pick, its station before
+        # it (1.95 m) has, and the checker reads between the two.
+        far = shapely.LineString([(10.0, 42.05), (10.0, 30.0)])
+        p = np.array(far.interpolate(0.08).coords[0])
+        self.assertIsNone(sc.pick(p))
+        self.assertAlmostEqual(pick_near(sc, far, 0.08, p), 200.5, 3)
+        self.assertIsNone(pick_near(sc, far, 5.5, np.array(far.interpolate(5.5).coords[0])))
+
+    def test_the_photo_mesh_gate_tells_a_made_up_height_from_the_survey_against_the_mesh(self):
+        from terrain3_compare.photo_judge import gate_class
+        on = {"seen": 3, "on mesh": True, "off mesh": False, "off LiDAR": False}
+        off = {"seen": 2, "on mesh": False, "off mesh": True, "off LiDAR": True}
+        self.assertEqual(gate_class({"class": "told hidden fault", "lines on mesh": {"a": on, "b": on}}), "lines on the mesh")
+        self.assertEqual(gate_class({"class": "told hidden fault", "lines on mesh": {"a": off}}), "lines off the mesh and LiDAR")
+        self.assertEqual(gate_class({"class": "told hidden fault", "lines on mesh": {"a": on, "b": off}}), "mixed")
+        self.assertEqual(gate_class({"class": "attribution in doubt", "lines on mesh": {"a": on}}), "attribution in doubt")
+        self.assertEqual(gate_class({"class": "told hidden fault", "lines on mesh": {"a": {"seen": 0}}}), "lines not seen")
+
+
 def overbridge(extra=(), lines=(), areas=(), tower=205.5, under=True):
     """A footbridge (x = 30-70, at y = 50) over a street at x = 50 (north-south, at 200). Steps
     on the land climb to a landing at `tower` at each end (x = 10-20 and 80-90 the steps, 20-30
@@ -4569,8 +4886,6 @@ class LandAside(unittest.TestCase):
             self.assertEqual({c for _, _, c in v["lines"][f"edge/{k}"]["st"]}, {IN})
         z = self.strip(data)
         self.assertGreater(z.min(), 202.4, z)
-
-
 
 
 if __name__ == "__main__":

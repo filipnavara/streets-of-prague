@@ -6,6 +6,8 @@ way a wheel would be: from the evidence's height at its start, on to whatever fl
 nearest the last. So a gap, a step, a swapped level or a route put on another's deck all
 show, whatever heights the solver thought it had made.
 """
+import collections
+
 import numpy as np
 import shapely
 
@@ -14,6 +16,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
+from . import verdict as VD
 from .oracle import Expect, Mesh, Problem, Route, check
 from .sources import NO_EDGE
 
@@ -36,6 +39,24 @@ WALKS = {"footway", "path", "cycleway", "pedestrian", "corridor", "steps"}
 WAIST = (1.17, 1.6)  # m: a train is no wider than twice the second up to the first (GC, over the rail)
 EDGE_WALK = 1.2      # m from a platform's edge that it is walked along
 STEP_RISE, STAIR_SLOPE = 0.16, 0.5  # m a step; a flight's rise over its length where its steps are not counted
+# The survey verdict as evidence (Terrain V3 step 5, part 2): on open level-0 ground the
+# survey wins over LiDAR where an in-scope edge is attributed to the point by the area holding it.
+ALONG = 1.5        # m along the street an edge may be from the point's cross-section
+ACROSS_BOTH = 12.0  # m: the most two edges on either side may be apart, the point between them
+ONE_SIDE = 2.0     # m: the farthest one edge alone speaks for the point (today's reach: a junction's mouth with no
+                   # edge pair within reach keeps today's rule)
+SPAN = 1.5        # m round a bridge's way (a deck the map has no area of) that is not open ground
+WALK_REACH = 2.0   # m: the farthest a kerb speaks for a walk on the area it bounds
+DI_REACH = 10.0    # m along a tram's axis from its own in-scope DI vertex that it gives the height
+OPEN_PICK = 2.0    # m: an edge this near an unattributed open point is still today's pick (reported)
+VERTEX = 10.0      # m from one of its own vertices that a line's height is known: between two far apart its chord says nothing (as the solver's)
+SLAB = 2.0  # m along a route: a cross-section the survey attributes speaks for the open points this near it
+GAP = 4.0   # m along a route either way: between two cross-sections the survey attributes this near, the straight
+            # line between them (a short gap in the edges; a longer one, or a junction's mouth, keeps today's rule)
+# The edges that speak for a point must agree with each other, by the survey's own measure: across
+# a carriageway its two edges within the verdict's LEAN (VD.LEAN[0] x their distance + VD.LEAN[1]),
+# along a route two stations within its STEEP (VD.STEEP x the way + VD.SLACK). Where they do not,
+# the point is two levels: nothing is attributed to it there (today's rule), and it is told.
 
 
 def layer(t):
@@ -63,10 +84,11 @@ def climb(w):
     return up if t["incline"] == "up" else -up
 
 
-def beside_track(data):
-    """{id: (outline, the surveyed rail heights along it)} of the railway's platforms."""
+def beside_track(data, aside=frozenset()):
+    """{id: (outline, the surveyed rail heights along it)} of the railway's platforms. (`aside`:
+    the axis vertices the survey verdict sets aside, (id, x, y): never evidence.)"""
     out = {}
-    rails = [r["pts"][np.isfinite(r["pts"][:, 2])] for r in data["rails"] if r["mode"] == "rail"]
+    rails = [r["pts"][np.isfinite(r["pts"][:, 2]) & kept_of(r, aside)] for r in data["rails"] if r["mode"] == "rail"]
     rails = [r for r in rails if len(r) > 1]
     for w in data["ways"]:
         p = w["pts"][:, :2]
@@ -77,6 +99,14 @@ def beside_track(data):
         if near:
             out[w["id"]] = g, np.vstack(near)
     return out
+
+
+def kept_of(r, aside):
+    """Which of an axis's vertices the survey verdict does not set aside. (A run of an axis cut
+    by the window, "id~n", is judged as its axis.)"""
+    if not aside:
+        return np.ones(len(r["pts"]), bool)
+    return np.array([(r["id"].split("~")[0], round(float(x), 3), round(float(y), 3)) not in aside for x, y in r["pts"][:, :2]], bool)
 
 
 def points(line):
@@ -105,19 +135,263 @@ def along_line(pts, step=2.0):
 
 
 def heights(data):
-    """Surveyed street heights, on the ground and on decks: kerbs and carriageway edges."""
-    out = {0: [np.empty((0, 3))], 1: [np.empty((0, 3))]}
+    """Surveyed street heights on decks (level 1): every transport edge's flat points."""
+    out = [np.empty((0, 3))] + [flat(l["pts"]) for l in data["lines"] if l["level"] == 1 and l["kind"] == "transport edge"]
+    return np.vstack(out)
+
+
+def verdict_of(data):
+    """The survey verdict (terrain3/verdict.py) the records carry, or, for records that carry
+    none (a test's), the verdict of the records themselves, in the same form."""
+    if data.get("verdict") is not None:
+        return data["verdict"]
+    v = VD.judge(data)
+    mode = {r["id"]: r["mode"] for r in data["rails"]}
+    return {"lines": v["lines"], "points": [(rid, mode[rid], *p) for rid, ps in sorted(v["rails"].items()) for p in ps], "missing": []}
+
+
+def _flat_mask(p):
+    """`flat` as a mask over a line's vertices."""
+    f = np.isfinite(p[:, 2])
+    out = np.zeros(len(p), bool)
+    idx = np.flatnonzero(f)
+    if len(idx) < 2:
+        return out
+    q = p[idx]
+    ok = np.abs(np.diff(q[:, 2])) < 0.05 + 0.25 * np.hypot(*np.diff(q[:, :2], axis=0).T)
+    out[idx] = np.r_[ok, False] | np.r_[False, ok]
+    return out
+
+
+def surveyed(data, verdict):
+    """The level-0 carriageway edges (sorts 1, 4) as evidence, by the survey verdict:
+    {"pts": every point that is evidence (in stretches every SPACING m within VERTEX of one of
+    the line's own vertices, covered stretches by their flat vertices, as before), "in": whether
+    each is in scope, "on": [(point, area id)] of the in-scope points on a level-0 road or tram
+    area's outline (V6), "vertices": the lines' flat vertices in stretches in scope or covered,
+    what today's pick reads (as before, its six nearest)}. Aside stretches give nothing: they are
+    never evidence. A line the product lacks is used as before (its flat vertices) and is not
+    in scope."""
+    pts, ins, on, vtx = [np.empty((0, 3))], [np.empty(0, bool)], [], [np.empty((0, 3))]
+    n = 0
     for l in data["lines"]:
-        if l["level"] == 0 and l["kind"] == "transport edge" and l["sort"] in ("1", "4"):
-            out[0].append(flat(l["pts"]))
-        elif l["level"] == 1 and l["kind"] == "transport edge":
-            out[1].append(flat(l["pts"]))
-    return {k: np.vstack(v) for k, v in out.items()}
+        if not (l["level"] == 0 and l["kind"] == "transport edge" and l["sort"] in VD.CARRIAGEWAY):
+            continue
+        p = l["pts"]
+        e = verdict["lines"].get(l["id"]) if len(p) > 1 else None
+        if e is None:
+            q = flat(p)
+            pts.append(q), ins.append(np.zeros(len(q), bool)), vtx.append(q)
+            n += len(q)
+            continue
+        s = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+        f = np.isfinite(p[:, 2])
+        level = _flat_mask(p)
+        # (Today's pick reads the line's own flat vertices, as before, but only those of its
+        # stretches in scope or covered: never a set-aside one.)
+        keep = np.zeros(len(p), bool)
+        for s0, s1, c in e["st"]:
+            if c <= VD.COVERED:
+                keep |= (s >= s0 - 1e-3) & (s <= s1 + 1e-3)
+        vtx.append(p[level & keep])
+        for s0, s1, c in e["st"]:
+            if c == VD.IN and f.sum() >= 2:
+                # (And the ends of each stretch on an area's outline: a short one between two
+                # of the points would speak for nothing. One that only touches it, no length
+                # along it, is not on it.)
+                ends = [x for a0, a1, _ in e.get("on", []) if a1 > a0 for x in (a0, a1) if s0 <= x <= s1]
+                st = np.unique(np.round(np.r_[np.arange(s0, s1, VD.SPACING), s1, ends], 3))
+                st = st[np.abs(st[:, None] - s[f][None, :]).min(1) <= VERTEX]
+                q = np.column_stack([np.interp(st, s, p[:, 0]), np.interp(st, s, p[:, 1]), np.interp(st, s[f], p[f, 2])])
+                for a0, a1, aid in e.get("on", []):
+                    k = np.flatnonzero((st >= a0 - 1e-3) & (st <= a1 + 1e-3)) if a1 > a0 else []
+                    on += [(n + int(x), aid) for x in k]
+                pts.append(q), ins.append(np.ones(len(q), bool))
+                n += len(q)
+            elif c == VD.COVERED:
+                k = np.flatnonzero(level & (s >= s0 - 1e-3) & (s <= s1 + 1e-3))
+                pts.append(p[k]), ins.append(np.zeros(len(k), bool))
+                n += len(k)
+    pts, ins = np.vstack(pts), np.concatenate(ins)
+    return {"pts": pts, "in": ins, "on": on, "vertices": np.vstack(vtx)}
+
+
+def V_NAME(a):
+    """An area's name as the survey verdict's V6 pairing gives it."""
+    return a.get("id") or "@{:.1f},{:.1f}".format(*a["rings"][0][0][:2])
+
+
+class Across:
+    """Attribution by the survey's areas (rules 2 and 4 of step 5's checker): an in-scope
+    carriageway edge speaks for a point only if it lies on the outline of the level-0 area that
+    holds the point, and the way from the point to it stays inside that area."""
+
+    def __init__(self, data, scope):
+        self.areas = [a for a in data["areas"] if a["level"] == 0 and a["kind"] in ("road", "tram", "pavement")]
+        self.kind = np.array([a["kind"] for a in self.areas], object)
+        polys = [shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:])) for a in self.areas]
+        self.tree = shapely.STRtree(polys) if polys else None
+        self.room = np.array([g.buffer(VD.ON_RIM) for g in polys], object)
+        shapely.prepare(self.room)
+        name = {V_NAME(a): k for k, a in enumerate(self.areas)}
+        pts, ins = scope["pts"], scope["in"]
+        pairs = [(i, name[aid]) for i, aid in scope["on"] if aid in name]
+        # (A pavement's outline is found here: V6 pairs road and tram areas only.)
+        live = np.flatnonzero(ins)
+        paved = [k for k, a in enumerate(self.areas) if a["kind"] == "pavement"]
+        if paved and len(live):
+            rims = shapely.STRtree([polys[k].boundary for k in paved])
+            i, j = rims.query(shapely.points(pts[live, :2]), predicate="dwithin", distance=VD.ON_RIM)
+            pairs += [(int(live[a]), paved[b]) for a, b in zip(i, j)]
+        pairs = sorted(set(pairs))
+        self.on_of = collections.defaultdict(set)
+        for i, a in pairs:
+            self.on_of[i].add(a)
+        self.p = pts[[i for i, _ in pairs]] if pairs else np.empty((0, 3))
+        self.a = np.array([a for _, a in pairs], int)
+        self.near = cKDTree(self.p[:, :2]) if len(self.p) else None
+
+    def _within(self, p, kinds):
+        """[(point, area)] of each point inside a level-0 area of `kinds`."""
+        if self.tree is None or not len(p):
+            return np.empty(0, int), np.empty(0, int)
+        i, a = self.tree.query(shapely.points(p), predicate="within")
+        k = np.isin(self.kind[a], list(kinds))
+        return i[k], a[k]
+
+    def _pairs(self, p, kinds, reach):
+        """(point, edge point) candidates: the edge on the outline of an area of `kinds` that
+        holds the point, within `reach`, the way to it inside that area."""
+        if self.near is None or not len(p):
+            return np.empty(0, int), np.empty(0, int)
+        pi, pa = self._within(p, kinds)
+        if not len(pi):
+            return np.empty(0, int), np.empty(0, int)
+        holds = set((pi.astype(np.int64) * len(self.areas) + pa).tolist())
+        sub = np.unique(pi)
+        near = self.near.query_ball_point(p[sub, :2], reach)
+        I = np.concatenate([np.full(len(j), i) for i, j in zip(sub, near)]) if len(sub) else np.empty(0, int)
+        J = np.concatenate([np.asarray(j, int) for j in near]) if len(sub) else np.empty(0, int)
+        if not len(I):
+            return I, J
+        keep = np.isin(I.astype(np.int64) * len(self.areas) + self.a[J], np.fromiter(holds, np.int64))
+        I, J = I[keep], J[keep]
+        if len(I):
+            seg = shapely.linestrings(np.stack([p[I, :2], self.p[J, :2]], 1))
+            keep = shapely.covered_by(seg, self.room[self.a[J]])
+            I, J = I[keep], J[keep]
+        return I, J
+
+    def foreign(self, p, tree):
+        """Whether the in-scope edge nearest each point (within OPEN_PICK, in `tree` over the
+        scope's points) lies only on the outline of other areas than the ones that hold the
+        point: across a wall or a kerb into another area, it does not speak for it."""
+        out = np.zeros(len(p), bool)
+        if tree is None or not len(p):
+            return out
+        d, j = tree.query(p, distance_upper_bound=OPEN_PICK)
+        pi, pa = self._within(p, ("road", "tram", "pavement"))
+        held = collections.defaultdict(set)
+        for i, a in zip(pi, pa):
+            held[int(i)].add(int(a))
+        for i in np.flatnonzero(np.isfinite(d)):
+            on = self.on_of.get(int(j[i]))
+            out[i] = bool(on) and bool(held[i]) and not (on & held[i])
+        return out
+
+    def road(self, p, t):
+        """Rule 2, for points of a street or tram with directions t: (height, whether known,
+        whether its edges disagree). The edges within ALONG of the point's cross-section: both
+        sides, ACROSS_BOTH apart or less, the straight line between them if they agree (within
+        LEAN of their distance); else the nearer side's alone if ONE_SIDE or nearer, if every
+        edge within ONE_SIDE of the point agrees with it. Edges that disagree speak for nothing:
+        the point is two levels (no fallback to one side)."""
+        z, ok, two = np.full(len(p), np.nan), np.zeros(len(p), bool), np.zeros(len(p), bool)
+        I, J = self._pairs(p, ("road", "tram"), np.hypot(ACROSS_BOTH, ALONG))
+        if not len(I):
+            return z, ok, two
+        d = self.p[J, :2] - p[I, :2]
+        along = (d * t[I]).sum(1)
+        lat = t[I, 0] * d[:, 1] - t[I, 1] * d[:, 0]
+        k = np.abs(along) <= ALONG
+        I, J, lat = I[k], J[k], lat[k]
+        close = collections.defaultdict(list)  # (every edge within ONE_SIDE: they must agree)
+        for i, j, w in zip(I, J, lat):
+            if abs(w) <= ONE_SIDE:
+                close[int(i)].append((float(w), float(self.p[j, 2])))
+        side = {}
+        for name, sel in (("left", lat > 0), ("right", lat <= 0)):
+            i, j, w = I[sel], J[sel], np.abs(lat[sel])
+            o = np.lexsort((w, i))
+            o = o[np.r_[True, i[o][1:] != i[o][:-1]]] if len(o) else o
+            side[name] = (i[o], self.p[j[o], 2], w[o])
+        L = {i: (h, w) for i, h, w in zip(*side["left"])}
+        R = {i: (h, w) for i, h, w in zip(*side["right"])}
+        for i in set(L) | set(R):
+            a, b = L.get(i), R.get(i)
+            if a and b and a[1] + b[1] <= ACROSS_BOTH:
+                if abs(a[0] - b[0]) <= VD.LEAN[0] * (a[1] + b[1]) + VD.LEAN[1]:
+                    z[i], ok[i] = (a[0] * b[1] + b[0] * a[1]) / max(a[1] + b[1], 1e-9), True
+                else:
+                    two[i] = True
+            else:
+                c = min([x for x in (a, b) if x], key=lambda x: x[1])
+                if c[1] <= ONE_SIDE:
+                    w = np.array([x for x, _ in close[i]])
+                    h = np.array([y for _, y in close[i]])
+                    if (np.abs(h[:, None] - h[None, :]) <= VD.LEAN[0] * np.abs(w[:, None] - w[None, :]) + VD.LEAN[1]).all():
+                        z[i], ok[i] = c[0], True
+                    else:
+                        two[i] = True
+        return z, ok, two
+
+    def walk(self, p):
+        """Rule 4, for points of a walk: the nearest in-scope edge within WALK_REACH on the
+        outline of the level-0 road or pavement area that holds the point, if every such edge
+        within WALK_REACH agrees with it (within LEAN of the way between them); otherwise the
+        point is two levels and nothing is attributed. (height, known, two levels)"""
+        z, ok, two = np.full(len(p), np.nan), np.zeros(len(p), bool), np.zeros(len(p), bool)
+        I, J = self._pairs(p, ("road", "pavement"), WALK_REACH)
+        if not len(I):
+            return z, ok, two
+        w = np.hypot(*(self.p[J, :2] - p[I, :2]).T)
+        o = np.lexsort((w, I))
+        first = o[np.r_[True, I[o][1:] != I[o][:-1]]]
+        z[I[first]], ok[I[first]] = self.p[J[first], 2], True
+        nearest = dict(zip(I[first].tolist(), J[first].tolist()))
+        for i, j in zip(I, J):
+            n = nearest[int(i)]
+            if abs(self.p[j, 2] - self.p[n, 2]) > VD.LEAN[0] * float(np.hypot(*(self.p[j, :2] - self.p[n, :2]))) + VD.LEAN[1]:
+                two[i] = True
+        z[two], ok[two] = np.nan, False
+        return z, ok, two
+
+
+def own_di(r, notin):
+    """Rule 6: a tram's own in-scope DI heights, as a function of the station along its axis:
+    the axis's vertices with heights that the verdict leaves in, between them along the axis,
+    within DI_REACH of one. (stations, heights) or None."""
+    p = r["pts"]
+    f = np.isfinite(p[:, 2]) & kept_of(r, notin)
+    if f.sum() < 1 or len(p) < 2:
+        return None
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+    return s[f], p[f, 2]
 
 
 def evidence(data, out):
     """[(id, mode, line, height at a point, layer)]"""
-    survey = heights(data)
+    verdict = verdict_of(data)
+    scope = surveyed(data, verdict)
+    survey = {0: scope["vertices"], 1: heights(data)}
+    every = cKDTree(scope["pts"][:, :2]) if len(scope["pts"]) else None
+    across = Across(data, scope)
+    inscope = cKDTree(scope["pts"][scope["in"], :2]) if scope["in"].any() else None
+    # (Where the survey verdict covers a level-0 line, on or under a structure, in a building or
+    # under cover, the rule is as before: the survey does not win there.)
+    shut = VD.mask(data)
+    aside = {(p[0], round(float(p[3]), 3), round(float(p[4]), 3)) for p in verdict["points"] if p[6] > VD.COVERED}
+    notin = {(p[0], round(float(p[3]), 3), round(float(p[4]), 3)) for p in verdict["points"] if p[6] != VD.IN}
     lidar = data["lidar"]
 
     def seen(xy, reach=0, most=np.max):
@@ -125,18 +399,16 @@ def evidence(data, out):
         i, j = np.round(xy[:, 1] - lidar["y0"]).astype(int), np.round(xy[:, 0] - lidar["x0"]).astype(int)
         z = lidar["z"]
         return most([z[np.clip(i + a, 0, z.shape[0] - 1), np.clip(j + b, 0, z.shape[1] - 1)] for a in range(-reach, reach + 1) for b in range(-reach, reach + 1)], axis=0)
-    # Some deck edges are recorded on the ground's level. LiDAR ground has no decks in it.
-    survey[0] = survey[0][survey[0][:, 2] - seen(survey[0], 2) < 1.5]
-    rail = np.vstack([np.empty((0, 3))] + [r["pts"][np.isfinite(r["pts"][:, 2])] for r in data["rails"] if r["mode"] == "rail"])
+    # (A deck's edge recorded at the ground's level is set aside by the survey verdict, from the
+    # records: LiDAR does not decide it.)
+    rail = np.vstack([np.empty((0, 3))] + [r["pts"][np.isfinite(r["pts"][:, 2]) & kept_of(r, aside)] for r in data["rails"] if r["mode"] == "rail"])
     area = lambda kind, level: shapely.union_all([shapely.make_valid(shapely.Polygon(a["rings"][0], a["rings"][1:])) for a in data["areas"] if a["kind"] == kind and a["level"] == level])
     paved = area("road", 1).boundary
 
-    bores = np.array([shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if w["tags"].get("railway") == "rail" and len(w["pts"]) > 1
-                      and (w["tags"].get("tunnel") or w["tags"].get("covered"))], object)
-
-    def of_rail(own):
-        """Between the track's own vertices, but for any its neighbours outvote."""
-        own = own[np.isfinite(own[:, 2])]
+    def of_rail(r):
+        """Between the track's own vertices, but for any the survey verdict sets aside (V7) or
+        its neighbours outvote."""
+        own = r["pts"][np.isfinite(r["pts"][:, 2]) & kept_of(r, aside)]
         if len(own) < 2:
             # (A track the survey has no heights on: nothing says how high it is. The build
             # refuses it on its own, blind: owner, 23 December.)
@@ -144,13 +416,6 @@ def evidence(data, out):
         line = shapely.LineString(own[:, :2])
         keep = []
         for k, p in enumerate(own):
-            # A height the bare earth and the tracks around both deny, with no tunnel mapped
-            # there, is the survey's mistake.
-            if abs(p[2] - seen(p[None, :2])[0]) > 1 and not (len(bores) and shapely.distance(bores, shapely.points(p[:2])).min() < 4):
-                beside = rail[(np.hypot(*(rail[:, :2] - p[:2]).T) < 14) & (np.hypot(*(rail[:, :2] - p[:2]).T) > 1.5), 2]
-                if len(beside) > 3 and abs(np.median(beside) - seen(p[None, :2])[0]) < 1 < abs(p[2] - np.median(beside)):
-                    keep.append(False)
-                    continue
             around = own[np.argsort(np.hypot(*(own[:, :2] - p[:2]).T))[:5], 2]
             d = np.hypot(*(rail[:, :2] - p[:2]).T)
             near = rail[(d < 14) & (np.abs(rail[:, 2] - np.median(around)) < 1.2), 2]
@@ -195,7 +460,7 @@ def evidence(data, out):
     trams = [shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if w["tags"].get("railway") == "tram" and w["tags"].get("tunnel") == "yes" and len(w["pts"]) > 1]
     bridged = {tuple(np.round(w["pts"][k][:2], 1)) for w in streets if w["tags"]["highway"] in ROADS and layer(w["tags"]) > 0 for k in (0, -1)}
 
-    beside = beside_track(data)
+    beside = beside_track(data, aside)
     # (Where a street comes up to a platform's end the platform is a ramp.)
     ramps = shapely.union_all([shapely.Point(w["pts"][k][:2]).buffer(RAMPED) for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("highway") in ROADS
                                for k in (0, -1) if any(g.distance(shapely.Point(w["pts"][k][:2])) < 1.5 for g, _ in beside.values())])
@@ -218,8 +483,11 @@ def evidence(data, out):
     # (Stairs that nothing is said of, up from a floor below: LiDAR has their top.)
     landings |= {id(w["tags"]) for w in streets if w["tags"]["highway"] == "steps" and "level" not in w["tags"] and any(tuple(np.round(w["pts"][k][:2], 1)) in below for k in (0, -1))}
 
-    def known(tags, mode, p, touches):
-        """(height, whether it is this street's, surveyed ground edges, how near they are)"""
+    trams_di = {r["id"]: own_di(r, notin) for r in data["rails"] if r["mode"] == "tram"}
+
+    def known(tags, mode, p, touches, rid=None, t=None, s=None):
+        """(height, whether it is this street's, surveyed ground edges, how near they are, how
+        the height is known: HOW_* at each point)"""
         low, off = by_edges(near0, survey[0], p, True)
         bare = seen(p)
         level = layer(tags)
@@ -248,8 +516,10 @@ def evidence(data, out):
                 k = above1.query_ball_point(p[i], 6)
                 if k and upper[k, 2].max() - high[i] > 2.5:
                     side[i] = np.inf
+        how = np.zeros(len(p), np.int8)
         if level > 0:
-            return high, (shapely.distance(deck, q) < 1.5) & (side < 12), low, np.full(len(p), np.inf)
+            ok = (shapely.distance(deck, q) < 1.5) & (side < 12)
+            return high, ok, low, np.full(len(p), np.inf), how, high, ok, np.ones(len(p), bool)
         steady = seen(p, 1) + seen(p, 1, np.min) * -1 < 0.8
         open_ = ~shapely.contains_xy(overhead, *p.T)
         # A street on an embankment or a hall's roof: the survey calls it upper, and LiDAR
@@ -260,13 +530,46 @@ def evidence(data, out):
         z = np.where((off <= 2) & (np.abs(low - bare) < 1), low, bare)
         sure = ~inside & steady & (open_ | terrace)
         z = np.where(terrace, bare, z)
+        # On open level-0 ground the survey wins where the area holding the point attributes an
+        # in-scope edge to it (rules 2 and 4), whatever LiDAR's offset or steadiness there. A
+        # tram first by its own in-scope DI heights (rule 6).
+        before, z0 = sure.copy(), z.copy()
+        # (Nor within SPAN of a bridge's way, past its ends too: the mask's band of a bridge stops
+        # square at them, and a street that meets a bridge there is on its abutment.)
+        ground = ~inside & open_ & ~shapely.contains_xy(shut, *p.T) & (spans.is_empty | (shapely.distance(spans, q) >= SPAN))
+        if t is not None and ground.any():
+            g = np.flatnonzero(ground)
+            if mode == "tram" or tags.get("highway") in ROADS:
+                za, ka, two = across.road(p[g], t[g])
+            elif tags.get("highway") in WALKS:
+                za, ka, two = across.walk(p[g])
+            else:
+                za, ka, two = np.full(len(g), np.nan), np.zeros(len(g), bool), np.zeros(len(g), bool)
+            z[g[ka]], sure[g[ka]], how[g[ka]] = za[ka], True, HOW_SURVEY
+            if inscope is not None:
+                d, _ = inscope.query(p[g[~ka]], distance_upper_bound=OPEN_PICK)
+                how[g[~ka][np.isfinite(d)]] = HOW_PICK
+            # (Today's pick, but never of an edge that is another area's only.)
+            off_ = g[~ka][across.foreign(p[g[~ka]], every)]
+            z[off_], how[off_] = bare[off_], 0
+            # (Where the edges that would speak disagree: two levels, today's rule, told.)
+            how[g[two]] = HOW_DOUBT
+        di = trams_di.get(rid) if mode == "tram" else None
+        if di is not None and s is not None:
+            near = (np.min(np.abs(s[:, None] - di[0][None, :]), 1) <= DI_REACH) & ground
+            z[near], sure[near], how[near] = np.interp(s[near], *di), True, HOW_DI
         if touches:
             # On the deck from the abutment on, which is before the map's bridge begins.
             up = (shapely.distance(deck, q) < 3) & (side < 12)
-            z, sure = np.where(up, high, z), sure | up & (shapely.distance(deck, q) < 0.5)
+            z, sure = np.where(up, high, z), np.where(up, before, sure) | up & (shapely.distance(deck, q) < 0.5)
+            z0, before = np.where(up, high, z0), before | up & (shapely.distance(deck, q) < 0.5)
+            how[up] = 0
         stand = on_platform(p) if mode == "way" and tags.get("highway") in WALKS else np.full(len(p), np.nan)
         up = np.isfinite(stand) & ~inside
-        return np.where(up, stand, z), sure | up, low, np.where(inside | up, np.inf, off)
+        how[up] = 0
+        # (And what is known without the survey's attribution, for the heights between known
+        # ends on or under a structure: there they are as before, `through`.)
+        return np.where(up, stand, z), sure | up, low, np.where(inside | up, np.inf, off), how, np.where(up, stand, z0), before | up, ~ground
 
     def through():
         """Every street's heights along it: what is known, and between that evenly along the
@@ -275,6 +578,7 @@ def evidence(data, out):
         lines = [(w["id"], w["tags"], "way", w["pts"][:, :2]) for w in streets] + [(r["id"], {}, "tram", r["pts"][:, :2]) for r in data["rails"] if r["mode"] == "tram"]
         lines = [l for l in lines if shapely.LineString(l[3]).intersects(area_)]
         node, sure, height, links, kept, tips, tips_of, at_point = {}, [], [], [], [], [], {}, {}
+        sure0, height0 = [], []
         # (Two floors that share a point are joined by a lift there, not by a slope.)
         def story(t, end):
             """The floor a way's point is on. (`end` 0 or 1: stairs are on a floor at their ends only.)"""
@@ -293,7 +597,41 @@ def evidence(data, out):
             s = np.unique(np.round(np.r_[corner, np.arange(0, g.length, 1.0)], 3))
             p = shapely.get_coordinates(shapely.line_interpolate_point(g, s))
             touches = mode == "way" and layer(tags) == 0 and any(tuple(np.round(pts[k], 1)) in bridged for k in (0, -1))
-            found = known(tags, mode, p, touches)
+            fw = shapely.get_coordinates(shapely.line_interpolate_point(g, np.minimum(s + 0.5, g.length)))
+            bw = shapely.get_coordinates(shapely.line_interpolate_point(g, np.maximum(s - 0.5, 0)))
+            t = fw - bw
+            t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+            found = known(tags, mode, p, touches, rid, t, s)
+            # A point on open ground that only LiDAR speaks for, with attributed cross-sections
+            # of its own route within GAP along on both sides: the survey there wins, the straight
+            # line between the nearest on each side; with one within SLAB only, that one.
+            z_, ok_, how_, under_ = found[0], found[1], found[4], found[7]
+            got = np.flatnonzero(how_ == HOW_SURVEY)
+            doubt = s[how_ == HOW_DOUBT]
+            if len(got):
+                for i in np.flatnonzero(ok_ & (how_ == 0) & ~under_):
+                    lo, hi = got[s[got] <= s[i]], got[s[got] >= s[i]]
+                    lo = lo[-1] if len(lo) and s[i] - s[lo[-1]] <= GAP else None
+                    hi = hi[0] if len(hi) and s[hi[0]] - s[i] <= GAP else None
+                    # (Never across a station of two levels, nor between two that disagree.)
+                    if lo is not None and ((doubt > s[lo]) & (doubt < s[i])).any():
+                        lo = None
+                    if hi is not None and ((doubt > s[i]) & (doubt < s[hi])).any():
+                        hi = None
+                    if lo is not None and hi is not None and abs(z_[hi] - z_[lo]) > VD.STEEP * (s[hi] - s[lo]) + VD.SLACK:
+                        how_[i] = HOW_DOUBT
+                        continue
+                    if lo is not None and hi is not None and s[hi] > s[lo]:
+                        z_[i] = np.interp(s[i], [s[lo], s[hi]], [z_[lo], z_[hi]])
+                    elif lo is not None and hi is not None:
+                        z_[i] = z_[lo]
+                    elif lo is not None and s[i] - s[lo] > SLAB or hi is not None and s[hi] - s[i] > SLAB:
+                        continue
+                    elif lo is not None or hi is not None:
+                        z_[i] = z_[lo if lo is not None else hi]
+                    else:
+                        continue
+                    how_[i] = HOW_SURVEY
             ids = []
             corners = set(np.round(corner, 3))
             for k in range(len(s)):
@@ -305,10 +643,12 @@ def evidence(data, out):
                     at_point.setdefault(key[:3], set()).add(key)
                 if key not in node:
                     node[key] = len(node)
-                    sure.append(False), height.append(0.0)
+                    sure.append(False), height.append(0.0), sure0.append(False), height0.append(0.0)
                 n = node[key]
                 if found[1][k] and not sure[n]:
                     sure[n], height[n] = True, float(found[0][k])
+                if found[6][k] and not sure0[n]:
+                    sure0[n], height0[n] = True, float(found[5][k])
                 ids.append(n)
             # (Stairs climb by their steps, and a floor mapped on one level is level: only
             # what is left over is shared out along the way.)
@@ -324,34 +664,44 @@ def evidence(data, out):
             links += [(node[a], node[b], 0.05, 0.0) for a in keys for b in keys if a[3] == b[3] and a[-1] is None and b[-1] is not None]
         for i, (a, p) in enumerate(tips):
             links += [(a, b, 0.5, 0.0) for b, q in tips[i + 1:] if a != b and np.hypot(*(p - q)) < 0.7]
-        sure, height, n = np.array(sure, bool), np.array(height), len(node)
+        n = len(node)
         if not n:
             return {}
         a, b, d, up = (np.array(v) for v in zip(*links))
         net = sparse.coo_matrix((np.r_[1 / d, 1 / d], (np.r_[a, b], np.r_[b, a])), (n, n)).tocsr()
         parts = connected_components(net, False)[1]
-        told = np.isin(parts, np.unique(parts[sure]))
-        free = told & ~sure
-        if free.any():
-            lap = sparse.diags(np.asarray(net.sum(1)).ravel()) - net
-            pull = np.zeros(n)
-            np.add.at(pull, b, up / d), np.add.at(pull, a, -up / d)
-            height[free] = spsolve(lap[free][:, free].tocsc(), pull[free] - lap[free][:, sure] @ height[sure])
-        height[~told] = np.nan
+        lap = sparse.diags(np.asarray(net.sum(1)).ravel()) - net
+        pull = np.zeros(n)
+        np.add.at(pull, b, up / d), np.add.at(pull, a, -up / d)
+
+        def between(sure, height):
+            sure, height = np.array(sure, bool), np.array(height)
+            told = np.isin(parts, np.unique(parts[sure]))
+            free = told & ~sure
+            if free.any():
+                height[free] = spsolve(lap[free][:, free].tocsc(), pull[free] - lap[free][:, sure] @ height[sure])
+            height[~told] = np.nan
+            return height
+        height = between(sure, height)
+        # On or under a structure, in a building or under cover, the heights between known ends
+        # lean on what was known before the survey's attribution (rules 2, 4 and 6 of step 5's
+        # checker reach open ground only): the evidence there is as it was.
+        height0 = between(sure0, height0)
         result = {}
-        for rid, g, s, ids, (z, ok, low, off) in kept:
-            h = np.where(ok, z, height[ids])
+        for rid, g, s, ids, (z, ok, low, off, how, _, _, under) in kept:
+            h = np.where(ok, z, np.where(under & np.isfinite(height0[ids]), height0[ids], height[ids]))
             # (A surveyed edge beside a hidden street, at the height it must have there.)
             own = ~ok & (off <= 2) & (np.abs(low - h) < 1.0)
-            result[rid] = (g, s, np.where(own, low, h), np.where(ok | own, 0.0, HIDDEN))
+            result[rid] = (g, s, np.where(own, low, h), np.where(ok | own, 0.0, HIDDEN), how)
         return result
     along = through()
 
     def of_way(rid):
-        g, s, h, slack = along[rid]
+        g, s, h, slack, how = along[rid]
         def z(p):
             at = g.project(shapely.Point(p))
             return float(np.interp(at, s, h)), float(slack[np.abs(s - at).argmin()])
+        z.how = lambda p: int(how[np.abs(s - g.project(shapely.Point(p))).argmin()])
         return z
     # Up to the edge of what was built. (A wheel over the edge needs no floor there: judge.)
     inner = shapely.buffer(out, -EDGE, join_style="mitre")
@@ -363,7 +713,7 @@ def evidence(data, out):
             routes.append((f"{rid}#{n}" if n else rid, mode, part, z, level))
     for r in data["rails"]:
         if r["mode"] == "rail":
-            add(r["id"], "rail", r["pts"], of_rail(r["pts"]), None)
+            add(r["id"], "rail", r["pts"], of_rail(r), None)
         elif r["id"] in along:
             add(r["id"], r["mode"], r["pts"], of_way(r["id"]), None)
     # (The outer edge of a platform's outline is the train's, if the map has it too near.)
@@ -414,6 +764,7 @@ def order(data, routes, out):
 
 
 UNTOLD = "nothing says how high it is"
+HOW_SURVEY, HOW_DI, HOW_PICK, HOW_DOUBT = 1, 2, 3, 4   # attributed in-scope survey; a tram's own DI; open ground where today's pick is left (an edge within OPEN_PICK); open ground where the edges that would speak disagree (two levels: today's rule)
 
 
 def ride(mesh, line, z_at, over, reach, parts=True):
@@ -461,6 +812,10 @@ def judge(data, output, render, collision):
         pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail")
         problems += [Problem(c, rid, (*xy, h), t, mesh="collision") for c, xy, h, t in bad]
         notes[rid] = {"mode": mode, "length": round(line.length, 1), "metres judged by its ends": round(hidden * STEP, 1), "from evidence": [round(float(v), 3) for v in np.percentile(away, [0, 50, 100])] if away else None}
+        if hasattr(z, "how"):
+            how = collections.Counter(z.how(xy) for xy in points(line))
+            notes[rid] |= {"metres by attributed survey": round(how[HOW_SURVEY] * STEP, 1), "metres by its own DI": round(how[HOW_DI] * STEP, 1),
+                           "metres by a remaining offset pick": round(how[HOW_PICK] * STEP, 1), "metres where its edges disagree (two levels)": round(how[HOW_DOUBT] * STEP, 1)}
         if any(c == "evidence" and t == UNTOLD for c, xy, h, t in bad):
             # (Nothing says how high it is: that is its fault, told once. It is not ridden at
             # nought, where every floor would be one more.)
