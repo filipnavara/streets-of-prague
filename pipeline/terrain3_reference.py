@@ -272,3 +272,45 @@ def fit(land, g, lidar, points, over, edges, walls, patch=None):
         xy, z = xy[sure], z[sure]
         tree, index = cKDTree(xy), {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
     return {"xy": xy, "z": z, "tree": tree, "index": index}
+
+
+# The checker (oracle.py).
+
+def supported(route, mesh, name, inside=None):
+    """`oracle.supported`: each wheel's floors read point by point (`Mesh.heights`)."""
+    from terrain3.oracle import Problem, boxes
+    problems, offs = [], []
+    down, up = route.floor
+    for s, mid, u, v, w, length in boxes(route):
+        for side in route.wheels:
+            for sign in ((1, -1) if side else (1,)):
+                p = mid + v * side * sign
+                if inside is not None and not inside(p[0], p[1]):
+                    continue
+                found = [(h - p[2], k) for h, k in mesh.heights(p[0], p[1])]
+                ok = [(d, k) for d, k in found if -down <= d <= up]
+                if ok:
+                    offs.append(ok[0][0])
+                    continue
+                near = min(found, key=lambda f: abs(f[0]), default=None)
+                problems.append(Problem("support", route.id, tuple(p), "no floor at all" if near is None else f"the nearest floor is {near[0]:+.2f} m from the running line",
+                                        "" if near is None else str(mesh.owners[near[1]]), -1 if near is None else near[1], float(s), name))
+    return problems, offs
+
+
+def crossing(a, b):
+    """`oracle.crossing`: segment pair by pair."""
+    out = []
+    for i in range(len(a.pts) - 1):
+        for j in range(len(b.pts) - 1):
+            p, r = a.pts[i], a.pts[i + 1] - a.pts[i]
+            q, t = b.pts[j], b.pts[j + 1] - b.pts[j]
+            det = r[0] * t[1] - r[1] * t[0]
+            if abs(det) < 1e-12:
+                continue
+            d = q - p
+            m, n = (d[0] * t[1] - d[1] * t[0]) / det, (d[0] * r[1] - d[1] * r[0]) / det
+            if 0 <= m <= 1 and 0 <= n <= 1:
+                x = p + r * m
+                out.append((x[:2], float(x[2]), float(q[2] + t[2] * n)))
+    return out

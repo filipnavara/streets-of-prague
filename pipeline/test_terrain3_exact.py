@@ -518,5 +518,207 @@ class Shadowed(unittest.TestCase):
             self.assertGreater(n, 0, k)
 
 
+def mesh(rng, n=400, size=40.0):
+    """Made-up triangles: floors over each other, steep and flat, slivers and degenerate ones,
+    and some sharing corners, so points fall on edges and corners."""
+    from terrain3.oracle import Mesh
+    a = rng.uniform(0, size, (n, 1, 3)) * [1, 1, 0.25] + [0, 0, 200]
+    t = a + rng.normal(0, 3, (n, 3, 3)) * [1, 1, 0.3]
+    t[: n // 10, 2] = t[: n // 10, 0] + 2 * (t[: n // 10, 1] - t[: n // 10, 0])  # (degenerate: in a line)
+    t[n // 10: n // 5, 1, :2] = t[n // 10: n // 5, 0, :2]                          # (a wall: two corners on one plan point)
+    t[n // 5: n // 4, 0] = t[n // 4: n // 4 + n // 20, 0]                           # (corners shared)
+    t[n // 4: n // 3, :, 2] = 203.0                                                 # (equal heights: ties)
+    return Mesh(t, [f"o{k % 7}" for k in range(n)])
+
+
+class Floors(unittest.TestCase):
+    """`oracle.Mesh.heights_many` is `heights` at each point."""
+
+    def test_heights_many_is_heights_at_each_point(self):
+        for seed in range(4):
+            rng = np.random.default_rng(200 + seed)
+            m = mesh(rng)
+            corners = m.t[:, :, :2].reshape(-1, 2)
+            mids = (m.t[:, [0, 1, 2], :2] + m.t[:, [1, 2, 0], :2]).reshape(-1, 2) / 2
+            p = np.vstack([rng.uniform(-5, 45, (4000, 2)), corners, mids, np.floor(rng.uniform(0, 40, (200, 2))), [[-1e6, 0.0]]])
+            many = m.heights_many(p)
+            self.assertEqual(len(many), len(p))
+            for xy, got in zip(p, many):
+                self.assertEqual(got, m.heights(*xy), (seed, xy))
+            self.assertEqual(m.heights_many(np.zeros((0, 2))), [])
+
+    def test_a_tiny_triangle_is_skipped_as_heights_skips_it(self):
+        """A triangle under 1e-10 m2 in plan, steep enough to stand on, is too small to solve
+        for: `heights` skips it, and so must `heights_many`; one a little larger is read."""
+        from terrain3.oracle import Mesh
+        tiny = lambda x, e: [[x, 10, 200], [x + e, 10, 200 + e / 10], [x, 10 + e, 200]]
+        m = Mesh(np.array([tiny(10.0, 1e-6), tiny(12.0, 2e-5), [[0, 0, 199], [30, 0, 199], [0, 30, 199]]]), ["a", "b", "ground"])
+        p = np.array([[10 + 2e-7, 10 + 2e-7], [12 + 4e-6, 10 + 4e-6]])
+        many = m.heights_many(p)
+        self.assertEqual(many, [m.heights(*q) for q in p])
+        self.assertEqual([len(h) for h in many], [1, 2])
+
+    def test_the_judge_needs_heights_many_and_says_so(self):
+        """No quiet fall back to the point by point reading: a mesh without it is an error."""
+        from terrain3.expect import ride
+        from terrain3.oracle import supported
+
+        class Old:
+            def __init__(self, m):
+                self.m, self.under, self.t, self.owners = m, m.under, m.t, m.owners
+
+            def heights(self, x, y):
+                return self.m.heights(x, y)
+
+            def near(self, *a):
+                return self.m.near(*a)
+        m = Old(mesh(np.random.default_rng(1)))
+        with self.assertRaises(AttributeError):
+            ride(m, shapely.LineString([(1, 20), (39, 20)]), lambda p: (201.0, 0.0), 0.0, 0.5)
+        route = type("Route", (), {"id": "r", "pts": np.array([[1.0, 20, 201], [39, 20, 201]]), "wheels": (0.0, 0.7), "floor": (0.3, 0.3)})()
+        with self.assertRaises(AttributeError):
+            supported(route, m, "render")
+
+
+class Wheels(unittest.TestCase):
+    def test_supported_is_the_point_by_point_reading(self):
+        """`oracle.supported` (wheels read in one batch) against the old wheel by wheel loop."""
+        from terrain3 import oracle as O
+        rng = np.random.default_rng(31)
+        n = 0
+        for seed in range(6):
+            m = mesh(np.random.default_rng(300 + seed))
+            for k in range(12):
+                pts = np.column_stack([np.cumsum(rng.uniform(0.5, 4, 8)), rng.uniform(5, 35) + np.cumsum(rng.normal(0, 1, 8)), rng.uniform(199.5, 211, 8)])
+                r = O.Route(f"r{k}", "road", pts, 1.5, 0.2, 4.2, wheels=(0.0, 0.9) if k % 2 else (0.0,), floor=(0.4, 0.3))
+                inside = None if k % 3 else (lambda x, y: x < 20)
+                want, got = R.supported(r, m, "render", inside), O.supported(r, m, "render", inside)
+                self.assertEqual(want, got, (seed, k))
+                n += len(want[1])
+        self.assertGreater(n, 50)
+
+
+class Crossing(unittest.TestCase):
+    def test_crossing_is_the_pair_by_pair_reading(self):
+        from terrain3 import oracle as O
+
+        rng = np.random.default_rng(7)
+        route = lambda pts: type("Route", (), {"pts": np.asarray(pts, float)})()
+        cases = [(route(rng.uniform(0, 50, (rng.integers(1, 30), 3))), route(rng.uniform(0, 50, (rng.integers(1, 30), 3)))) for _ in range(200)]
+        g = np.array([[0, 0, 1], [10, 0, 2], [10, 10, 3], [0, 10, 4.0]])
+        cases += [(route(g), route(g)), (route(g), route(g[::-1])), (route([[0, 5, 0], [10, 5, 0]]), route([[5, 0, 1], [5, 5, 1], [5, 10, 1]]))]  # (overlapping, through a vertex)
+        hits = 0
+        for a, b in cases:
+            want, got = R.crossing(a, b), O.crossing(a, b)
+            self.assertEqual(len(want), len(got))
+            for (x, za, zb), (y, ya, yb) in zip(want, got):
+                self.assertTrue(same(x, y) and za == ya and zb == yb)
+            hits += len(got)
+        self.assertGreater(hits, 50)
+
+
+class Rooms(unittest.TestCase):
+    """`Across._pairs` asks whether the room covers the segment, the prepared room first; it
+    is the same answer as whether the segment is covered by the room."""
+
+    def test_a_way_along_the_rooms_edge_is_inside_it(self):
+        """A way that runs along the room's outline is in the room (covers, as covered_by
+        was), not out of it (contains). In a real scene the room is the area grown by ON_RIM,
+        so a point the area holds is inside the room and no way from it lies on its outline:
+        here the room is set by hand so that one does."""
+        from terrain3.expect import Across
+        ring = lambda *p: [np.array([*p, p[0]], float)]
+        data = {"areas": [{"kind": "road", "level": 0, "id": "A", "rings": ring((0, 0), (20, 0), (20, 10), (0, 10))}]}
+        scope = {"pts": np.array([[15.0, 2, 200], [12, 6, 200], [15, -1, 200]]), "in": np.ones(3, bool), "on": [(0, "A"), (1, "A"), (2, "A")]}
+        across = Across(data, scope)
+        across.room = np.array([shapely.box(0, 2, 20, 10)], object)
+        shapely.prepare(across.room)
+        p = np.array([[5.0, 2], [5, 5]])
+        I, J = across._pairs(p, ("road",), 20.0)
+        got = set(zip(I.tolist(), J.tolist()))
+        rim = {(i, j) for i, j in got if i == 0 and np.allclose(across.p[j, :2], [15, 2])}
+        self.assertEqual(len(rim), 1)                   # (along the edge: kept)
+        self.assertFalse(any(across.p[j, 1] < 0 for _, j in got))  # (out of the room: not)
+        seg = shapely.linestrings(np.stack([p[I, :2], across.p[J, :2]], 1))
+        self.assertTrue((shapely.covered_by(seg, across.room[across.a[J]])).all())
+
+    def test_covers_is_covered_by_along_edges_and_through_corners(self):
+        from terrain3 import verdict as VD
+        rng = np.random.default_rng(11)
+        rooms = [shapely.Polygon([(0, 0), (20, 0), (20, 8), (8, 8), (8, 20), (0, 20)]),                 # (an L: a reflex corner)
+                 shapely.Polygon([(0, 0), (30, 0), (30, 30), (0, 30)], [[(10, 10), (20, 10), (20, 20), (10, 20)]]),  # (with a hole)
+                 shapely.MultiPolygon([shapely.box(0, 0, 5, 5), shapely.box(5, 5, 10, 10)]),            # (two touching at a corner)
+                 shapely.Polygon(rng.uniform(0, 30, (12, 2))).buffer(0)]
+        rooms = [shapely.make_valid(g) for g in rooms]
+        rooms += [g.buffer(VD.ON_RIM) for g in rooms]
+        n = 0
+        for g in rooms:
+            ring = np.vstack([shapely.get_coordinates(b) for b in shapely.get_parts(g.boundary)])
+            vertex = ring[rng.integers(0, len(ring), 400)]
+            k = rng.integers(0, len(ring) - 1, 400)
+            on_edge = ring[k] + rng.uniform(0, 1, (400, 1)) * (ring[k + 1] - ring[k])
+            inner = shapely.get_coordinates(shapely.points(rng.uniform(-5, 35, (400, 2))))
+            a = np.vstack([vertex, on_edge, inner, ring[:-1], vertex])
+            b = np.vstack([on_edge, vertex, vertex, ring[1:], inner])
+            seg = shapely.linestrings(np.stack([a, b], 1))
+            seg = np.r_[seg, shapely.linestrings(np.stack([ring[:-1], ring[1:]], 1))]  # (each edge itself)
+            room = shapely.from_wkb(shapely.to_wkb(g))
+            shapely.prepare(room)
+            many = np.full(len(seg), room, object)
+            self.assertTrue((shapely.covers(many, seg) == shapely.covered_by(seg, many)).all())
+            n += int(shapely.covers(many, seg).sum())
+        self.assertGreater(n, 1000)
+
+
+
+
+class Unions(unittest.TestCase):
+    """`expect.evidence` makes each union `known` reads once (`Once`): the same evidence as making
+    it for every route. The scene has streets on three layers, and a bridge (layer 2) whose deck
+    edges below say two heights, so whether anything is above it decides what they say."""
+
+    def scene(self):
+        import test_terrain3_build as T
+        street = lambda i, a, b, y=50, **t: (i, {"highway": "primary", **t}, [(a, y), (b, y)])
+        ways = [street("west", 0, 20), street("bridge", 20, 80, bridge="yes", layer="2"), street("east", 80, 100), street("low", 30, 70, y=42.5, bridge="yes", layer="1")]
+        edge = lambda y, z, x0=30, x1=70: ("transport edge", "1", 1, (x0, y, x1, y, z))
+        return T.town(lambda x, y: np.where((x > 20) & (x < 80), 198.0, 209.0), ways,
+                      [("road", 1, T.BOXED(20, 80, 46, 54)), ("road", 1, T.BOXED(30, 70, 36, 43))],
+                      [edge(43, 203), edge(36, 203), edge(47.5, 203), edge(52.5, 209, 20, 80), ("building edge", None, 1, (20, 46, 80, 46, 209)), ("building edge", None, 1, (20, 54, 80, 54, 209))])
+
+    def readings(self, data):
+        import test_terrain3_build as T
+        from terrain3 import expect as E
+        out = {}
+        for rid, mode, part, z, level in E.evidence(data, shapely.box(*T.BOX[0])):
+            q = shapely.get_coordinates(shapely.line_interpolate_point(part, np.arange(0, part.length, 1.0)))
+            out[rid] = np.array([z(p) for p in q], float)
+        return out
+
+    def test_unions_made_once_are_the_unions_made_each_time(self):
+        from terrain3 import expect as E
+
+        class EachTime(E.Once):
+            def __call__(self, key, make):
+                return make()
+        data = self.scene()
+        once = self.readings(data)
+        with mock.patch.object(E, "Once", EachTime):
+            each = self.readings(data)
+        self.assertEqual(sorted(once), sorted(each))
+        for rid in once:
+            self.assertTrue(same(once[rid], each[rid]), rid)
+        # (The bridge's own deck edges speak for it, as nothing is above it.)
+        self.assertGreater(int((once["OSM/bridge"][:, 1] == 0).sum()), 5)
+
+    def test_once_keeps_each_key_apart(self):
+        from terrain3.expect import Once
+        once, made = Once(), []
+        for key in ("tunnels", ("above", 0), ("above", 1), ("above", 0), "tunnels", ("above", 1)):
+            once(key, lambda key=key: made.append(key) or str(key))
+        self.assertEqual(made, ["tunnels", ("above", 0), ("above", 1)])
+        self.assertEqual([once(k, None) for k in ("tunnels", ("above", 1), ("above", 0))], ["tunnels", "('above', 1)", "('above', 0)"])
+
+
 if __name__ == "__main__":
     unittest.main()

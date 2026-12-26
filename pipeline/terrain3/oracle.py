@@ -113,6 +113,47 @@ class Mesh:
                 out.append((float(a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2])), int(k)))
         return sorted(out, reverse=True)
 
+    def heights_many(self, xy):
+        """`heights` at each of the points xy [n, 2], by the same arithmetic, in one batch.
+        (`heights` stays the reference tests compare this with.)"""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        if not hasattr(self, "_flat"):
+            keys = sorted(self.cells)
+            self._keys = {key: n for n, key in enumerate(keys)}
+            size = np.array([len(self.cells[key]) for key in keys], int)
+            self._start = np.r_[0, np.cumsum(size)]
+            self._flat = np.array([k for key in keys for k in self.cells[key]], int)
+        out = [[] for _ in range(len(xy))]
+        if not len(xy):
+            return out
+        ij = np.floor(xy / CELL).astype(int)
+        c = np.array([self._keys.get((i, j), -1) for i, j in ij.tolist()], int)
+        has = c >= 0
+        n = np.zeros(len(xy), int)
+        n[has] = self._start[c[has] + 1] - self._start[c[has]]
+        pt = np.repeat(np.arange(len(xy)), n)
+        first = np.repeat(np.where(has, self._start[np.maximum(c, 0)], 0), n)
+        k = self._flat[first + np.arange(len(pt)) - np.repeat(np.cumsum(n) - n, n)]
+        p = xy[pt]
+        f = (self.lo[k, :2] <= p).all(1) & (self.hi[k, :2] >= p).all(1) & ~(self.up[k] < 0.5)
+        k, p, pt = k[f], p[f], pt[f]
+        t = self.t[k]
+        a, b, cc = t[:, 0], t[:, 1], t[:, 2]
+        m = np.stack([b[:, :2] - a[:, :2], cc[:, :2] - a[:, :2]], 1).transpose(0, 2, 1)
+        det = m[:, 0, 0] * m[:, 1, 1] - m[:, 0, 1] * m[:, 1, 0]
+        f = ~(np.abs(det) < 1e-10)
+        k, p, pt, a, b, cc, m = k[f], p[f], pt[f], a[f], b[f], cc[f], m[f]
+        if not len(k):
+            return out
+        uv = np.linalg.solve(m, (p - a[:, :2])[:, :, None])[:, :, 0]
+        u, v = uv[:, 0], uv[:, 1]
+        f = (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+        z = a[f, 2] + u[f] * (b[f, 2] - a[f, 2]) + v[f] * (cc[f, 2] - a[f, 2])
+        k, pt = k[f], pt[f]
+        for i, h, q in zip(pt.tolist(), z.tolist(), k.tolist()):
+            out[i].append((h, q))
+        return [sorted(o, reverse=True) if len(o) > 1 else o for o in out]
+
 
 def clip(polygon, planes):
     """The part of a polygon with n·p <= c for each (n, c), or None."""
@@ -153,10 +194,11 @@ def boxes(route):
         yield s[k], (p[k] + p[k + 1]) / 2, u, v, np.cross(u, v), length
 
 
-def sweep(route, mesh, name):
-    """What reaches into the envelope, and the least headroom and side room with witnesses."""
+def sweep(route, mesh, name, swept=None):
+    """What reaches into the envelope, and the least headroom and side room with witnesses.
+    `swept`: the route's `boxes`, if already made."""
     problems, least = [], {"headroom": (np.inf, None), "side": (np.inf, None)}
-    for s, mid, u, v, w, length in boxes(route):
+    for s, mid, u, v, w, length in (boxes(route) if swept is None else swept):
         reach = abs(u) * length / 2 + abs(v) * (route.half + 3) + abs(w) * LOOK_UP
         ends = [(u, u @ mid + length / 2), (-u, -(u @ mid) + length / 2)]
         k = mesh.near(mid - reach, mid + reach)
@@ -197,42 +239,46 @@ def sweep(route, mesh, name):
     return problems, least
 
 
-def supported(route, mesh, name, inside=None):
+def supported(route, mesh, name, inside=None, swept=None):
     """A floor under every wheel, at the running line's height (where something was built)."""
     problems, offs = [], []
     down, up = route.floor
-    for s, mid, u, v, w, length in boxes(route):
-        for side in route.wheels:
-            for sign in ((1, -1) if side else (1,)):
-                p = mid + v * side * sign
-                if inside is not None and not inside(p[0], p[1]):
-                    continue
-                found = [(h - p[2], k) for h, k in mesh.heights(p[0], p[1])]
-                ok = [(d, k) for d, k in found if -down <= d <= up]
-                if ok:
-                    offs.append(ok[0][0])
-                    continue
-                near = min(found, key=lambda f: abs(f[0]), default=None)
-                problems.append(Problem("support", route.id, tuple(p), "no floor at all" if near is None else f"the nearest floor is {near[0]:+.2f} m from the running line",
-                                        "" if near is None else str(mesh.owners[near[1]]), -1 if near is None else near[1], float(s), name))
+    wheels = [(s, mid + v * side * sign) for s, mid, u, v, w, length in (boxes(route) if swept is None else swept)
+              for side in route.wheels for sign in ((1, -1) if side else (1,))]
+    if inside is not None:
+        wheels = [(s, p) for s, p in wheels if inside(p[0], p[1])]
+    under = mesh.heights_many([p[:2] for _, p in wheels])
+    for (s, p), hs in zip(wheels, under):
+        found = [(h - p[2], k) for h, k in hs]
+        ok = [(d, k) for d, k in found if -down <= d <= up]
+        if ok:
+            offs.append(ok[0][0])
+            continue
+        near = min(found, key=lambda f: abs(f[0]), default=None)
+        problems.append(Problem("support", route.id, tuple(p), "no floor at all" if near is None else f"the nearest floor is {near[0]:+.2f} m from the running line",
+                                "" if near is None else str(mesh.owners[near[1]]), -1 if near is None else near[1], float(s), name))
     return problems, offs
 
 
 def crossing(a, b):
     """(point, height of a, height of b) where two routes cross in plan."""
+    # (All pairs of segments at once, by the same arithmetic, in the same order: i, then j.)
     out = []
-    for i in range(len(a.pts) - 1):
-        for j in range(len(b.pts) - 1):
-            p, r = a.pts[i], a.pts[i + 1] - a.pts[i]
-            q, t = b.pts[j], b.pts[j + 1] - b.pts[j]
-            det = r[0] * t[1] - r[1] * t[0]
-            if abs(det) < 1e-12:
-                continue
-            d = q - p
-            m, n = (d[0] * t[1] - d[1] * t[0]) / det, (d[0] * r[1] - d[1] * r[0]) / det
-            if 0 <= m <= 1 and 0 <= n <= 1:
-                x = p + r * m
-                out.append((x[:2], float(x[2]), float(q[2] + t[2] * n)))
+    if len(a.pts) < 2 or len(b.pts) < 2:
+        return out
+    P, R = a.pts[:-1][:, None, :], np.diff(a.pts, axis=0)[:, None, :]
+    Q, T = b.pts[:-1][None, :, :], np.diff(b.pts, axis=0)[None, :, :]
+    det = R[..., 0] * T[..., 1] - R[..., 1] * T[..., 0]
+    D = Q - P
+    with np.errstate(divide="ignore", invalid="ignore"):
+        m = (D[..., 0] * T[..., 1] - D[..., 1] * T[..., 0]) / det
+        n = (D[..., 0] * R[..., 1] - D[..., 1] * R[..., 0]) / det
+    hit = ~(np.abs(det) < 1e-12) & (0 <= m) & (m <= 1) & (0 <= n) & (n <= 1)
+    for i, j in zip(*np.nonzero(hit)):
+        p, r = a.pts[i], a.pts[i + 1] - a.pts[i]
+        q, t = b.pts[j], b.pts[j + 1] - b.pts[j]
+        x = p + r * m[i, j]
+        out.append((x[:2], float(x[2]), float(q[2] + t[2] * n[i, j])))
     return out
 
 
@@ -256,8 +302,9 @@ def check(routes, expect, render, collision, inside=None):
             if name == "collision" and collision is render:
                 found, floor = ([replace(p, mesh=name) for p in f] for f in (found, floor))
             else:
-                found, least = sweep(r, mesh, name)
-                floor, offs = supported(r, mesh, name, inside)
+                swept = list(boxes(r))
+                found, least = sweep(r, mesh, name, swept)
+                floor, offs = supported(r, mesh, name, inside, swept)
             problems += found + floor
             report[r.id][name] = {k: {"m": None if not np.isfinite(d) else round(d, 3), "witness": w} for k, (d, w) in least.items()}
             report[r.id][name]["floor"] = [round(min(offs), 3), round(max(offs), 3)] if offs else None

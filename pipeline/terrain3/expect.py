@@ -221,6 +221,19 @@ def V_NAME(a):
     return a.get("id") or "@{:.1f},{:.1f}".format(*a["rings"][0][0][:2])
 
 
+class Once:
+    """Values made at their first use and kept, by key: what `evidence` would otherwise make
+    again for every route (the union of the tram tunnels, and per layer the streets above it)."""
+
+    def __init__(self):
+        self.made = {}
+
+    def __call__(self, key, make):
+        if key not in self.made:
+            self.made[key] = make()
+        return self.made[key]
+
+
 class Across:
     """Attribution by the survey's areas (rules 2 and 4 of step 5's checker): an in-scope
     carriageway edge speaks for a point only if it lies on the outline of the level-0 area that
@@ -278,7 +291,7 @@ class Across:
         I, J = I[keep], J[keep]
         if len(I):
             seg = shapely.linestrings(np.stack([p[I, :2], self.p[J, :2]], 1))
-            keep = shapely.covered_by(seg, self.room[self.a[J]])
+            keep = shapely.covers(self.room[self.a[J]], seg)  # (the prepared side first: the same answer, at prepared speed)
             I, J = I[keep], J[keep]
         return I, J
 
@@ -485,6 +498,8 @@ def evidence(data, out):
 
     trams_di = {r["id"]: own_di(r, notin) for r in data["rails"] if r["mode"] == "tram"}
 
+    once = Once()  # (the unions of the lists above `known` reads: "tunnels", and ("above", layer))
+
     def known(tags, mode, p, touches, rid=None, t=None, s=None):
         """(height, whether it is this street's, surveyed ground edges, how near they are, how
         the height is known: HOW_* at each point)"""
@@ -493,7 +508,7 @@ def evidence(data, out):
         level = layer(tags)
         q = shapely.points(p)
         if mode == "tram":
-            inside = shapely.distance(shapely.union_all(trams), q) < 2.5 if trams else np.zeros(len(p), bool)
+            inside = shapely.distance(once("tunnels", lambda: shapely.union_all(trams)), q) < 2.5 if trams else np.zeros(len(p), bool)
         else:
             inside = np.full(len(p), tags.get("tunnel", "no") != "no" or level < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings)
         high, side = by_edges(near1, deck_edges, p, False)
@@ -503,7 +518,7 @@ def evidence(data, out):
             mixed = np.ptp(z, 1) > 1
             side = np.where(mixed, np.inf, side)
             # (But the topmost street's are the topmost.)
-            above = shapely.union_all([g for g, w in ((shapely.LineString(w["pts"][:, :2]), w) for w in streets) if layer(w["tags"]) > level])
+            above = once(("above", level), lambda: shapely.union_all([g for g, w in ((shapely.LineString(w["pts"][:, :2]), w) for w in streets) if layer(w["tags"]) > level]))
             for i in np.flatnonzero(mixed & (level > 0) & (above.is_empty | (shapely.distance(above, q) > 15))):
                 k = near1.query_ball_point(p[i], 11)
                 if len(k) > 3:
@@ -771,14 +786,15 @@ def ride(mesh, line, z_at, over, reach, parts=True):
     """A route's points on the floor, [problem], and how far it lies from the evidence."""
     p = points(line)
     out, problems, last, away, hidden = [], [], None, [], 0
-    for xy in p:
+    under = mesh.heights_many(p)  # (`oracle.Mesh.heights` at each point, in one batch)
+    for xy, at_xy in zip(p, under):
         want, slack = z_at(xy)
         want -= over
         hidden += slack > 0
         if not np.isfinite(want):
             problems.append(("evidence", xy, 0.0, UNTOLD))
             return np.column_stack([p, np.zeros(len(p))]), problems, away, hidden
-        found = [h for h, k in mesh.heights(*xy) if not mesh.under[k]]
+        found = [h for h, k in at_xy if not mesh.under[k]]
         if not found:
             problems.append(("support", xy, want, "no floor at all"))
             out.append((*xy, want if last is None else last))
