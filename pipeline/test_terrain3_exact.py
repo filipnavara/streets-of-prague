@@ -1028,5 +1028,130 @@ class OsmIndex(unittest.TestCase):
         self.assertIsNotNone(self.OI.find(self.pbf))
 
 
+class TiesAcrossModes(unittest.TestCase):
+    """A path (reach 2 m) and a road (reach 10 m) exactly 5 m either side of the points, the path first, 3 m apart in
+    height. HEAD: of the two as near, the first (the path) gives `near`, and the road, 3 m off it, weighs 0: the path's
+    level. The road is read (within its reach); the path is not (beyond it) but ties with the nearest read."""
+
+    def scene(self):
+        w = straight("w", "walk", (-50, 5), (50, 5))
+        r = straight("r", "road", (-50, -5), (50, -5))
+        s = Surface("s", [profile(w, h=200.0, cross=False), profile(r, h=203.0, cross=False)], 0, "street")
+        p = np.array([[0, 0], [10, 0], [-20, 0], [33.3, 0]], float)
+        d = [R.locate(m.c, p)[2] for m in s.members]
+        self.assertTrue(same(d[0], d[1]) and (d[0] == 5.0).all())
+        self.assertTrue(s.pruned)
+        return s, p
+
+    def test_at_a_tie_between_a_member_read_and_one_left_out(self):
+        """A left-out member exactly as near as the nearest one read is still in doubt."""
+        s, p = self.scene()
+        want = R.at(s, p)
+        self.assertTrue(same(s.at(p), want))
+        self.assertTrue(same(s._blended(p), want))
+        self.assertLess(np.abs(want - 200.0).max(), 0.06)   # (the path's level)
+
+    def test_on_side_at_a_tie_between_a_member_read_and_one_left_out(self):
+        """And so in `_nearest_to`'s second pass."""
+        s, p = self.scene()
+        for centre in p:
+            want = R.on_side(s, p, centre)
+            self.assertTrue(same(s.on_side(p, centre), want))
+            self.assertLess(np.abs(want - 200.0).max(), 0.06)
+
+
+class ReachToTheMillimetre(unittest.TestCase):
+    """The test above of a member within its reach, at 0.5 mm and 2 um inside the reach. A first
+    pass that reads a hair short of the reach fails here."""
+
+    def test_a_member_just_within_its_reach_is_chosen_by_seen(self):
+        for extra in (0.0, 4.0):
+            for inside in (5e-4, 2e-6):
+                reach = MODES["road"]["sheet"] + extra
+                a = straight("a", "road", (-100, 0), (100, 0))
+                b = straight("b", "road", (-100, 4.5 + reach - inside), (100, 4.5 + reach - inside))
+                s = Surface("s", [profile(a, h=200.0), profile(b, h=203.0)], 0, "street", extra)
+                xy = np.array([[0, 4.5], [1, 5.0], [-1, 4.0], [2, 6.0]], float)
+                got, want = s.on_side(xy, xy[0], 203.0), R.on_side(s, xy, xy[0], 203.0)
+                self.assertTrue(same(got, want), (extra, inside))
+                self.assertGreater(want[0], 202.0, (extra, inside))
+
+
+class UnreadByMode(unittest.TestCase):
+    """A tram track 2 m beside a railway's axis, with no tram axis anywhere: HEAD reads all of it as unread (no tram axis
+    within 5 m). (The short cut asks only the track's own mode.)"""
+
+    def test_a_track_beside_another_modes_axis_is_unread(self):
+        from terrain3 import sources as S
+        axis = np.array([[0, 0], [80, 0], [120, 30]], float)
+        rails = [{"mode": "rail", "pts": np.column_stack([axis, np.full(len(axis), 200.0)])}]
+        ways = [{"tags": {"railway": "tram"}, "pts": axis + [0, 2.0]}, {"tags": {"railway": "rail"}, "pts": axis + [0, 1.0]}]
+        window = shapely.box(-50, -50, 200, 200)
+        got, want = S.unread(rails, ways, window), R.unread(rails, ways, window)
+        self.assertEqual(got, want)
+        self.assertGreater(want["tram"][1], 100)
+
+
+class InfiniteLines(unittest.TestCase):
+    """A corridor whose line lies wholly at infinity in x (every vertex x = inf): its bounds' gap to any point is inf, and
+    `locate` raises on it (GEOSException), in HEAD's code as in the repaired. The fail-safes kept on purpose
+    keep that: read whole, the solve stops there as before. Without them the corridor is never read and the answer comes
+    back as if it were not there."""
+
+    def lines(self):
+        good = straight("a", "road", (-50, 0), (50, 0))
+        bad = Corridor("inf", "road", shapely.LineString([(np.inf, 0), (np.inf, 1)]), ["inf"])
+        xy = np.array([[0, 1.0], [5, -2], [-20, 3]], float)
+        return good, bad, xy
+
+    def test_nearest_of_raises_as_before(self):
+        good, bad, xy = self.lines()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            with self.assertRaises(shapely.errors.GEOSException):
+                R.nearest_of([good, bad], xy)
+            with self.assertRaises(shapely.errors.GEOSException):
+                B.nearest_of([good, bad], xy)
+
+    def test_a_surface_reads_it_and_raises_as_before(self):
+        good, bad, xy = self.lines()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            s = Surface("s", [profile(good, h=200.0), profile(bad, h=201.0)], 0, "street")
+            self.assertFalse(s.pruned)
+            with self.assertRaises(shapely.errors.GEOSException):
+                R.at(s, xy)
+            with self.assertRaises(shapely.errors.GEOSException):
+                s.at(xy)
+            with self.assertRaises(shapely.errors.GEOSException):
+                R.on_side(s, xy, xy[0])
+            with self.assertRaises(shapely.errors.GEOSException):
+                s.on_side(xy, xy[0])
+
+
+class UnreadPastTheChords(unittest.TestCase):
+    """A straight tram track along a row of 21 tram axes with gaps of 9.992 m between their ends; each axis bent by pi/64
+    at its ends, so the track leaves each end at a chord's middle of the buffer's round cap (GEOS: 16 segments a quarter).
+    The track's 0.5 m samples fall either side of each gap's middle, 4.746 m off the nearest end; the middle is 4.996 m off,
+    past the chord (5 cos(pi/64) = 4.99398 m): 4 mm of track out of the band at each of 20 gaps, 0.08 m in all, which
+    HEAD rounds to 0.1. The short cut's margin (cos(pi/32), not cos(pi/64)) is what keeps it from answering 0 here."""
+
+    def test_samples_inside_but_track_out_of_the_polygonal_band(self):
+        from terrain3 import sources as S
+        th, half = np.pi / 64, 4.996
+        axes = []
+        for i in range(21):
+            q, p = (20 * i - (20 - 2 * half) if i else -10.0), 20 * i
+            mid = (q + p) / 2
+            axes.append(np.array([[q, 0], [mid, -(p - mid) * np.tan(th)], [p, 0]]))
+        x0 = half - 0.25 - 5.0
+        rails = [{"mode": "tram", "pts": np.column_stack([a, np.full(len(a), 200.0)])} for a in axes]
+        ways = [{"tags": {"railway": "tram"}, "pts": np.array([[x0, 0.0], [x0 + 400.0, 0.0]])}]
+        window = shapely.box(-50, -50, 500, 50)
+        got, want = S.unread(rails, ways, window), R.unread(rails, ways, window)
+        self.assertEqual(got, want)
+        self.assertEqual(want["tram"], [400.0, 0.1])
+
+
 if __name__ == "__main__":
     unittest.main()
