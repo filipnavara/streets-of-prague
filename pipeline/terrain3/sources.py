@@ -217,22 +217,67 @@ OSMIUM = "osmium"
 
 
 def osm_ways(pbf, bbox):
-    """Roads, paths, rails and bridges of an OSM extract in a WGS84 box, as mapped."""
+    """Roads, paths, rails and bridges of an OSM extract in a WGS84 box, as mapped. From the
+    extract's index where one is built (`osm_index`: the same ways, without osmium; it refuses
+    to be read if the extract or this code changed since), else from osmium."""
+    from . import osm_index  # (it imports this module)
+    ix = osm_index.find(pbf)
+    return osm_index.ways(ix, bbox) if ix is not None else _osmium_ways(pbf, bbox)
+
+
+def _osmium_ways(pbf, bbox):
+    """`osm_ways` by osmium: the extract cut to the box (each way with a node in it, whole), read."""
     with tempfile.TemporaryDirectory() as t:
         part = Path(t) / "part.osm.pbf"
         subprocess.run([OSMIUM, "extract", "-s", "complete_ways", "-b", ",".join(map(str, bbox)), str(pbf), "-o", str(part)], check=True, capture_output=True)
         text = subprocess.run([OSMIUM, "cat", str(part), "-f", "opl"], check=True, capture_output=True, encoding="utf-8").stdout
     nodes, ways = {}, []
+    for kind, i, a, b in _opl(text.splitlines()):
+        if kind == "n":
+            nodes[i] = (a, b)
+        else:
+            ways.append((i, a, b))
+    return [{"id": i, "tags": t, "nodes": n, "pts": np.array([nodes[k] for k in n if k in nodes])} for i, t, n in ways]
+
+
+def _kept(tags):
+    """Whether `osm_ways` keeps a way with these tags: roads, paths, rails, and the outlines of
+    halls, subways and their stairs."""
+    return any(k in tags for k in ("highway", "railway", *INDOORS))
+
+
+def _opl(lines):
+    """`osmium cat -f opl`'s lines read, in their order: ("n", id, lon, lat) for each node with a
+    location, ("w", "OSM/w<id>", tags, [node id]) for each way `_kept`. The one reading of OPL:
+    `_osmium_ways` and `osm_index.build` both go through it."""
     unquote = lambda v: re.sub(r"%([0-9a-fA-F]+)%", lambda m: chr(int(m[1], 16)), v)
-    for line in text.splitlines():
+    for line in lines:
+        line = line.rstrip("\n")
+        if not line:
+            continue
         f = {p[0]: p[1:] for p in line.split(" ")[1:] if p}
         if line[0] == "n" and f.get("x"):
-            nodes[line.split(" ")[0][1:]] = (float(f["x"]), float(f["y"]))
+            yield "n", line.split(" ")[0][1:], float(f["x"]), float(f["y"])
         elif line[0] == "w":
             tags = {unquote(k): unquote(v) for k, v in (t.split("=", 1) for t in f.get("T", "").split(",") if "=" in t)}
-            if any(k in tags for k in ("highway", "railway", *INDOORS)):
-                ways.append((f"OSM/{line.split(' ')[0]}", tags, [n.split("x")[0][1:] for n in f["N"].split(",") if n]))
-    return [{"id": i, "tags": t, "nodes": n, "pts": np.array([nodes[k] for k in n if k in nodes])} for i, t, n in ways]
+            if _kept(tags):
+                yield "w", f"OSM/{line.split(' ')[0]}", tags, [n.split("x")[0][1:] for n in f["N"].split(",") if n]
+
+
+def _near_all(seen, lines, reach, step=0.5):
+    """Whether every point of `seen` lies inside `lines`' buffer of `reach`, so that the
+    difference is empty, without making the buffer (a tram junction's took seconds). The buffer
+    (shapely's default: GEOS with 16 segments a quarter circle) is polygonal: its arcs' chords
+    come in to reach x cos(pi / 64) of a line, so it holds every point within reach x cos(pi / 32)
+    of one (the bound for 8 segments a quarter, kept as a margin). `seen` is sampled every
+    `step`, and a point between two samples is at most step / 2 farther than the nearer, so
+    every sample within reach x cos(pi / 32) - step / 2 - 1 mm of a line answers yes; any sample
+    farther: no answer, the buffer decides."""
+    pts = shapely.get_coordinates(shapely.segmentize(seen, step))
+    if not len(pts):
+        return False
+    hit, _ = shapely.STRtree(lines).query(shapely.points(pts), predicate="dwithin", distance=reach * np.cos(np.pi / 32) - step / 2 - 1e-3)
+    return len(np.unique(hit)) == len(pts)
 
 
 def unread(rails, ways, window):
@@ -243,9 +288,16 @@ def unread(rails, ways, window):
     out = {}
     for mode in AXES:
         tracks = [shapely.LineString(w["pts"]) for w in ways if w["tags"].get("railway") == mode and len(w["pts"]) > 1 and track_class(w["tags"]) == "running"]
-        axes = shapely.union_all([shapely.LineString(r["pts"][:, :2]) for r in rails if r["mode"] == mode])
-        out[mode] = [round(shapely.union_all(tracks).intersection(window).length, 1),
-                     round(shapely.union_all(tracks).intersection(window).difference(axes.buffer(5)).length, 1)]
+        seen = shapely.union_all(tracks).intersection(window)
+        if seen.is_empty:
+            out[mode] = [0.0, 0.0]  # (as before: no track, so no axes to buffer)
+            continue
+        lines = [shapely.LineString(r["pts"][:, :2]) for r in rails if r["mode"] == mode]
+        if lines and _near_all(seen, lines, 5):
+            out[mode] = [round(seen.length, 1), 0.0]  # (what the buffer would give: see _near_all)
+            continue
+        axes = shapely.union_all(lines)
+        out[mode] = [round(seen.length, 1), round(seen.difference(axes.buffer(5)).length, 1)]
     return out
 
 

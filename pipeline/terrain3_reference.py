@@ -314,3 +314,18 @@ def crossing(a, b):
                 x = p + r * m
                 out.append((x[:2], float(x[2]), float(q[2] + t[2] * n)))
     return out
+
+
+# The reading (sources.py).
+
+def unread(rails, ways, window):
+    """`sources.unread`: the 5 m band of the axes always made."""
+    from terrain3.corridors import track_class
+    from terrain3.sources import AXES
+    out = {}
+    for mode in AXES:
+        tracks = [shapely.LineString(w["pts"]) for w in ways if w["tags"].get("railway") == mode and len(w["pts"]) > 1 and track_class(w["tags"]) == "running"]
+        axes = shapely.union_all([shapely.LineString(r["pts"][:, :2]) for r in rails if r["mode"] == mode])
+        out[mode] = [round(shapely.union_all(tracks).intersection(window).length, 1),
+                     round(shapely.union_all(tracks).intersection(window).difference(axes.buffer(5)).length, 1)]
+    return out

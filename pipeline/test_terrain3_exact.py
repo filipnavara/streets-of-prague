@@ -7,6 +7,7 @@ mistake would show.
 import unittest
 import warnings
 from contextlib import contextmanager
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -718,6 +719,313 @@ class Unions(unittest.TestCase):
             once(key, lambda key=key: made.append(key) or str(key))
         self.assertEqual(made, ["tunnels", ("above", 0), ("above", 1)])
         self.assertEqual([once(k, None) for k in ("tunnels", ("above", 1), ("above", 0))], ["tunnels", "('above', 1)", "('above', 0)"])
+
+
+class Unread(unittest.TestCase):
+    """`sources.unread` leaves the 5 m band out where every sample of the track is plainly in it."""
+
+    def test_unread_is_the_band_difference(self):
+        from terrain3 import sources as S
+        banded = R.unread
+        rng = np.random.default_rng(5)
+        window = shapely.box(0, 0, 200, 200)
+        short = 0
+        for case in range(60):
+            rails, ways = [], []
+            for n in range(rng.integers(0, 6)):
+                axis = np.cumsum(rng.normal(0, 30, (rng.integers(2, 8), 2)), 0) + rng.uniform(0, 200, 2)
+                mode = "tram" if n % 2 else "rail"
+                rails.append({"mode": mode, "pts": np.column_stack([axis, np.full(len(axis), 200.0)])})
+                # (OSM's track: beside the axis by up to the band and a little more, or far off)
+                off = rng.choice([0.0, 2.0, 4.6, 4.9, 5.2, 30.0])
+                d = np.diff(axis, axis=0)
+                normal = np.r_[d, d[-1:]][:, ::-1] * [1, -1] / np.maximum(np.hypot(*np.r_[d, d[-1:]].T), 1e-9)[:, None]
+                ways.append({"tags": {"railway": mode}, "pts": axis + off * normal})
+                if rng.random() < 0.3:
+                    ways.append({"tags": {"railway": mode, "service": "yard"}, "pts": axis + 1.0})
+            got, want = S.unread(rails, ways, window), banded(rails, ways, window)
+            self.assertEqual(got, want, case)
+            lines = [shapely.LineString(r["pts"][:, :2]) for r in rails if r["mode"] == "tram"]
+            seen = shapely.union_all([shapely.LineString(w["pts"]) for w in ways if w["tags"] == {"railway": "tram"}]).intersection(window)
+            short += bool(lines) and not seen.is_empty and S._near_all(seen, lines, 5)
+        self.assertGreater(short, 3)  # (the short cut was taken)
+
+    def unread_both(self, axis, track):
+        from terrain3 import sources as S
+        rails = [{"mode": "tram", "pts": np.column_stack([axis, np.full(len(axis), 200.0)])}]
+        ways = [{"tags": {"railway": "tram"}, "pts": np.asarray(track, float)}]
+        window = shapely.box(-100, -100, 200, 200)
+        return S.unread(rails, ways, window)["tram"], R.unread(rails, ways, window)["tram"]
+
+    def test_a_track_inside_5_m_but_out_of_the_polygonal_band(self):
+        """It curls round the end of an axis at 4.997 m: within 5 m of it everywhere, but the
+        buffer's chords cut the curl, so the band difference is not empty. The short cut must
+        not answer for it."""
+        th = np.linspace(-np.pi / 2, np.pi / 2, 400)
+        got, want = self.unread_both(np.array([[0, 0], [60, 0]], float), np.column_stack([60 + 4.997 * np.cos(th), 4.997 * np.sin(th)]))
+        self.assertEqual(got, want)
+        self.assertGreater(want[1], 0)
+
+    def test_one_sample_out_of_reach_is_enough_to_read_the_band(self):
+        """4.7 m off the axis but for one vertex 5.1 m off, whose neighbours are the samples
+        either side: one sample out of reach, and 0.2 m of track out of the band."""
+        track = [(-50, 4.7), (9.8, 4.7), (10, 5.1), (10.2, 4.7), (50, 4.7)]
+        got, want = self.unread_both(np.array([[-100, 0], [100, 0]], float), track)
+        self.assertEqual(got, want)
+        self.assertEqual(want[1], 0.2)
+
+    def across_a_corner(self, u0, u1):
+        """Inside an L of axis (along y = 0 and x = 0, so min(x, y) from it), a straight track
+        across the corner's bisector at (5.1, 5.1): 5.1 m off at its peak, nearer either side."""
+        d = np.array([1, -1]) / np.sqrt(2)
+        return self.unread_both(np.array([[100, 0], [0, 0], [0, 100]], float), np.array([[5.1, 5.1] + u0 * d, [5.1, 5.1] + u1 * d]))
+
+    def test_a_peak_between_two_samples_is_allowed_for(self):
+        """The track's 0.5 m samples fall either side of its peak, 4.96 and 4.89 m off: the
+        short cut must allow for step / 2 between samples, or it answers 0 for 0.3 m out of the
+        band."""
+        got, want = self.across_a_corner(-0.2, 0.3)
+        self.assertEqual(got, want)
+        self.assertGreater(want[1], 0)
+
+    def test_the_samples_are_every_step(self):
+        """A track 2 m long whose peak lies between samples 2 m apart: sampled every 0.5 m, as the
+        allowance assumes, a sample is out of reach and the band decides."""
+        got, want = self.across_a_corner(-1.1, 0.9)
+        self.assertEqual(got, want)
+        self.assertGreater(want[1], 0)
+
+
+OPL = """n1 v1 x14.4000000 y50.0000000
+n2 v1 x14.4010000 y50.0000000
+n3 v1 x14.4020000 y50.0005000
+n4 v1 x14.4500000 y50.0500000
+n5 v1 x14.4510000 y50.0510000
+n6 v1
+n7 v1 x14.4005000 y50.0002000
+n8 v1 x14.4600000 y50.0600000
+w10 v1 Thighway=residential,name=A%20%b Nn1,n2,n3
+w11 v1 Trailway=tram,bridge=yes Nn3,n4
+w12 v1 Tindoor=corridor,level=-1 Nn4,n5,n6,n4
+w13 v1 Tbuilding=yes Nn1,n7,n2
+w14 v1 Thighway=footway Nn8,n9
+w15 v1 Tstairwell=yes Nn7,n1
+"""
+
+
+class Opl(unittest.TestCase):
+    """`sources._opl`, the one reader of OSM for osmium's path and the index, against OPL lines
+    written by hand: escaped tag keys and values, nodes in the way's order, and what it skips."""
+
+    def test_the_reader_reads_what_the_lines_say(self):
+        from terrain3 import sources as S
+        lines = ["n7 v1 dV c0 t i0 u T x14.4000000 y50.0000000\n",
+                 "n3 v2 x-0.0000001 y50.1234567",
+                 "n9 v1 x y",                              # (no location: not a node to read)
+                 "",
+                 "w5 v3 Thighway=residential,name=Na%20%P%159%%ed%kop%11b%,note=a%2c%b%3d%c,%25%=%40% Nn3,n7,n9,n3",
+                 "w6 v1 Tbuilding=yes Nn7,n3",           # (not kept)
+                 "w8 v1 Trailway=tram Nn9x14.4y50.0,n7x14.4000000y50.0000000",
+                 "r1 v1 Mw5@,w6@ Ttype=route"]
+        got = list(S._opl(lines))
+        self.assertEqual(got, [("n", "7", 14.4, 50.0), ("n", "3", -1e-7, 50.1234567),
+                               ("w", "OSM/w5", {"highway": "residential", "name": "Na P\u0159\u00edkop\u011b", "note": "a,b=c", "%": "@"}, ["3", "7", "9", "3"]),
+                               ("w", "OSM/w8", {"railway": "tram"}, ["9", "7"])])
+
+
+def roads_only(tags):
+    """A changed tag filter."""
+    return "highway" in tags
+
+
+def other_osm_ways(pbf, bbox):
+    """A changed `osm_ways`."""
+    return []
+
+
+def other_osmium_ways(pbf, bbox):
+    """A changed `_osmium_ways`."""
+    return []
+
+
+def other_opl(lines):
+    """A changed `_opl`."""
+    yield from ()
+
+
+@unittest.skipUnless(__import__("shutil").which("osmium"), "osmium is not on PATH")
+class OsmIndex(unittest.TestCase):
+    """`sources.osm_ways` through the extract's index: osmium's answer, and a refusal where
+    the extract or the code changed since it was built."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from terrain3 import osm_index as OI
+        self.OI = OI
+        self.dir = Path(tempfile.mkdtemp())
+        self.pbf = self.dir / "small.osm.pbf"
+        self.make(OPL)
+        self.patch = mock.patch.object(OI, "FOLDER", self.dir / "index")
+        self.patch.start()
+        OI._loaded.clear()
+
+    def tearDown(self):
+        import shutil
+        self.patch.stop()
+        self.OI._loaded.clear()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def make(self, text):
+        import subprocess
+        opl = self.dir / "small.opl"
+        opl.write_text(text, encoding="utf-8")
+        subprocess.run(["osmium", "cat", str(opl), "-o", str(self.pbf), "--overwrite"], check=True, capture_output=True)
+
+    BOXES = [(14.39, 49.99, 14.47, 50.07), (14.3995, 49.9995, 14.4006, 50.0003), (14.4505, 50.0505, 14.4515, 50.0515), (14.401, 50.0, 14.401, 50.0),
+             (14.46, 50.06, 14.47, 50.07), (10.0, 10.0, 11.0, 11.0),
+             # (Half a step of osmium's grid past n2 at x 14.4010000, the only node of w10 in the box:
+             # osmium reads the corner's digits and rounds half away from zero, so 14.40100005 is
+             # past n2, though its double times 1e7 is 144010000.5, which rounds to even onto n2;
+             # and 14.401000049999999, the same double, is not. On the east, 14.401999949999999 is short
+             # of n3 at 14.4020000, though its double times 1e7, 144019999.5, rounds to even onto it;
+             # on the south, 50.00050005 is past n3's 50.0005000. Each beside a box that holds n3.)
+             (14.40100005, 49.9999, 14.4015, 50.0001), (14.401000049999999, 49.9999, 14.4015, 50.0001),
+             (14.4015, 49.9999, 14.401999949999999, 50.0006), (14.4015, 49.9999, 14.402, 50.0006),
+             (14.4015, 50.00050005, 14.4025, 50.001), (14.4015, 50.0005, 14.4025, 50.001)]
+    HALF = {(14.40100005, 49.9999, 14.4015, 50.0001): [], (14.401000049999999, 49.9999, 14.4015, 50.0001): ["OSM/w10"],
+            (14.4015, 49.9999, 14.401999949999999, 50.0006): [], (14.4015, 49.9999, 14.402, 50.0006): ["OSM/w10", "OSM/w11"],
+            (14.4015, 50.00050005, 14.4025, 50.001): [], (14.4015, 50.0005, 14.4025, 50.001): ["OSM/w10", "OSM/w11"]}
+
+    def test_the_index_answers_as_osmium_does(self):
+        from terrain3 import sources as S
+        self.assertIsNone(self.OI.find(self.pbf))
+        self.OI.build(self.pbf, log=lambda *a: None)
+        n = 0
+        for bb in self.BOXES:
+            old, new = S._osmium_ways(self.pbf, bb), S.osm_ways(self.pbf, bb)
+            self.assertEqual([(w["id"], w["tags"], w["nodes"]) for w in old], [(w["id"], w["tags"], w["nodes"]) for w in new], bb)
+            for o, w in zip(old, new):
+                self.assertTrue(o["pts"].shape == w["pts"].shape and np.array_equal(o["pts"], w["pts"]), bb)
+            n += len(old)
+            if bb in self.HALF:
+                self.assertEqual([w["id"] for w in old], self.HALF[bb], bb)  # (osmium itself, so the boxes test what they are for)
+        self.assertGreater(n, 6)
+
+    def test_a_box_corner_is_read_as_osmium_reads_its_digits(self):
+        for v, want in ((14.40100005, 144010001), (14.401000049999999, 144010000), (14.40100015, 144010002), (14.4010000500000001, 144010001),
+                        (-0.00000005, -1), (-0.000000049999999, 0), (50.0, 500000000), (14, 140000000)):
+            self.assertEqual(self.OI.corner(v), want, v)
+
+    def test_a_way_is_read_as_written(self):
+        """w10's tags unquoted (OPL writes a space as %20%) and its nodes in the order the way
+        has them, through osmium and through the index."""
+        from terrain3 import sources as S
+        ws = {w["id"]: w for w in S._osmium_ways(self.pbf, self.BOXES[0])}
+        self.assertEqual(ws["OSM/w10"]["tags"], {"highway": "residential", "name": "A b"})
+        self.assertEqual(ws["OSM/w10"]["nodes"], ["1", "2", "3"])
+        self.assertTrue(np.array_equal(ws["OSM/w10"]["pts"], [[14.4, 50.0], [14.401, 50.0], [14.402, 50.0005]]))
+        self.assertEqual(ws["OSM/w12"]["nodes"], ["4", "5", "6", "4"])
+        self.OI.build(self.pbf, log=lambda *a: None)
+        w10 = next(w for w in S.osm_ways(self.pbf, self.BOXES[0]) if w["id"] == "OSM/w10")
+        self.assertEqual((w10["tags"], w10["nodes"]), (ws["OSM/w10"]["tags"], ws["OSM/w10"]["nodes"]))
+
+    def test_a_changed_extract_is_refused(self):
+        import os
+        self.OI.build(self.pbf, log=lambda *a: None)
+        self.make(OPL.replace("x14.4010000", "x14.4011000"))
+        with self.assertRaises(self.OI.Stale):
+            self.OI.find(self.pbf)
+
+    def test_an_index_of_another_format_is_refused(self):
+        """Whatever it holds: an old index without the extract's identity is `Stale` too."""
+        import pickle
+        self.OI.build(self.pbf, log=lambda *a: None)
+        f = self.OI.path_of(self.pbf)
+        f.write_bytes(pickle.dumps({"format": self.OI.FORMAT - 1}))
+        self.refused("format")
+
+    def test_a_touched_extract_is_refused(self):
+        import os
+        self.OI.build(self.pbf, log=lambda *a: None)
+        st = self.pbf.stat()
+        os.utime(self.pbf, ns=(st.st_atime_ns, st.st_mtime_ns + 10 ** 9))
+        with self.assertRaises(self.OI.Stale):
+            self.OI.find(self.pbf)
+
+    def test_the_reader_keeps_roads_rails_and_indoor_outlines(self):
+        from terrain3 import sources as S
+        ids = [w["id"] for w in S._osmium_ways(self.pbf, self.BOXES[0])]
+        self.assertEqual(ids, ["OSM/w10", "OSM/w11", "OSM/w12", "OSM/w14", "OSM/w15"])  # (not the building, w13)
+
+    def test_a_changed_filter_changes_the_index_and_osmium_alike(self):
+        """One tag filter for both: changed, the old index is refused, and one built anew answers
+        as osmium does with the changed filter."""
+        from terrain3 import sources as S
+        self.OI.build(self.pbf, log=lambda *a: None)
+        before = [w["id"] for w in S._osmium_ways(self.pbf, self.BOXES[0])]
+        self.OI._loaded.clear()
+        with mock.patch.object(S, "_kept", roads_only):
+            with self.assertRaises(self.OI.Stale):
+                self.OI.find(self.pbf)
+            self.OI.build(self.pbf, log=lambda *a: None)
+            for bb in self.BOXES:
+                old, new = S._osmium_ways(self.pbf, bb), S.osm_ways(self.pbf, bb)
+                self.assertEqual([(w["id"], w["tags"], w["nodes"]) for w in old], [(w["id"], w["tags"], w["nodes"]) for w in new], bb)
+            after = [w["id"] for w in S._osmium_ways(self.pbf, self.BOXES[0])]
+        self.assertNotEqual(before, after)
+        self.assertEqual(after, ["OSM/w10", "OSM/w14"])
+
+    def refused(self, why):
+        with self.assertRaises(self.OI.Stale, msg=why):
+            self.OI.find(self.pbf)
+        self.OI._loaded.clear()
+
+    def test_other_bytes_of_the_same_size_and_mtime_are_refused(self):
+        import os
+        self.OI.build(self.pbf, log=lambda *a: None)
+        st, data = self.pbf.stat(), bytearray(self.pbf.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        self.pbf.write_bytes(bytes(data))
+        os.utime(self.pbf, ns=(st.st_atime_ns, st.st_mtime_ns))
+        now = self.pbf.stat()
+        self.assertEqual((now.st_size, now.st_mtime_ns), (st.st_size, st.st_mtime_ns))
+        self.refused("sha256")
+
+    def test_another_size_is_refused(self):
+        import os
+        self.OI.build(self.pbf, log=lambda *a: None)
+        st = self.pbf.stat()
+        with self.pbf.open("ab") as f:
+            f.write(b"\0")
+        os.utime(self.pbf, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.refused("size")
+
+    def test_changed_reading_code_is_refused(self):
+        """Each part of the reading code is in the index's hash: `osm_ways`, `_osmium_ways`,
+        `_opl`, `_kept`, and osm_index.py itself."""
+        from terrain3 import sources as S
+        self.OI.build(self.pbf, log=lambda *a: None)
+        self.assertIsNotNone(self.OI.find(self.pbf))
+        self.OI._loaded.clear()
+        for name, other in (("osm_ways", other_osm_ways), ("_osmium_ways", other_osmium_ways), ("_opl", other_opl), ("_kept", roads_only)):
+            with mock.patch.object(S, name, other):
+                self.refused(name)
+        changed = self.dir / "osm_index.py"
+        changed.write_bytes(Path(self.OI.__file__).read_bytes() + b"\n# (changed)\n")
+        with mock.patch.object(self.OI, "__file__", str(changed)):
+            self.refused("osm_index.py")
+        self.assertIsNotNone(self.OI.find(self.pbf))  # (and unchanged, read)
+
+    def test_a_changed_tag_filter_is_refused(self):
+        from terrain3 import sources as S
+        self.OI.build(self.pbf, log=lambda *a: None)
+        with mock.patch.object(S, "INDOORS", ("indoor",)):
+            with self.assertRaises(self.OI.Stale):
+                self.OI.find(self.pbf)
+            with self.assertRaises(self.OI.Stale):
+                S.osm_ways(self.pbf, self.BOXES[0])
+        self.assertIsNotNone(self.OI.find(self.pbf))
 
 
 if __name__ == "__main__":
