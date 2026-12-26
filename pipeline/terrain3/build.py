@@ -14,7 +14,7 @@ from .trace import trace
 from .faces import CLEAR, LINES as FACE_LINES, STEP, Faces
 from .fit import Infeasible, Row, Strip, add, place, solve
 from .ground import STEEP, Land
-from .solid import HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, cells, compile_
+from .solid import EPS, HAIR, LANES, ALIKE, CRUST, Profile, Surface, blend, bounds_of, cells, compile_, gaps
 from .sources import NO_EDGE, OUT, SITES, load
 from .verdict import BLOCK, GROSSED, SPIKE
 
@@ -88,6 +88,85 @@ def dense(p, step=5.0):
             out.append(q)
         out.append(b)
     return np.array(out)
+
+
+def nearest_of(cs, xy):
+    """For each point, (the first of corridors `cs` that is nearest it by `locate`'s distance,
+    its station there, that distance), as reading every corridor at every point and keeping
+    the first strictly nearer one gives; each corridor read only where it can be the nearest
+    (`solid.gaps` bounds its distance from below). Every corridor at every point where any
+    bound is not finite."""
+    xy = np.asarray(xy, float)
+    n, m = len(xy), len(cs)
+    who, st, best = np.full(n, -1), np.zeros(n), np.full(n, np.inf)
+    if not n or not m:
+        return who, st, best
+    gap = gaps(bounds_of([c.line for c in cs]), xy)
+    # (A fail-safe, kept on purpose: a gap is not finite only for a line with a vertex that is
+    # not, which neither the survey nor the map makes, and where one is, `locate` raises on a NaN
+    # vertex. Reading every corridor there keeps the answer from resting on how GEOS measures to
+    # an infinite vertex.)
+    if np.isfinite(gap).all():
+        ub = np.full(n, np.inf)
+        first = np.argmin(gap, 1)
+        for i in np.unique(first):
+            k = np.flatnonzero(first == i)
+            ub[k] = cs[i].locate(xy[k])[2]
+        read = ~(gap > ub[:, None] + EPS)  # (NaN: read)
+    else:
+        read = np.ones((n, m), bool)
+    for i, c in enumerate(cs):
+        k = np.flatnonzero(read[:, i])
+        if not len(k):
+            continue
+        s, _, d = c.locate(xy[k])
+        take = d < best[k]
+        who[k[take]], st[k[take]] = i, s[take]
+        best[k] = np.minimum(best[k], d)
+    return who, st, best
+
+
+def nearer_seen(cs, xy, seen, z):
+    """`z` (a group's height before the fit at points `xy`), but where one of corridors `cs`
+    (not a railway) is nearer than its sheet and its own height before the fit is nearer what
+    the ground is `seen` at, that one's: the corridors in turn, each where it is nearer `seen`
+    than all before. Each read only where it can be nearer than its sheet."""
+    xy = np.asarray(xy, float)
+    z = np.array(z, float)
+    off = np.abs(seen - z)
+    for c in cs:
+        if c.mode == "rail":
+            continue
+        # (Read only where it is nearer than its sheet: `better` is false elsewhere.)
+        k = np.flatnonzero(~(gaps(bounds_of([c.line]), xy)[:, 0] >= c.need["sheet"] + EPS))
+        if not len(k):
+            continue
+        s, _, d = c.locate(xy[k])
+        v = np.interp(s, c.s, c.rough)
+        better = (d < c.need["sheet"]) & (np.abs(seen[k] - v) < off[k])
+        z[k], off[k] = np.where(better, v, z[k]), np.where(better, np.abs(seen[k] - v), off[k])
+    return z
+
+
+def group_rough(found, here, group, g, xy):
+    """`solve_window`'s `rough`: group `g`'s height before the fit at points `xy`, its nearest
+    corridor's (`nearest_of` over the corridors of `found` with an index in `here` and that
+    group, in that order; 0 where none is nearer than infinity)."""
+    z = np.zeros(len(xy))
+    mine = [i for i in here if group[i] == g]
+    who, st, _ = nearest_of([found[i] for i in mine], xy)
+    for n_, i in enumerate(mine):
+        k = who == n_
+        if k.any():
+            z[k] = np.interp(st[k], found[i].s, found[i].rough)
+    return z
+
+
+def group_nearest(found, here, group, g, xy, seen):
+    """`solve_window`'s `nearest`: `group_rough`, but beside the streets of a group that is on
+    two levels, of the one as high as the ground is `seen` (`nearer_seen` over the group's
+    corridors)."""
+    return nearer_seen([found[i] for i in here if group[i] == g], xy, seen, group_rough(found, here, group, g, xy))
 
 
 # The survey verdict's reasons (terrain3/verdict.py, from the survey and the map only) for which
@@ -907,26 +986,12 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
     names = sorted({group[i] for i in here})
 
     def rough(g, xy):
-        """A group's height before the fit: its nearest corridor's."""
-        best, z = np.full(len(xy), np.inf), np.zeros(len(xy))
-        for i in here:
-            if group[i] == g:
-                s, _, d = found[i].locate(xy)
-                z = np.where(d < best, np.interp(s, found[i].s, found[i].rough), z)
-                best = np.minimum(best, d)
-        return z
+        """A group's height before the fit: its nearest corridor's (`group_rough`)."""
+        return group_rough(found, here, group, g, xy)
     def nearest(g, xy, seen):
         """`rough`, but beside the streets of a group that is on two levels, of the one as
-        high as the ground is seen."""
-        z = rough(g, xy)
-        off = np.abs(seen - z)
-        for i in here:
-            if group[i] == g and found[i].mode != "rail":
-                s, _, d = found[i].locate(xy)
-                v = np.interp(s, found[i].s, found[i].rough)
-                better = (d < found[i].need["sheet"]) & (np.abs(seen - v) < off)
-                z, off = np.where(better, v, z), np.where(better, np.abs(seen - v), off)
-        return z
+        high as the ground is seen (`group_nearest`)."""
+        return group_nearest(found, here, group, g, xy, seen)
     ground, decks, assumed = [], [], []
 
     def level_with(g, piece):
@@ -1248,7 +1313,7 @@ def solve_window(data, output, log=print, transport_only=False, fixed=None):
         new = [i for i, k in enumerate(keys) if k not in known]
         if new:
             p = xy[new]
-            far = np.min([m.c.locate(p)[2] for m in s.members], axis=0)
+            far = nearest_of([m.c for m in s.members], p)[2]
             seen = np.full(len(p), np.nan)
             out_ = far > OUT_OF_LANE[0]
             seen[out_] = faces.height(face, p[out_])

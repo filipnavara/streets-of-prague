@@ -1,0 +1,522 @@
+"""The solver's and checker's faster paths against the code they replaced (terrain3_reference.py,
+test-only): the same answers, bit for bit, on random input and on made-up scenes placed where a
+mistake would show.
+
+    .venv/bin/python -m unittest test_terrain3_exact
+"""
+import unittest
+import warnings
+from contextlib import contextmanager
+from unittest import mock
+
+import numpy as np
+import shapely
+
+import terrain3_reference as R
+from terrain3 import build as B
+from terrain3 import ground as G
+from terrain3.corridors import MODES, Corridor, Lidar
+from terrain3.solid import Profile, Surface
+
+
+def same(a, b):
+    """Bit for bit (NaN as NaN, -0 as -0)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    return a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+def profile(c, rng=None, nan=False, cross=True, h=None):
+    """A made-up solved corridor: spline knots every 5 m (random, or `h` and rising 5 cm over
+    its length), and a cross fall."""
+    p = Profile.__new__(Profile)
+    p.c, p.bed, p.need = c, c.need["bed"], c.need
+    n = int(np.ceil(c.line.length / 5.0)) + 4 if np.isfinite(c.line.length) else 44
+    p.h = 200 + np.cumsum(rng.normal(0, 0.4, n)) if h is None else h + np.linspace(0, 0.05, n)
+    if nan:
+        p.h[n // 2] = np.nan
+    p.f = (rng.normal(0, 0.02, n) if rng is not None else np.full(n, 0.01)) if cross else np.zeros(0)
+    p.step = p.cross = 5.0
+    p.shift = p.cshift = 0.0
+    return p
+
+
+def corridors(rng, k=24, size=300.0, cut=True):
+    out = []
+    for i in range(k):
+        a = rng.uniform(0, size, 2)
+        pts = a + np.cumsum(rng.normal(0, 25, (rng.integers(2, 6), 2)), 0)
+        c = Corridor(f"c{i}", "road" if i % 3 else "walk", shapely.LineString(pts), [f"c{i}"])
+        if cut and i == 0:
+            c.cuts = (0.0, c.line.length)  # (a street cut where it went into a tunnel: its ends count farther)
+        out.append(c)
+    return out
+
+
+def straight(name, mode, a, b):
+    return Corridor(name, mode, shapely.LineString([a, b]), [name])
+
+
+@contextmanager
+def unguarded():
+    """Every surface pruned, whatever its members: what the guard is there to prevent."""
+    with mock.patch.object(Surface, "pruned", property(lambda self: True)):
+        yield
+
+
+class Pruning(unittest.TestCase):
+    """`Surface.on_side` and `Surface.at` read only the members that can count."""
+
+    def surface(self, seed, nan=False, extra=0.0):
+        rng = np.random.default_rng(seed)
+        cs = corridors(rng)
+        ms = [profile(c, rng, nan=nan and i == 5, cross=i % 2 == 0) for i, c in enumerate(cs)]
+        return Surface("s", ms, 0, "street", extra), rng
+
+    def test_at_pruned_is_at_whole_on_random_points(self):
+        for seed in range(6):
+            s, rng = self.surface(seed, extra=4.0 * (seed % 2))
+            self.assertTrue(s.pruned)
+            p = rng.uniform(-30, 330, (3000, 2))
+            # (and on the lines themselves, at their ends, and just past a cut end)
+            c0 = s.members[0].c.line
+            p = np.vstack([p, shapely.get_coordinates(c0), shapely.get_coordinates(c0) + rng.normal(0, 0.5, (len(c0.coords), 2))])
+            want = R.at(s, p)
+            self.assertTrue(same(s._blended(p), want), seed)
+            self.assertTrue(same(s._blended_full(p), want), seed)
+            self.assertTrue(same(s.at(p), want), seed)
+
+    def test_on_side_pruned_is_on_side_whole(self):
+        pruned = 0
+        for seed in range(4):
+            s, rng = self.surface(seed, extra=4.0 * (seed % 2))
+            here = lambda q: q[0] < 150
+            for n in range(150):
+                centre = rng.uniform(-20, 320, 2)
+                xy = centre + rng.uniform(-1.5, 1.5, (6, 2))
+                for seen, h in ((np.nan, None), (rng.uniform(190, 215), None), (rng.uniform(190, 215), here)):
+                    self.assertTrue(same(s.on_side(xy, centre, seen, h), R.on_side(s, xy, centre, seen, h)), (seed, n, seen))
+                lines = [m.c.line for m in s.members]
+                reach = np.array([m.need["sheet"] for m in s.members]) + s.extra
+                pruned += len(s._within(xy, reach, lines)) < len(s.members)
+        self.assertGreater(pruned, 0)  # (or the test reads nothing pruned)
+
+    def test_a_member_with_a_nan_height_turns_pruning_off_for_its_surface(self):
+        s, rng = self.surface(3, nan=True)
+        self.assertFalse(s.pruned)
+        p = rng.uniform(-30, 330, (3000, 2))
+        whole = R.at(s, p)
+        self.assertTrue(same(s.at(p), whole))
+        # (Pruned, 0 x NaN would be left out: that is why it is off.)
+        self.assertFalse(same(s._blended(p), whole))
+        for n in range(40):
+            centre = rng.uniform(-20, 320, 2)
+            xy = centre + rng.uniform(-1.5, 1.5, (6, 2))
+            self.assertTrue(same(s.on_side(xy, centre, 200.0), R.on_side(s, xy, centre, 200.0)))
+
+    def test_the_nearest_beyond_its_reach_is_read(self):
+        """A path 3 m off (its reach is 2 m) is nearer than a road 3.2 m off: it is the nearest,
+        though the first pass (members within reach) does not read it."""
+        walk, road = straight("w", "walk", (-50, 0), (50, 0)), straight("r", "road", (-50, 6.2), (50, 6.2))
+        s = Surface("s", [profile(road, h=203.0, cross=False), profile(walk, h=200.0, cross=False)], 0, "street")
+        centre = np.array([0.0, 3.0])
+        xy = centre + np.array([[0, 0], [0.5, 0.2], [-0.5, -0.3], [1.0, 0.4]])
+        got = s.on_side(xy, centre)
+        self.assertTrue(same(got, R.on_side(s, xy, centre)))
+        self.assertLess(np.abs(got - 200.0).max(), 0.06)  # (the path's level, not the road's)
+
+    def test_a_member_within_its_reach_not_the_nearest_is_chosen_by_seen(self):
+        """The nearest street is 4.5 m off (beyond LANES), so `on_side` looks among the members
+        within their reach (`can`) for the one as high as the ground is seen. The other street is
+        that one, just inside its reach (by 1 cm to 45 cm, with and without `extra`): its distance
+        must be read, though it is neither the nearest nor within its reach less half a metre."""
+        for extra in (0.0, 4.0):
+            for inside in (0.01, 0.05, 0.2, 0.45):
+                reach = MODES["road"]["sheet"] + extra
+                a = straight("a", "road", (-100, 0), (100, 0))
+                b = straight("b", "road", (-100, 4.5 + reach - inside), (100, 4.5 + reach - inside))
+                s = Surface("s", [profile(a, h=200.0), profile(b, h=203.0)], 0, "street", extra)
+                xy = np.array([[0, 4.5], [1, 5.0], [-1, 4.0], [2, 6.0]], float)
+                got, want = s.on_side(xy, xy[0], 203.0), R.on_side(s, xy, xy[0], 203.0)
+                self.assertTrue(same(got, want), (extra, inside))
+                self.assertGreater(want[0], 202.0, (extra, inside))  # (b's level, not a's)
+
+
+class Ties(unittest.TestCase):
+    """Of members equally near a point, the first gives `near` (the level the others are weighed
+    against, and the height where none weighs): twins on one line, and two lines either side of
+    the point at one distance, each pair at heights more than ALIKE apart."""
+
+    def check(self, ms, p):
+        for order in (ms, ms[::-1]):
+            s = Surface("s", list(order), 0, "street")
+            self.assertTrue(s.pruned)
+            want = R.at(s, p)
+            self.assertTrue(same(s._blended(p), want))
+            self.assertTrue(same(s._blended_full(p), want))
+            self.assertTrue(same(s.at(p), want))
+            for centre in p[:: max(1, len(p) // 6)]:
+                for seen in (np.nan, 200.5):
+                    self.assertTrue(same(s.on_side(p[:4], centre, seen), R.on_side(s, p[:4], centre, seen)))
+        # (and the order does tell: the first gives near)
+        self.assertFalse(same(R.at(Surface("s", list(ms), 0, "street"), p), R.at(Surface("s", list(ms[::-1]), 0, "street"), p)))
+
+    def test_twins_at_two_heights(self):
+        a = straight("a", "road", (-50, 0), (50, 0))
+        twin = Corridor("twin", "road", a.line, ["twin"])
+        x = np.linspace(-40, 40, 41)
+        near = np.column_stack([x, np.tile([0.0, 0.5, -2.0, 6.0], 11)[:41]])   # (within reach: weighed)
+        far = np.column_stack([x, np.full(41, 30.0)])                          # (beyond it: `near` itself)
+        self.check([profile(a, h=200.0, cross=False), profile(twin, h=200.6, cross=False)], np.vstack([near, far]))
+
+    def test_two_lines_as_near_at_two_heights(self):
+        a, b = straight("a", "road", (-50, 3), (50, 3)), straight("b", "road", (-50, -3), (50, -3))
+        x = np.linspace(-40, 40, 41)
+        p = np.vstack([np.column_stack([x, np.zeros(41)]),                    # (on the middle line: weighed)
+                       np.column_stack([60 + np.arange(8) * 5.0, np.zeros(8)])])  # (past both ends, beyond reach: `near` itself)
+        ms = [profile(a, h=200.0, cross=False), profile(b, h=200.6, cross=False)]
+        d = [R.locate(m.c, p)[2] for m in ms]
+        self.assertTrue(same(d[0], d[1]))  # (as near, exactly)
+        self.check(ms, p)
+
+
+class Guard(unittest.TestCase):
+    """A surface with a member whose heights, cross fall or bed are not all finite is read whole.
+    Placed where it matters: two members weigh at the points, the bad one is beyond its reach
+    there, so pruned it would be left out, and whole it makes the blend fall back to the
+    nearest (0 x NaN)."""
+
+    def triad(self, bad, value=np.nan, at=2):
+        """The two roads and the bad one (`bad`: "h", "f" or "bed" set to `value`), the bad one
+        at place `at` among the members."""
+        a, b = straight("a", "road", (0, -50), (0, 50)), straight("b", "road", (-50, 0), (50, 0))
+        c = straight("c", "road", (-50, 30), (50, 30))
+        ms = [profile(a, h=200.0), profile(b, h=200.1), profile(c, h=199.0)]
+        m = ms[2]
+        if bad == "h":
+            m.h[9:13] = value   # (the knots round station 50, the nearest to the origin)
+        elif bad == "f":
+            m.f[9:13] = value
+        elif bad == "bed":
+            m.bed = value
+        ms.insert(at, ms.pop(2))
+        return Surface("s", ms, 0, "street")
+
+    POINTS = np.array([[0, 0], [1, 1], [-1.5, 0.5], [2, -2], [0.3, 0.2], [-3, -1]], float)
+
+    def test_each_kind_of_non_finite_member_reads_the_surface_whole(self):
+        """NaN, inf and -inf, in the heights, the cross fall or the bed, of the first, a middle
+        or the last member."""
+        p = self.POINTS
+        for bad in ("h", "f", "bed"):
+            for value in (np.nan, np.inf, -np.inf):
+                for at in (0, 1, 2):
+                    case = (bad, value, at)
+                    s = self.triad(bad, value, at)
+                    self.assertFalse(s.pruned, case)
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", RuntimeWarning)
+                        self.assertTrue(same(s.at(p), R.at(s, p)), case)
+                        for centre in p[:3]:
+                            for seen in (np.nan, 200.05):
+                                self.assertTrue(same(s.on_side(p, centre, seen), R.on_side(s, p, centre, seen)), (case, centre, seen))
+                        with unguarded():  # (the points are where the guard matters)
+                            self.assertFalse(same(s._blended(p), R.at(s, p)), case)
+                            self.assertFalse(same(s.on_side(p, p[0]), R.on_side(s, p, p[0])), case)
+
+    def test_a_good_surface_is_pruned(self):
+        s = self.triad(None)
+        self.assertTrue(s.pruned)
+        self.assertTrue(same(s.at(self.POINTS), R.at(s, self.POINTS)))
+        self.assertTrue(same(s.on_side(self.POINTS, self.POINTS[0]), R.on_side(s, self.POINTS, self.POINTS[0])))
+
+    def test_an_infinite_vertex_needs_no_guard(self):
+        """GEOS measures to a line's finite segments only, and its bounding box holds them, so
+        the box still bounds the distance from below: pruned is whole. (A NaN vertex fails in
+        `locate` before anything is pruned.)"""
+        a, b = straight("a", "road", (0, -50), (0, 50)), straight("b", "road", (-50, 0), (50, 0))
+        c = Corridor("c", "road", shapely.LineString([(-50, 30), (-15, 30), (-15, -np.inf)]), ["c"])
+        ms = [profile(a, h=200.0), profile(b, h=200.1), profile(c, h=199.0)]
+        s = Surface("s", ms, 0, "street")
+        with warnings.catch_warnings(), unguarded():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            self.assertTrue(same(s._blended(self.POINTS), R.at(s, self.POINTS)))
+            self.assertTrue(same(s.on_side(self.POINTS, self.POINTS[0]), R.on_side(s, self.POINTS, self.POINTS[0])))
+
+
+class Nearest(unittest.TestCase):
+    """`build.nearest_of` and `build.nearer_seen` read a corridor only where it can count."""
+
+    def test_nearest_of_is_every_corridor_read(self):
+        for seed in range(6):
+            rng = np.random.default_rng(100 + seed)
+            cs = corridors(rng, k=30)
+            p = rng.uniform(-30, 330, (4000, 2))
+            p = np.vstack([p, shapely.get_coordinates(cs[0].line)])
+            for a, b in zip(B.nearest_of(cs, p), R.nearest_of(cs, p)):
+                self.assertTrue(same(a, b), seed)
+            self.assertTrue(same(B.nearest_of(cs, p)[2], R.far(cs, p)))
+
+    def test_of_equally_near_corridors_the_first(self):
+        rng = np.random.default_rng(3)
+        cs = corridors(rng, k=8, cut=False)
+        twin = Corridor("twin", "road", cs[2].line, ["twin"])
+        cs = cs[:3] + [twin] + cs[3:] + [Corridor("twin2", "road", cs[2].line, ["twin2"])]
+        p = np.vstack([shapely.get_coordinates(cs[2].line), rng.uniform(-30, 330, (2000, 2))])
+        who = B.nearest_of(cs, p)[0]
+        self.assertTrue(same(who, R.nearest_of(cs, p)[0]))
+        self.assertTrue((who[: len(cs[2].line.coords)] == 2).all())
+
+    def test_nearer_seen_is_every_corridor_read(self):
+        rng = np.random.default_rng(9)
+        for case in range(8):
+            cs = corridors(rng, k=12, size=120.0, cut=case % 2 == 0)
+            for c in cs:
+                c.rough = 200 + np.cumsum(rng.normal(0, 0.3, len(c.s)))
+            for c in cs[5::4]:
+                c.mode = "rail"  # (never read)
+            p = rng.uniform(-10, 130, (3000, 2))
+            # (and points just inside and just outside each one's sheet)
+            for c in cs[:4]:
+                q = shapely.get_coordinates(shapely.line_interpolate_point(c.line, rng.uniform(0, c.line.length, 50)))
+                for d in (c.need["sheet"] - 0.5, c.need["sheet"] - 1e-3, c.need["sheet"] + 1e-3):
+                    p = np.vstack([p, q + [0, d], q - [d, 0]])
+            seen = 200 + rng.normal(0, 2, len(p))
+            z = 200 + rng.normal(0, 2, len(p))
+            self.assertTrue(same(B.nearer_seen(cs, p, seen, z), R.nearer_seen(cs, p, seen, z)), case)
+
+    def test_nearer_seen_keeps_the_first_of_two_as_near_seen(self):
+        """Half a metre under the seen ground and half a metre over it are as near: the first
+        stays."""
+        c = straight("c", "road", (0, 0), (40, 0))
+        c.rough = np.full(len(c.s), 201.0)
+        p = np.array([[5.0, 1.0], [20, -3], [35, 0.5]])
+        z = np.full(len(p), 200.0)
+        got = B.nearer_seen([c], p, np.full(len(p), 200.5), z)
+        self.assertTrue(same(got, R.nearer_seen([c], p, np.full(len(p), 200.5), z)))
+        self.assertTrue(same(got, z))
+
+    def groups_scene(self, rng, k=14, size=120.0):
+        """Corridors in groups 0, 1 and 2 (group 2 has none in `here`), some left out of `here`,
+        `here` in no particular order, railways in each group, and in group 0 a twin of a corridor
+        at another height (equally near: the first in `here` counts)."""
+        cs = corridors(rng, k=k, size=size, cut=True)
+        cs.append(Corridor("twin", "road", cs[3].line, ["twin"]))
+        for c in cs:
+            c.rough = 200 + np.cumsum(rng.normal(0, 0.3, len(c.s)))
+        for c in cs[4::5]:
+            c.mode = "rail"
+        group = {i: (0 if i in (3, len(cs) - 1) else int(rng.integers(0, 2))) for i in range(len(cs))}
+        group[len(cs) - 2] = 2
+        here = [int(i) for i in rng.permutation(len(cs)) if i != len(cs) - 2 and i != 7]
+        return cs, here, group
+
+    def test_a_groups_rough_and_nearest_are_every_corridor_read(self):
+        """`build.group_rough` and `group_nearest` (`solve_window`'s `rough` and `nearest`) against
+        the old loops: two groups of several corridors each, read at points of either."""
+        rng = np.random.default_rng(41)
+        for case in range(6):
+            cs, here, group = self.groups_scene(rng)
+            p = rng.uniform(-10, 130, (2500, 2))
+            p = np.vstack([p, shapely.get_coordinates(cs[3].line), shapely.get_coordinates(cs[0].line) + [0.3, -0.2]])
+            seen = 200 + rng.normal(0, 2, len(p))
+            for g in (0, 1, 2):
+                mine = [i for i in here if group[i] == g]
+                got, want = B.group_rough(cs, here, group, g, p), R.rough(cs, here, group, g, p)
+                self.assertTrue(same(got, want), (case, g))
+                self.assertTrue(same(B.group_nearest(cs, here, group, g, p, seen), R.nearest(cs, here, group, g, p, seen)), (case, g))
+                if g == 2:
+                    self.assertTrue((got == 0).all())  # (a group with nothing here: 0)
+                else:
+                    self.assertGreater(len(mine), 2)
+            # (and the groups do differ, so that reading another's corridors would show)
+            self.assertFalse(same(R.rough(cs, here, group, 0, p), R.rough(cs, here, group, 1, p)))
+            self.assertFalse(same(R.rough(cs, here, group, 0, p), R.rough(cs, sorted(here), {i: 0 for i in group}, 0, p)))
+
+    def test_of_twins_in_a_group_the_first_here_gives_the_rough_height(self):
+        rng = np.random.default_rng(42)
+        cs, here, group = self.groups_scene(rng)
+        twin = len(cs) - 1
+        p = shapely.get_coordinates(shapely.line_interpolate_point(cs[3].line, np.linspace(0, cs[3].line.length, 40)))
+        for order in (here, here[::-1]):
+            self.assertTrue(same(B.group_rough(cs, order, group, 0, p), R.rough(cs, order, group, 0, p)))
+        first = 3 if here.index(3) < here.index(twin) else twin
+        self.assertTrue(same(R.rough(cs, here, group, 0, p), np.interp(R.locate(cs[first], p)[0], cs[first].s, cs[first].rough)))
+
+    def test_of_two_as_near_the_seen_ground_the_first_here_counts(self):
+        """On street c (its own height 199), streets a and b 1 and 2 m off at 200 and 201, the
+        ground seen at 200.5: a and b are as near it, and of the two the first here counts."""
+        c, a, b = (straight(n, "road", (0, y), (40, y)) for n, y in (("c", 0.0), ("a", 1.0), ("b", 2.0)))
+        for k, z in ((c, 199.0), (a, 200.0), (b, 201.0)):
+            k.rough = np.full(len(k.s), z)
+        found, group = [c, a, b], {0: 0, 1: 0, 2: 0}
+        p = np.column_stack([np.linspace(5, 35, 7), np.zeros(7)])
+        seen = np.full(len(p), 200.5)
+        got = {}
+        for here in ([0, 1, 2], [0, 2, 1]):
+            got[tuple(here)] = B.group_nearest(found, here, group, 0, p, seen)
+            self.assertTrue(same(got[tuple(here)], R.nearest(found, here, group, 0, p, seen)), here)
+        self.assertTrue((got[(0, 1, 2)] == 200.0).all() and (got[(0, 2, 1)] == 201.0).all())
+
+
+class Corridors(unittest.TestCase):
+    """`Corridor.locate` and `Profile._spline`: the same arithmetic in fewer calls."""
+
+    def test_locate_is_the_old_reading(self):
+        rng = np.random.default_rng(21)
+        for case in range(10):
+            cs = corridors(rng, k=10)
+            for c in cs[::3]:
+                c.cuts = (0.0, c.line.length)
+            p = np.vstack([rng.uniform(-30, 330, (2000, 2)), *(shapely.get_coordinates(c.line) for c in cs)])
+            for c in cs:
+                for a, b in zip(c.locate(p), R.locate(c, p)):
+                    self.assertTrue(same(a, b), (case, c.id))
+
+    def test_spline_is_the_old_arithmetic(self):
+        rng = np.random.default_rng(22)
+        for step in (5.0, 8.0, 10.0, 20.0, 4.0, 3.0, 0.7):
+            coef = rng.normal(200, 3, rng.integers(4, 60))
+            s = np.r_[rng.uniform(-10, len(coef) * step + 10, 200000), np.arange(0, len(coef) * step, step), rng.uniform(0, 1e4, 1000)]
+            self.assertTrue(same(Profile._spline(coef, step, s), R.spline(coef, step, s)), step)
+
+
+def land_scene():
+    """A piece of land with everything `Land._fit` branches on: a rock face (steep LiDAR, far
+    from any line a wall stands on) striped by a deck's shadow, so a point on it lies between two
+    that are not; a slit 0.2 m wide that neighbours on either side are not joined across; hard
+    and soft pins; surveyed lines; and the transport's edges. And an island: grid points inside a
+    moat 0.4 m wide, joined to each other but to nothing outside (the neck across the moat holds
+    no grid line), under a deck, with no line, pin or edge near: nothing measured on it, so it is
+    left out (`sure`), though the region is one polygon."""
+    y, x = np.mgrid[0:61, 0:61].astype(float)
+    z = 200 + 0.05 * y + np.where(x > 30, 3.0 * (x - 30), 0.0)
+    lidar = Lidar({"x0": 0, "y0": 0, "z": z})
+    moat = shapely.box(49.2, 3.2, 56.8, 9.8).difference(shapely.box(49.6, 3.6, 56.4, 9.4)).difference(shapely.box(52.2, 3.0, 52.7, 4.0))
+    region = shapely.box(2, 2, 58, 58).difference(shapely.box(14.4, 10, 14.6, 40)).difference(moat)
+    over = shapely.union_all([*(shapely.box(k - 0.2, 20, k + 0.2, 50) for k in range(33, 58, 2)), shapely.box(49.5, 3.5, 56.5, 9.5)])
+    pins = [(shapely.box(40.5, 52.5, 46.5, 56.5), lambda xy: np.full(len(xy), 235.0)),
+            (shapely.box(5.5, 44.5, 11.5, 48.5), lambda xy: 201.5 + 0.01 * xy[:, 0], False)]
+    lines = [{"pts": np.array([[3.0, 52, 200.4], [12, 52, 200.5], [25, 52.5, 200.7]])}]
+    ex = np.arange(3.0, 26.0)
+    edges = (np.column_stack([ex, np.full(len(ex), 4.2)]), 200.2 + 0.001 * ex)
+    return dict(regions=[region], lidar=lidar, lines=lines, over=over, edges=edges, pins=pins, sheer=shapely.LineString([(1000, 1000), (1001, 1000)]))
+
+
+def same_piece(test, new, old):
+    test.assertEqual(sorted(new), sorted(old))
+    for k in new:
+        if k == "tree":
+            test.assertTrue(same(new[k].data, old[k].data))
+        elif k == "index":
+            test.assertEqual(new[k], old[k])
+        else:
+            test.assertTrue(new[k] is None and old[k] is None or same(new[k], old[k]), k)
+
+
+class Fit(unittest.TestCase):
+    """`Land._fit` (rows as arrays) against the row-by-row build."""
+
+    def test_a_piece_with_every_branch_fits_the_same(self):
+        sc = land_scene()
+        make = lambda: G.Land(sc["regions"], sc["lidar"], sc["lines"], sc["over"], sc["edges"], pins=sc["pins"], sheer=sc["sheer"])
+        new = make()
+        with mock.patch.object(G.Land, "_fit", lambda self, *a: R.fit(self, *a)):
+            old = make()
+        same_piece(self, new.pieces[0], old.pieces[0])
+        # (and the scene does reach what it is there for)
+        xy, z = new.pieces[0]["xy"], new.pieces[0]["z"]
+        self.assertTrue(np.isfinite(z).all())
+        at = {(int(a), int(b)): v for (a, b), v in zip(xy, z)}
+        self.assertEqual(at[(44, 54)], 235.0)                       # (pinned, exactly)
+        self.assertLess(at[(8, 46)], 202.3 - 0.01)                  # (soft: pulled off LiDAR's 202.3)
+        self.assertGreater(abs(at[(14, 30)] - at[(15, 30)]), 0)     # (either side of the slit)
+        g = sc["regions"][0]
+        self.assertEqual(g.geom_type, "Polygon")
+        island = [(a, b) for a in range(50, 57) for b in range(4, 10)]
+        self.assertTrue(all(shapely.contains_xy(g, a, b) for a, b in island))
+        self.assertFalse(any(k in at for k in island))              # (nothing measured on it: left out)
+        self.assertIn((52, 3), at)
+        self.assertIn((48, 6), at)
+
+
+@contextmanager
+def shadowed(test):
+    """Every pruned or array path of a solve also run the old way, and compared."""
+    seen = {"on_side": 0, "at": 0, "nearest_of": 0, "nearer_seen": 0, "fit": 0, "rough": 0, "nearest": 0,
+            "rough of 2+ corridors": 0, "rough of a window with 2+ groups": 0, "rough of a group but the first": 0}
+    on_side, blended, nearest_of, nearer_seen, fit = Surface.on_side, Surface._blended, B.nearest_of, B.nearer_seen, G.Land._fit
+    group_rough, group_nearest = B.group_rough, B.group_nearest
+    inside = {"nearest": False}
+
+    def on_side_(self, xy, centre, seen_=np.nan, here=None):
+        a = on_side(self, xy, centre, seen_, here)
+        test.assertTrue(same(a, R.on_side(self, xy, centre, seen_, here)))
+        seen["on_side"] += 1
+        return a
+
+    def blended_(self, p):
+        a = blended(self, p)
+        test.assertTrue(same(a, R.at(self, p)))
+        seen["at"] += 1
+        return a
+
+    def nearest_of_(cs, xy):
+        a = nearest_of(cs, xy)
+        for x, y in zip(a, R.nearest_of(cs, xy)):
+            test.assertTrue(same(x, y))
+        seen["nearest_of"] += 1
+        return a
+
+    def nearer_seen_(cs, xy, seen_, z):
+        a = nearer_seen(cs, xy, seen_, z)
+        test.assertTrue(same(a, R.nearer_seen(cs, xy, seen_, z)))
+        seen["nearer_seen"] += 1
+        return a
+
+    def fit_(self, *a):
+        new = fit(self, *a)
+        same_piece(test, new, R.fit(self, *a))
+        seen["fit"] += 1
+        return new
+
+    def group_rough_(found, here, group, g, xy):
+        a = group_rough(found, here, group, g, xy)
+        test.assertTrue(same(a, R.rough(found, here, group, g, xy)))
+        seen["rough"] += 1
+        seen["rough of 2+ corridors"] += sum(group[i] == g for i in here) >= 2
+        seen["rough of a window with 2+ groups"] += len({group[i] for i in here}) >= 2
+        # (solve_window's own `rough` asked for each group's, not one for all; `nearest`'s own reading aside)
+        seen["rough of a group but the first"] += not inside["nearest"] and g != min(group[i] for i in here)
+        return a
+
+    def group_nearest_(found, here, group, g, xy, seen_):
+        inside["nearest"] = True
+        try:
+            a = group_nearest(found, here, group, g, xy, seen_)
+        finally:
+            inside["nearest"] = False
+        test.assertTrue(same(a, R.nearest(found, here, group, g, xy, seen_)))
+        seen["nearest"] += 1
+        return a
+    with mock.patch.object(Surface, "on_side", on_side_), mock.patch.object(Surface, "_blended", blended_), \
+            mock.patch.object(B, "nearest_of", nearest_of_), mock.patch.object(B, "nearer_seen", nearer_seen_), mock.patch.object(G.Land, "_fit", fit_), \
+            mock.patch.object(B, "group_rough", group_rough_), mock.patch.object(B, "group_nearest", group_nearest_):
+        yield seen
+
+
+class Shadowed(unittest.TestCase):
+    """Whole made-up solves with every faster path checked against the old code at each call."""
+
+    def test_the_made_up_scenes_solve_the_same_both_ways(self):
+        import test_terrain3_build as T
+        scenes = [(d, T.BOX) for d in (T.crossing(), T.crossing(cap=True), T.overpass(), T.avenue(), T.overbridge(), T.plank(), T.yard())]
+        scenes.append((T.cambered_deck()[0], [[5, 5, 195, 95]]))  # (two tracks in one group, and the land's group: `rough` of 2+ corridors)
+        with shadowed(self) as seen:
+            for data, box in scenes:
+                B.solve_window(data, box, T.quiet)
+        for k, n in seen.items():
+            self.assertGreater(n, 0, k)
+
+
+if __name__ == "__main__":
+    unittest.main()

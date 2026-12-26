@@ -22,6 +22,25 @@ HAIR = 0.3      # m: heights this far short of the room a street needs are taken
 CRUST = 0.5     # m: the least earth or slab over a covered route that carries nothing
 KERB = 0.35     # m: a step on no surveyed line is drawn as a kerb below this rise, a wall from it
 
+EPS = 1e-6      # m: a line is read where a lower bound of its distance is this near the bound it is held to (rounding)
+
+
+def gaps(bounds, lo, hi=None):
+    """[n, m]: how far each of n boxes (corners `lo` and `hi` [n, 2]; points where `hi` is
+    None) lies from each of m lines' bounding boxes (`bounds` [m, 4]). Never more than the
+    distance from anything in the box to the line, and so never more than `Corridor.locate`'s:
+    a lower bound to prune by."""
+    b = np.asarray(bounds, float).reshape(-1, 4)
+    lo = np.asarray(lo, float).reshape(-1, 2)
+    hi = lo if hi is None else np.asarray(hi, float).reshape(-1, 2)
+    return np.hypot(np.maximum(0, np.maximum(b[None, :, 0] - hi[:, None, 0], lo[:, None, 0] - b[None, :, 2])),
+                    np.maximum(0, np.maximum(b[None, :, 1] - hi[:, None, 1], lo[:, None, 1] - b[None, :, 3])))
+
+
+def bounds_of(lines):
+    """[m, 4]: the lines' bounding boxes."""
+    return np.array([g.bounds for g in lines], float).reshape(-1, 4)
+
 
 class Profile:
     """A solved corridor: heights anywhere beside its axis."""
@@ -35,9 +54,12 @@ class Profile:
 
     @staticmethod
     def _spline(coef, step, s):
-        k = np.clip(np.floor(s / step).astype(int), 0, len(coef) - 4)
-        t = s / step - k
-        return (coef[k] * (1 - t) ** 3 + coef[k + 1] * (3 * t ** 3 - 6 * t * t + 4) + coef[k + 2] * (-3 * t ** 3 + 3 * t * t + 3 * t + 1) + coef[k + 3] * t ** 3) / 6
+        # (s / step and t ** 3 taken once: the same arithmetic, operation for operation.)
+        u = s / step
+        k = np.minimum(np.maximum(np.floor(u).astype(int), 0), len(coef) - 4)
+        t = u - k
+        t3 = t ** 3
+        return (coef[k] * (1 - t) ** 3 + coef[k + 1] * (3 * t3 - 6 * t * t + 4) + coef[k + 2] * (-3 * t3 + 3 * t * t + 3 * t + 1) + coef[k + 3] * t3) / 6
 
     def running(self, s, t=0.0):
         """The running line's height at stations, t to the left."""
@@ -58,13 +80,37 @@ def blend(d, reach):
 
 
 class Surface:
-    """One continuous level: the surfaces of `members` (Profiles) blended side by side."""
+    """One continuous level: the surfaces of `members` (Profiles) blended side by side.
+
+    `on_side` and `at` read a member only where it can count: where it is within its reach
+    (`blend` is exactly 0 beyond it) or can be the nearest. `Corridor.locate`'s distance is
+    never less than the plain distance to the line, nor that less than the distance to the
+    line's bounds, so those bound it from below. A member left out adds exactly 0, so the sums
+    are the same, in the same order, bit for bit; but 0 x NaN is not 0, so a surface with a
+    member whose heights are not all finite is read whole (`pruned`).
+
+    A surface is made of final Profiles: `solve_window` builds surfaces only once the fit has
+    set every member's heights, bed and line, and nothing changes them, or the members, after.
+    `pruned` and the heights `at` keeps rely on that."""
 
     def __init__(self, name, members, level, kind, extra=0.0):
         self.name, self.members, self.level, self.kind, self.extra = name, members, level, kind, extra
         self.depth = max(m.need["depth"] for m in members)
         self.room = max(m.need["room"] for m in members)
         self._z = {}
+        self._pruned = None
+
+    @property
+    def pruned(self):
+        """Whether members may be left out where they can't count: every member's heights,
+        cross fall, bed and line bounds finite. Found once, the first time it is asked, from the
+        members as they are then (final: see the class). (The line bounds are a fail-safe, kept
+        on purpose: the survey's and the map's lines have finite vertices, and `locate` raises on
+        a NaN one; read whole, a line with an infinite vertex never rests on how GEOS measures to
+        it.)"""
+        if getattr(self, "_pruned", None) is None:
+            self._pruned = all(np.isfinite(m.h).all() and np.isfinite(m.f).all() and np.isfinite(m.bed) and np.isfinite(m.c.line.bounds).all() for m in self.members)
+        return self._pruned
 
     def high(self, xy):
         """What must be free over it: as posted on the nearest street of it."""
@@ -80,11 +126,15 @@ class Surface:
         beside the streets the one that is as high as the ground is `seen` there. Between two
         streets a storey apart there is a wall, and it runs along the cells' edges.
         `here(point)`: whether no wall is between; a lane ends at one."""
-        d, z, foot = [], [], []
-        for m in self.members:
-            s, t, far = m.c.locate(np.asarray(centre, float)[None])
-            d.append(far[0]), z.append(m.running(s, t)[0] - m.bed), foot.append(s)
-        d, z = np.array(d), np.array(z)
+        prune = self.pruned
+        if prune:
+            d, z, foot, reach, lines = self._nearest_to(centre)
+        else:
+            d, z, foot = [], [], []
+            for m in self.members:
+                s, t, far = m.c.locate(np.asarray(centre, float)[None])
+                d.append(far[0]), z.append(m.running(s, t)[0] - m.bed), foot.append(s)
+            d, z = np.array(d), np.array(z)
         k = int(np.argmin(d))
         # (Nor is a lane on a roof that is over it, with room for it there.)
         if np.isfinite(seen) and (d[k] > LANES or seen - z[k] > self.members[k].c.free(float(foot[k][0])) + CRUST - HAIR or here and d[k] > self.members[k].need["beside"] and not here(self.members[k].c.at(foot[k])[0])):
@@ -95,12 +145,49 @@ class Surface:
         s, t, _ = first.c.locate(xy)
         near = first.running(s, t) - first.bed
         top, below = np.zeros(len(xy)), np.zeros(len(xy))
-        for m in self.members:
+        # (A member whose line is at least its reach from every point weighs exactly 0 there.)
+        for i in (self._within(xy, reach, lines) if prune else range(len(self.members))):
+            m = self.members[i]
             s, t, d = m.c.locate(xy)
             z = m.running(s, t) - m.bed
             w = blend(d, m.need["sheet"] + self.extra) * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
             top, below = top + w * z, below + w
         return np.where(below > 0, top / np.maximum(below, 1e-30), near)
+
+    def _nearest_to(self, centre):
+        """on_side's per member (distance, height, station) at one point, read only for the
+        members that can be the nearest or within their reach of it: a member whose plain
+        distance is over the nearest found and over its reach is neither. Others: inf."""
+        n = len(self.members)
+        lines = [m.c.line for m in self.members]
+        reach = np.array([m.need["sheet"] for m in self.members]) + self.extra
+        c = np.asarray(centre, float)[None]
+        low = shapely.distance(lines, shapely.points(c)[0])
+        d, z, foot = np.full(n, np.inf), np.full(n, np.nan), [None] * n
+
+        def read(i):
+            m = self.members[i]
+            s, t, far = m.c.locate(c)
+            d[i], z[i], foot[i] = far[0], m.running(s, t)[0] - m.bed, s
+        first = np.flatnonzero(~(low >= reach + EPS))  # (NaN: read)
+        for i in first:
+            read(i)
+        best = d.min() if len(first) else np.inf
+        for i in np.flatnonzero(~(low > best + EPS)):
+            if not np.isfinite(d[i]):
+                read(i)
+        return d, z, foot, reach, lines
+
+    def _within(self, xy, reach, lines):
+        """Indexes of the members whose line comes nearer than its reach to any of the points."""
+        if len(xy) == 0:
+            return []
+        gap = gaps(bounds_of(lines), xy.min(0), xy.max(0))[0]  # (from the points' box)
+        maybe = np.flatnonzero(~(gap >= reach + EPS))
+        if not len(maybe):
+            return []
+        low = shapely.distance(np.array(lines, dtype=object)[maybe], shapely.multipoints(xy))
+        return maybe[~(low >= reach[maybe] + EPS)].tolist()
 
     def at(self, xy):
         xy = np.asarray(xy, float)
@@ -108,24 +195,62 @@ class Surface:
         new = [i for i, k in enumerate(keys) if k not in self._z]
         if new:
             p = xy[new]
-            top, below = np.zeros(len(p)), np.zeros(len(p))
-            far, near = np.full(len(p), np.inf), np.zeros(len(p))
-            found = []
-            for m in self.members:
-                s, t, d = m.c.locate(p)
-                z = m.running(s, t) - m.bed
-                found.append((z, blend(d, m.need["sheet"] + self.extra)))
-                near = np.where(d < far, z, near)
-                far = np.minimum(d, far)
-            for z, w in found:
-                # (Two carriageways of a street that lie apart in height, with a bank or a wall
-                # between them, are one surface only where they come together.)
-                w = w * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
-                top, below = top + w * z, below + w
-            z = np.where(below > 0, top / np.maximum(below, 1e-30), near)
+            if self.pruned:
+                # (In blocks, to keep the [points, members] bounds small: each point on its own.)
+                z = np.concatenate([self._blended(p[i:i + 4096]) for i in range(0, len(p), 4096)])
+            else:
+                z = self._blended_full(p)
             for i, v in zip(new, z):
                 self._z[keys[i]] = float(v)
         return np.array([self._z[k] for k in keys])
+
+    def _blended_full(self, p):
+        """`at`'s blend at points `p`, every member read at every point."""
+        top, below = np.zeros(len(p)), np.zeros(len(p))
+        far, near = np.full(len(p), np.inf), np.zeros(len(p))
+        found = []
+        for m in self.members:
+            s, t, d = m.c.locate(p)
+            z = m.running(s, t) - m.bed
+            found.append((z, blend(d, m.need["sheet"] + self.extra)))
+            near = np.where(d < far, z, near)
+            far = np.minimum(d, far)
+        for z, w in found:
+            # (Two carriageways of a street that lie apart in height, with a bank or a wall
+            # between them, are one surface only where they come together.)
+            w = w * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
+            top, below = top + w * z, below + w
+        return np.where(below > 0, top / np.maximum(below, 1e-30), near)
+
+    def _blended(self, p):
+        """`_blended_full`, each member read only at the points it can weigh at (nearer than its
+        reach) or be the nearest at; a point where a member left out could still be the
+        nearest is read again whole."""
+        n = len(p)
+        far, near = np.full(n, np.inf), np.zeros(n)
+        found = []
+        reach = np.array([m.need["sheet"] for m in self.members]) + self.extra
+        gap = gaps(bounds_of([m.c.line for m in self.members]), p)  # [points, members]
+        read = ~(gap >= reach[None] + EPS)
+        for i, m in enumerate(self.members):
+            k = np.flatnonzero(read[:, i])
+            if not len(k):
+                continue
+            s, t, d = m.c.locate(p[k])
+            z = m.running(s, t) - m.bed
+            found.append((k, z, blend(d, m.need["sheet"] + self.extra)))
+            near[k] = np.where(d < far[k], z, near[k])
+            far[k] = np.minimum(d, far[k])
+        left = np.where(read, np.inf, gap).min(1)
+        doubt = np.flatnonzero(~(far < left - EPS))
+        top, below = np.zeros(n), np.zeros(n)
+        for k, z, w in found:
+            w = w * np.clip((APART_AT - np.abs(z - near[k])) / (APART_AT - ALIKE), 0, 1)
+            top[k], below[k] = top[k] + w * z, below[k] + w
+        out = np.where(below > 0, top / np.maximum(below, 1e-30), near)
+        if len(doubt):
+            out[doubt] = self._blended_full(p[doubt])
+        return out
 
 
 def cells(lines, window):

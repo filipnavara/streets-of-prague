@@ -142,12 +142,15 @@ class Corridor:
         """(station, how far left, distance) of points."""
         p = shapely.points(xy)
         s = shapely.line_locate_point(self.line, p)
-        a, b = self.at(np.maximum(s - 0.25, 0)), self.at(np.minimum(s + 0.25, self.line.length))
+        # (The three readings along the line in one call, and its length once: the same values.)
+        length, n = self.line.length, len(s)
+        q = self.at(np.concatenate([np.maximum(s - 0.25, 0), np.minimum(s + 0.25, length), s]))
+        a, b, here = q[:n], q[n:2 * n], q[2 * n:]
         u = b - a
         u /= np.maximum(np.hypot(*u.T), 1e-9)[:, None]
-        d = np.asarray(xy) - self.at(s)
+        d = np.asarray(xy) - here
         far = shapely.distance(self.line, p)
-        for end, way in ((0.0, -1), (self.line.length, 1)):
+        for end, way in ((0.0, -1), (length, 1)):
             if end in self.cuts:
                 # Past the mouth of a tunnel the street is down in it, not on the ground here.
                 far = far + 3 * np.where(np.abs(s - end) < 1e-6, np.maximum(way * (u * d).sum(1), 0), 0)

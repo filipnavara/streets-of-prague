@@ -878,6 +878,8 @@ Changes another agent needs in a file it doesn't own go to that file's owner as 
 
 All est., scaled from the spikes' measured per-tile cost. All 10,191 fully covered tiles would cost 460-760 CPU-h (18-30 h). The city figure is over the 300 CPU-h risk line below, so vectorising `on_side` and `lie` (surfaces are 51 % of tile time) comes before any city run.
 
+**Exact speedups in the solve (performance batch 1).** `Surface.on_side` and `Surface.at` read a member only where it can count (within its reach, or possibly the nearest; a surface with a member whose heights are not all finite is read whole), `build.nearest_of` and `build.nearer_seen` do the same for `rough`, `nearest` and `ahead` (`rough` and `nearest` are `build.group_rough` and `build.group_nearest`), `Corridor.locate` reads the line once, and `Land._fit` builds its rows as arrays. Every mesh, payload and judge report is byte-identical. Solve CPU 0.45× at 90 m on 12 tiles and 0.64× at 300 m on 6 (measured on the prototypes), so the city figures above shrink by about a third; evidence (`Cover.of`, `limits_of`, `ends_of`) then dominates at design margins. The landing gate passed (R1+R2, the census and the squares: every mesh, payload and ledger hash and every judge report identical), so terrain3 keeps no copy of the old code: `test_terrain3_exact.py` compares each faster path, bit for bit, with the old code kept test-only in `pipeline/terrain3_reference.py`. Those are oracles for changes that keep every answer. When the solver's behaviour changes on purpose, change the faster path and its oracle alike, so the test still compares two readings of one rule, or retire that oracle and its tests and say so in the change; never loosen the bit-for-bit comparison to let a change through.
+
 **Calendar.** None for now. The bar work comes first (Phase 0, G1-G3); a calendar follows G3, when it is known whether the bar is reachable.
 
 ## Risks and when to stop
@@ -902,7 +904,7 @@ All est., scaled from the spikes' measured per-tile cost. All 10,191 fully cover
 | The street faults at the station don't fall toward 0 by CP4 | Report the remaining classes to the owner before more regions. |
 | Holdout failures that are not general classes | Overfitting: go back to rules, not numbers. |
 | Reviewers disagree on more than 20 % of gate sheets | Fix the rubric before trusting it. |
-| Median S4 over 60 s per tile outside the centre, or extrapolated city cost over 300 CPU-h (already over, est., at design margins) | Vectorise `Surface.on_side` and `lie` (5.3 of 13.5 s in the profile) before any city run. |
+| Median S4 over 60 s per tile outside the centre, or extrapolated city cost over 300 CPU-h (already over, est., at design margins) | Vectorise `Surface.on_side` and `lie` (5.3 of 13.5 s in the profile) before any city run. (`on_side` and `at` pruned in batch 1; the evidence stage at 450 m is next.) |
 | Bytes per tile over the owner's budget after format 2 | No rollout until it fits or the owner raises the budget. |
 | No natural boundary passes the boundary check round a passing region | Grow the region to the next river, park or cutting; never bend V1. |
 | Unread running-track metres reach the 10 % abort on a new issue | Find the missed DI input before relaxing the check. |
