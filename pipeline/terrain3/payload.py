@@ -23,6 +23,7 @@ LOOK = {"ballast": ("#99948a", "gravel"), "bed": ("#5d5750", "gravel"), "asphalt
         "sleeper": ("#918577", "flat"), "web": ("#695447", "flat"), "head": ("#c4beb1", "railHead"), "railing": ("#6d716f", "flat")}
 GAUGE = 0.755      # m: the rails' middles from the track's
 TRACK = {"web": (0.045, 0.2), "head": 0.2}  # m over the bed
+STATION, TIES = 1.0, 0.6  # m along a track: its cross-sections, its sleepers
 BED = 0.04          # m: the ballast round the sleepers, over the formation
 RAILING = 1.1      # m high
 FALL = 0.6         # m: a drop with a railing
@@ -43,46 +44,66 @@ def ribbon(p, left, a, b, za, zb):
     return out
 
 
-def tracks(profiles, out):
-    """[(kind, triangle)] of the rails and sleepers in the built area."""
-    made, axes = [], []
+def stretches(line, lines):
+    """[(from, to)] of an axis between the tiles' edges: cut exactly where it crosses one, so
+    that the track of two tiles meets there. `lines`: the edges' (x's, y's)."""
+    p = shapely.get_coordinates(line)
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+    cuts = [0.0, s[-1]]
+    for v, edges in zip(p.T, lines):
+        for e in edges:
+            k = np.flatnonzero((v[:-1] < e) != (v[1:] < e))
+            cuts += (s[k] + (e - v[k]) / (v[k + 1] - v[k]) * (s[k + 1] - s[k])).tolist()
+    cuts = np.unique(cuts)
+    return [(a, b) for a, b in zip(cuts[:-1], cuts[1:]) if b - a > 1e-6]
+
+
+def tracks(profiles, out, lines=((), ())):
+    """[(kind, triangle)] of the rails and sleepers in the built area, the tracks' axes in it,
+    and for each triangle the point of its axis that says which tile draws it. `lines`: the
+    x's and y's of the tiles' edges."""
+    made, axes, home = [], [], []
     shapely.prepare(out)
+    x0, y0, x1, y1 = shapely.bounds(out)
+    lines = [sorted({*edges, *ends}) for edges, ends in zip(lines, ((x0, x1), (y0, y1)))]
     for p in profiles:
         # (A track shorter than two of JOIN is a point where axes meet: it has no rails.)
         if p.c.mode not in ("rail", "tram") or p.c.line.length < 2 * JOIN:
             continue
-        s = np.arange(0, p.c.line.length, 1.0)
-        xy = p.c.at(s)
-        q = np.column_stack([xy, p.running(s) - p.bed])
-        t = np.gradient(xy, axis=0)
-        t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
-        left = np.column_stack([-t[:, 1], t[:, 0]])
-        ok = shapely.contains_xy(out, *xy.T)
-        cut = np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))
-        for a, b in zip(cut[::2], cut[1::2]):
-            if b - a < 2:
+        for a, b in stretches(p.c.line, lines):
+            middle = p.c.at(np.array([(a + b) / 2]))[0]
+            if not shapely.intersects_xy(out, *middle):
                 continue
-            q_, l_ = q[a:b], left[a:b]
-            axes.append((p.c.mode, q_))
-            for side in (-1, 1):
-                r = side * GAUGE
-                if p.c.mode == "tram":
-                    continue  # The game's own grooved rails are laid on the solved street.
-                made += [("head", x) for x in ribbon(q_, l_, r - 0.0375, r + 0.0375, TRACK["head"], TRACK["head"])]
+            # (To the very ends: a station short of them left up to a metre without rails.)
+            s = np.arange(np.floor(a / STATION) + 1, np.ceil(b / STATION)) * STATION
+            s = np.r_[a, s[(s > a + 0.01) & (s < b - 0.01)], b]
+
+            def across(s):
+                """The axis' direction, from both sides of a station: the same in both tiles."""
+                t = p.c.at(np.minimum(s + STATION / 2, p.c.line.length)) - p.c.at(np.maximum(s - STATION / 2, 0))
+                return t / np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+            t = across(s)
+            left = np.column_stack([-t[:, 1], t[:, 0]])
+            q = np.column_stack([p.c.at(s), p.running(s) - p.bed])
+            axes.append((p.c.mode, q))
+            if p.c.mode == "tram":
+                continue  # The game's own grooved rails are laid on the solved street.
+            for r in (-GAUGE, GAUGE):
+                made += [("head", x) for x in ribbon(q, left, r - 0.0375, r + 0.0375, TRACK["head"], TRACK["head"])]
                 for e in (-0.0375, 0.0375):
-                    made += [("web", x) for x in ribbon(q_, l_, r + e, r + e, *TRACK["web"])]
-            if p.c.mode == "rail":
-                made += [("bed", x) for x in ribbon(q_, l_, -1.6, 1.6, BED, BED)]
-                for d in np.arange(s[a] + 0.3, s[b - 1], 0.6):
-                    m = p.c.at(np.array([d]))[0]
-                    k = min(int(round(d - s[a])), len(q_) - 1)
-                    u, v = np.array([l_[k][1], -l_[k][0]]), l_[k]
-                    z = float(p.running(np.array([d]))[0]) - p.bed
-                    c = lambda along, across, up: np.array([*(m + u * along + v * across), z + up])
-                    made += [("sleeper", x) for x in quad(c(-.13, -1.3, .09), c(.13, -1.3, .09), c(.13, 1.3, .09), c(-.13, 1.3, .09))]
-                    for e in (-.13, .13):
-                        made += [("sleeper", x) for x in quad(c(e, -1.3, 0), c(e, 1.3, 0), c(e, 1.3, .09), c(e, -1.3, .09))]
-    return made, axes
+                    made += [("web", x) for x in ribbon(q, left, r + e, r + e, *TRACK["web"])]
+            made += [("bed", x) for x in ribbon(q, left, -1.6, 1.6, BED, BED)]
+            # (Half a space from either end, so the sleepers go on past it evenly.)
+            n = int(round((b - a) / TIES))
+            d = a + (np.arange(n) + 0.5) * (b - a) / max(n, 1)
+            for m, u, z in zip(p.c.at(d), across(d), p.running(d) - p.bed) if n else ():
+                v = np.array([-u[1], u[0]])
+                c = lambda along, across, up: np.array([*(m + u * along + v * across), z + up])
+                made += [("sleeper", x) for x in quad(c(-.13, -1.3, .09), c(.13, -1.3, .09), c(.13, 1.3, .09), c(-.13, 1.3, .09))]
+                for e in (-.13, .13):
+                    made += [("sleeper", x) for x in quad(c(e, -1.3, 0), c(e, 1.3, 0), c(e, 1.3, .09), c(e, -1.3, .09))]
+            home += [middle] * (len(made) - len(home))
+    return made, axes, np.array(home).reshape(-1, 2)
 
 
 def steps(mesh):
@@ -241,7 +262,9 @@ def ground_floor(mesh):
 def write(folder, r, data, output, tile, index):
     """{path: bytes}. `tile`: metres a side; `index`: the map's origin."""
     out = shapely.union_all([shapely.box(*b) for b in output])
-    track, axes = tracks(r.profiles, out)
+    west, south, east, north = shapely.bounds(out)
+    grid = [np.arange(np.floor((a + o) / tile), np.ceil((b + o) / tile) + 1) * tile - o for a, b, o in ((west, east, index["origin"][0]), (south, north, index["origin"][1]))]
+    track, axes, home = tracks(r.profiles, out, grid)
     extra = track + steps(r.mesh) + railings(r, data, out, axes)
     t = np.concatenate([np.array(r.mesh.t), np.array([x for _, x in extra]).reshape(-1, 3, 3)])
     kind = np.array(r.mesh.kind + [k for k, _ in extra], object)
@@ -249,7 +272,9 @@ def write(folder, r, data, output, tile, index):
     level = np.array([-99 if l is None else l for l in r.mesh.level] + [-99] * len(extra))
     ground = np.r_[np.array(getattr(r.mesh, "ground", [False] * len(r.mesh.level)), bool), np.zeros(len(extra), bool)]
     n = normals(t, owner)
+    # (A track is its axis' tile's, with what of its sleepers and rails lies over the edge.)
     middle = t.mean(1)
+    middle[len(r.mesh.t):len(r.mesh.t) + len(home), :2] = home
     i, j = (np.floor((middle[:, k] + index["origin"][k]) / tile).astype(int) for k in (0, 1))
     files = {}
     for a, b in sorted({*zip(i.tolist(), j.tolist())}):

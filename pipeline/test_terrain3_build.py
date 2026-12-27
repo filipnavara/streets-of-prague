@@ -2914,6 +2914,74 @@ class ReaderGuards(unittest.TestCase):
         z, report = solve([Strip("a", 20.0, 10.0)], [])
         self.assertTrue(np.isfinite(z).all())
 
+    def test_a_track_runs_on_across_a_tiles_edge(self):
+        """Two tiles built each alone, the axis read from another start in each: at the edge the
+        rails, their webs and the ballast of the two meet exactly, and the sleepers go on at
+        their own spacing. A track's end inside a tile has its rails to the very end."""
+        import shapely
+        from terrain3.payload import TIES, tracks
+
+        class C:
+            mode = "rail"
+
+            def __init__(self, line):
+                self.line = line
+
+            def at(self, s):
+                return shapely.get_coordinates(shapely.line_interpolate_point(self.line, s))
+
+        class P:
+            bed = 0.2
+
+            def __init__(self, line):
+                self.c = C(line)
+
+            def running(self, s):
+                return 200 + 0.01 * self.c.at(s)[:, 0]
+        # (A curve of 200 m radius that crosses x = 100 askew, from two starts, 0.37 m apart in step.)
+        turn = np.radians(np.arange(20, 60, 0.5))
+        whole = shapely.LineString(np.column_stack([-40 + 200 * np.sin(turn), 200 * np.cos(turn)]))
+        at = whole.project(whole.intersection(shapely.LineString([(100, 0), (100, 300)])))
+        parts = [shapely.ops.substring(whole, at - 40.13, at + 30), shapely.ops.substring(whole, at - 30.5, whole.length)]
+        grid = (np.arange(0, 301, 100.0), np.arange(0, 301, 100.0))
+        made = [tracks([P(l)], shapely.box(x, 100, x + 100, 200), grid) for l, x in zip(parts, (0, 100))]
+        s = [{k: whole.project(shapely.points(np.array([t for q, t in m if q == k])[:, :, :2])) - at for k in ("head", "web", "bed", "sleeper")} for m, _, _ in made]
+        for k in ("head", "web", "bed"):
+            self.assertAlmostEqual(s[0][k].max(), 0, delta=0.01)
+            self.assertAlmostEqual(s[1][k].min(), 0, delta=0.01)
+        rim = [{tuple(np.round(v, 6)) for q, t in m if q in ("head", "web", "bed") for v in t if abs(whole.project(shapely.Point(v[:2])) - at) < 0.01} for m, _, _ in made]
+        self.assertEqual(rim[0], rim[1])
+        self.assertGreaterEqual(len(rim[0]), 10)
+        middles = np.sort(np.concatenate([x["sleeper"].reshape(-1, 6, 3).mean((1, 2)) for x in s]))
+        self.assertLess(np.abs(np.diff(middles) - TIES).max(), 0.03)
+        # (Which tile draws it is said by the axis: a sleeper's end over the edge is still its own tile's.)
+        self.assertTrue((made[0][2][:, 0] < 100).all() and (made[1][2][:, 0] > 100).all())
+        self.assertEqual([len(m) for m, _, _ in made], [len(h) for _, _, h in made])
+        self.assertAlmostEqual(s[1]["head"].max(), whole.length - at, delta=0.05)
+
+    def test_a_tiles_file_has_its_own_tracks_to_the_edge(self):
+        """Written tile by tile: each file's rails, webs and ballast end at the edge between them,
+        which is no whole metre along the track (they ended at the last whole one). A track
+        beside an edge has both its rails in its own tile's file, the one over the edge too."""
+        r = solve_window(crossing(), BOX, quiet)
+        ends, over = [], []
+        for k, box in (("0_1", [10, 10, 50.4, 90]), ("1_1", [50.4, 10, 90, 90])):
+            with tempfile.TemporaryDirectory() as to:
+                write(Path(to), r, crossing(), [box], 40, {"origin": [-10.4, 0.0]})
+                blob = gzip.decompress((Path(to) / "tiles" / f"{k}.solved.bin.gz").read_bytes())
+            size = struct.unpack("<I", blob[:4])[0]
+            at = 4 + size
+            for d in json.loads(blob[4:4 + size])["draw"]:
+                t = np.frombuffer(blob, "<f4", d["triangles"] * 9, at).reshape(-1, 3)
+                if d["kind"] == "head" and (t[:, 2] < 205).any():
+                    over.append((k, round(float(t[t[:, 2] < 205, 0].max()), 3)))
+                t = t[(np.abs(t[:, 1] - 50) < 2) & (t[:, 2] > 205)]
+                if d["kind"] in ("head", "web", "bed") and len(t):
+                    ends.append((d["kind"], k, round(float(t[:, 0].max() if k == "0_1" else t[:, 0].min()), 3)))
+                at += d["triangles"] * 48
+        self.assertEqual(sorted(ends), sorted((kind, k, 50.4) for kind in ("head", "web", "bed") for k in ("0_1", "1_1")))
+        self.assertEqual(over, [("0_1", 50.792)])
+
     def test_a_track_shorter_than_two_joins_has_no_rails(self):
         import shapely
         from terrain3.payload import tracks
@@ -2933,9 +3001,9 @@ class ReaderGuards(unittest.TestCase):
 
             def running(self, s):
                 return np.full(len(s), 200.0)
-        made, axes = tracks([P(0.3), P(1.0)], shapely.box(-10, -10, 10, 10))
+        made, axes, _ = tracks([P(0.3), P(1.0)], shapely.box(-10, -10, 10, 10))
         self.assertEqual((made, axes), ([], []))
-        made, axes = tracks([P(8.0)], shapely.box(-10, -10, 10, 10))
+        made, axes, _ = tracks([P(8.0)], shapely.box(-10, -10, 10, 10))
         self.assertTrue(made and axes)
 
 
