@@ -215,13 +215,24 @@ def records(key, index, verdict=None):
     return data, tile
 
 
+def strata():
+    """{tile: its test region} for the reports. Some regions share tiles: each has the first region that
+    lists it, as the runner's cache.py takes R1 before R2 and before any other."""
+    from .photo_drawn import REGIONS, tiles
+    out = {}
+    for r in REGIONS:
+        for i, j in tiles(r):
+            out.setdefault(f"{i}_{j}", r)
+    return out
+
+
 def tiles_of(name, kept):
     return [tuple(map(int, t)) for t in kept["tiles"]] if "tiles" in kept else [tuple(map(int, name.split("_")))]
 
 
 def one(job):
     """Measures a kept solve: [(tile, status)]."""
-    path, out, only, reports, verdict, strata = job
+    path, out, only, reports, verdict, where = job
     from terrain3.spikes import records as R
     kept = pickle.loads(Path(path).read_bytes())
     index = json.loads((R.MAP / "index.json").read_text(encoding="utf-8"))
@@ -245,7 +256,7 @@ def one(job):
             np.savez_compressed(Path(out) / f"{name}.npz", what=what, off=off.astype(np.float32))
             rep = {**judge(mine, data, box), "mesh sha": sha} if reports else None
         if reports:
-            (Path(reports) / f"{name}.json").write_text(json.dumps({"unit": name, **rep, "stratum": strata.get(name)}, ensure_ascii=False), encoding="utf-8")
+            (Path(reports) / f"{name}.json").write_text(json.dumps({"unit": name, **rep, "stratum": where.get(name)}, ensure_ascii=False), encoding="utf-8")
         (Path(out) / f"{name}.json").write_text(json.dumps({"unit": name, "ruler": RULER, "solve": Path(path).stem, **rec}, ensure_ascii=False), encoding="utf-8")
         told.append((name, rec["status"], rec.get("land", {}).get("over 1 m"), rec.get("folds", {}).get("pairs")))
     return told
@@ -266,16 +277,15 @@ def main():
     if not files:
         raise SystemExit(f"no kept solve in {a.solves}")
     a.out.mkdir(parents=True, exist_ok=True)
-    verdict, strata = None, {}
+    verdict, where = None, {}
     if a.reports:
         from terrain3.verdict import ensure_store
-        from .photo_drawn import REGIONS, tiles
         a.reports.mkdir(parents=True, exist_ok=True)
         verdict = str(ensure_store(a.jobs))
-        strata = {f"{i}_{j}": r for r in REGIONS for i, j in tiles(r)}
+        where = strata()
     done = set()
     with ProcessPoolExecutor(a.jobs) as ex:
-        for fu in as_completed([ex.submit(one, (str(f), str(a.out), only, a.reports and str(a.reports), verdict, strata)) for f in files]):
+        for fu in as_completed([ex.submit(one, (str(f), str(a.out), only, a.reports and str(a.reports), verdict, where)) for f in files]):
             for name, *said in fu.result():
                 if name in done:
                     raise SystemExit(f"{name} is in two of the kept solves: measure them into two folders")

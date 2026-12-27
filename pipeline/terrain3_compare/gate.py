@@ -13,11 +13,16 @@ Rule "same" (a change seen alone: both runs on one grid phase, so there is no no
 - strata: no stratum of the census, no region and no square's site has more clusters of faults on
   track, streets or footpaths; no tile is refused or crashes that was not;
 - clusters, one by one: every new cluster over OVER m is fixed or accepted by name; smaller ones are listed;
+- labels (what the build tells of a route: `fallback`, `blind`, solid under a deck) the same, under a heading of
+  their own: they have no size, and are matched within their tile;
 - land: no tile has more open land over 1 m off LiDAR; each patch it gains is fixed or accepted by name;
 - routes: no tile gains metres of `fallback` or of `not drawn`; `blind` is told;
 - photo mesh: no class is worse, and open streets still meet the bar;
 - folds: no tile gains pairs of levels in one patch.
 And told: where the top floors moved, near tile edges and further in.
+
+A tile that two sets have (the census and the regions share some) is judged in both, for the strata and the
+regions are each their own; what is new in it is named once, in the first, and the totals count it once.
 
 Both runs tell places in the map's metres, whatever they were solved in; two frames are refused.
 
@@ -29,7 +34,7 @@ Rule "grid" (run F1: the grid moves, F2 moves it again; its thresholds were set 
 - a new cluster over OVER m in both is real: fixed or accepted by name. In one of them only it is
   noise, and listed. (Where F2 did not run a tile, nothing says it is noise: it needs its name.)
 
-NAMES.json: {"accepted": [{"key": as printed, "why": ..., "by": ...}]}. It is for clusters and patches of
+NAMES.json: {"accepted": [{"key": as printed, "why": ..., "by": ...}]}. It is for clusters, labels and patches of
 land only; nothing else can be accepted. Exits 0 if all passes, 1 if anything fails, 2 if the verdict is open.
 """
 import argparse
@@ -60,6 +65,7 @@ PATCH = 4       # m2: a patch of land that is new, or over BAD worse, needs a na
 JUDGED, TOLD = ("fallback", "not drawn"), ("blind", "unsurveyed", "solid under a deck")
 FIGURES = (("p95 |d|", 3), ("over 0.5 m", 4))  # of the photo mesh's classes, with their decimals
 MOVED, EDGE = 0.05, 60.0  # m: a floor that moved; how near a tile's edge
+PLACED = ("under deck",)  # the one label that is told of a place, not of a route
 NUMBERS = re.compile(r"[-+]?\d+(?:\.\d+)?")
 
 
@@ -198,12 +204,12 @@ def apart(a, b):
     if a.status != b.status or not a.ways & b.ways:
         return None
     if a.status:
-        # (Told once for a route, at its middle, which lies elsewhere in a larger window. What is solid
-        # under a deck is told for each place.)
+        # (Told once for a route and tile, at its middle, which lies elsewhere in a larger window: that the
+        # next tile had it excuses nothing here. What is solid under a deck is told for each place.)
         if a.checks != b.checks:
             return None
-        if a.checks != ("under deck",):
-            return 0.0
+        if a.checks != PLACED:
+            return 0.0 if a.unit == b.unit else None
     elif a.route.split("#")[0] != b.route.split("#")[0]:
         return None
     if np.isnan(a.points).any() or np.isnan(b.points[:, 0]).any():
@@ -218,7 +224,7 @@ def matched(before, after):
     groups = collections.defaultdict(lambda: ([], []))
     for side, fs in enumerate((before, after)):
         for f in fs:
-            groups[(f.kind, f.checks) if f.status else (f.kind, f.route.split("#")[0])][side].append(f)
+            groups[(f.kind, f.checks, f.unit if f.checks != PLACED else None) if f.status else (f.kind, f.route.split("#")[0])][side].append(f)
     pairs, gone, new = [], [], []
     for a, b in groups.values():
         cost = np.full((len(a), len(b)), 1e6)
@@ -237,7 +243,9 @@ def matched(before, after):
 
 def fresh(fault, before):
     """The most any point of a cluster is off where the run before had nothing like it on that
-    route within NEAR, or None: nothing there, or a fault that has grown past OVER, or by more than OVER."""
+    route within NEAR, or None: nothing there, or a fault that has grown past OVER, or by more than OVER.
+    A fault without a measure (no floor at all) says nothing of how far off the floor there was: what
+    has a measure is compared with what had one, and what has none with what had none."""
     if fault.status:
         return None if any(apart(b, fault) is not None for b in before) else fault.size
     old = [b.points for b in before if not b.status and b.route.split("#")[0] == fault.route.split("#")[0] and b.kind == fault.kind]
@@ -249,11 +257,18 @@ def fresh(fault, before):
         if s <= OVER:
             continue
         was = [placed[i, 2] for i in tree.query_ball_point((x, y), NEAR)] if tree is not None and not np.isnan(x) else old[np.isnan(old[:, 0]), 2].tolist() if np.isnan(x) else []
-        was = max(was, default=0.0)
-        grown = s > was if np.isinf(s) else s - was > OVER or was <= OVER and s - was > SLIP
+        blank, was = any(np.isinf(was)), max([w for w in was if np.isfinite(w)], default=0.0)
+        grown = not blank if np.isinf(s) else s - was > OVER or was <= OVER and s - was > SLIP
         if grown and (worst is None or s > worst):
             worst = s
     return worst
+
+
+def was_blank(fault, before):
+    """Whether the run before had a fault without a measure within NEAR of this one, on its route."""
+    old = [b.points[np.isinf(b.points[:, 2]) & ~np.isnan(b.points[:, 0]), :2] for b in before if not b.status and b.route.split("#")[0] == fault.route.split("#")[0] and b.kind == fault.kind]
+    old, here = np.vstack(old) if old else np.empty((0, 2)), fault.points[~np.isnan(fault.points[:, 0]), :2]
+    return bool(len(old) and len(here) and cKDTree(old).query(here)[0].min() <= NEAR)
 
 
 def same_frame(before, after):
@@ -272,7 +287,8 @@ def same_frame(before, after):
 
 
 def compare_faults(before, after):
-    """{pairs, gone, new, named: [(fault, "new" or "grown", how far off)], small: [new, not to be named]}"""
+    """{pairs, gone, new, named: [(fault, "new" or "grown", how far off)], small: [new, not to be named]}
+    (A measured fault where there was one without a measure is told as that: it may be the better of the two.)"""
     same_frame(before, after)
     pairs, gone, new = matched(before, after)
     by = collections.defaultdict(list)
@@ -281,9 +297,10 @@ def compare_faults(before, after):
             by[w].append(f)
     named, small = [], []
     for f, what in [(f, "new") for f in new] + [(b, "grown") for _, b in pairs]:
-        s = fresh(f, list({id(o): o for w in f.ways for o in by[w]}.values()))
+        old = list({id(o): o for w in f.ways for o in by[w]}.values())
+        s = fresh(f, old)
         if s is not None and s > OVER:
-            named.append((f, what, s))
+            named.append((f, what + (", without a measure before" if np.isfinite(s) and was_blank(f, old) else ""), s))
         elif what == "new":
             small.append(f)
     return {"pairs": pairs, "gone": gone, "new": new, "named": sorted(named, key=lambda v: -v[2]), "small": small}
@@ -303,6 +320,7 @@ class Verdict:
         self.head = {"before": before, "after": after, "rule": rule, "sets": list(sets)}
         self.items = []
         self.accepted = {e["key"]: e for e in accepted}
+        self.first = {}  # {what is new in a solve: the key it was named by first}
         for e in accepted:
             if not e.get("why") or not e.get("by"):
                 raise SystemExit(f"accepted without a reason or a name: {e}")
@@ -318,6 +336,11 @@ class Verdict:
             self.used.add(key)
             return True
         return False
+
+    def once(self, name, key, solves):
+        """The key a new thing in set `name` is named by: its own, or, where a set before had the same two
+        solves of the same tile (`solves`: their meshes), the one it has there."""
+        return self.first.setdefault((solves, key.replace(f"{name}/", "", 1)), key) if all(solves) else key
 
     def end(self):
         left = sorted(set(self.accepted) - self.used)
@@ -380,17 +403,69 @@ def told_fault(f, name, what=None, s=None):
     return f"{f.key(name)}{f' [{what}]' if what else ''} {f.kind}, {'no measure' if np.isinf(size) else f'{size:.2f} m'}, {len(f.points)} points: {f.note}"
 
 
+solves_of = lambda a, b: (a.get("mesh sha"), b.get("mesh sha"))
+
+
+def named_once(v, name, found, a, b):
+    """([(fault, what, how far off)] to name here, how many need a name, those of them named in a set before)
+    of `found`, less what is accepted."""
+    need, here, before = 0, [], collections.Counter()
+    for f, w, s in found:
+        key = f.key(name)
+        first = v.once(name, key, solves_of(a[f.unit], b[f.unit]))
+        if v.may(first) or v.may(key):
+            continue
+        need += 1
+        if first == key:
+            here.append((f, w, s))
+        else:
+            before[first.split("/")[0]] += 1
+    return here, need, before
+
+
 def judge_clusters(v, name, units, a, b):
+    """New clusters of the checker's faults, and new labels of the build's, each under its own heading."""
     d = compare_faults([f for u in units for f in faults_of(u, a[u])], [f for u in units for f in faults_of(u, b[u])])
-    need = [(f, w, s) for f, w, s in d["named"] if not v.may(f.key(name))]
-    n = {k: [sum(f.kind == k for f in d[w]) for w in ("new", "gone")] for k in KINDS}
-    v.add(f"{name}: new clusters over {OVER:g} m", "fail" if need else "pass",
-          "; ".join(f"{k} {p} new, {g} gone" for k, (p, g) in n.items()) + f"; to be fixed or accepted by name: {len(need)}" + (f", accepted: {len(d['named']) - len(need)}" if len(d["named"]) > len(need) else ""),
-          names=[told_fault(f, name, w, s) for f, w, s in need], changes=n)
-    if d["small"]:
-        v.add(f"{name}: smaller new clusters", "told", f"{len(d['small'])} (up to {OVER:g} m, or parted from a fault that was there)", listed=[told_fault(f, name) for f in d["small"]])
-    if d["gone"]:
-        v.add(f"{name}: gone clusters", "told", str(len(d["gone"])), listed=[told_fault(f, name) for f in d["gone"]])
+    for status, new, small, less, gone in ((False, f"new clusters over {OVER:g} m", "smaller new clusters", f"up to {OVER:g} m, or parted from a fault that was there", "gone clusters"),
+                                           (True, "new labels", "labels told apart", "of a route that had the label in its tile, now told in more parts", "gone labels")):
+        of = lambda w: [f for f in d[w] if f.status == status]
+        named = [x for x in d["named"] if x[0].status == status]
+        here, need, before = named_once(v, name, named, a, b)
+        n = {k: [sum(f.kind == k for f in of(w)) for w in ("new", "gone")] for k in KINDS}
+        v.add(f"{name}: {new}", "fail" if need else "pass",
+              "; ".join(f"{k} {p} new, {g} gone" for k, (p, g) in n.items()) + f"; to be fixed or accepted by name: {need}" + "".join(f", {m} of them named under {s}" for s, m in before.items())
+              + (f", accepted: {len(named) - need}" if len(named) > need else ""),
+              names=[told_fault(f, name, w, s) for f, w, s in here], changes=n, need=need)
+        if of("small"):
+            v.add(f"{name}: {small}", "told", f"{len(of('small'))} ({less})", listed=[told_fault(f, name) for f in of("small")])
+        if of("gone"):
+            v.add(f"{name}: {gone}", "told", str(len(of("gone"))), listed=[told_fault(f, name) for f in of("gone")])
+
+
+def tell_once(v, before, after):
+    """The totals over all sets with each tile once: where two sets have the same two solves of a tile."""
+    seen, once, twice, n, land, fell = set(), 0, 0, collections.Counter(), [0, 0], [0.0, 0.0]
+    for name in after.sets:
+        if name == "squares":
+            continue
+        a, b = before.reports(name), after.reports(name)
+        ma, mb = before.measures(name), after.measures(name)
+        for u in sorted(set(a) & set(b)):
+            key = (u, *solves_of(a[u], b[u]))
+            if all(key) and key in seen:
+                twice += 1
+                continue
+            seen.add(key)
+            once += 1
+            for side, (rep, m) in enumerate(((a[u], ma.get(u)), (b[u], mb.get(u)))):
+                if ran(rep):
+                    n.update({(k, side): rep["clusters"].get(k, 0) for k in KINDS})
+                    fell[side] += metres(rep)["fallback"][0]
+                land[side] += ((m or {}).get("land") or {}).get(f"over {BAD:g} m", 0)
+    if twice:
+        named = [sum(len(i["names"]) for i in v.items if i["item"].endswith(s)) for s in (f": new clusters over {OVER:g} m", ": new labels")]
+        v.add("all sets, each tile once", "told", f"{once} tiles ({twice} more are the same solves in another set); " + " / ".join(f"{k} {n[k, 0]} -> {n[k, 1]}" for k in KINDS)
+              + f"; to be fixed or accepted by name: {named[0]} clusters, {named[1]} labels; open land over {BAD:g} m off LiDAR {land[0]} -> {land[1]} m2; fallback {fell[0]:.1f} -> {fell[1]:.1f} m")
 
 
 # ---- land
@@ -440,7 +515,7 @@ def land_change(before, after, name, unit):
 
 def judge_land(v, before, after):
     for name, units in common(v, before, after, "measures"):
-        need, rows, quiet, tot, left, judged, gained = [], [], [], [0, 0], 0, [0, 0], 0
+        need, rows, quiet, tot, left, judged, gained, twice = [], [], [], [0, 0], 0, [0, 0], 0, 0
         for u in units:
             c = land_change(before, after, name, u)
             if c is None:
@@ -449,18 +524,24 @@ def judge_land(v, before, after):
             left += c["left"]
             judged = [judged[0] + c["judged"][0], judged[1] + c["judged"][1]]
             say = [(f"land {name}/{u} @{p['at'][0]:.1f},{p['at'][1]:.1f}", f": {p['m2']} m2, up to {p['off']:+.2f} m off LiDAR; before: {p['was']}") for p in c["patches"]]
+            pair = solves_of(before.measures(name)[u], after.measures(name)[u])
+            first = lambda k: v.once(name, k, pair)
+            may = lambda k: v.may(first(k)) or v.may(k)
+            told = lambda k: 0 if first(k) == k else 1  # (named in a set before, which has this very tile)
             for p in c["holes"]:
                 k = f"hole {name}/{u} @{p['at'][0]:.1f},{p['at'][1]:.1f}"
-                if not v.may(k):
-                    need.append(f"{k}: {p['m2']} m2 with no floor at all; before: {p['was']}")
+                if not may(k):
+                    twice += told(k)
+                    need += [] if told(k) else [f"{k}: {p['m2']} m2 with no floor at all; before: {p['was']}"]
             if c["after"] > c["before"] or c["patches"] and c["patches"][0]["m2"] >= PATCH:
                 gained += c["after"] > c["before"]
-                open_ = [k + t for (k, t), p in zip(say, c["patches"]) if (c["after"] > c["before"] or p["m2"] >= PATCH) and not v.may(k)]
+                open_ = [(k, t) for (k, t), p in zip(say, c["patches"]) if (c["after"] > c["before"] or p["m2"] >= PATCH) and not may(k)]
                 rows.append(f"{name}/{u}: {c['before']} -> {c['after']} m2" + ("" if open_ else " (every patch accepted)"))
-                need += open_
+                twice += sum(told(k) for k, _ in open_)
+                need += [k + t for k, t in open_ if not told(k)]
             else:
                 quiet += [k + t for k, t in say]
-        v.add(f"{name}: open land over {BAD:g} m off LiDAR", "fail" if need else "pass", f"{tot[0]} -> {tot[1]} m2 of {judged[0]} -> {judged[1]} judged; {gained} of {len(units)} tiles gain",
+        v.add(f"{name}: open land over {BAD:g} m off LiDAR", "fail" if need or twice else "pass", f"{tot[0]} -> {tot[1]} m2 of {judged[0]} -> {judged[1]} judged; {gained} of {len(units)} tiles gain" + (f"; {twice} patches named under a set before" if twice else ""),
               names=need, listed=rows, m2=tot)
         if quiet:
             v.add(f"{name}: new patches in tiles that do not gain", "told", str(len(quiet)), listed=quiet)
@@ -609,6 +690,7 @@ def same(before, after, accepted=(), tell_folds=False):
     judge_photo(v, before, after)
     judge_folds(v, before, after, tell_folds)
     tell_moved(v, before, after)
+    tell_once(v, before, after)
     v.end()
     return v
 
@@ -652,14 +734,15 @@ def grid(before, f1, f2, accepted=()):
             for f, w, size in d["named"]:
                 twin = any(apart(f, g) is not None for g, *_ in e["named"])
                 (real if twin or f.unit not in both else noise).append((f, w, size))
-            need = [x for x in real if not v.may(x[0].key(name))]
-            v.add(f"{s}: new clusters over {OVER:g} m in both", "fail" if need else "pass", f"{len(real)} in {f1.name} and {f2.name}, or where {f2.name} did not run ({len(us) - len(both)} tiles); to be fixed or accepted by name: {len(need)}",
-                  names=[told_fault(f, name, w, z) for f, w, z in need])
-            if noise:
-                v.add(f"{s}: new clusters over {OVER:g} m in {f1.name} only", "told", f"{len(noise)}, noise", listed=[told_fault(f, name, w, z) for f, w, z in noise])
             only = [x for x in e["named"] if not any(apart(x[0], g) is not None for g, *_ in d["named"])]
-            if only:
-                v.add(f"{s}: new clusters over {OVER:g} m in {f2.name} only", "told", f"{len(only)}, noise", listed=[told_fault(f, name, w, z) for f, w, z in only])
+            for status, new in ((False, f"new clusters over {OVER:g} m"), (True, "new labels")):
+                of = lambda found: [x for x in found if x[0].status == status]
+                here, need, twice = named_once(v, name, of(real), a, b)
+                v.add(f"{s}: {new} in both", "fail" if need else "pass", f"{len(of(real))} in {f1.name} and {f2.name}, or where {f2.name} did not run ({len(us) - len(both)} tiles); to be fixed or accepted by name: {need}"
+                      + "".join(f", {m} of them named under {k}" for k, m in twice.items()), names=[told_fault(f, name, w, z) for f, w, z in here])
+                for run, found in ((f1, noise), (f2, only)):
+                    if of(found):
+                        v.add(f"{s}: {new} in {run.name} only", "told", f"{len(of(found))}, noise", listed=[told_fault(f, name, w, z) for f, w, z in of(found)])
             # Routes: new in both.
             need, where = [], []
             for u in both:

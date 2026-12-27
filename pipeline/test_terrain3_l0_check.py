@@ -193,12 +193,12 @@ class DriverRules(T.Runs):
     def test_another_route_that_falls_back_is_a_new_fault(self):
         """As many metres as before, on another street: only its name tells."""
         v, failed, _ = self.same(self.told({**T.FELL, "route": "OSM/w77"}))
-        self.assertEqual(failed, ["regions: new clusters over 0.5 m"])
+        self.assertEqual(failed, ["regions: new labels"])
         self.assertRegex(self.names(v, failed[0])[0], r"OSM/w77 fallback .*\[new\]")
 
     def test_a_route_that_is_blind_now_and_fell_back_before(self):
         v, failed, _ = self.same(self.told({**T.FELL, "status": "blind"}))
-        self.assertEqual(failed, ["regions: new clusters over 0.5 m"])
+        self.assertEqual(failed, ["regions: new labels"])
         self.assertIn("no measure", self.names(v, failed[0])[0])
 
     def test_solid_under_a_deck_is_told_by_place(self):
