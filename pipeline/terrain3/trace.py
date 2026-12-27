@@ -176,6 +176,10 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
             held[k] |= abs(h - z[k]) < CLOSE
         c.support[i:j + 1] = "deck" if kind == "deck" else np.where(held & shapely.contains_xy(decks, *xy.T), "deck", "ground") if kind == "under" else np.where(
             roofed | (ground - z > SAME) | (np.minimum(np.arange(j - i + 1), np.arange(j - i, -1, -1)) > MOUTH), "covered", "ground")
+        if kind == "covered":
+            # (Its height is traced there, but nothing shows a roof over it: `corridors.lows`.)
+            for u, v in c.bared:
+                c.support[i:j + 1][span(c, u, v)[i:j + 1]] = "ground"
         if kind == "under":
             # (Its own edges are still read, see observe: only LiDAR is no use there.)
             c.blank[i:j + 1] = c.support[i:j + 1] == "ground"

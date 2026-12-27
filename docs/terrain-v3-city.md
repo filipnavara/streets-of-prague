@@ -470,6 +470,22 @@ As built (26 December 2026), these rules are more exact than the list above:
 
 The rule is always said on the command line. `--rule same` is for a change that is to move nothing, beside the landing gate that asks for equal meshes byte by byte. `--rule floors --nearer NEARER.json` is for a change that moves floors, and is the owner's decision of 27 December 2026. It has two parts. Track and streets are strict: every new or grown measured fault over 0.5 m, and every new or longer stretch that fell back, is fixed or accepted by name with a picture, and nothing gone pays for it. The decision gives no size for "grown": a fault that is over 0.05 m more off than its route was within 5 m fails until it is named, one that grew by less leaves the verdict open, and one that only moved within 5 m is listed. Footpaths and land are weighed by size: each must be nearer the photo mesh over more m² than it is further from it, and its area over 1 m off must not grow, off the photo mesh or, for open land, off LiDAR; every new footpath fault over 1 m is still named. Gains on a deck, a street or a track are never set against a loss on a footpath or land. What the decision does not speak of leaves the verdict open, with names: a deck, street or track that the photo mesh has over 0.5 m worse, a footpath's fault that grew, a platform edge's new or grown fault, other new labels, track or street newly not drawn or no longer told of at all, and moved tiles where no photo mesh is. `terrain3_compare/photo_nearer.py BEFORE AFTER NEARER.json` makes the areas. The top floors it reads are drawn by `photo_nearer.py draw SOLVES FLOORS`, which writes beside each tile's floors of which mesh they are; floors of another mesh than the run's report, or that do not say, are refused. An acceptance holds the size it was given for (`"size"`, under every rule): what is larger later is asked for again. The judge sees only the highest floor: tunnels, floors under a deck and most of what lies under a building's outline are told as "cannot be judged".
 
+**TODO, review again: streets mapped below ground (`corridors.lows`).** The owner accepted this change by name on 27 December 2026, over a gate that said FAIL (rule "floors", 161 tuning tiles), on the condition that it is reviewed again. It is not settled. To look at:
+
+| Place | What is wrong | State |
+| --- | --- | --- |
+| 60_63, the car park's pavement, at its upper and its lower level (near 50.0840, 14.4347) | **Seen by the owner in the pictures:** part of it is not flat and should be, at both levels. In the solve, land there climbs by metres within a few metres, with and without this change. The pavement strip between the ramp and Wilsonova (near 50.0842, 14.4352) climbs in the same way: to be looked at too | to fix |
+| 60_63, `OSM/w1393474695`, the bridge beside the ramp (50.0841, 14.4351) | The deck is there for about its first 14 m, then ends in a 3 m drop: the floor is 3.05 m under the route (2.94 m before) | accepted by name; the deck was missing before, to fix |
+| 60_63, `OSM/w1393474699`, the underpass | Told as up to 4.49 m off: the checker holds it to the edges of the deck over it, which the survey files at level 0 | accepted by name; the checker is to be fixed |
+| 60_63, `OSM/w133626208` and `OSM/w202220819` | Faults of 0.77 and 0.76 m that grew by under 0.05 m | accepted |
+| 60_63, three places worse by the photo mesh | 14 m² of street 2.5 m off (50.0840, 14.4350), 6 m² of deck 1.9 m off (50.0840, 14.4348), 4 m² of street 7.4 m off (50.0848, 14.4357; part of a 16 m² lump) | accepted, to fix |
+| 55_59, `OSM/w1297337246` (50.0769, 14.4188) | About 63 m² of roof 5 m over a courtyard that is open: the survey has a building outline there. The checker says nothing of it | accepted, to fix |
+| 55_59, `OSM/w1239621172` | A footpath with 0.40 m of room beside that roof, 2.20 m needed | accepted |
+| 39_70 and 60_73 | Moved where no photo mesh is, so not judged by it | accepted |
+| Census area over 1 m off the photo mesh | Footpaths +0.4 m², land +1.4 m²; within the 4 m² the owner allows, which `gate.py` does not know yet | accepted |
+
+Also open: a garage under a paved lot, joined at a street's node, is still read as open; and two windows can judge a long way differently where only one of them holds the open street it starts from.
+
 Locality tests:
 
 | Test | Compares | Must hold |
