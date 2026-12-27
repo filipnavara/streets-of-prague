@@ -458,6 +458,15 @@ Measured in spike (c), format 1: median 0.72 MB gzipped per tile, p90 1.02 MB, a
 
 Each metric reports its maximum and the full list over its limit, not only a percentile.
 
+As built (26 December 2026), these rules are more exact than the list above:
+
+- (a) is judged on each piece of the edge between two record vertices, at both its ends, because one surface can have two heights at a vertex. The tile that wrote the record matches it to the millimetre. The later tile matches every floor and ceiling it shares with the record; anything else must be closed by a wall.
+- (b) also fails where neither tile has a floor on the edge: both stop short of it.
+- (b) and (g) take a reference, the one-go shell: the block's mesh made in one piece and cut into tiles. A floor on one side only passes if walls close it and the reference has the same. (g) fails on a wall that the reference lacks. Without a reference, any one-sided floor and any artificial wall fails. Neither rule sees two tiles that agree with each other but not with the reference: comparing the triangles does.
+- (e) fails over 0.10 m per m within 10 m of an edge. That limit is frozen.
+
+`terrain3_compare/measures.py` measures a run's kept full solves tile by tile: open land over 1 m off LiDAR, and pairs of levels in one patch. It leaves out land under a floor or roof of the solve itself, where LiDAR has the deck. `terrain3_compare/gate.py BEFORE AFTER` then judges one run against another: strata and regions, new and gone clusters by name, land, route status in metres, photo mesh and folds. Land that is newly over 1 m off, or over 1 m worse, needs a name from 4 m2 on even where its tile gains nothing in all; land that loses every floor always does. `--rule grid --second F2` is the rule for a run that moves the solver's grid. A part that was not run leaves the verdict open; it never passes.
+
 Locality tests:
 
 | Test | Compares | Must hold |
