@@ -29,7 +29,9 @@ import { furnitureInstances, furnitureMatrices, FURNITURE_SIZE, FLAT_FURNITURE, 
 import { onPolygons } from './map/geo.ts';
 import { bridgeSignSite, signPosts, signGeometry } from './map/signs.ts';
 import { directionGeometry } from './map/directions.ts';
-import { Geo, Grid, PARTIAL_WALL, fillPolys, strokeLines } from './map/geo.ts';
+import { segDist } from './network.ts';
+import type { FenceTile } from './map/fences.ts';
+import { Geo, Grid, PARTIAL_WALL, cellsWithin, fillPolys, strokeLines } from './map/geo.ts';
 import { styleFor, facadeCoords, paintWalls, mansardCoords, finishWalls, splitWindowRows, WALL_CODES, BLANK } from './facades.ts';
 import type { WallLine } from './facades.ts';
 import { roofClutter, smokingChimneys } from './map/roofClutter.ts';
@@ -402,7 +404,7 @@ const SNAP = { young: [5.5, 0.25, 0], small: [9, 0.45, 0], conifer: [6, 0.3, 0],
 // TREE_OWNER and their index, and listed in `breakable`: [index, ground, tough, give, reach,
 // how it goes down] each.
 function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shrubs, conifers }: LandResult['trees'], looseCells: Map<number, number[]>,
-  ground: (x: number, y: number) => number, breakable: number[]) {
+  ground: (x: number, y: number) => number, breakable: number[], standing?: Set<number>) {
   const owners = new Map<number, TreeTrunk>(), broadleaf = count - big - shrubs - conifers;
   for (let i = 0; i < count; i++) {
     const e = matrices.subarray(i * 16, i * 16 + 16);
@@ -437,6 +439,7 @@ function stampTrunks(grid: Grid, geo: Geo<LandData>, { matrices, count, big, shr
         else if (owner >= 0 && shared) shared.push(owner);
         else looseCells.delete(cell);
         grid.cells[cell] = 255;
+        standing?.add(cell);
       }
     }
   }
@@ -459,7 +462,7 @@ function baseLand({ data, seeds, ground, box, structures }: WorkerJobs['baseLand
   return { cells, wallCells, masks: structures.map(l => levelMask(box, l.polys, l.level)) };
 }
 
-function land({ data, seeds, ground, bridges, levelHeights, box, structures, replacedCityWalls, landmarkFloor }: WorkerJobs['land']): LandResult {
+function land({ data, seeds, ground, bridges, levelHeights, box, structures, replacedCityWalls, landmarkFloor, solved }: WorkerJobs['land']): LandResult {
   const geo = new Geo(data), hAt = groundAt(ground);
   // How much room a tree has under the bridges (Infinity where there's none over it).
   const decks = bridges.map((b) => groundAt(b));
@@ -573,6 +576,19 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
       }
     }
   }
+  // Where the ground is solved apart the tile's own walls and steps go with its ground, before
+  // anything is stood there: a bin on one's line is still a bin that can be knocked over.
+  // Sheds and landmarks' walls stay, as they are drawn.
+  const standing = solved ? new Set<number>() : undefined;
+  if (solved && standing) {
+    const built = onPolygons(data.buildings.map(b => b.rings)), fences: FenceTile['fences'] = data.fences;
+    const stays = onPolygons([...data.sheds.map(s => [shedCorners(s)]), ...(landmarkFloor?.walls ?? [])]);
+    const hedges = (fences ?? []).filter(f => f.kind === 'hedge');
+    cellsWithin(grid, solved, (k, x, y) => {
+      if (!grid.cells[k] || built(x, y) || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1))) return;
+      if (grid.cells[k] === 255 && stays(x, y)) standing.add(k); else grid.cells[k] = 0;
+    });
+  }
   // The same solid-cell convention as tree trunks, stamped before parking.
   // (A sign post as a 12 cm square.)
   // (`spot`: the index in furniture.spots of a piece a car can knock loose, POST_OWNER and
@@ -604,12 +620,13 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
         if (p.spot < 0 || (was === 255 && !owners) || fixed.has(cell)) { looseCells.delete(cell); fixed.add(cell); } // a wall or a post blocks it too
         else if (owners) { if (!owners.includes(p.spot)) owners.push(p.spot); } else looseCells.set(cell, [was, p.spot]);
         grid.cells[cell] = 255;
+        standing?.add(cell);
       }
     }
   }
   const breakable: number[] = [];
-  const trunkCells = stampTrunks(grid, geo, trees, looseCells, hAt, breakable);
-  return { trees, walls, fences, sheds, furniture, signs, directions, signPosts: signPostList, breakableTrees: new Float32Array(breakable), cells: grid.cells, wallCells: grid.wallCells, trunkCells, looseCells, masks: structures.map((l) => levelMask(box, l.polys, l.level)) };
+  const trunkCells = stampTrunks(grid, geo, trees, looseCells, hAt, breakable, standing);
+  return { trees, walls, fences, sheds, furniture, signs, directions, signPosts: signPostList, breakableTrees: new Float32Array(breakable), cells: grid.cells, wallCells: grid.wallCells, trunkCells, looseCells, standing, masks: structures.map((l) => levelMask(box, l.polys, l.level)) };
 }
 
 function isRequest(value: unknown): value is WorkerRequest {

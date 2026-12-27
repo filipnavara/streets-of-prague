@@ -205,6 +205,9 @@ export interface LandResult {
   // Cells only knockable pieces of furniture made solid: cell → [the cell's value without
   // them, their spot indices…] (src/looseFurniture.ts frees one once they've all come loose).
   looseCells: Map<number, number[]>;
+  // The cells furniture, posts and trunks stand in, where the tile has ground solved apart
+  // (solvedTerrain.ts: its own walls and steps go with its ground, these don't).
+  standing?: Set<number>;
   // The sign posts a car can knock over (src/signFalls.ts): x, y, the ground, the mesh (0 the
   // signs, 1 the direction plates) and the part of it the post holds up (-1: a gantry's,
   // fixed). The k-th's cells are in looseCells as POST_OWNER + k.
@@ -248,6 +251,7 @@ export interface WorkerJobs {
   };
   land: {
     landmarkFloor?: LandmarkFloor;
+    solved?: Bounds[]; // where the ground is solved apart (solvedTerrain.ts)
     data: FurnitureData & { levels: boolean; utility?: UtilityMark[]; mapped?: Float32Array; mappedSizes?: Map<number, Point2>; plannedFurniture?: import('./map/furniture.ts').FurnitureSpot[]; signs?: { names: string[]; cols: number; points: Float32Array }; directions?: import('./map/directions.ts').DirectionSign[]; crossers: Crosser[]; stepEdges: boolean; fences: FenceTile['fences']; crossings: Point2[][]; refugeCrossings?: RefugeCrossings; roadEdges: GroundRoadEdge[]; bbox: Bounds; sheds: Shed[]; furnitureBuildings: { rings: Point2[][] }[]; furnitureEnabled: boolean };
     replacedCityWalls?: Point2[][]; // Custom landmark wall faces. The map still supplies collisions.
     seeds: Float64Array; ground: HeightGrid | null; bridges: HeightGrid[];

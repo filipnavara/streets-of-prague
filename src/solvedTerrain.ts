@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { fetchBinary } from './terrain.ts';
 import type { GroundLayer } from './surface.ts';
-import type { Bounds } from './map/geo.ts';
+import { cellsWithin, type Bounds } from './map/geo.ts';
 import { COLORS } from './ground.ts';
+import { VERTS } from './map/fences.ts';
+import type { FenceSection } from './fences.ts';
 
 // Trial: ground solved from the transport outwards (pipeline/terrain3, Terrain V3). In the
 // rectangles a tile's solved file covers, its surfaces, walls and heights take the place
@@ -63,6 +65,7 @@ export class SolvedTile {
   floors = new Map<number, Floor>();
   layers: GroundLayer[] = [];
   private firm = new Set<number>(); // cells of buildings and hedges
+  private steps = new Set<number>(); // cells solid only for the ground: no floor, or the foot of a step
   private unpaved?: Floor;
 
   constructor(buffer: ArrayBuffer, private ref: number) {
@@ -105,16 +108,7 @@ export class SolvedTile {
     };
   }
 
-  private eachCell(g: CellGrid, f: (index: number, x: number, y: number) => void) {
-    for (const [x0, y0, x1, y1] of this.rects) {
-      const i0 = Math.max(0, Math.floor((x0 + g.ox) * g.res)), i1 = Math.min(g.w - 1, Math.ceil((x1 + g.ox) * g.res) - 1);
-      const j0 = Math.max(0, Math.floor((g.H - (y1 + g.oy)) * g.res)), j1 = Math.min(g.h - 1, Math.ceil((g.H - (y0 + g.oy)) * g.res) - 1);
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const x = (i + 0.5) / g.res - g.ox, y = g.H - (j + 0.5) / g.res - g.oy;
-        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) f(j * g.w + i, x, y); // (its middle inside: a cell across the edge is the tile's own)
-      }
-    }
-  }
+  private eachCell(g: CellGrid, f: (index: number, x: number, y: number) => void) { cellsWithin(g, this.rects, f); }
 
   // The bridges' and tunnels' levels, each where the solved floors have it.
   levels<G extends CellGrid>(levels: LevelLike<G>[], grid: (cells: Uint8Array) => G, size: number, climb: number) {
@@ -157,13 +151,19 @@ export class SolvedTile {
   }
 
   // Whether someone at height z can be at a point: on any level's floor there within a
-  // step of it, and not in a building. (Exact, where the grid's cells are half a metre.)
-  open(x: number, y: number, z: number, cell: number, climb: number) {
+  // step of it, and on the ground not in a building nor in what stands there (`held`).
+  // (Exact, where the grid's cells are half a metre.)
+  open(x: number, y: number, z: number, cell: number, climb: number, held = false) {
     for (const [level, floor] of this.floors) {
-      if (Math.abs(floor.at(x, y) - z) < climb && (level || !this.firm.has(cell))) return true;
+      if (Math.abs(floor.at(x, y) - z) < climb && (level || !held && !this.firm.has(cell))) return true;
     }
     return false;
   }
+
+  // Whether something stands in a cell of the tile's grid: a bench, a post, a tree, a market
+  // stall. (As the grid is now: what is knocked over frees its cells. The ground's own steps
+  // are told by the floors' heights, exactly.)
+  held(grid: { cells: Uint8Array }, cell: number) { return grid.cells[cell] === 255 && !this.steps.has(cell); }
 
   // Whether the ground is a street or paving here: no grass or earth. (Asked that way
   // round, as a triangle across the tile's edge is drawn by one of the two tiles.)
@@ -185,20 +185,25 @@ export class SolvedTile {
     return !Number.isFinite(this.unpaved.at(x, y));
   }
 
-  // What stops a walker or a car on the ground: no floor, a step too high, a building.
-  block(grid: CellGrid, climb: number, building: (x: number, y: number) => boolean) {
+  // What stops a walker or a car on the ground: no floor, a step too high, a building, and
+  // what stands on it (`standing`: the cells of the worker's furniture, posts and trunks).
+  // The tile's own walls and steps are gone with its ground.
+  block(grid: CellGrid, climb: number, building: (x: number, y: number) => boolean, standing?: Set<number>) {
     const ground = this.floors.get(0), heights = new Map<number, number>();
     if (!ground) return;
     this.eachCell(grid, (k, x, y) => {
       const h = ground.at(x, y);
       heights.set(k, h);
-      if (h !== h) { grid.cells[k] = 255; return; }
-      if (grid.cells[k] && building(x, y)) this.firm.add(k); else grid.cells[k] = 0;
+      if (h !== h) { grid.cells[k] = 255; if (!standing?.has(k)) this.steps.add(k); return; }
+      if (grid.cells[k] && building(x, y)) this.firm.add(k); else grid.cells[k] = standing?.has(k) ? 255 : 0;
     });
     for (const [k, h] of heights) for (const to of [k + 1, k + grid.w]) {
       const other = heights.get(to);
       // (The foot of the step is the wall's: solid from above and from below.)
-      if (other !== undefined && Math.abs(other - h) > climb) grid.cells[other < h ? to : k] = 255;
+      if (other === undefined || !(Math.abs(other - h) > climb)) continue;
+      const foot = other < h ? to : k;
+      grid.cells[foot] = 255;
+      if (!standing?.has(foot)) this.steps.add(foot);
     }
   }
 
@@ -264,8 +269,21 @@ export class SolvedTile {
     return h;
   }
 
-  // Walls and fences the tile stands on its own ground: gone with it. (Folded away, not
-  // taken out: a fence that is knocked over is found by its place in the index.)
+  // The tile's own fences, railings and barriers, section by section: those in the
+  // rectangles are folded away and left out of the list returned, which is what one bumps
+  // into. (Their vertices stay: the others are found by their place in the mesh. A hedge
+  // stands on whatever ground there is.)
+  foldSections(sections: FenceSection[]) {
+    return sections.filter(s => {
+      if (s.hedge || !this.covers((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2)) return true;
+      const p = s.mesh.geometry.getAttribute('position');
+      for (let k = 1; k < VERTS[s.kind]; k++) p.setXYZ(s.first + k, p.getX(s.first), p.getY(s.first), p.getZ(s.first));
+      p.needsUpdate = true;
+      return false;
+    });
+  }
+
+  // Walls the tile stands on its own ground: gone with it, folded away.
   fold(mesh: THREE.Mesh) {
     const g = mesh.geometry, p = g.getAttribute('position'), index = g.index;
     if (!p || (mesh as THREE.InstancedMesh).isInstancedMesh) return;

@@ -104,8 +104,9 @@ def main():
     data = restrict(load(OUT / f"{site.get('records', a.site)}.json.gz"), site[a.window])
     r = solve_window(data, site["output"])
     import pickle
+    import tempfile
+    from .payload import loaded, write
     if a.data:
-        from .payload import write
         index = json.loads((a.map / "index.json").read_text(encoding="utf-8"))
         folder = a.data / a.map.name
         size, (r.mesh.t, r.mesh.owner, r.mesh.kind) = write(folder, r, data, site["output"], index["tile"], index)
@@ -114,8 +115,15 @@ def main():
         index["solved"] = sorted(size)
         (folder / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
         print("wrote", size, "bytes to", folder)
+        files = [folder / "tiles" / f"{k}.solved.bin.gz" for k in size]
+        game = loaded([f.read_bytes() for f in files], r.mesh.t, r.mesh.owner)
+    else:
+        # (The same files, for terrain3.verify: what the game would draw and stand on.)
+        with tempfile.TemporaryDirectory() as to:
+            size, (t, owner, _) = write(Path(to), r, data, site["output"], 250, {"origin": [0.0, 0.0]})
+            game = loaded([f.read_bytes() for f in sorted(Path(to).glob("tiles/*"))], t, owner)
     (OUT / f"{a.site}.{a.window}.pkl").write_bytes(pickle.dumps({
-        "t": np.array(r.mesh.t), "owner": r.mesh.owner, "kind": r.mesh.kind, "level": r.mesh.level,
+        "t": np.array(r.mesh.t), "owner": r.mesh.owner, "kind": r.mesh.kind, "level": r.mesh.level, "game": game,
         "routes": [(p.c.id, p.c.mode, p.c.at(p.c.s), p.running(p.c.s)) for p in r.profiles],
         "walks": [(p.id, p.s, p.z) for w in r.walks for p in ([w] if w.steps else w.parts)], "platforms": [(p.name, p.told, round(p.over, 3)) for p in r.platforms], "unwalked": r.unwalked, "short": r.short, "crossings": r.crossings, "roofs": r.roofs, "ledger": r.ledger, "assumed": r.assumed, "ms": r.ms,
         "active": r.fit["active"]}))

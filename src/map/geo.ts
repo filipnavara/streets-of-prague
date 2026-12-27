@@ -130,6 +130,18 @@ export type WallCells = Map<number, WallBand[]>;
 // Rasterised lookup grid (walkability, land-use) at `res` cells per metre. Painted
 // on an OffscreenCanvas where there is one, so it can be made in a worker; with
 // `paint` null, `cells` are ones already made.
+// Every cell of a grid whose middle is in one of the rectangles.
+export function cellsWithin(g: { w: number; h: number; res: number; ox: number; oy: number; H: number }, rects: Bounds[], f: (index: number, x: number, y: number) => void) {
+  for (const [x0, y0, x1, y1] of rects) {
+    const i0 = Math.max(0, Math.floor((x0 + g.ox) * g.res)), i1 = Math.min(g.w - 1, Math.ceil((x1 + g.ox) * g.res) - 1);
+    const j0 = Math.max(0, Math.floor((g.H - (y1 + g.oy)) * g.res)), j1 = Math.min(g.h - 1, Math.ceil((g.H - (y0 + g.oy)) * g.res) - 1);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = (i + 0.5) / g.res - g.ox, y = g.H - (j + 0.5) / g.res - g.oy;
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) f(j * g.w + i, x, y); // (its middle inside: a cell across the edge is the tile's own)
+    }
+  }
+}
+
 export class Grid {
   geo: Geo;
   res: number;

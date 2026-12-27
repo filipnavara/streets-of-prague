@@ -746,15 +746,18 @@ def judge_photo(v, before, after, second=None, told=False):
                 worse.append(f"{r} {k[0]}: {k[1]} {x[k][0]:.{d}f} -> {y[k][0]:.{d}f}" + (f" (F1 and F2 differ by {spare:.{d}f})" if z else ""))
         listed_ = worse if told else []
         worse = [] if told else worse
+        low = []  # (the bar is the bar, whatever is noise)
         for run, rep in ((after, b), *([(second, c)] if r in c else [])):
             if not rep[r]["classes"]["open streets"]["meets the open-floor bar"]:
-                worse.append(f"{r}: open streets do not meet the bar in {run.name}")
+                low.append(f"{r}: open streets do not meet the bar in {run.name}")
         if a[r].get("tiles") != b[r].get("tiles"):
             worse.append(f"{r}: {a[r].get('tiles')} tiles -> {b[r].get('tiles')}")
         s = lambda f, c_: f"open streets p95 {f[c_, 'p95 |d|'][0]:.3f} m, over 0.5 m {100 * f[c_, 'over 0.5 m'][0]:.2f} %; decks over 0.5 m {100 * f['decks', 'over 0.5 m'][0]:.1f} %" if ("decks", "over 0.5 m") in f else ""
+        # (Both runs of the grid's rule have to meet it: without F2's report that is not known.)
         no_noise = second is not None and r not in c
-        v.add(f"photo mesh, {r}" + (": open streets meet the bar" if told else ""), ("open" if no_noise else "fail") if worse else "pass", f"{s(x, 'open streets')} -> {s(y, 'open streets')}" + (f"; {second.name} has no photo mesh of {r}, so nothing says how much is noise" if no_noise and worse else ""),
-              names=worse, listed=[f"worse: {w}" for w in listed_] + [f"{r} {k[0]}, {k[1]}: {x[k][0]:.{x[k][1]}f} -> {y[k][0]:.{y[k][1]}f}" for k in sorted(set(x) & set(y)) if x[k][0] != y[k][0]])
+        state = "fail" if low or worse and not no_noise else "open" if no_noise else "pass"
+        v.add(f"photo mesh, {r}" + (": open streets meet the bar" if told else ""), state, f"{s(x, 'open streets')} -> {s(y, 'open streets')}" + (f"; {second.name} has no photo mesh of {r}, so nothing says how much is noise, nor whether it meets the bar" if no_noise else ""),
+              names=low + worse, listed=[f"worse: {w}" for w in listed_] + [f"{r} {k[0]}, {k[1]}: {x[k][0]:.{x[k][1]}f} -> {y[k][0]:.{y[k][1]}f}" for k in sorted(set(x) & set(y)) if x[k][0] != y[k][0]])
 
 
 # ---- folds and floors

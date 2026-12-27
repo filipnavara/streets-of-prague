@@ -493,7 +493,17 @@ class Grid(Runs):
         self.assertEqual((failed, open_), ([], ["photo mesh, R1"]))
         dig = lambda r: r["off"]["regions", "1_1"].__setitem__((slice(100, 103), slice(200, 202)), 5.0)
         v, failed, open_ = self.grid(dig, without)
-        self.assertEqual((failed, open_), ([], [f"R1: open land over 1 m off LiDAR, where {v.head['after'].split('with ')[1].split(' ')[0]} did not run"]))
+        self.assertEqual((failed, open_), ([], [f"R1: open land over 1 m off LiDAR, where {v.head['after'].split('with ')[1].split(' ')[0]} did not run", "photo mesh, R1"]))
+
+    def test_without_f2s_photo_report_the_bar_is_open_and_f1s_own_miss_fails(self):
+        """Both runs have to meet the open streets' bar: F1 no worse than before says nothing of
+        F2, and what F1 itself misses is no less missed for want of F2's report."""
+        gone = lambda r: r["photo"].pop("R1")
+        self.assertEqual(self.grid(None, gone)[1:], ([], ["photo mesh, R1"]))
+        better = lambda r: r["photo"]["R1"]["classes"]["open streets"].update({"p95 |d|": 0.1})
+        self.assertEqual(self.grid(better, gone)[1:], ([], ["photo mesh, R1"]))
+        bar = lambda r: r["photo"]["R1"]["classes"]["open streets"].update({"meets the open-floor bar": False})
+        self.assertEqual(self.grid(bar, gone)[1:], (["photo mesh, R1"], []))
 
     def test_land_and_photo_may_lose_what_f1_and_f2_differ_by(self):
         dig = lambda n: lambda r: r["off"]["census", "2_1"].__setitem__((slice(100, 100 + n), slice(200, 202)), 5.0)

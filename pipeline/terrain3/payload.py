@@ -259,6 +259,40 @@ def ground_floor(mesh):
     return np.asarray(mesh.t, float)[:len(level)][(level == 0) | ground]
 
 
+def read(blob):
+    """(header, [(kind, triangles drawn)], [(level, triangles stood on)]) of a tile's file, as the
+    game reads it (`SolvedTile`)."""
+    blob = gzip.decompress(blob)
+    size = struct.unpack("<I", blob[:4])[0]
+    head, at, drawn, stood = json.loads(blob[4:4 + size]), 4 + size, [], []
+    for d in head["draw"]:
+        drawn.append((d["kind"], np.frombuffer(blob, "<f4", d["triangles"] * 9, at).reshape(-1, 3, 3)))
+        at += d["triangles"] * 48
+    for f in head["floors"]:
+        stood.append((f["level"], np.frombuffer(blob, "<f4", f["triangles"] * 9, at).reshape(-1, 3, 3)))
+        at += f["triangles"] * 36
+    return head, drawn, stood
+
+
+def loaded(blobs, t, owner):
+    """What the game has of a window, read back from its tiles' files: {"render", "collision":
+    (triangles, their owners)}. The two are not the same: stairs are drawn as steps and walked on
+    as a slope, a wall is drawn and stops nobody. (A floor that two tiles have, or two levels,
+    once.) `t`, `owner`: `write`'s, for the names."""
+    names = {x.tobytes(): o for x, o in zip(np.asarray(t, "<f4"), owner)}
+    out = {"render": {}, "collision": {}}
+    for blob in blobs:
+        _, drawn, stood = read(blob)
+        for name, parts in (("render", drawn), ("collision", stood)):
+            out[name].update({x.tobytes(): x for _, ts in parts for x in ts})
+    return {name: (np.array(list(have.values()), float).reshape(-1, 3, 3), [names[k] for k in have]) for name, have in out.items()}
+
+
+def reached(low, high, origin, tile, least=0.01):
+    """(first, past the last) of the tiles along an axis that a span goes over by `least` m or more."""
+    return int(np.floor((low + origin + least) / tile)), int(np.ceil((high + origin - least) / tile))
+
+
 def write(folder, r, data, output, tile, index):
     """{path: bytes}. `tile`: metres a side; `index`: the map's origin."""
     out = shapely.union_all([shapely.box(*b) for b in output])
@@ -277,7 +311,10 @@ def write(folder, r, data, output, tile, index):
     middle[len(r.mesh.t):len(r.mesh.t) + len(home), :2] = home
     i, j = (np.floor((middle[:, k] + index["origin"][k]) / tile).astype(int) for k in (0, 1))
     files = {}
-    for a, b in sorted({*zip(i.tolist(), j.tolist())}):
+    # (And those the output goes over with no triangle's middle in them: a strip past an edge,
+    # where the ground is the solved one too. Not for the rounding of an edge.)
+    over = {(a, b) for x0, y0, x1, y1 in output for a in range(*reached(x0, x1, index["origin"][0], tile)) for b in range(*reached(y0, y1, index["origin"][1], tile))}
+    for a, b in sorted({*zip(i.tolist(), j.tolist())} | over):
         here = (i == a) & (j == b)
         box = [a * tile - index["origin"][0], b * tile - index["origin"][1], (a + 1) * tile - index["origin"][0], (b + 1) * tile - index["origin"][1]]
         rects = [[max(q[0], box[0]), max(q[1], box[1]), min(q[2], box[2]), min(q[3], box[3])] for q in output]
@@ -293,6 +330,8 @@ def write(folder, r, data, output, tile, index):
         # (Drawn once, by the tile a triangle's middle is in; stood on from both sides of a
         # border, so each tile has the floors of all that reach into it.)
         reach = (t[:, :, 0].max(1) >= box[0]) & (t[:, :, 0].min(1) <= box[2]) & (t[:, :, 1].max(1) >= box[1]) & (t[:, :, 1].min(1) <= box[3])
+        if not here.any() and not (reach & ((level > -99) | ground)).any():
+            continue  # (nothing of it: the tile's own ground stays)
         for l in sorted({*level[reach].tolist(), *([0] if (reach & ground).any() else [])} - {-99}):
             # (The ground's level has the decks that are the ground too: an embankment's top.)
             m = np.flatnonzero(reach & ((level == l) | (ground if l == 0 else False)))

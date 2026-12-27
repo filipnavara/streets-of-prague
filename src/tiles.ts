@@ -1398,7 +1398,12 @@ export class TileWorld {
     const t = this.tileAt(x, y);
     if (!t) return 255;
     if (level === ROOFTOP) return Math.abs(this.rooftopAt(x, y) - z) <= CLIMB ? 0 : 255;
-    if (t.solved?.covers(x, y)) return t.solved.open(x, y, z, t.grid.indexAt(x, y), CLIMB) && !(level === 0 && this.facades.stepAt(x, y)) ? 0 : 255;
+    if (t.solved?.covers(x, y)) {
+      const cell = t.grid.indexAt(x, y), stem = walking ? t.trunkCells.get(cell)?.stem : undefined;
+      // (Beside a trunk one walks right up to it, as in `walkCell`.)
+      const held = t.solved.held(t.grid, cell) && !(stem && Math.hypot(x - stem.x, y - stem.y) > stem.radius);
+      return t.solved.open(x, y, z, cell, CLIMB, held) && !(level === 0 && this.facades.stepAt(x, y)) ? 0 : 255;
+    }
     const g = walking && !level ? this.walkCell(t, x, y, z) : t.grid.at(x, y);
     // (The steps up to a doorway are too small for the grid: the close-up walls have them.)
     if (level === 0 && g === 0) return this.facades.stepAt(x, y) ? 255 : 0;
@@ -2414,7 +2419,7 @@ export class TileWorld {
     const transfer = [seedArray.buffer];
     lap('send');
     const land = base ? null : await this.workers.run('land', {
-      ...collisionJob, landmarkFloor,
+      ...collisionJob, landmarkFloor, solved: solved?.rects,
       replacedCityWalls: marks.flatMap(l => l.cityWall ? [l.cityWall] : []),
       data: { ...collisionData, fences: t.fences, crossings: t.crossings ?? [], refugeCrossings: t.refugeCrossings, roadEdges: clipped,
         bbox: this.index.bbox_wgs84, trees: t.trees, shrubs: t.shrubs, canopy: t.canopy, tracks: t.rails, utility: t.utility, walk: t.walk ?? [],
@@ -2449,7 +2454,7 @@ export class TileWorld {
       const solid = outlines.map(b => ({ rings: b.rings, open: 'unsurveyed' in b && b.unsurveyed }));
       const hedges = (t.fences ?? []).filter(f => f.kind === 'hedge');
       solved.block(grid, CLIMB, (x, y) => solid.some(b => inPoly(x, y, b.rings) && !(b.open && solved.paved(x, y)))
-        || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1)));
+        || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1)), land?.standing);
     }
     const tile: Tile = {
       solved: solved ?? undefined,
@@ -2492,7 +2497,8 @@ export class TileWorld {
     const directions = land.directions ? directionMesh(land.directions, directionsHere) : null;
     for (const m of [signs, directions]) if (m) m.visible = this.streetFurniture;
     const statues = this.statueFixtures(onLevels, t.box);
-    const fenceSections = fences.sections(k, land.fences.sections, fenceRows);
+    const allSections = fences.sections(k, land.fences.sections, fenceRows);
+    const fenceSections = solved ? solved.foldSections(allSections) : allSections;
     // The overhead wires over the tram tracks, at the height of the bridge deck a track
     // is on (as ground.ts lays the tracks) or of the ground: the deck the map names for
     // that stretch (deckRails), or with an older map the lowest one there.
@@ -2566,7 +2572,7 @@ export class TileWorld {
       poles, fences: fenceSections, furniture, signs, directions,
     } satisfies Partial<Tile>);
     const skyEntry: TileSky = { shapes, texture: null, tileBox: t.box, ground, refresh: null };
-    if (solved) for (const m of [walls, fenceRows.fence, fenceRows.rail, fenceRows.railing, fenceRows.chain]) solved.fold(m);
+    solved?.fold(walls);
     const publish = () => {
       for (const p of poles) posts.add(p);
       fences.add(fenceSections);
