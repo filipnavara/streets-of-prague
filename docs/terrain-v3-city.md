@@ -31,7 +31,7 @@ The owner decided these on 22 December 2026. They bind the rest of the plan.
 
 **The Italská case** (close-out critic, unverified on imagery). At Italská/Kunětická the east edge ZPS/100021868564 is +0.18 to +0.49 m above LiDAR at six of its own vertices (the census median per-line offset is 0.41 m). It lies on open, steady, level-0 ground, so it wins. ZPS/100021868579 seemed to have a vertex +5.23 m above LiDAR, but against the photo mesh (Phase 0 step 2) that vertex is +0.15 to +0.46 m above LiDAR in both issues, on open level-0 ground (a green area beside the road, nothing over it): it wins too. The 5.23 m was most likely the spike's LiDAR read clamped at its window's edge (the vertex is in 61_61), not verified. Today's converged robust fit rejects both lines, so LiDAR wins there until Phase 0 step 5: a known break of the owner's rule, listed, not a result.
 
-Accepted on 22 December: the footpath bar, the photo-mesh thresholds for open floors, the region-edge step limits, the 0.02 m decimation bound and the building-base rule, as written below. Still open: DMR 5G outside the survey (U14) and metro tunnels without portals (U15).
+Accepted on 22 December: the footpath bar, the photo-mesh thresholds for open floors, the region-edge step limits, the 0.02 m decimation bound and the building-base rule, as written below. Still open: DMR 5G outside the survey (U14). Answered on 27 December: metro and deep walks (U15).
 
 ## Why
 
@@ -137,6 +137,7 @@ New `terrain3/atlas.py`. It runs today's evidence and plan code (after the Phase
    - **Flight candidates** (a stair way plus its `030102` boundary) are atlas objects, so whether a flight exists never depends on the window.
    - Ways tagged `proposed`, `construction`, `abandoned`, `disused` or `razed` are dropped. (The 22.8 km "road tunnel" was w151649582, the proposed Tachlovický railway tunnel.)
    - Deep metro tunnels with no portal in the survey are out of scope except as clearance under decks (U15).
+   - Walks two storeys down or more, and metro tracks and platforms, stay undrawn for now. They are listed with their metres and are not faults (owner, 27 December). **Parallel work is building the metro stations, and this has to line up with it:** when a station is built, its walks leave the list and are judged like any other, and its floors, entrances and clearances must meet the solved ground and the underpasses. The survey has some of these floors, such as the platforms under Hlavní nádraží (197.0 to 197.3 m), and the lower hall there opens at park level (about 202.5 m), although the map counts it as two storeys down.
    - **The pass order is written down and reviewed before any atlas code.** Today chains, support, traced gaps, cuts, touches and groups form a loop (`build.py:271-298`) that is stable only under global stations. The order: chains → global stations → support → traced spans → cuts → touches → groups → cuts again, with the loop and its stop rule stated.
 2. **Local decisions on 1 km boxes** (4 × 4 tiles) plus a 450 m halo (a *measured* lower bound, conditional on global stations, atlas-owned chains and wall/kerb by line kind; the last is not implemented, so 450 m is unproven until atlas locality passes on R1; 300 m was shown false), each owned by the box that holds its anchor point:
    - support class per 0.5 m station (ground / deck / covered / hidden);
@@ -944,7 +945,7 @@ All est., scaled from the spikes' measured per-tile cost. All 10,191 fully cover
 | U10 | Bytes per tile at full density, in format 1 and 2 | Format 1 measured in spike (c): p50 0.72 MB, 4.19 GB stratum-weighted. Format 2: R1 in Phase 2 |
 | U11 | `t.look` time on the Arc against the iGPU with 3 sessions, and whether poses can be returned | Time 10 sheets with 1 and with 3 sessions, flag on and off, before the G3 sheets (not run in Phase S) |
 | U14 | DMR 5G for the 411 straddling tiles | Owner decision. Without it they stay on V1 behind a boundary, and R9 tests skirts only |
-| U15 | Metro tunnels without portals | Owner decision. Proposed: out of scope except clearance under decks |
+| U15 | Metro tunnels without portals, and walks two storeys down or more | Answered 27 December: undrawn and listed, not faults, until the parallel metro station work; the two must line up (see the note on deep walks) |
 | U16 | Building bases and door steps on solved ground | In R1: solved floor minus base terrain at building outline vertices, against the rule above, before CP3 |
 | U17 | Whether `withKerbs` lowers walkers 0.12 m on solved asphalt, and the 2 s cold-load delay | One scene at a CP3 tile with `?nosolved` A/B |
 | U18 | Waves or edges first: idle cores at the colour barriers | R1's core occupancy in S2 and S4 at CP3; prototype edge-first if over 30 % idle in S2 |
