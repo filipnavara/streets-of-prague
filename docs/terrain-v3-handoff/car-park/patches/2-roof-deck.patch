@@ -1,0 +1,106 @@
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index 5aa337f..31de20c 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -261,7 +261,9 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+     puts on its survey axes: a deck's own track, by any id, is never what is below it.
+     A mapped way below with no profile of its own has its height there from the survey and the
+     map (`below_deck`); where nothing gives one, the deck stays solid over it, and that is told,
+-    never dropped. A route the map puts below a deck (a lower layer, under cover, below the
++    never dropped. So it is over a way below the ground (a metro, a subway) where the deck stands
++    on a survey building: such a way is under the building's floor, not under the deck, and the
++    ground outside the building says nothing of what is between them. A route the map puts below a deck (a lower layer, under cover, below the
+     ground) that its solved heights put within APART of it is told too.
+     Returns [(surface, solid, open)] for each deck; what of each deck's routes in `out` is over
+     open space (a bridge) and over solid ground (an embankment), in metres; [(footprint,
+@@ -284,6 +286,7 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+             g = C.shape(w)
+             feet.append((w, g.buffer(CLEARANCE) if g is not None else shapely.LineString(w["pts"][:, :2]).buffer(C.deck_half(w["tags"]) + CLEARANCE)))
+     tree = shapely.STRtree([f for _, f in feet]) if feet else None
++    houses = shapely.union_all([C.polygon(a) for a in data["areas"] if a["kind"] == "building"])
+     made, floors, unknown = [], [], []
+     seen = [l["pts"] for l in data["lines"] if l["level"] == 0 and l["kind"] == "transport edge" and len(l["pts"])]
+     seen = np.vstack(seen) if seen else np.empty((0, 3))
+@@ -345,13 +348,16 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+                 continue
+             if C.roofed(t) or C.below(t) or (C.layer(t) < top and not bridge(t)):
+                 f = below_deck(w, poly, s, profiles, seen, ground)
+-                if f is None:
++                housed = f is not None and C.sunk(t) and foot.intersection(poly).intersects(houses)
++                if f is None or housed:
+                     # (Nothing says how high it is: solid, and told.)
+-                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly)
++                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly.intersection(houses) if housed else poly)
+                     if piece.length > 0:
+                         unknown.append({"way": w["id"], "deck": s.name, "m": round(piece.length, 1), "at": np.round(shapely.get_coordinates(piece.centroid)[0], 1).tolist(),
+                                         "why": f"under {s.name} with nothing in the survey or the map to give its height: kept solid"})
+-                    continue
++                    foot = foot.difference(houses) if housed else shapely.Polygon()
++                    if not foot.intersects(poly):
++                        continue
+                 parts.append((foot, None))
+                 floors.append((foot.intersection(poly), f))
+         made += [(g.intersection(poly), p) for g, p in parts if not g.is_empty]
+diff --git a/pipeline/test_terrain3_roofdeck.py b/pipeline/test_terrain3_roofdeck.py
+new file mode 100644
+index 0000000..cedf0e2
+--- /dev/null
++++ b/pipeline/test_terrain3_roofdeck.py
+@@ -0,0 +1,57 @@
++"""A deck on a building's roof, and what runs below the ground under the building
++(`fill.beneath`). Places by hand; nothing here is a place in Prague."""
++import unittest
++
++import numpy as np
++
++import test_terrain3_build as T
++from terrain3.build import solve_window
++from terrain3.oracle import Mesh
++
++LOW, HIGH = 200.0, 206.0
++METRO = {"railway": "subway", "tunnel": "yes", "layer": "-3"}
++STEPS = {"highway": "steps", "level": "-2;-1"}
++
++
++def roof(*below, house=True):
++    """A street along x = 70 over the roof of a hall (x from 50, y from 25 to 75), level with the
++    ground north and south of the hall, and the ground west of x = 50 lower. On the roof it is a
++    deck, since the map does not say it is on one (`corridors.grounded`)."""
++    all_, road = [(50, 25), (100, 25), (100, 75), (50, 75)], lambda a, b: [(66, a), (74, a), (74, b), (66, b)]
++    return T.town(lambda x, y: np.where(x < 50, LOW, HIGH), [("top", {"highway": "service"}, [(70, 0), (70, 25)]), ("deck", {"highway": "service", **({} if house else {"bridge": "yes"})}, [(70, 25), (70, 75)]),
++                                                             ("on", {"highway": "service"}, [(70, 75), (70, 100)]), *below],
++                  [*([("building", 0, all_)] if house else []), ("pavement", 1, all_), ("road", 1, road(25, 75)), ("road", 0, road(0, 25)), ("road", 0, road(75, 100))],
++                  [("transport edge", "1", 1, (x, 25, x, 75, HIGH)) for x in (50, 66, 74, 100)] + [("transport edge", "1", 1, (50, y, 100, y, HIGH)) for y in (25, 75)])
++
++
++def tops(r):
++    m = Mesh(np.array(r.mesh.t), list(r.mesh.owner))
++    return np.array([m.heights(x + 0.013, y + 0.017)[0][0] for x in (60, 63, 65, 70, 75, 77, 80) for y in range(28, 73, 3)])
++
++
++def hollow(r):
++    return sum(q.area for _, _, q in r.beneath)
++
++
++class RoofDeck(unittest.TestCase):
++    def test_a_metro_under_the_building_digs_no_pit_in_its_roof(self):
++        plain = solve_window(roof(), T.BOX, T.quiet)
++        for tags in (METRO, STEPS):
++            r = solve_window(roof(("below", tags, [(0, 50), (100, 50)])), T.BOX, T.quiet)
++            self.assertLess(np.abs(tops(r) - tops(plain)).max(), 0.01, tags)
++            self.assertLess(abs(hollow(r) - hollow(plain)), 0.1, tags)
++            # (Kept solid, and told: never dropped.)
++            self.assertEqual([u["way"] for u in r.unheighted], ["OSM/below"], tags)
++
++    def test_with_no_building_a_way_below_still_opens_the_deck(self):
++        r = solve_window(roof(("below", METRO, [(0, 50), (100, 50)]), house=False), T.BOX, T.quiet)
++        self.assertGreater(hollow(r) - hollow(solve_window(roof(house=False), T.BOX, T.quiet)), 10)
++
++    def test_a_covered_path_at_the_grounds_level_is_still_under_the_deck(self):
++        """Through the building, not below it: told, since nothing gives its height."""
++        r = solve_window(roof(("through", {"highway": "footway", "covered": "yes"}, [(0, 50), (100, 50)])), T.BOX, T.quiet)
++        self.assertEqual([u["way"] for u in r.unheighted], ["OSM/through"])
++
++
++if __name__ == "__main__":
++    unittest.main()

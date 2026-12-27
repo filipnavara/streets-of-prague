@@ -1,0 +1,10 @@
+const d=window.__drive,w=d.world;await t.onFoot();if(d.car)await t.exit();t.time('12:00');t.weather('clear');const r1=v=>Math.round(v*100)/100;const out={shelter:[],move:[]};
+const tc=()=>d.traffic.agents.map(a=>a.car??a);const pc=()=>{const c=d.crowd.people??d.crowd.list??[];return [...c];};
+for(const ll of [[50.0838,14.4349],[50.0850,14.4330],[50.0822,14.4375],[50.0838,14.4460]]){await t.go(ll);for(let n=0;n<90;n++){await t.frames();await new Promise(r=>setTimeout(r,300)); if(![...w.loaded.values()].some(x=>x.base&&x.shown)) break;}
+ await t.wait(20,{});const A=new Map(pc().map(p=>[p,[p.x,p.y]])),B=new Map(tc().map(p=>[p,[p.x,p.y]]));const sum=(M,far)=>{let n=0,m=0,tot=0,inb=0;const st={};for(const [p,[x,y]] of M){if(!Number.isFinite(p.x))continue;const q=Math.hypot(p.x-x,p.y-y);if(q>200)continue;n++;tot+=q;if(q>2)m++;const tl=w.tileAt(p.x,p.y);if(tl&&d.grid.at(p.x,p.y)!==0&&tl.grid.cells[tl.grid.indexAt(p.x,p.y)]===255){inb++;st[p.state]=(st[p.state]||0)+1;}}return {n,moved:m,mean:r1(tot/Math.max(1,n)),inHeld:inb,st};};
+ await t.wait(20,{});out.move.push({ll,people:sum(A),cars:sum(B)});}
+out.keys=[Object.keys(d.traffic).slice(0,12),Object.keys(d.crowd).slice(0,12)];
+await t.go([50.0838,14.4460]);let c;try{c=await t.drive('hatch');}catch(e){await t.go('staromak');c=await t.drive('hatch');}
+for(const ll of [[50.0838,14.4349],[50.0850,14.4330],[50.0822,14.4375],[50.0838,14.4460],[50.0800,14.4349],[50.0870,14.4349]]){await t.go(ll);for(let i=0;i<15;i++){await t.frames();await new Promise(r=>setTimeout(r,200));}
+ for(let k=0;k<2;k++){let s=null;try{s=t.shelter(400,14,6);}catch(e){out.shelter.push(e.message);}if(!s)break;const x=s.x,y=s.y,tl=w.tileAt(x,y);const cnt=()=>{let n=0,b=0;for(let u=-s.length/2+.6;u<=s.length/2-.6;u+=.25)for(let v=-s.depth/2+.3;v<=s.depth/2-.3;v+=.25){const X=x+s.c*u-s.s*v,Y=y+s.s*u+s.c*v;n++;if(w.cellAt(X,Y,0,w.terrainAt(X,Y)))b++;}return r1(b/n);};const b=cnt(),h=c.h;t.push(45);await t.wait(1.4,{});out.shelter.push({at:[r1(x),r1(y)],solved:!!tl.solved,before:b,broken:t.shelterBroken(x,y),after:cnt(),past:r1((c.x-x)*Math.cos(h)+(c.y-y)*Math.sin(h))});c.vx=c.vy=0;}}
+return JSON.stringify(out);

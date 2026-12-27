@@ -1,0 +1,1 @@
+bash $S/codex/check-game/sc.sh < $1 > $2.raw; node -e "const fs=require('fs');let s=fs.readFileSync('$2.raw','utf8');const i=s.indexOf('\"');fs.writeFileSync('$2',JSON.parse(s.slice(i,s.lastIndexOf('\"')+1)));console.log(s.slice(s.lastIndexOf('\"')+1).slice(0,800))"

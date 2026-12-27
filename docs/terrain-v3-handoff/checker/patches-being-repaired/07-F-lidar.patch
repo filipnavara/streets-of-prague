@@ -1,0 +1,53 @@
+diff --git a/pipeline/terrain3/expect.py b/pipeline/terrain3/expect.py
+index 25fb670eb..1b4400d2d 100644
+--- a/pipeline/terrain3/expect.py
++++ b/pipeline/terrain3/expect.py
+@@ -556,13 +556,14 @@ def evidence(data, out):
+                 d, n = tree.query(p[k], k=min(4, len(h)))
+                 z[k] = np.median(h[n].reshape(k.sum(), -1), 1) + PLATFORM[0] * np.where(shapely.intersects_xy(ramps, *p[k].T), 0.5, 1)
+         return z
+-    below = {tuple(p) for w in streets if w["tags"]["highway"] in WALKS and floors(w["tags"])[0] < 0 for p in np.round(w["pts"][:, :2], 1)}
+-    # (Stairs that nothing is said of, up from a floor below: LiDAR has their top.)
+-    landings |= {id(w["tags"]) for w in streets if w["tags"]["highway"] == "steps" and "level" not in w["tags"] and any(tuple(np.round(w["pts"][k][:2], 1)) in below for k in (0, -1))}
++    # (A flight that joins a floor below, whatever floors are said of it, comes up through an opening:
++    # LiDAR has what is round it, and at its foot the roof.)
++    lower = {tuple(p) for w in streets if w["tags"]["highway"] in WALKS and below(w["tags"]) for p in np.round(w["pts"][:, :2], 1)}
++    landings |= {id(w["tags"]) for w in streets if w["tags"]["highway"] == "steps" and any(tuple(np.round(w["pts"][k][:2], 1)) in lower for k in (0, -1))}
+ 
+     def unseen(tags):
+         """Whether LiDAR is not read on a way: it is below something, and LiDAR has what is over it."""
+-        return tags.get("tunnel", "no") != "no" or layer(tags) < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings
++        return tags.get("tunnel", "no") != "no" or layer(tags) < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings or below(tags) is not None
+ 
+     trams_di = {r["id"]: own_di(r, notin) for r in data["rails"] if r["mode"] == "tram"}
+ 
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index 4618086d5..6038c03bc 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -268,5 +268,25 @@ class Covered(unittest.TestCase):
+         self.assertTrue(got[1])
+ 
+ 
++class UnderCover(unittest.TestCase):
++    """LiDAR has the roof, not the floor, of what is below ground, whatever floors the map gives it."""
++
++    def test_a_flight_mapped_on_the_ground_floor_that_joins_a_floor_below(self):
++        ways = [("hall", FLAT, [(30, 50), (70, 50)]), ("west", UP, [(30, 50), (22, 50)]), ("east", {"highway": "steps", "level": "0", "incline": "up"}, [(70, 50), (78, 50)]), *OUT]
++        found = judged(town(FLAT_GROUND, ways), GROUND_OUT, slab(30, 48, 70, 52, 196.0, owner="walk/subway"), slab(22, 48, 30, 52, 200.0, 196.0, "walk/west"), slab(70, 48, 78, 52, 196.0, 200.0, "walk/east"))
++        for way in ("hall", "west", "east"):
++            self.assertEqual(of(found, way), [])
++
++    def test_a_flight_in_the_open_is_still_read(self):
++        ways = [("west", {"highway": "steps"}, [(30, 50), (22, 50)])]
++        found = judged(town(FLAT_GROUND, ways), slab(0, 0, 100, 100, 198.0))
++        self.assertTrue(of(found, "west", "evidence"))
++
++    def test_a_path_under_a_bridge_leaves_the_flight_it_joins_in_the_open(self):
++        ways = [("west", {"highway": "steps"}, [(30, 50), (22, 50)]), ("under", {"highway": "footway", "layer": "-1"}, [(30, 50), (50, 50)])]
++        found = judged(town(FLAT_GROUND, ways), slab(0, 0, 100, 100, 199.0))
++        self.assertTrue(of(found, "west", "evidence"))
++
++
+ if __name__ == "__main__":
+     unittest.main()

@@ -1,0 +1,392 @@
+diff --git a/pipeline/terrain3/afoot.py b/pipeline/terrain3/afoot.py
+index 6349c7fd1..2e75087d4 100644
+--- a/pipeline/terrain3/afoot.py
++++ b/pipeline/terrain3/afoot.py
+@@ -71,7 +71,8 @@ class Platform:
+         map has the platform itself under a roof: LiDAR is read nowhere on it."""
+         self.name, self.shape, self.tracks = f"platform/{id.split('/')[-1]}", shape, tracks
+         x0, y0, x1, y1 = shape.bounds
+-        x, y = np.meshgrid(np.arange(np.ceil(x0), x1), np.arange(np.ceil(y0), y1))
++        gx, gy = lidar.x0 % 1, lidar.y0 % 1  # (on LiDAR's own metres, wherever they lie)
++        x, y = np.meshgrid(np.arange(np.ceil(x0 - gx) + gx, x1), np.arange(np.ceil(y0 - gy) + gy, y1))
+         p = np.column_stack([x.ravel(), y.ravel()])
+         p = p[shapely.contains_xy(shape.buffer(-0.8).difference(wells), *p.T)] if not covered else p[:0]
+         if houses is not None and len(p):
+diff --git a/pipeline/terrain3/build.py b/pipeline/terrain3/build.py
+index ad0c60202..1b0fd9c8c 100644
+--- a/pipeline/terrain3/build.py
++++ b/pipeline/terrain3/build.py
+@@ -51,6 +51,11 @@ def restrict(data, box):
+     d = data["lidar"]
+     i, j = int(x0 - d["x0"]), int(y0 - d["y0"])
+     out["lidar"] = {"x0": x0, "y0": y0, "z": d["z"][j:j + int(y1 - y0) + 1, i:i + int(x1 - x0) + 1]}
++    if "grid" in data:
++        # (LiDAR on another grid than the map's metres stays on it: from the last sample before
++        # the box to the first past it.)
++        out["grid"] = data["grid"]
++        out["lidar"] = {"x0": d["x0"] + i, "y0": d["y0"] + j, "z": d["z"][j:j + int(y1 - y0) + 2, i:i + int(x1 - x0) + 2]}
+     if "verdict" in data:
+         # (The survey verdict, an input product: the lines kept with their stretches.)
+         from .verdict import cut
+diff --git a/pipeline/terrain3/evidence.py b/pipeline/terrain3/evidence.py
+index 220ed18a7..785178ac7 100644
+--- a/pipeline/terrain3/evidence.py
++++ b/pipeline/terrain3/evidence.py
+@@ -36,7 +36,12 @@ class Work:
+         self.data, self.past, self.fixed, self.weld = data, past, fixed, bool(weld)
+         self.r, self.ms, self._t = Result(), {}, time.perf_counter()
+         self.r.ms = self.ms
+-        self.r.weld = self.weld  # (a kept solve says how it was made)
++        # (Where the metre grids lie: the records say it, with the LiDAR that was sampled on it. One
++        # without the other would be a solve on neither.)
++        self.grid = tuple(data.get("grid", (0.0, 0.0)))
++        if "grid" in data and any(abs((data["lidar"][k] - g + 0.5) % 1 - 0.5) > 1e-6 for k, g in zip(("x0", "y0"), self.grid)):
++            raise ValueError(f"the records' LiDAR (from {data['lidar']['x0']}, {data['lidar']['y0']}) is not on their grid {self.grid}")
++        self.r.weld, self.r.grid = self.weld, self.grid  # (a kept solve says how it was made)
+         self.out = shapely.union_all([shapely.box(*b) for b in output])
+         self.near = self.out.buffer(past + BEYOND)
+         self.window = self.near.buffer(-BEYOND)  # a little past the output, for its edges
+diff --git a/pipeline/terrain3/faces.py b/pipeline/terrain3/faces.py
+index 9285f1e6e..c26328887 100644
+--- a/pipeline/terrain3/faces.py
++++ b/pipeline/terrain3/faces.py
+@@ -59,7 +59,8 @@ class Faces:
+         self.tree = shapely.STRtree(atoms)
+         # What LiDAR has well inside each.
+         x0, y0, x1, y1 = window.bounds
+-        x, y = np.meshgrid(np.arange(np.floor(x0), x1, 0.5), np.arange(np.floor(y0), y1, 0.5))
++        gx, gy = lidar.x0 % 1, lidar.y0 % 1  # (on LiDAR's own metres, wherever they lie)
++        x, y = np.meshgrid(np.arange(np.floor(x0 - gx) + gx, x1, 0.5), np.arange(np.floor(y0 - gy) + gy, y1, 0.5))
+         xy = np.column_stack([x.ravel(), y.ravel()])
+         shapely.prepare(over)
+         # (Not under a deck, nor in a survey building: LiDAR has the roof there.)
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index b6003af5a..d4eaca155 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -537,7 +537,7 @@ def land(w):
+     w.land = Land(regions, lidar, adrift(data, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))]),
+                 over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
+                 shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_,
+-                benches=shapely.union_all([shapely.LineString(v["pts"][:, :2]) for v in data["ways"] if v["tags"].get("highway") in C.WALKED and len(v["pts"]) > 1]))
++                benches=shapely.union_all([shapely.LineString(v["pts"][:, :2]) for v in data["ways"] if v["tags"].get("highway") in C.WALKED and len(v["pts"]) > 1]), grid=w.grid)
+     w.face_tree, w.ground_tree, w.region_tree = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
+     w.regions, w.underneath, w.decked = regions, underneath, over
+ 
+@@ -711,7 +711,7 @@ def shell(w, out):
+                 for a, b in shapely.STRtree([p for _, p in items]).query(points, predicate="within").T:
+                     hit[a].append((n, int(b)))
+         return [tuple(sorted(h)) for h in hit]
+-    made = made_of = cells(w.lines, out)
++    made = made_of = cells(w.lines, out, w.grid)
+     if w.weld:
+         made, made_of = welded(made, WELD, surfaces)
+     tree = lambda items: (shapely.STRtree([p for _, p in items]), items)
+diff --git a/pipeline/terrain3/ground.py b/pipeline/terrain3/ground.py
+index 1b99b588f..b7844eddd 100644
+--- a/pipeline/terrain3/ground.py
++++ b/pipeline/terrain3/ground.py
+@@ -84,7 +84,9 @@ def smeared(xy, lidar, sheer=None):
+ 
+ 
+ class Land:
+-    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=(), sheer=None, benches=None):
++    grid = np.zeros(2)  # (a solve kept from before it had one)
++
++    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=(), sheer=None, benches=None, grid=(0.0, 0.0)):
+         """`regions`: polygons; `lines`: surveyed level-zero lines; `over`: where a deck
+         hides the ground from above (LiDAR there is invented); `edges`: (points [n, 2],
+         heights) of the transport's surfaces; `under`: (deck polygon, underside(xy)): a line
+@@ -101,7 +103,9 @@ class Land:
+         joined to the land round it. `sheer`: every line a wall can stand on that the survey or
+         the map has (`smeared`); None: steep LiDAR is a smear everywhere, as before. `benches`:
+         the mapped paths: one cut into a slope is a bench, with a step at its side, so LiDAR that
+-        steep within REACH of it is not read, and the land there is no face."""
++        steep within REACH of it is not read, and the land there is no face. `grid`: a point that
++        the metre grid the land is fitted on goes through: its nodes are (i, j) + `grid`."""
++        self.grid = np.asarray(grid, float)
+         self.sheer = sheer if benches is None or sheer is None else shapely.union(sheer, benches)
+         self.benches = benches
+         if self.sheer is not None:
+@@ -132,6 +136,10 @@ class Land:
+         for k, g in enumerate(regions):
+             self.pieces.append(self._fit(g, lidar, points, over, edges, walls, patches[k] if patches else None))
+ 
++    def nodes(self, xy):
++        """The (i, j) of points on the grid."""
++        return np.round(xy - self.grid).astype(np.int64)
++
+     def _fit(self, g, lidar, points, over, edges, walls, patch=None):
+         """One piece of land fitted to LiDAR, the surveyed lines, the pins and the transport's
+         edges: smoothness rows between grid neighbours (none across a face), observation rows,
+@@ -139,7 +147,7 @@ class Land:
+         arrays, in the order the point-by-point build made them, and the design matrix once per
+         phase (test_terrain3_exact compares it with that build, bit for bit)."""
+         x0, y0, x1, y1 = g.bounds
+-        gx, gy = np.meshgrid(np.arange(np.floor(x0), np.ceil(x1) + 1), np.arange(np.floor(y0), np.ceil(y1) + 1))
++        gx, gy = np.meshgrid(np.arange(np.floor(x0 - self.grid[0]), np.ceil(x1 - self.grid[0]) + 1) + self.grid[0], np.arange(np.floor(y0 - self.grid[1]), np.ceil(y1 - self.grid[1]) + 1) + self.grid[1])
+         xy = np.column_stack([gx.ravel(), gy.ravel()])
+         shapely.prepare(g)
+         xy = xy[shapely.contains_xy(g, *xy.T)]
+@@ -150,7 +158,7 @@ class Land:
+             z = float(np.median(lines[:, 2])) if len(lines) else None
+             return {"xy": None, "z": z}
+         n = len(xy)
+-        index = {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
++        index = {(int(a), int(b)): k for k, (a, b) in enumerate(self.nodes(xy))}
+         # (Solid up to a deck: at its height, and nothing else is read there.)
+         pinned, pz, soft = np.zeros(n, bool), np.full(n, np.nan), np.zeros(n, bool)
+         for q, f, hard in self.pins:
+@@ -173,7 +181,7 @@ class Land:
+             R_cols.append(np.asarray(cols, np.int64)), R_vals.append(np.asarray(vals, np.int64)), R_len.append(np.broadcast_to(np.asarray(length, np.int64), (m,)))
+             R_want.append(np.asarray(want, float)), R_sig.append(np.broadcast_to(np.asarray(sig, float), (m,))), R_rob.append(np.full(m, rob)), R_firm.append(np.full(m, firm))
+         # The grid's neighbours one and two along x, then y, of each point, or -1.
+-        ix, iy = xy[:, 0].astype(np.int64), xy[:, 1].astype(np.int64)
++        ix, iy = self.nodes(xy).T
+         ox, oy = ix.min(), iy.min()
+         grid = np.full((iy.max() - oy + 3, ix.max() - ox + 3), -1, np.int64)
+         grid[iy - oy, ix - ox] = np.arange(n)
+@@ -307,7 +315,7 @@ class Land:
+         z[pinned] = pz[pinned]
+         if not sure.all():
+             xy, z = xy[sure], z[sure]
+-            tree, index = cKDTree(xy), {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
++            tree, index = cKDTree(xy), {(int(a), int(b)): k for k, (a, b) in enumerate(self.nodes(xy))}
+         return {"xy": xy, "z": z, "tree": tree, "index": index}
+ 
+     def keep(self, region, xy):
+@@ -334,8 +342,11 @@ class Land:
+         xy = np.asarray(xy, float)
+         if p["xy"] is None or p["z"] is None:
+             return np.full(len(xy), np.nan if p["z"] is None else p["z"])
+-        f = np.floor(xy).astype(int)
+-        t = xy - f
++        m = xy - self.grid
++        if self.grid.any():
++            m = np.where(np.abs(m - np.round(m)) < 1e-6, np.round(m), m)  # (on a line of the grid, but for rounding)
++        f = np.floor(m).astype(int)
++        t = m - f
+         c = np.array([[p["index"].get((a + dx, b + dy), -1) for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1))] for a, b in f.tolist()]).reshape(-1, 4)
+         u, v = t.T
+         out = (np.column_stack([(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v]) * p["z"][c]).sum(1)
+diff --git a/pipeline/terrain3/solid.py b/pipeline/terrain3/solid.py
+index 687aad0b6..bb344795b 100644
+--- a/pipeline/terrain3/solid.py
++++ b/pipeline/terrain3/solid.py
+@@ -309,11 +309,11 @@ def welded(cells_, weld=WELD, whose=None):
+     return [out[k] for k in left], [cells_[k] for k in left]
+ 
+ 
+-def cells(lines, window):
+-    """The plan cut along lines and a grid: [polygon]."""
++def cells(lines, window, at=(0.0, 0.0)):
++    """The plan cut along lines and a grid: [polygon]. `at`: a point the grid goes through."""
+     x0, y0, x1, y1 = window.bounds
+-    grid = [shapely.LineString([(x, y0), (x, y1)]) for x in np.arange(np.ceil(x0 / GRID) * GRID, x1, GRID)]
+-    grid += [shapely.LineString([(x0, y), (x1, y)]) for y in np.arange(np.ceil(y0 / GRID) * GRID, y1, GRID)]
++    grid = [shapely.LineString([(x, y0), (x, y1)]) for x in np.arange(np.ceil((x0 - at[0]) / GRID) * GRID + at[0], x1, GRID)]
++    grid += [shapely.LineString([(x0, y), (x1, y)]) for y in np.arange(np.ceil((y0 - at[1]) / GRID) * GRID + at[1], y1, GRID)]
+     net = shapely.union_all([*lines, *grid, window.boundary], grid_size=SNAP)
+     out = [g for g in shapely.get_parts(shapely.polygonize([net])) if g.area > 1e-6]
+     inside = shapely.contains_xy(window.buffer(1e-6), *shapely.get_coordinates([g.representative_point() for g in out]).T)
+diff --git a/pipeline/terrain3/spikes/records.py b/pipeline/terrain3/spikes/records.py
+index e1b9609d4..51d81eda8 100644
+--- a/pipeline/terrain3/spikes/records.py
++++ b/pipeline/terrain3/spikes/records.py
+@@ -94,10 +94,20 @@ def picked(box):
+     return {name: _near(d, k) for name, d in _packs().items()}
+ 
+ 
+-def read_box(box, chosen=None):
++def tile_grid(index, shift=0.0):
++    """The map's tile metres, as `read_box` takes them: where the grids lie (modulo the plan's 2.5 m,
++    which the tile's side is a multiple of) so that every tile edge is a line of them. `shift`: m
++    along both axes off that: another phase, to tell what a grid's place alone does."""
++    return tuple(round((shift - o) % 2.5, 6) for o in index["origin"])
++
++
++def read_box(box, chosen=None, grid=None):
+     """A record of the box, as `sources.load` gives one: {rails, lines, areas, ways, rooms,
+     lidar, tall, manifest}. `box` in the map's metres; integers keep the LiDAR on its grid.
+-    `chosen`: `picked(box)` (or of a larger box), when the store is read in another process."""
++    `chosen`: `picked(box)` (or of a larger box), when the store is read in another process.
++    `grid`: (x, y) that the solve's grids go through (`tile_grid`): LiDAR is sampled at whole
++    metres from it, and the record says so ("grid"), so that what is solved from it is solved
++    on it (`evidence.Work`). None: the map's whole metres, and no word of it."""
+     sys.path.insert(0, str(S.HERE.parent))
+     import ipr_lidar
+     frame = S.Frame(BBOX)
+@@ -134,10 +144,13 @@ def read_box(box, chosen=None):
+     ways = [w for w in ways if any(t in w["tags"] for t in ("highway", "railway"))]
+     at, _ = ipr_lidar.sampler(ipr_lidar.CACHE, frame.crs)
+     gx, gy = np.arange(x0, x1 + 1), np.arange(y0, y1 + 1)
++    if grid is not None:
++        gx, gy = gx + grid[0] % 1, gy + grid[1] % 1
+     lidar = np.asarray(at(*np.meshgrid(gx, gy)), float)
+     gaps = S.unread(rails.values(), ways, window)
+     d = _round({"rails": list(rails.values()), "lines": list(lines.values()), "areas": list(areas.values()), "ways": ways, "rooms": rooms,
+-                "lidar": {"x0": x0, "y0": y0, "z": lidar}})
++                "lidar": {"x0": x0, "y0": y0, "z": lidar} if grid is None else {"x0": float(gx[0]), "y0": float(gy[0]), "z": lidar},
++                **({} if grid is None else {"grid": tuple(map(float, grid))})})
+     cleaned = S.clean(d)["manifest"]["cleaned"]  # (as `sources.load` does)
+     d["tall"] = S.tallest(d["ways"])
+     d["manifest"] = {"cleaned": cleaned, "box": list(box), "crs": frame.crs, "store": str(STORE),
+diff --git a/pipeline/test_terrain3_grid.py b/pipeline/test_terrain3_grid.py
+new file mode 100644
+index 000000000..28cce7df1
+--- /dev/null
++++ b/pipeline/test_terrain3_grid.py
+@@ -0,0 +1,153 @@
++"""The solve's metre grids on the map's tile metres (`records.read_box`'s `grid`): LiDAR, the land's
++nodes and the plan's 2.5 m lines, so that a tile's edge is a line of them all. Without it, the
++map's whole metres as ever.
++
++    .venv/bin/python -m unittest test_terrain3_grid
++"""
++import unittest
++from unittest import mock
++
++import numpy as np
++import shapely
++
++import test_terrain3_build as T
++from terrain3 import build as B
++from terrain3.corridors import Lidar
++from terrain3.evidence import Work
++from terrain3.ground import Land
++from terrain3.solid import cells
++from terrain3.spikes import records as R
++from terrain3_compare.area import digest
++
++INDEX = {"origin": [17313.84, 13069.33], "tile": 250.0}  # the city map's
++AT = (1.16, 0.67)
++NONE = (np.empty((0, 2)), np.empty(0))
++HILL = lambda x, y: 200 + 0.05 * x + 0.03 * y + 0.4 * np.sin(x / 9)
++on = lambda v, at, step: np.abs((np.asarray(v) - at + step / 2) % step - step / 2) < 1e-6
++
++
++def sampled(z, grid=None, n=101):
++    x0, y0 = (0, 0) if grid is None else (grid[0] % 1, grid[1] % 1)
++    y, x = np.mgrid[0:n, 0:n].astype(float)
++    return {"x0": x0, "y0": y0, "z": z(x + x0, y + y0)}
++
++
++def scene(grid=None, z=HILL):
++    data = T.avenue(lidar=200.0)
++    data["lidar"] = sampled(z, grid)
++    return data if grid is None else {**data, "grid": grid}
++
++
++class Where(unittest.TestCase):
++    def test_every_tile_edge_is_a_line_of_the_grids(self):
++        at = R.tile_grid(INDEX)
++        np.testing.assert_allclose(at, AT, atol=1e-9)
++        for i, j in ((0, 0), (61, 62), (138, 104), (7, 91)):
++            for v, g in zip(R.tile_box(i, j, INDEX), at * 2):
++                self.assertTrue(on(v, g, 2.5) and on(v, g, 1.0), (i, j, v))
++
++    def test_another_phase_is_off_both_grids(self):
++        a, b = R.tile_grid(INDEX), R.tile_grid(INDEX, 1.25)
++        for p, q in zip(a, b):
++            self.assertAlmostEqual((q - p) % 2.5, 1.25, places=6)
++            self.assertAlmostEqual((q - p) % 1.0, 0.25, places=6)
++
++    def test_a_record_read_on_it_has_its_lidar_there_and_says_so(self):
++        import ipr_lidar
++        with mock.patch.object(ipr_lidar, "sampler", lambda *a: (HILL, None)), mock.patch.object(R.S, "osm_ways", lambda *a: []), mock.patch.object(R.S, "unread", lambda *a: 0):
++            plain, tile = R.read_box([-50, 20, 0, 60], chosen={}), R.read_box([-50, 20, 0, 60], chosen={}, grid=AT)
++        self.assertNotIn("grid", plain)
++        self.assertEqual((plain["lidar"]["x0"], plain["lidar"]["y0"]), (-50, 20))
++        self.assertEqual(tile["grid"], AT)
++        self.assertAlmostEqual(tile["lidar"]["x0"], -49.84)
++        self.assertAlmostEqual(tile["lidar"]["y0"], 20.67)
++        self.assertAlmostEqual(tile["lidar"]["z"][3, 7], HILL(-42.84, 23.67), places=3)
++
++
++class Restricted(unittest.TestCase):
++    def test_a_part_of_a_record_keeps_lidar_in_its_place(self):
++        whole = scene(AT)
++        part = B.restrict(whole, [20, 30, 70, 80])
++        self.assertEqual(part["grid"], AT)
++        xy = np.random.default_rng(3).uniform([21, 31], [69, 79], (200, 2))
++        np.testing.assert_allclose(Lidar(part["lidar"]).at(xy), Lidar(whole["lidar"]).at(xy), atol=1e-9)
++        self.assertLessEqual(part["lidar"]["x0"], 20)
++        self.assertGreaterEqual(part["lidar"]["x0"] + part["lidar"]["z"].shape[1] - 1, 70)
++
++    def test_on_the_maps_metres_it_is_as_it_was(self):
++        part = B.restrict(scene(), [20, 30, 70, 80])
++        self.assertNotIn("grid", part)
++        self.assertEqual((part["lidar"]["x0"], part["lidar"]["y0"], part["lidar"]["z"].shape), (20, 30, (51, 51)))
++
++
++class On(unittest.TestCase):
++    def test_the_lands_nodes_are_on_it_and_read_as_solved(self):
++        land = Land([shapely.box(20, 20, 60, 60)], Lidar(sampled(HILL, AT)), [], shapely.Polygon(), NONE, grid=AT)
++        p = land.pieces[0]
++        self.assertTrue(on(p["xy"][:, 0], AT[0], 1).all() and on(p["xy"][:, 1], AT[1], 1).all())
++        inner = (np.abs(p["xy"] - 40) < 18).all(1)  # (the last nodes before the rim are read by the nearest four)
++        np.testing.assert_allclose(land.at(0, p["xy"][inner]), p["z"][inner], atol=1e-6)
++        x = np.random.default_rng(1).uniform(22, 58, (300, 2))
++        np.testing.assert_allclose(land.at(0, x), HILL(*x.T), atol=0.05)
++
++    def test_every_node_inside_a_piece_is_there_wherever_its_corner_lies(self):
++        """The first column and the first row of nodes: x and y have each their own phase."""
++        for x0, y0 in ((20.2, 20.7), (20.7, 20.2), (20.1, 20.1), (20.9, 20.9)):
++            at = (0.05, 0.95)
++            p = Land([shapely.box(x0, y0, x0 + 9, y0 + 9)], Lidar(sampled(HILL, at)), [], shapely.Polygon(), NONE, grid=at).pieces[0]
++            self.assertEqual(len(p["xy"]), 81, (x0, y0))
++
++    def test_a_point_on_a_line_of_the_grid_is_on_it_though_rounding_says_less(self):
++        """A node of the last row is read by itself: a hair before it would ask for one past it."""
++        land = Land([shapely.box(20, 20, 60, 60)], Lidar(sampled(HILL, AT)), [], shapely.Polygon(), NONE, grid=AT)
++        p = land.pieces[0]
++        k = p["index"][30, 30]
++        p["z"] = np.zeros(len(p["z"]))
++        for i, j in ((29, 30), (30, 29), (29, 29)):
++            p["z"][p["index"][i, j]] = 1e6
++        for d in (-1e-8, 1e-8):
++            self.assertLess(abs(land.at(0, p["xy"][k][None] + d)[0]), 1e-3)
++
++    def test_the_plans_lines_are_on_it(self):
++        window = shapely.box(41.16, 30.67, 51.16, 40.67)  # (a tile: its sides are lines of the grid)
++        cs = cells([], window, at=AT)
++        self.assertEqual(len(cs), 16)
++        np.testing.assert_allclose([g.area for g in cs], 6.25)
++        self.assertGreater(len(cells([], window)), 16)  # (on the map's: a rim of narrow ones)
++
++    def test_lidar_that_is_not_on_the_grid_the_record_says_is_refused(self):
++        for lidar in (sampled(HILL), sampled(HILL, (1.41, 0.92))):
++            with self.assertRaisesRegex(ValueError, "not on their grid"):
++                Work({**scene(AT), "lidar": lidar}, T.BOX)
++        Work(scene(AT), T.BOX)
++
++    def test_a_solve_is_on_the_grid_of_its_records_and_says_which(self):
++        """So a kept solve on one grid is never taken for one on another."""
++        plain, tile = B.solve_window(scene(), T.BOX, T.quiet), B.solve_window(scene(AT), T.BOX, T.quiet)
++        self.assertEqual((plain.grid, tile.grid), ((0.0, 0.0), AT))
++        self.assertNotEqual(digest(plain), digest(tile))
++        for r, at in ((plain, (0, 0)), (tile, AT)):
++            xy = np.vstack([p["xy"] for p in r.land.pieces if p["xy"] is not None])
++            self.assertTrue(on(xy[:, 0], at[0], 1).all() and on(xy[:, 1], at[1], 1).all())
++            seen = np.vstack([s[0].data for s in r.faces.seen if s is not None])
++            self.assertTrue(on(seen[:, 0], at[0], 0.5).all() and on(seen[:, 1], at[1], 0.5).all())
++            far = [c for g in r.cells for c in shapely.get_coordinates(g) if 12 < c[0] < 88 and 65 < c[1] < 88]  # (only the grid's lines are there)
++            self.assertTrue(on(np.array(far)[:, 0], at[0], 2.5).all() and on(np.array(far)[:, 1], at[1], 2.5).all())
++
++    def test_a_platforms_lidar_is_read_on_lidars_own_metres(self):
++        from terrain3.afoot import Platform
++        for grid in (None, AT):
++            lidar, asked = Lidar(sampled(HILL, grid)), []
++            with mock.patch.object(lidar, "at", lambda xy, *a, **k: asked.append(xy) or np.full(len(xy), 200.0)), mock.patch.object(Platform, "rail", lambda self, xy: np.full(len(xy), 200.0)):
++                Platform("OSM/1", shapely.box(20.3, 30.4, 60.2, 36.1), [], lidar, shapely.Polygon())
++            self.assertGreater(len(asked[0]), 50)
++            for k in (0, 1):
++                self.assertTrue(on(asked[0][:, k], (grid or (0, 0))[k], 1).all())
++
++    def test_said_to_be_on_the_maps_metres_it_is_the_same_solve(self):
++        data = {**scene(), "grid": (0.0, 0.0)}
++        self.assertEqual(digest(B.solve_window(data, T.BOX, T.quiet)), digest(B.solve_window(scene(), T.BOX, T.quiet)))
++
++
++if __name__ == "__main__":
++    unittest.main()

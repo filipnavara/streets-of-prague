@@ -1,0 +1,271 @@
+diff --git a/pipeline/terrain3_compare/parity.py b/pipeline/terrain3_compare/parity.py
+index c4c9926ed..45b8408d8 100644
+--- a/pipeline/terrain3_compare/parity.py
++++ b/pipeline/terrain3_compare/parity.py
+@@ -15,11 +15,13 @@ solve decided beside the edge, so a difference is told even where the heights ha
+ What is compared is plain data (`Side`), so walls found by another method can be given instead of
+ Faces' own. `side_of` makes a Side of a solve; only that reads the solver's objects.
+ 
+-    python -m terrain3_compare.parity SIDES [--edges 59_62/60_62,...] [--band M] [--json OUT] [--markdown OUT]
++    python -m terrain3_compare.parity SIDES [--edges 59_62/60_62,...] [--band M] [--least LINE,ROUTE] [--json OUT] [--markdown OUT]
+ 
+ SIDES: a folder of i_j.side.pkl, each a pickled Side. --band: how far either side of the edge walls are
+ compared, so 50 for the whole 100 m that two tiles decided to tile + 50 m share. What a tile did not
+-judge in the band is a difference: a band wider than its walls reach cannot read as exact.
++judge in the band is a difference: a band wider than its walls reach cannot read as exact. Nor can an edge on
++which a tile has both verdicts for one line, or one where hardly anything was judged (--least: metres of
++surveyed line, and of route, that both tiles must have looked at; 0,0 where there is none to look at).
+ """
+ import argparse
+ import collections
+@@ -46,6 +48,8 @@ ALONG = 0.5        # m between the places a route is looked at
+ ON_ROUTE = 1.0     # m: a way's place this near a corridor made of it is on it
+ ONE_FLOOR = 0.002  # m: floors of one owner's kind and level this near are one floor, met at two triangles
+ OVER = (0.005, 0.01, 0.05)  # m
++LEAST = (1.0, 0.0)  # m of surveyed line, and of route, that both tiles judged beside an edge, or it says nothing (some
++                    # edges have no route: where there is one, ask for it)
+ NO_FLOOR = ("wall", "kerb", "lining", "soffit")
+ base = lambda i: i.split("~")[0]
+ kind_of = lambda owner: owner.split("/")[0]
+@@ -158,9 +162,16 @@ def walls(a, b, edge, band=WALLS):
+             only[name.format(f"{'wall' if wall else 'no wall'} ({how})")] = (wall, g.difference(near(two)))
+     rest = {n: g for n, (_, g) in only.items()}
+     told = {n: g for n, g in sorted({**other, **rest}.items(), key=lambda q: -shapely.length(q[1])) if m(g)}
++    # (One line, both verdicts, in one tile: what it decided there nobody can say, and either tile agrees with it.)
++    torn = []
++    for q in (A, B):
++        yes, no = (shapely.union_all([g for (w, _), g in q.items() if w == wall]) for wall in (True, False))
++        torn.append([g for g in shapely.get_parts(yes.intersection(no.buffer(SAME_PLACE))) if g.geom_type == "LineString" and g.length > 2 * SAME_PLACE + 1e-6])
+     longest = lambda g: max(shapely.get_parts(shapely.line_merge(g) if g.geom_type == "MultiLineString" else g), key=shapely.length)
+     verdict, alone = sum(map(shapely.length, other.values())), sum(map(shapely.length, rest.values()))
+-    return {"band m": float(band), "line m": m(shapely.union_all(list(A.values()))), "wall m": [m(shapely.union_all([g for (w, _), g in q.items() if w])) for q in (A, B)],
++    return {"band m": float(band), "line m": m(shapely.union_all(list(A.values()))), "least line m": min(m(shapely.union_all(list(q.values()))) for q in (A, B)),
++            "both verdicts m": [round(float(sum(g.length for g in q)), 2) for q in torn],
++            "both verdicts at": [[np.round(g.interpolate(0.5, normalized=True).coords[0], 1).tolist() for g in q] for q in torn], "wall m": [m(shapely.union_all([g for (w, _), g in q.items() if w])) for q in (A, B)],
+             "differ m": round(float(verdict + alone), 2), "verdict m": round(float(verdict), 2), "in one tile only m": round(float(alone), 2),
+             "in one tile only, wall m": round(float(sum(shapely.length(g) for w, g in only.values() if w)), 2), "rules": {n: m(g) for n, g in told.items()},
+             "places": [[n, m(g), np.round(shapely.get_coordinates(shapely.line_interpolate_point(longest(g), 0.5, normalized=True))[0], 1).tolist()] for n, g in told.items()]}
+@@ -354,7 +365,7 @@ def routes(a, b, edge):
+             dz.append((abs(p["z"] - q["z"]), k[0], np.round(p["xy"], 1).tolist()))
+     m = lambda n: round(n * ALONG, 2)
+     top = max(dz, default=(0.0, None, None))
+-    return {"route m": m(len(both)), "routes": len({k[0] for k in both}), "in one tile only m": m(len(alone)), "differ m": m(some + len(alone)), "decided otherwise m": m(some), "named otherwise m": m(named), "group, least m": m(len(moved)),
++    return {"route m": m(len(both)), "routed in both m": m(len(on)), "routes": len({k[0] for k in both}), "in one tile only m": m(len(alone)), "differ m": m(some + len(alone)), "decided otherwise m": m(some), "named otherwise m": m(named), "group, least m": m(len(moved)),
+             **{f"{n} m": m(bad[n]) for n in ("routed on one side only", *(n for n, _ in DECIDED + NAMED))},
+             "height": {**{f"over {v:g} m": m(sum(d[0] > v for d in dz)) for v in OVER}, "max": round(float(top[0]), 6), "of": top[1], "at": top[2]},
+             "places": {n: [[w, m(c)] for w, c in v.most_common(12)] for n, v in places.items()}}
+@@ -389,10 +400,16 @@ def compare(a, b, band=WALLS):
+     return {"edge": e.name, "at": e.at, "across": "xy"[e.across], "records m": [a.reach, b.reach], "walls": walls(a, b, e, band), "floors": f, "transport": routes(a, b, e), "heights": h}
+ 
+ 
+-def exact(r):
+-    """Whether an edge has no difference in a decision, nothing that one tile alone decided, and no
+-    height over 5 mm apart."""
+-    return not (r["walls"]["differ m"] or r["floors"]["any m"] or r["floors"]["none m"] or r["transport"]["differ m"] or r["heights"][f"over {OVER[0]:g} m"])
++def looked_at(r, least=LEAST):
++    """Whether both tiles judged at least so much surveyed line and route beside the edge that their
++    agreeing says something."""
++    return r["walls"]["least line m"] >= least[0] and r["transport"]["routed in both m"] >= least[1]
++
++
++def exact(r, least=LEAST):
++    """Whether an edge has no difference in a decision, nothing that one tile alone decided, no line with
++    both verdicts in one tile, and no height over 5 mm apart; and `looked_at` it."""
++    return looked_at(r, least) and not any(r["walls"]["both verdicts m"]) and not (r["walls"]["differ m"] or r["floors"]["any m"] or r["floors"]["none m"] or r["transport"]["differ m"] or r["heights"][f"over {OVER[0]:g} m"])
+ 
+ 
+ def reach(r):
+@@ -406,7 +423,8 @@ def markdown(r):
+     g = lambda v: f"{v:g}"
+     out = [f"### {r['edge']} ({r['across']} = {r['at']:.2f})", "", f"Walls within {w['band m']:g} m of the edge; {reach(r)}.", "", row("What", "Metres that differ", "Of", "Note"), row("---", "---", "---", "---"),
+            *(row(f"(a) {n}", g(w[k]), f"{w['line m']:g} m of line", "; ".join(f"{x} {v:g}" for x, v in w["rules"].items() if ("not judged" in x) == lone) or "-")
+-             for n, k, lone in (("wall or no wall", "verdict m", False), ("line judged by one tile only", "in one tile only m", True)))]
++             for n, k, lone in (("wall or no wall", "verdict m", False), ("line judged by one tile only", "in one tile only m", True))),
++           row("(a) line with both verdicts in one tile", " and ".join(map(g, w["both verdicts m"])), f"{w['least line m']:g} m of line in the tile with less", "; ".join(str(q) for q in sum(w["both verdicts at"], [])[:3]) or "-")]
+     for k in ("count", "level", "owner", "surface"):
+         out.append(row(f"(b) floor {k}", g(f[f"{k} m"]), f"{f['edge m']:g} m of edge", "; ".join(f"{a:g} to {b:g}" for a, b in f["spans"].get(k, [])[:5]) or "-"))
+     for k in ("in one tile only", "routed on one side only", *(n for n, _ in DECIDED), "group, least", *(n for n, _ in NAMED)):
+@@ -422,6 +440,7 @@ def main():
+     ap.add_argument("sides", type=Path)
+     ap.add_argument("--edges")
+     ap.add_argument("--band", type=float, default=WALLS, metavar="M", help="m either side of the edge in which walls are compared (%(default)s)")
++    ap.add_argument("--least", default=LEAST, metavar="LINE,ROUTE", type=lambda v: tuple(float(x) for x in v.split(",")), help="m of surveyed line and of route that both tiles must have judged for an edge to read as exact (1,0: how much route was judged is printed)")
+     ap.add_argument("--json", type=Path)
+     ap.add_argument("--markdown", type=Path)
+     a = ap.parse_args()
+@@ -432,8 +451,8 @@ def main():
+     for e in [between(*(sides[k] for k in n.split("/"))) for n in want] if want else interior(sides):
+         r = out[e.name] = compare(sides[e.a], sides[e.b], a.band)
+         w, f, t, h = r["walls"], r["floors"], r["transport"], r["heights"]
+-        print(f"{e.name}: {reach(r)} | walls within {w['band m']:g} m: {w['differ m']:g} m (verdict {w['verdict m']:g}, in one tile only {w['in one tile only m']:g}) | floors: count {f['count m']:g}, level {f['level m']:g}, owner {f['owner m']:g}, surface {f['surface m']:g} | transport {t['differ m']:g} (in one tile only {t['in one tile only m']:g}, group {t['group m']:g}, at least {t['group, least m']:g}), named otherwise {t['named otherwise m']:g} "
+-              f"| heights over 5 mm {h['over 0.005 m']:g}, 1 cm {h['over 0.01 m']:g}, 5 cm {h['over 0.05 m']:g} m, most {h['max']:.3f} m" + (" | exact" if exact(r) else ""), flush=True)
++        print(f"{e.name}: {reach(r)} | walls within {w['band m']:g} m: {w['differ m']:g} m (verdict {w['verdict m']:g}, in one tile only {w['in one tile only m']:g}; both verdicts in one tile {' and '.join(f'{v:g}' for v in w['both verdicts m'])}) | floors: count {f['count m']:g}, level {f['level m']:g}, owner {f['owner m']:g}, surface {f['surface m']:g} | transport {t['differ m']:g} (in one tile only {t['in one tile only m']:g}, of {t['routed in both m']:g} m routed in both, group {t['group m']:g}, at least {t['group, least m']:g}), named otherwise {t['named otherwise m']:g} "
++              f"| heights over 5 mm {h['over 0.005 m']:g}, 1 cm {h['over 0.01 m']:g}, 5 cm {h['over 0.05 m']:g} m, most {h['max']:.3f} m" + (" | exact" if exact(r, a.least) else f" | nothing differs, but too little was judged to say so: {w['least line m']:g} m of line, {t['routed in both m']:g} m of route" if exact(r, (0, 0)) else ""), flush=True)
+     if a.json:
+         a.json.write_text(json.dumps(out, indent=1), encoding="utf-8")
+     if a.markdown:
+diff --git a/pipeline/test_terrain3_parity.py b/pipeline/test_terrain3_parity.py
+index f3f54c34a..4fe69f23b 100644
+--- a/pipeline/test_terrain3_parity.py
++++ b/pipeline/test_terrain3_parity.py
+@@ -34,6 +34,7 @@ def side(where, *sheets, **more):
+ 
+ 
+ flat = lambda x, y: 200 + 0.01 * x + 0.02 * y
++alike = lambda r: P.exact(r, least=(0, 0))  # (each test here has only what it is about: how much was judged is `Judged`'s)
+ 
+ 
+ def two(where=EAST, za=flat, zb=flat, a=None, b=None, ka=None, kb=None):
+@@ -79,13 +80,13 @@ class Alike(unittest.TestCase):
+         for where in (EAST, NORTH):
+             a, b = two(where, a={"walls": w}, b={"walls": w})
+             r = P.compare(a, b)
+-            self.assertTrue(P.exact(r))
++            self.assertTrue(alike(r))
+             self.assertEqual(r["floors"]["edge m"], 250.0)
+             self.assertLess(r["heights"]["max"], 2e-4)  # (read a millimetre each side of a slope)
+ 
+     def test_triangles_cut_otherwise_are_one_floor(self):
+         a, b = side(EAST[0], sheet(EAST[0][1], flat)), side(EAST[1], sheet(EAST[1][1], flat, cut=(3.3, 77.7, 151.2)))
+-        self.assertTrue(P.exact(P.compare(a, b)))
++        self.assertTrue(alike(P.compare(a, b)))
+ 
+ 
+ class Walls(unittest.TestCase):
+@@ -103,7 +104,7 @@ class Walls(unittest.TestCase):
+ 
+     def test_one_wall_is_enough_not_to_be_exact(self):
+         line = np.array([(200.0, 50.0), (300.0, 50.0)])
+-        self.assertFalse(P.exact(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": [(line, False, "level")]}))))
++        self.assertFalse(alike(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": [(line, False, "level")]}))))
+ 
+     def test_across_a_north_edge_too(self):
+         line = np.array([(50.0, 200.0), (50.0, 300.0)])
+@@ -124,13 +125,13 @@ class Walls(unittest.TestCase):
+                 r = self.differ(a, b)
+                 self.assertEqual((r["differ m"], r["verdict m"], r["in one tile only m"], r["in one tile only, wall m"]), (10.0, 0, 10.0, 10.0 * wall))
+                 self.assertEqual(sum(r["rules"].values()), 10.0)
+-                self.assertFalse(P.exact(P.compare(*two(a={"walls": a}, b={"walls": b}))))
++                self.assertFalse(alike(P.compare(*two(a={"walls": a}, b={"walls": b}))))
+ 
+     def test_all_lines_of_one_tile_lost(self):
+         line = np.array([(245.0, 50.0), (255.0, 50.0)])
+         self.assertEqual(self.differ([(line, True, "step")], [])["differ m"], 10.0)
+         self.assertEqual(self.differ([], [(line, True, "step")])["differ m"], 10.0)
+-        self.assertFalse(P.exact(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": []}))))
++        self.assertFalse(alike(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": []}))))
+ 
+     def test_a_line_shorter_than_the_step_between_places_is_not_lost(self):
+         line = np.array([(250.0, 50.0), (250.1, 50.0)])
+@@ -151,10 +152,10 @@ class Walls(unittest.TestCase):
+         line = np.array([(150.0, 50.0), (350.0, 50.0)])
+         far = np.array([(210.0, 90.0), (240.0, 90.0)])
+         a, b = two(a={"walls": [(line, True, "step"), (far, True, "step")]}, b={"walls": [(line, True, "step"), (far, False, "level")]})
+-        self.assertTrue(P.exact(P.compare(a, b)))
++        self.assertTrue(alike(P.compare(a, b)))
+         r = P.compare(a, b, band=50.0)
+         self.assertEqual((r["walls"]["band m"], r["walls"]["differ m"], r["walls"]["line m"]), (50.0, 30.0, 130.0))
+-        self.assertFalse(P.exact(r))
++        self.assertFalse(alike(r))
+         self.assertEqual(P.compare(a, b, band=20.0)["walls"]["differ m"], 10.0)
+ 
+     def test_a_tile_that_did_not_judge_the_whole_band_is_not_exact(self):
+@@ -169,6 +170,42 @@ class Walls(unittest.TestCase):
+         self.assertEqual(self.differ([(line, True, "step")], [(line, False, "level")])["differ m"], 0)
+ 
+ 
++class Judged(unittest.TestCase):
++    """An edge is exact only where each tile says one thing, and says enough."""
++    line = np.array([(240.0, 50.0), (260.0, 50.0)])
++
++    def test_both_verdicts_on_one_line_in_one_tile_are_told_and_never_exact(self):
++        torn = [(self.line, True, "step"), (np.array([(247.0, 50.0), (260.0, 50.0)]), False, "level")]
++        for one, two_ in ((torn, [(self.line, True, "step")]), ([(self.line, True, "step")], torn)):
++            r = P.compare(*two(a={"walls": one, **routed([way()])}, b={"walls": two_, **routed([way()])}))
++            if two_ is torn:
++                self.assertEqual(r["walls"]["differ m"], 0)  # (the other tile agrees with one of the two)
++            self.assertEqual(min(r["walls"]["both verdicts m"]), 0)
++            self.assertAlmostEqual(max(r["walls"]["both verdicts m"]), 8.5, delta=0.041)
++            self.assertFalse(P.exact(r))
++            self.assertIn("| (a) line with both verdicts in one tile | ", P.markdown(r))
++
++    def test_where_a_wall_ends_is_no_line_with_both_verdicts(self):
++        run = [(self.line[:1].tolist() + [(250.0, 50.0)], True, "step"), ([(250.0, 50.0)] + self.line[1:].tolist(), False, "step")]
++        r = P.compare(*two(a={"walls": run, **routed([way()])}, b={"walls": run, **routed([way()])}))
++        self.assertEqual(r["walls"]["both verdicts m"], [0, 0])
++        self.assertTrue(P.exact(r))
++
++    def test_an_edge_beside_which_nothing_was_judged_is_not_exact(self):
++        w = {"walls": [(self.line, True, "step")]}
++        for more, line, route in (({}, 0, 0), (w, 11.0, 0), (routed([way()]), 0, 12.0)):
++            r = P.compare(*two(a=more, b=more))
++            self.assertEqual((r["walls"]["least line m"], r["transport"]["routed in both m"]), (line, route))
++            self.assertFalse(P.exact(r, least=(1, 1)))
++            self.assertEqual(P.exact(r), line > 0)
++            self.assertTrue(P.exact(r, least=(line, route)))
++        self.assertTrue(P.exact(P.compare(*two(a={**w, **routed([way()])}, b={**w, **routed([way()])}))))
++
++    def test_the_least_is_asked_of_the_tile_that_judged_less(self):
++        a, b = two(a={"walls": [(self.line, True, "step")]}, b={"walls": [(self.line[:1].tolist() + [(245.0, 50.0)], True, "step")]})
++        self.assertEqual(P.compare(a, b)["walls"]["least line m"], 0.5)
++
++
+ class Floors(unittest.TestCase):
+     def test_a_step_is_told_over_each_limit(self):
+         for lift, want in ((0.004, (0, 0, 0)), (0.007, (250, 0, 0)), (0.02, (250, 250, 0)), (0.2, (250, 250, 250))):
+@@ -181,7 +218,7 @@ class Floors(unittest.TestCase):
+             r = P.compare(*two(where, zb=lambda x, y: flat(x, y) + 0.5 * ((x, y)[n] == 100)))
+             self.assertAlmostEqual(r["heights"]["at"][n], 100, delta=0.2)
+             self.assertAlmostEqual(r["heights"]["over 0.05 m"], 18, delta=0.5)
+-            self.assertFalse(P.exact(r))
++            self.assertFalse(alike(r))
+ 
+     def one(self, ka, kb, **more):
+         r = P.compare(*two(ka=ka, kb=kb, **more))["floors"]
+@@ -216,16 +253,16 @@ class Floors(unittest.TestCase):
+     def test_walls_and_soffits_are_no_floors(self):
+         a, b = two()
+         b = side(EAST[1], sheet(EAST[1][1], flat), *(sheet(EAST[1][1], lambda x, y: 204.0, kind=k, level=None) for k in P.NO_FLOOR))
+-        self.assertTrue(P.exact(P.compare(a, b)))
++        self.assertTrue(alike(P.compare(a, b)))
+ 
+     def test_no_floor_at_all_is_told(self):
+         a, b = two()
+         b = side(EAST[1], sheet([250, 0, 500, 200], flat))
+         r = P.compare(a, b)
+         self.assertEqual((r["floors"]["none m"], r["floors"]["count m"]), (50, 50))
+-        self.assertFalse(P.exact(r))
++        self.assertFalse(alike(r))
+         a = side(EAST[0], sheet([0, 0, 250, 200], flat))
+-        self.assertFalse(P.exact(P.compare(a, b)))  # (nor is a hole that both have)
++        self.assertFalse(alike(P.compare(a, b)))  # (nor is a hole that both have)
+ 
+ 
+ class Routes(unittest.TestCase):
+@@ -242,7 +279,7 @@ class Routes(unittest.TestCase):
+             r = self.differ([way()], [way(**more)])
+             self.assertEqual({n for n, _ in P.DECIDED if r[f"{n} m"]}, {name})
+             self.assertEqual(r["differ m"], 12)
+-            self.assertFalse(P.exact(P.compare(*two(a=routed([way()]), b=routed([way(**more)])))))
++            self.assertFalse(alike(P.compare(*two(a=routed([way()]), b=routed([way(**more)])))))
+ 
+     def test_a_deck_on_another_level(self):
+         deck = {"support": np.full(101, "deck", object)}
+@@ -269,7 +306,7 @@ class Routes(unittest.TestCase):
+             r = self.differ(a, b, ways, ways)
+             self.assertEqual((r["route m"], r["in one tile only m"], r["differ m"]), (12, 12, 12))
+             self.assertEqual(r["places"]["in one tile only"], [["OSM/w2", 12]])
+-            self.assertFalse(P.exact(P.compare(*two(a=routed(a, ways), b=routed(b, ways)))))
++            self.assertFalse(alike(P.compare(*two(a=routed(a, ways), b=routed(b, ways)))))
+ 
+     def test_a_piece_of_a_way_that_one_tile_lacks_does_not_pair_the_others_wrongly(self):
+         u = np.array([(200, 100), (255, 100), (300, 100), (300, 130), (255, 130), (200, 130)], float)
+@@ -295,7 +332,7 @@ class Routes(unittest.TestCase):
+         r = self.differ(halves(0), halves(1))
+         self.assertEqual(r["group, least m"], 6)
+         self.assertGreater(r["group m"], 0)
+-        self.assertFalse(P.exact(P.compare(*two(a=routed(halves(0)), b=routed(halves(1))))))
++        self.assertFalse(alike(P.compare(*two(a=routed(halves(0)), b=routed(halves(1))))))
+ 
+     def test_two_streets_grouped_by_one_tile_only(self):
+         ways = {"OSM/w1": np.array([(200, 100), (300, 100)], float), "OSM/w2": np.array([(200, 110), (300, 110)], float)}

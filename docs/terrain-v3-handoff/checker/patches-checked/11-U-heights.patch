@@ -1,0 +1,55 @@
+diff --git a/pipeline/terrain3_compare/area.py b/pipeline/terrain3_compare/area.py
+index 70dbb080d..7a8325d12 100644
+--- a/pipeline/terrain3_compare/area.py
++++ b/pipeline/terrain3_compare/area.py
+@@ -138,6 +138,12 @@ def scored(found, r):
+     return [p for p in found if p.route.split("#")[0] not in gone and not off(p)]
+ 
+ 
++def walked(r, way):
++    """Whether the build has given a mapped walk a floor a storey down (`afoot.subways`). What is under a deck
++    is asked for its height before that is known, so "nothing gives its height" is not the last word on it."""
++    return any(way == q.id for p in getattr(r, "walks", ()) for q in ([p] if p.steps else p.parts))
++
++
+ def kind(route, streets):
+     if "/edge" in route:
+         return "platform edge"
+@@ -260,6 +266,8 @@ def report(data, output, r, judged, found, served=None):
+     for u in getattr(r, "unheighted", []):
+         if u["way"].split("~")[0] in missing:
+             continue  # (told already, with all its metres)
++        if walked(r, u["way"]):
++            continue  # (it has a floor, and is judged on it: what it meets says whether that is as high as it should be)
+         k = kind(u["way"].split("@")[0].split("+")[0], streets)
+         f = {"route": u["way"], "kind": k, "status": "solid under a deck", "length": u["m"], "why": u["why"], "at": u["at"]}
+         if box_.contains(shapely.Point(u["at"])):
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index 91957d45d..83a86e770 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -283,5 +283,24 @@ class Blame(unittest.TestCase):
+         self.assertTrue(of(found, "s", "order"))
+ 
+ 
++class Heights(unittest.TestCase):
++    """"Nothing gives its height" is not said of a walk that the build has given a floor."""
++
++    def label(self, *walks):
++        data = town(FLAT_GROUND, [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("walk", FLAT, [(50, 20), (50, 80)])])
++        r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))), walks=walks, unheighted=[{"way": "OSM/walk", "m": 12.0, "why": "nothing gives its height", "at": [50.0, 50.0]}])
++        rep = area.report(data, BOX, r, {"routes": {}}, [])
++        return [f["route"] for f in rep["features"] if f["status"] == "solid under a deck"]
++
++    def test_one_the_underpass_solve_has_a_floor_for(self):
++        part = lambda i: types.SimpleNamespace(id=i)
++        self.assertEqual(self.label(types.SimpleNamespace(steps=False, parts=[part("OSM/walk")], id="p")), [])
++        self.assertEqual(self.label(types.SimpleNamespace(steps=True, parts=[], id="OSM/walk")), [])
++
++    def test_one_it_has_none_for_is_told(self):
++        self.assertEqual(self.label(), ["OSM/walk"])
++        self.assertEqual(self.label(types.SimpleNamespace(steps=False, parts=[types.SimpleNamespace(id="OSM/other")], id="p")), ["OSM/walk"])
++
++
+ if __name__ == "__main__":
+     unittest.main()

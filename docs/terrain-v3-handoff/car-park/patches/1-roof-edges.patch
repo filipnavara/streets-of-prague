@@ -1,0 +1,302 @@
+diff --git a/pipeline/terrain3/afoot.py b/pipeline/terrain3/afoot.py
+index 6349c7f..5f3b88e 100644
+--- a/pipeline/terrain3/afoot.py
++++ b/pipeline/terrain3/afoot.py
+@@ -277,9 +277,11 @@ def cutting(w, lidar, back, blind=None):
+     return {"id": f"{w['id']}~cutting", "tags": tags, "pts": np.column_stack([q, z])[:n + 1], "seen": True}, bool(deep.all())
+ 
+ 
+-def subways(data, tracks, ground, window, lidar=None, blind=None):
++def subways(data, tracks, ground, window, lidar=None, blind=None, front=None):
+     """What is one storey down: ([Passage], [(way, why not)]). `tracks`: Profiles of the
+-    railway; `ground(xy)`: the floor in the open, NaN where there is none."""
++    railway; `ground(xy)`: the floor in the open, NaN where there is none. `front`: (what one
++    stands on over a building, the walls at its edge): a way that goes out from under it through
++    such a wall comes out in front of the wall, not on top."""
+     below, open_, left = [], {}, []
+     for w in data["ways"]:
+         t = w["tags"]
+@@ -368,7 +370,11 @@ def subways(data, tracks, ground, window, lidar=None, blind=None):
+                     u = w["pts"][k2, :2] - w["pts"][k, :2]
+                     long_ = np.hypot(*u)
+                     if long_ > 0.05:
+-                        out.append(w["pts"][k, :2] + u * min(1.5 / long_, 1))
++                        step, p = 1.5, w["pts"][k, :2]
++                        if front is not None and w["tags"]["highway"] != "steps" and shapely.intersects_xy(front[0], *p):
++                            x = shapely.get_coordinates(front[1].intersection(shapely.LineString([p, p + u])))
++                            step += float(np.hypot(*(x - p).T).max()) if len(x) else 0.0
++                        out.append(p + u * min(step / long_, 1))
+         if not out:
+             for w, i in zip(below, ids):
+                 if w["tags"]["highway"] == "steps" and n in (i[0], i[-1]) and levels(w["tags"])[1] >= 0 and "~" not in w["id"] and w["tags"].get("incline") in ("up", "down"):
+diff --git a/pipeline/terrain3/corridors.py b/pipeline/terrain3/corridors.py
+index a15ec9f..835d888 100644
+--- a/pipeline/terrain3/corridors.py
++++ b/pipeline/terrain3/corridors.py
+@@ -9,9 +9,10 @@ from dataclasses import dataclass, field
+ import numpy as np
+ import shapely
+ import shapely.ops
++from scipy.interpolate import LinearNDInterpolator
+ from scipy.ndimage import distance_transform_edt, map_coordinates
+ from shapely import STRtree
+-from scipy.spatial import cKDTree
++from scipy.spatial import QhullError, cKDTree
+ 
+ from .sources import tallest
+ 
+@@ -85,6 +86,7 @@ SEALED = "a tunnel with no portal in the window, which nothing here gives a heig
+ SERVICE_HALL = "service track in a depot hall or a covered yard"
+ ROOFED = 2.0     # m: a street's axis this near its own covered or tunnel way is under it (it is drawn on its way); and of a street on a roof (`on_roof`), as far as its LiDAR is the roof's own surface
+ PORTAL = 10      # m along an axis: as near as it is to its own cover, it is at a portal
++EDGES = ("transport edge", "wall", "building edge")  # the survey's lines that are a surface's edge (faces.LINES)
+ UNDER_DECK = ("road", "tram", "rail", "pavement", "cycleway")  # the survey's surfaces for traffic: on the ground under an upper one, that is a deck
+ FOOTPRINT = ROOFED + MODES["road"]["half"]  # m: as far from a covered street's way its roof is over what is beside it
+ 
+@@ -626,6 +628,50 @@ def unread(data):
+     return g
+ 
+ 
++def raised(data):
++    """[(outline, height(xy))]: the survey's surfaces one stands on over a building (a square, a
++    street, a green on a survey building), each at the heights of its own surveyed edges, straight
++    between them (NaN past them). LiDAR is not read there (`unread`): this is read in its place,
++    by Faces (is there a wall at the edge?) and by the land. Only an edge of its own level counts,
++    or, where it has none, of another level over the ground. From the survey and the map, never LiDAR.
++    Not where something goes through the building under it at the ground's level (a survey road or
++    track, a mapped street or track, a way under cover: `floored`): the ground there is the floor
++    below. (A pavement of the survey's under it that the map has no such way on is an arcade's:
++    a wall stands at its front, and a subway in it has a floor of its own, `afoot.subways`.)"""
++    tops = [(a, polygon(a)) for a in data["areas"] if a["level"] > 0 and a["kind"] not in ("building", "rail", "bridge")]
++    houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
++    lines = [(l["level"], l["pts"][np.isfinite(l["pts"][:, 2])]) for l in data["lines"] if l["level"] > 0 and l["kind"] in EDGES]
++    lines = [(v, p) for v, p in lines if len(p) > 1]
++    if not lines or not any(g.intersects(houses) for _, g in tops):
++        return []
++    ways = [(shapely.LineString(w["pts"][:, :2]), w["tags"]) for w in data["ways"] if len(w["pts"]) > 1 and
++            (w["tags"].get("highway") or w["tags"].get("railway")) in DRIVEN | {"rail", "tram"} and w["tags"].get("area") != "yes"]
++    lower = shapely.union_all([polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] in ("road", "tram", "rail")] +
++                              [g.intersection(houses).buffer(FOOTPRINT) for g, t in ways if not sunk(t) and layer(t) < 1 and g.intersects(houses)] + [floored(data)])
++    tree, out = STRtree([shapely.LineString(p[:, :2]) for _, p in lines]), []
++    for a, whole in tops:
++        g = whole.intersection(houses).difference(lower).buffer(-1.0).buffer(1.0).intersection(whole)
++        g = shapely.union_all([r for r in shapely.get_parts(g) if r.geom_type == "Polygon" and r.area > 4])
++        if g.is_empty:
++            continue
++        rim, own, others = whole.boundary.buffer(0.1), [np.empty((0, 3))], [np.empty((0, 3))]
++        for k in tree.query(rim, predicate="intersects"):
++            level, p = lines[k]
++            at = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
++            s = np.unique(np.r_[at, np.arange(0, at[-1], 1.0)])
++            q = np.column_stack([np.interp(s, at, p[:, c]) for c in range(3)])
++            (own if level == a["level"] else others).append(q[shapely.intersects_xy(rim, *q[:, :2].T)])
++        own, others = np.vstack(own), np.vstack(others)
++        if len(own) and len(others):
++            others = others[~shapely.dwithin(shapely.multipoints(own[:, :2]), shapely.points(others[:, :2]), 0.5)]
++        p = np.vstack([own, others])
++        try:
++            out.append((g, LinearNDInterpolator(p[:, :2] - p[0, :2], p[:, 2]) if len(p) > 2 else None, p[:1, :2]))
++        except QhullError:
++            pass  # (All on one line: they say nothing of what is beside it.)
++    return [(g, lambda xy, f=f, o=o: f(np.asarray(xy, float) - o)) for g, f, o in out if f is not None]
++
++
+ def grounded(data, lidar=None):
+     """`data` with the roofs that are ground put on the ground's level, and how many m2, by
+     kind. The survey decides, never LiDAR (owner, 23 December: `lidar` is not read): an upper
+@@ -634,7 +680,7 @@ def grounded(data, lidar=None):
+     has a street or a track under cover through it: then it is a deck over that, and stays on
+     its level. Anywhere else an upper surface stays on its level: a deck (`aloft`).
+     (Less than 2 m of a roof beside what is under is no roof of its own.)"""
+-    data = {**data, "aloft": aloft(data), "decked": decked(data), "lows": lows(data)}
++    data = {**data, "aloft": aloft(data), "decked": decked(data), "lows": lows(data), "raised": raised(data)}
+     # (Tracks have heights of their own to tell by.)
+     upper = [k for k, a in enumerate(data["areas"]) if a["level"] > 0 and a["kind"] not in ("building", "rail", "bridge")]
+     if not upper:
+diff --git a/pipeline/terrain3/faces.py b/pipeline/terrain3/faces.py
+index 9285f1e..eb2116e 100644
+--- a/pipeline/terrain3/faces.py
++++ b/pipeline/terrain3/faces.py
+@@ -67,6 +67,14 @@ class Faces:
+         shapely.prepare(houses)
+         xy = xy[(lidar.at(xy, lidar.range) < SMEAR) & ~shapely.contains_xy(over, *xy.T) & ~shapely.intersects_xy(houses, *xy.T)]
+         z = lidar.at(xy)
++        # (What one stands on over a building is read from the survey's own edges of it
++        # (`corridors.raised`). Unread, the ground beside it went on into it, bent up to the top
++        # of its own wall, and there was no wall.)
++        every, tops = np.column_stack([x.ravel(), y.ravel()]), data.get("raised", ())
++        for shape, height in tops:
++            p = every[shapely.contains_xy(shape, *every.T)]
++            h = height(p) if len(p) else np.zeros(0)
++            xy, z = np.vstack([xy, p[np.isfinite(h)]]), np.r_[z, h[np.isfinite(h)]]
+         at, who = self.tree.query(shapely.points(xy), predicate="within")
+         deep = shapely.distance(shapely.boundary(np.array(atoms, object))[who], shapely.points(xy[at]))
+         seen = []
+@@ -154,6 +162,9 @@ class Faces:
+         walls = [e for a, b, e in pairs if self.of[a] != self.of[b]]
+         self.walls = shapely.union_all(walls) if walls else shapely.LineString()
+         shapely.prepare(self.walls)
++        # (The walls at the edge of such a surface. A line there is their top or their foot,
++        # and the ground on each side is told: it is never both sides' height, `Land`.)
++        self.brinks = self.walls.intersection(shapely.union_all([s for s, _ in tops]).buffer(1.0)) if tops else shapely.LineString()
+         self.seen = []
+         for r in roots:
+             have = [seen[m] for m in sorted(members[r]) if seen[m]]
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index 5aa337f..6cab89f 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -526,6 +526,7 @@ def land(w):
+     over = shapely.union_all([shapely.union_all([p for _, p in decks]).buffer(1.5), aloft])  # (all of them, drawn or not)
+     houses_ = shapely.union_all([cover.houses, roofs])
+     pins_ = [(g, f, False) for g, f in below_] + [(solid, s.at) for s, solid, _ in underneath if not solid.is_empty]
++    pins_ += [(g, f, False) for g, f in data.get("raised", ())]  # (as LiDAR is read in the open)
+     # Where the land's LiDAR that steep can be a wall's smear (`ground.smeared`): beside a line the
+     # survey drew on the ground's level, and the outlines of buildings and of what is over the
+     # ground (`over`: every deck, 1.5 m out, so what is solid up to one, inside it, needs no outline
+@@ -535,7 +536,7 @@ def land(w):
+     sheer_ = shapely.union_all([*(shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if l["level"] == 0 and l["kind"] in FACE_LINES and len(l["pts"]) > 1),
+                                 shapely.boundary(over), shapely.boundary(houses_)])
+     w.land = Land(regions, lidar, adrift(data, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))]),
+-                over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
++                over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark.difference(faces.brinks.buffer(0.3)), [lambda xy, f=f: faces.height(f, xy) for f in whose],
+                 shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_,
+                 benches=shapely.union_all([shapely.LineString(v["pts"][:, :2]) for v in data["ways"] if v["tags"].get("highway") in C.WALKED and len(v["pts"]) > 1]))
+     w.face_tree, w.ground_tree, w.region_tree = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
+@@ -573,7 +574,8 @@ def afoot(w):
+     """The sixth stage: the subways, and the steps where a mapped path climbs a wall. Sets
+     flights: [(outline, line, stations, heights)]."""
+     r, data, window, found = w.r, w.data, w.window, w.found
+-    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], lambda xy: open_floor(w, xy), window, w.lidar, w.unseen)
++    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], lambda xy: open_floor(w, xy), window, w.lidar, w.unseen,
++                             (shapely.union_all([g for g, _ in data["raised"]]), w.faces.brinks) if data.get("raised") else None)
+     r.unwalked += left
+     down = {v.id for p in r.walks for v in ([p] if p.steps else p.parts)}
+     drawn_ = {v for c in found for v in c.sources}
+diff --git a/pipeline/test_terrain3_raised.py b/pipeline/test_terrain3_raised.py
+new file mode 100644
+index 0000000..fadef4c
+--- /dev/null
++++ b/pipeline/test_terrain3_raised.py
+@@ -0,0 +1,121 @@
++"""A roof one stands on beside lower open ground (`corridors.raised`): a wall on the surveyed
++line, both levels as flat as the survey has them. Places by hand; nothing here is a place in Prague."""
++import unittest
++
++import numpy as np
++import shapely
++
++import test_terrain3_build as T
++from terrain3 import corridors as C
++from terrain3.build import Work, evidence, plan, solve_window
++from terrain3.faces import Faces
++from terrain3.oracle import Mesh
++
++BOX = T.BOX
++LOW, HIGH = 200.0, 206.0
++
++
++def square(high=lambda y: HIGH, ways=(), lidar=None, areas=(), lines=(), filed=True):
++    """A pavement on the ground west of x = 50 and a square on the roof of a hall east of it, its
++    edges surveyed at `high(y)`. LiDAR has 215 over the hall (people, masts, a canopy): never read.
++    `filed`: the edge at x = 50 is among the lines on the ground's level too, at its top."""
++    z = lidar or (lambda x, y: np.where(x < 50, LOW, 215.0))
++    edge = lambda level: ("transport edge", "2", level, (50, 0, 50, 100, high(0), high(100)))
++    return T.town(z, list(ways), [("building", 0, [(50, 0), (100, 0), (100, 100), (50, 100)]), ("pavement", 1, [(50, 0), (100, 0), (100, 100), (50, 100)]),
++                                  ("pavement", 0, [(30, 0), (50, 0), (50, 100), (30, 100)]), *areas],
++                  [edge(1), *([edge(0)] if filed else []), ("transport edge", "2", 1, (100, 0, 100, 100, high(0), high(100))),
++                   ("transport edge", "2", 1, (50, 0, 100, 0, high(0))), ("transport edge", "2", 1, (50, 100, 100, 100, high(100))), *lines])
++
++
++def faces(data):
++    w = Work(data, BOX)
++    evidence(w)
++    plan(w)
++    return w.faces
++
++
++def floors(r, points):
++    m = Mesh(np.array(r.mesh.t), list(r.mesh.owner))
++    return np.array([m.heights(x + 0.013, y + 0.017)[0][0] for x, y in points])
++
++
++GRID = lambda x0, x1, y0=15, y1=85: [(x, y) for x in np.arange(x0, x1, 3.0) for y in np.arange(y0, y1, 9.0)]
++
++
++class Raised(unittest.TestCase):
++    def test_a_flat_square_on_a_roof_beside_flat_lower_ground_is_two_flats_and_a_wall(self):
++        for filed in (True, False):
++            data = square(filed=filed)
++            r = solve_window(data, BOX, T.quiet)
++            self.assertLess(np.abs(floors(r, GRID(31, 49.8)) - LOW).max(), 0.1, filed)
++            self.assertLess(np.abs(floors(r, GRID(50.3, 88)) - HIGH).max(), 0.1, filed)
++            wall = faces(data).walls
++            self.assertGreater(wall.intersection(shapely.box(49.9, 12, 50.1, 88)).length, 75, filed)
++
++    def test_so_with_a_street_on_the_roof(self):
++        for tags in ({"highway": "service", "layer": "1"}, {"highway": "service", "layer": "1", "bridge": "yes"}):
++            data = square(ways=[("top", tags, [(70, 0), (70, 100)])], lidar=lambda x, y: np.where(x < 50, LOW, HIGH), areas=[("road", 1, [(66, 0), (74, 0), (74, 100), (66, 100)])],
++                          lines=[("transport edge", "1", 1, (x, 0, x, 100, HIGH)) for x in (66, 74)])
++            r = solve_window(data, BOX, T.quiet)
++            self.assertLess(np.abs(floors(r, GRID(31, 49.8)) - LOW).max(), 0.1, tags)
++            self.assertLess(np.abs(floors(r, GRID(50.3, 88)) - HIGH).max(), 0.2, tags)
++
++    def test_a_ramp_that_joins_the_two_stays_a_slope(self):
++        """An open ramp up to the roof's edge, read by LiDAR: no step where it arrives, and a
++        wall on each side of where it does."""
++        slope = lambda x: LOW + (HIGH - LOW) * np.clip((x - 20) / 30, 0, 1)
++        data = square(lidar=lambda x, y: np.where(x >= 50, 215.0, np.where(np.abs(y - 50) < 8, slope(x), LOW)),
++                      areas=[("road", 0, [(20, 42), (50, 42), (50, 58), (20, 58)])], lines=[("transport edge", "1", 0, (20, y, 50, y, LOW, HIGH)) for y in (42, 58)])
++        r = solve_window(data, BOX, T.quiet)
++        x = np.arange(24, 58, 0.5)
++        z = floors(r, [(v, 50) for v in x])
++        self.assertLess(np.abs(z - slope(x)).max(), 0.35)
++        self.assertLess(np.abs(np.diff(z)).max(), 0.3)
++        self.assertLess(np.abs(floors(r, [(49, 20), (49, 80)]) - LOW).max(), 0.1)
++        self.assertLess(np.abs(floors(r, [(51, 20), (51, 80)]) - HIGH).max(), 0.1)
++
++    def test_an_edge_at_the_grounds_height_is_no_wall(self):
++        """The roof of a hall under the street, as high as the street beside it; and a plain
++        building, with nothing on it one stands on, whatever height its outline has."""
++        near = shapely.box(49, 12, 51, 88)
++        self.assertLess(faces(square(high=lambda y: LOW + 0.1)).walls.intersection(near).length, 0.1)
++        for z in (LOW, HIGH):
++            plain = T.town(lambda x, y: np.where(x < 50, LOW, 215.0), [], [("building", 0, [(50, 0), (100, 0), (100, 100), (50, 100)]), ("pavement", 0, [(30, 0), (50, 0), (50, 100), (30, 100)])],
++                           [("building edge", None, 0, (50, 0, 50, 100, z))])
++            self.assertLess(faces(plain).walls.intersection(near).length, 0.1, z)
++
++    def test_a_roof_slopes_as_its_edges_do(self):
++        r = solve_window(square(high=lambda y: HIGH + 0.03 * y), BOX, T.quiet)
++        p = np.array(GRID(50.3, 88))
++        self.assertLess(np.abs(floors(r, p) - HIGH - 0.03 * p[:, 1]).max(), 0.12)
++        self.assertLess(np.abs(floors(r, GRID(31, 49.8)) - LOW).max(), 0.1)
++
++    def test_a_line_that_is_wrong_in_the_open_makes_no_wall(self):
++        """Metres off the ground on both sides, which LiDAR reads: the line is wrong."""
++        data = T.town(lambda x, y: np.full_like(x, LOW), [], [("pavement", 0, [(30, 0), (50, 0), (50, 100), (30, 100)])], [("transport edge", "2", 0, (50, 0, 50, 100, HIGH))])
++        self.assertTrue(faces(data).walls.is_empty)
++
++    def test_a_way_under_the_surface_at_the_grounds_level_keeps_the_ground_below(self):
++        """A street, or a covered path, through the building under the surface: what is on the
++        ground's level there is its floor. A subway (mapped below ground) has a floor of its own."""
++        cases = (({"highway": "service", "tunnel": "building_passage"}, False), ({"highway": "footway", "covered": "yes"}, False),
++                 ({"highway": "footway", "covered": "yes", "layer": "-1"}, True))
++        for tags, there in cases:
++            data = square(ways=[("through", tags, [(0, 50), (100, 50)])])
++            on = [g for g, _ in C.raised(data)]
++            self.assertEqual(any(g.contains(shapely.Point(70, 50)) for g in on), there, tags)
++            self.assertTrue(any(g.contains(shapely.Point(70, 20)) for g in on), tags)
++
++    def test_an_arcade_under_the_edge_has_the_square_over_it_and_its_own_floor(self):
++        """The survey has the arcade's pavement on the ground under the square, the map a covered
++        path below ground in it, with a way out to the paving in front."""
++        data = square(ways=[("arcade", {"highway": "footway", "covered": "yes", "layer": "-1"}, [(52, 20), (52, 50), (52, 80)]), ("out", {"highway": "footway"}, [(52, 50), (40, 50)])],
++                      areas=[("pavement", 0, [(50, 0), (54, 0), (54, 100), (50, 100)])])
++        r = solve_window(data, BOX, T.quiet)
++        self.assertLess(np.abs(floors(r, [(52, y) for y in range(20, 80, 5)]) - HIGH).max(), 0.1)
++        walk = [q for p in r.walks for q in p.parts if q.id == "OSM/arcade"]
++        self.assertLess(np.abs(walk[0].z - LOW).max(), 0.2)
++
++
++if __name__ == "__main__":
++    unittest.main()

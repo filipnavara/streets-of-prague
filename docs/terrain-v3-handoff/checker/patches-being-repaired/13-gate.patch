@@ -1,0 +1,155 @@
+diff --git a/docs/terrain-v3-city.md b/docs/terrain-v3-city.md
+index 675069651..b97fc63be 100644
+--- a/docs/terrain-v3-city.md
++++ b/docs/terrain-v3-city.md
+@@ -465,7 +465,7 @@ As built (26 December 2026), these rules are more exact than the list above:
+ - (b) and (g) take a reference, the one-go shell: the block's mesh made in one piece and cut into tiles. A floor on one side only passes if walls close it and the reference has the same. (g) fails on a wall that the reference lacks. Without a reference, any one-sided floor and any artificial wall fails. Neither rule sees two tiles that agree with each other but not with the reference: comparing the triangles does.
+ - (e) fails over 0.10 m per m within 10 m of an edge. That limit is frozen.
+ 
+-`terrain3_compare/measures.py` measures a run's kept full solves tile by tile: open land over 1 m off LiDAR, and pairs of levels in one patch. It leaves out land under a floor or roof of the solve itself, where LiDAR has the deck. `terrain3_compare/gate.py BEFORE AFTER --rule same` then judges one run against another: strata and regions, new and gone clusters by name, land, route status in metres, photo mesh and folds. Land that is newly over 1 m off, or over 1 m worse, needs a name from 4 m2 on even where its tile gains nothing in all; land that loses every floor always does. `--rule grid --second F2` is the rule for a run that moves the solver's grid. A part that was not run leaves the verdict open; it never passes, also where neither run has it. What the build tells of a route (`fallback`, `blind`, solid under a deck) is a label, not a measured fault: it is matched within its tile and listed under its own heading. An old fault without a measure (no floor at all) does not excuse a new measured one beside it. What is new in a tile that two sets share is named once. A new stretch that fell back over 5 m from the old ones is named even where its route had a label in that tile, and a run told of whole routes is refused against one told of stretches (`verify_scope.py` refuses it too). So is a stretch that grew by over 0.1 m onto ground over 1 m from the old one; a stretch that ended elsewhere does not pay for it.
++`terrain3_compare/measures.py` measures a run's kept full solves tile by tile: open land over 1 m off LiDAR, and pairs of levels in one patch. It leaves out land under a floor or roof of the solve itself, where LiDAR has the deck. `terrain3_compare/gate.py BEFORE AFTER --rule same` then judges one run against another: strata and regions, new and gone clusters by name, land, route status in metres, photo mesh and folds. Land that is newly over 1 m off, or over 1 m worse, needs a name from 4 m2 on even where its tile gains nothing in all; land that loses every floor always does. `--rule grid --second F2` is the rule for a run that moves the solver's grid. A part that was not run leaves the verdict open; it never passes, also where neither run has it. What the build tells of a route (`fallback`, `blind`, solid under a deck) is a label, not a measured fault: it is matched within its tile and listed under its own heading. An old fault without a measure (no floor at all) does not excuse a new measured one beside it. What is new in a tile that two sets share is named once. A new stretch that fell back over 5 m from the old ones is named even where its route had a label in that tile, and a run told of whole routes is refused against one told of stretches (`verify_scope.py` refuses it too). So is a stretch that grew by over 0.1 m onto ground over 1 m from the old one; a stretch that ended elsewhere does not pay for it. Every report says which checker made it (`"checker"`: a hash of `expect.py`, `oracle.py`, `verdict.py`, `sources.py` and `area.py`, whatever their line ends); the gate refuses runs of two checkers, a run judged by several, and one that does not say. After a change of the checker the reference is judged again from its kept solves, without solving: `python -m terrain3_compare.measures SOLVES OUT --reports FOLDER`. (`verify_scope.py` is there to compare two checkers, and does not refuse them.) A walk two storeys down or more is not drawn: it is the label `absent`, told once in each tile with its metres, and counted.
+ 
+ The rule is always said on the command line. `--rule same` is for a change that is to move nothing, beside the landing gate that asks for equal meshes byte by byte. `--rule floors --nearer NEARER.json` is for a change that moves floors, and is the owner's decision of 27 December 2026. It has two parts. Track and streets are strict: every new or grown measured fault over 0.5 m, and every new or longer stretch that fell back, is fixed or accepted by name with a picture, and nothing gone pays for it. The decision gives no size for "grown": a fault that is over 0.05 m more off than its route was within 5 m fails until it is named, one that grew by less leaves the verdict open, and one that only moved within 5 m is listed. Footpaths and land are weighed by size: each must be nearer the photo mesh over more m² than it is further from it, and its area over 1 m off must not grow, off the photo mesh or, for open land, off LiDAR; every new footpath fault over 1 m is still named. Gains on a deck, a street or a track are never set against a loss on a footpath or land. What the decision does not speak of leaves the verdict open, with names: a deck, street or track that the photo mesh has over 0.5 m worse, a footpath's fault that grew, a platform edge's new or grown fault, other new labels, track or street newly not drawn or no longer told of at all, and moved tiles where no photo mesh is. `terrain3_compare/photo_nearer.py BEFORE AFTER NEARER.json` makes the areas. The top floors it reads are drawn by `photo_nearer.py draw SOLVES FLOORS`, which writes beside each tile's floors of which mesh they are; floors of another mesh than the run's report, or that do not say, are refused. An acceptance holds the size it was given for (`"size"`, under every rule): what is larger later is asked for again. The judge sees only the highest floor: tunnels, floors under a deck and most of what lies under a building's outline are told as "cannot be judged".
+ 
+diff --git a/pipeline/terrain3_compare/area.py b/pipeline/terrain3_compare/area.py
+index a7e66e418..c68df1d72 100644
+--- a/pipeline/terrain3_compare/area.py
++++ b/pipeline/terrain3_compare/area.py
+@@ -291,6 +291,7 @@ def report(data, output, r, judged, found, served=None):
+         "blind": {"corridors": len(told), "m": round(sum(b["inside"] for b in told), 1), "around": len(blind) - len(told)},
+         "routes": {k: dict(v) for k, v in sorted(routed.items())},
+         "features": features + blind + others,
++        "checker": checker(),  # (gate.py compares no two runs that were judged by different ones)
+         "problems": [[p.route, kind(p.route, streets), p.check, *[round(float(c), 2) for c in p.at[:3]], value(p), p.detail, p.mesh] for p in found],
+         "triangles": int(len(r.mesh.t)),
+         "area m2": round(box.area),
+@@ -347,6 +348,20 @@ def code_files():
+     return sorted(HERE.rglob("*.py")) + sorted(Path(__file__).resolve().parent.rglob("*.py"))
+ 
+ 
++# (What says that a floor is wrong, and how it is told: the heights a route should have and the ride on the
++# floors, with the survey verdict and the sorts of edge they read; the checks; the clusters and labels made of what is found.)
++CHECKER = (HERE / "expect.py", HERE / "oracle.py", HERE / "verdict.py", HERE / "sources.py", Path(__file__).resolve())
++
++
++@lru_cache(None)
++def checker(files=CHECKER):
++    """A name for the checker a report was made by: a hash of its code, whatever its line ends."""
++    h = hashlib.sha256()
++    for f in files:
++        h.update(Path(f).name.encode() + b"\0" + Path(f).read_bytes().replace(b"\r\n", b"\n") + b"\0")
++    return h.hexdigest()[:12]
++
++
+ def stamp(inputs):
+     """What a set of reports was run on: the commit, a hash of what isn't committed, the inputs'
+     hashes and a hash of the solver's and checker's code."""
+diff --git a/pipeline/terrain3_compare/gate.py b/pipeline/terrain3_compare/gate.py
+index 808fe2a05..151b08b17 100644
+--- a/pipeline/terrain3_compare/gate.py
++++ b/pipeline/terrain3_compare/gate.py
+@@ -356,6 +356,16 @@ def same_telling(before, after):
+         raise SystemExit("one run tells a fallback of the whole route and the other of the stretch that fell back: tell the older run again (solve and judge its tiles that have one)")
+ 
+ 
++def same_checker(*runs):
++    """Refuses runs that were judged by different checkers, one that was judged by several, and one whose
++    reports do not say: what is new or gone may then be the checker's, and not the solve's."""
++    by = {f"{n}, {r.name}": collections.Counter(rep.get("checker") for s in r.sets for rep in r.reports(s).values() if ran(rep)) for n, r in enumerate(runs, 1)}
++    if len({k for c in by.values() for k in c}) > 1 or any(None in c for c in by.values()):
++        said = "; ".join(f"run {n}: " + (", ".join(f"{k or 'does not say'} ({m} reports)" for k, m in sorted(c.items(), key=str)) or "none") for n, c in by.items())
++        raise SystemExit(f"the runs were not judged by one checker ({said}). Judge their kept solves again with today's, without solving again: "
++                         "python -m terrain3_compare.measures SOLVES OUT --reports FOLDER")
++
++
+ def compare_faults(before, after, limit=OVER, grew=OVER):
+     """{pairs, gone, new, named: [(fault, "new" or "grown", how far off)], small: [new, not to be named]}
+     (A measured fault where there was one without a measure is told as that: it may be the better of the two.)"""
+@@ -809,6 +819,7 @@ def tell_moved(v, before, after):
+ 
+ # ---------------------------------------------------------------- the three rules
+ def same(before, after, accepted=(), tell_folds=False):
++    same_checker(before, after)
+     v = Verdict(before.name, after.name, "same", accepted, after.sets)
+     for name, units in common(v, before, after, "reports"):
+         a, b = before.reports(name), after.reports(name)
+@@ -985,6 +996,7 @@ def floors(before, after, judged, accepted=(), at=None):
+     """The owner's rule in two parts. `judged`: photo_nearer.py's answer; `at`: where pictures are looked for."""
+     if judged["limits"] != N.LIMITS:
+         raise SystemExit("photo_nearer.py judged with other limits than it has now: run it again")
++    same_checker(before, after)
+     v = Verdict(before.name, after.name, "floors", accepted, after.sets, at)
+     for name, units in common(v, before, after, "reports"):
+         a, b = before.reports(name), after.reports(name)
+@@ -1012,6 +1024,7 @@ def groups_of(run, name, units):
+ 
+ 
+ def grid(before, f1, f2, accepted=()):
++    same_checker(before, f1, f2)
+     v = Verdict(before.name, f"{f1.name}, with {f2.name} for its noise", "grid", accepted, f1.sets)
+     for name, units in common(v, before, f1, "reports"):
+         if name == "squares":
+diff --git a/pipeline/test_terrain3_gate.py b/pipeline/test_terrain3_gate.py
+index 336f4a3ea..c12845fac 100644
+--- a/pipeline/test_terrain3_gate.py
++++ b/pipeline/test_terrain3_gate.py
+@@ -165,7 +165,7 @@ def report(stratum, problems=(), others=(), **more):
+             o["clusters"] = [{"checks": {o["status"]: 1}, "n": 1, "worst": None, "detail": "why", "at": o["at"]}]
+             count[o["kind"]] += 1
+         features.append(o)
+-    return {"stratum": stratum, "status": "faults" if count else "clean", "problems": list(problems), "features": features, "clusters": dict(count), "km": {}, **more}
++    return {"stratum": stratum, "status": "faults" if count else "clean", "problems": list(problems), "features": features, "clusters": dict(count), "km": {}, "checker": "one", **more}
+ 
+ 
+ FELL = {"route": "OSM/w1+OSM/w2", "status": "fallback", "inside": 40.0, "at": [5.0, 5.0]}
+@@ -224,6 +224,50 @@ class Runs(unittest.TestCase):
+         return next(i for i in v.items if i["item"] == item)["names"]
+ 
+ 
++class Checkers(Runs):
++    """What a run says is new must be the solve's, so both runs are judged by one checker."""
++
++    def refused(self, change, first=None):
++        for judge in (lambda a, b: G.same(a, b), lambda a, b: G.grid(a, b, b), lambda a, b: G.grid(a, a, b), lambda a, b: G.floors(a, b, {"limits": G.N.LIMITS})):
++            with self.assertRaises(SystemExit) as e:
++                judge(self.run_(first), self.run_(change))
++            self.assertIn("not judged by one checker", str(e.exception))
++        return str(e.exception)
++
++    def test_runs_of_two_checkers_are_refused(self):
++        said = self.refused(lambda r: [rep.update(checker="two") for reps in r["reports"].values() for rep in reps.values()])
++        self.assertIn("one (5 reports)", said)
++        self.assertIn("two (5 reports)", said)
++        self.assertIn("--reports", said)
++
++    def test_a_run_with_one_tile_judged_by_another_is_refused(self):
++        self.refused(lambda r: r["reports"]["census"]["2_1"].update(checker="two"))
++
++    def test_a_run_that_does_not_say_is_refused_even_beside_another(self):
++        old = lambda r: [rep.pop("checker") for reps in r["reports"].values() for rep in reps.values()]
++        self.assertIn("does not say", self.refused(None, old))
++        self.refused(old, old)
++
++    def test_a_tile_that_was_refused_has_no_checker_to_say(self):
++        change = lambda r: r["reports"]["census"].update({"2_1": {"stratum": "suburban", "status": "refused", "why": "x"}})
++        self.assertIsNone(G.same_checker(self.run_(), self.run_(change)))
++
++    def test_the_name_is_the_codes_and_not_its_line_ends(self):
++        f, g = self.at / "a" / "expect.py", self.at / "b" / "expect.py"
++        for p, text in ((f, b"x = 1\ny = 2\n"), (g, b"x = 1\r\ny = 2\r\n")):
++            p.parent.mkdir()
++            p.write_bytes(text)
++        self.assertEqual(G.area.checker((f,)), G.area.checker((g,)))
++        g.write_bytes(b"x = 1\ny = 3\n")
++        G.area.checker.cache_clear()
++        self.assertNotEqual(G.area.checker((f,)), G.area.checker((g,)))
++        self.assertEqual([p.name for p in G.area.CHECKER], ["expect.py", "oracle.py", "verdict.py", "sources.py", "area.py"])
++
++    def test_every_report_says_its_checker(self):
++        r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))))
++        self.assertEqual(G.area.report({"ways": [], "rails": []}, [[0, 0, 250, 250]], r, {"routes": {}}, [])["checker"], G.area.checker())
++
++
+ class Same(Runs):
+     def test_a_run_against_itself(self):
+         v, failed, open_ = self.same(None)

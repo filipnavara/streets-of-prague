@@ -1,0 +1,83 @@
+diff --git a/pipeline/terrain3/expect.py b/pipeline/terrain3/expect.py
+index fc34ffc6e..bd41ce572 100644
+--- a/pipeline/terrain3/expect.py
++++ b/pipeline/terrain3/expect.py
+@@ -48,6 +48,7 @@ WAIST = (1.17, 1.6)  # m: a train is no wider than twice the second up to the fi
+ EDGE_WALK = 1.2      # m from a platform's edge that it is walked along
+ ROOFED = 1.8         # m: a floor with another this far over it, or further, is under cover (a walk there, however low)
+ STEP_RISE, STAIR_SLOPE = 0.16, 0.5  # m a step; a flight's rise over its length where its steps are not counted
++TREADS = (0.24, 0.6)  # m: how deep a step may be, landings shared out, for a count of steps to be believed
+ # The survey verdict as evidence (Terrain V3 step 5, part 2): on open level-0 ground the
+ # survey wins over LiDAR where an in-scope edge is attributed to the point by the area holding it.
+ ALONG = 1.5        # m along the street an edge may be from the point's cross-section
+@@ -137,12 +138,22 @@ def reached(data):
+     return got
+ 
+ 
++def counted(w):
++    """How many steps a flight has, or None: not counted, or not believably (a tread outside TREADS: two
++    flights counted as one; or a flight with long landings)."""
++    n = w["tags"].get("step_count", "")
++    return int(n) if n.isdigit() and int(n) and TREADS[0] <= shapely.LineString(w["pts"][:, :2]).length / int(n) <= TREADS[1] else None
++
++
+ def climb(w):
+     """How much higher a flight's end is than its start, by its steps; None if not said."""
+     t = w["tags"]
+     if t["highway"] != "steps" or t.get("incline") not in ("up", "down") or "~" in w["id"]:
+         return None
+-    up = int(t["step_count"]) * STEP_RISE if t.get("step_count", "").isdigit() else shapely.LineString(w["pts"][:, :2]).length * STAIR_SLOPE
++    # (A flight with few steps for its length has landings or a ramp, and climbs no more than they do, as a
++    # guess; a count of too many steps says nothing.)
++    n, slope = t.get("step_count", ""), shapely.LineString(w["pts"][:, :2]).length * STAIR_SLOPE
++    up = counted(w) * STEP_RISE if counted(w) else min(slope, int(n) * STEP_RISE) if n.isdigit() and int(n) else slope
+     return up if t["incline"] == "up" else -up
+ 
+ 
+@@ -736,9 +747,11 @@ def evidence(data, out):
+             # (Stairs climb by their steps, and a floor mapped on one level is level: only
+             # what is left over is shared out along the way.)
+             up = climb({"id": rid, "tags": tags, "pts": pts}) if mode == "way" else None
+-            stiff = 0.1 if up is not None else 0.05 if mode == "way" and tags.get("highway") in WALKS and "level" in tags and floors(tags)[0] == floors(tags)[1] < 0 else 1.0
++            # (One whose steps are not counted gives way before one whose are.)
++            told_ = mode == "way" and counted({"tags": tags, "pts": pts})
++            stiff = (0.1 if told_ else 0.5) if up is not None else 0.05 if mode == "way" and tags.get("highway") in WALKS and "level" in tags and floors(tags)[0] == floors(tags)[1] < 0 else 1.0
+             steps_ = mode == "way" and tags.get("highway") == "steps"
+-            doubt = (STEPS_DOUBT if tags.get("step_count", "").isdigit() else FLIGHT_DOUBT) * abs(up) / g.length if up is not None else STAIR_SLOPE if steps_ else LEVEL_DOUBT if stiff == 0.05 else GRADE_DOUBT
++            doubt = (STEPS_DOUBT if told_ else FLIGHT_DOUBT) * abs(up) / g.length if up is not None else STAIR_SLOPE if steps_ else LEVEL_DOUBT if stiff == 0.05 else GRADE_DOUBT
+             links += [(a, b, max(d * stiff, 0.02), (up or 0.0) * d / g.length, d * doubt) for a, b, d in zip(ids[:-1], ids[1:], np.diff(s)) if a != b]
+             if mode == "tram":
+                 tips += [(ids[0], p[0]), (ids[-1], p[-1])]
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index 2a4082819..43f3b7dd7 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -227,5 +227,28 @@ class UnderCover(unittest.TestCase):
+         self.assertTrue(of(found, "west", "evidence"))
+ 
+ 
++class Steps(unittest.TestCase):
++    """A count of steps says how high a flight climbs only where its steps could be walked."""
++
++    def flights(self, count, floor=196.0):
++        ways = [("hall", FLAT, [(30, 50), (70, 50)]), *((k, {**UP, "step_count": str(count)}, p) for k, p in (("west", [(30, 50), (22, 50)]), ("east", [(70, 50), (78, 50)]))), *OUT]
++        return judged(town(FLAT_GROUND, ways), GROUND_OUT, slab(30, 48, 70, 52, floor, owner="walk/subway"), slab(22, 48, 30, 52, 200.0, floor, "walk/west"), slab(70, 48, 78, 52, floor, 200.0, "walk/east"))
++
++    def test_a_count_that_no_tread_allows_condemns_nothing(self):
++        self.assertEqual(of(self.flights(60), "hall"), [])  # (treads of 0.13 m on 8 m)
++
++    def test_a_long_flight_with_landings_climbs_no_more_than_its_steps(self):
++        up = lambda n, m: expect.climb({"id": "OSM/w1", "tags": {**UP, "step_count": str(n)}, "pts": np.array([[0.0, 0], [m, 0]])})
++        self.assertAlmostEqual(up(35, 25.1), 35 * expect.STEP_RISE)   # (treads of 0.72 m, landings shared out)
++        self.assertAlmostEqual(up(3, 5.8), 3 * expect.STEP_RISE)
++        self.assertAlmostEqual(up(56, 9.3), 9.3 * expect.STAIR_SLOPE)  # (0.17 m: two flights counted as one)
++        self.assertAlmostEqual(up(25, 8.0), 25 * expect.STEP_RISE)
++
++    def test_a_count_that_can_be_is_held_to(self):
++        self.assertEqual(of(self.flights(25), "hall"), [])
++        self.assertTrue(of(self.flights(25, 197.8), "hall", "evidence"))
++        self.assertTrue(of(self.flights(25, 194.2), "hall", "evidence"))
++
++
+ if __name__ == "__main__":
+     unittest.main()

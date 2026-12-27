@@ -1,0 +1,2 @@
+from pathlib import Path; from edlib import ed
+ed(Path("pipeline/terrain3/ground.py"), ("        i, k = (np.array(v, int) for v in zip(*((i, k) for i, ks in enumerate(cKDTree(to).query_ball_point(rest, CARRY)) for k in ks))) if len(to) else ((), ())\n        if not len(i):\n            return\n", "        i, k = np.array([(i, k) for i, ks in enumerate(cKDTree(to).query_ball_point(rest, CARRY)) for k in ks], int).reshape(-1, 2).T\n"))

@@ -1,0 +1,77 @@
+diff --git a/pipeline/terrain3/expect.py b/pipeline/terrain3/expect.py
+index 33c27725b..12b3b75f5 100644
+--- a/pipeline/terrain3/expect.py
++++ b/pipeline/terrain3/expect.py
+@@ -31,6 +31,7 @@ LEVEL_DOUBT = 0.01   # a floor mapped on one level below
+ STEPS_DOUBT = 0.15   # ... of its climb: a flight whose steps are counted (a step is 0.14 to 0.18 m)
+ FLIGHT_DOUBT = 0.4   # ... of its climb: one whose steps are not (as the solver has it)
+ CROSSED = 1.0  # m from where two ways cross that a fault of one of them is there
++TRAM_LANE, SHUT = 2.0, {"no"}  # m from a tram's track that a street's middle is on it; and what a tag says where nobody may
+ MEETS = 2.0   # m along a way from where it meets another that a step in it is one between the two
+ JUMP = 0.35   # m: the most a floor may change between two points half a metre apart
+ RAMPED = 14.0  # m from where a street comes up to a platform's end: it may be lower
+@@ -1036,17 +1037,34 @@ def crossed(problems, ridden):
+     return out
+ 
+ 
++def trams_only(data):
++    """The mapped streets that only trams run on: no vehicle may, and a tram's track lies along it. They are
++    asked for a tram's room, not a lorry's."""
++    tracks = [shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("railway") == "tram"]
++    tracks = shapely.union_all(tracks + [shapely.LineString(r["pts"][:, :2]) for r in data["rails"] if r["mode"] == "tram" and len(r["pts"]) > 1]).buffer(TRAM_LANE)
++    out = set()
++    for w in data["ways"]:
++        t = w["tags"]
++        if t.get("highway") in ROADS and len(w["pts"]) > 1 and SHUT & {t.get("motor_vehicle", t.get("vehicle", t.get("access")))} and not any(t.get(k, "no") not in SHUT for k in ("bus", "psv", "goods", "hgv", "delivery", "emergency")):
++            g = shapely.LineString(w["pts"][:, :2])
++            if g.intersection(tracks).length > 0.9 * g.length:
++                out.add(w["id"])
++    return out
++
++
+ def judge(data, output, render, collision):
+     """oracle.check over every route of the evidence in the output boxes."""
+     out = shapely.union_all([shapely.box(*b) for b in output])
+     routes = evidence(data, out)
+     made, problems, notes, unknown, ridden = [], [], {}, set(), {}
+-    covered = {w["id"]: below(w["tags"]) for w in data["ways"]}
++    covered, railed = {w["id"]: below(w["tags"]) for w in data["ways"]}, trams_only(data)
+     tunnels = {i for i, k in covered.items() if k == "flat"} & {w["id"] for w in data["ways"] if w["tags"].get("tunnel", "no") not in ("no", "building_passage")}
+     # (Nothing taller than the signs on the only way there gets to a street.)
+     signs = data["tall"] if "tall" in data else {}
+     for rid, mode, line, z, _ in routes:
+         half, low, high, wheel, over, reach, source = VEHICLE[mode]
++        if mode == "road" and rid.split("#")[0] in railed:
++            half, low, high, source = *VEHICLE["tram"][:3], VEHICLE["tram"][6]
+         high = min(high, signs.get(rid.split("#")[0], high))
+         pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail", covered.get(rid.split("#")[0]))
+         if rid.split("#")[0] in tunnels and not any(t == UNTOLD for *_, t in bad):
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index 83a86e770..fc0e32efd 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -302,5 +302,24 @@ class Heights(unittest.TestCase):
+         self.assertEqual(self.label(types.SimpleNamespace(steps=False, parts=[types.SimpleNamespace(id="OSM/other")], id="p")), ["OSM/walk"])
+ 
+ 
++class Trams(unittest.TestCase):
++    """A way that only trams may use needs a tram's room (3.8 m), not a lorry's (4.2 m)."""
++
++    def room(self, over, tags, tram=True):
++        way = {"highway": "service", "tunnel": "yes", "layer": "-1", **tags}
++        ways = [("in", {"highway": "service"}, [(0, 50), (20, 50)]), ("w", way, [(20, 50), (80, 50)]), ("on", {"highway": "service"}, [(80, 50), (100, 50)]), *([("t", {"railway": "tram", "tunnel": "yes", "layer": "-1"}, [(20, 50.5), (80, 50.5)])] if tram else [])]
++        roof = [((a, c, b), o) for (a, b, c), o in slab(30, 40, 70, 60, 200.0 + over, owner="deck/road")]
++        return of(judged(town(FLAT_GROUND, ways), GROUND, roof, slab(30, 40, 70, 60, 201.0 + over, owner="road/up")), "w", "clearance")
++
++    def test_a_trams_own_way_is_asked_a_trams_room(self):
++        self.assertEqual(self.room(4.0, {"vehicle": "no"}), [])
++        self.assertTrue(self.room(3.6, {"vehicle": "no"}))
++
++    def test_any_other_way_is_asked_a_lorrys(self):
++        for tags in ({}, {"access": "private"}, {"vehicle": "no", "bus": "yes"}, {"vehicle": "private"}):
++            self.assertTrue(self.room(4.0, tags), tags)
++        self.assertTrue(self.room(4.0, {"vehicle": "no"}, tram=False))
++
++
+ if __name__ == "__main__":
+     unittest.main()

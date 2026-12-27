@@ -1,0 +1,91 @@
+diff --git a/pipeline/terrain3/expect.py b/pipeline/terrain3/expect.py
+index 0b8c7787a..4d828f26c 100644
+--- a/pipeline/terrain3/expect.py
++++ b/pipeline/terrain3/expect.py
+@@ -46,6 +46,7 @@ VEHICLE = {   # half width, low, high, wheels, running line over the floor, how
+ }
+ ROADS = {"primary", "secondary", "tertiary", "residential", "unclassified", "service", "living_street", "primary_link", "secondary_link", "tertiary_link"}
+ WALKS = {"footway", "path", "cycleway", "pedestrian", "corridor", "steps"}
++RAIL_STEP, RAIL_GRADE = 0.35, 0.045  # m, and a metre of the way: a surveyed track that climbs more between two of its points is misread
+ WAIST = (1.17, 1.6)  # m: a train is no wider than twice the second up to the first (GC, over the rail)
+ EDGE_WALK = 1.2      # m from a platform's edge that it is walked along
+ ROOFED = 1.8         # m: a floor with another this far over it, or further, is under cover (a walk there, however low)
+@@ -497,7 +498,8 @@ def evidence(data, out):
+ 
+     def of_rail(r):
+         """Between the track's own vertices, but for any the survey verdict sets aside (V7) or
+-        its neighbours outvote."""
++        its neighbours outvote: those within 1.2 m of its own heights about there, or, where its own heights
++        make a step no rail has (over RAIL_STEP and RAIL_GRADE of the way), whatever their height."""
+         own = r["pts"][np.isfinite(r["pts"][:, 2]) & kept_of(r, aside)]
+         if len(own) < 2:
+             # (A track the survey has no heights on: nothing says how high it is. The build
+@@ -505,10 +507,11 @@ def evidence(data, out):
+             return lambda p: (np.nan, 0.0)
+         line = shapely.LineString(own[:, :2])
+         keep = []
++        torn = bool((np.abs(np.diff(own[:, 2])) > RAIL_STEP + RAIL_GRADE * np.hypot(*np.diff(own[:, :2], axis=0).T)).any())
+         for k, p in enumerate(own):
+             around = own[np.argsort(np.hypot(*(own[:, :2] - p[:2]).T))[:5], 2]
+             d = np.hypot(*(rail[:, :2] - p[:2]).T)
+-            near = rail[(d < 14) & (np.abs(rail[:, 2] - np.median(around)) < 1.2), 2]
++            near = rail[(d < 14) & (torn | (np.abs(rail[:, 2] - np.median(around)) < 1.2)), 2]
+             keep.append(len(near) < 4 or abs(p[2] - np.median(near)) < 0.35)
+         if not any(keep):
+             return lambda p: (np.nan, 0.0)
+diff --git a/pipeline/test_terrain3_build.py b/pipeline/test_terrain3_build.py
+index ba38d134e..97acae917 100644
+--- a/pipeline/test_terrain3_build.py
++++ b/pipeline/test_terrain3_build.py
+@@ -137,15 +137,13 @@ class MadeUp(unittest.TestCase):
+         return data
+ 
+     def test_a_height_its_neighbours_and_the_ground_deny_is_replaced_and_told(self):
+-        """The solver still replaces the five by LiDAR (corridors.misread, until step 5 part 3).
+-        The checker no longer does (part 2): the survey verdict sets aside only the run's two
+-        ends, off their own axis and the axes beside it; the three between agree with their own
+-        axis and stay evidence, so the floor there is a told fault, on that track only."""
++        """The solver replaces the five by LiDAR (corridors.misread, until step 5 part 3). The checker
++        reads no LiDAR for it: the survey verdict sets aside the run's two ends, and the three between,
++        which agree with each other, are outvoted by the tracks beside them, for no rail climbs 4 m in
++        10 m. So the floor, at the height of those tracks, is no fault."""
+         data = self.yard(-4.0)
+         r = solve_window(data, BOX, quiet)
+-        problems = judged(data, r, BOX)["problems"]
+-        self.assertEqual({(p.check, p.route) for p in problems}, {("evidence", "DI/45/0")})
+-        self.assertTrue(all(20 < p.at[0] < 80 for p in problems))
++        self.assertEqual(judged(data, r, BOX)["problems"], [])
+         self.assertEqual(len(r.misread), 5)
+         self.assertLess(np.abs(running(r, "DI/45/0", [60, 80, 100]) - 200).max(), 0.02)
+ 
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index d78e71deb..69444ea4f 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -388,5 +388,26 @@ class Trams(unittest.TestCase):
+         self.assertTrue(self.room(4.0, {"vehicle": "no"}, tram=False))
+ 
+ 
++class Records(unittest.TestCase):
++    """A track's own record that no rail could follow is read by the tracks beside it."""
++
++    def height(self, own, beside=200.0):
++        rails = [{"id": "DI/a/0", "mode": "rail", "pts": own}] + [{"id": f"DI/{y}/0", "mode": "rail", "pts": line(0, y, 100, y, beside)} for y in (45, 55)]
++        data = town(FLAT_GROUND, [], rails=rails)
++        z = {r[0]: r[3] for r in expect.evidence(data, shapely.box(*BOX[0]))}["DI/a/0"]
++        return [round(z(np.array([x, 50.0]))[0], 2) for x in (20.0, 50.0, 80.0)]
++
++    def test_a_record_that_steps_five_metres_is_outvoted(self):
++        own = line(0, 50, 100, 50, 200.0)
++        own[4:, 2] = 205.0
++        self.assertEqual(self.height(own), [200.0, 200.0, 200.0])
++
++    def test_a_track_steadily_higher_than_its_neighbours_keeps_its_height(self):
++        self.assertEqual(self.height(line(0, 50, 100, 50, 205.0)), [205.0, 205.0, 205.0])
++
++    def test_one_that_climbs_as_rails_do_keeps_its_height(self):
++        self.assertEqual(self.height(line(0, 50, 100, 50, 202.0, 205.0)), [202.6, 203.5, 204.4])
++
++
+ if __name__ == "__main__":
+     unittest.main()

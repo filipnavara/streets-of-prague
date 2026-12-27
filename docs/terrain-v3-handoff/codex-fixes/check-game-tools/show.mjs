@@ -1,0 +1,1 @@
+import fs from 'fs';for(const p of process.argv.slice(2)){console.log('==',p.split('/').pop());const a=JSON.parse(fs.readFileSync(p));for(const k in a)a[k].forEach?.(r=>console.log(JSON.stringify(r)));}

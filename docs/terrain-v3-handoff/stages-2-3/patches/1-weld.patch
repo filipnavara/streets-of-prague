@@ -1,0 +1,367 @@
+diff --git a/pipeline/terrain3/build.py b/pipeline/terrain3/build.py
+index 0827247fc..ad0c60202 100644
+--- a/pipeline/terrain3/build.py
++++ b/pipeline/terrain3/build.py
+@@ -72,12 +72,13 @@ def dense(p, step=5.0):
+     return np.array(out)
+ 
+ 
+-def solve_window(data, output, log=print, transport_only=False, fixed=None, past=PAST):
++def solve_window(data, output, log=print, transport_only=False, fixed=None, past=PAST, weld=False):
+     """`fixed`: transport decided by tiles solved before (terrain3/spikes/pinned.py): its
+     `shifts(corridor, SHAPE)` puts each strip's knots on global stations and its
+     `values(found, strips)` gives {unknown: value} that `fit.solve` eliminates.
+-    `past`: metres past the output that Faces and the land reach (`Work`)."""
+-    w = Work(data, output, past, fixed)
++    `past`: metres past the output that Faces and the land reach (`Work`). `weld`: no slivers
++    (`Work`); off, nothing changes."""
++    w = Work(data, output, past, fixed, weld)
+     evidence(w)
+     plan(w)
+     transport(w)
+diff --git a/pipeline/terrain3/evidence.py b/pipeline/terrain3/evidence.py
+index 08447bc67..220ed18a7 100644
+--- a/pipeline/terrain3/evidence.py
++++ b/pipeline/terrain3/evidence.py
+@@ -29,12 +29,14 @@ class Work:
+     given to the routes' surfaces, and the land. `near`: BEYOND round that: the corridors that
+     count. (`near` grows with `past`: a corridor in the window that `near` left out would have
+     no surface there.) The records must go on past `near`. `r`: the Result so far, without what
+-    `shell` makes."""
++    `shell` makes. `weld`: no slivers: cells under `solid.WELD` wide go to the cell beside
++    them."""
+ 
+-    def __init__(self, data, output, past=PAST, fixed=None):
+-        self.data, self.past, self.fixed = data, past, fixed
++    def __init__(self, data, output, past=PAST, fixed=None, weld=False):
++        self.data, self.past, self.fixed, self.weld = data, past, fixed, bool(weld)
+         self.r, self.ms, self._t = Result(), {}, time.perf_counter()
+         self.r.ms = self.ms
++        self.r.weld = self.weld  # (a kept solve says how it was made)
+         self.out = shapely.union_all([shapely.box(*b) for b in output])
+         self.near = self.out.buffer(past + BEYOND)
+         self.window = self.near.buffer(-BEYOND)  # a little past the output, for its edges
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index 5aa337f39..b6003af5a 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -11,7 +11,7 @@ from .evidence import on_axis, refused, status
+ from .faces import LINES as FACE_LINES, STEP
+ from .ground import STEEP, Land
+ from .plan import CLEARANCE, SPARE, ahead, assumed, lie, on_platform, polygons_of, spans
+-from .solid import CRUST, HAIR, LANES, cells, compile_
++from .solid import CRUST, HAIR, LANES, WELD, cells, compile_, welded
+ from .sources import NO_EDGE
+ from .verdict import BLOCK, GROSSED, SPIKE
+ 
+@@ -702,9 +702,21 @@ def shell(w, out):
+     found, faces, regions, flights = w.found, w.faces, w.regions, w.flights
+     ground, decks, covered, beside, own = w.ground, w.decks, w.covered, w.beside, w.own
+     looks, paving, wells, lanes, piers = w.looks, w.paving, w.wells, w.lanes, r.piers
+-    made = cells(w.lines, out)
++
++    def surfaces(points):
++        """What each point lies in, of the streets, tracks, decks and what covers them."""
++        hit = [[] for _ in points]
++        for n, items in enumerate((ground, decks, covered)):
++            if items:
++                for a, b in shapely.STRtree([p for _, p in items]).query(points, predicate="within").T:
++                    hit[a].append((n, int(b)))
++        return [tuple(sorted(h)) for h in hit]
++    made = made_of = cells(w.lines, out)
++    if w.weld:
++        made, made_of = welded(made, WELD, surfaces)
+     tree = lambda items: (shapely.STRtree([p for _, p in items]), items)
+-    centre = [g.representative_point() for g in made]
++    # (A cell that takes in a sliver is decided where it was without: `made_of`.)
++    centre = [g.representative_point() for g in made_of]
+ 
+     def owners(items):
+         """Each cell's [(surface)] of those it lies in."""
+@@ -793,7 +805,8 @@ def shell(w, out):
+         if on_ground[k]:
+             s = on_ground[k][0]
+             # (Ballast far from any track carries none.)
+-            base, crust = lie(w, s, xy, int(patch[k])), CRUST if s.kind == "rail" and walk[k] >= 0 and clear_of_trains(k) else s.depth
++            middle = np.unique(np.round(shapely.get_coordinates(made_of[k]), 4), axis=0).mean(0) if made_of[k] is not made[k] else None
++            base, crust = lie(w, s, xy, int(patch[k]), middle), CRUST if s.kind == "rail" and walk[k] >= 0 and clear_of_trains(k) else s.depth
+             floor = (s.name, "ballast" if s.kind == "rail" else "asphalt", 0)
+         else:
+             s = None
+diff --git a/pipeline/terrain3/plan.py b/pipeline/terrain3/plan.py
+index c099c738c..9fc76f964 100644
+--- a/pipeline/terrain3/plan.py
++++ b/pipeline/terrain3/plan.py
+@@ -741,13 +741,14 @@ def ahead(w, s, xy, face):
+     return np.array([known[k] for k in keys]).T
+ 
+ 
+-def lie(w, s, xy, face):
++def lie(w, s, xy, face, middle=None):
+     """A street's surface in a patch. Its own height and lean hold for its lanes; paving
+-    further out lies as the ground there does."""
++    further out lies as the ground there does. `middle`: where the cell is, if not in the middle
++    of the points."""
+     z = s.at(xy)
+     if s.kind == "rail" or face < 0:
+         return z
+-    middle = xy.mean(0)
++    middle = xy.mean(0) if middle is None else middle
+     far, there = ahead(w, s, xy, face)
+     seen = np.nan
+     if w.two[id(s)] or np.ptp(z) > CLIFF:
+diff --git a/pipeline/terrain3/solid.py b/pipeline/terrain3/solid.py
+index c37a5fe78..687aad0b6 100644
+--- a/pipeline/terrain3/solid.py
++++ b/pipeline/terrain3/solid.py
+@@ -18,6 +18,7 @@ from .fit import basis
+ LANES = 4.0     # m from a street's line: up to here the paving is that street's, whatever LiDAR has
+ GRID = 2.5      # m: the most a surface runs without a vertex
+ SNAP = 0.01     # m: the plan's precision
++WELD = 0.02     # m: a cell narrower than this is a sliver: two lines meant as one, that the plan's precision left apart
+ HAIR = 0.3      # m: heights this far short of the room a street needs are taken for enough, and made so
+ CRUST = 0.5     # m: the least earth or slab over a covered route that carries nothing
+ KERB = 0.35     # m: a step on no surveyed line is drawn as a kerb below this rise, a wall from it
+@@ -253,6 +254,61 @@ class Surface:
+         return out
+ 
+ 
++def welded(cells_, weld=WELD, whose=None):
++    """The cells with every sliver (a cell nowhere as wide as `weld`) made part of the cell it has
++    the longest border with, of those in the same surfaces if there are any (`whose`: what each
++    of some points lies in: a track's last centimetre is not given to the land a metre below it);
++    and beside them the same cells without what they took in, for what is decided of a cell by
++    its middle: a centimetre more is no reason to be another street's. Slivers side by side go
++    together. Every other corner stays, so cells beside each other still share their corners. (A
++    step on one side of a sliver stands on its other side then, under `weld` m away. A sliver
++    with no neighbour stays.)"""
++    a = np.array(cells_, object)
++    thin = np.flatnonzero(shapely.area(a) <= weld / 2 * shapely.length(a))  # (true of every sliver; of few others)
++    thin = thin[shapely.is_empty(shapely.buffer(a[thin], -weld / 2))]
++    if not len(thin):
++        return cells_, cells_
++    slim = set(thin.tolist())
++    sides = lambda g: [(min(a, b), max(a, b)) for r in (g.exterior, *g.interiors) for q in [list(map(tuple, np.round(shapely.get_coordinates(r), 4).tolist()))] for a, b in zip(q[:-1], q[1:]) if a != b]
++    near = shapely.STRtree(cells_)
++    at = defaultdict(set)
++    for k in sorted({int(k) for i in thin for k in near.query(cells_[i], predicate="intersects")}):
++        for e in sides(cells_[k]):
++            at[e].add(k)
++    beside = {i: defaultdict(float) for i in slim}
++    for (a, b), who in at.items():
++        for i in who & slim:
++            for k in who - {i}:
++                beside[i][k] += float(np.hypot(b[0] - a[0], b[1] - a[1]))
++    kin = {}
++    if whose is not None:
++        ks = sorted({*beside, *(k for to in beside.values() for k in to)})
++        kin = dict(zip(ks, whose([cells_[k].representative_point() for k in ks])))
++    root = {}
++
++    def find(k):
++        while root.get(k, k) != k:
++            k = root[k]
++        return k
++    # (Its own surfaces' first, then the longest border; a group is joined to one cell that is no sliver, never to two.)
++    whole = lambda k: k not in slim
++    for _, _, i, k in sorted((kin.get(i) != kin.get(k), -m, i, k) for i, to in beside.items() for k, m in to.items()):
++        a, b = find(i), find(k)
++        if a != b and not (whole(a) and whole(b)):
++            root[a if whole(b) else b] = b if whole(b) else a
++    groups = defaultdict(list)
++    for k in sorted({*root, *map(find, root)}):
++        groups[find(k)].append(k)
++    out, gone = list(cells_), set()
++    for keep, ks in groups.items():
++        g = shapely.coverage_union_all([cells_[k] for k in ks])
++        if g.geom_type == "Polygon":
++            out[keep] = g
++            gone |= set(ks) - {keep}
++    left = [k for k in range(len(out)) if k not in gone]
++    return [out[k] for k in left], [cells_[k] for k in left]
++
++
+ def cells(lines, window):
+     """The plan cut along lines and a grid: [polygon]."""
+     x0, y0, x1, y1 = window.bounds
+diff --git a/pipeline/test_terrain3_slivers.py b/pipeline/test_terrain3_slivers.py
+new file mode 100644
+index 000000000..8a0203648
+--- /dev/null
++++ b/pipeline/test_terrain3_slivers.py
+@@ -0,0 +1,175 @@
++"""No slivers in the plan (`solve_window`'s `weld`, solid.welded), and that with the switch off
++nothing changes.
++
++    .venv/bin/python -m unittest test_terrain3_slivers
++"""
++import collections
++import types
++import unittest
++from unittest import mock
++
++import numpy as np
++import shapely
++
++import test_terrain3_build as T
++from terrain3 import build as B, fill, plan
++from terrain3.solid import WELD, cells, welded
++from terrain3_compare.area import digest
++
++width = lambda g: 2 * shapely.maximum_inscribed_circle(g).length
++
++
++def corners_shared(cs):
++    """How often each side of the cells is one: 2 inside, 1 on the window's edge."""
++    n = collections.Counter()
++    for g in cs:
++        for r in (g.exterior, *g.interiors):
++            q = [tuple(p) for p in np.round(shapely.get_coordinates(r), 4).tolist()]
++            n.update((min(a, b), max(a, b)) for a, b in zip(q[:-1], q[1:]))
++    return n
++
++
++class Welded(unittest.TestCase):
++    WINDOW = shapely.box(0, 0, 10, 10)
++
++    def cut(self, *lines, weld=WELD):
++        cs = cells([shapely.LineString(l) for l in lines], self.WINDOW)
++        return welded(cs, weld)[0] if weld else cs
++
++    def test_two_lines_a_centimetre_apart_leave_no_sliver(self):
++        lines = [(3.3, 0), (3.3, 10)], [(3.31, 0), (3.31, 10)]
++        with_, without = self.cut(*lines), self.cut(*lines, weld=0.0)
++        self.assertLess(min(map(width, without)), WELD)
++        self.assertGreater(min(map(width, with_)), WELD)
++        self.assertEqual(len(without) - len(with_), 4)  # (one in each row of the grid)
++        self.assertAlmostEqual(sum(g.area for g in with_), 100, places=6)
++
++    def test_cells_beside_a_welded_one_still_share_its_corners(self):
++        """The slivers of a line that crosses another at a small angle, with a line across them all."""
++        cs = self.cut([(0, 4.0), (10, 4.03)], [(0, 4.01), (10, 4.01)], [(6.2, 0), (6.2, 10)])
++        n = corners_shared(cs)
++        rim = {e for e, k in n.items() if k == 1}
++        self.assertEqual(set(n.values()), {1, 2})
++        for a, b in rim:
++            self.assertTrue(a[0] == b[0] in (0, 10) or a[1] == b[1] in (0, 10), (a, b))
++
++    def test_a_strip_as_wide_as_the_bound_or_wider_stays(self):
++        for w in (0.02, 0.03, 0.05):
++            lines = [(3.3, 0), (3.3, 10)], [(3.3 + w, 0), (3.3 + w, 10)]
++            self.assertEqual(len(self.cut(*lines)), len(self.cut(*lines, weld=0.0)), w)
++
++    def test_it_goes_to_the_cell_it_has_the_longest_border_with(self):
++        long, short, thin = shapely.box(0, 0, 4, 2), shapely.Polygon([(0, 2.01), (2, 2.01), (2, 4), (0, 4)]), shapely.Polygon([(0, 2), (4, 2), (4, 2.01), (2, 2.01), (0, 2.01)])
++        for order in ((long, short, thin), (thin, short, long)):
++            got = welded(list(order))[0]
++            self.assertEqual(sorted(round(g.area, 4) for g in got), sorted([round(long.area + thin.area, 4), round(short.area, 4)]))
++
++    def test_but_to_one_in_the_same_surface_before_that(self):
++        """87_73: the last centimetre of a track's surface, longer beside the land than beside the track."""
++        track, land, thin = shapely.box(0, 0, 2, 2), shapely.box(0, 2.01, 4, 4), shapely.Polygon([(0, 2), (2, 2), (4, 2), (4, 2.01), (0, 2.01)])
++        whose = lambda points: [("track",) if p.y < 2.01 else () for p in points]
++        self.assertAlmostEqual(welded([track, land, thin])[0][1].area, land.area + thin.area, places=6)
++        self.assertAlmostEqual(welded([track, land, thin], whose=whose)[0][0].area, track.area + thin.area, places=6)
++
++    def test_slivers_side_by_side_go_to_one_cell_and_never_join_two(self):
++        a, s1, s2, b = shapely.box(0, 0, 2, 5), shapely.box(2, 0, 2.01, 5), shapely.box(2.01, 0, 2.02, 5), shapely.box(2.02, 0, 4, 5)
++        got = welded([a, s1, s2, b])[0]
++        self.assertEqual(len(got), 2)
++        self.assertAlmostEqual(sum(g.area for g in got), 20, places=6)
++        self.assertLess(max(g.area for g in got), 10.2)
++
++    def test_a_sliver_alone_stays(self):
++        self.assertEqual(len(welded([shapely.box(0, 0, 0.01, 5)])[0]), 1)
++        self.assertEqual(welded([]), ([], []))
++
++    def test_a_strip_under_the_bound_goes_though_wider_than_the_plans_precision(self):
++        a, b = shapely.box(0, 0, 2, 5), lambda w: shapely.box(2 + w, 0, 4, 5)
++        for w, n in ((0.012, 2), (0.018, 2), (0.021, 3)):
++            self.assertEqual(len(welded([a, shapely.box(2, 0, 2 + w, 5), b(w)])[0]), n, w)
++
++    def test_slivers_that_touch_a_cell_only_with_a_corner_between_them_are_not_one_part(self):
++        """What joined would be two parts stays as it was: a cell is one polygon."""
++        whole, near, off = shapely.box(0, 0, 2, 2), shapely.box(2, 0, 2.01, 2), shapely.box(5, 5, 5.01, 7)
++        with mock.patch.object(shapely, "coverage_union_all", lambda gs: shapely.union_all([*gs, off])):
++            self.assertEqual([g.geom_type for g in welded([whole, near])[0]], ["Polygon", "Polygon"])
++
++    def test_beside_each_cell_it_gives_the_cell_without_what_it_took_in(self):
++        a, thin, b = shapely.box(0, 0, 2, 5), shapely.box(2, 0, 2.01, 5), shapely.box(2.01, 0, 3, 4)
++        now, was = welded([a, thin, b])
++        self.assertEqual(len(now), 2)
++        self.assertIs(was[0], a)
++        self.assertGreater(now[0].area, a.area)
++        self.assertIs(was[1], b)
++        self.assertIs(now[1], b)
++
++
++def doubled():
++    """`avenue`, with a pavement and a green whose edges are a centimetre apart."""
++    data = T.avenue(lidar=200.0)
++    data["areas"].append({"kind": "green", "level": 0, "rings": [np.array([[20, 70.31], [80, 70.31], [80, 80], [20, 80], [20, 70.31]], float)]})
++    data["areas"].append({"kind": "pavement", "level": 0, "rings": [np.array([[20, 62], [80, 62], [80, 70.3], [20, 70.3], [20, 62]], float)]})
++    return data
++
++
++class Solve(unittest.TestCase):
++    def test_a_streets_last_centimetre_stays_its_own(self):
++        """`avenue`, 12 m wide, cut a centimetre inside its edge."""
++        data = doubled()
++        for y in (44.01, 55.99):
++            data["areas"].append({"kind": "green", "level": 0, "rings": [np.array([[0, y], [100, y], [100, 50], [0, 50], [0, y]], float)]})
++        r = B.solve_window(data, T.BOX, T.quiet, weld=True)
++        t, own = np.array(r.mesh.t), np.array(r.mesh.owner, object)
++        street = shapely.union_all(shapely.polygons(t[[o.startswith("road/") for o in own]][:, :, :2]))
++        self.assertAlmostEqual(street.intersection(shapely.box(12, 40, 88, 60)).area, 76 * 12, delta=0.02)
++
++    def test_a_cell_that_takes_in_a_sliver_is_decided_where_it_was(self):
++        """52_55: a corner more moved the middle of a street's cell, by which `lie` takes one street
++        of two, and the street went 1.1 m down; and its patch is that of its own middle too."""
++        data, seen = doubled(), {}
++        for y in (44.01, 55.99):
++            data["areas"].append({"kind": "green", "level": 0, "rings": [np.array([[0, y], [100, y], [100, 50], [0, 50], [0, y]], float)]})
++        lie = fill.lie
++        for weld in (False, True):
++            def told(w, s, xy, face, middle=None):
++                seen.setdefault(weld, set()).add((*np.round(xy.mean(0) if middle is None else middle, 6), face))
++                return lie(w, s, xy, face, middle)
++            with mock.patch.object(fill, "lie", told):
++                B.solve_window(data, T.BOX, T.quiet, weld=weld)
++        self.assertLess(len(seen[True]), len(seen[False]))
++        self.assertLessEqual(seen[True], seen[False])
++
++    def test_a_cells_surfaces_are_those_where_it_was(self):
++        """Told that a cell on the grass was one on the street before, it is the street's."""
++        at = lambda cs, x, y: next(k for k, g in enumerate(cs) if shapely.contains_xy(g, x, y))
++
++        def moved(cs, *_):
++            was = list(cs)
++            was[at(cs, 31.3, 64.4)] = cs[at(cs, 31.3, 51.4)]
++            return cs, was
++        owner = {}
++        for name, how in (("as it is", lambda cs, *_: (cs, cs)), ("moved", moved)):
++            with mock.patch.object(fill, "welded", how):
++                r = B.solve_window(T.avenue(lidar=200.0), T.BOX, T.quiet, weld=True)
++            t = np.array(r.mesh.t)
++            owner[name] = {o.split("/")[0] for o, g, l in zip(r.mesh.owner, shapely.polygons(t[:, :, :2]), r.mesh.level) if l is not None and shapely.contains_xy(g, 31.3, 64.4)}
++        self.assertEqual(owner, {"as it is": {"land"}, "moved": {"road"}})
++
++    def test_a_street_is_read_on_the_side_of_the_middle_it_is_given(self):
++        asked = []
++        s = types.SimpleNamespace(kind="road", at=lambda xy: np.full(len(xy), 200.0), on_side=lambda xy, middle, *a: asked.append(tuple(middle)) or np.full(len(xy), 200.0))
++        w = types.SimpleNamespace(two={id(s): True}, faces=types.SimpleNamespace(height=lambda face, p: np.full(len(p), 209.0)))
++        xy = np.array([[0.0, 0], [4, 0], [4, 2], [0, 2]])
++        with mock.patch.object(plan, "ahead", lambda w, s, xy, face: np.zeros((2, len(xy)))):
++            plan.lie(w, s, xy, 0), plan.lie(w, s, xy, 0, np.array([1.0, 1.5]))
++        self.assertEqual(asked, [(2.0, 1.0), (1.0, 1.5)])
++
++    def test_off_nothing_changes_and_on_no_sliver_is_left(self):
++        plain, off, on = B.solve_window(doubled(), T.BOX, T.quiet), B.solve_window(doubled(), T.BOX, T.quiet, weld=False), B.solve_window(doubled(), T.BOX, T.quiet, weld=True)
++        self.assertEqual(digest(plain), digest(off))
++        self.assertEqual((plain.weld, off.weld, on.weld), (False, False, True))
++        self.assertLess(min(map(width, plain.cells)), WELD)
++        self.assertGreaterEqual(min(map(width, on.cells)), WELD - 1e-6)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,8 @@
+const d=window.__drive,w=d.world;const r1=v=>Math.round(v*100)/100;if(!d.car){await t.go('staromak');await t.drive('hatch');}const c=d.car;const out=[];const seen=new Set();const {shelterGlass}=await import('/src/shelterGlass.ts');
+for(const ll of [[50.07496,14.43646],[50.07986,14.42339]]){await t.go(ll);for(let n=0;n<60;n++){await t.frames();await new Promise(r=>setTimeout(r,300)); if(![...w.loaded.values()].some(x=>x.base&&x.shown)) break;}
+ for(const [k,tl] of w.loaded){if(tl.base)continue;for(const b of tl.source.t.buildings){if(!b.shelter||seen.has(b.id))continue;seen.add(b.id);const x=b.rings[0].reduce((s,p)=>s+p[0],0)/b.rings[0].length,y=b.rings[0].reduce((s,p)=>s+p[1],0)/b.rings[0].length;
+  const cnt=()=>{let n=0,bl=0,firm=0,g=0;for(let i=-1;i<=1;i+=.25)for(let j=-1;j<=1;j+=.25){const c0=tl.grid.indexAt(x+i,y+j);if(c0<0||w.tileAt(x+i,y+j)!==tl)continue;n++;if(w.cellAt(x+i,y+j,0,w.terrainAt(x+i,y+j)))bl++;if(tl.solved?.firm.has(c0))firm++;if(tl.grid.cells[c0]===255)g++;}return [r1(bl/n),r1(firm/n),r1(g/n)];};
+  const before=cnt();let best=null;for(let a=0;a<24&&!best;a++){const h=a/24*2*Math.PI;let ok=true;for(let q=4;q<=12&&ok;q+=.5)for(const o of [-1,0,1])if(d.grid.at(x-Math.cos(h)*q-Math.sin(h)*o,y-Math.sin(h)*q+Math.cos(h)*o)!==0){ok=false;break;}if(ok)best=h+1e-9;}
+  if(best===null){out.push([k,b.id,!!tl.solved,'no run',before]);continue;}
+  c.x=x-Math.cos(best)*9;c.y=y-Math.sin(best)*9;c.h=best;c.level=0;c.gz=w.terrainAt(c.x,c.y);t.push(50);await t.wait(1.2,{});out.push([k,b.id,r1(x),r1(y),!!tl.solved,'broken',t.shelterBroken(x,y)||'?', before,'after',cnt(),'past',r1((c.x-x)*Math.cos(best)+(c.y-y)*Math.sin(best))]);c.vx=c.vy=0;}}}
+return JSON.stringify(out);

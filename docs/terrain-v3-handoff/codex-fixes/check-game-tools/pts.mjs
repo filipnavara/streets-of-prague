@@ -1,0 +1,2 @@
+import fs from 'fs';const a=JSON.parse(fs.readFileSync('$S/codex/check-game/s2.json'));const all=[...a.drive.out,...a.lane.out,...a.walk.out].map(r=>[r[1],r[2]]);
+fs.writeFileSync('$S/codex/check-game/n2.js',fs.readFileSync('$S/codex/check-game/wait.inc','utf8')+'const w=window.__drive.world;const P='+JSON.stringify(all)+';return JSON.stringify(P.map(([x,y])=>[Math.round(w.terrainAt(x,y)*100)/100,w.cellAt(x,y,0,w.terrainAt(x,y),false)]));');
