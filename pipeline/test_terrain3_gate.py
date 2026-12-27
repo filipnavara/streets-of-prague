@@ -192,7 +192,8 @@ def written(folder, run, ruler=M.RULER):
             put(folder / where[s] / f"{u}.json", {"unit": u, **r})
     for (s, u), off in run["off"].items():
         f = run["folds"][s, u]
-        put(folder / "measures" / s / f"{u}.json", {"unit": u, "ruler": ruler, "status": "refused" if (s, u) in run["refused"] else "ok", "box": BOX, "land": {}, "folds": {"pairs": len(f), "m": sum(x["m"] for x in f), "list": f}})
+        put(folder / "measures" / s / f"{u}.json", {"unit": u, "ruler": ruler, "status": "refused" if (s, u) in run["refused"] else "ok", "box": BOX, "land": {}, "folds": {"pairs": len(f), "m": sum(x["m"] for x in f), "list": f},
+                                                    **{k: v for k, v in run["reports"].get(s, {}).get(u, {}).items() if k == "mesh sha"}})
         np.savez(folder / "measures" / s / f"{u}.npz", what=run["what"][s, u].ravel(), off=off.ravel())
     for r, p in run["photo"].items():
         put(folder / "photo" / f"photo-v4-{r}.json", p)
@@ -249,7 +250,7 @@ class Same(Runs):
         self.assertIn("5.40 m, 20 points", self.names(v, "regions: new clusters over 0.5 m")[0])
         key = "regions/1_1 OSM/w21 evidence @1010.0,2010.0"
         self.assertTrue(self.names(v, "regions: new clusters over 0.5 m")[0].startswith(key))
-        ok, failed, _ = self.same(change, [{"key": key, "why": "the survey is right", "by": "the owner"}])
+        ok, failed, _ = self.same(change, [{"key": key, "why": "the survey is right", "by": "the owner", "size": [5.4, 20]}])
         self.assertEqual((ok.head["verdict"], failed), ("pass", []))
         self.assertIn("accepted: 1", ok.text())
 
@@ -288,7 +289,7 @@ class Same(Runs):
         v, failed, _ = self.same(dig)
         self.assertEqual(failed, ["regions: open land over 1 m off LiDAR"])
         self.assertEqual(self.names(v, "regions: open land over 1 m off LiDAR"), ["land regions/1_1 @1200.5,2100.5: 6 m2, up to -5.00 m off LiDAR; before: land within a metre"])
-        v, failed, _ = self.same(dig, [{"key": "land regions/1_1 @1200.5,2100.5", "why": "a pit", "by": "the owner"}])
+        v, failed, _ = self.same(dig, [{"key": "land regions/1_1 @1200.5,2100.5", "why": "a pit", "by": "the owner", "size": [6, 5.0]}])
         self.assertEqual(failed, [])
 
         def swap(n):  # (as many metres mended as spoilt: no gain, and named all the same but where it is small)
@@ -376,6 +377,33 @@ class Same(Runs):
         v, _, _ = self.same(None, [{"key": "regions: no stratum worse", "why": "y", "by": "me"}])
         self.assertIn("1 match nothing in this run", v.text())
 
+    def test_an_acceptance_holds_for_the_size_it_was_given(self):
+        change = lambda v: lambda r: r["reports"]["regions"].update({"1_1": report("R1", line("OSM/w21", "footpath", 1010, 2010, 20, v) + r["reports"]["regions"]["1_1"]["problems"][20:], [FELL])})
+        item = "regions: new clusters over 0.5 m"
+        e = {"key": "regions/1_1 OSM/w21 evidence @1010.0,2010.0", "why": "right", "by": "the owner"}
+        for size, now, want in (([0.6, 20], 0.6, []), ([0.6, 20], 0.65, []), ([0.6, 20], 0.66, [item]), ([0.6, 20], 7.0, [item]), ([0.6, 19], 0.6, [item]), (["none", 20], 0.6, [item])):
+            v, failed, _ = self.same(change(now), [{**e, "size": size}])
+            self.assertEqual(failed, want, (size, now))
+            self.assertEqual("larger now" in v.text(), bool(want))
+        for bad in ({}, {"size": 0.6}, {"size": [0.6]}, {"size": ["much", 20]}, {"size": [float("nan"), 20]}, {"size": [True, 20]}):
+            with self.assertRaisesRegex(SystemExit, r'without the size it has.*"size": \[0.6, 20\]'):
+                self.same(change(0.6), [{**e, **bad}])
+
+    def test_an_accepted_patch_of_land_grows_no_deeper_nor_wider(self):
+        deep = lambda n, z: lambda r: r["off"]["regions", "1_1"].__setitem__((50, slice(50, 50 + n)), z)
+        e = {"key": "land regions/1_1 @1050.5,2050.5", "why": "right", "by": "the owner", "size": [5, 3.0]}
+        for n, z, want in ((5, 3.0, []), (6, 3.0, 1), (5, 3.1, 1)):
+            self.assertEqual(self.same(deep(n, z), [e])[1], ["regions: open land over 1 m off LiDAR"] if want else [], (n, z))
+
+    def test_what_neither_run_has_is_open(self):
+        cut = lambda part, u: lambda r: r["reports"]["regions"].pop(u) if part == "reports" else [r[k].pop(("regions", u)) for k in ("off", "what", "folds")]
+        for part in ("reports", "measures"):
+            v = G.same(self.run_(cut(part, "2_1")), self.run_(cut(part, "2_1")))
+            self.assertEqual((v.head["verdict"], self.names(v, f"{part} of regions")), ("open", ["2_1"]))
+        no = lambda r: r["photo"].pop("R2")
+        v = G.same(self.run_(no), self.run_(no))
+        self.assertEqual([i["item"] for i in v.items if i["state"] == "open"], ["photo mesh, R2"])
+
     def test_a_report_whose_count_its_faults_do_not_make(self):
         r = base()["reports"]["census"]["1_1"]
         r["clusters"]["street"] += 1
@@ -445,7 +473,7 @@ class Grid(Runs):
         v, failed, _ = self.grid(big, self.add(1, 0.8, y=2023))
         self.assertEqual(failed, ["census: new clusters over 0.5 m in both"])
         key = "census/1_1 OSM/w100 evidence @1020.0,2020.0"
-        self.assertEqual(self.grid(big, big, [{"key": key, "why": "real", "by": "the owner"}])[1], [])
+        self.assertEqual(self.grid(big, big, [{"key": key, "why": "real", "by": "the owner", "size": [0.9, 3]}])[1], [])
         v, failed, _ = self.grid(big)
         self.assertEqual(failed, [])
         self.assertIn("over 0.5 m in r2 only: 1, noise".replace("r2", v.head["after"].split(",")[0]), v.text())
@@ -497,22 +525,22 @@ class CommandLine(Runs):
         r = base()
         r["reports"].pop("squares")
         b = written(self.at / "b", r)
-        self.assertEqual(self.call(a, a)[0], 0)
-        self.assertEqual(self.call(a, b)[0], 2)
-        code, said = self.call(a, b, "--sets", "census,regions", "--json", self.at / "v.json")
+        self.assertEqual(self.call(a, a, "--rule", "same")[0], 0)
+        self.assertEqual(self.call(a, b, "--rule", "same")[0], 2)
+        code, said = self.call(a, b, "--rule", "same", "--sets", "census,regions", "--json", self.at / "v.json")
         self.assertEqual((code, json.loads((self.at / "v.json").read_text(encoding="utf-8"))["verdict"]), (0, "pass"))
         self.assertIn("on census, regions", said)
         r["folds"]["census", "2_1"].append({"step": 19.0, "m": 40.0, "at": [1200.0, 2200.0]})
-        self.assertEqual(self.call(a, written(self.at / "c", r), "--sets", "census")[0], 1)
+        self.assertEqual(self.call(a, written(self.at / "c", r), "--rule", "same", "--sets", "census")[0], 1)
         self.assertEqual(self.call(a, a, "--rule", "grid", "--second", a, "--sets", "census,regions")[0], 0)
         with self.assertRaises(SystemExit):
-            self.call(a, b, "--sets", "squares")
+            self.call(a, b, "--rule", "same", "--sets", "squares")
 
     def test_a_run_told_by_a_file_and_a_block_of_its_own(self):
         a = written(self.at / "a", base())
         for n in "xy":
             (self.at / f"{n}.json").write_text(json.dumps({"name": n, "sets": {"block": {"reports": "a/regions/gate-regions/reports", "measures": "a/measures/regions", "units": ["2_1"]}}, "photo": "a/photo"}), encoding="utf-8")
-        code, said = self.call(self.at / "x.json", self.at / "y.json")
+        code, said = self.call(self.at / "x.json", self.at / "y.json", "--rule", "same")
         self.assertEqual(code, 0)
         self.assertIn("block: tiles solved: 1 -> 1 of 1", said)
 

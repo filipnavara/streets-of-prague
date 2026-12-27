@@ -146,7 +146,7 @@ class TwoSets(T.Runs):
 
     def test_accepted_once(self):
         keys = ["census/1_1 OSM/w20 evidence @1150.0,2020.0", "census/1_1 OSM/w77 fallback @5.0,5.0", "land census/1_1 @1200.5,2100.5"]
-        v, failed = self.both(self.worse, [{"key": k, "why": "right", "by": "the owner"} for k in keys])
+        v, failed = self.both(self.worse, [{"key": k, "why": "right", "by": "the owner", "size": z} for k, z in zip(keys, ([0.9, 3], ["none", 1], [6, 5.0]))])
         self.assertEqual({f.split(": ")[1] for f in failed}, {"no stratum worse", "route status, metres inside each tile"})
         self.assertNotIn("accepted names", [i["item"] for i in v.items])
 
