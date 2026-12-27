@@ -334,6 +334,25 @@ def polygons_of(g):
     return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-4]
 
 
+def over_under(both, ours, theirs):
+    """What two routes' ground share (`both`), by which is over which there: [(side, shape)],
+    side 1 where ours is over theirs by more than APART, -1 where theirs is over ours, 0 where
+    they are on one level. `ours`, `theirs`: heights at points. Every piece is judged on its
+    own (two routes can be side by side here and one over the other there); a piece too small
+    to judge goes with the largest. Where all pieces agree, `both` comes back as it is."""
+    def side(p):
+        at = np.array(p.representative_point().coords)
+        d = ours(at)[0] - theirs(at)[0]
+        return 0 if abs(d) <= APART else 1 if d > 0 else -1
+    pieces = polygons_of(both)
+    judged = {n: side(p) for n, p in enumerate(pieces) if p.area >= 0.05}
+    if len(set(judged.values())) < 2:
+        return [(next(iter(judged.values())) if judged else side(both), both)]
+    rest = judged[max(judged, key=lambda n: pieces[n].area)]
+    said = [judged.get(n, rest) for n in range(len(pieces))]
+    return [(s, shapely.union_all([p for p, q in zip(pieces, said) if q == s])) for s in (1, 0, -1) if s in said]
+
+
 def assumed(bare, out):
     """`Result.assumed`: the metres in `out` of each route the survey draws no surface for
     (`bare`: [(route, support, lines)])."""
@@ -565,24 +584,26 @@ def plan(w):
             both = shape.intersection(other)
             if both.area < 0.05:
                 continue
-            p = np.array(both.representative_point().coords)
-            zk, zq = rough(g, p)[0], rough(o, p)[0]
-            up, low = (k, q) if zk >= zq else (q, k)
-            if abs(zk - zq) > APART:
-                decks.append((ground[up][0], both))
-            else:
-                # Side by side on one level (a street along the edge of a railway's yard):
-                # each has what is nearer to it.
-                near_ = [(n, l) for n in (k, q) for i in here if group[i] == ground[n][0]
-                         for l in shapely.get_parts(found[i].line.intersection(both.buffer(MODES["road"]["sheet"]))) if l.geom_type == "LineString" and l.length > 0.5]
-                if len({n for n, _ in near_}) == 2:
-                    halves = voronoi(both, near_)
-                    for n, m in ((k, q), (q, k)):
-                        ground[n] = (ground[n][0], ground[n][1].difference(halves.get(m, shapely.Polygon())))
-                    shape = ground[k][1]
-                    continue
-            ground[up] = (ground[up][0], ground[up][1].difference(both))
-            shape = ground[k][1]
+            # (They can be on one level in one place and on two in another.)
+            for side, both in over_under(both, lambda p: rough(g, p), lambda p: rough(o, p)):
+                if side:
+                    up = k if side > 0 else q
+                    decks.append((ground[up][0], both))
+                else:
+                    p = np.array(both.representative_point().coords)
+                    up = k if rough(g, p)[0] >= rough(o, p)[0] else q
+                    # Side by side on one level (a street along the edge of a railway's yard):
+                    # each has what is nearer to it.
+                    near_ = [(n, l) for n in (k, q) for i in here if group[i] == ground[n][0]
+                             for l in shapely.get_parts(found[i].line.intersection(both.buffer(MODES["road"]["sheet"]))) if l.geom_type == "LineString" and l.length > 0.5]
+                    if len({n for n, _ in near_}) == 2:
+                        halves = voronoi(both, near_)
+                        for n, m in ((k, q), (q, k)):
+                            ground[n] = (ground[n][0], ground[n][1].difference(halves.get(m, shapely.Polygon())))
+                        shape = ground[k][1]
+                        continue
+                ground[up] = (ground[up][0], ground[up][1].difference(both))
+                shape = ground[k][1]
     covered, beside, own = [], [], []
     for g in names:
         for kind, into in (("covered", covered), ("ground", beside), ("ground", own)):

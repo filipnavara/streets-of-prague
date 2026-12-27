@@ -282,6 +282,84 @@ def ramp(lines=(), lower=()):
                 [("road", 0, BOXED(0, 20)), ("road", 0, BOXED(80, 100))], lines)
 
 
+class Overlaps(unittest.TestCase):
+    """What two routes' ground share, where one is over the other in one place and beside it in
+    another."""
+    def test_every_piece_is_judged_on_its_own(self):
+        from terrain3.plan import over_under
+        a, b, c, dust = shapely.box(0, 0, 40, 2), shapely.box(60, 0, 68, 12), shapely.box(80, 0, 84, 4), shapely.box(90, 0, 90.1, 0.1)
+        both = shapely.union_all([a, b, c, dust])
+        ours = lambda p: np.where(p[:, 0] < 50, 206.0, np.where(p[:, 0] < 70, 206.0, 200.0))
+        theirs = lambda p: np.where(p[:, 0] < 50, 206.4, np.where(p[:, 0] < 70, 200.0, 206.0))
+        got = dict(over_under(both, ours, theirs))
+        self.assertEqual({k: round(v.area, 2) for k, v in got.items()}, {0: 80.0, 1: 96.01, -1: 16.0})  # (the dust goes with the largest)
+        self.assertTrue(got[0].equals(a) and got[-1].equals(c))
+        self.assertAlmostEqual(shapely.union_all(list(got.values())).symmetric_difference(both).area, 0)
+
+    def test_pieces_that_agree_stay_the_one_shape_they_were(self):
+        from terrain3.plan import over_under
+        both = shapely.union_all([shapely.box(0, 0, 40, 2), shapely.box(60, 0, 68, 12), shapely.box(90, 0, 90.1, 0.1)])
+        for up, side in ((206.0, 1), (194.0, -1), (201.0, 0), (199.0, 0)):
+            got, = over_under(both, lambda p: np.full(len(p), up), lambda p: np.full(len(p), 200.0))
+            self.assertEqual(got[0], side)
+            self.assertIs(got[1], both)
+        # (And where every piece is too small to judge, all are judged at one point, as ever.)
+        dust = shapely.union_all([shapely.box(x, 0, x + 0.2, 0.2) for x in range(3)])
+        self.assertEqual([(s, g is dust) for s, g in over_under(dust, lambda p: np.full(len(p), 206.0), lambda p: np.full(len(p), 200.0))], [(1, True)])
+
+    TRACK = 206.0
+
+    def lapping(self, street=200.0):
+        """One street: beside a railway and as high from x = 150 on, then round a bend, down (or up) to
+        `street`, and across it at x = 40. The two outlines of the survey lap over each other at both
+        places, the longer lap where they are on one level."""
+        track = self.TRACK
+        path = [(200, 57), (150, 57), (130, 78), (60, 78), (40, 70), (40, 0)]
+        ax = shapely.LineString(path)
+        y, x = np.mgrid[0:121, 0:201].astype(float)
+        at = lambda px, py: np.interp(shapely.line_locate_point(ax, shapely.points(px, py)), [0, 50, 140, ax.length], [track, track, street, street])
+        z = np.full_like(x, track)
+        near = shapely.distance(ax, shapely.points(x, y)) < 5.5
+        z[near] = at(x[near], y[near])
+        z[(np.abs(y - 50) < 6) & (np.abs(x - 40) > 6)] = track  # (LiDAR has the ground under the bridge, not the bridge)
+        bend = [p for p in ax.buffer(4.5, cap_style="flat", join_style="mitre").exterior.coords[:-1]]
+        ring = lambda p: [np.array([*p, p[0]], float)]
+        return {"rails": [{"id": "DI/up/0", "mode": "rail", "pts": line(0, 50, 200, 50, track)}], "manifest": {}, "lines": [],
+                "lidar": {"x0": 0, "y0": 0, "z": z},
+                "ways": [{"id": "OSM/street", "tags": {"highway": "service"}, "pts": np.array(path, float)}, {"id": "OSM/up", "tags": {"railway": "rail"}, "pts": np.array([[0.0, 50], [200, 50]])}],
+                "areas": [{"kind": "rail", "level": 0, "id": "area/0", "rings": ring([(0, 44), (200, 44), (200, 56), (0, 56)])},
+                          {"kind": "road", "level": 0, "id": "area/1", "rings": ring(bend)}]}
+
+    BOX = [[10, 10, 190, 110]]
+
+    def test_a_railway_keeps_its_bridge_though_the_street_under_it_runs_beside_it_further_on(self):
+        data, track, street = self.lapping(), self.TRACK, 200.0
+        r = solve_window(data, self.BOX, quiet)
+        m = Mesh(r.mesh.t, r.mesh.owner)
+        tops = [max(h for h, _ in m.heights(x + 0.3, 50.3)) for x in (20, 40, 60, 170)]
+        self.assertLess(np.abs(np.array(tops) - (track - 0.2)).max(), 0.1, tops)
+        self.assertLess(abs(min(h for h, _ in m.heights(40.3, 50.3)) - street), 0.1)  # (and the street goes on below)
+        self.assertEqual([p for p in judged(data, r, self.BOX)["problems"] if p.check in ("support", "clearance", "order")], [])
+
+    def test_a_deck_lies_over_the_other_ground_only_where_it_is_over_it(self):
+        """Whichever of the two is the higher: it is the deck at the crossing alone, and beside
+        the railway each has the half nearer to it, with one level to it."""
+        from terrain3 import build as B
+        for street, over in ((200.0, "DI/up/0"), (212.0, "OSM/street")):
+            w = B.Work(self.lapping(street), self.BOX)
+            B.evidence(w), B.plan(w)
+            of = lambda name: [(w.found[g].id, p) for g, p in w.owned[name]]
+            (who, deck), = of("decks")
+            self.assertEqual((who, [round(v, 1) for v in deck.bounds]), (over, [35.5, 45.5, 44.5, 54.5]))
+            ground = dict(of("ground"))
+            self.assertLess(ground["DI/up/0"].intersection(ground["OSM/street"]).area, 0.01)
+            crossing, beside = shapely.box(35.5, 45.5, 44.5, 54.5), shapely.box(152, 52.5, 188, 54.5)
+            low = "OSM/street" if over == "DI/up/0" else "DI/up/0"
+            self.assertEqual([round(ground[k].intersection(crossing).area) for k in (over, low)], [0, 81])
+            self.assertAlmostEqual(sum(g.intersection(beside).area for g in ground.values()), beside.area, places=3)
+            self.assertGreater(min(g.intersection(beside).area for g in ground.values()), 0.3 * beside.area)
+
+
 class Hidden(unittest.TestCase):
     """What LiDAR can't see: tunnels, ramps and streets under decks."""
     def solved(self, data):
