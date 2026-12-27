@@ -1341,7 +1341,7 @@ class Routes(unittest.TestCase):
         """A depot's surveyed track partly in a hall is drawn straight across it as no fault,
         unless it is a fallback already (here, as trace.py makes one): then it stays one."""
         from unittest import mock
-        import terrain3.build as B
+        import terrain3.evidence as B  # (the stage that calls trace)
         from terrain3.corridors import fall
         y, x = np.mgrid[0:101, 0:101].astype(float)
         data = self.tram_bore(np.nan)

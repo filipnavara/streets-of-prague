@@ -208,10 +208,10 @@ def SafeFaces(data, lidar, window, over):
 def one(job):
     key, margin, chosen = job
     os.environ.setdefault("PYTHONHASHSEED", "0")
-    from terrain3 import build
+    from terrain3 import plan
     from terrain3.build import restrict, solve_window
     from terrain3.corridors import Unresolved
-    build.Faces, _Safe.dropped = SafeFaces, []
+    plan.Faces, _Safe.dropped = SafeFaces, []
     from terrain3.fit import Infeasible
     i, j = map(int, key.split("_"))
     tile = R.tile_box(i, j)

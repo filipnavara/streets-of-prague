@@ -16,6 +16,7 @@ import shapely
 import terrain3_reference as R
 from terrain3 import build as B
 from terrain3 import ground as G
+from terrain3 import plan as PL  # (the module that calls `build.nearest_of` and the rest: where `shadowed` puts its own)
 from terrain3.corridors import MODES, Corridor, Lidar
 from terrain3.solid import Profile, Surface
 
@@ -500,8 +501,8 @@ def shadowed(test):
         seen["nearest"] += 1
         return a
     with mock.patch.object(Surface, "on_side", on_side_), mock.patch.object(Surface, "_blended", blended_), \
-            mock.patch.object(B, "nearest_of", nearest_of_), mock.patch.object(B, "nearer_seen", nearer_seen_), mock.patch.object(G.Land, "_fit", fit_), \
-            mock.patch.object(B, "group_rough", group_rough_), mock.patch.object(B, "group_nearest", group_nearest_):
+            mock.patch.object(PL, "nearest_of", nearest_of_), mock.patch.object(PL, "nearer_seen", nearer_seen_), mock.patch.object(G.Land, "_fit", fit_), \
+            mock.patch.object(PL, "group_rough", group_rough_), mock.patch.object(PL, "group_nearest", group_nearest_):
         yield seen
 
 
