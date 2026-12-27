@@ -21,6 +21,7 @@ STAIRS = 0.6     # the steepest of a path: as stairs are
 STOREY = 3.5     # m
 STAIR = 0.3      # m: a step this high in a path is a flight of steps
 FLIGHT = 1.2     # m: half its width
+SQUEEZED = 5.0   # m: too little room at a place squeezes the routes of the surface this near it (the nearest at least), this far along them each way
 ALONG = 30.0     # m along a way under a deck, past the deck, in which its ends and joins give its height
 
 
@@ -651,7 +652,7 @@ def outlines(w):
     r.levels = levels  # (read only, as r.faces)
     w.lines, w.looks, w.paving, w.wells, w.lanes = lines, looks, top_paving, wells, lanes
     # (What each route is told as before any tile is shelled: `shell`.)
-    w.standing = [(c.status, c.why) for c in found]
+    w.standing = [(c.status, c.why, c.fell) for c in found]
 
 
 def twin(x):
@@ -661,19 +662,37 @@ def twin(x):
     return y
 
 
+def squeezed(conflicts, surfaces):
+    """Too little room over a route: drawn as it is, the room squeezed, and told, of the routes at
+    each place (`SQUEEZED`) and not of all that are joined into its surface."""
+    for name in dict.fromkeys(c["route"] for c in conflicts):
+        tight = [c for c in conflicts if c["route"] == name]
+        at = shapely.points([c["at"] for c in tight])
+        for s in surfaces:
+            if s.name != name:
+                continue
+            far = np.array([shapely.distance(m.c.line, at) for m in s.members])
+            for m, here in zip(s.members, far <= np.maximum(far.min(0), SQUEEZED)):
+                if here.any():
+                    mine = [tight[k] for k in np.flatnonzero(here)]
+                    worst = max(mine, key=lambda c: c["short"])
+                    C.fall(m.c, f"no room under {worst['under']}: {worst['short']} m short at {worst['at']}",
+                           [(q - SQUEEZED, q + SQUEEZED, tuple(c["at"])) for c, q in zip(mine, shapely.line_locate_point(m.c.line, at[here]).tolist())])
+
+
 def shell(w, out):
     """The last stage, for `out` (a polygon: all of w.out, or a tile of it): the window's Result
     with the mesh of `out`, and its conflicts, status, ledger and other metres counted in `out`.
     Nothing the stages before decided is changed, so it can be run for one tile after another, in
     any order, each as if it were the only one: `w` keeps its own Result and land as they were.
-    (One thing is shared: a corridor's own `status` and `why` are as the last shell left them.
+    (One thing is shared: a corridor's own `status`, `why` and `fell` are as the last shell left them.
     What a tile's routes are told as is its Result's `status`.)"""
     if not w.window.covers(out):
         raise ValueError(f"{out.bounds} is not inside the window that was planned ({w.window.bounds})")
     r = twin(w.r)
     r.ledger = dict(w.r.ledger)
     for c, told in zip(w.found, w.standing):
-        c.status, c.why = told
+        c.status, c.why, c.fell = told
     if out is not w.out:
         # (What the stages before told of the whole output, told of this part of it.)
         r.blind, r.assumed = refused(w.blind, out), assumed(w.bare, out)
@@ -861,13 +880,7 @@ def shell(w, out):
     r.mesh = compile_(made, stack, crest(w.data["lines"]))
     r.land, r.regions, r.cells = land, regions, made
     r.ground, r.decks, r.covered = ground, decks, covered
-    # Too little room over a route: drawn as it is, the room squeezed, and told.
-    for name in {c["route"] for c in r.conflicts}:
-        worst = max((c for c in r.conflicts if c["route"] == name), key=lambda c: c["short"])
-        for s in r.surfaces.values():
-            if s.name == name:
-                for m in s.members:
-                    C.fall(m.c, f"no room under {worst['under']}: {worst['short']} m short at {worst['at']}")
+    squeezed(r.conflicts, r.surfaces.values())
     r.status = status(found, w.blind, r.absent, out)
     for rid, v in r.status.items():
         for way in v["sources"] if v["status"] == "fallback" else ():

@@ -153,7 +153,7 @@ def grounded(c, s):
 
 def limits_of(found, strips, group, shapes, seen=None, fallback=None, cover=None):
     """[(weights, least, about)]: gradients, and the space each route needs under another.
-    `seen(xy)`: how high the ground is from above, or NaN. `fallback(corridor, why)`: a route
+    `seen(xy)`: how high the ground is from above, or NaN. `fallback(corridor, why, stretches)`: a route
     under another that is neither on its level nor a storey under it gets no room limit and
     is told so; without it, the window is refused. `cover` (`Cover`): under a route's cover
     what is seen from above tells nothing of it; the map does (the nearest street over it)."""
@@ -216,7 +216,7 @@ def limits_of(found, strips, group, shapes, seen=None, fallback=None, cover=None
                     why = f"{found[near[0]].id} is {rise:.1f} m over {low.id} at ({p[k][0]:.1f}, {p[k][1]:.1f}): neither one level nor two"
                     if fallback is None:
                         raise Unresolved(why)
-                    fallback(low, why.split(" at (")[0] + ": neither one level nor two, so no room limit under it")
+                    fallback(low, why.split(" at (")[0] + ": neither one level nor two, so no room limit under it", [(s[k] - 0.5, s[k] + 0.5, tuple(p[k].tolist()))])
                     continue
                 ups = [u[:4] for u in ups if abs(u[4] - near[4]) < SAME]
                 w = np.array([blend(np.array(u[3]), found[u[0]].need["sheet"] + 4) for u in ups], float)
@@ -663,8 +663,9 @@ def surfaces(w):
                     sb, tb, d = b.c.locate(a.c.at(s)) if len(s) else (s, s, s)
                     k = d < 1
                     if k.any() and np.abs(a.running(s[k]) - b.running(sb[k], tb[k])).max() > SAME:
-                        for c in (a.c, b.c):
-                            C.fall(c, f"{a.c.id} and {b.c.id} are one surface at two heights")
+                        k[k] = np.abs(a.running(s[k]) - b.running(sb[k], tb[k])) > SAME
+                        for c, at in ((a.c, s[k]), (b.c, sb[k])):
+                            C.fall(c, f"{a.c.id} and {b.c.id} are one surface at two heights", [(q - 1.0, q + 1.0, tuple(xy)) for q, xy in zip(at, a.c.at(s[k]).tolist())])
         first = max(who, key=lambda p: p.c.line.intersection(near).length)
         deck = any(p.c.bridges for p in who)
         name = f"{first.c.mode}/{first.c.sources[0].split('/')[1]}" + (f"@{first.c.id.split('@')[1]}" if "@" in first.c.id else "")

@@ -118,6 +118,7 @@ class Corridor:
     aside: str = ""                               # why it is out of the window's scope, said before it is solved (`routes`)
     grade: float = None                           # the steepest it may be, where not its mode's (`build.GRADE`)
     depth: float = None                           # from its surface to its underside, where not its mode's (`decked_walks`)
+    fell: list = field(default_factory=list)      # the stretches a fallback fell back on [(from, to, the place (x, y) or None)] (`fall`); none: from end to end
 
     @property
     def need(self):
@@ -163,11 +164,46 @@ def span(c, a, b):
     return (c.s >= a - 1e-6) & (c.s <= b + 1e-6)
 
 
-def fall(c, why):
-    """A corridor solved with a constraint it can't meet left out: drawn, and told as a fault.
+def fall(c, why, on=None):
+    """A corridor solved with a constraint it can't meet left out: drawn, and told as a fault, of the
+    stretches `on` that can't meet it ([(from, to)] or [(from, to, the place (x, y) it is told of)], m
+    along it), or from end to end where the constraint is the whole route's (None). A chain of axes, and
+    streets joined into one surface, go on for kilometres past the one place that fell back.
     (Service track too: "unsurveyed" is no fault only while it keeps its grade and its room.)"""
+    if not on or c.status == "fallback" and not c.fell:
+        c.fell = []
+    else:
+        c.fell = c.fell + [(min(max(float(a), 0.0), c.line.length), min(max(float(b), 0.0), c.line.length), at[0] if at else None) for a, b, *at in on]
     c.status = "fallback"
     c.why = why if not c.why else c.why if why in c.why else f"{c.why}; {why}"
+
+
+def stretches(c):
+    """What a fallback fell back on, those that run into each other as one: [(from, to, [their places])]."""
+    out = []
+    for a, b, at in sorted(c.fell, key=lambda f: f[:2]) or [(0.0, c.line.length, None)]:
+        if out and a <= out[-1][1] + 1e-6:
+            out[-1] = (out[-1][0], max(b, out[-1][1]), out[-1][2])
+        else:
+            out.append((a, b, []))
+        out[-1][2].extend([at] if at is not None else [])
+    return out
+
+
+def runs(c, mask):
+    """The stretches of a corridor whose stations are in a mask, half a station out each way: [(from, to)]."""
+    at, half = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(int))), c.line.length / max(len(c.s) - 1, 1) / 2
+    return [(c.s[a] - half, c.s[b - 1] + half) for a, b in zip(at[::2], at[1::2])]
+
+
+def carry(c, p, a):
+    """Tells `p`, the piece of corridor `c` from `a` m along it, a fallback only if `c` fell back on it."""
+    if c.status == "fallback" and c.fell:
+        end = a + p.line.length
+        p.fell = [(max(u - a, 0.0), min(v, end) - a, at) for u, v, at in c.fell if v > a + 1e-6 and u < end - 1e-6]
+        if not p.fell:
+            p.status, p.why = "", ""
+    return p
 
 
 class Lidar:
@@ -1153,7 +1189,7 @@ def observe(found, data, lidar, areas, match=None, cover=None):
         elif why == UNDER and yard_track(c, match) and not fell:
             # (Service track the survey has, partly in a hall or a covered yard: straight
             # across it, as service track the survey hasn't is fitted. Told, no fault.)
-            c.status = "unsurveyed"
+            c.status, c.fell = "unsurveyed", []
     decked_walks(found, data, lidar, areas, cover, [c for c in some if not c.unknown and all(c is not b for b in blind)], blind)
     found[:] = [o for o in found if all(o is not b for b in blind)]
     return blind
@@ -1541,6 +1577,7 @@ def piece(c, a, b, name, seen=None):
     """The stretch of corridor `c` from `a` to `b` m along it, as a corridor of its own named
     `name`, with what `c` has of it (its observations: `seen`, or `c.seen`)."""
     p = Corridor(name, c.mode, shapely.ops.substring(c.line, a, b), c.sources, c.tags, unknown=c.unknown, status=c.status, why=c.why)
+    carry(c, p, a)
     p.seen = [(o[0] - a, *o[1:]) for o in (c.seen if seen is None else seen) if a <= o[0] <= b]
     k = np.clip(np.round((p.s + a) / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)
     for name_ in ("on", "support", "traced", "blank", "bare"):
@@ -1561,6 +1598,8 @@ def mend(c, why, untold, own, some, blind, cover):
     Every height it takes is one `cover` lets it read (`Cover.rough`): none is LiDAR's under a
     roof; with none, the end, or the stretch, is unknown."""
     k = lambda s: np.clip(np.round(np.asarray(s, float) / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)
+    # (Told of what it has no height on; of all of it where that is the reason: too few heights, or out of scope.)
+    whole = why.startswith("too few heights") or bool(c.aside)
     if len(own) >= 2:
         if c.unknown:
             untold = untold | c.traced
@@ -1569,7 +1608,7 @@ def mend(c, why, untold, own, some, blind, cover):
         c.bare[untold] = False
         c.seen = [o for o in c.seen if not untold[k(o[0])] and not str(o[4]).startswith("DI/")] + own
         c.unknown = ""
-        fall(c, f"{why}: solved on its own surveyed heights")
+        fall(c, f"{why}: solved on its own surveyed heights", None if whole else runs(c, untold))
         return True
     if c.unknown:
         return False
@@ -1581,7 +1620,7 @@ def mend(c, why, untold, own, some, blind, cover):
         c.rough[untold] = np.interp(c.s[untold], c.s[off], known[off])
         c.bare[untold] = False
         c.seen += [(float(c.s[n]), 0.0, float(c.rough[n]), 0.3, "traced") for n in np.flatnonzero(untold)[::2]]
-        fall(c, f"{why}: straight between the heights it has off it")
+        fall(c, f"{why}: straight between the heights it has off it", None if whole else runs(c, untold))
     if len(c.seen) < min(4, 1 + c.line.length / 5):
         for e in (0.0, c.line.length):
             p = c.at(np.array([e]))
@@ -1939,6 +1978,7 @@ def cut(found, which):
         stops.append(c.line.length)
         for n, (a, b) in enumerate(zip(stops[:-1], stops[1:])):
             p = Corridor(f"{c.id}@{n}", c.mode, shapely.ops.substring(c.line, a, b), c.sources, c.tags, unknown=c.unknown, status=c.status, why=c.why)
+            carry(c, p, a)
             last = n == len(stops) - 2
             p.cuts = (*([0.0] if n else []), *([p.line.length] if not last else []))
             p.seen = [(o[0] - a, *o[1:]) for o in c.seen if a <= o[0] < b or last and o[0] == b]

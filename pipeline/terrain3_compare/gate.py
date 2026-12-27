@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+import shapely
 from scipy.ndimage import label
 from scipy.optimize import linear_sum_assignment
 from scipy.sparse import coo_matrix
@@ -66,6 +67,8 @@ JUDGED, TOLD = ("fallback", "not drawn"), ("blind", "unsurveyed", "solid under a
 FIGURES = (("p95 |d|", 3), ("over 0.5 m", 4))  # of the photo mesh's classes, with their decimals
 MOVED, EDGE = 0.05, 60.0  # m: a floor that moved; how near a tile's edge
 PLACED = ("under deck",)  # the one label that is told of a place, not of a route
+TOLD_TO = 0.1   # m: what a stretch may differ by where nothing changed (a report has its places to 0.01 m, its metres to this)
+ACROSS = 1.0    # m: two solves' axes of one route may lie this far apart, side by side, and are one stretch
 NUMBERS = re.compile(r"[-+]?\d+(?:\.\d+)?")
 
 
@@ -140,6 +143,7 @@ class Fault:
     ways: frozenset
     status: bool = False   # what the build tells of a route (fallback, blind, solid under a deck), not the checker
     note: str = ""
+    stretches: tuple = ()  # what of the route a fallback is told of: [coordinates]
     size: float = field(init=False)
 
     def __post_init__(self):
@@ -192,7 +196,8 @@ def faults_of(unit, rep):
         if f["status"] not in ("clean", "faults"):
             for c in f.get("clusters", []):
                 at = (c["at"] or [np.nan, np.nan])[:2]
-                out.append(Fault(unit, f["kind"], f["route"], tuple(sorted(c["checks"])), np.array([[*at, np.inf]], float), tuple(at), ways_of(f["route"]), True, c.get("detail", "")[:160]))
+                out.append(Fault(unit, f["kind"], f["route"], tuple(sorted(c["checks"])), np.array([[*at, np.inf]], float), tuple(at), ways_of(f["route"]), True, c.get("detail", "")[:160],
+                                 tuple(np.asarray(g, float)[:, :2] for g in f.get("stretches", ()))))
     counted = collections.Counter(f.kind for f in out)
     if any(counted[k] != rep["clusters"].get(k, 0) for k in area.KINDS):
         raise ValueError(f"{unit}: its report counts {rep['clusters']}, its faults make {dict(counted)}")
@@ -241,13 +246,36 @@ def matched(before, after):
     return pairs, gone, new
 
 
-def fresh(fault, before):
+def longer(fault, before, after):
+    """Whether a route fell back on more than it did in its tile: a stretch of the fault reaches a place over
+    NEAR from all that fell back before, or lies on new ground and is part of more metres than there were
+    where it runs into the old ones (within NEAR of each other: told in two, or as one, they are the same).
+    One that only slipped along by up to NEAR is the one it was. `before`, `after`: the labels of the route."""
+    whole = lambda fs: shapely.union_all([shapely.linestrings(g) for f in fs for g in f.stretches])
+    was, now = whole(before), whole(after)
+    around = shapely.get_parts(shapely.union_all([was, now]).buffer(NEAR / 2))
+    for g in map(shapely.linestrings, fault.stretches):
+        if g.difference(was.buffer(NEAR)).length > TOLD_TO:
+            return True
+        if g.difference(was.buffer(ACROSS, cap_style="flat")).length > TOLD_TO:
+            here = shapely.union_all([p for p in around if p.intersects(g)])
+            if now.intersection(here).length - was.intersection(here).length > TOLD_TO:
+                return True
+    return False
+
+
+def fresh(fault, before, after=()):
     """The most any point of a cluster is off where the run before had nothing like it on that
     route within NEAR, or None: nothing there, or a fault that has grown past OVER, or by more than OVER.
     A fault without a measure (no floor at all) says nothing of how far off the floor there was: what
-    has a measure is compared with what had one, and what has none with what had none."""
+    has a measure is compared with what had one, and what has none with what had none. (`after`: this
+    run's labels on the ways of those before, for a fallback told in several.)"""
     if fault.status:
-        return None if any(apart(b, fault) is not None for b in before) else fault.size
+        same = [b for b in before if apart(b, fault) is not None]
+        if not same or not fault.stretches:
+            return None if same else fault.size
+        # (A route has one label in a tile, however many places in it fell back: each is asked for.)
+        return fault.size if longer(fault, same, [fault] + [a for a in after if a is not fault and any(apart(b, a) is not None for b in same)]) else None
     old = [b.points for b in before if not b.status and b.route.split("#")[0] == fault.route.split("#")[0] and b.kind == fault.kind]
     old = np.vstack(old) if old else np.empty((0, 3))
     placed = old[~np.isnan(old[:, 0])]
@@ -286,19 +314,29 @@ def same_frame(before, after):
         raise SystemExit(f"{', '.join(sorted(far)[:5])}: the two runs tell places in different frames: write both in the map's metres")
 
 
+def same_telling(before, after):
+    """Refuses a run whose fallbacks are told of whole routes against one that tells the stretches."""
+    how = {bool(f.stretches) for f in [*before, *after] if f.checks == ("fallback",)}
+    if len(how) > 1:
+        raise SystemExit("one run tells a fallback of the whole route and the other of the stretch that fell back: tell the older run again (solve and judge its tiles that have one)")
+
+
 def compare_faults(before, after):
     """{pairs, gone, new, named: [(fault, "new" or "grown", how far off)], small: [new, not to be named]}
     (A measured fault where there was one without a measure is told as that: it may be the better of the two.)"""
     same_frame(before, after)
+    same_telling(before, after)
     pairs, gone, new = matched(before, after)
-    by = collections.defaultdict(list)
-    for f in before:
-        for w in f.ways:
-            by[w].append(f)
+    by, now = collections.defaultdict(list), collections.defaultdict(list)
+    for fs, of in ((before, by), ([f for f in after if f.stretches], now)):
+        for f in fs:
+            for w in f.ways:
+                of[w].append(f)
     named, small = [], []
     for f, what in [(f, "new") for f in new] + [(b, "grown") for _, b in pairs]:
         old = list({id(o): o for w in f.ways for o in by[w]}.values())
-        s = fresh(f, old)
+        too = list({id(o): o for b in old for w in b.ways for o in now[w]}.values()) if f.stretches else ()
+        s = fresh(f, old, too)
         if s is not None and s > OVER:
             named.append((f, what + (", without a measure before" if np.isfinite(s) and was_blank(f, old) else ""), s))
         elif what == "new":

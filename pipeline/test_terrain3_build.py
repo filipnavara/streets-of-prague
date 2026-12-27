@@ -928,7 +928,7 @@ class Routes(unittest.TestCase):
             strips = [Strip(c.id, c.line.length, *SHAPE[c.mode]) for c in found]
             place(strips)
             told = []
-            out, _ = limits_of(found, strips, [0, 1], [(1, shapely.box(0, 44, 100, 56))], fallback=lambda c, why: told.append((c.id, why)))
+            out, _ = limits_of(found, strips, [0, 1], [(1, shapely.box(0, 44, 100, 56))], fallback=lambda c, why, on: told.append((c.id, why)))
             under = [a for _, _, a in out if a.get("over")]
             return told, under
         told, under = case("ground")

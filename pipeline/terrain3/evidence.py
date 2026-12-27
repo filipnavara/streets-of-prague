@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 import shapely
+import shapely.ops
 
 from . import corridors as C
 from .corridors import SAME
@@ -184,17 +185,21 @@ def on_axis(c, ledger, text, match):
                 ledger[w] = text
 
 
+AT_EDGE = 1.0  # m: a place this near an area is in it (a place is told to the middle of a cell)
 WORST = ("blind", "fallback", "unsurveyed", "not drawn")  # what a route cut in two is told as: the worst of its pieces
 
 
 def status(found, blind, absent, out):
-    """{route: {status, mode, kind, why, sources, length, inside, at}} of every route not
+    """{route: {status, mode, kind, why, sources, length, inside, at, stretches}} of every route not
     solved as surveyed: "fallback" (drawn, a fault of its kind), "unsurveyed" (service track,
     drawn, no fault), "blind" (not drawn) and "not drawn" (service track in a tunnel, covered
     or in a building). A route cut in two is told once, as the worst of its pieces (WORST): a
-    fallback on any of them is a fallback. `absent`: {way: (why, what of it is not drawn)}."""
+    fallback on any of them is a fallback. `absent`: {way: (why, what of it is not drawn)}.
+    A fallback's metres are those of what it fell back on (`corridors.stretches`), and `stretches` has
+    what of that is in `out` (or all, where none is). A place in `out` is a fault of `out` though its
+    route's axis runs past the edge there: then the stretch counts as inside."""
     out_ = {}
-    drawn = {c.id.split("@")[0] for c in found}
+    drawn, fell = {c.id.split("@")[0] for c in found}, {}
     for c in [*found, *blind]:
         state = c.status if c.status == "not drawn" else "blind" if any(c is b for b in blind) else c.status
         if not state:
@@ -210,10 +215,25 @@ def status(found, blind, absent, out):
             v.setdefault("pieces", []).append(np.round(shapely.get_coordinates(c.line), 2).tolist())
         if WORST.index(state) < WORST.index(v["status"]):
             v["status"] = state
-        v["length"] = round(v["length"] + c.line.length, 1)
-        v["inside"] = round(v["inside"] + c.line.intersection(out).length, 1)
+        length, inside = c.line.length, c.line.intersection(out).length
+        if state == "fallback":
+            length, inside = 0.0, 0.0
+            for a, b, places in C.stretches(c):
+                g = shapely.ops.substring(c.line, a, b)
+                here = g.intersection(out)
+                if here.length < 0.05 and any(out.distance(shapely.Point(p)) < AT_EDGE for p in places):
+                    here = g
+                length, inside = length + g.length, inside + here.length
+                fell.setdefault(rid, ([], []))[0 if here.length >= 0.05 else 1].extend(q for q in shapely.get_parts(here if here.length >= 0.05 else g) if q.length > 0)
+        v["length"] = round(v["length"] + length, 1)
+        v["inside"] = round(v["inside"] + inside, 1)
         if why and why not in v["why"]:
             v["why"] += f"; {why}"
+    for rid, (here, past) in fell.items():
+        if out_[rid]["status"] == "fallback":
+            of = here or past
+            out_[rid]["stretches"] = [np.round(shapely.get_coordinates(g), 2).tolist() for g in of]
+            out_[rid]["at"] = [round(v, 1) for v in max(of, key=lambda g: g.length).interpolate(0.5, normalized=True).coords[0][:2]] if of else out_[rid]["at"]
     for v in out_.values():
         if len(v.get("pieces", ())) > 1:
             # (Not drawn in pieces: the metres of them all, not of the first.)

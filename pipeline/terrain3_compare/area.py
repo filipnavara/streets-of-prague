@@ -237,7 +237,7 @@ def report(data, output, r, judged, found, served=None):
     for rid, v in sorted(getattr(r, "status", {}).items()):
         if v["status"] == "blind":
             continue
-        f = {"route": rid, **{k: v[k] for k in ("kind", "mode", "status", "length", "inside", "why", "at")}}
+        f = {"route": rid, **{k: v[k] for k in ("kind", "mode", "status", "length", "inside", "why", "at")}, **({"stretches": v["stretches"]} if "stretches" in v else {})}
         if v["status"] == "fallback" and (v["inside"] or 0) > 0:
             f["clusters"] = [{"checks": {"fallback": 1}, "n": 1, "worst": None, "detail": v["why"], "at": v["at"], "station": None, "span": 0.0}]
             count[v["kind"]] += 1

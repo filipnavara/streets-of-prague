@@ -103,7 +103,7 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
                 for _, o, *_ in ready:
                     o.unknown = "a stretch with no height at either end"
                 break
-            fall(c, f"no height within {KNOWN} m of either end of a {gap[2]} stretch: the nearest it has further along")
+            fall(c, f"no height within {KNOWN} m of either end of a {gap[2]} stretch: the nearest it has further along", [gap[:2]])
         left = [(o, g) for o, g in left if not (o is c and g == gap)]
         a, b, kind = gap
         k = np.flatnonzero(span(c, a, b))

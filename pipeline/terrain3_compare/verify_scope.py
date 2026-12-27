@@ -84,6 +84,14 @@ def read(folder):
     return {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in sorted((Path(folder) / "reports").glob("*.json"))}
 
 
+def same_telling(*runs):
+    """Refuses a run whose fallbacks are told of whole routes against one that tells the stretches (as
+    gate.same_telling): the statuses of the one say nothing of the other's."""
+    how = {"stretches" in f for reps in runs for r in reps.values() for f in r.get("features", []) if f["status"] == "fallback"}
+    if len(how) > 1:
+        raise SystemExit("one run tells a fallback of the whole route and the other of the stretch that fell back: tell the older run again (solve and judge its tiles that have one)")
+
+
 def two_levels(scope, line, apart=1.0):
     """Points along a route (every metre) where the six nearest near-level carriageway vertices
     within OPEN_PICK (today's pick's) differ by `apart` m or more: [[x, y, low, high]]."""
@@ -1043,6 +1051,7 @@ def main():
     ap.add_argument("--added", help="write every added cluster, classed, to this JSON (added.json)")
     a = ap.parse_args()
     before, after = read(a.before), read(a.after)
+    same_telling(before, after)
     verdict = str(V.ensure_site("station") if a.set == "squares" else V.ensure_store())
     units = sorted(set(before) | set(after))
     if a.only:
