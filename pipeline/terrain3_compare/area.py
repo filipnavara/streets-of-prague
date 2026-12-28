@@ -138,6 +138,12 @@ def scored(found, r):
     return [p for p in found if p.route.split("#")[0] not in gone and not off(p)]
 
 
+def walked(r, way):
+    """Whether the build has given a mapped walk a floor a storey down (`afoot.subways`). What is under a deck
+    is asked for its height before that is known, so "nothing gives its height" is not the last word on it."""
+    return any(way == q.id for p in getattr(r, "walks", ()) for q in ([p] if p.steps else p.parts))
+
+
 def kind(route, streets):
     if "/edge" in route:
         return "platform edge"
@@ -261,6 +267,8 @@ def report(data, output, r, judged, found, served=None):
     for u in getattr(r, "unheighted", []):
         if u["way"].split("~")[0] in missing:
             continue  # (told already, with all its metres)
+        if walked(r, u["way"]):
+            continue  # (it has a floor, and is judged on it: what it meets says whether that is as high as it should be)
         k = kind(u["way"].split("@")[0].split("+")[0], streets)
         f = {"route": u["way"], "kind": k, "status": "solid under a deck", "length": u["m"], "why": u["why"], "at": u["at"]}
         if box_.contains(shapely.Point(u["at"])):

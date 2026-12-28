@@ -350,5 +350,24 @@ class Blame(unittest.TestCase):
         self.assertTrue(of(found, "s", "order"))
 
 
+class Heights(unittest.TestCase):
+    """"Nothing gives its height" is not said of a walk that the build has given a floor."""
+
+    def label(self, *walks):
+        data = town(FLAT_GROUND, [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("walk", FLAT, [(50, 20), (50, 80)])])
+        r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))), walks=walks, unheighted=[{"way": "OSM/walk", "m": 12.0, "why": "nothing gives its height", "at": [50.0, 50.0]}])
+        rep = area.report(data, BOX, r, {"routes": {}}, [])
+        return [f["route"] for f in rep["features"] if f["status"] == "solid under a deck"]
+
+    def test_one_the_underpass_solve_has_a_floor_for(self):
+        part = lambda i: types.SimpleNamespace(id=i)
+        self.assertEqual(self.label(types.SimpleNamespace(steps=False, parts=[part("OSM/walk")], id="p")), [])
+        self.assertEqual(self.label(types.SimpleNamespace(steps=True, parts=[], id="OSM/walk")), [])
+
+    def test_one_it_has_none_for_is_told(self):
+        self.assertEqual(self.label(), ["OSM/walk"])
+        self.assertEqual(self.label(types.SimpleNamespace(steps=False, parts=[types.SimpleNamespace(id="OSM/other")], id="p")), ["OSM/walk"])
+
+
 if __name__ == "__main__":
     unittest.main()
