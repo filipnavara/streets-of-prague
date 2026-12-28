@@ -224,6 +224,23 @@ class Runs(unittest.TestCase):
         return next(i for i in v.items if i["item"] == item)["names"]
 
 
+class Undrawn(Runs):
+    """What stays undrawn for now is in no count: every rule names one whose floor fitted it and does no longer."""
+
+    def run_with(self, there):
+        f = {"route": "OSM/w5", "kind": "footpath", "class": "deep walk", "status": "undrawn", "inside": 18.0, "at": [5.0, 5.0], "why": "not drawn: 2 storeys down", "there": there}
+        return self.run_(lambda r: r["reports"]["census"]["1_1"]["features"].append(f))
+
+    def test_every_rule_asks(self):
+        fits, not_ = self.run_with("on the ground"), self.run_with("absent")
+        item, key = "census: what stays undrawn for now, in no count", "undrawn census/1_1 OSM/w5"
+        for rule in (lambda a, b, ok: G.same(a, b, ok), lambda a, b, ok: G.grid(a, b, b, ok), lambda a, b, ok: G.floors(a, b, {"limits": G.N.LIMITS, "sets": {}, "tiles": {}}, ok)):
+            said = lambda a, b, ok=(): next((i["state"], len(i["names"])) for i in rule(a, b, ok).items if i["item"] == item)
+            self.assertEqual(said(fits, not_), ("fail", 1))
+            self.assertEqual((said(fits, fits), said(not_, fits)), (("pass", 0), ("pass", 0)))
+            self.assertEqual(said(fits, not_, [{"key": key, "why": "x", "by": "y", "size": [18.0]}]), ("pass", 0))
+
+
 class Checkers(Runs):
     """What a run says is new must be the solve's, so both runs are judged by one checker."""
 

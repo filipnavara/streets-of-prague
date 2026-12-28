@@ -98,10 +98,43 @@ def below(t):
 
 def absent(t):
     """Whether a mapped walk is one the build draws nothing for: two storeys down or more (afoot.subways
-    leaves it out). It is told once, with its metres, and counted (`judge`: "absent"); it is not judged on
+    leaves it out). It is told once, with its metres (`judge`: "absent"; counted, but for `postponed`); it is not judged on
     whatever floor is there, however well that fits it, blames nothing that crosses it, and lends no other way
     its height. (But `reached`.)"""
     return t.get("highway") in WALKS and t.get("bridge", "no") == "no" and storey(t) <= -2
+
+
+METRO = 12.0  # m: a platform below ground with no other railway's name on it is the metro's this near its track
+
+
+def postponed(ways):
+    """{way: "deep walk", "metro track" or "metro platform"} of the mapped ways that stay undrawn for now (owner,
+    27 and 28 December): walks two storeys down or more, and the metro. They are listed with their metres as a
+    class of their own, and are no faults. Everything else that is not drawn is one.
+
+    THIS HAS TO LINE UP WITH THE PARALLEL WORK ON THE METRO STATIONS. When a station is built, its walks,
+    tracks and platforms have to leave this list and be judged like any other, and its floors, entrances and
+    clearances have to meet the solved ground and the underpasses. (`area.report` counts a walk of this list
+    that the build has given a floor as a fault, so that it cannot stay here unseen.)
+
+    A storey is what the map calls a level. A layer only says what is over what: a tunnel through a hill may be on layer
+    -3 and open onto the street at both ends. The build draws none there either, and that stays a fault."""
+    out, tracks = {}, [shapely.LineString(w["pts"][:, :2]) for w in ways if w["tags"].get("railway") == "subway" and len(w["pts"]) > 1]
+    for w in ways:
+        t = w["tags"]
+        if len(w["pts"]) < 2:
+            continue
+        if t.get("railway") == "subway":
+            out[w["id"]] = "metro track"
+        elif absent(t):
+            if storey({k: v for k, v in t.items() if k not in ("layer", "tunnel")}) <= -2:
+                out[w["id"]] = "deep walk"
+        elif t.get("highway") in (None, "platform") and "platform" in (t.get("railway"), t.get("public_transport")):
+            others = any(t.get(k) == "yes" for k in ("train", "tram", "bus", "trolleybus", "light_rail"))
+            under = t.get("tunnel", "no") != "no" or storey(t) < 0
+            if t.get("subway") == "yes" or under and not others and any(shapely.LineString(w["pts"][:, :2]).distance(g) < METRO for g in tracks):
+                out[w["id"]] = "metro platform"
+    return out
 
 
 def storey(t):
@@ -1107,21 +1140,23 @@ def judge(data, output, render, collision):
     for rid, n in notes.items():
         result["routes"][rid] = result["routes"].get(rid, {}) | n
     result["order"], result["joins"] = expect.order, expect.joins
-    # What is mapped and not drawn at all: {way: (metres inside, where, why, "absent" or "on the ground")}:
-    # the second where what is there fits it all along, so that a change of that floor is a change of what is told.
-    # (A way cut by the records' edge is one way.)
+    # What is mapped and not drawn at all: {way: (metres inside, where, why, "absent" or "on the ground",
+    # its class if it is `postponed`)}: "on the ground" where what is there fits it all along, so that a change of
+    # that floor is a change of what is told. (A way cut by the records' edge is one way. A platform whose edge is judged is not listed.)
+    later, edges = postponed(data["ways"]), {r[0].split("/edge")[0] for r in routes if "/edge" in r[0]}
     gone = collections.defaultdict(list)
     for w in data["ways"]:
-        if len(w["pts"]) > 1 and w["id"] in deep:
+        if len(w["pts"]) > 1 and (w["id"] in deep or w["id"] in later and w["id"] not in edges):
             g = shapely.LineString(w["pts"][:, :2]).intersection(out)
             if g.length > 0:
-                gone[w["id"].split("~")[0]].append((g, storey(w["tags"]), fits.get(w["id"])))
+                gone[w["id"].split("~")[0]].append((g, storey(w["tags"]), fits.get(w["id"]), later.get(w["id"])))
     result["absent"] = {}
     for i, parts in sorted(gone.items()):
-        wrong = [t for *_, bad in parts for t in bad or ()]
-        there = "on the ground" if all(bad == [] for *_, bad in parts) else "absent"
-        why = f"not drawn: {-min(k for _, k, _ in parts):g} storeys down" + (f"; what is there is not its floor: {wrong[0]}" if wrong else "; what is there would fit it" if there != "absent" else "")
-        result["absent"][i] = round(sum(g.length for g, *_ in parts), 1), np.round(max(parts, key=lambda q: q[0].length)[0].interpolate(0.5, normalized=True).coords[0][:2], 1).tolist(), why, there
+        wrong = [t for _, _, bad, _ in parts for t in bad or ()]
+        there = "on the ground" if all(bad == [] for _, _, bad, _ in parts) else "absent"
+        late = parts[0][3]
+        why = f"not drawn: a {late}" if late and late != "deep walk" else f"not drawn: {-min(k for _, k, *_ in parts):g} {'storeys' if late else 'layers'} down" + (f"; what is there is not its floor: {wrong[0]}" if wrong else "; what is there would fit it" if there != "absent" else "")
+        result["absent"][i] = round(sum(g.length for g, *_ in parts), 1), np.round(max(parts, key=lambda q: q[0].length)[0].interpolate(0.5, normalized=True).coords[0][:2], 1).tolist(), why, there, late
     return result
 
 

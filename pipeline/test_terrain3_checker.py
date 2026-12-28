@@ -128,8 +128,8 @@ GROUND_OUT = [*slab(0, 0, 22, 100, 200.0), *slab(78, 0, 100, 100, 200.0), *slab(
 
 
 class Absent(unittest.TestCase):
-    """A walk two storeys down is not drawn: told once with its metres, and counted."""
-    DEEP = {"highway": "footway", "level": "-2", "tunnel": "yes", "layer": "-2"}
+    """A walk far down is not drawn: told once with its metres, and counted. (By its level: `Postponed`.)"""
+    DEEP = {"highway": "footway", "tunnel": "yes", "layer": "-3"}
 
     def setUp(self):
         self.data = town(FLAT_GROUND, [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("deep", self.DEEP, [(50, 0), (50, 60)]), ("deep~2", self.DEEP, [(50, 60), (50, 80)])])
@@ -163,6 +163,72 @@ class Absent(unittest.TestCase):
             self.assertEqual(expect.absent(t), bool(left), t)
 
 
+class Postponed(unittest.TestCase):
+    """Walks two storeys down or more, and the metro, stay undrawn for now (owner): listed with their metres as a class
+    of their own, and no faults. Nothing else is excused."""
+    HALL = {"highway": "corridor", "level": "-2", "indoor": "yes"}
+    TRACK = ("m", {"railway": "subway", "tunnel": "yes", "layer": "-3"}, [(0, 20), (100, 20)])
+
+    def told(self, *ways, **more):
+        data = town(FLAT_GROUND, list(ways))
+        r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))), **more)
+        found = judged(data, GROUND)
+        return area.report(data, BOX, r, found, found["problems"])
+
+    def test_a_walk_two_storeys_down_is_listed_and_not_counted(self):
+        for tags in (self.HALL, {"highway": "steps", "level": "-1;-2"}, {"highway": "footway", "tunnel": "yes", "level": "-4", "layer": "-1"}):
+            rep = self.told(("deep", tags, [(20, 50), (60, 50)]))
+            self.assertEqual((rep["status"], rep["clusters"], rep["undrawn"]), ("clean", {}, {"deep walk": {"routes": 1, "m": 40.0}}), tags)
+            self.assertEqual([(f["route"], f["kind"], f["status"], f["class"], f["inside"]) for f in rep["features"]], [("OSM/deep", "footpath", "undrawn", "deep walk", 40.0)])
+            self.assertEqual(gate.faults_of("1_1", rep), [])
+
+    def test_a_tunnel_that_only_its_layer_has_far_down_is_a_fault(self):
+        # (Through a hill, open onto the street at both ends: no storey is said.)
+        for more in ({}, {"level": "x"}, {"level": "0"}):
+            rep = self.told(("hill", {"highway": "footway", "tunnel": "yes", "layer": "-3", **more}, [(20, 50), (60, 50)]))
+            self.assertEqual(rep["undrawn"], {}, more)
+            if "0" not in more.values():
+                self.assertEqual((rep["status"], rep["clusters"]), ("faults", {"footpath": 1}), more)
+
+    def test_a_walk_one_storey_down_that_is_not_there_is_a_fault(self):
+        ways = [("hall", {**self.HALL, "level": "-1"}, [(30, 50), (70, 50)]), ("west", {**UP, "step_count": "24"}, [(30, 50), (22, 50)]), OUT[0]]
+        rep = self.told(*ways)
+        self.assertEqual(rep["undrawn"], {})
+        self.assertTrue(rep["clusters"].get("footpath"))
+
+    def test_the_metro_is_listed_by_its_metres(self):
+        rep = self.told(self.TRACK, ("p", {"highway": "platform", "public_transport": "platform", "level": "-3", "layer": "-3"}, [(20, 24), (80, 24)]), ("q", {"public_transport": "platform", "tunnel": "yes", "layer": "-1"}, [(20, 16), (50, 16)]),
+                        ("over", {"railway": "subway", "bridge": "yes", "layer": "1"}, [(0, 80), (100, 80)]), ("named", {"railway": "platform", "subway": "yes"}, [(20, 84), (60, 84)]))
+        self.assertEqual((rep["status"], rep["clusters"]), ("clean", {}))
+        self.assertEqual(rep["undrawn"], {"metro platform": {"routes": 3, "m": 130.0}, "metro track": {"routes": 2, "m": 160.0}})
+        self.assertEqual({f["kind"] for f in rep["features"]}, {"metro track", "metro platform"})
+
+    def test_what_is_not_the_metros_is_not_listed_as_the_metro(self):
+        for tags, y in (({"railway": "platform"}, 24), ({"railway": "platform", "level": "-1", "train": "yes"}, 24), ({"public_transport": "platform", "tunnel": "yes", "tram": "yes"}, 24),
+                        ({"railway": "platform", "level": "-1"}, 60), ({"railway": "tram"}, 24), ({"highway": "platform", "public_transport": "platform"}, 24), ({"railway": "rail", "tunnel": "yes"}, 24), ({"highway": "footway", "public_transport": "platform", "level": "-1"}, 24)):
+            self.assertEqual(self.told(self.TRACK, ("p", tags, [(20, y), (80, y)]))["undrawn"], {"metro track": {"routes": 1, "m": 80.0}}, (tags, y))
+
+    def test_one_that_has_been_built_is_no_longer_excused(self):
+        walk = types.SimpleNamespace(steps=False, parts=[types.SimpleNamespace(id="OSM/deep")])
+        rep = self.told(("deep", self.HALL, [(20, 50), (60, 50)]), walks=[walk])
+        self.assertEqual((rep["status"], rep["clusters"], rep["undrawn"]), ("faults", {"footpath": 1}, {}))
+        self.assertIn("take it out", rep["features"][-1]["clusters"][0]["detail"])
+
+    def test_the_totals_add_it_up_apart(self):
+        rep = self.told(("deep", self.HALL, [(20, 50), (60, 50)]))
+        t = area.totals([rep, rep])
+        self.assertEqual((t["undrawn"], t["clusters"]), ({"deep walk": {"routes": 2, "m": 80.0}}, {}))
+
+    def test_the_gate_names_one_that_slips_in_or_out(self):
+        deep = self.told(("deep", self.HALL, [(20, 50), (60, 50)]))
+        flat = self.told(("deep", {"highway": "footway"}, [(20, 50), (60, 50)]))
+        none = self.told(("other", {"highway": "footway"}, [(20, 50), (60, 50)]))
+        for before, after, why in ((flat, deep, "judged before, only listed now"), (deep, none, "listed before, told nowhere now"), (deep, flat, None), (none, deep, None), (deep, deep, None)):
+            v = gate.Verdict("a", "b", "same")
+            gate.judge_later(v, "census", ["1_1"], {"1_1": before}, {"1_1": after})
+            self.assertEqual([why in n for n in v.items[0]["names"]], [True] if why else [], why)
+
+
 class Lying(unittest.TestCase):
     """The map may count a walk's floors from a street far above it, and the ground may be the floor of one that a
     path in the open leads onto. Nothing is drawn for it all the same: it is told like any other, however well
@@ -187,12 +253,20 @@ class Lying(unittest.TestCase):
             found = self.found(low, over=slab(28, 40, 90, 60, 207.0, owner="road/w1"))
             r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))))
             rep = area.report(self.data, BOX, r, found, [])
-            self.assertEqual((rep["clusters"], rep["routes"]["absent"]), ({"footpath": 2}, {"routes": 2, "m": 58.0}))
-            return gate.faults_of("1_1", rep)
-        self.assertEqual([f.checks for f in labels(0.0)], [("on the ground",)] * 2)
-        self.assertEqual(len(gate.matched(labels(0.0), labels(0.0))[2]), 0)
+            self.assertEqual((rep["clusters"], rep["undrawn"]), ({}, {"deep walk": {"routes": 2, "m": 58.0}}))
+            return rep
+
+        def named(before, after):
+            v = gate.Verdict("a", "b", "same")
+            gate.judge_later(v, "census", ["1_1"], {"1_1": before}, {"1_1": after})
+            return [n.split(": ")[0].split("/", 1)[1] for n in v.items[0]["names"]], v.items[0]["state"]
+        self.assertEqual([f["there"] for f in labels(0.0)["features"] if f["status"] == "undrawn"], ["on the ground"] * 2)
+        self.assertEqual(named(labels(0.0), labels(0.0)), ([], "pass"))
         for low in (0.6, 0.9, 1.6, -0.6, -0.9):
-            self.assertIn("OSM/deep", [f.route for f in gate.matched(labels(0.0), labels(low))[2]], low)
+            names, state = named(labels(0.0), labels(low))
+            self.assertIn("1_1 OSM/deep", names, low)
+            self.assertEqual(state, "fail")
+            self.assertEqual(named(labels(low), labels(0.0)), ([], "pass"))  # (one that is mended is nothing to name)
 
     def test_so_is_one_under_a_deck_that_the_ground_fits(self):
         deck = slab(28, 40, 90, 60, 207.0, owner="road/w1")

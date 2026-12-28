@@ -20,6 +20,8 @@ nothing. A change seen alone: both runs on one grid phase, so there is no noise 
 - clusters, one by one: every new cluster over OVER m is fixed or accepted by name; smaller ones are listed;
 - labels (what the build tells of a route: `fallback`, `blind`, solid under a deck) the same, under a heading of
   their own: they have no size, and are matched within their tile;
+- what stays undrawn for now (`expect.postponed`: deep walks, the metro) is in no count: a deep walk whose floor fitted it and
+  does no longer, and a way that slipped in or out of that list, is fixed or accepted by name (under "floors" and "grid" too);
 - land: no tile has more open land over 1 m off LiDAR; each patch it gains is fixed or accepted by name;
 - routes: no tile gains metres of `fallback` or of `not drawn`; `blind` is told;
 - photo mesh: no class is worse, and open streets still meet the bar;
@@ -92,7 +94,7 @@ FINEST = 0.005  # m: a report tells sizes to 0.01 m: what differs by less is the
 BAD = 1.0       # m: land this far off LiDAR
 OFF = 9         # (in `patches`: land that was over BAD off before)
 PATCH = 4       # m2: a patch of land that is new, or over BAD worse, needs a name from here on, whatever the tile's sum says
-JUDGED, TOLD = ("fallback", "not drawn"), ("blind", "unsurveyed", "solid under a deck", "absent")
+JUDGED, TOLD = ("fallback", "not drawn"), ("blind", "unsurveyed", "solid under a deck", "absent", "undrawn")
 FIGURES = (("p95 |d|", 3), ("over 0.5 m", 4))  # of the photo mesh's classes, with their decimals
 MOVED, EDGE = 0.05, 60.0  # m: a floor that moved; how near a tile's edge
 PLACED = ("under deck",)  # the one label that is told of a place, not of a route
@@ -829,6 +831,7 @@ def same(before, after, accepted=(), tell_folds=False):
         judge_status(v, name, units, a, b)
         judge_counts(v, name, before, units, a, b)
         judge_clusters(v, name, units, a, b)
+        judge_later(v, name, units, a, b)
     judge_land(v, before, after)
     judge_routes(v, before, after)
     judge_photo(v, before, after)
@@ -906,6 +909,28 @@ def judge_undrawn(v, name, units, a, b):
             if y[k] - x[k] > 0.05 * n + 1e-6:
                 (listed if k[1] == "fallback" else need).append(f"{name}/{u} {k[0]}, {k[1]}: {x[k]:.1f} -> {y[k]:.1f} m")
     v.add(f"{name}: track and streets not solved as surveyed, metres inside each tile", "open" if need else "pass", "; ".join(f"{k[0]}, {k[1]} {p:.1f} -> {q:.1f}" for k, (p, q) in sorted(tot.items())) or "none", names=need, listed=listed)
+
+
+def judge_later(v, name, units, a, b, state="fail"):
+    """What stays undrawn for now (`expect.postponed`): in no count, so what it could hide is named here. The floor under a
+    deep walk may fit it though nobody drew it for that: where it does no longer, that floor has moved. And a
+    way that was judged and is now only listed, or was listed and is told nowhere, has slipped out."""
+    need, tot = [], collections.defaultdict(lambda: [0.0, 0.0])
+    for u in units:
+        if not (ran(a[u]) and ran(b[u])):
+            continue
+        x, y = ({f["route"]: f for f in r["features"] if f["status"] == "undrawn"} for r in (a[u], b[u]))
+        for side, fs in enumerate((x, y)):
+            for f in fs.values():
+                tot[f["class"]][side] += f["inside"]
+        judged, now = ({w for f in r["features"] if f["status"] != "undrawn" for w in ways_of(f["route"])} for r in (a[u], b[u]))
+        for rid in sorted(x.keys() | y.keys()):
+            f, g = x.get(rid), y.get(rid)
+            why = ("the floor there fitted it and does no longer" if f["there"] != g["there"] == "absent" else None) if f and g else "judged before, only listed now" if g and rid in judged else "listed before, told nowhere now" if f and rid not in now else None
+            m = (g or f)["inside"]
+            if why and not v.may(f"undrawn {name}/{u} {rid}", [m], spare=TOLD_TO):
+                need.append(f"undrawn {name}/{u} {rid}: {(g or f)['class']}, {m:.1f} m: {why}; {(g or f)['why']}")
+    v.add(f"{name}: what stays undrawn for now, in no count", state if need else "pass", "; ".join(f"{k} {p:.1f} -> {q:.1f} m" for k, (p, q) in sorted(tot.items())) or "none", names=need)
 
 
 def judge_untold(v, name, units, a, b):
@@ -1005,6 +1030,7 @@ def floors(before, after, judged, accepted=(), at=None):
         a, b = before.reports(name), after.reports(name)
         judge_status(v, name, units, a, b)
         judge_parts(v, name, units, a, b)
+        judge_later(v, name, units, a, b)
         if name != "squares":
             judge_undrawn(v, name, units, a, b)
             judge_untold(v, name, units, a, b)
@@ -1036,6 +1062,7 @@ def grid(before, f1, f2, accepted=()):
         judge_status(v, name, units, a, b)
         if not set(c) & set(units):
             v.add(f"{name}: {f2.name}", "open", "not run on any of its tiles: nothing says how much is noise")
+        judge_later(v, name, units, a, b)
         for s, us in groups_of(before, name, units).items():
             fa, fb = ([f for u in us for f in faults_of(u, r[u])] for r in (a, b))
             both = [u for u in us if u in c and ran(c[u])]

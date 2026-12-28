@@ -250,12 +250,22 @@ def report(data, output, r, judged, found, served=None):
         others.append(f)
         routed[v["status"]]["routes"] += 1
         routed[v["status"]]["m"] = round(routed[v["status"]]["m"] + (v["inside"] or 0), 1)
-    # What is mapped and not drawn at all (`expect.absent`: a walk two storeys down or more) is a missing
-    # floor: a fault of its kind, one cluster for each way, with its metres.
+    # What is mapped and not drawn at all (`expect.absent`) is a missing floor: a fault of its kind, one cluster
+    # for each way, with its metres. But walks two storeys down or more, and the metro, stay undrawn for now
+    # (owner; `expect.postponed`, which says what the work on the metro stations has to change here): a class of their
+    # own, "undrawn", with their metres, in no count. One that the build has given a floor all the same is counted: nothing judges that floor.
     # (`there`: whether what is there fits it. gate.py takes a label with another check for a new one.)
     missing = judged.get("absent", {})
-    for rid, (m, at, why, there) in missing.items():
+    later = collections.defaultdict(lambda: {"routes": 0, "m": 0.0})
+    for rid, (m, at, why, there, late) in missing.items():
         k = kind(rid, streets)
+        if late and not walked(r, rid):
+            others.append({"route": rid, "kind": k if late == "deep walk" else late, "class": late, "status": "undrawn", "length": m, "inside": m, "why": why, "at": at, "there": there})
+            later[late]["routes"] += 1
+            later[late]["m"] = round(later[late]["m"] + m, 1)
+            continue
+        if late:
+            there, why = "built", f"it has a floor now, and is judged by nothing: take it out of what stays undrawn (expect.postponed). {why}"
         others.append({"route": rid, "kind": k, "status": "absent", "length": m, "inside": m, "why": why, "at": at,
                        "clusters": [{"checks": {there: 1}, "n": 1, "worst": None, "detail": why, "at": at, "station": None, "span": 0.0}]})
         count[k] += 1
@@ -290,6 +300,8 @@ def report(data, output, r, judged, found, served=None):
         "per km": {k: round(count[k] / lengths[k], 2) for k in lengths if lengths[k] > 0},
         "blind": {"corridors": len(told), "m": round(sum(b["inside"] for b in told), 1), "around": len(blind) - len(told)},
         "routes": {k: dict(v) for k, v in sorted(routed.items())},
+        # (Told apart: what stays undrawn for now, by its class. No fault, and in no count above.)
+        "undrawn": {k: dict(v) for k, v in sorted(later.items())},
         "features": features + blind + others,
         "checker": checker(),  # (gate.py compares no two runs that were judged by different ones)
         "problems": [[p.route, kind(p.route, streets), p.check, *[round(float(c), 2) for c in p.at[:3]], value(p), p.detail, p.mesh] for p in found],
@@ -378,13 +390,15 @@ def stamp(inputs):
 def totals(reps):
     """Clusters and kilometres by kind over a set of reports, clusters per km, and the routes
     not solved as surveyed, by status."""
-    n, length, routes = collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
+    n, length, routes, later = collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
     for rep in reps:
         if rep.get("status") in ("clean", "faults"):
             n.update(rep["clusters"])
             length.update(rep["km"])
             for k, v in rep.get("routes", {}).items():
                 routes[k].update(v)
+            for k, v in rep.get("undrawn", {}).items():
+                later[k].update(v)
     decks = [d for rep in reps if rep.get("status") in ("clean", "faults") for d in rep.get("under decks", [])]
     served = [rep["unsurveyed track"] for rep in reps if rep.get("status") in ("clean", "faults") and "unsurveyed track" in rep]
     checks = sum((collections.Counter(v["checks"]) for v in served), collections.Counter())
@@ -394,6 +408,7 @@ def totals(reps):
             "per km": {k: round(n[k] / length[k], 2) for k in length if length[k] > 0},
             **({"routes": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(routes.items())}} if routes else {}),
             # (Told apart: no fault, and in no count above.)
+            **({"undrawn": {k: {"routes": v["routes"], "m": round(v["m"], 1)} for k, v in sorted(later.items())}} if later else {}),
             **({"unsurveyed track": {"routes": sum(v["routes"] for v in served), "m": round(sum(v["m"] for v in served), 1), "clusters": sum(v["clusters"] for v in served),
                                      "checks": dict(sorted(checks.items()))}} if served else {}),
             **V.totals([rep for rep in reps if rep.get("status") in ("clean", "faults")]),
