@@ -18,6 +18,7 @@ from .fit import basis
 LANES = 4.0     # m from a street's line: up to here the paving is that street's, whatever LiDAR has
 GRID = 2.5      # m: the most a surface runs without a vertex
 SNAP = 0.01     # m: the plan's precision
+WELD = 0.02     # m: a cell narrower than this is a sliver: two lines meant as one, that the plan's precision left apart
 HAIR = 0.3      # m: heights this far short of the room a street needs are taken for enough, and made so
 CRUST = 0.5     # m: the least earth or slab over a covered route that carries nothing
 KERB = 0.35     # m: a step on no surveyed line is drawn as a kerb below this rise, a wall from it
@@ -251,6 +252,61 @@ class Surface:
         if len(doubt):
             out[doubt] = self._blended_full(p[doubt])
         return out
+
+
+def welded(cells_, weld=WELD, whose=None):
+    """The cells with every sliver (a cell nowhere as wide as `weld`) made part of the cell it has
+    the longest border with, of those in the same surfaces if there are any (`whose`: what each
+    of some points lies in: a track's last centimetre is not given to the land a metre below it);
+    and beside them the same cells without what they took in, for what is decided of a cell by
+    its middle: a centimetre more is no reason to be another street's. Slivers side by side go
+    together. Every other corner stays, so cells beside each other still share their corners. (A
+    step on one side of a sliver stands on its other side then, under `weld` m away. A sliver
+    with no neighbour stays.)"""
+    a = np.array(cells_, object)
+    thin = np.flatnonzero(shapely.area(a) <= weld / 2 * shapely.length(a))  # (true of every sliver; of few others)
+    thin = thin[shapely.is_empty(shapely.buffer(a[thin], -weld / 2))]
+    if not len(thin):
+        return cells_, cells_
+    slim = set(thin.tolist())
+    sides = lambda g: [(min(a, b), max(a, b)) for r in (g.exterior, *g.interiors) for q in [list(map(tuple, np.round(shapely.get_coordinates(r), 4).tolist()))] for a, b in zip(q[:-1], q[1:]) if a != b]
+    near = shapely.STRtree(cells_)
+    at = defaultdict(set)
+    for k in sorted({int(k) for i in thin for k in near.query(cells_[i], predicate="intersects")}):
+        for e in sides(cells_[k]):
+            at[e].add(k)
+    beside = {i: defaultdict(float) for i in slim}
+    for (a, b), who in at.items():
+        for i in who & slim:
+            for k in who - {i}:
+                beside[i][k] += float(np.hypot(b[0] - a[0], b[1] - a[1]))
+    kin = {}
+    if whose is not None:
+        ks = sorted({*beside, *(k for to in beside.values() for k in to)})
+        kin = dict(zip(ks, whose([cells_[k].representative_point() for k in ks])))
+    root = {}
+
+    def find(k):
+        while root.get(k, k) != k:
+            k = root[k]
+        return k
+    # (Its own surfaces' first, then the longest border; a group is joined to one cell that is no sliver, never to two.)
+    whole = lambda k: k not in slim
+    for _, _, i, k in sorted((kin.get(i) != kin.get(k), -m, i, k) for i, to in beside.items() for k, m in to.items()):
+        a, b = find(i), find(k)
+        if a != b and not (whole(a) and whole(b)):
+            root[a if whole(b) else b] = b if whole(b) else a
+    groups = defaultdict(list)
+    for k in sorted({*root, *map(find, root)}):
+        groups[find(k)].append(k)
+    out, gone = list(cells_), set()
+    for keep, ks in groups.items():
+        g = shapely.coverage_union_all([cells_[k] for k in ks])
+        if g.geom_type == "Polygon":
+            out[keep] = g
+            gone |= set(ks) - {keep}
+    left = [k for k in range(len(out)) if k not in gone]
+    return [out[k] for k in left], [cells_[k] for k in left]
 
 
 def cells(lines, window):

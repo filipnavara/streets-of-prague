@@ -741,13 +741,14 @@ def ahead(w, s, xy, face):
     return np.array([known[k] for k in keys]).T
 
 
-def lie(w, s, xy, face):
+def lie(w, s, xy, face, middle=None):
     """A street's surface in a patch. Its own height and lean hold for its lanes; paving
-    further out lies as the ground there does."""
+    further out lies as the ground there does. `middle`: where the cell is, if not in the middle
+    of the points."""
     z = s.at(xy)
     if s.kind == "rail" or face < 0:
         return z
-    middle = xy.mean(0)
+    middle = xy.mean(0) if middle is None else middle
     far, there = ahead(w, s, xy, face)
     seen = np.nan
     if w.two[id(s)] or np.ptp(z) > CLIFF:

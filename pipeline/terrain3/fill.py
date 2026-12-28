@@ -11,7 +11,7 @@ from .evidence import on_axis, refused, status
 from .faces import LINES as FACE_LINES, STEP
 from .ground import STEEP, Land
 from .plan import CLEARANCE, SPARE, ahead, assumed, lie, on_platform, polygons_of, spans
-from .solid import CRUST, HAIR, LANES, cells, compile_
+from .solid import CRUST, HAIR, LANES, WELD, cells, compile_, welded
 from .sources import NO_EDGE
 from .verdict import BLOCK, GROSSED, SPIKE
 
@@ -702,9 +702,21 @@ def shell(w, out):
     found, faces, regions, flights = w.found, w.faces, w.regions, w.flights
     ground, decks, covered, beside, own = w.ground, w.decks, w.covered, w.beside, w.own
     looks, paving, wells, lanes, piers = w.looks, w.paving, w.wells, w.lanes, r.piers
-    made = cells(w.lines, out)
+
+    def surfaces(points):
+        """What each point lies in, of the streets, tracks, decks and what covers them."""
+        hit = [[] for _ in points]
+        for n, items in enumerate((ground, decks, covered)):
+            if items:
+                for a, b in shapely.STRtree([p for _, p in items]).query(points, predicate="within").T:
+                    hit[a].append((n, int(b)))
+        return [tuple(sorted(h)) for h in hit]
+    made = made_of = cells(w.lines, out)
+    if w.weld:
+        made, made_of = welded(made, WELD, surfaces)
     tree = lambda items: (shapely.STRtree([p for _, p in items]), items)
-    centre = [g.representative_point() for g in made]
+    # (A cell that takes in a sliver is decided where it was without: `made_of`.)
+    centre = [g.representative_point() for g in made_of]
 
     def owners(items):
         """Each cell's [(surface)] of those it lies in."""
@@ -793,7 +805,8 @@ def shell(w, out):
         if on_ground[k]:
             s = on_ground[k][0]
             # (Ballast far from any track carries none.)
-            base, crust = lie(w, s, xy, int(patch[k])), CRUST if s.kind == "rail" and walk[k] >= 0 and clear_of_trains(k) else s.depth
+            middle = np.unique(np.round(shapely.get_coordinates(made_of[k]), 4), axis=0).mean(0) if made_of[k] is not made[k] else None
+            base, crust = lie(w, s, xy, int(patch[k]), middle), CRUST if s.kind == "rail" and walk[k] >= 0 and clear_of_trains(k) else s.depth
             floor = (s.name, "ballast" if s.kind == "rail" else "asphalt", 0)
         else:
             s = None

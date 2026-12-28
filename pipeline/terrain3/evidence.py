@@ -29,12 +29,14 @@ class Work:
     given to the routes' surfaces, and the land. `near`: BEYOND round that: the corridors that
     count. (`near` grows with `past`: a corridor in the window that `near` left out would have
     no surface there.) The records must go on past `near`. `r`: the Result so far, without what
-    `shell` makes."""
+    `shell` makes. `weld`: no slivers: cells under `solid.WELD` wide go to the cell beside
+    them."""
 
-    def __init__(self, data, output, past=PAST, fixed=None):
-        self.data, self.past, self.fixed = data, past, fixed
+    def __init__(self, data, output, past=PAST, fixed=None, weld=True):
+        self.data, self.past, self.fixed, self.weld = data, past, fixed, bool(weld)
         self.r, self.ms, self._t = Result(), {}, time.perf_counter()
         self.r.ms = self.ms
+        self.r.weld = self.weld  # (a kept solve says how it was made)
         self.out = shapely.union_all([shapely.box(*b) for b in output])
         self.near = self.out.buffer(past + BEYOND)
         self.window = self.near.buffer(-BEYOND)  # a little past the output, for its edges

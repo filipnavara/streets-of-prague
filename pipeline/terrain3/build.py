@@ -72,12 +72,13 @@ def dense(p, step=5.0):
     return np.array(out)
 
 
-def solve_window(data, output, log=print, transport_only=False, fixed=None, past=PAST):
+def solve_window(data, output, log=print, transport_only=False, fixed=None, past=PAST, weld=True):
     """`fixed`: transport decided by tiles solved before (terrain3/spikes/pinned.py): its
     `shifts(corridor, SHAPE)` puts each strip's knots on global stations and its
     `values(found, strips)` gives {unknown: value} that `fit.solve` eliminates.
-    `past`: metres past the output that Faces and the land reach (`Work`)."""
-    w = Work(data, output, past, fixed)
+    `past`: metres past the output that Faces and the land reach (`Work`). `weld`: no slivers
+    (`Work`); on since the owner accepted it, off for comparing."""
+    w = Work(data, output, past, fixed, weld)
     evidence(w)
     plan(w)
     transport(w)
