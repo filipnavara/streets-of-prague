@@ -43,6 +43,7 @@ def deepest(reach, turns=91, shifts=10):
 # face (`faces_of`). (The census's steps that no line has were 2.8 and 3.2 deep: sqrt 8, sqrt 10.)
 DEEP = deepest(REACH) + 1e-6
 FLUSH = 0.7   # m: land this near a surface's edge in height meets it
+BELOW = 1.5   # m: an island's lines this far under all of the street round it can be of what is below
 MEET = 0.35   # m: two pieces of land that differ by less where they touch are one there
 # Turns of the land's robust reweighting: NOT run to convergence (plan, Phase 0 step 4), still
 # open. Run to its end (cap 1000, failing loudly), the redescending weights made four strata of
@@ -148,6 +149,17 @@ class Land:
         lines = points[shapely.contains_xy(near, *points[:, :2].T)] if len(points) else points
         if not len(xy):
             z = float(np.median(lines[:, 2])) if len(lines) else None
+            # (An island too small for a square of LiDAR is as high as the survey's lines on it, but
+            # not where they are far under all of the street round it and LiDAR has the street's
+            # height there: then they are of what is below the street, whatever level the survey
+            # gives them. (Lines over the street are a wall's top or a pier, too thin for LiDAR; a
+            # low street at one side makes it the foot of a step.) LiDAR that has another height
+            # than the street, a hole's bottom or a deck, says nothing against the lines.)
+            rim = edges[1][shapely.dwithin(g, shapely.points(edges[0]), 0.1)] if z is not None and len(edges[0]) else []
+            if len(rim):
+                street, seen = float(np.median(rim)), float(np.median(lidar.at(lines[:, :2])))
+                if rim.min() - z > BELOW and abs(seen - street) < FLUSH:
+                    z = street
             return {"xy": None, "z": z}
         n = len(xy)
         index = {(int(a), int(b)): k for k, (a, b) in enumerate(xy)}
