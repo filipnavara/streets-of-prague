@@ -155,7 +155,7 @@ class Solve(unittest.TestCase):
 
     def test_a_street_is_read_on_the_side_of_the_middle_it_is_given(self):
         asked = []
-        s = types.SimpleNamespace(kind="road", at=lambda xy: np.full(len(xy), 200.0), on_side=lambda xy, middle, *a: asked.append(tuple(middle)) or np.full(len(xy), 200.0))
+        s = types.SimpleNamespace(kind="road", reached=lambda *a: None, at=lambda xy: np.full(len(xy), 200.0), on_side=lambda xy, middle, *a: asked.append(tuple(middle)) or np.full(len(xy), 200.0))
         w = types.SimpleNamespace(two={id(s): True}, faces=types.SimpleNamespace(height=lambda face, p: np.full(len(p), 209.0)))
         xy = np.array([[0.0, 0], [4, 0], [4, 2], [0, 2]])
         with mock.patch.object(plan, "ahead", lambda w, s, xy, face: np.zeros((2, len(xy)))):

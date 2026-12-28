@@ -16,6 +16,8 @@ LEAN = 0.1      # the most a street falls to one side
 SPARE = 0.1     # m left over between streets on two levels: a lorry is wide, and streets lean
 LANE = 2.5      # m: half the width given to a ramp or a tunnel the survey has no outline of
 OUT_OF_LANE = (LANES, 7.0)  # m from a street's line: up to the first its own height counts, from the second on the ground's
+EDGE = 0.05      # m: a slit no wider than two of this is no gap in a street's ground (a wall's own thickness is)
+OFF_LINE = 1.5   # m: the most the map's line of a street is off the survey's outline of it
 CLEARANCE = 0.5  # m beside what is under a deck that is open with it
 BED = MODES["rail"]["sheet"] / 2  # m: railway land carries its track this far to each side of it; past that it is land
 GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16, "walk": C.RAMP}  # the steepest allowed: the city's own extremes, not a wish (a footbridge with steps: `Corridor.grade`)
@@ -671,7 +673,7 @@ def transport(w):
 def surfaces(w):
     """The fourth stage: each group's surface at its solved heights, and the platforms. Sets
     ground, decks, covered, beside and own (`owned` with surfaces for groups), raised (the
-    platforms, to look up), vague, two and outside (for `lie`)."""
+    platforms, to look up), vague, two, paved and outside (for `lie`)."""
     r, near, window, found, here, group, names, faces = w.r, w.near, w.window, w.found, w.here, w.group, w.names, w.faces
     r.surfaces = {}
     for g in names:
@@ -713,6 +715,10 @@ def surfaces(w):
     shapely.prepare(w.vague)
     # (Whether a surface is on more than one level near any of it.)
     w.two = {id(s): any(a.c.line.distance(b.c.line) < 2 * MODES["road"]["sheet"] and abs(np.median(a.running(a.c.s)) - np.median(b.running(b.c.s))) > 0.5 for a in s.members for b in s.members) for s in r.surfaces.values()}
+    # (What each of those has on the ground, a hair more than its outlines.)
+    w.paved = {id(s): shapely.union_all([p for o, p in ground if o is s]).buffer(EDGE) for s in r.surfaces.values() if w.two[id(s)]}
+    for g in w.paved.values():
+        shapely.prepare(g)
     w.outside = {}  # (what `ahead` has looked up)
     w.ground, w.decks, w.covered, w.beside, w.own = ground, decks, covered, beside, own
 
@@ -741,6 +747,16 @@ def ahead(w, s, xy, face):
     return np.array([known[k] for k in keys]).T
 
 
+def goes_on(paved, a, b):
+    """Whether a street's ground (`paved`) goes on straight from a point to one on its line. (The
+    map's line may leave the survey's outline by OFF_LINE at its end: that is no gap.)"""
+    line = shapely.LineString([a, b])
+    if paved.covers(line):
+        return True
+    gaps_ = [g for g in shapely.get_parts(line.difference(paved)) if g.length > 0]
+    return all(g.distance(shapely.Point(b)) < 0.01 and g.length < OFF_LINE for g in gaps_)
+
+
 def lie(w, s, xy, face, middle=None):
     """A street's surface in a patch. Its own height and lean hold for its lanes; paving
     further out lies as the ground there does. `middle`: where the cell is, if not in the middle
@@ -753,8 +769,10 @@ def lie(w, s, xy, face, middle=None):
     seen = np.nan
     if w.two[id(s)] or np.ptp(z) > CLIFF:
         seen = w.faces.height(face, middle[None])[0]
-    if np.ptp(z) > CLIFF or abs(np.median(z) - seen) > SAME:
-        z = s.on_side(xy, middle, seen, lambda p: shapely.intersects_xy(w.faces.shapes[face].buffer(0.05), *p))
+    # (Of a street on two levels, the one its own ground goes on to, not one over a wall or a bank.)
+    first = s.reached(middle, lambda p: goes_on(w.paved[id(s)], middle, p), OUT_OF_LANE[1]) if w.two[id(s)] else None
+    if np.ptp(z) > CLIFF or abs(np.median(z) - seen) > SAME or first is not None:
+        z = s.on_side(xy, middle, seen, lambda p: shapely.intersects_xy(w.faces.shapes[face].buffer(0.05), *p), first)
     share = np.clip((far - OUT_OF_LANE[0]) / (OUT_OF_LANE[1] - OUT_OF_LANE[0]), 0, 1)
     if (share > 0).any():
         away = there - z

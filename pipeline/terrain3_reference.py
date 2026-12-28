@@ -54,7 +54,7 @@ def locate(c, xy):
     return s, u[:, 0] * d[:, 1] - u[:, 1] * d[:, 0], far
 
 
-def on_side(surface, xy, centre, seen=np.nan, here=None):
+def on_side(surface, xy, centre, seen=np.nan, here=None, nearest=None):
     """`Surface.on_side`: every member read everywhere."""
     self = surface
     d, z, foot = [], [], []
@@ -62,7 +62,7 @@ def on_side(surface, xy, centre, seen=np.nan, here=None):
         s, t, far = locate(m.c, np.asarray(centre, float)[None])
         d.append(far[0]), z.append(running(m, s, t)[0] - m.bed), foot.append(s)
     d, z = np.array(d), np.array(z)
-    k = int(np.argmin(d))
+    k = int(np.argmin(d)) if nearest is None else nearest
     if np.isfinite(seen) and (d[k] > LANES or seen - z[k] > self.members[k].c.free(float(foot[k][0])) + CRUST - HAIR or here and d[k] > self.members[k].need["beside"] and not here(self.members[k].c.at(foot[k])[0])):
         can = np.flatnonzero(d < np.array([m.need["sheet"] for m in self.members]) + self.extra)
         if len(can) and abs(z[k] - seen) > ALIKE:

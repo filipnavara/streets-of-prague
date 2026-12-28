@@ -54,7 +54,7 @@ class Stages(unittest.TestCase):
     SETS = {"evidence": ("found blind lidar areas match cover over aloft roofs unseen by_deck hide", "ledger roofs touch absent blind roofed misread traced"),
             "plan": ("here group ties names faces dark bare owned", "faces assumed"),
             "transport": ("limits", "z fit strips found rows group crossings profiles"),
-            "surfaces": ("ground decks covered beside own raised vague two outside", "surfaces platforms"),
+            "surfaces": ("ground decks covered beside own raised vague two paved outside", "surfaces platforms"),
             "land": ("regions land underneath decked face_tree ground_tree region_tree", "beneath underdeck unheighted"),
             "afoot": ("flights", "walks unwalked flights"),
             "outlines": ("lines looks paving wells lanes standing", "piers dropped_piers levels")}

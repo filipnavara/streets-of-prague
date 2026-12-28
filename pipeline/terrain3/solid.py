@@ -125,11 +125,27 @@ class Surface:
             near = np.minimum(near, d)
         return high
 
-    def on_side(self, xy, centre, seen=np.nan, here=None):
+    def reached(self, centre, paved, most):
+        """The member a point's cell is of where that is not the nearest: the nearest is over SAME
+        above or below, and the street's own ground doesn't go on to it from there
+        (`paved(point)`), as it does to this one: a ramp that turns back beside itself, a storey
+        down. Only one nearer than `most`: further off a street's height says nothing. None: the
+        nearest, as everywhere else (where it is reached, or none is)."""
+        d, z, foot, reach, _ = self._nearest_to(centre)
+        reach = np.minimum(reach, most)
+        on = lambda i: paved(self.members[i].c.at(foot[i])[0])
+        k = int(np.argmin(d))
+        if d[k] <= self.members[k].need["beside"] or not (np.abs(z[d < reach] - z[k]) > SAME).any() or on(k):
+            return None
+        i = next((int(i) for i in np.argsort(d, kind="stable") if d[i] < reach[i] and on(i)), k)
+        return i if abs(z[i] - z[k]) > SAME else None
+
+    def on_side(self, xy, centre, seen=np.nan, here=None, first=None):
         """`at`, but all of a cell on the level of one street: the nearest to its middle, or
         beside the streets the one that is as high as the ground is `seen` there. Between two
         streets a storey apart there is a wall, and it runs along the cells' edges.
-        `here(point)`: whether no wall is between; a lane ends at one."""
+        `here(point)`: whether no wall is between; a lane ends at one. `first`: the member to
+        take for the nearest (`reached`)."""
         prune = self.pruned
         if prune:
             d, z, foot, reach, lines = self._nearest_to(centre)
@@ -139,7 +155,7 @@ class Surface:
                 s, t, far = m.c.locate(np.asarray(centre, float)[None])
                 d.append(far[0]), z.append(m.running(s, t)[0] - m.bed), foot.append(s)
             d, z = np.array(d), np.array(z)
-        k = int(np.argmin(d))
+        k = int(np.argmin(d)) if first is None else first
         # (Nor is a lane on a roof that is over it, with room for it there.)
         if np.isfinite(seen) and (d[k] > LANES or seen - z[k] > self.members[k].c.free(float(foot[k][0])) + CRUST - HAIR or here and d[k] > self.members[k].need["beside"] and not here(self.members[k].c.at(foot[k])[0])):
             can = np.flatnonzero(d < np.array([m.need["sheet"] for m in self.members]) + self.extra)
