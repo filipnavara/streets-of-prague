@@ -555,8 +555,26 @@ On top of the bar, tied to surveyed evidence:
 - **Floor above the mesh.** Per class, the area where the floor is more than 0.5 m above the mesh (`FLOOR_ABOVE`), which no car, tree or roof explains: m² in all and clusters of 2 m² or more with their place (`photo.above_clusters`: a 2 m grid, a grid cell counts with 0.5 m² over, one-cell gaps closed). The owner wants it near zero on the open floors.
 - **Decks:** per 0.5 m station on each deck's running line, |d| ≤ 0.5 m on ≥ 95 % of the length.
 - **Not a judge of in-scope survey lines.** The mesh is from 2023, like the LiDAR, so where the floor follows an in-scope survey line it never moves the line. Those cells are reported apart in the open-floor numbers. Whether they count toward the open-floor bar is still open (asked at G3).
+- **An option for the checker, off by default: judge between survey and LiDAR on open streets.** See the next section, "photo".
 - **It blocks Phase 4.** No hard region passes without its photo-mesh numbers.
 - Places the mesh can't see (under decks, in bores, subway floors) are marked **unverified** and listed, as AGENTS.md asks.
+
+### Where the survey and LiDAR disagree on an open street
+
+**Owner, 28 December 2026:** where they are over 0.35 m apart on an open street, the street passes if it is at either height, and the disputed metres are listed apart. It is one switch of the checker, `TERRAIN3_DISPUTED` (`terrain3/by_photo.py`):
+
+| Setting | A street in dispute passes at a point where it is |
+|---|---|
+| `survey` | within 0.35 m of the survey |
+| `either` (default) | within 0.35 m of the survey or of LiDAR |
+| `photo` | within 0.35 m of the one the photo mesh has the ground at; of the survey where the mesh doesn't say |
+
+- **What is in dispute:** points of streets on open ground whose height is the survey's. LiDAR is not read under cover, nor (with `either`) where its nine cells differ by 0.8 m or more, as elsewhere in the checker.
+- **Nothing else changes with `either`.** The street is ridden by the survey's heights as before, so its steps, missing floors and clearances are told as with `survey`; only "off its height" can go, and only where the floor is at LiDAR's height. A floor between the two and near neither is told.
+- **A step is not hidden by changing source.** Where a street goes from one height to the other steeper than the survey verdict lets a street climb (0.3 of the way plus 0.05 m) and neither source does, the points there stay faults. A source speaks only where a surveyed edge gives the height of open ground: next to a bridge, neither LiDAR under it nor the evidence's own change of source excuses a step. Every change of source is listed in the report, steep or not.
+- **It is listed, never silent.** Each tile's report has `disputed`: the setting, the metres at the survey's height, at LiDAR's and at neither, and the ways. The setting is part of the checker's name, so gate.py refuses to compare runs judged by different ones.
+- **`photo` is kept for later,** after specific spots have been judged (owner). The mesh must have flat ground 5 m across within 0.15 m of one height, with the other at least 0.2 m further off; a car, a crown, a hole or no mesh in the cache leaves the survey's height, told as undecided. On the region tiles in tuning the mesh lies on LiDAR almost everywhere, so it makes LiDAR win; the two may come from one campaign, both are from 2023, and neither can show a street rebuilt since.
+- The solver still takes the survey, and reads neither the switch nor the mesh.
 
 ### Contact sheets and review
 

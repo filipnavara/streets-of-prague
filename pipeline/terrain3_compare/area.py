@@ -36,7 +36,7 @@ from terrain3.expect import judge, unsurveyed
 from terrain3.fit import Infeasible
 from terrain3.oracle import Mesh
 from terrain3.sources import HERE, OUT, SITES, load
-from terrain3 import verdict as V
+from terrain3 import by_photo, verdict as V
 from terrain3.verdict import attach
 
 AROUND = 90  # m
@@ -46,7 +46,7 @@ NEAR = 5.0  # m: faults of one route this near each other are one cluster
 NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?")
 # What a report keeps of each judged route's notes (the fields expect.judge writes).
 JUDGED = ("mode", "length", "metres judged by its ends", "metres by attributed survey", "metres by a remaining offset pick", "metres by its own DI",
-          "metres where its edges disagree (two levels)")
+          "metres where its edges disagree (two levels)", by_photo.AT_SURVEY, by_photo.AT_LIDAR, by_photo.AT_NEITHER, by_photo.LIDAR, by_photo.SURVEY, by_photo.OPEN)
 
 
 @lru_cache(1)
@@ -311,6 +311,9 @@ def report(data, output, r, judged, found, served=None):
         # owner, 23 December, E1.)
         "under decks": getattr(r, "underdeck", []),
         **({"unsurveyed track": apart(served)} if served is not None else {}),
+        # (Where survey and LiDAR disagree on an open street: which of them it is measured against (`by_photo.setting`),
+        # the metres at each and at neither, and the ways.)
+        **({"disputed": judged["disputed"]} if "disputed" in judged else {}),
         # Every route the checker judged: its mode, its length and the metres it judged by its
         # ends (to compare what two checkers judged).
         "judged": {rid: {k: v[k] for k in JUDGED if k in v} for rid, v in sorted(routes.items()) if "mode" in v},
@@ -362,12 +365,18 @@ def code_files():
 
 # (What says that a floor is wrong, and how it is told: the heights a route should have and the ride on the
 # floors, with the survey verdict and the sorts of edge they read; the checks; the clusters and labels made of what is found.)
-CHECKER = (HERE / "expect.py", HERE / "oracle.py", HERE / "verdict.py", HERE / "sources.py", Path(__file__).resolve())
+CHECKER = (HERE / "expect.py", HERE / "oracle.py", HERE / "verdict.py", HERE / "sources.py", Path(__file__).resolve(),
+           HERE / "by_photo.py", Path(__file__).resolve().parent / "photo.py", HERE.parent / "photomesh.py")
+
+
+def checker(files=CHECKER):
+    """A name for the checker a report was made by: a hash of its code, and how it judges a disputed street."""
+    return f"{code_name(files)}-{by_photo.setting()}"
 
 
 @lru_cache(None)
-def checker(files=CHECKER):
-    """A name for the checker a report was made by: a hash of its code, whatever its line ends."""
+def code_name(files):
+    """A hash of the code, whatever its line ends."""
     h = hashlib.sha256()
     for f in files:
         h.update(Path(f).name.encode() + b"\0" + Path(f).read_bytes().replace(b"\r\n", b"\n") + b"\0")

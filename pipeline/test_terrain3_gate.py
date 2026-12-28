@@ -5,6 +5,7 @@ import collections
 import contextlib
 import io
 import json
+import os
 import pickle
 import sys
 import tempfile
@@ -276,9 +277,20 @@ class Checkers(Runs):
             p.write_bytes(text)
         self.assertEqual(G.area.checker((f,)), G.area.checker((g,)))
         g.write_bytes(b"x = 1\ny = 3\n")
-        G.area.checker.cache_clear()
+        G.area.code_name.cache_clear()
         self.assertNotEqual(G.area.checker((f,)), G.area.checker((g,)))
-        self.assertEqual([p.name for p in G.area.CHECKER], ["expect.py", "oracle.py", "verdict.py", "sources.py", "area.py"])
+        self.assertEqual([p.name for p in G.area.CHECKER], ["expect.py", "oracle.py", "verdict.py", "sources.py", "area.py", "by_photo.py", "photo.py", "photomesh.py"])
+
+    def test_the_name_says_how_a_disputed_street_is_judged(self):
+        """The same code with the switch (`by_photo.setting`) at another place is another checker."""
+        names = []
+        for s in G.area.by_photo.SETTINGS:
+            with mock.patch.dict(os.environ, {G.area.by_photo.SWITCH: s}):
+                names.append(G.area.checker())
+        self.assertEqual([n.split("-")[1] for n in names], ["survey", "either", "photo"])
+        self.assertEqual(len({n.split("-")[0] for n in names}), 1)
+        self.refused(lambda r: [rep.update(checker=names[0]) for reps in r["reports"].values() for rep in reps.values()],
+                     lambda r: [rep.update(checker=names[1]) for reps in r["reports"].values() for rep in reps.values()])
 
     def test_every_report_says_its_checker(self):
         r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))))

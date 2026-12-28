@@ -17,6 +17,7 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
+from . import by_photo
 from . import verdict as VD
 from .oracle import Expect, Mesh, Problem, Route, check
 from .sources import NO_EDGE
@@ -1097,12 +1098,14 @@ def judge(data, output, render, collision):
     tunnels = {i for i, k in covered.items() if k == "flat"} & {w["id"] for w in data["ways"] if w["tags"].get("tunnel", "no") not in ("no", "building_passage")}
     # (Nothing taller than the signs on the only way there gets to a street.)
     signs = data["tall"] if "tall" in data else {}
+    routes, disputed = by_photo.settle(data, routes, points)  # (which height an open street is measured against)
     for rid, mode, line, z, _ in routes:
         half, low, high, wheel, over, reach, source = VEHICLE[mode]
         if mode == "road" and rid.split("#")[0] in railed:
             half, low, high, source = *VEHICLE["tram"][:3], VEHICLE["tram"][6]
         high = min(high, signs.get(rid.split("#")[0], high))
         pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail", covered.get(rid.split("#")[0]))
+        bad = by_photo.ridden(rid, z, pts, bad, reach, disputed)
         if rid.split("#")[0] in tunnels and not any(t == UNTOLD for *_, t in bad):
             bad += bare(collision, pts)
         if rid.split("#")[0] in deep:
@@ -1133,13 +1136,14 @@ def judge(data, output, render, collision):
                 for eb in (0, -1):
                     if np.hypot(*(np.subtract(ga.coords[ea], gb.coords[eb]))) < 0.2:
                         expect.joins.append((a, ea, b, eb))
+    by_photo.tell(problems, notes, disputed, routes)
     built = shapely.buffer(out, -0.05, join_style="mitre")
     shapely.prepare(built)
     result = check(made, expect, render, collision, lambda x, y: shapely.contains_xy(built, x, y))
     result["problems"] = problems + crossed(result["problems"], ridden)
     for rid, n in notes.items():
         result["routes"][rid] = result["routes"].get(rid, {}) | n
-    result["order"], result["joins"] = expect.order, expect.joins
+    result["order"], result["joins"], result["disputed"] = expect.order, expect.joins, by_photo.listed(disputed)
     # What is mapped and not drawn at all: {way: (metres inside, where, why, "absent" or "on the ground",
     # its class if it is `postponed`)}: "on the ground" where what is there fits it all along, so that a change of
     # that floor is a change of what is told. (A way cut by the records' edge is one way. A platform whose edge is judged is not listed.)
