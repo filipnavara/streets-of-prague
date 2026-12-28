@@ -192,9 +192,10 @@ export class StopSign extends THREE.Group {
     if (!p) {
       // (No height: the sync's ground can be the terrain's, off the street's by more than
       // posts.collide's 2.5 m, and a stop's sign stands by its street, never on a bridge
-      // over another.)
+      // over another. Knocked over, it goes from the ground it stands on by then: another
+      // tile's can have taken the place of the one it was put up on.)
       p = this.post = { x, y, z: NaN, ...STOP_POST, shades: false, down: null,
-        knocked: (q, speed) => { crash(q, null, speed * 0.6, 'post', q.x, q.y, 40); this.loosen(q, speed, z); } };
+        knocked: (q, speed) => { crash(q, null, speed * 0.6, 'post', q.x, q.y, 40); this.loosen(q, speed, this.position.y); } };
       posts.add(p);
     } else if (p.x !== x || p.y !== y) { posts.remove(p); Object.assign(p, { x, y }); posts.add(p); }
   }
