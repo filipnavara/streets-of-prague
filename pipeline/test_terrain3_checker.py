@@ -328,5 +328,27 @@ class Surveyed(unittest.TestCase):
         self.assertEqual(self.hall(196.0, sort="7"), [])
 
 
+class Blame(unittest.TestCase):
+    """A way with no floor of its own does not make the street over it wrong."""
+    DATA = lambda self: town(FLAT_GROUND, [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("walk", FLAT, [(50, 20), (50, 80)]), ("n", UP, [(50, 20), (50, 12)]), ("m", UP, [(50, 80), (50, 88)]),
+                                           ("nout", {"highway": "footway"}, [(50, 12), (50, 2)]), ("mout", {"highway": "footway"}, [(50, 88), (50, 98)])])
+
+    def test_an_underpass_that_is_not_drawn_is_the_fault_and_not_the_street(self):
+        found = judged(self.DATA(), GROUND)
+        self.assertEqual(of(found, "s"), [])
+        self.assertTrue(of(found, "walk", "order"))
+
+    def test_a_street_that_is_wrong_is_not_excused_by_a_walk_that_is_wrong_too(self):
+        found = judged(self.DATA(), slab(0, 0, 100, 100, 190.0))
+        self.assertTrue(of(found, "walk", "evidence") and of(found, "s", "evidence"))
+        self.assertTrue(of(found, "s", "order"))
+        self.assertEqual(of(found, "walk", "order"), [])
+
+    def test_a_street_that_is_itself_wrong_there_is_told(self):
+        low = slab(0, 0, 100, 100, 197.0)
+        found = judged(self.DATA(), low)
+        self.assertTrue(of(found, "s", "order"))
+
+
 if __name__ == "__main__":
     unittest.main()

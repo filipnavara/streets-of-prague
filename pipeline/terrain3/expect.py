@@ -30,6 +30,7 @@ GRADE_DOUBT = 0.12   # a street or a path that may climb (no steeper than most o
 LEVEL_DOUBT = 0.01   # a floor mapped on one level below
 STEPS_DOUBT = 0.15   # ... of its climb: a flight whose steps are counted (a step is 0.14 to 0.18 m)
 FLIGHT_DOUBT = 0.4   # ... of its climb: one whose steps are not (as the solver has it)
+CROSSED = 1.0  # m from where two ways cross that a fault of one of them is there
 MEETS = 2.0   # m along a way from where it meets another that a step in it is one between the two
 JUMP = 0.35   # m: the most a floor may change between two points half a metre apart
 RAMPED = 14.0  # m from where a street comes up to a platform's end: it may be lower
@@ -1020,6 +1021,22 @@ def joints(ridden, stairs=frozenset()):
     return out
 
 
+def crossed(problems, ridden):
+    """The "order" faults, each told of the way that is not where it should be. The checker rides a way with no
+    floor of its own on what is there, often the very street over it, and then the two are not a storey apart:
+    that is not the street's fault. Where the lower way is off its own evidence, or has no floor, at the crossing,
+    and the upper one is on its own, it is the lower one's."""
+    def off(rid, xy):
+        return any(c in ("evidence", "support", "step") and np.hypot(*(np.asarray(w)[:2] - xy)) <= CROSSED for c, w, _, _ in ridden[rid][2]) if rid in ridden else False
+    out = []
+    for p in problems:
+        low = p.detail.split(" from ")[1].split(",")[0] if p.check == "order" and len(p.at) == 3 and " from " in p.detail else None
+        if low and off(low, np.asarray(p.at[:2])) and not off(p.route, np.asarray(p.at[:2])):
+            p = Problem("order", low, p.at, f"{p.detail.split(' m from ')[0]} m from {p.route} over it, which is where it should be")
+        out.append(p)
+    return out
+
+
 def judge(data, output, render, collision):
     """oracle.check over every route of the evidence in the output boxes."""
     out = shapely.union_all([shapely.box(*b) for b in output])
@@ -1068,7 +1085,7 @@ def judge(data, output, render, collision):
     built = shapely.buffer(out, -0.05, join_style="mitre")
     shapely.prepare(built)
     result = check(made, expect, render, collision, lambda x, y: shapely.contains_xy(built, x, y))
-    result["problems"] = problems + result["problems"]
+    result["problems"] = problems + crossed(result["problems"], ridden)
     for rid, n in notes.items():
         result["routes"][rid] = result["routes"].get(rid, {}) | n
     result["order"], result["joins"] = expect.order, expect.joins
