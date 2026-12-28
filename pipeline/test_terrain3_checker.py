@@ -288,5 +288,28 @@ class UnderCover(unittest.TestCase):
         self.assertTrue(of(found, "west", "evidence"))
 
 
+class Steps(unittest.TestCase):
+    """A count of steps says how high a flight climbs only where its steps could be walked."""
+
+    def flights(self, count, floor=196.0):
+        ways = [("hall", FLAT, [(30, 50), (70, 50)]), *((k, {**UP, "step_count": str(count)}, p) for k, p in (("west", [(30, 50), (22, 50)]), ("east", [(70, 50), (78, 50)]))), *OUT]
+        return judged(town(FLAT_GROUND, ways), GROUND_OUT, slab(30, 48, 70, 52, floor, owner="walk/subway"), slab(22, 48, 30, 52, 200.0, floor, "walk/west"), slab(70, 48, 78, 52, floor, 200.0, "walk/east"))
+
+    def test_a_count_that_no_tread_allows_condemns_nothing(self):
+        self.assertEqual(of(self.flights(60), "hall"), [])  # (treads of 0.13 m on 8 m)
+
+    def test_a_long_flight_with_landings_climbs_no_more_than_its_steps(self):
+        up = lambda n, m: expect.climb({"id": "OSM/w1", "tags": {**UP, "step_count": str(n)}, "pts": np.array([[0.0, 0], [m, 0]])})
+        self.assertAlmostEqual(up(35, 25.1), 35 * expect.STEP_RISE)   # (treads of 0.72 m, landings shared out)
+        self.assertAlmostEqual(up(3, 5.8), 3 * expect.STEP_RISE)
+        self.assertAlmostEqual(up(56, 9.3), 9.3 * expect.STAIR_SLOPE)  # (0.17 m: two flights counted as one)
+        self.assertAlmostEqual(up(25, 8.0), 25 * expect.STEP_RISE)
+
+    def test_a_count_that_can_be_is_held_to(self):
+        self.assertEqual(of(self.flights(25), "hall"), [])
+        self.assertTrue(of(self.flights(25, 197.8), "hall", "evidence"))
+        self.assertTrue(of(self.flights(25, 194.2), "hall", "evidence"))
+
+
 if __name__ == "__main__":
     unittest.main()
