@@ -137,7 +137,7 @@ def evidence(w):
     # Every surface the survey has over the ground (but a building) is a deck: LiDAR has what
     # is under it, never it, and is not read there, nor to tell anything by. (The roofs
     # `grounded` has put on the ground's level are in survey buildings: `cover.houses`.)
-    over = shapely.union_all([areas.union("aloft", 1), *(g for (kind, level), gs in areas.by.items() if kind == "rail" and level > 0 for g in gs)]).buffer(1.5)
+    over = C.carried(areas)
     # (And every mapped deck, whole, whatever the survey has of it: a bridge, a way over a
     # covered way. Owner, 23 December: E1, E3.)
     aloft = shapely.union_all([over, C.aloft(data), C.under_decks(data)])
@@ -145,7 +145,7 @@ def evidence(w):
     roofs = C.floored(data)
     unseen = shapely.union_all([aloft, cover.houses, roofs])
     shapely.prepare(unseen)
-    by_deck = over.buffer(4)
+    by_deck = C.grown(over, 4)
     shapely.prepare(over), shapely.prepare(by_deck)
     C.hidden(found, lidar, over, cover)
     r.traced = trace(found, data, lidar, over, areas.union("aloft", 1), areas.union("road", 0), cover)

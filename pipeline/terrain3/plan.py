@@ -428,7 +428,7 @@ def plan(w):
         off = shapely.union_all([q for q in shapely.get_parts(off) if q.area > 3]).simplify(0.8)
         return piece.difference(off)
     # (Nor does it see the ground in a slot between two decks.)
-    dark = shapely.union_all([over.buffer(C.SLOT / 2).buffer(-C.SLOT / 2), aloft])
+    dark = shapely.union_all([C.shrunk(C.grown(over, C.SLOT / 2), C.SLOT / 2), aloft])
     faces = Faces(data, lidar, window, shapely.union_all([dark, roofs]))
     r.faces = faces  # (read only: the patches and walls, for terrain3/spikes/reach.py)
 

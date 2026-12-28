@@ -20,7 +20,8 @@ from .sources import OUT, SITES, load
 
 
 def restrict(data, box):
-    """The records as if only a box of them had been read."""
+    """The records as if only a box of them had been read. (A way that is cut keeps its `whole`
+    course: what it is, a deck or an area, is told of all of it, whatever the box holds.)"""
     x0, y0, x1, y1 = box
     window = shapely.box(*box)
 
@@ -41,7 +42,12 @@ def restrict(data, box):
     # (An outline is one or it is none.)
     whole = [w for w in data["ways"] if w["tags"].get("railway") == "platform"]
     for k, items in (("rails", data["rails"]), ("ways", [w for w in data["ways"] if w["tags"].get("railway") != "platform"])):
-        out[k] = [{**r, "id": r["id"] if n == 0 else f"{r['id']}~{n}", "pts": p} for r in items for n, p in enumerate((known if k == "rails" and r["mode"] == "rail" else runs)(dense(r["pts"])))]
+        out[k] = []
+        for r in items:
+            full = dense(r["pts"])
+            for n, p in enumerate((known if k == "rails" and r["mode"] == "rail" else runs)(full)):
+                cut = {"whole": r.get("whole", full)} if k == "ways" and len(p) < len(full) else {}
+                out[k].append({**r, "id": r["id"] if n == 0 else f"{r['id']}~{n}", "pts": p, **cut})
     out["ways"] += [w for w in whole if len(w["pts"]) > 1 and shapely.LineString(w["pts"][:, :2]).intersects(window)]
     out["rooms"] = [w for w in data.get("rooms", ()) if len(w["pts"]) > 1 and shapely.LineString(w["pts"][:, :2]).intersects(window)]
     if "tall" in data:

@@ -491,13 +491,42 @@ class Areas:
         for name, kinds in (("deck", ("bridge", "road")), ("carriageway", ("road",)), ("aloft", upper)):
             parts = [g for (kind, level), gs in self.by.items() if kind in kinds and level > 0 for g in gs]
             if parts:
-                self.by[name, 1] = [g for g in shapely.get_parts(shapely.union_all(parts, grid_size=0.01)) if g.geom_type == "Polygon"]
+                # (Joined first and put on the grid once: `union_all(grid_size=)` rounds after
+                # each of its many small unions, whose order what lies far off decides, and the
+                # outline here then moved by up to 0.1 m with how far the records went.)
+                # (And off the grid's own rounding again: it would go on into every later union.)
+                self.by[name, 1] = [g for g in shapely.get_parts(shapely.set_precision(shapely.set_precision(shapely.union_all(parts), 0.01), 0)) if g.geom_type == "Polygon"]
 
     def of(self, kind, level):
         return self.by.get((kind, level), [])
 
     def union(self, kind, level):
         return shapely.union_all(self.of(kind, level)) if self.of(kind, level) else shapely.Polygon()
+
+
+def _sides(g):
+    """Each straight side of a polygonal geometry, as a line. (Not one under a tenth of a
+    millimetre: a joint of two outlines, whose direction is only rounding.)"""
+    c = [shapely.get_coordinates(r) for r in shapely.get_rings(shapely.get_parts(g))]
+    s = np.concatenate([np.stack([p[:-1], p[1:]], 1) for p in c]) if c else np.empty((0, 2, 2))
+    return shapely.linestrings(s[np.hypot(*(s[:, 1] - s[:, 0]).T) > 1e-4])
+
+
+def grown(g, d):
+    """`g.buffer(d)`, each side of it on its own. GEOS first drops vertices of a ring that are out
+    by less than d / 100, one after another from wherever the ring begins; where the records
+    end decides where a joined outline begins, and so moved it by up to a centimetre."""
+    return shapely.union_all([g, *shapely.buffer(_sides(g), d, quad_segs=16)])
+
+
+def shrunk(g, d):
+    """`g.buffer(-d)`, as `grown`."""
+    return g.difference(shapely.union_all(shapely.buffer(_sides(g), d, quad_segs=16)))
+
+
+def carried(areas):
+    """What the survey has over the ground (but a building), and 1.5 m round it: decks."""
+    return grown(shapely.union_all([areas.union("aloft", 1), *(g for (kind, level), gs in areas.by.items() if kind == "rail" and level > 0 for g in gs)]), 1.5)
 
 
 def polygon(a):
@@ -535,10 +564,16 @@ def overhead(tags):
     return roofed(tags) and not sunk(tags)
 
 
+def course(w):
+    """A mapped way's points, all of them, also where the window cuts it (`build.restrict`)."""
+    return w.get("whole", w["pts"])[:, :2]
+
+
 def shape(w):
     """A mapped way as an area (its polygon) where it is one: a closed way tagged an area, or a
-    platform's outline; otherwise None (a line, closed or not)."""
-    p, t = w["pts"][:, :2], w["tags"]
+    platform's outline; otherwise None (a line, closed or not). (Of its whole `course`: an area
+    the window cuts is still one.)"""
+    p, t = course(w), w["tags"]
     if len(p) > 3 and np.hypot(*(p[0] - p[-1])) < 0.05 and (t.get("area") == "yes" or t.get("railway") == "platform" or t.get("public_transport") == "platform"):
         g = shapely.make_valid(shapely.Polygon(p))
         return g if g.area > 0 else None
@@ -550,7 +585,7 @@ def floored(data, near=ROOFED):
     `near` to each side of it, and the whole of a covered area (its polygon and `near` round
     it: owner, 23 December, E2). LiDAR has the roof there: no floor in the open, no land, no
     platform, no cutting is read there."""
-    parts = [(shape(w) or shapely.LineString(w["pts"][:, :2])).buffer(near) for w in data["ways"] if len(w["pts"]) > 1 and overhead(w["tags"])]
+    parts = [(shape(w) or shapely.LineString(course(w))).buffer(near) for w in data["ways"] if len(w["pts"]) > 1 and overhead(w["tags"])]
     g = shapely.union_all(parts) if parts else shapely.Polygon()
     shapely.prepare(g)
     return g
@@ -585,12 +620,13 @@ def decked(data):
     if "decked" in data:
         return data["decked"]
     ways = [w for w in data["ways"] if len(w["pts"]) > 1 and (w["tags"].get("highway") or w["tags"].get("railway"))]
-    roofs = [((shape(w) or shapely.LineString(w["pts"][:, :2]).buffer(ROOFED)), layer(w["tags"])) for w in ways if overhead(w["tags"])]
+    # (Of each way's whole `course`: a piece of one the window cuts is a deck if the way is.)
+    roofs = [((shape(w) or shapely.LineString(course(w)).buffer(ROOFED)), layer(w["tags"])) for w in ways if overhead(w["tags"])]
     tree = STRtree([g for g, _ in roofs]) if roofs else None
     out = {}
     for w in ways:
         t = w["tags"]
-        g = shape(w) or shapely.LineString(w["pts"][:, :2]).buffer(deck_half(t), cap_style="flat")
+        g = shape(w) or shapely.LineString(course(w)).buffer(deck_half(t), cap_style="flat")
         if t.get("bridge", "no") != "no":
             out[w["id"]] = g
         elif tree is not None and layer(t) >= 1 and not roofed(t) and not below(t):
@@ -616,7 +652,7 @@ def unread(data):
     Of the records as read. (Owner, 23 December.)"""
     houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
     decks = decked(data)
-    roof = [shapely.LineString(w["pts"][:, :2]).buffer(ROOFED, cap_style="flat") for w in data["ways"]
+    roof = [shapely.LineString(course(w)).buffer(ROOFED, cap_style="flat") for w in data["ways"]
             if len(w["pts"]) > 1 and w["tags"].get("highway") in DRIVEN and w["tags"].get("area") != "yes" and on_roof(w["tags"]) and w["id"] not in decks]
     built = shapely.union_all([houses, aloft(data)])
     if roof:
@@ -643,7 +679,7 @@ def grounded(data, lidar=None):
     traffic = lambda t: (t.get("highway") or t.get("railway")) in DRIVEN | {"rail", "tram"} and t.get("area") != "yes"
     # (The map's: a street or a track under cover, or below the ground; or through the
     # building and not mapped on its roof, at layer 1 or more: the building's own traffic.)
-    ways = [(shapely.LineString(w["pts"][:, :2]), w["tags"]) for w in data["ways"] if len(w["pts"]) > 1 and traffic(w["tags"])]
+    ways = [(shapely.LineString(course(w)), w["tags"]) for w in data["ways"] if len(w["pts"]) > 1 and traffic(w["tags"])]
     lower = shapely.union_all([polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] in UNDER_DECK] +
                               [g.buffer(FOOTPRINT) for g, t in ways if roofed(t) or below(t)] +
                               [g.intersection(houses).buffer(FOOTPRINT) for g, t in ways if not (roofed(t) or below(t)) and layer(t) < 1 and g.intersects(houses)])
@@ -677,7 +713,11 @@ def finish(data, areas, roofs, count):
             g = polygon(a)
             if g.intersects(near):
                 areas[k] = None
-                rest = g.difference(near).buffer(-0.5).buffer(0.5)
+                # (Threads left beside the roof go. Further off the outline stays as surveyed,
+                # or a roof at one end of a long bridge would round its corners at the other.)
+                rest = g.difference(near)
+                beside = grown(near, 1.0)
+                rest = shapely.union_all([rest.difference(beside), grown(shrunk(rest, 0.5), 0.5).intersection(beside)])
                 areas += [{**a, "id": f"{a['id']}^{n}", "rings": [shapely.get_coordinates(v) for v in (r.exterior, *r.interiors)]}
                           for n, r in enumerate(shapely.get_parts(rest)) if r.geom_type == "Polygon" and r.area > 4]
     shapely.prepare(near)
@@ -1255,7 +1295,7 @@ def observe(found, data, lidar, areas, match=None, cover=None):
         c.unknown = why
         blind.append(c)
     # (Under or on anything the survey has over the ground: LiDAR is not read there.)
-    over = shapely.union_all([areas.union("aloft", 1), *(g for (kind, level), gs in areas.by.items() if level > 0 and kind == "rail" for g in gs)]).buffer(1.5)
+    over = carried(areas)
     shapely.prepare(over)
     some = [c for c in found if c.mode in ("road", "tram")]
     # (A surveyed axis's own heights, before anything is taken from what it has seen.)
