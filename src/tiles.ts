@@ -106,7 +106,7 @@ import type { TrafficSigns } from './signs.ts';
 // A tile's direction signs have a material and canvas of their own.
 const disposeDirections = (m: THREE.Mesh) => { m.geometry.dispose(); (m.material as THREE.MeshStandardMaterial).map?.dispose(); (m.material as THREE.Material).dispose(); };
 import { CountrysideTiles } from './countrysideTiles.ts';
-import { loadSolved, type SolvedTile } from './solvedTerrain.ts';
+import { loadSolved, type Outline, type SolvedTile } from './solvedTerrain.ts';
 import { blendHeights, edgeGrid } from './countrysideJoin.ts';
 
 interface TileFiles { t: TileJSON; height: ArrayBuffer | null; bare: ArrayBuffer | null; ipr: ArrayBuffer | null; levels: ArrayBuffer | null }
@@ -2337,7 +2337,7 @@ export class TileWorld {
     // monument that is no building on the map stands in the way like one.)
     const iprSolid = withIpr && t.solid
       ? (platforms?.sheds ? openPlatforms(t.solid, platforms) : t.solid) : null;
-    const outlines = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings, unsurveyed: !!b.noIpr })),
+    const outlines: Outline[] = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings, unsurveyed: !!b.noIpr })),
       ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
     if (tileLevels) for (const s of structures) for (const r of s.ramps ?? []) {
       if (r.pier) outlines.push(...r.pier.map(rings => ({ rings })));
@@ -2456,12 +2456,7 @@ export class TileWorld {
     grid.wallCells = collision.wallCells;
     if (solved) {
       solved.levels(onLevels, cells => new Grid(geo, RES, null, cells), grid.w * grid.h, CLIMB);
-      // (The survey has streets across the roof of the station hall, which only OSM knows:
-      // what it paves is open to the sky, whatever is mapped there.)
-      const solid = outlines.map(b => ({ rings: b.rings, open: 'unsurveyed' in b && b.unsurveyed }));
-      const hedges = (t.fences ?? []).filter(f => f.kind === 'hedge');
-      solved.block(grid, CLIMB, (x, y) => solid.some(b => inPoly(x, y, b.rings) && !(b.open && solved.paved(x, y)))
-        || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1)), land?.standing);
+      solved.block(grid, CLIMB, solved.building(outlines, (t.fences ?? []).filter(f => f.kind === 'hedge')), land?.standing);
     }
     const tile: Tile = {
       solved: solved ?? undefined,

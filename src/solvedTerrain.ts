@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { fetchBinary } from './terrain.ts';
 import type { GroundLayer } from './surface.ts';
-import { cellsWithin, type Bounds } from './map/geo.ts';
+import { cellsWithin, onPolygons, type Bounds, type Point2 } from './map/geo.ts';
+import { segDist } from './network.ts';
 import { COLORS } from './ground.ts';
 import { VERTS } from './map/fences.ts';
 import type { FenceSection } from './fences.ts';
@@ -56,6 +57,9 @@ export class Floor {
     return NaN;
   }
 }
+
+// What stands in the way: `unsurveyed`, a building IPR's model doesn't have.
+export interface Outline { rings: Point2[][]; unsurveyed?: boolean }
 
 interface CellGrid { w: number; h: number; res: number; ox: number; oy: number; H: number; cells: Uint8Array; at: (x: number, y: number, ...rest: never[]) => number; indexAt: (x: number, y: number) => number }
 interface LevelLike<G> { level: number; grid: G; sample: (x: number, y: number) => number }
@@ -183,6 +187,18 @@ export class SolvedTile {
       this.unpaved = new Floor(new Float32Array(t));
     }
     return !Number.isFinite(this.unpaved.at(x, y));
+  }
+
+  // Whether a building or a hedge stands at a point of the ground, for `block`. (The survey
+  // has streets across the roof of the station hall, which only OSM knows: what it paves is
+  // open to the sky, whatever is mapped there.)
+  // (Asked of every solid cell of the tile: each outline by its box and rows, or a tile
+  // takes seconds.)
+  building(outlines: Outline[], hedges: { pts: Point2[] }[]) {
+    const surveyed = onPolygons(outlines.filter(b => !b.unsurveyed).map(b => b.rings));
+    const unsurveyed = onPolygons(outlines.filter(b => b.unsurveyed).map(b => b.rings));
+    return (x: number, y: number) => surveyed(x, y) || unsurveyed(x, y) && !this.paved(x, y)
+      || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1));
   }
 
   // What stops a walker or a car on the ground: no floor, a step too high, a building, and
