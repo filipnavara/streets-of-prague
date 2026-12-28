@@ -8,7 +8,7 @@ import shapely
 
 from terrain3 import afoot, expect
 from terrain3.oracle import Mesh
-from terrain3_compare import area
+from terrain3_compare import area, gate
 from test_terrain3_build import BOX, line, town
 
 UP = {"highway": "steps", "level": "-1;0", "incline": "up"}
@@ -125,6 +125,100 @@ class HiddenFloors(unittest.TestCase):
 
 # (The ground with nothing over the corridors, so that what is asked is the corridors' floor.)
 GROUND_OUT = [*slab(0, 0, 22, 100, 200.0), *slab(78, 0, 100, 100, 200.0), *slab(22, 0, 78, 48, 200.0), *slab(22, 74, 78, 100, 200.0)]
+
+
+class Absent(unittest.TestCase):
+    """A walk two storeys down is not drawn: told once with its metres, and counted."""
+    DEEP = {"highway": "footway", "level": "-2", "tunnel": "yes", "layer": "-2"}
+
+    def setUp(self):
+        self.data = town(FLAT_GROUND, [("s", {"highway": "residential"}, [(0, 50), (100, 50)]), ("deep", self.DEEP, [(50, 0), (50, 60)]), ("deep~2", self.DEEP, [(50, 60), (50, 80)])])
+        self.found = judged(self.data, GROUND)
+
+    def report(self, **more):
+        r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))), **more)
+        return area.report(self.data, BOX, r, self.found, area.scored(self.found["problems"], r) if hasattr(self.found["problems"], "x") else self.found["problems"])
+
+    def test_it_is_told_once_with_the_metres_inside(self):
+        self.assertEqual({k: v[0] for k, v in self.found["absent"].items()}, {"OSM/deep": 70.0})
+        rep = self.report()
+        mine = [f for f in rep["features"] if f["route"].split("~")[0] == "OSM/deep"]
+        self.assertEqual([(f["status"], f["inside"], len(f["clusters"])) for f in mine], [("absent", 70.0, 1)])
+        self.assertEqual((rep["status"], rep["clusters"], rep["routes"]["absent"]), ("faults", {"footpath": 1}, {"routes": 1, "m": 70.0}))
+
+    def test_it_is_not_told_again_as_solid_under_a_deck(self):
+        rep = self.report(unheighted=[{"way": "OSM/deep", "m": 12.0, "why": "nothing gives its height", "at": [50.0, 50.0]}])
+        self.assertEqual(rep["clusters"], {"footpath": 1})
+
+    def test_it_is_not_ridden_on_the_street_over_it_nor_blames_it(self):
+        self.assertEqual(self.found["problems"], [])
+        self.assertNotIn("OSM/deep", {k.split("~")[0].split("#")[0] for k in self.found["routes"]})
+
+    def test_it_is_what_the_build_leaves_out(self):
+        tags = [{"highway": k, **({"level": v} if v else {}), **more} for k in ("footway", "steps", "corridor", "path", "cycleway", "pedestrian", "service")
+                for v in ("", "0", "-1", "-2", "-1;-2", "-2;-3", "-1.5", "-3;0", "-2,-1", "x", "1") for more in ({}, {"bridge": "yes"}, {"tunnel": "yes", "layer": "-2"}, {"tunnel": "building_passage", "layer": "-2"}, {"covered": "yes", "layer": "-3"}, {"layer": "-2"}, {"tunnel": "yes"}, {"tunnel": "yes", "layer": "x"})]
+        for t in tags:
+            data = town(FLAT_GROUND, [("w", t, [(20, 50), (60, 50)])])
+            left = [w for w, why in afoot.subways(data, [], lambda p: np.full(len(p), 200.0), BOX[0])[1] if "more than a storey down" in why]
+            self.assertEqual(expect.absent(t), bool(left), t)
+
+
+class Lying(unittest.TestCase):
+    """The map may count a walk's floors from a street far above it, and the ground may be the floor of one that a
+    path in the open leads onto. Nothing is drawn for it all the same: it is told like any other, however well
+    the ground there fits, and lends what joins it the height of that path."""
+
+    def found(self, low=0.0, flight=False, over=()):
+        deep = {**Absent.DEEP, "level": "-4"}
+        ways = [("path", {"highway": "steps" if flight else "footway"}, [(10, 50), (30, 50)]), ("deep", deep, [(30, 50), (60, 50)]), ("deeper", deep, [(60, 50), (88, 50)])]
+        self.data = town(FLAT_GROUND, ways)
+        return judged(self.data, slab(0, 0, 58, 100, 200.0), slab(58, 0, 100, 100, 200.0 - low), over)
+
+    def test_it_is_told_wherever_the_ground_is(self):
+        # (Nothing is drawn for it. On open ground that fits it was called clean, and told nowhere.)
+        for low in (0.0, 0.6, 0.9, -0.6):
+            found = self.found(low)
+            self.assertEqual({k: v[0] for k, v in found["absent"].items()}, {"OSM/deep": 30.0, "OSM/deeper": 28.0}, low)
+            self.assertEqual((of(found, "deep"), of(found, "deeper"), found["problems"]), ([], [], []))
+            self.assertFalse({"OSM/deep", "OSM/deeper"} & set(found["routes"]))
+
+    def test_a_floor_there_that_moves_is_a_new_label_for_the_gate(self):
+        def labels(low):
+            found = self.found(low, over=slab(28, 40, 90, 60, 207.0, owner="road/w1"))
+            r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))))
+            rep = area.report(self.data, BOX, r, found, [])
+            self.assertEqual((rep["clusters"], rep["routes"]["absent"]), ({"footpath": 2}, {"routes": 2, "m": 58.0}))
+            return gate.faults_of("1_1", rep)
+        self.assertEqual([f.checks for f in labels(0.0)], [("on the ground",)] * 2)
+        self.assertEqual(len(gate.matched(labels(0.0), labels(0.0))[2]), 0)
+        for low in (0.6, 0.9, 1.6, -0.6, -0.9):
+            self.assertIn("OSM/deep", [f.route for f in gate.matched(labels(0.0), labels(low))[2]], low)
+
+    def test_so_is_one_under_a_deck_that_the_ground_fits(self):
+        deck = slab(28, 40, 90, 60, 207.0, owner="road/w1")
+        self.assertEqual(set(self.found(over=deck)["absent"]), {"OSM/deep", "OSM/deeper"})
+
+    def test_no_deep_walk_inside_is_ever_left_out(self):
+        for kind in ("footway", "corridor", "steps", "path"):
+            for tags in ({"level": "-2"}, {"level": "-2", "tunnel": "yes"}, {"level": "-4", "covered": "yes"}, {"level": "-2;0"}, {"tunnel": "yes", "layer": "-3"}):
+                ways = [("path", {"highway": "footway"}, [(10, 50), (30, 50)]), ("deep", {"highway": kind, **tags}, [(30, 50), (33.9, 50)])]
+                found = judged(town(FLAT_GROUND, ways), GROUND)
+                self.assertEqual({k: v[0] for k, v in found["absent"].items()}, {"OSM/deep": 3.9}, (kind, tags))
+
+    def test_it_lends_the_height_of_the_path_that_leads_onto_it(self):
+        for first, want in (("footway", 200.0), ("steps", np.nan), ("residential", np.nan)):  # (below a flight, or a street, nobody knows how deep it is)
+            ways = [("path", {"highway": first}, [(10, 50), (30, 50)]), ("deep", {**Absent.DEEP, "level": "-4"}, [(30, 50), (60, 50)]), ("hall", {"highway": "footway", "tunnel": "yes", "layer": "-1"}, [(60, 50), (80, 50)])]
+            z = {r[0]: r[3] for r in expect.evidence(town(FLAT_GROUND, ways), shapely.box(*BOX[0]))}
+            np.testing.assert_allclose(z["OSM/hall"](np.array([70.0, 50.0]))[0], want, atol=0.1)
+
+    def test_a_lift_down_from_it_does_not_lead_the_height_further_down(self):
+        ways = [("path", {"highway": "footway"}, [(10, 50), (30, 50)]), ("deep", {**Absent.DEEP, "level": "-4"}, [(30, 50), (60, 50)]), ("lower", {**Absent.DEEP, "level": "-5"}, [(60, 50), (88, 50)])]
+        data = town(FLAT_GROUND, ways)
+        self.assertEqual(expect.reached(data), {"OSM/deep"})
+        self.assertEqual(set(judged(data, GROUND)["absent"]), {"OSM/deep", "OSM/lower"})
+
+    def test_below_a_flight_it_is_told_too(self):
+        self.assertEqual(set(self.found(flight=True)["absent"]), {"OSM/deep", "OSM/deeper"})
 
 
 if __name__ == "__main__":

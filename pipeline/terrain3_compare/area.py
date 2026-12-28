@@ -244,10 +244,23 @@ def report(data, output, r, judged, found, served=None):
         others.append(f)
         routed[v["status"]]["routes"] += 1
         routed[v["status"]]["m"] = round(routed[v["status"]]["m"] + (v["inside"] or 0), 1)
+    # What is mapped and not drawn at all (`expect.absent`: a walk two storeys down or more) is a missing
+    # floor: a fault of its kind, one cluster for each way, with its metres.
+    # (`there`: whether what is there fits it. gate.py takes a label with another check for a new one.)
+    missing = judged.get("absent", {})
+    for rid, (m, at, why, there) in missing.items():
+        k = kind(rid, streets)
+        others.append({"route": rid, "kind": k, "status": "absent", "length": m, "inside": m, "why": why, "at": at,
+                       "clusters": [{"checks": {there: 1}, "n": 1, "worst": None, "detail": why, "at": at, "station": None, "span": 0.0}]})
+        count[k] += 1
+        routed["absent"]["routes"] += 1
+        routed["absent"]["m"] = round(routed["absent"]["m"] + m, 1)
     # What is below a deck with nothing to give its height, or solved as high as the deck,
     # is kept solid under it (build.beneath): a fault of its kind where it is inside, told.
     box_ = shapely.union_all([shapely.box(*b) for b in output])
     for u in getattr(r, "unheighted", []):
+        if u["way"].split("~")[0] in missing:
+            continue  # (told already, with all its metres)
         k = kind(u["way"].split("@")[0].split("+")[0], streets)
         f = {"route": u["way"], "kind": k, "status": "solid under a deck", "length": u["m"], "why": u["why"], "at": u["at"]}
         if box_.contains(shapely.Point(u["at"])):
