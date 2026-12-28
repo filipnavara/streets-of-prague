@@ -24,6 +24,8 @@ const { TileWorld } = await import('../src/tiles.ts');
 const { fences } = await import('../src/fences.ts');
 const { fenceArrays } = await import('../src/map/fences.ts');
 const { Grid } = await import('../src/map/geo.ts');
+const { segDist } = await import('../src/network.ts');
+const { shelterGlass } = await import('../src/shelterGlass.ts');
 
 // A tile's file: flat ground 20 m square, 3 m higher from x = 14 on; a deck over y > 16.
 const REF = 180, flat = (x0, y0, x1, y1, z) => [x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z];
@@ -80,6 +82,48 @@ const p = meshes.fence.geometry.getAttribute('position'), wide = { in: 0, out: 0
 for (let k = 0; k < p.count; k += 3) wide[p.getX(k) > 0 ? 'in' : 'out'] += Math.abs(p.getX(k + 1) - p.getX(k)) + Math.abs(p.getY(k + 1) - p.getY(k)) + Math.abs(p.getX(k + 2) - p.getX(k)) + Math.abs(p.getY(k + 2) - p.getY(k));
 assert.equal(wide.in, 0, 'what stops nobody is not drawn');
 assert.ok(wide.out > 1, 'what does, is');
+
+// A stop shelter on paving and one on grass, a house and the roof of a hall under the street,
+// only the house in IPR's model: the tile's worker makes their cells, a wall beside them goes.
+const ring = (x0, y0, x1, y1) => [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
+const outlines = [{ rings: ring(1, 1, 5, 3), unsurveyed: true, shelter: true }, { rings: ring(1, 5, 5, 7) }, { rings: ring(1, 9, 5, 12), unsurveyed: true },
+  { rings: ring(1, 13, 5, 15), unsurveyed: true, shelter: true }];
+solved.layers.push({ pattern: 'grass', geometry: { position: Float32Array.of(0, Z, -12.5, 6, Z, -12.5, 6, Z, -15.75, 0, Z, -12.5, 6, Z, -15.75, 0, Z, -15.75) } });
+// (Enough of a canvas for its grid: outlines filled, lines as wide as they are.)
+globalThis.OffscreenCanvas = class {
+  constructor(w, h) {
+    const px = new Uint8Array(w * h), segments = [];
+    let from, start;
+    const paint = (style, inside) => { for (let k = 0; k < px.length; k++) if (inside(k % w + 0.5, Math.floor(k / w) + 0.5)) px[k] = style === '#fff' ? 255 : 0; };
+    const ctx = { canvas: { width: w, height: h },
+      fillRect() { px.fill(ctx.fillStyle === '#fff' ? 255 : 0); }, beginPath() { segments.length = 0; }, closePath() { ctx.lineTo(...start); },
+      moveTo(x, y) { start = from = [x, y]; }, lineTo(x, y) { segments.push([from, from = [x, y]]); },
+      fill() { paint(ctx.fillStyle, (x, y) => segments.reduce((odd, [a, b]) => odd !== ((a[1] > y) !== (b[1] > y) && x < a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])), false)); },
+      stroke() { paint(ctx.strokeStyle, (x, y) => segments.some(([a, b]) => segDist(x, y, a, b) < ctx.lineWidth / 2)); },
+      getImageData: () => ({ data: Uint8Array.from({ length: px.length * 4 }, (_, k) => px[k >> 2]) }) };
+    this.getContext = () => ctx;
+  }
+};
+let answer;
+globalThis.postMessage = m => { answer = m; };
+await import('../src/tileWorker.ts');
+await globalThis.onmessage({ data: { id: 1, type: 'land', data: { box: [0, 0, 20, 20], solved: solved.rects, seeds: new Float64Array(), ground: null, bridges: [], structures: [],
+  data: { size: [20, 20], origin: [0, 0], bbox: [14.4, 50, 14.5, 50.1], areas: {}, roads: {}, buildings: outlines, walls: [{ kind: 'wall', pts: [[8, 1], [8, 12]] }], sheds: [], passages: [], crossers: [],
+    trees: [], tracks: [], walk: [], fences: [], crossings: [], roadEdges: [], furnitureBuildings: [], reserved: new Float32Array() } } } });
+assert.equal(answer.error, undefined);
+const { cells, standing: stood } = answer.result, stop = new Grid({ W: 20, H: 20, ox: 0, oy: 0 }, 2, null, cells);
+assert.equal(stop.at(8, 5), 0, "the tile's own wall is gone");
+solved.block(stop, CLIMB, solved.building(outlines, []), stood);
+const street = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => ({ ...tile, grid: stop, trunkCells: new Map() }), facades: { stepAt: () => false } });
+const free = (x, y) => street.cellAt(x, y, 0, Z) === 0;
+assert.ok(!free(1.25, 2) && !free(3, 2) && !free(4.75, 2) && !free(3, 14), 'a stop shelter is solid');
+assert.ok(free(3, 0.25) && free(3, 3.75) && free(0.25, 2) && free(5.75, 2), 'and the paving round it free');
+assert.ok(!free(3, 6), 'so is a house');
+assert.ok(free(3, 11), 'one walks and drives over the roof of the hall');
+shelterGlass.addTile('0_0', { buildings: outlines.filter(b => b.shelter).map(b => ({ kind: 'yes', h: 3, rings: b.rings, shelter: 1 })) }, stop, () => Z);
+for (const y of [2, 14]) shelterGlass.collide({ x: 3, y: y - 3, h: Math.PI / 2, vx: 0, vy: 14, level: 0, gz: Z, spec: { L: 4, W: 1.8 }, knock() {} });
+assert.equal(shelterGlass.shattered, 2);
+assert.ok(free(3, 2) && free(3, 14), 'its glass broken, a car goes on through');
 
 // Someone put where nothing is loaded yet (a saved game, a jump across the city): once it is,
 // they stand at its height without having moved, or no cell round them would be free.

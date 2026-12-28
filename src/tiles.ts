@@ -76,7 +76,7 @@ import { SkyRefresh } from './skyRefresh.ts';
 import { inBoxPass } from './deck-approach.ts';
 import { validateTileBinary, type TileBinaryKind } from './tileBinary.ts';
 import { overheadWires } from './wires.ts';
-import { stopLines } from './map/stopShelters.ts';
+import { shelterOf, stopLines } from './map/stopShelters.ts';
 import { posts, type Post } from './posts.ts';
 import { looseFurniture } from './looseFurniture.ts';
 import { signFalls } from './signFalls.ts';
@@ -2337,7 +2337,9 @@ export class TileWorld {
     // monument that is no building on the map stands in the way like one.)
     const iprSolid = withIpr && t.solid
       ? (platforms?.sheds ? openPlatforms(t.solid, platforms) : t.solid) : null;
-    const outlines: Outline[] = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings, unsurveyed: !!b.noIpr })),
+    // (`shelter`: the stop shelters, as the roofs job draws them and shelterGlass.ts has them.)
+    const lines = stopLines(t), marked = t.buildings.some((b) => b.shelter);
+    const outlines: Outline[] = [...t.buildings.filter((b) => grounded(b) && (!iprSolid || b.noIpr)).map((b) => ({ rings: b.rings, unsurveyed: !!b.noIpr, shelter: !!shelterOf(b, lines, marked) })),
       ...(iprSolid ?? []).map((rings) => ({ rings })), ...marks.filter((l) => l.solid).flatMap((l) => l.polygons.map((rings) => ({ rings })))];
     if (tileLevels) for (const s of structures) for (const r of s.ramps ?? []) {
       if (r.pier) outlines.push(...r.pier.map(rings => ({ rings })));

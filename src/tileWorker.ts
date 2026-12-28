@@ -578,11 +578,11 @@ function land({ data, seeds, ground, bridges, levelHeights, box, structures, rep
   }
   // Where the ground is solved apart the tile's own walls and steps go with its ground, before
   // anything is stood there: a bin on one's line is still a bin that can be knocked over.
-  // Sheds and landmarks' walls stay, as they are drawn.
+  // Sheds, stop shelters and landmarks' walls stay, as they are drawn.
   const standing = solved ? new Set<number>() : undefined;
   if (solved && standing) {
-    const built = onPolygons(data.buildings.map(b => b.rings)), fences: FenceTile['fences'] = data.fences;
-    const stays = onPolygons([...data.sheds.map(s => [shedCorners(s)]), ...(landmarkFloor?.walls ?? [])]);
+    const built = onPolygons(data.buildings.filter(b => !b.shelter).map(b => b.rings)), fences: FenceTile['fences'] = data.fences;
+    const stays = onPolygons([...data.sheds.map(s => [shedCorners(s)]), ...data.buildings.filter(b => b.shelter).map(b => b.rings), ...(landmarkFloor?.walls ?? [])]);
     const hedges = (fences ?? []).filter(f => f.kind === 'hedge');
     cellsWithin(grid, solved, (k, x, y) => {
       if (!grid.cells[k] || built(x, y) || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1))) return;

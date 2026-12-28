@@ -58,8 +58,10 @@ export class Floor {
   }
 }
 
-// What stands in the way: `unsurveyed`, a building IPR's model doesn't have.
-export interface Outline { rings: Point2[][]; unsurveyed?: boolean }
+// What stands in the way: `unsurveyed`, a building IPR's model doesn't have; `shelter`, a
+// stop's (map/stopShelters.ts), which stands on the paving as furniture does and whose glass
+// a car breaks: the worker has its cells among what stands there, and it's no building here.
+export interface Outline { rings: Point2[][]; unsurveyed?: boolean; shelter?: boolean }
 
 interface CellGrid { w: number; h: number; res: number; ox: number; oy: number; H: number; cells: Uint8Array; at: (x: number, y: number, ...rest: never[]) => number; indexAt: (x: number, y: number) => number }
 interface LevelLike<G> { level: number; grid: G; sample: (x: number, y: number) => number }
@@ -195,8 +197,8 @@ export class SolvedTile {
   // (Asked of every solid cell of the tile: each outline by its box and rows, or a tile
   // takes seconds.)
   building(outlines: Outline[], hedges: { pts: Point2[] }[]) {
-    const surveyed = onPolygons(outlines.filter(b => !b.unsurveyed).map(b => b.rings));
-    const unsurveyed = onPolygons(outlines.filter(b => b.unsurveyed).map(b => b.rings));
+    const surveyed = onPolygons(outlines.filter(b => !b.unsurveyed && !b.shelter).map(b => b.rings));
+    const unsurveyed = onPolygons(outlines.filter(b => b.unsurveyed && !b.shelter).map(b => b.rings));
     return (x: number, y: number) => surveyed(x, y) || unsurveyed(x, y) && !this.paved(x, y)
       || hedges.some(({ pts }) => pts.some((p, i) => i > 0 && segDist(x, y, pts[i - 1], p) < 1));
   }

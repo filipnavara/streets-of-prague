@@ -16,7 +16,7 @@ export const SIMPLE_TREE_SHADOWS = { value: new URLSearchParams(globalThis.locat
 export interface TreeTileData extends GeoData {
   areas: Record<string, Polygons | undefined>;
   roads: Record<string, Polygons | undefined>;
-  buildings: { rings: Point2[][] }[];
+  buildings: { rings: Point2[][]; shelter?: boolean }[];
   walls: { kind: string; pts: Point2[] }[];
   trees: TreeSpot[];
   roadEdges?: { pts: Point2[]; width: number; tunnel?: boolean; level?: number }[];
