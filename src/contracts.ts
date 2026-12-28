@@ -17,6 +17,7 @@ import type { SkyJob, SkyResult } from './map/skyView.ts';
 import type { FurnitureData, FurnitureInstances } from './map/furniture.ts';
 import type { Crosser } from './stepEdges.ts';
 import type { UtilityMark } from './map/utility.ts';
+import type { SolvedFloor } from './solvedTerrain.ts';
 
 export interface TerrainMetadata {
   n: number;
@@ -219,12 +220,13 @@ export interface LandResult {
 }
 
 export interface WorkerJobs {
-  passage: { paths: TilePassage[]; houses: { rings: Point2[][] }[]; landmarks: Point2[][][]; box: Bounds; ground: HeightGrid | null; facades?: Float32Array };
+  // floor: the solved ground in the passages, where there is any (solvedTerrain.ts passageFloor).
+  passage: { floor?: SolvedFloor; paths: TilePassage[]; houses: { rings: Point2[][] }[]; landmarks: Point2[][][]; box: Bounds; ground: HeightGrid | null; facades?: Float32Array };
   streetFacade: Pick<BuildingArrays, 'position' | 'color' | 'facade'> & { sky: Float32Array; shops?: Float32Array };
   // water: the tile's water polygons, so what stands on them is built as a boat (map/buildings.ts).
-  roofs: { buildings: TileBuilding[]; size: Point2; origin: Point2; ground: HeightGrid | null; bbox: Bounds; water: Point2[][][]; passages?: TilePassage[]; stops?: StopLine[] };
+  roofs: { floor?: SolvedFloor; buildings: TileBuilding[]; size: Point2; origin: Point2; ground: HeightGrid | null; bbox: Bounds; water: Point2[][][]; passages?: TilePassage[]; stops?: StopLine[] };
   // hide: landmarks' footprints (rings of each), where IPR's buildings give way to them.
-  ipr: { buffer: ArrayBuffer; box: Bounds; absolute: boolean; ground: HeightGrid | null; bbox: Bounds; passages?: TilePassage[]; hide: Point2[][][]; clutter: boolean; footprints: Footprint[] };
+  ipr: { floor?: SolvedFloor; buffer: ArrayBuffer; box: Bounds; absolute: boolean; ground: HeightGrid | null; bbox: Bounds; passages?: TilePassage[]; hide: Point2[][][]; clutter: boolean; footprints: Footprint[] };
   ground: {
     d: GroundTileData; box: Bounds; edges: GroundRoadEdge[];
     tunnelWays?: TunnelWay[]; // the footways and paths in tunnels (ground.ts tunnelDoors: their mouths open too)

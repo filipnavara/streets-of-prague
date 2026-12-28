@@ -106,7 +106,7 @@ import type { TrafficSigns } from './signs.ts';
 // A tile's direction signs have a material and canvas of their own.
 const disposeDirections = (m: THREE.Mesh) => { m.geometry.dispose(); (m.material as THREE.MeshStandardMaterial).map?.dispose(); (m.material as THREE.Material).dispose(); };
 import { CountrysideTiles } from './countrysideTiles.ts';
-import { loadSolved, type Outline, type SolvedTile } from './solvedTerrain.ts';
+import { loadSolved, type Outline, type SolvedFloor, type SolvedTile } from './solvedTerrain.ts';
 import { blendHeights, edgeGrid } from './countrysideJoin.ts';
 
 interface TileFiles { t: TileJSON; height: ArrayBuffer | null; bare: ArrayBuffer | null; ipr: ArrayBuffer | null; levels: ArrayBuffer | null }
@@ -116,6 +116,7 @@ interface TileLevel { level: number; grid: Grid; sample: (x: number, y: number) 
 interface TileSource {
   t: TileJSON; size: Point2; origin: Point2; bounds: Bounds;
   ground: HeightGrid | null; levels: LevelInput[] | null; masks: LevelMask[];
+  floor?: SolvedFloor; // the solved ground in the passages through its buildings
   marks: Landmark[]; hide: Point2[][][];
   // IPR's buildings as fetched, until a worker has taken them (then they're fetched again).
   lifts?: ShellLift[];
@@ -693,7 +694,7 @@ export class TileWorld {
         paths: tileOpenings(tile.source.t), houses: tile.source.t.buildings.filter(b => !(b.minh >= RAISED) && b.h >= 3.25),
         landmarks: tile.source.hide.filter(rings => !tile.source.marks.some(l => l.mapPassages && l.polygons.includes(rings)))
           .concat(tile.authoredPassages ?? []),
-        box: tile.box, ground: tile.source.ground, facades: this.facadesNear(tile),
+        box: tile.box, ground: tile.source.ground, floor: tile.source.floor, facades: this.facadesNear(tile),
       }), [], 'optional');
       const room: PassageRoom = { cancel: job.cancel };
       this.passageRooms.set(tile, room);
@@ -2404,7 +2405,7 @@ export class TileWorld {
     const shapes: Shadower[] = t.buildings.filter(b => grounded(b) && !isStationStairwell(b)).map((b) => ({ rings: b.rings, h: b.h }));
     const bounds: Bounds = [geo.minX, geo.minY, geo.maxX, geo.maxY];
     const source: TileSource = {
-      t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], marks, hide,
+      t, size: data.size, origin: data.origin, bounds, ground, levels: tileLevels, masks: [], floor: solved?.passageFloor(tileOpenings(t)), marks, hide,
       lifts, withIpr, ipr: withIpr ? (replacing ? ipr!.slice(0) : ipr) : null, extrude, clipped, crossingInfo, parkingZones,
       tunnelWays, kerbPaint: TILE_LOOK.roadPaint ? kerbPaint(edges, zones, t.box, t.areas.parking, t.crossings) : [],
       arrows: TILE_LOOK.roadPaint && signsAll ? turnArrows(arrowEdges, signsAll.turns, t.box, { road: [...(t.roads.road ?? []), ...(t.roads.sett ?? []), ...(t.roads.trambed ?? [])], bays: withPatches(t).parking ?? [], crossings: t.crossings ?? [], stops, boxes, tramBed: t.roads.trambed ?? [], cuts: stopCuts, red: boxPaint }).concat(islands.flatMap((n) => n.hatch), stopLanes.paint) : [], stopCuts, boxPaint, standing: own.filter(grounded).map((b) => ({ rings: b.rings })),
@@ -2675,8 +2676,8 @@ export class TileWorld {
           stairs: notSurveyed(groundStairs(t.walk), t.flights, s.ground?.tin?.fit?.stairs).map(({ pts, width }) => ({ pts, width })), flights: t.flights, ref: this.ref },
         paint: TILE_LOOK.roadPaint, fine: STREET_QUALITY.groundFine, flat: STREET_QUALITY.groundFlat, rasterRoads: !this.ortho && !!s.ground && roadRasterEnabled(), box: s.bounds, edges: s.clipped, tunnelWays: s.tunnelWays, buildings: s.standing, parkingZones: s.parkingZones, kerbPaint: s.kerbPaint, arrows: s.arrows, stopCuts: s.stopCuts, boxPaint: s.boxPaint, ground: s.ground, levels: s.levels,
       }),
-      buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, bbox: this.index.bbox_wgs84, hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
-      !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,
+      buffer ? w.run('ipr', { buffer, box: t.box, absolute: this.index.iprRef != null, passages: tileOpenings(t), ground: s.ground, floor: s.floor, bbox: this.index.bbox_wgs84, hide, clutter: ROOF_CLUTTER.value > 0.5, footprints: s.footprints }, [buffer]) : null,
+      !s.withIpr || s.extrude.length ? w.run('roofs', { buildings: s.extrude, size: s.size, origin: s.origin, ground: s.ground, floor: s.floor, bbox: this.index.bbox_wgs84, water: t.areas?.water ?? [], passages: tileOpenings(t), stops: stopLines(t) }) : null,
     ]);
   }
 

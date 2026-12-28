@@ -19,7 +19,7 @@ globalThis.location = { search: '?go' };
 globalThis.self = globalThis;
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem() {} }, configurable: true });
 const THREE = await import('three');
-const { SolvedTile } = await import('../src/solvedTerrain.ts');
+const { SolvedTile, onSolvedFloor } = await import('../src/solvedTerrain.ts');
 const { TileWorld } = await import('../src/tiles.ts');
 const { fences } = await import('../src/fences.ts');
 const { fenceArrays } = await import('../src/map/fences.ts');
@@ -124,6 +124,16 @@ shelterGlass.addTile('0_0', { buildings: outlines.filter(b => b.shelter).map(b =
 for (const y of [2, 14]) shelterGlass.collide({ x: 3, y: y - 3, h: Math.PI / 2, vx: 0, vy: 14, level: 0, gz: Z, spec: { L: 4, W: 1.8 }, knock() {} });
 assert.equal(shelterGlass.shattered, 2);
 assert.ok(free(3, 2) && free(3, 14), 'its glass broken, a car goes on through');
+
+// A passage through a house, its lining and the openings in its walls: on the solved floor,
+// 1.5 m over the tile's own ground there, and as far over it where it runs on past the edge.
+const floor = solved.passageFloor([{ pts: [[3, 18], [3, 22]], w: 2 }]), own = (x, y) => Z - 1.5 + y / 10, on = onSolvedFloor(own, floor);
+assert.ok(floor.triangles.length < solved.floors.get(0).t.length, 'only the floor by the passages is sent');
+assert.equal(on(3, 19), Z);
+assert.ok(Math.abs(on(3, 22) - own(3, 22) - (Z - own(3, 20))) < 1e-6);
+assert.equal(on(17, 5), own(17, 5), 'elsewhere the ground is as it was');
+assert.equal(solved.passageFloor([]), undefined);
+assert.equal(onSolvedFloor(own), own);
 
 // Someone put where nothing is loaded yet (a saved game, a jump across the city): once it is,
 // they stand at its height without having moved, or no cell round them would be free.

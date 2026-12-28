@@ -49,6 +49,7 @@ import type { StepEdge } from './stepEdges.ts';
 import type { Bounds, Point2 } from './map/geo.ts';
 import { fittedHeight, tunnelApron } from './terrain-banks.ts';
 import { tinSampler } from './tin.ts';
+import { onSolvedFloor } from './solvedTerrain.ts';
 import type { HeightGrid, BuildingArrays, LandResult, TreeTrunk, WorkerJobs, WorkerRequest, WorkerResponse } from './contracts.ts';
 
 type LandData = WorkerJobs['land']['data'];
@@ -653,8 +654,8 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
   try {
     switch (event.data.type) {
       case 'passage': {
-        const { paths, houses, box, ground, landmarks, facades } = event.data.data;
-        const result = passageLining(paths, houses, box, groundAt(ground), landmarks, facades);
+        const { paths, houses, box, ground, floor, landmarks, facades } = event.data.data;
+        const result = passageLining(paths, houses, box, onSolvedFloor(groundAt(ground), floor), landmarks, facades);
         worker.postMessage({id, result} satisfies WorkerResponse, result ? Object.values(result).map(a => a.buffer) : []);
         break;
       }
@@ -667,14 +668,14 @@ worker.onmessage = async (event: MessageEvent<unknown>) => {
       case 'roofs': {
         const d = event.data.data;
         const arrays = roofs(d);
-        const result = d.passages?.length ? openPassages(arrays, d.passages, groundAt(d.ground)) : arrays;
+        const result = d.passages?.length ? openPassages(arrays, d.passages, onSolvedFloor(groundAt(d.ground), d.floor)) : arrays;
         worker.postMessage({ id, result } satisfies WorkerResponse, transferBuffers(result));
         break;
       }
       case 'ipr': {
         const d = event.data.data;
         const arrays = ipr(d);
-        const result = d.passages?.length ? openPassages(arrays, d.passages, groundAt(d.ground)) : arrays;
+        const result = d.passages?.length ? openPassages(arrays, d.passages, onSolvedFloor(groundAt(d.ground), d.floor)) : arrays;
         worker.postMessage({ id, result } satisfies WorkerResponse, transferBuffers(result));
         break;
       }

@@ -33,7 +33,7 @@ interface Header {
 export class Floor {
   private bins = new Map<number, number[]>();
   // `t`: nine numbers a triangle, x, y and height (over the map's reference) of each corner.
-  constructor(private t: Float32Array) {
+  constructor(readonly t: Float32Array) {
     for (let k = 0; k < t.length; k += 9) {
       const x0 = Math.floor(Math.min(t[k], t[k + 3], t[k + 6]) / BIN), x1 = Math.floor(Math.max(t[k], t[k + 3], t[k + 6]) / BIN);
       const y0 = Math.floor(Math.min(t[k + 1], t[k + 4], t[k + 7]) / BIN), y1 = Math.floor(Math.max(t[k + 1], t[k + 4], t[k + 7]) / BIN);
@@ -62,6 +62,25 @@ export class Floor {
 // stop's (map/stopShelters.ts), which stands on the paving as furniture does and whose glass
 // a car breaks: the worker has its cells among what stands there, and it's no building here.
 export interface Outline { rings: Point2[][]; unsurveyed?: boolean; shelter?: boolean }
+
+// A solved floor's triangles (as Floor takes them) for a worker, and the rectangles it fills.
+export interface SolvedFloor { rects: Bounds[]; triangles: Float32Array }
+
+// `sample`, with that floor's heights on it. Past the rectangles' edge (a passage running on
+// into the next tile) it's off by as much as at the edge.
+export function onSolvedFloor(sample: (x: number, y: number) => number, solved?: SolvedFloor) {
+  if (!solved) return sample;
+  const floor = new Floor(solved.triangles);
+  return (x: number, y: number) => {
+    let at: Point2 = [x, y], near = Infinity;
+    for (const [x0, y0, x1, y1] of solved.rects) {
+      const u = Math.max(x0, Math.min(x1, x)), v = Math.max(y0, Math.min(y1, y)), d = Math.hypot(u - x, v - y);
+      if (d < near) { near = d; at = [u, v]; }
+    }
+    const own = sample(x, y), h = floor.at(...at);
+    return h !== h ? own : near ? own + h - sample(...at) : h;
+  };
+}
 
 interface CellGrid { w: number; h: number; res: number; ox: number; oy: number; H: number; cells: Uint8Array; at: (x: number, y: number, ...rest: never[]) => number; indexAt: (x: number, y: number) => number }
 interface LevelLike<G> { level: number; grid: G; sample: (x: number, y: number) => number }
@@ -189,6 +208,21 @@ export class SolvedTile {
       this.unpaved = new Floor(new Float32Array(t));
     }
     return !Number.isFinite(this.unpaved.at(x, y));
+  }
+
+  // The ground's floor where passages run through the buildings, for the workers that line
+  // them and open the walls there. Undefined without any.
+  passageFloor(passages: { pts: Point2[]; w: number }[]): SolvedFloor | undefined {
+    const t = this.floors.get(0)?.t, kept: number[] = [];
+    const boxes = passages.map(({ pts, w }): Bounds => {
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      return [Math.min(...xs) - w, Math.min(...ys) - w, Math.max(...xs) + w, Math.max(...ys) + w];
+    });
+    for (let k = 0; t && k < t.length; k += 9) {
+      if (boxes.some(([x0, y0, x1, y1]) => Math.max(t[k], t[k + 3], t[k + 6]) >= x0 && Math.min(t[k], t[k + 3], t[k + 6]) <= x1
+        && Math.max(t[k + 1], t[k + 4], t[k + 7]) >= y0 && Math.min(t[k + 1], t[k + 4], t[k + 7]) <= y1)) kept.push(...t.subarray(k, k + 9));
+    }
+    return kept.length ? { rects: this.rects, triangles: Float32Array.from(kept) } : undefined;
   }
 
   // Whether a building or a hedge stands at a point of the ground, for `block`. (The survey
