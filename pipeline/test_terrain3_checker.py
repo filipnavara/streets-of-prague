@@ -369,5 +369,24 @@ class Heights(unittest.TestCase):
         self.assertEqual(self.label(types.SimpleNamespace(steps=False, parts=[types.SimpleNamespace(id="OSM/other")], id="p")), ["OSM/walk"])
 
 
+class Trams(unittest.TestCase):
+    """A way that only trams may use needs a tram's room (3.8 m), not a lorry's (4.2 m)."""
+
+    def room(self, over, tags, tram=True):
+        way = {"highway": "service", "tunnel": "yes", "layer": "-1", **tags}
+        ways = [("in", {"highway": "service"}, [(0, 50), (20, 50)]), ("w", way, [(20, 50), (80, 50)]), ("on", {"highway": "service"}, [(80, 50), (100, 50)]), *([("t", {"railway": "tram", "tunnel": "yes", "layer": "-1"}, [(20, 50.5), (80, 50.5)])] if tram else [])]
+        roof = [((a, c, b), o) for (a, b, c), o in slab(30, 40, 70, 60, 200.0 + over, owner="deck/road")]
+        return of(judged(town(FLAT_GROUND, ways), GROUND, roof, slab(30, 40, 70, 60, 201.0 + over, owner="road/up")), "w", "clearance")
+
+    def test_a_trams_own_way_is_asked_a_trams_room(self):
+        self.assertEqual(self.room(4.0, {"vehicle": "no"}), [])
+        self.assertTrue(self.room(3.6, {"vehicle": "no"}))
+
+    def test_any_other_way_is_asked_a_lorrys(self):
+        for tags in ({}, {"access": "private"}, {"vehicle": "no", "bus": "yes"}, {"vehicle": "private"}):
+            self.assertTrue(self.room(4.0, tags), tags)
+        self.assertTrue(self.room(4.0, {"vehicle": "no"}, tram=False))
+
+
 if __name__ == "__main__":
     unittest.main()

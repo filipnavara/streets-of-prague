@@ -31,6 +31,7 @@ LEVEL_DOUBT = 0.01   # a floor mapped on one level below
 STEPS_DOUBT = 0.15   # ... of its climb: a flight whose steps are counted (a step is 0.14 to 0.18 m)
 FLIGHT_DOUBT = 0.4   # ... of its climb: one whose steps are not (as the solver has it)
 CROSSED = 1.0  # m from where two ways cross that a fault of one of them is there
+TRAM_LANE, SHUT = 2.0, {"no"}  # m from a tram's track that a street's middle is on it; and what a tag says where nobody may
 MEETS = 2.0   # m along a way from where it meets another that a step in it is one between the two
 JUMP = 0.35   # m: the most a floor may change between two points half a metre apart
 RAMPED = 14.0  # m from where a street comes up to a platform's end: it may be lower
@@ -1037,6 +1038,21 @@ def crossed(problems, ridden):
     return out
 
 
+def trams_only(data):
+    """The mapped streets that only trams run on: no vehicle may, and a tram's track lies along it. They are
+    asked for a tram's room, not a lorry's."""
+    tracks = [shapely.LineString(w["pts"][:, :2]) for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("railway") == "tram"]
+    tracks = shapely.union_all(tracks + [shapely.LineString(r["pts"][:, :2]) for r in data["rails"] if r["mode"] == "tram" and len(r["pts"]) > 1]).buffer(TRAM_LANE)
+    out = set()
+    for w in data["ways"]:
+        t = w["tags"]
+        if t.get("highway") in ROADS and len(w["pts"]) > 1 and SHUT & {t.get("motor_vehicle", t.get("vehicle", t.get("access")))} and not any(t.get(k, "no") not in SHUT for k in ("bus", "psv", "goods", "hgv", "delivery", "emergency")):
+            g = shapely.LineString(w["pts"][:, :2])
+            if g.intersection(tracks).length > 0.9 * g.length:
+                out.add(w["id"])
+    return out
+
+
 def judge(data, output, render, collision):
     """oracle.check over every route of the evidence in the output boxes."""
     out = shapely.union_all([shapely.box(*b) for b in output])
@@ -1044,12 +1060,14 @@ def judge(data, output, render, collision):
     made, problems, notes, unknown, ridden = [], [], {}, set(), {}
     # The walks that are not drawn, of which some are ridden (`reached`): {way: [what is wrong with the floor there]}
     deep, fits = {w["id"] for w in data["ways"] if absent(w["tags"])}, collections.defaultdict(list)
-    covered = {w["id"]: below(w["tags"]) for w in data["ways"]}
+    covered, railed = {w["id"]: below(w["tags"]) for w in data["ways"]}, trams_only(data)
     tunnels = {i for i, k in covered.items() if k == "flat"} & {w["id"] for w in data["ways"] if w["tags"].get("tunnel", "no") not in ("no", "building_passage")}
     # (Nothing taller than the signs on the only way there gets to a street.)
     signs = data["tall"] if "tall" in data else {}
     for rid, mode, line, z, _ in routes:
         half, low, high, wheel, over, reach, source = VEHICLE[mode]
+        if mode == "road" and rid.split("#")[0] in railed:
+            half, low, high, source = *VEHICLE["tram"][:3], VEHICLE["tram"][6]
         high = min(high, signs.get(rid.split("#")[0], high))
         pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail", covered.get(rid.split("#")[0]))
         if rid.split("#")[0] in tunnels and not any(t == UNTOLD for *_, t in bad):
