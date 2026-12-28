@@ -165,7 +165,7 @@ def report(stratum, problems=(), others=(), **more):
             o["clusters"] = [{"checks": {o["status"]: 1}, "n": 1, "worst": None, "detail": "why", "at": o["at"]}]
             count[o["kind"]] += 1
         features.append(o)
-    return {"stratum": stratum, "status": "faults" if count else "clean", "problems": list(problems), "features": features, "clusters": dict(count), "km": {}, **more}
+    return {"stratum": stratum, "status": "faults" if count else "clean", "problems": list(problems), "features": features, "clusters": dict(count), "km": {}, "checker": "one", **more}
 
 
 FELL = {"route": "OSM/w1+OSM/w2", "status": "fallback", "inside": 40.0, "at": [5.0, 5.0]}
@@ -222,6 +222,50 @@ class Runs(unittest.TestCase):
 
     def names(self, v, item):
         return next(i for i in v.items if i["item"] == item)["names"]
+
+
+class Checkers(Runs):
+    """What a run says is new must be the solve's, so both runs are judged by one checker."""
+
+    def refused(self, change, first=None):
+        for judge in (lambda a, b: G.same(a, b), lambda a, b: G.grid(a, b, b), lambda a, b: G.grid(a, a, b), lambda a, b: G.floors(a, b, {"limits": G.N.LIMITS})):
+            with self.assertRaises(SystemExit) as e:
+                judge(self.run_(first), self.run_(change))
+            self.assertIn("not judged by one checker", str(e.exception))
+        return str(e.exception)
+
+    def test_runs_of_two_checkers_are_refused(self):
+        said = self.refused(lambda r: [rep.update(checker="two") for reps in r["reports"].values() for rep in reps.values()])
+        self.assertIn("one (5 reports)", said)
+        self.assertIn("two (5 reports)", said)
+        self.assertIn("--reports", said)
+
+    def test_a_run_with_one_tile_judged_by_another_is_refused(self):
+        self.refused(lambda r: r["reports"]["census"]["2_1"].update(checker="two"))
+
+    def test_a_run_that_does_not_say_is_refused_even_beside_another(self):
+        old = lambda r: [rep.pop("checker") for reps in r["reports"].values() for rep in reps.values()]
+        self.assertIn("does not say", self.refused(None, old))
+        self.refused(old, old)
+
+    def test_a_tile_that_was_refused_has_no_checker_to_say(self):
+        change = lambda r: r["reports"]["census"].update({"2_1": {"stratum": "suburban", "status": "refused", "why": "x"}})
+        self.assertIsNone(G.same_checker(self.run_(), self.run_(change)))
+
+    def test_the_name_is_the_codes_and_not_its_line_ends(self):
+        f, g = self.at / "a" / "expect.py", self.at / "b" / "expect.py"
+        for p, text in ((f, b"x = 1\ny = 2\n"), (g, b"x = 1\r\ny = 2\r\n")):
+            p.parent.mkdir()
+            p.write_bytes(text)
+        self.assertEqual(G.area.checker((f,)), G.area.checker((g,)))
+        g.write_bytes(b"x = 1\ny = 3\n")
+        G.area.checker.cache_clear()
+        self.assertNotEqual(G.area.checker((f,)), G.area.checker((g,)))
+        self.assertEqual([p.name for p in G.area.CHECKER], ["expect.py", "oracle.py", "verdict.py", "sources.py", "area.py"])
+
+    def test_every_report_says_its_checker(self):
+        r = types.SimpleNamespace(mesh=types.SimpleNamespace(t=np.zeros((1, 3, 3))))
+        self.assertEqual(G.area.report({"ways": [], "rails": []}, [[0, 0, 250, 250]], r, {"routes": {}}, [])["checker"], G.area.checker())
 
 
 class Same(Runs):

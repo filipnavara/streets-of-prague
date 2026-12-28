@@ -291,6 +291,7 @@ def report(data, output, r, judged, found, served=None):
         "blind": {"corridors": len(told), "m": round(sum(b["inside"] for b in told), 1), "around": len(blind) - len(told)},
         "routes": {k: dict(v) for k, v in sorted(routed.items())},
         "features": features + blind + others,
+        "checker": checker(),  # (gate.py compares no two runs that were judged by different ones)
         "problems": [[p.route, kind(p.route, streets), p.check, *[round(float(c), 2) for c in p.at[:3]], value(p), p.detail, p.mesh] for p in found],
         "triangles": int(len(r.mesh.t)),
         "area m2": round(box.area),
@@ -345,6 +346,20 @@ def digest(r):
 def code_files():
     """The solver's and the checker's code: terrain3 (sources.HERE is that folder) and this one."""
     return sorted(HERE.rglob("*.py")) + sorted(Path(__file__).resolve().parent.rglob("*.py"))
+
+
+# (What says that a floor is wrong, and how it is told: the heights a route should have and the ride on the
+# floors, with the survey verdict and the sorts of edge they read; the checks; the clusters and labels made of what is found.)
+CHECKER = (HERE / "expect.py", HERE / "oracle.py", HERE / "verdict.py", HERE / "sources.py", Path(__file__).resolve())
+
+
+@lru_cache(None)
+def checker(files=CHECKER):
+    """A name for the checker a report was made by: a hash of its code, whatever its line ends."""
+    h = hashlib.sha256()
+    for f in files:
+        h.update(Path(f).name.encode() + b"\0" + Path(f).read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:12]
 
 
 def stamp(inputs):

@@ -356,6 +356,16 @@ def same_telling(before, after):
         raise SystemExit("one run tells a fallback of the whole route and the other of the stretch that fell back: tell the older run again (solve and judge its tiles that have one)")
 
 
+def same_checker(*runs):
+    """Refuses runs that were judged by different checkers, one that was judged by several, and one whose
+    reports do not say: what is new or gone may then be the checker's, and not the solve's."""
+    by = {f"{n}, {r.name}": collections.Counter(rep.get("checker") for s in r.sets for rep in r.reports(s).values() if ran(rep)) for n, r in enumerate(runs, 1)}
+    if len({k for c in by.values() for k in c}) > 1 or any(None in c for c in by.values()):
+        said = "; ".join(f"run {n}: " + (", ".join(f"{k or 'does not say'} ({m} reports)" for k, m in sorted(c.items(), key=str)) or "none") for n, c in by.items())
+        raise SystemExit(f"the runs were not judged by one checker ({said}). Judge their kept solves again with today's, without solving again: "
+                         "python -m terrain3_compare.measures SOLVES OUT --reports FOLDER")
+
+
 def compare_faults(before, after, limit=OVER, grew=OVER):
     """{pairs, gone, new, named: [(fault, "new" or "grown", how far off)], small: [new, not to be named]}
     (A measured fault where there was one without a measure is told as that: it may be the better of the two.)"""
@@ -812,6 +822,7 @@ def tell_moved(v, before, after):
 
 # ---------------------------------------------------------------- the three rules
 def same(before, after, accepted=(), tell_folds=False):
+    same_checker(before, after)
     v = Verdict(before.name, after.name, "same", accepted, after.sets)
     for name, units in common(v, before, after, "reports"):
         a, b = before.reports(name), after.reports(name)
@@ -988,6 +999,7 @@ def floors(before, after, judged, accepted=(), at=None):
     """The owner's rule in two parts. `judged`: photo_nearer.py's answer; `at`: where pictures are looked for."""
     if judged["limits"] != N.LIMITS:
         raise SystemExit("photo_nearer.py judged with other limits than it has now: run it again")
+    same_checker(before, after)
     v = Verdict(before.name, after.name, "floors", accepted, after.sets, at)
     for name, units in common(v, before, after, "reports"):
         a, b = before.reports(name), after.reports(name)
@@ -1015,6 +1027,7 @@ def groups_of(run, name, units):
 
 
 def grid(before, f1, f2, accepted=()):
+    same_checker(before, f1, f2)
     v = Verdict(before.name, f"{f1.name}, with {f2.name} for its noise", "grid", accepted, f1.sets)
     for name, units in common(v, before, f1, "reports"):
         if name == "squares":
