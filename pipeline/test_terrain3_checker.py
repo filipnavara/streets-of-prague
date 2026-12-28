@@ -268,5 +268,25 @@ class Covered(unittest.TestCase):
         self.assertTrue(got[1])
 
 
+class UnderCover(unittest.TestCase):
+    """LiDAR has the roof, not the floor, of what is below ground, whatever floors the map gives it."""
+
+    def test_a_flight_mapped_on_the_ground_floor_that_joins_a_floor_below(self):
+        ways = [("hall", FLAT, [(30, 50), (70, 50)]), ("west", UP, [(30, 50), (22, 50)]), ("east", {"highway": "steps", "level": "0", "incline": "up"}, [(70, 50), (78, 50)]), *OUT]
+        found = judged(town(FLAT_GROUND, ways), GROUND_OUT, slab(30, 48, 70, 52, 196.0, owner="walk/subway"), slab(22, 48, 30, 52, 200.0, 196.0, "walk/west"), slab(70, 48, 78, 52, 196.0, 200.0, "walk/east"))
+        for way in ("hall", "west", "east"):
+            self.assertEqual(of(found, way), [])
+
+    def test_a_flight_in_the_open_is_still_read(self):
+        ways = [("west", {"highway": "steps"}, [(30, 50), (22, 50)])]
+        found = judged(town(FLAT_GROUND, ways), slab(0, 0, 100, 100, 198.0))
+        self.assertTrue(of(found, "west", "evidence"))
+
+    def test_a_path_under_a_bridge_leaves_the_flight_it_joins_in_the_open(self):
+        ways = [("west", {"highway": "steps"}, [(30, 50), (22, 50)]), ("under", {"highway": "footway", "layer": "-1"}, [(30, 50), (50, 50)])]
+        found = judged(town(FLAT_GROUND, ways), slab(0, 0, 100, 100, 199.0))
+        self.assertTrue(of(found, "west", "evidence"))
+
+
 if __name__ == "__main__":
     unittest.main()

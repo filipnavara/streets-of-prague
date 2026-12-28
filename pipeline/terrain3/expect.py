@@ -556,13 +556,14 @@ def evidence(data, out):
                 d, n = tree.query(p[k], k=min(4, len(h)))
                 z[k] = np.median(h[n].reshape(k.sum(), -1), 1) + PLATFORM[0] * np.where(shapely.intersects_xy(ramps, *p[k].T), 0.5, 1)
         return z
-    below = {tuple(p) for w in streets if w["tags"]["highway"] in WALKS and floors(w["tags"])[0] < 0 for p in np.round(w["pts"][:, :2], 1)}
-    # (Stairs that nothing is said of, up from a floor below: LiDAR has their top.)
-    landings |= {id(w["tags"]) for w in streets if w["tags"]["highway"] == "steps" and "level" not in w["tags"] and any(tuple(np.round(w["pts"][k][:2], 1)) in below for k in (0, -1))}
+    # (A flight that joins a floor below, whatever floors are said of it, comes up through an opening:
+    # LiDAR has what is round it, and at its foot the roof.)
+    lower = {tuple(p) for w in streets if w["tags"]["highway"] in WALKS and below(w["tags"]) for p in np.round(w["pts"][:, :2], 1)}
+    landings |= {id(w["tags"]) for w in streets if w["tags"]["highway"] == "steps" and any(tuple(np.round(w["pts"][k][:2], 1)) in lower for k in (0, -1))}
 
     def unseen(tags):
         """Whether LiDAR is not read on a way: it is below something, and LiDAR has what is over it."""
-        return tags.get("tunnel", "no") != "no" or layer(tags) < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings
+        return tags.get("tunnel", "no") != "no" or layer(tags) < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings or below(tags) is not None
 
     trams_di = {r["id"]: own_di(r, notin) for r in data["rails"] if r["mode"] == "tram"}
 
