@@ -53,12 +53,16 @@ export default {
         const xy = t.toLocal([50.08278065, 14.43453461]);
         const { world } = window.__drive as { world: TileWorld };
         t.check('Wilsonova is open to the sky above the station corridor', !world.passageAt(...xy));
+        // (The carriageway is a bridge over the access road on one map, the ground over a
+        // tunnel on ground solved apart: what is over what is told by the heights.)
+        const stack = (p: [number, number]) => Object.values(t.heights(p)).filter(Number.isFinite);
         const samples: Line = [[50.08197067, 14.43372686], [50.08193304, 14.43385298],
           [50.08192802, 14.43396948], [50.08190176, 14.4340907]];
-        const deck = samples.map(p => t.heights(p)[1]);
+        const deck = samples.map(p => Math.max(...stack(p)));
         t.check('the full width of both carriageways runs over the lower access road',
-          deck.every(h => Number.isFinite(h) && h > 29 && h < 31), deck);
-        t.check('the lightwell between them is open', t.heights([50.08191905, 14.43389988])[1] === undefined);
+          deck.every(h => h > 29 && h < 31) && samples.filter(p => Math.min(...stack(p)) < 28).length >= 3, samples.map(p => t.heights(p)));
+        const well = stack([50.08191905, 14.43389988]);
+        t.check('the lightwell between them is open', well.length > 0 && Math.max(...well) < 28, well);
       }
       t.empty(); // nothing to run into on the way
       try {
