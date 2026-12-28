@@ -253,7 +253,7 @@ class MeasureRules(unittest.TestCase):
         said = {}
         with tempfile.TemporaryDirectory() as f:
             f = Path(f)
-            (f / "index.json").write_text("{}")
+            (f / "index.json").write_text("{}", encoding="utf-8")
             (f / "1_1.pkl").write_bytes(pickle.dumps(kept))
             fold = [{"step": 3.0, "m": 8.0, "at": [0, 0]}]
             with mock.patch("terrain3.spikes.records.MAP", f), mock.patch.object(M, "records", lambda key, index, verdict=None: (said.update(verdict=verdict), ({}, T.BOX))[1]), \

@@ -635,7 +635,7 @@ class Measured(unittest.TestCase):
             p = Path(f) / "1_1.pkl"
             p.write_bytes(pickle.dumps({"r": types.SimpleNamespace(status={})}))
             with mock.patch("terrain3.spikes.records.MAP", Path(f)):
-                (Path(f) / "index.json").write_text("{}")
+                (Path(f) / "index.json").write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "only a full solve"):
                     M.one((str(p), f, None, None, None, {}))
 
@@ -644,9 +644,9 @@ class Measured(unittest.TestCase):
             p = Path(f) / "1_1.pkl"
             p.write_bytes(pickle.dumps({"error": "no", "cls": "Infeasible"}))
             with mock.patch("terrain3.spikes.records.MAP", Path(f)):
-                (Path(f) / "index.json").write_text("{}")
+                (Path(f) / "index.json").write_text("{}", encoding="utf-8")
                 self.assertEqual(M.one((str(p), f, None, f, None, {"1_1": "R1"})), [("1_1", "refused", None, None)])
-            self.assertEqual(json.loads((Path(f) / "1_1.json").read_text())["ruler"], M.RULER)
+            self.assertEqual(json.loads((Path(f) / "1_1.json").read_text(encoding="utf-8"))["ruler"], M.RULER)
 
 
 if __name__ == "__main__":

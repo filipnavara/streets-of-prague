@@ -151,7 +151,7 @@ class Classes(unittest.TestCase):
             old, new = grid(199.0, 1000), grid(200.0, 1000)
             for n, z in (("a", old), ("b", new)):
                 np.save(f / f"{n}.npy", z.astype(np.float32))
-            (f / "index.json").write_text("{}")
+            (f / "index.json").write_text("{}", encoding="utf-8")
             box = (0.0, 0.0, 250.0, 250.0)
             seen = grid(200.0, 1000)
             with mock.patch("terrain3.spikes.records.MAP", f), mock.patch("terrain3_compare.measures.records", lambda *k: (self.records(), box)), mock.patch("terrain3.sources.Frame", lambda b: types.SimpleNamespace(crs=None)), \
@@ -186,7 +186,7 @@ class DrawnFrom(T.Runs):
         return area.digest(kept["r"])
 
     def drawn(self, out):
-        (self.at / "index.json").write_text("{}")
+        (self.at / "index.json").write_text("{}", encoding="utf-8")
         with mock.patch("terrain3.spikes.records.MAP", self.at), mock.patch("terrain3.spikes.records.tile_box", lambda i, j, ix: T.BOX), mock.patch.object(N, "ProcessPoolExecutor", Here), \
                 mock.patch.object(T.sys, "argv", ["photo_nearer", "draw", str(self.at / "solves"), str(self.at / out)]), T.contextlib.redirect_stdout(T.io.StringIO()):
             N.main()
@@ -206,7 +206,7 @@ class DrawnFrom(T.Runs):
         r.update(reports=rep, off={}, what={}, folds={}, floors={})
         at = T.written(self.at / name, r)
         f = self.at / f"{name}.json"
-        f.write_text(json.dumps({"name": name, "sets": {"regions": {"reports": str(at / "regions/gate-regions/reports")}}, "floors": str(floors)}))
+        f.write_text(json.dumps({"name": name, "sets": {"regions": {"reports": str(at / "regions/gate-regions/reports")}}, "floors": str(floors)}), encoding="utf-8")
         return f
 
     def test_the_floors_and_what_they_are_of(self):
@@ -503,7 +503,7 @@ class Rule(T.Runs):
         call = lambda *k: T.CommandLine.call(self, *k)
         a = T.written(self.at / "a", T.base())
         j = self.at / "j.json"
-        j.write_text(json.dumps({"limits": N.LIMITS, "sets": {}}))
+        j.write_text(json.dumps({"limits": N.LIMITS, "sets": {}}), encoding="utf-8")
         with T.contextlib.redirect_stderr(T.io.StringIO()):
             for bad in ((a, a), (a, a, "--rule", "floors"), (a, a, "--rule", "same", "--nearer", j)):
                 with self.assertRaises(SystemExit):

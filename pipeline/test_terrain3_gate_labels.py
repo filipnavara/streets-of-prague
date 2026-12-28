@@ -168,7 +168,7 @@ class Strata(unittest.TestCase):
         with tempfile.TemporaryDirectory() as f:
             f = Path(f)
             (f / "solves").mkdir()
-            (f / "index.json").write_text("{}")
+            (f / "index.json").write_text("{}", encoding="utf-8")
             (f / "solves" / "R1-61_65.pkl").write_bytes(pickle.dumps({"error": "no", "cls": "Infeasible", "tiles": [[61, 65]]}))
             class Now:
                 def __init__(self, n): pass
