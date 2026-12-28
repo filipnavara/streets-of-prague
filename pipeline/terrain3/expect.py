@@ -57,6 +57,7 @@ ONE_SIDE = 2.0     # m: the farthest one edge alone speaks for the point (today'
                    # edge pair within reach keeps today's rule)
 SPAN = 1.5        # m round a bridge's way (a deck the map has no area of) that is not open ground
 WALK_REACH = 2.0   # m: the farthest a kerb speaks for a walk on the area it bounds
+FLOOR_EDGES, FLOOR_REACH = ("2", "15"), 3.0  # sorts of a surveyed edge below the ground that are a floor's (a pavement's, a platform's), and m from a walk on that floor
 DI_REACH = 10.0    # m along a tram's axis from its own in-scope DI vertex that it gives the height
 OPEN_PICK = 2.0    # m: an edge this near an unattributed open point is still today's pick (reported)
 VERTEX = 10.0      # m from one of its own vertices that a line's height is known: between two far apart its chord says nothing (as the solver's)
@@ -591,6 +592,13 @@ def evidence(data, out):
             inside = shapely.distance(once("tunnels", lambda: shapely.union_all(trams)), q) < 2.5 if trams else np.zeros(len(p), bool)
         else:
             inside = np.full(len(p), unseen(tags))
+        # A floor below: a surveyed edge of a pavement on that floor beside the walk is as high as it is.
+        deep, deepz = np.zeros(len(p), bool), np.zeros(len(p))
+        if mode == "way" and tags.get("highway") in WALKS and tags["highway"] != "steps" and "level" in tags and floors(tags)[0] == floors(tags)[1] < 0 and not absent(tags):
+            q_ = once(("floor", floors(tags)[0]), lambda: np.vstack([np.empty((0, 3)), *(l["pts"][np.isfinite(l["pts"][:, 2])] for l in data["lines"] if l["level"] == floors(tags)[0] and l["kind"] == "transport edge" and str(l.get("sort")) in FLOOR_EDGES)]))
+            if len(q_):
+                d_, k_ = cKDTree(q_[:, :2]).query(p)
+                deep, deepz = d_ <= FLOOR_REACH, q_[k_, 2]
         high, side = by_edges(near1, deck_edges, p, False)
         if near1 is not None:
             # (Where decks lie over one another, their edges do not say whose they are.)
@@ -662,6 +670,7 @@ def evidence(data, out):
         stand = on_platform(p) if mode == "way" and tags.get("highway") in WALKS else np.full(len(p), np.nan)
         up = np.isfinite(stand) & ~inside
         how[up] = 0
+        z, z0, sure, before = np.where(deep, deepz, z), np.where(deep, deepz, z0), sure | deep, before | deep
         # (And what is known without the survey's attribution, for the heights between known
         # ends on or under a structure: there they are as before, `through`.)
         return np.where(up, stand, z), sure | up, low, np.where(inside | up, np.inf, off), how, np.where(up, stand, z0), before | up, ~ground

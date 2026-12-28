@@ -311,5 +311,22 @@ class Steps(unittest.TestCase):
         self.assertTrue(of(self.flights(25, 194.2), "hall", "evidence"))
 
 
+class Surveyed(unittest.TestCase):
+    """Where the survey has the edge of a pavement on the floor below, that is how high the floor is."""
+
+    def hall(self, floor, sort="2", level=-1):
+        ways = [("hall", FLAT, [(30, 50), (70, 50)]), ("west", UP, [(30, 50), (22, 50)]), ("east", UP, [(70, 50), (78, 50)]), *OUT]
+        data = town(FLAT_GROUND, ways, lines=[("transport edge", sort, level, (30, 52, 70, 52, 197.2, 197.2))])
+        return of(judged(data, GROUND_OUT, slab(30, 48, 70, 52, floor, owner="walk/subway"), slab(22, 48, 30, 52, 200.0, floor, "walk/west"), slab(70, 48, 78, 52, floor, 200.0, "walk/east")), "hall", "evidence")
+
+    def test_a_floor_off_its_surveyed_edge_is_told(self):
+        self.assertTrue(self.hall(196.0))
+        self.assertEqual(self.hall(197.2), [])
+
+    def test_an_edge_of_another_floor_or_of_no_floor_says_nothing(self):
+        self.assertEqual(self.hall(196.0, level=0), [])
+        self.assertEqual(self.hall(196.0, sort="7"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
