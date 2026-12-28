@@ -34,6 +34,7 @@ def side(where, *sheets, **more):
 
 
 flat = lambda x, y: 200 + 0.01 * x + 0.02 * y
+alike = lambda r: P.exact(r, least=(0, 0))  # (each test here has only what it is about: how much was judged is `Judged`'s)
 
 
 def two(where=EAST, za=flat, zb=flat, a=None, b=None, ka=None, kb=None):
@@ -79,13 +80,13 @@ class Alike(unittest.TestCase):
         for where in (EAST, NORTH):
             a, b = two(where, a={"walls": w}, b={"walls": w})
             r = P.compare(a, b)
-            self.assertTrue(P.exact(r))
+            self.assertTrue(alike(r))
             self.assertEqual(r["floors"]["edge m"], 250.0)
             self.assertLess(r["heights"]["max"], 2e-4)  # (read a millimetre each side of a slope)
 
     def test_triangles_cut_otherwise_are_one_floor(self):
         a, b = side(EAST[0], sheet(EAST[0][1], flat)), side(EAST[1], sheet(EAST[1][1], flat, cut=(3.3, 77.7, 151.2)))
-        self.assertTrue(P.exact(P.compare(a, b)))
+        self.assertTrue(alike(P.compare(a, b)))
 
 
 class Walls(unittest.TestCase):
@@ -103,7 +104,7 @@ class Walls(unittest.TestCase):
 
     def test_one_wall_is_enough_not_to_be_exact(self):
         line = np.array([(200.0, 50.0), (300.0, 50.0)])
-        self.assertFalse(P.exact(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": [(line, False, "level")]}))))
+        self.assertFalse(alike(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": [(line, False, "level")]}))))
 
     def test_across_a_north_edge_too(self):
         line = np.array([(50.0, 200.0), (50.0, 300.0)])
@@ -124,13 +125,13 @@ class Walls(unittest.TestCase):
                 r = self.differ(a, b)
                 self.assertEqual((r["differ m"], r["verdict m"], r["in one tile only m"], r["in one tile only, wall m"]), (10.0, 0, 10.0, 10.0 * wall))
                 self.assertEqual(sum(r["rules"].values()), 10.0)
-                self.assertFalse(P.exact(P.compare(*two(a={"walls": a}, b={"walls": b}))))
+                self.assertFalse(alike(P.compare(*two(a={"walls": a}, b={"walls": b}))))
 
     def test_all_lines_of_one_tile_lost(self):
         line = np.array([(245.0, 50.0), (255.0, 50.0)])
         self.assertEqual(self.differ([(line, True, "step")], [])["differ m"], 10.0)
         self.assertEqual(self.differ([], [(line, True, "step")])["differ m"], 10.0)
-        self.assertFalse(P.exact(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": []}))))
+        self.assertFalse(alike(P.compare(*two(a={"walls": [(line, True, "step")]}, b={"walls": []}))))
 
     def test_a_line_shorter_than_the_step_between_places_is_not_lost(self):
         line = np.array([(250.0, 50.0), (250.1, 50.0)])
@@ -151,10 +152,10 @@ class Walls(unittest.TestCase):
         line = np.array([(150.0, 50.0), (350.0, 50.0)])
         far = np.array([(210.0, 90.0), (240.0, 90.0)])
         a, b = two(a={"walls": [(line, True, "step"), (far, True, "step")]}, b={"walls": [(line, True, "step"), (far, False, "level")]})
-        self.assertTrue(P.exact(P.compare(a, b)))
+        self.assertTrue(alike(P.compare(a, b)))
         r = P.compare(a, b, band=50.0)
         self.assertEqual((r["walls"]["band m"], r["walls"]["differ m"], r["walls"]["line m"]), (50.0, 30.0, 130.0))
-        self.assertFalse(P.exact(r))
+        self.assertFalse(alike(r))
         self.assertEqual(P.compare(a, b, band=20.0)["walls"]["differ m"], 10.0)
 
     def test_a_tile_that_did_not_judge_the_whole_band_is_not_exact(self):
@@ -169,6 +170,42 @@ class Walls(unittest.TestCase):
         self.assertEqual(self.differ([(line, True, "step")], [(line, False, "level")])["differ m"], 0)
 
 
+class Judged(unittest.TestCase):
+    """An edge is exact only where each tile says one thing, and says enough."""
+    line = np.array([(240.0, 50.0), (260.0, 50.0)])
+
+    def test_both_verdicts_on_one_line_in_one_tile_are_told_and_never_exact(self):
+        torn = [(self.line, True, "step"), (np.array([(247.0, 50.0), (260.0, 50.0)]), False, "level")]
+        for one, two_ in ((torn, [(self.line, True, "step")]), ([(self.line, True, "step")], torn)):
+            r = P.compare(*two(a={"walls": one, **routed([way()])}, b={"walls": two_, **routed([way()])}))
+            if two_ is torn:
+                self.assertEqual(r["walls"]["differ m"], 0)  # (the other tile agrees with one of the two)
+            self.assertEqual(min(r["walls"]["both verdicts m"]), 0)
+            self.assertAlmostEqual(max(r["walls"]["both verdicts m"]), 8.5, delta=0.041)
+            self.assertFalse(P.exact(r))
+            self.assertIn("| (a) line with both verdicts in one tile | ", P.markdown(r))
+
+    def test_where_a_wall_ends_is_no_line_with_both_verdicts(self):
+        run = [(self.line[:1].tolist() + [(250.0, 50.0)], True, "step"), ([(250.0, 50.0)] + self.line[1:].tolist(), False, "step")]
+        r = P.compare(*two(a={"walls": run, **routed([way()])}, b={"walls": run, **routed([way()])}))
+        self.assertEqual(r["walls"]["both verdicts m"], [0, 0])
+        self.assertTrue(P.exact(r))
+
+    def test_an_edge_beside_which_nothing_was_judged_is_not_exact(self):
+        w = {"walls": [(self.line, True, "step")]}
+        for more, line, route in (({}, 0, 0), (w, 11.0, 0), (routed([way()]), 0, 12.0)):
+            r = P.compare(*two(a=more, b=more))
+            self.assertEqual((r["walls"]["least line m"], r["transport"]["routed in both m"]), (line, route))
+            self.assertFalse(P.exact(r, least=(1, 1)))
+            self.assertEqual(P.exact(r), line > 0)
+            self.assertTrue(P.exact(r, least=(line, route)))
+        self.assertTrue(P.exact(P.compare(*two(a={**w, **routed([way()])}, b={**w, **routed([way()])}))))
+
+    def test_the_least_is_asked_of_the_tile_that_judged_less(self):
+        a, b = two(a={"walls": [(self.line, True, "step")]}, b={"walls": [(self.line[:1].tolist() + [(245.0, 50.0)], True, "step")]})
+        self.assertEqual(P.compare(a, b)["walls"]["least line m"], 0.5)
+
+
 class Floors(unittest.TestCase):
     def test_a_step_is_told_over_each_limit(self):
         for lift, want in ((0.004, (0, 0, 0)), (0.007, (250, 0, 0)), (0.02, (250, 250, 0)), (0.2, (250, 250, 250))):
@@ -181,7 +218,7 @@ class Floors(unittest.TestCase):
             r = P.compare(*two(where, zb=lambda x, y: flat(x, y) + 0.5 * ((x, y)[n] == 100)))
             self.assertAlmostEqual(r["heights"]["at"][n], 100, delta=0.2)
             self.assertAlmostEqual(r["heights"]["over 0.05 m"], 18, delta=0.5)
-            self.assertFalse(P.exact(r))
+            self.assertFalse(alike(r))
 
     def one(self, ka, kb, **more):
         r = P.compare(*two(ka=ka, kb=kb, **more))["floors"]
@@ -216,16 +253,16 @@ class Floors(unittest.TestCase):
     def test_walls_and_soffits_are_no_floors(self):
         a, b = two()
         b = side(EAST[1], sheet(EAST[1][1], flat), *(sheet(EAST[1][1], lambda x, y: 204.0, kind=k, level=None) for k in P.NO_FLOOR))
-        self.assertTrue(P.exact(P.compare(a, b)))
+        self.assertTrue(alike(P.compare(a, b)))
 
     def test_no_floor_at_all_is_told(self):
         a, b = two()
         b = side(EAST[1], sheet([250, 0, 500, 200], flat))
         r = P.compare(a, b)
         self.assertEqual((r["floors"]["none m"], r["floors"]["count m"]), (50, 50))
-        self.assertFalse(P.exact(r))
+        self.assertFalse(alike(r))
         a = side(EAST[0], sheet([0, 0, 250, 200], flat))
-        self.assertFalse(P.exact(P.compare(a, b)))  # (nor is a hole that both have)
+        self.assertFalse(alike(P.compare(a, b)))  # (nor is a hole that both have)
 
 
 class Routes(unittest.TestCase):
@@ -242,7 +279,7 @@ class Routes(unittest.TestCase):
             r = self.differ([way()], [way(**more)])
             self.assertEqual({n for n, _ in P.DECIDED if r[f"{n} m"]}, {name})
             self.assertEqual(r["differ m"], 12)
-            self.assertFalse(P.exact(P.compare(*two(a=routed([way()]), b=routed([way(**more)])))))
+            self.assertFalse(alike(P.compare(*two(a=routed([way()]), b=routed([way(**more)])))))
 
     def test_a_deck_on_another_level(self):
         deck = {"support": np.full(101, "deck", object)}
@@ -269,7 +306,7 @@ class Routes(unittest.TestCase):
             r = self.differ(a, b, ways, ways)
             self.assertEqual((r["route m"], r["in one tile only m"], r["differ m"]), (12, 12, 12))
             self.assertEqual(r["places"]["in one tile only"], [["OSM/w2", 12]])
-            self.assertFalse(P.exact(P.compare(*two(a=routed(a, ways), b=routed(b, ways)))))
+            self.assertFalse(alike(P.compare(*two(a=routed(a, ways), b=routed(b, ways)))))
 
     def test_a_piece_of_a_way_that_one_tile_lacks_does_not_pair_the_others_wrongly(self):
         u = np.array([(200, 100), (255, 100), (300, 100), (300, 130), (255, 130), (200, 130)], float)
@@ -295,7 +332,7 @@ class Routes(unittest.TestCase):
         r = self.differ(halves(0), halves(1))
         self.assertEqual(r["group, least m"], 6)
         self.assertGreater(r["group m"], 0)
-        self.assertFalse(P.exact(P.compare(*two(a=routed(halves(0)), b=routed(halves(1))))))
+        self.assertFalse(alike(P.compare(*two(a=routed(halves(0)), b=routed(halves(1))))))
 
     def test_two_streets_grouped_by_one_tile_only(self):
         ways = {"OSM/w1": np.array([(200, 100), (300, 100)], float), "OSM/w2": np.array([(200, 110), (300, 110)], float)}
