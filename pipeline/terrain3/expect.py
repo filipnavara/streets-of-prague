@@ -46,6 +46,7 @@ ROADS = {"primary", "secondary", "tertiary", "residential", "unclassified", "ser
 WALKS = {"footway", "path", "cycleway", "pedestrian", "corridor", "steps"}
 WAIST = (1.17, 1.6)  # m: a train is no wider than twice the second up to the first (GC, over the rail)
 EDGE_WALK = 1.2      # m from a platform's edge that it is walked along
+ROOFED = 1.8         # m: a floor with another this far over it, or further, is under cover (a walk there, however low)
 STEP_RISE, STAIR_SLOPE = 0.16, 0.5  # m a step; a flight's rise over its length where its steps are not counted
 # The survey verdict as evidence (Terrain V3 step 5, part 2): on open level-0 ground the
 # survey wins over LiDAR where an in-scope edge is attributed to the point by the area holding it.
@@ -81,6 +82,14 @@ def floors(t):
         return min(v), max(v)
     except (KeyError, ValueError):
         return (min(layer(t), 0),) * 2
+
+
+def below(t):
+    """Whether the map has a walk below the ground ("steps": a flight): in a tunnel, or on a floor
+    below it as the build reads it (`storey`: a lower layer in the open is a walk under a bridge). (A passage
+    through a house is on the ground, whatever tunnel there may be under the house.)"""
+    under = t.get("highway") in WALKS and t.get("bridge", "no") == "no" and (t.get("tunnel", "no") not in ("no", "building_passage") or storey(t) < 0)
+    return ("steps" if t["highway"] == "steps" else "flat") if under else None
 
 
 def absent(t):
@@ -865,8 +874,10 @@ UNTOLD = "nothing says how high it is"
 HOW_SURVEY, HOW_DI, HOW_PICK, HOW_DOUBT = 1, 2, 3, 4   # attributed in-scope survey; a tram's own DI; open ground where today's pick is left (an edge within OPEN_PICK); open ground where the edges that would speak disagree (two levels: today's rule)
 
 
-def ride(mesh, line, z_at, over, reach, parts=True):
-    """A route's points on the floor, [problem], and how far it lies from the evidence."""
+def ride(mesh, line, z_at, over, reach, parts=True, below=None):
+    """A route's points on the floor, [problem], and how far it lies from the evidence. `below`: the map has
+    the way under something ("steps": a flight, which may come out of there): where there is a floor with
+    another over it by ROOFED or more, it is on that one, not on the one LiDAR sees."""
     p = points(line)
     out, problems, last, away, hidden = [], [], None, [], 0
     under = mesh.heights_many(p)  # (`oracle.Mesh.heights` at each point, in one batch)
@@ -882,6 +893,10 @@ def ride(mesh, line, z_at, over, reach, parts=True):
             problems.append(("support", xy, want, "no floor at all"))
             out.append((*xy, want if last is None else last))
             continue
+        if below:
+            roofed = [h for h in found if h < at_xy[0][0] - ROOFED]
+            if roofed and not (below == "steps" and last is not None and any(abs(h - last) <= JUMP for h in found)):
+                found = roofed
         # The first floor by the evidence, each next by the last; and where two can be gone on
         # to (a ramp leaves the ground it stands on), by the evidence again. (Not a track: it
         # would go from ballast to sleeper and back.)
@@ -896,6 +911,23 @@ def ride(mesh, line, z_at, over, reach, parts=True):
         last = h
         out.append((*xy, h))
     return np.array(out) + [0, 0, over], problems, away, hidden
+
+
+def bare(mesh, pts):
+    """[problem] where a walk in a tunnel lies on a street in the open for over MEETS: there is no floor of its
+    own there, however near the street is to the height it should have. (Not at a mouth, and not beside a
+    street in the street's own tunnel, which has something over it.)"""
+    on = []
+    for (x, y, z), found in zip(pts, mesh.heights_many(pts[:, :2])):
+        h, k = found[0] if found else (np.inf, -1)
+        on.append(str(mesh.owners[k]) if abs(h - z) < 0.01 and str(mesh.owners[k]).startswith("road/") else "")
+    out, start = [], 0
+    for i in range(1, len(on) + 1):
+        if i == len(on) or bool(on[i]) != bool(on[start]):
+            if on[start] and (i - 1 - start) * STEP > MEETS:
+                out += [("support", pts[k, :2], pts[k, 2], "no floor of its own: it lies on the street, in the open") for k in range(start, i)]
+            start = i
+    return out
 
 
 def joints(ridden, stairs=frozenset()):
@@ -972,12 +1004,16 @@ def judge(data, output, render, collision):
     made, problems, notes, unknown, ridden = [], [], {}, set(), {}
     # The walks that are not drawn, of which some are ridden (`reached`): {way: [what is wrong with the floor there]}
     deep, fits = {w["id"] for w in data["ways"] if absent(w["tags"])}, collections.defaultdict(list)
+    covered = {w["id"]: below(w["tags"]) for w in data["ways"]}
+    tunnels = {i for i, k in covered.items() if k == "flat"} & {w["id"] for w in data["ways"] if w["tags"].get("tunnel", "no") not in ("no", "building_passage")}
     # (Nothing taller than the signs on the only way there gets to a street.)
     signs = data["tall"] if "tall" in data else {}
     for rid, mode, line, z, _ in routes:
         half, low, high, wheel, over, reach, source = VEHICLE[mode]
         high = min(high, signs.get(rid.split("#")[0], high))
-        pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail")
+        pts, bad, away, hidden = ride(collision, line, z, over, reach, mode != "rail", covered.get(rid.split("#")[0]))
+        if rid.split("#")[0] in tunnels and not any(t == UNTOLD for *_, t in bad):
+            bad += bare(collision, pts)
         if rid.split("#")[0] in deep:
             if not any(t == UNTOLD for *_, t in bad):
                 fits[rid.split("#")[0]] += [t for *_, t in bad]

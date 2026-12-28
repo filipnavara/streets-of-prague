@@ -221,5 +221,52 @@ class Lying(unittest.TestCase):
         self.assertEqual(set(self.found(flight=True)["absent"]), {"OSM/deep", "OSM/deeper"})
 
 
+class Covered(unittest.TestCase):
+    """A way that the map has under something is on the floor that is under something."""
+    WAYS = [("path", {"highway": "footway"}, [(10, 50), (30, 50)]), ("tunnel", {"highway": "footway", "tunnel": "yes", "layer": "-1"}, [(30, 50), (70, 50)]), ("out", {"highway": "footway"}, [(70, 50), (90, 50)])]
+
+    def test_a_covered_floor_far_too_low_is_not_hidden_by_the_street_over_it(self):
+        found = judged(town(FLAT_GROUND, self.WAYS), GROUND, slab(30, 48, 70, 52, 195.0, owner="walk/subway"))
+        self.assertTrue(of(found, "tunnel", "evidence"))
+
+    def test_one_that_is_right_is_clean(self):
+        ramps = [slab(30, 48, 38, 52, 200.0, 197.0, "walk/subway"), slab(38, 48, 62, 52, 197.0, owner="walk/subway"), slab(62, 48, 70, 52, 197.0, 200.0, "walk/subway")]
+        over = [slab(0, 0, 30, 100, 200.0), slab(70, 0, 100, 100, 200.0), slab(38, 0, 62, 100, 200.0)]
+        self.assertEqual(of(judged(town(FLAT_GROUND, self.WAYS), *over, *ramps), "tunnel", "step"), [])
+
+    def test_a_passage_through_a_house_is_not_on_the_railway_in_the_tunnel_under_it(self):
+        ways = [(k, {"highway": "footway", "tunnel": "building_passage"} if k == "tunnel" else t, p) for k, t, p in self.WAYS]
+        self.assertEqual(of(judged(town(FLAT_GROUND, ways), GROUND, slab(45, 0, 55, 100, 170.0, owner="rail/1")), "tunnel"), [])
+
+    def test_a_lower_layer_in_the_open_is_a_walk_under_a_bridge(self):
+        walk = lambda **t: expect.below({"highway": "footway", **t})
+        self.assertIsNone(walk(layer="-1"))
+        self.assertIsNone(walk(layer="-1", tunnel="building_passage", level="0"))
+        for t in ({"layer": "-1", "tunnel": "yes"}, {"layer": "-1", "covered": "yes"}, {"level": "-1"}, {"tunnel": "yes"}):
+            self.assertEqual(walk(**t), "flat", t)
+
+    def test_a_tunnel_that_lies_on_the_street_has_no_floor_of_its_own(self):
+        street = lambda x0, x1: slab(x0, 0, x1, 100, 199.0, owner="road/w1")
+        for x0, x1, told in ((40, 60, True), (30, 31.5, False)):  # (the second is a mouth on the street)
+            found = judged(town(FLAT_GROUND, self.WAYS), slab(0, 0, x0, 100, 199.0), slab(x1, 0, 100, 100, 199.0), street(x0, x1))
+            self.assertEqual(any("no floor of its own" in p.detail for p in of(found, "tunnel", "support")), told)
+            self.assertFalse([p for p in of(found, "tunnel", "support") if any(c.isdigit() for c in p.detail)])  # (the report would take a way's number for a size)
+        found = judged(town(FLAT_GROUND, self.WAYS), GROUND, slab(30, 48, 70, 52, 197.0, owner="road/w1"))
+        self.assertFalse(any("no floor of its own" in p.detail for p in of(found, "tunnel")))  # (in the street's own tunnel)
+
+    def test_a_floor_is_covered_only_where_there_is_room_to_walk_under_what_is_over_it(self):
+        for over, on in ((1.0, 200.0), (1.7, 200.0), (1.9, 198.1)):   # (the first two: a kerb, a wall's top, a culvert)
+            q = GROUND + slab(20, 40, 80, 60, 200.0 - over, owner="land/1")
+            mesh = Mesh(np.array([t for t, _ in q], float), [o for _, o in q])
+            got = expect.ride(mesh, shapely.LineString([(30, 50), (70, 50)]), lambda p: (200.0, 0.0), 0.0, 0.6, below="flat")
+            self.assertEqual({round(float(z), 2) for z in got[0][:, 2]}, {on}, over)
+
+    def test_without_a_floor_of_its_own_it_is_on_what_is_there(self):
+        mesh = Mesh(np.array([t for t, _ in GROUND], float), [o for _, o in GROUND])
+        got = expect.ride(mesh, shapely.LineString([(30, 50), (70, 50)]), lambda p: (197.0, 0.0), 0.0, 0.6, below="flat")
+        self.assertEqual(set(got[0][:, 2]), {200.0})
+        self.assertTrue(got[1])
+
+
 if __name__ == "__main__":
     unittest.main()
