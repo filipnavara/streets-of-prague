@@ -20,7 +20,7 @@ from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 from terrain3.ground import CLEAR, FLUSH, LAND_TURNS, REACH, STEEP, faces_of, smeared
-from terrain3.solid import ALIKE, APART_AT, CRUST, HAIR, LANES, blend
+from terrain3.solid import ALIKE, APART_AT, CRUST, HAIR, LANES, TINY, blend
 
 
 def spline(coef, step, s):
@@ -76,7 +76,7 @@ def on_side(surface, xy, centre, seen=np.nan, here=None):
         z = running(m, s, t) - m.bed
         w = blend(d, m.need["sheet"] + self.extra) * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
         top, below = top + w * z, below + w
-    return np.where(below > 0, top / np.maximum(below, 1e-30), near)
+    return np.where(below > 0, top / np.maximum(below, TINY), near)
 
 
 def at(surface, p):
@@ -95,7 +95,7 @@ def at(surface, p):
     for z, w in found:
         w = w * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
         top, below = top + w * z, below + w
-    return np.where(below > 0, top / np.maximum(below, 1e-30), near)
+    return np.where(below > 0, top / np.maximum(below, TINY), near)
 
 
 def nearest_of(cs, xy):

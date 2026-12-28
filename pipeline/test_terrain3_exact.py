@@ -18,7 +18,7 @@ from terrain3 import build as B
 from terrain3 import ground as G
 from terrain3 import plan as PL  # (the module that calls `build.nearest_of` and the rest: where `shadowed` puts its own)
 from terrain3.corridors import MODES, Corridor, Lidar
-from terrain3.solid import Profile, Surface
+from terrain3.solid import Profile, Surface, blend
 
 
 def same(a, b):
@@ -243,6 +243,49 @@ class Guard(unittest.TestCase):
             warnings.simplefilter("ignore", RuntimeWarning)
             self.assertTrue(same(s._blended(self.POINTS), R.at(s, self.POINTS)))
             self.assertTrue(same(s.on_side(self.POINTS, self.POINTS[0]), R.on_side(s, self.POINTS, self.POINTS[0])))
+
+
+class Brink(unittest.TestCase):
+    """A hair inside its reach a street counts for less than 1e-30, and is no lower for that."""
+
+    def reads(self, s, xy):
+        p = np.array([xy], float)
+        return {"at": s.at(p)[0], "pruned": s._blended(p)[0], "whole": s._blended_full(p)[0], "on_side": s.on_side(p, p[0])[0],
+                "reference at": R.at(s, p)[0], "reference on_side": R.on_side(s, p, p[0])[0]}
+
+    def test_a_street_has_its_height_to_the_very_end_of_its_reach(self):
+        s = Surface("s", [profile(straight("a", "road", (0, 0), (100, 0)), h=200.0, cross=False)], 0, "street")
+        end = s.members[0].need["sheet"] + s.extra
+        inside = [end]
+        for _ in range(4):
+            inside.append(np.nextafter(inside[-1], 0))
+        self.assertTrue(all(0 < blend(y, end) < 1e-30 for y in inside[1:]))  # (or the test asks nothing)
+        want = s.at(np.array([[50.0, 0.0]]))[0]
+        for y in (end - 0.01, *inside, end + 0.01):
+            for how, z in self.reads(s, (50.0, y)).items():
+                self.assertAlmostEqual(z, want, 9, (how, end - y))
+
+    def test_two_streets_that_both_end_there_still_count_alike(self):
+        a = profile(straight("a", "road", (0, 0), (100, 0)), h=200.0, cross=False)
+        end = a.need["sheet"]
+        y = np.nextafter(end, 0)
+        s = Surface("s", [a, profile(straight("b", "road", (0, 2 * y), (100, 2 * y)), h=200.2, cross=False)], 0, "street")
+        p = np.array([[50.0, y]])
+        self.assertEqual(*(m.c.locate(p)[2][0] for m in s.members))  # (as near, exactly)
+        self.assertLess(2 * blend(y, end), 1e-30)
+        middle = np.mean([m.running(50.0) - m.bed for m in s.members])
+        for how, z in self.reads(s, p[0]).items():
+            self.assertAlmostEqual(z, middle, 9, how)
+
+    def test_a_solved_street_has_its_height_to_the_very_end_of_its_reach(self):
+        import test_terrain3_build as T
+        r = B.solve_window(T.avenue(), T.BOX, T.quiet)
+        s = next(iter(r.surfaces.values()))
+        end = 50 + s.members[0].need["sheet"] + s.extra
+        for y in (end - 0.01, np.nextafter(end, 0), end + 0.01):
+            p = np.array([[50.0, y]])
+            for z in (s.at(p), s.on_side(p, p[0])):
+                self.assertAlmostEqual(z[0], s.at(np.array([[50.0, 50.0]]))[0], delta=0.6)
 
 
 class Nearest(unittest.TestCase):

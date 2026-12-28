@@ -75,6 +75,9 @@ class Profile:
 ALIKE, APART_AT = 0.3, 0.8
 
 
+TINY = 1e-300  # (what a corridor counts for a hair inside its reach can be under 1e-30: still all there is)
+
+
 def blend(d, reach):
     """How much a corridor's height counts at a distance: all but alone on its own bed."""
     return np.where(d < reach, (1 - np.minimum(d / reach, 1) ** 2) ** 2, 0) / (d * d + 0.1) ** 2
@@ -153,7 +156,7 @@ class Surface:
             z = m.running(s, t) - m.bed
             w = blend(d, m.need["sheet"] + self.extra) * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
             top, below = top + w * z, below + w
-        return np.where(below > 0, top / np.maximum(below, 1e-30), near)
+        return np.where(below > 0, top / np.maximum(below, TINY), near)
 
     def _nearest_to(self, centre):
         """on_side's per member (distance, height, station) at one point, read only for the
@@ -221,7 +224,7 @@ class Surface:
             # between them, are one surface only where they come together.)
             w = w * np.clip((APART_AT - np.abs(z - near)) / (APART_AT - ALIKE), 0, 1)
             top, below = top + w * z, below + w
-        return np.where(below > 0, top / np.maximum(below, 1e-30), near)
+        return np.where(below > 0, top / np.maximum(below, TINY), near)
 
     def _blended(self, p):
         """`_blended_full`, each member read only at the points it can weigh at (nearer than its
@@ -248,7 +251,7 @@ class Surface:
         for k, z, w in found:
             w = w * np.clip((APART_AT - np.abs(z - near[k])) / (APART_AT - ALIKE), 0, 1)
             top[k], below[k] = top[k] + w * z, below[k] + w
-        out = np.where(below > 0, top / np.maximum(below, 1e-30), near)
+        out = np.where(below > 0, top / np.maximum(below, TINY), near)
         if len(doubt):
             out[doubt] = self._blended_full(p[doubt])
         return out
