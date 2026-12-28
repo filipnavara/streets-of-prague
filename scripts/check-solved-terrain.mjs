@@ -80,4 +80,43 @@ const p = meshes.fence.geometry.getAttribute('position'), wide = { in: 0, out: 0
 for (let k = 0; k < p.count; k += 3) wide[p.getX(k) > 0 ? 'in' : 'out'] += Math.abs(p.getX(k + 1) - p.getX(k)) + Math.abs(p.getY(k + 1) - p.getY(k)) + Math.abs(p.getX(k + 2) - p.getX(k)) + Math.abs(p.getY(k + 2) - p.getY(k));
 assert.equal(wide.in, 0, 'what stops nobody is not drawn');
 assert.ok(wide.out > 1, 'what does, is');
+
+// Someone put where nothing is loaded yet (a saved game, a jump across the city): once it is,
+// they stand at its height without having moved, or no cell round them would be free.
+let here;
+const later = Object.assign(Object.create(TileWorld.prototype), { tileAt: () => here, facades: { stepAt: () => false }, terrainRevision: 0 });
+const stands = (who, level, z, free, why) => {
+  later.track(who);
+  assert.deepEqual([who.level, who.gz], [level, z], why);
+  assert.equal(later.cellAt(who.x + 0.5, who.y, who.level, who.gz, true), free, why);
+};
+const load = (tile) => { here = tile; later.terrainRevision++; };
+const ground = { ...tile, sample: (x, y) => solved.floors.get(0).at(x, y) };
+const who = { x: 3, y: 3 };
+stands(who, 0, 0, 255, 'nothing is known of a place not loaded');
+load(ground);
+stands(who, 0, Z, 0, 'its height is, once it is loaded');
+// The same where a tile that was there gives way to the solved one, 2 m higher or lower.
+for (const off of [-2, 2]) {
+  const old = { grid: new Grid(geo, 2, null, new Uint8Array(80 * 80)), levels: [], trunkCells: new Map(), sample: () => Z + off };
+  load(old);
+  const standing = { x: 3, y: 3 };
+  stands(standing, 0, Z + off, 0, 'on the ground there was');
+  load(ground);
+  stands(standing, 0, Z, 0, 'and on the solved ground once it takes its place');
+}
+// Not in a tunnel far below that happens to be at the height nothing loaded has.
+const over = { x: 3, y: 3 };
+load(undefined);
+later.track(over);
+load({ ...ground, levels: [{ level: -1, grid: { at: () => 255 }, sample: () => 0 }] });
+later.track(over);
+assert.deepEqual([over.level, over.gz], [0, Z], 'someone put over a tunnel not loaded yet is on the ground');
+// And who stands on ground that is a deck once solved stays up there.
+load({ ...ground, sample: () => 206 - REF });
+const high = { x: 3, y: 17 };
+later.track(high);
+load({ ...ground, levels: [{ level: 1, grid: { at: () => 255 }, sample: () => 206 - REF }] });
+later.track(high);
+assert.deepEqual([high.level, high.gz], [1, 206 - REF], 'who stood on what is a deck now stays on it');
 console.log('solved terrain collisions: ok');

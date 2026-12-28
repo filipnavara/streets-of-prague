@@ -187,7 +187,9 @@ export interface Tracked {
   // Where it's put on a street: on a bridge, in a tunnel or on the ground (see track).
   hint?: RoadHint;
   // An AI driver's current named route span, for as long as it follows that lane.
-  roadLevel?: number; _roadTerrainRevision?: number;
+  roadLevel?: number;
+  // What was loaded when its height was last asked for (TileWorld.terrainRevision).
+  _terrainRevision?: number;
   // Kept on the ground, whatever is under it or over it (a car in traffic on a street
   // at ground level, see Traffic.update).
   grounded?: boolean;
@@ -1231,14 +1233,20 @@ export class TileWorld {
   track(who: Tracked) {
     const numericHint = typeof who.hint === 'number' ? who.hint : undefined;
     const roadLevel = who.roadLevel ?? numericHint ?? (who.s !== undefined ? spanLevel(who.e?.levels, who.s) : undefined);
+    // (Asked again when tiles have come or gone, even of someone who hasn't moved: the ground
+    // under them can be another now. Solved ground lets nobody move who isn't at its height.)
     if (who._tx === who.x && who._ty === who.y && who.level !== undefined && numericHint === undefined
-      && (roadLevel === undefined || (roadLevel === who.level && who._roadTerrainRevision === this.terrainRevision))
+      && who._terrainRevision === this.terrainRevision && (roadLevel === undefined || roadLevel === who.level)
       && (!who.grounded || who.level === 0)) return who.level;
     // Moved far since last time (put somewhere else): where it was says nothing.
     if (who._tx !== undefined && who._ty !== undefined && Math.abs(who.x - who._tx) + Math.abs(who.y - who._ty) > 12) who.level = undefined;
     who._tx = who.x;
     who._ty = who.y;
+    who._terrainRevision = this.terrainRevision;
     const { x, y } = who, t = this.tileAt(x, y);
+    // (Nothing is loaded here yet: what it's on isn't known, so once it is that's worked out
+    // as for someone just put here.)
+    if (!t) who._tx = Infinity;
     if (who.overboard) {
       // Fallen below the deck, what's under it then (not the deck it fell past).
       const level = who.overboard.down ? this.below(x, y, who.overboard.z - FASCIA - CLIMB).level : who.level ?? who.overboard.level;
@@ -1253,7 +1261,6 @@ export class TileWorld {
     }
     if (roadLevel !== undefined) {
       who.hint = undefined;
-      who._roadTerrainRevision = this.terrainRevision;
       // A named level is useful only where its own deck or tunnel actually
       // exists. If missing, don't put the car on an unrelated crossing level.
       if (roadLevel && t) for (const l of t.levels) {
