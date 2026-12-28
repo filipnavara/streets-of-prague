@@ -12,7 +12,7 @@ import numpy as np
 import shapely
 
 from scipy import sparse
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
@@ -22,7 +22,14 @@ from .sources import NO_EDGE
 
 STEP = 0.5
 EDGE = 0.1    # m inside the output a route is judged from
-HIDDEN = 1.2  # m: how far a floor may be from a height only the street's known ends give
+HIDDEN = 1.2  # m: the most a floor may be from a height only the street's known ends give
+# How far a walk below ground may be, by the way to the nearest known height: what its height may be wrong by, a
+# metre of the way. (In the open what LiDAR does not see may be a bank or a wall, and the full HIDDEN stays.)
+GRADE_DOUBT = 0.12   # a street or a path that may climb (no steeper than most of the city's do)
+LEVEL_DOUBT = 0.01   # a floor mapped on one level below
+STEPS_DOUBT = 0.15   # ... of its climb: a flight whose steps are counted (a step is 0.14 to 0.18 m)
+FLIGHT_DOUBT = 0.4   # ... of its climb: one whose steps are not (as the solver has it)
+MEETS = 2.0   # m along a way from where it meets another that a step in it is one between the two
 JUMP = 0.35   # m: the most a floor may change between two points half a metre apart
 RAMPED = 14.0  # m from where a street comes up to a platform's end: it may be lower
 PLATFORM = (0.55, 0.4)  # m over the rail, and how far a platform may be from it (they are built 0.2 to 0.55 high)
@@ -496,6 +503,10 @@ def evidence(data, out):
     # (Stairs that nothing is said of, up from a floor below: LiDAR has their top.)
     landings |= {id(w["tags"]) for w in streets if w["tags"]["highway"] == "steps" and "level" not in w["tags"] and any(tuple(np.round(w["pts"][k][:2], 1)) in below for k in (0, -1))}
 
+    def unseen(tags):
+        """Whether LiDAR is not read on a way: it is below something, and LiDAR has what is over it."""
+        return tags.get("tunnel", "no") != "no" or layer(tags) < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings
+
     trams_di = {r["id"]: own_di(r, notin) for r in data["rails"] if r["mode"] == "tram"}
 
     once = Once()  # (the unions of the lists above `known` reads: "tunnels", and ("above", layer))
@@ -510,7 +521,7 @@ def evidence(data, out):
         if mode == "tram":
             inside = shapely.distance(once("tunnels", lambda: shapely.union_all(trams)), q) < 2.5 if trams else np.zeros(len(p), bool)
         else:
-            inside = np.full(len(p), tags.get("tunnel", "no") != "no" or level < 0 or str(tags.get("level", "")).startswith("-") or id(tags) in landings)
+            inside = np.full(len(p), unseen(tags))
         high, side = by_edges(near1, deck_edges, p, False)
         if near1 is not None:
             # (Where decks lie over one another, their edges do not say whose they are.)
@@ -593,7 +604,7 @@ def evidence(data, out):
         lines = [(w["id"], w["tags"], "way", w["pts"][:, :2]) for w in streets] + [(r["id"], {}, "tram", r["pts"][:, :2]) for r in data["rails"] if r["mode"] == "tram"]
         lines = [l for l in lines if shapely.LineString(l[3]).intersects(area_)]
         node, sure, height, links, kept, tips, tips_of, at_point = {}, [], [], [], [], [], {}, {}
-        sure0, height0 = [], []
+        sure0, height0, buried = [], [], set()
         # (Two floors that share a point are joined by a lift there, not by a slope.)
         def story(t, end):
             """The floor a way's point is on. (`end` 0 or 1: stairs are on a floor at their ends only.)"""
@@ -669,20 +680,37 @@ def evidence(data, out):
             # what is left over is shared out along the way.)
             up = climb({"id": rid, "tags": tags, "pts": pts}) if mode == "way" else None
             stiff = 0.1 if up is not None else 0.05 if mode == "way" and tags.get("highway") in WALKS and "level" in tags and floors(tags)[0] == floors(tags)[1] < 0 else 1.0
-            links += [(a, b, max(d * stiff, 0.02), (up or 0.0) * d / g.length) for a, b, d in zip(ids[:-1], ids[1:], np.diff(s)) if a != b]
+            steps_ = mode == "way" and tags.get("highway") == "steps"
+            doubt = (STEPS_DOUBT if tags.get("step_count", "").isdigit() else FLIGHT_DOUBT) * abs(up) / g.length if up is not None else STAIR_SLOPE if steps_ else LEVEL_DOUBT if stiff == 0.05 else GRADE_DOUBT
+            links += [(a, b, max(d * stiff, 0.02), (up or 0.0) * d / g.length, d * doubt) for a, b, d in zip(ids[:-1], ids[1:], np.diff(s)) if a != b]
             if mode == "tram":
                 tips += [(ids[0], p[0]), (ids[-1], p[-1])]
+            if mode == "way" and tags.get("highway") in WALKS and unseen(tags):
+                buried.add(rid)
             kept.append((rid, g, s, np.array(ids), found))
         for point, ends in tips_of.items():
-            links += [(node[a], node[b], 0.05, 0.0) for a in ends for b in at_point[point] if a != b and not apart(a, b)]
+            links += [(node[a], node[b], 0.05, 0.0, 0.0) for a in ends for b in at_point[point] if a != b and not apart(a, b)]
         for keys in at_point.values():
-            links += [(node[a], node[b], 0.05, 0.0) for a in keys for b in keys if a[3] == b[3] and a[-1] is None and b[-1] is not None]
+            links += [(node[a], node[b], 0.05, 0.0, 0.0) for a in keys for b in keys if a[3] == b[3] and a[-1] is None and b[-1] is not None]
         for i, (a, p) in enumerate(tips):
-            links += [(a, b, 0.5, 0.0) for b, q in tips[i + 1:] if a != b and np.hypot(*(p - q)) < 0.7]
+            links += [(a, b, 0.5, 0.0, 0.0) for b, q in tips[i + 1:] if a != b and np.hypot(*(p - q)) < 0.7]
+        # Which ways meet on one floor, and where: each at a point of the map, at the same node or at
+        # one's end (as the heights are joined).
+        users = collections.defaultdict(set)
+        for (rid, _, mode, _), (_, g, s, ids, _) in zip(lines, kept):
+            for n in ids.tolist() if mode == "way" else ():
+                users[n].add(rid)
+        for point, keys in at_point.items():
+            ends = tips_of.get(point, ())
+            for a in keys if point[0] == "way" else ():
+                for b in keys:
+                    if a == b or not apart(a, b) and (a in ends or b in ends):
+                        for rid in users[node[a]]:
+                            meets[rid] |= {(point[1:], o) for o in users[node[b]] if o != rid}
         n = len(node)
         if not n:
             return {}
-        a, b, d, up = (np.array(v) for v in zip(*links))
+        a, b, d, up, loose = (np.array(v) for v in zip(*links))
         net = sparse.coo_matrix((np.r_[1 / d, 1 / d], (np.r_[a, b], np.r_[b, a])), (n, n)).tocsr()
         parts = connected_components(net, False)[1]
         lap = sparse.diags(np.asarray(net.sum(1)).ravel()) - net
@@ -697,6 +725,9 @@ def evidence(data, out):
                 height[free] = spsolve(lap[free][:, free].tocsc(), pull[free] - lap[free][:, sure] @ height[sure])
             height[~told] = np.nan
             return height
+        # (How far each is from what is known, by what the way there may be wrong by.)
+        known_ = np.flatnonzero(sure)
+        doubt = dijkstra(sparse.coo_matrix((np.maximum(np.r_[loose, loose], 1e-9), (np.r_[a, b], np.r_[b, a])), (n, n)).tocsr(), False, known_, min_only=True) if len(known_) else np.full(n, np.inf)
         height = between(sure, height)
         # On or under a structure, in a building or under cover, the heights between known ends
         # lean on what was known before the survey's attribution (rules 2, 4 and 6 of step 5's
@@ -707,8 +738,11 @@ def evidence(data, out):
             h = np.where(ok, z, np.where(under & np.isfinite(height0[ids]), height0[ids], height[ids]))
             # (A surveyed edge beside a hidden street, at the height it must have there.)
             own = ~ok & (off <= 2) & (np.abs(low - h) < 1.0)
-            result[rid] = (g, s, np.where(own, low, h), np.where(ok | own, 0.0, HIDDEN), how)
+            result[rid] = (g, s, np.where(own, low, h), np.where(ok | own, 0.0, np.minimum(doubt[ids], HIDDEN) if rid in buried else HIDDEN), how)
+        hid.update(buried)
         return result
+    hid = set()   # the walks LiDAR is not read on: their heights are what their ends say
+    meets = collections.defaultdict(set)  # {way: {(point, another way that meets it there on its floor)}}
     along = through()
 
     def of_way(rid):
@@ -717,6 +751,7 @@ def evidence(data, out):
             at = g.project(shapely.Point(p))
             return float(np.interp(at, s, h)), float(slack[np.abs(s - at).argmin()])
         z.how = lambda p: int(how[np.abs(s - g.project(shapely.Point(p))).argmin()])
+        z.meets, z.buried = sorted(meets[rid]), rid in hid
         return z
     # Up to the edge of what was built. (A wheel over the edge needs no floor there: judge.)
     inner = shapely.buffer(out, -EDGE, join_style="mitre")
@@ -815,11 +850,78 @@ def ride(mesh, line, z_at, over, reach, parts=True):
     return np.array(out) + [0, 0, over], problems, away, hidden
 
 
+def joints(ridden, stairs=frozenset()):
+    """[Problem] where a walk below ground that is judged by its ends meets another on its floor, and nobody could walk
+    from one to the other: their floors are over JUMP apart there, or the other has a step that high
+    within MEETS of it. What is known of a hidden floor may be further off than that floor is wrong;
+    what it joins says it all the same. `ridden`: {route: (points on the floor, z_at, its problems)}.
+    And a whole floor below ground, of one height from way to way, that most of its flights (`stairs`,
+    the ways that are; two at least) end over or under: every way of it that is not told yet is told,
+    whether or not a flight joins it."""
+    out, parts = [], collections.defaultdict(list)
+    for rid in ridden:
+        parts[rid.split("#")[0]].append(rid)
+
+    def at(rid, xy):
+        """The floor a route has at a point of it, and how far along it is; or None."""
+        p = ridden[rid][0]
+        k = int(np.hypot(*(p[:, :2] - xy).T).argmin()) if len(p) else -1
+        return (p[k, 2], k) if k >= 0 and np.hypot(*(p[k, :2] - xy)) <= STEP else None
+    def astray(rid, xy):
+        """Whether a route is off its own evidence, or has no floor, where it meets another."""
+        return any(c in ("evidence", "support") and np.hypot(*(np.asarray(w)[:2] - xy)) <= 2 * STEP for c, w, _, _ in ridden[rid][2])
+
+    def steps_out(rid, xy):
+        """The greatest step in a route within MEETS of a point of it, going away from there."""
+        p, _, bad = ridden[rid]
+        index = lambda q: int(np.hypot(*(p[:, :2] - np.asarray(q)[:2]).T).argmin())
+        return max((float(t.split()[0]) * (1 if index(w) > index(xy) else -1) for c, w, _, t in bad if c == "step" and np.hypot(*(np.asarray(w)[:2] - xy)) <= MEETS), key=abs, default=0.0)
+    floor = {rid: rid for rid, (p, z_at, _) in ridden.items() if getattr(z_at, "buried", False) and rid.split("#")[0] not in stairs and len(p)}
+
+    def whole(rid):
+        while floor[rid] != rid:
+            rid = floor[rid]
+        return rid
+    for i in floor:  # (the parts of one way are one floor, whatever cuts it at the tile's edge)
+        floor[whole(i)] = whole(next(k for k in parts[i.split("#")[0]] if k in floor))
+    ends = collections.defaultdict(dict)
+    for rid, (p, z_at, _) in ridden.items():
+        for xy, other in getattr(z_at, "meets", ()):
+            here = at(rid, xy)
+            if here is None:
+                continue  # (not in this part of it)
+            for o in parts[other] if getattr(z_at, "buried", False) else ():
+                there = at(o, xy)
+                if there is None or astray(o, xy) and not astray(rid, xy):
+                    continue  # (the other is the one that is not where it should be: told of it already)
+                off = here[0] - there[0]
+                if rid in floor and o in floor and abs(off) <= JUMP:
+                    floor[whole(o)] = whole(rid)
+                if abs(off) <= JUMP:
+                    off = -steps_out(o, xy)
+                if rid in floor and other in stairs:
+                    # (The step may be in the way itself, which starts on the flight's foot.)
+                    ends[rid][other] = max(off, steps_out(rid, xy), key=abs)
+                # (Where its height is known it is judged by that.)
+                if abs(off) > JUMP and z_at(np.asarray(xy))[1]:
+                    out.append(Problem("step", rid, (*xy, float(here[0])), f"{off:+.2f} m where {other} meets it", mesh="collision"))
+    flights, told = collections.defaultdict(dict), {p.route for p in out}
+    for rid, q in ends.items():
+        flights[whole(rid)].update(q)
+    for rid in floor.keys() - told:
+        q = np.array(list(flights[whole(rid)].values()))
+        for side in (q > JUMP, q < -JUMP):
+            if len(q) > 1 and side.sum() > len(q) / 2:
+                p = ridden[rid][0]
+                out.append(Problem("step", rid, tuple(np.round(p[len(p) // 2], 2).tolist()), f"{np.median(q[side]):+.2f} m from {side.sum()} of the {len(q)} flights that join its floor", mesh="collision"))
+    return out
+
+
 def judge(data, output, render, collision):
     """oracle.check over every route of the evidence in the output boxes."""
     out = shapely.union_all([shapely.box(*b) for b in output])
     routes = evidence(data, out)
-    made, problems, notes, unknown = [], [], {}, set()
+    made, problems, notes, unknown, ridden = [], [], {}, set(), {}
     # (Nothing taller than the signs on the only way there gets to a street.)
     signs = data["tall"] if "tall" in data else {}
     for rid, mode, line, z, _ in routes:
@@ -837,7 +939,9 @@ def judge(data, output, render, collision):
             # nought, where every floor would be one more.)
             unknown.add(rid)
             continue
+        ridden[rid] = pts, z, bad
         made.append(Route(rid, mode, pts, half, low, high, source, (over + 0.25, 0.05) if mode == "rail" else (0.3, 0.3), (wheel,) if wheel else (0.0,), WAIST if mode == "rail" else (0.0, 0.0)))
+    problems += joints(ridden, {w["id"] for w in data["ways"] if w["tags"].get("highway") == "steps"})
     expect = Expect({r[0]: r[2].length for r in routes if r[0] not in unknown}, order(data, routes, out))
     # Tracks that share an end share its height.
     rails = [(r[0], r[2]) for r in routes if r[1] == "rail" and r[0] not in unknown]
