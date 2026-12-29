@@ -55,7 +55,7 @@ class Stages(unittest.TestCase):
             "plan": ("here group ties names faces dark bare owned", "faces assumed"),
             "transport": ("limits", "z fit strips found rows group crossings profiles"),
             "surfaces": ("ground decks covered beside own raised vague two paved outside", "surfaces platforms"),
-            "land": ("regions land underneath decked face_tree ground_tree region_tree", "beneath underdeck unheighted"),
+            "land": ("regions land underneath decked slabs face_tree ground_tree region_tree", "beneath underdeck unheighted"),
             "afoot": ("flights", "walks unwalked flights"),
             "outlines": ("lines looks paving wells lanes standing", "piers dropped_piers levels")}
 

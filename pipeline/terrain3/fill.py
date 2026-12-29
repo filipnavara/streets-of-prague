@@ -4,12 +4,13 @@ of it (`shell`)."""
 import numpy as np
 import shapely
 import shapely.ops
+from scipy.spatial import cKDTree
 
 from . import afoot as F, corridors as C
 from .corridors import APART
 from .evidence import on_axis, refused, status
-from .faces import LINES as FACE_LINES, STEP
-from .ground import STEEP, Land
+from .faces import LINES as FACE_LINES, NEAR, STEP, plane
+from .ground import MEET, STEEP, Land
 from .plan import CLEARANCE, SPARE, ahead, assumed, lie, on_platform, polygons_of, spans
 from .solid import CRUST, HAIR, LANES, WELD, cells, compile_, welded
 from .sources import NO_EDGE
@@ -22,6 +23,7 @@ STOREY = 3.5     # m
 STAIR = 0.3      # m: a step this high in a path is a flight of steps
 FLIGHT = 1.2     # m: half its width
 SQUEEZED = 5.0   # m: too little room at a place squeezes the routes of the surface this near it (the nearest at least), this far along them each way
+REACH_IN = 6.0   # m: open ground this near a floor under a surface over a building goes on into it
 ALONG = 30.0     # m along a way under a deck, past the deck, in which its ends and joins give its height
 
 
@@ -181,7 +183,6 @@ def below_deck(w, poly, s, profiles, lines, ground=None):
             on &= np.asarray(p.c.support, object)[np.clip(np.searchsorted(p.c.s, sp), 0, len(p.c.s) - 1)] == "ground"
         z[on] = p.running(sp[on], tp[on]) - p.bed
     if len(lines):
-        from scipy.spatial import cKDTree
         d, k = cKDTree(lines[:, :2]).query(xy, distance_upper_bound=1.5)
         # (Past the deck, in the open: under it, or under another deck or a roof, an edge may
         # be an abutment's, a ramp's, or anything's.)
@@ -479,9 +480,99 @@ def layers(decks):
     return known
 
 
+class Slab:
+    """What one stands on over a building with a floor of the survey's under it
+    (`corridors.raised`), at the heights of its own surveyed edges."""
+    depth = CRUST
+
+    def __init__(self, name, height, kind):
+        self.name, self.at, self.kind = name, height, "asphalt" if kind == "road" else "grass" if kind == "green" else "paving"
+
+
+def feet(floor, lines, p, z, over, above=frozenset()):
+    """The survey's own heights of a floor under cover, [n, 3]: the vertices of `lines` (on the
+    floor's own level) on it or at its edge, and every metre between two of them that follow each
+    other. A line there is as often at the top of a wall. So where open ground is near (`p`, `z`)
+    a vertex counts if that ground comes to it at its height, whether it goes on as it slopes or
+    levels off on the way; and where none is, if there is room to stand between it and what is
+    over the floor (`over(xy)`), and it is not filed on the level over it too (`above`: the points
+    of its lines, `corridors.place`): one height for two floors is either's, or between them."""
+    out, tree = [np.empty((0, 3))], cKDTree(p)
+    for l in lines:
+        v = l["pts"]
+        ok = shapely.dwithin(floor, shapely.points(v[:, :2]), 0.3) & np.isfinite(v[:, 2])
+        for k in np.flatnonzero(ok):
+            i = tree.query_ball_point(v[k, :2], NEAR)
+            if i:
+                a, b = sorted((plane(p[i], z[i], v[k, :2]), z[tree.query(v[k, :2])[1]]))
+                ok[k] = a - MEET < v[k, 2] < b + MEET
+            else:
+                ok[k] = C.place(v[k]) not in above and v[k, 2] < over(v[k:k + 1, :2])[0] - F.HEAD - CRUST
+        out.append(v[ok])
+        for a, b in zip(v[:-1][ok[:-1] & ok[1:]], v[1:][ok[:-1] & ok[1:]]):
+            long_ = np.hypot(*(b - a)[:2])
+            out.append(a + (b - a) * np.arange(1, long_)[:, None] / max(long_, 1e-9))
+    return np.vstack(out)
+
+
+def lower_floors(slabs, faces, lines=(), above=frozenset()):
+    """The ground under a surface over a building where the survey has a floor too
+    (`corridors.raised`), and the open ground that goes on into it is low enough to be under it
+    on one side and as high as what is over it on another. The floor goes on from the low side:
+    it has room to stand in, and ends at a wall. The survey's own heights of it (`feet`, from
+    `lines`; `above`: the points of those over it) come before LiDAR's of the ground outside:
+    where that falls away from the floor's end (a slope down to a street), or climbs from it, it
+    says nothing of the floor.
+    Where the ground is that low all round, is one patch with the floor and the survey says
+    nothing of the floor's height, the land goes on into it as anywhere.
+    Returns [(outline, height(xy), False, whether it ends at a wall)] (`Land`'s pins), and {patch of the ground that goes on
+    into a floor: [(outline, height(xy), whether the survey has heights of its own of it)]} (its tops)."""
+    out, tops_ = [], {}
+    if not len(slabs):
+        return out, tops_
+    tree_, tops = shapely.STRtree([g for g, *_ in slabs]), [f for _, f, *_ in slabs]
+    # (One floor, whatever different surfaces are over parts of it, and through a neck of it.)
+    floor = shapely.union_all([g for g, *_ in slabs])
+    for whole in polygons_of(floor.buffer(1.0)):
+        parts = {}
+        for k, q in faces.cut(floor.intersection(whole)):
+            parts.setdefault(k, []).append(q)
+        for k, q in parts.items():
+            q = shapely.union_all(q)
+            if faces.seen[k] is None:
+                continue
+            p, z = faces.seen[k][0].data, faces.seen[k][1]
+            i = np.flatnonzero(shapely.dwithin(q, shapely.points(p), REACH_IN))
+            near = tree_.nearest(shapely.points(p[i])) if len(i) else i
+            low = np.zeros(len(i), bool)
+            for n in np.unique(near):
+                m = near == n
+                low[m] = z[i[m]] < tops[n](p[i[m]]) - F.HEAD - CRUST
+            if low.sum() < 3:
+                continue
+            at, h = p[i[low]], z[i[low]]
+            own = feet(q, lines, at, h, lambda xy: tops[tree_.nearest(shapely.Point(xy[0]))](xy), above)
+            if len(own):
+                # (Where each comes to the floor, and how high the survey has it there.)
+                end = shapely.get_coordinates(shapely.shortest_line(q, shapely.points(at)))[::2]
+                d, n = cKDTree(own[:, :2]).query(end)
+                level = (d > REACH_IN) | (np.abs(h - own[n, 2]) < MEET)
+                at, h = np.vstack([at[level], own[:, :2]]), np.r_[h[level], own[:, 2]]
+            tree = cKDTree(at)
+
+            def height(xy, tree=tree, h=h):
+                d, n = tree.query(xy, k=np.arange(min(12, len(h))) + 1)  # (A row each, of one height too.)
+                v = 1 / (d ** 2 + 0.5)
+                return (v * h[n]).sum(1) / v.sum(1)
+            if len(own) or not low.all() or k in faces.lent:
+                out.append((q, height, False, not low.all()))
+            tops_.setdefault(k, []).append((q, height, len(own) > 0))
+    return out, tops_
+
+
 def land(w):
     """The fifth stage: the land that is left, at the heights the transport's edges, LiDAR and the
-    survey's lines give it. Sets regions, land, underneath (what is solid and what is open under
+    survey's lines give it. Sets regions, land, slabs (roofs over a floor of the survey's), underneath (what is solid and what is open under
     each deck), decked (all decks, where LiDAR is not the ground), and the lookups of `floor_at`."""
     r, window, found, here, faces = w.r, w.window, w.found, w.here, w.faces
     data, lidar, hide, match, cover = w.data, w.lidar, w.hide, w.match, w.cover
@@ -504,6 +595,17 @@ def land(w):
     solid_ = shapely.union_all([q for _, q, _ in underneath if not q.is_empty]) if underneath else shapely.Polygon()
     if not solid_.is_empty:
         pieces = [(f, q) for f, g in pieces for part in (g.intersection(solid_), g.difference(solid_)) for q in polygons_of(part) if q.area > 0.05]
+    above = frozenset(C.place(p) for l in data["lines"] if l["level"] > 0 and l["kind"] in C.EDGES for p in l["pts"]) if data.get("slabs") else frozenset()
+    floors_, tops_ = lower_floors(data.get("slabs", ()), faces, adrift(data, [l for l in data["lines"] if l["level"] == 0 and l["kind"] in FACE_LINES]), above)
+    # (And a floor told of under a deck on a building has a wall at its side, however far it is
+    # below what one stands on there: neither bends the other. Not where the survey has a floor of
+    # its own there, which the open ground goes on into.)
+    hollow = shapely.union_all([g for g, _ in below_]) if faces.roofs and below_ else shapely.Polygon()
+    hollow = hollow.difference(shapely.union_all([g for g, *_ in data.get("slabs", ())]))
+    # (A floor with low ground all round has no wall: it is one with that ground.)
+    for v, on in [(v, None) for v, *_, wall in floors_ if wall] + [(hollow, faces.roofs)]:
+        pieces = [q for f, g in pieces for q in ([(f, q) for part in (g.intersection(v), g.difference(v)) for q in polygons_of(part) if q.area > 0.05]
+                                                 if (on is None or f in on) and g.intersects(v) else [(f, g)])]
     whose, regions = (list(x) for x in zip(*pieces)) if pieces else ([], [])
     edge, height = [np.empty((0, 2))], [np.empty(0)]
     for s, shape in ground:
@@ -523,9 +625,13 @@ def land(w):
         for f in {*up.tolist()} - {-1}:
             h[up == f] = r.platforms[f].at(p[up == f])
         edge.append(p), height.append(h)
-    over = shapely.union_all([shapely.union_all([p for _, p in decks]).buffer(1.5), aloft])  # (all of them, drawn or not)
+    built = shapely.union_all([p for _, p in decks])
+    over = shapely.union_all([built.buffer(1.5), aloft])  # (all of them, drawn or not)
+    # (The roof one stands on over an arcade or a passage, but where a street's deck is.)
+    w.slabs = [(Slab(f"slab/{k}", f, kind), q) for k, (g, f, kind) in enumerate(data.get("slabs", ())) for q in [g.difference(built).intersection(window)] if q.area > 0.05]
     houses_ = shapely.union_all([cover.houses, roofs])
     pins_ = [(g, f, False) for g, f in below_] + [(solid, s.at) for s, solid, _ in underneath if not solid.is_empty]
+    pins_ += floors_ + [(g, f, False) for g, f in data.get("raised", ())]  # (as LiDAR is read in the open)
     # Where the land's LiDAR that steep can be a wall's smear (`ground.smeared`): beside a line the
     # survey drew on the ground's level, and the outlines of buildings and of what is over the
     # ground (`over`: every deck, 1.5 m out, so what is solid up to one, inside it, needs no outline
@@ -535,11 +641,14 @@ def land(w):
     sheer_ = shapely.union_all([*(shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if l["level"] == 0 and l["kind"] in FACE_LINES and len(l["pts"]) > 1),
                                 shapely.boundary(over), shapely.boundary(houses_)])
     w.land = Land(regions, lidar, adrift(data, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))]),
-                over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
-                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_,
+                over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks + w.slabs], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
+                shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_, tops=[tops_.get(f, ()) for f in whose], twofold=above,
                 benches=shapely.union_all([shapely.LineString(v["pts"][:, :2]) for v in data["ways"] if v["tags"].get("highway") in C.WALKED and len(v["pts"]) > 1]))
     w.face_tree, w.ground_tree, w.region_tree = shapely.STRtree(faces.shapes), shapely.STRtree([p for _, p in ground]), shapely.STRtree(regions)
     w.regions, w.underneath, w.decked = regions, underneath, over
+    # (What one stands on over a building is no deck to a path that climbs to it.)
+    if data.get("raised"):
+        w.decked = built.buffer(1.5).union(aloft.difference(shapely.union_all([g for g, _ in data["raised"]])))
 
 
 def floor_at(w, xy):
@@ -573,7 +682,8 @@ def afoot(w):
     """The sixth stage: the subways, and the steps where a mapped path climbs a wall. Sets
     flights: [(outline, line, stations, heights)]."""
     r, data, window, found = w.r, w.data, w.window, w.found
-    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], lambda xy: open_floor(w, xy), window, w.lidar, w.unseen)
+    r.walks, left = F.subways(data, [p for p in r.profiles if p.c.mode == "rail"], lambda xy: open_floor(w, xy), window, w.lidar, w.unseen,
+                             (shapely.union_all([g for g, _ in data["raised"]]), w.faces.brinks) if data.get("raised") else None)
     r.unwalked += left
     down = {v.id for p in r.walks for v in ([p] if p.steps else p.parts)}
     drawn_ = {v for c in found for v in c.sources}
@@ -635,7 +745,7 @@ def outlines(w):
     looks = {k: areas.union(k, 0).intersection(window) for k in ("road", "pavement", "cycleway", "median", "rail", "green")}
     top_road = areas.union("carriageway", 1)
     top_paving = shapely.union_all([areas.union("pavement", k) for k in (1, 2, 3)]).difference(top_road)
-    lines = [p.boundary for _, p in ground + decks + covered + beside + own] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
+    lines = [p.boundary for _, p in ground + decks + covered + beside + own + w.slabs] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
     wells = F.wells(data).intersection(window)
     lines += [p.shape.boundary for p in r.platforms + r.walks] + ([wells.boundary] if not wells.is_empty else [])
     lines += [l for p in r.walks for l in F.brinks(p, lambda xy: floor_at(w, xy) - CRUST)]
@@ -648,7 +758,7 @@ def outlines(w):
     # (Where a deck is open over what is below it and where it is solid: E1.)
     lines += [h.intersection(window).boundary for _, _, h in underneath if not h.intersection(window).is_empty]
     r.piers = piers
-    levels = {**{s.name: 1 for s in r.surfaces.values()}, **layers(decks)}
+    levels = {**{s.name: 1 for s in r.surfaces.values()}, **layers(decks), **{s.name: 1 for s, _ in w.slabs}}
     r.levels = levels  # (read only, as r.faces)
     w.lines, w.looks, w.paving, w.wells, w.lanes = lines, looks, top_paving, wells, lanes
     # (What each route is told as before any tile is shelled: `shell`.)
@@ -726,6 +836,7 @@ def shell(w, out):
             for a, b in t.query(centre, predicate="within").T:
                 hit[a].append(items[b][0])
         return hit
+    slab = owners(w.slabs)
     on_ground, on_deck, in_cover, by_track, in_lane = owners(ground), owners(decks), owners(covered), owners(beside), owners(own)
     t = shapely.STRtree(regions)
     region = np.full(len(made), -1)
@@ -869,6 +980,16 @@ def shell(w, out):
                 spaces.append((lo, tag, np.maximum(under, lo), f"deck/{d.name}"))
             name = "ballast" if d.kind == "rail" else "paving" if slabs[k] else "asphalt"
             lo, tag = top, (d.name, name, r.levels[d.name])
+        if slab[k]:
+            # (The survey has both floors, this one and the one under it. One with no room to
+            # stand in is none: solid; and a street that is up here already is what is here.)
+            d = slab[k][0]
+            top = d.at(xy)
+            if (top - d.depth - lo).min() >= F.HEAD:
+                spaces.append((lo, tag, top - d.depth, f"deck/{d.name}"))
+                lo, tag = top, (d.name, d.kind, r.levels[d.name])
+            elif s is None:
+                lo, tag = np.maximum(lo, top), (tag[0], d.kind, tag[2])
         spaces.append((lo, tag, None, ""))
         return spaces
     # Every height at once: one at a time takes ten times as long.

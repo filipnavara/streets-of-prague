@@ -9,9 +9,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import shapely
 import shapely.ops
+from scipy.interpolate import LinearNDInterpolator
 from scipy.ndimage import distance_transform_edt, map_coordinates
 from shapely import STRtree
-from scipy.spatial import cKDTree
+from scipy.spatial import QhullError, cKDTree
 
 from .sources import tallest
 
@@ -85,6 +86,10 @@ SEALED = "a tunnel with no portal in the window, which nothing here gives a heig
 SERVICE_HALL = "service track in a depot hall or a covered yard"
 ROOFED = 2.0     # m: a street's axis this near its own covered or tunnel way is under it (it is drawn on its way); and of a street on a roof (`on_roof`), as far as its LiDAR is the roof's own surface
 PORTAL = 10      # m along an axis: as near as it is to its own cover, it is at a portal
+EDGES = ("transport edge", "wall", "building edge")  # the survey's lines that are a surface's edge (faces.LINES)
+STEP = 0.7       # m: two heights surveyed at one place this far apart are two surfaces' (faces.STEP)
+LEVEL_ = 0.35    # m: heights that differ by less are one (ground.MEET)
+CLIMB = 0.6      # the steepest one stands on: as stairs are (fill.STAIRS)
 UNDER_DECK = ("road", "tram", "rail", "pavement", "cycleway")  # the survey's surfaces for traffic: on the ground under an upper one, that is a deck
 FOOTPRINT = ROOFED + MODES["road"]["half"]  # m: as far from a covered street's way its roof is over what is beside it
 
@@ -700,6 +705,122 @@ def tops(data):
     return out
 
 
+def place(p):
+    """A surveyed point, as the survey files it: on one level or on two."""
+    return tuple(np.round(p, 2).tolist())
+
+
+def edged(a, whole, lines, tree, ground=frozenset(), ways=shapely.Point()):
+    """height(xy) of a surface the survey has over the ground, from its surveyed edges: straight
+    between them, and past them as high as the nearest is; None where it has none. The edges of
+    its own level and of a surface's own kind, if there are any; or else a wall's or a building's
+    (a parapet, a taller house at its side); or else another level's (the foot of its wall).
+    `ground`: the points (`place`) of the survey's lines on the ground's level. Where two floors
+    end in one line it is filed on both, with one height at each point: the upper floor's, the
+    lower's or one between them. So a point that is filed there too says nothing of this surface
+    where it is lower than another of its edge by more than stairs would climb from it; and at
+    `ways` (the mapped ways under a roof, `floored`), where one walks through under this surface
+    and no stairs come down from it, where it is lower than another at all."""
+    rim, tiers = whole.boundary.buffer(0.1), ([], [], [])
+    for k in tree.query(rim, predicate="intersects"):
+        level, kind, p = lines[k]
+        at = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
+        s = np.unique(np.r_[at, np.arange(0, at[-1], 1.0)])
+        q = np.column_stack([np.interp(s, at, p[:, c]) for c in range(3)])
+        # (With each the two points of the line it is between: a point of the line, itself twice.)
+        q = np.column_stack([q, p[np.searchsorted(at, s, side="right") - 1], p[np.searchsorted(at, s)]])
+        tiers[2 if level != a["level"] else 0 if kind == "transport edge" else 1].append(q[shapely.intersects_xy(rim, *q[:, :2].T)])
+    p = next((q for q in (np.vstack([np.empty((0, 9)), *t]) for t in tiers) if len(q) > 1), None)
+    if p is None:
+        return None
+    # (Two surfaces that share a line have each their own height filed on it: this one's is the
+    # one that is near the rest of its edges, if that is most of them: a ramp beside a square has
+    # little that is its own.)
+    two = cKDTree(p[:, :2]).query_pairs(0.15, output_type="ndarray")
+    two = two[np.abs(p[two[:, 0], 2] - p[two[:, 1], 2]) > STEP]
+    rest = np.setdiff1d(np.arange(len(p)), two)
+    if 0 < len(np.unique(two)) < 2 * len(rest):
+        off = np.abs(p[:, 2] - np.median(p[rest, 2]))
+        p = np.delete(p, np.where(off[two[:, 0]] > off[two[:, 1]], *two.T), axis=0)
+    # (The points the lines have here, the highest first; one just told to be another surface's
+    # is no witness, but the line on from it goes with it.)
+    own, high = set(map(tuple, p[(p[:, 3:6] == p[:, 6:]).all(1), :3])), []
+    given = np.unique(np.vstack([p[:, 3:6], p[:, 6:]]), axis=0)
+    given = given[shapely.intersects_xy(rim, *given[:, :2].T)]
+    for q in given[np.argsort(-given[:, 2], kind="stable")]:
+        climb = 0 if ways.intersects(shapely.Point(q[:2])) else CLIMB
+        if high and place(q) in ground and (np.array(high)[:, 2] - q[2] > LEVEL_ + climb * np.hypot(*(np.array(high)[:, :2] - q[:2]).T)).any():
+            p = p[(p[:, 3:6] != q).any(1) & (p[:, 6:] != q).any(1)]
+        elif tuple(q) in own:
+            high.append(q)
+    tree = cKDTree(p[:, :2])
+    try:
+        f, o = LinearNDInterpolator(p[:, :2] - p[0, :2], p[:, 2]), p[:1, :2]
+    except (QhullError, ValueError):
+        f, o = None, p[:1, :2]  # (All on one line.)
+
+    def height(xy):
+        xy = np.asarray(xy, float)
+        z = f(xy - o) if f is not None else np.full(len(xy), np.nan)
+        k = ~np.isfinite(z)
+        if k.any():
+            z[k] = p[tree.query(xy[k])[1], 2]
+        return z
+    return height
+
+
+def raised(data):
+    """What the survey has one stands on over a building (a square, a street, a green on a survey
+    building), each at the heights of its own surveyed edges (`edged`). LiDAR is not read there
+    (`unread`): this is read in its place, by Faces (is there a wall at its edge?) and by the
+    land. From the survey and the map, never LiDAR. Two lists:
+    - [(outline, height(xy))]: where the ground is solid up to it: on the building, and as far as
+      it goes on past the building (owner's E1: solid, unless something is told to be below). Not
+      where something goes under it at the ground's level (a survey road or track, a mapped street
+      or track, a way under cover: `floored`): the ground there is the floor below. Nor where
+      a mapped bridge is: that is a deck, whatever building stands under it.
+    - [(outline, height(xy), kind)]: where the survey has a pavement or a cycleway on the ground
+      under it (an arcade, a passage): both are floors (owner's E1), so it is a roof over that
+      one, and the ground there is the floor below.
+    The highest where there are more over each other. A part of it narrower than 2 m counts only
+    with what is wider beside it."""
+    tops = sorted(((a, polygon(a)) for a in data["areas"] if a["level"] > 0 and a["kind"] not in ("building", "rail", "bridge")), key=lambda q: -q[0]["level"])
+    houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
+    lines = [(l["level"], l["kind"], l["pts"][np.isfinite(l["pts"][:, 2])]) for l in data["lines"] if l["level"] > 0 and l["kind"] in EDGES]
+    lines = [q for q in lines if len(q[2]) > 1]
+    low = {place(p) for l in data["lines"] if l["level"] == 0 and l["kind"] in EDGES for p in l["pts"]}
+    if not lines or not any(g.intersects(houses) for _, g in tops):
+        return [], []
+    ways = [(shapely.LineString(w["pts"][:, :2]), w["tags"]) for w in data["ways"] if len(w["pts"]) > 1 and
+            (w["tags"].get("highway") or w["tags"].get("railway")) in DRIVEN | {"rail", "tram"} and w["tags"].get("area") != "yes"]
+    built = shapely.union_all([houses] + [g for _, g in tops if g.intersects(houses)])
+    # (A street the map says nothing of cover on, where the survey has a road up here and none on
+    # the ground under it, is the one up here.)
+    roads = lambda up: shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "road" and (a["level"] > 0) == up])
+    up_here = roads(True).difference(roads(False))
+    lower = shapely.union_all([polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] in ("road", "tram", "rail")] +
+                              [(g if roofed(t) else g.difference(up_here)).intersection(built).buffer(FOOTPRINT) for g, t in ways if not sunk(t) and layer(t) < 1 and g.intersects(built)])
+    ways_under = floored(data)  # (the ground there is a floor, and it has a roof if the survey has paving on it)
+    bridges = shapely.union_all([shapely.LineString(w["pts"][:, :2]).buffer(deck_half(w["tags"]) + ROOFED, cap_style="flat") for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("bridge", "no") != "no"])
+    past = lambda g: g.difference(paved).difference(bridges).difference(ways_under)
+    paved = shapely.union_all([polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] in ("pavement", "cycleway")]).buffer(-0.5).buffer(0.5)
+    parts = lambda g, least: [r for r in shapely.get_parts(g) if r.geom_type == "Polygon" and r.area > least]
+    tree, found, higher = STRtree([shapely.LineString(p[:, :2]) for *_, p in lines]), [], shapely.Polygon()
+    for a, whole in tops:
+        g = whole.difference(higher).difference(lower)
+        height = edged(a, whole, lines, tree, low, ways_under) if g.intersection(houses).area > 0.05 else None
+        if height is not None:
+            higher = higher.union(whole)
+            found.append((a, g, height))
+    all_ = shapely.union_all([past(g) for _, g, _ in found], grid_size=0.001)
+    wide = shapely.union_all(parts(all_.intersection(houses).buffer(-1.0).buffer(1.0), 4))
+    keep = shapely.union_all([r for r in parts(all_, 4) if r.intersection(wide).area > 1])
+    shapely.prepare(keep)
+    solid = [(shapely.union_all(p), f) for _, g, f in found for p in [parts(past(g).intersection(keep), 0.05)] if p]
+    roofs = [(shapely.union_all(p), f, a["kind"]) for a, g, f in found for p in [parts(g.intersection(paved), 1)] if p]
+    return solid, roofs
+
+
 def grounded(data, lidar=None):
     """`data` with the roofs that are ground put on the ground's level, and how many m2, by
     kind. The survey decides, never LiDAR (owner, 23 December: `lidar` is not read): an upper
@@ -708,7 +829,8 @@ def grounded(data, lidar=None):
     has a street or a track under cover through it: then it is a deck over that, and stays on
     its level. Anywhere else an upper surface stays on its level: a deck (`aloft`).
     (Less than 2 m of a roof beside what is under is no roof of its own.)"""
-    data = {**data, "aloft": aloft(data), "decked": decked(data), "lows": lows(data)}
+    solid, slabs = raised(data)
+    data = {**data, "aloft": aloft(data), "decked": decked(data), "lows": lows(data), "raised": solid, "slabs": slabs}
     # (Tracks have heights of their own to tell by.)
     upper = [k for k, a in enumerate(data["areas"]) if a["level"] > 0 and a["kind"] not in ("building", "rail", "bridge")]
     if not upper:

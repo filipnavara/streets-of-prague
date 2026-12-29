@@ -277,9 +277,11 @@ def cutting(w, lidar, back, blind=None):
     return {"id": f"{w['id']}~cutting", "tags": tags, "pts": np.column_stack([q, z])[:n + 1], "seen": True}, bool(deep.all())
 
 
-def subways(data, tracks, ground, window, lidar=None, blind=None):
+def subways(data, tracks, ground, window, lidar=None, blind=None, front=None):
     """What is one storey down: ([Passage], [(way, why not)]). `tracks`: Profiles of the
-    railway; `ground(xy)`: the floor in the open, NaN where there is none."""
+    railway; `ground(xy)`: the floor in the open, NaN where there is none. `front`: (what one
+    stands on over a building, the walls at its edge): a way that goes out from under it through
+    such a wall comes out in front of the wall, not on top."""
     below, open_, left, meets = [], {}, [], {}
     for w in data["ways"]:
         t = w["tags"]
@@ -375,7 +377,15 @@ def subways(data, tracks, ground, window, lidar=None, blind=None):
                     u = w["pts"][k2, :2] - w["pts"][k, :2]
                     long_ = np.hypot(*u)
                     if long_ > 0.05:
-                        out.append(w["pts"][k, :2] + u * min(1.5 / long_, 1))
+                        p = w["pts"][k, :2]
+                        far = p + u * min(1.5 / long_, 1)
+                        if front is not None and shapely.intersects_xy(front[0], *p):
+                            # (However far behind the wall it sets off: along all of it.)
+                            line = shapely.LineString(w["pts"][k:, :2] if k2 > k else w["pts"][k::-1, :2])
+                            x = shapely.line_locate_point(line, shapely.points(shapely.get_coordinates(front[1].intersection(line))))
+                            if len(x):
+                                far = shapely.get_coordinates(shapely.line_interpolate_point(line, x.min() + 1.5))[0]
+                        out.append(far)
         if not out:
             for w, i in zip(below, ids):
                 if w["tags"]["highway"] == "steps" and n in (i[0], i[-1]) and levels(w["tags"])[1] >= 0 and "~" not in w["id"] and w["tags"].get("incline") in ("up", "down"):

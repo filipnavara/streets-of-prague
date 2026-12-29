@@ -6,7 +6,7 @@ import shapely.ops
 
 from . import afoot as F, corridors as C
 from .corridors import APART, MODES, SAME, Unresolved
-from .faces import CLEAR, Faces
+from .faces import CLEAR, LINES, Faces
 from .fit import Infeasible, Row, Strip, add, place, solve
 from .solid import ALIKE, EPS, LANES, Profile, Surface, blend, bounds_of, gaps
 
@@ -674,6 +674,22 @@ def transport(w):
     w.lap("transport")
 
 
+def edge_heights(lines, g, near=0.1):
+    """[n, 3]: the survey's lines on the ground's level that run along or through `g`, where they
+    enter and leave it and at their own points in it."""
+    out, g = [np.empty((0, 3))], g.buffer(near)
+    for l in lines:
+        v = l["pts"][np.isfinite(l["pts"][:, 2])]
+        if l["level"] or l["kind"] not in LINES or len(v) < 2:
+            continue
+        line = shapely.LineString(v[:, :2])
+        if line.intersects(g):
+            xy = shapely.get_coordinates(line.intersection(g))
+            at = np.r_[0, np.cumsum(np.hypot(*np.diff(v[:, :2], axis=0).T))]
+            out.append(np.column_stack([xy, np.interp(shapely.line_locate_point(line, shapely.points(xy)), at, v[:, 2])]))
+    return np.vstack(out)
+
+
 def surfaces(w):
     """The fourth stage: each group's surface at its solved heights, and the platforms. Sets
     ground, decks, covered, beside and own (`owned` with surfaces for groups), raised (the
@@ -702,16 +718,26 @@ def surfaces(w):
     # to a roof with streets on it.
     ends = shapely.STRtree(faces.shapes)
     for n, (s, shape) in enumerate(decks):
-        level = []
+        level, high = [], []
         for f in ends.query(shape, predicate="dwithin", distance=2 * JOINT):
             q = shapely.get_coordinates(shapely.shortest_line(faces.shapes[f], shape))
             if len(q) and abs(faces.height(int(f), q[:1])[0] - s.at(q[-1:])[0]) < SAME:
-                level.append(faces.shapes[f].difference(shape))
+                level.append(faces.shapes[f].difference(shape)), high.append(int(f))
         if level:
             level = shapely.union_all(level, grid_size=0.01)
             both = shapely.union_all([shape, level], grid_size=0.01)
             joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
             joint = [p for p in polygons_of(joint) if p.distance(shape) < 0.02 and p.distance(level) < 0.02]
+            # (As high there too: a patch is long, and the deck may be beside it further on. The
+            # survey's lines on the ground say so before LiDAR, which at a brink has what is
+            # below it.)
+            for p in list(joint):
+                q = np.array(p.representative_point().coords)
+                z = [faces.height(f, q)[0] for f in high if faces.shapes[f].distance(p) < 0.02]
+                if not any(np.isnan(z)) and min(np.abs(np.array(z) - s.at(q)[0]), default=0) >= SAME:
+                    told = edge_heights(w.data["lines"], p)
+                    if not len(told) or np.abs(told[:, 2] - s.at(told[:, :2])).max() >= SAME:
+                        joint.remove(p)
             decks[n] = (s, shapely.union_all([shape, *joint], grid_size=0.01).intersection(window))
         joint = slots(*decks[n], ground)
         if joint:

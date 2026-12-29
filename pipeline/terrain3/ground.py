@@ -12,8 +12,8 @@ from scipy.sparse.linalg import spsolve
 from scipy.ndimage import distance_transform_edt, label
 from scipy.spatial import cKDTree
 
-from .corridors import gentle
-from .faces import CLEAR
+from .corridors import gentle, place
+from .faces import CLEAR, STEP
 
 STEEP = 2.2   # m over 2 m: LiDAR this steep is a wall's smear where there can be a wall (REACH)
 # How far from a step LiDAR's `range` (the spread of the 3 x 3 metre cells round a cell, read
@@ -85,7 +85,7 @@ def smeared(xy, lidar, sheer=None):
 
 
 class Land:
-    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=(), sheer=None, benches=None):
+    def __init__(self, regions, lidar, lines, over, edges, under=(), walls=None, dark=None, patches=None, tubes=None, houses=None, pins=(), sheer=None, benches=None, tops=None, twofold=frozenset()):
         """`regions`: polygons; `lines`: surveyed level-zero lines; `over`: where a deck
         hides the ground from above (LiDAR there is invented); `edges`: (points [n, 2],
         heights) of the transport's surfaces; `under`: (deck polygon, underside(xy)): a line
@@ -102,7 +102,12 @@ class Land:
         joined to the land round it. `sheer`: every line a wall can stand on that the survey or
         the map has (`smeared`); None: steep LiDAR is a smear everywhere, as before. `benches`:
         the mapped paths: one cut into a slope is a bench, with a step at its side, so LiDAR that
-        steep within REACH of it is not read, and the land there is no face."""
+        steep within REACH of it is not read, and the land there is no face. `tops`: for each
+        region, [(outline, height(xy), its own)] of the floors under cover it goes on into
+        (`fill.lower_floors`): a line at the edge of one, higher than it by a wall's STEP, is at
+        the top of the wall there: the ground before it is at its foot, the floor's. Of a floor
+        whose height is not the survey's own, only between the points of `twofold`
+        (`corridors.place`): the ones the survey files on two levels."""
         self.sheer = sheer if benches is None or sheer is None else shapely.union(sheer, benches)
         self.benches = benches
         if self.sheer is not None:
@@ -120,17 +125,25 @@ class Land:
         self.houses = houses if houses is not None else shapely.Polygon()
         shapely.prepare(self.houses)
         seen = [p for l in lines for p in gentle(l["pts"], 1.2)]
-        points = [np.empty((0, 3))]
+        points, both = [np.empty((0, 3))], [np.zeros(0, bool)]
         for p in seen:
             at = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
             s = np.unique(np.r_[at, np.arange(0, at[-1], 1.0)])
             points.append(np.column_stack([np.interp(s, at, p[:, k]) for k in range(3)]))
-        points = np.vstack(points)
+            two = np.array([place(q) in twofold for q in p]) if twofold else np.zeros(len(p), bool)
+            both.append(two[np.searchsorted(at, s, side="right") - 1] & two[np.searchsorted(at, s)])
+        points, both = np.vstack(points), np.concatenate(both)
         for g, soffit in under:
             k = np.flatnonzero(shapely.contains_xy(g.buffer(1.0), *points[:, :2].T))
-            points = np.delete(points, k[points[k, 2] > soffit(points[k, :2]) - 0.5], axis=0)
-        self.report = []
+            k = k[points[k, 2] > soffit(points[k, :2]) - 0.5]
+            points, both = np.delete(points, k, axis=0), np.delete(both, k)
+        self.report, given = [], points
         for k, g in enumerate(regions):
+            points = given
+            for q, f, its in tops[k] if tops else ():
+                i = np.flatnonzero(shapely.dwithin(q, shapely.points(given[:, :2]), 0.3) & (its | both))
+                own, points = f(given[i, :2]), points.copy()
+                points[i, 2] = np.where(given[i, 2] > own + STEP, own, points[i, 2])
             self.pieces.append(self._fit(g, lidar, points, over, edges, walls, patches[k] if patches else None))
 
     def _fit(self, g, lidar, points, over, edges, walls, patch=None):
@@ -332,6 +345,7 @@ class Land:
             for p, z in known.items():
                 at.setdefault(p, []).append((r, z))
         for p, who in at.items():
+            who = [q for q in who if np.isfinite(q[1])]  # (One that nothing says the height of takes none away.)
             z = [v for _, v in who]
             if len(who) > 1 and 0 < max(z) - min(z) < MEET:
                 for r, _ in who:
