@@ -709,6 +709,9 @@ def surfaces(w):
             joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
             joint = [p for p in polygons_of(joint) if p.distance(shape) < 0.02 and p.distance(level) < 0.02]
             decks[n] = (s, shapely.union_all([shape, *joint], grid_size=0.01).intersection(window))
+        joint = slots(*decks[n], ground)
+        if joint:
+            decks[n] = (s, shapely.union_all([decks[n][1], *joint], grid_size=0.01).intersection(window))
     r.platforms, r.unwalked = F.platforms(w.data, r.profiles, w.lidar, window, w.unseen)
     w.raised = shapely.STRtree([p.shape for p in r.platforms])
     w.vague = shapely.union_all([p for i in here for p in spans(found[i], ("covered", "deck"))]).buffer(MODES["road"]["sheet"])
@@ -721,6 +724,37 @@ def surfaces(w):
         shapely.prepare(g)
     w.outside = {}  # (what `ahead` has looked up)
     w.ground, w.decks, w.covered, w.beside, w.own = ground, decks, covered, beside, own
+
+
+def slots(s, shape, ground):
+    """The slots a joint wide (JOINT) between deck `s` (its outline `shape`) and a street on the
+    ground (`ground`: [(surface, outline)]) that one route runs on, cut in two where it lands
+    (`corridors.cut`): on that route's lanes, where both are at one height, and with paving all
+    round it (the tip of a wider island is no slot). What is below is no place in the street.
+    By the map's lines and the solved heights: no LiDAR."""
+    whole = lambda c: c.id.split("@")[0]
+    lines = {}
+    for m in s.members:
+        if "@" in m.c.id:
+            lines.setdefault(whole(m.c), []).append(m.c.line)
+    near = []
+    for o, p in ground:
+        on = [l for m in o.members if m.c.id not in {n.c.id for n in s.members} for l in [m.c.line, *lines.get(whole(m.c), ())] if whole(m.c) in lines]
+        if on and p.distance(shape) < 2 * JOINT:
+            near.append((o, p, shapely.union_all(on)))
+    if not near:
+        return []
+    clip = shape.buffer(4 * JOINT)
+    near = [(o, p.intersection(clip), l) for o, p, l in near]
+    both = shapely.union_all([shape, *(p for _, p, _ in near)], grid_size=0.01)
+    shut, out = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre"), []
+    for q in polygons_of(shut.difference(both)):
+        if q.buffer(0.02).difference(shut).area > 0.001:
+            continue
+        xy = shapely.get_coordinates(q)
+        if q.distance(shape) < 0.02 and any(q.distance(p) < 0.02 and q.distance(l) < LANES and np.abs(o.at(xy) - s.at(xy)).max() < SAME for o, p, l in near):
+            out.append(q)
+    return out
 
 
 def on_platform(w, xy):
