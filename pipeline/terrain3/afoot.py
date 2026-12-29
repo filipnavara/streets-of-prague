@@ -280,12 +280,14 @@ def cutting(w, lidar, back, blind=None):
 def subways(data, tracks, ground, window, lidar=None, blind=None):
     """What is one storey down: ([Passage], [(way, why not)]). `tracks`: Profiles of the
     railway; `ground(xy)`: the floor in the open, NaN where there is none."""
-    below, open_, left = [], {}, []
+    below, open_, left, meets = [], {}, [], {}
     for w in data["ways"]:
         t = w["tags"]
         if len(w["pts"]) < 2 or t.get("highway") not in WALKED | {"corridor"} | DRIVEN:
             continue
         low, high = levels(t)
+        for p in np.round(w["pts"][:, :2], 1):
+            meets.setdefault(tuple(p), set()).add(w["id"])
         if low < 0 and t["highway"] not in DRIVEN and t.get("bridge", "no") == "no":
             if low > -2:
                 below.append(w)
@@ -308,11 +310,16 @@ def subways(data, tracks, ground, window, lidar=None, blind=None):
             below.append(w)
             for v in open_.values():
                 v[:] = [q for q in v if q[0] is not w]
-    # (And the way out of a subway through a building is: LiDAR has the building there.)
+    # (And the way out of a subway through a building is: LiDAR has the building there. But where
+    # both its ends meet only ways below the ground, drawn or not, it comes out nowhere: it is a
+    # stretch of the subway, under what is over it, and no cutting.)
+    def comes_out(w):
+        others = [({v["id"] for v, _ in open_.get(p, ())} - {w["id"]}, meets[p] - {w["id"]}) for p in map(tuple, np.round(w["pts"][[0, -1], :2], 1))]
+        return any(up or not all_ for up, all_ in others)
     ends = {tuple(p) for w in below for p in np.round(w["pts"][[0, -1], :2], 1)}
     for w in {id(w): w for v in open_.values() for w, _ in v if w["tags"].get("tunnel") == "building_passage" and "level" not in w["tags"] and w["tags"]["highway"] in WALKED}.values():
         if any(tuple(p) in ends for p in np.round(w["pts"][[0, -1], :2], 1)):
-            below.append({**w, "seen": True})
+            below.append({**w, "seen": True} if comes_out(w) else w)
             for v in open_.values():
                 v[:] = [q for q in v if q[0] is not w]
     # (And an open ramp is, as far as it is in a cutting.)
