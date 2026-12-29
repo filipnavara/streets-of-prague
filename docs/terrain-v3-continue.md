@@ -1,10 +1,10 @@
 # Continuing Terrain V3
 
-Notes for whoever picks this up on another machine, written on 22 December 2026, with the state of 28 December. What was built, measured and found wrong at the first four sites is in [the review](terrain-v3-review.md). The plan for the whole map and the owner's decisions are in [the city plan](terrain-v3-city.md). **What is unfinished, and what to do next, is in [the handoff](terrain-v3-handoff/HANDOFF.md): read that first.**
+Notes for whoever picks this up on another machine, written on 22 December 2026, with the state of 29 December. What was built, measured and found wrong at the first four sites is in [the review](terrain-v3-review.md). The plan for the whole map and the owner's decisions are in [the city plan](terrain-v3-city.md). **What is unfinished, and what to do next, is in [the handoff](terrain-v3-handoff/HANDOFF.md): read that first.**
 
 ## Where it stands
 
-The solver works tile by tile and is judged on 161 tuning tiles all over the city. Every one of them solves. 34 have no fault. The rest have 94 fault clusters on tracks, 269 on streets and 860 on footpaths (28 December, a43d0caa2), so the owner's bar of none on tracks and streets isn't met. Neighbouring tiles don't yet meet exactly.
+The solver works tile by tile and is judged on 161 tuning tiles all over the city. Every one of them solves. 36 have no fault. The rest have 93 fault clusters on tracks, 246 on streets and 855 on footpaths (29 December, dab490ef6), so the owner's bar of none on tracks and streets isn't met. Neighbouring tiles don't yet meet exactly.
 
 It is still an experiment beside V2. No published map lists a solved tile, so the game's default is unchanged. There has been no city build and no deployment, and there is no pull request.
 

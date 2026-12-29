@@ -1,37 +1,36 @@
-# Terrain V3: handoff, 28 December 2026
+# Terrain V3: handoff, 29 December 2026
 
-Nothing is running and nothing is half written. Everything the owner agreed to is committed on
-`terrain-v3-continue`. What is finished but waits for a decision, or isn't good enough, is in
-`2026-12-28/` as patches and reports. **Those patches are not applied to the branch.**
+Nothing on the branch is half written. A round on the remaining street and track faults was started on
+29 December from dbe93c04a; none of its results are here. On 29 December the owner accepted the four patches
+recommended the day before, with their named faults. They are committed on `terrain-v3-continue`, and all
+161 tuning tiles were solved again with them: that is the new baseline. What still waits for a decision, or
+isn't good enough, is in `2026-12-28/` as patches and reports. **Those patches are not applied to the branch.**
 
-This replaces the handoff of 27 December. The wrong file contents it reported are solved: the
-cause was the computer's firmware, and since its update the same tests find none. Files written
-before 28 December may still be bad, so solve again rather than trust an older kept solve.
+Kept solves and other files written before 28 December may hold wrong contents (`file-corruption`, solved
+since), so solve again rather than trust an older one.
 
 ## Where it stands against the bar
 
-Counted on the 161 tuning tiles at a43d0caa2, a fault cluster being faults within 5 m of each other:
+Counted on the 161 tuning tiles with the solver of dab490ef6, a fault cluster being faults within 5 m of each other:
 
-| | Now | Bar |
-|---|---|---|
-| Track | 94 clusters | 0 unexplained |
-| Streets | 269 clusters | 0 unexplained |
-| Footpaths | 860 clusters, 3.45 per km | 1 per km |
-| Platform edges | 6 clusters | not set apart in the bar |
-| Tiles with no fault | 34 of 161 | |
+| | Before (a43d0caa2) | Now | Bar |
+|---|---|---|---|
+| Track | 94 clusters | 93 | 0 unexplained |
+| Streets | 269 clusters | 246 | 0 unexplained |
+| Footpaths | 860 clusters, 3.45 per km | 855, 3.43 per km | 1 per km |
+| Platform edges | 6 clusters | 6 | not set apart in the bar |
+| Tiles with no fault | 34 of 161 | 36 | |
 
-**The bar is not met.** The solver commits after a43d0caa2 were each judged on the tiles they change:
-the last, b758dd1aa, takes two street faults away and adds none. Nobody has made a new baseline of
-all 161 tiles on b758dd1aa, and that is the first thing to do.
-
-The largest groups are heights: 96 street clusters where the solver is off its own readings, and
-78 where solver and checker go by different sources. 22 of the 94 track clusters are in one place, a tram
-hall in 87_73 whose axes the survey gives no height. `2026-12-28/reports/baseline.md` has the rest.
+**The bar is not met.** Two groups of heights make up most of the street clusters: 81 where solver and checker go by
+different sources, and 74 where the solver is off its own readings (96 before). 25 of the 93 track clusters are in one
+tile, 87_73, most of them in a tram hall whose axes the survey gives no height. Open streets meet the bar against the photo
+mesh in both regions (p95 0.30 and 0.19 m). Decks don't: 6.3 and 18.9 % of their area is over 0.5 m off.
+`2026-12-29/baseline.md` has the rest.
 
 **No place has been compared with Google Maps or Street View**, except 12 disputed spots, and those
 only in part. All others are unverified.
 
-## What went in on 27 and 28 December
+## What went in from 27 to 29 December
 
 | What | Commit |
 |---|---|
@@ -42,81 +41,73 @@ only in part. All others are unverified.
 | The game: loading in 3 to 10 s, before 15 to 24 s; stop shelters and signs; passages lined | a696578ae, ae12b745e, ac8593cea, ff53c2710 |
 | A small island in a street isn't dug down to the road below | aad4be932 |
 | The strip on Wilsonova that lay 3.4 m too low (206.3, now 209.7 m) | b758dd1aa |
+| A 0.44 m² pit by Wilsonova that stopped cars (`station-2-slots`) | 7985c24ab |
+| A passage between two subways is roofed, not an open pit (`station-3-ways-out`) | b3feede4f |
+| No LiDAR is read under a cover, except by a street on its own roof (`cover-lidar`) | 65a33ceee |
+| Streets may bend as much as surveyed ones do (`heights-2-bending`, without patch 1) | ea47d8442 |
+| The car park of 60_63 is flat on both levels (`car-park`) | dab490ef6 |
+| Two tests of the caches no longer fail now and then | dbe93c04a |
 
-On b758dd1aa 2,222 pipeline tests pass with CI's own command.
+On dbe93c04a all 2,319 pipeline tests pass with CI's own command (17 skipped, 1 expected failure).
 
 ## The patches in `2026-12-28/patches`
 
-"Applies" was tried on b758dd1aa with `git apply`. None but the car park patch has been tested or
-solved on that commit; most were built on a43d0caa2.
+Five of them are in now: `station-2-slots`, `station-3-ways-out`, `cover-lidar`, `heights-2-bending` and `car-park`. They
+were merged by hand, so the commits hold and not the files. "Applies" was tried on dbe93c04a with `git apply`.
+None of the rest has been tested or solved on that commit; their figures are from a43d0caa2.
 
 | Patch | Does | Verdict of its check | Applies |
 |---|---|---|---|
-| `station-2-slots` | Closes a 0.44 m² pit by Wilsonova (60_62) that stops cars | **Ready** | yes |
-| `station-3-ways-out` | Roofs a passage between two subways (60_62) that was an open pit | **Ready**, a partial cure; one name to accept | yes |
-| `cover-lidar` | No LiDAR is read under a cover, except by a street on its own roof. Moves no floor | **Ready** | yes |
-| `car-park` | The car park of 60_63 is flat on both levels | **Ready if the owner accepts its list.** The gate says FAIL | yes; rebased |
-| `heights-2-bending` | Streets may bend as much as surveyed ones do. Street clusters 269 to 247 | **Ready if 17 names are accepted.** The gate says FAIL | after `heights-1`; see below |
-| `heights-1-two-stages` | Judges mistaken readings in two stages. With patch 2: streets 218, track 71 (76 before, both by patch 3's checker) | Needs a decision: 2,048 m² of street nearer the photo mesh, 3,014 m² further | yes |
+| `heights-1-two-stages` | Judges mistaken readings in two stages. With patch 2: streets 218, track 71 (76 before, both by patch 3's checker) | Needs a decision: 2,048 m² of street nearer the photo mesh, 3,014 m² further | its change to `fit.py` does, its tests don't |
 | `heights-3-checker-tram-hall` | The checker reads no LiDAR in tram halls | **Not ready**: loses 2 planted faults in 30_66, and one test misleads | yes |
 | `heights-4-checker-axis-held` | The checker drops axis heights no track can have | **Not ready**: silences two railway axes | after 3 |
-| `walls-1`, `walls-2-strip-foot`, `walls-3-place` | Walls on the surveyed line. Not used by the solver yet | **Not ready**: meets all limits of step 2, but two walls stand for one step on 937 m, before 301 m | in this order |
-| `walls-after-cover` | The three wall patches in one, to go on top of `cover-lidar` | as above | after `cover-lidar` |
-| `trial-source-second-form` | LiDAR wins over some survey lines | **Don't take**: evidence of a trial | yes |
+| `walls-1`, `walls-2-strip-foot`, `walls-3-place` | Walls on the surveyed line. Not used by the solver yet | **Not ready**: meets all limits of step 2, but two walls stand for one step on 937 m, before 301 m | no; take `walls-after-cover` |
+| `walls-after-cover` | The three wall patches in one, to go on top of `cover-lidar` | as above | yes |
+| `trial-source-second-form` | LiDAR wins over some survey lines | **Don't take**: evidence of a trial | no |
 | `land-sheet-stopped` | Land as one sheet (step 4) | **Stopped**: reusable code only | no, it is for 58ce584e9 and five more patches |
 
-- **Together:** these apply in this order: station 2, station 3, `cover-lidar`, `walls-after-cover`,
-  heights 1 to 4. The car park patch goes with heights 1 to 3 and with walls 1 to 3, but conflicts
-  with `station-2`, `station-3` and `cover-lidar`. Whichever goes in later has to be rebased and solved
-  again. Combinations were not solved.
-- **The car park patch** was rebased by hand: one line in `test_terrain3_stages.py`. Its own tests and
-  four related modules pass (98 tests). The full suite and the solves were not repeated.
-- **Heights patch 2 without patch 1:** the change in `plan.py` applies alone, but its tests use a helper
-  that patch 1 adds.
+- **Together:** `walls-after-cover`, then heights 3 and 4, apply one after the other. Combinations were not solved.
 - **Applying them:** run `git apply` at the top of a checkout. In a copy that lies inside another
   checkout and isn't one itself, it can say nothing and change nothing, so look at `git status` after.
 - The `.commit.txt` files are the proposed commit messages.
 
 ## Decisions waiting for the owner
 
-**These let finished work in**
+Accepted on 29 December: the four recommended patches (the two station ones counted as one), with the faults named in
+`heights-check.md` and `car-park-check.md`, and footpath w1335929231 in 60_62. Told afterwards and not on those lists: a
+few small growths, in `2026-12-29/baseline.md`. The heights patch also takes sharp changes of gradient
+from 17 to 122 m of street, of 161,740 m.
 
-1. **Station 2 and 3.** Accept by name footpath w1335929231 (60_62): its faults grow from 4 to 26
-   points, up to 3.15 m. The open pit becomes a closed chamber nobody could reach before either. Two
-   tiles, 51_17 and 69_78, can't be judged by the photo mesh. *Recommended: yes.*
-2. **Car park.** Accept the ten places in `car-park-check.md`: six the gate names, and four it doesn't.
-   The largest of those is a mound of about 32 m² in 60_62 that costs 25 m² of lower floor.
-   *Recommended: yes, or repair the mound first, whose cause is known.*
-3. **Heights: patch 2 alone, or 1 and 2?** Both cure 29 more street clusters, but move more street away
-   from the photo mesh than towards it. *Recommended: patch 2 alone, with its 17 names.*
-4. **May streets get slightly rougher?** Sharp changes of gradient go from 17 m of street to 122 m with
-   patch 2 and 242 m with both, of 161,740 m.
-5. **Cover-lidar.** It can go in as it is. Open beside it: may a roof's LiDAR move a floor below it
-   (raising it 1 m moves lower floors by up to several metres); may a street on a roof read LiDAR
-   where the survey has a deck too (about 85 m in 60_62 and 60_63); and may LiDAR just beside decks be read?
+1. **Heights patch 1 too?** Without the four patches, 1 and 2 together left 218 street clusters where 2 alone left 247. But they
+   move more street away from the photo mesh than towards it, and sharp changes of gradient go to 242 m.
+   *Recommended: not as it is.*
+2. **Beside `cover-lidar`:** may a roof's LiDAR move a floor below it (raising it 1 m moves lower floors by up to several
+   metres); may a street on a roof read LiDAR where the survey has a deck too (about 85 m in 60_62 and
+   60_63); and may LiDAR just beside decks be read?
 
 **These steer what comes next**
 
-6. **Walls: repair before use?** No second wall for one step, a rule that holds behind parapets, a test
+3. **Walls: repair before use?** No second wall for one step, a rule that holds behind parapets, a test
    that LiDAR under cover never places a wall. *Recommended: repair first; nothing uses them yet.*
-7. **Buildings between two ground levels** (297 on 72 tiles): the best rule tried cuts half way under the
+4. **Buildings between two ground levels** (297 on 72 tiles): the best rule tried cuts half way under the
    building, but needs a limit on how far the cut runs on.
-8. **Land:** accept that the one sheet stops, and go to "linked pieces", the plan's fallback, after the walls.
-9. **Should a survey line last changed before 2023 still beat the 2023 LiDAR** on open ground? Of the
+5. **Land:** accept that the one sheet stops, and go to "linked pieces", the plan's fallback, after the walls.
+6. **Should a survey line last changed before 2023 still beat the 2023 LiDAR** on open ground? Of the
    survey edges that would give way in the trial, 84 % are that old. Nothing changes until this is answered.
-10. **The checker's 10 m limit** when it pairs a street's two edges drops 10 of 58 clusters' pairs. Any
-    change must come from the survey records alone.
-11. **Tram halls:** may the checker stop reading LiDAR there, if the track's own surveyed heights count?
-12. **The photo mesh as judge** between survey and LiDAR: kept as an option (`TERRAIN3_DISPUTED=photo`), off
-    until the owner has judged specific spots.
-13. **Checker rule C** (`checker/patches-being-repaired`, 14 there, 15 in the final set) is held.
+7. **The checker's 10 m limit** when it pairs a street's two edges drops 10 of 58 clusters' pairs. Any
+   change must come from the survey records alone.
+8. **Tram halls:** may the checker stop reading LiDAR there, if the track's own surveyed heights count?
+9. **The photo mesh as judge** between survey and LiDAR: kept as an option (`TERRAIN3_DISPUTED=photo`), off
+   until the owner has judged specific spots.
+10. **Checker rule C** (`checker/patches-being-repaired`, 14 there, 15 in the final set) is held.
 
 ## Going on
 
-1. Take the decisions above that let work in. Apply in one order, solve the 161 tiles, judge once, and make
-   that the new baseline.
+1. Go on with the street heights, the largest groups left (`2026-12-29/baseline.md`). Compare every change with that baseline.
 2. Add the tests found missing: the 7 m limit where `lie` calls `reached`, and the parity test never
-   reaching the `nearest` argument (both from b758dd1aa); the four gaps in the wall tests.
+   reaching the `nearest` argument (both from b758dd1aa); the four gaps in the wall tests. In `afoot.subways`, a
+   passage between two subways that is mapped as two or more ways can still be partly cut open, depending on their order.
+   No real place is known. Judging joined passages as one fixes it in a trial.
 3. Repair the walls, then the land as linked pieces: steps 4 and 5 of `plan/PLAN.md`. Its steps 6 to 11
    come after, and exact seams between tiles are only in part B.
 4. Known and open near the main station: subway w431095424 is drawn for 36 of its 94 m; the ramp
@@ -132,6 +123,9 @@ solved on that commit; most were built on a43d0caa2.
 no LiDAR under decks, roofs or in tunnels. The held-back tiles in `plan/tiles.json` must not be solved or
 looked at. The gate refuses to compare runs judged by different checkers.
 
+**The caches' weak spot:** `build_cache.identity` knows a file by size and times. Two writes of one size at the same moment
+can look alike, so a change can be missed. Not fixed: the code is part of the caches' keys, and changing it makes them all out of date.
+
 **Before a push** run the tests as `.github/workflows/ci.yml` does, on a clean `git archive`: CI turns a file
 opened without an encoding into an error. Read CI's result after the push.
 
@@ -144,6 +138,7 @@ are kept out on purpose, as this repository is public.
 
 ## Folders
 
+- `2026-12-29`: the baseline.
 - `2026-12-28`: the patches above and the day's reports. Where a `-check` report disagrees with the one it
   checks, the check holds.
 - `plan`: the plan, its critique, the tile sets. **Still in force.**
