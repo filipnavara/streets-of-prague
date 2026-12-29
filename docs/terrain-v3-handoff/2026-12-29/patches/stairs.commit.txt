@@ -1,0 +1,29 @@
+Terrain V3: a mapped staircase has a height of its own along its line
+
+A flight beside a wall is narrower than the land can tell from what is
+beside it, so it was laid on the ground above or below, and steps were only
+smoothed into that. Now the open flights of a tile, and what of the paths at
+their ends goes with them, are solved as one net of heights: LiDAR on the
+flight's own line (the less the more a wall spreads it), the street,
+platform, deck or subway floor it ends on, and the mapped steps, which say
+only what nothing else does.
+
+A path at a flight's end stays as the land has it wherever LiDAR or the
+survey bears the land out, and holds the flight there. It goes with the
+flight only from the flight's end to that place. A flight an end of which
+nothing is known of, or that would be a ladder, is not drawn. One that ends on
+a bridge is up at the deck's edge. One that comes back beside itself is two
+floors. It is as wide as mapped, or 2.4 m, but no wider than to a wall beside
+it. Steps over a wall past a flight's end start from the flight.
+
+LiDAR under or on a deck, a roof or a cover is not read, nor does it reach
+what is read beside it. No survey line is set aside for its offset from LiDAR.
+
+In the tuning tiles against the baseline: footpath faults 855 -> 729, on
+mapped steps 206 -> 139 (over 1 m 106 -> 74), streets 246 -> 245, tracks 93.
+The gate says FAIL: 28 faults are to be fixed or accepted by name, and are in
+the lane's report with their places. The 47 faults on subway stairs,
+escalators and passages through buildings are as they were.
+None of these places was checked in Google Maps or Street View: unverified.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

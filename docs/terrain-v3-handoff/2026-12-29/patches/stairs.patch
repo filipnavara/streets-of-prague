@@ -1,0 +1,1065 @@
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index c1818c0e9..ec3b88fc0 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -1,13 +1,15 @@
+ """The filling stages of a window's solve: the land between the transport's surfaces (`land`),
+ subways and steps (`afoot`), what the plan is cut along (`outlines`), and the mesh of any part
+ of it (`shell`)."""
++import collections
++
+ import numpy as np
+ import shapely
+ import shapely.ops
+ from scipy.spatial import cKDTree
+ 
+-from . import afoot as F, corridors as C
+-from .corridors import APART
++from . import afoot as F, corridors as C, stairs
++from .corridors import APART, grounds
+ from .evidence import on_axis, refused, status
+ from .faces import LINES as FACE_LINES, NEAR, STEP, plane
+ from .ground import MEET, STEEP, Land
+@@ -678,6 +680,129 @@ def open_floor(w, xy):
+     return z
+ 
+ 
++def mapped_flights(w, down, walls, lanes=shapely.Polygon()):
++    """The mapped flights in the open and what of the paths that join them goes with them (`stairs`), as `afoot`
++    has flights: [(outline, line, stations, heights, whether each end runs out into the ground)]. And the
++    ids of the flights that need no other. `down`: the ways of the subways; `lanes`: of the
++    streets and tracks, where the land stays if it is as high anyway."""
++    dark = shapely.union_all([w.unseen, w.dark])
++    shapely.prepare(dark)
++    taken = shapely.union_all([p for _, p in w.ground])
++    paved = shapely.union_all([p for s, p in w.ground if s.kind != "rail"])
++    shapely.prepare(paved), shapely.prepare(taken)
++    # (Nor does what LiDAR has under a deck, a roof or a cover, or on one, reach what is read beside it.)
++    lidar = C.Lidar(w.data["lidar"], hide=shapely.union_all([dark, *(g for _, g in w.decks)]))
++
++    def seen(xy):
++        return np.where(shapely.intersects_xy(dark, *xy.T) | shapely.intersects_xy(taken, *xy.T), np.nan, lidar.at(xy))
++
++    def held(xy):
++        # (Not a railway's: nobody walks up onto its ballast.)
++        on = shapely.intersects_xy(paved, *xy.T) | (on_platform(w, xy) >= 0)
++        z = np.full(len(xy), np.nan)
++        if on.any():
++            z[on] = floor_at(w, xy[on])
++        for k, p in enumerate(map(tuple, xy) if landed else ()):
++            z[k] = landed.get(p, z[k])
++        return z
++    even, landed = None, {}
++
++    def land(xy):
++        # Out of the window no land is solved. The next window's is as high as LiDAR at the nearest place where that is even,
++        # with no wall between: so the two draw the same.
++        nonlocal even
++        z, out = floor_at(w, xy), ~shapely.intersects_xy(w.window, *xy.T)
++        if out.any():
++            if even is None:
++                y, x = np.nonzero(np.isfinite(lidar.z) & (lidar.range < stairs.EVEN[False] / 2))
++                even = np.c_[x + lidar.x0, y + lidar.y0, lidar.z[y, x]].astype(float)
++                even = even, cKDTree(even[:, :2]) if len(even) else None, shapely.union_all([shapely.LineString(l["pts"][:, :2]) for l in w.data["lines"] if l["kind"] == "wall" and len(l["pts"]) > 1])
++                shapely.prepare(even[2])
++            for k in np.flatnonzero(out) if even[1] else ():
++                z[k] = np.nan
++                for j in even[1].query(xy[k], 16, distance_upper_bound=stairs.FAR)[1]:
++                    if j < len(even[0]) and not even[2].intersects(shapely.LineString([xy[k], even[0][j, :2]])):
++                        z[k] = even[0][j, 2]
++                        break
++        return z
++    given = grounds(w.data, [g for _, g in w.decks])
++    near = cKDTree(given[:, :2]) if len(given) else None
++
++    def surveyed(xy):
++        # The nearest point the survey has of the open ground, with no wall between.
++        z = np.full(len(xy), np.nan)
++        if near is not None:
++            d, k = near.query(xy, distance_upper_bound=stairs.BESIDE)
++            on = np.flatnonzero(np.isfinite(d))
++            # (Up to it, not onto it: its own line may be one a wall can stand on.)
++            to = xy[on] + 0.95 * (given[k[on], :2] - xy[on])
++            on = on[~shapely.intersects(walls, shapely.linestrings(np.stack([xy[on], to], 1)))] if len(on) else on
++            z[on] = given[k[on], 2]
++        return z
++    # (And of what is out of the window whatever can hold a flight that is partly in it.)
++    around = w.window.buffer(2 * stairs.ON)
++    items = stairs.pieces([v for v in w.data["ways"] if len(v["pts"]) > 1 and shapely.LineString(v["pts"][:, :2]).intersects(around)], down)
++    # Where one ends on a deck or on a subway's floor: as high as that.
++    ends, bridges = {}, {}
++    for p in w.r.walks:
++        for q in [p] if p.steps else p.parts:
++            for k in (0, -1):
++                ends[stairs.key(np.array(q.line.coords[k]))] = float(q.z[k])
++    joints = {stairs.key(p) for q in items for p in q.xy[q.corner]}
++    over = set()
++    for v in w.data["ways"]:
++        if v["tags"].get("highway") and v["tags"].get("bridge", "no") != "no" and joints & (ks := {stairs.key(p) for p in v["pts"]}):
++            zs = {}
++            for p in v["pts"][:, :2]:
++                at = shapely.Point(p)
++                # (On a deck, or where the survey has the bridge out to there and only its carriageway is a deck here.)
++                near_ = stairs.BRIDGE if w.aloft.intersects(at) else 0.5
++                if on := [d for d, g in w.decks if g.distance(at) < near_]:
++                    zs[stairs.key(p)] = float(max(d.at(p[None])[0] for d in on))
++            # (And a footway beside that carriageway, with no height of its own, is on the bridge from end to end.)
++            if len(zs) == len(ks) > 1 and "no profile of its own" in w.r.ledger.get(v["id"], ""):
++                over.add(v["id"])
++                line = shapely.LineString(v["pts"][:, :2])
++                items.append(stairs.Piece(v, line, False, line.length))
++            bridges |= {k: z for k, z in zs.items() if k in joints or v["id"] in over}
++    ends |= bridges
++    # (A flight that ends on a deck is up at the deck's edge, not where the two lines meet.)
++    upon = {}
++    for q in items:
++        for k, way in ((0, 1), (-1, -1)) if q.steps else ():
++            if stairs.key(q.xy[k]) in bridges and (on := [(d, g) for d, g in w.decks if g.intersects(shapely.Point(q.xy[k]))]):
++                d, g = max(on, key=lambda v: v[0].at(q.xy[[k]])[0])
++                n = int(np.argmin(np.r_[shapely.intersects_xy(g, *q.xy[::way].T), False]))
++                if n < len(q.s):
++                    landed |= {tuple(p): float(z) for p, z in zip(q.xy[::way][:n], d.at(q.xy[::way][:n]))}
++                    upon.setdefault(q.id, []).append(g)
++    spread = lambda xy: lidar.at(xy, lidar.range)
++    stairs.solve(items, seen, spread, held, land, ends, bridges, surveyed)
++    flown = {q.id for q in items if q.steps and stairs.told(q)}
++    parts, shapes = [], []
++    for q, a, b in stairs.drawn(items, land, held):
++        try:
++            half = float(np.clip(float(q.tags["width"]) / 2, stairs.LEAST, 4))
++        except (KeyError, ValueError):
++            half = stairs.HALF
++        for c, e in stairs.turned(q, a, b, half):
++            line = shapely.ops.substring(q.line, q.s[c], q.s[e])
++            parts.append((q, c, e, line))
++            shape = stairs.outline(line, half, walls, stairs.LEAST)
++            off = [g for _, g in w.decks] if q.id in over else upon.get(q.id)
++            shapes.append(stairs.solid(shape.difference(shapely.union_all(off))) if off else shape)
++    meets = collections.Counter(stairs.key(q.xy[k]) for q, a, b, _ in parts for k in {a, b})
++    out = []
++    for (q, a, b, line), shape in zip(parts, stairs.shared(shapes, [l for *_, l in parts])):
++        shape = shape.intersection(w.window).difference(taken)
++        on = np.flatnonzero(shapely.intersects_xy(lanes, *q.xy[a:b + 1].T)) + a
++        if len(on) and (np.abs(land(q.xy[on]) - q.z[on]) < stairs.BACKED).all():
++            shape = shape.difference(lanes)
++        if shape.area > 0.05:
++            out.append((shape, line, q.s[a:b + 1] - q.s[a], q.z[a:b + 1], tuple(meets[stairs.key(q.xy[k])] < 2 for k in (a, b))))
++    return out, flown
++
++
+ def afoot(w):
+     """The sixth stage: the subways, and the steps where a mapped path climbs a wall. Sets
+     flights: [(outline, line, stations, heights)]."""
+@@ -696,10 +821,25 @@ def afoot(w):
+     r.ledger.update({v: "solved, a storey down" for v in down})
+     lanes_ = shapely.union_all([c.line for c in found]).buffer(LANES / 2)
+     sheer = shapely.union_all([w.faces.walls, *(p.boundary for _, p in w.ground)])
++    # The mapped flights in the open, each whole, and what of the paths at their ends goes with them.
++    flights, flown = mapped_flights(w, down, sheer, lanes_)
++    stairs_ = shapely.union_all([f[0] for f in flights])
++    shapely.prepare(stairs_)
++
++    def floor_(xy):
++        """`floor_at`, but on a flight its own."""
++        z, on = floor_at(w, xy), shapely.intersects_xy(stairs_, *xy.T) if flights else np.zeros(len(xy), bool)
++        for k in np.flatnonzero(on):
++            p = shapely.Point(xy[k])
++            _, l, v, h, *_ = min(flights_, key=lambda f: (f[0].distance(p), f[1].distance(p)))
++            z[k] = np.interp(l.project(p), v, h)
++        return z
++    flights_ = list(flights)
+     # A mapped path goes on over a wall: there are steps.
+-    flights = []
+     for way in data["ways"]:
+         t = way["tags"]
++        if way["id"] in flown:
++            continue
+         if t.get("highway") not in C.WALKED or way["id"] in down or len(way["pts"]) < 2 or C.layer(t) or any(t.get(k, "no") != "no" for k in ("bridge", "tunnel", "covered", "indoor")) or t.get("level", "0") != "0":
+             continue
+         path = shapely.LineString(way["pts"][:, :2])
+@@ -710,12 +850,17 @@ def afoot(w):
+         xy = shapely.get_coordinates(shapely.line_interpolate_point(path, s))
+         ok = (shapely.distance(near_, shapely.points(xy)) < 2 * REACH) & shapely.contains_xy(window, *xy.T) & ~shapely.contains_xy(w.decked, *xy.T)
+         for a, b in zip(*(np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))[n::2] for n in (0, 1))):
+-            v, z = s[a:b], floor_at(w, xy[a:b])
++            v, z = s[a:b], floor_(xy[a:b])
+             if b - a < 3 or not np.isfinite(z).all():
+                 continue
+             # (The nearest to the ground that nowhere is steeper than stairs.)
+             far = STAIRS * np.abs(v[:, None] - v[None])
+             even = ((z + far).min(1) + (z - far).max(1)) / 2
++            # (Where it joins one of the flights above, it starts from that.)
++            on = np.flatnonzero(shapely.intersects_xy(stairs_, *xy[a:b].T))
++            if len(on):
++                q = on[np.abs(v[:, None] - v[on]).argmin(1)]
++                even = np.clip(even, z[q] - STAIRS * np.abs(v - v[q]), z[q] + STAIRS * np.abs(v - v[q]))
+             # (A street is not cut up for it.)
+             for q in np.flatnonzero(shapely.contains_xy(lanes_, *xy[a:b].T)):
+                 even = np.clip(even, z[q] - far[q], z[q] + far[q])
+@@ -730,7 +875,7 @@ def afoot(w):
+                 shape = line.buffer(FLIGHT, cap_style="flat").difference(shapely.union_all([lanes_, *(f[0] for f in flights)]))
+                 if shape.area > 0.5:
+                     flights.append((shape, line, v[c:e] - v[c], even[c:e]))
+-    r.flights = [(np.round(l.centroid.coords[0], 1).tolist(), round(float(z[-1] - z[0]), 2)) for _, l, _, z in flights]
++    r.flights = [(np.round(l.centroid.coords[0], 1).tolist(), round(float(z[-1] - z[0]), 2)) for _, l, _, z, *_ in flights]
+     w.flights = flights
+     w.lap("land")
+ 
+@@ -932,11 +1077,15 @@ def shell(w, out):
+             p = r.platforms[platform[k]]
+             base, crust, floor = p.at(xy), CRUST, (p.name, "paving", 0)
+         if steps[k] >= 0:
+-            _, l, v, z = flights[steps[k]]
++            _, l, v, z, *ends = flights[steps[k]]
+             at = shapely.line_locate_point(l, shapely.points(xy))
+-            # (Its ends run out into the ground across their whole width.)
+-            on = np.clip(np.minimum(at, l.length - at), 0, 1)
+-            base = on * np.interp(at, v, z) + (1 - on) * base
++            # (Its ends run out into the ground across their whole width; a flight's own where the ground is at its height.)
++            a, b = ends[0] if ends else (True, True)
++            on = np.clip(np.minimum(at if a else np.inf, l.length - at if b else np.inf), 0, 1)
++            here = stairs.across(l, v, z, xy) if ends else np.interp(at, v, z)
++            if ends:
++                on = np.where(np.abs(base - here) < stairs.RUNS_OUT, on, 1.0)
++            base = on * here + (1 - on) * base
+             floor = (floor[0], "paving", 0)
+         spaces = []
+         for t in by_track[k]:
+diff --git a/pipeline/terrain3/stairs.py b/pipeline/terrain3/stairs.py
+new file mode 100644
+index 000000000..65e3885c5
+--- /dev/null
++++ b/pipeline/terrain3/stairs.py
+@@ -0,0 +1,358 @@
++"""Stairs in the open: the height of every mapped flight along its own line.
++
++A flight is narrower than the land can tell apart from what is beside it: next to a wall the land's
++fit reads no LiDAR, and takes a flight for a piece of the ground above it or below it. But the flight is
++mapped, and LiDAR has it all the way up. So the flights, and the first metres of the paths they
++join, are one net of heights: what LiDAR says on their lines (the less the more it is spread there),
++the surfaces they end on, and the steps the map counts, which only say what nothing else does. A
++flight an end of which nothing says the height of is not drawn: `drawn` leaves it out.
++
++LiDAR is never read under a deck, a roof or a cover: `seen` is NaN there.
++"""
++import heapq
++
++import numpy as np
++import shapely
++import shapely.ops
++from scipy import sparse
++from scipy.sparse.csgraph import connected_components
++from scipy.sparse.linalg import spsolve
++
++from .afoot import FLIGHT, TREAD, levels
++from .corridors import DRIVEN, WALKED
++
++EVERY = 0.5      # m between two heights of a line
++ON = 12.0        # m of a path that a flight joins, from there on, that are solved with it
++COUNTED = 0.15   # of a flight's climb, how far off it may be if its steps are counted ...
++GUESSED = 0.4    # ... of its length by FLIGHT, if not (as `afoot.rise`)
++GOES = 0.06      # m a path may rise or fall over EVERY
++READ = 0.1       # m: LiDAR's own error, where it is even
++EVEN = {True: 1.3, False: 1.0}  # m within 3 x 3 m: LiDAR this spread is a flight's own slope (True), a path's
++SMEAR = 0.25     # m of error more, a metre it is spread more than that (and its square): a wall is beside it
++STEEPEST = 0.62  # m a metre: what one goes up without a wall in the way
++SURE = 0.5       # m: a flight with an end less sure than this is not drawn
++BRIDGE = 4.0     # m: a path on a bridge the survey has is as high as a deck this near
++FAR = 6.0        # m: from how far off LiDAR speaks for the land out of the window
++BESIDE = 2.0     # m: how far the survey's lines speak for a path
++BACKED = 0.3     # m: the land this near what is read on a path is right there
++UNDER = 1.0      # m: and lower than stairs could be by this, what LiDAR has under a flight is not it
++LIMIT, LOOSE = 0.03, 0.1  # m: how firmly STEEPEST holds, over EVERY; and the less where LiDAR itself has a wall
++LADDER = 1.3     # m a metre: a flight that would be steeper has its ends on two sides of a wall, and is not drawn
++SAME = 0.1       # m: the land this near the height it is to have is left as it is
++TURN = 0.5       # m: two stretches of a flight nearer than this in height are one floor where it bends
++RUNS_OUT = 0.35  # m: the ground this near its end in height is run out into
++HALF, LEAST = 1.2, 0.5  # m: half its width if that is not mapped, and at least, between walls
++
++
++def open_(t, kinds=WALKED):
++    """Whether a mapped way is walked in the open: on no bridge, in nothing, and on no floor below."""
++    return t.get("highway") in kinds and all(t.get(k, "no") == "no" for k in ("bridge", "tunnel", "covered", "indoor")) and t.get("location") not in ("indoor", "underground") \
++        and levels(t)[0] >= 0 and t.get("conveying", "no") == "no" and t.get("area") != "yes"
++
++
++def key(p):
++    return tuple(np.round(p[:2], 1).tolist())
++
++
++def climb(t, long_):
++    """(how much higher a flight's end is than its start, by the map; how far off that may be)"""
++    n = t.get("step_count", "")
++    up = int(n) * TREAD if n.isdigit() and int(n) else 0.0
++    # (A count that makes it steeper than stairs are, or hardly climb, is of something else.)
++    told = 0.2 * long_ < up < 0.9 * long_
++    up, off = (up, COUNTED * up) if told else (long_ * FLIGHT, GUESSED * long_ * FLIGHT)
++    way = t.get("incline", "")
++    return (up, off) if way == "up" else (-up, off) if way == "down" else (0.0, up + off)
++
++
++class Piece:
++    """A flight, or what of a path is near one (`steps` False), with a height at each of its stations. `on`: whether
++    the way goes on past its two ends."""
++
++    def __init__(self, way, line, steps, long_, on=(False, False)):
++        self.id, self.tags, self.line, self.steps, self.long, self.on = way["id"], way["tags"], line, steps, long_, on
++        at = shapely.line_locate_point(line, shapely.points(shapely.get_coordinates(line)))
++        self.s = np.unique(np.round(np.r_[at, np.linspace(0, line.length, max(int(np.ceil(line.length / EVERY)), 1) + 1)], 3))
++        self.xy = shapely.get_coordinates(shapely.line_interpolate_point(line, self.s))
++        self.corner = np.isin(self.s, np.round(at, 3))
++        self.z = self.sd = self.read = self.wide = self.kept = None
++
++
++def pieces(ways, skip=()):
++    """The open flights of `ways`, but `skip`, and of the paths and streets what is less than ON metres from the end
++    of one, on foot: from one way into the next."""
++    ways = [w for w in ways if len(w["pts"]) > 1 and w["id"] not in skip and open_(w["tags"], WALKED | DRIVEN)]
++    out = [Piece(w, g, True, g.length) for w in ways if w["tags"]["highway"] == "steps" for g in [shapely.LineString(w["pts"][:, :2])] if g.length > EVERY]
++    paths = [w for w in ways if w["tags"]["highway"] != "steps"]
++    along = [np.r_[0, np.cumsum(np.hypot(*np.diff(w["pts"][:, :2], axis=0).T))] for w in paths]
++    names = [[key(p) for p in w["pts"]] for w in paths]
++    to = {}
++    for at, ks in zip(along, names):
++        for a, b, l in zip(ks[:-1], ks[1:], np.diff(at)):
++            to.setdefault(a, []).append((b, l)), to.setdefault(b, []).append((a, l))
++    far = {key(p): 0.0 for q in out for p in q.xy[[0, -1]]}
++    heap = [(0.0, k) for k in far]
++    while heap:
++        d, k = heapq.heappop(heap)
++        for m, l in to.get(k, ()) if d <= far[k] else ():
++            if d + l < min(far.get(m, np.inf), ON):
++                far[m] = d + l
++                heapq.heappush(heap, (d + l, m))
++    for w, at, ks in zip(paths, along, names):
++        runs = []
++        for a, b in sorted((max(x - ON + far[k], 0), min(x + ON - far[k], at[-1])) for x, k in zip(at, ks) if k in far):
++            if runs and a <= runs[-1][1]:
++                runs[-1][1] = max(b, runs[-1][1])
++            else:
++                runs.append([a, b])
++        g = shapely.LineString(w["pts"][:, :2])
++        out += [Piece(w, shapely.ops.substring(g, a, b), False, g.length, (a > 0 or far.get(ks[0], ON) > ON - EVERY, b < at[-1] or far.get(ks[-1], ON) > ON - EVERY)) for a, b in runs if b - a > EVERY]
++    return out
++
++
++def clear_of(q, z, decks):
++    """Whether a flight stands clear of the ground LiDAR has there (`z`): it ends on a bridge's deck (`decks`: {`key`: height}),
++    and beside that LiDAR is lower than stairs can have come down."""
++    for k in (0, -1):
++        h = decks.get(key(q.xy[k]))
++        if h is not None and (z < h - STEEPEST * np.abs(q.s - q.s[k]) - UNDER)[np.isfinite(z)].any():
++            return True
++    return False
++
++
++def backed(z, s, *said):
++    """Where the land (`z`, at the stations `s`) is as high as something says it is (`said`: LiDAR, the survey), or
++    between two that disagree; and where that is so over a metre of the line at least with no wall in it."""
++    ok, out = (z > np.fmin.reduce(said) - BACKED) & (z < np.fmax.reduce(said) + BACKED), np.zeros(len(z), bool)
++    part = np.cumsum(np.r_[0, np.abs(np.diff(z)) > STEEPEST * np.diff(s) + SAME])
++    for p in range(part[-1] + 1):
++        on = np.flatnonzero(part == p)
++        cut = np.flatnonzero(np.diff(np.r_[False, ok[on], False].astype(int)))
++        for a, b in zip(cut[::2], cut[1::2]):
++            out[on[a:b]] = b - a > 2 or b - a == len(z)
++    return ok, out
++
++
++def solve(items, seen, spread, held, land, at_ends=None, decks=None, surveyed=None):
++    """Sets each piece's `z` and `sd` (how unsure), what was `read` there (`wide`: how far that is spread), and where a
++    path is `kept` as the land has it.
++    `seen(xy)`: LiDAR, NaN where it is not read; `spread(xy)`: of the squares round a point; `held(xy)`:
++    the height of the street or platform a point is on, else NaN; `land(xy)`: the solved land;
++    `at_ends`: {`key` of a point: the height of the deck or the subway that ends there};
++    `decks`: those of them that are bridges'; `surveyed(xy)`: the survey's height of the open ground at a
++    point, NaN where it has none near.
++
++    A path is no evidence of a flight's height but by the land it lies on: that was solved from the survey, the
++    streets and LiDAR over far more than its line. So where the land agrees with what is read on the path (`backed`), it
++    stays, and holds the flight that ends there as a street does. Only from a flight's end to there does a path go with the flight; there it
++    takes the survey before LiDAR. (Not a flight: a kerb beside one is at its foot or its top.)"""
++    at_ends, decks, node, ids = at_ends or {}, decks or {}, {}, []
++    for k, q in enumerate(items):
++        ids.append(np.array([node.setdefault(key(p) if c else (k, n), len(node)) for n, (p, c) in enumerate(zip(q.xy, q.corner))]))
++    n = len(node)
++    if not n:
++        return
++    rows = []  # ({node: weight}, value, sigma, whether it is a reading)
++    pairs, fixed = [], np.zeros(n, bool)
++    many = np.bincount(np.concatenate([i[[0, -1]] for i in ids]), minlength=n)
++    uses = np.bincount(np.concatenate([np.unique(i) for i in ids]), minlength=n)
++    given = {node[p] for p in at_ends if p in node}
++    fixed[list(given)] = True
++    for q, i in zip(items, ids):
++        z, wide, on = seen(q.xy), spread(q.xy), held(q.xy)
++        if q.steps:
++            if clear_of(q, z, decks):
++                z = np.full(len(z), np.nan)
++            q.kept = np.zeros(len(z), bool)
++        else:
++            own, ground = surveyed(q.xy) if surveyed is not None else np.full(len(z), np.nan), land(q.xy)
++            right, q.kept = backed(ground, q.s, z, own)
++            q.kept &= ~np.isfinite(on) & ~np.isin(i, list(given))
++            # (Where nothing is read, nothing says it is wrong, unless beside that it is.)
++            blind = np.isfinite(ground) & ~np.isfinite(z) & ~np.isfinite(own) & ~np.isfinite(on)
++            wrong = np.isfinite(ground) & ~blind & ~np.isfinite(on) & ~right
++            told_ = np.array([at_ends.get(key(p), np.nan) if c else np.nan for p, c in zip(q.xy, q.corner)])
++            blind &= ~np.isfinite(told_)
++            wrong = np.where(np.isfinite(told_), ~(np.abs(told_ - ground) < BACKED), wrong)
++            cut = np.flatnonzero(np.diff(np.r_[False, blind, False].astype(int)))
++            for a, b in zip(cut[::2], cut[1::2]):
++                q.kept[a:b] = not (a > 0 and wrong[a - 1] or b < len(z) and wrong[b])
++            # (Nor does it move between two such stretches, where nothing joins it: it goes over a wall there, on steps or not (`afoot`).)
++            cut = np.flatnonzero(np.diff(np.r_[False, ~q.kept, False].astype(int)))
++            for a, b in zip(cut[::2], cut[1::2]):
++                if a and b < len(z) and (uses[i[a:b]] < 2).all():
++                    q.kept[a:b] = np.isfinite(ground[a:b]) & ~np.isfinite(on[a:b])
++            for k in (0, -1):
++                if not q.kept[k] and np.isfinite(ground[k]) and not np.isfinite(on[k]) and i[k] not in given:
++                    if q.on[k]:
++                        q.kept[k] = True
++                    elif many[i[k]] < 2 and not blind[k]:
++                        rows.append(({i[k]: 1.0}, ground[k], 0.3, True))
++            rows += [({i[k]: 1.0}, ground[k], 0.05, False) for k in np.flatnonzero(q.kept)]
++            fixed[i[q.kept]] = True
++            z, wide = np.where(np.isfinite(own), own, z), np.where(np.isfinite(own), 0.0, wide)
++        fixed[i[np.isfinite(on)]] = True
++        q.read, q.wide = z, wide
++        q.around = spread(q.xy)
++        for k in range(len(i)):
++            if np.isfinite(on[k]):
++                rows.append(({i[k]: 1.0}, on[k], 0.03, False))
++            elif np.isfinite(z[k]) and not q.kept[k]:
++                # (Neighbouring readings are of the same squares: two of them say as much as one.)
++                over = max(wide[k] - EVEN[q.steps], 0)
++                rows.append(({i[k]: 1.0}, z[k], 1.4 * (READ + SMEAR * (over + over ** 2)), True))
++    for q, i in zip(items, ids):
++        up, off = climb(q.tags, q.long) if q.steps else (0.0, 0.0)
++        over = np.fmax(np.maximum(q.around[:-1], q.around[1:]) - EVEN[q.steps], 0)
++        for a, b, l, o in zip(i[:-1], i[1:], np.diff(q.s), over):
++            # (The land goes on as it does, a wall in it and all.)
++            if a != b and (q.steps or not (fixed[a] and fixed[b])):
++                rows.append(({b: 1.0, a: -1.0}, up * l / q.long, off * np.sqrt(l / q.long) + 0.005 if q.steps else GOES * np.sqrt(l / EVERY), False))
++                pairs.append((a, b, STEEPEST * l, LIMIT * (1 + LOOSE * o ** 2)))
++    rows += [({node[p]: 1.0}, z, 0.05, False) for p, z in at_ends.items() if p in node]
++
++    def system(rows):
++        r = [k for k, (q, *_) in enumerate(rows) for _ in q]
++        A = sparse.csr_matrix(([v for q, *_ in rows for v in q.values()], (r, [m for q, *_ in rows for m in q])), (len(rows), n))
++        return A, np.array([v for _, v, *_ in rows]), np.array([s for *_, s, _ in rows]), np.array([o for *_, o in rows])
++
++    def sure(A, weight, sigma):
++        """How unsure each node is, net by net."""
++        N, sd = (A.T @ sparse.diags(weight / sigma ** 2) @ A + 1e-8 * sparse.eye(n)).tocsc(), np.zeros(n)
++        part = connected_components(N, directed=False)[1]
++        for p in range(part.max() + 1):
++            k = np.flatnonzero(part == p)
++            sd[k] = np.sqrt(np.diag(np.linalg.inv(N[k][:, k].toarray())))
++        return sd
++
++    def ladder(z, sd=None):
++        """The steepest of what is mapped as a flight and is none: its number, or None."""
++        up = [abs(z[i[-1]] - z[i[0]]) / (LADDER * q.line.length) if q.steps and (sd is None or max(sd[i[0]], sd[i[-1]]) < SURE) else 0 for q, i in zip(items, ids)]
++        return int(np.argmax(up)) if max(up) >= 1 else None
++    steep, none = {}, None
++    for turn in range(12):
++        A, want, sigma, read = system(rows + [({b: 1.0, a: -1.0}, v, e, False) for (a, b), (v, e) in steep.items()])
++        weight = np.ones(len(want))
++        for _ in range(8):
++            W = sparse.diags(weight / sigma ** 2)
++            N = (A.T @ W @ A + 1e-8 * sparse.eye(n)).tocsc()
++            z = np.atleast_1d(spsolve(N, A.T @ (W @ want)))
++            weight = np.where(read, 1 / (1 + ((A @ z - want) / sigma / 2.5) ** 2), 1.0)
++        # (Before any limit is set: what is beside it would give way to that.)
++        if not turn and ladder(z) is not None and (none := ladder(z, sure(A, weight, sigma))) is not None:
++            break
++        more = {(a, b): (np.sign(z[b] - z[a]) * most, e) for a, b, most, e in pairs if (a, b) not in steep and abs(z[b] - z[a]) > most + 0.01}
++        if not more:
++            break
++        steep |= more
++    # (Of what is measured, not of the limits set since.)
++    sd = sure(A[:len(rows)], weight[:len(rows)], sigma[:len(rows)])
++    for q, i in zip(items, ids):
++        q.z, q.sd = z[i], sd[i]
++    # A ladder says nothing of the height of what it joins: the rest once more without the steepest.
++    none = ladder(z) if none is None else none
++    if none is not None:
++        solve([q for k, q in enumerate(items) if k != none], seen, spread, held, land, at_ends, decks, surveyed)
++
++
++def told(q):
++    """Whether a flight's height is known: both its ends are sure, and one can climb from one to the other, with no wall on the way."""
++    return max(q.sd[0], q.sd[-1]) < SURE and abs(q.z[-1] - q.z[0]) < LADDER * q.line.length and (np.abs(np.diff(q.z)) < LADDER * np.diff(q.s) + SAME).all()
++
++
++def drawn(items, land, held):
++    """What of the solved pieces is drawn: [(piece, first station, last station)]. A flight whole, where it is `told`
++    and the land is not as it is anyway; of the paths that a drawn flight can be walked from, what is not as the land has it."""
++    out, ends = [], set()
++    for q in items:
++        if q.steps and told(q):
++            ends |= {key(p) for p in q.xy[[0, -1]]}
++            on = held(q.xy)
++            if (np.abs(np.where(np.isfinite(on), on, land(q.xy)) - q.z) > SAME).any():
++                out.append((q, 0, len(q.s) - 1))
++    # (From way to way: what a drawn flight can be walked from, in the net.)
++    near, more = set(ends), True
++    while more:
++        more = {key(p) for q in items if not q.steps and near & (ks := {key(p) for p in q.xy[q.corner]}) for p in q.xy[q.corner]} - near
++        near |= more
++    for q in items:
++        if not q.steps and near & {key(p) for p in q.xy[q.corner]}:
++            off = ~(np.abs(land(q.xy) - q.z) <= SAME) & ~np.isfinite(held(q.xy)) & ~q.kept
++            cut = np.flatnonzero(np.diff(np.r_[False, off, False].astype(int)))
++            out += [(q, max(a - 1, 0), min(b, len(q.s) - 1)) for a, b in zip(cut[::2], cut[1::2])]
++    return out
++
++
++def turned(q, a, b, half):
++    """The stations `a` to `b` of a piece, parted half way round where it comes back beside itself, less than its width
++    away and on another height: [(first, last)]. (Each arm is a floor of its own, with a wall between.)"""
++    d = np.hypot(*(q.xy[a:b + 1, None] - q.xy[None, a:b + 1]).transpose(2, 0, 1))
++    s, z = q.s[a:b + 1], q.z[a:b + 1]
++    i, j = np.nonzero(np.triu((s[None] - s[:, None] > 1.5 * d + 1) & (d < 2 * half) & (np.abs(z[None] - z[:, None]) > TURN)))
++    if not len(i):
++        return [(a, b)]
++    k = np.argmin(s[j] - s[i])
++    m = a + int(np.argmin(np.abs(s - (s[i[k]] + s[j[k]]) / 2)))
++    return [(a, b)] if m in (a, b) else turned(q, a, m, half) + turned(q, m, b, half)
++
++
++def solid(shape):
++    """What of a shape has an area: two outlines that touch meet in lines and points too."""
++    return shapely.union_all([g for g in shapely.get_parts(shapely.get_parts(shape)) if g.geom_type == "Polygon"])
++
++
++def outline(line, half, walls, least):
++    """How wide it is: `half` to each side, but no further than a wall beside it; and `least` in any case, and
++    past its ends, where one turns."""
++    whole, lane = line.buffer(half, cap_style="flat", join_style="mitre", mitre_limit=2), line.buffer(least, cap_style="square", join_style="mitre", mitre_limit=2)
++    # (Past its edge: a piece cut off at it would miss it by a rounding, and part nothing.)
++    beside = walls.intersection(whole.buffer(0.1))
++    if beside.is_empty:
++        return shapely.union(whole, lane)
++    # (A wall that crosses it is what the stairs climb, and is no side of theirs: from there on they are on its other side.)
++    over = []
++    for p in shapely.get_coordinates(line.intersection(beside)):
++        t = line.project(shapely.Point(p))
++        u = np.subtract(*(line.interpolate(np.clip(v, 0, line.length)).coords[0] for v in (t + 0.05, t - 0.05)))
++        n = 2 * half * np.array([-u[1], u[0]]) / max(np.hypot(*u), 1e-9)
++        over.append(shapely.LineString([p - n, p + n]))
++    parts = shapely.get_parts(shapely.polygonize(shapely.get_parts(shapely.union_all([whole.boundary, beside, *over]))))
++    return shapely.union_all([lane, *(solid(g.intersection(whole)) for g in parts if g.intersection(line).length > 0.05)], grid_size=0.01)
++
++
++def shared(shapes, lines):
++    """The outlines with what lies in two of them given to the one whose line is nearer."""
++    out = list(shapes)
++    if len(out) < 2:
++        return out
++    for i, j in shapely.STRtree(shapes).query(shapes, predicate="intersects").T:
++        both = solid(out[i].intersection(out[j])) if i < j else shapely.Polygon()
++        if both.area < 1e-4:
++            continue
++        p = [shapely.get_coordinates(shapely.line_interpolate_point(l, np.linspace(0, l.length, int(l.length / 0.2) + 2))) for l in (lines[i], lines[j])]
++        # (Where they join, the point is of both: neither's.)
++        d = [shapely.distance(shapely.points(p[0]), lines[j]), shapely.distance(shapely.points(p[1]), lines[i])]
++        p = [q[v > 0.05] for q, v in zip(p, d)]
++        if not len(p[0]) or not len(p[1]):
++            out[j] = solid(out[j].difference(both))
++            continue
++        cells = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(np.vstack(p)), extend_to=both))
++        cells = np.where(shapely.is_valid(cells), cells, shapely.make_valid(cells))
++        of = shapely.STRtree(shapely.points(p[0])).query(cells, predicate="intersects")[0]
++        mine = solid(shapely.union_all(cells[np.unique(of)], grid_size=0.01).intersection(both))
++        out[j], out[i] = solid(out[j].difference(mine, grid_size=0.01)), solid(out[i].difference(solid(both.difference(mine)), grid_size=0.01))
++    return out
++
++
++def across(line, s, z, xy):
++    """The height at points `xy` of a flight along `line`, `z` at its stations `s`: of the nearest stretch of it, and
++    round a bend, where two are as near, between theirs."""
++    xy, p = np.asarray(xy, float), shapely.get_coordinates(line)
++    u = np.diff(p, axis=0)
++    long_ = np.maximum(np.hypot(*u.T), 1e-9)
++    t = np.clip(((xy[:, None] - p[None, :-1]) * u[None]).sum(2) / long_ ** 2, 0, 1)
++    d = np.hypot(*(xy[:, None] - p[None, :-1] - t[..., None] * u[None]).transpose(2, 0, 1))
++    h = np.interp(np.r_[0, np.cumsum(long_)][None, :-1] + t * long_, s, z)
++    near = h[np.arange(len(xy)), d.argmin(1)]
++    w = 1 / (d ** 2 + 0.05) ** 2 * (np.abs(h - near[:, None]) < TURN)
++    return (w * h).sum(1) / w.sum(1)
+diff --git a/pipeline/test_terrain3_stairs.py b/pipeline/test_terrain3_stairs.py
+new file mode 100644
+index 000000000..5cb54a097
+--- /dev/null
++++ b/pipeline/test_terrain3_stairs.py
+@@ -0,0 +1,468 @@
++"""Stairs in the open (terrain3/stairs.py): a mapped flight joins what is at its two ends, and the land
++gives way to it; what nothing says the height of is not drawn.
++
++Run: python -m unittest test_terrain3_stairs"""
++import unittest
++from types import SimpleNamespace
++from unittest import mock
++
++import numpy as np
++import shapely
++import shapely.affinity
++
++import test_terrain3_build as T
++from terrain3 import fill
++from terrain3.oracle import Mesh
++
++STREET = ("lane", {"highway": "service"}, [(0, 30), (100, 30)])
++UP = {"highway": "steps", "incline": "up", "step_count": "38"}
++BELOW, ABOVE = 200.0, 206.0
++
++
++def wall_stairs(lidar=True, top=ABOVE, tags=UP, more=()):
++    """A terrace over a wall at y = 60, and against the wall's foot a flight, from (30, 58.6) up to
++    (42, 58.6), where a path goes through the wall onto the terrace. `lidar`: whether it has the flight."""
++    def z(x, y):
++        land = np.where(y > 60, ABOVE, BELOW)
++        flight = (np.abs(y - 58.6) < 1.7) & (x >= 30) & (x <= 44) & (y <= 60)
++        return np.where(flight, BELOW + (top - BELOW) * np.clip((x - 30) / 12, 0, 1), land) if lidar else land
++    return T.town(z, [STREET, ("to", {"highway": "footway"}, [(30, 30), (30, 58.6)]), ("stairs", tags, [(30, 58.6), (42, 58.6)]),
++                      ("on", {"highway": "footway"}, [(42, 58.6), (42, 85)]), *more],
++                  [("road", 0, T.BOXED(0, 100, 26, 34))], [("wall", "1", 0, (0, 60, 100, 60, ABOVE))])
++
++
++class Drawn(unittest.TestCase):
++    """What the solved town has where the flight is."""
++
++    @classmethod
++    def setUpClass(cls):
++        cls.r = T.solve_window(wall_stairs(), T.BOX, T.quiet)
++        cls.mesh = Mesh(cls.r.mesh.t, cls.r.mesh.owner)
++
++    def floor(self, x, y):
++        return [h for h, k in self.mesh.heights(x + 0.013, y + 0.017) if not self.mesh.under[k]]
++
++    def test_the_flight_climbs_from_the_street_to_the_terrace(self):
++        for x in np.arange(30.5, 42, 0.5):
++            self.assertAlmostEqual(self.floor(x, 58.6)[0], BELOW + (x - 30) / 2, delta=0.3, msg=x)
++
++    def test_it_has_one_floor_all_the_way(self):
++        for x in np.arange(30.5, 42, 0.5):
++            self.assertEqual(len(self.floor(x, 58.6)), 1, x)
++
++    def test_the_way_on_from_its_top_goes_through_the_wall(self):
++        for y in np.arange(58.7, 66, 0.4):
++            self.assertAlmostEqual(self.floor(42, y)[0], ABOVE, delta=0.35, msg=y)
++
++    def test_it_is_as_wide_as_it_is_mapped_or_else_as_stairs_are(self):
++        self.assertAlmostEqual(self.floor(36, 57.6)[0], 203, delta=0.3)
++        self.assertAlmostEqual(self.floor(36, 57.2)[0], BELOW, delta=0.6)
++        r = T.solve_window(wall_stairs(tags={**UP, "width": "3.6"}), T.BOX, T.quiet)
++        mesh = Mesh(r.mesh.t, r.mesh.owner)
++        self.assertAlmostEqual([h for h, k in mesh.heights(36.013, 57.017) if not mesh.under[k]][0], 203, delta=0.3)
++
++    def test_nothing_is_drawn_over_the_street(self):
++        self.assertAlmostEqual(self.floor(30, 33)[0], BELOW, delta=0.1)
++
++    def test_the_land_away_from_it_stays(self):
++        self.assertAlmostEqual(self.floor(36, 55)[0], BELOW, delta=0.1)
++        self.assertAlmostEqual(self.floor(36, 63)[0], ABOVE, delta=0.1)
++
++    def test_the_checker_finds_no_fault_on_it(self):
++        faults = [p for p in T.judged(wall_stairs(), self.r, T.BOX)["problems"] if p.route == "OSM/stairs"]
++        self.assertEqual(faults, [])
++
++
++class Net(unittest.TestCase):
++    """The heights the net gives, without a town."""
++
++    def solved(self, ways, seen=lambda x, y: np.full(len(x), np.nan), spread=0.0, held=lambda x, y: np.full(len(x), np.nan), land=BELOW, ends=None, decks=None, surveyed=None):
++        from terrain3 import stairs as S
++        items = S.pieces([{"id": i, "tags": t, "pts": np.array(p, float)} for i, t, p in ways])
++        wide = spread if callable(spread) else lambda x, y: np.full(len(x), spread)
++        fn = [lambda p, f=f: f(*p.T) for f in (seen, wide, held)]
++        ground = lambda p: land(*p.T) if callable(land) else np.full(len(p), land)
++        S.solve(items, *fn, ground, ends, decks, surveyed and (lambda p: surveyed(*p.T)))
++        return {q.id: q for q in items}, S.drawn(items, ground, fn[2])
++
++    def test_a_flight_with_no_height_at_an_end_is_not_drawn(self):
++        q, drawn = self.solved([("s", UP, [(0, 0), (12, 0)])], held=lambda x, y: np.where(x < 0.1, BELOW, np.nan))
++        self.assertGreater(q["s"].sd[-1], 0.45)
++        self.assertEqual(drawn, [])
++
++    def test_the_limits_make_no_end_surer(self):
++        # The count makes it steeper than stairs are, so the limit sets its height; nothing measured does.
++        q, drawn = self.solved([("s", UP, [(0, 0), (9, 0)])], held=lambda x, y: np.where(x < 0.1, BELOW, np.nan))
++        self.assertGreater(q["s"].sd[-1], 0.5)
++        self.assertEqual(drawn, [])
++
++    def test_an_end_out_of_the_window_is_as_sure_as_in_the_next_one(self):
++        # No land is solved from 9 m on; LiDAR has a wall beside the flight, and even ground from 2 m past its top.
++        for even, n in ((True, 1), (False, 0)):
++            _, drawn = self.solved(self.ON, seen=lambda x, y: np.where(x > 14, 206.0, np.nan), spread=lambda x, y: np.where(even & (x > 14), 0.2, 4.0), held=lambda x, y: np.where(x < 0.1, BELOW, np.nan), land=lambda x, y: np.where(x < 9, BELOW, np.nan))
++            self.assertEqual([v.id for v, *_ in drawn][:1], ["s"][:n])
++
++    def test_known_ends_beat_the_count(self):
++        # 20 steps would be 3.2 m; the two streets are 5 m apart.
++        q, _ = self.solved([("s", {**UP, "step_count": "20"}, [(0, 0), (12, 0)])], held=lambda x, y: np.where(x < 0.1, 200.0, np.where(x > 11.9, 205.0, np.nan)))
++        self.assertAlmostEqual(q["s"].z[0], 200, delta=0.05)
++        self.assertAlmostEqual(q["s"].z[-1], 205, delta=0.05)
++
++    def test_the_map_with_the_wrong_way_up_is_overruled(self):
++        q, _ = self.solved([("s", {**UP, "incline": "down"}, [(0, 0), (12, 0)])], seen=lambda x, y: 200 + x / 2)
++        self.assertAlmostEqual(q["s"].z[-1], 206, delta=0.3)
++
++    def test_the_map_says_which_way_is_down(self):
++        q, _ = self.solved([("s", {**UP, "incline": "down"}, [(0, 0), (12, 0)])], held=lambda x, y: np.where(x < 0.1, 206.0, np.nan))
++        self.assertAlmostEqual(q["s"].z[-1], 206 - 38 * 0.16, delta=0.1)
++
++    def test_a_few_readings_far_off_are_not_followed(self):
++        # A tree's crown over two metres of it.
++        q, _ = self.solved([("s", UP, [(0, 0), (12, 0)])], seen=lambda x, y: np.where(np.abs(x - 6) < 1.1, 209.0, 200 + x / 2))
++        self.assertAlmostEqual(np.interp(6, q["s"].s, q["s"].z), 203, delta=0.3)
++
++    def test_lidar_beside_a_wall_counts_for_less_than_even_lidar(self):
++        # The middle reads the wall's top, spread 5 m; the ends are even.
++        q, _ = self.solved([("s", UP, [(0, 0), (12, 0)])], seen=lambda x, y: np.where(np.abs(x - 6) < 3, 206.0, 200 + x / 2), spread=lambda x, y: np.where(np.abs(x - 6) < 3, 5.0, 0.5))
++        self.assertAlmostEqual(np.interp(6, q["s"].s, q["s"].z), 203, delta=0.4)
++
++    def test_no_steeper_than_stairs(self):
++        q, _ = self.solved([("s", UP, [(0, 0), (6, 0)])], held=lambda x, y: np.where(x < 0.1, 200.0, np.nan), seen=lambda x, y: np.where(x > 5.9, 205.0, np.nan))
++        s = q["s"]
++        self.assertLess((np.diff(s.z) / np.diff(s.s)).max(), 0.7)
++
++    def test_the_deck_it_ends_on_holds_it(self):
++        q, _ = self.solved([("s", UP, [(0, 0), (12, 0)])], held=lambda x, y: np.where(x < 0.1, 200.0, np.nan), ends={(12.0, 0.0): 204.0})
++        self.assertAlmostEqual(q["s"].z[-1], 204, delta=0.1)
++        self.assertLess(q["s"].sd[-1], 0.1)
++
++    def test_lidar_is_not_read_on_a_flight_up_to_a_bridge(self):
++        # It stands clear of the ground: LiDAR has the ground under it. Without the bridge, LiDAR is of the flight.
++        street, z = lambda x, y: np.where(x < 0.1, 200.0, np.nan), {}
++        for decks in ({}, {(12.0, 0.0): 206.0}):
++            q, _ = self.solved([("s", UP, [(0, 0), (12, 0)])], seen=lambda x, y: np.where(x < 9, 200.0, np.nan), held=street, ends={(12.0, 0.0): 206.0}, decks=decks)
++            z[len(decks)] = np.interp(6, q["s"].s, q["s"].z)
++        self.assertAlmostEqual(z[1], 203, delta=0.1)
++        self.assertLess(z[0], 202.5)
++
++    def test_lidar_of_the_stairs_themselves_is_read_up_to_a_bridge(self):
++        # Steep at its top, but no lower than stairs can be there.
++        q, _ = self.solved([("s", UP, [(0, 0), (12, 0)])], seen=lambda x, y: 200 + np.maximum(x - 3, 0) * 0.667, held=lambda x, y: np.where(x < 0.1, 200.0, np.nan), ends={(12.0, 0.0): 206.0}, decks={(12.0, 0.0): 206.0})
++        self.assertLess(np.interp(5, q["s"].s, q["s"].z), 201.9)
++
++    def test_the_survey_beats_lidar_on_a_path_but_not_on_a_flight(self):
++        ways = [("s", UP, [(0, 0), (12, 0)]), ("p", {"highway": "footway"}, [(12, 0), (60, 0)])]
++        q, _ = self.solved(ways, seen=lambda x, y: 200 + np.minimum(x, 12) / 2, surveyed=lambda x, y: np.where(x > 14, 205.2, 200 + np.minimum(x, 12) / 2 - 0.8), land=205.2)
++        self.assertAlmostEqual(q["p"].z[-1], 205.2, delta=0.1)
++        self.assertAlmostEqual(np.interp(6, q["s"].s, q["s"].z), 203, delta=0.15)
++
++    ON = [("s", UP, [(0, 0), (12, 0)]), ("p", {"highway": "footway"}, [(12, 0), (60, 0)])]
++
++    def test_a_path_the_land_has_right_stays_and_holds_the_flight(self):
++        # Nothing but LiDAR beside a wall, 1.5 m out, says how high the flight's top is; the path's land is as high as LiDAR there.
++        q, drawn = self.solved(self.ON, seen=lambda x, y: np.where(x < 11.9, 201.5 + x / 2, 206.0), spread=lambda x, y: np.where(x < 11.9, 5.0, 0.2), held=lambda x, y: np.where(x < 0.1, 200.0, np.nan), land=206.0)
++        self.assertTrue(q["p"].kept.all())
++        self.assertAlmostEqual(q["s"].z[-1], 206, delta=0.1)
++        self.assertLess(q["s"].sd[-1], 0.1)
++        self.assertEqual([v.id for v, *_ in drawn], ["s"])
++
++    def test_not_for_a_survey_line_beside_it_that_is_off_the_land(self):
++        # (A kerb 1 m lower: the land was solved from it too.)
++        q, _ = self.solved(self.ON, seen=lambda x, y: 200 + np.minimum(x, 12) / 2, surveyed=lambda x, y: np.where(x > 12, 205.0, np.nan), land=206.0)
++        self.assertTrue((np.abs(q["p"].z - 206) < 0.05).all())
++
++    def test_a_path_on_land_that_nothing_bears_out_goes_with_the_flight(self):
++        q, drawn = self.solved(self.ON, seen=lambda x, y: 200 + np.minimum(x, 12) / 2, land=lambda x, y: np.where(x < 20, 203.0, 206.0))
++        self.assertTrue((np.abs(q["p"].z - 206) < 0.15).all())
++        self.assertEqual([v.id for v, *_ in drawn], ["s", "p"])
++        self.assertAlmostEqual(q["p"].s[drawn[1][2]], 8, delta=0.6)
++
++    def test_land_with_a_wall_in_it_at_the_flights_end_is_not_what_the_path_is_at(self):
++        # The path's last metre lies past the edge, on the low side; both sides are within reach of what is read.
++        q, _ = self.solved(self.ON, seen=lambda x, y: 200 + np.minimum(x, 12) / 2, surveyed=lambda x, y: np.where((x > 11.9) & (x < 12.8), 204.0, np.nan), land=lambda x, y: np.where(x < 12.8, 204.2, 206.0))
++        self.assertTrue(q["p"].kept[-1])
++        self.assertFalse(q["p"].kept[0])
++
++    def test_a_path_over_a_wall_away_from_the_flight_stays_as_the_land_has_it(self):
++        q, drawn = self.solved(self.ON, seen=lambda x, y: np.where(x < 17, 200 + np.minimum(x, 12) / 2, np.where(x < 19, 208.0, 210.0)), land=lambda x, y: np.where(x < 18, 206.0, 210.0))
++        self.assertTrue(q["p"].kept.all())
++        self.assertEqual([v.id for v, *_ in drawn], ["s"])
++
++    def test_where_nothing_is_read_the_land_stays_but_not_beside_land_that_is_wrong(self):
++        none = lambda x, y: np.full(len(x), np.nan)
++        q, _ = self.solved(self.ON, seen=lambda x, y: np.where(x < 12.1, 200 + x / 2, np.nan), land=206.0)
++        self.assertTrue(q["p"].kept[1:].all())
++        q, _ = self.solved(self.ON, seen=lambda x, y: np.where(x < 14, 200 + np.minimum(x, 12) / 2, np.nan), land=202.0)
++        self.assertFalse(q["p"].kept[:-1].any())
++        q, _ = self.solved(self.ON, seen=none, held=lambda x, y: np.where(x < 0.1, 200.0, np.nan), ends={(12.0, 0.0): 206.0}, land=202.0)
++        self.assertFalse(q["p"].kept[:-1].any())
++        self.assertAlmostEqual(q["p"].z[0], 206, delta=0.2)
++
++    def test_a_ladder_is_no_evidence_and_not_drawn(self):
++        # 1.6 m of steps between the foot and the top of a 9 m wall; what joins it at the foot stays there.
++        foot = {"highway": "footway"}
++        ways = [("s", {"highway": "steps"}, [(0, 0), (3, 0)]), ("p", foot, [(3, 0), (7, 0)]), ("up", {"highway": "steps"}, [(7, 0), (8.6, 0)]), ("top", foot, [(8.6, 0), (30, 0)])]
++        q, drawn = self.solved(ways, seen=lambda x, y: np.where(x < 7.1, 200 + np.minimum(x, 3) / 2, np.where(x > 8.5, 210.5, np.nan)), land=lambda x, y: np.where(x > 8.5, 210.5, 200.0))
++        self.assertAlmostEqual(q["s"].z[-1], 201.5, delta=0.2)
++        self.assertLess(q["p"].z.max(), 201.7)
++        self.assertEqual([v.id for v, *_ in drawn], ["s", "p"])
++
++    def test_a_flight_with_a_wall_in_it_is_not_drawn(self):
++        q, drawn = self.solved([("s", UP, [(0, 0), (12, 0)])], held=lambda x, y: np.where(x < 6.1, 200.0, 206.0))
++        self.assertEqual(drawn, [])
++
++    def test_a_flight_between_two_known_ends_is_as_steep_as_they_say(self):
++        # 4 m of steps up 3.4 m: the ends stay where they are, and no end of it is a wall.
++        q, _ = self.solved([("s", {"highway": "steps"}, [(0, 0), (4, 0)])], held=lambda x, y: np.where(x < 0.1, 200.0, np.where(x > 3.9, 203.4, np.nan)))
++        self.assertAlmostEqual(q["s"].z[0], 200, delta=0.1)
++        self.assertAlmostEqual(q["s"].z[-1], 203.4, delta=0.1)
++        self.assertLess(np.diff(q["s"].z).max(), 0.6)
++
++    def test_paths_are_of_the_net_for_twelve_metres_on_foot_from_way_to_way(self):
++        from terrain3 import stairs as S
++        foot = {"highway": "footway"}
++        ways = [("s", UP, [(0, 0), (12, 0)]), ("a", foot, [(12, 0), (17, 0)]), ("b", foot, [(17, 0), (17, 40)]), ("far", foot, [(17, 40), (60, 40)])]
++        q = {p.id: p for p in S.pieces([{"id": i, "tags": t, "pts": np.array(p, float)} for i, t, p in ways])}
++        self.assertEqual(sorted(q), ["a", "b", "s"])
++        self.assertAlmostEqual(q["a"].line.length + q["b"].line.length, 12)
++        self.assertEqual((q["a"].on, q["b"].on), ((False, False), (False, True)))
++
++    def test_a_flight_the_land_has_already_is_left_to_it(self):
++        _, drawn = self.solved([("s", {**UP, "step_count": "3"}, [(0, 0), (12, 0)])], seen=lambda x, y: np.full(len(x), BELOW))
++        self.assertEqual(drawn, [])
++
++    def test_the_path_it_joins_goes_with_it_until_the_land_has_its_height(self):
++        ways = [("s", UP, [(0, 0), (12, 0)]), ("p", {"highway": "footway"}, [(12, 0), (60, 0)])]
++        _, drawn = self.solved(ways, seen=lambda x, y: np.where(x < 16, 200 + np.minimum(x, 12) / 2, BELOW + np.clip(6 - (x - 16) * 1.5, 0, 6)), land=BELOW)
++        part = [(q.s[a], q.s[b]) for q, a, b in drawn if q.id == "p"]
++        self.assertEqual(len(part), 1)
++        self.assertEqual(part[0][0], 0.0)
++        self.assertLessEqual(part[0][1], 12.0)
++
++    def test_a_path_over_the_edge_of_a_wall_leaves_the_foot_as_it_is(self):
++        # Mapped past the edge: even LiDAR 6 m down from 4 m on.
++        ways = [("s", UP, [(0, 0), (12, 0)]), ("p", {"highway": "footway"}, [(12, 0), (60, 0)])]
++        _, drawn = self.solved(ways, seen=lambda x, y: np.where(x < 16, 200 + np.minimum(x, 12) / 2, BELOW), land=BELOW)
++        self.assertLessEqual(max([q.s[b] for q, a, b in drawn if q.id == "p"], default=0), 4.5)
++
++    def test_what_is_not_in_the_open_is_not_of_the_net(self):
++        from terrain3.stairs import open_
++        self.assertTrue(open_(UP))
++        for t in ({"level": "-1;0"}, {"tunnel": "yes"}, {"covered": "yes"}, {"bridge": "yes"}, {"indoor": "yes"}, {"conveying": "yes"}, {"location": "underground"}, {"area": "yes"}):
++            self.assertFalse(open_({**UP, **t}), t)
++
++    def test_a_count_that_cannot_be_is_not_believed(self):
++        from terrain3.stairs import climb
++        self.assertAlmostEqual(climb(UP, 12)[0], 38 * 0.16)
++        self.assertLess(climb({**UP, "step_count": "200"}, 12)[0], 12)
++        self.assertAlmostEqual(climb({"highway": "steps"}, 12)[0], 0)
++
++
++class Read(unittest.TestCase):
++    """What a flight's heights are read from."""
++
++    def lidar(self, z):
++        return mock.patch.object(fill.C, "Lidar", lambda *a, hide=None: SimpleNamespace(at=lambda xy, *a: np.zeros(len(xy)) if a else z(xy[:, 0]), range=0))
++
++    def heights(self, kind="road", top=206.0, dark=shapely.Polygon(), under=shapely.Polygon(), z=lambda x: 200 + (x - 1) / 2, platform=-1, walks=()):
++        """Of a flight from x = 1 to 13 that ends on a surface at `top`, with LiDAR `z`."""
++        bed, way = shapely.box(12.5, -2, 14, 2), {"id": "OSM/s", "tags": UP, "pts": np.array([[1.0, 0, 0], [13, 0, 0]])}
++        w = SimpleNamespace(unseen=dark, dark=under, ground=[(SimpleNamespace(kind=kind), bed)], decks=[], aloft=shapely.Polygon(), window=shapely.box(0, -2, 14, 2), data={"ways": [way], "lines": [], "lidar": None},
++                            r=SimpleNamespace(walks=walks, platforms=[], ledger={}))
++        with self.lidar(z), mock.patch.object(fill, "floor_at", lambda w, xy: np.where(xy[:, 0] > 12.4, top, 199.0)), mock.patch.object(fill, "on_platform", lambda w, xy: np.where(xy[:, 0] > 12.4, platform, -1)):
++            ((shape, _, s, z, _),), _ = fill.mapped_flights(w, (), shapely.LineString())
++        self.assertLess(shape.intersection(bed).area, 0.01)
++        return s, z
++
++    def test_a_street_holds_it_and_a_railway_does_not(self):
++        self.assertAlmostEqual(self.heights("road", 207.0)[1][-1], 207, delta=0.1)
++        self.assertAlmostEqual(self.heights("rail", 207.0)[1][-1], 206, delta=0.3)
++
++    def test_a_platform_holds_it(self):
++        self.assertAlmostEqual(self.heights("rail", 207.0, platform=0)[1][-1], 207, delta=0.1)
++
++    def test_what_lidar_has_of_a_street_is_not_read(self):
++        # (A bus on it.)
++        self.assertAlmostEqual(self.heights("road", 206.0, z=lambda x: np.where(x > 12.4, 209.0, 200 + (x - 1) / 2))[1][-1], 206, delta=0.05)
++
++    def test_nor_what_it_has_of_a_railway(self):
++        # (A train on it.)
++        self.assertAlmostEqual(self.heights("rail", 206.0, z=lambda x: np.where(x > 12.4, 209.0, 200 + (x - 1) / 2))[1][-1], 206, delta=0.3)
++
++    def test_a_streets_lane_is_left_to_the_land_where_that_is_as_high(self):
++        lane = shapely.box(-1, -9, 2, 9)
++        for low, free in ((0.0, True), (1.0, False)):
++            q = [{"id": "s", "tags": UP, "pts": np.array([[0, 0, 0], [12, 0, 0]], float)}]
++            w = SimpleNamespace(unseen=shapely.Polygon(), dark=shapely.Polygon(), ground=[], decks=[], aloft=shapely.Polygon(), window=shapely.box(-20, -20, 40, 20), data={"ways": q, "lines": [], "lidar": {"x0": -30, "y0": -30, "z": np.fromfunction(lambda y, x: 200 + np.clip(x - 30, 0, 12) / 2, (61, 91))}}, r=SimpleNamespace(walks=[], platforms=[], ledger={}))
++            with mock.patch.object(fill, "floor_at", lambda w, xy: np.where(xy[:, 0] < 4, 200 + np.clip(xy[:, 0], 0, 12) / 2 - low, 207.0)), mock.patch.object(fill, "on_platform", lambda w, xy: np.full(len(xy), -1)):
++                ((shape, *_),), _ = fill.mapped_flights(w, (), shapely.LineString(), lane)
++            self.assertEqual(shape.intersection(lane).area < 0.01, free)
++
++    def test_the_subway_it_leads_to_holds_it(self):
++        walk = SimpleNamespace(steps=True, line=shapely.LineString([(1, 0), (-6, 0)]), z=[198.0, 198.0])
++        self.assertAlmostEqual(self.heights(walks=[walk])[1][0], 198, delta=0.4)
++
++    def test_a_path_takes_the_kerb_beside_it_but_not_one_past_a_wall(self):
++        for wall, far in ((1.0, 205.4), (0.5, 206.0)):  # (the kerb's own line, or one before it)
++            way, on = {"id": "OSM/s", "tags": UP, "pts": np.array([[1.0, 0, 0], [13, 0, 0]])}, {"id": "OSM/p", "tags": {"highway": "footway"}, "pts": np.array([[13.0, 0, 0], [40, 0, 0]])}
++            kerb = {"sort": "2", "id": "edge/k", "kind": "transport edge", "level": 0, "pts": T.line(13, 1, 40, 1, 205.4, step=1.0)}
++            w = SimpleNamespace(unseen=shapely.Polygon(), dark=shapely.Polygon(), ground=[], decks=[], aloft=shapely.Polygon(), window=shapely.box(0, -3, 40, 3), data={"ways": [way, on], "lines": [kerb], "lidar": None},
++                                r=SimpleNamespace(walks=[], platforms=[], ledger={}))
++            with self.lidar(lambda x: 200 + np.clip(x - 1, 0, 12) / 2), mock.patch.object(fill, "floor_at", lambda w, xy: np.full(len(xy), far - 0.5)), mock.patch.object(fill, "on_platform", lambda w, xy: np.full(len(xy), -1)):
++                parts, _ = fill.mapped_flights(w, (), shapely.LineString([(12, wall), (40, wall)]))
++            z = [np.interp(8, s, z) for _, l, s, z, _ in parts if l.coords[0][0] > 12]
++            self.assertEqual(len(z), 1)
++            self.assertAlmostEqual(z[0], far, delta=0.15, msg=wall)
++
++    def test_lidar_is_not_read_under_a_roof(self):
++        # A roof 5 m up over all but its foot: LiDAR has the roof.
++        s, z = self.heights(dark=shapely.box(4, -2, 14, 2), z=lambda x: np.where(x > 4, 211.0, 200 + (x - 1) / 2))
++        self.assertAlmostEqual(np.interp(6, s, z), 203, delta=0.4)
++        self.assertAlmostEqual(z[-1], 206, delta=0.1)
++        s, z = self.heights(under=shapely.box(4, -2, 14, 2), z=lambda x: np.where(x > 4, 211.0, 200 + (x - 1) / 2))
++        self.assertAlmostEqual(np.interp(6, s, z), 203, delta=0.4)
++
++    def test_what_lidar_has_under_a_deck_or_a_roof_is_hidden_from_what_is_beside_it(self):
++        deck, roof, seen = shapely.box(0, 5, 14, 9), shapely.box(0, -9, 14, -5), []
++        w = SimpleNamespace(unseen=roof, dark=shapely.Polygon(), ground=[], decks=[(SimpleNamespace(at=lambda p: np.full(len(p), 207.0)), deck)], aloft=shapely.Polygon(), window=shapely.box(0, -2, 14, 2),
++                            data={"ways": [], "lines": [], "lidar": None}, r=SimpleNamespace(walks=[], platforms=[], ledger={}))
++        with mock.patch.object(fill.C, "Lidar", lambda *a, hide=None: seen.append(hide)):
++            fill.mapped_flights(w, (), shapely.LineString())
++        self.assertTrue(seen[0].covers(deck) and seen[0].covers(roof))
++        with mock.patch.object(fill.C, "Lidar", lambda *a, hide=None: None), mock.patch.object(fill, "grounds", lambda d, over: seen.append(over) or np.empty((0, 3))):
++            fill.mapped_flights(w, (), shapely.LineString())
++        self.assertEqual(seen[1], [deck])
++
++
++class Border(unittest.TestCase):
++    def test_a_flight_across_the_border_is_drawn_from_both_sides(self):
++        """A flight up a wall's side from (0, 0) to (12, 0), and a path on from there along a drop: with the border at x = 8, each of the two
++        windows has it, of the same height there."""
++        y, x = np.mgrid[-25:26, -10:51]
++        lidar = {"x0": -10, "y0": -25, "z": np.where((y >= 0) & (x > 0), 206.0, 200.0)}
++        wall = {"sort": "1", "id": "wall/w", "kind": "wall", "level": 0, "pts": np.array([[0, 0.5, 206.0], [11.5, 0.5, 206], [11.5, -20, 206]])}
++        foot = {"highway": "footway"}
++        ways = [{"id": i, "tags": t, "pts": np.array([[*a, 0], [*b, 0]], float)} for i, t, a, b in (("to", foot, (-10, 0), (0, 0)), ("s", UP, (0, 0), (12, 0)), ("on", foot, (12, 0), (40, 0)))]
++        z = []
++        for window in (shapely.box(-8, -20, 8, 20), shapely.box(8, -20, 40, 20)):
++            w = SimpleNamespace(unseen=shapely.Polygon(), dark=shapely.Polygon(), ground=[], decks=[], aloft=shapely.Polygon(), window=window, data={"ways": ways, "lines": [wall], "lidar": lidar}, r=SimpleNamespace(walks=[], platforms=[], ledger={}))
++            floor = lambda w, xy: np.where(shapely.intersects_xy(w.window, *xy.T), np.where(xy[:, 0] < 11.5, 200.0, 206.0), np.nan)
++            with mock.patch.object(fill, "floor_at", floor), mock.patch.object(fill, "on_platform", lambda w, xy: np.full(len(xy), -1)):
++                parts = [p for p in fill.mapped_flights(w, (), shapely.LineString())[0] if p[1].bounds[0] < 1 < 11 < p[1].bounds[2]]
++            self.assertEqual(len(parts), 1, window.bounds)
++            z.append(np.interp(8, parts[0][2], parts[0][3]))
++        self.assertAlmostEqual(z[0], z[1], delta=0.1)
++
++
++class Joined(unittest.TestCase):
++    def test_steps_over_a_wall_past_a_flights_end_start_from_it(self):
++        """A flight ends at (10, 0), 2 m down, and 2 m on a wall crosses the path: up from there, from the flight's end
++        (not from the land under it). And a flight that is solved gets no steps of this kind."""
++        line = shapely.LineString([(0, 0), (10, 0)])
++        flight = (line.buffer(1.2, cap_style="flat"), line, np.array([0.0, 10]), np.array([206.0, 202]), (False, False))
++        wall, none = shapely.LineString([(12, -9), (12, 9)]), shapely.Polygon()
++        w = SimpleNamespace(unseen=none, ground=[], decks=[], decked=none, window=shapely.box(-1, -20, 40, 20), lidar=None, found=[], lap=lambda *_: None, faces=SimpleNamespace(walls=wall),
++                            data={"ways": [{"id": "p", "tags": {"highway": "footway"}, "pts": np.array([[0, 0, 0], [30, 0, 0]], float)},
++                                     {"id": "s", "tags": {"highway": "steps"}, "pts": np.array([[0, 5, 0], [30, 5, 0]], float)}]}, r=SimpleNamespace(profiles=[], walks=[], unwalked=[], ledger={}))
++        with mock.patch.object(fill, "mapped_flights", lambda *_: ([flight], {"s"})), mock.patch.object(fill.F, "subways", lambda *_: ([], [])), mock.patch.object(fill, "floor_at", lambda w, xy: np.select([xy[:, 0] < 10.1, xy[:, 0] < 12], [199.0, 202.0], 204.5)):
++            fill.afoot(w)
++        (_, on, s, z, *_), = w.flights[1:]
++        self.assertAlmostEqual(np.interp(10 - on.coords[0][0], s, z), 202, delta=0.05)
++        self.assertGreater(z[-1], 204.4)
++
++
++class Bridge(unittest.TestCase):
++    """A flight from (1, 0) to a path that goes on over a bridge, whose carriageway is a deck beside it."""
++
++    def parts(self, aloft, plan=shapely.box(12, 3, 40, 9)):
++        deck = [(SimpleNamespace(at=lambda p, z=z: np.full(len(p), z)), plan) for z in (206.0, 203.0)]
++        ways = [{"id": f"OSM/{i}", "tags": t, "pts": np.array([[*a, 0], [*b, 0]], float)} for i, t, a, b in (("s", UP, (1, 0), (13, 0)), ("p", {"highway": "footway", "bridge": "yes"}, (13, 0), (39, 0)))]
++        w = SimpleNamespace(unseen=aloft, dark=shapely.Polygon(), ground=[], decks=deck, aloft=aloft, window=shapely.box(0, -20, 60, 20), data={"ways": ways, "lines": [], "lidar": None},
++                            r=SimpleNamespace(walks=[], platforms=[], ledger={"OSM/p": "lies on the land; no profile of its own"}))
++        with mock.patch.object(fill.C, "Lidar", lambda *a, hide=None: SimpleNamespace(at=lambda xy, *a: np.zeros(len(xy)) if a else np.where(xy[:, 0] < 1.1, 200.0, np.nan), range=0)), \
++                mock.patch.object(fill, "floor_at", lambda w, xy: np.full(len(xy), 200.0)), mock.patch.object(fill, "on_platform", lambda w, xy: np.full(len(xy), -1)):
++            return fill.mapped_flights(w, (), shapely.LineString())[0]
++
++    def test_the_flight_goes_up_to_the_bridge_and_the_path_is_as_high_as_its_deck(self):
++        (_, _, _, a, free), (shape, _, _, b, _) = self.parts(shapely.box(12, -2, 40, 9))
++        self.assertEqual(free, (True, False))  # (where another goes on from it, it does not run out)
++        self.assertAlmostEqual(a[-1], 206, delta=0.1)  # (the upper of two decks)
++        self.assertTrue((np.abs(b - 206) < 0.1).all())
++        self.assertAlmostEqual(shape.length, 2 * (26 + 2.4), delta=1.2)
++
++    def test_the_flight_is_up_at_the_decks_edge_and_ends_there(self):
++        deck = shapely.box(9, -3, 40, 3)
++        (shape, _, s, z, _), *_ = self.parts(deck, deck)
++        self.assertAlmostEqual(np.interp(8, s, z), 206, delta=0.35)
++        self.assertLess(np.interp(3, s, z), 204)
++        self.assertLess(shape.intersection(deck).area, 0.01)
++
++    def test_not_where_the_survey_has_no_bridge(self):
++        self.assertEqual([v for v in self.parts(shapely.Polygon()) if v[3].max() > 206.5 or v[1].bounds[0] > 12], [])
++
++
++class Outline(unittest.TestCase):
++    def test_it_stops_at_a_wall_beside_it(self):
++        from terrain3.stairs import outline
++        g = outline(shapely.LineString([(0, 0), (10, 0)]), 1.2, shapely.LineString([(-5, 0.8), (15, 0.8)]), 0.6)
++        self.assertAlmostEqual(g.bounds[3], 0.8, delta=0.02)
++        self.assertAlmostEqual(g.bounds[1], -1.2, delta=0.02)
++
++    def test_a_wall_nearer_than_the_least_width_is_its_side_too(self):
++        from terrain3.stairs import outline
++        g = outline(shapely.LineString([(0, 0), (10, 0)]), 1.2, shapely.LineString([(-5, 0.3), (15, 0.3)]), 0.5)
++        self.assertAlmostEqual(g.bounds[3], 0.5, delta=0.02)
++        self.assertAlmostEqual(g.bounds[1], -1.2, delta=0.02)
++
++    def test_a_wall_beside_it_is_its_side_whichever_way_it_runs(self):
++        from terrain3.stairs import HALF, LEAST, outline
++        for turn in range(1, 90, 7):
++            line, wall = (shapely.affinity.rotate(shapely.LineString(p), turn, origin=(0, 0)) for p in ([(3, 1), (17, 1)], [(-9, 1.7), (40, 1.7)]))
++            far = shapely.affinity.rotate(outline(line, HALF, wall, LEAST), -turn, origin=(0, 0))
++            self.assertAlmostEqual(far.bounds[3], 1.7, delta=0.02, msg=turn)
++
++    def test_between_two_walls_it_is_wide_enough_to_walk(self):
++        from terrain3.stairs import HALF, LEAST, outline
++        g = outline(shapely.LineString([(0, 0), (10, 0)]), HALF, shapely.MultiLineString([[(-5, v), (15, v)] for v in (-0.2, 0.2)]), LEAST)
++        self.assertGreaterEqual(g.bounds[3], 0.45)
++
++    def test_two_that_overlap_share_it_half_and_half(self):
++        from terrain3.stairs import outline, shared
++        lines = [shapely.LineString([(0, 0), (10, 0)]), shapely.LineString([(0, 1.6), (10, 1.6)])]
++        a, b = shared([outline(l, 1.2, shapely.LineString(), 0.5) for l in lines], lines)
++        self.assertLess(a.intersection(b).area, 0.05)
++        self.assertAlmostEqual(a.bounds[3], 0.8, delta=0.1)
++        self.assertAlmostEqual(b.bounds[1], 0.8, delta=0.1)
++        self.assertAlmostEqual(shapely.union(a, b).area, 10 * 4 + 2, delta=0.5)
++
++    def test_a_flight_that_turns_back_beside_itself_is_two(self):
++        from terrain3.stairs import Piece, turned
++        for gap, n in ((1.8, 2), (2.6, 1)):
++            q = Piece({"id": "s", "tags": UP}, shapely.LineString([(0, 0), (6, 0), (6, gap), (0, gap)]), True, 12 + gap)
++            q.z = 200 + q.s / 2
++            arms = turned(q, 0, len(q.s) - 1, 1.2)
++            self.assertEqual(len(arms), n, gap)
++            self.assertEqual((arms[0][0], arms[-1][1]), (0, len(q.s) - 1))
++        q.z = np.full(len(q.s), 200.0)
++        self.assertEqual(len(turned(q, 0, len(q.s) - 1, 1.6)), 1)
++
++    def test_a_wall_across_it_does_not_cut_it(self):
++        from terrain3.stairs import outline
++        line = shapely.LineString([(0, 0), (10, 0)])
++        g = outline(line, 1.2, shapely.LineString([(5, -3), (5, 3)]), 0.6)
++        self.assertTrue(g.buffer(0.01).covers(line.buffer(1.1, cap_style="flat")))
++
++    def test_round_a_bend_it_has_no_step_and_beside_itself_it_has(self):
++        from terrain3.stairs import across
++        bend = shapely.LineString([(0, 0), (5, 0), (5, 5)])
++        # (Inside the bend, either side of the line half way between its two stretches.)
++        a, b = across(bend, [0, 10], [200, 202.0], [(4.2, 0.799), (4.2, 0.801)])
++        self.assertAlmostEqual(a, b, delta=0.01)
++        turn = shapely.LineString([(0, 0), (8, 0), (8, 1.5), (0, 1.5)])
++        low, high = across(turn, [0, 17.5], [200, 208.75], [(1, 0.3), (1, 1.2)])
++        self.assertAlmostEqual(low, 200.5, delta=0.05)
++        self.assertAlmostEqual(high, 208.25, delta=0.05)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,86 @@
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index c1818c0e9..23734ae59 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -11,7 +11,7 @@ from .corridors import APART
+ from .evidence import on_axis, refused, status
+ from .faces import LINES as FACE_LINES, NEAR, STEP, plane
+ from .ground import MEET, STEEP, Land
+-from .plan import CLEARANCE, SPARE, ahead, assumed, lie, on_platform, polygons_of, spans
++from .plan import CLEARANCE, SPARE, ahead, areal, assumed, lie, on_platform, polygons_of, spans
+ from .solid import CRUST, HAIR, LANES, WELD, cells, compile_, welded
+ from .sources import NO_EDGE
+ from .verdict import BLOCK, GROSSED, SPIKE
+@@ -745,7 +745,7 @@ def outlines(w):
+     looks = {k: areas.union(k, 0).intersection(window) for k in ("road", "pavement", "cycleway", "median", "rail", "green")}
+     top_road = areas.union("carriageway", 1)
+     top_paving = shapely.union_all([areas.union("pavement", k) for k in (1, 2, 3)]).difference(top_road)
+-    lines = [p.boundary for _, p in ground + decks + covered + beside + own + w.slabs] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
++    lines = [areal(p).boundary for _, p in ground + decks + covered + beside + own + w.slabs] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
+     wells = F.wells(data).intersection(window)
+     lines += [p.shape.boundary for p in r.platforms + r.walks] + ([wells.boundary] if not wells.is_empty else [])
+     lines += [l for p in r.walks for l in F.brinks(p, lambda xy: floor_at(w, xy) - CRUST)]
+@@ -756,7 +756,7 @@ def outlines(w):
+     piers = [p for p in piers if not p.intersects(lanes)]
+     lines += [p.boundary for p in piers]
+     # (Where a deck is open over what is below it and where it is solid: E1.)
+-    lines += [h.intersection(window).boundary for _, _, h in underneath if not h.intersection(window).is_empty]
++    lines += [h.boundary for h in (areal(h.intersection(window)) for _, _, h in underneath) if not h.is_empty]
+     r.piers = piers
+     levels = {**{s.name: 1 for s in r.surfaces.values()}, **layers(decks), **{s.name: 1 for s, _ in w.slabs}}
+     r.levels = levels  # (read only, as r.faces)
+diff --git a/pipeline/terrain3/plan.py b/pipeline/terrain3/plan.py
+index 4eab65fe3..b26ae2282 100644
+--- a/pipeline/terrain3/plan.py
++++ b/pipeline/terrain3/plan.py
+@@ -338,6 +338,12 @@ def polygons_of(g):
+     return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-4]
+ 
+ 
++def areal(g):
++    """A shape's area without the lines and points that come with it where it only touches what it is
++    cut by, as the window's edge: with one of those shapely gives it no boundary at all."""
++    return shapely.union_all(polygons_of(g)) if g.geom_type == "GeometryCollection" else g
++
++
+ def over_under(both, ours, theirs):
+     """What two routes' ground share (`both`), by which is over which there: [(side, shape)],
+     side 1 where ours is over theirs by more than APART, -1 where theirs is over ours, 0 where
+@@ -738,10 +744,10 @@ def surfaces(w):
+                     told = edge_heights(w.data["lines"], p)
+                     if not len(told) or np.abs(told[:, 2] - s.at(told[:, :2])).max() >= SAME:
+                         joint.remove(p)
+-            decks[n] = (s, shapely.union_all([shape, *joint], grid_size=0.01).intersection(window))
++            decks[n] = (s, areal(shapely.union_all([shape, *joint], grid_size=0.01).intersection(window)))
+         joint = slots(*decks[n], ground)
+         if joint:
+-            decks[n] = (s, shapely.union_all([decks[n][1], *joint], grid_size=0.01).intersection(window))
++            decks[n] = (s, areal(shapely.union_all([decks[n][1], *joint], grid_size=0.01).intersection(window)))
+     r.platforms, r.unwalked = F.platforms(w.data, r.profiles, w.lidar, window, w.unseen)
+     w.raised = shapely.STRtree([p.shape for p in r.platforms])
+     w.vague = shapely.union_all([p for i in here for p in spans(found[i], ("covered", "deck"))]).buffer(MODES["road"]["sheet"])
+diff --git a/pipeline/test_terrain3_stages.py b/pipeline/test_terrain3_stages.py
+index 79cbd4f47..4425ad630 100644
+--- a/pipeline/test_terrain3_stages.py
++++ b/pipeline/test_terrain3_stages.py
+@@ -78,6 +78,20 @@ class Stages(unittest.TestCase):
+                 self.assertEqual(told(B.shell(w, w.out)), told(r))
+                 self.assertEqual(list(r.ms), ["evidence", "plan", "transport", "land", "surfaces"])
+ 
++    def test_a_deck_with_a_line_along_the_windows_edge_is_cut_out_all_the_same(self):
++        """Cut by the window, an outline may come with a line or a point where it only touches it. Shapely
++        has no boundary for such a shape, and the deck's rim followed the plan's 2.5 m grid instead."""
++        w = staged(T.cambered_deck()[0], WIDE)
++        drawn = lambda: [round(l.length, 3) for l in w.lines if l is not None]
++        whole, stray = drawn(), shapely.LineString([(100, 1), (100, 3)])
++        with_it = lambda g: shapely.GeometryCollection([*shapely.get_parts(g), stray])
++        self.assertTrue(w.decks and all(h.area > 10 for _, _, h in w.underneath))
++        self.assertIsNone(with_it(w.decks[0][1]).boundary)
++        w.decks = [(s, with_it(p)) for s, p in w.decks]
++        w.underneath = [(s, solid, with_it(h)) for s, solid, h in w.underneath]
++        B.outlines(w)
++        self.assertEqual(drawn(), whole)
++
+     def test_transport_only_stops_after_the_third(self):
+         r = B.solve_window(T.crossing(), T.BOX, T.quiet, transport_only=True)
+         self.assertEqual((hasattr(r, "surfaces"), r.status), (False, {}))

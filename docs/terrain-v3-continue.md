@@ -4,7 +4,7 @@ Notes for whoever picks this up on another machine, written on 22 December 2026,
 
 ## Where it stands
 
-The solver works tile by tile and is judged on 161 tuning tiles all over the city. Every one of them solves. 36 have no fault. The rest have 93 fault clusters on tracks, 246 on streets and 855 on footpaths (29 December, dab490ef6), so the owner's bar of none on tracks and streets isn't met. Neighbouring tiles don't yet meet exactly.
+The solver works tile by tile and is judged on 161 tuning tiles all over the city. Every one of them solves. 36 have no fault. The rest have 93 fault clusters on tracks, 246 on streets and 855 on footpaths (29 December, dab490ef6), so the owner's bar of none on tracks and streets isn't met. Work is paused after round 9, whose patches are kept [beside its notes](terrain-v3-handoff/2026-12-29/round-9.md) and aren't on the branch. Neighbouring tiles don't yet meet exactly.
 
 It is still an experiment beside V2. No published map lists a solved tile, so the game's default is unchanged. There has been no city build and no deployment, and there is no pull request.
 

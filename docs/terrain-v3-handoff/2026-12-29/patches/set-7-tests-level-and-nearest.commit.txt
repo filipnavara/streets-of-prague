@@ -1,0 +1,5 @@
+Terrain V3 tests: a level street, and the nearest of two
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+

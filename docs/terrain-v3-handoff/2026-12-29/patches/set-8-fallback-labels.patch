@@ -1,0 +1,246 @@
+diff --git a/pipeline/terrain3/corridors.py b/pipeline/terrain3/corridors.py
+index ee93a481f..9dcfeea4f 100644
+--- a/pipeline/terrain3/corridors.py
++++ b/pipeline/terrain3/corridors.py
+@@ -81,7 +81,10 @@ ASTRAY = 11.0    # m: running track up to this far from a parallel axis may be t
+ SHORT = 5.0      # m: less of a track than this off its axis is where the map and the axis part ways
+ PARALLEL = 5.0   # degrees: the most a witness axis may turn from the track it tells of
+ UNDER = "a stretch under a roof no height of its own tells"
++TURN = 1 / 500     # of a track's gradient, per m: the sharpest vertical curve a tram is laid on
++PAIRED = 4.5       # m: two tracks no further apart than this lie on one bed (3 to 4 m, axis to axis)
+ STEEP = 0.09       # no track climbs steeper than this between two of its heights
++TELLS = 0.3        # m: a track's height is told where nothing it could do puts it further off than this
+ SERVICE_BORE = "service track in a tunnel, left undrawn like a covered yard"
+ SEALED = "a tunnel with no portal in the window, which nothing here gives a height (a long-structure job)"
+ SERVICE_HALL = "service track in a depot hall or a covered yard"
+@@ -117,6 +120,7 @@ class Corridor:
+     traced: np.ndarray = None                     # where `rough` is from trace.py, per metre
+     blank: np.ndarray = None                      # where LiDAR can't see it: under a deck
+     on: np.ndarray = None                         # ... and evidence lies on it
++    held: np.ndarray = None                       # ... and its known heights on both sides tell it (`reaches`)
+     cuts: tuple = ()                              # its ends that were one street with the next part
+     part: str = ""                                # "ground" or "structure", once cut in two
+     bridges: list = field(default_factory=list)   # mapped bridges [(from, to, layer)]
+@@ -197,6 +201,43 @@ def stretches(c):
+     return out
+ 
+ 
++def reaches(length):
++    """Whether a track's height is told all along a stretch `length` m long by its heights at both
++    ends and beyond them: of all the ways from one end to the other, as high and as steep at
++    each as the track is, that turn no sharper than TURN, none lies further than
++    TURN * length ** 2 / 16
++    from the one that bends least (full turn one way for a quarter of it, the other way for half)."""
++    return TURN * length ** 2 / 16 <= TELLS
++
++
++def lone(c, own):
++    """The stations of a surveyed track no heights of its own (`own`: its vertices with heights, as
++    `Corridor.seen` has them) tell: further than VERTEX from every one, and not between two that
++    are near enough to tell what is between them (`reaches`)."""
++    at = np.unique([o[0] for o in own])
++    if not len(at):
++        return np.ones(len(c.s), bool)
++    out = np.abs(c.s[:, None] - at[None]).min(1) > VERTEX
++    for a, b in zip(at[:-1], at[1:]):
++        if reaches(b - a):
++            out &= ~((c.s >= a) & (c.s <= b))
++    return out
++
++
++def beside(c, others, own):
++    """The stations of a surveyed track where another beside it (`others`, of its mode, within
++    PAIRED, on the same kind of structure and at its height) is told by heights of its own
++    (`own`: {id(corridor): its vertices with heights}): two tracks on one bed are as high there."""
++    out, xy = np.zeros(len(c.s), bool), c.at(c.s)
++    for o in others:
++        if o is c or o.mode != c.mode or not own.get(id(o)) or o.line.distance(c.line) > PAIRED:
++            continue
++        s, _, d = o.locate(xy)
++        k = np.clip(np.round(s / o.line.length * (len(o.s) - 1)).astype(int), 0, len(o.s) - 1)
++        out |= (d <= PAIRED) & (o.support[k] == c.support) & (np.abs(o.rough[k] - c.rough) < SAME) & ~lone(o, own[id(o)])[k]
++    return out
++
++
+ def runs(c, mask):
+     """The stretches of a corridor whose stations are in a mask, half a station out each way: [(from, to)]."""
+     at, half = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(int))), c.line.length / max(len(c.s) - 1, 1) / 2
+@@ -1634,7 +1675,7 @@ def observe(found, data, lidar, areas, match=None, cover=None):
+             # Running track under a roof: a fallback, or refused. (LiDAR is never read under cover.)
+             why = f"{why}: running track under a roof"
+         fell = c.status == "fallback"  # (already a fault, of trace.py's: it stays one)
+-        if not mend(c, why, up & (id(c) not in lift) | roof, own[id(c)], some, blind, cover):
++        if not mend(c, why, up & (id(c) not in lift) | roof, own[id(c)], some, blind, cover, lone(c, own[id(c)]) & ~beside(c, some, own) if why.startswith(UNDER) and c.sources[0].startswith("DI/") else None):
+             if c.aside:
+                 # (Out of the window's scope, said before it was solved (`routes`): not drawn,
+                 # and told with its metres, not refused.)
+@@ -2034,7 +2075,7 @@ def piece(c, a, b, name, seen=None):
+     carry(c, p, a)
+     p.seen = [(o[0] - a, *o[1:]) for o in (c.seen if seen is None else seen) if a <= o[0] <= b]
+     k = np.clip(np.round((p.s + a) / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)
+-    for name_ in ("on", "support", "traced", "blank", "bare"):
++    for name_ in ("on", "support", "traced", "blank", "bare", "held"):
+         v = getattr(c, name_)
+         setattr(p, name_, v[k].copy() if v is not None and len(v) == len(c.s) else None)
+     p.rough = np.interp(p.s + a, c.s, c.rough) if c.rough is not None else None
+@@ -2043,17 +2084,24 @@ def piece(c, a, b, name, seen=None):
+     return p
+ 
+ 
+-def mend(c, why, untold, own, some, blind, cover):
++def mend(c, why, untold, own, some, blind, cover, alone=None):
+     """A fallback for a corridor `observe` can't solve: solved again without what it lacks, by
+     a general rule, and told as a fault (`fall`). Whether that could be done.
+     - A surveyed axis with two heights of its own or more: where nothing else tells, they do.
+     - A deck no surveyed edge lies on, or a roof: straight between the heights it has off it.
+     - Too few heights: its ends are as high as the streets it meets there.
++    `alone`: where, of its stations, neither its own heights (`lone`) nor those of a track beside
++    it (`beside`) tell it. Under a roof (UNDER), solved on its own heights, it is told of these
++    only, or of nothing where they are SHORT or less. Nor is it told of what lies under a deck
++    between heights on both sides near enough to tell it (`Corridor.held`), as a street is not
++    there. For any other reason it is told as ever. Its heights are the same, told or not.
+     Every height it takes is one `cover` lets it read (`Cover.rough`): none is LiDAR's under a
+     roof; with none, the end, or the stretch, is unknown."""
+     k = lambda s: np.clip(np.round(np.asarray(s, float) / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)
+     # (Told of what it has no height on; of all of it where that is the reason: too few heights, or out of scope.)
+     whole = why.startswith("too few heights") or bool(c.aside)
++    held = c.held if c.held is not None and why.startswith(UNDER) else np.zeros(len(c.s), bool)
++    much = lambda gone: whole or gone.sum() * c.line.length / max(len(c.s) - 1, 1) > SHORT or not (held.any() or alone is not None)
+     if len(own) >= 2:
+         if c.unknown:
+             untold = untold | c.traced
+@@ -2062,7 +2110,9 @@ def mend(c, why, untold, own, some, blind, cover):
+         c.bare[untold] = False
+         c.seen = [o for o in c.seen if not untold[k(o[0])] and not str(o[4]).startswith("DI/")] + own
+         c.unknown = ""
+-        fall(c, f"{why}: solved on its own surveyed heights", None if whole else runs(c, untold))
++        gone = untold & ~held if alone is None else untold & ~held & alone
++        if much(gone):
++            fall(c, f"{why}: solved on its own surveyed heights", None if whole else runs(c, gone))
+         return True
+     if c.unknown:
+         return False
+@@ -2074,7 +2124,9 @@ def mend(c, why, untold, own, some, blind, cover):
+         c.rough[untold] = np.interp(c.s[untold], c.s[off], known[off])
+         c.bare[untold] = False
+         c.seen += [(float(c.s[n]), 0.0, float(c.rough[n]), 0.3, "traced") for n in np.flatnonzero(untold)[::2]]
+-        fall(c, f"{why}: straight between the heights it has off it", None if whole else runs(c, untold))
++        gone = untold & ~held
++        if much(gone):
++            fall(c, f"{why}: straight between the heights it has off it", None if whole else runs(c, gone))
+     if len(c.seen) < min(4, 1 + c.line.length / 5):
+         for e in (0.0, c.line.length):
+             p = c.at(np.array([e]))
+diff --git a/pipeline/terrain3/trace.py b/pipeline/terrain3/trace.py
+index 117fe7622..d845b45c1 100644
+--- a/pipeline/terrain3/trace.py
++++ b/pipeline/terrain3/trace.py
+@@ -10,7 +10,7 @@ says for how many metres.
+ import numpy as np
+ import shapely
+ 
+-from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, VERTEX, fall, span, way
++from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, VERTEX, fall, reaches, span, way
+ 
+ MOUTH = 5                   # m: how much sooner than mapped a tunnel may end in the open
+ KNOWN = 12                  # m past a stretch's end in which its height is known
+@@ -111,6 +111,11 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
+             continue
+         i, j = k[0], k[-1]
+         xy = c.at(c.s[i:j + 1])
++        beyond = [np.flatnonzero(c.sure & (c.s < a) & (c.s > a - KNOWN)), np.flatnonzero(c.sure & (c.s > b) & (c.s < b + KNOWN))]
++        # (Known on both sides, over long enough to say how steep it comes: more than half of KNOWN.
++        # Not where a building is over it: there the survey may have anything.)
++        tells = kind == "under" and None not in ends and min(len(q) for q in beyond) > KNOWN / 2 and reaches(c.s[beyond[1][0]] - c.s[beyond[0][-1]]) and not (
++            cover is not None and shapely.intersects_xy(cover.houses, *xy.T).any())
+         # (LiDAR, but not under the corridor's cover: NaN there.)
+         ground = cover.heights(c, xy) if cover is not None else lidar.at(xy)
+         clear = (cover.spread(c, xy) if cover is not None else lidar.at(xy, lidar.range)) < SMEARED
+@@ -183,6 +188,8 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
+         if kind == "under":
+             # (Its own edges are still read, see observe: only LiDAR is no use there.)
+             c.blank[i:j + 1] = c.support[i:j + 1] == "ground"
++            c.held = np.zeros(len(c.s), bool) if c.held is None else c.held
++            c.held[i:j + 1] = tells & c.blank[i:j + 1]
+             c.traced[i:j + 1] &= ~c.blank[i:j + 1]
+         c.on = np.zeros(len(c.s), bool) if c.on is None else c.on
+         c.on[i:j + 1] = on
+diff --git a/pipeline/test_terrain3_tracks.py b/pipeline/test_terrain3_tracks.py
+index a969b06f0..33cb7e5de 100644
+--- a/pipeline/test_terrain3_tracks.py
++++ b/pipeline/test_terrain3_tracks.py
+@@ -6,12 +6,13 @@
+ """
+ import types
+ import unittest
++from unittest import mock
+ 
+ import numpy as np
+ import shapely
+ 
+ import test_terrain3_build as T
+-from terrain3 import corridors as C, fill
++from terrain3 import corridors as C, fill, trace
+ from terrain3.build import solve_window
+ from test_terrain3_roofdeck import METRO, hollow, roof
+ 
+@@ -46,6 +47,59 @@ def corridor(y=50.0, length=200.0, support="ground", z=200.0, name="DI/1/0", mod
+ heights = lambda c, *sz: [(float(s), 0.0, float(z), 0.05, c.sources[0]) for s, z in sz]
+ 
+ 
++class Told(unittest.TestCase):
++    def test_how_far_apart_two_heights_tell_what_is_between(self):
++        self.assertTrue(C.reaches(48.9))
++        self.assertFalse(C.reaches(49.1))
++        c = corridor()
++        self.assertTrue(C.lone(c, []).all())
++        k = np.flatnonzero(C.lone(c, heights(c, (20, 200), (60, 200), (120, 200))))
++        self.assertEqual((k.min(), 70 < k[k > 10].min() <= 71, 109 <= k[(k > 60) & (k < 120)].max() < 110, 131 in k, 40 in k), (0, True, True, True, False))
++
++    def test_a_track_is_told_by_the_one_beside_it(self):
++        a, sz = corridor(), [(s, 200.0) for s in range(0, 201, 40)]
++        for o, says in ((corridor(53.5, name="DI/2/0"), True), (corridor(55, name="DI/2/0"), False), (corridor(53.5, name="DI/2/0", support="deck"), False), (corridor(53.5, name="DI/2/0", z=204), False)):
++            self.assertEqual(C.beside(a, [a, o], {id(a): [], id(o): heights(o, *sz)}).all(), says)
++            self.assertEqual(C.beside(a, [a, o], {id(a): [], id(o): heights(o, *sz)}).any(), says)
++        self.assertFalse(C.beside(a, [a], {id(a): heights(a, *sz)}).any())
++
++    def test_only_what_nothing_tells_is_a_fallback(self):
++        untold, cover = np.ones(201, bool), types.SimpleNamespace(rough=lambda c: c.rough)
++        for sz, want in (([(0, 200), (40, 200), (80, 200), (200, 200)], [(90.5, 189.5)]), ([(s, 200) for s in range(0, 201, 40)], [])):
++            c = corridor()
++            own = heights(c, *sz)
++            self.assertTrue(C.mend(c, C.UNDER, untold.copy(), own, [], [], cover, C.lone(c, own)))
++            self.assertEqual([(a, b) for a, b, _ in C.stretches(c)] if c.fell or c.status else [], want)
++            self.assertEqual(c.status, "fallback" if want else "")
++
++    def deck(self, wide, *more):
++        """A tram with no heights of its own under a street's deck `wide` across."""
++        a, b = 100 - wide / 2, 100 + wide / 2
++        ring = lambda *p: [np.array([*p, p[0]], float)]
++        ways = [{"id": "OSM/tram", "tags": {"railway": "tram"}, "nodes": [], "pts": np.array([[0.0, 50], [200, 50]])}]
++        lines = []
++        d = tracks(axis(50, np.nan), areas=[{"id": "area/top", "kind": "deck", "level": 1, "rings": ring((a, 0), (b, 0), (b, 100), (a, 100))}, *more], ways=ways, ground=np.where(np.abs(X - 100) < wide / 2, 206.0, 200.0))
++        d["lines"] = lines
++        return d
++
++    def test_a_short_deck_is_no_fallback(self):
++        for wide, want in ((12, ""), (24, ""), (80, "fallback")):
++            found, blind, *_ = T.evidence(self.deck(wide))
++            c, = [c for c in found if "DI/50/0" in c.sources]
++            self.assertEqual(c.status, want, wide)
++            with mock.patch.object(trace, "reaches", lambda length: False):
++                as_ever, = [c for c in T.evidence(self.deck(wide))[0] if "DI/50/0" in c.sources]
++            self.assertEqual(as_ever.status, "fallback", wide)
++            self.assertEqual((c.rough.tolist(), c.seen), (as_ever.rough.tolist(), as_ever.seen), wide)  # (a label moves no height)
++            self.assertLess(np.abs(c.rough[60:141] - 200).max(), 0.05, wide)
++
++    def test_a_building_over_it_is_one_still(self):
++        house = {"kind": "building", "level": 0, "id": "area/house", "rings": [np.array([[90.0, 40], [110, 40], [110, 60], [90, 60], [90, 40]])]}
++        found, *_ = T.evidence(self.deck(24, house))
++        c, = [c for c in found if "DI/50/0" in c.sources]
++        self.assertEqual(c.status, "fallback")
++
++
+ class Beneath(unittest.TestCase):
+     def siding(self, up, x=60):
+         """A mapped siding along y = 50, in the open west of x and under a viaduct's outline from

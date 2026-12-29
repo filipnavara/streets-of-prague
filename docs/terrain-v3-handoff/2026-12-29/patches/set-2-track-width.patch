@@ -1,0 +1,444 @@
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index 23734ae59..ac51443c4 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -247,7 +247,7 @@ def carried(data, decks, under, out, match=None):
+     return told
+ 
+ 
+-def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
++def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None, wider=None):
+     """The under-deck rule (owner, 23 December: E1). Under a deck (a survey surface over the
+     ground, or a mapped bridge) the ground stays at the deck, solid, unless the survey or the
+     map puts something below it at that place: a route its solved heights put lower than the
+@@ -256,7 +256,9 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+     surface the survey has for traffic on the ground under one of its upper surfaces; or, for
+     water, which the records do not have, the survey's own bridge outline (its structure: a
+     river or a valley is under it, not an embankment). Only there is the deck open, as wide as
+-    what is below and CLEARANCE beside it. Neither LiDAR
++    what is below and CLEARANCE beside it. (And where a track's deck goes on past the survey's
++    outline of it, for its wheels (`wider`: {id(surface): shape}): the survey has nothing raised
++    there, so the ground stays the ground it was.) Neither LiDAR
+     nor anything read from it is used. The route on the deck is not changed: only what is under
+     it. A route's own ways are its sources and the mapped track `match` (`corridors.matched`)
+     puts on its survey axes: a deck's own track, by any id, is never what is below it.
+@@ -268,7 +270,7 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+     open space (a bridge) and over solid ground (an embankment), in metres; [(footprint,
+     height(xy))] of the ways below with their heights; and what is told: [{way, deck, m, at,
+     why}]."""
+-    own = lambda c: ways_of(c, match)
++    own, wider = lambda c: ways_of(c, match), wider or {}
+     # (The records' ways are streets, paths and tracks: no waterways, which they do not have.)
+     ways = [w for w in data["ways"] if len(w["pts"]) > 1 and (w["tags"].get("highway") or w["tags"].get("railway"))]
+     routed = {w for p in profiles for w in own(p.c)}
+@@ -348,7 +350,7 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+                 f = below_deck(w, poly, s, profiles, seen, ground)
+                 if f is None:
+                     # (Nothing says how high it is: solid, and told.)
+-                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly)
++                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly.difference(wider[id(s)]) if id(s) in wider else poly)
+                     if piece.length > 0:
+                         unknown.append({"way": w["id"], "deck": s.name, "m": round(piece.length, 1), "at": np.round(shapely.get_coordinates(piece.centroid)[0], 1).tolist(),
+                                         "why": f"under {s.name} with nothing in the survey or the map to give its height: kept solid"})
+@@ -361,6 +363,8 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+         mine = {w for m in s.members for w in own(m.c)}
+         # (What is below one deck is below any other over it too, but the deck's own routes.)
+         hollow = shapely.union_all([g for g, p in made if p is None or not any(p is m for m in s.members)]).intersection(poly) if made else shapely.Polygon()
++        if id(s) in wider:
++            hollow = shapely.union_all([hollow, wider[id(s)].intersection(poly)])
+         out_.append((s, poly.difference(hollow), hollow))
+     # (One way under two decks over each other is told once.)
+     once = {}
+@@ -586,7 +590,8 @@ def land(w):
+     # (The open ground: as Land reads it, not within 1.5 m of what is not read, nor a wall's smear.)
+     shy = hide.buffer(1.5)
+     shapely.prepare(shy)
+-    underneath, r.underdeck, below_, r.unheighted = beneath(data, decks, r.profiles, w.out, match, surfaces=decks + ground, ground=
++    wider = {id(r.surfaces[g]): p for g, p in w.wider.items()}
++    underneath, r.underdeck, below_, r.unheighted = beneath(data, decks, r.profiles, w.out, match, surfaces=decks + ground, wider=wider, ground=
+                                                             lambda xy: np.where(shapely.intersects_xy(shy, *xy.T) | (lidar.at(xy, lidar.range) >= STEEP), np.nan, lidar.at(xy)))
+     r.beneath = underneath
+     for u in r.unheighted:
+@@ -626,7 +631,10 @@ def land(w):
+             h[up == f] = r.platforms[f].at(p[up == f])
+         edge.append(p), height.append(h)
+     built = shapely.union_all([p for _, p in decks])
+-    over = shapely.union_all([built.buffer(1.5), aloft])  # (all of them, drawn or not)
++    # (What a track's deck has past its outline for its wheels hides what is under it, and no more:
++    # beside it the ground is read as far in as the outline lets it.)
++    outlined = shapely.union_all([p.difference(wider[id(s)]) if id(s) in wider else p for s, p in decks])
++    over = shapely.union_all([outlined.buffer(1.5), built, aloft])  # (all of them, drawn or not)
+     # (The roof one stands on over an arcade or a passage, but where a street's deck is.)
+     w.slabs = [(Slab(f"slab/{k}", f, kind), q) for k, (g, f, kind) in enumerate(data.get("slabs", ())) for q in [g.difference(built).intersection(window)] if q.area > 0.05]
+     houses_ = shapely.union_all([cover.houses, roofs])
+@@ -648,7 +656,7 @@ def land(w):
+     w.regions, w.underneath, w.decked = regions, underneath, over
+     # (What one stands on over a building is no deck to a path that climbs to it.)
+     if data.get("raised"):
+-        w.decked = built.buffer(1.5).union(aloft.difference(shapely.union_all([g for g, _ in data["raised"]])))
++        w.decked = shapely.union_all([outlined.buffer(1.5), built]).union(aloft.difference(shapely.union_all([g for g, _ in data["raised"]])))
+ 
+ 
+ def floor_at(w, xy):
+diff --git a/pipeline/terrain3/plan.py b/pipeline/terrain3/plan.py
+index b26ae2282..2019d6e0d 100644
+--- a/pipeline/terrain3/plan.py
++++ b/pipeline/terrain3/plan.py
+@@ -18,6 +18,7 @@ LANE = 2.5      # m: half the width given to a ramp or a tunnel the survey has n
+ OUT_OF_LANE = (LANES, 7.0)  # m from a street's line: up to the first its own height counts, from the second on the ground's
+ EDGE = 0.05      # m: a slit no wider than two of this is no gap in a street's ground (a wall's own thickness is)
+ OFF_LINE = 1.5   # m: the most the map's line of a street is off the survey's outline of it
++MARGIN = 0.15  # m of a track's surface beside its vehicle, at the least
+ CLEARANCE = 0.5  # m beside what is under a deck that is open with it
+ BED = MODES["rail"]["sheet"] / 2  # m: railway land carries its track this far to each side of it; past that it is land
+ GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16, "walk": C.RAMP}  # the steepest allowed: the city's own extremes, not a wish (a footbridge with steps: `Corridor.grade`)
+@@ -280,6 +281,35 @@ def spans(c, want, past=0.5):
+     return [shapely.ops.substring(c.line, max(s[a] - past, 0), min(s[b - 1] + past, c.line.length)) for a, b in zip(cut[::2], cut[1::2])]
+ 
+ 
++def beside_axis(c, part, got):
++    """What a track's surface `got` leaves out of its vehicle's width along stretch `part` of its
++    axis. The survey draws a viaduct in pieces, and `share` gives a track the pieces its axis runs
++    in: one that ends beside the axis is another's, or nobody's, and a wheel has nothing under it.
++    The axis is surveyed too, so a track lies there all the same."""
++    if part.distance(got) > 0:
++        return shapely.Polygon()
++    band = part.buffer(c.need["half"] + MARGIN, cap_style="flat").difference(got)
++    return shapely.union_all([p for p in polygons_of(band) if p.area > 0.01])
++
++
++def joints(flat, high):
++    """The slots no wider than two of JOINT between a route's ground (`flat`) and its deck (`high`)."""
++    if flat.is_empty or high.is_empty:
++        return []
++    both = shapely.union_all([flat, high], grid_size=0.01)
++    shut = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
++    return [p for p in polygons_of(shut) if p.distance(high) < 0.02]
++
++
++def bridges_of(c, ways, match=None):
++    """Where the map has track `c` on a bridge: its own mapped ways that are one (`match` puts them
++    on its survey axes), as far to each side as the track may lie off them."""
++    axes = (match or {}).get("axes", {})
++    own = set(c.sources) | {w for a in c.sources for w in axes.get(a, {})}
++    return shapely.union_all([shapely.LineString(w["pts"][:, :2]).buffer(C.OFF + c.need["half"] + MARGIN, cap_style="flat")
++                              for w in ways if w["id"] in own and w["tags"].get("bridge", "no") != "no" and len(w["pts"]) > 1])
++
++
+ def off_level(c, seats):
+     """The stretches of a corridor more than APART above or below the nearest of `seats`
+     ([(corridor, line)]), as lines."""
+@@ -374,7 +404,8 @@ def plan(w):
+     """The second stage: which corridors are one surface, and what each of these has in plan.
+     Cuts w.found; sets here (the corridors near), group (of each corridor), ties, names (the
+     groups), faces, dark, bare (what the survey has no surface for), and `owned`: the plan's
+-    ground, decks, covered, beside and own, each [(group, polygon)]."""
++    ground, decks, covered, beside and own, each [(group, polygon)]; and `wider`: {group: what its
++    tracks' decks have beside the survey's outlines, with the joints that makes}."""
+     r, near, window = w.r, w.near, w.window
+     data, found, match, cover = w.data, w.found, w.match, w.cover
+     lidar, areas = w.lidar, w.areas
+@@ -552,6 +583,7 @@ def plan(w):
+         c.support[shapely.contains_xy(high[group[i]], *xy.T)] = "deck"
+         c.support[shapely.contains_xy(flat[group[i]], *xy.T)] = "ground"
+     drawn = {g: [s for s in (flat[g], high[g]) if not s.is_empty] for g in names}
++    wider, theirs = {}, shapely.union_all([areas.union("pavement", 0), areas.union("building", 0)])
+     for g in names:
+         # Where the survey draws no surface under a route, one as wide as it needs.
+         have = shapely.union_all([flat[g], high[g]]).buffer(0.05)
+@@ -577,13 +609,47 @@ def plan(w):
+                                         more = more.difference(s)
+                         into[g] = shapely.union_all([into[g], more], grid_size=0.01)
+                         bare_.append((found[i].id, kind, bare))
+-        if not flat[g].is_empty and not high[g].is_empty:
+-            # A deck and the ground it comes down onto are two outlines, and seldom quite
+-            # meet. No route has a slot across it there.
+-            both = shapely.union_all([flat[g], high[g]], grid_size=0.01)
+-            joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
+-            joint = [p for p in polygons_of(joint) if p.distance(high[g]) < 0.02]
+-            high[g] = shapely.union_all([high[g], *joint], grid_size=0.01)
++        # A deck and the ground it comes down onto are two outlines, and seldom quite meet. No
++        # route has a slot across it there.
++        slots = joints(flat[g], high[g])
++        if slots:
++            high[g] = shapely.union_all([high[g], *slots], grid_size=0.01)
++        # A track's surface is as wide as what runs on it, also where the survey's outline is not.
++        wheels = shapely.Polygon()
++        # (A tunnel's band is as wide as that already, and has its roof: at a portal askew to the track
++        # the strip takes none of it.)
++        bored = shapely.union_all([p.intersection(window).buffer(found[i].need["beside"], cap_style="flat") for i in here if group[i] == g and found[i].mode in ("rail", "tram")
++                                   for p in spans(found[i], ("covered",), 4.0 if found[i].mode == "rail" else 1.0)])
++        for i in here:
++            for kind in ("ground", "deck") if group[i] == g and found[i].mode in ("rail", "tram") else ():
++                for part in spans(found[i], (kind,)):
++                    more = beside_axis(found[i], part.intersection(window), shapely.union_all([flat[g], high[g], bored]))
++                    for o in names if not more.is_empty else ():
++                        for s in drawn[o] if o != g else ():
++                            # (Not over a neighbour's on its level: that is as good to stand on.)
++                            for side, both in over_under(more.intersection(s), lambda p: rough(g, p), lambda p: rough(o, p)) if more.intersection(s).area > 0.01 else ():
++                                if not side:
++                                    more = more.difference(both)
++                    wheels = shapely.union_all([wheels, more])
++                    # On a deck, or where the map has the track on a bridge, it is a deck, and
++                    # open below (`beneath`): no survey outline says that anything is solid there.
++                    up = more if kind == "deck" or more.is_empty else more.intersection(bridges_of(found[i], data["ways"], match))
++                    if up.area > 0.01:
++                        high[g] = shapely.union_all([high[g], up], grid_size=0.01)
++                        wider[g] = shapely.union_all([wider.get(g, shapely.Polygon()), up], grid_size=0.01)
++                        more = more.difference(up)
++                    # On the ground it takes no more than what the survey leaves open: a pavement or
++                    # a building beside the track has its own outline, and stays as it is. And a tram
++                    # lies in the street's paving: what is beside it is as good to stand on.
++                    more = more.difference(theirs) if found[i].mode == "rail" and not more.is_empty else shapely.Polygon()
++                    if more.area > 0.01:
++                        flat[g] = shapely.union_all([flat[g], more], grid_size=0.01)
++        # (A slot only the strips for the wheels make so narrow is closed too, but as a deck, open
++        # below as they are: nothing says that it is solid.)
++        slots = [p for p in joints(flat[g], high[g]) if p.area > 0.01] if not wheels.is_empty else ()
++        if slots:
++            wider[g] = shapely.union_all([wider.get(g, shapely.Polygon()), *slots], grid_size=0.01)
++            high[g] = shapely.union_all([high[g], *slots], grid_size=0.01)
+         for into, shapes in ((ground, flat), (decks, high)):
+             if not shapes[g].is_empty:
+                 into.append((g, shapes[g]))
+@@ -627,6 +693,7 @@ def plan(w):
+             if bands:
+                 into.append((g, shapely.union_all(bands).buffer(0.75, join_style="mitre").buffer(-0.75, join_style="mitre")))
+     w.found, w.here, w.group, w.ties, w.names, w.faces, w.dark, w.bare = found, here, group, ties, names, faces, dark, bare_
++    w.wider = wider
+     w.owned = {"ground": ground, "decks": decks, "covered": covered, "beside": beside, "own": own}
+     w.lap("plan")
+ 
+diff --git a/pipeline/test_terrain3_clearance.py b/pipeline/test_terrain3_clearance.py
+new file mode 100644
+index 000000000..e6e765fd9
+--- /dev/null
++++ b/pipeline/test_terrain3_clearance.py
+@@ -0,0 +1,214 @@
++"""Room for what drives there, by the ground's plan: a track's surface as wide as its vehicle, a
++level crossing's lane, one floor in a tunnel (terrain3/plan.py).
++
++Run: python -m unittest test_terrain3_clearance"""
++import unittest
++
++import numpy as np
++import shapely
++
++from terrain3 import plan
++from terrain3.build import solve_window
++from terrain3.corridors import Corridor
++from terrain3.evidence import Work, evidence
++from terrain3.oracle import Mesh
++from test_terrain3_build import BOX, judged, line, quiet
++
++ring = lambda x0, y0, x1, y1: [np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], float)]
++edge = lambda level, *p: {"sort": "1", "id": f"edge/{p}", "kind": "transport edge", "level": level, "pts": line(*p, step=2.0)}
++way = lambda id_, tags, *p: {"id": id_, "tags": tags, "pts": np.array(p, float)}
++
++
++def scene(z, **k):
++    return {"rails": [], "lines": [], "areas": [], "ways": [], "manifest": {}, "lidar": {"x0": 0, "y0": 0, "z": z}, **k}
++
++
++def grid():
++    y, x = np.mgrid[0:101, 0:101].astype(float)
++    return x, y
++
++
++def viaduct(edge_at=50.3, level=1, kinds=("rail", "bridge"), beside=200.0, bridge="yes", *more):
++    """A track along y = 50 on a deck 9 m up, whose surveyed outline ends `edge_at`: the survey has it
++    at `level`, as `kinds`. On the ground's level its first 65 m are an embankment, and past them the
++    map has a bridge and the ground beside it is `beside`."""
++    x, y = grid()
++    areas = [{"kind": k, "level": level, "rings": ring(0, 44, 100, edge_at)} for k in kinds]
++    z = np.where((level == 0) & (x < 65), 209.0, beside)
++    return scene(z, areas=areas, rails=[{"id": "DI/up", "mode": "rail", "pts": line(0, 50, 100, 50, 209)}],
++                 ways=[way("OSM/up", {"railway": "rail", "bridge": bridge, "layer": "1"}, (0 if level else 65, 50), (100, 50)), *more,
++                       *([] if level else [way("OSM/on", {"railway": "rail"}, (0, 50), (65, 50))])])
++
++
++def twin(level, far=53.2):
++    """Two tracks along y = 50 and y = 55.5 on decks of their own, 9 m up from x = 65, over a surveyed
++    kerb. Their outlines are 2.9 m apart, too far for a joint; with room for the wheels at y = 50 it is
++    1.2 m. At `level` 1 both come down onto one approach at x = 60; at 0 the survey has it all as ground."""
++    d = viaduct(50.3, level, ("rail",))
++    d["areas"].append({"kind": "rail", "level": level, "rings": ring(0, far, 100, 58)})
++    d["rails"].append({"id": "DI/two", "mode": "rail", "pts": line(0, 55.5, 100, 55.5, 209)})
++    d["ways"].append(way("OSM/two", {"railway": "rail", "bridge": "yes", "layer": "1"}, (65, 55.5), (100, 55.5)))
++    d["lines"].append(edge(0, 66, 52.4, 100, 52.4, 200.0))
++    if level:
++        d["areas"][0]["rings"], d["areas"][1]["rings"] = ring(60, 44, 100, 50.3), ring(60, far, 100, 58)
++        d["areas"].append({"kind": "rail", "level": 0, "rings": ring(0, 44, 60, 58)})
++        d["lidar"]["z"][:, :60] = 209.0
++    return d
++
++
++def planned(data):
++    w = Work(data, BOX)
++    evidence(w), plan.plan(w)
++    return w
++
++
++def standing(r, x, y):
++    """The floors at a place, from the lowest: [(height, whether something is under it)]."""
++    h = sorted(Mesh(r.mesh.t, r.mesh.owner).heights(x + 0.0013, y + 0.0017))
++    return [(round(float(z), 1), str(r.mesh.kind[q])) for z, q in h]
++
++
++class Scenes(unittest.TestCase):
++    def faults(self, data, kinds=("clearance", "support")):
++        r = solve_window(data, BOX, quiet)
++        return [str(p) for p in judged(data, r, BOX)["problems"] if p.check in kinds]
++
++    def test_a_track_has_its_deck_under_both_wheels(self):
++        self.assertEqual(self.faults(viaduct()), [])
++
++    def test_and_what_it_has_past_its_outline_is_a_deck_never_fill(self):
++        # The survey has the viaduct over the ground but as nothing with a structure (so it is solid,
++        # E1), or on the ground's level: beside its outline the pavement stays open either way.
++        path = way("OSM/path", {"highway": "footway", "covered": "yes"}, (0, 51.2), (100, 51.2))
++        for level in (1, 0):
++            for more in ((), (path,)):
++                r = solve_window(viaduct(50.3, level, ("rail",), 200.0, "yes", *more), BOX, quiet)
++                for x in (75, 85):
++                    got = standing(r, x, 51.2)
++                    self.assertEqual([k for _, k in got], ["earth", "soffit", "ballast"], (level, len(more), x))
++                    self.assertLess(np.abs(np.array([z for z, _ in got]) - (200, 207.9, 208.8)).max(), 0.15)
++                    self.assertEqual(standing(r, x, 53.0), [(200.0, "earth")], (level, len(more), x))
++
++    def test_the_joint_they_make_is_a_deck_never_fill(self):
++        for level in (0, 1):
++            r = solve_window(twin(level), BOX, quiet)
++            for x in (75, 85):
++                for y in (51.2, 52.6):
++                    got = standing(r, x, y)
++                    self.assertEqual([k for _, k in got], ["earth", "soffit", "ballast"], (level, x, y))
++                    self.assertLess(np.abs(np.array([z for z, _ in got]) - (200, 207.9, 208.8)).max(), 0.15)
++
++    def test_a_deck_of_the_surveys_needs_no_bridge_on_the_map(self):
++        w = planned(viaduct(50.3, 1, ("rail",), 200.0, "no"))
++        self.assertTrue(any(p.contains(shapely.box(70, 50.4, 90, 51.4)) for p in w.wider.values()))
++
++    def test_a_joint_the_outlines_make_is_as_it_was(self):
++        # (1 m between a deck and its approach, by the survey alone: no strip makes it.)
++        d = viaduct(56, 0, ("rail",))
++        d["areas"] = [{"kind": "rail", "level": 0, "rings": ring(0, 44, 64, 56)}, {"kind": "rail", "level": 1, "rings": ring(65, 44, 100, 56)}]
++        w = planned(d)
++        self.assertEqual(w.wider, {})
++        self.assertTrue(shapely.union_all([p for n in ("ground", "decks") for _, p in w.owned[n]]).contains(shapely.box(64.1, 46, 64.9, 54)))
++
++    def test_a_pavement_or_a_building_beside_it_stays_as_it_is(self):
++        for kind in ("pavement", "building"):
++            d = viaduct(50.3, 0, ("rail",), 208.9, "no")
++            d["areas"].append({"kind": kind, "level": 0, "rings": ring(0, 51, 100, 60)})
++            own = shapely.union_all([p for _, p in planned(d).owned["ground"]])
++            self.assertTrue(own.contains(shapely.box(10, 50, 90, 50.95)), kind)
++            self.assertLess(own.intersection(shapely.box(10, 51.05, 90, 60)).area, 0.01, kind)
++
++    def test_a_tunnels_roof_stays_at_its_portal(self):
++        # The tunnel's band runs on some metres past its mouth, till it is out in the open.
++        d = viaduct(50.3, 0, ("rail",), 208.9)
++        d["areas"][0]["rings"] = ring(45, 44, 100, 50.3)
++        d["lidar"]["z"] = np.where(grid()[0] < 49, 218.0, 208.9)
++        d["ways"] = [way("OSM/bore", {"railway": "rail", "tunnel": "yes", "layer": "-1"}, (0, 50), (45, 50)), way("OSM/up", {"railway": "rail", "layer": "0"}, (45, 50), (100, 50))]
++        r = solve_window(d, BOX, quiet)
++        for x in (30, 46, 47):
++            self.assertEqual([k for _, k in standing(r, x, 51.2)], ["ballast", "soffit", "earth"], x)
++        self.assertEqual(standing(r, 60, 51.2)[-1][1], "ballast")
++
++    def test_a_tram_on_the_ground_has_what_the_street_has(self):
++        for bridge, wide in (("no", False), ("yes", True)):
++            d = viaduct(50.3, 0, ("road",), 208.9, bridge)
++            d["rails"][0]["mode"] = "tram"
++            for v in d["ways"]:
++                v["tags"]["railway"] = "tram"
++            w = planned(d)
++            self.assertEqual([g for g, p in w.wider.items() if p.area > 1] != [], wide, bridge)
++            self.assertEqual(shapely.union_all([p for n in ("ground", "decks") for _, p in w.owned[n]]).contains(shapely.box(70, 50, 90, 51.4)), wide, bridge)
++
++    def test_a_track_on_the_ground_has_ground_under_both_wheels(self):
++        r = solve_window(viaduct(50.3, 0, ("rail",), 208.9, "no"), BOX, quiet)
++        self.assertEqual(standing(r, 80, 51.2), [(208.8, "ballast")])
++
++    def test_the_ground_beside_it_is_read_as_before(self):
++        # The land falls towards the viaduct, down to where the wheels' strip ends.
++        data = viaduct(50.3, 0, ("rail",), 200 + 0.5 * np.clip(grid()[1] - 52, 0, 4))
++        r = solve_window(data, BOX, quiet)
++        self.assertLess(standing(r, 80, 52.2)[-1][0], 200.35)
++
++    def test_it_is_there_over_a_street_below_too(self):
++        data = viaduct(50.3, 1, ("rail",))
++        data["areas"].append({"kind": "road", "level": 0, "rings": ring(0, 48, 100, 56)})
++        data["ways"].append(way("OSM/street", {"highway": "residential"}, (0, 53), (100, 53)))
++        r = solve_window(data, BOX, quiet)
++        self.assertEqual([k for _, k in standing(r, 70, 51.2)], ["asphalt", "soffit", "ballast"])
++
++    def test_a_way_under_nothing_else_is_not_told_as_solid(self):
++        # (Nothing gives the path's height; under the strip nothing is solid, so there is nothing to tell.)
++        path = way("OSM/path", {"highway": "footway", "covered": "yes"}, (75, 51.4), (85, 51.4))
++        r = solve_window(viaduct(50.3, 0, ("rail",), 200.0, "yes", path), BOX, quiet)
++        self.assertEqual(r.unheighted, [])
++
++    def test_no_lidar_is_read_under_it(self):
++        got = []
++        for under in (200.0, 205.0, 196.0):
++            data = viaduct(50.3, 0, ("rail",))
++            data["lidar"]["z"][51, 70:] = under
++            r = solve_window(data, BOX, quiet)
++            got.append([standing(r, 80, y) for y in (51.0, 51.4, 53.0, 54.0)])
++        self.assertEqual(got[1], got[0])
++        self.assertEqual(got[2], got[0])
++
++
++def corridor(pts, mode="road", z=200.0, id_="OSM/a", support="ground", fall=0.0):
++    c = Corridor(id_, mode, shapely.LineString(pts), [id_])
++    c.rough, c.support = np.full(len(c.s), z) + fall * c.s, np.full(len(c.s), support, object)
++    return c
++
++
++class Tracks(unittest.TestCase):
++    def test_as_wide_as_the_vehicle_and_no_wider(self):
++        c = corridor([(0, 0), (40, 0)], "rail")
++        more = plan.beside_axis(c, c.line, shapely.box(0, -3, 40, 0.3))
++        self.assertAlmostEqual(more.area, 40 * (c.need["half"] + plan.MARGIN - 0.3), places=3)
++        self.assertAlmostEqual(more.bounds[3], c.need["half"] + plan.MARGIN)
++        self.assertTrue(plan.beside_axis(c, c.line, shapely.box(0, -3, 40, 3)).is_empty)
++
++    def test_a_bridge_is_the_maps_and_the_tracks_own(self):
++        c = corridor([(0, 0), (40, 0)], "rail", id_="DI/1")
++        ways = [way("OSM/own", {"railway": "rail", "bridge": "viaduct"}, (10, 1), (20, 1)), way("OSM/no", {"railway": "rail", "bridge": "no"}, (20, 1), (30, 1)),
++                way("OSM/other", {"highway": "service", "bridge": "yes"}, (30, 0), (40, 0))]
++        got = plan.bridges_of(c, ways, {"axes": {"DI/1": {"OSM/own": 10.0, "OSM/no": 10.0}}})
++        self.assertEqual((got.bounds[0], got.bounds[2]), (10, 20))
++        self.assertTrue(got.contains(shapely.box(10.1, -c.need["half"], 19.9, c.need["half"])))
++        self.assertTrue(plan.bridges_of(c, ways).is_empty)
++
++    def test_not_over_a_neighbour_on_its_level(self):
++        # A street's outline begins where the track's ends: the street keeps it.
++        data = viaduct(50.3, 0, ("rail",), 209.0, "no")
++        data["areas"].append({"kind": "road", "level": 0, "rings": ring(0, 50.3, 100, 60)})
++        data["ways"].append(way("OSM/street", {"highway": "residential"}, (0, 55), (100, 55)))
++        r = solve_window(data, BOX, quiet)
++        m = Mesh(r.mesh.t, r.mesh.owner)
++        self.assertEqual({r.mesh.owner[q] for x in (30, 50, 70) for _, q in m.heights(x + 0.0013, 51.2)}, {"road/street"})
++
++    def test_not_where_no_surface_is_its_own(self):
++        c = corridor([(0, 0), (40, 0)], "rail")
++        self.assertTrue(plan.beside_axis(c, c.line, shapely.box(0, 1, 40, 3)).is_empty)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/pipeline/test_terrain3_stages.py b/pipeline/test_terrain3_stages.py
+index 4425ad630..a3a3ee790 100644
+--- a/pipeline/test_terrain3_stages.py
++++ b/pipeline/test_terrain3_stages.py
+@@ -52,7 +52,7 @@ SCENES = {"crossing": (T.crossing, T.BOX), "overpass": (T.overpass, T.BOX), "ave
+ class Stages(unittest.TestCase):
+     # What each stage sets, as its docstring says: on `w`, and on the Result so far.
+     SETS = {"evidence": ("found blind lidar areas match cover over aloft roofs unseen by_deck hide", "ledger roofs touch absent blind roofed misread traced"),
+-            "plan": ("here group ties names faces dark bare owned", "faces assumed"),
++            "plan": ("here group ties names faces dark bare owned wider", "faces assumed"),
+             "transport": ("limits", "z fit strips found rows group crossings profiles"),
+             "surfaces": ("ground decks covered beside own raised vague two paved outside", "surfaces platforms"),
+             "land": ("regions land underneath decked slabs face_tree ground_tree region_tree", "beneath underdeck unheighted"),

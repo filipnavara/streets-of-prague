@@ -1,0 +1,7 @@
+Terrain V3: a fallback is told where the height is missing, not over the whole route
+
+Labels only: no height moves.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+

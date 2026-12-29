@@ -1,0 +1,133 @@
+diff --git a/pipeline/terrain3/corridors.py b/pipeline/terrain3/corridors.py
+index 6d89792eb..14be952d3 100644
+--- a/pipeline/terrain3/corridors.py
++++ b/pipeline/terrain3/corridors.py
+@@ -580,6 +580,13 @@ def overhead(tags):
+     return roofed(tags) and not sunk(tags)
+ 
+ 
++def built(tags):
++    """Whether a mapped way is there to be gone along: not a line that is only planned, nor the
++    outline of a building the map says is the railway's (a museum, a signal box)."""
++    kind = tags.get("highway") or tags.get("railway")
++    return kind not in ("proposed", "planned") and not (tags.get("building", "no") != "no" and "highway" not in tags and kind not in ("rail", "tram"))
++
++
+ def course(w):
+     """A mapped way's points, all of them, also where the window cuts it (`build.restrict`)."""
+     return w.get("whole", w["pts"])[:, :2]
+diff --git a/pipeline/terrain3/fill.py b/pipeline/terrain3/fill.py
+index ac51443c4..6e7e6b6d4 100644
+--- a/pipeline/terrain3/fill.py
++++ b/pipeline/terrain3/fill.py
+@@ -287,7 +287,7 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None,
+             g = C.shape(w)
+             feet.append((w, g.buffer(CLEARANCE) if g is not None else shapely.LineString(w["pts"][:, :2]).buffer(C.deck_half(w["tags"]) + CLEARANCE)))
+     tree = shapely.STRtree([f for _, f in feet]) if feet else None
+-    made, floors, unknown = [], [], []
++    made, floors, lines_, unknown = [], [], [], []
+     seen = [l["pts"] for l in data["lines"] if l["level"] == 0 and l["kind"] == "transport edge" and len(l["pts"])]
+     seen = np.vstack(seen) if seen else np.empty((0, 3))
+     seen = seen[np.isfinite(seen[:, 2])]
+@@ -348,6 +348,12 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None,
+                 continue
+             if C.roofed(t) or C.below(t) or (C.layer(t) < top and not bridge(t)):
+                 f = below_deck(w, poly, s, profiles, seen, ground)
++                if not C.built(t):
++                    # (Not there: nothing is open for it. But the ground along its line, by the survey
++                    # on both sides of the deck, is as good a height where the deck is open anyway.)
++                    if f is not None:
++                        lines_.append((foot.intersection(poly), f))
++                    continue
+                 if f is None:
+                     # (Nothing says how high it is: solid, and told.)
+                     piece = shapely.LineString(w["pts"][:, :2]).intersection(poly.difference(wider[id(s)]) if id(s) in wider else poly)
+@@ -366,6 +372,8 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None,
+         if id(s) in wider:
+             hollow = shapely.union_all([hollow, wider[id(s)].intersection(poly)])
+         out_.append((s, poly.difference(hollow), hollow))
++    open_ = shapely.union_all([q for _, _, q in out_])
++    floors += [(g.intersection(open_), f) for g, f in lines_]
+     # (One way under two decks over each other is told once.)
+     once = {}
+     for u in unknown:
+diff --git a/pipeline/test_terrain3_tracks.py b/pipeline/test_terrain3_tracks.py
+new file mode 100644
+index 000000000..b6acf79e5
+--- /dev/null
++++ b/pipeline/test_terrain3_tracks.py
+@@ -0,0 +1,74 @@
++"""What tells a surveyed track's height: its own surveyed heights before LiDAR (`corridors.levelled`,
++`corridors.denied`), and where they, or the heights on both sides of a deck, tell it, no fallback
++(`lone`, `beside`, `reaches`). And what the map has that is not there (`built`). Places by hand.
++
++    .venv/bin/python -m unittest test_terrain3_tracks
++"""
++import types
++import unittest
++
++import numpy as np
++import shapely
++
++import test_terrain3_build as T
++from terrain3 import corridors as C, fill
++from terrain3.build import solve_window
++from test_terrain3_roofdeck import METRO, hollow, roof
++
++X = np.arange(0.0, 201.0)
++
++
++def axis(y, z, name=None, at=None, mode="tram"):
++    """A track along y: heights `z` (a number, or one for each of `at`) at stations `at`, every 20 m."""
++    at = np.arange(0.0, 201.0, 20) if at is None else np.asarray(at, float)
++    return {"id": f"DI/{name or y}/0", "mode": mode, "name": None, "accuracy": [], "pts": np.column_stack([at, np.full(len(at), float(y)), np.broadcast_to(np.asarray(z, float), at.shape)])}
++
++
++def tracks(*rails, ground=200.0, areas=(), ways=()):
++    z = np.tile(np.broadcast_to(np.asarray(ground, float), X.shape), (101, 1))
++    return {"manifest": {}, "rails": list(rails), "lines": [], "areas": list(areas), "ways": list(ways), "rooms": [], "lidar": {"x0": 0, "y0": 0, "z": z}}
++
++
++def seen(data, name):
++    """An axis's corridor once its evidence is in, and LiDAR's readings among it {station: height}."""
++    found, blind, *_ = T.evidence(data)
++    c, = [c for c in found if f"DI/{name}/0" in c.sources]
++    return c, {round(o[0]): o[2] for o in c.seen if o[4] == "ipr_lidar"}
++
++
++def corridor(y=50.0, length=200.0, support="ground", z=200.0, name="DI/1/0", mode="tram", at=None):
++    c = C.Corridor(name, mode, shapely.LineString([(0, y), (length, y)]), [name])
++    n = len(c.s)
++    c.rough, c.support, c.traced, c.blank, c.bare = np.full(n, float(z)), np.full(n, support, object), np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
++    return c
++
++
++heights = lambda c, *sz: [(float(s), 0.0, float(z), 0.05, c.sources[0]) for s, z in sz]
++
++
++class Built(unittest.TestCase):
++    def test_what_the_map_has_that_is_not_there(self):
++        for tags, there in (({"railway": "proposed"}, False), ({"highway": "proposed"}, False), ({"railway": "planned"}, False), ({"railway": "museum", "building": "yes"}, False),
++                            ({"railway": "rail"}, True), ({"railway": "disused"}, True), ({"railway": "tram", "building": "yes"}, True), ({"highway": "footway", "building": "yes"}, True), ({"railway": "museum", "building": "no"}, True)):
++            self.assertEqual(C.built(tags), there, tags)
++
++    def test_a_deck_is_not_open_over_a_planned_tunnel(self):
++        plain = hollow(solve_window(roof(house=False), T.BOX, T.quiet))
++        for tags, opens in ((METRO, True), ({**METRO, "railway": "proposed"}, False)):
++            r = solve_window(roof(("below", tags, [(0, 50), (100, 50)]), house=False), T.BOX, T.quiet)
++            self.assertEqual(hollow(r) - plain > 10, opens)
++            self.assertFalse([u for u in r.unheighted if not opens])
++
++    def test_but_its_line_still_tells_the_ground_where_the_deck_is_open(self):
++        way = {"id": "OSM/plan", "tags": {**METRO, "railway": "proposed"}, "nodes": [], "pts": np.array([[0.0, 50], [100, 50]])}
++        s = types.SimpleNamespace(members=[], name="deck", depth=1.0, at=lambda q: np.full(len(q), 210.0))
++        deck = shapely.box(40, 40, 60, 60)
++        for kind, m2 in (("bridge", True), ("road", False)):
++            data = {"areas": [{"kind": kind, "level": 1, "rings": [shapely.get_coordinates(deck)]}], "lines": [], "ways": [way]}
++            (_, solid, hollow), = (got := fill.beneath(data, [(s, deck)], [], shapely.box(0, 0, 100, 100), ground=lambda q: np.full(len(q), 203.0)))[0]
++            self.assertEqual((hollow.area > 390, solid.area > 390), (m2, not m2))
++            self.assertEqual([round(float(f(np.array([[50.0, 50.0]]))[0]), 1) for g, f in got[2] if g.area > 1], [203.0] if m2 else [])
++
++
++if __name__ == "__main__":
++    unittest.main()

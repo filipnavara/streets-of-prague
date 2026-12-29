@@ -1,7 +1,10 @@
 # Terrain V3: handoff, 29 December 2026
 
-Nothing on the branch is half written. A round on the remaining street and track faults was started on
-29 December from dbe93c04a; none of its results are here. On 29 December the owner accepted the four patches
+**Paused on 29 December, after round 9. Start with [the round's notes](2026-12-29/round-9.md):** what was tried on the
+remaining faults, what is ready for a last run and what the owner decided. Its patches are in `2026-12-29/patches` and
+**aren't applied**. Nothing on the branch is half written.
+
+On 29 December the owner accepted the four patches
 recommended the day before, with their named faults. They are committed on `terrain-v3-continue`, and all
 161 tuning tiles were solved again with them: that is the new baseline. What still waits for a decision, or
 isn't good enough, is in `2026-12-28/` as patches and reports. **Those patches are not applied to the branch.**
@@ -27,8 +30,8 @@ tile, 87_73, most of them in a tram hall whose axes the survey gives no height. 
 mesh in both regions (p95 0.30 and 0.19 m). Decks don't: 6.3 and 18.9 % of their area is over 0.5 m off.
 `2026-12-29/baseline.md` has the rest.
 
-**No place has been compared with Google Maps or Street View**, except 12 disputed spots, and those
-only in part. All others are unverified.
+**Few places have been compared with Google Maps or Street View**: 12 disputed spots, those
+only in part, and the ones listed in round 9's notes. All others are unverified.
 
 ## What went in from 27 to 29 December
 
@@ -92,18 +95,20 @@ from 17 to 122 m of street, of 161,740 m.
 4. **Buildings between two ground levels** (297 on 72 tiles): the best rule tried cuts half way under the
    building, but needs a limit on how far the cut runs on.
 5. **Land:** accept that the one sheet stops, and go to "linked pieces", the plan's fallback, after the walls.
-6. **Should a survey line last changed before 2023 still beat the 2023 LiDAR** on open ground? Of the
-   survey edges that would give way in the trial, 84 % are that old. Nothing changes until this is answered.
+6. **Answered on 29 December: the survey stays first**, also where a line is older than the 2023 LiDAR. Two
+   trials at half weight were dropped.
 7. **The checker's 10 m limit** when it pairs a street's two edges drops 10 of 58 clusters' pairs. Any
    change must come from the survey records alone.
 8. **Tram halls:** may the checker stop reading LiDAR there, if the track's own surveyed heights count?
 9. **The photo mesh as judge** between survey and LiDAR: kept as an option (`TERRAIN3_DISPUTED=photo`), off
    until the owner has judged specific spots.
 10. **Checker rule C** (`checker/patches-being-repaired`, 14 there, 15 in the final set) is held.
+11. **From round 9:** the named faults of the smaller set and of the staircases, LiDAR beside a deck for a siding (`set-6`), and
+    the new fallback labels (`set-8`). `set-5` narrows rule E1, which the owner ruled out: leave it out.
 
 ## Going on
 
-1. Go on with the street heights, the largest groups left (`2026-12-29/baseline.md`). Compare every change with that baseline.
+1. Finish what round 9 left, in the order of its notes. Compare every change with the baseline in `2026-12-29/baseline.md`.
 2. Add the tests found missing: the 7 m limit where `lie` calls `reached`, and the parity test never
    reaching the `nearest` argument (both from b758dd1aa); the four gaps in the wall tests. In `afoot.subways`, a
    passage between two subways that is mapped as two or more ways can still be partly cut open, depending on their order.
@@ -138,7 +143,7 @@ are kept out on purpose, as this repository is public.
 
 ## Folders
 
-- `2026-12-29`: the baseline.
+- `2026-12-29`: the baseline, and round 9 with its patches and reports.
 - `2026-12-28`: the patches above and the day's reports. Where a `-check` report disagrees with the one it
   checks, the check holds.
 - `plan`: the plan, its critique, the tile sets. **Still in force.**

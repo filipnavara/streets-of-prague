@@ -1,0 +1,139 @@
+diff --git a/pipeline/terrain3/corridors.py b/pipeline/terrain3/corridors.py
+index 14be952d3..ee93a481f 100644
+--- a/pipeline/terrain3/corridors.py
++++ b/pipeline/terrain3/corridors.py
+@@ -81,6 +81,7 @@ ASTRAY = 11.0    # m: running track up to this far from a parallel axis may be t
+ SHORT = 5.0      # m: less of a track than this off its axis is where the map and the axis part ways
+ PARALLEL = 5.0   # degrees: the most a witness axis may turn from the track it tells of
+ UNDER = "a stretch under a roof no height of its own tells"
++STEEP = 0.09       # no track climbs steeper than this between two of its heights
+ SERVICE_BORE = "service track in a tunnel, left undrawn like a covered yard"
+ SEALED = "a tunnel with no portal in the window, which nothing here gives a height (a long-structure job)"
+ SERVICE_HALL = "service track in a depot hall or a covered yard"
+@@ -2188,6 +2189,38 @@ def off_axis(w, match):
+     return out, joins
+ 
+ 
++def on_deck_beside(c, surveyed):
++    """How high, at each station of mapped track `c`, the nearest surveyed track of its mode is that
++    lies on a deck within ASTRAY beside it; NaN where none does."""
++    best, z = np.full(len(c.s), ASTRAY), np.full(len(c.s), np.nan)
++    for o in surveyed:
++        if o.mode == c.mode:
++            s, _, d = o.locate(c.at(c.s))
++            n = np.clip(np.round(s / o.line.length * (len(o.s) - 1)).astype(int), 0, len(o.s) - 1)
++            on = (d < best) & (o.support[n] == "deck")
++            best[on], z[on] = d[on], o.rough[n[on]]
++    return z
++
++
++def beneath_it(c, deck, open_, surveyed):
++    """The stations of a mapped track with no surveyed axis that lie in a surveyed deck's outline
++    (`deck`) and under it, not on it: where the surveyed tracks on that deck are higher than this
++    one could climb to, or fall to, from the open ground it comes from (`open_`: its height where
++    it is in the open and clear of every deck, or NaN). The map does not have it on a bridge there."""
++    out = np.zeros(len(c.s), bool)
++    known = np.flatnonzero(np.isfinite(open_) & ~deck)
++    if not deck.any() or not len(known):
++        return out
++    beside = on_deck_beside(c, surveyed)
++    for a, b in runs(c, deck):
++        k = np.flatnonzero((c.s >= a) & (c.s <= b))
++        high = beside[k][np.isfinite(beside[k])]
++        if len(high):
++            near = known[np.abs(c.s[known][:, None] - c.s[k][None]).min(1).argmin()]
++            out[k] = abs(np.median(high) - open_[near]) > APART + STEEP * np.abs(c.s[k] - c.s[near]).max()
++    return out
++
++
+ def unsurveyed(found, data, lidar, over, areas, match=None, cover=None):
+     """The mapped tracks no surveyed axis of their mode is on (`matched`), as corridors of their
+     own, and what became of every mapped track: (corridors, {way: ledger}, {way: (why not
+@@ -2279,10 +2312,16 @@ def unsurveyed(found, data, lidar, over, areas, match=None, cover=None):
+             xy = c.at(c.s)
+             # (On a mapped bridge it is on a deck; under a deck LiDAR can't see it, but it is on the ground.)
+             deck, hidden_ = shapely.contains_xy(raised, *xy.T), shapely.contains_xy(over, *xy.T)
++            bridged = np.zeros(len(c.s), bool)
+             for i in ids:
+                 if tags[i].get("bridge", "no") != "no":
+                     s = c.locate(next(w["pts"] for w in data["ways"] if w["id"] == i))[0]
+-                    deck |= span(c, s.min(), s.max())
++                    bridged |= span(c, s.min(), s.max())
++            # (Its own height in the open: read clear of every deck, further off than a mapped line
++            # strays. Beside one it may be on it all the same.)
++            off = shapely.distance(raised, shapely.points(xy)) if not raised.is_empty else np.full(len(xy), np.inf)
++            open_ = np.where(hidden_ | (off < ASTRAY) | (cover.spread(c, xy) >= SMEARED), np.nan, cover.heights(c, xy))
++            deck = deck & ~beneath_it(c, deck & ~bridged, open_, surveyed) | bridged
+             # (Under cover: in a tunnel, covered, in a building. LiDAR has the roof or the street there.)
+             roof = ~deck & (shapely.distance(shapely.union_all([roofed[i] for i in ids if i in roofed]), shapely.points(xy)) < 0.5
+                             if any(i in roofed for i in ids) else np.zeros(len(c.s), bool))
+diff --git a/pipeline/test_terrain3_tracks.py b/pipeline/test_terrain3_tracks.py
+index b6acf79e5..a969b06f0 100644
+--- a/pipeline/test_terrain3_tracks.py
++++ b/pipeline/test_terrain3_tracks.py
+@@ -46,6 +46,65 @@ def corridor(y=50.0, length=200.0, support="ground", z=200.0, name="DI/1/0", mod
+ heights = lambda c, *sz: [(float(s), 0.0, float(z), 0.05, c.sources[0]) for s, z in sz]
+ 
+ 
++class Beneath(unittest.TestCase):
++    def siding(self, up, x=60):
++        """A mapped siding along y = 50, in the open west of x and under a viaduct's outline from
++        there on, whose surveyed track, 4 m beside it, is `up` m over the ground."""
++        c, over = corridor(name="OSM/w1", mode="rail"), corridor(54, name="DI/9/0", mode="rail", support="deck", z=200.0 + up)
++        deck = c.s > x
++        return c, deck, np.where(deck, np.nan, 200.0), over
++
++    def test_a_siding_is_not_on_a_deck_it_could_not_climb_to(self):
++        for up, x, under in ((15, 170, True), (-15, 170, True), (4, 170, False), (9, 100, False), (15, 100, True)):
++            c, deck, open_, over = self.siding(up, x)
++            got = C.beneath_it(c, deck, open_, [over])
++            self.assertEqual((got == deck).all() if under else not got.any(), True, (up, x))
++
++    def test_with_nothing_to_go_by_it_is_as_the_outline_has_it(self):
++        c, deck, open_, over = self.siding(15, 170)
++        self.assertFalse(C.beneath_it(c, deck, np.full(201, np.nan), [over]).any())
++        self.assertFalse(C.beneath_it(c, deck, open_, []).any())
++        over.support[:] = "ground"
++        self.assertFalse(C.beneath_it(c, deck, open_, [over]).any())
++
++    def test_a_siding_along_a_viaducts_foot_stays_on_the_ground(self):
++        """Its line is 3 m outside the outline, and is drawn 1 m inside it at both ends."""
++        z = np.full((101, 201), 200.0)
++        z[44:57] = 215
++        ring = [np.array([[-10.0, 44], [210, 44], [210, 56], [-10, 56], [-10, 44]])]
++        way = {"id": "OSM/w1", "tags": {"railway": "rail", "service": "siding"}, "nodes": [], "pts": np.array([[0.0, 45], [30, 45], [34, 41], [166, 41], [170, 45], [200, 45]])}
++        data = tracks(axis(53, 215.0, mode="rail"), areas=[{"id": "area/v", "kind": "rail", "level": 1, "rings": ring}], ways=[way])
++        data["lidar"]["z"] = z
++        c, = [c for c in T.evidence(data)[0] if "OSM/w1" in c.sources]
++        along = (c.s > 45) & (c.s < 155)
++        self.assertEqual(set(c.support[along]), {"ground"})
++        self.assertLess(np.abs(c.rough[along] - 200).max(), 0.1)
++
++    def test_whether_it_is_under_a_deck_is_not_asked_of_lidar_near_it(self):
++        ring = [np.array([[170.0, 40], [205, 40], [205, 60], [170, 60], [170, 40]])]
++        way = {"id": "OSM/w1", "tags": {"railway": "rail", "service": "yard"}, "nodes": [], "pts": np.array([[0.0, 46], [200, 46]])}
++        for near in (200.0, 210.0, 190.0):
++            data = tracks(axis(52, 210.0, at=[150, 170, 180, 190, 200], mode="rail"), areas=[{"id": "area/v", "kind": "rail", "level": 1, "rings": ring}], ways=[way], ground=np.where(X > 159.5, near, 200.0))
++            c, = [c for c in T.evidence(data)[0] if c.sources == ["OSM/w1"]]
++            self.assertEqual(set(c.support[172:]), {"ground"}, near)
++
++    def test_it_runs_on_under_the_viaduct_unless_the_map_has_its_bridge(self):
++        ring = [np.array([[170.0, 40], [205, 40], [205, 60], [170, 60], [170, 40]])]
++        for bridge, end in ((None, 200.0), ("yes", 210.0)):
++            way = {"id": "OSM/w1", "tags": {"railway": "rail", "service": "yard", **({"bridge": bridge} if bridge else {})}, "nodes": [], "pts": np.array([[0.0, 46], [200, 46]])}
++            data = tracks(axis(52, 210.0, at=[150, 170, 180, 190, 200], mode="rail"), areas=[{"id": "area/v", "kind": "rail", "level": 1, "rings": ring}], ways=[way], ground=np.where(X > 168, 209.0, 200.0))
++            c, = [c for c in T.evidence(data)[0] if c.sources == ["OSM/w1"]]
++            self.assertEqual(set(c.support[180:]), {"deck"} if bridge else {"ground"})
++            if not bridge:
++                self.assertAlmostEqual(float(c.rough[-1]), end, 1)
++
++    def test_a_mapped_bridge_is_a_deck_with_no_outline_at_all(self):
++        way = {"id": "OSM/w1", "tags": {"railway": "rail", "service": "yard", "bridge": "yes"}, "nodes": [], "pts": np.array([[60.0, 46], [120, 46]])}
++        on = {**way, "id": "OSM/w0", "tags": {"railway": "rail", "service": "yard"}, "pts": np.array([[0.0, 46], [60, 46]])}
++        c, = [c for c in T.evidence(tracks(axis(80, 200.0, mode="rail"), ways=[on, way]))[0] if "OSM/w1" in c.sources]
++        self.assertEqual((set(c.support[62:118]), set(c.support[:58])), ({"deck"}, {"ground"}))
++
++
+ class Built(unittest.TestCase):
+     def test_what_the_map_has_that_is_not_there(self):
+         for tags, there in (({"railway": "proposed"}, False), ({"highway": "proposed"}, False), ({"railway": "planned"}, False), ({"railway": "museum", "building": "yes"}, False),

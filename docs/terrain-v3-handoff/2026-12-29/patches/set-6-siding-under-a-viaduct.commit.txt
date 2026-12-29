@@ -1,0 +1,5 @@
+Terrain V3: a siding the survey lacks is on its viaduct only if it can climb there
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+

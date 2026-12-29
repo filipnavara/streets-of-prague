@@ -1,0 +1,6 @@
+Terrain V3: a deck that touches the window's edge is cut out along its rim
+
+Cut by the window its outline could come with a stray line or point; shapely then has no boundary for it, and the deck's rim followed the plan's 2.5 m grid.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
