@@ -75,6 +75,7 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(build_cache.source_data(p, cache, 1, load), "first")
             self.assertEqual(build_cache.source_data(p, cache, 1, load), "first")
             self.assertEqual(len(calls), 1)
+            time.sleep(0.05)  # (as above: the same size, so only its times tell the edit)
             p.write_text("other", encoding="utf-8")
             self.assertEqual(build_cache.source_data(p, cache, 1, load), "other")
             self.assertEqual(len(calls), 2)

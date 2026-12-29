@@ -3,6 +3,7 @@
 import contextlib
 import io
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -182,6 +183,7 @@ class RasterCacheTests(unittest.TestCase):
 
     def test_interrupted_metadata_write_cannot_approve_changed_array_bytes(self):
         self.export()
+        time.sleep(0.05)  # (a download comes between two real writes; NTFS can give two at once the same times)
         with patch.object(gc.build_cache, "write_json", side_effect=OSError("interrupted metadata")):
             with self.assertRaisesRegex(OSError, "metadata"):
                 self.export(url="other-source")
