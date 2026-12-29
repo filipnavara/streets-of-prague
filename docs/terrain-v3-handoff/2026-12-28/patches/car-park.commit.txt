@@ -1,0 +1,41 @@
+Terrain V3: a roof is as high as its surveyed edges, over a floor of its own
+
+A square or a car park on a building took its height from LiDAR and from the
+ground beside it, and sloped down to it. It is now a surface at the height of
+its own surveyed edges, solid, or a slab where the survey has a floor on the
+ground's level under it, and that floor goes on in from its low side at the
+survey's own heights.
+
+Where two floors end in one line the survey files each point on both levels
+with one height: the upper floor's, the lower's or one between. Such a point
+no longer says anything of the roof where it is lower than another of its
+edge by more than stairs would climb, or lower at all over a mapped way that
+goes through; nor of the floor or the ground before it. (It pulled a roof
+down to a covered walk, and the room left was filled with a wall across the
+walk.) A covered way under surveyed paving has a roof, and its floor takes
+the height of its way in where nothing else tells it. A floor with low
+ground all round is one piece with that ground: only one that ends at a wall
+is cut off from it. A deck is joined to ground beside it where all the
+survey's lines there are as high, whatever LiDAR has at the brink.
+
+A general test walks along covered ways and finds any upright face across
+them.
+
+Left, in the tuning tiles against the baseline (the gate says FAIL):
+- w37712710 and w1471694688 (60_63): a lip 0.4 m high at the foot of the
+  steps, new. The treads are counted down from the walk, which is lower now.
+- w37712709 (60_63): 5.29 m where w431095562 meets it, 2.72 m before: the map
+  joins the walk to a path on the roof over it.
+- w1393474695 (60_63), w199212244 and w717152303 (60_62): faults that were
+  there, with a larger worst figure.
+- w1335929231 (60_62): a step of 1.5 m at each end of the passage, 3 m before.
+- 60_62: about 25 m2 of lower floor lost under a mound of about 32 m2 beside
+  w431095424, at up to 208.1 m where the photo mesh has 210.5 m; 6 m2 more are
+  floors stacked under one deck that are one now.
+- 94_40: a sunken patch with upright sides, 21 m2 lower by over 0.5 m. It
+  follows the survey's heights; there is no photo mesh to judge it by.
+- Land: 4 m2 further from the photo mesh and 1 m2 nearer in the census tiles,
+  4 and 2 m2 in the regions.
+None of these places was checked in Google Maps or Street View: unverified.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

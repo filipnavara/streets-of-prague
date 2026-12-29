@@ -1,0 +1,81 @@
+diff --git a/pipeline/terrain3/fit.py b/pipeline/terrain3/fit.py
+index ee95f14..3caf5ee 100644
+--- a/pipeline/terrain3/fit.py
++++ b/pipeline/terrain3/fit.py
+@@ -20,6 +20,17 @@ from scipy.optimize import nnls
+ from scipy.sparse.linalg import splu
+ 
+ 
++# How many of its sigmas an observation lies off the others where it counts for a third (`solve`): further off it
++# is a mistake (a wall's top, a car, another street's edge), nearer it is the street's own shape. A sigma is
++# what the instrument is good for, and a street is no spline: at two sigmas alone (0.1 m for a surveyed edge,
++# 0.2 m for LiDAR) readings that agree with each other along a crest or a short ramp were taken for mistakes,
++# and the street passed them by over 0.35 m. So what is wrong is found at the first, and from the heights
++# that gives, at the second: a reading comes back only where it is near what the sure ones say, never a lone
++# wrong one that the fit had bent to. (In the kept solves of 161 tiles 95 % of the surveyed readings lie
++# within 0.13 m of the fit, and 95 % of LiDAR's within 0.18 m.)
++WRONG = (2.0, 4.0)
++
++
+ class Infeasible(Exception):
+     """No heights meet every limit. `witnesses`: the limits that contradict each other."""
+ 
+@@ -177,14 +188,15 @@ def solve(strips, rows, limits=(), search=None, rounds=40, robust=15, tolerance=
+ 
+     # Which observations are wrong is decided by the others, before any limit: judged
+     # with a limit pushing, the height it pushes against would look like the mistake.
+-    for turn in range(robust):
+-        z, _ = part(weight, [])
+-        away = (A @ z - b) / sigma
+-        new = np.where(free, 1 / (1 + (away / 2.0) ** 2) ** (1.0 if turn < 3 else 1.5), 1.0)
+-        settled = not len(new) or turn > 3 and np.abs(new - weight).max() < 1e-3  # (no rows: nothing to weigh)
+-        weight = new
+-        if settled:
+-            break
++    for far in WRONG:
++        for turn in range(robust):
++            z, _ = part(weight, [])
++            away = (A @ z - b) / sigma
++            new = np.where(free, 1 / (1 + (away / far) ** 2) ** (1.0 if turn < 3 and far == WRONG[0] else 1.5), 1.0)
++            settled = not len(new) or turn > 3 and np.abs(new - weight).max() < 1e-3  # (no rows: nothing to weigh)
++            weight = new
++            if settled:
++                break
+     for turn in range(rounds):
+         z, lam = fit(weight, active)
+         broken = [k for k, (w, least, _) in enumerate(limits) if k not in active and sum(v * z[i] for i, v in w.items()) < least - tolerance]
+diff --git a/pipeline/test_terrain3_fit.py b/pipeline/test_terrain3_fit.py
+index 7766252..a461686 100644
+--- a/pipeline/test_terrain3_fit.py
++++ b/pipeline/test_terrain3_fit.py
+@@ -20,6 +20,30 @@ class Fit(unittest.TestCase):
+         for s in (0, 5, 50):
+             self.assertAlmostEqual(evaluate(z, a.row(s)), 200 + 0.01 * s, delta=0.05)
+ 
++    def crest(self, top, wide, bend, wrong=(), length=120.0):
++        """The most a street's fit is off a crest (`top` m high, `wide` m from foot to foot) that LiDAR has every
++        2 m. `wrong`: other readings [(station, height over 200, sigma)]."""
++        a = Strip("a", length, 8.0, 20.0, bend)
++        place([a])
++        true = lambda s: 200 + top * max(0.0, 1 - abs(s - 60) / (wide / 2))
++        s = np.arange(0, length + 0.1, 2.0)
++        z, _ = solve([a], observe(a, [(v, true(v)) for v in s], 0.1) + [Row(a.row(v), 200 + h, sigma) for v, h, sigma in wrong])
++        return max(abs(evaluate(z, a.row(v)) - true(v)) for v in np.arange(0, length, 0.5))
++
++    def test_readings_that_agree_along_a_crest_are_the_street_not_mistakes(self):
++        self.assertLess(self.crest(0.8, 32.0, 0.012), 0.3)
++        self.assertLess(self.crest(1.2, 40.0, 0.012), 0.355)
++
++    def test_a_few_metres_of_a_walls_top_are_still_mistakes(self):
++        for h in (0.6, 1.0, 2.5):
++            for sigma in (0.05, 0.1):
++                off = self.crest(0.0, 1.0, 0.012, [(56.0 + 2 * k, h, sigma) for k in range(3)])
++                self.assertLess(off, 0.06, (h, sigma))
++
++    def test_a_surveyed_edge_is_held_more_firmly_than_lidar(self):
++        # (0.3 m apart all along: the street is at the edge's height, as the survey has it, not between them.)
++        self.assertGreater(self.crest(0.0, 1.0, 0.012, [(2.0 * k, 0.3, 0.05) for k in range(61)]), 0.24)
++
+     def test_clearance_is_kept_and_shared(self):
+         up, low = Strip("up", 80, 8), Strip("low", 80, 8)
+         place([up, low])

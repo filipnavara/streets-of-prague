@@ -1,0 +1,142 @@
+diff --git a/pipeline/terrain3/expect.py b/pipeline/terrain3/expect.py
+index 176d241..66ce05f 100644
+--- a/pipeline/terrain3/expect.py
++++ b/pipeline/terrain3/expect.py
+@@ -62,6 +62,7 @@ SPAN = 1.5        # m round a bridge's way (a deck the map has no area of) that
+ WALK_REACH = 2.0   # m: the farthest a kerb speaks for a walk on the area it bounds
+ FLOOR_EDGES, FLOOR_REACH = ("2", "15"), 3.0  # sorts of a surveyed edge below the ground that are a floor's (a pavement's, a platform's), and m from a walk on that floor
+ BY_ROOF, MOUTH = 1.5, 2.0  # m: LiDAR's cells this near a roof have what is under it in them, and m along a way from where it comes out from under one that they are its own
++DI_CLIMB, DI_CHORD, DI_DENIED, DI_BESIDE = 0.15, 2.0, 0.15, 14.0  # the steepest an axis's own heights may say a track is (the city's steepest is 0.09), over m or more; m off what is round them that heights past it are wrong; m to the other axes asked
+ DI_REACH = 10.0    # m along a tram's axis from its own in-scope DI vertex that it gives the height
+ OPEN_PICK = 2.0    # m: an edge this near an unattributed open point is still today's pick (reported)
+ VERTEX = 10.0      # m from one of its own vertices that a line's height is known: between two far apart its chord says nothing (as the solver's)
+@@ -518,6 +519,48 @@ def under_roof(roof, p, s):
+     return core | (np.abs(s[:, None] - s[core][None, :]).min(1) <= MOUTH) & (shapely.distance(roof, q) <= BY_ROOF)
+ 
+ 
++def climbing(data, aside, ground):
++    """The surveyed heights of track axes that no track can have, {(axis, x, y)}. An axis whose own heights climb
++    steeper than DI_CLIMB has a height carried on along the wrong axis there, or filled in between two levels.
++    From such a climb both ways along it, one height after another is none as long as what is round it denies it:
++    it is over DI_DENIED off the other axes of its mode within DI_BESIDE (four heights of theirs or more, none
++    beside such a climb) and off the ground LiDAR sees (`ground(p)`, NaN where it is not read), those of the two
++    that say anything. Where neither does, or one agrees with it, it stays. `aside`: heights that are none already."""
++    out = set()
++    for mode in ("rail", "tram"):
++        axes = []
++        for r in data["rails"]:
++            q = r["pts"][np.isfinite(r["pts"][:, 2]) & kept_of(r, aside)] if r["mode"] == mode else ()
++            if len(q) > 1:
++                s = np.r_[0, np.cumsum(np.hypot(*np.diff(q[:, :2], axis=0).T))]
++                steep = np.zeros(len(q) - 1, bool)
++                # (Over DI_CHORD or more: heights every 0.3 m are rounded to the centimetre.)
++                for k, a in enumerate(np.maximum(np.searchsorted(s, s[1:] - DI_CHORD, "right") - 1, 0)):
++                    steep[a:k + 1] |= abs(q[k + 1, 2] - q[a, 2]) > DI_CLIMB * (s[k + 1] - s[a]) + VD.SLACK
++                axes.append((r["id"].split("~")[0], q, steep))
++        calm = [(q[~(np.r_[False, steep] | np.r_[steep, False])], n) for n, (_, q, steep) in enumerate(axes)]
++        others, whose = np.vstack([np.empty((0, 3)), *(q for q, _ in calm)]), np.concatenate([np.empty(0, int), *(np.full(len(q), n) for q, n in calm)])
++        tree = cKDTree(others[:, :2]) if len(others) else None
++        for n, (rid, q, steep) in enumerate(axes):
++            if not steep.any():
++                continue
++            low, off = ground(q[:, :2]), np.full(len(q), np.nan)
++            for k in range(len(q)) if tree is not None else ():
++                near = [j for j in tree.query_ball_point(q[k, :2], DI_BESIDE) if axes[whose[j]][0] != rid]
++                if len(near) >= 4:
++                    off[k] = abs(q[k, 2] - np.median(others[near, 2]))
++            denied = np.fmin(off, np.abs(q[:, 2] - VEHICLE[mode][4] - low)) > DI_DENIED  # (NaN, where neither says anything: no)
++            gone = np.zeros(len(q), bool)
++            for k in np.flatnonzero(steep):
++                for run in (range(k, -1, -1), range(k + 1, len(q))):
++                    for i in run:
++                        if not denied[i]:
++                            break
++                        gone[i] = True
++            out |= {(rid, round(float(x), 3), round(float(y), 3)) for x, y in q[gone, :2]}
++    return out
++
++
+ def own_di(r, notin):
+     """Rule 6: a tram's own in-scope DI heights, as a function of the station along its axis:
+     the axis's vertices with heights that the verdict leaves in, between them along the axis,
+@@ -550,6 +593,8 @@ def evidence(data, out):
+         i, j = np.round(xy[:, 1] - lidar["y0"]).astype(int), np.round(xy[:, 0] - lidar["x0"]).astype(int)
+         z = lidar["z"]
+         return most([z[np.clip(i + a, 0, z.shape[0] - 1), np.clip(j + b, 0, z.shape[1] - 1)] for a in range(-reach, reach + 1) for b in range(-reach, reach + 1)], axis=0)
++    never = climbing(data, aside, lambda p: np.where((seen(p, 1) - seen(p, 1, np.min) < 0.8) & ~shapely.contains_xy(shut, *p.T), seen(p), np.nan))
++    aside, notin = aside | never, notin | never
+     # (A deck's edge recorded at the ground's level is set aside by the survey verdict, from the
+     # records: LiDAR does not decide it.)
+     rail = np.vstack([np.empty((0, 3))] + [r["pts"][np.isfinite(r["pts"][:, 2]) & kept_of(r, aside)] for r in data["rails"] if r["mode"] == "rail"])
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index f81ca7f..b44f248 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -537,5 +537,67 @@ class UnderARoof(unittest.TestCase):
+         self.assertFalse(way[:55].any())  # (beside the roof's line, far along the way from where it goes under)
+ 
+ 
++class HeightsNoTrackCanHave(unittest.TestCase):
++    """A surveyed axis whose own heights climb as no track does: the heights that what is round it denies are none,
++    and the track is judged by the rest. What nothing denies stays."""
++    WRONG = staticmethod(lambda x: 200.0 if x < 40 else 200.0 + min(x - 40, 8.0) * 0.25)  # (carried 2 m up in 8 m)
++
++    def rails(self, own, mode="tram", beside=(47.0, 53.0), step=2.0):
++        axes = [("t", 50.0, own), *((f"o{n}", y, lambda x: 200.0) for n, y in enumerate(beside))]
++        out = []
++        for i, y, h in axes:
++            p = line(5, y, 95, y, 200.0, step=step)
++            p[:, 2] = [h(x) for x in p[:, 0]]
++            out.append({"id": f"DI/{i}", "mode": mode, "pts": p})
++        return out
++
++    def found(self, z, own, lidar=FLAT_GROUND, **k):
++        over = 0.2 if k.get("mode") == "rail" else 0.0
++        # (A railway's ground is its sleepers, 0.2 m under the rail's head.)
++        found = judged(town(lambda x, y: lidar(x, y) - over, [], rails=self.rails(own, **k)), slab(0, 0, 100, 100, z - over))
++        return [p for p in found["problems"] if p.route.split("#")[0] == "DI/t" and p.check == "evidence"]
++
++    def test_a_track_on_the_ground_is_right_whatever_its_own_axis_climbs(self):
++        for mode in ("tram", "rail"):
++            for step in (0.3, 2.0, 8.0):
++                self.assertEqual(self.found(200.0, self.WRONG, mode=mode, step=step), [], (mode, step))
++
++    def test_a_floor_at_the_height_that_is_none_is_told(self):
++        for mode in ("tram", "rail"):
++            self.assertGreaterEqual(len(self.found(202.0, self.WRONG, mode=mode)), 150)
++
++    def test_a_floor_half_a_metre_off_is_still_told_all_along(self):
++        for mode in ("tram", "rail"):
++            for z in (199.5, 200.5):
++                self.assertGreaterEqual(len(self.found(z, self.WRONG, mode=mode)), 150, (mode, z))
++
++    def test_a_climb_the_ground_has_too_stays(self):
++        # (LiDAR and the axis climb alike; the tracks beside it stay below: only one of the two denies it.)
++        hill = lambda x, y: 200.0 + np.clip(x - 40, 0, 8) * 0.25
++        self.assertTrue(self.found(200.0, self.WRONG, lidar=hill))
++
++    def test_a_climb_nothing_speaks_of_stays(self):
++        dark = lambda x, y: 200.0 + 3.0 * (np.floor(y) % 2)  # (LiDAR is not steady anywhere)
++        self.assertTrue(self.found(200.0, self.WRONG, lidar=dark, beside=()))
++
++    def test_a_climb_a_tram_can_make_stays(self):
++        self.assertTrue(self.found(200.0, lambda x: 200.0 + max(x - 40, 0.0) * 0.09))
++
++    def test_a_whole_axis_off_with_no_climb_in_it_stays(self):
++        self.assertGreaterEqual(len(self.found(200.0, lambda x: 201.0)), 150)
++
++    def test_a_height_is_none_only_where_all_that_speak_deny_it(self):
++        def gone(ground, beside=(47.0, 53.0)):
++            rails = self.rails(self.WRONG, beside=beside)
++            return {x for i, x, y in expect.climbing({"rails": rails}, set(), ground) if i == "DI/t"}
++        at = lambda z: lambda p: np.full(len(p), z)
++        high = {x for x in np.round(np.linspace(5, 95, 46), 3) if x > 40.7}
++        self.assertEqual(gone(at(200.0)), high)
++        self.assertEqual(gone(at(np.nan)), high)  # (the tracks beside it are enough)
++        self.assertEqual(gone(at(200.0), ()), high)  # (or the ground)
++        self.assertEqual(gone(at(np.nan), ()), set())
++        self.assertEqual(gone(lambda p: 200.0 + np.clip(p[:, 0] - 40, 0, 8) * 0.25), set())
++
++
+ if __name__ == "__main__":
+     unittest.main()

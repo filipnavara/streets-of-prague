@@ -1,0 +1,7 @@
+Terrain V3: a passage between two subways is not cut open to the sky
+
+Every building passage at a subway's end was taken for its way out and dug open. One
+whose ends both meet only ways below the ground comes out nowhere: it is roofed like
+the rest of the subway. At the main station that was a pit of 3.2 m in the ground.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

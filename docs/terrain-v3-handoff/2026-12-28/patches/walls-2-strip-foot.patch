@@ -1,0 +1,136 @@
+diff --git a/pipeline/terrain3/walls.py b/pipeline/terrain3/walls.py
+index cfa41b2..a5f0a19 100644
+--- a/pipeline/terrain3/walls.py
++++ b/pipeline/terrain3/walls.py
+@@ -226,26 +226,29 @@ class Walls:
+         return z
+ 
+     def _across(self, m, out):
+-        """For stations `m`, unseen on the side `out`: the height beyond the unseen strip, and
+-        how wide it is. It ends at the last line crossed on the way to the first node seen
+-        straight across, or CLEAR before that node."""
+-        z, width = np.full(len(m), np.nan), np.full(len(m), np.nan)
++        """For stations `m`, unseen on the side `out`: the height beyond the unseen strip, how
++        wide it is, and whether a line is crossed on the way. It ends at the last line crossed on
++        the way to the first ground seen straight across, or CLEAR before that ground's node.
++        (A node or two by themselves are no ground: the look goes on past them.)"""
++        z, width, met = np.full(len(m), np.nan), np.full(len(m), np.nan), np.zeros(len(m), bool)
+         if not len(m) or self.tree is None:
+-            return z, width
++            return z, width, met
+         r = np.arange(0.5, ACROSS + 0.01, 0.5)
+         ray = self.p[m, None] + r[None, :, None] * out[:, None]
+         hit = np.isfinite(self.tree.query(ray.reshape(-1, 2), distance_upper_bound=0.75)[0]).reshape(len(m), -1)
+         k = np.flatnonzero(hit.any(1))
+-        if not len(k):
+-            return z, width
+-        end = r[hit[k].argmax(1)]
+-        a = self.p[m[k]]
+-        wide = np.maximum(end - CLEAR, 0.0)
+-        i, d = self._crossed(a + OFF * out[k], a + end[:, None] * out[k])
+-        np.maximum.at(wide, i, d + OFF)
+-        z[k] = self._side(a + (wide + 0.02)[:, None] * out[k], self.along[m[k]], out[k])
+-        width[k] = wide
+-        return z, width
++        while len(k):
++            end = r[hit[k].argmax(1)]
++            a = self.p[m[k]]
++            wide = np.maximum(end - CLEAR, 0.0)
++            i, d = self._crossed(a + OFF * out[k], a + end[:, None] * out[k])
++            np.maximum.at(wide, i, d + OFF)
++            z[k] = self._side(a + (wide + 0.02)[:, None] * out[k], self.along[m[k]], out[k])
++            width[k] = wide
++            met[k[i]] = True
++            hit[k] &= r > end[:, None]
++            k = k[np.isnan(z[k]) & hit[k].any(1)]
++        return z, width, met
+ 
+     def _covered(self, m, out):
+         """Whether what lies out from stations `m` is under a deck or roof or in a building,
+@@ -259,10 +262,10 @@ class Walls:
+         outs = (self.left, -self.left)
+         self.side = np.column_stack([self._side(self.p, self.along, o) for o in outs])
+         self.far, self.width = self.side.copy(), np.zeros((n, 2))
+-        unseen = np.isnan(self.side)
++        unseen, met = np.isnan(self.side), np.zeros((n, 2), bool)
+         for c, o in enumerate(outs):
+             m = np.flatnonzero(unseen[:, c])
+-            self.far[m, c], self.width[m, c] = self._across(m, o[m])
++            self.far[m, c], self.width[m, c], met[m, c] = self._across(m, o[m])
+         wide = self.width.sum(1)
+         blind = np.isnan(self.far).any(1) | ~(wide <= ACROSS)
+         self.step = np.where(blind, np.nan, self.far[:, 0] - self.far[:, 1])
+@@ -272,7 +275,9 @@ class Walls:
+         low = np.where(self.step > 0, 1, 0)
+         self.strip = strip
+         self.kind = np.full(n, TOLD)
+-        self.kind[strip & ~self.gentle & unseen[np.arange(n), low]] = HIGH
++        # (Only where a line is crossed on the way down. With none surveyed nearer the low ground, as
++        # under a tall wall whose face and foot LiDAR smears, this is the line the wall stands on.)
++        self.kind[strip & ~self.gentle & met[np.arange(n), low]] = HIGH
+         m = np.flatnonzero(blind)
+         shut = np.column_stack([unseen[m, c] & self._covered(m, o[m]) for c, o in enumerate(outs)]) if len(m) else np.zeros((0, 2), bool)
+         self.kind[m] = np.where(shut.all(1), UNDER, np.where(shut.any(1), EDGE, BLIND))
+diff --git a/pipeline/test_terrain3_walls.py b/pipeline/test_terrain3_walls.py
+index daae3cc..0f37d8b 100644
+--- a/pipeline/test_terrain3_walls.py
++++ b/pipeline/test_terrain3_walls.py
+@@ -213,9 +213,57 @@ class Strips(unittest.TestCase):
+     def test_unseen_on_both_sides_the_two_strips_count_together(self):
+         for each, seen in ((5, True), (8, False)):
+             w = scene(east(20.0), [upright()], over=shapely.box(120 - each, 0, 120 + each, N))
+-            self.assertEqual((bool(np.isfinite(w.step).all()), bool((w.kind == W.HIGH).all())), (seen, seen), each)
++            self.assertEqual((bool(np.isfinite(w.step).all()), w.geometry().length > 79), (seen, seen), each)
+             self.assertTrue(np.isfinite(w.far).all())
+ 
++    def test_a_tall_wall_with_no_line_at_its_foot_stands_on_the_line_it_has(self):
++        # (A drop of 19 m over 6 m: LiDAR is a smear from the line at the top to past the foot.)
++        fall = lambda x, y: 229 - 19 * np.clip((x - 120) / 6, 0, 1)
++        w = scene(fall, [upright()])
++        self.assertTrue(np.isnan(w.side).any(1).all() and (w.width.sum(1) > 3).all())
++        self.assertTrue((w.kind == W.TOLD).all())
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++        # Its foot surveyed too, it stands there, and only there.
++        w = scene(fall, [upright(), upright(126.0)])
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (126, 126))
++
++    def test_a_node_by_itself_does_not_end_the_look_across(self):
++        lone = shapely.union_all([shapely.box(121.9, y - 0.1, 122.1, y + 0.1) for y in range(0, N, 5)])
++        w = scene(east(8.0), [upright()], over=shapely.box(120.5, 0, 126.6, N).difference(lone))
++        self.assertGreater((np.abs(w.q[:, 0] - 122) < 0.5).sum(), 10)  # (the lone nodes are there to be met)
++        self.assertTrue((w.kind == W.TOLD).all())
++        np.testing.assert_allclose(w.width[:, 1], 5.5)
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++
++    def test_a_line_crossed_is_noted_for_the_station_that_looks_across_it(self):
++        # (South of y = 100 a deck 18 m wide leaves the stations nothing to look at, on both lines.
++        # They come first: what the others cross is still their own.)
++        w = scene(lambda x, y: 200 + np.where(x > 121.5, 3.0, 0.0), [upright(), upright(123.0)], [house(120, 10, 123, 230)], over=shapely.box(105, 0, 123, 100))
++        high = w.p[:, 0] == 123
++        self.assertTrue(np.isnan(w.far[(w.p[:, 1] < 96), 0]).all())  # (nothing seen from there)
++        self.assertTrue((w.kind[high & (w.p[:, 1] > 105)] == W.HIGH).all())
++        self.assertEqual(w.geometry().intersection(shapely.box(122, 105, 124, 160)).length, 0)
++        self.assertAlmostEqual(w.geometry().intersection(shapely.box(119, 105, 121, 160)).length, 55, delta=0.2)
++
++    def test_the_look_goes_on_from_one_lone_node_to_the_next(self):
++        """Nodes by themselves 2 m and 3 m out, the ground at 7 m: from the second it is seen."""
++        rows = range(10, N, 10)
++        lone = shapely.union_all([shapely.box(x - 0.1, y - 0.1, x + 0.1, y + 0.1) for y in rows for x in (122, 123)])
++        w = scene(east(8.0), [upright()], over=shapely.box(120.5, 0, 126.6, N).difference(lone))
++        beside = np.abs(w.p[:, 1] - np.round(w.p[:, 1] / 10) * 10) < 0.6
++        self.assertEqual(beside.sum(), 16)
++        np.testing.assert_allclose(w.width[beside, 1], 2.0)   # (it looks on each half metre: from 3 m the ground is near enough)
++        np.testing.assert_allclose(w.width[~beside, 1], 5.5)  # (a metre before the node at 127 is met)
++        self.assertTrue(np.isfinite(w.step).all())
++
++    def test_ground_is_looked_for_no_further_than_across(self):
++        # (A node is met up to 0.75 m before it, at each half metre: 12.5 m out at 12 m, 13 m out no more.)
++        for x, first, seen in ((119.5, 132, True), (120, 132, True), (120, 133, False)):
++            w = scene(east(20.0), [upright(x)], over=shapely.box(x + 0.5, 0, first - 0.4, N))
++            self.assertTrue((np.isfinite(w.far[:, 1]) == seen).all(), (x, first))
++            self.assertAlmostEqual(w.geometry().length, 80 if seen else 0, delta=0.2)
++
+     def test_wider_than_across_nothing_is_told(self):
+         w = self.strip(30.0, 14)
+         self.assertEqual(w.geometry().length, 0)

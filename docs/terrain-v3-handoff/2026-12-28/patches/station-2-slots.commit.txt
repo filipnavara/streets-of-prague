@@ -1,0 +1,8 @@
+Terrain V3: no pit between a deck and the street its own route lands on
+
+Where the solver cuts a route in two at a landing, the halves are in two groups and
+the joint between their outlines was not closed: by Wilsonova 0.4 m2 of it was open
+down to the road below, 4.6 m, and cars stopped there. A gap no wider than a joint,
+with paving all round it, on that route's lanes and at one height, is now closed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

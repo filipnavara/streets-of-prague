@@ -1,0 +1,220 @@
+diff -ruN -x __pycache__ orig/pipeline/terrain3/build.py T/pipeline/terrain3/build.py
+--- orig/pipeline/terrain3/build.py	2026-12-28 18:07:20.000000000 +0100
++++ T/pipeline/terrain3/build.py	2026-12-28 19:42:19.702488400 +0100
+@@ -78,13 +78,13 @@
+     return np.array(out)
+ 
+ 
+-def solve_window(data, output, log=print, transport_only=False, fixed=None, past=PAST, weld=True):
++def solve_window(data, output, log=print, transport_only=False, fixed=None, past=PAST, weld=True, disputed="survey"):
+     """`fixed`: transport decided by tiles solved before (terrain3/spikes/pinned.py): its
+     `shifts(corridor, SHAPE)` puts each strip's knots on global stations and its
+     `values(found, strips)` gives {unknown: value} that `fit.solve` eliminates.
+     `past`: metres past the output that Faces and the land reach (`Work`). `weld`: no slivers
+     (`Work`); on since the owner accepted it, off for comparing."""
+-    w = Work(data, output, past, fixed, weld)
++    w = Work(data, output, past, fixed, weld, disputed)
+     evidence(w)
+     plan(w)
+     transport(w)
+diff -ruN -x __pycache__ orig/pipeline/terrain3/corridors.py T/pipeline/terrain3/corridors.py
+--- orig/pipeline/terrain3/corridors.py	2026-12-28 18:07:20.000000000 +0100
++++ T/pipeline/terrain3/corridors.py	2026-12-28 21:19:48.240811700 +0100
+@@ -1275,10 +1275,13 @@
+     return layer(tags) >= 1 and track_class(tags) not in ("tunnel", "covered") and not below(tags) and tags.get("bridge", "no") == "no"
+ 
+ 
+-def observe(found, data, lidar, areas, match=None, cover=None):
++def observe(found, data, lidar, areas, match=None, cover=None, disputed="survey", hide=None):
+     """The corridors with too little to go on, taken out of `found`. Heights for the corridors whose axis has none: from the surveyed edges of the surface
+     they run on, at their own level, and from LiDAR where nothing is overhead."""
+     blind = []
++    if disputed != "survey":
++        from .yields import Records, give_way
++        records = Records(data, lidar, hide)
+     match = match or matched(data)
+     cover = cover or Cover(data, areas, match, lidar)
+     cover.lidar = cover.lidar or lidar
+@@ -1391,6 +1394,8 @@
+         # (Never under a deck, nor under a roof: a survey building, a covered or tunnel way, at any length.)
+         ground = cover.heights(c, xy)
+         free = ~shapely.contains_xy(over, *xy.T) & (cover.spread(c, xy) < 0.8) & (c.support == "ground") & ~c.traced & ~c.blank & np.isfinite(ground)
++        if disputed != "survey":
++            c.seen = give_way(c, disputed, free, cover, records)
+         c.seen += [(float(s), 0.0, float(z), 0.1, "ipr_lidar") for s, z, ok in zip(c.s, ground, free) if ok][::2]
+         few = min(4, 1 + c.line.length / 5)
+         up = up & ~c.traced
+diff -ruN -x __pycache__ orig/pipeline/terrain3/evidence.py T/pipeline/terrain3/evidence.py
+--- orig/pipeline/terrain3/evidence.py	2026-12-28 18:07:20.000000000 +0100
++++ T/pipeline/terrain3/evidence.py	2026-12-28 19:42:19.701490600 +0100
+@@ -32,7 +32,8 @@
+     `shell` makes. `weld`: no slivers: cells under `solid.WELD` wide go to the cell beside
+     them."""
+ 
+-    def __init__(self, data, output, past=PAST, fixed=None, weld=True):
++    def __init__(self, data, output, past=PAST, fixed=None, weld=True, disputed="survey"):
++        self.disputed = disputed
+         self.data, self.past, self.fixed, self.weld = data, past, fixed, bool(weld)
+         self.r, self.ms, self._t = Result(), {}, time.perf_counter()
+         self.r.ms = self.ms
+@@ -149,7 +150,7 @@
+     shapely.prepare(over), shapely.prepare(by_deck)
+     C.hidden(found, lidar, over, cover)
+     r.traced = trace(found, data, lidar, over, areas.union("aloft", 1), areas.union("road", 0), cover)
+-    blind = C.observe(found, data, lidar, areas, match, cover)
++    blind = C.observe(found, data, lidar, areas, match, cover, w.disputed, hide)
+     # The mapped tracks no surveyed axis is on: service track, and running track off its axis.
+     more, ledger, r.absent, lost = C.unsurveyed(found, data, lidar, over, areas, match, cover)
+     found += more
+diff -ruN -x __pycache__ orig/pipeline/terrain3/fill.py T/pipeline/terrain3/fill.py
+--- orig/pipeline/terrain3/fill.py	2026-12-28 18:07:20.000000000 +0100
++++ T/pipeline/terrain3/fill.py	2026-12-28 21:19:48.240811700 +0100
+@@ -534,7 +534,11 @@
+     # the very edge of a rail bed (48_87). (The records carry no OSM walls.)
+     sheer_ = shapely.union_all([*(shapely.LineString(l["pts"][:, :2]) for l in data["lines"] if l["level"] == 0 and l["kind"] in FACE_LINES and len(l["pts"]) > 1),
+                                 shapely.boundary(over), shapely.boundary(houses_)])
+-    w.land = Land(regions, lidar, adrift(data, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))]),
++    lines_ = adrift(data, [l for l in data["lines"] if l["level"] == 0 and (l["kind"] in ("transport edge", "wall") or l["kind"] == "building edge" and shapely.LineString(l["pts"][:, :2]).intersects(over))])
++    if w.disputed != "survey":
++        from .yields import without
++        lines_ = without(lines_, w.found)
++    w.land = Land(regions, lidar, lines_,
+                 over, (np.vstack(edge), np.concatenate(height)), [(p, lambda xy, s=s: s.at(xy) - s.depth) for s, p in decks], faces.walls, dark, [lambda xy, f=f: faces.height(f, xy) for f in whose],
+                 shapely.union_all([p for i in here for p in spans(found[i], ("covered",))]).buffer(2 * LANES), houses_, pins=pins_, sheer=sheer_,
+                 benches=shapely.union_all([shapely.LineString(v["pts"][:, :2]) for v in data["ways"] if v["tags"].get("highway") in C.WALKED and len(v["pts"]) > 1]))
+diff -ruN -x __pycache__ orig/pipeline/terrain3/yields.py T/pipeline/terrain3/yields.py
+--- orig/pipeline/terrain3/yields.py	1970-01-01 01:00:00.000000000 +0100
++++ T/pipeline/terrain3/yields.py	2026-12-28 21:23:32.514208100 +0100
+@@ -0,0 +1,132 @@
++"""TRIAL, off by default (`survey`). Where a surveyed edge and LiDAR contradict each other on an open street, which of the two the solver goes by.
++
++  survey   as ever: every edge `corridors.observe` has kept is read, beside LiDAR.
++  steady   (a) an edge over APART from LiDAR where LiDAR is steady is not read there: LiDAR is.
++  beside   (b) only where the survey's own other records beside it (the edges of pavements and of other surfaces that are no
++           carriageway's, the feet of buildings, a tram axis's own heights) have LiDAR's height: more of them than have the edge's.
++  lone     (c) as beside, and also where the edge is a lone one: no other record of any kind within REACH has its height.
++
++Streets only (mode "road"), and only at the stations `observe` itself reads LiDAR at: on the ground, in the open, not under or on anything the
++survey or the map has over the ground, not traced, LiDAR's nine cells within 0.8 m. Never under cover, on a bridge or in a subway.
++The photo mesh is never read. An edge is judged by the median of its own offsets within WINDOW along the street, so that it does not come and go."""
++import collections
++
++import numpy as np
++import shapely
++from scipy.spatial import cKDTree
++
++SETTINGS = ("survey", "steady", "beside", "lone")
++APART = 0.35    # m: the survey and LiDAR are one height up to here (what a street may be off)
++STEADY = 0.8    # m, as `observe` reads LiDAR
++WINDOW = 6.0    # m along the street either way
++REACH = 10.0    # m in plan: a record this near is beside it
++CARRIAGEWAY = ("1", "4")
++
++
++class Records:
++    """The survey's records at the ground's level, a point a metre, each with its height over LiDAR there (where LiDAR is steady and is read)."""
++
++    def __init__(self, data, lidar, hide):
++        xy, off, who, other = [np.empty((0, 2))], [np.empty(0)], [], []
++        def add(name, p, witness):
++            low = lidar.at(p[:, :2])
++            ok = lidar.at(p[:, :2], lidar.range) < STEADY
++            if ok.any():
++                xy.append(p[ok, :2]), off.append(p[ok, 2] - low[ok]), who.extend([name] * int(ok.sum())), other.extend([witness] * int(ok.sum()))
++        for l in data["lines"]:
++            if l["level"] != 0 or l["kind"] not in ("transport edge", "building edge"):
++                continue
++            p = l["pts"][np.isfinite(l["pts"][:, 2])]
++            if len(p) < 2:
++                continue
++            s = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
++            at = np.unique(np.r_[s, np.arange(0, s[-1], 1.0)])
++            at = at[np.abs(at[:, None] - s[None, :]).min(1) <= 10.0]
++            add(l["id"], np.column_stack([np.interp(at, s, p[:, k]) for k in range(3)]), l["kind"] == "building edge" or l["sort"] not in CARRIAGEWAY)
++        for r in data["rails"]:
++            p = r["pts"][np.isfinite(r["pts"][:, 2])]
++            if r["mode"] == "tram" and len(p):
++                add(r["id"], p, True)
++        self.xy, self.off, self.who, self.other = np.vstack(xy), np.concatenate(off), np.array(who, object), np.array(other, bool)
++        if hide is not None and not hide.is_empty and len(self.xy):
++            # (Not on or under a deck; a building's own foot is on the edge of what is hidden.)
++            k = ~shapely.contains_xy(hide.buffer(-0.5), *self.xy.T)
++            self.xy, self.off, self.who, self.other = self.xy[k], self.off[k], self.who[k], self.other[k]
++        self.tree = cKDTree(self.xy) if len(self.xy) else None
++
++    def votes(self, xy, name, d):
++        """Of the records beside a point but `name`: how many witnesses have LiDAR's height, how many the edge's (`d` over LiDAR), and how many
++        records of any kind have the edge's."""
++        by = collections.defaultdict(list)
++        for k in self.tree.query_ball_point(xy, REACH) if self.tree is not None else ():
++            if self.who[k] != name:
++                by[self.who[k], self.other[k]].append(self.off[k])
++        low = high = any_ = 0
++        for (_, other), v in by.items():
++            v = float(np.median(v))
++            if abs(v - d) < abs(d) / 2:
++                any_, high = any_ + 1, high + other
++            elif abs(v) < abs(d) / 2:
++                low += other
++        return low, high, any_
++
++
++def give_way(c, how, free, cover, records):
++    """Corridor `c`'s observations without those of edges that give way to LiDAR; what gave way is kept on `c.gave` [(station, left, height, LiDAR, edge)]."""
++    gave = []
++    k = [i for i, o in enumerate(c.seen) if str(o[4]).startswith("ZPS/")]
++    if c.mode != "road" or how == "survey" or not k:
++        return c.seen
++    s = np.array([c.seen[i][0] for i in k])
++    z = np.array([c.seen[i][2] for i in k])
++    t = np.array([c.seen[i][1] for i in k])
++    ids = np.array([c.seen[i][4] for i in k], object)
++    at = np.clip(np.round(s / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)
++    a, b = c.at(np.maximum(s - 0.25, 0)), c.at(np.minimum(s + 0.25, c.line.length))
++    u = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-9)[:, None]
++    own = c.at(s) + t[:, None] * np.column_stack([-u[:, 1], u[:, 0]])
++    # (Where the edge itself is: a street that leans, or has a bank at its side, has its edge off the ground on its axis. Where LiDAR is not
++    # steady or not read there, nothing contradicts the edge.)
++    low = np.where(cover.spread(c, own) < STEADY, cover.heights(c, own), np.nan)
++    d = z - low
++    drop = set()
++    for i in range(len(k)):
++        if not free[at[i]] or not np.isfinite(d[i]):
++            continue
++        near = (ids == ids[i]) & (np.abs(s - s[i]) <= WINDOW) & free[at] & np.isfinite(d)
++        off = float(np.median(d[near]))
++        if abs(off) <= APART:
++            continue
++        if how != "steady":
++            for_lidar, for_edge, any_ = records.votes(own[i], ids[i], off)
++            if not (for_lidar > for_edge or how == "lone" and any_ == 0):
++                continue
++        drop.add(k[i])
++        gave.append((float(s[i]), float(t[i]), float(z[i]), float(low[i]), ids[i], *own[i].tolist()))
++    c.gave = gave
++    # (LiDAR there, in the edge's place: with neither, nothing would say how the street leans.)
++    return [o for i, o in enumerate(c.seen) if i not in drop] + [(s, t, h, 0.1, "ipr_lidar") for s, t, _, h, *_ in gave]
++
++
++def without(lines, found):
++    """`lines` without the stretches of edges that gave way beside any of the corridors `found`: the land beside the street does not read them either."""
++    gone = collections.defaultdict(list)
++    for c in found:
++        for g in getattr(c, "gave", ()):
++            gone[g[4]].append(g[5:7])
++    out = []
++    for l in lines:
++        if l["id"] not in gone:
++            out.append(l)
++            continue
++        p = l["pts"]
++        s = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
++        g = shapely.LineString(p[:, :2])
++        at = np.sort(shapely.line_locate_point(g, shapely.points(np.array(gone[l["id"]]))))
++        cut = [[a[0] - 1.0, a[-1] + 1.0] for a in np.split(at, np.flatnonzero(np.diff(at) > 2.5) + 1)]
++        ends = [0.0, *(v for c in cut for v in c), s[-1]]
++        for a, b in zip(ends[::2], ends[1::2]):
++            if b - a > 0.5:
++                q = np.unique(np.r_[a, s[(s > a) & (s < b)], b])
++                out.append({**l, "pts": np.column_stack([np.interp(q, s, p[:, k]) for k in range(3)])})
++    return out

@@ -1,0 +1,976 @@
+diff --git a/pipeline/terrain3/corridors.py b/pipeline/terrain3/corridors.py
+index d1e1201..8887e5e 100644
+--- a/pipeline/terrain3/corridors.py
++++ b/pipeline/terrain3/corridors.py
+@@ -228,7 +228,9 @@ class Lidar:
+         elif under.any():
+             k = distance_transform_edt(under, return_distances=False, return_indices=True)
+             z = z[k[0], k[1]]
+-        self.z = z
++        # (`stand`: the cells whose `filled` is no height LiDAR has anywhere near, but the median of all:
++        # where it has nothing, and hidden cells that took such a one.)
++        self.z, self.stand = z, ~np.isfinite(z)
+         z = np.where(np.isfinite(z), z, np.median(seen) if len(seen) else 0.0)
+         pad = np.pad(z, 1, mode="edge")
+         around = np.stack([pad[1 + i:pad.shape[0] - 1 + i, 1 + j:pad.shape[1] - 1 + j] for i in (-1, 0, 1) for j in (-1, 0, 1)])
+diff --git b/pipeline/terrain3/walls.py b/pipeline/terrain3/walls.py
+new file mode 100644
+index 0000000..0fb648b
+--- /dev/null
++++ b/pipeline/terrain3/walls.py
+@@ -0,0 +1,481 @@
++"""Where the ground has a wall, judged on the surveyed line itself, from what is near it.
++
++Every straight piece between two surveyed vertices gets stations, at places the piece's own
++ends decide. At each, LiDAR beside the line tells the step across it. A step over START begins
++a wall, which runs on along the surveyed lines while the step stays over GO, RUN at most. So a
++wall is a stretch of line, and what decides it lies within `reach()`: two windows that both
++hold that much round a place say the same of it, whatever else they hold.
++
++Where a side has no LiDAR that may be read, the station looks straight across what is unseen,
++ACROSS at most. Ground that differs from the near side's by a wall's step, more steeply than
++stairs (EVEN), makes the strip between a wall's own: the wall stands on that one of the lines
++in it where the ground goes up, as far as LiDAR has the strip, and else on the lowest that it can
++stand on (`_place`). With no ground seen there either, nothing
++is told: LiDAR is never read under a deck, a roof or a building, and no wall is made up. Such a
++line is the edge of a cover (one side of it seen, or in the open; the other under cover), lies
++under cover on both sides, or is blind.
++
++Heights and which side is which: `left` of a piece is to the left going from its first end
++(the smaller x, then y) to its last.
++"""
++import numpy as np
++import shapely
++from scipy.sparse import coo_matrix
++from scipy.sparse.csgraph import connected_components, dijkstra
++from scipy.spatial import cKDTree
++
++from .faces import CLEAR, KINDS, LINES, NEAR, SMEAR, STEP, outline
++
++START = STEP    # m: a step that begins a wall
++GO = 0.35       # m: and one that a wall runs on over
++RUN = 20.0      # m along the lines from a station over START, at most
++SPACING = 1.0   # m between stations, at most (at 2 m, where they happened to fall moved 6 % of all wall)
++ALONG = 4.0     # m each way along the line that a side is read over (NEAR out from it)
++ACROSS = 12.0   # m: the widest unseen strip that is looked across
++EVEN = 0.6      # m a metre: ground no steeper than stairs across a strip goes on unseen
++FEW = 3         # LiDAR nodes that make a side seen
++LAND = 50.0     # m past a tile that its land is fitted over
++PAST = LAND + RUN + NEAR + 2.0  # m past a tile that walls are decided, for all in LAND to be whole (a run, the lines beside it, and the stations at its two ends)
++OFF = 0.05      # m: what is this near a line is on it
++INSET = 0.25    # m from a piece's end, at least, that a station stands (`shift` only)
++
++# What a station tells (`Walls.kind`).
++TOLD = 0        # the step across it (`step`)
++ASIDE = 1       # a line of a strip whose step is another line's in it
++EDGE = 2        # undecided, the edge of a cover: the land is cut here, no wall is claimed
++UNDER = 3       # undecided, under cover on both sides
++BLIND = 4       # undecided, in the open: cuts nothing
++
++
++def reach(past=PAST):
++    """How far past a box the records must go for walls decided `past` it: a strip, the ground
++    beyond it, and the LiDAR nodes round that."""
++    return past + ACROSS + np.hypot(NEAR, ALONG) + 1.5
++
++
++def pieces(data, box):
++    """[n, 4]: every straight piece of the lines that may part the ground (as `Faces` cuts it)
++    that comes into the box (its bounds), once: ends to the centimetre, the smaller first."""
++    lines = [l["pts"][:, :2] for l in data["lines"] if l["level"] == 0 and l["kind"] in LINES and len(l["pts"]) > 1]
++    for a in data["areas"]:
++        if a["level"] == 0 and a["kind"] in KINDS:
++            lines += [shapely.get_coordinates(g) for g in shapely.get_parts(shapely.boundary(outline(a)))]
++    if not lines:
++        return np.empty((0, 4))
++    s = np.round(np.vstack([np.hstack([p[:-1], p[1:]]) for p in lines]), 2) + 0.0
++    swap = (s[:, 0] > s[:, 2]) | (s[:, 0] == s[:, 2]) & (s[:, 1] > s[:, 3])
++    s[swap] = s[swap][:, [2, 3, 0, 1]]
++    x0, y0, x1, y1 = box
++    s = s[(s[:, 0] < x1) & (s[:, 2] > x0) & (np.minimum(s[:, 1], s[:, 3]) < y1) & (np.maximum(s[:, 1], s[:, 3]) > y0) & (np.hypot(s[:, 2] - s[:, 0], s[:, 3] - s[:, 1]) > 0.005)]
++    return np.unique(s, axis=0)
++
++
++def places(length, spacing=SPACING, shift=0.0):
++    """Stations on pieces of these lengths: (piece, number on it, m along it, m of line before
++    and after the station that are its own). `shift`: of a spacing, 0 to 0.5, moves them all
++    along (a noise test's; 0.5 puts them half way between the others and at both ends)."""
++    n = np.maximum(np.ceil(length / spacing - 1e-9), 1).astype(int)
++    m = n + (shift == 0.5)
++    piece = np.repeat(np.arange(len(n)), m)
++    k = np.arange(m.sum()) - np.repeat(np.cumsum(m) - m, m)
++    l = length[piece]
++    at = (k + 0.5 + shift - (shift == 0.5)) * l / n[piece]
++    inset = np.minimum(INSET, l / 4)
++    at = np.clip(at, inset, l - inset)
++    first, last = k == 0, k == m[piece] - 1
++    before, after = np.empty(len(at)), np.empty(len(at))
++    before[first], after[last] = at[first], (l - at)[last]
++    half = np.diff(at) / 2
++    before[~first], after[~last] = half[~first[1:]], half[~last[:-1]]
++    return piece, k, at, before, after
++
++
++def planes(d, z, k, n):
++    """`faces.plane` for n places at once: `d` the points from the place each is seen beside, `z`
++    their heights, `k` (in order) which place that is. Each sum is over a place's own points, in
++    their order, so that none depends on what others are asked for with it."""
++    add = lambda v: np.bincount(k, v, n)
++    count = add(np.ones(len(k)))
++    o = np.lexsort((z, k))
++    first = np.r_[0, np.cumsum(count).astype(int)[:-1]]
++    half = (count.astype(int) - 1) // 2
++    out = (z[o][first + half] + z[o][first + count.astype(int) // 2]) / 2  # (the median)
++    c = d - np.column_stack([add(d[:, 0]), add(d[:, 1])])[k] / count[k, None]
++    xx, yy, xy = add(c[:, 0] ** 2), add(c[:, 1] ** 2), add(c[:, 0] * c[:, 1])
++    fit = np.flatnonzero((count >= 5) & ((xx + yy) / 2 - np.sqrt(((xx - yy) / 2) ** 2 + xy ** 2) > 1.0))  # (spread both ways)
++    if not len(fit):
++        return out
++    A, w = np.column_stack([d, np.ones(len(d))]), np.ones(len(d))
++    for _ in range(4):
++        M = np.empty((n, 3, 3))
++        for i in range(3):
++            for j in range(i, 3):
++                M[:, i, j] = M[:, j, i] = add(w * A[:, i] * A[:, j])
++        b = np.column_stack([add(w * A[:, i] * z) for i in range(3)])
++        x = np.zeros((n, 3))
++        x[fit] = np.linalg.solve(M[fit], b[fit][:, :, None])[:, :, 0]
++        w = 1 / (1 + (((A * x[k]).sum(1) - z) / 0.15) ** 2)
++    fit = fit[np.hypot(*x[fit, :2].T) < 0.7]
++    out[fit] = x[fit, 2]
++    return out
++
++
++class Walls:
++    """The walls on every surveyed line within `past` of `box` [x0, y0, x1, y1]. The records go
++    `reach(past)` past it; `lack` is how many metres LiDAR falls short of that (0: none).
++    What is told of a place RUN + SPACING or more inside that window does not depend on it.
++
++    `over`: decks and roofs, as `Faces` has it. (Survey buildings are added.)
++
++    Stations, one row each: `piece` (of `pieces`), `number`, `at` (m along it), `p`, `along`
++    (unit), `before`, `after` (m of line that are its own); `side` [left, right] heights at the
++    line, NaN where unseen; `far` the same with what was seen across a strip, and `width` how
++    far across [left, right]; `step` left less right, NaN if undecided; `kind`; `wall`.
++    `own` [n, 2, 2]: how much of the line before and after it is wall, m from the station out
++    and m from the end of its own line in."""
++
++    def __init__(self, data, lidar, box, over, past=PAST, start=START, go=GO, shift=0.0):
++        x0, y0, x1, y1 = box
++        self.box = win = [x0 - past, y0 - past, x1 + past, y1 + past]
++        more = reach(past) - past
++        far = [win[0] - more, win[1] - more, win[2] + more, win[3] + more]
++        net = pieces(data, far)
++        self.net = shapely.STRtree(shapely.linestrings(net.reshape(-1, 2, 2)))
++        self.pieces = s = pieces(data, win)
++        known = {q: k for k, q in enumerate(map(tuple, s.tolist()))}
++        self.mine = np.array([known.get(q, -1) for q in map(tuple, net.tolist())], int)  # (of each piece of the net)
++        self._stations(shift)
++        cover = [over, *(outline(a) for a in data["areas"] if a["kind"] == "building")]
++        self.cover = shapely.union_all([g for g in cover if g is not None and not g.is_empty])
++        shapely.prepare(self.cover)
++        self._readable(lidar, far)
++        self._steps()
++        self._runs(start, go)
++
++    def _stations(self, shift):
++        s, win = self.pieces, self.box
++        d = s[:, 2:] - s[:, :2]
++        self.length = np.hypot(*d.T)
++        piece, k, at, before, after = places(self.length, shift=shift)
++        t = d[piece] / self.length[piece, None]
++        p = s[piece, :2] + at[:, None] * t
++        i = (p[:, 0] >= win[0]) & (p[:, 0] <= win[2]) & (p[:, 1] >= win[1]) & (p[:, 1] <= win[3])
++        self.last = (k == np.bincount(piece, minlength=len(s))[piece] - 1)[i] if len(k) else np.zeros(0, bool)
++        self.piece, self.number, self.at, self.before, self.after, self.along, self.p = piece[i], k[i], at[i], before[i], after[i], t[i], p[i]
++        self.left = np.column_stack([-self.along[:, 1], self.along[:, 0]])
++
++    def _readable(self, lidar, far):
++        """The LiDAR nodes a height may be read at: not under cover, not where LiDAR is a mix of
++        two levels (or has none), not on a line. With each one's distance to the lines."""
++        z = np.asarray(lidar.z, float)
++        h, w = z.shape
++        self.lack = float(max(lidar.x0 - far[0], lidar.y0 - far[1], far[2] - (lidar.x0 + w - 1), far[3] - (lidar.y0 + h - 1), 0.0))
++        i0, i1 = max(int(np.ceil(far[0] - lidar.x0)), 0), min(int(np.floor(far[2] - lidar.x0)), w - 1)
++        j0, j1 = max(int(np.ceil(far[1] - lidar.y0)), 0), min(int(np.floor(far[3] - lidar.y0)), h - 1)
++        # (A node beside one LiDAR has nothing at: its spread is with a stand-in, not a height.
++        # So is one beside a hidden cell that took such a stand-in, which the window decides.)
++        hole = np.pad(~np.isfinite(z) | lidar.stand, 1)
++        gap = np.zeros_like(z, bool)
++        for a in (0, 1, 2):
++            for b in (0, 1, 2):
++                gap |= hole[a:a + h, b:b + w]
++        j, i = np.nonzero((lidar.range < SMEAR)[j0:j1 + 1, i0:i1 + 1] & ~gap[j0:j1 + 1, i0:i1 + 1])
++        j, i = j + j0, i + i0
++        q = np.column_stack([i + lidar.x0, j + lidar.y0]).astype(float)
++        ok = ~shapely.intersects_xy(self.cover, *q.T)
++        q, z = q[ok], z[j[ok], i[ok]]
++        off = np.full(len(q), np.inf)
++        if len(q) and len(self.net.geometries):
++            (a, _), d = self.net.query_nearest(shapely.points(q), return_distance=True, all_matches=False)
++            off[a] = d
++        ok = off > 0.7 * CLEAR
++        self.q, self.z, self.off = q[ok], z[ok], off[ok]
++        # Where LiDAR has something of its own, a mix of two levels or not: for `_place` alone.
++        j, i = np.mgrid[j0:j1 + 1, i0:i1 + 1]
++        self.lidar, self.has = lidar, np.zeros((h, w))
++        self.has[j0:j1 + 1, i0:i1 + 1] = ~gap[j0:j1 + 1, i0:i1 + 1] & ~shapely.intersects_xy(self.cover, (i + lidar.x0).ravel().astype(float), (j + lidar.y0).ravel().astype(float)).reshape(i.shape)
++        self.tree = cKDTree(self.q) if len(self.q) else None
++
++    def _crossed(self, a, b):
++        """The pairs (segment a-b, piece of the net) that meet: each one's two, and how far from a,
++        at most."""
++        ls = shapely.linestrings(np.stack([a, b], 1))
++        i, k = self.net.query(ls, predicate="intersects")
++        x = shapely.intersection(ls[i], self.net.geometries[k])
++        return i, k, shapely.hausdorff_distance(shapely.points(a[i]), x)
++
++    def _side(self, at, along, out):
++        """The ground's height at each place on the line, from nodes NEAR out from it and ALONG
++        each way that are seen from it past no other line; NaN where there are too few."""
++        z = np.full(len(at), np.nan)
++        if not len(at) or self.tree is None:
++            return z
++        hit = self.tree.query_ball_point(at, np.hypot(NEAR, ALONG), return_sorted=True)
++        n = np.array([len(h) for h in hit])
++        if not n.sum():
++            return z
++        a, m = np.repeat(np.arange(len(at)), n), np.concatenate([np.array(h, int) for h in hit])
++        v = self.q[m] - at[a]
++        x, y = (v * out[a]).sum(1), (v * along[a]).sum(1)
++        ok = (x > 0.3) & (x <= NEAR) & (np.abs(y) <= ALONG)
++        a, m = a[ok], m[ok]
++        hid, _ = self.net.query(shapely.linestrings(np.stack([at[a] + OFF * out[a], self.q[m]], 1)), predicate="intersects")
++        ok = np.ones(len(a), bool)
++        ok[hid] = False
++        a, m = a[ok], m[ok]
++        # (Those nearer a line than CLEAR only where too few are further.)
++        clear = self.off[m] > CLEAR
++        ok = clear | (np.bincount(a[clear], minlength=len(at)) < FEW)[a]
++        a, m = a[ok], m[ok]
++        ok = (np.bincount(a, minlength=len(at)) >= FEW)[a]
++        if ok.any():
++            who, k = np.unique(a[ok], return_inverse=True)
++            z[who] = planes(self.q[m[ok]] - at[a[ok]], self.z[m[ok]], k, len(who))
++        return z
++
++    def _across(self, m, out):
++        """For stations `m`, unseen on the side `out`: the height beyond the unseen strip, and
++        how wide it is. It ends at the last line crossed on the way to the first ground seen
++        straight across, or CLEAR before that ground's node.
++        (A node or two by themselves are no ground: the look goes on past them.)"""
++        z, width = np.full(len(m), np.nan), np.full(len(m), np.nan)
++        if not len(m) or self.tree is None:
++            return z, width
++        r = np.arange(0.5, ACROSS + 0.01, 0.5)
++        ray = self.p[m, None] + r[None, :, None] * out[:, None]
++        hit = np.isfinite(self.tree.query(ray.reshape(-1, 2), distance_upper_bound=0.75)[0]).reshape(len(m), -1)
++        k = np.flatnonzero(hit.any(1))
++        while len(k):
++            end = r[hit[k].argmax(1)]
++            a = self.p[m[k]]
++            wide = np.maximum(end - CLEAR, 0.0)
++            i, _, d = self._crossed(a + OFF * out[k], a + end[:, None] * out[k])
++            np.maximum.at(wide, i, d + OFF)
++            z[k] = self._side(a + (wide + 0.02)[:, None] * out[k], self.along[m[k]], out[k])
++            width[k] = wide
++            hit[k] &= r > end[:, None]
++            k = k[np.isnan(z[k]) & hit[k].any(1)]
++        return z, width
++
++    def _place(self, m):
++        """Which of stations `m`, each with a strip, the wall stands at: whose own line is the one
++        of the strip's lines that is nearest to where the ground goes up. The lowest of those as
++        near: LiDAR is a mix over CLEAR round a wall, and tells no two lines nearer than that apart.
++
++        Straight across a strip LiDAR goes from the one side's height to the other's, over a metre
++        or more however sheer the wall is, so no height is read there. But where it does that is
++        where the wall is: `up`, how far the low ground would go if all were as low or as high as
++        the two sides. If it goes up under cover, LiDAR says only how far the ground goes on low
++        before that, and the wall is on the lowest line that is not left behind by it.
++
++        A line within NEAR that tells of no wall there itself is then passed over."""
++        n = len(m)
++        if not n:
++            return np.zeros(0, bool)
++        rise = np.where(self.step[m] > 0, 1, -1)
++        out = rise[:, None] * self.left[m]
++        i, low = np.arange(n), np.where(rise > 0, 1, 0)
++        foot, top = -self.width[m, low], self.width[m, 1 - low]
++        z0, z1 = self.far[m, low], self.far[m, 1 - low]
++        # (Over ALONG each way, as the two sides are read, or it would jump from line to line.)
++        c, e = int((ACROSS + 2 * CLEAR) / 0.25), np.arange(-ALONG, ALONG + 0.1, 2.0)
++        a, wide = foot - CLEAR, top - foot + 2 * CLEAR
++        at = a[:, None] + (np.arange(c) + 0.5) / c * wide[:, None]
++        q = (self.p[m, None, None] + at[:, None, :, None] * out[:, None, None] + e[None, :, None, None] * self.along[m, None, None]).reshape(-1, 2)
++        has = self.lidar.at(q, self.has).reshape(n, len(e), c) > 0.999
++        part = np.clip((z1[:, None, None] - self.lidar.at(q).reshape(n, len(e), c)) / (z1 - z0)[:, None, None], 0, 1)
++        k = np.arange(c)
++        last = np.where(has & (part > 0.5), k, -1).max(2)                         # (still low)
++        first = np.where(has & (k > last[:, :, None]), k, c).min(2)               # (up for good)
++        part = np.where(has, part, k < last[:, :, None])
++        seen = first <= last + 1
++        shut = ~seen.any(1)
++        seen |= shut[:, None]
++        self.up[m] = up = a + wide * (part.mean(2) * seen).sum(1) / seen.sum(1)
++        who, piece, x = self._crossed(self.p[m] + (foot - OFF)[:, None] * out, self.p[m] + (top + OFF)[:, None] * out)
++        x = x + foot[who] - OFF
++        there = self._station(piece, self.p[m[who]] + x[:, None] * out[who])
++        mine = np.full(len(self.p) + 1, -1)
++        mine[m] = i
++        own = np.abs(x) <= OFF
++        there[own] = m[who[own]]
++        there, ok = np.where(np.abs(x) <= NEAR, mine[there], -1), np.ones(len(who), bool)
++        here, ask = np.zeros(n, bool), np.ones(n, bool)
++        for _ in range(2):
++            off = np.where(ok, np.abs(x - up[who]), np.inf)
++            near = np.full(n, np.inf)
++            np.minimum.at(near, who, off)
++            # (0: as near, or under cover not left behind.)
++            off = np.where(shut[who], np.maximum(up[who] - CLEAR / 2 - x, 0), np.maximum(off - near[who] - CLEAR, 0))
++            o = np.lexsort((x, np.where(ok, off, np.inf), who))
++            o = o[np.r_[True, np.diff(who[o]) != 0]]
++            best = np.full(n, -1)
++            best[who[o]] = o
++            here |= ask & own[best] & (best >= 0)
++            # (Again where the line said to have it is near, and none of the strip has it.)
++            ask = ~here & (np.abs(x[best]) <= NEAR) & ~np.isin(i, who[here[there] & (there >= 0)])
++            ok = there >= 0
++        # (Each reads LiDAR over its own strip. Of two that each say it is the other, the lower has it.)
++        to = np.where(best >= 0, there[best], -1)
++        back = np.where((to >= 0) & (best[to] >= 0), there[best[to]], -1)
++        return here | ask & (back >= 0) & (self.piece[m[back]] == self.piece[m]) & (x[best] > 0)
++
++    def _station(self, piece, p):
++        """The station whose own line place `p`, on that piece of the net, is; -1 with none."""
++        k = self.mine[piece]
++        s = ((p - self.pieces[k, :2]) * (self.pieces[k, 2:] - self.pieces[k, :2])).sum(1) / np.maximum(self.length[k], 1e-9) if len(self.pieces) else np.zeros(len(p))
++        far = 1e5  # (longer than any piece)
++        j = np.searchsorted(self.piece * far + self.at - self.before, k * far + np.clip(s, 1e-6, None), side="right") - 1
++        return np.where((k >= 0) & (j >= 0) & (self.piece[j] == k) & (s <= (self.at + self.after)[j] + 1e-6), j, -1)
++
++    def _covered(self, m, out):
++        """Whether what lies out from stations `m` is under a deck or roof or in a building,
++        over most of what would be read there."""
++        r = np.arange(0.5, NEAR + 0.01, 0.5)
++        ray = self.p[m, None] + r[None, :, None] * out[:, None]
++        return shapely.intersects_xy(self.cover, *ray.reshape(-1, 2).T).reshape(len(m), len(r)).mean(1) > 0.5
++
++    def _steps(self):
++        n = len(self.p)
++        outs = (self.left, -self.left)
++        self.side = np.column_stack([self._side(self.p, self.along, o) for o in outs])
++        self.far, self.width = self.side.copy(), np.zeros((n, 2))
++        unseen = np.isnan(self.side)
++        for c, o in enumerate(outs):
++            m = np.flatnonzero(unseen[:, c])
++            self.far[m, c], self.width[m, c] = self._across(m, o[m])
++        wide = self.width.sum(1)
++        blind = np.isnan(self.far).any(1) | ~(wide <= ACROSS)
++        self.step = np.where(blind, np.nan, self.far[:, 0] - self.far[:, 1])
++        strip = unseen.any(1) & ~blind
++        # (No steeper than stairs from one side to the other: the ground goes on, unseen.)
++        self.gentle = strip & (np.abs(self.step) <= EVEN * wide)
++        self.strip, self.up = strip, np.full(n, np.nan)
++        self.kind = np.full(n, TOLD)
++        m = np.flatnonzero(strip & ~self.gentle)
++        self.kind[m[~self._place(m)]] = ASIDE
++        m = np.flatnonzero(blind)
++        shut = np.column_stack([unseen[m, c] & self._covered(m, o[m]) for c, o in enumerate(outs)]) if len(m) else np.zeros((0, 2), bool)
++        self.kind[m] = np.where(shut.all(1), UNDER, np.where(shut.any(1), EDGE, BLIND))
++
++    def _joints(self):
++        """Each station's half (0 before, 1 after) and the next one's that it meets, both ways
++        round: (station, half, station, half). Along a piece, and at a vertex with every other
++        piece that ends there."""
++        k = np.flatnonzero((self.piece[1:] == self.piece[:-1]) & (self.number[1:] == self.number[:-1] + 1))
++        a, ha, b, hb = [k], [np.ones(len(k), int)], [k + 1], [np.zeros(len(k), int)]
++        ends, half = [], []
++        for h, m in ((0, np.flatnonzero(self.number == 0)), (1, np.flatnonzero(self.last))):
++            ends.append(m), half.append(np.full(len(m), h))
++        ends, half = np.concatenate(ends), np.concatenate(half)
++        if len(ends):
++            xy = np.where(half[:, None] == 0, self.pieces[self.piece[ends], :2], self.pieces[self.piece[ends], 2:])
++            who = np.unique(np.round(xy * 100).astype(np.int64), axis=0, return_inverse=True)[1].ravel()
++            o = np.argsort(who, kind="stable")
++            for g in np.split(o, np.flatnonzero(np.diff(who[o])) + 1):
++                if len(g) > 1:
++                    i, j = np.triu_indices(len(g), 1)
++                    a.append(ends[g[i]]), ha.append(half[g[i]]), b.append(ends[g[j]]), hb.append(half[g[j]])
++        a, ha, b, hb = (np.concatenate(v) for v in (a, ha, b, hb))
++        return np.r_[a, b], np.r_[ha, hb], np.r_[b, a], np.r_[hb, ha]
++
++    def _runs(self, start, go):
++        """Which stations are walls, and how much of the line about each: a run ends where the
++        step falls to `go`, by a straight line from the last station over it to the next one
++        (half way, where the next tells no step), or RUN from a station over `start`."""
++        n = len(self.p)
++        self.wall, self.own = np.zeros(n, bool), np.zeros((n, 2, 2))
++        v = np.where((self.kind == TOLD) & ~self.gentle, self.step, np.nan)
++        big = np.abs(np.nan_to_num(v))
++        hot = np.flatnonzero(big > go)
++        first = np.flatnonzero(big[hot] > start)
++        if not len(first):
++            return
++        a, ha, b, hb = joints = self._joints()
++        gap = np.column_stack([self.before, self.after])
++        ga, gb = gap[a, ha], gap[b, hb]
++        # (The next one's step as this one's piece has it: two pieces may run against each other.)
++        then = np.where(ha != hb, 1.0, -1.0) * v[b]
++        on = (big[a] > go) & (big[b] > go) & (v[a] * then > 0)
++        at = np.full(n, -1)
++        at[hot] = np.arange(len(hot))
++        g = coo_matrix((ga[on] + gb[on], (at[a[on]], at[b[on]])), (len(hot),) * 2).tocsr()
++        d = np.full(n, np.inf)
++        d[hot] = dijkstra(g, indices=first, min_only=True, limit=RUN)
++        self.wall = np.isfinite(d)
++        # From each wall station out: to its own line's end, and over it into the next one's.
++        w = self.wall[a]
++        a, ha, b, hb, ga, gb, then, on = (q[w] for q in (a, ha, b, hb, ga, gb, then, on))
++        know = np.isfinite(then)
++        s = np.where(know, then, 0.0) * np.sign(v[a])
++        end = np.where(know, (ga + gb) * (big[a] - go) / np.where(know & ~on, big[a] - s, 1.0), ga)
++        end = np.where(on & self.wall[b], ga, np.minimum(np.where(on, ga + gb, end), RUN - d[a]))
++        alone = np.ones((n, 2), bool)
++        alone[a, ha] = False
++        out = np.where(alone & self.wall[:, None], np.minimum(gap, (RUN - np.where(self.wall, d, 0.0))[:, None]), 0.0)
++        np.maximum.at(out, (a, ha), np.minimum(end, ga))
++        back = np.zeros((n, 2))
++        np.maximum.at(back, (b, hb), np.clip(end - ga, 0.0, gb))
++        self.own = np.stack([out, back], 2)
++        self._bridge(go, d, gap, *joints)
++
++    def _bridge(self, go, d, gap, a, ha, b, hb):
++        """Between two walls that lie on one line the wall goes on where the step across a strip is
++        still over `go` and on the same side, but no steeper than stairs: how wide what LiDAR cannot
++        tell happens to be there parts no wall. (Within RUN of a station over `start` both ways.)"""
++        step = np.where(self.kind == TOLD, self.step, np.nan)
++        can = self.gentle & (np.abs(np.nan_to_num(step)) > go)
++        same = np.where(ha != hb, 1.0, -1.0) * step[a] * step[b] > 0
++        k = same & can[a] & (can[b] | self.wall[b])
++        a, b, l = a[k], b[k], gap[a[k], ha[k]] + gap[b[k], hb[k]]
++        many, of = connected_components(coo_matrix((np.ones(can[b].sum()), (a[can[b]], b[can[b]])), (len(can),) * 2), directed=False)
++        order = np.argsort(of[a], kind="stable")
++        for g in np.split(order, np.flatnonzero(np.diff(of[a][order])) + 1) if len(a) else ():
++            ends = np.unique(b[g][self.wall[b[g]]])
++            if len(ends) < 2:
++                continue
++            who, i = np.unique(np.r_[a[g], b[g]], return_inverse=True)
++            i, j = i[:len(g)], i[len(g):]
++            to = np.searchsorted(who, ends)
++            # (Only through what is no wall yet: into the walls, never on from them.)
++            net = coo_matrix((l[g], (i, j)), (len(who),) * 2).tocsr()
++            way = dijkstra(net.T.tocsr(), indices=to, limit=RUN)  # [end, place]
++            for x in range(len(ends)):
++                for y in range(x):
++                    both = way[x] + way[y]
++                    both[to] = np.inf
++                    if np.isfinite(both.min()):
++                        on = (both <= both.min() + 1e-6) & (d[ends[x]] + way[x] <= RUN) & (d[ends[y]] + way[y] <= RUN)
++                        self.wall[who[on]] = True
++                        self.own[who[on], :, 0] = gap[who[on]]
++
++    def spans(self):
++        """The walls: (station, m along its piece from, to), in order, none over another."""
++        i = np.arange(len(self.p))
++        (o0, b0), (o1, b1) = self.own[:, 0].T, self.own[:, 1].T
++        lo, hi = self.at - self.before, self.at + self.after
++        whole0, whole1 = o0 + b0 >= self.before - 1e-9, o1 + b1 >= self.after - 1e-9
++        rows = [(i, np.where(whole0, lo, self.at - o0), np.where(whole1, hi, self.at + o1)), (i, lo, np.where(whole0, lo, lo + b0)), (i, np.where(whole1, hi, hi - b1), hi)]
++        r = np.vstack([np.column_stack(q) for q in rows])
++        r = r[r[:, 2] - r[:, 1] > 1e-6]
++        r = r[np.lexsort((r[:, 1], r[:, 0]))]
++        return r[:, 0].astype(int), r[:, 1], r[:, 2]
++
++    def lines(self, station, lo, hi):
++        """Stretches of the pieces as lines."""
++        s, t = self.pieces[self.piece[station], :2], self.along[station]
++        return shapely.linestrings(np.stack([s + lo[:, None] * t, s + hi[:, None] * t], 1))
++
++    def geometry(self):
++        """The walls as one geometry."""
++        i, lo, hi = self.spans()
++        return shapely.union_all(self.lines(i, lo, hi), grid_size=0.01) if len(i) else shapely.LineString()
++
++    def of(self, kind):
++        """The line that is told as `kind`, as one geometry (EDGE: where the land is cut)."""
++        i = np.flatnonzero(self.kind == kind)
++        return shapely.union_all(self.lines(i, self.at[i] - self.before[i], self.at[i] + self.after[i]), grid_size=0.01) if len(i) else shapely.LineString()
++
++    def keys(self):
++        """Each station's name: its piece's ends and its number there. The same in any window."""
++        return [(*s, k) for s, k in zip(self.pieces[self.piece].tolist(), self.number.tolist())]
+diff --git b/pipeline/test_terrain3_walls.py b/pipeline/test_terrain3_walls.py
+new file mode 100644
+index 0000000..2da344d
+--- /dev/null
++++ b/pipeline/test_terrain3_walls.py
+@@ -0,0 +1,468 @@
++"""Walls judged on the surveyed line (terrain3/walls.py): stations, bars, runs, unseen strips,
++what is undecided, and that nothing further off than `reach` is read.
++
++    .venv/bin/python -m unittest test_terrain3_walls
++"""
++import unittest
++
++import numpy as np
++import shapely
++
++from terrain3 import walls as W
++from terrain3.corridors import Lidar
++from terrain3.faces import plane
++
++N = 240  # m: the scenes, LiDAR node 0 to N each way; walls are asked for in BOX and round it
++BOX = [100, 100, 140, 140]
++NONE = shapely.Polygon()
++
++
++def line(*p, kind="wall", level=0):
++    return {"id": f"{kind}/{p}", "kind": kind, "level": level, "pts": np.array([[*q, np.nan] for q in p], float)}
++
++
++def house(x0, y0, x1, y1, kind="building", level=0):
++    return {"id": f"house/{x0}/{y0}", "kind": kind, "level": level, "rings": [np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], float)]}
++
++
++def scene(z, lines, areas=(), over=NONE, box=BOX, past=20.0, x0=0, hide=None, **k):
++    """Walls of a scene; `z`(x, y): the ground; `hide`: where LiDAR is hidden."""
++    y, x = np.mgrid[0:N + 1, 0:N + 1].astype(float)
++    lidar = Lidar({"x0": x0, "y0": 0, "z": np.asarray(z(x + x0, y), float) * np.ones_like(x)}, hide=hide)
++    return W.Walls({"lines": list(lines), "areas": list(areas)}, lidar, box, over, past=past, **k)
++
++
++def upright(x=120.0, **k):
++    """A surveyed line due north through the scene, a vertex each 10 m."""
++    return line(*[(x, y) for y in range(20, 221, 10)], **k)
++
++
++def told(w):
++    """What is told of every station, by its name."""
++    return {k: (w.kind[j], bool(w.wall[j]), w.own[j].tobytes(), w.step[j].tobytes()) for j, k in enumerate(w.keys())}
++
++
++def east(h, x=120.0):
++    return lambda X, Y: 200 + np.where(X > x, h, 0.0)
++
++
++def smear(X, Y):
++    """8 m up from x = 121.5 to 124.5, as LiDAR has a sheer wall at 123."""
++    return 200 + 8 * np.clip((X - 121.5) / 3, 0, 1)
++
++
++def fading(X, Y):
++    """A step of 1 m that falls by 2 cm a metre north of y = 100: 0.35 m at y = 132.5."""
++    return 200 + np.where(X > 120, np.clip(1.0 - 0.02 * (Y - 100), 0, 1), 0.0)
++
++
++class Pieces(unittest.TestCase):
++    """Which lines are cut, and into what."""
++
++    @staticmethod
++    def of(lines=(), areas=()):
++        return W.pieces({"lines": list(lines), "areas": list(areas)}, [0, 0, N, N]).tolist()
++
++    def test_only_lines_on_the_ground_that_may_part_it_are_judged(self):
++        self.assertEqual(self.of([line((10, 10), (10, 20))]), [[10, 10, 10, 20]])
++        self.assertEqual(self.of([line((10, 10), (10, 20), level=1), line((30, 10), (30, 20), level=-1), line((50, 10), (50, 20), kind="no such kind")]), [])
++
++    def test_the_outlines_of_areas_on_the_ground_are_judged_too(self):
++        kind = sorted(W.KINDS)[0]
++        self.assertEqual(self.of(areas=[house(10, 10, 20, 30, kind)]), [[10, 10, 10, 30], [10, 10, 20, 10], [10, 30, 20, 30], [20, 10, 20, 30]])
++        self.assertEqual(self.of(areas=[house(10, 10, 20, 30, kind, level=1), house(50, 10, 60, 30, "no such kind")]), [])
++
++    def test_ends_are_to_the_centimetre(self):
++        self.assertEqual(self.of([line((10.044, 10.036), (10.044, 20))]), [[10.04, 10.04, 10.04, 20]])
++
++    def test_no_station_stands_past_the_window(self):
++        w = scene(east(1.0), [line((120, 43), (120, 97), (120, 203))])
++        self.assertTrue(((w.p >= 80) & (w.p <= 160)).all() and len(w.p) >= 79)
++
++
++class Stations(unittest.TestCase):
++    def test_a_step_on_a_line_is_a_wall_and_level_ground_is_not(self):
++        self.assertAlmostEqual(scene(east(1.0), [upright()]).geometry().length, 80, delta=0.1)
++        self.assertEqual(scene(east(0.6), [upright()]).geometry().length, 0)
++        self.assertEqual(scene(east(1.0), [upright(100)]).geometry().length, 0)  # (a line beside the step has none)
++
++    def test_a_step_reads_as_high_as_it_is_on_a_slope(self):
++        w = scene(lambda x, y: 200 + 0.2 * x + np.where(x > 120, 1.0, 0), [upright()])
++        np.testing.assert_allclose(np.abs(w.step), 1.0, atol=0.02)
++
++    def test_lidar_nearer_the_line_than_clear_is_not_read_where_there_is_other(self):
++        w = scene(lambda x, y: 200 + np.where(x == 119, 0.4, 0.0), [upright(119.75)])
++        np.testing.assert_allclose(w.side, 200, atol=1e-6)
++
++    def test_many_planes_are_each_as_faces_fits_it(self):
++        r = np.random.default_rng(1)
++        k = np.repeat(np.arange(60), r.integers(3, 40, 60))
++        d = r.uniform(-5, 5, (len(k), 2))
++        d[k % 5 == 0, 1] *= 0.02  # (all but on one line: no plane)
++        z = 200 + d @ [0.1, -0.2] + np.where(k % 7 == 0, d[:, 0], 0) + r.normal(0, 0.05, len(k)) + (r.random(len(k)) < 0.1) * 2
++        at = np.array([10.0, 20.0])
++        np.testing.assert_allclose(W.planes(d, z, k, 60), [plane(d[k == n] + at, z[k == n], at) for n in range(60)], atol=1e-6)
++
++    def test_stations_stand_where_the_piece_says_and_own_all_of_it(self):
++        for shift in (0, 0.25, 0.5):
++            piece, k, at, before, after = W.places(np.array([0.3, 2.0, 7.0]), shift=shift)
++            for n, l in enumerate((0.3, 2.0, 7.0)):
++                i = piece == n
++                self.assertAlmostEqual((before + after)[i].sum(), l)
++                self.assertTrue((np.diff(at[i]) <= W.SPACING + 1e-9).all() and (at[i] > 0).all() and (at[i] < l).all())
++        np.testing.assert_allclose(W.places(np.array([4.0]))[2], [0.5, 1.5, 2.5, 3.5])  # (one a metre)
++        np.testing.assert_allclose(W.places(np.array([4.0]), spacing=2.0)[2], [1, 3])
++        np.testing.assert_allclose(W.places(np.array([4.0]), spacing=2.0, shift=0.5)[2], [0.25, 2, 3.75])
++
++    def test_a_line_surveyed_twice_or_the_other_way_round_is_one(self):
++        one = scene(fading, [upright()])
++        other = upright()
++        other["pts"] = other["pts"][::-1]
++        self.assertEqual(told(one), told(scene(fading, [other])))
++        self.assertEqual(told(one), told(scene(fading, [upright(), other])))
++
++    def test_a_side_is_read_four_metres_each_way_along(self):
++        # (All south of y = 118 is under a deck: the last station to see the nodes there is 3.5 m off.)
++        w = scene(east(1.0), [upright()], over=shapely.box(0, 0, N, 117.5))
++        self.assertEqual(w.p[np.isfinite(w.side).all(1), 1].min(), 114.5)
++
++    def test_fewer_than_three_nodes_do_not_make_a_side_seen(self):
++        for n, seen in ((2, False), (3, True)):
++            deck = shapely.box(120.5, 0, N, N) - shapely.box(122.5, 119.5, 122.5 + n, 120.5)
++            w = scene(east(1.0), [upright()], over=deck)
++            self.assertEqual(bool(np.isfinite(w.side[np.abs(w.p[:, 1] - 120) < 1, 1]).all()), seen, n)
++
++    def test_lidar_that_mixes_two_levels_or_lies_on_a_line_is_not_read(self):
++        w = scene(lambda x, y: 200 + np.where(x > 123, 10.0, 0.0), [upright()])
++        self.assertEqual(set(w.q[(w.q[:, 0] > 118) & (w.q[:, 0] < 127), 0]), {119, 121, 122, 125, 126})
++
++    def test_ground_past_another_line_is_not_read(self):
++        # (A kerb 3 m east, and past it a drop: the ground between is what the wall's side is.)
++        z = lambda x, y: 200 + np.where((x > 120) & (x < 123), 1.0, 0.0)
++        np.testing.assert_allclose(np.abs(scene(z, [upright(), upright(123.0)]).side[:, 0] - scene(z, [upright(), upright(123.0)]).side[:, 1]), 1.0, atol=0.05)
++
++
++class Runs(unittest.TestCase):
++    def test_a_wall_ends_where_its_step_falls_to_the_end_bar(self):
++        for shift in (0, 0.25, 0.5):
++            top = scene(fading, [upright()], shift=shift).geometry().bounds[3]
++            self.assertAlmostEqual(top, 132.5, delta=0.15)
++
++    def test_between_the_bars_it_runs_on_no_further_than_run(self):
++        # 0.5 m all along, over START only south of y = 100.
++        z = lambda x, y: 200 + np.where(x > 120, np.where(y < 100, 0.9, 0.5), 0.0)
++        w = scene(z, [upright()], past=60)
++        last = w.p[(np.abs(w.step) > W.START), 1].max()
++        self.assertAlmostEqual(w.geometry().bounds[3], last + W.RUN, delta=0.01)
++        self.assertEqual(scene(lambda x, y: 200 + np.where(x > 120, 0.5, 0), [upright()]).geometry().length, 0)
++
++    def test_it_runs_on_round_a_vertex_between_pieces_that_run_against_each_other(self):
++        # (The second piece leaves the vertex for a smaller x: its first end is its far one.)
++        bent = line((120, 60), (120, 120), (112, 160))
++        side = lambda x, y: x > np.where(y < 120, 120, 120 - 0.2 * (y - 120))
++        w = scene(lambda x, y: 200 + np.where(side(x, y), np.where(y < 118, 0.9, 0.5), 0.0), [bent])
++        self.assertGreater(w.geometry().bounds[3], 130)
++
++    def test_it_does_not_run_on_into_a_line_that_ends_near_by(self):
++        # (The two ends are 0.4 m apart; the north line is never over START.)
++        z = lambda x, y: 200 + np.where(x > 120.2, np.where(y < 115, 0.9, 0.5), 0.0)
++        w = scene(z, [line((120, 60), (120, 120)), line((120.4, 120), (120.4, 180))])
++        self.assertAlmostEqual(w.geometry().bounds[3], 120, delta=0.01)
++        self.assertGreater(scene(z, [line((120, 60), (120, 120)), line((120, 120), (120.4, 180))]).geometry().bounds[3], 125)
++
++    def test_it_ends_half_way_to_a_station_that_tells_nothing(self):
++        w = scene(east(1.0), [upright()])
++        w.step = np.where(w.p[:, 1] < 120, w.step, np.nan)  # (stations at 119.5 and 120.5)
++        w._runs(W.START, W.GO)
++        self.assertAlmostEqual(w.geometry().bounds[3], 120, delta=0.01)
++
++    def test_it_does_not_run_on_where_the_other_side_is_the_high_one(self):
++        # (The steps are set: LiDAR beside the line would put a low one between the two.)
++        w = scene(east(1.0), [upright()])
++        for north, top in ((0.5, 120 + W.RUN), (-0.5, 120)):
++            w.step = np.where(w.p[:, 1] < 120, -0.9, -north)
++            w._runs(W.START, W.GO)
++            self.assertAlmostEqual(w.geometry().bounds[3], top, delta=1)
++
++    def test_spans_are_the_geometry_and_never_overlap(self):
++        w = scene(fading, [upright()])
++        i, lo, hi = w.spans()
++        self.assertAlmostEqual((hi - lo).sum(), w.geometry().length, delta=0.05)
++        self.assertTrue((hi > lo).all() and (lo[1:][i[1:] == i[:-1]] >= hi[:-1][i[1:] == i[:-1]] - 1e-9).all())
++
++
++class Strips(unittest.TestCase):
++    @staticmethod
++    def strip(rise, wide, **k):
++        """Two lines `wide` apart with a building between them; the ground east is `rise` higher."""
++        return scene(lambda x, y: 200 + np.where(x > 120 + wide / 2, rise, 0.0), [upright(), upright(120.0 + wide)], [house(120, 10, 120 + wide, 230)], **k)
++
++    def test_the_wall_stands_on_the_low_sides_line(self):
++        w = self.strip(3.0, 3)
++        g = w.geometry()
++        self.assertAlmostEqual(g.length, 80, delta=0.2)
++        self.assertEqual((g.bounds[0], g.bounds[2]), (120, 120))
++        self.assertTrue((w.kind[w.p[:, 0] > 122] == W.ASIDE).all())
++
++    def test_of_a_strips_lines_the_wall_is_on_the_one_where_the_ground_goes_up(self):
++        # (LiDAR beside 120 and 121.6 is not to be read: all three lines are in one strip.)
++        for xs, at in (((120.0, 121.6, 123.0), 123), ((120.0, 121.6), 121.6), ((121.5, 123.0, 124.5), 123)):
++            for h in (1, -1):  # (and with the high side west)
++                w = scene(lambda x, y: smear(x, y) if h > 0 else smear(240 - x, y), [upright(x if h > 0 else 240 - x) for x in xs])
++                g = w.geometry()
++                at_ = at if h > 0 else 240 - at
++                self.assertAlmostEqual(g.length, 80, delta=0.2)
++                self.assertEqual((g.bounds[0], g.bounds[2]), (at_, at_), (xs, h))
++
++    def test_of_lines_as_near_to_the_rise_it_is_the_lowest(self):
++        w = scene(smear, [upright(), upright(122.4), upright(123.0)])
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (122.4, 122.4))
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++
++    def test_two_lines_that_each_say_it_is_the_other_do_not_lose_the_wall(self):
++        # (Over its own strip 121.8 has the rise 1.2 m up, nearer 123.1; that has it as near to both.)
++        w = scene(smear, [upright(), upright(121.8), upright(123.1)])
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (121.8, 121.8))
++
++    def test_under_cover_it_is_the_lowest_line_the_low_ground_does_not_leave_behind(self):
++        # (118.6 is in the strip too, but LiDAR goes on low past it, to the house at 121.)
++        z = lambda x, y: 200 + np.where(x > 122.5, 5.0, 0.0)
++        kerbs = [upright(x) for x in (118.6, 119.4, 120.2)]
++        w = scene(z, [*kerbs, upright(121.0), upright(124.0)], [house(121, 10, 124, 230)])
++        g = w.geometry()
++        self.assertAlmostEqual(g.length, 80, delta=0.2)
++        self.assertGreater(g.bounds[0], 119)
++        self.assertEqual(g.bounds[0], g.bounds[2])
++
++    def test_a_line_that_tells_of_no_wall_is_passed_over(self):
++        # (Stations stand up to x = 160: the line at 161, nearest to the rise, has none to tell of one.)
++        w = scene(lambda x, y: smear(x - 38, y), [upright(158.0), upright(159.6), upright(161.0)])
++        self.assertEqual(w.p[:, 0].max(), 159.6)
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (159.6, 159.6))
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++
++    def test_what_lidar_has_at_one_place_does_not_move_it(self):
++        # (A row of nodes, as over a bush at the wall's foot, goes up 1.5 m before the others.)
++        w = scene(lambda x, y: np.where(np.abs(y - 120) < 0.5, smear(x + 1.5, y), smear(x, y)), [upright(x) for x in (120.0, 121.2, 123.0)])
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (123, 123))
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++
++    def test_a_line_met_only_after_a_lone_node_has_the_wall(self):
++        # (One node by itself 2 m out, then the line at the foot, a little before the low ground.)
++        lone = shapely.union_all([shapely.box(121.9, y - 0.1, 122.1, y + 0.1) for y in range(0, N, 5)])
++        w = scene(east(-8.0, 124), [upright(), upright(126.2)], over=shapely.box(120.5, 0, 126.6, N).difference(lone))
++        self.assertGreater((np.abs(w.q[:, 0] - 122) < 0.5).sum(), 10)
++        top = w.p[:, 0] == 120
++        self.assertTrue((w.kind[top] == W.ASIDE).all())
++        np.testing.assert_allclose(w.width[top, 1], 6.2)
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (126.2, 126.2))
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++
++    def between(self, wide, h=(4.0, 4.0), past=60):
++        """One line, `h` m up beyond 5.5 m of cover, but 7.5 m of it (no steeper than stairs) round
++        y = 120, `wide` m along."""
++        z = lambda x, y: 200 + np.where(x > 122, np.where(y < 120, h[0], h[1]), 0.0)
++        deck = shapely.union_all([shapely.box(120.5, 0, 126.6, N), shapely.box(120.5, 120 - wide / 2, 128.6, 120 + wide / 2)])
++        return scene(z, [upright()], over=deck, past=past)
++
++    def test_a_wall_goes_on_where_only_its_strip_is_wider(self):
++        w = self.between(10)
++        self.assertEqual(w.gentle.sum(), 10)
++        self.assertAlmostEqual(w.geometry().length, 160, delta=0.1)
++
++    def test_but_no_further_than_run_and_only_to_another_wall(self):
++        self.assertAlmostEqual(self.between(17).geometry().length, 160, delta=0.1)
++        w = self.between(46)
++        self.assertAlmostEqual(w.geometry().length, 160 - 46, delta=1)
++        deck = shapely.union_all([shapely.box(120.5, 0, 126.6, N), shapely.box(120.5, 115, 128.6, N)])  # (never narrow again)
++        self.assertAlmostEqual(scene(lambda x, y: 200 + np.where(x > 122, 4.0, 0), [upright()], over=deck).geometry().bounds[3], 115, delta=0.5)
++
++    def test_run_counts_from_where_the_step_is_over_the_start_bar(self):
++        for low, length in ((10, 160), (20, 150)):  # (m each way from y = 120 that the step is but 0.5 m)
++            w = self.between(10)
++            w.step = np.where(np.abs(w.p[:, 1] - 120) < low, w.step / 8, w.step)
++            w._runs(W.START, W.GO)
++            self.assertAlmostEqual(w.geometry().length, length, delta=0.1)
++
++    def test_no_wall_goes_on_through_a_step_to_the_other_side_or_none(self):
++        for mid in (-4.0, 0.2):
++            w = self.between(10)
++            i = np.abs(w.p[:, 1] - 120) < 5
++            w.step = np.where(i, w.step / 4 * mid, w.step)
++            w._runs(W.START, W.GO)
++            self.assertAlmostEqual(w.geometry().length, 150, delta=0.1)
++
++    def test_no_steeper_than_stairs_is_no_wall(self):
++        self.assertGreater(self.strip(6.0, 8).geometry().length, 79)
++        w = self.strip(4.0, 8)
++        self.assertEqual(w.geometry().length, 0)
++        self.assertTrue((w.kind == W.TOLD).all() and w.gentle.all())
++
++    def test_with_no_line_beyond_it_ends_a_metre_before_the_ground_seen(self):
++        w = scene(east(5.0), [upright()], over=shapely.box(120.5, 0, 126.6, N))  # (first node: 127)
++        np.testing.assert_allclose(w.width[:, 1], 5.5)
++        self.assertGreater(w.geometry().length, 79)
++
++    def test_unseen_on_both_sides_the_two_strips_count_together(self):
++        for each, seen in ((5, True), (8, False)):
++            w = scene(east(20.0), [upright()], over=shapely.box(120 - each, 0, 120 + each, N))
++            self.assertEqual((bool(np.isfinite(w.step).all()), w.geometry().length > 79), (seen, seen), each)
++            self.assertTrue(np.isfinite(w.far).all())
++
++    def test_a_tall_wall_with_no_line_at_its_foot_stands_on_the_line_it_has(self):
++        # (A drop of 19 m over 6 m: LiDAR is a smear from the line at the top to past the foot.)
++        fall = lambda x, y: 229 - 19 * np.clip((x - 120) / 6, 0, 1)
++        w = scene(fall, [upright()])
++        self.assertTrue(np.isnan(w.side).any(1).all() and (w.width.sum(1) > 3).all())
++        self.assertTrue((w.kind == W.TOLD).all())
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++        # Its foot surveyed too, it stands there, and only there.
++        w = scene(fall, [upright(), upright(126.0)])
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++        self.assertEqual((w.geometry().bounds[0], w.geometry().bounds[2]), (126, 126))
++
++    def test_a_node_by_itself_does_not_end_the_look_across(self):
++        lone = shapely.union_all([shapely.box(121.9, y - 0.1, 122.1, y + 0.1) for y in range(0, N, 5)])
++        w = scene(east(8.0), [upright()], over=shapely.box(120.5, 0, 126.6, N).difference(lone))
++        self.assertGreater((np.abs(w.q[:, 0] - 122) < 0.5).sum(), 10)  # (the lone nodes are there to be met)
++        self.assertTrue((w.kind == W.TOLD).all())
++        np.testing.assert_allclose(w.width[:, 1], 5.5)
++        self.assertAlmostEqual(w.geometry().length, 80, delta=0.2)
++
++    def test_a_line_crossed_is_noted_for_the_station_that_looks_across_it(self):
++        # (South of y = 100 a deck 18 m wide leaves the stations nothing to look at, on both lines.
++        # They come first: what the others cross is still their own.)
++        w = scene(lambda x, y: 200 + np.where(x > 121.5, 3.0, 0.0), [upright(), upright(123.0)], [house(120, 10, 123, 230)], over=shapely.box(105, 0, 123, 100))
++        high = w.p[:, 0] == 123
++        self.assertTrue(np.isnan(w.far[(w.p[:, 1] < 96), 0]).all())  # (nothing seen from there)
++        self.assertTrue((w.kind[high & (w.p[:, 1] > 105)] == W.ASIDE).all())
++        self.assertEqual(w.geometry().intersection(shapely.box(122, 105, 124, 160)).length, 0)
++        self.assertAlmostEqual(w.geometry().intersection(shapely.box(119, 105, 121, 160)).length, 55, delta=0.2)
++
++    def test_the_look_goes_on_from_one_lone_node_to_the_next(self):
++        """Nodes by themselves 2 m and 3 m out, the ground at 7 m: from the second it is seen."""
++        rows = range(10, N, 10)
++        lone = shapely.union_all([shapely.box(x - 0.1, y - 0.1, x + 0.1, y + 0.1) for y in rows for x in (122, 123)])
++        w = scene(east(8.0), [upright()], over=shapely.box(120.5, 0, 126.6, N).difference(lone))
++        beside = np.abs(w.p[:, 1] - np.round(w.p[:, 1] / 10) * 10) < 0.6
++        self.assertEqual(beside.sum(), 16)
++        np.testing.assert_allclose(w.width[beside, 1], 2.0)   # (it looks on each half metre: from 3 m the ground is near enough)
++        np.testing.assert_allclose(w.width[~beside, 1], 5.5)  # (a metre before the node at 127 is met)
++        self.assertTrue(np.isfinite(w.step).all())
++
++    def test_ground_is_looked_for_no_further_than_across(self):
++        # (A node is met up to 0.75 m before it, at each half metre: 12.5 m out at 12 m, 13 m out no more.)
++        for x, first, seen in ((119.5, 132, True), (120, 132, True), (120, 133, False)):
++            w = scene(east(20.0), [upright(x)], over=shapely.box(x + 0.5, 0, first - 0.4, N))
++            self.assertTrue((np.isfinite(w.far[:, 1]) == seen).all(), (x, first))
++            self.assertAlmostEqual(w.geometry().length, 80 if seen else 0, delta=0.2)
++
++    def test_wider_than_across_nothing_is_told(self):
++        w = self.strip(30.0, 14)
++        self.assertEqual(w.geometry().length, 0)
++        self.assertTrue(np.isnan(w.step).all() and (w.kind == W.EDGE).all())
++
++
++class Undecided(unittest.TestCase):
++    def test_the_edge_of_a_cover_under_it_and_blind(self):
++        deck = shapely.box(120, 0, 200, 240)
++        w = scene(east(5.0), [upright(), upright(150.0)], over=deck, past=40)
++        self.assertTrue((w.kind[w.p[:, 0] == 120] == W.EDGE).all() and (w.kind[w.p[:, 0] == 150] == W.UNDER).all())
++        self.assertEqual(w.geometry().length, 0)
++        self.assertAlmostEqual(w.of(W.EDGE).length, 120, delta=0.1)
++        # (LiDAR with nothing there, and no cover: blind.)
++        w = scene(lambda x, y: np.where(x > 120, np.nan, 200.0), [upright()])
++        self.assertTrue((w.kind == W.BLIND).all() and w.of(W.EDGE).is_empty)
++
++    def test_a_side_is_under_cover_where_most_of_it_is(self):
++        for wide, kind in ((2.2, W.BLIND), (3.2, W.EDGE)):
++            w = scene(lambda x, y: np.where(x > 120, np.nan, 200.0), [upright()], over=shapely.box(120, 0, 120 + wide, N))
++            self.assertTrue((w.kind == kind).all(), wide)
++
++    def test_a_building_covers_whatever_its_level(self):
++        for level in (-1, 0, 1):
++            w = scene(east(1.0), [upright()], [house(122.5, 0, 125.5, N, level=level)])
++            self.assertFalse(((w.q[:, 0] > 122.5) & (w.q[:, 0] < 125.5)).any(), level)
++
++    def test_lidar_under_cover_is_never_read(self):
++        deck = shapely.box(120.5, 0, 126, 240)
++        a = scene(lambda x, y: 200 + np.where((x > 120.5) & (x < 126), 0.0, 0), [upright()], over=deck)
++        y, x = np.mgrid[0:N + 1, 0:N + 1].astype(float)
++        z = np.where((x > 120.5) & (x < 126), 207.0, 200.0)
++        b = W.Walls({"lines": [upright()], "areas": []}, Lidar({"x0": 0, "y0": 0, "z": z}, hide=deck), BOX, deck, past=20.0)
++        self.assertEqual(told(a), told(b))
++        self.assertEqual(b.geometry().length, 0)
++
++    def test_a_node_beside_a_hole_in_lidar_is_no_height(self):
++        w = scene(lambda x, y: np.where((x > 122) & (x < 124), np.nan, 200.0), [upright()])
++        self.assertEqual(set(w.q[(w.q[:, 0] > 120) & (w.q[:, 0] < 126), 0]), {121, 125})
++        # (Nor is a hole that is hidden, whatever its cell took.)
++        w = scene(lambda x, y: np.where(x == 123, np.nan, 200.0), [upright()], hide=shapely.box(122.6, 0, 123.4, N))
++        self.assertTrue(np.isfinite(w.z).all() and (w.q[:, 0] == 125).any())
++
++
++class Window(unittest.TestCase):
++    """Two tiles say the same of the ground both decide."""
++
++    @staticmethod
++    def rough(x, y):
++        return 200 + np.where(x > 120, 0.55 + 0.45 * np.sin(y / 7.0), 0.0) + 0.02 * y
++
++    def lines(self):
++        return [upright(), line((100, 90), (120, 90), (140, 95)), line((60, 150), (119, 150))]
++
++    def test_two_boxes_agree_where_both_are_whole(self):
++        a = scene(self.rough, self.lines(), box=[100, 80, 130, 110], past=40)
++        b = scene(self.rough, self.lines(), box=[100, 110, 130, 140], past=40)
++        whole = lambda w: {k: v for j, (k, v) in enumerate(told(w).items()) if abs(w.p[j, 1] - 110) < 40 - W.RUN - 2}
++        self.assertTrue(whole(a) and any(v[1] for v in whole(a).values()))
++        self.assertEqual(whole(a), whole(b))
++
++    def test_what_is_past_reach_changes_nothing(self):
++        far = BOX[2] + W.reach(20.0)
++        changed = lambda x, y: self.rough(x, y) + np.where(x > far, 50.0, 0.0)
++        a, b = scene(self.rough, self.lines()), scene(changed, [*self.lines(), upright(np.ceil(far) + 1)], [house(np.ceil(far) + 1, 0, N, N)])
++        self.assertEqual(told(a), told(b))
++
++    def test_a_strip_at_the_windows_rim_is_read_whole(self):
++        # (Uneven ground past a deck 10 m wide: all of what is read there counts.)
++        z = lambda x, y: 200 + 4 * np.sin(x * 1.3) * (x > 170) * 0.1 + 0.1 * (x - 159) * (x > 170)
++        a, b = (scene(z, [upright(159.0)], over=shapely.box(159.5, 0, 170.5, N), past=past) for past in (20.0, 40.0))
++        b = told(b)
++        self.assertTrue(len(a.p) and np.isfinite(a.step).all())
++        self.assertEqual({k: v[3] for k, v in told(a).items()}, {k: b[k][3] for k in a.keys()})
++
++    def test_a_hole_in_lidar_beside_a_cover_does_not_let_the_window_in(self):
++        # (Nothing at x = 115; the hidden cells at 116 take what stands in for it: the median of
++        # all the window, which the ground far off decides. The node at 117 is the only one
++        # left west of the line but for that at 114 and further.)
++        deck = shapely.box(115.6, 0, 116.4, N) | shapely.box(117.6, 0, 119.4, N)
++        far = lambda x, y, top: np.where((np.abs(x - 120) > 75) | (np.abs(y - 120) > 75), top, 0.0)
++        w = [scene(lambda x, y: np.where(x == 115, np.nan, east(0.9)(x, y) + far(x, y, top)), [upright()], over=deck, hide=deck) for top in (0.0, 60.0)]
++        self.assertEqual(w[0].q.tolist(), w[1].q.tolist())
++        self.assertEqual(told(w[0]), told(w[1]))
++        self.assertFalse((w[0].q[:, 0] == 117).any())
++
++    def test_lidar_tells_which_cells_stand_in_for_nothing(self):
++        z = np.full((5, 9), 200.0)
++        z[:, 2] = np.nan
++        self.assertEqual(np.flatnonzero(Lidar({"x0": 0, "y0": 0, "z": z}).stand[2]).tolist(), [2])
++        # (3 is hidden and takes 2's; 7 is hidden and takes a height; a hidden hole, too.)
++        z[:, 7] = np.nan
++        hide = shapely.box(2.5, -1, 3.4, 9) | shapely.box(6.5, -1, 7.5, 9)
++        self.assertEqual(np.flatnonzero(Lidar({"x0": 0, "y0": 0, "z": z}, hide=hide).stand[2]).tolist(), [2, 3])
++
++    def test_walls_past_a_tile_are_whole_where_its_land_is_fitted_and_reach_is_told(self):
++        self.assertEqual(W.PAST, W.LAND + W.RUN + W.NEAR + 2)  # (a wall ends a run off by what the lines beside it say)
++        self.assertLess(W.reach(), 100)
++        self.assertEqual(scene(east(1.0), [upright()]).lack, 0)
++        self.assertAlmostEqual(scene(east(1.0), [upright()], past=90).lack, W.reach(90.0) - 100, places=6)
++
++    def test_nothing_surveyed_is_no_wall(self):
++        w = scene(east(1.0), [])
++        self.assertTrue(w.geometry().is_empty and len(w.spans()[0]) == 0 and w.of(W.EDGE).is_empty)
++
++
++if __name__ == "__main__":
++    unittest.main()

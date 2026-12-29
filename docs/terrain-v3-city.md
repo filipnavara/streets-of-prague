@@ -1,6 +1,6 @@
 # Terrain V3 for the whole map
 
-**Paused on 27 December 2026.** What is unfinished, and how to go on: [handoff notes](terrain-v3-handoff/HANDOFF.md).
+**State on 28 December 2026:** the bar is not met. On the 161 tuning tiles there are 94 fault clusters on tracks, 269 on streets and 860 on footpaths (3.45 per km), and 34 tiles have none (a43d0caa2). The work is wrapped up at a clean point. What is unfinished, what waits for the owner and how to go on: [handoff notes](terrain-v3-handoff/HANDOFF.md).
 
 This is how the Terrain V3 solver (`pipeline/terrain3`) goes from four solved sites to the Prague map, and how it is tested on the way. **In short:** the spikes on today's code (Phase S, 22 December) kept the design and changed its numbers: decisions settle no sooner than 450 m (a measured lower bound), not 300 m, and only with a global station grid and atlas-owned chains; pinned transport stays feasible, but the robust fit must converge and its shared rows must not depend on the window; 15.7 % of tiles crash or refuse, in about 13 classes. The quality bar, not seams, is the long pole. So the bar work comes first: input hygiene, semantics fixes, a per-line survey verdict (the survey wins on open, steady, level-0 ground) and footpaths, gated at an owner checkpoint (G3), before the atlas interface is frozen. Then make every decision that depends on a whole feature once, in an atlas; give every height on a tile edge one owner, and make the later tile take it exactly; never read LiDAR for a floor under a deck, roof or cover. Prove it on the 64 tiles round the main station (R1), then run the hard regions with the photo mesh as a numeric judge and contact sheets at each checkpoint. A region passes only on an absolute bar: no unexplained track or street faults, footpaths under a set density, decks within 0.5 m of the photo mesh, and every fault fixed or explained. It then goes into the game whole, over V1, bounded by the river, parks, cuttings or open ground; the old map never bends to meet it. No calendar is given until G3 shows whether the bar is reachable.
 
@@ -10,7 +10,7 @@ Paths are relative to `pipeline/` unless they start with `src/`, `scripts/` or `
 
 ## Decisions
 
-The owner decided these on 22 December 2026. They bind the rest of the plan.
+The owner decided these on 22 December 2026, and those under "Later decisions" since. They bind the rest of the plan.
 
 | Topic | Decision | Where it acts |
 | --- | --- | --- |
@@ -23,13 +23,26 @@ The owner decided these on 22 December 2026. They bind the rest of the plan.
 | Base map | V1 (`main`). V2 stays an abandoned branch. | everywhere |
 | Review | Before each large implementation decision, at every phase gate, a Fable model reviews the plan and the checkpoint results. Its findings and the replies are kept in `docs/evidence/terrain-v3/` (local). | every phase |
 | Zero faults | "0 street and track faults" means 0 unexplained. A fault is fixed or falls in a listed class the owner has accepted (e.g. *survey line set aside*); each class is checked on a seeded imagery sample, not witness by witness. (After the spikes.) | [The bar](#the-bar-a-region-passes-when) |
-| Survey against LiDAR | On open, steady, level-0 ground a survey line (November 2026) wins over LiDAR (2023) whatever the offset. A line is set aside only for reasons that have nothing to do with LiDAR: a point of it lies on a bridge, roof or other level, or it contradicts neighbouring survey lines. Every set-aside line is listed. Never applies under a deck, roof or cover: there LiDAR is never read. (Owner, 22 December, confirmed on the Italská case below.) | [LiDAR is never trusted…](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels), [The checker](#the-checker) |
+| Survey against LiDAR | On open, steady, level-0 ground a survey line wins over LiDAR (2023) whatever the offset. (November 2026 is only the date the survey was issued: most of the disputed records are older, many from before 2023. Whether those should still win is an open question for the owner.) A line is set aside only for reasons that have nothing to do with LiDAR: a point of it lies on a bridge, roof or other level, or it contradicts neighbouring survey lines. Every set-aside line is listed. Never applies under a deck, roof or cover: there LiDAR is never read. (Owner, 22 December, confirmed on the Italská case below.) | [LiDAR is never trusted…](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels), [The checker](#the-checker) |
 | Robust verdict before the fit | Implements "survey wins": each survey line or stretch is judged once, as an input product: *in scope* (open, steady, level-0) or *set aside* (a vertex on another level or structure, or a contradiction with neighbouring survey lines), never by its offset from LiDAR. In-scope survey rows win in the fit, and the global fit is then plain weighted least squares. Meanwhile the robust reweighting runs to convergence or the build stops. (Plan, after the spikes; follows from the owner's rows.) | [Frozen values](#the-seam-rule), [The checker](#the-checker) |
 | Unsurveyed service track | Spurs, yards and sidings with no surveyed axis are drawn from open-ground LiDAR with rail grade limits, ends pinned to the surveyed lines they leave; status `unsurveyed`, not a fault. Depot halls and covered yards are not drawn. | [Refusals](#refusals-per-route) |
 | Tunnels and garages | Road tunnels with no heights and multi-storey garages are solved portal to portal in the first rollout. | [LiDAR is never trusted…](#lidar-is-never-trusted-under-decks-roofs-or-in-tunnels) |
 | Offset running track | Running track 5–11 m off its surveyed axis is a per-route fallback that counts as a fault: its region can't pass until imagery decides. | [Refusals](#refusals-per-route) |
 | Footpaths on a step | A footpath within about 1 m of a surveyed step may be moved off the step, as a general input rule. | [The atlas](#the-atlas-decisions-made-once-from-whole-features) |
 | Order after the spikes | Quality-bar work first (input hygiene, semantics fixes, the survey verdict, footpaths), gated at owner checkpoint G3, before the atlas interface is frozen. The first region comes later than first estimated. | [The order of work](#the-order-of-work) |
+
+**Later decisions** (owner, 27 and 28 December):
+
+| Topic | Decision |
+| --- | --- |
+| Judging a change | Two parts. Streets and tracks: every new or grown fault over 0.5 m is fixed or named. Footpaths and land: nearer the photo mesh over more area than further, and no more area over 1 m off, with growth under 4 m² told but not failed. |
+| Survey against LiDAR in the checker | On open streets either source passes, and the disputed metres are listed ([below](#where-the-survey-and-lidar-disagree-on-an-open-street)). The photo mesh stays an option, after specific spots have been judged. In the solver the survey still wins. |
+| Jiráskův most | Stays on the survey. |
+| A mapped way below the ground | Opens the space under a deck (rule E1), and isn't narrowed. |
+| Deep walks and the metro | Walks two storeys down or more and the metro stay undrawn, listed with their metres, and aren't faults. |
+| The weld | On by default. Accepted by name: street w537653024 (68_76) and footpath w851815920 (62_65). |
+| Tiles the photo mesh can't judge | Accepted for the changes of 28 December: 60_73, 62_91, 63_75, 64_80, 69_78, 74_71, 83_63, 99_61. |
+| Small losses accepted | A strip of 0.4 m² in 64_65, with the fix for islands. With the Wilsonova fix: footpaths 1 m² nearer and 2 m² further from the photo mesh, and 0.1 m² more land over 1 m off. |
 
 **The Italská case** (close-out critic, unverified on imagery). At Italská/Kunětická the east edge ZPS/100021868564 is +0.18 to +0.49 m above LiDAR at six of its own vertices (the census median per-line offset is 0.41 m). It lies on open, steady, level-0 ground, so it wins. ZPS/100021868579 seemed to have a vertex +5.23 m above LiDAR, but against the photo mesh (Phase 0 step 2) that vertex is +0.15 to +0.46 m above LiDAR in both issues, on open level-0 ground (a green area beside the road, nothing over it): it wins too. The 5.23 m was most likely the spike's LiDAR read clamped at its window's edge (the vertex is in 61_61), not verified. Today's converged robust fit rejects both lines, so LiDAR wins there until Phase 0 step 5: a known break of the owner's rule, listed, not a result.
 

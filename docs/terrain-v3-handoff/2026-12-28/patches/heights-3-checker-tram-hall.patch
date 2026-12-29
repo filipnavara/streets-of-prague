@@ -1,0 +1,171 @@
+diff --git a/pipeline/terrain3/expect.py b/pipeline/terrain3/expect.py
+index e8bd20f..176d241 100644
+--- a/pipeline/terrain3/expect.py
++++ b/pipeline/terrain3/expect.py
+@@ -61,6 +61,7 @@ ONE_SIDE = 2.0     # m: the farthest one edge alone speaks for the point (today'
+ SPAN = 1.5        # m round a bridge's way (a deck the map has no area of) that is not open ground
+ WALK_REACH = 2.0   # m: the farthest a kerb speaks for a walk on the area it bounds
+ FLOOR_EDGES, FLOOR_REACH = ("2", "15"), 3.0  # sorts of a surveyed edge below the ground that are a floor's (a pavement's, a platform's), and m from a walk on that floor
++BY_ROOF, MOUTH = 1.5, 2.0  # m: LiDAR's cells this near a roof have what is under it in them, and m along a way from where it comes out from under one that they are its own
+ DI_REACH = 10.0    # m along a tram's axis from its own in-scope DI vertex that it gives the height
+ OPEN_PICK = 2.0    # m: an edge this near an unattributed open point is still today's pick (reported)
+ VERTEX = 10.0      # m from one of its own vertices that a line's height is known: between two far apart its chord says nothing (as the solver's)
+@@ -491,6 +492,32 @@ class Across:
+         return z, ok, two
+ 
+ 
++def roofs(data):
++    """What is under a roof on the ground's own level, by the survey and the map: the survey's level-0
++    buildings, but the band of a street on a roof (O2), and the covered ways and areas, building passages and
++    indoor ways, ROOFED round them (as the survey verdict's `mask` has them, without its decks and bridges).
++    LiDAR's ground there is made up from what is round it, or is a pit."""
++    houses = shapely.union_all([VD.polygon(a) for a in data["areas"] if a["level"] == 0 and a["kind"] == "building"])
++    ways = [w for w in data["ways"] if len(w["pts"]) > 1 and (w["tags"].get("highway") or w["tags"].get("railway"))]
++    band = [shapely.LineString(w["pts"][:, :2]).buffer(VD.ROOFED, cap_style="flat") for w in ways
++            if w["tags"].get("highway") in VD.DRIVEN and w["tags"].get("area") != "yes" and VD.on_roof(w["tags"])]
++    if band and not houses.is_empty:
++        houses = houses.difference(shapely.union_all(band))
++    return shapely.union_all([houses, *((VD.shape(w) or shapely.LineString(w["pts"][:, :2])).buffer(VD.ROOFED) for w in ways if VD.overhead(w["tags"]))])
++
++
++def under_roof(roof, p, s):
++    """Whether LiDAR is not read at each point `p` of a way (at stations `s`): it is under `roof`, or within
++    BY_ROOF of it and MOUTH along the way from where it is."""
++    if roof.is_empty or not len(p):
++        return np.zeros(len(p), bool)
++    q = shapely.points(p)
++    core = shapely.intersects(roof, q)
++    if not core.any():
++        return core
++    return core | (np.abs(s[:, None] - s[core][None, :]).min(1) <= MOUTH) & (shapely.distance(roof, q) <= BY_ROOF)
++
++
+ def own_di(r, notin):
+     """Rule 6: a tram's own in-scope DI heights, as a function of the station along its axis:
+     the axis's vertices with heights that the verdict leaves in, between them along the axis,
+@@ -617,6 +644,10 @@ def evidence(data, out):
+ 
+     once = Once()  # (the unions of the lists above `known` reads: "tunnels", and ("above", layer))
+ 
++    roof = roofs(data)
++    shapely.prepare(roof)
++    roofed_ = {}  # {a tram's axis: where it is under a roof, by its points}
++
+     def known(tags, mode, p, touches, rid=None, t=None, s=None):
+         """(height, whether it is this street's, surveyed ground edges, how near they are, how
+         the height is known: HOW_* at each point)"""
+@@ -628,6 +659,11 @@ def evidence(data, out):
+             inside = shapely.distance(once("tunnels", lambda: shapely.union_all(trams)), q) < 2.5 if trams else np.zeros(len(p), bool)
+         else:
+             inside = np.full(len(p), unseen(tags))
++        if s is not None and mode == "tram":
++            # (In a depot's hall or a covered yard: LiDAR is not read there, whatever it has. A street the map has
++            # no tunnel or passage for is judged as it was: some building outlines reach over open ramps.)
++            roofed_[rid] = under_roof(roof, p, s) & ~inside
++            inside = inside | roofed_[rid]
+         # A floor below: a surveyed edge of a pavement on that floor beside the walk is as high as it is.
+         deep, deepz = np.zeros(len(p), bool), np.zeros(len(p))
+         if mode == "way" and tags.get("highway") in WALKS and tags["highway"] != "steps" and "level" in tags and floors(tags)[0] == floors(tags)[1] < 0 and not absent(tags):
+@@ -797,7 +833,7 @@ def evidence(data, out):
+             told_ = mode == "way" and counted({"tags": tags, "pts": pts})
+             stiff = (0.1 if told_ else 0.5) if up is not None else 0.05 if mode == "way" and tags.get("highway") in WALKS and "level" in tags and floors(tags)[0] == floors(tags)[1] < 0 else 1.0
+             steps_ = mode == "way" and tags.get("highway") == "steps"
+-            doubt = (STEPS_DOUBT if told_ else FLIGHT_DOUBT) * abs(up) / g.length if up is not None else STAIR_SLOPE if steps_ else LEVEL_DOUBT if stiff == 0.05 else GRADE_DOUBT
++            doubt = (STEPS_DOUBT if told_ else FLIGHT_DOUBT) * abs(up) / g.length if up is not None else STAIR_SLOPE if steps_ else LEVEL_DOUBT if stiff == 0.05 else SERVICE_GRADE["tram"] if mode == "tram" else GRADE_DOUBT
+             links += [(a, b, max(d * stiff, 0.02), (up or 0.0) * d / g.length, d * doubt) for a, b, d in zip(ids[:-1], ids[1:], np.diff(s)) if a != b]
+             if mode == "tram":
+                 tips += [(ids[0], p[0]), (ids[-1], p[-1])]
+@@ -854,7 +890,7 @@ def evidence(data, out):
+             h = np.where(ok, z, np.where(under & np.isfinite(height0[ids]), height0[ids], height[ids]))
+             # (A surveyed edge beside a hidden street, at the height it must have there.)
+             own = ~ok & (off <= 2) & (np.abs(low - h) < 1.0)
+-            result[rid] = (g, s, np.where(own, low, h), np.where(ok | own, 0.0, np.minimum(doubt[ids], HIDDEN) if rid in buried else HIDDEN), how)
++            result[rid] = (g, s, np.where(own, low, h), np.where(ok | own, 0.0, np.where(rid in buried or roofed_.get(rid, False), np.minimum(doubt[ids], HIDDEN), HIDDEN)), how)
+         hid.update(buried)
+         return result
+     hid = set()   # the walks LiDAR is not read on: their heights are what their ends say
+diff --git a/pipeline/test_terrain3_checker.py b/pipeline/test_terrain3_checker.py
+index cad56cf..f81ca7f 100644
+--- a/pipeline/test_terrain3_checker.py
++++ b/pipeline/test_terrain3_checker.py
+@@ -462,5 +462,80 @@ class Trams(unittest.TestCase):
+         self.assertTrue(self.room(4.0, {"vehicle": "no"}, tram=False))
+ 
+ 
++class UnderARoof(unittest.TestCase):
++    """What LiDAR has under a hall or a covered yard is no ground: a track's
++    height there is from what is known where it comes out, and may be off by what a track can climb from there,
++    no more."""
++    HALL = ("building", 0, [(40, 30), (100, 30), (100, 70), (40, 70)])
++    PIT = staticmethod(lambda x, y: np.where((x > 40) & (np.abs(y - 50) < 20), 198.7, 200.0))
++
++    def tram(self, *floors, areas=None, z=None, ways=(), heights=None):
++        pts = line(5, 50, 95, 50, 200.0)
++        pts[:, 2] = np.nan if heights is None else [heights(x) for x in pts[:, 0]]
++        data = town(z or self.PIT, list(ways), [self.HALL] if areas is None else areas, rails=[{"id": "DI/t", "mode": "tram", "pts": pts}])
++        found = judged(data, *floors)
++        return [p for p in found["problems"] if p.route.split("#")[0] == "DI/t" and p.check == "evidence"]
++
++    def street(self, *floors, y=50, areas=None):
++        data = town(self.PIT, [("w", {"highway": "residential"}, [(5, y), (95, y)])], [self.HALL] if areas is None else areas)
++        return of(judged(data, *floors), "w", "evidence")
++
++    def test_a_track_that_goes_on_level_into_a_hall_is_right(self):
++        self.assertEqual(self.tram(slab(0, 0, 100, 100, 200.0)), [])
++
++    def test_the_same_pit_in_the_open_is_still_the_ground(self):
++        self.assertTrue(self.tram(slab(0, 0, 100, 100, 200.0), areas=[]))
++
++    def test_a_covered_yard_the_survey_has_no_building_for_is_a_roof_too(self):
++        way = ("c", {"railway": "tram", "covered": "yes"}, [(41, 50), (95, 50)])
++        pit = lambda x, y: np.where(x > 40, 198.7, 200.0)
++        self.assertEqual(self.tram(slab(0, 0, 100, 100, 200.0), areas=[], ways=[way], z=pit), [])
++
++    def test_a_floor_that_drops_into_the_pit_is_told_from_the_mouth_on(self):
++        found = self.tram(slab(0, 0, 40, 100, 200.0), slab(40, 0, 100, 100, 198.7))
++        self.assertGreaterEqual(len(found), 15)
++        self.assertLess(min(p.at[0] for p in found), 41.5)
++
++    def test_a_floor_off_at_the_mouth_is_told_there(self):
++        for z in (199.4, 200.6):
++            self.assertTrue(self.tram(slab(0, 0, 40, 100, 200.0), slab(40, 0, 100, 100, z)), z)
++
++    def test_a_floor_off_in_the_open_before_a_hall_is_told(self):
++        found = self.tram(slab(0, 0, 100, 100, 200.5))
++        self.assertGreaterEqual(len([p for p in found if p.at[0] < 37]), 50)
++
++    def test_deep_in_a_hall_it_may_be_off_by_a_tracks_climb_and_never_by_more_than_a_hidden_floor(self):
++        out = slab(0, 0, 40, 100, 200.0)
++        self.assertEqual([p for p in self.tram(out, slab(40, 0, 100, 100, 201.0)) if p.at[0] > 50], [])
++        self.assertTrue([p for p in self.tram(out, slab(40, 0, 100, 100, 201.6)) if p.at[0] > 85])
++
++    def test_its_own_surveyed_heights_in_a_hall_still_count(self):
++        self.assertEqual(self.tram(slab(0, 0, 100, 100, 200.0), heights=lambda x: 200.0 if x < 60 else np.nan), [])
++        self.assertTrue(self.tram(slab(0, 0, 100, 100, 200.6), heights=lambda x: 200.0))
++
++    def test_a_street_into_a_building_is_judged_by_lidar_as_it_was(self):
++        # (Some outlines reach over an open ramp: a floor that does not go down it is told.)
++        self.assertTrue(self.street(slab(0, 0, 100, 100, 200.0)))
++
++    def test_a_track_along_a_wall_is_not_under_its_roof(self):
++        # (0.8 m from it all along: LiDAR is read there as anywhere in the open.)
++        beside = [("building", 0, [(20, 50.8), (100, 50.8), (100, 70), (20, 70)])]
++        self.assertEqual(self.tram(slab(0, 0, 100, 100, 200.0), areas=beside, z=FLAT_GROUND), [])
++        self.assertGreaterEqual(len(self.tram(slab(0, 0, 100, 100, 199.55), areas=beside, z=FLAT_GROUND)), 150)
++
++    def test_where_lidar_is_not_read_reaches_a_little_past_the_roof_along_the_way(self):
++        # (A way at 45 degrees out from under a roof that ends at x = 40; then one that runs 0.8 m beside it.)
++        roof, s = expect.shapely.box(40, 30, 100, 70), np.arange(0, 60.1, 0.5)
++        out = expect.under_roof(roof, np.column_stack([10 + s * 0.7071, 20 + s * 0.7071]), s)
++        first = s[out][0]
++        self.assertAlmostEqual(40 - (10 + first * 0.7071), 1.06, delta=0.4)  # (1.5 m from the roof, not 2 m along)
++        straight = expect.under_roof(roof, np.column_stack([10 + s, np.full(len(s), 50.0)]), s)
++        self.assertEqual(10 + s[straight][0], 38.5)
++        self.assertFalse(expect.under_roof(roof, np.column_stack([s + 40, np.full(len(s), 29.2)]), s).any())
++        corner = np.column_stack([np.r_[s[:60], np.full(61, 29.5)] + 10.2, np.r_[np.full(60, 29.2), 29.2 + s[:61]]])
++        way = expect.under_roof(roof, corner, s)
++        self.assertFalse(way[:55].any())  # (beside the roof's line, far along the way from where it goes under)
++
++
+ if __name__ == "__main__":
+     unittest.main()
