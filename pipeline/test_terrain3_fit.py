@@ -20,6 +20,33 @@ class Fit(unittest.TestCase):
         for s in (0, 5, 50):
             self.assertAlmostEqual(evaluate(z, a.row(s)), 200 + 0.01 * s, delta=0.05)
 
+    def crest(self, top, wide, bend, wrong=(), length=120.0):
+        """The most a street's fit is off a crest (`top` m high, `wide` m from foot to foot) that LiDAR has every
+        2 m. `wrong`: other readings [(station, height over 200, sigma)]."""
+        a = Strip("a", length, 8.0, 20.0, bend)
+        place([a])
+        true = lambda s: 200 + top * max(0.0, 1 - abs(s - 60) / (wide / 2))
+        s = np.arange(0, length + 0.1, 2.0)
+        z, _ = solve([a], observe(a, [(v, true(v)) for v in s], 0.1) + [Row(a.row(v), 200 + h, sigma) for v, h, sigma in wrong])
+        return max(abs(evaluate(z, a.row(v)) - true(v)) for v in np.arange(0, length, 0.5))
+
+    def test_a_street_may_bend_as_the_citys_do(self):
+        from terrain3.plan import SHAPE
+        self.assertLess(self.crest(0.8, 32.0, SHAPE["road"][2]), 0.3)
+        self.assertLess(self.crest(1.2, 40.0, SHAPE["road"][2]), 0.3)
+
+    def test_a_street_does_not_follow_every_reading(self):
+        from terrain3.plan import SHAPE
+        a = Strip("a", 120.0, *SHAPE["road"])
+        place([a])
+        z, _ = solve([a], observe(a, [(s, 200 + 0.1 * (-1) ** (s // 8)) for s in range(0, 121, 2)], 0.1))
+        g = [evaluate(z, a.row(s, slope=True)) for s in np.arange(16, 104, 0.5)]
+        self.assertLess(max(g) - min(g), 0.0024)
+
+    def test_a_track_bends_less_than_a_street(self):
+        from terrain3.plan import SHAPE
+        self.assertGreater(self.crest(1.0, 32.0, SHAPE["tram"][2]), self.crest(1.0, 32.0, SHAPE["road"][2]) + 0.1)
+
     def test_clearance_is_kept_and_shared(self):
         up, low = Strip("up", 80, 8), Strip("low", 80, 8)
         place([up, low])

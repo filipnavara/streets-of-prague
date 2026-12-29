@@ -21,8 +21,10 @@ OFF_LINE = 1.5   # m: the most the map's line of a street is off the survey's ou
 CLEARANCE = 0.5  # m beside what is under a deck that is open with it
 BED = MODES["rail"]["sheet"] / 2  # m: railway land carries its track this far to each side of it; past that it is land
 GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16, "walk": C.RAMP}  # the steepest allowed: the city's own extremes, not a wish (a footbridge with steps: `Corridor.grade`)
-# (knots, crossfall knots, change of gradient a knot is allowed for free)
-SHAPE = {"rail": (10.0, 0.0, 0.003), "tram": (8.0, 20.0, 0.008), "road": (8.0, 20.0, 0.012), "walk": (4.0, 0.0, 0.02)}
+# (knots, crossfall knots, change of gradient a knot is allowed for free. A street's is what the survey has: the
+# gradient of its carriageway edges changes by 0.019 over 8 m (root mean square, each counted as at most
+# 0.1; 3807 places in 161 tiles).)
+SHAPE = {"rail": (10.0, 0.0, 0.003), "tram": (8.0, 20.0, 0.008), "road": (8.0, 20.0, 0.02), "walk": (4.0, 0.0, 0.02)}
 
 
 def nearest_of(cs, xy):
