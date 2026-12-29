@@ -2720,7 +2720,7 @@ class Geometry(unittest.TestCase):
 
 
 class Outlines(unittest.TestCase):
-    """No LiDAR is read in a survey building (but a street on its roof: O2), on or under a
+    """No LiDAR is read in a survey building (but by a street on its roof: O2), on or under a
     survey surface over the ground, or under ground-level cover, at their exact outlines: not
     by a bilinear read from just outside, nor by the spread (owner, 23 December)."""
     same = Classifiers.same
@@ -2728,9 +2728,10 @@ class Outlines(unittest.TestCase):
     def test_no_read_beside_a_building_a_surface_or_a_cover_reaches_in_but_a_roof_streets(self):
         """A synthetic building, a level 1 survey surface, a covered footway and a covered area,
         at non-integer outlines: LiDAR raised at their exact outlines changes no height read
-        outside them (bilinear, a cell in) nor the spread there; a street mapped on the roof of
-        a second building (O2) still reads its roof."""
+        outside them (bilinear, a cell in) nor the spread there; nor does the roof of a second
+        building, with a street mapped on it (O2): that street alone still reads its roof."""
         import shapely
+        from terrain3 import corridors as C
         from terrain3.corridors import unread
         house_ = shapely.Polygon([(20.4, 54.6), (40.4, 54.6), (40.4, 80.3), (20.4, 80.3)])
         roofed_ = shapely.Polygon([(60.6, 10.6), (90.6, 10.6), (90.6, 30.4), (60.6, 30.4)])
@@ -2744,7 +2745,7 @@ class Outlines(unittest.TestCase):
             data["areas"].append({"kind": "building", "level": 0, "id": f"area/house{n}", "rings": [np.array(g.exterior.coords, float)]})
         hide = unread(data)
         y, x = np.mgrid[0:101, 0:101].astype(float)
-        for g in (house_, surface, shapely.LineString(canopy).buffer(2.0), shapely.Polygon(hall)):
+        for g in (house_, roofed_, surface, shapely.LineString(canopy).buffer(2.0), shapely.Polygon(hall)):
             raised_ = np.where(shapely.contains_xy(g, x, y), data["lidar"]["z"] + 0.3, data["lidar"]["z"])
             a = Lidar(data["lidar"], hide=hide)
             b = Lidar({**data["lidar"], "z": raised_}, hide=hide)
@@ -2756,8 +2757,9 @@ class Outlines(unittest.TestCase):
         # (O2: the roof street's own LiDAR, over its building, is still read.)
         raised_ = np.where(shapely.contains_xy(roofed_, x, y), data["lidar"]["z"] + 0.3, data["lidar"]["z"])
         a, b = Lidar(data["lidar"], hide=hide), Lidar({**data["lidar"], "z": raised_}, hide=hide)
-        on = np.array([[70.0, 20.0], [80.0, 20.5]])
-        self.assertGreater(np.abs(b.at(on) - a.at(on)).min(), 0.29)
+        on, top = np.array([[70.0, 20.0], [80.0, 20.5]]), C.Corridor("top", "road", shapely.LineString([(62, 20), (89, 20)]), ["OSM/top"])
+        a, b = (C.Cover(data, C.Areas(data), C.matched(data), v).heights(top, on) for v in (a, b))
+        self.assertGreater(np.abs(b - a).min(), 0.29)
 
 
 class Sources(unittest.TestCase):

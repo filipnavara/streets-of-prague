@@ -208,17 +208,28 @@ def carry(c, p, a):
 
 
 class Lidar:
-    def __init__(self, d, hide=None):
-        """`hide`: where LiDAR is never read (under decks): its cells take the nearest cell's
-        outside it, so neither a height nor a spread read beside it reaches in."""
-        self.x0, self.y0, self.z = d["x0"], d["y0"], d["z"]
-        z = np.where(np.isfinite(self.z), self.z, np.nanmedian(self.z))
-        if hide is not None and not hide.is_empty and z.size:
-            yy, xx = np.mgrid[0:z.shape[0], 0:z.shape[1]]
-            under = shapely.intersects_xy(hide, (xx + self.x0).ravel().astype(float), (yy + self.y0).ravel().astype(float)).reshape(z.shape)
-            if under.any() and not under.all():
-                k = distance_transform_edt(under, return_distances=False, return_indices=True)
-                z = z[k[0], k[1]]
+    def __init__(self, d, hide=None, only=None):
+        """`hide`: where LiDAR is never read (under cover): its cells take the nearest cell's
+        outside it, so neither a height nor a spread read beside it reaches in, nor whether LiDAR
+        has anything there (`z`), nor what stands in for its holes. `only`: the same of all but
+        this (a street's own roof, `Cover.read`). (`raw`: as given.)"""
+        self.x0, self.y0, self.raw = d["x0"], d["y0"], d["z"]
+        z = self.raw
+        yy, xx = np.mgrid[0:z.shape[0], 0:z.shape[1]]
+        cells, under = ((xx + self.x0).ravel().astype(float), (yy + self.y0).ravel().astype(float)), np.zeros(z.size, bool)
+        if hide is not None and not hide.is_empty:
+            under |= shapely.intersects_xy(hide, *cells)
+        if only is not None:
+            under |= ~shapely.intersects_xy(only, *cells)
+        under = under.reshape(z.shape)
+        seen = z[~under & np.isfinite(z)]
+        if under.all():
+            z = np.full(z.shape, np.nan)
+        elif under.any():
+            k = distance_transform_edt(under, return_distances=False, return_indices=True)
+            z = z[k[0], k[1]]
+        self.z = z
+        z = np.where(np.isfinite(z), z, np.median(seen) if len(seen) else 0.0)
         pad = np.pad(z, 1, mode="edge")
         around = np.stack([pad[1 + i:pad.shape[0] - 1 + i, 1 + j:pad.shape[1] - 1 + j] for i in (-1, 0, 1) for j in (-1, 0, 1)])
         self.filled, self.range = z, around.max(0) - around.min(0)
@@ -647,19 +658,46 @@ def unread(data):
     cell's outside, so neither a bilinear height beside it nor the spread reaches in): the
     survey's buildings and every surface it has over the ground (`aloft`), at their exact
     outlines; every mapped deck (`decked`); and the ground-level cover (`floored`: covered
-    ways of any kind and covered areas). But a street on a roof (`on_roof`, not a deck) reads
-    its own LiDAR within ROOFED of its way over the building under it (O2), as `Cover` lets it.
-    Of the records as read. (Owner, 23 December.)"""
+    ways of any kind and covered areas). Also where a street is on a roof (O2, `tops`): what
+    LiDAR has there is that street's own, read by its corridor alone (`Cover.read`). To anything
+    else, the land beside the building, what is in it or under it, a street at another height, it
+    is a roof as any. Of the records as read. (Owner, 23 December.)"""
     houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
-    decks = decked(data)
-    roof = [shapely.LineString(course(w)).buffer(ROOFED, cap_style="flat") for w in data["ways"]
-            if len(w["pts"]) > 1 and w["tags"].get("highway") in DRIVEN and w["tags"].get("area") != "yes" and on_roof(w["tags"]) and w["id"] not in decks]
-    built = shapely.union_all([houses, aloft(data)])
-    if roof:
-        built = built.difference(shapely.union_all(roof).intersection(houses))
-    g = shapely.union_all([built, under_decks(data), floored(data)])
+    g = shapely.union_all([houses, aloft(data), under_decks(data), floored(data)])
     shapely.prepare(g)
     return g
+
+
+def covered(data):
+    """The mapped decks and the ground-level cover: where not even a street on a roof reads LiDAR."""
+    g = shapely.union_all([under_decks(data), floored(data)])
+    shapely.prepare(g)
+    return g
+
+
+def tops(data):
+    """Where a street on a roof reads its own LiDAR (O2): {way: within ROOFED of it over a survey
+    building}, of each street `on_roof` that is no deck (`decked`), of its whole `course`. (No
+    piece without the middle of a LiDAR cell to read: one in it and not under `covered`.)"""
+    decks = decked(data)
+    ways = [w for w in data["ways"] if len(w["pts"]) > 1 and w["tags"].get("highway") in DRIVEN and w["tags"].get("area") != "yes" and on_roof(w["tags"]) and w["id"] not in decks]
+    if not ways:
+        return {}
+    houses, shut = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"]), covered(data)
+    x0, y0 = data["lidar"]["x0"], data["lidar"]["y0"]
+
+    def read(g):
+        a, b, c, d = g.bounds
+        x, y = np.meshgrid(np.arange(np.floor(a - x0), np.ceil(c - x0) + 1) + x0, np.arange(np.floor(b - y0), np.ceil(d - y0) + 1) + y0)
+        x, y = x.ravel(), y.ravel()
+        return (shapely.intersects_xy(g, x, y) & ~shapely.intersects_xy(shut, x, y)).any()
+    out = {}
+    for w in ways:
+        parts = shapely.get_parts(shapely.LineString(course(w)).buffer(ROOFED, cap_style="flat").intersection(houses))
+        parts = [g for g in parts if g.geom_type == "Polygon" and not g.is_empty and read(g)]
+        if parts:
+            out[w["id"]] = shapely.union_all(parts)
+    return out
 
 
 def grounded(data, lidar=None):
@@ -812,7 +850,7 @@ def classify(found, data, lidar, areas, cover=None):
             c.rough, c.bare = np.full(len(xy), np.nan), np.zeros(len(xy), bool)
         else:
             c.support = np.full(len(xy), "ground", object)
-            c.rough, c.bare = lidar.at(xy), np.ones(len(xy), bool)  # (a height only where `Cover.rough` says so)
+            c.rough, c.bare = cover.read(c, xy), np.ones(len(xy), bool)  # (a height only where `Cover.rough` says so)
             if c.mode == "tram" and not c.bridges:
                 # (A surveyed tramway's mapped bridges: the map's tramways on its axis.)
                 for a in c.sources:
@@ -908,8 +946,8 @@ class Cover:
     - The survey's buildings, and every surface the survey has over the ground (`aloft`: a
       deck, a bridge, raised paving or track), for every corridor; but for a street's own way
       that is not under cover, not a bridge, and is mapped at layer 1 or more (`on_roof`),
-      within ROOFED of it over a survey building: a street on a roof, whose LiDAR is its own
-      surface (O2).
+      within ROOFED of it over a survey building (`tops`): a street on a roof, whose LiDAR is its
+      own surface (O2), and is read by it alone (`read`).
     - The map's covered track (a depot hall, a covered yard: `track_class` "covered"), within
       OFF of any track and of its ends, as the hall covers the tracks beside it and its doors.
     - Its own ways under cover of any class (a tunnel of any value, covered, indoor; a street
@@ -980,6 +1018,9 @@ class Cover:
         self.roof_tree = STRtree([g for *_, g in self.roofs]) if self.roofs else None
         self.streets = {w["id"]: w for w in data["ways"] if len(w["pts"]) > 1 and street(w["tags"])}
         self.match, self.made, self.lidar, self.under = match, {}, lidar, {}
+        # (The streets on roofs, where each reads its own LiDAR; and per corridor, that LiDAR.)
+        self.tops, self.own = tops(data), {}
+        self.shut = covered(data) if self.tops else shapely.Polygon()
 
     def of(self, c):
         """The cover of corridor `c`, as one prepared geometry."""
@@ -992,9 +1033,9 @@ class Cover:
                 # (A street mapped below ground that is partly in the open: that part of it too.)
                 mine = [self.streets[w] for w in c.sources if w in self.streets and (w not in self.ways or w in self.partly)]
                 # A street on a roof: its own LiDAR, over the building under it (only there).
-                roof = [shapely.LineString(w["pts"][:, :2]).buffer(ROOFED, cap_style="flat") for w in mine if on_roof(w["tags"]) and w["id"] not in self.decks]
-                if roof:
-                    shared = shared.difference(shapely.union_all(roof).intersection(self.houses))
+                roof = self.top(c)
+                if not roof.is_empty:
+                    shared = shared.difference(roof)
                 # Beside or joining another street's covered way at its layer: under that roof.
                 for w in mine if self.roof_tree is not None else ():
                     near = shapely.LineString(w["pts"][:, :2]).buffer(FOOTPRINT)
@@ -1006,6 +1047,28 @@ class Cover:
             shapely.prepare(self.made[key])
         return self.made[key]
 
+    def top(self, c):
+        """Where corridor `c` is a street on a roof and reads its own LiDAR (`tops`)."""
+        return shapely.union_all([self.tops[w] for w in c.sources if w in self.tops])
+
+    def read(self, c, xy, spread=False):
+        """LiDAR at points `xy` for corridor `c`, its heights or their `spread` (`Lidar.range`):
+        on its own roof (`top`) that roof's, from the cells there alone; anywhere else the open
+        ground's, never a roof's. (Under `c`'s cover it is a stand-in: `heights`, `spread`.)"""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        out = self.lidar.at(xy, self.lidar.range if spread else None)
+        key = (c.mode, tuple(c.sources))
+        if key not in self.own:
+            g = self.top(c)
+            shapely.prepare(g)
+            self.own[key] = None if g.is_empty else (g, Lidar({"x0": self.lidar.x0, "y0": self.lidar.y0, "z": self.lidar.raw}, hide=self.shut, only=g))
+        if self.own[key] is not None:
+            g, roof = self.own[key]
+            on = shapely.intersects_xy(g, *xy.T)
+            if on.any():
+                out[on] = roof.at(xy[on], roof.range if spread else None)
+        return out
+
     def at(self, c, xy, edge=True):
         """Of points `xy`, those under cover of corridor `c` (`edge`: its edge too)."""
         return (shapely.intersects_xy if edge else shapely.contains_xy)(self.of(c), *np.asarray(xy, float).reshape(-1, 2).T)
@@ -1013,13 +1076,13 @@ class Cover:
     def heights(self, c, xy):
         """LiDAR's heights at points `xy` as evidence for corridor `c`: NaN under its cover."""
         xy = np.asarray(xy, float).reshape(-1, 2)
-        return np.where(self.at(c, xy), np.nan, self.lidar.at(xy)) if len(xy) else np.zeros(0)
+        return np.where(self.at(c, xy), np.nan, self.read(c, xy)) if len(xy) else np.zeros(0)
 
     def spread(self, c, xy):
         """How much LiDAR's heights vary within a metre of points `xy` (`Lidar.range`), as a
         witness for corridor `c`: NaN under its cover (a test of it there is never passed)."""
         xy = np.asarray(xy, float).reshape(-1, 2)
-        return np.where(self.at(c, xy), np.nan, self.lidar.at(xy, self.lidar.range)) if len(xy) else np.zeros(0)
+        return np.where(self.at(c, xy), np.nan, self.read(c, xy, spread=True)) if len(xy) else np.zeros(0)
 
     def rough(self, c, s=None, to=None, xy=None):
         """`c.rough` as a height, per metre (or at stations `s`): NaN where it is LiDAR's own
@@ -1379,7 +1442,7 @@ def observe(found, data, lidar, areas, match=None, cover=None):
             xy = c.at(s)
             k = np.clip(np.round(s / c.line.length * (len(c.s) - 1)).astype(int), 0, len(c.s) - 1)
             open_ = ~shapely.contains_xy(over, *xy.T) & (c.support[k] == "ground") & ~c.traced[k] & ~c.blank[k] & ~indoors(c, s)
-            off = np.abs(np.array([o[2] for o in c.seen]) - lidar.at(xy)) - 0.12 * np.abs([o[1] for o in c.seen])
+            off = np.abs(np.array([o[2] for o in c.seen]) - cover.read(c, xy)) - 0.12 * np.abs([o[1] for o in c.seen])
             # (Under a deck, the way between the street's known ends.)
             astray = np.abs(np.array([o[2] for o in c.seen]) - c.rough[k]) > SAME
             c.seen = [o for o, bad in zip(c.seen, open_ & (off > 0.4) | c.blank[k] & astray) if not bad]

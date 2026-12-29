@@ -412,7 +412,9 @@ def plan(w):
         p = np.column_stack([x.ravel(), y.ravel()])
         # (Beside a deck LiDAR is on its way down from it.)
         p = p[shapely.contains_xy(piece, *p.T) & ~shapely.contains_xy(by_deck, *p.T)]
-        # (Nor under a roof over any of its streets: LiDAR has the roof there.)
+        # (Nor under a roof over any of its streets: LiDAR has the roof there. Nor on one a street
+        # of it is on: only that street reads it, `Cover.read`.)
+        p = p[~shapely.intersects_xy(w.hide, *p.T)]
         for i in here if len(p) else ():
             if group[i] == g:
                 p = p[~cover.at(found[i], p)]

@@ -165,8 +165,8 @@ class Ways(unittest.TestCase):
 
     def test_a_street_on_a_roof_reads_its_lidar_to_the_edge(self):
         house = area("h", (90, 30), (300, 30), (300, 90), (90, 90), kind="building", level=0)
-        near, far = (C.unread(d) for d in reads([house], [way("s", (100, 60), (244, 60), highway="residential", layer="1")]))
-        self.assertFalse(near.contains(shapely.Point(199.5, 61.5)))
+        near, far = (C.tops(d)["s"] for d in reads([house], [way("s", (100, 60), (244, 60), highway="residential", layer="1")]))
+        self.assertTrue(near.contains(shapely.Point(199.5, 61.5)))
         self.assertLess(apart(near, far, EDGE), 1e-6)
 
     def test_a_roof_over_a_passage_is_a_deck_to_the_edge(self):

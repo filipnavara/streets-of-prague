@@ -123,7 +123,7 @@ def evidence(w):
     data["lines"] = [{**l, "pts": ungraded(l["pts"], axes)} if l["level"] > 0 else l for l in data["lines"]]
     # (No LiDAR is read on or under a deck, in a survey building, on or under a survey surface
     # over the ground, or under ground-level cover, as a height or to tell anything by, nor
-    # from beside them: E1, and the O2 roof streets' own.)
+    # from beside them: E1. A street on a roof reads its own through `Cover`, it alone: O2.)
     hide = C.unread(data)
     lidar, areas = C.Lidar(data["lidar"], hide=hide), C.Areas(data)
     data, r.roofed = C.grounded(dict(data), lidar)
