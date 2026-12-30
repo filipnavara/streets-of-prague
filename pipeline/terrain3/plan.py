@@ -892,6 +892,15 @@ def surfaces(w):
             decks[n] = (s, areal(shapely.union_all([decks[n][1], *joint], grid_size=0.01).intersection(window)))
     r.platforms, r.unwalked = F.platforms(w.data, r.profiles, w.lidar, window, w.unseen)
     w.raised = shapely.STRtree([p.shape for p in r.platforms])
+    # Nor is there a slot where a street comes to the end of a platform as high as it is: what is
+    # drawn there is the track bed, too narrow for anything to stand on.
+    tracks = shapely.union_all([p.c.line.buffer(p.c.need["half"] + MARGIN) for p in r.profiles if p.c.mode in ("rail", "tram")])
+    for n, (s, shape) in enumerate(ground):
+        slot = [q for p in r.platforms if s.kind != "rail" for q in onto_platform(s, shape, p, tracks)]
+        if slot:
+            slot = shapely.union_all(slot, grid_size=0.01)
+            ground = [(o, g.difference(slot)) if o is not s and g.intersects(slot) else (o, g) for o, g in ground]
+            ground[n] = (s, shapely.union_all([ground[n][1], slot], grid_size=0.01))
     w.vague = shapely.union_all([p for i in here for p in spans(found[i], ("covered", "deck"))]).buffer(MODES["road"]["sheet"])
     shapely.prepare(w.vague)
     # (Whether a surface is on more than one level near any of it.)
@@ -932,6 +941,22 @@ def slots(s, shape, ground):
         xy = shapely.get_coordinates(q)
         if q.distance(shape) < 0.02 and any(q.distance(p) < 0.02 and q.distance(l) < LANES and np.abs(o.at(xy) - s.at(xy)).max() < SAME for o, p, l in near):
             out.append(q)
+    return out
+
+
+def onto_platform(s, shape, platform, tracks):
+    """The slots a joint wide (JOINT) between street `s` (its ground `shape`) and a platform, on
+    the street's own line and where both are at one height (ALIKE), less what is in a train's way
+    (`tracks`)."""
+    if shape.distance(platform.shape) > 2 * JOINT:
+        return []
+    near = shape.intersection(platform.shape.buffer(4 * JOINT))
+    both = shapely.union_all([platform.shape, near], grid_size=0.01)
+    shut, out = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both), []
+    for q in polygons_of(shut):
+        xy = shapely.get_coordinates(q)
+        if max(q.distance(platform.shape), q.distance(near)) < 0.02 and min(m.c.line.distance(q) for m in s.members) < MODES["road"]["half"] and np.abs(s.at(xy) - platform.at(xy)).max() < ALIKE:
+            out += polygons_of(q.difference(tracks))
     return out
 
 

@@ -62,6 +62,19 @@ def twin(level, far=53.2, ground=True):
     return d
 
 
+def platform_end(half=3.0, gap=0.4):
+    """Two tracks along y = 44.5 and y = 55.5 on railway land, a platform between them from x = 50 on,
+    and a street along y = 50 that comes to its end: both `half` to each side of y = 50. The survey's
+    paving stops `gap` short of the platform."""
+    x, y = grid()
+    z = np.where(np.abs(y - 50) < half, np.where(x < 50, 200.0, 200.3), 199.8)
+    return scene(z, lines=[edge(0, 0, k, 50 - gap, k, 200.0) for k in (50 - half, 50 + half)],
+                 areas=[{"kind": "rail", "level": 0, "rings": ring(0, 36, 100, 64)}, {"kind": "road", "level": 0, "rings": ring(0, 50 - half, 50 - gap, 50 + half)}],
+                 rails=[{"id": f"DI/{k}", "mode": "rail", "pts": line(0, k, 100, k, 200.0)} for k in (44.5, 55.5)],
+                 ways=[way("OSM/street", {"highway": "service"}, (0, 50), (50.5, 50)), *(way(f"OSM/rail{k}", {"railway": "rail"}, (0, k), (100, k)) for k in (44.5, 55.5)),
+                       way("OSM/platform", {"railway": "platform", "area": "yes"}, *ring(50, 50 - half, 95, 50 + half)[0].tolist())])
+
+
 def planned(data):
     w = Work(data, BOX)
     evidence(w), plan.plan(w)
@@ -260,6 +273,14 @@ class Scenes(unittest.TestCase):
         self.assertEqual(len(z), 2)
         self.assertLess(abs(z["OSM/street"] - z["DI/46"]), 0.04)
 
+    def test_a_street_has_no_slot_where_a_platform_begins(self):
+        r = solve_window(platform_end(), BOX, quiet)
+        self.assertEqual([p.name for p in r.platforms], ["platform/platform"])
+        t = np.array(r.mesh.t)
+        flat, floor = shapely.polygons(t[:, :, :2]), np.isin(r.mesh.kind, ("asphalt", "earth", "ballast", "paving"))
+        for y in (48.3, 50.1, 51.7):
+            self.assertEqual({r.mesh.owner[i].split("/")[0] for i in np.flatnonzero(shapely.intersects(flat, shapely.Point(49.8, y)) & floor)}, {"road"}, y)
+
     def test_one_floor_in_a_tunnel_the_paving_runs_on_into(self):
         for turned in (False, True):
             r = solve_window(tunnel(turned=turned), BOX, quiet)
@@ -395,6 +416,24 @@ class Crossings(unittest.TestCase):
 
 
 NONE = shapely.Polygon()
+
+
+class Platforms(unittest.TestCase):
+    """The slot between a street's ground and a platform it comes to (`plan.onto_platform`)."""
+
+    def slot(self, gap=0.4, up=0.1, line=((0, 0), (20.5, 0)), tracks=NONE):
+        at = lambda z: lambda p: np.full(len(p), float(z))
+        s = types.SimpleNamespace(at=at(200 + up), members=[types.SimpleNamespace(c=corridor(line))])
+        return sum(q.area for q in plan.onto_platform(s, shapely.box(0, -3, 20 - gap, 3), types.SimpleNamespace(shape=shapely.box(20, -3, 60, 3), at=at(200)), tracks))
+
+    def test_it_is_the_streets(self):
+        self.assertAlmostEqual(self.slot(), 2.4, 1)
+        self.assertAlmostEqual(self.slot(tracks=shapely.box(0, 2, 60, 9)), 2.0, 1)  # (but for what is in a train's way)
+
+    def test_not_a_wide_one_nor_where_one_is_higher_nor_off_the_streets_line(self):
+        self.assertEqual(self.slot(gap=1.7), 0)
+        self.assertEqual(self.slot(up=0.4), 0)
+        self.assertEqual(self.slot(line=((0, 5), (20.5, 5))), 0)
 
 
 class Tunnels(unittest.TestCase):
