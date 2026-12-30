@@ -2,13 +2,14 @@
 level crossing's lane, one floor in a tunnel (terrain3/plan.py).
 
 Run: python -m unittest test_terrain3_clearance"""
+import types
 import unittest
 from unittest import mock
 
 import numpy as np
 import shapely
 
-from terrain3 import corridors, plan
+from terrain3 import corridors, fill, plan
 from terrain3.build import solve_window
 from terrain3.corridors import Corridor
 from terrain3.evidence import Work, evidence
@@ -81,6 +82,25 @@ def level_crossing(street=200.12):
     rails = [{"id": f"DI/{n}", "mode": "rail", "pts": line(n, 0, n, 100, 200.0)} for n in (46, 54)]
     return scene(np.where(np.abs(y - 50) < 4, street, 199.8), lines=lines, areas=areas, rails=rails, ways=[way("OSM/street", {"highway": "residential"}, (0, 50), (100, 50)),
                  *(way(f"OSM/rail{n}", {"railway": "rail"}, (n, 0), (n, 100)) for n in (46, 54))])
+
+
+def tunnel(fall=0.06, turned=False):
+    """A street along y = 50 that goes down into a tunnel at x = 45 and out of the picture. The
+    survey's paving runs on 20 m past the portal; its heights end there. `turned`: the same from east
+    to west, so that the tunnel is the first part of the street and the open one the second."""
+    x, _ = grid()
+    z = 200 - fall * x
+    lines = [edge(0, 0, 45, 45, 45, 200, 200 - 45 * fall), edge(0, 0, 55, 45, 55, 200, 200 - 45 * fall)]
+    data = scene(np.where(x > 45, 206.0, z), lines=lines, areas=[{"kind": "road", "level": 0, "rings": ring(0, 45, 65, 55)}],
+                 ways=[way("OSM/open", {"highway": "secondary"}, (0, 50), (45, 50)), way("OSM/bore", {"highway": "secondary", "tunnel": "yes", "layer": "-1"}, (45, 50), (100, 50))])
+    if turned:
+        data["lidar"]["z"] = data["lidar"]["z"][:, ::-1]
+        for p in [*(l["pts"] for l in lines), *(q for a in data["areas"] for q in a["rings"]), *(v["pts"] for v in data["ways"])]:
+            p[:, 0] = 100 - p[:, 0]
+        for v in data["ways"]:
+            v["pts"] = v["pts"][::-1]
+        data["ways"].reverse()
+    return data
 
 
 class Scenes(unittest.TestCase):
@@ -240,6 +260,46 @@ class Scenes(unittest.TestCase):
         self.assertEqual(len(z), 2)
         self.assertLess(abs(z["OSM/street"] - z["DI/46"]), 0.04)
 
+    def test_one_floor_in_a_tunnel_the_paving_runs_on_into(self):
+        for turned in (False, True):
+            r = solve_window(tunnel(turned=turned), BOX, quiet)
+            t = np.array(r.mesh.t)
+            flat, floor = shapely.polygons(t[:, :, :2]), np.isin(r.mesh.kind, ("asphalt", "earth")) & (t[:, :, 2].mean(1) < 203)
+            bore, = {p.c.id.split("@")[1] for p in r.profiles if (p.c.support == "covered").mean() > 0.5}
+            self.assertEqual(bore, "0" if turned else "1")
+            for x in (47.3, 50.3, 54.3, 58.3):
+                for y in (50.7, 52.2):
+                    whose = [r.mesh.owner[i].split("@")[1] for i in np.flatnonzero(shapely.intersects(flat, shapely.Point(100 - x if turned else x, y)) & floor)]
+                    self.assertEqual(set(whose), {bore}, (turned, x, y))
+
+    def test_not_of_the_street_that_goes_on_over_the_tunnel(self):
+        # (It leaves the open part at x = 0, climbs beside it along y = 59.5 and is 6 m up from x = 45 on.)
+        for up in (False, True):
+            data = tunnel()
+            data["areas"][0]["rings"] = ring(0, 45, 49, 55)
+            if up:
+                x, y = grid()
+                data["ways"].append(way("OSM/up", {"highway": "secondary"}, (0, 50), (4, 59.5), (100, 59.5)))
+                data["areas"].append({"kind": "road", "level": 0, "rings": ring(0, 55, 100, 63)})
+                data["lidar"]["z"] = np.where((y > 55) & (x < 45), 200 + 6 * x / 45, data["lidar"]["z"])
+            w = planned(data)
+            bore = {g for g, c in zip(w.group, w.found) if c.id.endswith("@1")}
+            self.assertEqual({g in bore for g, p in w.owned["ground"] if p.contains(shapely.Point(47, 51))}, {not up})
+
+    def test_the_land_round_the_paving_is_as_it_was(self):
+        # (Nothing the tunnel takes of the paving moves where the paving's rim is read for the land.)
+        rims = []
+        for f in (plan.shared_floor, lambda *a: NONE):
+            with mock.patch.object(plan, "shared_floor", f), mock.patch.object(fill, "Land", side_effect=fill.Land) as made:
+                solve_window(tunnel(), BOX, quiet)
+            rims.append(made.call_args.args[4])
+        (p, h), (q, g) = rims
+        np.testing.assert_array_equal(p, q)
+        out = p[:, 0] < 44
+        self.assertGreater(out.sum(), 20)
+        np.testing.assert_allclose(h[out], g[out], atol=1e-6)
+        self.assertGreater(np.abs(h - g).max(), 0.02)  # (and in the tunnel the rim is the tunnel's)
+
     def test_no_lidar_under_a_cover_tells_of_a_level_crossing(self):
         # A hall over a street 1.4 m over the rails by the survey: LiDAR has the hall's roof at one
         # height for both, and makes no crossing of it; nor does its roof undo a real one.
@@ -335,6 +395,33 @@ class Crossings(unittest.TestCase):
 
 
 NONE = shapely.Polygon()
+
+
+class Tunnels(unittest.TestCase):
+    ground, bore = shapely.box(0, 0, 60, 8), shapely.box(40, 1, 60, 5)
+    at = staticmethod(lambda z: lambda p: np.full(len(p), float(z)))
+
+    def test_the_open_ground_in_its_own_bore_is_the_bores(self):
+        got = plan.shared_floor(self.ground, self.bore, NONE, self.at(200), self.at(200.3))
+        self.assertAlmostEqual(got.symmetric_difference(self.bore).area, 0)
+
+    def test_not_in_the_lanes_of_the_open_part(self):
+        got = plan.shared_floor(self.ground, self.bore, shapely.box(0, 0, 45, 8), self.at(200), self.at(200.3))
+        self.assertAlmostEqual(got.bounds[0], 45)
+
+    def test_not_what_lies_over_it(self):
+        self.assertTrue(plan.shared_floor(self.ground, self.bore, NONE, self.at(205), self.at(200)).is_empty)
+
+    def test_not_the_street_over_the_tunnel_up_to_its_portal(self):
+        # (East of x = 50 the ground is seen a storey up, where another street of the open part is.)
+        half = [shapely.box(0, 0, 50, 8), shapely.box(50, 0, 60, 8)]
+        for up, want in ((206.0, 50), (201.0, 60)):
+            faces = types.SimpleNamespace(cut=lambda g: [(n, g.intersection(h)) for n, h in enumerate(half)], height=lambda f, p: np.full(len(p), up if f else np.nan))
+            got = plan.shared_floor(self.ground, self.bore, NONE, self.at(200), self.at(200.3), faces, lambda p, z: np.where(np.isfinite(z), z, 200.0))
+            self.assertAlmostEqual(got.symmetric_difference(self.bore.intersection(shapely.box(0, 0, want, 8))).area, 0)
+
+    def test_nor_what_only_touches(self):
+        self.assertTrue(plan.shared_floor(self.ground, shapely.box(60, 0, 70, 8), NONE, self.at(200), self.at(200)).is_empty)
 
 
 if __name__ == "__main__":

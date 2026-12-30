@@ -613,7 +613,13 @@ def land(w):
                                                  if (on is None or f in on) and g.intersects(v) else [(f, g)])]
     whose, regions = (list(x) for x in zip(*pieces)) if pieces else ([], [])
     edge, height = [np.empty((0, 2))], [np.empty(0)]
-    for s, shape in ground:
+    # (What a tunnel has of a street's paving (`plan.shared_floor`) is read on that paving's own rim, at
+    # the tunnel's height: else the points all round it move, and the land with them, streets away.)
+    parts_ = {m for _, given in w.shared.values() for m in given}
+    for n, (s, shape) in enumerate(ground):
+        if n in parts_:
+            continue
+        shape, given = w.shared.get(n, (shape, ()))
         rim = shapely.union_all([p.boundary for p in polygons_of(shape)])
         if rim.is_empty:
             continue
@@ -626,7 +632,11 @@ def land(w):
         s.at(p)
         for f in {*within.tolist()}:
             ahead(w, s, p[within == f], f)
-        h, up = np.concatenate([lie(w, s, p[q:q + 1], int(within[q])) for q in range(len(p))]), on_platform(w, p)
+        whose_ = [s] * len(p)
+        for m in given:
+            for q in np.flatnonzero(shapely.dwithin(ground[m][1], shapely.points(p), 0.02)):
+                whose_[q] = ground[m][0]
+        h, up = np.concatenate([lie(w, whose_[q], p[q:q + 1], int(within[q])) for q in range(len(p))]), on_platform(w, p)
         for f in {*up.tolist()} - {-1}:
             h[up == f] = r.platforms[f].at(p[up == f])
         edge.append(p), height.append(h)

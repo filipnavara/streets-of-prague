@@ -285,6 +285,27 @@ def spans(c, want, past=0.5):
     return [shapely.ops.substring(c.line, max(s[a] - past, 0), min(s[b - 1] + past, c.line.length)) for a, b in zip(cut[::2], cut[1::2])]
 
 
+def shared_floor(shape, band, lanes, ours, theirs, faces=None, seen=None):
+    """What of a street's open ground (`shape`) lies in the covered part it goes on as (`band`), where
+    both are on one level (`ours`, `theirs`: heights at points). The survey's outline runs on into the
+    tunnel, and the open part's height says nothing past its end: that would be a second floor there.
+    Not in the `lanes` of the open part's own streets: there it does say. Nor where the ground is
+    seen a storey up, at the height of another street of the open part (`seen(points, height)`, asked
+    patch by patch of `faces`): that is the street over the tunnel, up to the very portal.
+    It stays open ground (what is over it is as it was), at the covered part's height."""
+    both = shape.intersection(band).difference(lanes)
+    if both.area < 0.05:
+        return shapely.Polygon()
+    both = shapely.union_all([p for side, p in over_under(both, ours, theirs) if side == 0])
+    over = []
+    for f, p in faces.cut(both) if faces else ():
+        at = np.array(p.representative_point().coords)
+        if seen(at, faces.height(f, at))[0] - theirs(at)[0] > APART:
+            over.append(p)
+    both = shapely.union_all([p for p in polygons_of(both.difference(shapely.union_all(over))) if p.area >= 0.05]) if over else both
+    return both
+
+
 def level_crossings(found, z, which=None, within=ALIKE):
     """Where a street and a railway cross on one level: [(street, its station, railway, its station)].
     By their axes, and their heights `z` before the fit (`Cover.rough`: never LiDAR's under a
@@ -438,7 +459,8 @@ def plan(w):
     Cuts w.found; sets here (the corridors near), group (of each corridor), ties, names (the
     groups), faces, dark, bare (what the survey has no surface for), and `owned`: the plan's
     ground, decks, covered, beside and own, each [(group, polygon)]; and `wider`: {group: what its
-    tracks' decks have beside the survey's outlines, with the joints that makes}."""
+    tracks' decks have beside the survey's outlines, with the joints that makes}, and `shared`
+    ({which of `ground`: (its outline before, [which of it a tunnel has a part of it as])})."""
     r, near, window = w.r, w.near, w.window
     data, found, match, cover = w.data, w.found, w.match, w.cover
     lidar, areas = w.lidar, w.areas
@@ -736,6 +758,17 @@ def plan(w):
                 into.append((g, shapely.union_all(bands).buffer(0.75, join_style="mitre").buffer(-0.75, join_style="mitre")))
     w.found, w.here, w.group, w.ties, w.names, w.faces, w.dark, w.bare = found, here, group, ties, names, faces, dark, bare_
     w.wider = wider
+    w.shared = {}  # ({which of `ground`: (its outline before, [which of `ground` a part of it is now])})
+    for i, _, j, _ in ties:
+        for a, b in ((group[i], group[j]), (group[j], group[i])):
+            lanes = shapely.union_all([p.buffer(LANES, cap_style="flat") for o in here if group[o] == a for p in spans(found[o], ("ground",), 0)])
+            for band in [p for h, p in covered if h == b and a != b]:
+                for n, (g, p) in enumerate(ground):
+                    both = shared_floor(p, band, lanes, lambda q: rough(a, q), lambda q: rough(b, q), faces, lambda q, z: nearest(a, q, z)) if g == a else shapely.Polygon()
+                    if not both.is_empty:
+                        w.shared.setdefault(n, (p, []))[1].append(len(ground))
+                        ground[n] = (g, p.difference(both))
+                        ground.append((b, both))
     w.owned = {"ground": ground, "decks": decks, "covered": covered, "beside": beside, "own": own}
     w.lap("plan")
 

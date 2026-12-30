@@ -52,7 +52,7 @@ SCENES = {"crossing": (T.crossing, T.BOX), "overpass": (T.overpass, T.BOX), "ave
 class Stages(unittest.TestCase):
     # What each stage sets, as its docstring says: on `w`, and on the Result so far.
     SETS = {"evidence": ("found blind lidar areas match cover over aloft roofs unseen by_deck hide", "ledger roofs touch absent blind roofed misread traced"),
-            "plan": ("here group ties names faces dark bare owned wider", "faces assumed"),
+            "plan": ("here group ties names faces dark bare owned wider shared", "faces assumed"),
             "transport": ("limits", "z fit strips found rows group crossings profiles"),
             "surfaces": ("ground decks covered beside own raised vague two paved outside", "surfaces platforms"),
             "land": ("regions land underneath decked slabs face_tree ground_tree region_tree", "beneath underdeck unheighted"),
