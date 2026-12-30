@@ -1,13 +1,15 @@
 """The filling stages of a window's solve: the land between the transport's surfaces (`land`),
 subways and steps (`afoot`), what the plan is cut along (`outlines`), and the mesh of any part
 of it (`shell`)."""
+import collections
+
 import numpy as np
 import shapely
 import shapely.ops
 from scipy.spatial import cKDTree
 
-from . import afoot as F, corridors as C
-from .corridors import APART
+from . import afoot as F, corridors as C, stairs
+from .corridors import APART, grounds
 from .evidence import on_axis, refused, status
 from .faces import LINES as FACE_LINES, NEAR, STEP, plane
 from .ground import MEET, STEEP, Land
@@ -696,6 +698,152 @@ def open_floor(w, xy):
     return z
 
 
+def mapped_flights(w, down, walls, lanes=shapely.Polygon()):
+    """The mapped flights in the open and what of the paths that join them goes with them (`stairs`), as `afoot`
+    has flights: [(outline, line, stations, heights, whether each end runs out into the ground)]. And the
+    ids of the flights that need no other. `down`: the ways of the subways; `lanes`: of the
+    streets and tracks, where the land stays if it is as high anyway."""
+    dark = shapely.union_all([w.unseen, w.dark])
+    shapely.prepare(dark)
+    taken = shapely.union_all([p for _, p in w.ground])
+    paved = shapely.union_all([p for s, p in w.ground if s.kind != "rail"])
+    shapely.prepare(paved), shapely.prepare(taken)
+    # (Nor does what LiDAR has under a deck, a roof or a cover, or on one, reach what is read beside it.)
+    lidar = C.Lidar(w.data["lidar"], hide=shapely.union_all([dark, *(g for _, g in w.decks)]))
+
+    def seen(xy):
+        return np.where(shapely.intersects_xy(dark, *xy.T) | shapely.intersects_xy(taken, *xy.T), np.nan, lidar.at(xy))
+
+    def held(xy):
+        # (Not a railway's: nobody walks up onto its ballast.)
+        on = shapely.intersects_xy(paved, *xy.T) | (on_platform(w, xy) >= 0)
+        z = np.full(len(xy), np.nan)
+        if on.any():
+            z[on] = floor_at(w, xy[on])
+        for k, p in enumerate(map(tuple, xy) if landed else ()):
+            z[k] = landed.get(p, z[k])
+        return z
+    even, landed = None, {}
+
+    def land(xy):
+        # Out of the window no land is solved. The next window's is as high as LiDAR at the nearest place where that is even,
+        # with no wall between: so the two draw the same.
+        nonlocal even
+        z, out = floor_at(w, xy), ~shapely.intersects_xy(w.window, *xy.T)
+        if out.any():
+            if even is None:
+                y, x = np.nonzero(np.isfinite(lidar.z) & (lidar.range < stairs.EVEN[False] / 2))
+                even = np.c_[x + lidar.x0, y + lidar.y0, lidar.z[y, x]].astype(float)
+                even = even, cKDTree(even[:, :2]) if len(even) else None, shapely.union_all([shapely.LineString(l["pts"][:, :2]) for l in w.data["lines"] if l["kind"] == "wall" and len(l["pts"]) > 1])
+                shapely.prepare(even[2])
+            for k in np.flatnonzero(out) if even[1] else ():
+                z[k] = np.nan
+                for j in even[1].query(xy[k], 16, distance_upper_bound=stairs.FAR)[1]:
+                    if j < len(even[0]) and not even[2].intersects(shapely.LineString([xy[k], even[0][j, :2]])):
+                        z[k] = even[0][j, 2]
+                        break
+        return z
+    given = grounds(w.data, [g for _, g in w.decks])
+    near = cKDTree(given[:, :2]) if len(given) else None
+
+    def surveyed(xy):
+        # The nearest point the survey has of the open ground, with no wall between.
+        z = np.full(len(xy), np.nan)
+        if near is not None:
+            d, k = near.query(xy, distance_upper_bound=stairs.BESIDE)
+            on = np.flatnonzero(np.isfinite(d))
+            # (Up to it, not onto it: its own line may be one a wall can stand on.)
+            to = xy[on] + 0.95 * (given[k[on], :2] - xy[on])
+            on = on[~shapely.intersects(walls, shapely.linestrings(np.stack([xy[on], to], 1)))] if len(on) else on
+            z[on] = given[k[on], 2]
+        return z
+    # (And of what is out of the window whatever can hold a flight that is partly in it.)
+    around = w.window.buffer(2 * stairs.ON)
+    ways = [v for v in w.data["ways"] if len(v["pts"]) > 1 and shapely.LineString(v["pts"][:, :2]).intersects(around)]
+    items = stairs.pieces(ways, down)
+    # Where one ends on a deck or on a subway's floor: as high as that.
+    ends, bridges = {}, {}
+    for p in w.r.walks:
+        for q in [p] if p.steps else p.parts:
+            for k in (0, -1):
+                ends[stairs.key(np.array(q.line.coords[k]))] = float(q.z[k])
+    joints = {stairs.key(p) for q in items for p in q.xy[q.corner]}
+    over, spans_ = set(), []
+    for v in w.data["ways"]:
+        if v["tags"].get("highway") and v["tags"].get("bridge", "no") != "no" and joints & (ks := {stairs.key(p) for p in v["pts"]}):
+            zs = {}
+            for p in v["pts"][:, :2]:
+                at = shapely.Point(p)
+                # (On a deck, or where the survey has the bridge out to there and only its carriageway is a deck here.)
+                near_ = stairs.BRIDGE if w.aloft.intersects(at) else 0.5
+                if on := [d for d, g in w.decks if g.distance(at) < near_]:
+                    zs[stairs.key(p)] = float(max(d.at(p[None])[0] for d in on))
+            # (And a footway beside that carriageway, with no height of its own, is on the bridge from end to end.)
+            if len(zs) == len(ks) > 1 and "no profile of its own" in w.r.ledger.get(v["id"], ""):
+                over.add(v["id"])
+                line = shapely.LineString(v["pts"][:, :2])
+                spans_.append(stairs.Piece(v, line, False, line.length))
+            bridges |= {k: z for k, z in zs.items() if k in joints or v["id"] in over}
+    ends |= bridges
+    if spans_:
+        # (And what goes on from that bridge is as high there.)
+        items = stairs.pieces(ways, down, {stairs.key(p) for q in spans_ for p in q.xy[[0, -1]]}) + spans_
+    # (A flight that ends on a deck is up at the deck's edge, not where the two lines meet.)
+    upon = {}
+    for q in items:
+        for k, way in ((0, 1), (-1, -1)) if q.steps else ():
+            if stairs.key(q.xy[k]) in bridges and (on := [(d, g) for d, g in w.decks if g.intersects(shapely.Point(q.xy[k]))]):
+                d, g = max(on, key=lambda v: v[0].at(q.xy[[k]])[0])
+                n = int(np.argmin(np.r_[shapely.intersects_xy(g, *q.xy[::way].T), False]))
+                if n < len(q.s):
+                    landed |= {tuple(p): float(z) for p, z in zip(q.xy[::way][:n], d.at(q.xy[::way][:n]))}
+                    upon.setdefault(q.id, []).append(g)
+    spread = lambda xy: lidar.at(xy, lidar.range)
+    stairs.solve(items, seen, spread, held, land, ends, bridges, surveyed)
+    flown = {q.id for q in items if q.steps and stairs.told(q)}
+    parts, shapes = [], []
+    for q, a, b in stairs.drawn(items, land, held):
+        try:
+            half = float(np.clip(float(q.tags["width"]) / 2, stairs.LEAST, 4))
+        except (KeyError, ValueError):
+            half = stairs.HALF
+        for c, e in stairs.turned(q, a, b, half):
+            line = shapely.ops.substring(q.line, q.s[c], q.s[e])
+            shape = stairs.outline(line, half, walls, stairs.LEAST)
+            off = [g for _, g in w.decks] if q.id in over else upon.get(q.id)
+            shape = stairs.solid(shape.difference(shapely.union_all(off))) if off else shape
+            v, z = q.s[c:e + 1] - q.s[c], q.z[c:e + 1]
+            for part in stairs.arms(line, *(stairs.landings(line, v, z) if q.steps else (v, z)), shape, half):
+                parts.append((q, *part[:3])), shapes.append(part[3])
+    shapes = stairs.shared(shapes, [l for _, l, *_ in parts])
+    # (And no wider than to half way to another way beside it, which stays on the land; but as wide as one walks.)
+    drawn = shapely.union_all([l for _, l, *_ in parts])
+    beside = [g for v in w.data["ways"] if len(v["pts"]) > 1 and stairs.open_(v["tags"], C.WALKED | C.DRIVEN) for g in [shapely.LineString(v["pts"][:, :2])] if g.intersects(around)]
+    beside = [g for l in beside for g in shapely.get_parts(l.difference(drawn.buffer(0.05))) if g.length > 0.1 and g.distance(drawn) < 2 * stairs.HALF] if parts else []
+    if beside:
+        yields = stairs.shared(shapes + [g.buffer(stairs.HALF, cap_style="flat") for g in beside], [l for _, l, *_ in parts] + beside)
+        tree = shapely.STRtree(beside)
+        for k, (g, (_, l, *_)) in enumerate(zip(shapes, parts)):
+            for part in shapely.get_parts(stairs.solid(g.difference(yields[k]).difference(l.buffer(stairs.LEAST, cap_style="flat")))):
+                # (Where the land there is that way's own ground, and no piece of what is on the flight's other side.)
+                p = np.vstack([c := part.representative_point().coords[0], 0.9 * shapely.get_coordinates(part) + 0.1 * np.array(c)])
+                to = beside[tree.nearest(part.representative_point())]
+                its = land(shapely.get_coordinates(shapely.line_interpolate_point(to, shapely.line_locate_point(to, shapely.points(p)))))
+                if (np.abs(land(p) - its) < stairs.BACKED).all():
+                    shapes[k] = stairs.solid(shapes[k].difference(part, grid_size=0.001))
+    meets = collections.Counter(stairs.key(p) for _, l, *_ in parts for p in {l.coords[0], l.coords[-1]})
+    out = []
+    for (q, line, v, z), shape in zip(parts, shapes):
+        shape = shape.intersection(w.window).difference(taken)
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, v))
+        on = shapely.intersects_xy(lanes, *xy.T)
+        if on.any() and (np.abs(land(xy[on]) - z[on]) < stairs.BACKED).all():
+            shape = shape.difference(lanes)
+        if shape.area > 0.05:
+            out.append((shape, line, v, z, tuple(meets[stairs.key(np.array(line.coords[k]))] < 2 for k in (0, -1))))
+    return out, flown
+
+
 def afoot(w):
     """The sixth stage: the subways, and the steps where a mapped path climbs a wall. Sets
     flights: [(outline, line, stations, heights)]."""
@@ -714,10 +862,25 @@ def afoot(w):
     r.ledger.update({v: "solved, a storey down" for v in down})
     lanes_ = shapely.union_all([c.line for c in found]).buffer(LANES / 2)
     sheer = shapely.union_all([w.faces.walls, *(p.boundary for _, p in w.ground)])
+    # The mapped flights in the open, each whole, and what of the paths at their ends goes with them.
+    flights, flown = mapped_flights(w, down, sheer, lanes_)
+    stairs_ = shapely.union_all([f[0] for f in flights])
+    shapely.prepare(stairs_)
+
+    def floor_(xy):
+        """`floor_at`, but on a flight its own."""
+        z, on = floor_at(w, xy), shapely.intersects_xy(stairs_, *xy.T) if flights else np.zeros(len(xy), bool)
+        for k in np.flatnonzero(on):
+            p = shapely.Point(xy[k])
+            _, l, v, h, *_ = min(flights_, key=lambda f: (f[0].distance(p), f[1].distance(p)))
+            z[k] = np.interp(l.project(p), v, h)
+        return z
+    flights_ = list(flights)
     # A mapped path goes on over a wall: there are steps.
-    flights = []
     for way in data["ways"]:
         t = way["tags"]
+        if way["id"] in flown:
+            continue
         if t.get("highway") not in C.WALKED or way["id"] in down or len(way["pts"]) < 2 or C.layer(t) or any(t.get(k, "no") != "no" for k in ("bridge", "tunnel", "covered", "indoor")) or t.get("level", "0") != "0":
             continue
         path = shapely.LineString(way["pts"][:, :2])
@@ -728,12 +891,17 @@ def afoot(w):
         xy = shapely.get_coordinates(shapely.line_interpolate_point(path, s))
         ok = (shapely.distance(near_, shapely.points(xy)) < 2 * REACH) & shapely.contains_xy(window, *xy.T) & ~shapely.contains_xy(w.decked, *xy.T)
         for a, b in zip(*(np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))[n::2] for n in (0, 1))):
-            v, z = s[a:b], floor_at(w, xy[a:b])
+            v, z = s[a:b], floor_(xy[a:b])
             if b - a < 3 or not np.isfinite(z).all():
                 continue
             # (The nearest to the ground that nowhere is steeper than stairs.)
             far = STAIRS * np.abs(v[:, None] - v[None])
             even = ((z + far).min(1) + (z - far).max(1)) / 2
+            # (Where it joins one of the flights above, it starts from that.)
+            on = np.flatnonzero(shapely.intersects_xy(stairs_, *xy[a:b].T))
+            if len(on):
+                q = on[np.abs(v[:, None] - v[on]).argmin(1)]
+                even = np.clip(even, z[q] - STAIRS * np.abs(v - v[q]), z[q] + STAIRS * np.abs(v - v[q]))
             # (A street is not cut up for it.)
             for q in np.flatnonzero(shapely.contains_xy(lanes_, *xy[a:b].T)):
                 even = np.clip(even, z[q] - far[q], z[q] + far[q])
@@ -747,8 +915,8 @@ def afoot(w):
                 line = shapely.ops.substring(path, v[c], v[e - 1])
                 shape = line.buffer(FLIGHT, cap_style="flat").difference(shapely.union_all([lanes_, *(f[0] for f in flights)]))
                 if shape.area > 0.5:
-                    flights.append((shape, line, v[c:e] - v[c], even[c:e]))
-    r.flights = [(np.round(l.centroid.coords[0], 1).tolist(), round(float(z[-1] - z[0]), 2)) for _, l, _, z in flights]
+                    flights.append((shape, line, v[c:e] - v[c], even[c:e], *([(True, True)] if len(on) and ((on >= c) & (on < e)).any() else [])))
+    r.flights = [(np.round(l.centroid.coords[0], 1).tolist(), round(float(z[-1] - z[0]), 2)) for _, l, _, z, *_ in flights]
     w.flights = flights
     w.lap("land")
 
@@ -950,11 +1118,15 @@ def shell(w, out):
             p = r.platforms[platform[k]]
             base, crust, floor = p.at(xy), CRUST, (p.name, "paving", 0)
         if steps[k] >= 0:
-            _, l, v, z = flights[steps[k]]
+            _, l, v, z, *ends = flights[steps[k]]
             at = shapely.line_locate_point(l, shapely.points(xy))
-            # (Its ends run out into the ground across their whole width.)
-            on = np.clip(np.minimum(at, l.length - at), 0, 1)
-            base = on * np.interp(at, v, z) + (1 - on) * base
+            # (Its ends run out into the ground across their whole width; a flight's own, and of steps that go on from one, where the ground is at its height.)
+            a, b = ends[0] if ends else (True, True)
+            on = np.clip(np.minimum(at if a else np.inf, l.length - at if b else np.inf), 0, 1)
+            here = stairs.across(l, v, z, xy) if ends else np.interp(at, v, z)
+            if ends:
+                on = np.where(np.abs(base - here) < stairs.RUNS_OUT, on, 1.0)
+            base = on * here + (1 - on) * base
             floor = (floor[0], "paving", 0)
         spaces = []
         for t in by_track[k]:
