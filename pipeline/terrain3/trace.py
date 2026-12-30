@@ -10,7 +10,7 @@ says for how many metres.
 import numpy as np
 import shapely
 
-from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, VERTEX, fall, span, way
+from .corridors import APART, CLOSE, RISE, SAME, SMEARED, STEEPEST, VERTEX, fall, reaches, span, way
 
 MOUTH = 5                   # m: how much sooner than mapped a tunnel may end in the open
 KNOWN = 12                  # m past a stretch's end in which its height is known
@@ -111,6 +111,11 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
             continue
         i, j = k[0], k[-1]
         xy = c.at(c.s[i:j + 1])
+        beyond = [np.flatnonzero(c.sure & (c.s < a) & (c.s > a - KNOWN)), np.flatnonzero(c.sure & (c.s > b) & (c.s < b + KNOWN))]
+        # (Known on both sides, over long enough to say how steep it comes: more than half of KNOWN.
+        # Not where a building is over it: there the survey may have anything.)
+        tells = kind == "under" and None not in ends and min(len(q) for q in beyond) > KNOWN / 2 and reaches(c.s[beyond[1][0]] - c.s[beyond[0][-1]]) and not (
+            cover is not None and shapely.intersects_xy(cover.houses, *xy.T).any())
         # (LiDAR, but not under the corridor's cover: NaN there.)
         ground = cover.heights(c, xy) if cover is not None else lidar.at(xy)
         clear = (cover.spread(c, xy) if cover is not None else lidar.at(xy, lidar.range)) < SMEARED
@@ -183,6 +188,8 @@ def trace(found, data, lidar, over, decks, paved, cover=None):
         if kind == "under":
             # (Its own edges are still read, see observe: only LiDAR is no use there.)
             c.blank[i:j + 1] = c.support[i:j + 1] == "ground"
+            c.held = np.zeros(len(c.s), bool) if c.held is None else c.held
+            c.held[i:j + 1] = tells & c.blank[i:j + 1]
             c.traced[i:j + 1] &= ~c.blank[i:j + 1]
         c.on = np.zeros(len(c.s), bool) if c.on is None else c.on
         c.on[i:j + 1] = on

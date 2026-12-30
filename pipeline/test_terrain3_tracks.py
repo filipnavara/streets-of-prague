@@ -1,14 +1,18 @@
-"""What tells that a siding the survey lacks lies under a viaduct (`corridors.beneath_it`). Places by hand.
+"""What tells a track's height: its own surveyed heights or those on both sides of a deck, and then it is
+no fallback (`corridors.lone`, `beside`, `reaches`); and what tells that a siding the survey lacks lies
+under a viaduct (`beneath_it`). Places by hand.
 
     .venv/bin/python -m unittest test_terrain3_tracks
 """
+import types
 import unittest
+from unittest import mock
 
 import numpy as np
 import shapely
 
 import test_terrain3_build as T
-from terrain3 import corridors as C
+from terrain3 import corridors as C, trace
 
 X = np.arange(0.0, 201.0)
 
@@ -29,6 +33,62 @@ def corridor(y=50.0, length=200.0, support="ground", z=200.0, name="DI/1/0", mod
     n = len(c.s)
     c.rough, c.support, c.traced, c.blank, c.bare = np.full(n, float(z)), np.full(n, support, object), np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)
     return c
+
+
+heights = lambda c, *sz: [(float(s), 0.0, float(z), 0.05, c.sources[0]) for s, z in sz]
+
+
+class Told(unittest.TestCase):
+    def test_how_far_apart_two_heights_tell_what_is_between(self):
+        self.assertTrue(C.reaches(48.9))
+        self.assertFalse(C.reaches(49.1))
+        c = corridor()
+        self.assertTrue(C.lone(c, []).all())
+        k = np.flatnonzero(C.lone(c, heights(c, (20, 200), (60, 200), (120, 200))))
+        self.assertEqual((k.min(), 70 < k[k > 10].min() <= 71, 109 <= k[(k > 60) & (k < 120)].max() < 110, 131 in k, 40 in k), (0, True, True, True, False))
+
+    def test_a_track_is_told_by_the_one_beside_it(self):
+        a, sz = corridor(), [(s, 200.0) for s in range(0, 201, 40)]
+        for o, says in ((corridor(53.5, name="DI/2/0"), True), (corridor(55, name="DI/2/0"), False), (corridor(53.5, name="DI/2/0", support="deck"), False), (corridor(53.5, name="DI/2/0", z=204), False)):
+            self.assertEqual(C.beside(a, [a, o], {id(a): [], id(o): heights(o, *sz)}).all(), says)
+            self.assertEqual(C.beside(a, [a, o], {id(a): [], id(o): heights(o, *sz)}).any(), says)
+        self.assertFalse(C.beside(a, [a], {id(a): heights(a, *sz)}).any())
+
+    def test_only_what_nothing_tells_is_a_fallback(self):
+        untold, cover = np.ones(201, bool), types.SimpleNamespace(rough=lambda c: c.rough)
+        for sz, want in (([(0, 200), (40, 200), (80, 200), (200, 200)], [(90.5, 189.5)]), ([(s, 200) for s in range(0, 201, 40)], [])):
+            c = corridor()
+            own = heights(c, *sz)
+            self.assertTrue(C.mend(c, C.UNDER, untold.copy(), own, [], [], cover, C.lone(c, own)))
+            self.assertEqual([(a, b) for a, b, _ in C.stretches(c)] if c.fell or c.status else [], want)
+            self.assertEqual(c.status, "fallback" if want else "")
+
+    def deck(self, wide, *more):
+        """A tram with no heights of its own under a street's deck `wide` across."""
+        a, b = 100 - wide / 2, 100 + wide / 2
+        ring = lambda *p: [np.array([*p, p[0]], float)]
+        ways = [{"id": "OSM/tram", "tags": {"railway": "tram"}, "nodes": [], "pts": np.array([[0.0, 50], [200, 50]])}]
+        lines = []
+        d = tracks(axis(50, np.nan), areas=[{"id": "area/top", "kind": "deck", "level": 1, "rings": ring((a, 0), (b, 0), (b, 100), (a, 100))}, *more], ways=ways, ground=np.where(np.abs(X - 100) < wide / 2, 206.0, 200.0))
+        d["lines"] = lines
+        return d
+
+    def test_a_short_deck_is_no_fallback(self):
+        for wide, want in ((12, ""), (24, ""), (80, "fallback")):
+            found, blind, *_ = T.evidence(self.deck(wide))
+            c, = [c for c in found if "DI/50/0" in c.sources]
+            self.assertEqual(c.status, want, wide)
+            with mock.patch.object(trace, "reaches", lambda length: False):
+                as_ever, = [c for c in T.evidence(self.deck(wide))[0] if "DI/50/0" in c.sources]
+            self.assertEqual(as_ever.status, "fallback", wide)
+            self.assertEqual((c.rough.tolist(), c.seen), (as_ever.rough.tolist(), as_ever.seen), wide)  # (a label moves no height)
+            self.assertLess(np.abs(c.rough[60:141] - 200).max(), 0.05, wide)
+
+    def test_a_building_over_it_is_one_still(self):
+        house = {"kind": "building", "level": 0, "id": "area/house", "rings": [np.array([[90.0, 40], [110, 40], [110, 60], [90, 60], [90, 40]])]}
+        found, *_ = T.evidence(self.deck(24, house))
+        c, = [c for c in found if "DI/50/0" in c.sources]
+        self.assertEqual(c.status, "fallback")
 
 
 class Beneath(unittest.TestCase):
