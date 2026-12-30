@@ -247,7 +247,7 @@ def carried(data, decks, under, out, match=None):
     return told
 
 
-def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
+def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None, wider=None):
     """The under-deck rule (owner, 23 December: E1). Under a deck (a survey surface over the
     ground, or a mapped bridge) the ground stays at the deck, solid, unless the survey or the
     map puts something below it at that place: a route its solved heights put lower than the
@@ -256,7 +256,9 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
     surface the survey has for traffic on the ground under one of its upper surfaces; or, for
     water, which the records do not have, the survey's own bridge outline (its structure: a
     river or a valley is under it, not an embankment). Only there is the deck open, as wide as
-    what is below and CLEARANCE beside it. Neither LiDAR
+    what is below and CLEARANCE beside it. (And where a track's deck goes on past the survey's
+    outline of it, for its wheels (`wider`: {id(surface): shape}): the survey has nothing raised
+    there, so the ground stays the ground it was.) Neither LiDAR
     nor anything read from it is used. The route on the deck is not changed: only what is under
     it. A route's own ways are its sources and the mapped track `match` (`corridors.matched`)
     puts on its survey axes: a deck's own track, by any id, is never what is below it.
@@ -268,7 +270,7 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
     open space (a bridge) and over solid ground (an embankment), in metres; [(footprint,
     height(xy))] of the ways below with their heights; and what is told: [{way, deck, m, at,
     why}]."""
-    own = lambda c: ways_of(c, match)
+    own, wider = lambda c: ways_of(c, match), wider or {}
     # (The records' ways are streets, paths and tracks: no waterways, which they do not have.)
     ways = [w for w in data["ways"] if len(w["pts"]) > 1 and (w["tags"].get("highway") or w["tags"].get("railway"))]
     routed = {w for p in profiles for w in own(p.c)}
@@ -348,7 +350,7 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
                 f = below_deck(w, poly, s, profiles, seen, ground)
                 if f is None:
                     # (Nothing says how high it is: solid, and told.)
-                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly)
+                    piece = shapely.LineString(w["pts"][:, :2]).intersection(poly.difference(wider[id(s)]) if id(s) in wider else poly)
                     if piece.length > 0:
                         unknown.append({"way": w["id"], "deck": s.name, "m": round(piece.length, 1), "at": np.round(shapely.get_coordinates(piece.centroid)[0], 1).tolist(),
                                         "why": f"under {s.name} with nothing in the survey or the map to give its height: kept solid"})
@@ -361,6 +363,8 @@ def beneath(data, decks, profiles, out, match=None, ground=None, surfaces=None):
         mine = {w for m in s.members for w in own(m.c)}
         # (What is below one deck is below any other over it too, but the deck's own routes.)
         hollow = shapely.union_all([g for g, p in made if p is None or not any(p is m for m in s.members)]).intersection(poly) if made else shapely.Polygon()
+        if id(s) in wider:
+            hollow = shapely.union_all([hollow, wider[id(s)].intersection(poly)])
         out_.append((s, poly.difference(hollow), hollow))
     # (One way under two decks over each other is told once.)
     once = {}
@@ -586,7 +590,8 @@ def land(w):
     # (The open ground: as Land reads it, not within 1.5 m of what is not read, nor a wall's smear.)
     shy = hide.buffer(1.5)
     shapely.prepare(shy)
-    underneath, r.underdeck, below_, r.unheighted = beneath(data, decks, r.profiles, w.out, match, surfaces=decks + ground, ground=
+    wider = {id(r.surfaces[g]): p for g, p in w.wider.items()}
+    underneath, r.underdeck, below_, r.unheighted = beneath(data, decks, r.profiles, w.out, match, surfaces=decks + ground, wider=wider, ground=
                                                             lambda xy: np.where(shapely.intersects_xy(shy, *xy.T) | (lidar.at(xy, lidar.range) >= STEEP), np.nan, lidar.at(xy)))
     r.beneath = underneath
     for u in r.unheighted:
@@ -626,7 +631,10 @@ def land(w):
             h[up == f] = r.platforms[f].at(p[up == f])
         edge.append(p), height.append(h)
     built = shapely.union_all([p for _, p in decks])
-    over = shapely.union_all([built.buffer(1.5), aloft])  # (all of them, drawn or not)
+    # (What a track's deck has past its outline for its wheels hides what is under it, and no more:
+    # beside it the ground is read as far in as the outline lets it.)
+    outlined = shapely.union_all([p.difference(wider[id(s)]) if id(s) in wider else p for s, p in decks])
+    over = shapely.union_all([outlined.buffer(1.5), built, aloft])  # (all of them, drawn or not)
     # (The roof one stands on over an arcade or a passage, but where a street's deck is.)
     w.slabs = [(Slab(f"slab/{k}", f, kind), q) for k, (g, f, kind) in enumerate(data.get("slabs", ())) for q in [g.difference(built).intersection(window)] if q.area > 0.05]
     houses_ = shapely.union_all([cover.houses, roofs])
@@ -648,7 +656,7 @@ def land(w):
     w.regions, w.underneath, w.decked = regions, underneath, over
     # (What one stands on over a building is no deck to a path that climbs to it.)
     if data.get("raised"):
-        w.decked = built.buffer(1.5).union(aloft.difference(shapely.union_all([g for g, _ in data["raised"]])))
+        w.decked = shapely.union_all([outlined.buffer(1.5), built]).union(aloft.difference(shapely.union_all([g for g, _ in data["raised"]])))
 
 
 def floor_at(w, xy):

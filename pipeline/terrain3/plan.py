@@ -18,6 +18,7 @@ LANE = 2.5      # m: half the width given to a ramp or a tunnel the survey has n
 OUT_OF_LANE = (LANES, 7.0)  # m from a street's line: up to the first its own height counts, from the second on the ground's
 EDGE = 0.05      # m: a slit no wider than two of this is no gap in a street's ground (a wall's own thickness is)
 OFF_LINE = 1.5   # m: the most the map's line of a street is off the survey's outline of it
+MARGIN = 0.15  # m of a track's surface beside its vehicle, at the least
 CLEARANCE = 0.5  # m beside what is under a deck that is open with it
 BED = MODES["rail"]["sheet"] / 2  # m: railway land carries its track this far to each side of it; past that it is land
 GRADE = {"rail": 0.04, "tram": 0.09, "road": 0.16, "walk": C.RAMP}  # the steepest allowed: the city's own extremes, not a wish (a footbridge with steps: `Corridor.grade`)
@@ -280,6 +281,36 @@ def spans(c, want, past=0.5):
     return [shapely.ops.substring(c.line, max(s[a] - past, 0), min(s[b - 1] + past, c.line.length)) for a, b in zip(cut[::2], cut[1::2])]
 
 
+def beside_axis(c, part, got):
+    """What a track's surface `got` leaves out of its vehicle's width along stretch `part` of its
+    axis. The survey draws a viaduct in pieces, and `share` gives a track the pieces its axis runs
+    in: one that ends beside the axis is another's, or nobody's, and a wheel has nothing under it.
+    The axis is surveyed too, so a track lies there all the same."""
+    if part.distance(got) > 0:
+        return shapely.Polygon()
+    band = part.buffer(c.need["half"] + MARGIN, cap_style="flat").difference(got)
+    return shapely.union_all([p for p in polygons_of(band) if p.area > 0.01])
+
+
+def joints(flat, high, strips=None):
+    """The slots no wider than two of JOINT between a route's ground (`flat`) and its deck (`high`).
+    Of a deck with no ground of its own in the window: those along `strips` of it."""
+    if high.is_empty or (flat.is_empty and strips is None):
+        return []
+    both = shapely.union_all([flat, high], grid_size=0.01)
+    shut = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
+    return [p for p in polygons_of(shut) if p.distance(high) < 0.02 and (not flat.is_empty or p.distance(strips) < 0.02)]
+
+
+def bridges_of(c, ways, match=None):
+    """Where the map has track `c` on a bridge: its own mapped ways that are one (`match` puts them
+    on its survey axes), as far to each side as the track may lie off them."""
+    axes = (match or {}).get("axes", {})
+    own = set(c.sources) | {w for a in c.sources for w in axes.get(a, {})}
+    return shapely.union_all([shapely.LineString(w["pts"][:, :2]).buffer(C.OFF + c.need["half"] + MARGIN, cap_style="flat")
+                              for w in ways if w["id"] in own and w["tags"].get("bridge", "no") != "no" and len(w["pts"]) > 1])
+
+
 def off_level(c, seats):
     """The stretches of a corridor more than APART above or below the nearest of `seats`
     ([(corridor, line)]), as lines."""
@@ -374,7 +405,8 @@ def plan(w):
     """The second stage: which corridors are one surface, and what each of these has in plan.
     Cuts w.found; sets here (the corridors near), group (of each corridor), ties, names (the
     groups), faces, dark, bare (what the survey has no surface for), and `owned`: the plan's
-    ground, decks, covered, beside and own, each [(group, polygon)]."""
+    ground, decks, covered, beside and own, each [(group, polygon)]; and `wider`: {group: what its
+    tracks' decks have beside the survey's outlines, with the joints that makes}."""
     r, near, window = w.r, w.near, w.window
     data, found, match, cover = w.data, w.found, w.match, w.cover
     lidar, areas = w.lidar, w.areas
@@ -552,6 +584,7 @@ def plan(w):
         c.support[shapely.contains_xy(high[group[i]], *xy.T)] = "deck"
         c.support[shapely.contains_xy(flat[group[i]], *xy.T)] = "ground"
     drawn = {g: [s for s in (flat[g], high[g]) if not s.is_empty] for g in names}
+    wider, theirs = {}, shapely.union_all([areas.union("pavement", 0), areas.union("building", 0)])
     for g in names:
         # Where the survey draws no surface under a route, one as wide as it needs.
         have = shapely.union_all([flat[g], high[g]]).buffer(0.05)
@@ -577,13 +610,47 @@ def plan(w):
                                         more = more.difference(s)
                         into[g] = shapely.union_all([into[g], more], grid_size=0.01)
                         bare_.append((found[i].id, kind, bare))
-        if not flat[g].is_empty and not high[g].is_empty:
-            # A deck and the ground it comes down onto are two outlines, and seldom quite
-            # meet. No route has a slot across it there.
-            both = shapely.union_all([flat[g], high[g]], grid_size=0.01)
-            joint = both.buffer(JOINT, join_style="mitre").buffer(-JOINT, join_style="mitre").difference(both)
-            joint = [p for p in polygons_of(joint) if p.distance(high[g]) < 0.02]
-            high[g] = shapely.union_all([high[g], *joint], grid_size=0.01)
+        # A deck and the ground it comes down onto are two outlines, and seldom quite meet. No
+        # route has a slot across it there.
+        slots = joints(flat[g], high[g])
+        if slots:
+            high[g] = shapely.union_all([high[g], *slots], grid_size=0.01)
+        # A track's surface is as wide as what runs on it, also where the survey's outline is not.
+        wheels = shapely.Polygon()
+        # (A tunnel's band is as wide as that already, and has its roof: at a portal askew to the track
+        # the strip takes none of it.)
+        bored = shapely.union_all([p.intersection(window).buffer(found[i].need["beside"], cap_style="flat") for i in here if group[i] == g and found[i].mode in ("rail", "tram")
+                                   for p in spans(found[i], ("covered",), 4.0 if found[i].mode == "rail" else 1.0)])
+        for i in here:
+            for kind in ("ground", "deck") if group[i] == g and found[i].mode in ("rail", "tram") else ():
+                for part in spans(found[i], (kind,)):
+                    more = beside_axis(found[i], part.intersection(window), shapely.union_all([flat[g], high[g], bored]))
+                    for o in names if not more.is_empty else ():
+                        for s in drawn[o] if o != g else ():
+                            # (Not over a neighbour's on its level: that is as good to stand on.)
+                            for side, both in over_under(more.intersection(s), lambda p: rough(g, p), lambda p: rough(o, p)) if more.intersection(s).area > 0.01 else ():
+                                if not side:
+                                    more = more.difference(both)
+                    wheels = shapely.union_all([wheels, more])
+                    # On a deck, or where the map has the track on a bridge, it is a deck, and
+                    # open below (`beneath`): no survey outline says that anything is solid there.
+                    up = more if kind == "deck" or more.is_empty else more.intersection(bridges_of(found[i], data["ways"], match))
+                    if up.area > 0.01:
+                        high[g] = shapely.union_all([high[g], up], grid_size=0.01)
+                        wider[g] = shapely.union_all([wider.get(g, shapely.Polygon()), up], grid_size=0.01)
+                        more = more.difference(up)
+                    # On the ground it takes no more than what the survey leaves open: a pavement or
+                    # a building beside the track has its own outline, and stays as it is. And a tram
+                    # lies in the street's paving: what is beside it is as good to stand on.
+                    more = more.difference(theirs) if found[i].mode == "rail" and not more.is_empty else shapely.Polygon()
+                    if more.area > 0.01:
+                        flat[g] = shapely.union_all([flat[g], more], grid_size=0.01)
+        # (A slot only the strips for the wheels make so narrow is closed too, but as a deck, open
+        # below as they are: nothing says that it is solid.)
+        slots = [p for p in joints(flat[g], high[g], wheels) if p.area > 0.01] if not wheels.is_empty else ()
+        if slots:
+            wider[g] = shapely.union_all([wider.get(g, shapely.Polygon()), *slots], grid_size=0.01)
+            high[g] = shapely.union_all([high[g], *slots], grid_size=0.01)
         for into, shapes in ((ground, flat), (decks, high)):
             if not shapes[g].is_empty:
                 into.append((g, shapes[g]))
@@ -627,6 +694,7 @@ def plan(w):
             if bands:
                 into.append((g, shapely.union_all(bands).buffer(0.75, join_style="mitre").buffer(-0.75, join_style="mitre")))
     w.found, w.here, w.group, w.ties, w.names, w.faces, w.dark, w.bare = found, here, group, ties, names, faces, dark, bare_
+    w.wider = wider
     w.owned = {"ground": ground, "decks": decks, "covered": covered, "beside": beside, "own": own}
     w.lap("plan")
 
