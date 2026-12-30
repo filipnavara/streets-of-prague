@@ -18,6 +18,7 @@ LANE = 2.5      # m: half the width given to a ramp or a tunnel the survey has n
 OUT_OF_LANE = (LANES, 7.0)  # m from a street's line: up to the first its own height counts, from the second on the ground's
 EDGE = 0.05      # m: a slit no wider than two of this is no gap in a street's ground (a wall's own thickness is)
 OFF_LINE = 1.5   # m: the most the map's line of a street is off the survey's outline of it
+TIED = 0.15  # m: a street and a track this near in height where they cross are fitted as one; further apart, one of the two is misread, and a tie would bend both
 MARGIN = 0.15  # m of a track's surface beside its vehicle, at the least
 CLEARANCE = 0.5  # m beside what is under a deck that is open with it
 BED = MODES["rail"]["sheet"] / 2  # m: railway land carries its track this far to each side of it; past that it is land
@@ -125,7 +126,7 @@ def groups(found, touch, near):
     return [root(i) for i in range(len(found))]
 
 
-def rows_of(found, touch, strips):
+def rows_of(found, touch, strips, level=()):
     out = []
     for c, st in zip(found, strips):
         out += [Row(st.row(s, t), z, sigma, True, src) for s, t, z, sigma, src in c.seen]
@@ -146,6 +147,9 @@ def rows_of(found, touch, strips):
                 continue  # Two tracks side by side each have heights of their own.
             sigma = 0.01 if tight else 0.05 + 0.02 * d[k]
             out.append(Row(add(strips[i].row(si[k], float(ta[0])), strips[j].row(sj[k], float(tb[0]))), 0.0, sigma, not tight, "shared surface"))
+    for i, s, j, q in level:
+        # A street over the rails on their level is as high as they are.
+        out.append(Row(add(strips[i].row(s), strips[j].row(q)), 0.0, 0.01, True, "level crossing"))
     return out
 
 
@@ -279,6 +283,34 @@ def spans(c, want, past=0.5):
     cut = np.flatnonzero(np.diff(np.r_[False, ok, False].astype(int)))
     s = c.s
     return [shapely.ops.substring(c.line, max(s[a] - past, 0), min(s[b - 1] + past, c.line.length)) for a, b in zip(cut[::2], cut[1::2])]
+
+
+def level_crossings(found, z, which=None, within=ALIKE):
+    """Where a street and a railway cross on one level: [(street, its station, railway, its station)].
+    By their axes, and their heights `z` before the fit (`Cover.rough`: never LiDAR's under a
+    roof; where nobody has one there is no saying); not where one only runs along the other (UNDER),
+    nor where a street ends on a track, as at a platform's end: it goes on past the vehicle's side."""
+    out = []
+    which = range(len(found)) if which is None else which
+    for i in which:
+        for j in which:
+            a, b = found[i], found[j]
+            if a.mode != "road" or b.mode != "rail" or not a.line.intersects(b.line):
+                continue
+            for p in shapely.get_parts(a.line.intersection(b.line)):
+                if p.geom_type != "Point":
+                    continue
+                s, q = (float(shapely.line_locate_point(c.line, p)) for c in (a, b))
+                if (s < b.need["half"] and 0.0 not in a.cuts) or (s > a.line.length - b.need["half"] and a.line.length not in a.cuts):
+                    continue
+                u, v = (shapely.get_coordinates(shapely.ops.substring(c.line, max(t - 1, 0), min(t + 1, c.line.length)))[[0, -1]] for c, t in ((a, s), (b, q)))
+                u, v = u[1] - u[0], v[1] - v[0]
+                if abs(u[0] * v[1] - u[1] * v[0]) < np.sin(np.radians(UNDER)) * np.hypot(*u) * np.hypot(*v):
+                    continue
+                on = [c.support is None or c.support[int(np.argmin(np.abs(c.s - t)))] == "ground" for c, t in ((a, s), (b, q))]
+                if all(on) and abs(np.interp(s, a.s, z[i]) - np.interp(q, b.s, z[j])) < within:
+                    out.append((i, s, j, q))
+    return out
 
 
 def beside_axis(c, part, got):
@@ -655,6 +687,7 @@ def plan(w):
             if not shapes[g].is_empty:
                 into.append((g, shapes[g]))
     r.assumed = assumed(bare_, w.out)
+    level = level_crossings(found, [w.cover.rough(c) for c in found], here)
     # Two routes' ground can't be one patch of ground: the higher is carried over the lower.
     for k, (g, shape) in enumerate(ground):
         for q, (o, other) in enumerate(ground):
@@ -677,6 +710,14 @@ def plan(w):
                              for l in shapely.get_parts(found[i].line.intersection(both.buffer(MODES["road"]["sheet"]))) if l.geom_type == "LineString" and l.length > 0.5]
                     if len({n for n, _ in near_}) == 2:
                         halves = voronoi(both, near_)
+                        # (But a street that crosses the tracks on their level goes on across them, its
+                        # lane as wide as ever: shared by nearness alone it has a waist at every rail.)
+                        for i, s, j, _ in level:
+                            m, n = (next((x for x in (k, q) if ground[x][0] == group[y]), None) for y in (i, j))
+                            if m is not None and n is not None:
+                                lane_ = shapely.ops.substring(found[i].line, max(s - 2 * BED, 0), min(s + 2 * BED, found[i].line.length)).buffer(LANE, cap_style="flat").intersection(both)
+                                halves[m] = shapely.union_all([halves.get(m, shapely.Polygon()), lane_], grid_size=0.01)
+                                halves[n] = halves.get(n, shapely.Polygon()).difference(lane_)
                         for n, m in ((k, q), (q, k)):
                             ground[n] = (ground[n][0], ground[n][1].difference(halves.get(m, shapely.Polygon())))
                         shape = ground[k][1]
@@ -705,7 +746,7 @@ def transport(w):
     r, found, group, ties, faces, cover, fixed = w.r, w.found, w.group, w.ties, w.faces, w.cover, w.fixed
     strips = [Strip(c.id, c.line.length, *SHAPE[c.mode], **(fixed.shifts(c, SHAPE[c.mode]) if fixed else {})) for c in found]
     place(strips)
-    rows = rows_of(found, r.touch, strips)
+    rows = rows_of(found, r.touch, strips, level_crossings(found, [cover.rough(c) for c in found], within=TIED))
     for i, s, j, q in ties:
         # Cut in two, a street still goes on as one: as high, as steep and as banked.
         for t in (-1.5, 0.0, 1.5):

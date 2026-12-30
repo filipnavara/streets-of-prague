@@ -3,11 +3,12 @@ level crossing's lane, one floor in a tunnel (terrain3/plan.py).
 
 Run: python -m unittest test_terrain3_clearance"""
 import unittest
+from unittest import mock
 
 import numpy as np
 import shapely
 
-from terrain3 import plan
+from terrain3 import corridors, plan
 from terrain3.build import solve_window
 from terrain3.corridors import Corridor
 from terrain3.evidence import Work, evidence
@@ -70,6 +71,16 @@ def standing(r, x, y):
     """The floors at a place, from the lowest: [(height, whether something is under it)]."""
     h = sorted(Mesh(r.mesh.t, r.mesh.owner).heights(x + 0.0013, y + 0.0017))
     return [(round(float(z), 1), str(r.mesh.kind[q])) for z, q in h]
+
+
+def level_crossing(street=200.12):
+    """A street along y = 50 over two tracks along x = 46 and x = 54, on their level."""
+    x, y = grid()
+    lines = [edge(0, 0, 46, 100, 46, street), edge(0, 0, 54, 100, 54, street)]
+    areas = [{"kind": "rail", "level": 0, "rings": ring(40, 0, 60, 100)}, {"kind": "road", "level": 0, "rings": ring(0, 46, 100, 54)}]
+    rails = [{"id": f"DI/{n}", "mode": "rail", "pts": line(n, 0, n, 100, 200.0)} for n in (46, 54)]
+    return scene(np.where(np.abs(y - 50) < 4, street, 199.8), lines=lines, areas=areas, rails=rails, ways=[way("OSM/street", {"highway": "residential"}, (0, 50), (100, 50)),
+                 *(way(f"OSM/rail{n}", {"railway": "rail"}, (n, 0), (n, 100)) for n in (46, 54))])
 
 
 class Scenes(unittest.TestCase):
@@ -201,6 +212,65 @@ class Scenes(unittest.TestCase):
             got.append([float(m.heights(80.0013, y)[-1][0]) for y in (51.6, 51.9, 52.1, 52.4)])
         np.testing.assert_allclose(got[1:], [got[0]] * 2, atol=0.001)
 
+    def test_a_street_has_no_kerb_in_its_lane_at_a_level_crossing(self):
+        self.assertEqual(self.faults(level_crossing()), [])
+
+    def test_the_lane_is_the_streets_all_the_way_across(self):
+        r = solve_window(level_crossing(), BOX, quiet)
+        t = np.array(r.mesh.t)
+        floor = np.isin(r.mesh.kind, ("asphalt", "earth", "ballast"))
+        flat = shapely.polygons(t[:, :, :2])
+        for x in (44.2, 46.1, 48.2, 50.1, 54.1, 56.2):
+            for y in (48.2, 50.2, 51.9):
+                self.assertEqual({r.mesh.owner[i] for i in np.flatnonzero(shapely.intersects(flat, shapely.Point(x, y)) & floor)}, {"road/street"}, (x, y))
+
+    def test_and_only_there(self):
+        # (Past the rails the street turns and runs along them, 4 m beside: there each has what is nearer.)
+        data = level_crossing()
+        data["areas"] += [{"kind": "rail", "level": 0, "rings": ring(60, 0, 64, 100)}, {"kind": "road", "level": 0, "rings": ring(55, 54, 62, 100)}]
+        data["ways"][0] = way("OSM/street", {"highway": "residential"}, (0, 50), (58, 50), (58, 100))
+        w = planned(data)
+        track = {g for g, i in zip(w.group, w.found) if i.mode == "rail"}
+        for y, whose in ((52, False), (90, True)):
+            self.assertEqual({g in track for g, p in w.owned["ground"] if p.contains(shapely.Point(55.7, y))}, {whose}, y)
+
+    def test_and_is_as_high_as_the_rails(self):
+        r = solve_window(level_crossing(), BOX, quiet)
+        z = {p.c.sources[0]: float(p.running(p.c.locate(np.array([[46.0, 50.0]]))[0])[0]) for p in r.profiles if p.c.line.distance(shapely.Point(46, 50)) < 0.1}
+        self.assertEqual(len(z), 2)
+        self.assertLess(abs(z["OSM/street"] - z["DI/46"]), 0.04)
+
+    def test_no_lidar_under_a_cover_tells_of_a_level_crossing(self):
+        # A hall over a street 1.4 m over the rails by the survey: LiDAR has the hall's roof at one
+        # height for both, and makes no crossing of it; nor does its roof undo a real one.
+        for street, crosses in ((201.4, 0), (200.12, 2)):
+            for roof in (200.0, 207.0, 193.0):
+                data = level_crossing(street)
+                data["areas"].append({"kind": "building", "level": 0, "rings": ring(36, 36, 64, 64)})
+                x, y = grid()
+                data["lidar"]["z"] = np.where((abs(x - 50) <= 14) & (abs(y - 50) <= 14), roof, data["lidar"]["z"])
+                w = Work(data, BOX)
+                evidence(w), plan.plan(w), plan.transport(w)
+                self.assertEqual(sum(row.source == "level crossing" for row in w.r.rows), crosses, (street, roof))
+
+    def test_nor_whose_the_lane_is(self):
+        # (`corridors.settle` leaves no height of LiDAR's under a roof before the plan. Neither the lane
+        # nor the tie hangs on that: with it switched off, what they go by is blank under the hall.)
+        for roof in (200.0, 207.0):
+            data = level_crossing()
+            data["lines"] = []
+            data["areas"].append({"kind": "building", "level": 0, "rings": ring(36, 36, 64, 64)})
+            x, y = grid()
+            data["lidar"]["z"] = np.where((abs(x - 50) <= 14) & (abs(y - 50) <= 14), roof, data["lidar"]["z"])
+            w = Work(data, BOX)
+            with mock.patch.object(corridors, "settle"), mock.patch.object(plan, "level_crossings", side_effect=plan.level_crossings) as asked:
+                evidence(w), plan.plan(w), plan.transport(w)
+            self.assertEqual(asked.call_count, 2)
+            for call in asked.call_args_list:
+                (c, z), = [(c, z) for c, z in zip(*call.args[:2]) if c.id == "OSM/street"]
+                self.assertTrue(np.isnan(z[(c.s > 37) & (c.s < 63)]).all(), roof)
+                self.assertTrue(np.isfinite(z[(c.s < 35) | (c.s > 65)]).all(), roof)
+                self.assertEqual(plan.level_crossings(*call.args, **call.kwargs), [])
 
 def corridor(pts, mode="road", z=200.0, id_="OSM/a", support="ground", fall=0.0):
     c = Corridor(id_, mode, shapely.LineString(pts), [id_])
@@ -237,6 +307,34 @@ class Tracks(unittest.TestCase):
     def test_not_where_no_surface_is_its_own(self):
         c = corridor([(0, 0), (40, 0)], "rail")
         self.assertTrue(plan.beside_axis(c, c.line, shapely.box(0, 1, 40, 3)).is_empty)
+
+
+class Crossings(unittest.TestCase):
+    def crossings(self, across=((10, -20), (10, 20)), within=plan.ALIKE, **k):
+        found = [corridor(across, id_="OSM/street"), corridor([(-20, 0), (40, 0)], **{"mode": "rail", "id_": "DI/rail", **k})]
+        return plan.level_crossings(found, [c.rough for c in found], within=within)
+
+    def test_a_street_across_a_track(self):
+        self.assertEqual([(i, round(s), j, round(q)) for i, s, j, q in self.crossings()], [(0, 20, 1, 30)])
+
+    def test_only_on_one_level_on_the_ground_and_across(self):
+        self.assertEqual(self.crossings(z=201.0), [])
+        self.assertEqual(self.crossings(z=np.nan), [])
+        self.assertEqual(self.crossings(support="deck"), [])
+        self.assertEqual(self.crossings(mode="tram"), [])
+        self.assertEqual(self.crossings(across=((-10, -2), (30, 2))), [])
+
+    def test_tied_only_where_they_all_but_agree(self):
+        self.assertEqual([len(self.crossings(z=200 + d, within=plan.TIED)) for d in (0.1, 0.2)], [1, 0])
+        self.assertEqual(len(self.crossings(z=200.2)), 1)
+
+    def test_not_a_street_that_ends_on_the_track(self):
+        self.assertEqual(self.crossings(across=((10, -20), (10, 1))), [])
+        self.assertEqual(self.crossings(across=((10, -1), (10, 20))), [])
+        self.assertEqual(len(self.crossings(across=((10, -20), (10, 3)))), 1)
+
+
+NONE = shapely.Polygon()
 
 
 if __name__ == "__main__":
