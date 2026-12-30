@@ -1,10 +1,10 @@
 # Continuing Terrain V3
 
-Notes for whoever picks this up on another machine, written on 22 December 2026, with the state of 29 December. What was built, measured and found wrong at the first four sites is in [the review](terrain-v3-review.md). The plan for the whole map and the owner's decisions are in [the city plan](terrain-v3-city.md). **What is unfinished, and what to do next, is in [the handoff](terrain-v3-handoff/HANDOFF.md): read that first.**
+Notes for whoever picks this up on another machine, written on 22 December 2026, with the state of 30 December. What was built, measured and found wrong at the first four sites is in [the review](terrain-v3-review.md). The plan for the whole map and the owner's decisions are in [the city plan](terrain-v3-city.md). **What is unfinished, and what to do next, is in [the handoff](terrain-v3-handoff/HANDOFF.md): read that first.**
 
 ## Where it stands
 
-The solver works tile by tile and is judged on 161 tuning tiles all over the city. Every one of them solves. 36 have no fault. The rest have 93 fault clusters on tracks, 246 on streets and 855 on footpaths (29 December, dab490ef6), so the owner's bar of none on tracks and streets isn't met. Work is paused after round 9, whose patches are kept [beside its notes](terrain-v3-handoff/2026-12-29/round-9.md) and aren't on the branch. Neighbouring tiles don't yet meet exactly.
+The solver works tile by tile and is judged on 161 tuning tiles all over the city. Every one of them solves. 36 have no fault. The rest have 74 fault clusters on tracks, 236 on streets and 719 on footpaths (30 December, 9fb2d0270), so the owner's bar of none on tracks and streets isn't met. Work is paused after [round 10](terrain-v3-handoff/2026-12-30/round-10.md). Neighbouring tiles don't yet meet exactly.
 
 It is still an experiment beside V2. No published map lists a solved tile, so the game's default is unchanged. There has been no city build and no deployment, and there is no pull request.
 
@@ -27,7 +27,7 @@ The branch is `terrain-v3-continue` on `filipnavara/streets-of-prague`. It inclu
 | `sources.py` | Raw records of a site, and their manifest |
 | `corridors.py`, `trace.py` | Routes, what carries them, which passes over which |
 | `fit.py` | The height solve, and the conflict when there is no answer |
-| `afoot.py` | Platforms, subways, stairs |
+| `afoot.py`, `stairs.py` | Platforms and subways; open staircases and the paths that join them |
 | `ground.py`, `faces.py` | Land and walls round what is solved |
 | `solid.py`, `build.py` | The mesh, and putting a box together |
 | `payload.py` | The file the game reads: floors, drawn steps, railings |

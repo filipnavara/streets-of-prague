@@ -1,39 +1,37 @@
-# Terrain V3: handoff, 29 December 2026
+# Terrain V3: handoff, 30 December 2026
 
-**Paused on 29 December, after round 9. Start with [the round's notes](2026-12-29/round-9.md):** what was tried on the
-remaining faults, what is ready for a last run and what the owner decided. Its patches are in `2026-12-29/patches` and
-**aren't applied**. Nothing on the branch is half written.
+**Paused on 30 December, after round 10. Start with [the round's notes](2026-12-30/round-10.md):** nine commits went in, the
+161 tuning tiles were solved again with them, and that is the new baseline. The notes say what was accepted with
+them, what stayed out and what comes next. [Round 9's notes](2026-12-29/round-9.md) have the background.
 
-On 29 December the owner accepted the four patches
-recommended the day before, with their named faults. They are committed on `terrain-v3-continue`, and all
-161 tuning tiles were solved again with them: that is the new baseline. What still waits for a decision, or
-isn't good enough, is in `2026-12-28/` as patches and reports. **Those patches are not applied to the branch.**
+Nothing on the branch is half written. The folders of 28, 29 and 30 December hold patches too. **Don't apply those files as they
+are**: what was good of them is in the commits, and the rest isn't ready or waits for a decision.
 
 Kept solves and other files written before 28 December may hold wrong contents (`file-corruption`, solved
 since), so solve again rather than trust an older one.
 
 ## Where it stands against the bar
 
-Counted on the 161 tuning tiles with the solver of dab490ef6, a fault cluster being faults within 5 m of each other:
+Counted on the 161 tuning tiles with the solver of 9fb2d0270, a fault cluster being faults within 5 m of each other:
 
-| | Before (a43d0caa2) | Now | Bar |
+| | Before (dab490ef6) | Now | Bar |
 |---|---|---|---|
-| Track | 94 clusters | 93 | 0 unexplained |
-| Streets | 269 clusters | 246 | 0 unexplained |
-| Footpaths | 860 clusters, 3.45 per km | 855, 3.43 per km | 1 per km |
+| Track | 93 clusters | 74 | 0 unexplained |
+| Streets | 246 clusters | 236 | 0 unexplained |
+| Footpaths | 855 clusters, 3.43 per km | 719, 2.88 per km | 1 per km |
 | Platform edges | 6 clusters | 6 | not set apart in the bar |
-| Tiles with no fault | 34 of 161 | 36 | |
+| Tiles with no fault | 36 of 161 | 36 | |
 
-**The bar is not met.** Two groups of heights make up most of the street clusters: 81 where solver and checker go by
-different sources, and 74 where the solver is off its own readings (96 before). 25 of the 93 track clusters are in one
+**The bar is not met.** The causes below were counted before round 10. Two groups of heights make up most of the street clusters: 81 where solver and checker go by
+different sources, and 74 where the solver is off its own readings (96 before). 25 of the 74 track clusters are in one
 tile, 87_73, most of them in a tram hall whose axes the survey gives no height. Open streets meet the bar against the photo
 mesh in both regions (p95 0.30 and 0.19 m). Decks don't: 6.3 and 18.9 % of their area is over 0.5 m off.
 `2026-12-29/baseline.md` has the rest.
 
 **Few places have been compared with Google Maps or Street View**: 12 disputed spots, those
-only in part, and the ones listed in round 9's notes. All others are unverified.
+only in part, and the ones listed in the notes of rounds 9 and 10. All others are unverified.
 
-## What went in from 27 to 29 December
+## What went in from 27 to 30 December
 
 | What | Commit |
 |---|---|
@@ -50,8 +48,10 @@ only in part, and the ones listed in round 9's notes. All others are unverified.
 | Streets may bend as much as surveyed ones do (`heights-2-bending`, without patch 1) | ea47d8442 |
 | The car park of 60_63 is flat on both levels (`car-park`) | dab490ef6 |
 | Two tests of the caches no longer fail now and then | dbe93c04a |
+| Round 10: decks' rims, tracks' width, level crossings, tunnel floors, a siding, platform slots | 092a3d347 to 5a57429ed |
+| Round 10: mapped staircases have a height of their own, and corners below ground are floor | 08e4d1248, 9fb2d0270 |
 
-On dbe93c04a all 2,319 pipeline tests pass with CI's own command (17 skipped, 1 expected failure).
+On 9fb2d0270 all 2,438 pipeline tests pass with CI's own command (17 skipped, 1 expected failure).
 
 ## The patches in `2026-12-28/patches`
 
@@ -103,12 +103,12 @@ from 17 to 122 m of street, of 161,740 m.
 9. **The photo mesh as judge** between survey and LiDAR: kept as an option (`TERRAIN3_DISPUTED=photo`), off
    until the owner has judged specific spots.
 10. **Checker rule C** (`checker/patches-being-repaired`, 14 there, 15 in the final set) is held.
-11. **From round 9:** the named faults of the smaller set and of the staircases, LiDAR beside a deck for a siding (`set-6`), and
-    the new fallback labels (`set-8`). `set-5` narrows rule E1, which the owner ruled out: leave it out.
+11. **From round 10:** the new fallback labels (`2026-12-30/patches/labels.patch`): track would count 66 for 74 without any height moving.
+    And may a siding's own height be read from LiDAR close beside a deck, as it is today?
 
 ## Going on
 
-1. Finish what round 9 left, in the order of its notes. Compare every change with the baseline in `2026-12-29/baseline.md`.
+1. Go on in the order of round 10's notes, **the LiDAR leak beside decks first**. Compare every change with its baseline, run B1.
 2. Add the tests found missing: the 7 m limit where `lie` calls `reached`, and the parity test never
    reaching the `nearest` argument (both from b758dd1aa); the four gaps in the wall tests. In `afoot.subways`, a
    passage between two subways that is mapped as two or more ways can still be partly cut open, depending on their order.
@@ -132,7 +132,8 @@ looked at. The gate refuses to compare runs judged by different checkers.
 can look alike, so a change can be missed. Not fixed: the code is part of the caches' keys, and changing it makes them all out of date.
 
 **Before a push** run the tests as `.github/workflows/ci.yml` does, on a clean `git archive`: CI turns a file
-opened without an encoding into an error. Read CI's result after the push.
+opened without an encoding into an error. On Windows add `-c core.autocrlf=false` to `git archive`, or a cache test fails on line
+ends. Read CI's result after the push.
 
 ## What isn't here
 
@@ -143,7 +144,8 @@ are kept out on purpose, as this repository is public.
 
 ## Folders
 
-- `2026-12-29`: the baseline, and round 9 with its patches and reports.
+- `2026-12-30`: round 10, the baseline now, with its reports and the patches that stayed out.
+- `2026-12-29`: the baseline before, and round 9. Its `set-` and `stairs` patches are replaced by round 10's commits.
 - `2026-12-28`: the patches above and the day's reports. Where a `-check` report disagrees with the one it
   checks, the check holds.
 - `plan`: the plan, its critique, the tile sets. **Still in force.**

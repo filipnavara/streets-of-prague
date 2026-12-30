@@ -1,0 +1,17 @@
+Terrain V3: no LiDAR under a deck as it is drawn
+
+LiDAR was hidden under the decks the survey and the map have, but some
+decks are only what the plan makes of them: a track's bed past the ends of
+the map's bridge, the slot between two decks. The land, the patches and the
+plan read LiDAR there. Where a drawn deck covers a square that was read, the
+stages now run again from the records with that square hidden; what is under
+it comes from the survey's edges and the open ground beside it.
+
+A new test puts random heights under every deck, roof and cover of made-up
+towns before the whole solve and asks for the same mesh. (A street's own
+roof is left out: that street may read it.)
+
+Known limit: whether such a deck is drawn at all is still decided in the
+first pass, which has not hidden it yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

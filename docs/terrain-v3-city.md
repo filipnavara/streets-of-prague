@@ -31,7 +31,7 @@ The owner decided these on 22 December 2026, and those under "Later decisions" s
 | Footpaths on a step | A footpath within about 1 m of a surveyed step may be moved off the step, as a general input rule. | [The atlas](#the-atlas-decisions-made-once-from-whole-features) |
 | Order after the spikes | Quality-bar work first (input hygiene, semantics fixes, the survey verdict, footpaths), gated at owner checkpoint G3, before the atlas interface is frozen. The first region comes later than first estimated. | [The order of work](#the-order-of-work) |
 
-**Later decisions** (owner, 27 to 29 December):
+**Later decisions** (owner, 27 to 30 December):
 
 | Topic | Decision |
 | --- | --- |
@@ -46,6 +46,7 @@ The owner decided these on 22 December 2026, and those under "Later decisions" s
 | The four patches of 29 December | Station pit and passage, LiDAR under covers, street bending (alone, without the two-stage judging) and the car park are in, with their faults accepted by name: the lists are in the [heights](terrain-v3-handoff/2026-12-28/reports/heights-check.md) and [car park](terrain-v3-handoff/2026-12-28/reports/car-park-check.md) checks, and footpath w1335929231 (60_62). |
 | Survey or LiDAR in the solver | The survey stays first, whatever the date of the line. Half weight for lines of before 2023, or for all, was tried and dropped on 29 December. Krásova (63_63), Řehořova (62_64) and a service road in 58_60 stay as known street faults. |
 | Negrelli viaduct | Rebuilt from 2017 to 2020: nothing from before 2020 counts as evidence there. The arches at 50.090937, 14.442333 (62_66) are open, with parking. |
+| Round 10 | To be committed if it improves. It went in with the faults named in [its notes](terrain-v3-handoff/2026-12-30/round-10.md), five short walking links newly cut among them. |
 
 **The Italská case** (close-out critic, unverified on imagery). At Italská/Kunětická the east edge ZPS/100021868564 is +0.18 to +0.49 m above LiDAR at six of its own vertices (the census median per-line offset is 0.41 m). It lies on open, steady, level-0 ground, so it wins. ZPS/100021868579 seemed to have a vertex +5.23 m above LiDAR, but against the photo mesh (Phase 0 step 2) that vertex is +0.15 to +0.46 m above LiDAR in both issues, on open level-0 ground (a green area beside the road, nothing over it): it wins too. The 5.23 m was most likely the spike's LiDAR read clamped at its window's edge (the vertex is in 61_61), not verified. Today's converged robust fit rejects both lines, so LiDAR wins there until Phase 0 step 5: a known break of the owner's rule, listed, not a result.
 

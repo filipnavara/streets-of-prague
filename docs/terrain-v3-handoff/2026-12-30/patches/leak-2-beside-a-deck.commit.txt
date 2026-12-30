@@ -1,0 +1,18 @@
+Terrain V3: nor within 1.5 m of a surveyed deck
+
+No height was taken at a point within 1.5 m of a surveyed deck, but one read
+just outside was interpolated from squares inside it, and so was the spread
+that tells a wall. Those squares now have the value of the nearest open
+ground, for everybody.
+
+Two things that LiDAR told by accident are told otherwise:
+- a wall the survey has, whose only seen stretch was in that strip, still
+  parts the ground where the ground just past the deck is at two heights
+  (else a 34 m retaining wall became a slope);
+- right beside a deck half of a point's squares are made up, so half the
+  usual spread already counts as a smear.
+
+Slots between decks, and the strip beside decks that only the map has or
+only the plan draws, are still read as open ground.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

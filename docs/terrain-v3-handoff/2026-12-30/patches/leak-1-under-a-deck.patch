@@ -1,0 +1,257 @@
+diff --git a/pipeline/terrain3/corridors.py b/pipeline/terrain3/corridors.py
+index 6d89792eb..414ff8d7c 100644
+--- a/pipeline/terrain3/corridors.py
++++ b/pipeline/terrain3/corridors.py
+@@ -662,13 +662,14 @@ def unread(data):
+     """Where no LiDAR is read, by anything (`Lidar(hide=)`: its cells there take the nearest
+     cell's outside, so neither a bilinear height beside it nor the spread reaches in): the
+     survey's buildings and every surface it has over the ground (`aloft`), at their exact
+-    outlines; every mapped deck (`decked`); and the ground-level cover (`floored`: covered
++    outlines; every mapped deck (`decked`); every deck as it is drawn, where the survey and the map
++    have none (`data["drawn"]`: `evidence.unheeded`); and the ground-level cover (`floored`: covered
+     ways of any kind and covered areas). Also where a street is on a roof (O2, `tops`): what
+     LiDAR has there is that street's own, read by its corridor alone (`Cover.read`). To anything
+     else, the land beside the building, what is in it or under it, a street at another height, it
+     is a roof as any. Of the records as read. (Owner, 23 December.)"""
+     houses = shapely.union_all([polygon(a) for a in data["areas"] if a["kind"] == "building"])
+-    g = shapely.union_all([houses, aloft(data), under_decks(data), floored(data)])
++    g = shapely.union_all([houses, aloft(data), under_decks(data), floored(data), data.get("drawn", shapely.Polygon())])
+     shapely.prepare(g)
+     return g
+ 
+diff --git a/pipeline/terrain3/evidence.py b/pipeline/terrain3/evidence.py
+index 5752943c8..c220a0918 100644
+--- a/pipeline/terrain3/evidence.py
++++ b/pipeline/terrain3/evidence.py
+@@ -34,6 +34,7 @@ class Work:
+ 
+     def __init__(self, data, output, past=PAST, fixed=None, weld=True):
+         self.data, self.past, self.fixed, self.weld = data, past, fixed, bool(weld)
++        self.given, self.drawn = data, shapely.Polygon()  # (as read; and `unheeded`)
+         self.r, self.ms, self._t = Result(), {}, time.perf_counter()
+         self.r.ms = self.ms
+         self.r.weld = self.weld  # (a kept solve says how it was made)
+@@ -114,11 +115,12 @@ def ungraded(p, axes=None):
+ 
+ def evidence(w):
+     """The first stage: the routes and what is known of each one's heights. Sets `w`'s data,
+-    found, blind, lidar, areas, match, cover, over, aloft, roofs, unseen, by_deck, hide."""
++    found, blind, lidar, areas, match, cover, over, aloft, roofs, unseen, by_deck, hide. (Run again
++    from the records as given where a deck is drawn that they do not have: `unheeded`.)"""
+     r = w.r
+     # (A deck's line graded in between two measured heights, told by a surveyed axis on it:
+     # `ungraded`.)
+-    data = dict(w.data)
++    data = {**w.given, "drawn": w.drawn}
+     axes = np.concatenate([q["pts"][np.isfinite(q["pts"][:, 2])] for q in data["rails"] if len(q["pts"])] or [np.empty((0, 3))])
+     data["lines"] = [{**l, "pts": ungraded(l["pts"], axes)} if l["level"] > 0 else l for l in data["lines"]]
+     # (No LiDAR is read on or under a deck, in a survey building, on or under a survey surface
+@@ -173,6 +175,26 @@ def evidence(w):
+     w.over, w.by_deck, w.aloft, w.roofs, w.unseen = over, by_deck, aloft, roofs, unseen
+ 
+ 
++def unheeded(w, decks):
++    """Whether the solve has read LiDAR under or on a deck it draws (`decks`: outlines). The survey's
++    and the map's are known before anything is read (`corridors.unread`); some decks are only what
++    the plan makes of them: a track's bed over a street in a cutting, a lane where the survey has
++    no surface, the slot between two. Those are kept in `w.drawn`, and the stages run again
++    without what LiDAR has there. (Each time at least one cell more is hidden, so it ends.)"""
++    g = shapely.union_all(decks)
++    if g.is_empty:
++        return False
++    shapely.prepare(g)
++    z = w.lidar.raw
++    y, x = np.mgrid[0:z.shape[0], 0:z.shape[1]]
++    x, y = (x + w.lidar.x0).ravel().astype(float), (y + w.lidar.y0).ravel().astype(float)
++    on = shapely.intersects_xy(g, x, y)
++    if not on.any() or shapely.intersects_xy(w.hide, x[on], y[on]).all():
++        return False
++    w.drawn = shapely.union_all([w.drawn, g])
++    return True
++
++
+ def refused(blind, out):
+     """`Result.blind`: the blind routes, and how much of each is in `out`."""
+     return C.told([c for c in blind if c.status != "not drawn"], out)
+diff --git a/pipeline/terrain3/plan.py b/pipeline/terrain3/plan.py
+index 4eab65fe3..342fa4c7c 100644
+--- a/pipeline/terrain3/plan.py
++++ b/pipeline/terrain3/plan.py
+@@ -6,6 +6,7 @@ import shapely.ops
+ 
+ from . import afoot as F, corridors as C
+ from .corridors import APART, MODES, SAME, Unresolved
++from .evidence import evidence, unheeded
+ from .faces import CLEAR, LINES, Faces
+ from .fit import Infeasible, Row, Strip, add, place, solve
+ from .solid import ALIKE, EPS, LANES, Profile, Surface, blend, bounds_of, gaps
+@@ -623,6 +624,9 @@ def plan(w):
+     w.found, w.here, w.group, w.ties, w.names, w.faces, w.dark, w.bare = found, here, group, ties, names, faces, dark, bare_
+     w.owned = {"ground": ground, "decks": decks, "covered": covered, "beside": beside, "own": own}
+     w.lap("plan")
++    if unheeded(w, [p for _, p in decks]):
++        evidence(w)
++        plan(w)
+ 
+ 
+ def transport(w):
+@@ -754,6 +758,12 @@ def surfaces(w):
+         shapely.prepare(g)
+     w.outside = {}  # (what `ahead` has looked up)
+     w.ground, w.decks, w.covered, w.beside, w.own = ground, decks, covered, beside, own
++    # (A joint that closes a slot beside a deck is of the deck too.)
++    if unheeded(w, [p for _, p in decks]):
++        evidence(w)
++        plan(w)
++        transport(w)
++        surfaces(w)
+ 
+ 
+ def slots(s, shape, ground):
+diff --git a/pipeline/test_terrain3_leak.py b/pipeline/test_terrain3_leak.py
+new file mode 100644
+index 000000000..1f54b784c
+--- /dev/null
++++ b/pipeline/test_terrain3_leak.py
+@@ -0,0 +1,129 @@
++"""Nothing depends on what LiDAR has under or on decks, roofs and covers: it is changed before the
++whole solve, and what one stands on stays where it was. (But a street's own roof, which that street
++alone reads: test_terrain3_roofs.)
++
++    .venv/bin/python -m unittest test_terrain3_leak
++"""
++import copy
++import unittest
++
++import numpy as np
++import shapely
++from scipy.ndimage import gaussian_filter
++
++import test_terrain3_build as T
++from terrain3 import build as B, corridors as C
++from terrain3.evidence import Work, unheeded
++from terrain3_compare.area import digest
++
++STAGES = ("evidence", "plan", "transport", "surfaces", "land", "afoot", "outlines")
++
++
++def solved(data, box=T.BOX):
++    w = Work(copy.deepcopy(data), box)
++    for name in STAGES:
++        getattr(B, name)(w)
++    return w, B.shell(w, w.out)
++
++
++def cells(data):
++    z = data["lidar"]["z"]
++    y, x = np.mgrid[0:z.shape[0], 0:z.shape[1]].astype(float)
++    return x, y
++
++
++def zone(w, data):
++    """LiDAR's squares under or on decks (the survey's, the map's, and every one as drawn), roofs and
++    covers, but a street's own roof."""
++    g = shapely.union_all([C.unread(w.given), *(p for _, p in w.decks)])
++    on = shapely.intersects_xy(g, *cells(data))
++    return on & ~shapely.intersects_xy(shapely.union_all(list(w.cover.tops.values())), *cells(data)) if w.cover.tops else on
++
++
++def changed(data, on, seed):
++    """LiDAR in `on` at random: each square by itself (odd seeds), or in waves, which look like ground (even)."""
++    data, r = copy.deepcopy(data), np.random.default_rng(seed)
++    z = data["lidar"]["z"] = np.array(data["lidar"]["z"], float)
++    d = r.uniform(-9, 9, z.shape) if seed % 2 else 5 * gaussian_filter(r.normal(size=z.shape), 4) / 0.07
++    z[on] += np.clip(d, -9, 9)[on]
++    return data
++
++
++def relief(x, y):
++    """Ground that is nowhere level, so that a height taken from beside it is told from its own."""
++    return 200.0 + 0.6 * np.sin(x / 7) + 0.4 * np.cos(y / 5) + 0.02 * x
++
++
++def over_a_street():
++    """A track's bed over a street in a cutting, on a bridge that the map has narrower than the street and
++    the survey not at all (LiDAR has the street through it): past the map's ends and sides it is a deck only as the plan draws it."""
++    bed = {"id": "DI/up", "mode": "rail", "pts": T.line(0, 50, 100, 50, 209.0)}
++    return T.town(lambda x, y: np.where(np.abs(x - 50) < 5, 202.0, 208.8) + 0.2 * np.sin(y / 3) + 0.1 * np.sin(x), [
++        ("low", {"highway": "residential"}, [(50, 0), (50, 100)]), ("west", {"railway": "rail"}, [(0, 50), (49, 50)]),
++        ("up", {"railway": "rail", "bridge": "yes", "layer": "1"}, [(49, 50), (51, 50)]), ("east", {"railway": "rail"}, [(51, 50), (100, 50)])],
++        [("road", 0, T.BOXED(45, 55, 0, 44)), ("road", 0, T.BOXED(45, 55, 56, 100)), ("rail", 0, T.BOXED(0, 100, 44, 56))],
++        [("transport edge", "1", 0, (45, 0, 45, 44, 202.0)), ("transport edge", "1", 0, (55, 0, 55, 44, 202.0)),
++         ("transport edge", "1", 0, (45, 56, 45, 100, 202.0)), ("transport edge", "1", 0, (55, 56, 55, 100, 202.0))], [bed])
++
++
++def under_a_bridge():
++    """A bridge of the survey's across uneven ground, with a street and a path under it, and a bank and a wall beside it."""
++    return T.town(lambda x, y: relief(x, y) + np.where(np.abs(y - 50) < 4, 6.0, 0.0) + 2.5 * (x > 66), [
++        ("deck", {"highway": "secondary", "bridge": "yes", "layer": "1"}, [(0, 50), (100, 50)]), ("street", {"highway": "residential"}, [(30, 0), (30, 100)]),
++        ("path", {"highway": "footway"}, [(50, 0), (50, 100)]), ("along", {"highway": "footway"}, [(12, 57), (90, 57)])],
++        [("road", 1, T.BOXED(0, 100)), ("bridge", 1, T.BOXED(0, 100)), ("road", 0, T.BOXED(26, 34, 0, 100))],
++        [("transport edge", "1", 1, (0, 46, 100, 46, 208.0)), ("transport edge", "1", 1, (0, 54, 100, 54, 208.0)), ("wall", "1", 0, (66, 0, 66, 100, 203.5))])
++
++
++def covers():
++    """A building with a passage, a canopy and a footbridge only the map has."""
++    return T.town(lambda x, y: relief(x, y) + 7.0 * ((np.abs(x - 40) < 12) & (np.abs(y - 60) < 10)), [
++        ("through", {"highway": "service", "tunnel": "building_passage"}, [(28, 60), (52, 60)]), ("in", {"highway": "service"}, [(0, 60), (28, 60)]),
++        ("out", {"highway": "service"}, [(52, 60), (100, 60)]), ("canopy", {"highway": "footway", "covered": "yes"}, [(20, 25), (45, 25)]),
++        ("bridge", {"highway": "footway", "bridge": "yes", "layer": "1"}, [(75, 45), (75, 75)]), ("to", {"highway": "footway"}, [(75, 10), (75, 45)]),
++        ("from", {"highway": "footway"}, [(75, 75), (75, 95)])], [("building", 0, T.BOXED(28, 52, 50, 70))])
++
++
++TOWNS = {"a track over a street": over_a_street, "a street onto its abutment": T.overpass,
++         "under a bridge": under_a_bridge, "covers": covers}
++
++
++class Leak(unittest.TestCase):
++    def test_what_lidar_has_under_cover_moves_nothing(self):
++        for name, town in TOWNS.items():
++            data = town()
++            w, r = solved(data)
++            on = zone(w, data)
++            self.assertGreater(on.sum(), 20, name)
++            for seed in (1, 2, 3, 4):
++                with self.subTest(name, seed=seed):
++                    self.assertEqual(digest(solved(changed(data, on, seed))[1]), digest(r))
++
++    def test_the_change_would_be_seen(self):
++        """(The same change of as many squares in the open moves every town: the test above can fail.)"""
++        for name, town in TOWNS.items():
++            data = town()
++            w, r = solved(data)
++            on = zone(w, data)
++            open_ = np.flatnonzero(~on.ravel())
++            other = np.zeros(on.size, bool)
++            other[np.random.default_rng(0).choice(open_, min(int(on.sum()), len(open_)), replace=False)] = True
++            self.assertNotEqual(digest(solved(changed(data, other.reshape(on.shape), 2))[1]), digest(r), name)
++
++    def test_a_deck_only_the_plan_makes_is_not_read_under(self):
++        """The bed over the street in its cutting is drawn as a deck, and none of its squares is read."""
++        data = over_a_street()
++        w, _ = solved(data)
++        made = shapely.union_all([p for _, p in w.decks])
++        self.assertGreater(made.difference(C.unread(data)).area, 15)
++        x, y = cells(data)
++        self.assertTrue(shapely.intersects_xy(w.hide, *(q[shapely.intersects_xy(made, x, y)] for q in (x, y))).all())
++        self.assertFalse(unheeded(w, [made]))
++
++    def test_the_stages_run_once_where_the_records_have_every_deck(self):
++        w, _ = solved(under_a_bridge())
++        self.assertTrue(w.drawn.is_empty)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/pipeline/test_terrain3_slots.py b/pipeline/test_terrain3_slots.py
+index c4962ab76..9197309c5 100644
+--- a/pipeline/test_terrain3_slots.py
++++ b/pipeline/test_terrain3_slots.py
+@@ -88,6 +88,7 @@ class Slots(unittest.TestCase):
+             f(w)
+         with mock.patch.object(plan, "slots", lambda s, shape, ground: told.append((s, shape, ground)) or [extra]):
+             B.surfaces(w)
++        told = told[-len(w.decks):]  # (the stages run again where a deck, its slot too, hides more of LiDAR: `unheeded`)
+         self.assertEqual([s.name for s, *_ in told], [s.name for s, _ in w.decks])
+         self.assertTrue(told and all(g is w.ground for *_, g in told))
+         self.assertTrue(all(p.covers(extra.buffer(-0.02)) and p.area > q.area for (_, p), (_, q, _) in zip(w.decks, told)))
