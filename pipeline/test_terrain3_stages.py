@@ -78,6 +78,20 @@ class Stages(unittest.TestCase):
                 self.assertEqual(told(B.shell(w, w.out)), told(r))
                 self.assertEqual(list(r.ms), ["evidence", "plan", "transport", "land", "surfaces"])
 
+    def test_a_deck_with_a_line_along_the_windows_edge_is_cut_out_all_the_same(self):
+        """Cut by the window, an outline may come with a line or a point where it only touches it. Shapely
+        has no boundary for such a shape, and the deck's rim followed the plan's 2.5 m grid instead."""
+        w = staged(T.cambered_deck()[0], WIDE)
+        drawn = lambda: [round(l.length, 3) for l in w.lines if l is not None]
+        whole, stray = drawn(), shapely.LineString([(100, 1), (100, 3)])
+        with_it = lambda g: shapely.GeometryCollection([*shapely.get_parts(g), stray])
+        self.assertTrue(w.decks and all(h.area > 10 for _, _, h in w.underneath))
+        self.assertIsNone(with_it(w.decks[0][1]).boundary)
+        w.decks = [(s, with_it(p)) for s, p in w.decks]
+        w.underneath = [(s, solid, with_it(h)) for s, solid, h in w.underneath]
+        B.outlines(w)
+        self.assertEqual(drawn(), whole)
+
     def test_transport_only_stops_after_the_third(self):
         r = B.solve_window(T.crossing(), T.BOX, T.quiet, transport_only=True)
         self.assertEqual((hasattr(r, "surfaces"), r.status), (False, {}))

@@ -11,7 +11,7 @@ from .corridors import APART
 from .evidence import on_axis, refused, status
 from .faces import LINES as FACE_LINES, NEAR, STEP, plane
 from .ground import MEET, STEEP, Land
-from .plan import CLEARANCE, SPARE, ahead, assumed, lie, on_platform, polygons_of, spans
+from .plan import CLEARANCE, SPARE, ahead, areal, assumed, lie, on_platform, polygons_of, spans
 from .solid import CRUST, HAIR, LANES, WELD, cells, compile_, welded
 from .sources import NO_EDGE
 from .verdict import BLOCK, GROSSED, SPIKE
@@ -745,7 +745,7 @@ def outlines(w):
     looks = {k: areas.union(k, 0).intersection(window) for k in ("road", "pavement", "cycleway", "median", "rail", "green")}
     top_road = areas.union("carriageway", 1)
     top_paving = shapely.union_all([areas.union("pavement", k) for k in (1, 2, 3)]).difference(top_road)
-    lines = [p.boundary for _, p in ground + decks + covered + beside + own + w.slabs] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
+    lines = [areal(p).boundary for _, p in ground + decks + covered + beside + own + w.slabs] + [g.boundary for g in looks.values() if not g.is_empty] + [top_road.intersection(window).boundary, top_paving.intersection(window).boundary] + [p.boundary for p in regions] + [f[0].boundary for f in flights]
     wells = F.wells(data).intersection(window)
     lines += [p.shape.boundary for p in r.platforms + r.walks] + ([wells.boundary] if not wells.is_empty else [])
     lines += [l for p in r.walks for l in F.brinks(p, lambda xy: floor_at(w, xy) - CRUST)]
@@ -756,7 +756,7 @@ def outlines(w):
     piers = [p for p in piers if not p.intersects(lanes)]
     lines += [p.boundary for p in piers]
     # (Where a deck is open over what is below it and where it is solid: E1.)
-    lines += [h.intersection(window).boundary for _, _, h in underneath if not h.intersection(window).is_empty]
+    lines += [h.boundary for h in (areal(h.intersection(window)) for _, _, h in underneath) if not h.is_empty]
     r.piers = piers
     levels = {**{s.name: 1 for s in r.surfaces.values()}, **layers(decks), **{s.name: 1 for s, _ in w.slabs}}
     r.levels = levels  # (read only, as r.faces)

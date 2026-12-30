@@ -338,6 +338,12 @@ def polygons_of(g):
     return [p for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-4]
 
 
+def areal(g):
+    """A shape's area without the lines and points that come with it where it only touches what it is
+    cut by, as the window's edge: with one of those shapely gives it no boundary at all."""
+    return shapely.union_all(polygons_of(g)) if g.geom_type == "GeometryCollection" else g
+
+
 def over_under(both, ours, theirs):
     """What two routes' ground share (`both`), by which is over which there: [(side, shape)],
     side 1 where ours is over theirs by more than APART, -1 where theirs is over ours, 0 where
@@ -738,10 +744,10 @@ def surfaces(w):
                     told = edge_heights(w.data["lines"], p)
                     if not len(told) or np.abs(told[:, 2] - s.at(told[:, :2])).max() >= SAME:
                         joint.remove(p)
-            decks[n] = (s, shapely.union_all([shape, *joint], grid_size=0.01).intersection(window))
+            decks[n] = (s, areal(shapely.union_all([shape, *joint], grid_size=0.01).intersection(window)))
         joint = slots(*decks[n], ground)
         if joint:
-            decks[n] = (s, shapely.union_all([decks[n][1], *joint], grid_size=0.01).intersection(window))
+            decks[n] = (s, areal(shapely.union_all([decks[n][1], *joint], grid_size=0.01).intersection(window)))
     r.platforms, r.unwalked = F.platforms(w.data, r.profiles, w.lidar, window, w.unseen)
     w.raised = shapely.STRtree([p.shape for p in r.platforms])
     w.vague = shapely.union_all([p for i in here for p in spans(found[i], ("covered", "deck"))]).buffer(MODES["road"]["sheet"])
