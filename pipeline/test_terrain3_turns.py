@@ -130,6 +130,16 @@ class Solve(unittest.TestCase):
         self.assertGreater(plan.lie(w, s, xy, 0).min(), LOW + 1)
         self.assertEqual(OUT_OF_LANE[1], 7.0)
 
+    def test_a_street_counts_to_where_its_own_height_does(self):
+        # (The street the cell's ground goes on to, a hair nearer and a hair further than OUT_OF_LANE's end.)
+        middle, xy = np.array([50.0, 34]), np.array([[50.0, 34], [51, 34], [51, 34.5]])
+        for off, want in ((OUT_OF_LANE[1] - 0.05, LOW), (OUT_OF_LANE[1] + 0.05, HIGH)):
+            s = Surface("road/x", [Street(37, HIGH), Street(34 - off, LOW)], 0, "street")
+            self.assertLess(off + 0.05, s.members[1].need["sheet"])  # (or its reach is the limit, and not this)
+            w = types.SimpleNamespace(two={id(s): True}, paved={id(s): shapely.union(shapely.box(0, 20, 100, 35), shapely.box(0, 36, 100, 40))}, vague=shapely.Polygon(),
+                                      faces=types.SimpleNamespace(height=lambda f, p: np.full(len(p), np.nan), shapes=[shapely.box(0, 0, 100, 100)]), outside={})
+            np.testing.assert_allclose(plan.lie(w, s, xy, 0, middle), want, err_msg=f"{off} m")
+
 
 if __name__ == "__main__":
     unittest.main()

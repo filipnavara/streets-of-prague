@@ -102,6 +102,26 @@ class Pruning(unittest.TestCase):
                 pruned += len(s._within(xy, reach, lines)) < len(s.members)
         self.assertGreater(pruned, 0)  # (or the test reads nothing pruned)
 
+    def test_on_side_told_which_member_is_the_nearest(self):
+        """`first` (`Surface.reached`): each member within its reach of the middle, not only the
+        nearest, and with a height seen there, which may choose yet another."""
+        told = other = 0
+        for seed in range(4):
+            s, rng = self.surface(seed, extra=4.0 * (seed % 2))
+            for n in range(60):
+                centre = shapely.get_coordinates(s.members[n % len(s.members)].c.line.interpolate(0.5, normalized=True))[0] + rng.uniform(-3, 3, 2)
+                xy = centre + rng.uniform(-1.5, 1.5, (6, 2))
+                d, z, _, reach, _ = s._nearest_to(centre)
+                plain = s.on_side(xy, centre)
+                for k in np.flatnonzero(d < reach).tolist():
+                    for seen, h in ((np.nan, None), (z[k] + 9, None), (z[k] - 2, lambda q: False)):
+                        got = s.on_side(xy, centre, seen, h, k)
+                        self.assertTrue(same(got, R.on_side(s, xy, centre, seen, h, k)), (seed, n, k, seen))
+                        told += k != np.argmin(d) and not same(got, plain)
+                        other += np.isfinite(seen) and not same(got, s.on_side(xy, centre, first=k))
+        self.assertGreater(told, 20)   # (or `first` makes no difference here)
+        self.assertGreater(other, 20)  # (nor does what is seen)
+
     def test_a_member_with_a_nan_height_turns_pruning_off_for_its_surface(self):
         s, rng = self.surface(3, nan=True)
         self.assertFalse(s.pruned)
@@ -487,16 +507,17 @@ class Fit(unittest.TestCase):
 @contextmanager
 def shadowed(test):
     """Every pruned or array path of a solve also run the old way, and compared."""
-    seen = {"on_side": 0, "at": 0, "nearest_of": 0, "nearer_seen": 0, "fit": 0, "rough": 0, "nearest": 0,
+    seen = {"on_side": 0, "on_side told the nearest": 0, "at": 0, "nearest_of": 0, "nearer_seen": 0, "fit": 0, "rough": 0, "nearest": 0,
             "rough of 2+ corridors": 0, "rough of a window with 2+ groups": 0, "rough of a group but the first": 0}
     on_side, blended, nearest_of, nearer_seen, fit = Surface.on_side, Surface._blended, B.nearest_of, B.nearer_seen, G.Land._fit
     group_rough, group_nearest = B.group_rough, B.group_nearest
     inside = {"nearest": False}
 
-    def on_side_(self, xy, centre, seen_=np.nan, here=None):
-        a = on_side(self, xy, centre, seen_, here)
-        test.assertTrue(same(a, R.on_side(self, xy, centre, seen_, here)))
+    def on_side_(self, xy, centre, seen_=np.nan, here=None, first=None):
+        a = on_side(self, xy, centre, seen_, here, first)
+        test.assertTrue(same(a, R.on_side(self, xy, centre, seen_, here, first)))
         seen["on_side"] += 1
+        seen["on_side told the nearest"] += first is not None
         return a
 
     def blended_(self, p):
@@ -554,7 +575,9 @@ class Shadowed(unittest.TestCase):
 
     def test_the_made_up_scenes_solve_the_same_both_ways(self):
         import test_terrain3_build as T
+        import test_terrain3_turns
         scenes = [(d, T.BOX) for d in (T.crossing(), T.crossing(cap=True), T.overpass(), T.avenue(), T.overbridge(), T.plank(), T.yard())]
+        scenes.append((test_terrain3_turns.ramp(), [[2, 2, 98, 98]]))  # (a street that turns back beside itself: `on_side` told the nearest)
         scenes.append((T.cambered_deck()[0], [[5, 5, 195, 95]]))  # (two tracks in one group, and the land's group: `rough` of 2+ corridors)
         with shadowed(self) as seen:
             for data, box in scenes:
