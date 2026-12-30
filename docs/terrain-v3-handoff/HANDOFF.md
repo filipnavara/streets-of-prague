@@ -4,6 +4,10 @@
 161 tuning tiles were solved again with them, and that is the new baseline. The notes say what was accepted with
 them, what stayed out and what comes next. [Round 9's notes](2026-12-29/round-9.md) have the background.
 
+**Later on 30 December** the owner took the `labels` patch (item 11 below, first half). It moves no height: all 161 meshes
+are byte for byte those of B1, judged by the same checker. Track counts 66 clusters for 74, and the fallback 568.3 m for 922.5;
+the four tiles that change are 52_54, 52_55, 54_58 and 69_78. That run, **L1**, is the baseline now.
+
 Nothing on the branch is half written. The folders of 28, 29 and 30 December hold patches too. **Don't apply those files as they
 are**: what was good of them is in the commits, and the rest isn't ready or waits for a decision.
 
@@ -12,18 +16,18 @@ since), so solve again rather than trust an older one.
 
 ## Where it stands against the bar
 
-Counted on the 161 tuning tiles with the solver of 9fb2d0270, a fault cluster being faults within 5 m of each other:
+Counted on the 161 tuning tiles with the solver of 9fb2d0270 and the labels commit after it, a fault cluster being faults within 5 m of each other:
 
 | | Before (dab490ef6) | Now | Bar |
 |---|---|---|---|
-| Track | 93 clusters | 74 | 0 unexplained |
+| Track | 93 clusters | 66 (74 before the labels) | 0 unexplained |
 | Streets | 246 clusters | 236 | 0 unexplained |
 | Footpaths | 855 clusters, 3.43 per km | 719, 2.88 per km | 1 per km |
 | Platform edges | 6 clusters | 6 | not set apart in the bar |
 | Tiles with no fault | 36 of 161 | 36 | |
 
 **The bar is not met.** The causes below were counted before round 10. Two groups of heights make up most of the street clusters: 81 where solver and checker go by
-different sources, and 74 where the solver is off its own readings (96 before). 25 of the 74 track clusters are in one
+different sources, and 74 where the solver is off its own readings (96 before). 25 of the 66 track clusters are in one
 tile, 87_73, most of them in a tram hall whose axes the survey gives no height. Open streets meet the bar against the photo
 mesh in both regions (p95 0.30 and 0.19 m). Decks don't: 6.3 and 18.9 % of their area is over 0.5 m off.
 `2026-12-29/baseline.md` has the rest.
@@ -50,6 +54,7 @@ only in part, and the ones listed in the notes of rounds 9 and 10. All others ar
 | Two tests of the caches no longer fail now and then | dbe93c04a |
 | Round 10: decks' rims, tracks' width, level crossings, tunnel floors, a siding, platform slots | 092a3d347 to 5a57429ed |
 | Round 10: mapped staircases have a height of their own, and corners below ground are floor | 08e4d1248, 9fb2d0270 |
+| A fallback is told where the height is missing, not over the whole route (`labels`) | cd11dae3a |
 
 On 9fb2d0270 all 2,438 pipeline tests pass with CI's own command (17 skipped, 1 expected failure).
 
@@ -103,8 +108,7 @@ from 17 to 122 m of street, of 161,740 m.
 9. **The photo mesh as judge** between survey and LiDAR: kept as an option (`TERRAIN3_DISPUTED=photo`), off
    until the owner has judged specific spots.
 10. **Checker rule C** (`checker/patches-being-repaired`, 14 there, 15 in the final set) is held.
-11. **From round 10:** the new fallback labels (`2026-12-30/patches/labels.patch`): track would count 66 for 74 without any height moving.
-    And may a siding's own height be read from LiDAR close beside a deck, as it is today?
+11. **From round 10:** the new fallback labels: *taken on 30 December*, see the top. Still open: may a siding's own height be read from LiDAR close beside a deck, as it is today?
 
 ## Going on
 

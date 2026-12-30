@@ -48,7 +48,7 @@ stairs. `reports/both.md` has them all. In 53_61 and 54_58 the checker is wrong:
   - slots between decks and the edges of disused railway bridges, taken as 3 m wide, are still read;
   - `leak-2` makes a hole of 1.1 m² in a street in 59_61 (50.081045, 14.432705) and fails the gate; `leak-1` paves over part of an underpass's opening in 60_61 (50.081412, 14.433648).
   - They are for dbe93c04a and don't apply on top of this round.
-- **`labels`** says where a height is missing and not the whole route. It moves nothing, but track would count 66 for 74: the owner's word is needed. Applies.
+- **`labels`** says where a height is missing and not the whole route. It moves nothing, but track would count 66 for 74: the owner's word is needed. Applies. *Taken later the same day, as cd11dae3a: run L1, meshes equal to B1's, track 66.*
 
 ## Seen in Street View
 
