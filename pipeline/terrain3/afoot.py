@@ -511,7 +511,7 @@ def outlines(passages, data, window):
             p.s = foot[0] + p.s * (foot[1] - foot[0]) / p.line.length
             p.shape = shapely.ops.substring(p.line, *foot).buffer(wide(p), cap_style="flat")
             for f in flats:  # (and the corner between them is floor)
-                turn = [shapely.Point(p.line.coords[k]).buffer(wide(p)) for k, moved in ((0, foot[0] > 0), (-1, foot[1] < p.line.length)) if moved]
+                turn = [shapely.Point(p.line.coords[k]).buffer(wide(p)) for k in (0, -1) if any(q.line.distance(shapely.Point(p.line.coords[k])) < 0.05 for q in across)]
                 f.shape = shapely.union_all([f.shape, p.line.buffer(wide(p), cap_style="flat"), *turn]).intersection(window)
     taken = shapely.Polygon()
     for p in stairs:

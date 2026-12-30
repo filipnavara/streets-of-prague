@@ -545,5 +545,28 @@ class Turning(unittest.TestCase):
         self.assertEqual([q.line.length for q in pieces([way], more={key((0, 0))})], [12])
 
 
+class Below(unittest.TestCase):
+    def made(self, *ways):
+        from terrain3.afoot import Passage, outlines
+        way = lambda i, t, p: Passage({"id": f"OSM/{i}", "tags": t, "pts": np.array([[*q, 0] for q in p], float)}, np.array([0, np.hypot(*np.subtract(p[1], p[0]))]), np.array([200.0, 200 + 3 * (t["highway"] == "steps")]))
+        return outlines([way(*w) for w in ways], {}, shapely.box(-30, -30, 30, 30))
+
+    def test_the_corner_between_a_flight_below_ground_and_the_passage_at_its_end_is_floor(self):
+        # The passage comes from the side and from behind, so the flight's middle is never in its band:
+        # round the outer corner one walks past the end of both. At either end of the flight's line.
+        for flight in ([(0, 0), (8, 0)], [(8, 0), (0, 0)]):
+            for passage in ([(0, 0), (-4, -9)], [(-4, 9), (0, 0)]):
+                made = self.made(("s", {"highway": "steps"}, flight), ("p", {"highway": "footway"}, passage))
+                whole = shapely.union_all([p.shape for p in made]).buffer(0.02)
+                for turn in range(0, 360, 15):
+                    at = 0.9 * np.array([np.cos(np.radians(turn)), np.sin(np.radians(turn))])
+                    self.assertTrue(whole.covers(shapely.Point(at)), (flight, passage, turn))
+                self.assertLess(made[0].shape.intersection(made[1].shape).area, 0.01)
+
+    def test_there_is_no_floor_past_an_end_no_passage_comes_to(self):
+        made = self.made(("s", {"highway": "steps"}, [(0, 0), (8, 0)]), ("p", {"highway": "footway"}, [(0, 0), (-4, -9)]))
+        self.assertLess(shapely.union_all([p.shape for p in made]).bounds[2], 8.1)
+
+
 if __name__ == "__main__":
     unittest.main()
