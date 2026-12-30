@@ -81,6 +81,7 @@ ASTRAY = 11.0    # m: running track up to this far from a parallel axis may be t
 SHORT = 5.0      # m: less of a track than this off its axis is where the map and the axis part ways
 PARALLEL = 5.0   # degrees: the most a witness axis may turn from the track it tells of
 UNDER = "a stretch under a roof no height of its own tells"
+STEEP = 0.09       # no track climbs steeper than this between two of its heights
 SERVICE_BORE = "service track in a tunnel, left undrawn like a covered yard"
 SEALED = "a tunnel with no portal in the window, which nothing here gives a height (a long-structure job)"
 SERVICE_HALL = "service track in a depot hall or a covered yard"
@@ -2181,6 +2182,38 @@ def off_axis(w, match):
     return out, joins
 
 
+def on_deck_beside(c, surveyed):
+    """How high, at each station of mapped track `c`, the nearest surveyed track of its mode is that
+    lies on a deck within ASTRAY beside it; NaN where none does."""
+    best, z = np.full(len(c.s), ASTRAY), np.full(len(c.s), np.nan)
+    for o in surveyed:
+        if o.mode == c.mode:
+            s, _, d = o.locate(c.at(c.s))
+            n = np.clip(np.round(s / o.line.length * (len(o.s) - 1)).astype(int), 0, len(o.s) - 1)
+            on = (d < best) & (o.support[n] == "deck")
+            best[on], z[on] = d[on], o.rough[n[on]]
+    return z
+
+
+def beneath_it(c, deck, open_, surveyed):
+    """The stations of a mapped track with no surveyed axis that lie in a surveyed deck's outline
+    (`deck`) and under it, not on it: where the surveyed tracks on that deck are higher than this
+    one could climb to, or fall to, from the open ground it comes from (`open_`: its height where
+    it is in the open and clear of every deck, or NaN). The map does not have it on a bridge there."""
+    out = np.zeros(len(c.s), bool)
+    known = np.flatnonzero(np.isfinite(open_) & ~deck)
+    if not deck.any() or not len(known):
+        return out
+    beside = on_deck_beside(c, surveyed)
+    for a, b in runs(c, deck):
+        k = np.flatnonzero((c.s >= a) & (c.s <= b))
+        high = beside[k][np.isfinite(beside[k])]
+        if len(high):
+            near = known[np.abs(c.s[known][:, None] - c.s[k][None]).min(1).argmin()]
+            out[k] = abs(np.median(high) - open_[near]) > APART + STEEP * np.abs(c.s[k] - c.s[near]).max()
+    return out
+
+
 def unsurveyed(found, data, lidar, over, areas, match=None, cover=None):
     """The mapped tracks no surveyed axis of their mode is on (`matched`), as corridors of their
     own, and what became of every mapped track: (corridors, {way: ledger}, {way: (why not
@@ -2272,10 +2305,16 @@ def unsurveyed(found, data, lidar, over, areas, match=None, cover=None):
             xy = c.at(c.s)
             # (On a mapped bridge it is on a deck; under a deck LiDAR can't see it, but it is on the ground.)
             deck, hidden_ = shapely.contains_xy(raised, *xy.T), shapely.contains_xy(over, *xy.T)
+            bridged = np.zeros(len(c.s), bool)
             for i in ids:
                 if tags[i].get("bridge", "no") != "no":
                     s = c.locate(next(w["pts"] for w in data["ways"] if w["id"] == i))[0]
-                    deck |= span(c, s.min(), s.max())
+                    bridged |= span(c, s.min(), s.max())
+            # (Its own height in the open: read clear of every deck, further off than a mapped line
+            # strays. Beside one it may be on it all the same.)
+            off = shapely.distance(raised, shapely.points(xy)) if not raised.is_empty else np.full(len(xy), np.inf)
+            open_ = np.where(hidden_ | (off < ASTRAY) | (cover.spread(c, xy) >= SMEARED), np.nan, cover.heights(c, xy))
+            deck = deck & ~beneath_it(c, deck & ~bridged, open_, surveyed) | bridged
             # (Under cover: in a tunnel, covered, in a building. LiDAR has the roof or the street there.)
             roof = ~deck & (shapely.distance(shapely.union_all([roofed[i] for i in ids if i in roofed]), shapely.points(xy)) < 0.5
                             if any(i in roofed for i in ids) else np.zeros(len(c.s), bool))
